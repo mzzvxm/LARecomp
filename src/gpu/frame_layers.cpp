@@ -804,7 +804,7 @@ bool FrameLayers::DrawFrameGenerationImages(plume::RenderCommandList* list, Pres
                                            const Frame& layer, const HostImage* float_scene,
                                            HostImage& hudless, HostImage& ui,
                                            plume::RenderPipeline& pipeline, bool hdr,
-                                           const HostImage* sdr, float sdr_white) {
+                                           const HostImage* sdr, PresentOutput output, float sdr_white) {
   present.PrepareImage(list, hudless.width, hudless.height,
                        float_scene ? *float_scene : *layer.hudless, float_scene != nullptr, layer.gap);
   if (!present.source_ready()) return false;
@@ -823,7 +823,7 @@ bool FrameLayers::DrawFrameGenerationImages(plume::RenderCommandList* list, Pres
     };
     list->barriers(plume::RenderBarrierStage::GRAPHICS, barriers, 2);
     list->setFramebuffer(hudless.framebuffer.get());
-    present.DrawSdrTransport(*list, *sdr, sdr_white);
+    present.DrawSdrTransport(*list, *sdr, output, sdr_white);
     list->setFramebuffer(nullptr);
   }
 
@@ -834,7 +834,7 @@ bool FrameLayers::DrawFrameGenerationImages(plume::RenderCommandList* list, Pres
                             float(x), float(y), w ? float(layer.width) / float(w) : 1.0f,
                             h ? float(layer.height) / float(h) : 1.0f,
                             0.0f, 0.0f, 0.0f, 0, layer.gap, UiAlphaFor(layer)};
-  if (sdr) {
+  if (sdr && UsesHdr10(output)) {
     push.hdr_white = push.hdr_peak = push.hdr_knee = sdr_white;
   } else if (hdr) {
     const HdrLevels& levels = present.hdr_levels();

@@ -675,15 +675,36 @@ bool SwapChain::MakeChain(PresentOutput output) {
         window_, FormatFor(true), kFramesInFlight + 1, present_wait_, latency,
         plume::RenderSwapChainColorSpace::HDR10_ST2084);
     swap_chain_ = create_chain(hdr_desc);
-    output_ = AcceptPresentOutput(output, bool(swap_chain_));
-    if (swap_chain_) {
-      format_ = FormatFor(true);
-    } else {
+    if (!swap_chain_) {
       REXLOG_WARN("[gpu] hdr: {} would not make an HDR10 swap chain for this window (the output "
                   "does not present the HDR10 colour space, or the surface does not list it; "
                   "Plume's message is on stderr); the SDR swap chain is used",
                   device_->backend_info());
     }
+  }
+#if defined(_WIN32) && defined(LARECOMP_GPU_HAS_VULKAN)
+  if (output == PresentOutput::kSdrRgb10 && ActiveBackend() == Backend::kVulkan) {
+    const plume::RenderSwapChainDesc rgb10_desc(window_, FormatFor(true), kFramesInFlight + 1,
+                                               present_wait_, latency,
+                                               plume::RenderSwapChainColorSpace::SRGB_NONLINEAR);
+    swap_chain_ = Queue()->createSwapChain(rgb10_desc);
+    // Plume may pick another colour space or return an empty wrapper for an unsupported format.
+    // CHECK: confirm the exact pair on the SDR desktop, and the BGRA8 fallback on refusal.
+    if (swap_chain_) {
+      const auto& vk = static_cast<const plume::VulkanSwapChain&>(*swap_chain_);
+      if (vk.pickedSurfaceFormat.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+          vk.pickedSurfaceFormat.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        swap_chain_.reset();
+      }
+    }
+    if (!swap_chain_) {
+      REXLOG_WARN("[gpu] SDR via RGB10A2: the Vulkan surface did not accept RGB10A2 with sRGB; using SDR");
+    }
+  }
+#endif
+  if (swap_chain_) {
+    format_ = FormatFor(true);
+    output_ = output;
   }
   if (!swap_chain_) {
     const plume::RenderSwapChainDesc desc(window_, kSdrFormat, kFramesInFlight + 1, present_wait_,
@@ -698,8 +719,9 @@ bool SwapChain::MakeChain(PresentOutput output) {
     return true;
   }
   if (sdr_transport()) {
-    // CHECK: verify BGRA8 fallback when Vulkan accepts the HDR10 pair but cannot create buffers.
-    REXLOG_WARN("[gpu] SDR via HDR10: could not initialize the Vulkan back buffers. Using SDR");
+    // CHECK: verify BGRA8 fallback when Vulkan accepts the pair but cannot create buffers.
+    REXLOG_WARN("[gpu] {}: could not initialize the Vulkan back buffers. Using SDR",
+                PresentOutputName(output_));
     return MakeChain(PresentOutput::kSdr);
   }
   return false;
@@ -739,7 +761,7 @@ bool SwapChain::InitializeBackBuffers(uint32_t latency) {
 //
 //
 SwapChain::Recreated SwapChain::Recreate(PresentOutput output, bool vsync) {
-  if (output != output_ && UsesHdr10(output) == UsesHdr10(output_) && vsync == vsync_ &&
+  if (SharesHdr10SwapChain(output_, output) && vsync == vsync_ &&
       !empty() && !recovery_requested()) {
     output_ = output;
     return Recreated::kChanged;

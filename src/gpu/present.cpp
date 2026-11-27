@@ -230,6 +230,7 @@ void PresentPass::Shutdown() {
   pipeline_ = nullptr;
   rcas_pipeline_ = nullptr;
   stretch_pipeline_ = nullptr;
+  sdr_rgb10_pipeline_.reset();
   for (Output& out : outputs_) {
     out = Output{};
   }
@@ -576,9 +577,24 @@ void PresentPass::Draw(plume::RenderCommandList* list, uint32_t width, uint32_t 
   ++stats_.drawn;
 }
 
+bool PresentPass::BuildSdrTransport(PresentOutput output, plume::RenderFormat target_format) {
+  if (output == PresentOutput::kSdrPaperWhite) {
+    return BuildOutput(target_format, true);
+  }
+  if (output != PresentOutput::kSdrRgb10 || sdr_rgb10_pipeline_) {
+    return true;
+  }
+  if (!passes_ || !stretch_shader_) {
+    return false;
+  }
+  sdr_rgb10_pipeline_ = passes_->CreatePipeline(*stretch_shader_, target_format, "present SDR RGB10A2");
+  return sdr_rgb10_pipeline_ != nullptr;
+}
+
 void PresentPass::DrawSdrTransport(plume::RenderCommandList& list, const HostImage& sdr,
-                                   float white) const {
-  const auto& pipeline = outputs_[1].stretch_pipeline;
+                                   PresentOutput output, float white) const {
+  const bool pq = UsesHdr10(output);
+  const auto& pipeline = pq ? outputs_[1].stretch_pipeline : sdr_rgb10_pipeline_;
   if (!passes_ || !pipeline) {
     return;
   }
@@ -593,9 +609,11 @@ void PresentPass::DrawSdrTransport(plume::RenderCommandList& list, const HostIma
   push.source_width = sdr.width;
   push.source_height = sdr.height;
   push.scale_x = push.scale_y = 1.0f;
-  // The HDR stretch already decodes sRGB and encodes ST2084. With equal knee and peak it
-  // skips the shoulder. SDR dither and UI blending were applied to the BGRA8 source.
-  push.hdr_white = push.hdr_peak = push.hdr_knee = white;
+  // The SDR stretch loads the final 8-bit RGB codes one-to-one with dither disabled. The
+  // HDR stretch decodes sRGB and encodes PQ, with equal knee and peak skipping the shoulder.
+  if (pq) {
+    push.hdr_white = push.hdr_peak = push.hdr_knee = white;
+  }
   list.setGraphicsPushConstants(0, &push, 0, sizeof(push));
   list.drawInstanced(3, 1, 0, 0);
 }
