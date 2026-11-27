@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cwchar>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -60,6 +61,7 @@ struct DisplayInfo {
   float full_frame_nits = 0.0f;
   float min_nits = 0.0f;
   float sdr_white_nits = 0.0f;
+  uintptr_t monitor = 0;
 };
 
 // What AUTO falls back to when the display reports nothing usable.
@@ -72,6 +74,8 @@ std::atomic<bool> g_decided{false};  // SetActive ran
 // The setting, read by the render thread at each frame boundary (SyncMode) and by Start; the poll
 // thread only asks whether it is off. `g_mode_text` is the cvar text it was parsed from.
 std::atomic<Mode> g_mode{Mode::kOff};
+std::atomic<bool> g_sdr_transport_eligible{false};
+std::atomic<float> g_last_confirmed_sdr_white{0.0f};
 std::string& g_mode_text = larecomp::Leak<std::string>();
 #if defined(_WIN32)
 HWND g_window = nullptr;
@@ -89,10 +93,20 @@ std::mutex g_poll_mutex;
 bool g_candidate_seen = false;
 bool g_candidate_known = false;
 bool g_candidate_hdr = false;
-// An attempt to change the output that the swap chain refused: not asked again until the setting or
-// the display's state is another (render thread). The key is SwitchKey().
-bool g_refused = false;
-uint32_t g_refused_key = 0;
+bool g_candidate_white = false;
+uintptr_t g_candidate_monitor = 0;
+uintptr_t g_display_monitor = 0;  // g_poll_mutex
+
+struct OutputRequest {
+  PresentOutput output;
+  Mode mode;
+  bool known;
+  bool desktop_hdr;
+  uintptr_t monitor;
+  bool operator==(const OutputRequest&) const = default;
+};
+OutputRequest g_attempt{};
+std::optional<OutputRequest> g_refused;
 
 Mode ParseMode(const std::string& value) {
   if (value == "on") {
@@ -146,37 +160,38 @@ float ReadSdrWhiteNits(const wchar_t* device_name) {
 
 // The display the window is mostly on, found by its monitor over every adapter's outputs: the
 // swap chain's own adapter may not be the one the display hangs off (cross-adapter presentation).
-bool ReadDisplay(HWND window, DisplayInfo* out) {
+bool ReadDisplay(HWND window, DisplayInfo& out) {
   const HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
   if (!monitor) {
     return false;
   }
+  out.monitor = reinterpret_cast<uintptr_t>(monitor);
   ComPtr<IDXGIFactory1> factory;
   if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) {
     return false;
   }
   for (UINT a = 0;; ++a) {
     ComPtr<IDXGIAdapter1> adapter;
-    if (factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND) {
+    if (FAILED(factory->EnumAdapters1(a, &adapter)) || !adapter) {
       break;
     }
     for (UINT o = 0;; ++o) {
       ComPtr<IDXGIOutput> output;
-      if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND) {
+      if (FAILED(adapter->EnumOutputs(o, &output)) || !output) {
         break;
       }
       ComPtr<IDXGIOutput6> output6;
       DXGI_OUTPUT_DESC1 desc = {};
-      if (FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc)) ||
+      if (FAILED(output.As(&output6)) || !output6 || FAILED(output6->GetDesc1(&desc)) ||
           desc.Monitor != monitor) {
         continue;
       }
-      out->known = true;
-      out->hdr_enabled = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-      out->peak_nits = desc.MaxLuminance;
-      out->full_frame_nits = desc.MaxFullFrameLuminance;
-      out->min_nits = desc.MinLuminance;
-      out->sdr_white_nits = ReadSdrWhiteNits(desc.DeviceName);
+      out.known = true;
+      out.hdr_enabled = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+      out.peak_nits = desc.MaxLuminance;
+      out.full_frame_nits = desc.MaxFullFrameLuminance;
+      out.min_nits = desc.MinLuminance;
+      out.sdr_white_nits = ReadSdrWhiteNits(desc.DeviceName);
       return true;
     }
   }
@@ -197,23 +212,34 @@ void Poll(bool immediate) {
   DisplayInfo info;
 #if defined(_WIN32)
   if (g_window) {
-    ReadDisplay(g_window, &info);
+    ReadDisplay(g_window, info);
   }
 #endif
-  std::lock_guard<std::mutex> lock(g_poll_mutex);
+  std::unique_lock lock(g_poll_mutex);
   const bool known_before = g_display.known.load();
   const bool hdr_before = g_display.hdr_enabled.load();
   const bool hdr_enabled = info.hdr_enabled;
-  if (!immediate && known_before && (!info.known || hdr_enabled != hdr_before)) {
+  // CHECK: move between HDR and SDR monitors and vary Windows SDR white with the game in SDR.
+  const bool follow_monitor = g_sdr_transport_eligible.load() && g_mode.load() == Mode::kOff;
+  const bool white_valid = ValidDesktopSdrWhite(info.sdr_white_nits);
+  if (!immediate && known_before &&
+      (!info.known || hdr_enabled != hdr_before ||
+       (follow_monitor && (info.monitor != g_display_monitor ||
+                           white_valid != ValidDesktopSdrWhite(g_display.sdr_white_nits.load()))))) {
     // A display that was readable now says another thing: believed at the second read in a row.
-    if (!(g_candidate_seen && g_candidate_known == info.known && g_candidate_hdr == hdr_enabled)) {
+    if (!(g_candidate_seen && g_candidate_known == info.known && g_candidate_hdr == hdr_enabled &&
+          (!follow_monitor ||
+           (g_candidate_monitor == info.monitor && g_candidate_white == white_valid)))) {
       g_candidate_seen = true;
       g_candidate_known = info.known;
       g_candidate_hdr = hdr_enabled;
+      g_candidate_monitor = info.monitor;
+      g_candidate_white = white_valid;
       return;
     }
   }
   g_candidate_seen = false;
+  g_display_monitor = info.monitor;
   const bool changed = info.known != known_before || hdr_enabled != hdr_before ||
                        info.peak_nits != g_display.peak_nits.load() ||
                        info.sdr_white_nits != g_display.sdr_white_nits.load();
@@ -223,6 +249,10 @@ void Poll(bool immediate) {
   g_display.full_frame_nits.store(info.full_frame_nits);
   g_display.min_nits.store(info.min_nits);
   g_display.sdr_white_nits.store(info.sdr_white_nits);
+  if (info.known && hdr_enabled && white_valid) {
+    g_last_confirmed_sdr_white.store(info.sdr_white_nits);
+  }
+  lock.unlock();
   if (!changed) {
     return;
   }
@@ -249,8 +279,7 @@ void PollLoop() {
   std::unique_lock<std::mutex> lock(g_mutex);
   while (!g_stop) {
     lock.unlock();
-    // Nothing to follow while the setting is off and the output is SDR.
-    if (g_mode.load() != Mode::kOff || g_active.load()) {
+    if (g_mode.load() != Mode::kOff || g_active.load() || g_sdr_transport_eligible.load()) {
       Poll(false);
     }
     lock.lock();
@@ -259,36 +288,54 @@ void PollLoop() {
   }
 }
 
-// The setting the render thread sees now, and the display read the moment it leaves off.
-void SyncMode() {
-  const std::string& text = larecomp::settings::mcla_gpu_hdr.Get();
-  if (text == g_mode_text) {
-    return;
+// Read the display immediately when either setting starts to depend on it.
+void SyncMode(bool sdr_transport_eligible) {
+  const bool previous = g_sdr_transport_eligible.load();
+  g_sdr_transport_eligible.store(sdr_transport_eligible);
+  if (previous != sdr_transport_eligible && g_refused &&
+      !UsesNativeHdr(g_refused->output)) {
+    g_refused.reset();
   }
-  g_mode_text = text;
+  const std::string& text = larecomp::settings::mcla_gpu_hdr.Get();
   const Mode before = g_mode.load();
-  const Mode after = ParseMode(text);
-  g_mode.store(after);
-  if (before == Mode::kOff && after != Mode::kOff) {
+  if (text != g_mode_text) {
+    g_mode_text = text;
+    g_mode.store(ParseMode(text));
+  }
+  if (before == Mode::kOff && (g_mode.load() != Mode::kOff ||
+                              (!previous && sdr_transport_eligible))) {
     Poll(true);  // the display's state is wanted now, not at the poll's next second
   }
 }
 
-// What a refusal is remembered under: the setting, what Windows says and what was asked for.
-uint32_t SwitchKey(Mode mode, bool to_hdr) {
-  return uint32_t(mode) | (g_display.known.load() ? 4u : 0u) |
-         (g_display.hdr_enabled.load() ? 8u : 0u) | (to_hdr ? 16u : 0u);
+OutputRequest ReadOutputRequest() {
+  const Mode mode = g_mode.load();
+  const bool eligible = g_sdr_transport_eligible.load();
+  // Read the transport inputs from the same completed display poll.
+  std::unique_lock lock(g_poll_mutex, std::defer_lock);
+  if (eligible) {
+    lock.lock();
+  }
+  const bool known = g_display.known.load();
+  const bool desktop_hdr = g_display.hdr_enabled.load();
+  const bool native = WantsHdr(mode, known, desktop_hdr);
+  const auto output = SelectPresentOutput(native, eligible, known && desktop_hdr,
+                                          g_display.sdr_white_nits.load());
+  return {output, mode, known, desktop_hdr,
+          output == PresentOutput::kSdrPaperWhite ? g_display_monitor : 0};
 }
 
 }  // namespace
 
 namespace hdr {
 
-void Start(plume::RenderWindow window) {
+void Start(plume::RenderWindow window, bool sdr_transport_eligible) {
   Stop();
   g_active.store(false);
   g_decided.store(false);
-  g_refused = false;
+  g_refused.reset();
+  g_last_confirmed_sdr_white.store(0.0f);
+  g_sdr_transport_eligible.store(sdr_transport_eligible);
   g_mode_text = larecomp::settings::mcla_gpu_hdr.Get();
   g_mode.store(ParseMode(g_mode_text));
 #if defined(_WIN32)
@@ -300,15 +347,14 @@ void Start(plume::RenderWindow window) {
                 "fallbacks");
   }
 #endif
-  if (g_mode.load() != Mode::kOff) {
+  if (g_mode.load() != Mode::kOff || sdr_transport_eligible) {
     Poll(true);  // the first answer is there before the swap chain asks
   }
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_stop = false;
   }
-  // Started whatever the setting is: it can be turned on later, and the thread does nothing while
-  // it is off.
+  // Either mode can be enabled later. The poll thread sleeps while both are off.
   g_thread = std::thread(PollLoop);
 }
 
@@ -324,79 +370,66 @@ void Stop() {
   g_thread.join();
 }
 
-bool Wanted() {
-  const Mode mode = g_mode.load();
-  if (mode == Mode::kOff) {
-    return false;
+PresentOutput Wanted() {
+  g_attempt = ReadOutputRequest();
+  if (g_attempt.mode == Mode::kAuto && g_attempt.output == PresentOutput::kSdr) {
+    REXLOG_INFO("[gpu] hdr: auto: {}; SDR", g_attempt.known
+                    ? "Windows HDR is off for the display the window is on"
+                    : "the window's display state is not known");
   }
-  if (mode == Mode::kOn) {
-    return true;
-  }
-  if (!g_display.known.load()) {
-    REXLOG_INFO("[gpu] hdr: auto: the window's display state is not known; SDR");
-    return false;
-  }
-  if (!g_display.hdr_enabled.load()) {
-    REXLOG_INFO("[gpu] hdr: auto: Windows HDR is off for the display the window is on; SDR");
-    return false;
-  }
-  return true;
+  return g_attempt.output;
 }
 
-void SetActive(bool active) {
-  g_active.store(active);
-  g_decided.store(true);
+void SetActive(PresentOutput wanted, PresentOutput actual) {
+  SwitchDone(wanted, actual);
   const Mode mode = g_mode.load();
   if (mode == Mode::kOff) {
     return;
   }
-  // The swap chain was asked for HDR10 and would not: not asked again for this state of the
-  // setting and the display.
-  if (!active && WantsHdr(mode, g_display.known.load(), g_display.hdr_enabled.load())) {
-    g_refused = true;
-    g_refused_key = SwitchKey(mode, true);
-  }
   const HdrLevels levels = Levels();
   REXLOG_INFO("[gpu] hdr: {} (mcla_gpu_hdr = {}), paper white {:.0f} nits, peak {:.0f} nits",
-              active ? "HDR10 output on" : "SDR output", ModeName(mode), levels.white,
+              UsesNativeHdr(actual) ? "HDR10 output on" : "SDR output", ModeName(mode), levels.white,
               levels.peak);
 }
 
-bool SwitchWanted(bool current_hdr, bool* to_hdr, std::string* why) {
-  SyncMode();
-  const Mode mode = g_mode.load();
-  const bool known = g_display.known.load();
-  const bool display_hdr = g_display.hdr_enabled.load();
-  const bool want = WantsHdr(mode, known, display_hdr);
-  if (want == current_hdr) {
+bool SwitchWanted(PresentOutput current, bool sdr_transport_eligible, PresentOutput& desired,
+                  std::string& why) {
+  SyncMode(sdr_transport_eligible);
+  const OutputRequest request = ReadOutputRequest();
+  if (g_refused && *g_refused != request && g_refused->output == PresentOutput::kSdrPaperWhite) {
+    g_refused.reset();
+  }
+  if (request.output == current || g_refused == request) {
     return false;
   }
-  if (g_refused && g_refused_key == SwitchKey(mode, want)) {
-    return false;
-  }
-  *to_hdr = want;
-  if (why) {
-    *why = std::string("mcla_gpu_hdr = ") + ModeName(mode);
-    if (mode == Mode::kAuto) {
-      *why += want ? ", Windows HDR is on for the display" : ", Windows HDR is off for the display";
-    }
+  g_attempt = request;
+  desired = request.output;
+  why = std::string("mcla_gpu_hdr = ") + ModeName(request.mode);
+  if (current == PresentOutput::kSdrPaperWhite || desired == PresentOutput::kSdrPaperWhite) {
+    why += ", windowed Vulkan SDR transport";
+  } else if (request.mode == Mode::kAuto) {
+    why += UsesNativeHdr(desired) ? ", Windows HDR is on for the display"
+                                  : ", Windows HDR is off for the display";
   }
   return true;
 }
 
-void SwitchDone(bool wanted_hdr, bool now_hdr) {
-  g_active.store(now_hdr, std::memory_order_release);
+void SwitchDone(PresentOutput wanted, PresentOutput actual) {
+  g_active.store(UsesNativeHdr(actual), std::memory_order_release);
   g_decided.store(true);
-  if (wanted_hdr != now_hdr) {
-    g_refused = true;
-    g_refused_key = SwitchKey(g_mode.load(), wanted_hdr);
+  if (wanted != actual) {
+    g_refused = g_attempt;
   } else {
-    g_refused = false;
+    g_refused.reset();
   }
 }
 
 bool Active() {
   return g_active.load(std::memory_order_acquire);
+}
+
+float DesktopSdrWhite() {
+  return g_last_confirmed_sdr_white.load();
 }
 
 AutoLevels Auto() {
@@ -429,14 +462,14 @@ HdrLevels Levels() {
   return levels;
 }
 
-plume::RenderHdrMetadata Metadata() {
-  const HdrLevels levels = Levels();
+plume::RenderHdrMetadata Metadata(float sdr_white) {
+  const float peak = sdr_white > 0.0f ? sdr_white : Levels().peak;
   const float full_frame = g_display.full_frame_nits.load();
   plume::RenderHdrMetadata metadata;
-  metadata.maxMasteringLuminance = levels.peak;
+  metadata.maxMasteringLuminance = peak;
   metadata.minMasteringLuminance = g_display.min_nits.load();
-  metadata.maxContentLightLevel = levels.peak;
-  metadata.maxFrameAverageLightLevel = full_frame > 0.0f ? std::min(full_frame, levels.peak) : 0.0f;
+  metadata.maxContentLightLevel = peak;
+  metadata.maxFrameAverageLightLevel = full_frame > 0.0f ? std::min(full_frame, peak) : 0.0f;
   return metadata;
 }
 
