@@ -753,8 +753,9 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
   const uint32_t window_w = args.window_width;
   const uint32_t window_h = args.window_height;
   const HostImage* const sdr = args.sdr_transport_image;
+  const bool pq_sdr = sdr && UsesHdr10(args.sdr_transport_output);
   if (!present_ || !present_->ramp_ready() ||
-      !EnsureImages(window_w, window_h, swap_chain_->format()) || !MakePasses(args.hdr || sdr)) {
+      !EnsureImages(window_w, window_h, swap_chain_->format()) || !MakePasses(args.hdr || pq_sdr)) {
     return NotGenerated(stats_.not_failed, args);
   }
   idle_guest_frames_ = 0;
@@ -762,7 +763,7 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
   namespace Stage = plume::RenderBarrierStage;
   pass_timing_->Mark(list, "dlss frame generation");
   if (!layers_->DrawFrameGenerationImages(list, *present_, layer, float_scene, hudless_, ui_,
-                                          *ui_pipeline_, args.hdr, sdr, args.sdr_transport_white)) {
+                                          *ui_pipeline_, args.hdr, sdr, args.sdr_transport_output, args.sdr_transport_white)) {
     return NotGenerated(stats_.not_failed, args);
   }
 

@@ -319,10 +319,10 @@ OutputRequest ReadOutputRequest() {
   const bool known = g_display.known.load();
   const bool desktop_hdr = g_display.hdr_enabled.load();
   const bool native = WantsHdr(mode, known, desktop_hdr);
-  const auto output = SelectPresentOutput(native, eligible, known && desktop_hdr,
+  const auto output = SelectPresentOutput(native, eligible, known, desktop_hdr,
                                           g_display.sdr_white_nits.load());
   return {output, mode, known, desktop_hdr,
-          output == PresentOutput::kSdrPaperWhite ? g_display_monitor : 0};
+          UsesSdrTransport(output) ? g_display_monitor : 0};
 }
 
 }  // namespace
@@ -396,7 +396,7 @@ bool SwitchWanted(PresentOutput current, bool sdr_transport_eligible, PresentOut
                   std::string& why) {
   SyncMode(sdr_transport_eligible);
   const OutputRequest request = ReadOutputRequest();
-  if (g_refused && *g_refused != request && g_refused->output == PresentOutput::kSdrPaperWhite) {
+  if (g_refused && *g_refused != request && UsesSdrTransport(g_refused->output)) {
     g_refused.reset();
   }
   if (request.output == current || g_refused == request) {
@@ -405,7 +405,7 @@ bool SwitchWanted(PresentOutput current, bool sdr_transport_eligible, PresentOut
   g_attempt = request;
   desired = request.output;
   why = std::string("mcla_gpu_hdr = ") + ModeName(request.mode);
-  if (current == PresentOutput::kSdrPaperWhite || desired == PresentOutput::kSdrPaperWhite) {
+  if (UsesSdrTransport(current) || UsesSdrTransport(desired)) {
     why += ", windowed Vulkan SDR transport";
   } else if (request.mode == Mode::kAuto) {
     why += UsesNativeHdr(desired) ? ", Windows HDR is on for the display"

@@ -22,11 +22,9 @@
 // RecreateOn's `between` runs after the old chain is gone and before the new one is made, which is
 // where the plugin is unloaded again when frame generation goes off.
 //
-// The format is B8G8R8A8_UNORM, or R10G10B10A2_UNORM in the HDR10 colour space when
-// Options::output asks and the display accepts it (hdr.h). It is chosen in Initialize and changes only
-// in Recreate (mcla_gpu_hdr is live, Renderer::SwitchHdr): what draws into the back buffer (the
-// present pass, the overlay) keeps its pipelines for FormatFor(false) and FormatFor(true) and is
-// told which set to use.
+// The format is B8G8R8A8_UNORM or R10G10B10A2_UNORM. Windows NVIDIA Vulkan can use RGB10A2
+// with the sRGB nonlinear colour space for SDR, or with HDR10 on an HDR desktop. The SDR
+// transports draw the game and overlay in BGRA8 before converting into the back buffer.
 //
 // The queue the chain is made on is the device's render queue, or the present queue of frame
 // generation (frame_generation.h) while it runs: a present made on the render queue sits behind the
@@ -75,8 +73,7 @@ class SwapChain {
     // interval 0 whenever present wait is on (plume_d3d12.cpp
     // D3D12SwapChain::present), so vsync then comes from the wait alone.
     bool present_wait = false;
-    // Try an HDR10 swap chain first (hdr.h Wanted). When Plume cannot make one for this window
-    // the SDR one is made, with a log line.
+    // Try the requested output first (hdr.h Wanted), with a logged BGRA8 fallback.
     PresentOutput output = PresentOutput::kSdr;
     bool test_d3d12_latency_one = false;
   };
@@ -201,7 +198,7 @@ class SwapChain {
   PresentOutput output() const { return output_; }
   // Scene and UI content mode. The physical format is available through format().
   bool hdr() const { return UsesNativeHdr(output_); }
-  bool sdr_transport() const { return output_ == PresentOutput::kSdrPaperWhite; }
+  bool sdr_transport() const { return UsesSdrTransport(output_); }
 
  private:
   static constexpr plume::RenderFormat kSdrFormat = plume::RenderFormat::B8G8R8A8_UNORM;

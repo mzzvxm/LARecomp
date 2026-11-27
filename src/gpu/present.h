@@ -136,7 +136,9 @@ class PresentPass {
   // HDR10 only: the levels Draw puts in its constants, each frame before it.
   void SetHdrLevels(const HdrLevels& levels) { hdr_levels_ = levels; }
   // Encode a finished BGRA8 SDR frame into a bound HDR10 target, at the same extent.
-  void DrawSdrTransport(plume::RenderCommandList& list, const HostImage& sdr, float white) const;
+  bool BuildSdrTransport(PresentOutput output, plume::RenderFormat target_format);
+  void DrawSdrTransport(plume::RenderCommandList& list, const HostImage& sdr,
+                        PresentOutput output, float white) const;
   // The game's display gamma table as the last guest present left it, the green channel as the
   // table value over 1023 per code (HDR stage 3 inverts the viewing transfer through it, hdr_tonemap.h).
   // False while the table was not built yet (all zero): the identity applies.
@@ -331,6 +333,7 @@ class PresentPass {
   std::unique_ptr<plume::RenderShader> easu_shader_;
   std::unique_ptr<plume::RenderShader> rcas_shader_;
   std::unique_ptr<plume::RenderShader> stretch_shader_;
+  std::unique_ptr<plume::RenderPipeline> sdr_rgb10_pipeline_;
   std::unique_ptr<plume::RenderPipeline> ramp_pipeline_;          // present_ps into an intermediate
   std::unique_ptr<plume::RenderPipeline> easu_pipeline_;
   std::unique_ptr<plume::RenderPipeline> rcas_offscreen_pipeline_;  // into an intermediate

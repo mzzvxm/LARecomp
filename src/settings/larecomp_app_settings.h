@@ -125,8 +125,8 @@ class AppSettings final : public rex::SettingOwner {
               "Turn off for A/B tests of the Windows compositor.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_gpu_vk_sdr_hdr_transport, "auto",
-              "Windowed NVIDIA Vulkan on a Windows HDR desktop: auto sends the SDR picture through "
-              "HDR10 at Windows SDR brightness. legacy uses the SDR swap chain. Live.",
+              "Windowed NVIDIA Vulkan on Windows. Auto uses 10-bit SDR on SDR desktops and "
+              "HDR10 at Windows SDR brightness on HDR desktops. Legacy uses the 8-bit SDR swap chain. Live.",
               rex::Allowed("auto", "legacy"), rex::kDebugOnly);
 
   REX_SETTING(rex::u32, cpu_limit_lp, 0,

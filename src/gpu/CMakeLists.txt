@@ -604,6 +604,8 @@ add_executable(larecomp_swap_chain_rules_test EXCLUDE_FROM_ALL swap_chain_rules_
 target_compile_features(larecomp_swap_chain_rules_test PRIVATE cxx_std_20)
 add_executable(larecomp_xess_frame_rules_test EXCLUDE_FROM_ALL xess_frame_rules_test.cpp)
 target_compile_features(larecomp_xess_frame_rules_test PRIVATE cxx_std_20)
+add_executable(larecomp_output_policy_test EXCLUDE_FROM_ALL output_policy_test.cpp)
+target_compile_features(larecomp_output_policy_test PRIVATE cxx_std_20)
 
 # Ray-traced ambient occlusion integration test
 # Compile the test, then run src/gpu/larecomp_rtao_integration_test [<src/gpu dir>] against the merged renderer sources.
