@@ -124,6 +124,11 @@ class AppSettings final : public rex::SettingOwner {
               "whichever is lower (60 FPS if refresh is unknown). Lower frame limits still apply. Live within one second. "
               "Turn off for A/B tests of the Windows compositor.", rex::kDebugOnly);
 
+  REX_SETTING(std::string, mcla_gpu_vk_sdr_hdr_transport, "auto",
+              "Windowed NVIDIA Vulkan on a Windows HDR desktop: auto sends the SDR picture through "
+              "HDR10 at Windows SDR brightness. legacy uses the SDR swap chain. Live.",
+              rex::Allowed("auto", "legacy"), rex::kDebugOnly);
+
   REX_SETTING(rex::u32, cpu_limit_lp, 0,
               "At startup, restrict the game to the first N logical processors available in its affinity mask. "
               "0 leaves the affinity alone. For CPU scaling tests.",
@@ -205,6 +210,7 @@ constinit inline auto& mcla_gpu_use_game_car_body_decal = g_app.mcla_gpu_use_gam
 constinit inline auto& mcla_gpu_vol_strength = g_app.mcla_gpu_vol_strength;
 constinit inline auto& render_wait_mode = g_app.render_wait_mode;
 constinit inline auto& mcla_gpu_vk_present_pacing = g_app.mcla_gpu_vk_present_pacing;
+constinit inline auto& mcla_gpu_vk_sdr_hdr_transport = g_app.mcla_gpu_vk_sdr_hdr_transport;
 constinit inline auto& cpu_limit_lp = g_app.cpu_limit_lp;
 constinit inline auto& mcla_test_present_nowait = g_app.mcla_test_present_nowait;
 constinit inline auto& mcla_performance_card_log = g_app.mcla_performance_card_log;

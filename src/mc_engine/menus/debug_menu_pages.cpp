@@ -56,6 +56,10 @@ constexpr const char* kCabinSunVals[] = {"0", "1", "2", "3", "4", "5"};
 constexpr const char* kCabinSunNames[] = {"OFF", "CONTACT", "CAR MAP", "CAR RT", "FILL", "OWN CAR OFF"};
 
 constexpr const char* kRenderWaitVals[] = {"auto", "wait", "spin"};
+#if defined(LARECOMP_HAS_GPU) && defined(_WIN32)
+constexpr const char* kSdrTransportVals[] = {"auto", "legacy"};
+constexpr const char* kSdrTransportNames[] = {"AUTO", "LEGACY"};
+#endif
 constexpr const char* kRenderWaitNames[] = {"AUTO", "WAIT", "SPIN"};
 
 constexpr const char* kCrashDiagVals[] = {"auto", "on", "off"};
@@ -172,6 +176,11 @@ const ItemDef kDebugHubItems[] = {
 // and does not open; tools/check_menu_rows.py fails on it), so the fixes of the Plume renderer's picture are the next
 // page's (PICTURE FIXES, kDebugPictureFixesItems) and a new fix switch goes to the one it belongs to. The reset row ends this page.
 const ItemDef kDebugFixesItems[] = {
+#if defined(LARECOMP_HAS_GPU) && defined(_WIN32)
+    // CHECK: flip both values in the live FIXES page on the HDR-desktop proof build.
+    NativeOnly(Str("PM_RxDbgSdrTransport", "mcla_gpu_vk_sdr_hdr_transport", "VULKAN SDR TRANSPORT: ",
+                   kSdrTransportVals, kSdrTransportNames, Len(kSdrTransportVals))),
+#endif
     Bool("PM_RxDbgRealDelta",  "real_frame_delta",          "REAL FRAME DELTA: "),
     // The AI racers' driving line is improved at most this often per racer (hooks/race_line.cpp): 30 is the console's rate; EVERY FRAME is the old behaviour.
     Str("PM_RxDbgRaceLine",    "race_line_max_hz",          "RACE LINE RATE: ",

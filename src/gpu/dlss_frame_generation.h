@@ -197,7 +197,9 @@ class DlssFrameGeneration {
     uint32_t window_width = 0;     // the swap chain's size
     uint32_t window_height = 0;
     uint32_t back_buffers = 0;     // its image count
-    bool hdr = false;              // an HDR10 chain
+    bool hdr = false;              // native HDR content
+    const HostImage* sdr_transport_image = nullptr;  // reusable BGRA8 target for the hudless pass
+    float sdr_transport_white = 0.0f;
   };
   // Outside a render pass, after the real frame's present pass was recorded (the present pass holds
   // nothing for the frame after it): when this frame can be generated, makes the HUD-less image and the
