@@ -326,7 +326,7 @@ class FrameLayers {
   bool DrawFrameGenerationImages(plume::RenderCommandList* list, PresentPass& present,
                                  const Frame& layer, const HostImage* float_scene,
                                  HostImage& hudless, HostImage& ui, plume::RenderPipeline& pipeline,
-                                 bool hdr);
+                                 bool hdr, const HostImage* sdr = nullptr, float sdr_white = 0.0f);
 
   std::string TakeSummary();
 
