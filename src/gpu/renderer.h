@@ -316,7 +316,7 @@ class Renderer final : public RenderThread::Executor {
   // Apply the live mcla_gpu_hdr choice and display support at this frame boundary.
   bool ApplyHdrSetting();
   bool SwitchHdr(PresentOutput desired, const std::string& why);
-  bool WantsSdrHdrTransport() const;
+  bool WantsSdrTransport() const;
   bool PrepareSdrTransportImage();
   void BeginPresentTarget(plume::RenderCommandList& list, plume::RenderTexture* target,
                           plume::RenderFramebuffer* framebuffer);

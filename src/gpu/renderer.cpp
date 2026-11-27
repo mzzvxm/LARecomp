@@ -221,7 +221,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
                                                     : backend::AdapterIds{};
     may_use_composed_copy_ = render_wait::MayUseComposedCopy(true, vulkan, adapter.vendor_id);
 #endif
-    hdr::Start(render_window, WantsSdrHdrTransport());
+    hdr::Start(render_window, WantsSdrTransport());
     swap_options.output = hdr::Wanted();
     // A pack that is in place is attached now, as before the store could start without one;
     // with none the store stays pending until AttachShaderPacks (the packs are built from the
@@ -499,14 +499,16 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
                              SwapChain::FormatFor(swap_chain_.hdr()), swap_chain_.hdr()) &&
          overlay_.Initialize(device_, frames_, heap_, upload_, std::move(overlay_channel),
                              SwapChain::FormatFor(swap_chain_.hdr()), swap_chain_.hdr());
-    if (ok && swap_chain_.sdr_transport() && !present_.BuildOutput(SwapChain::FormatFor(true), true)) {
-      REXLOG_WARN("[gpu] SDR via HDR10: could not build the encode pass; using SDR");
+    if (ok && !present_.BuildSdrTransport(swap_chain_.output(), swap_chain_.format())) {
+      const auto failed_output = swap_chain_.output();
+      REXLOG_WARN("[gpu] {}: could not build the transport pass; using SDR",
+                  PresentOutputName(failed_output));
       swap_chain_.Shutdown();
       swap_options.output = PresentOutput::kSdr;
       ok = swap_chain_.Initialize(device_, render_window, swap_options);
       if (ok) {
         present_output_ = swap_chain_.output();
-        hdr::SwitchDone(PresentOutput::kSdrPaperWhite, present_output_);
+        hdr::SwitchDone(failed_output, present_output_);
         PublishWindowSize(swap_chain_.width(), swap_chain_.height());
       }
     }
@@ -1892,14 +1894,14 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
 }
 
 
-bool Renderer::WantsSdrHdrTransport() const {
+bool Renderer::WantsSdrTransport() const {
 #if defined(_WIN32)
   if (!may_use_composed_copy_) {
     return false;
   }
-  return SdrHdrTransportEligible(may_use_composed_copy_,
-                                  mcla::display::WantedMode() == mcla::display::Mode::kWindowed,
-                                  larecomp::settings::mcla_gpu_vk_sdr_hdr_transport.Get());
+  return SdrTransportEligible(may_use_composed_copy_,
+                              mcla::display::WantedMode() == mcla::display::Mode::kWindowed,
+                              larecomp::settings::mcla_gpu_vk_sdr_hdr_transport.Get());
 #else
   return false;
 #endif
@@ -1993,7 +1995,7 @@ bool Renderer::RecoverSwapChain() {
 
 bool Renderer::ApplyHdrSetting() {
   if (FrameGenerationWindowHidden() || fg_.PresentationBlocked()) return false;
-  const bool eligible = WantsSdrHdrTransport();
+  const bool eligible = WantsSdrTransport();
   if (!eligible) {
     sdr_transport_image_failed_ = false;
   }
@@ -2074,8 +2076,7 @@ bool Renderer::SwitchHdr(PresentOutput desired, const std::string& why) {
   //    everything as it was.
   if (!present_.BuildOutput(SwapChain::FormatFor(to_hdr), to_hdr) ||
       !overlay_.BuildTarget(SwapChain::FormatFor(to_hdr), to_hdr) ||
-      (desired == PresentOutput::kSdrPaperWhite &&
-       !present_.BuildOutput(SwapChain::FormatFor(true), true))) {
+      !present_.BuildSdrTransport(desired, SwapChain::FormatFor(true))) {
     REXLOG_ERROR("[gpu] hdr: could not switch {} -> {}: the present or overlay passes for the {} "
                  "back buffer could not be made (reason above); the output stays {}",
                  from_name, to_name, to_name, from_name);
@@ -2194,7 +2195,7 @@ void Renderer::UpdateDisplayAspect() {
 bool Renderer::PrepareSdrTransportImage() {
   if (!swap_chain_.sdr_transport() ||
       passes_.EnsureImage(sdr_transport_image_, swap_chain_.width(), swap_chain_.height(),
-                          SwapChain::FormatFor(false), "SDR via HDR10 picture")) {
+                          SwapChain::FormatFor(false), "SDR transport picture")) {
     return true;
   }
   // CHECK: after allocation failure the next boundary must restore BGRA8 and keep presenting.
@@ -2648,7 +2649,7 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
     swap_chain_lost_logged_ = true;
     swap_chain_retry_ = Clock::now();
     ok = false;
-  } else if (output == PresentOutput::kSdrPaperWhite && swap_chain_.output() != output) {
+  } else if (UsesSdrTransport(output) && swap_chain_.output() != output) {
     AdoptSwapChain();
     hdr::SwitchDone(output, present_output_);
   }
@@ -2717,7 +2718,7 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
       swap_chain_lost_logged_ = true;
       swap_chain_retry_ = Clock::now();
       ok = false;
-    } else if (output == PresentOutput::kSdrPaperWhite && swap_chain_.output() != output) {
+    } else if (UsesSdrTransport(output) && swap_chain_.output() != output) {
       fg_.OnSwapChainChanged();
       AdoptSwapChain();
       hdr::SwitchDone(output, present_output_);
@@ -2751,7 +2752,7 @@ void Renderer::EndPresentTarget(plume::RenderCommandList& list, plume::RenderTex
   if (!swap_chain_.sdr_transport()) {
     return;
   }
-  // CHECK: on Windows Vulkan, validate the BGRA8 intermediate and the HDR10 target across a
+  // CHECK: on Windows Vulkan, validate the BGRA8 intermediate and the RGB10A2 target across a
   // resize and with the real/generated frame paths. Both draws run on the render queue.
   const plume::RenderTextureBarrier barriers[] = {
       {sdr_transport_image_.texture.get(), plume::RenderTextureLayout::SHADER_READ},
@@ -2759,7 +2760,7 @@ void Renderer::EndPresentTarget(plume::RenderCommandList& list, plume::RenderTex
   };
   list.barriers(plume::RenderBarrierStage::GRAPHICS, barriers, 2);
   list.setFramebuffer(framebuffer);
-  present_.DrawSdrTransport(list, sdr_transport_image_, sdr_transport_white_);
+  present_.DrawSdrTransport(list, sdr_transport_image_, swap_chain_.output(), sdr_transport_white_);
   list.setFramebuffer(nullptr);
 }
 
@@ -2951,6 +2952,7 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     args.hdr = swap_chain_.hdr();
     if (swap_chain_.sdr_transport()) {
       args.sdr_transport_image = &sdr_transport_image_;
+      args.sdr_transport_output = swap_chain_.output();
       args.sdr_transport_white = sdr_transport_white_;
     }
     dlssg_.Record(list, args);
