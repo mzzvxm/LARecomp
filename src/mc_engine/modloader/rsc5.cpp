@@ -4677,8 +4677,10 @@ bool BoneRestPose(const Rsc5Resource& body, uint32_t bone_index, float translati
     return true;
 }
 
-bool EnableManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestPart>& parts,
-                         std::string& error) {
+namespace {
+
+bool SetManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestPart>& parts,
+                      uint8_t value, std::string& error) {
     constexpr uint32_t kSlots = 55;
     auto u32 = [&](size_t at) -> uint32_t {
         return (uint32_t(data[at]) << 24) | (uint32_t(data[at + 1]) << 16) |
@@ -4707,14 +4709,27 @@ bool EnableManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestP
         const size_t record = table + 24 * static_cast<size_t>(part.slot);
         const uint32_t pointer = u32(record + 16);
         const size_t present = pointer & 0x0FFFFFFFu;
+        if (value == 0 && pointer == 0) continue;
         if (pointer == 0 || u16(record + 20) != 30 || present + 30 > data.size()) {
             std::snprintf(text, sizeof(text), "slot %d: no 30-byte presence array", part.slot);
             error = text;
             return false;
         }
-        data[present + 3 * part.index + part.lod] = 1;
+        data[present + 3 * part.index + part.lod] = value;
     }
     return true;
+}
+
+}  // namespace
+
+bool EnableManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestPart>& parts,
+                         std::string& error) {
+    return SetManifestParts(data, parts, 1, error);
+}
+
+bool DisableManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestPart>& parts,
+                          std::string& error) {
+    return SetManifestParts(data, parts, 0, error);
 }
 
 bool ShiftDriverPack(Rsc5Resource& pack, const float delta[3], std::string& error,
