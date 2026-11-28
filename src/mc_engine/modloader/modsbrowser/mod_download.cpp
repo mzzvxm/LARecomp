@@ -1,4 +1,5 @@
 #include "mod_download.h"
+#include "mod_path_rules.h"
 #include "settings/immortal.h"
 
 #include "mc_engine/modloader/modloader.h"
@@ -14,6 +15,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <thread>
 
 #include <rex/platform/file.h>
@@ -62,37 +64,6 @@ std::string Utf8(const fs::path& p) {
 fs::path FromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 fs::path ModelsDir() { return mc::modloader::ModRootDir(rex::platform::GetExecutableFolder()); }
-
-bool ValidModName(const std::string& n) {
-    if (n.empty() || n.size() > 64 || n[0] == '.') return false;
-    for (char c : n)
-        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.')) return false;
-    return true;
-}
-
-// A server-supplied path must stay inside its mod folder and must not be
-// something Windows would run.
-bool ValidModPath(const std::string& p) {
-    if (p.empty() || p.size() > 400 || p[0] == '/') return false;
-    if (p.find_first_of("\\:") != std::string::npos) return false;
-    size_t start = 0;
-    while (start <= p.size()) {
-        size_t slash = p.find('/', start);
-        if (slash == std::string::npos) slash = p.size();
-        const std::string seg = p.substr(start, slash - start);
-        if (seg.empty() || seg[0] == '.') return false;
-        for (unsigned char c : seg)
-            if (c < 0x20) return false;
-        start = slash + 1;
-    }
-    std::string ext = fs::path(p).extension().string();
-    for (char& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
-    static const char* kBlocked[] = {".exe", ".dll", ".bat", ".cmd", ".com", ".ps1",
-                                     ".vbs", ".js",  ".msi", ".scr", ".lnk", ".sh"};
-    for (const char* b : kBlocked)
-        if (ext == b) return false;
-    return true;
-}
 
 fs::path LocalPath(const fs::path& root, const std::string& rel) {
     fs::path out = root;
@@ -393,7 +364,10 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
                  &length, &check.error))
         return check;
 
+    // Keyed without letter case: on Windows two names that differ only in case are
+    // one folder, and two paths one file.
     std::map<std::string, size_t> index;
+    std::set<std::string> taken_paths;
     uint64_t total = 0;
     size_t pos = 0;
     while (pos < text.size()) {
@@ -409,15 +383,17 @@ ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_
         }
         pos = nl + 1;
         if (f.size() == 5 && f[0] == "mod") {
-            if (!ValidModName(f[1]) || index.count(f[1]) || int(check.mods.size()) >= kMaxMods) continue;
+            if (!ValidModName(f[1]) || index.count(FoldAscii(f[1])) || int(check.mods.size()) >= kMaxMods)
+                continue;
             ServerMod m;
             m.name = f[1];
             m.required = f[2] == "1";
-            index[m.name] = check.mods.size();
+            index[FoldAscii(m.name)] = check.mods.size();
             check.mods.push_back(std::move(m));
         } else if (f.size() == 5 && f[0] == "file") {
-            auto it = index.find(f[1]);
-            if (it == index.end() || !ValidModPath(f[2])) {
+            auto it = index.find(FoldAscii(f[1]));
+            if (it == index.end() || !ValidModPath(f[2]) ||
+                !taken_paths.insert(it->first + "/" + FoldAscii(f[2])).second) {
                 LARECOMP_APP_WARN("[browser] server mod file rejected: {}/{}", f[1], f[2]);
                 continue;
             }
