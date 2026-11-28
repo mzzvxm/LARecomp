@@ -2,6 +2,7 @@
 
 #include "imgui_theme.h"
 #include "overlay_support.h"
+#include "settings/immortal.h"
 #include "settings/larecomp_settings.h"
 
 #include <imgui.h>
@@ -46,7 +47,7 @@ struct RefusedFile {
 };
 
 std::mutex g_mutex;
-std::vector<RefusedFile> g_pending;  // under g_mutex
+std::vector<RefusedFile>& g_pending = larecomp::Leak<std::vector<RefusedFile>>();  // under g_mutex
 std::atomic<bool> g_has_pending{false};
 
 class ModFileToastDialog final : public PanelDialog {
