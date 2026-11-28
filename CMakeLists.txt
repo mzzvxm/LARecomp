@@ -499,6 +499,11 @@ add_executable(larecomp_hud_track_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/hud_track_test.cpp
     src/mc_engine/cinematic/hud_track.cpp)
 target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cinematic)
+# The rules for a mod name or file path a server sends (src/mc_engine/modloader/modsbrowser/mod_path_rules.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_mod_path_rules_test, then run <build dir>/larecomp_mod_path_rules_test (exit 0 = passed).
+add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/modsbrowser/mod_path_rules_test.cpp)
+target_include_directories(larecomp_mod_path_rules_test PRIVATE src/mc_engine/modloader/modsbrowser)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
