@@ -41,6 +41,8 @@
 #include "os/file_replace.h"
 #include "gltf.h"
 #include "objmesh.h"
+#include "picture_dict.h"
+#include "mc_engine/ui/mod_file_toast.h"
 #include "rim_names.h"
 #include "rpf3.h"
 #include "rsc5.h"
@@ -5116,6 +5118,39 @@ void Init() {
         // rather than an error.
         uint32_t flag = static_cast<uint32_t>(bytes.size());
         uint32_t resource_type = 0;
+
+        // Checked on the file as the mod ships it, behind the LARC wrapper if it
+        // has one. A faulty picture is left out: the log and a pop-up say why,
+        // and its path stays free for the game's own copy or a later mod's.
+        {
+            const size_t skip = bytes.size() > kRsc5HeaderSize &&
+                                        LoadBE32(bytes.data()) == kLarcMagic
+                                    ? kRsc5HeaderSize
+                                    : 0;
+            PictureProblem problem;
+            if (FindPictureProblem(file.archive_path, bytes.data() + skip, bytes.size() - skip,
+                                   problem)) {
+                const bool broken = problem.fault == PictureFault::kBadTextureObject;
+                if (broken) {
+                    LARECOMP_APP_ERROR("[mods] {}/files/{}: REFUSED, broken picture file: the "
+                                       "texture object holds {:#010x} where the block map "
+                                       "pointer goes (0 in the game's own files), and loading "
+                                       "it would crash the game",
+                                       file.mod_name, file.archive_path, problem.value);
+                } else {
+                    LARECOMP_APP_ERROR("[mods] {}/files/{}: REFUSED, wrong texture name inside "
+                                       "the picture dictionary: it holds \"{}\" and the game "
+                                       "looks up \"{}\" (renaming the .xtd is not enough)",
+                                       file.mod_name, file.archive_path, problem.carried,
+                                       problem.expected);
+                }
+                mcla::ui::ReportRefusedModFile(
+                    file.mod_name, file.archive_path,
+                    broken ? "Broken texture data: it would crash the game"
+                           : "Wrong texture name inside the file");
+                continue;
+            }
+        }
 
         if (bytes.size() > kRsc5HeaderSize && LoadBE32(bytes.data()) == kLarcMagic) {
             resource_type = LoadBE32(bytes.data() + 4);

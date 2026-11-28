@@ -328,6 +328,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/aes256.cpp
     src/mc_engine/modloader/rpf3.cpp
     src/mc_engine/modloader/xcompress.cpp
+    src/mc_engine/modloader/picture_dict.cpp
     src/mc_engine/modloader/lzx_encode.cpp
     src/mc_engine/modloader/objmesh.cpp
     src/mc_engine/modloader/gltf.cpp
@@ -475,6 +476,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/ui/imgui_theme.cpp
     src/mc_engine/ui/debug_overlay.cpp
     src/mc_engine/ui/controller_toast.cpp
+    src/mc_engine/ui/mod_file_toast.cpp
     src/mc_engine/ui/pad_vendor.cpp
     src/mc_engine/core/restart.cpp
     src/mc_engine/ui/gamepad.cpp
