@@ -512,6 +512,11 @@ void CallPathFunction(Twin t, PPCContext& ctx, uint8_t* base, PPCFunc* original,
     }
 }
 #endif  // RL_HAS_TWIN
+#if !RL_HAS_TWIN
+// Without the generated twin header (no Python 3.10 when CMake ran: the header is optional) there are no twins to summarize. The report line
+// calls this either way, so the fallback build needs the empty version to link.
+std::string TwinSummary() { return {}; }
+#endif
 
 // ---------------------------------------------------------------------------------------------- recorder
 
