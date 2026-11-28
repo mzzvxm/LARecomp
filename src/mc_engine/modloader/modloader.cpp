@@ -3694,6 +3694,13 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
     }
 
     const std::map<uint32_t, std::string> donor_names = CarFolderNames(donor);
+    for (const std::string& slot_name : plan.silenced) {
+        int slot = 0, index = 0;
+        if (!SplitPartName(slot_name, slot, index)) {
+            LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: silence: {} is not a part name",
+                               vehicle.mod_name, car, slot_name);
+        }
+    }
     if (!plan.tune_overrides.empty() && !plan.rename_tune) {
         LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {} tune.<field> line(s) ignored -- only a "
                            "renamed tune is rewritten, add `tune = rename`",
@@ -3750,7 +3757,17 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                 }
             }
         }
-        const bool is_manifest = !new_parts.empty();
+        // An extended car keeps its name, so the game's own archive still holds a
+        // file left out here. Its manifest is what hides a silenced part.
+        std::vector<ManifestPart> off_parts;
+        if (plan.extend && !name.empty() && name == donor + ".xspm") {
+            for (const std::string& slot_name : plan.silenced) {
+                int slot = 0, index = 0;
+                if (!SplitPartName(slot_name, slot, index)) continue;  // reported above
+                for (int lod = 0; lod < 3; ++lod) off_parts.push_back(ManifestPart{slot, index, lod});
+            }
+        }
+        const bool is_manifest = !new_parts.empty() || !off_parts.empty();
         // A slot the mod ships empty: the manifest still promises it, so the
         // resource has to load, and it simply draws nothing.
         bool silence = false;
@@ -3766,7 +3783,8 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
             target = car + target.substr(donor.size());
         }
 
-        // A part the mod does not want is left out of the archive entirely.
+        // A part the mod does not want is left out of the archive entirely. On an
+        // extended car that alone hides nothing; see off_parts above.
         //
         // Two ways of shipping it empty were tried first and both brought the
         // loader down on "Invalid fixup, address is neither virtual nor
@@ -3782,8 +3800,13 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
         // path unconditionally -- sub_82130008 is a stub returning one, not a
         // test -- so a part that is not there simply leaves a null pointer.
         if (silence) {
-            LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} left out, the mod ships its own",
-                              vehicle.mod_name, car, target);
+            if (plan.extend) {
+                LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} switched off in {}.xspm (silence)",
+                                  vehicle.mod_name, car, target, car);
+            } else {
+                LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} left out (silence)",
+                                  vehicle.mod_name, car, target);
+            }
             continue;
         }
 
@@ -3848,7 +3871,10 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
             }
 
             if (is_manifest) {
-                if (!EnableManifestParts(resource.data, new_parts, error)) {
+                if ((!new_parts.empty() &&
+                     !EnableManifestParts(resource.data, new_parts, error)) ||
+                    (!off_parts.empty() &&
+                     !DisableManifestParts(resource.data, off_parts, error))) {
                     LARECOMP_APP_ERROR("[mods] {}/vehicles/{}: {}: {}", vehicle.mod_name, car,
                                        target, error);
                     continue;
@@ -3860,8 +3886,10 @@ size_t BuildDonorCar(const VehicleMod& vehicle, const VehiclePlan& plan, Mesh me
                                        target, error);
                     continue;
                 }
-                LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} lists {} new part file(s)",
-                                  vehicle.mod_name, car, target, new_parts.size());
+                LARECOMP_APP_INFO("[mods] {}/vehicles/{}: {} lists {} new part file(s) and "
+                                  "switches off {} part(s)",
+                                  vehicle.mod_name, car, target, new_parts.size(),
+                                  off_parts.size() / 3);
                 ship(std::move(file), flag, resource.type);
                 ++written;
                 continue;
@@ -5152,6 +5180,26 @@ void Init() {
             }
         }
 
+        // A compressed resource that goes in as it is gets the one check the game
+        // stops on. A refused file is left out and the game keeps its own copy.
+        const auto check_marker = [&]() -> bool {
+            uint32_t marker = 0;
+            std::string marker_error;
+            const MarkerFix fix = FixXCompressMarker(bytes, flag, marker, marker_error);
+            if (fix == MarkerFix::kRefused) {
+                LARECOMP_APP_ERROR("[mods] {}/files/{}: compressed resource with XCompress "
+                                   "marker {:#010x} left out: {}",
+                                   file.mod_name, file.archive_path, marker, marker_error);
+                return false;
+            }
+            if (fix == MarkerFix::kRepaired) {
+                LARECOMP_APP_INFO("[mods] {}/files/{}: XCompress marker {:#010x} rewritten "
+                                  "to 0x0ff512ef (the stream decompresses whole)",
+                                  file.mod_name, file.archive_path, marker);
+            }
+            return true;
+        };
+
         if (bytes.size() > kRsc5HeaderSize && LoadBE32(bytes.data()) == kLarcMagic) {
             resource_type = LoadBE32(bytes.data() + 4);
             flag = LoadBE32(bytes.data() + 8);
@@ -5172,6 +5220,22 @@ void Init() {
                                    "instead and they will be packed",
                                    file.mod_name, file.archive_path, flag);
                 continue;
+            }
+            if ((flag & 0xC0000000u) == 0xC0000000u) {
+                if (bytes.size() <= 20 || LoadBE32(bytes.data()) != kRsc5Magic) {
+                    LARECOMP_APP_ERROR("[mods] {}/files/{}: the LARC file holds a compressed "
+                                       "resource without its RSC5 header -- left out",
+                                       file.mod_name, file.archive_path);
+                    continue;
+                }
+                if (!check_marker()) continue;
+            }
+            // A plain file has no type: the archive keeps that field for the
+            // low bits of the file's offset.
+            if ((flag & 0x80000000u) == 0 && resource_type != 0) {
+                LARECOMP_APP_INFO("[mods] {}/files/{}: LARC type {} ignored on a plain file",
+                                  file.mod_name, file.archive_path, resource_type);
+                resource_type = 0;
             }
         } else if (bytes.size() > kRsc5HeaderSize && LoadBE32(bytes.data()) == kRsc5Magic) {
             resource_type = LoadBE32(bytes.data() + 4);
@@ -5206,22 +5270,7 @@ void Init() {
                 }
                 bytes = std::move(packed);
             } else {
-                // Shipped as it is, so check the one thing the game stops on. A
-                // refused file is left out and the game keeps its own copy.
-                uint32_t marker = 0;
-                std::string marker_error;
-                const MarkerFix fix = FixXCompressMarker(bytes, flag, marker, marker_error);
-                if (fix == MarkerFix::kRefused) {
-                    LARECOMP_APP_ERROR("[mods] {}/files/{}: compressed resource with XCompress "
-                                       "marker {:#010x} left out: {}",
-                                       file.mod_name, file.archive_path, marker, marker_error);
-                    continue;
-                }
-                if (fix == MarkerFix::kRepaired) {
-                    LARECOMP_APP_INFO("[mods] {}/files/{}: XCompress marker {:#010x} rewritten "
-                                      "to 0x0ff512ef (the stream decompresses whole)",
-                                      file.mod_name, file.archive_path, marker);
-                }
+                if (!check_marker()) continue;
             }
         }
 

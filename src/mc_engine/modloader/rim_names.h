@@ -5,8 +5,9 @@
 // the only name in it is the root -- and unlike a character, a wheel name has no
 // pattern worth probing: they are brand and model, "whl_am_bbs_lm",
 // "whld_stk_mbz_clk63amg_08". So the names are kept here, read off the retail
-// xarchive_cache.rpf. Each is checked against the archive before it is built, so
-// an entry that is wrong or missing in another build costs nothing.
+// xarchive_cache.rpf: all 176 folders of its resources/rims/, checked by hash.
+// Each is checked against the archive before it is built, so an entry that is
+// wrong or missing in another build costs nothing.
 #pragma once
 
 namespace mc::modloader {
@@ -148,6 +149,7 @@ inline constexpr const char* const kRimAssets[] = {
     "whl_stk_mzd_rx8_06",
     "whl_stk_nsn_240sx_98",
     "whl_stk_nsn_350z_06",
+    "whl_stk_nsn_gtr_08",
     "whl_stk_nsn_skyline_99",
     "whl_stk_pon_solstice_06",
     "whl_stk_pon_transam_79",
