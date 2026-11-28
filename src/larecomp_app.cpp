@@ -92,6 +92,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "mc_engine/core/threading.h"
 #include "mc_engine/ui/achievements.h"
 #include "mc_engine/ui/controller_toast.h"
+#include "mc_engine/ui/mod_file_toast.h"
 #include "mc_engine/ui/debug_overlay.h"
 #include "mc_engine/ui/director_panel.h"
 #include "mc_engine/ui/imgui_theme.h"
@@ -1166,6 +1167,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   LARECOMP_Discord_Init();
   InitPauseMenuHooks();
   larecomp::StartOnlineToast(GetUI());
+  mcla::ui::StartModFileToasts(GetUI());  // after the boot build: the mod files it refused
   larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
   InitMapMouse();
