@@ -82,6 +82,7 @@ StringDumper::StringDumper(std::filesystem::path strings_dir)
 }
 
 void StringDumper::Rescan() {
+  std::unique_lock replace_lock(replace_mutex_);
   replacements_.clear();
   std::error_code ec;
   if (!std::filesystem::exists(replace_dir(), ec)) {
@@ -159,23 +160,16 @@ void StringDumper::DumpString(std::string_view context, std::string_view origina
     return;
   }
   const uint64_t id = HashString(context, original);
-  bool should_flush = false;
-  {
-    std::lock_guard lock(mutex_);
-    if (pending_dumps_.contains(id) || flushed_hashes_.contains(id)) {
-      return;
-    }
-    Entry entry;
-    entry.id = id;
-    entry.context = std::string(context);
-    entry.original = std::string(original);
-    entry.guest_address = guest_address;
-    pending_dumps_.emplace(id, std::move(entry));
-    should_flush = pending_dumps_.size() >= kAutoFlushThreshold;
+  std::lock_guard lock(mutex_);
+  if (pending_dumps_.contains(id) || flushed_hashes_.contains(id)) {
+    return;
   }
-  if (should_flush) {
-    FlushDump();
-  }
+  Entry entry;
+  entry.id = id;
+  entry.context = std::string(context);
+  entry.original = std::string(original);
+  entry.guest_address = guest_address;
+  pending_dumps_.emplace(id, std::move(entry));
 }
 
 void StringDumper::FlushDump() {
@@ -266,6 +260,7 @@ void StringDumper::FlushDump() {
 }
 
 std::string StringDumper::FindReplacement(uint64_t string_id) const {
+  std::shared_lock lock(replace_mutex_);
   auto it = replacements_.find(string_id);
   return it != replacements_.end() ? it->second : std::string();
 }

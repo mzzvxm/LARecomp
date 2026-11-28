@@ -504,6 +504,11 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/modsbrowser/mod_path_rules_test.cpp)
 target_include_directories(larecomp_mod_path_rules_test PRIVATE src/mc_engine/modloader/modsbrowser)
+# The rules of the string table bridge (src/mc_engine/menus/string_table_rules.h: the guest maps, which replacements are safe) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_string_table_rules_test, then run <build dir>/larecomp_string_table_rules_test (exit 0 = passed).
+add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/menus/string_table_rules_test.cpp)
+target_include_directories(larecomp_string_table_rules_test PRIVATE src/mc_engine/menus)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
