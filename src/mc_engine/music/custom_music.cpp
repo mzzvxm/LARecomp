@@ -525,14 +525,17 @@ void WriteManifestTemplate(const fs::path& folder) {
 # WHAT IS SUPPORTED
 #
 # * MPEG-1 Layer III (plain .mp3) only. The frames are copied into the bank
-#   untouched and decoded at runtime, so there is no re-encode and no quality
-#   loss -- but a format the runtime cannot decode cannot be carried this way.
+#   and decoded at runtime, so there is no re-encode and no quality loss; the
+#   bank's copy has its gain lowered by 3 dB, your file is not changed. A format
+#   the runtime cannot decode cannot be carried this way.
 #   Anything else in this folder is ignored here and picked up by the old host
 #   player instead, which plays it over the game rather than through the radio.
 #
 # * Track length is capped by the game's wave slot, not by us: roughly 5 minutes
-#   at 128 kbps, or 2.5 minutes at 320 kbps. A track that does not fit is
-#   skipped with a line in debug_la.txt saying how much of it would have fit.
+#   at 128 kbps, or 2.5 minutes at 320 kbps, with the game's own budget; when the
+#   audio pool has room the budget is raised and longer tracks fit. A track that
+#   does not fit is skipped with a [music] line in the log saying how much of it
+#   would have fit.
 #
 # * Two tracks cannot share a bank name. If two files reduce to the same one,
 #   the second is skipped -- give it its own `bank` above.
