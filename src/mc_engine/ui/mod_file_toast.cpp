@@ -183,7 +183,12 @@ bool g_started = false;
 
 void ReportRefusedModFile(std::string mod, std::string archive_path, std::string problem) {
   // The garage pictures all share one long folder; what is under it names the file.
-  if (archive_path.size() > kPicturePrefix.size() && archive_path.starts_with(kPicturePrefix)) {
+  std::string start = archive_path.substr(0, kPicturePrefix.size());
+  for (char& c : start) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    else if (c == '\\') c = '/';
+  }
+  if (archive_path.size() > kPicturePrefix.size() && start == kPicturePrefix) {
     archive_path.erase(0, kPicturePrefix.size());
   }
   {

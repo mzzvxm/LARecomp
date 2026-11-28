@@ -406,11 +406,14 @@ struct MeshOffset {
     std::vector<BandSample> extra_bands;
     // Lamp indices stated by region, applied over nearest_band.
     //
-    // The index is a lamp TYPE -- the game's own table (0x827E9814, one
-    // pointer per index): 0 brake light, 1 taillight, 2 turn signal,
-    // 3 headlight, 4 high beam, 5 side marker, 6 reverse light, 7 interior
-    // light, 8 fog light, 9 red / 10 amber / 11 clear reflector, 12 third
-    // brakelight, 13 red / 14 blue coplight, 15..18 turn signal FL/FR/BL/BR.
+    // The index is a lamp TYPE. The executable holds a name per index in a table
+    // at 0x827E9818: 0 brake light, 1 taillight, 2 turn signal, 3 headlight,
+    // 4 high beam, 5 side marker, 6 reverse light, 7 interior light, 8 fog
+    // light, 9 red / 10 amber / 11 clear reflector, 12 third brakelight, 13 red /
+    // 14 blue coplight, 15..18 turn signal FL/FR/BL/BR. No code that reads that
+    // table has been found; its order matches the indices measured on the
+    // shipped cars (the police Caprice: front 2 and 3, rear 0 and 6, bar 13 and
+    // 14).
     // Nearest-shipped-lamp cannot give a type the donor never put there: the
     // Impala's headlight0 carries 2 (turn signal) and 3 (headlight) only, so
     // half of the BMW's four round lamps came out amber and none was a high
@@ -700,6 +703,13 @@ struct ManifestPart {
 };
 bool EnableManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestPart>& parts,
                          std::string& error);
+
+// Switches parts off: sub_823723C8 opens `<slot><i>_lod_<l>` only where the
+// presence byte is not 0, so a part switched off is not loaded even when an
+// archive holds its file. A slot with no presence array has nothing to switch
+// off and is passed over.
+bool DisableManifestParts(std::vector<uint8_t>& data, const std::vector<ManifestPart>& parts,
+                          std::string& error);
 
 // A dial the game turns by playing one of the body drawable's own clips.
 //
