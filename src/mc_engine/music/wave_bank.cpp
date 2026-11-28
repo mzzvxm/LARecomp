@@ -60,9 +60,8 @@ struct Mp3Frame {
     uint32_t length = 0;
 };
 
-// Layer III, any MPEG version. The frames are handed to the runtime untouched
-// and decoded by ffmpeg there, which takes MPEG-1, MPEG-2 and MPEG-2.5 alike --
-// so the only thing refused here is what is not Layer III at all.
+// Layer III, any MPEG version: MPEG-2 and 2.5 are read so that BuildMp3Bank can
+// name what it refuses. Only MPEG-1 at 32, 44.1 or 48 kHz goes into a bank.
 //
 // MPEG-2 and 2.5 halve everything: 576 samples per frame instead of 1152, their
 // own bitrate table, and their own sample rates.
