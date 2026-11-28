@@ -40,10 +40,13 @@
 //              next}; entry+8 is the text, UTF-8 (sub_825F2200 narrows the .strtbl's
 //              UTF-16 with sub_821E4958). Rebuilt by every language switch
 //              (sub_82218A38) and when downloaded content brings a table of its own.
-//     mgr+16   the display cache, 132-byte buffers. sub_82218268 refreshes a cached
-//              buffer from mgr+4 on every lookup of a key the loaded table has
-//              (sub_822180B0), so a key that exists is changed at mgr+4, not here --
-//              and the refresh copies with no bound: the text must fit 127 bytes.
+//     mgr+16   the display cache {node** buckets, u16 count}, node {hash, buffer, next}.
+//              A key the loaded table lacks gets a 132-byte buffer (sub_82217CA0); a
+//              table text with <D> tags gets one sized to its expansion at every
+//              language load (sub_822184E8). sub_82218268 refreshes a cached buffer
+//              from mgr+4 on every lookup of a key the loaded table has
+//              (sub_822180B0), so such a key is changed at mgr+4, not here -- and the
+//              refresh does not look at the buffer's size.
 //     mgr+0x1C the language index (en es fr de it pt = 0..5).
 //
 // So: the four keys' entries point at text of ours (a fresh guest allocation each time,

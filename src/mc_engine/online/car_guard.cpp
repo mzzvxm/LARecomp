@@ -174,10 +174,12 @@ constexpr char kDialogKey[] = "msg_ol_unsupportedgamerchars";
 // The string manager (*0x8286D7FC). A lookup (sub_82218268) hands back the
 // table entry's text itself (entry+8), however long, unless the key also has a
 // buffer in the display cache at +16 (an atMap {node** buckets, u16 count},
-// node {hash, char* buffer, next}): the cache only gets keys that were missing
-// from the table when asked for (sub_82217CA0), and its buffers are 132 bytes
-// that the refresh (sub_822180B0) fills with no bound. So the notice may be as
-// long as it likes while the key has no cache buffer, and 127 bytes when it has.
+// node {hash, char* buffer, next}). A key the table lacked when asked for has a
+// 132-byte one (sub_82217CA0), a table text with <D> tags one sized to its
+// expansion (sub_822184E8); the refresh (sub_822180B0) fills it without looking
+// at its size. The notice keys have no <D> tags, so a cache buffer of theirs can
+// only be a 132-byte one: the notice may be as long as it likes while the key
+// has none, and 127 bytes when it has.
 constexpr uint32_t kStringTableMgr = 0x8286D7FC;
 constexpr uint32_t kMgrTable = 4;
 constexpr uint32_t kMgrCache = 16;

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -32,8 +33,6 @@ namespace mc::strings {
 
 class StringDumper {
  public:
-  static constexpr size_t kAutoFlushThreshold = 64;
-
   explicit StringDumper(std::filesystem::path strings_dir);
 
   StringDumper(const StringDumper&) = delete;
@@ -42,7 +41,8 @@ class StringDumper {
   // Rebuilds the hash -> replacement index from replace/*.toml.
   void Rescan();
 
-  // Records a string seen in the game. Thread-safe.
+  // Records a string seen in the game, for the next FlushDump. Thread-safe; it
+  // writes no file, so the game's thread may call it.
   void DumpString(std::string_view context, std::string_view original,
                   uint32_t guest_address = 0);
 
@@ -71,6 +71,7 @@ class StringDumper {
   static std::string EscapeToml(std::string_view input);
 
   std::filesystem::path strings_dir_;
+  mutable std::shared_mutex replace_mutex_;  // replacements_
   std::unordered_map<uint64_t, std::string> replacements_;
 
   mutable std::mutex mutex_;
