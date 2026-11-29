@@ -279,7 +279,7 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", kPPCImageConfig) {
   // CHECK (L3): LARecomp's own spdlog console/file sink (spdlog_console.cpp) is the SDK's rex::Logger now
   // (ILogger::AddSink, log.* settings); InitLarecompLogging has to become an AddSink in OnInit.
   InitLarecompLogging();
-  LARECOMP_APP_INFO("LA Recompiled - @by mzzvxm");
+  LARECOMP_APP_INFO("LA Recompiled - LARecomp Team");
   LARECOMP_APP_INFO("[cpu] built for {}; CPU: {}", larecomp::cpu::BuiltLevel(), larecomp::cpu::DescribeFeatures());
   LARECOMP_APP_INFO("[marker] {}", larecomp::marker::Describe());
   if (!dropped_appimage_variables.empty()) {
@@ -1049,7 +1049,7 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   title_ = &title;
   mcla::ui::SetAchievementManager(&title.GetAchievementManager());  // the F7 list
   g_guest_mem = title.GetMembase().GetBase();
-  LARECOMP_APP_INFO("by @mzzvxm. base memory: 0x{:016X}", reinterpret_cast<std::uintptr_t>(g_guest_mem));
+  LARECOMP_APP_INFO("base memory: 0x{:016X}", reinterpret_cast<std::uintptr_t>(g_guest_mem));
   // Linux: the second half of the crash logger goes in HERE and not in OnInit. The SDK puts its own SIGSEGV callback (the guest write
   // watches the GPU caches rely on, the register blocks) on rex::platform::ExceptionHandler's list while TitleRuntime::Load makes the
   // guest memory, and the list is called in the order it was filled: the logger's callback, which treats every fault it sees as a crash,
