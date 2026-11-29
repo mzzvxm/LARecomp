@@ -66,16 +66,17 @@ class GarageSettings final : public rex::SettingOwner {
 
 };
 
-inline GarageSettings& g_garage = larecomp::Leak<GarageSettings>();
+inline larecomp::StaticImmortal<GarageSettings> g_garage_storage;
+inline constexpr GarageSettings& g_garage = g_garage_storage.value;
 
-inline auto& capture_vinyl_shapes = g_garage.capture_vinyl_shapes;
-inline auto& dump_vinyl_shapes = g_garage.dump_vinyl_shapes;
-inline auto& export_vinyl = g_garage.export_vinyl;
-inline auto& extra_vinyl_layers = g_garage.extra_vinyl_layers;
-inline auto& import_vinyl = g_garage.import_vinyl;
-inline auto& mod_bodykits = g_garage.mod_bodykits;
-inline auto& vinyl_auto_readback = g_garage.vinyl_auto_readback;
-inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;
-inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
+constinit inline auto& capture_vinyl_shapes = g_garage.capture_vinyl_shapes;
+constinit inline auto& dump_vinyl_shapes = g_garage.dump_vinyl_shapes;
+constinit inline auto& export_vinyl = g_garage.export_vinyl;
+constinit inline auto& extra_vinyl_layers = g_garage.extra_vinyl_layers;
+constinit inline auto& import_vinyl = g_garage.import_vinyl;
+constinit inline auto& mod_bodykits = g_garage.mod_bodykits;
+constinit inline auto& vinyl_auto_readback = g_garage.vinyl_auto_readback;
+constinit inline auto& vinyl_layers_per_frame = g_garage.vinyl_layers_per_frame;
+constinit inline auto& vinyl_shape_prefetch = g_garage.vinyl_shape_prefetch;
 
 }  // namespace larecomp::settings

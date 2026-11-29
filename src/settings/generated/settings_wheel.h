@@ -116,32 +116,33 @@ class WheelSettings final : public rex::SettingOwner {
 
 };
 
-inline WheelSettings& g_wheel = larecomp::Leak<WheelSettings>();
+inline larecomp::StaticImmortal<WheelSettings> g_wheel_storage;
+inline constexpr WheelSettings& g_wheel = g_wheel_storage.value;
 
-inline auto& wheel_auto_setup = g_wheel.wheel_auto_setup;
-inline auto& wheel_cancel_game_deadzone = g_wheel.wheel_cancel_game_deadzone;
-inline auto& wheel_device = g_wheel.wheel_device;
-inline auto& wheel_device_range = g_wheel.wheel_device_range;
-inline auto& wheel_fake = g_wheel.wheel_fake;
-inline auto& wheel_ffb = g_wheel.wheel_ffb;
-inline auto& wheel_ffb_autocenter = g_wheel.wheel_ffb_autocenter;
-inline auto& wheel_ffb_boost = g_wheel.wheel_ffb_boost;
-inline auto& wheel_ffb_centering = g_wheel.wheel_ffb_centering;
-inline auto& wheel_ffb_log = g_wheel.wheel_ffb_log;
-inline auto& wheel_ffb_panic = g_wheel.wheel_ffb_panic;
-inline auto& wheel_ffb_rearm = g_wheel.wheel_ffb_rearm;
-inline auto& wheel_ffb_selftest = g_wheel.wheel_ffb_selftest;
-inline auto& wheel_ffb_sign = g_wheel.wheel_ffb_sign;
-inline auto& wheel_ffb_strength = g_wheel.wheel_ffb_strength;
-inline auto& wheel_ffb_trace = g_wheel.wheel_ffb_trace;
-inline auto& wheel_ffb_watchdog_ms = g_wheel.wheel_ffb_watchdog_ms;
-inline auto& wheel_game_range = g_wheel.wheel_game_range;
-inline auto& wheel_learn = g_wheel.wheel_learn;
-inline auto& wheel_mode = g_wheel.wheel_mode;
-inline auto& wheel_pedal_autorange = g_wheel.wheel_pedal_autorange;
-inline auto& wheel_steer_deadzone = g_wheel.wheel_steer_deadzone;
-inline auto& wheel_steer_gamma = g_wheel.wheel_steer_gamma;
-inline auto& wheel_trace = g_wheel.wheel_trace;
-inline auto& wheel_virtual = g_wheel.wheel_virtual;
+constinit inline auto& wheel_auto_setup = g_wheel.wheel_auto_setup;
+constinit inline auto& wheel_cancel_game_deadzone = g_wheel.wheel_cancel_game_deadzone;
+constinit inline auto& wheel_device = g_wheel.wheel_device;
+constinit inline auto& wheel_device_range = g_wheel.wheel_device_range;
+constinit inline auto& wheel_fake = g_wheel.wheel_fake;
+constinit inline auto& wheel_ffb = g_wheel.wheel_ffb;
+constinit inline auto& wheel_ffb_autocenter = g_wheel.wheel_ffb_autocenter;
+constinit inline auto& wheel_ffb_boost = g_wheel.wheel_ffb_boost;
+constinit inline auto& wheel_ffb_centering = g_wheel.wheel_ffb_centering;
+constinit inline auto& wheel_ffb_log = g_wheel.wheel_ffb_log;
+constinit inline auto& wheel_ffb_panic = g_wheel.wheel_ffb_panic;
+constinit inline auto& wheel_ffb_rearm = g_wheel.wheel_ffb_rearm;
+constinit inline auto& wheel_ffb_selftest = g_wheel.wheel_ffb_selftest;
+constinit inline auto& wheel_ffb_sign = g_wheel.wheel_ffb_sign;
+constinit inline auto& wheel_ffb_strength = g_wheel.wheel_ffb_strength;
+constinit inline auto& wheel_ffb_trace = g_wheel.wheel_ffb_trace;
+constinit inline auto& wheel_ffb_watchdog_ms = g_wheel.wheel_ffb_watchdog_ms;
+constinit inline auto& wheel_game_range = g_wheel.wheel_game_range;
+constinit inline auto& wheel_learn = g_wheel.wheel_learn;
+constinit inline auto& wheel_mode = g_wheel.wheel_mode;
+constinit inline auto& wheel_pedal_autorange = g_wheel.wheel_pedal_autorange;
+constinit inline auto& wheel_steer_deadzone = g_wheel.wheel_steer_deadzone;
+constinit inline auto& wheel_steer_gamma = g_wheel.wheel_steer_gamma;
+constinit inline auto& wheel_trace = g_wheel.wheel_trace;
+constinit inline auto& wheel_virtual = g_wheel.wheel_virtual;
 
 }  // namespace larecomp::settings

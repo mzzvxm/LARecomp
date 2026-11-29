@@ -83,13 +83,14 @@ class DiagSettings final : public rex::SettingOwner {
 
 };
 
-inline DiagSettings& g_diag = larecomp::Leak<DiagSettings>();
+inline larecomp::StaticImmortal<DiagSettings> g_diag_storage;
+inline constexpr DiagSettings& g_diag = g_diag_storage.value;
 
-inline auto& fxc_probe = g_diag.fxc_probe;
-inline auto& guest_profile = g_diag.guest_profile;
-inline auto& inflate_trace = g_diag.inflate_trace;
-inline auto& input_probe = g_diag.input_probe;
-inline auto& segment_trace = g_diag.segment_trace;
-inline auto& stream_trace = g_diag.stream_trace;
+constinit inline auto& fxc_probe = g_diag.fxc_probe;
+constinit inline auto& guest_profile = g_diag.guest_profile;
+constinit inline auto& inflate_trace = g_diag.inflate_trace;
+constinit inline auto& input_probe = g_diag.input_probe;
+constinit inline auto& segment_trace = g_diag.segment_trace;
+constinit inline auto& stream_trace = g_diag.stream_trace;
 
 }  // namespace larecomp::settings

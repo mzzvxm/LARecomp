@@ -51,14 +51,15 @@ class MenuCameraSettings final : public rex::SettingOwner {
 
 };
 
-inline MenuCameraSettings& g_menu_camera = larecomp::Leak<MenuCameraSettings>();
+inline larecomp::StaticImmortal<MenuCameraSettings> g_menu_camera_storage;
+inline constexpr MenuCameraSettings& g_menu_camera = g_menu_camera_storage.value;
 
-inline auto& menu_cam_custom = g_menu_camera.menu_cam_custom;
-inline auto& menu_cam_cycle = g_menu_camera.menu_cam_cycle;
-inline auto& menu_cam_diag = g_menu_camera.menu_cam_diag;
-inline auto& menu_cam_lock = g_menu_camera.menu_cam_lock;
-inline auto& menu_cam_only_custom = g_menu_camera.menu_cam_only_custom;
-inline auto& menu_cam_record = g_menu_camera.menu_cam_record;
-inline auto& menu_cam_slot = g_menu_camera.menu_cam_slot;
+constinit inline auto& menu_cam_custom = g_menu_camera.menu_cam_custom;
+constinit inline auto& menu_cam_cycle = g_menu_camera.menu_cam_cycle;
+constinit inline auto& menu_cam_diag = g_menu_camera.menu_cam_diag;
+constinit inline auto& menu_cam_lock = g_menu_camera.menu_cam_lock;
+constinit inline auto& menu_cam_only_custom = g_menu_camera.menu_cam_only_custom;
+constinit inline auto& menu_cam_record = g_menu_camera.menu_cam_record;
+constinit inline auto& menu_cam_slot = g_menu_camera.menu_cam_slot;
 
 }  // namespace larecomp::settings

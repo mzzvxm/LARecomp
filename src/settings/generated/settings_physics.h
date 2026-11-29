@@ -26,10 +26,11 @@ class PhysicsSettings final : public rex::SettingOwner {
 
 };
 
-inline PhysicsSettings& g_physics = larecomp::Leak<PhysicsSettings>();
+inline larecomp::StaticImmortal<PhysicsSettings> g_physics_storage;
+inline constexpr PhysicsSettings& g_physics = g_physics_storage.value;
 
-inline auto& smooth_bike_gyro = g_physics.smooth_bike_gyro;
-inline auto& smooth_chassis_depth = g_physics.smooth_chassis_depth;
-inline auto& smooth_vehicle_physics = g_physics.smooth_vehicle_physics;
+constinit inline auto& smooth_bike_gyro = g_physics.smooth_bike_gyro;
+constinit inline auto& smooth_chassis_depth = g_physics.smooth_chassis_depth;
+constinit inline auto& smooth_vehicle_physics = g_physics.smooth_vehicle_physics;
 
 }  // namespace larecomp::settings

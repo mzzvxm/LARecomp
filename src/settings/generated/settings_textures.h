@@ -23,9 +23,10 @@ class TexturesSettings final : public rex::SettingOwner {
 
 };
 
-inline TexturesSettings& g_textures = larecomp::Leak<TexturesSettings>();
+inline larecomp::StaticImmortal<TexturesSettings> g_textures_storage;
+inline constexpr TexturesSettings& g_textures = g_textures_storage.value;
 
-inline auto& texture_mods = g_textures.texture_mods;
-inline auto& texture_reload = g_textures.texture_reload;
+constinit inline auto& texture_mods = g_textures.texture_mods;
+constinit inline auto& texture_reload = g_textures.texture_reload;
 
 }  // namespace larecomp::settings

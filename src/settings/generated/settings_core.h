@@ -28,10 +28,11 @@ class CoreSettings final : public rex::SettingOwner {
 
 };
 
-inline CoreSettings& g_core = larecomp::Leak<CoreSettings>();
+inline larecomp::StaticImmortal<CoreSettings> g_core_storage;
+inline constexpr CoreSettings& g_core = g_core_storage.value;
 
-inline auto& mcla_controller_toast = g_core.mcla_controller_toast;
-inline auto& profile_auto_select = g_core.profile_auto_select;
-inline auto& skip_save_import = g_core.skip_save_import;
+constinit inline auto& mcla_controller_toast = g_core.mcla_controller_toast;
+constinit inline auto& profile_auto_select = g_core.profile_auto_select;
+constinit inline auto& skip_save_import = g_core.skip_save_import;
 
 }  // namespace larecomp::settings

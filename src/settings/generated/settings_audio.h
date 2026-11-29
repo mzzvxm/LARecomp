@@ -63,16 +63,17 @@ class AudioSettings final : public rex::SettingOwner {
 
 };
 
-inline AudioSettings& g_audio = larecomp::Leak<AudioSettings>();
+inline larecomp::StaticImmortal<AudioSettings> g_audio_storage;
+inline constexpr AudioSettings& g_audio = g_audio_storage.value;
 
-inline auto& audio_mixer_priority = g_audio.audio_mixer_priority;
-inline auto& custom_music = g_audio.custom_music;
-inline auto& custom_music_announce = g_audio.custom_music_announce;
-inline auto& custom_music_announce_seconds = g_audio.custom_music_announce_seconds;
-inline auto& custom_music_cue_gain_db = g_audio.custom_music_cue_gain_db;
-inline auto& custom_music_volume = g_audio.custom_music_volume;
-inline auto& mcla_audio_output = g_audio.mcla_audio_output;
-inline auto& music_bank_log = g_audio.music_bank_log;
-inline auto& music_list = g_audio.music_list;
+constinit inline auto& audio_mixer_priority = g_audio.audio_mixer_priority;
+constinit inline auto& custom_music = g_audio.custom_music;
+constinit inline auto& custom_music_announce = g_audio.custom_music_announce;
+constinit inline auto& custom_music_announce_seconds = g_audio.custom_music_announce_seconds;
+constinit inline auto& custom_music_cue_gain_db = g_audio.custom_music_cue_gain_db;
+constinit inline auto& custom_music_volume = g_audio.custom_music_volume;
+constinit inline auto& mcla_audio_output = g_audio.mcla_audio_output;
+constinit inline auto& music_bank_log = g_audio.music_bank_log;
+constinit inline auto& music_list = g_audio.music_list;
 
 }  // namespace larecomp::settings
