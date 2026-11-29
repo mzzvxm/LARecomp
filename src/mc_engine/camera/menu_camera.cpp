@@ -698,6 +698,7 @@ void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {
     const uint32_t sp = static_cast<uint32_t>(r1.u64);
     if (!base || !IsGuestAddr(sp)) {
         g_rendered_camera_rig.store(-1, std::memory_order_relaxed);
+        mc::final_camera::PublishPlayerCarView(nullptr, nullptr);
         return;
     }
 
@@ -709,6 +710,7 @@ void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {
         const uint8_t* base;
         uint32_t sp;
         uint32_t mode;
+        bool camera_replaced = false;
         ~PublishOnReturn() {
             mc::final_camera::Pose pose;
             for (uint32_t i = 0; i < 3; ++i) {
@@ -720,6 +722,7 @@ void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {
             pose.fov_degrees = ReadF32(base, sp + kSlotFov);
             pose.mode = mode;
             mc::final_camera::Publish(pose);
+            mc::final_camera::PublishPlayerCarView(base, camera_replaced ? pose.pos : nullptr);
         }
     } publish_on_return{base, sp, mode};
 
@@ -776,7 +779,11 @@ void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {
     }
 
     // The trailer toolkit's free camera takes precedence over the scene camera. Either can replace the game's final view.
-    if (mc::cinematic::FreecamApply(base, sp, mode) || mc::cinematic::CinematicCameraApply(base, sp, mode)) {
+    const auto freecam = mc::cinematic::FreecamApply(base, sp, mode);
+    const bool scene_camera = freecam == mc::cinematic::FreecamResult::kSkipped &&
+                              mc::cinematic::CinematicCameraApply(base, sp, mode);
+    if (freecam != mc::cinematic::FreecamResult::kSkipped || scene_camera) {
+        publish_on_return.camera_replaced = freecam == mc::cinematic::FreecamResult::kFlying || scene_camera;
         g_rendered_camera_rig.store(-1, std::memory_order_relaxed);
         return;
     }

@@ -455,13 +455,14 @@ static bool FreecamApplyImpl(uint8_t* base, uint32_t sp, uint32_t mode, bool* ga
     return true;
 }
 
-bool FreecamApply(uint8_t* base, uint32_t sp, uint32_t mode) {
+FreecamResult FreecamApply(uint8_t* base, uint32_t sp, uint32_t mode) {
     bool game_forced = false;
     const bool wrote = FreecamApplyImpl(base, sp, mode, &game_forced);
     if (base && director::Enabled()) {
         director::NoteCameraHook(base, sp, mode, wrote ? (game_forced ? director::CameraSource::kGameForced : director::CameraSource::kFreecam) : director::CameraSource::kNone);
     }
-    return wrote;
+    if (!wrote) return FreecamResult::kSkipped;
+    return game_forced ? FreecamResult::kGameForced : FreecamResult::kFlying;
 }
 
 void FreecamSetPose(const freecam::Pose& pose) {
@@ -536,7 +537,7 @@ void FreecamStopForExit() {
 #include "freecam_runtime.h"
 
 namespace mc::cinematic {
-bool FreecamApply(uint8_t*, uint32_t, uint32_t) { return false; }
+FreecamResult FreecamApply(uint8_t*, uint32_t, uint32_t) { return FreecamResult::kSkipped; }
 void FreecamObservePad(uint8_t*, uint32_t, uint32_t) {}
 bool FreecamActive() { return false; }
 void FreecamStopForExit() {}
