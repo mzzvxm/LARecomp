@@ -23,6 +23,8 @@
 //   at T hour <h>                                         the world sits at that hour (0..24) until the next key
 //   at T hour <a>..<b> over <s> [ease <e>]                the hour moves from a to b (a value over 24 wraps)
 //   at T hour free                                        the game's own day cycle again
+//   world scenery scene                                  animate clouds, foliage and signal lights from scene seconds
+//   at T scenery game                                    resume the game's scenery phase
 //   at T weather nice|cloudy|stormy|foggy|game            game = the game's own weather again
 //   at T traffic|peds|parked|police on|off                the ambient switches (police: every cop active or not): the game's own script
 //                                                         natives. traffic off ALSO holds the setting traffic_density_scale at 0 (new traffic
@@ -120,6 +122,7 @@ enum class Track : uint8_t {
     kPreset,
     kPresetLabel,
     kCapture,  // `capture fps <n>` (state 1, fps in `to`) and `capture off` (state 0)
+    kScenery,
 };
 const char* TrackName(Track track);
 
@@ -252,6 +255,7 @@ struct WorldState {
     double parked_scale = -1.0;  // of one track replace each other (the later key wins, and clears the other)
     bool timescale_set = false;
     double timescale = 1.0;
+    bool scene_scenery = false;
     bool operator==(const WorldState&) const = default;
 };
 WorldState EvaluateWorld(const Scene& scene, double t);
