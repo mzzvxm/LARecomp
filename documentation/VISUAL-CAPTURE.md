@@ -56,6 +56,22 @@ using generic vehicle shaders, blended glass, effects after the G-buffer
 trigger, and UI without a same-grid split can be missing or inherit the class
 behind them. The G-buffer's play-view and pack coverage rules still apply.
 
+## Scene car state
+
+With `statelog on` in the scene, `statelog on` on its capture key, or
+`mcla_capture_statelog` enabled, the take folder also contains `cars.csv`.
+Each captured update has one row per current scene-owned car. Join rows to
+`state.csv` by zero-based `frame`. `scene_t` is the scene time in seconds and
+`car_id` is the id from the scene.
+
+`spawn_complete` is 1 after the spawner verifies its final placement, or
+after an ambient car's layout item is placed. `route_controlled` is 1 while
+a route is active or a terminal placement applies at the current route clock.
+The game pose (`x,y,z` in metres and `heading` in scene degrees) is read after
+the update. An unreadable pose leaves those fields empty. `target_x,target_y,target_z`
+record the last kinematic placement issued for the current route clock. They
+are empty when there is no such placement, including on brain routes.
+
 ## Reflection hit IDs
 
 `buffers/reflhit/meta.json` uses `domain: reflection-hit-v1` and lists both
