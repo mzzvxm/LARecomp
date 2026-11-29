@@ -43,6 +43,7 @@ NativeResult CallNative(uint32_t wrapper, std::initializer_list<uint32_t> args, 
 // for the next 15 vectors and for about 500 bytes of strings, which is for the call being built, not for keeping. 0 when there is
 // no block (no guest thread yet, or the allocator gave nothing).
 uint32_t GuestPutVec(float x, float y, float z, float w);
+uint32_t GuestPutMatrix(const float matrix[16]);
 uint32_t GuestPutString(const char* text);
 
 }  // namespace mc::cinematic

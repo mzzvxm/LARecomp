@@ -47,6 +47,7 @@
 //
 
 #include "cars.h"
+#include "mc_engine/gameplay/wheel_matrices.h"
 #include "settings/immortal.h"
 
 #include <rex/ppc/context.h>
@@ -304,6 +305,45 @@ bool ReadCarMatrix(const uint8_t* base, uint32_t racer, float out[16], MatrixRea
     return true;
 }
 
+CarSuspension ReadCarSuspension(const uint8_t* base, uint32_t entity, const CarPose& pose) {
+    CarSuspension result;
+    if (!Mapped(entity + 8, 8)) return result;
+    const uint32_t model_part = R32(base, entity + 12);
+    if (model_part < 16) return result;
+    const uint32_t model = model_part - 16;
+    // The model builds these tyre matrices from its wheel and hub bones each frame.
+    const auto& tyres = wheel_matrices::kBlocks[0];
+    for (uint32_t i = 0; i < result.wheel_y.size(); ++i) {
+        const uint32_t bone_at = model + 4192 + 4 * i;
+        const uint32_t centre = model + tyres.base + tyres.stride * i + wheel_matrices::kMatrixRow3;
+        if (!Mapped(bone_at, 4) || !R32(base, bone_at) || !Mapped(centre, 12)) continue;
+        double height = 0.0;
+        double distance_sq = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const double offset = RF(base, centre + 4 * k) - pose.position[k];
+            height += offset * pose.up[k];
+            distance_sq += offset * offset;
+        }
+        if (distance_sq < 100.0) result.wheel_y[i] = height;
+    }
+    // mcVehicle's wheel list, also used by its velocity setter. Each wheel records road contact.
+    const uint32_t vehicle = R32(base, entity + 8);
+    if (!Mapped(vehicle + 400, 4)) return result;
+    const uint32_t wheels = R32(base, vehicle + 400);
+    if (!Mapped(wheels + 20, 4)) return result;
+    const uint32_t count = R32(base, wheels + 20);
+    if (!count || count > result.wheel_y.size() || !Mapped(wheels + 24, count * 4)) return result;
+    result.wheel_count = count;
+    unsigned contacts = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t wheel = R32(base, wheels + 24 + i * 4);
+        if (!Mapped(wheel + 529, 1)) return result;
+        if (base[wheel + 529]) contacts |= 1u << i;
+    }
+    result.contacts = contacts;
+    return result;
+}
+
 // Is `racer` one of the opponent manager's active racers?
 bool InManager(const uint8_t* base, uint32_t mgr, uint32_t racer) {
     if (!mgr || !racer || !Mapped(mgr, kMgrActiveCountAt + 2)) return false;
@@ -385,11 +425,18 @@ struct ReadHealth {
 constexpr int kFaultLinesPerCar = 6;
 constexpr uint64_t kFaultAfterUpdates = 30;  // a run of refused reads is written once it is half a second old
 
+struct HeldRacer {
+    uint32_t racer;
+    bool final;
+    bool stepped = false;
+};
+
 struct State {
     std::recursive_mutex mutex;  // the camera hook reads poses; both run on the game thread (a native could even call the hook inside TickCars)
     Director dir;
     std::vector<CarKey> keys;
     std::vector<Placement> placements;
+    std::vector<HeldRacer> held_racers;
     uint64_t frame = 0;
     int ready_ticks = 0;
     int64_t next_pose_log_ms = 0;
@@ -882,6 +929,8 @@ void LogPlacement(const uint8_t* base, const Director::Next& n, const NativeResu
 }
 
 // Makes the call the Director handed out and reports to it. Returns after one native at most.
+bool PlaceHeldCar(uint32_t racer, const CarHoldPose& pose);
+
 void Execute(const uint8_t* base, const Director::Next& n, uint32_t mgr) {
     const Call& c = n.call;
     Outcome out;
@@ -922,6 +971,15 @@ void Execute(const uint8_t* base, const Director::Next& n, uint32_t mgr) {
         g.dir.MarkLost(c.racer);
         g.dir.CancelPending();
         return;
+    }
+
+    if (c.native == Native::kTeleport && !c.on_player) {
+        if (const CarHoldPose* pose = g.dir.PlacementOf(n.car, g.path_clock).hold) {
+            out.called = PlaceHeldCar(c.racer, *pose);
+            if (!out.called) LARECOMP_APP_ERROR("[cars] {}: the held spawn pose could not be placed", n.car);
+            g.dir.Report(out);
+            return;
+        }
     }
 
     std::vector<uint32_t> args;
@@ -1107,17 +1165,61 @@ void LoadRoute(const std::string& name, int line) {
 
 // ---------------------------------------------------------------- the paths
 
-// Every update, for the cars that follow a route: the kinematic ones are put on it (one Racer_Teleport each), the brains are read. Not subject to the
-// spawn steps' one native an update: these are the same cheap call E4 measured at 0.02 to 0.19 ms, once for each such car.
+bool PlaceHeldCar(uint32_t racer, const CarHoldPose& pose) {
+    // Racer_Teleport uses this same function. Pass the full matrix so it takes the authored pitch and roll.
+    PPCFunc* fn = GuestFn(0x822A9930);
+    if (!fn) return false;
+    float matrix[16];
+    MatrixAtHoldPose(pose, matrix);
+    const uint32_t transform = GuestPutMatrix(matrix);
+    const uint32_t linear = GuestPutVec(0.0f, 0.0f, 0.0f, 0.0f);
+    const uint32_t angular = GuestPutVec(0.0f, 0.0f, 0.0f, 0.0f);
+    if (!transform || !linear || !angular) return false;
+    larecomp::guest::Call<void>(fn, racer, transform, linear, angular, 0u, 0.0, 0.0);  // no ground snap
+    return true;
+}
+
+// Held and kinematic cars get a placement before physics. Brain paths are sampled for diagnostics.
 void TickPaths(const uint8_t* base, uint32_t mgr) {
+    std::vector<HeldRacer> next_holds;
     std::vector<Director::TeleportDue> due;
     g.dir.PollTeleports(g.path_clock, &due, g.frame);
     const uint32_t wrapper = WrapperFor(Native::kTeleport);
     for (const Director::TeleportDue& d : due) {
         const PathDrive::Teleport& t = d.teleport;
         if (!InManager(base, mgr, d.racer)) {
+            if (d.hold && !d.hold_activated) continue;  // the opponent may still be joining the world
             LARECOMP_APP_WARN("[cars] {}: racer {} is not in the opponent manager's list any more (the world was rebuilt?): the car is dropped", d.car, Hex(d.racer));
             g.dir.MarkLost(d.racer);
+            continue;
+        }
+        if (d.hold) {
+            if (!d.hold_activated) {
+                // The car can draw before Racer_Activate. Apply its full pose once the
+                // streamed entity has the physics body used by Racer_Teleport.
+                if (!Mapped(d.racer + kRacerEntityAt, 4)) continue;
+                const uint32_t entity = R32(base, d.racer + kRacerEntityAt);
+                if (!Mapped(entity + 8, 4)) continue;
+                const uint32_t vehicle = R32(base, entity + 8);
+                if (!Mapped(vehicle + 128, 4) || !Mapped(R32(base, vehicle + 128), 304)) continue;
+                PlaceHeldCar(d.racer, *d.hold);
+                continue;
+            }
+            CarSuspension suspension;
+            const auto previous = std::find_if(g.held_racers.begin(), g.held_racers.end(),
+                                              [&](const HeldRacer& held) { return held.racer == d.racer; });
+            if (previous != g.held_racers.end() && previous->stepped) {
+                MatrixRead read;
+                float matrix[16];
+                CarPose pose;
+                if (ReadCarMatrix(base, d.racer, matrix, &read) && PoseFromMatrix(matrix, &pose)) {
+                    suspension = ReadCarSuspension(base, read.entity, pose);
+                }
+            }
+            const bool called = PlaceHeldCar(d.racer, *d.hold);
+            const bool final = g.dir.ReportHoldPlacement(d.car, g.path_clock, g.frame, called, suspension);
+            if (called) next_holds.push_back({d.racer, final});
+            else LARECOMP_APP_ERROR("[cars] {}: hold placement could not be made", d.car);
             continue;
         }
         const uint32_t vec = GuestPutVec(static_cast<float>(t.position[0]), static_cast<float>(t.position[1]), static_cast<float>(t.position[2]), 0.0f);
@@ -1141,6 +1243,7 @@ void TickPaths(const uint8_t* base, uint32_t mgr) {
         }
         g.dir.ReportTeleport(d.car, r.called);
     }
+    g.held_racers.swap(next_holds);
     for (const Director::BrainReader& b : g.dir.BrainReaders()) {
         int state = 0;
         int dest = 0;
@@ -1278,7 +1381,7 @@ void ApplierApply(const Scene& scene, double t) {
         // A take's route position starts at the pinned scene time, independent of the preview's frame sizes.
         g.path_clock = director::WorldTimeAt(scene, t);
         if (take_seek) {
-            g.dir.RequireRoutePlacements();
+            g.dir.RequirePlacements();
             g.take_seek_t.reset();
         }
     } else if (!g.have_scene_t) {
@@ -1320,6 +1423,7 @@ void ApplierEnd() {
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
     const bool had_cars = !g.keys.empty();
     g.keys.clear();
+    g.held_racers.clear();
     g.dir.EndScene();
     ClearAllForcedSeeds();  // every car the scene placed exists by now or goes with its item: no queue entry of the scene is to be changed any more
     FlushEvents();
@@ -1331,7 +1435,8 @@ void ApplierEnd() {
 bool SameVerbs(const CarCommand& a, const CarCommand& b) {
     return a.id == b.id && a.verb == b.verb && a.source == b.source && a.model == b.model && a.slot == b.slot && a.position[0] == b.position[0] &&
            a.position[1] == b.position[1] && a.position[2] == b.position[2] && a.has_heading == b.has_heading && a.heading == b.heading && a.route == b.route &&
-           a.speed.kind == b.speed.kind && a.speed.value == b.speed.value && a.mode == b.mode && a.has_paint == b.has_paint && a.paint == b.paint;
+           a.speed.kind == b.speed.kind && a.speed.value == b.speed.value && a.mode == b.mode && a.has_paint == b.has_paint && a.paint == b.paint &&
+           a.hold == b.hold && a.pitch == b.pitch && a.roll == b.roll;
 }
 
 bool SameKey(const CarKey& a, const CarKey& b) {
@@ -1340,6 +1445,10 @@ bool SameKey(const CarKey& a, const CarKey& b) {
 
 bool IsPathVerb(CarVerb v) {
     return v == CarVerb::kPath || v == CarVerb::kStop;
+}
+
+bool CanReloadPathOnly(const CarKey* key) {
+    return !key->cmd.hold && key->cmd.verb != CarVerb::kHold && key->cmd.verb != CarVerb::kRelease;
 }
 
 // The Director's soft reload (scene_runtime.h TrackApplier::reload): the file changed while the scene runs at time `t`. Per car: when the statements due by now
@@ -1381,8 +1490,10 @@ void ApplierReload(const Scene& scene, double t) {
         }
         bool rest_same = old_rest.size() == new_rest.size();
         for (size_t i = 0; rest_same && i < old_rest.size(); ++i) rest_same = SameKey(*old_rest[i], *new_rest[i]);
+        // A path key can end a hold. Replay the car's keys when that handoff changes.
+        const bool path_only = rest_same && std::all_of(new_rest.begin(), new_rest.end(), CanReloadPathOnly);
         const bool had_car = !old_due.empty();
-        if (rest_same && had_car) {
+        if (path_only && had_car) {
             for (CarKey& k : next) {
                 if (k.cmd.id == id && k.t <= t + 1e-9 && !IsPathVerb(k.cmd.verb)) k.applied = true;
                 if (IsPathVerb(k.cmd.verb) && k.cmd.id == id && k.cmd.verb == CarVerb::kPath) g.routes.erase(k.cmd.route);  // the route file may have been written since
@@ -1466,6 +1577,7 @@ void TickCars() {
     const Director::Next next = g.dir.Poll(now, player, calls_ok);
     if (next.call.native != Native::kNone) Execute(base, next, mgr);
     if (calls_ok) TickPaths(base, mgr);
+    else g.held_racers.clear();
     if (calls_ok) TickPlacements(base, mgr, player);
 
     FlushEvents();
@@ -1474,6 +1586,16 @@ void TickCars() {
         g_active.store(false, std::memory_order_relaxed);
         LogNothingLeft();
     }
+}
+
+bool SkipHeldCarPhysics(uint32_t racer) {
+    if (!g_active.load(std::memory_order_relaxed)) return false;
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    const auto held = std::find_if(g.held_racers.begin(), g.held_racers.end(),
+                                  [racer](const HeldRacer& h) { return h.racer == racer; });
+    if (held == g.held_racers.end()) return false;
+    held->stepped = !held->final;
+    return held->final;
 }
 
 bool GetCarPose(std::string_view id, CarPose* out) {
@@ -1628,9 +1750,9 @@ bool SceneCarsReadyForTake(std::string* waiting_for) {
     return CarsSettled(true, waiting_for);
 }
 
-int SceneCarSpawnCount() {
+uint64_t SceneCarPlacementProgress() {
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
-    return g.dir.spawned();
+    return g.dir.placement_progress();
 }
 
 void PrepareSceneCarsForTake(double scene_t) {
@@ -1650,16 +1772,22 @@ std::vector<TakeCarState> ReadTakeCarStates() {
         row.id = e.id;
         row.spawn_complete = placement.spawn_complete;
         row.route_controlled = placement.route_controlled;
+        if (placement.hold) row.hold_target = *placement.hold;
+        row.hold_final_update = placement.hold_final_update;
         if (placement.route_placement) {
             const double* xyz = placement.route_placement->position;
             row.route_target = std::array{xyz[0], xyz[1], xyz[2]};
         }
         if (!base) continue;
         float matrix[16];
+        MatrixRead info;
         const bool read = placement.layout_id >= 0 ? ReadAmbientMatrix(base, placement.layout_id, matrix)
-                                                   : placement.racer && ReadCarMatrix(base, placement.racer, matrix);
+                                                   : placement.racer && ReadCarMatrix(base, placement.racer, matrix, &info);
         CarPose pose;
-        if (read && PoseFromMatrix(matrix, &pose)) row.pose = pose;
+        if (read && PoseFromMatrix(matrix, &pose)) {
+            row.pose = pose;
+            if (info.entity) row.suspension = ReadCarSuspension(base, info.entity, pose);
+        }
     }
     return rows;
 }
@@ -1694,6 +1822,10 @@ void MCLAAmbientCarSeed(PPCRegister& r3, PPCRegister& r31) {
     r3.u64 = mc::cinematic::AmbientQueueSeed(static_cast<uint32_t>(r31.u64), static_cast<uint32_t>(r3.u64));
 }
 
+bool MCLASkipHeldCarPhysics(PPCRegister& r3) {
+    return mc::cinematic::SkipHeldCarPhysics(r3.u32);
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 #include <rex/ppc/context.h>
@@ -1702,6 +1834,7 @@ void MCLAAmbientCarSeed(PPCRegister& r3, PPCRegister& r31) {
 #include "capture_mode.h"
 
 void MCLAAmbientCarSeed(PPCRegister&, PPCRegister&) {}
+bool MCLASkipHeldCarPhysics(PPCRegister&) { return false; }
 
 namespace mc::cinematic {
 void TickCars() {}
@@ -1714,7 +1847,7 @@ std::vector<std::string> ListCarModels() { return {}; }
 bool SceneCarsSettled(std::string*) { return true; }
 void PrepareSceneCarsForTake(double) {}
 bool SceneCarsReadyForTake(std::string*) { return true; }
-int SceneCarSpawnCount() { return 0; }
+uint64_t SceneCarPlacementProgress() { return 0; }
 std::vector<TakeCarState> ReadTakeCarStates() { return {}; }
 std::vector<SceneRouteInfo> ListSceneRoutes() { return {}; }
 }  // namespace mc::cinematic
