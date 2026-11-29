@@ -1,17 +1,13 @@
 #pragma once
 //
-// A press of the pad's Start button that nobody made on a pad. --join_server opens the game's pause menu with it, the way a player does
-// (online/server_browser/join_server.cpp, PauseOpener in join_server_core.h).
-//
-// WHY. Every join that worked was made in a game whose pause menu had been opened (and the page of it used) before the join started; the
-// --join_server runs never opened it, and the game dropped their search (JOIN-SERVER-ROOT.md). The pause menu is opened by the game's own
-// reading of Start in free roam, so this is that reading: the pad poll the game makes (XamInputGetState, wheel/wheel_fake.cpp) gets the Start
-// bit OR'd into the state it is about to read, for a few polls. The test harness's pad does the same at the same place, and the pause menu
-// it opens is the one the loopback scenes joined from.
+// A program-made Start press for the Director and --join_server. The game's
+// XamInputGetState poll (wheel/wheel_fake.cpp) gets the Start bit OR'd into its
+// state for a few polls. The SDK supplies a neutral idle state for user 0
+// when no physical controller is attached.
 //
 // It is put in AFTER the active-device rules have looked at the pad (the scope is constructed before InputActivityScope, so its destructor
 // runs after that one's): a press the program made is not a controller's input, and must not turn a keyboard player's glyphs into the Xbox
-// set. It is skipped for a poll that failed (no pad answered: the pad-loss window answers "not connected" on purpose, to make the game pause).
+// set. Failed polls stay failed, including the "not connected" window that lets the game pause after a real controller is removed.
 //
 // Pure apart from the memory write: the clock is handed in and the guest memory is a plain byte pointer, so join_server_core_test.cpp checks
 // it without a game.

@@ -281,6 +281,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/director/director_math.cpp
     src/mc_engine/cinematic/director/png_writer.cpp
     src/mc_engine/cinematic/director/director_runtime.cpp
+    src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/handlers_transport.cpp
     src/mc_engine/cinematic/director/handlers_scene.cpp
     src/mc_engine/cinematic/director/handlers_camera.cpp
@@ -991,6 +992,7 @@ target_include_directories(larecomp_preset_track_test PRIVATE src)
 #   cmake --build <build dir> --target larecomp_director_test, then run <build dir>/larecomp_director_test (exit 0 = passed).
 add_executable(larecomp_director_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/director/director_test.cpp
+    src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/json.cpp
     src/mc_engine/cinematic/director/command.cpp
     src/mc_engine/cinematic/director/line_server.cpp

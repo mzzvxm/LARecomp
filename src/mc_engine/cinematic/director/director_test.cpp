@@ -38,8 +38,10 @@
 
 #include "command.h"
 #include "director.h"
+#include "director_internal.h"
 #include "director_math.h"
 #include "line_server.h"
+#include "mc_engine/input/synthetic_start.h"
 #include "path_follow.h"
 #include "png_writer.h"
 #include "scene.h"
@@ -374,6 +376,45 @@ void TestEngine() {
         Check(recent[0].ok && !recent[1].ok && recent[1].error.find("unknown_cmd") == 0,
               "recent commands: ok and failed: " + std::to_string(recent[0].ok) + std::to_string(recent[1].ok) + " '" + recent[1].error + "'");
     }
+}
+
+void TestPressStart() {
+    namespace input = larecomp::input;
+    Engine& e = GlobalEngine();
+    const bool registered_at_boot = e.Has("input.press_start");
+    internal::RegisterInputCommands();
+    e.SetEnabled(true);
+    const auto send = [&e](const char* args) {
+        std::vector<Reply> replies;
+        e.Post(Cmd("input.press_start", args, &replies));
+        e.RunQueued();
+        return replies.at(0);
+    };
+
+    Check(!registered_at_boot && e.Has("input.press_start"), "the Director registers input.press_start when it starts");
+    auto& press = input::Synthetic();
+    const int before = press.Requests();
+    const Reply bad = send(R"({"button":"start"})");
+    Check(!bad.ok && bad.code == ErrorCode::kBadArgs && press.Requests() == before, "Start refuses extra arguments without requesting a press");
+    const Reply accepted = send("{}");
+    Check(accepted.ok && accepted.result.BoolOr("accepted", false) && press.Requests() == before + 1, "Start accepts one press");
+    const Reply duplicate = send("{}");
+    Check(duplicate.ok && !duplicate.result.BoolOr("accepted", true) && press.Requests() == before + 1, "Start does not extend an outstanding press");
+
+    // With no controller attached, the SDK returns a successful, neutral state for user 0.
+    uint8_t mem[32] = {};
+    constexpr uint32_t state = 8;
+    uint64_t result = 0;
+    { input::SyntheticStartScope scope(mem, 0, state, result); }
+    Check(result == 0 && mem[state + 4] == 0 && mem[state + 5] == input::kXInputStart,
+          "the Director press reaches the SDK's idle state");
+
+    const auto after_hold = input::SyntheticNowMs() + input::SyntheticStart::kMinMs;
+    for (int i = 0; i < input::SyntheticStart::kMinPolls; ++i) press.OnPoll(after_hold);
+    const Reply again = send("{}");
+    Check(again.ok && again.result.BoolOr("accepted", false) && press.Requests() == before + 2, "Start accepts another press after release");
+    for (int i = 0; i <= input::SyntheticStart::kMinPolls; ++i) press.OnPoll(after_hold + input::SyntheticStart::kMinMs);
+    e.SetEnabled(false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the console grammar
@@ -973,6 +1014,7 @@ int main() {
 #endif
     TestJson();
     TestEngine();
+    TestPressStart();
     TestConsole();
     TestWire();
     TestMath();

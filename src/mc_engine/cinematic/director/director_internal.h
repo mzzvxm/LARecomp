@@ -17,6 +17,8 @@
 
 namespace mc::cinematic::director::internal {
 
+void RegisterInputCommands();
+
 // ---------------------------------------------------------------------------------------------------------------- writing command schemas
 
 // {"name", type, required, "doc"}
