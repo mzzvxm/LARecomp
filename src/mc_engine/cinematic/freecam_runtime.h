@@ -19,8 +19,9 @@
 namespace mc::cinematic {
 
 // Called by Hook_MenuCameraFinal before anything else. `base` is the guest memory, `sp` the guest stack pointer of sub_822C0320, `mode` the
-// camera mode (r24). True when the free camera wrote the final camera (the caller returns).
-bool FreecamApply(uint8_t* base, uint32_t sp, uint32_t mode);
+// camera mode (r24). Only kSkipped lets the scene camera try to take over.
+enum class FreecamResult : uint8_t { kSkipped, kFlying, kGameForced };
+FreecamResult FreecamApply(uint8_t* base, uint32_t sp, uint32_t mode);
 
 // Called when XamInputGetState has filled the state at guest address `state` for `user`. Does nothing unless the camera is flying.
 void FreecamObservePad(uint8_t* base, uint32_t user, uint32_t state);

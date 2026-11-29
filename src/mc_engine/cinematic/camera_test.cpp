@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "camera.h"
+#include "mc_engine/camera/player_car_view_rules.h"
 #include "scene.h"
 #include "spots.h"
 
@@ -1237,6 +1238,16 @@ int main(int argc, char** argv) {
     TestRigMounts();
     TestRigRouteFiles();
     TestRigSpots();
+    namespace final = mc::final_camera;
+    const final::CarPoint windshield[] = {{-0.8f, 0.95f, -1.0f}, {0.8f, 0.95f, -1.0f}, {0.0f, 1.4f, 0.0f}};
+    const final::CarPoint roof[] = {{-0.6f, 1.4f, 0.0f}, {0.6f, 1.4f, 0.0f}, {0.0f, 1.4f, 1.0f}};
+    const auto under = [](const final::CarPoint& eye, const final::CarPoint (&face)[3]) {
+        return final::IsUnderCabinRoof(eye, 1.4, final::ChassisFaceHeight(eye, face[0], face[1], face[2]));
+    };
+    Check(under({0.15f, 1.1f, 0.4f}, roof), "driver's eye is below the cabin roof");
+    Check(!under({0.0f, 1.2f, -0.8f}, windshield), "hood eye is above the windshield face");
+    Check(!under({0.0f, 0.5f, -0.95f}, windshield), "a low chassis face does not enclose the cabin");
+    Check(!under({0.81f, 1.1f, 0.4f}, roof), "eye beyond the side of the car has no roof overhead");
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
