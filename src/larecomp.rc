@@ -28,7 +28,7 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "mzzvxm & BadassBaboon"
+            VALUE "CompanyName", "LARecomp Team"
             VALUE "FileDescription", LARECOMP_PRODUCT_NAME
             VALUE "FileVersion", LARECOMP_VERSION_LABEL
             VALUE "InternalName", "larecomp"
