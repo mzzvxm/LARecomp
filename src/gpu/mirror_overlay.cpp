@@ -350,10 +350,10 @@ void MirrorOverlay::Census(bool force) {
   drawn_glasses_ = 0;
 }
 
-// The end marker of a phase that drew a fresh picture: the camera it was drawn from and the field it was built with. THE ONE GLUE POINT WITH THE GUEST HALF (perf/MIRROR-VIEW.md 13.3, 15.1 and 16.3): the
-// field is the one the camera of THIS phase used, which the begin marker carried (mirror_view_link.h PhaseField, MirrorView::PictureField), not the guest's latest camera build: the guest runs one to three
-// frames ahead of the render thread, and the latest build can be a later phase's, with another field (a mirror coming into view or the HUD stamp coming and going changes it), which would put the lookup
-// at the wrong place in this picture for a frame or two. Not known = no camera had been built when the phase began: the overlay then draws nothing (Why::kNoField) rather than a mirror in the wrong place.
+// The phase end marker supplies the camera and field for the fresh picture. The
+// field comes from the matching begin marker (mirror_view_link.h PhaseField, MirrorView::PictureField). The guest can run
+// ahead of the render thread, so its latest camera may describe a later phase with a different field.
+// If no camera was available at the phase start, the overlay skips the draw (Why::kNoField).
 void MirrorOverlay::NoteViewDrawn(const car_frame::Frame& frame, uint64_t guest_frame, bool field_known, float field_h, float field_v, uint32_t cabin_offset) {
   if (!on_) {
     return;
@@ -603,7 +603,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     } else {
       list->drawInstanced(geo.count, 1, geo.first, 0);
     }
-    // CHECK: confirm the depth-tested cabin patch and HUD suppression line up in cockpit cuts on both APIs.
+    //
     cabin_drawn_ |= item.cabin;
   }
   if (cabin_drawn_) LogCabin(cabin_key, "draw recorded");

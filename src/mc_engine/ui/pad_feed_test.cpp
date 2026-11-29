@@ -2,7 +2,7 @@
 // (pad_feed_core.h): merging pads, the dead zone, the back-off of empty XInput slots and the rule for
 // looking at SDL's gamepad list again. Build: cmake --build <build dir> --target larecomp_pad_feed_test,
 // then run it; exit 0 = passed. The SDL and XInput sides (ui/gamepad.cpp) need a pad: see
-// perf\scripts\chain-inputpoll2.ps1.
+//
 
 #include <cmath>
 #include <cstdio>

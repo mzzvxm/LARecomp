@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- AMD FSR Ray Regeneration: the pure rules (perf/RAY-REGEN.md)
+// MCLA GPU renderer -- AMD FSR Ray Regeneration: the pure rules
 // ===========================================================================
 // AMD's ML denoiser of the FSR Redstone family (FSR SDK 2.4.0: Ray Regeneration 1.2.1, amd_fidelityfx_denoiser_dx12.dll, RDNA 4 / Radeon RX 9000, Direct3D 12 with shader model 6.6,
 // Windows 11; no Vulkan). What needs no AMD header, no Plume, no log and no state is here, so that a program of its own checks it (ray_regen_rules_test.cpp, target
@@ -25,8 +25,8 @@
 //   EstimateBytes      the context's video memory, from AMD's table (RX 9070 XT), before the context exists.
 //   Gate / labels      the row's words (AMD's naming guidelines: "AMD FSR Ray Regeneration", no version number).
 //
-// CHECK: nothing here was run against AMD's runtime (this PC has an RTX 5080 and a 2-CU RDNA 2 iGPU: no RDNA 4). The sign of the signed linear depth and the camera pair (section CONVENTIONS) are
-// the first things a Radeon RX 9000 run has to confirm (perf/RAY-REGEN.md section 8).
+// The camera pair and sign of linear depth must match the provider's guide conventions.
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -109,9 +109,9 @@ constexpr uint32_t UndrivenSignals(uint32_t flags) { return flags & ~kDrivenSign
 //   SSR (reflections on surfaces)        indirect specular: the trace's hit radiance, the resolve's gain and Fresnel are the specular albedo's job after the denoise
 //   the cars' ray traced reflections     indirect specular (the paint reads the denoised image; it is read at the car's draw, so its dispatch is earlier than the anchor)
 //   the city's ray traced reflections    indirect specular
-//   ray traced bounce light              indirect diffuse (an ambient occlusion beside it is the AO signal, a later package)
-//   ray traced light visibility          the DOMINANT LIGHT signal (RT-LIGHTS-D1 is a DLSS RR consumer since the integration; Ray Regeneration denoises a visibility, which DLSS RR cannot, but ray_regen.cpp does not drive
-//                                        that signal yet: UndrivenSignals, and the cell below has no writer)
+//    ray traced bounce light              indirect diffuse
+//    ray traced light visibility          dominant light. The Ray Regeneration provider has no write path for this signal
+//                                         (see UndrivenSignals and the consumer table below).
 // A light visibility multiplier (the RT lights, the city's sun shadow) is the DOMINANT LIGHT signal.
 constexpr Signal SignalOf(rr::Consumer c) {
   switch (c) {
@@ -127,17 +127,17 @@ constexpr Signal SignalOf(rr::Consumer c) {
 }
 
 // Two flags each, decided per effect by measurement, never by the row (the twin of rr::ConsumerInfo):
-//   signal_built   the effect can write its signal image and take the denoised one back (RG-3 .. RG-5). Until it can it is not a consumer: it keeps its own denoiser and its "on" does not count.
+//   signal_built   the effect can write its signal image and take the denoised one back. Until it can it is not a consumer: it keeps its own denoiser and its "on" does not count.
 //   auto_uses      AUTO trusts Ray Regeneration with it: the tester's A/B pictures and the cost said it beats ours there. The row's own value takes every consumer with a signal mode.
 struct ConsumerCell {
   bool signal_built;
   bool auto_uses;
 };
 using ConsumerTable = std::array<ConsumerCell, rr::kConsumerCount>;
-// TODAY (RG-3): the screen-space reflections have their signal writer (ray_regen_guides.h, hlsl/ray_regen_ssr_cs.hlsl: the trace's radiance and hit distance and the guides in AMD's formats, composed by the
-// reflections' own resolve), so signal_built is true for them and the DENOISER row's AMD value takes them; auto_uses stays false for every effect until a Radeon RX 9000 A/B (RAY-REGEN.md section 8: the
-// DLL costs 0.7 ms at 960x540 (the reflections' trace of a 1080p picture: the dispatch is at the trace's size) and 2.6 ms at 1080p (a 4K picture's) for one specular signal on an RX 9070 XT, against our own denoisers' 0.03 ms), so AUTO is ours on every PC.
-//   the cars' ray traced reflections: NOT a fit, so the cell stays false (RAY-REGEN.md section 4.2): their image is read by the NEXT frame's paint at the texels of the car's history image, with a weight
+// Screen-space reflections write radiance, distance and guides in AMD's formats (ray_regen_guides.h, hlsl/ray_regen_ssr_cs.hlsl). The reflection
+// resolve consumes the denoised signal. The explicit AMD option can use writers that are available for the frame.
+// Auto uses the built-in denoisers on every PC.
+//   the cars' ray traced reflections: NOT a fit, so the cell stays false: their image is read by the NEXT frame's paint at the texels of the car's history image, with a weight
 //     code in the alpha that a hit distance has no room for, and a denoiser that costs the same for the whole picture (2.6 ms) would run for a car that fills a tenth of it, to replace a filter that costs 0.03 ms.
 //   City reflections share SSR's combined trace. Per-pixel bounce light dispatches at its own site.
 inline constexpr ConsumerTable kConsumers = {{
@@ -145,8 +145,8 @@ inline constexpr ConsumerTable kConsumers = {{
     {false, false},  // ray traced car reflections
     {true, false},   // ray traced city reflections
     {true, false},   // ray traced per-pixel bounce light
-    {false, false},  // ray traced light visibility (rr::Consumer::kRtLights, added by RT-LIGHTS-D1: the table follows rr::kConsumerCount)
-    {false, false},  // CHECK (RG-7): an AO dispatch needs a context separate from the later SSR site.
+    {false, false},  // Ray-traced light visibility (rr::Consumer::kRtLights). This table is indexed by rr::Consumer.
+    {false, false},  // Ambient occlusion signal has no writer.
 }};
 constexpr bool AnySignalBuilt(const ConsumerTable& table = kConsumers) {
   for (const ConsumerCell& c : table) {
@@ -250,11 +250,11 @@ constexpr const char* DeviceVerdictText(DeviceVerdict v) {
 
 // --- who sees the row ------------------------------------------------------------------------------------------------------------------------------------
 
-// The pause menu lists AMD FSR RAY REGENERATION only where this PC can run it at all (owner 2026-11-23: hidden only where the card can never run it; whatever can change, or a setting or an update brings,
+// The pause menu lists AMD FSR RAY REGENERATION only where this PC can run it at all (hidden only where the card can never run it; whatever can change, or a setting or an update brings,
 // is a grey row with its reason instead: Gate). That is an AMD card whose name says Radeon RX 9000 series (RDNA 4) on a Windows that is not Windows 10 (the runtime needs Windows 11). This is the device
 // and the system alone, known at the start, so the page's rows never change under the player; the runtime's own answer (an old driver that lists no provider) comes later as the grey " (N/A)".
 // The card's name as the adapter reports it: "AMD Radeon RX 9070 XT", "AMD Radeon(TM) RX 9060 XT". "RX" and four digits that start with 9 and are not followed by another digit; the workstation card
-// "Radeon AI PRO R9700" (also RDNA 4) is not matched: the owner's rule is the RX 9000 series.
+// The name check admits the Radeon RX 9000 series and excludes Radeon AI PRO R9700 even though it also uses RDNA 4.
 inline bool NameIsRx9000(std::string_view name) {
   const auto upper = [](char c) { return (c >= 'a' && c <= 'z') ? char(c - 'a' + 'A') : c; };
   const auto letter_or_digit = [&](char c) { return (upper(c) >= 'A' && upper(c) <= 'Z') || (c >= '0' && c <= '9'); };
@@ -375,7 +375,7 @@ struct PlanInputs {
   uint32_t consumers_on = 0;       // rr::Consumer bits of the effects that run now
   bool consumers_active = false;   // AUTO's: an effect with auto_uses is on
   bool consumers_any = false;      // the row's value's: an effect with a signal mode is on
-  bool guides_ready = false;       // this frame's guide images exist (RG-2)
+  bool guides_ready = false;       // this frame's guide images exist
   bool room_ok = true;
 };
 
@@ -684,7 +684,7 @@ inline float DecodeAlbedo(float stored, bool non_encoded) { return non_encoded ?
 // that camera's view and projection; AMD's text only says "signed linear depth ... depends on whether the camera is facing forward or backward in view space", and its motion-vector example assumes a +z
 // camera (z = clip w). So the rule here is ONE view space for everything: the game's own `view` and unjittered `projection` (row-major, row vectors: a direct copy, the layout FFX names), the signed
 // linear depth is the z of that same view space (negative ahead), and the depth delta is previous minus current in it. The other consistent choice is the mirror (z flipped in all three: positive ahead,
-// the +z camera of AMD's example): kLinearDepthPositiveAhead below says which one the dispatch uses; it is the first thing a Radeon RX 9000 run confirms (RAY-REGEN.md section 8).
+// the +z camera of AMD's example). kLinearDepthPositiveAhead selects the convention used for dispatch.
 inline constexpr bool kLinearDepthPositiveAhead = false;
 // The signed linear depth of a stored depth value (1 near, 0 far: reverse z) under a projection P in row vectors: clip z = z P22 + P32, clip w = z P23 + P33, depth = clip z / clip w, solved for the
 // view-space z. `p` is the 4x4 projection row-major (p[row][column]).
@@ -781,7 +781,7 @@ inline uint64_t EstimateBytes(uint32_t signals, uint32_t w, uint32_t h) {
 // --- the row's words ---------------------------------------------------------------------------------------------------------------------------------------
 
 // AMD's naming guidelines (gpuopen.com/amd-fsr-naming-guidelines, read 2026-11-22): the UI name is "AMD FSR Ray Regeneration"; "AMD FSR" is named where the effect is named in a game's options; the version
-// number is not shown beside the name; "FSR" is used only as part of "AMD FSR". The row is ON / OFF (owner 2026-11-23) and its label is that name in capitals, "AMD FSR RAY REGENERATION" (24), while it has
+// number is not shown beside the name; "FSR" is used only as part of "AMD FSR". The row is ON / OFF and its label is that name in capitals, "AMD FSR RAY REGENERATION" (24), while it has
 // nothing to say. The pause menu's DISPLAY page is 41 characters wide at most: its widest label plus its widest value (pause_menu.cpp "Page width"), and its widest value is 17, so no label may be over 24
 // (the same rule as city_refl_setting.h's RT CITY REFLECTIONS): while a reason shows after the label ("(D3D12 ONLY)", 13) the name is "RAY REGEN" (9), 22 in all. The launcher, the wiki and the log write the
 // full name always.
@@ -843,7 +843,7 @@ inline Gate GateOf(const Facts& facts, rr::DebugSwitch debug, uint32_t consumers
     if (facts.device != DeviceVerdict::kOk) return Gate::kHidden;
   }
   if (debug == rr::DebugSwitch::kOff) return Gate::kNotAvailable;
-  // Nothing has a signal mode (the shipped table before RG-3): nothing could use it, so nothing is "not available".
+  // The test uses a table with no signal writers, so there is no consumer to make the effect available.
   if (debug == rr::DebugSwitch::kRow && !AnySignalBuilt(table)) return Gate::kNotNeeded;
   PlanInputs in;
   in.setting = rr::Denoiser::kRr;

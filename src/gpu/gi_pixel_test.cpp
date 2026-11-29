@@ -1,4 +1,4 @@
-// Check of the probe field's per-pixel detail pass (gi_pixel_rules.h, hlsl/gi_pixel_common.hlsli, hlsl/gi_pixel_trace_cs.hlsl, gi_pixel.h / .cpp, the apply's mix): CITY-RT M3 package G5. A program of its own: it needs
+// Check of the probe field's per-pixel detail pass (gi_pixel_rules.h, hlsl/gi_pixel_common.hlsli, hlsl/gi_pixel_trace_cs.hlsl, gi_pixel.h / .cpp, the apply's mix). A program of its own: it needs
 // no renderer, no game files and no GPU, and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_pixel_test (src/gpu/CMakeLists.txt), or by hand
@@ -11,8 +11,8 @@
 // estimator's pieces (the miss, the car, the clamp, the hit distance as Ray Reconstruction's guide wants it, the origin's lift as the library's); the mix and the weight; the reduced read's tap weight; the surface
 // lights picked from a light manager frame; the denoiser's push block against the plain consumer's words; the camera's motion against a brute force; the layout's numbers against the apply's; the pixel row of the
 // field's frame; then it compiles the .hlsli ITSELF as C++ (hlsl_cpp_shim.h) and compares each function with the twin and every #define with the header's number, and reads the shader, the host, the
-// apply, the CMake lines, host_shaders.h, the frame order, the renderer and the Ray Reconstruction table for the wiring. CITY-RT G6 added: the raw mode (the plan, the weight, the history rule, the consumer
-// rule, the row's raw bit, the shader's text, the host's raw branch, the apply's wiring, the switch).
+// apply, CMake, host_shaders.h, frame order, the renderer and the Ray Reconstruction table. Raw-mode tests cover the plan, weight, history,
+// consumer rules, the raw bit, shader text, the host raw branch, apply wiring and the switch.
 
 #include <algorithm>
 #include <array>
@@ -521,7 +521,7 @@ void LayoutChecks() {
 // the .hlsli compiled as C++ against the twin
 // ---------------------------------------------------------------------------
 
-// CITY-RT G6: the raw mode. The plan (the denoiser skipped, the pass still running, every earlier reason first), the weight (1 where traced, whatever the history), the history rule, the consumer rule, the row's raw bit and
+// The raw-mode tests cover the plan (the denoiser skipped, the pass still running, every earlier reason first), the weight (1 where traced, whatever the history), the history rule, the consumer rule, the row's raw bit and
 // the mix a raw frame makes.
 void RawChecks() {
   gp::Facts all;
@@ -779,7 +779,7 @@ void SourceChecks() {
             "RAW: the Scene asks the temporal system for a raw frame only while the pass is wanted, calls the apply with it, and hands the hit image over after the trigger's passes (the switch's value 2 leaves it out)");
       Check(Has(temporal_cpp, "in.bounce_hit = rr_bounce_hit_;") && Has(temporal_cpp, "rr_bounce_hit_ = nullptr;           // ... nor the bounce light's (CITY-RT G6)") && Has(temporal_h, "void NoteRrBounceHit(const HostImage* bounce) { rr_bounce_hit_ = bounce; }") &&
                 Has(temporal_cpp, "rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_rt_gi.Get()))") && Has(temporal_cpp, "window_.rr_raw_frames[size_t(rr::RawEffect::kRtGi)] += modes.RtGi() ? 1 : 0;") &&
-                Has(temporal_cpp, "frame_.raw_any = frame_.raw_any || modes.Ssr() || modes.CarRefl() || modes.RtGi() || modes.RtLights();"),   // RT-LIGHTS-D1 part 2 added the fourth
+                Has(temporal_cpp, "frame_.raw_any = frame_.raw_any || modes.Ssr() || modes.CarRefl() || modes.RtGi() || modes.RtLights();"),   // Ray-traced light visibility is included in the combined raw-mode flag.
             "RAW: the temporal system hands the guide pass the image and forgets it at the next boundary, reads the third switch, counts the frames asked and counts a raw GI frame among the ones Super Resolution may have upscaled after all");
       bool setting_ok = false;
       {

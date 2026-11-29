@@ -17,9 +17,9 @@
 //
 // A later frame in which the vehicle is in the list, within the radius, and NOT drawn (no seen car is matched to it) places every draw of its kit again with
 // the vehicle's matrix of that frame, P' = rel * M', and hands the draws to the instance list as the draws of a car (stencil ID kRememberedIdBase + slot,
-// OtherCar::remembered). Nothing else changes: the same class caps (High 4 cars within 20 m, Mid 2 within 14 m: the reflection's reach to another car and a car's half length, RT-HIT-SHADING part two), counted with the drawn cars by the distance
-// to the player (not by the screen), the same instance budget, the same structures (one bottom level per mesh key: a car that was seen once keeps its meshes
-// while it is placed), the same masks, boxes and rows.
+// OtherCar::remembered). High allows four cars within 20 m and Mid allows two within 14 m. The limits include the reflection reach and the car's half length.
+// Remembered and drawn cars share the instance budget and are selected by distance to the player. Each remembered mesh keeps its bottom-level structure while placed.
+// They use the same masks, boxes and rows as drawn cars.
 //
 // WHAT CAN BE PLACED WITHOUT DRAWS. Everything the kit holds: the body's parts, the glass, the wheels (their matrices are relative to the vehicle too: the
 // wheel stands where it stood at the last sight, with the steering and the spin of that frame, and the suspension of that frame), the chrome. What cannot:
@@ -307,7 +307,7 @@ struct KitDraw {
   uint32_t indices = 0;
   bool after_world = false;
   float rel[4][3] = {};  // P * inverse(M): the draw's matrix in the vehicle's frame; the fourth column is (0, 0, 0, 1)
-  car_rt_material::Material material;  // what the draw's surface is made of as of the frame the kit was made (RT-HIT-SHADING): a car the camera no longer draws keeps its paint and parts' materials
+  car_rt_material::Material material;  // what the draw's surface is made of as of the frame the kit was made: a car the camera no longer draws keeps its paint and parts' materials
 };
 
 // rel = P * inverse(M), for a draw's model-to-world P. False (nothing written) when the result is not finite or P is not affine (a perspective column).

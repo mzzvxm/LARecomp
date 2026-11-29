@@ -1,4 +1,4 @@
-// Check of the shared screen products' EXTRACTION (screen_extract.h, SS-2): the depth chain, the normal image and the bounce light's colour chain are recorded by ScreenShared from the AO's frame
+// Check of the shared screen products' EXTRACTION (screen_extract.h): the depth chain, the normal image and the bounce light's colour chain are recorded by ScreenShared from the AO's frame
 // block, and the pictures must be the old ones, to the bit. A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_screen_extract_test     (src/gpu/CMakeLists.txt)
@@ -616,7 +616,7 @@ void FieldChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// the start's list (SS-PRECACHE): what the owner's pipelines are listed for with the boot precache
+// Pipelines listed with the boot precache.
 // ---------------------------------------------------------------------------
 
 void StartKindsChecks() {
@@ -628,8 +628,8 @@ void StartKindsChecks() {
   Check(ex::StartKinds(true, true, true) == (Bit(Kind::kDepth) | Bit(Kind::kDepthMs) | Bit(Kind::kMip) | Bit(Kind::kColour) | Bit(Kind::kColourMs) | Bit(Kind::kColourMip)),
         "the bounce light's start adds the colour chain's three");
   Check(ex::StartKinds(false, false, true) == (Bit(Kind::kColour) | Bit(Kind::kColourMs) | Bit(Kind::kColourMip)), "the colour chain is listed on its own flag");
-  // what the AO's own table listed before SS-2 is what the owner lists now: six passes, every one a base kind with an AO pass number, none of the normal passes (never in that list) or the fused ones
-  // (an addition of SS-3, listed by ChainReady the first frame the Hi-Z is wanted)
+  // The startup list contains six base passes with AO pass numbers. ChainReady lists fused passes the first frame the Hi-Z is wanted.
+  // The normal pass also stays out of the startup list.
   const uint32_t all = ex::StartKinds(true, true, true);
   int count = 0;
   bool base_only = (all & ex::kFusedKinds) == 0 && (all & (Bit(Kind::kNormal) | Bit(Kind::kNormalMs))) == 0;
@@ -763,7 +763,7 @@ void SourceChecks(const std::string& gpu) {
   // the AO no longer holds the images
   Check(!Has(ao_h, "HostImage depth_[3]") && !Has(ao_h, "HostImage depth_full_;") && !Has(ao_h, "HostImage depth_prev_;") && !Has(ao_h, "HostImage normal_;") && !Has(ao_h, "HostImage normal_full_;"),
         "the AO holds none of the depth chain's, the history's or the normal images");
-  // ---- SS-PRECACHE: the owner's chain pipelines are in the boot precache, and a flip of the A/B makes the other side's in the background ----
+  // ---- Startup precache and background builds after a switch ----
   std::string renderer_cpp;
   Check(Slurp(gpu + "/renderer.cpp", &renderer_cpp), "renderer.cpp can be read");
   const std::string list_at_start = Between(ext_cpp, "uint32_t ScreenShared::ListChainAtStart(uint32_t kinds) {", "bool ScreenShared::ChainReady(uint32_t kinds) {");
@@ -857,8 +857,8 @@ Totals SharedFrame(const Config& c, std::vector<std::string>* list) {
 }
 
 // What the same frame records when each effect makes the inputs it reads for itself: the occlusion its depth chain and normals; the bounce light its own depth chain, normals and colour chain; the contact
-// shadows their own depth (the full size one beside a half size trace) and normals; the reflections their own depth and the Hi-Z over it. (A model of the arrangement before the owner; the stack never ran it:
-// SS-0 and the AO's own sharing came first. It is the cost of not having one owner.)
+// shadows their own depth and normals, and reflections their own depth and Hi-Z. This models the cost of independent inputs.
+//
 Totals PerEffect(const Config& c) {
   Totals t;
   mcla::gpu::ao_size::Inputs in;

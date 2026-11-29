@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city's hit data in the GPU: the pool, the sector table and the tables the hit shading reads (CITY-RT M2 package H3)
+// MCLA GPU renderer -- the city's hit data in the GPU: the pool, the sector table and the tables the hit shading reads
 // ===========================================================================
 // What a ray that hits the city needs beyond the triangle (texture coordinates, vertex colour, the material, the texture) lives in the file mcla_city_hit.v1.pack
 // (src/citypack/city_hit_format.h), built from the player's game files. This class keeps it in the GPU, next to the structures (city_rt_scene.h), as four buffers the ray tracing
@@ -18,7 +18,7 @@
 // it into staging), RecordCopy (staging to the pool), builds the structure over the block, Commit (the row is valid); Release calls Evict (the row is cleared now, the range comes back when
 // the GPU is done with the frames in flight). Record (once a frame, before the builds) uploads the material table when it is new and keeps the pool's barriers.
 //
-// THE TEXTURES (city_texture_set.h, CITY-RT M2 H2 / M1c). When a consumer wants textures (the scope: the cut-outs' alpha for the ray traced shadows, every texture for the reflections), the
+// Texture selection (city_texture_set.h). Shadows need cut-out alpha, while reflections need full textures. When a consumer wants textures, the
 // file beside the hit file (citypack::kTexFileName, built by the same tool) is opened and the textures of the sectors whose blocks are committed are made resident, nearest sector first,
 // through the bindless heap; the rows of t9 name their slots. A texture that is not resident, or no file at all, leaves the rows "not uploaded" and every consumer falls back (the shadows to
 // the stochastic cut-out rule). Reserve works out a sector's texture lists from its runs, Commit hands them to the set with the sector's distance, Evict takes them back, Record pumps the set.

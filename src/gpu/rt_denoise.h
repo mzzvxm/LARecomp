@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- RtDenoise: THE HOST, shared (CITY-RT package R6 of perf/CITY-RT-M2.md; CITY-RT-M3.md G5 uses the same class)
+// MCLA GPU renderer -- host interface for the shared ray-tracing denoiser.
 // ===========================================================================
 // The design and the numbers are rt_denoise_rules.h (read its first page); the passes are hlsl/rt_denoise_engine.hlsli over a consumer's guides (hlsl/ssr_denoise_consumer.hlsli: the screen-space
 // reflections' fallback; hlsl/rt_denoise_plain_consumer.hlsli: plain guide images). This class owns what every consumer shares: the compute layout (the bindless texture sets, the samplers, the output set with
@@ -19,9 +19,9 @@
 // (SpatialReady / TemporalReady list them with the host precache; a frame never waits for a compile), the images the first time a stage records, and they go back after a spell of frames
 // without the stage (OnPresent). An effect that never asks costs nothing.
 //
-// CHECK (nothing here ran on a device; rt_denoise_test.cpp holds the rules, the sources and the shaders' text, the three shaders compile for DXIL and SPIR-V and validate): the output set's one
-// view on D3D12 (the count is the literal in CreateDescriptorSet), RGBA16F storage image writes on both APIs (typed UAV store; no typed load is used), the compute layout's six sets on Vulkan, the
-// barriers (the effect's images arrive in a graphics stage's read state: the class moves them to the compute stage's), the cost (the label the effect's Mark gives the span).
+// The compute pipeline writes an RGBA16F storage image and reads the guide and history resources.
+// It uses a typed UAV store. The input images are transitioned from graphics reads to compute reads.
+//
 //
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 // ===========================================================================

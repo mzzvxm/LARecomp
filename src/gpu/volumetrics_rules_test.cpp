@@ -252,13 +252,13 @@ void CheckDefaults() {
 }
 
 // ---------------------------------------------------------------------------
-// the look: the table by weather and hour, the weights, the clamps (VOL-LOOK-TUNE)
+// Lighting parameters by weather and hour, including weights and clamps.
 // ---------------------------------------------------------------------------
 
 // A column of the volume as the shaders integrate it (the inject's headlight and lamp terms and the integrate pass), for the canonical open street of the
 // chain's views (local-lights-open-mid): the camera 7 m behind the player and 1.7 m up, the player's two low beams (z = 2.1 m, 0.65 m high) and the oncoming car's
 // 27 m ahead of the player, 4.86 m to its left, nose toward it. x right, y up, z ahead. Returns the light the composite would add (before the soft limit): the
-// scene units of the volume. The same pipeline as perf's model (the VOL-LOOK-TUNE calibration: display luminance is about 0.02 to 0.03 of these units).
+// scene units of the volume, with display luminance about 0.02 to 0.03 of those units.
 struct Street {
   VolLamp heads[4];
   VolLamp lamp;
@@ -392,7 +392,7 @@ double StreetLight(const VolLook& look, float u, float v, bool heads, bool lamps
   return m;
 }
 
-// the pictures' places (the measured regions of VOL-LOOK-TUNE): the sky above the street, the sky above the oncoming car, the street along its beam and the glare
+// The sample regions are the sky above the street, the sky above the oncoming car, the street along its beam, and the glare
 // right at its lamps
 constexpr float kSkyTop[2] = {0.5f, 0.07f};
 constexpr float kSkyMid[2] = {0.5f, 0.21f};
@@ -691,7 +691,7 @@ void CheckConstants() {
   CheckNear(c.history[2], 0.9, 1e-6, "the history's weight");
   CheckNear(c.prev_pos[0], 0.5, 1e-6, "the history's camera");
   Check(c.sun.cascade_count == 4 && c.sun.atlas_slot == 5, "a shadowed sun keeps its cascades");
-  // VOL-STABLE-2: the headlights of the volume the history holds ride with the history, and only with it
+  // Volumetric stability: the headlights of the volume the history holds ride with the history, and only with it
   Check(c.prev_counts[0] == 0, "a history that holds no headlight has none in the constants");
   history.headlight_count = 2;
   history.headlights[0].pos[0] = 11.0f;
@@ -725,8 +725,8 @@ void CheckConstants() {
   Check(!HasSomethingToShow(none, 2.0f, 1e-4f), "no medium, nothing shows");
 }
 
-// The headlight rig's and the shadow replay's shapes, as the branch feat/headlights has them (headlight_rig.h Headlight / HeadlightSet,
-// local_shadow_types.h LocalShadowView / LocalShadowFrame): the adaptors take them by their member names.
+// The headlight rig and shadow replay use the types in headlight_rig.h (Headlight and HeadlightSet),
+// and local_shadow_types.h (LocalShadowView and LocalShadowFrame). The adaptors read their named members.
 struct TestHeadlight {
   float pos[3];
   float dir[3];

@@ -323,7 +323,7 @@ void CityRtScene::BeginFrame(city_rt::Level level, float radius_override) {
   }
   if (level_ != city_rt::Level::kOff) {
     if (larecomp::settings::mcla_gpu_city_rt_build_budget.Get()) {
-      // CHECK: compare build peaks, sector churn and LOD transitions with a driving A/B.
+      //
       budget_ = build_cost_.Limit(budget_, fixed_selection_);
     }
     if (level_ != previous_level || budget_.hi_radius != previous_budget.hi_radius ||
@@ -608,7 +608,7 @@ void CityRtScene::Plan(const double camera[3]) {
   in.fixed_selection = fixed_selection_;
   const city_rt::Plan plan = city_rt::PlanStreaming(in, sectors_, states_);
   coverage_sample_ = plan.coverage_pressure;
-  // CHECK: verify the refusal line and counter on a route that reaches either cap.
+  //
   for (const city_rt::CapChange& change : plan.cap_changes) {
     city_rt::SectorState& state = states_[change.sector];
     city_rt::CapRefusal& active = change.detail == city_rt::Detail::kHi ? state.hi_refusal : state.lod_refusal;
@@ -823,7 +823,7 @@ bool CityRtScene::BuildStaged(plume::RenderCommandList* list, uint32_t slot_inde
     if (!job.structure) allocate_structure(job.uncompacted_bytes);
     if (!job.structure) {
       // No room (or no object): the mesh is tried again after a while. Its block was copied: the range comes back when the GPU is done.
-      // CHECK: confirm a physical allocation failure is reported after logical admission.
+      //
       ++counts_.blas_allocation_failures;
       REXLOG_WARN("{} BLAS allocation failed for sector {} {}: physical_bytes={} logical_charge_bytes={} blas_cap_bytes={} level={} fixed_selection={}",
                   kPrefix, s.sector, s.detail == city_rt::Detail::kHi ? "hi" : "lod", job.uncompacted_bytes, city_rt::EstimateStructureBytes(m.triangle_count()),

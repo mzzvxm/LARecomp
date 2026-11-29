@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the G-buffer stage's RT2 writer: the albedo and the lit weight (package GB-W1 of perf/LIGHT-UNIFY.md 11.2)
+// LARecomp shader pack builder -- the G-buffer stage's RT2 writer: the albedo and the lit weight
 // ===========================================================================
 // src/gpu/gbuffer_types.h: RT2 is R8G8B8A8_UNORM, rgb = sqrt(albedo) (gamma 2: dark albedo keeps its steps), a = the lit weight (255: lit by the forward lights, 0: emissive or unlit,
 // the deferred lights add nothing there). Both stages of the G-buffer variant (the night's gbuffer_night.cpp and the day's gbuffer_day.cpp) write it with the code of this file, so
@@ -21,7 +21,7 @@
 // after the fetch captures them (`float3 gbAlbedo = r6.xzw;`: the value the texture gave, which is what the game multiplies the light with) and the write reads that.
 //
 // THE LIT WEIGHT is the draw's, not the pixel's: bits 16 to 23 of the material word (GBufferConstants::material, which the host fills per draw: g_GBufferMode.y; gbuffer_types.h
-// MaterialWord, hlsl/gbuffer_common.hlsli GbMaterialLit). The word's default is lit = 1; the class table by group name of GB-F1 (gbuffer_material.*) sets it 0 for the emissive groups (neon,
+// MaterialWord, hlsl/gbuffer_common.hlsli GbMaterialLit). The default lit weight is 1. The shader group table (gbuffer_material.h) sets it to 0 for emissive groups (neon,
 // signs, lamp glass, the traffic signal), the per texture table for lit windows. No table is kept here a second time: the shader writes what the host says.
 //
 // All of it only ADDS lines: the output, the captured copy, the write after `oC0 = applyBlendPremult(oC0);`. The colour is the game's (the stages' tests check that the text, minus the
@@ -233,9 +233,9 @@ inline GBufferAlbedo AnalyseGBufferAlbedo(std::string_view hlsl, const GBufferAl
 }
 
 // What the stage writes to RT2 after the game's colour statement (`oC0 = applyBlendPremult(oC0);`): the "no data" code, and, when the shader has an albedo and the host's mode bit is set, the
-// albedo and the lit weight of the draw's material word. `occlusion` (GB-H2-COVER, gbuffer_night_albedo.h: "" for none) is an HLSL expression of the shader's own baked occlusion, the factor the game
+// albedo and the lit weight of the draw's material word. The occlusion argument (gbuffer_night_albedo.h, empty for none) is an HLSL expression for baked occlusion, the factor the game
 // multiplies the sum of ITS lights by (the vertex colour's alpha: iColor1.w): the lit weight is then the draw's weight times saturate(occlusion), "how much of the forward lights reach this pixel",
-// so a deferred light (the headlights in the light pass) is darkened where the game's own lamps are. `mix` (GB-H2-REVIEW, gbuffer_night_albedo.h kGBufferNightMixRows: "" for none) is the weight
+// so the deferred light receives the same baked occlusion as the game's lamp term. kGBufferNightMixRows supplies the weight
 // the game lerps its lit colour to a planar reflection with (the road's puddles): the lit colour keeps `1 - mix` of itself, so the lit weight does too.
 inline std::string GBufferAlbedoWriteText(const GBufferAlbedo& albedo, std::string_view occlusion = {}, std::string_view mix = {}) {
   std::string text(kGBufferAlbedoNoData);

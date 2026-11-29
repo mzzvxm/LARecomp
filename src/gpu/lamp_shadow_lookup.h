@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a street lamp's shadow lookup: the ONE lookup (light_shadow_lookup.h) over the lamps' table, plus the edge fade (perf/LAMP-SHADOWS-2.md)
+// MCLA GPU renderer -- a street lamp's shadow lookup: the ONE lookup (light_shadow_lookup.h) over the lamps' table, plus the edge fade
 // ===========================================================================
 // The reference the HLSL twin (hlsl/lamp_shadow_lookup.hlsli) is held to. A lamp's light names its entries of the lamps' table (LampShadowFrame) in the pass's combined entry space
 // (ShadowRef::first_view = kLampEntryBase + the row); LampLit takes that number, finds the rows, and applies THE ONE COMBINE RULE (static x live layers, views averaged, the share blended

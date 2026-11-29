@@ -1,14 +1,14 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- RtDenoise: the shared denoiser of the ray traced effects that are noisy by design (CITY-RT package R6 of perf/CITY-RT-M2.md section 7 and 8; CITY-RT-M3.md G5 shares it)
+// MCLA GPU renderer -- shared denoising rules for stochastic ray-traced effects.
 // ===========================================================================
 // The pure side: the numbers and functions of hlsl/rt_denoise_common.hlsli as C++ twins (rt_denoise_test.cpp compiles that .hlsli ITSELF as C++ through a shim of the HLSL types and compares every function
 // with the twin below), and the words of the two consumers' push blocks. The host is rt_denoise.h / rt_denoise.cpp; the passes' bodies are hlsl/rt_denoise_engine.hlsli; the screen-space reflections' use
 // of it (which frames, which iterations, the debug setting, the census) is ssr_denoise_rules.h.
 //
 // WHAT IT FILTERS. A signal of ONE noisy sample a pixel with a hit distance: the effect's radiance (the reflections' fallback ray, the probe field's per-pixel detail ray) at the signal's own size, the
-// ray's length from the surface, and the guides the effect has (depth, normal, roughness). The design is the owner's order for the denoisers (11-19): DLSS Ray Reconstruction where it is on and
-// supported (the effect then hands it the raw sample and none of this runs: ssr_denoise_rules.h Why::kRawFrame), ours everywhere else, NRD only as a measured A/B. Two stages, each a compute pass:
+// ray's length from the surface, and the guides the effect has (depth, normal, roughness). When DLSS Ray Reconstruction is enabled and
+// supported, it consumes the raw sample directly (ssr_denoise_rules.h Why::kRawFrame). The built-in denoiser has two compute stages:
 //
 //   TEMPORAL  (hlsl RtDnTemporalMain) the last frame's result, moved by the reflection's VIRTUAL motion: the mirror image of the hit stands `hit` behind the receiver along the view ray (the reflected
 //             path unfolded into a straight line), so that point is what the camera's motion moves, and the reflection of a wall on a wet road does not slide with the road. A rough lobe has no
@@ -216,7 +216,7 @@ inline constexpr uint32_t kPrevTanX = 7;
 inline constexpr uint32_t kPrevTanY = 8;
 inline constexpr uint32_t kMotion = 9;     // 12 floats
 inline constexpr uint32_t kLength = 21;    // float: the history length the spatial pass assumes
-inline constexpr uint32_t kFrame = 22;     // RT_DN_VIS only (RT-LIGHTS-D1 part 2): the frame's number, the sample of the 8 bit average's random rounding
+inline constexpr uint32_t kFrame = 22;     // RT_DN_VIS uses the frame number for dithering the 8-bit average.
 inline constexpr uint32_t kVehicle = 23;   // AO: vehicle table slot low byte | usable IDs << 8
 inline constexpr uint32_t kHasHistoryBit = 8;
 constexpr Patch PatchFor() { return Patch{kSignal, kParams, kHistory, kParams, kHasHistoryBit}; }
@@ -234,7 +234,7 @@ constexpr uint32_t Groups(uint32_t extent) { return (extent + kThreads - 1) / kT
 // The result images' format: RGBA16F (the radiance in rgb, the signal's alpha or the history's length in a).
 inline constexpr uint32_t kBytesPerPixel = 8;
 constexpr uint64_t ImageBytes(uint32_t width, uint32_t height) { return uint64_t(width) * height * kBytesPerPixel; }
-// RT-LIGHTS-D1 part 2: a consumer whose signal is in 0..1 (a visibility) may make the images RGBA8_UNORM (the history's length in the alpha as n / 32: hlsl/rt_denoise_unorm8.hlsli); the consumer's shaders are
+// A consumer whose signal is in 0..1 can use RGBA8_UNORM (history length in alpha as n / 32, hlsl/rt_denoise_unorm8.hlsli). The consumer's shaders are
 // then compiled with RT_DN_OUT_UNORM8 (host_shaders.h RtDenoiseVisShader) and the class is told the format at Initialize. The default is RGBA16F: nothing of the other consumers changes.
 enum class Format : uint8_t { kRgba16f = 0, kRgba8 = 1 };
 constexpr uint32_t BytesPerPixel(Format format) { return format == Format::kRgba8 ? 4u : kBytesPerPixel; }

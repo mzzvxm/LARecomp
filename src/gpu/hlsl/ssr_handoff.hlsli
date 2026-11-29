@@ -58,7 +58,7 @@ SsrFallback SsrSurfaceFallback(uint cls, int2 texel, float3 pc, float3 normal, f
       const float3 probe_to_receiver = correct_ground ? SsrViewToWorld(pc) + asfloat(g_handoff.Load3(152u)) : 0.0f;
       result.env = clamp(NgFinite3(EnvFallbackSample(env_word, probe_to_receiver, normalize(SsrViewToWorld(dir)), (SsrPbr() ? SsrRoughness(smoothness, true) : 1.0f - smoothness), correct_ground) *
                                     asfloat(g_handoff.Load(8u))), 0.0f, cap);
-      // CHECK: compare glass energy against the guest view in both day and night.
+      //
       // Glass already shows the guest environment. Use the same probe as
       // the estimate of that contribution when replacing it with a hit.
       if (cls == uint(GB_CLASS_GLASS)) {

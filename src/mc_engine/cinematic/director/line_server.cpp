@@ -429,7 +429,7 @@ void LineServer::HandleAuth(const std::shared_ptr<Client>& c, const Json& obj, b
     r.ok = true;
     r.result = std::move(hello);
     SendNow(*c, ReplyLine(r), false);
-    // The others hear that this agent is in; it does not hear about itself (it is not authenticated yet while the event goes out). The auth reply is
+    // The other clients hear that this client has joined. It is not authenticated yet when the event goes out, so it does not receive the event. The auth reply is
     // the first line it reads.
     Json f = Json::Object();
     f.Set("client", index);

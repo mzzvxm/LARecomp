@@ -8,7 +8,7 @@
 //               is 18.7 degrees above the horizon.
 //   the sky's   PS c65 `SunDirection` of the sky shaders (the city's xSkyhat ps_main*, ps_sunonly; the direction
 //               TOWARD the sun, in the same world axes the dome's vertices are rotated into): the sun disc the player
-//               sees. In the 17.7 h survey (ports/run/w1s-survey-h17_7-both, tour_02_spot0-b.png) the disc is about 5
+//                sees. The visible sun and the lighting direction can differ near the horizon. In one late-afternoon view the disc sat about 5
 //               degrees above the view axis while the light's sun came out 21 degrees above it, off the top of the
 //               picture: the rays of a blur toward the light's place converged above the picture, not on the disc.
 //
@@ -23,10 +23,10 @@
 // were right (the pack builder's own) but the main view never draws them. The play view's sky is the CITY's, xSkyhat
 // (an RPF shader of the city folder): the main view's first colour draw is the dome, VS 7E5802436ED6C520 (xSkyhat
 // vs_main, after the dome's stencil mask by vs_stencil 892C3FF3002828BD) with PS D3B9FE4A90C0EF08 (xSkyhat
-// ps_main_withstarfield) in the temporal census (ports/run/cen-day: "first draw VS ... PS ...", by the main view), and
-// ports/diffs/upscaler-masks-identities.tsv names those identities. All six main-pass pixel shaders of xSkyhat read the
-// sun at PS c65 `SunDirection` (the same register in all of them; they differ by the moon and the star field, and
-// ps_sunonly draws the disc alone). The shaders that draw into the environment map and the mini sky (ps_dpenvmapsky,
+// ps_main_withstarfield). All six main-pass pixel shaders of xSkyhat read the sun at PS c65 (SunDirection).
+//
+// The variants differ in their moon and star-field rendering.
+// ps_sunonly draws the disc alone. The shaders that draw into the environment map and the mini sky (ps_dpenvmapsky,
 // ps_miniSky, ps_BlurSky) read it too but draw into other targets, so the main-view match never sees them: not listed.
 //
 // Pure maths, no renderer: shafts_sun_test.cpp builds on its own.

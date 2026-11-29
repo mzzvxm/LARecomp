@@ -545,7 +545,7 @@ gb::MaterialTable TableOf(std::vector<gb::NamedShader> shaders) {
 }
 
 // ---------------------------------------------------------------------------
-// PBR-2: the metalness, the family table, the car families' own defaults
+// Material table: the metalness, the family table, the car families' own defaults
 // ---------------------------------------------------------------------------
 void MetalDefaultChecks() {
   using gb::SurfaceClass;
@@ -833,7 +833,7 @@ void WordForChecks() {
   Check(!empty.Load(std::vector<uint8_t>{1, 2, 3}, &why) && empty.size() == 0, "a file that is not a table leaves the table empty");
 }
 
-// GB-H2-FOLLOW: what the deferred light pass lights (MaterialTable::PassLights): the headlight route `pass` keeps the forward headlight on the draws it does not.
+// PassLights reports which draws the deferred pass can light. Pass mode keeps forward headlights on the other draws.
 void PassLightsChecks() {
   // the eight emissive shaders the night stage holds out of the pass (xCityNeon, xCityStoreSign, the tints and the lamp glass, their interior twins among them), a lit road, a lit prop, a sky shader
   // (class none), a vertex shader that shares a group with a lit one, a shader the table does not have

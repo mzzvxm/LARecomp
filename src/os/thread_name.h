@@ -8,7 +8,7 @@
 // `Thread: tNNN "..."` line, which is the line a Steam Deck tester's log is read by.
 //
 // ThreadNameFor gives the name to hand to SetCurrentThreadName: unchanged where the OS has no such limit (Windows keeps its long names,
-// and the tools that read them: ports\scripts\etl_stalls.py looks for "larecomp gpu render"); on Linux a name that is too long loses its
+// and tools that match thread names). Linux truncates a long name to its
 // leading "larecomp " first ("gpu render", "texture decode") and is cut to the limit if it is still too long.
 //
 // Pure (no OS calls): thread_name_test.cpp has a check that needs no game.

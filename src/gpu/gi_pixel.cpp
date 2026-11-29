@@ -337,7 +337,7 @@ bool GiPixel::Begin(const Inputs& in) {
   facts.layout = in.field->layout;
   facts.field_present = in.field->FieldPresent();
   facts.debug = -1;
-  facts.raw = in.raw;   // G6: Ray Reconstruction takes the frame and this effect's switch is on (GiApply: TemporalSystem::RawModes().RtGi(); false with the plan not RR)
+  facts.raw = in.raw;   // Ray Reconstruction takes the frame and this effect's switch is on (GiApply: TemporalSystem::RawModes.RtGi; false with the plan not RR)
   // The top level of this frame (the city alone, or with the cars) and the world's rows (the light, the camera, the lamps): both are made before the trigger reaches here (scene.cpp).
   const CarRtView& view = car_scene_->View();
   facts.scene_ok = view.scene_valid && view.set != nullptr;
@@ -399,7 +399,7 @@ bool GiPixel::Begin(const Inputs& in) {
   params_.raw = plan.raw;   // the apply weighs a raw frame's image by RawWeight (its alpha is no history length)
   stats_frame_ = in.frame % kStatsEvery == 0;
 
-  // THE ROWS: the apply's buffer, the pixel rows. (The cars' lamps are the world frame's emitters: rows of its own buffer, GI-BOUNCE-RT.)
+  // The apply buffer precedes the per-pixel rows. Vehicle lamps use the world frame's emitter buffer.
   uint32_t words[rules::kBufferAlloc / 4] = {};
   std::memcpy(words, in.rows->data(), sizeof(*in.rows));
   uint32_t* px = words + rules::kRowsOffsetBytes / 4;
@@ -517,7 +517,7 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
       }
     }
   } else if (plan_.raw) {
-    // G6: a RAW frame (Ray Reconstruction takes it and is the denoiser): neither stage runs. The apply reads the 1 spp signal itself, and the guide pass reads the hit distance image (as the last choice of its
+    // A RAW frame (Ray Reconstruction takes it and is the denoiser): neither stage runs. The apply reads the 1 spp signal itself, and the guide pass reads the hit distance image (as the last choice of its
     // hit distance input): both go to the read state of the stages that read them (the pixel stage, the guide pass's compute stage).
     result_ = &signal_;
     const plume::RenderTextureBarrier raw_reads[2] = {{signal_.texture.get(), Layout::SHADER_READ}, {hit_.texture.get(), Layout::SHADER_READ}};

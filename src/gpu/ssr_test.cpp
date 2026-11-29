@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_ssr_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_ssr_test [<src/gpu dir>] [--print]
 //
-// GB-I2 adds: the wetness in seconds and the ramp of the term over the smoothness, the share of the game's road view, the hit packed into the trace's alpha (a vehicle's ID in the half float's mantissa), the
+// The test covers time-based wetness and the smoothness ramp, the share removed from the game's road view, the packed trace hit (a vehicle's ID in the half-float mantissa), the
 // image of a reflected MOVING vehicle against the analytic mirror, the history's variance clip, border and guard, the road view's rules and word, and the sources' use of all of it.
 //
 // It checks: the levels, sizes, memory, the frame's decision and its reasons, the history's rule, the wetness (the votes, the ramp), the push block's words against the .hlsli's #defines
@@ -186,7 +186,7 @@ void TestLevels() {
   Check(ultra.rays <= sr::kMaxRays && ultra.max_iterations <= sr::kMaxIterations && high.history_weight < 1.0f && ultra.history_weight < 1.0f, "within the push's fields");
 }
 
-// GB-I3: what the effect asks of the shared owners at each level, and the cost arms the chains set
+// Product requests and cost controls at each SSR level.
 void TestWantsAndArms() {
   const uint32_t hiz_and_post = sc::ProductBit(sc::kHizMin) | sc::ProductBit(sc::kColourPost);
   Check(sr::WantedProducts(sr::Level::kOff) == 0 && sr::WantedPlanes(sr::Level::kOff) == 0 && !sr::WantsCamera(sr::Level::kOff), "off asks for nothing: no Hi-Z, no colour_post, no planes, no camera");
@@ -1118,7 +1118,7 @@ void TestVirtualImage() {
 
 
 // ---------------------------------------------------------------------------
-// GB-I2: the wetness in seconds, the ramp, the share of the road view
+// The wetness in seconds, the ramp, the share of the road view
 // ---------------------------------------------------------------------------
 
 void TestWetI2() {
@@ -1180,13 +1180,13 @@ void TestWetI2() {
     prev = g;
   }
   Check(first_on > 0.1f && full_at < 0.6f && full_at > first_on && worst_step < 0.05f, Num("the wet road takes the reflection in from wetness %.2f to %.2f, by at most %.3f in a step of 0.005 (no jump at the floor)", first_on, full_at, worst_step));
-  // a debug floor just under the wet road's smoothness still gives the wet road its whole term (the run plan's trick)
+  // a debug floor just under the wet road's smoothness still gives the wet road its whole term.
   Check(Near(hs::SsrSmoothRamp(0.92f, 0.9f), 1.0, 1e-6) && hs::SsrSmoothRamp(0.85f, 0.9f) == 0.0f, "a floor of 0.9: the wet road (0.92) reflects, the stub's 0.85 does not");
   Check(Near(hs::SsrSmoothRamp(0.5f, 0.95f), 0.0, 1e-6) && hs::SsrSmoothRamp(1.0f, 0.95f) == 1.0f, "a floor above the wet road's smoothness: the ramp is short (0.01) and stays defined");
 }
 
 // ---------------------------------------------------------------------------
-// GB-I2: what the trace says of a hit (the half float's mantissa)
+// What the trace says of a hit (the half float's mantissa)
 // ---------------------------------------------------------------------------
 
 uint16_t FloatToHalf(float f) {
@@ -1255,7 +1255,7 @@ void TestHitPacking() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-I2: the image of a reflected moving vehicle, against the analytic mirror
+// The image of a reflected moving vehicle, against the analytic mirror
 // ---------------------------------------------------------------------------
 
 struct Rows3x4 {
@@ -1369,7 +1369,7 @@ void TestVehicleImage() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-I2: the history's clip, the border, the guard
+// The history's clip, the border, the guard
 // ---------------------------------------------------------------------------
 
 void TestClip() {
@@ -1443,7 +1443,7 @@ void TestClip() {
 }
 
 // ---------------------------------------------------------------------------
-// the spatial resolve and the clip's floor (SSR-STRIPES-2, 2026-11-22): what is left of the noise on a SPARSE bright reflection
+// the spatial resolve and the clip's floor: what is left of the noise on a SPARSE bright reflection
 // ---------------------------------------------------------------------------
 // The scene: a small bright thing (a lamp, a tail light) of radius `lamp` pixels whose image the lobe's jitter (the shader's own numbers: the blue noise tile stepped along the R2 sequence, a GGX tail
 // radius R * sqrt(u / (1 - u)), the angle 2 pi u) reaches from the pixels round it: a pixel's ray finds it, or finds the road, a frame at a time. The pipeline is the temporal pass's own
@@ -1680,7 +1680,7 @@ void TestResolve() {
   const hs::float3 negative = hs::SsrKeepClip(hs::float3(-5.0f, -5.0f, -5.0f), hs::float3(-9.0f, -1.0f, -5.0f), hs::kSsrClipKeep);
   Check(negative.x == -9.0f && negative.y == -1.0f && negative.z == -5.0f, "a negative history (the road's term can be) is the clip's, whole");
   Check(hs::kSsrClipKeep > 0.5f && hs::kSsrClipKeep < 0.95f, "the keep is a real floor, not a switch");
-  // NOISE-FOLLOW: the floor only where our resolve is the only temporal filter: with a temporal upscaler, or the first version's resolve, there is none (the clip is whole)
+  // The floor only where our resolve is the only temporal filter: with a temporal upscaler, or the first version's resolve, there is none (the clip is whole)
   {
     const hs::float3 history(10.0f, 10.0f, 10.0f), clipped(1.0f, 9.0f, -4.0f);
     const hs::float3 floored = hs::SsrKeepClip(history, clipped, hs::SsrClipKeepFor(true, false));
@@ -1749,7 +1749,7 @@ void TestResolve() {
     Check(now.flicker < 0.70 * then.flicker, std::string(c.name) + Num(": the flicker on the lamp's pixels is %.0f%% of what the first version left", 100.0 * now.flicker / then.flicker) + Num(" (%.2f of the truth against %.2f)", now.flicker, then.flicker));
     Check(now.energy > then.energy - 1e-3 && now.energy > 0.45, Num("... and it keeps the reflection's brightness at least as well: %.2f of the lobe's mean against %.2f", now.energy, then.energy));
     Check(now.fade_half <= 2 && now.fade_tenth <= 6 && then.fade_half <= 2, Num("... and a lamp that goes out leaves half of its reflection after %.0f frames (at most 2, the comment's own: the first version took 1 or 2)", double(now.fade_half)) + Num(", a tenth after %.0f (at most 6)", double(now.fade_tenth)));
-    // NOISE-FOLLOW: with a temporal upscaler the floor is off: no trail of our own on top of the upscaler's (the first version's fade, a frame or two), and the tent average alone still takes the flicker down
+    // With a temporal upscaler the floor is off: no trail of our own on top of the upscaler's (the first version's fade, a frame or two), and the tent average alone still takes the flicker down
     const ResolveNumbers up = ResolveMeasure(c.scene, true, true);
     if (g_print) std::printf("%s: with an upscaler (no floor): flicker %.3f energy %.3f fade %d / %d frames\n", c.name, up.flicker, up.energy, up.fade_half, up.fade_tenth);
     Check(up.fade_half <= 2 && up.fade_tenth <= 3 && up.fade_tenth < now.fade_tenth, std::string(c.name) + Num(": with a temporal upscaler a lamp that goes out leaves half after %.0f frames and a tenth after %.0f (at most 2 and 3: no trail of ours; %.0f with the floor)", double(up.fade_half), double(up.fade_tenth), double(now.fade_tenth)));
@@ -1766,7 +1766,7 @@ void TestResolve() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-I2: the road view's rules and its push word
+// The road view's rules and its push word
 // ---------------------------------------------------------------------------
 
 void TestRoadViewRules() {
@@ -2287,7 +2287,7 @@ void TestLensFunctions() {
 }
 
 // ---------------------------------------------------------------------------
-// RR-4a: the raw mode's rules
+// The raw mode's rules
 // ---------------------------------------------------------------------------
 
 void TestRaw() {
@@ -2345,7 +2345,7 @@ void TestRaw() {
 // the sources
 // ---------------------------------------------------------------------------
 
-// The text of a shader without its RR-4a raw compilation's block: from `#if SSR_RAW` to `#else`, the `#endif` dropped (what the plain compilations contain).
+// Extract the plain shader variant by removing the raw branch between SSR_RAW and its else directive, and removing the matching endif.
 std::string PlainOf(const std::string& text) {
   const size_t a = text.find("#if SSR_RAW\n");
   if (a == std::string::npos) return text;
@@ -2381,7 +2381,7 @@ std::vector<std::string> WordsUsed(const std::string& text) {
   return out;
 }
 
-// RR-4a: the raw mode's sources: the shaders, their registration, the host's use of the rules (nothing raw unless asked: the plain frame is the old one), the wiring and the debug switch.
+// The raw mode's sources: the shaders, their registration, the host's use of the rules (nothing raw unless asked: the plain frame is the old one), the wiring and the debug switch.
 void TestRawSources(const std::string& dir, const std::string& rules, const std::string& header, const std::string& cpp, const std::string& scene, const std::string& cmake, const std::string& shaders_h,
                     const std::string& pass, const std::string& apply_ps, const std::string& settings, const std::string& manifest, const std::string& meta) {
   const std::string hit_ps = Read(dir, "hlsl/ssr_hit_ps.hlsl"), trace_ps = Read(dir, "hlsl/ssr_trace_ps.hlsl"), temporal = Read(dir, "temporal.cpp"), temporal_h = Read(dir, "temporal.h");
@@ -2418,7 +2418,7 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
   const size_t possible_at = trigger.find("if (ssr::RawPossible(raw_facts)) {");
   const size_t apply_pipe_at = trigger.find("Pipeline(kVApplyRaw)");
   const size_t hit_pipe_at = trigger.find("Pipeline(kVHit)");
-  Check(possible_at != std::string::npos && apply_pipe_at != std::string::npos && hit_pipe_at != std::string::npos && possible_at < apply_pipe_at && possible_at < hit_pipe_at && Count(cpp, "Pipeline(kVApplyRaw)") == 2 &&   // the raw mode's, and AMD FSR Ray Regeneration's (RG-3: the same resolve over the denoised image, asked inside rgd::RegenPossible)
+  Check(possible_at != std::string::npos && apply_pipe_at != std::string::npos && hit_pipe_at != std::string::npos && possible_at < apply_pipe_at && possible_at < hit_pipe_at && Count(cpp, "Pipeline(kVApplyRaw)") == 2 &&   // the raw mode's, and AMD FSR Ray Regeneration's (the same resolve over the denoised image, asked inside rgd::RegenPossible)
             
             Count(cpp, "Pipeline(kVHit)") == 1,
         "RR-4a: the raw pipelines are asked for in one place, inside the rules' RawPossible: a frame that is not asked never lists them with the host precache");
@@ -2573,7 +2573,7 @@ void TestSources(const std::string& dir) {
     Check(Has(debug_pages_blue, "\"mcla_gpu_ssr_blue_noise\""), "the debug menu's FIXES page has the A/B row");
   }
 
-  // GB-J: the row, the class cell, the debug row of the light pass, the hidden G-buffer setting
+  // The row, the class cell, the debug row of the light pass, the hidden G-buffer setting
   {
     const std::string gpu_class_h = Read(dir, "gpu_class.h"), gpu_class_test = Read(dir, "gpu_class_test.cpp"), pause = Read(dir, "../mc_engine/menus/pause_menu.cpp"),
                       debug_pages = Read(dir, "../mc_engine/menus/debug_menu_pages.cpp");
@@ -2633,7 +2633,7 @@ void TestSources(const std::string& dir) {
         "scene.cpp: the reflections run only in a frame that made the capture, hear the draws only while on, begin and end the frame");
   Check(Has(scene_h, "void SetScreenReflections(ScreenReflections* ssr)") && Has(scene_h, "ScreenReflections* ssr_ = nullptr;"), "scene.h holds the pointer");
   const size_t init_at = renderer.find("ssr_.Initialize(device_, heap_, passes_, edram_, pass_timing_, &frames_);");
-  const size_t screen_init = renderer.find("screen_.Initialize(device_, heap_, passes_, edram_, pass_timing_);");  // SS-2 gave the owner the device and the heap (its extraction's layout)
+  const size_t screen_init = renderer.find("screen_.Initialize(device_, heap_, passes_, edram_, pass_timing_);");  // Shared screen extraction must already have the device and heap.
   Check(init_at != std::string::npos && screen_init != std::string::npos && screen_init < init_at && Has(renderer, "ssr_.SetScreenShared(&screen_);") && Has(renderer, "ssr_.SetGBuffer(&gbuffer_);") &&
             Has(renderer, "ssr_.SetAmbientOcclusion(&ao_);") && Has(renderer, "scene_.SetScreenReflections(&ssr_);"),
         "renderer.cpp: made after the shared products, wired to the owners and the scene");
@@ -2704,7 +2704,7 @@ void TestSources(const std::string& dir) {
   Check(Has(apply_ps, "if (!reflects) {\n    return float4(0.0f, 0.0f, 0.0f, 0.0f);") && Has(apply_ps, "return float4(term, 0.0f);"), "the apply adds 0 where the class keeps its own reflection and writes no alpha");
   Check(Has(cpp, "blend.srcBlend = plume::RenderBlend::ONE;") && Has(cpp, "blend.dstBlend = plume::RenderBlend::ONE;") && Has(cpp, "blend.renderTargetWriteMask = kWriteRgb;"), "the apply pipeline adds and leaves alpha alone");
   Check(Has(rules, "kStagePlanes") == false && Has(rules, "gbuffer::ConsumerPlanes(gbuffer::Consumer::kReflections)") && gb::ConsumerPlanes(gb::Consumer::kReflections) == gb::kAllPlanes, "all three planes are asked for, through the auto policy's table (GB-J; RT3 may not be written yet: the frame then has two)");
-  // the pass timing (GB-I3): a mark before each of the three passes and a closing mark after the apply, each once
+  // the pass timing: a mark before each of the three passes and a closing mark after the apply, each once
   for (const char* label : {"ssr trace", "ssr temporal", "ssr apply", "after ssr"}) {
     Check(Count(cpp, std::string("pass_timing_->Mark(list, \"") + label + "\");") == 1, std::string("ssr.cpp marks '") + label + "' once");
   }
@@ -2720,7 +2720,7 @@ void TestSources(const std::string& dir) {
   const std::string accessor = FunctionText(ao_cpp, "bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out) const {");
   Check(!accessor.empty() && Has(ao_h, "bool FrameCameraNow(FrameCameraOut* out) const;") && Has(accessor, "FrameCameraRows(&rows)") && Has(accessor, "FrameMotion(&motion, &pose, &cut)") && Has(accessor, "((k == 2) != (r == 2)) ? -1.0 : 1.0"),
         "ao.h / ao.cpp: the camera accessor is const, uses the AO's own camera and motion, and turns the motion into this renderer's view space as FillPush does");
-  // GB-I2: the AO's vehicle table accessor is a read and nothing else, and the effect asks for it only for its vehicles
+  // The AO's vehicle table accessor is a read and nothing else, and the effect asks for it only for its vehicles
   const std::string table_accessor = FunctionText(ao_cpp, "bool AmbientOcclusion::VehicleTableNow(VehicleTableOut* out) const {");
   Check(!table_accessor.empty() && Has(ao_h, "bool VehicleTableNow(VehicleTableOut* out) const;") && Has(table_accessor, "vehicle_table_frame_ != frame_") && !Has(table_accessor, "list->") && Has(ao_cpp, "  vehicle_table_frame_ = frame_;\n  vehicle_table_ids_ = mask;"),
         "ao.h / ao.cpp: the vehicle table accessor is const, answers only for a table drawn in this frame and records nothing");
@@ -2730,7 +2730,7 @@ void TestSources(const std::string& dir) {
             Has(trigger, "larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get()));") &&
             Has(trigger, "push.Set(pk::kLin0, ssr::PackSlots(sf.lin_depth_slot[0], stencil_slot));"),
         "ssr.cpp: the vehicle table goes to the temporal pass, the stencil plane to the trace");
-  // GB-I2: the road view: found by its identity, classified, drawn this frame, moved to a shader read before the trace, asked for only while the share is above 0; its numbers are the side view's own
+  // The road view: found by its identity, classified, drawn this frame, moved to a shader read before the trace, asked for only while the share is above 0; its numbers are the side view's own
   const std::string reflection_rule = Read(dir, "side_view_reflection.cpp");
   Check(Has(reflection_rule, "constexpr uint16_t kPitch = " + std::to_string(sr::roadview::kPitch) + ";") && Has(reflection_rule, "constexpr uint8_t kSamples = " + std::to_string(sr::roadview::kGuestSamples) + ";") &&
             Has(reflection_rule, "constexpr uint16_t kColorBase = " + std::to_string(sr::roadview::kColorBase) + ";") && Has(reflection_rule, "constexpr uint32_t kDeclared = " + std::to_string(sr::roadview::kDeclared) + ";") &&

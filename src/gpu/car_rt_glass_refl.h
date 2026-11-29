@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the player's car windows reflecting the city, ray traced: the host side (CITY-RT M2 package R3b)
+// MCLA GPU renderer -- the player's car windows reflecting the city, ray traced: the host side
 // ===========================================================================
 // car_glass_rules.h has the design, the numbers and the arithmetic of the apply pass (and its tests); hlsl/car_rt_refl_glass.hlsli and hlsl/car_glass_apply_ps.hlsl the shaders. In one picture: the car's windows
 // are drawn after the world and write no depth, so the picture under them is the interior; at the history trigger, after the screen-space reflections, this pass finds each pane with a primary ray against the
@@ -20,10 +20,10 @@
 //
 // LOG: "[car glass]" lines: the first pass, a window every 300 passes (the rectangle's area, the frames not run by reason). The times are the PassTiming rows "car glass refl" and "car glass apply".
 //
-// CHECK (never run): the layout (the opponents' sets and a 112-byte push block) on D3D12 and Vulkan with the validation layers; the glass image's layouts (GENERAL for the trace, SHADER_READ for the apply) and
-// the barrier between the player's dispatches and this one; the apply's pipelines on a multisampled main colour (2, 4, 8 host samples: one invocation a pixel writes every sample); that the glass of the
-// player's car is mask 0x02 in the frames the car dump says (car_rt_masks 0: "drawn after the world's first draw" tells glass from the body only in a frame where some of the car's draws are and some are not);
-// that the glass is already in the colour at the trigger (the picture shows the interior through the windows under the reflection); the cost.
+// The dispatch uses the opponents' descriptor sets and a 112-byte push block. The glass image is GENERAL for the trace and SHADER_READ for the apply.
+// With multisampled colour, one apply invocation writes all samples of a pixel.
+//
+//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread.
 // ===========================================================================

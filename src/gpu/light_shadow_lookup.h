@@ -1,22 +1,22 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- ONE lookup of a light's shadow, for every reader of the atlas (perf/LIGHT-UNIFY.md 4.2 "one lookup source", package LU-5)
+// Common light-shadow atlas lookup used by the surface and volumetric paths.
 // ===========================================================================
 // Three readers look at the atlas's depth plane with a light's views: the lit shaders' headlight variant (shaderpack/variants/headlight.cpp HeadlightShadow: four gathers of the 4 x 4 footprint
 // compared at the receiver's own plane, a contact hardening kernel, a fade at the tile's border: light_shadow_filter.h is its CPU twin), the volumetric light's inject
-// (hlsl/volumetrics_inject_cs.hlsl HeadlightLit: a BILINEAR compare inside the tile, in the air) and the deferred light pass (GB-H1/H2). They agree on everything but the filter: the view's
+// (hlsl/volumetrics_inject_cs.hlsl HeadlightLit: a BILINEAR compare inside the tile, in the air) and the deferred light pass. They agree on everything but the filter: the view's
 // matrix, rectangle, bias and texel size (the 96 byte LocalShadowView), what is lit (stored depth >= receiver depth - bias, a stored 1 is nothing drawn), what is outside (lit), and what a
 // light's views make (the views of a light are AVERAGED, the layers of a view are MULTIPLIED, the share is blended by the light's weight: light_laws.h CombineShadow). This file is that one
 // source:
 //
 //   ViewLit      one view at a world point, by a Mode: kSurface (the variant's lookup: it needs the surface's unit normal, the receiver's plane) or kAir (the volume's).
 //   LightLit     a light's visibility from its ShadowRef (kind, first_view, view_count, weight) in the frame's ShadowFrame: the one combine rule. 1 = lit.
-//   GpuShadow*   the layout of the view table a GPU pass reads (a 32 byte header and kMaxLightShadowViews rows of the 96 byte view): the data of the lookup for GB-H, with its builder.
+//   GpuShadow*   defines and builds the GPU view table, with a 32-byte header and kMaxLightShadowViews 96-byte rows.
 //
-// IT IS THE REFERENCE the other copies are held to. hlsl/light_shadow_lookup.hlsli is the HLSL twin written for a NEW reader (GB-H1/H2 includes it); shadow_atlas_test.cpp compiles it as
+// hlsl/light_shadow_lookup.hlsli is the shader implementation used by the deferred pass. shadow_atlas_test.cpp compiles it as
 // C++ and compares it with this on random views and atlases, and holds this file to light_shadow_filter.h ViewLit (the variant's CPU twin, itself held to the variant's text) and to a port of
-// the volume's HeadlightLit. The volume's inject is NOT changed by HL-SHADOW-QUALITY; it changes when a run has shown the pictures equal, and the goldens say what it must still equal (CHECK:
-// the main session decides when).
+// the volume's HeadlightLit. The volume's inject pass has its own copy of the lookup.
+//
 //
 // WHAT A MODE FIXES:
 //   kSurface  light_shadow_filter.h ViewLit: four gathers (here: sixteen texel reads) of the 4 x 4 footprint, each texel compared with the receiver's depth AT ITS OWN PLANE (the slope from the
@@ -175,7 +175,7 @@ inline float LightLit(const Frame& frame, const ShadowRef& ref, const float p[3]
 }
 
 // ---------------------------------------------------------------------------
-// the view table a GPU pass reads (GB-H)
+// the view table a GPU pass reads
 // ---------------------------------------------------------------------------
 
 // A 32 byte header then kMaxLightShadowViews rows of the 96 byte LocalShadowView (field for field: the forward block's and the volume's views are the same bytes). `layers` = two bits for

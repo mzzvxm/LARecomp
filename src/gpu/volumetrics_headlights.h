@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the volumetric light's headlights: the rig's set and the shadow atlas, in the volume's units (perf/VOLUMETRICS-SURVEY.md V9)
+// MCLA GPU renderer -- the volumetric light's headlights: the rig's set and the shadow atlas, in the volume's units
 // ===========================================================================
 // Pure (no guest, no renderer, no GPU): volumetrics_inputs_test.cpp checks it with the real headers of the headlight rig and the shadow replay
 // (src/gpu/headlight_types.h, local_shadow_types.h, headlight_rig_rules.h) and, on a tree that lacks them, with their field-for-field mirrors.
@@ -8,7 +8,7 @@
 // THE HEADLIGHTS (headlight_types.h): HeadlightSet = up to four Headlight {pos, dir, cos_outer, cos_inner, range, color (already times the
 // strength, the fade and the night factor), car_key, is_player}, the player's first. volumetrics_types.h FillHeadlights makes them VolLamps (a
 // light that fades is a dimmer one: the colour goes to zero). What it leaves is the UNITS: the lit shaders' headlight term is
-//   kPeak x cone x 1 / (1 + (d / D)^2) x window x ...     (headlight_rig_rules.h: kPeak 2.0, kFalloffDistance D = 26 m since the rig's calibration of 2026-11-20, HEADLIGHT-FIX-2;
+// kPeak x cone x 1 / (1 + (d / D)^2) x window x ... (headlight_rig_rules.h: kPeak = 2.0, kFalloffDistance D = 26 m;
 //                                                         the first look was 2.4 and 9 m: volumetrics_inputs_test.cpp holds the two constants against the rig's)
 // which is colour x kPeak x D^2 / (d^2 + D^2): the volume's own law with the near radius squared D^2 and a colour of kPeak x D^2 times the set's. ApplyUnits does
 // exactly that, so that the beam in the air and the pool on the road are the same light (volumetrics_lamps.h says the same for the street lamps).

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- volumetric light: the FROZEN interface (perf/VOLUMETRICS-SURVEY.md sections 2, 7 and 8)
+// MCLA GPU renderer -- volumetric light: the FROZEN interface
 // ===========================================================================
 // Volumetric light = light beams under street lamps and car headlights, fog that light shows in, and sun shafts through the
 // cascade shadows. A camera aligned grid of froxels (x, y over the picture, z in log spaced slices) is lit by compute passes and
@@ -31,9 +31,9 @@
 //              slice k is the tile (k % tiles_x, k / tiles_x) of nx x ny texels; atlas = (tiles_x * nx) x (tiles_y * ny).
 //
 // The shadow shapes are those of src/gpu/local_shadow_types.h (LocalShadowView, LocalShadowFrame) and the headlights' those of
-// src/gpu/headlight_rig.h (Headlight, HeadlightSet) of feat/headlights, field for field; they are not included here (that branch is
-// not on main yet): VolShadowView and VolLamp are their GPU side twins and FillHeadlights / FillShadowViews below take any type that
-// has those fields (a template: the producer includes the real headers).
+// src/gpu/headlight_rig.h (Headlight, HeadlightSet).
+// VolShadowView and VolLamp describe the matching GPU data. FillHeadlights and FillShadowViews accept any type with the
+// required members.
 // ===========================================================================
 
 #include <algorithm>
@@ -122,7 +122,7 @@ inline GridDesc ProofGrid(Level level, bool medium_history, float near_m) {
 //   dir, cos_outer  unit axis of the cone; cosine of its outer half angle (-1: a point light, no cone)
 //   colour, cos_inner  light colour x intensity x fade; cosine of the inner half angle (full strength inside it)
 //   shadow_view     index into VolInputs::shadow_views of this light's shadow map, or -1 (unshadowed)
-//   shadow_view_b   a car's light has a view for each of its two headlamps (HL-PER-LAMP): the index of the second, or -1; the light's share is the mean of the two
+//   shadow_view_b   a car's light has a view for each of its two headlamps: the index of the second, or -1; the light's share is the mean of the two
 struct VolLamp {
   float pos[3];
   float range;
@@ -197,7 +197,7 @@ struct VolWorld {
   // rgb: the haze's own in-scatter colour (the game's fog colour); w far_m: the grid's far plane this frame (0: the level's)
   float haze_colour[4] = {0.05f, 0.06f, 0.08f, 0.0f};
   // x night 0..1; y cap: the composite's soft limit on the light a pixel gets from the volume, in scene units (the largest channel; 0: none; the shaders of the
-  // inject never read it, the composite gets it in its push; VOL-LOOK-TUNE: it was the wetness, which no shader read); z g_lamp; w g_head (anisotropies)
+  // inject pass leaves it unread and the composite receives it in its push constants). z and w are lamp and headlight anisotropy.
   float mix[4] = {0.0f, 0.0f, 0.25f, 0.6f};
   // x extinction_scale: how much of the medium's absorption the composite applies (the game's fog already attenuates: 0.25); y lamp_strength;
   // z head_strength; w sun_strength (artist multipliers, 1 = the rules' look)
@@ -283,7 +283,7 @@ struct VolGpuConstants {
   std::array<VolLamp, kMaxLamps> lamps;
   std::array<VolLamp, kMaxHeadlights> headlights;
   std::array<VolShadowView, kMaxShadowViews> shadow_views;
-  // VOL-STABLE-2: the headlights of the volume the history holds (the frame before): a light that moved leaves the history's beam where it was, and the inject takes that
+  // Volumetric stability: the headlights of the volume the history holds (the frame before): a light that moved leaves the history's beam where it was, and the inject takes that
   // beam to where the light is now by the ratio of the two terms at the voxel (volumetrics_stable.h CompensateHeadlightHistory, VOL-HL-STEADY). Appended at the end so that
   // every offset above stays where it was.
   uint32_t prev_counts[4];  // x the headlight count of the history's volume (0: none, or no history); yzw unused

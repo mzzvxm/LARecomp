@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the game's per-frame street lamp list, as the volumetric light reads it (perf/VOLUMETRICS-SURVEY.md sections 1.2 and 2.2)
+// MCLA GPU renderer -- the game's per-frame street lamp list, as the volumetric light reads it
 // ===========================================================================
 // WHAT THE GAME HOLDS. The prop lamp pass (sub_82729438 -> AddLight sub_823029D0) keeps every spot lamp within 300 m of the eye in a list at guest
 // address 0x8288B8D8 ({u32 array pointer, u16 count, u16 capacity}; up to 256 records of 128 bytes), and the cone drawer (sub_82302810) sorts it, draws
-// one cone mesh per record (in rain only: a weather gate, perf/out/NIGHT-PROBE.txt C3) and empties it. The list is filled every night frame (mean 64
-// lamps, at most 83 in a clear night) and holds nothing by day (the prop pass runs between the lamps' on hours). A record (the night probe's reading,
-// test/night-probe 3d3bb584 src/gpu/night_probe_rules.h; all of it big-endian floats in guest memory):
+// one cone mesh per record (in rain only: a weather gate) and empties it. The list is filled every night frame (mean 64
+// lamps, at most 83 in a clear night) and holds nothing by day (the prop pass runs between the lamps' on hours). A record uses
+// big-endian values in guest memory:
 //     +0    float  distance to the eye when the record was made
 //     +16   the game's unpacked 96-byte light:  +0 position xyz, +16 colour rgb (0..1), +32 direction xyz, +64 intensity (the game's units: 20 to 100,
 //           a Los Angeles street lamp is 55 to 70), +68 cone angle (degrees, 360 = omni), +72 cone spread (degrees), +88 type (0 omni, 1 spot), +89 on

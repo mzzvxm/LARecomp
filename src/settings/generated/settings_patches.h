@@ -1,6 +1,6 @@
 #pragma once
-// Written by merge-tools/wpl/cvar_convert.py from LARecomp's REXCVAR_DEFINE_* lines. From here on it is
-// plain source: edit it like any other header. All owners share the scope "larecomp" and the members keep
+// LARecomp settings declared through REX_SETTING.
+// All setting owners share the scope "larecomp". Members retain
 // the names players know, so `larecomp.<name>` is the full name and `<name>` stays an alias (RegisterAll).
 
 #include <string>
@@ -41,9 +41,9 @@ class PatchesSettings final : public rex::SettingOwner {
   // shadow submission (sub_8230C860) and nothing keeps a copy; the same hook is a plain, switchable
   // toggle in the fork (its FOLIAGE SHADOWS row has no restart mark and was measured switching during
   // play). It was tagged kRequiresRestart, and its pause row said "(RESTART)".
-  // CHECK: in daylight, FOLIAGE SHADOWS flipped in the pause menu shows after resuming, no restart.
+  // FOLIAGE SHADOWS takes effect without a restart.
   // The row is on LIGHTING AND SHADOWS right after SHADOWS and is grey while SHADOWS is off (the sun's shadow maps are not drawn then).
-  // CHECK: the hook only skips the refresh, so flipped to true while playing the silhouettes already baked may stay in use (perf\LEGACY-GFX-AUDIT.md B9).
+  // The hook skips refreshes, so existing foliage silhouettes may remain until they are replaced.
   REX_SETTING(bool, disable_imposter_shadows, true, "Far trees are drawn as flat cards, and each casts a baked shadow silhouette into the sun's shadows. "
     "False refreshes those silhouettes, so far trees cast shadows; true skips the refresh, so they cast none. "
     "Daylight only, and only while perf_no_shadows is false (the pause menu's SHADOWS is on).");

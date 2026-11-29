@@ -1,4 +1,4 @@
-// GI-BOUNCE-RT: the city hit library compiled as C++ a THIRD time, in its own namespace (hlsl_shim::emit), the way a pass that has emitters includes it (hlsl/gi_pixel_trace_cs.hlsl, gi_update_trace_cs.hlsl):
+// ray-traced bounce light: the city hit library compiled as C++ a THIRD time, in its own namespace (hlsl_shim::emit), the way a pass that has emitters includes it (hlsl/gi_pixel_trace_cs.hlsl, gi_update_trace_cs.hlsl):
 // `CITY_HIT_EMITTER_COUNT`, `CITY_HIT_EMITTER_RADIANCE(i, P, N)` and `CITY_HIT_EMITTER_TO(i, P)` over a list of the test's own, and CityHitEmitterRay (the library's ray query is not compiled in this test) declared
 // here. The law of a fake emitter is the game's plateau law with N.L (the same arithmetic the twin's lambda in city_hit_emitter_checks.inc has); the real law is light_laws.hlsli's and is checked by
 // rt_emitters_rules_test.cpp over the world frame's rows. Not a header: included by city_hit_shade_rules_test.cpp at namespace scope, after city_hit_lamp_term_lib.inc. The checks are

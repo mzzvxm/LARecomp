@@ -40,23 +40,23 @@
 // the open sun (the look must stay subtle there: an open tip reads open in the probes, a box has no idea). On the Low class nothing changes: it has no other
 // cars in the scene (car_rt_instances_rules.h ClassLimits) and no ray traced pass; it keeps the march for every car, whatever it does today.
 //
-// RT-HIT-SHADING PART TWO (car_rt_hit_rules.h) AND THE CHROME. The probes are OCCLUSION probes, not reflections: they say how much of the chrome's own sky reflection another part of the same
-// car covers within 25 cm (a tailpipe under a bumper), and the chrome variant darkens its reflection of the game's environment map by that weight; a probe has no colour to shade and its
-// reach is the geometry's, so the longer reach, the clear-coat ray and the hit shading of part two do not apply to it and it is unchanged. What another car's chrome shows of the cars round it
-// (a coloured reflection of the player's car in a tailpipe) is a colour the chrome variant would have to read from this image as the paint does; the image holds none for those texels (the
-// red channel is the sky probe's code): that is a change of the variant (shaderpack/variants/car_chrome.*), listed in the report of part two as a later item, not made here. For the PLAYER's chrome it is
-// made by CITY-RT M2 R3a (the last section of this file; shaderpack/variants/car_chrome_city.h): the chrome reads the colour of the image where the cone found the city or a car beside the player.
+// Chrome occlusion probes estimate how much another part of the same car blocks the sky reflection within 25 cm.
+// The chrome variant uses that weight to darken the game's environment reflection.
+// These short visibility rays use neither the paint reach nor the clear-coat ray and do not shade the hit.
+// The red channel on these texels carries the sky probe's code, so the variant cannot read coloured car reflections from them.
+// For the player's chrome, see the last section of this file.
+// The variant in shaderpack/variants/car_chrome_city.h samples the colour where the cone found city geometry or another car.
 //
 // COST. Texels of other cars' non-chrome parts cost what they did (the primary ray's mask skips their instances, as before); a chrome texel's primary ray now
 // HITS (it missed) and it casts five short rays against a tree of at most a few hundred instances. A car has 4 to 8 chrome draws (tips, badges, trim), at 1080p and 10 m
 // some 100 to 300 texels a car (history size), so 2 to 4 cars add 0.2 to 1.2 thousand texels and about 5 thousand rays of at most 25 cm to the pass: far
 // under a hundredth of a millisecond on any card that can run it, Mid class included. The variant's read grows by one class in its 9 taps, only for chrome
-// pixels with a ray traced frame. The structures are the same (the instance's mask is the only difference). CHECK: pass timing "car rt refl", with
-// mcla_gpu_car_chrome_rt_others 0 and 1, against the cars on the grid.
+// pixels with a ray-traced frame. The structures are the same. Only the instance mask differs. The pass timing label is "car rt refl".
 //
-// TEST PLAN (main session; the tours ports\scripts\tours\rt-grid.tour (point A: the side camera, shots side-*; point B: the chase camera, shots chase-*) and rt-roam.tour
-// (live-* at the carfx spot, pause-* behind the pause menu: the pairs of one frame); D3D12 on the RTX 5080 (High), then Vulkan, then --mcla_gpu_class=mid (2 cars). The
-// tours have no chrome set yet: each camera point and the roam's parts need these shots added (all after SETTLE_S, mcla_gpu_car_selfrefl auto, selfrefl_rt auto, rt_cars -1):
+//
+//
+// Use D3D12 and Vulkan. Include the Mid class, which traces two cars.
+// Let the scene settle before comparing these settings with automatic self-reflection and ray tracing:
 //   chrome-game    set mcla_gpu_car_chrome_occlusion 0                                    the game's chrome: the opponents' tips glow (the baseline, the complaint)
 //   chrome-march   set mcla_gpu_car_chrome_occlusion 1 ; set mcla_gpu_car_chrome_rt_others 0   what another car's chrome gets today with ray tracing on (the march): the A
 //   chrome-rt      set mcla_gpu_car_chrome_occlusion 1 ; set mcla_gpu_car_chrome_rt_others 1   the B (the default)
@@ -250,7 +250,7 @@ inline ChromeRead ReadForChrome(const float wx[3], const float wy[3], const Chro
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The chrome's reflection of the CITY and of the cars beside the player (CITY-RT M2 R3a; shaderpack/variants/car_chrome_city.h has the story)
+// The chrome's reflection of the CITY and of the cars beside the player (shaderpack/variants/car_chrome_city.h has the story)
 // ---------------------------------------------------------------------------------------------------------------------
 // The chrome's own stage (feature 7) reads the image for its WEIGHT alone: the share of the reflection cone that hit anything, taken for "a part of the car covers this chrome". Since the city is in
 // the image (city_refl.h) that share also holds the city's, and the colour of the hits was never read. The chrome's city stage (feature 13, on top of the chrome's) reads both and splits the cone by the

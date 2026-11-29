@@ -1,4 +1,4 @@
-// Check of the one light description (light_frame.h, light_id.h, light_laws.h, light_convert.h, hlsl/light_laws.hlsli; perf/LIGHT-UNIFY.md package LU-1 = step U1): the layout of the
+// Check of the one light description (light_frame.h, light_id.h, light_laws.h, light_convert.h, hlsl/light_laws.hlsli): the layout of the
 // frozen records, the GpuLight's bits and its round trip, the ids (a street lamp's id IS volumetrics_lamps.h LampKey and lamp_shadow_block.h KeyOf), the laws held to the numbers that
 // exist (the rig's LampScale, the game's lamp law and cone, the volume's lamp), the conversions from today's producers and their projections into the volume's lamp, the shadow
 // combine rule, and the HLSL twin compiled as C++ and compared with the C++ laws. A program of its own: no renderer, no ReXGlue, no GPU, no game; it exits 0 when every check holds.
@@ -247,7 +247,7 @@ void GpuLightChecks() {
 // the ids
 // ---------------------------------------------------------------------------
 
-// lamp_shadow_block.h KeyOf of feat/lamp-shadows (not on this tree yet): a mirror of it, so that the equality is held today and the real one replaces it when that branch lands.
+// Mirror the shadow block key calculation in this fixture.
 uint64_t KeyOfMirror(const float pos[3]) {
   uint64_t h = 0x9E3779B97F4A7C15ull;
   for (int i = 0; i < 3; ++i) {
@@ -499,7 +499,7 @@ void GameLampLightChecks() {
   }
 }
 
-// GB-NEON-TUNE: the underglow's law (light_laws.h NeonScale, hlsl LlNeonScale): colour x w^2 / (d^2 + near^2) x wrap(N.L), w = saturate(1 - (d / range)^4), law_a = near^2.
+// The underglow's law (light_laws.h NeonScale, hlsl LlNeonScale): colour x w^2 / (d^2 + near^2) x wrap(N.L), w = saturate(1 - (d / range)^4), law_a = near^2.
 void NeonLawChecks() {
   Light l;
   l.pos[1] = 0.5f;
@@ -704,7 +704,7 @@ void VolumeFormChecks() {
 // ---------------------------------------------------------------------------
 
 struct HeadlightWithOffset : mcla::gpu::Headlight {
-  float lamp_offset[3] = {0.0f, 0.0f, 0.0f};  // as on feat/hl-per-lamp
+  float lamp_offset[3] = {0.0f, 0.0f, 0.0f};  //
 };
 
 void HeadlightConversionChecks() {

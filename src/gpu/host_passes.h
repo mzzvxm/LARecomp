@@ -93,10 +93,10 @@ class HostPasses {
   // its last passes take (48), and the present's and the DLSS frame generation's UI pass then
   // each took one more (the frame layers' gap, frame_layers.h Frame::gap); the passes that push
   // less push less.
-  // CHECK: Plume turns the range into 16 root constants on D3D12 (the signature stays well under 64
-  // dwords: with the five descriptor tables about 21) and a 64-byte push range on Vulkan (the
-  // guaranteed maxPushConstantsSize is 128); the passes' shaders declare less and that is fine on
-  // both. Not run on a device here.
+  // Plume maps the range to 16 root constants on D3D12 and a 64-byte push range on Vulkan.
+  // Several shaders use a smaller range than the common pipeline layout.
+  //
+  //
   static constexpr uint32_t kPushConstantBytes = 64;
 
   HostPasses() = default;
@@ -152,12 +152,12 @@ class HostPasses {
   // The same for a pass drawing the full-screen triangle into SEVERAL single-sampled colour targets at
   // once (a multiple render target draw: `count` formats, 2 to 8, target i of the framebuffer has
   // formats[i]), each written whole, no blending, no depth: ssr.h's trace with its confidence target
-  // (CITY-RT R4). The framebuffer is the caller's (Device::CreateFramebuffer with the same targets).
+  // The framebuffer is the caller's (Device::CreateFramebuffer with the same targets).
   std::unique_ptr<plume::RenderPipeline> CreatePipeline(const plume::RenderPipelineLayout& layout,
                                                         const plume::RenderShader& pixel_shader,
                                                         const plume::RenderFormat* formats,
                                                         uint32_t count, const char* name);
-  // The same for a pass whose pixel shader writes `count` targets (SV_Target0 ... count - 1, at most 8) of the formats given: each written whole, no blending, one sample (SS-3: the depth chain's
+  // The same for a pass whose pixel shader writes `count` targets (SV_Target0 ... count - 1, at most 8) of the formats given: each written whole, no blending, one sample (the depth chain's
   // pass and the Hi-Z's level beside it). The layout is the caller's, as above.
   std::unique_ptr<plume::RenderPipeline> CreateMrtPipeline(const plume::RenderPipelineLayout& layout,
                                                            const plume::RenderShader& pixel_shader,

@@ -1,4 +1,4 @@
-// CITY-RT R7: the lamp term at hits and the emissive parts, checked. Not a header: included by city_hit_shade_rules_test.cpp inside its anonymous namespace (so City, Lcg, Check, Near, Num, Close,
+// the lamp term at hits and the emissive parts, checked. Not a header: included by city_hit_shade_rules_test.cpp inside its anonymous namespace (so City, Lcg, Check, Near, Num, Close,
 // RandomCase, BindFrame, MakeReads ... are the test's own), after city_hit_lamp_term_lib.inc compiled the library a second time as hlsl_shim::grid with the world frame's lamp grid
 // (CITY_HIT_LAMP_GRID), the world rows' glow schedule (CITY_HIT_GLOW_FACTOR) and a counter for the census (CITY_HIT_CENSUS_ADD).
 //
@@ -9,7 +9,7 @@
 //   the grid       the shader's CityHitShade over the world frame's buffers against the twin's Shade with rw::LampLightAt, on thousands of random hits: the colour, the glow, the rays cast, the census
 //   the caps       a dense place (more lamps than the cap), far lamps first in the walk (the near ones still count), the walk bound, a bright cluster (the sum over its cap), day (nothing), a lookup that finds nothing
 //   the glow kinds a lens glows by the street lamps' schedule, neon and lit windows by the fill lights', a signal always
-//   the reflections' glue (REFL-LAMPS) city_refl_rules.h's LampTermFor / LampFlags / GlowFactorFor in front of the twin's Shade: switch off or world rows not valid = the shading of old (no lamp light, the sun's
+//   the reflections' glue city_refl_rules.h's LampTermFor / LampFlags / GlowFactorFor in front of the twin's Shade: switch off or world rows not valid = the shading of old (no lamp light, the sun's
 //                  schedule for the glow), exactly; on and valid = the grid's lamp light and the world rows' glow by kind
 
 namespace ch = larecomp::citypack;
@@ -560,7 +560,7 @@ void EmissiveCalibrationChecks() {
 }
 
 
-// REFL-LAMPS: what the car reflection passes' CityReflHit does in front of the library (city_refl_rules.h LampTermFor, LampFlags, GlowFactorFor), run through the twin's Shade on random hits and random worlds.
+// What the car reflection passes' CityReflHit does in front of the library (city_refl_rules.h LampTermFor, LampFlags, GlowFactorFor), run through the twin's Shade on random hits and random worlds.
 // With the switch off, or with world rows that are not valid, the shading is the shading of old: the host's flags without the lamp flag, the sun's schedule as the lamp factor, the library's own default glow:
 // EXACTLY the same colour and glow, no lamp lookup at all. With the switch on and valid rows it is the grid's lamp light and the world rows' glow by kind.
 void ReflectionGlueChecks(const City& city, const std::vector<uint32_t>& words, Lcg& rng, int rounds) {

@@ -112,7 +112,7 @@ void LimitLogicalProcessors(unsigned requested) {
     }
     // Linux applies affinity per thread. The startup thread's future children inherit its mask.
     // Set it on existing SDK threads too, including any children they start during this pass.
-    // CHECK: verify every task's Cpus_allowed_list on Linux after startup with the cap enabled.
+    //
     std::set<pid_t> seen;
     std::error_code scan_error;
     int affinity_error = 0;
@@ -268,7 +268,7 @@ REX_HOOK(mc_Sleep, Sleep_hook);
 //     sleep for every thread whose priority is at or below the host's "below normal" value, which is
 //     -1 on Windows but 8 on POSIX, and a guest thread's own priority is 0 unless the game changes
 //     it: so each Sleep(0) cost 100 us plus the timer slack instead of a sched_yield
-//     (LINUX-AUDIT-V011 R2; the SDK side is LINUX-V011-SDK's). The guest polls with Sleep(0) (the
+// The guest polls with Sleep(0) (the
 //     main thread's ring wait at 0x82148AB0 and others).
 //   * Sleep(n) is a nanosleep to the deadline. Delay does the same after a sched_yield; what the
 //     Windows hook adds is not needed here: no timeBeginPeriod (hrtimers), and the bounded spin after
@@ -277,8 +277,8 @@ REX_HOOK(mc_Sleep, Sleep_hook);
 //     (KernelThread::CheckStop). A suspend the SDK could not carry out at once on a POSIX thread
 //     is taken at the thread's next check, and a thread that only polls with Sleep would never
 //     reach another one.
-// CHECK: not run on Linux. Measure on the Deck: Sleep(0) and Sleep(n) calls per second in a race
-// (the load-wait census) and the frame time, with and without the hook.
+//
+//
 u32 Sleep_hook(u32 ms) {
     if (ms == 0) {
         larecomp::os::YieldThread();

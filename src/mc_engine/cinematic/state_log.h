@@ -1,9 +1,9 @@
 #pragma once
 //
-// The per-update state log of the trailer toolkit (feature-parity/CINEMATIC-PLAN.md, work package M3a): the glue between the game
+// The trailer toolkit's per-update state log connects the game
 // and state_log_core.h. One CSV row per game update with the player's and the scene's cars, the camera block, the hour and weather,
 // the clocks, the scene's clock and the random number state: the evidence that two takes of a scene matched, and the first row and
-// column where they did not (ports/scripts/take_diff.py reads two of them).
+// column where they did not.
 //
 // Two ways to ask for it, both debug-only:
 //   * the setting mcla_state_log: a .csv file, or a folder that gets state.csv. Live: set it and rows start with the next update

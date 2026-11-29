@@ -1,14 +1,14 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- what every ray traced hit shading shares: the frame's rows, the sun's cascades, the environment map, the packing (CITY-RT M2 package H4)
+// MCLA GPU renderer -- what every ray traced hit shading shares: the frame's rows, the sun's cascades, the environment map, the packing
 // ===========================================================================
-// WHERE THIS CAME FROM. The car hit shading (car_rt_material_rules.h, RT-HIT-SHADING) held, beside what is about a car, the pieces every hit shading needs: the frame's 32 rows of
-// lighting and the game's sun cascades (what the camera's draws saw: the sun, the ambient, the environment map's slots, the sun's shadow map of the world), the environment map's
-// paraboloid, the lookup into the cascades, the packing of colours and half floats, and the numbers of the shading's shared terms (the sky's fill, the emissive gain, the cone's
-// mip scale). The city hit library (hlsl/city_hit_shade.hlsli, city_hit_shade_rules.h) shades a hit on the city from the SAME frame, so those pieces moved here, BY NAME and unchanged
-// (the plan of src/citypack/city_hit_format.h "THE rt_hit_common SPLIT"); car_rt_material_rules.h names them again in its own namespace (using declarations), so every car file, and every
-// car test, reads exactly what it read before. The HLSL twin is hlsl/rt_hit_common.hlsli (CarMat* became RtHit*, bodies unchanged: tools/check_rt_hit_identity.py compiles the car
-// shaders from the commit before the move and from this one and compares the DXIL and the SPIR-V without names); rt_hit_frame_test.cpp checks the pieces and that hlsl/rt_hit_common.hlsli
+// Car and city hits share a frame layout for
+// lighting and the game's sun cascades, including the sun, ambient, environment-map slots and sun-shadow maps.
+// The shared code also covers paraboloid sampling, cascade lookup, packed colour and half floats, sky fill, emissive gain, and ray-cone mip scale.
+// The car-specific rules in car_rt_material_rules.h reuse these declarations.
+// The matching shader code is in hlsl/rt_hit_common.hlsli. rt_hit_frame_test.cpp checks the shared layout and constants.
+//
+//
 // holds their numbers.
 //
 // The frame's rows (binding 5 of the car scene's set: kFrameRows rows of four words before the instances' rows; any other pass of a pure city consumer has them in a buffer of its own,
@@ -16,11 +16,11 @@
 //   0 xyz the direction to the sun in VIEW space (unit), w flags (kFrameShade, kFrameShadow, kFrameEnv, kFrameSun, kFrameCascade, kFramePbr)
 //   1 xyz the sun's colour (PS c39 of the car's own draws, in the paint's units), w the sun shadow ray's reach in metres
 //   2 xyz the ambient (PS c26), w its gain
-//   3 x the environment map's slot (bit 31 the gamma bit), y the blurred map's slot, z the night factor (from the sun's height where the frame knows the sun, from the sun's colour where not:
-//     RT-HIT-SHADING-5), w the specular gain
+//    3 x: environment map slot (bit 31 marks gamma), y: blurred map slot, z: night factor from the sun's height
+//      or, if the height is unknown, from its colour. w: specular gain.
 //   4 xyz the sky ambient (PS c57 ambYPos), w the overall gain
-//   5, 6, 7 the WORLD x, y and z axes in view space (the environment map is in world axes; the passes work in view space), row 5's w the hit's detail (the car's: RT-HIT-SHADING-5; the city's
-//     shading ignores it)
+//   5, 6, 7 xyz: world axes x, y and z in view space (the environment map uses world axes). Row 5's w holds car hit detail.
+//     City shading ignores the hit detail component.
 //   8..31 the cascades (below)
 // This header includes nothing of the renderer.
 // ===========================================================================
@@ -44,7 +44,7 @@ inline constexpr float kSunReach = 6.0f;
 // The brightness of the sun's colour (its mean) between which the night factor falls from 1 to 0 (the lamps and the lit interior glow at night).
 inline constexpr float kNightLow = 0.02f;
 inline constexpr float kNightHigh = 0.25f;
-// The sky's fill (RT-HIT-SHADING-3, car_rt_hit_rules.h): the ambient light of a hit is at least this share of the sun's colour (in the sun's hue), times the hemisphere term. The cars' draws'
+// The sky's fill (car_rt_hit_rules.h): the ambient light of a hit is at least this share of the sun's colour (in the sun's hue), times the hemisphere term. The cars' draws'
 // c26 was (0.000 0.004 0.004) in a daylight run: no red, so a flank in shadow was black under an orange paint. A clear sky lights a shaded flank at about a fifth of what the sun does.
 inline constexpr float kFillShare = 0.2f;
 // The glow of a lamp (and of a lit interior) at night, against the paint's units.
@@ -158,7 +158,7 @@ struct Tuning {
   float gain = 1.0f;     // everything the shading adds, against the history's units
   float ambient = 1.0f;  // the ambient's share
   float spec = 1.0f;     // the environment reflection's share
-  float detail = 1.0f;   // RT-HIT-SHADING-5: the hit's own detail (the coat's glints, the sky's openness, the contact darkening, the class's ambient); 0 is the shading as it was, above 1 stronger glints
+  float detail = 1.0f;   // The hit's own detail (the coat's glints, the sky's openness, the contact darkening, the class's ambient); 0 is the shading as it was, above 1 stronger glints
   bool pbr = false;      // PBR level 1 (1B): the shared physically based light model (the host sets it from the debug switch, pbr_rt_hit_switch.h); false here so a frame built without it is the model of old
 };
 
@@ -198,7 +198,7 @@ struct FrameInput {
   float shadow_reach = kSunReach;
 };
 
-// 0 in the day, 1 at night, from the sun's colour (its mean). The colour of the cars' draws (c39) does not follow the hour (0.97 at 14 h and at 23 h, rthit1), so a frame whose sun
+// Night factor from mean sun colour (0 by day and 1 at night). The draw colour in c39 need not track the hour, so a frame whose sun
 // direction is known takes NightFromSunHeight instead; this is the fallback for a frame that has none.
 inline float NightFactor(const float sun[3]) {
   const float mean = (sun[0] + sun[1] + sun[2]) / 3.0f;
@@ -207,7 +207,7 @@ inline float NightFactor(const float sun[3]) {
   return 1.0f - s;
 }
 
-// The night factor from the sun's height (RT-HIT-SHADING-5): `sin_elevation` is the sine of the sun's angle over the horizon (the direction to the sun dotted with the world's up). 1 at and under
+// The night factor from the sun's height: `sin_elevation` is the sine of the sun's angle over the horizon (the direction to the sun dotted with the world's up). 1 at and under
 // kNightSunLow degrees, 0 from kNightSunHigh degrees up, a smoothstep between: the volumetric light's own rule (volumetrics_rules.h NightFactor(elevation): -4 to 6 degrees, which the test
 // holds this to), so that the lamps glow and the sun's light is gone at the hours the volume says it is night. The sun's light stops at night and the street lamps' stand in (the glints).
 inline constexpr float kNightSunLow = -4.0f;

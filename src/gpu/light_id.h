@@ -1,10 +1,10 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a light's identity: ONE function for every key a light had (perf/LIGHT-UNIFY.md section 2.3, package U1)
+// MCLA GPU renderer -- a light's identity: ONE function for every key a light had
 // ===========================================================================
 // A light's `id` (light_frame.h Light::id) is 64 bits and stays the same while the light lives, from frame to frame, whoever made it: the picker's hysteresis, the shadow
 // atlas's slot that stays with a light, the volume's moving-beam history and the ray traced shadows' temporal state all key on it. Before this there were three keys for
-// the same things: a street lamp had TWO (volumetrics_lamps.h `LampKey` and lamp_shadow_block.h `KeyOf` on feat/lamp-shadows, held equal by a unit test) and a car had a
+// the same things: a street lamp used two helpers (volumetrics_lamps.h LampKey and lamp_shadow_block.h KeyOf, tested for equality), and a car had a
 // third (the rig's `car_key`, a 32-bit track number). The id of a street lamp IS that key (bit for bit, light_frame_test.cpp holds it to both), so nothing that already
 // keys by it changes; every other id is made from its source's own number, in a domain of its own so that two sources never meet.
 //
@@ -12,7 +12,7 @@
 //   a car's lamp                   CarLampId(car_key, pair | left | right): `car_key` is the rig's track key (it stays with a car from frame to frame)
 //   a mod's lamp (lights.bin)      ModLampId(mod_key, the record's u32 id): `mod_key` = ModKey(the mod folder's name)
 //   a police / brake / tail point  PointId(vehicle, point index): the guest address of the vehicle and the point's place in its set (headlight_points.h)
-//   neon                           a car's underglow: NeonCarId(effect object, point of its tube) (GB-NEON: the car effect object is the game's own light holder and stays with the car);
+//   neon                           a car's underglow: NeonCarId(effect object, point of its tube) (the car effect object is the game's own light holder and stays with the car);
 //                                  NeonId(place) is a place's key in the same domain (kept, nothing makes one)
 //
 // 0 is no light (kNoLightId). Pure: no renderer, no guest.
@@ -92,7 +92,7 @@ inline uint64_t NeonId(const float pos[3], uint32_t n = 0) {
   return Make(kDomainNeon, h, n);
 }
 
-// A car's underglow (GB-NEON): the guest address of the car's effect object (neon_light.h: the object that holds the neon's light) and the number of the point along its tube. The tag that keeps these
+// A car's underglow: the guest address of the car's effect object (neon_light.h: the object that holds the neon's light) and the number of the point along its tube. The tag that keeps these
 // apart from NeonId's place hashes is bit 32, above every guest address: a tag in the address bits (0x10000000 | address) made two objects 256 MB apart share an id.
 inline constexpr uint64_t NeonCarId(uint32_t effect_object, uint32_t point) { return Make(kDomainNeon, (1ull << 32) | effect_object, point); }
 

@@ -1,4 +1,4 @@
-// The city hit data's builder (hit_builder.h, CITY-RT M2 package H1) on SYNTHETIC resources in the game's layout (no game files, no renderer): the shader instance parameters, the vertex
+// The city hit data's builder (hit_builder.h) on SYNTHETIC resources in the game's layout (no game files, no renderer): the shader instance parameters, the vertex
 // layouts, the corners and the runs, the quantisation, the material table through the G-buffer's rules, the indexed corner stream (round trips, damage, the old reader's view of it),
 // and the whole builder on a synthetic RPF3 archive: the corners of every triangle against the source, one thread and four give the same bytes, the reader and the validator, the
 // stamp, a census, a cancelled build, a base pack that is not of these files; and the shared operation the tool, larecomp.exe's --build_city_hit / --check_city_hit and the game's background
@@ -539,7 +539,7 @@ void TestIndexedCorners() {
   }
 }
 
-// CITY-HIT-SIZE: the corner stream as a zstd frame (stream entry encoding kIndexedCornersZstd): the same blob to the reader, a smaller file, damage caught.
+// Hit pack compression: the corner stream as a zstd frame (stream entry encoding kIndexedCornersZstd): the same blob to the reader, a smaller file, damage caught.
 void TestZstdCorners() {
   std::string error;
   std::vector<uint32_t> back;
@@ -735,7 +735,7 @@ void TestMaterials() {
     const ShaderNames tint = MakeNames("CityGrimeMetalTint", "CityGrimeMetalTint", {Vec("SpecularExponent", 12.0f), Vec("DiffuseColor", 0.329f, 0.5f, 5.0f, 1.0f)});
     const MaterialDef t = MaterialFromShader(&tint, MaterialClass::kSolid, nullptr);
     CHECK(t.flat_colour && t.texture.empty() && Near(t.tint[0], 0.329f, 1e-6f) && Near(t.tint[2], kHitRgb10Max, 1e-6f));  // the tint is clamped into the record's range
-    // PBR-2: the word's metal byte is the group's (the family row of gbuffer_material.h, else the class's), the family's smoothness is the fallback of the exponent
+    // Material table: the word's metal byte is the group's (the family row of gbuffer_material.h, else the class's), the family's smoothness is the fallback of the exponent
     CHECK(WordMetal(t.word) == uint32_t(gb::ToByte(0.60f)) && WordMetal(def.word) == 0);  // painted metal; asphalt is a dielectric
     const ShaderNames bare = MakeNames("PropMetal", "PropMetal", {Tex("DiffuseSampler", "p.dds")});
     const MaterialDef b = MaterialFromShader(&bare, MaterialClass::kSolid, nullptr);
@@ -822,7 +822,7 @@ void TestMaterials() {
   const HitMaterial round = HitMaterial::Unpack(words);
   CHECK(round.word == materials[3].word && round.shader_hash == materials[3].shader_hash && Near(round.tint[1], 1.0f, 0.003f));
 
-  // GB-F2 rows by the texture's key: class=glass for known_b only
+  // texture material table rows by the texture's key: class=glass for known_b only
   char text[160];
   std::snprintf(text, sizeof(text), "@version 1\nhash:%llx class=glass metal=1\n", static_cast<unsigned long long>(materials[2].key));  // the ENTRY's key of known_b
   const fs::path rows_file = g_scratch / "rows.txt";
@@ -874,7 +874,7 @@ void TestMaterials() {
     CHECK(!HitMaterial::Unpack(road_words).grey_in_red);
   }
   // R7: the glow of a material. The shader's group says what glows and what its glow follows (a lamp lens the street lamps' schedule, a traffic signal always, neon and the rest the night curve); a
-  // GB-F2 row that says "lights itself" (a lit weight under 1) or "emissive" makes a texture glow (the lit windows of a night: the census tells which textures), one that gives a glowing material
+  // texture material table row that says "lights itself" (a lit weight under 1) or "emissive" makes a texture glow (the lit windows of a night: the census tells which textures), one that gives a glowing material
   // another class takes its glow away
   {
     const ShaderNames lens = MakeNames("CityLampGlassTint", "p", {Vec("NightColor", 1.0f, 0.8f, 0.5f)});
@@ -1300,7 +1300,7 @@ void TestBuilder() {
   }
   hit.base.threads = 1;
 
-  // CITY-HIT-SIZE: the default level and level 0 (the corner streams as they are) give the same blobs to the reader; level 0 says it made no frame; a bigger level reads the same
+  // Hit pack compression: the default level and level 0 (the corner streams as they are) give the same blobs to the reader; level 0 says it made no frame; a bigger level reads the same
   {
     CHECK(one.census.zstd_level == kZstdLevelDefault && one.census.corner_stream_plain_bytes >= one.census.corner_stream_bytes);
     for (const int level : {0, 1, kZstdLevelMax}) {

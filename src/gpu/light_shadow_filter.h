@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the headlight shadows' lookup, on the CPU: the twin of the lit shaders' HeadlightShadow (HL-SHADOW-QUALITY, 2026-11-21)
+// MCLA GPU renderer -- the headlight shadows' lookup, on the CPU: the twin of the lit shaders' HeadlightShadow
 // ===========================================================================
-// WHAT WAS WRONG (the owner, 2026-11-21, on 4K: the poles', signs', kerbs' and cars' shadows "extremely dither-y and nowhere near as sharp as they should be"). The lookup was a box of
+// A wide shadow lookup over a low-resolution map can lose thin blockers. The original lookup used a box of
 // 3 x 3 texels over a 512 texel view whose field is 84 degrees: a texel was 3.5 cm at 10 m and 7 cm at 20 m, the box 10 and 21 cm; a bollard or a sign post (10 cm) was 1.4 to 3
 // texels wide, thinner than the box, and the lookup's shortcut (the four outer taps of the 4 x 4 footprint agree: the answer is theirs) never saw such a thing between them: its shadow
 // was a dashed stripe that came and went with the receiver's place and the car's motion (the old test says so: "a feature thinner than the box is not seen"). A road seen at 4 degrees
@@ -21,8 +21,8 @@
 //   4. THE EDGE OF THE VIEW FADES: the shadow is blended away over the last kBorderFade of the tile, where the beam is below an eighth of its strength anyway (the view holds the cone up to
 //      34 degrees: local_shadow_rules.h kShadowConeCapDegrees), instead of ending in a line.
 //
-// THE LIGHT SIZE AND THE FOOTPRINT ARE SETTINGS (HSQ-PCSS, 2026-11-22, the diagnostic mcla_gpu_headlight_shadow_lamp_cm and mcla_gpu_headlight_shadow_kernel): the owner asked why a shadow
-// does not get visibly softer with its distance from what casts it. It does, by the formula of 3.: the penumbra of a 14 cm lamp is 2 R L / w_b wide at L metres behind a blocker w_b metres
+// LIGHT SIZE AND FILTER FOOTPRINT (mcla_gpu_headlight_shadow_lamp_cm and mcla_gpu_headlight_shadow_kernel):
+// The penumbra of a lamp of radius R is 2 R L / w_b wide, L metres behind a blocker w_b metres
 // from the lamp (1.3 cm at 1 m, 8.8 cm at 7 m behind a pole 9 m away): small, and the 4 x 4 footprint's 1.5 texel cap (about 7 cm at 16 m) trims only the end of that. A larger lamp
 // (Params::lamp_radius) needs a larger kernel to show: Params::gathers = G reads G x G gathers, a 2G x 2G texel footprint (G = 2 is the 4 x 4 above, 4 fetches; 3 is 6 x 6, 9 fetches,
 // kernel up to 2.5 texels; 4 is 8 x 8, 16 fetches, up to 3.5), and the same arithmetic holds for any G (the weights of a box over the footprint, the blockers averaged over all of it).

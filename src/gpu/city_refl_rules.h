@@ -1,34 +1,34 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city in the car paint's reflections: the rules (CITY-RT M2 packages R1 and R2)
+// MCLA GPU renderer -- rules for city reflections on car paint.
 // ===========================================================================
-// THE GOAL (the owner's, 2026-11-20): in the paint's reflection you can CLEARLY IDENTIFY what you see: the building across the street, the lamp posts and the lamp heads, a sign, the car
+// THE GOAL: in the paint's reflection you can CLEARLY IDENTIFY what you see: the building across the street, the lamp posts and the lamp heads, a sign, the car
 // beside you; the way Gran Turismo 7 does on a strong ray tracing card. Until now the player's paint reflected the game's 512x256 environment map (every street lamp a blob: TRUNK-LIGHTS)
 // and the cars' parts (car_rt_refl.h). A reflection ray that finds none of the cars' parts now goes on into the CITY (the structures of city_rt_scene.h, in the same top level: one
-// TLAS, the scene service's) and its hit is made a colour by the city hit library (hlsl/city_hit_shade.hlsli, CITY-RT M2 H4): "the picture's own colour where the hit is on the screen, shaded
-// from its material where it is not" (ResolveHit, CITY-RT-M2.md section 4). The sky stays the game's environment map: a ray that leaves the structures is a miss and the paint keeps it.
+// TLAS, the scene service's) and its hit is made a colour by the city hit library (hlsl/city_hit_shade.hlsli): "the picture's own colour where the hit is on the screen, shaded
+// from its material where it is not" (ResolveHit). The sky stays the game's environment map: a ray that leaves the structures is a miss and the paint keeps it.
 //
-// WHAT REFLECTS WHAT (CITY-RT-M2.md sections 2 and 6):
+// WHAT REFLECTS WHAT:
 //   the player's paint        R1  the cone of 4 rays and the clear-coat mirror ray (car_rt_refl_cs.hlsl) take the city bit (kPartCity) in their mask: a ray's closest hit is a car part or a city
 //                             triangle (CityHitTrace: the cut-outs' exact alpha in the candidate loop). The image's codes are the ones the paint's variant already reads (alpha 1 + w, rgb the colour),
 //                             so no variant changes: where the cone finds the city the environment's weight goes down by the paint's fresnel share, over the sky it stays.
 //   other cars' paint         R2  the opponents' variant (car_rt_refl_opp.hlsli) is the same shader file: the same trace, its own budget (OppTexels, OppRays: HIGH 250 k texels at 2 rays, ULTRA 500 k at
-//                             4: the pass's texel plan already spends 4, 2 or 1 ray a texel by the area and takes the smaller). Traffic and parked cars (RT-TRAFFIC-REFL, feat/rt-next) take
+//                             4: the pass's texel plan already spends 4, 2 or 1 ray a texel by the area and takes the smaller). Traffic and parked cars take
 //                             the same cell where that lands.
-//   chrome, glass             R3 (CITY-RT M2 R3a, R3b; the player's own): the chrome variant's city stage reads the paint's image for the colour of the city and the cars beside (feature 13,
-//                             shaderpack/variants/car_chrome_city.h, wanted by pipelines.cpp while the level is not off and mcla_gpu_city_refl_chrome is on), and an additive pass over the pixels of the
+// The player's chrome samples the ray-traced paint image through shaderpack/variants/car_chrome_city.h while the level and mcla_gpu_city_refl_chrome are enabled.
+// An additive pass over the pixels of the
 //                             car's windows (car_rt_glass_refl.h, mcla_gpu_city_refl_glass) puts the mirror reflection of the city in the glass by its Fresnel. Both are served at every level.
 //
 // THE LEVELS (the cvar mcla_gpu_rt_reflections: auto / off / high / ultra; live; the pause menu's row RT CITY REFLECTIONS is city_refl_setting.h's, R8): `auto` is the rt_tier.h cell of kRtReflections (off without ray tracing and on
-// a WEAK card, high on a strong one: the owner's goal is a strong card's look; a weak card may still be set to high or ultra by hand and runs the Mid class's cell). The cell holds the reach
+// a weak ray-tracing card and high on a strong one). A weak card can still select high or ultra manually and uses the Mid class budget. The cell sets the reach
 // (HIGH 150 m, ULTRA 1,000 m with the weight full to 300 m: the structures' far level of detail; a Mid class by hand 60 m, 150 m at ultra), the cone's rays, the opponents' budget and the
-// texture scope (all: a reflection shades a hit from its diffuse). Reach, rays and texture cap are CITY-RT-M2.md section 8; the opponents' texel budgets are this package's (CHECK: cost).
+// texture scope (the reflection shades the hit from its diffuse texture when it is available).
 //
 // WHAT THE PASS ASKS FOR: the scene service (rt_scene_service.h) gets Want(kCityReflections, {cars, city level, hit level, all textures}); ScreenShared gets Want(kCarRtRefl, colour_post | lin_depth)
 // (the screen shortcut of ResolveHit, with the mip chain of colour_post). A frame whose products are not there (the want lags one frame: the first frame after a switch, a pause view) resolves
 // by the model alone. The shader's constants are a small buffer of rows (GpuRows, bound as set 3), written by the host every frame.
 //
-// THE LAMPS (CITY-RT R7's lamp term, wired here by REFL-LAMPS): a city hit is lit by the street lamps and the fill lights around it, and what glows glows by the world's own schedule: the shader reads the
+// Street lamps and fill lights illuminate city hits. Emissive materials follow the world's lighting schedule. The shader reads the
 // ray tracing world frame's rows and lamp grid (rt_world_frame_rules.h: t10 and t11 of the car scene's set, which every pass of this file's layout already binds) with the city hit library's
 // CITY_HIT_LAMP_GRID: the lamps of the 64 m cells around the hit, at most 96 of them, their light capped, no shadow ray (the unshadowed sum: a reflection's mirror ray is not denoised, one chosen lamp
 // with a ray would be noise there); the hit's lamp lenses glow by the street lamps' schedule, neon, signs and lit windows by the fill lights', a traffic signal always (LampTermFor and
@@ -255,7 +255,7 @@ constexpr float GlowFactorFor(const LampTerm& t, uint32_t kind, float street, fl
 }
 
 // ---------------------------------------------------------------------------
-// the light of a city hit (CITY-M2-OPEN: the twin of hlsl CityReflHit's frame choice)
+// the light of a city hit (the twin of hlsl CityReflHit's frame choice)
 // ---------------------------------------------------------------------------
 
 // The hit frame's flags that say the frame holds a light to shade with and the direction of its sun (rt_hit_frame.h kFrameShade, kFrameSun; hlsl RT_HIT_FRAME_SHADE, RT_HIT_FRAME_SUN).
@@ -286,7 +286,7 @@ inline constexpr float kScreenEdgeBand = 0.04f;      // ndc: a hit this near the
 inline constexpr float kScreenMinFacing = 0.05f;
 inline constexpr float kMinGain = 0.5f;   // the calibration's range for every class but the glowing one: x0.5 to x3 (rt_hit_calibration.h kCityParams, -1 to 1.585 stops)
 inline constexpr float kMaxGain = 3.0f;
-// CITY-M2-OPEN: the glowing class (lamp lenses, neon, signs, lit windows) is calibrated over a range of its own, x0.25 to x64 (rt_hit_calibration.h kEmissiveParams: a lens' picture can be far from a guessed
+// The glowing class (lamp lenses, neon, signs, lit windows) is calibrated over a range of its own, x0.25 to x64 (rt_hit_calibration.h kEmissiveParams: a lens' picture can be far from a guessed
 // scale, the picture is the truth about it). The rows used to clamp every class to x0.5 to x3, which cut the glowing class' gain wherever the calibration had moved it further.
 inline constexpr float kEmissiveMinGain = 0.25f;
 inline constexpr float kEmissiveMaxGain = 64.0f;
@@ -439,7 +439,7 @@ inline constexpr uint32_t kStatScreen = kCalWords + 5;          // city hits the
 inline constexpr uint32_t kStatShaded = kCalWords + 6;          // ... the model does
 inline constexpr uint32_t kStatLamps = kCalWords + 7;           // city hits on lamp lenses, neon signs, lit windows (class emissive)
 inline constexpr uint32_t kStatNoData = kCalWords + 8;          // city hits the library could not resolve (no data in the pool): counted as misses too
-// CITY-M2-OPEN: what the shaded hits' light was (the report's `light` line): a hit the model shades (the picture's weight under 1) counts in exactly one of the first three.
+// What the shaded hits' light was (the report's `light` line): a hit the model shades (the picture's weight under 1) counts in exactly one of the first three.
 inline constexpr uint32_t kStatSunLit = kCalWords + 9;          // shaded hits facing the sun (N.L over 0) whose sun ray reached them
 inline constexpr uint32_t kStatSunBlocked = kCalWords + 10;     // ... facing the sun, whose sun ray met the city or a car first (in shadow)
 inline constexpr uint32_t kStatSunAway = kCalWords + 11;        // ... facing away from the sun (N.L 0: the ambient alone lights them)
@@ -457,8 +457,8 @@ inline constexpr uint32_t kClassEmissive = 13;                  // gbuffer_types
 struct Totals {
   uint64_t frames = 0;
   uint64_t texels = 0, rays = 0, city = 0, car = 0, miss = 0, screen = 0, shaded = 0, lamps = 0, no_data = 0;
-  uint64_t sun_lit = 0, sun_blocked = 0, sun_away = 0, behind = 0, world_frame = 0;  // CITY-M2-OPEN: the shaded hits' light
-  uint64_t lod_hit = 0, flat = 0;                                                      // CITY-M2-OPEN: the hits' detail (far LOD; no texture)
+  uint64_t sun_lit = 0, sun_blocked = 0, sun_away = 0, behind = 0, world_frame = 0;  // The shaded hits' light
+  uint64_t lod_hit = 0, flat = 0;                                                      // The hits' detail (far LOD; no texture)
   uint64_t samples = 0;  // the calibration's samples (every class)
   uint64_t lamp_words[kLampCensusWords] = {};  // the lamp term's counters
   void Add(const uint32_t words[kStatsWords]) {
@@ -490,7 +490,7 @@ struct Totals {
 
 inline constexpr uint64_t kLogEveryFrames = 120;   // the census line: every this many frames while the pass runs, and at its first stats frame
 
-// The census lines the report reads (perf/city-rt-m2/README.md: `[city refl] frame N: level high, reach 150 m, texels T, rays R, city C, car K, miss M, screen S, shaded H, lamps L` and
+// Formats of the reflection census lines ([city refl] frame N: level high, reach 150 m, texels T, rays R, city C, car K, miss M, screen S, shaded H, lamps L and
 // `[city refl] gain frame N: solid 1.20, ground 0.95, glass 1.10, emissive 1.40, samples 5120`). The numbers are the mean of a stats frame of the window.
 inline std::string CensusText(uint64_t frame, Level level, float reach, const Totals& t) {
   const double n = double(std::max<uint64_t>(t.frames, 1));
@@ -500,7 +500,7 @@ inline std::string CensusText(uint64_t frame, Level level, float reach, const To
                 double(t.car) / n, double(t.miss) / n, double(t.screen) / n, double(t.shaded) / n, double(t.lamps) / n);
   return buf;
 }
-// The lamp term's line (REFL-LAMPS; a prefix of its own, so that the report's census and gain patterns do not take it): the lookups of a stats frame (mean) and what they found, the share that hit a cap,
+// The lamp term's line (a prefix of its own, so that the report's census and gain patterns do not take it): the lookups of a stats frame (mean) and what they found, the share that hit a cap,
 // the glowing hits by kind. The words are city_hit_shade_rules.h kCensus*: lookups, lamps examined, lamps that lit the hit, lookups that stopped at the lamp cap with lamps left, lookups over the light's
 // cap, glowing hits whose glow follows the night curve, the street lamps' schedule, always.
 inline std::string LampCensusText(uint64_t frame, const Totals& t) {
@@ -514,7 +514,7 @@ inline std::string LampCensusText(uint64_t frame, const Totals& t) {
                 100.0 * double(t.lamp_words[4]) * per, double(t.lamp_words[5]) / n, double(t.lamp_words[6]) / n, double(t.lamp_words[7]) / n);
   return buf;
 }
-// The shaded hits' light and detail (CITY-M2-OPEN; a prefix of its own, so that the report's census and gain patterns do not take it): of the city hits the model shaded (a mean over the window's stats frames),
+// The shaded hits' light and detail (a prefix of its own, so that the report's census and gain patterns do not take it): of the city hits the model shaded (a mean over the window's stats frames),
 // the share the sun reaches, the share in the sun's shadow, the share facing away from it, the share behind the camera, the share that took the world frame's light; of all the resolved city hits the share on
 // the far LOD's geometry, and of the shaded ones the share whose albedo is a flat average colour (no texture). A paint that reflects a lit facade as a dark one shows up as a high `blocked` or `away`, one that
 // reflects a facade as a smooth blob as a high `far LOD` or `flat`.

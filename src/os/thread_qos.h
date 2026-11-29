@@ -5,8 +5,8 @@
 // On a hybrid CPU (Intel 12th gen and later: performance + efficiency cores; some AMD laptop chips
 // with two core types) Windows 11 chooses a core class for every thread from its Quality of Service
 // level, its priority and whether its process is in front. A process that Windows judges "not in
-// front" gets EcoQoS-like treatment (efficient cores, lower clocks). perf/HYBRID-QOS.md has the
-// whole survey and the Microsoft sources; this file is the small part that was built from it.
+// front" gets EcoQoS-like treatment (efficient cores and lower clocks).
+//
 //
 // Levels (debug cvar `thread_qos`, read at start; -1 is automatic):
 //   0  off      nothing is asked of the OS here (the 1 ms timer opt-out of mc::EnableHighResTimer
@@ -25,7 +25,7 @@
 //
 // What is NOT done, on purpose: no hard affinity, no ideal processor, no CPU sets (on a hybrid CPU
 // they take the choice away from a scheduler that knows more than the game does), no EcoQoS for
-// any thread (a thread that "nobody waits for" has been waited for before: HYBRID-QOS.md 3.4), no
+// any thread, no
 // priority class. Linux: nothing is done here; the kernel has no EcoQoS and an unprivileged
 // process cannot raise a thread, so there is nothing to ask for (os/thread_priority.h has the
 // nice values).
@@ -100,7 +100,7 @@ struct ProcessQosPlan {
 
 // focused: take over execution speed and leave it off (HighQoS), and keep the timer resolution opt-out (always honour the requests): control 0x5, state 0.
 // not focused: hand execution speed back to Windows (not in the control mask: "system managed") and keep the timer resolution opt-out, so that the 1 ms timer still
-// survives a minimised window (HYBRID-QOS.md 3.2): control 0x4, state 0 = exactly what mc::EnableHighResTimer set before this file did anything.
+// survives a minimised window: control 0x4, state 0 = exactly what mc::EnableHighResTimer set before this file did anything.
 constexpr ProcessQosPlan PlanProcessQos(bool focused) {
   ProcessQosPlan plan{};
   plan.calls[0] = {focused ? (kQosExecutionSpeed | kQosIgnoreTimerResolution) : kQosIgnoreTimerResolution, 0};

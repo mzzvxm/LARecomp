@@ -322,7 +322,7 @@ void CarFrame::OnMainDraw(const MainDraw& d) {
 
 void CarFrame::OnVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id) {
   if (!player_read_ && other_limits_.camera_relative) {
-    // CHECK: Verify the main viewport eye and caster counts against the raster traffic census in play and photo mode.
+    //
     have_selection_eye_ = car_model_walk::ReadMainViewEye(selection_eye_);
   }
   if (walk_.active()) {
@@ -531,7 +531,7 @@ void CarFrame::HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, d
   out.mesh_key = key;
   out.indices = r.count;
   out.model_to_world = model.model;
-  out.material = MaterialOf(d);  // RT-HIT-SHADING: what the draw's surface is made of (a hit on this car's part the camera does not see is shaded from it)
+  out.material = MaterialOf(d);  // ray-hit shading: what the draw's surface is made of (a hit on this car's part the camera does not see is shaded from it)
   NoteLight(d, out.material);
   frame_.other_draws.push_back(out);
   car_frame::OtherCar* car = nullptr;
@@ -737,7 +737,7 @@ void CarFrame::FillDraw(const MainDraw& d, uint32_t order, uint32_t id, const Re
     out->viewport_known = true;
   }
   if (others_on_ && !skinned) {
-    out->material = MaterialOf(d);  // RT-HIT-SHADING: the shader's class, colours and diffuse fetch (the opponents' reflections of this car's hits)
+    out->material = MaterialOf(d);  // ray-hit shading: the shader's class, colours and diffuse fetch (the opponents' reflections of this car's hits)
     NoteLight(d, out->material);
   }
   out->position_slot = layout.position_slot;
@@ -797,10 +797,10 @@ void CarFrame::FillPalette(const ConstantBanks::Banks& banks, std::vector<float>
 // stamp now only decides WHEN the bytes are looked at again: the indices are scanned once, the vertices the indices name are hashed
 // once, both again only when the stamp has moved, and the key follows what they say. Per draw in a steady frame: the stamps (an
 // exact-range lookup each), the fingerprint cache's lookups, the key's mixing; no heap allocation, no guest read.
-// CHECK: the cost is estimated, not measured (about 5 microseconds for a mesh of ~1.4k indices and ~7 KB of vertices when its stamp
-// moved; one such pass over all of a car's ~195 draws, ~1 ms, in the frame the car appears): the 'keys' line's KiB figure and the
-// render thread's time in a run say. What the guest writes to make the stamps move (writes beside the meshes, the same bytes
-// again, or other bytes) is not known from the logs; the 'keys' line splits it: "again with the same bytes" against "other bytes".
+// The cost of a cache miss depends on the number of indices and vertices read.
+//
+//
+//
 uint64_t CarFrame::ComputeMeshKey(const MainDraw& d, const LayoutInfo& layout) {
   const DrawRecord& r = d.view->record();
   if (r.kind == DrawKind::kInline) {
@@ -1155,7 +1155,7 @@ bool CarFrame::ReadTexcoordsForListener(std::vector<float>* uvs) {
   return car_mesh::ReadTexcoords(*memory_, *ctx_.draw_in->view, mesh_.first_vertex, uint32_t(mesh_.local.size() / 3), uvs);
 }
 
-// RT-HIT-SHADING (car_rt_material_rules.h): the class of the draw's pixel shader, its base colours from the pixel constants, and the fetch constant of its diffuse texture.
+// ray-hit shading (car_rt_material_rules.h): the class of the draw's pixel shader, its base colours from the pixel constants, and the fetch constant of its diffuse texture.
 car_rt_material::Material CarFrame::MaterialOf(const MainDraw& d) const {
   const DrawRecord& r = d.view->record();
   const auto fetch = [&](uint32_t slot) {

@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the scene above paper white: the tone map drawn again into a float image
 // ===========================================================================
-// HDR stage 3 (feature-parity/HDR-PLAN.md). The game's post chain ends with a tone map: one
+// The game's post chain ends with a tone map: one
 // full-screen pixel shader that reads the scene (16-bit float, 1 = the game's white), the motion
 // blur and the bloom, divides by the adapted luminance, bends the luminance with a Reinhard curve
 // that reaches its white at `White`, adds the bloom, grades (saturation, colour balance,
@@ -142,9 +142,9 @@ class HdrToneMap : public SceneImageSource {
   // yet (a shader pack attached after the renderer started: Renderer::OnShaderPackAttached loads
   // it); active() is false until it is, and the HDR output stays at stage 2 meanwhile (or for good
   // when the pack is not usable: the Renderer logged why).
-  // CHECK: a first run whose packs are built after the renderer is up (AttachShaderPacks): the
-  // variants load on that thread while the render thread idles; the float scene should start with
-  // the first guest frames, no restart needed ("shader pack: N HDR scene variants" in the log).
+  //
+  //
+  //
   bool Initialize(HostPasses& passes, ShaderStore& shaders, FrameLayers& layers, PostAa& post,
                   PassTiming& pass_timing);
   // GPU idle, before HostPasses shuts down.

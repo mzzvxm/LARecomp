@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// Render-thread CPU: the switches and the pure parts of the small fixes that
-// RENDER-CPU-HOT (perf\RENDER-CPU-HOT.md) found in the host profile (std only;
-// render_cpu_test.cpp)
+// Render-thread CPU optimization switches and their device-independent helpers.
+// render_cpu_test.cpp covers the helpers.
+//
 // ===========================================================================
 // The debug-only setting render_cpu_mask (read at start) holds one bit per fix:
 // 0 runs every path as it was, 15 (kAll, the default) runs them all. The bits are the
-// A/B switch of perf\scripts\chain-rendercpu.ps1; the render thread's own parts
+// A/B switch; the render thread's own parts
 // also follow ab::B() (ab.h, mcla_gpu_ab_interleave), so one run can alternate
 // the two in its statistics windows.
 //

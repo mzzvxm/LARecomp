@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- screen-space reflections (ssr.h, GB-I1), pass 3: the resolve into the main colour at the picture's size.
+// MCLA GPU renderer -- screen-space reflections (ssr.h), pass 3: the resolve into the main colour at the picture's size.
 //
 // A full-screen triangle into the main view's colour target (RGBA16F with the target's sample count; the pass writes one value for every sample of a pixel), the blend ADDING it to what the game and
 // the effects before drew, alpha untouched; or, for a debug view (SSR_W_FLAGS' view bits), replacing the colour.
@@ -20,7 +20,7 @@
 //
 // Compilations: SSR_MS 0 / 1; the pipeline's blend (add, or replace for a view) is the pipeline's.
 //
-// RR-4a, SSR_RAW 1 (ssr_apply_raw_ps; only with SSR_MS 0): the same pass for a frame Ray Reconstruction takes. The accumulation (ssr_temporal_ps) did not run: the image this reads is the TRACE itself, the
+// SSR_RAW 1 (ssr_apply_raw_ps; only with SSR_MS 0): the same pass for a frame Ray Reconstruction takes. The accumulation (ssr_temporal_ps) did not run: the image this reads is the TRACE itself, the
 // current frame's one ray a pixel, and Ray Reconstruction is what cleans it. The trace's alpha is the hit (distance and vehicle), not the receiver's depth, so the depth that decides which texels
 // stand for a pixel is the Hi-Z's at the texel (what the accumulation stores there: the receiver's depth); a texel nothing was traced for has alpha 0 in both. Everything else is the plain pass (a
 // debug view makes the frame not raw, ssr_rules.h DecideRaw). The plain compilations do not contain this code.
@@ -76,7 +76,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return float4(g, g, 0.3f + 0.7f * g, 0.0f);
   }
   if (view == 5u) {
-    // GB-I2: the game's road reflection view as the trace reads it, stretched over the whole picture (black: no view in this frame)
+    // The game's road reflection view as the trace reads it, stretched over the whole picture (black: no view in this frame)
     const float2 screen_uv = (float2(p) + 0.5f) / float2(render);
     return float4(SsrRoadViewAt(SsrW(SSR_W_ROAD_VIEW_APPLY), screen_uv) * (1.0f / max(SsrF(SSR_W_CAP) * 0.25f, 1.0f)), 0.0f);
   }
@@ -157,7 +157,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
   float3 term = NgFinite3(sum / total * fresnel * (gain * ramp * SsrF(SSR_W_STRENGTH)));   // added to the scene: a NaN or an infinity here would be spread by the game's own blurs (nan_guard.hlsli)
   if (view == 6u) {
-    // GB-I2: the term's sign: green what is added, red what is taken out of the game's own reflection (the luminance of each)
+    // The term's sign: green what is added, red what is taken out of the game's own reflection (the luminance of each)
     const float scale = 1.0f / max(SsrF(SSR_W_CAP) * 0.25f, 1.0f);
     const float3 added = max(term, float3(0.0f, 0.0f, 0.0f));
     const float3 taken = max(-term, float3(0.0f, 0.0f, 0.0f));

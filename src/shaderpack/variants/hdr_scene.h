@@ -7,10 +7,10 @@
 // unclamped. The variant is the HLSL the translator makes of the shader (xrage_postfx__PSToneMap) with
 // a few anchored text edits, so its sampling, constants, grade and encode are the game's own.
 //
-// This is a port of native/tools/build_hdr_variants.py (the pack builder of the HDR work, branch
-// feat/hdr-scene), moved into the variant pack list with no change to the edits. The edits, in this
-// order (each anchor must occur exactly once or the variant is not built: the HLSL is not the one the
-// transform was written for):
+// The HDR scene shader is generated in the variant pack. The edits must run in this
+// order:
+// Each anchor must occur exactly once for the builder to produce the variant.
+//
 //
 //   1. SPIR-V:  #define g_HdrScene vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 608, 0x10)
 //               after the g_InvResolutionScale define (16 bytes after the 608 of contract v7/v8,

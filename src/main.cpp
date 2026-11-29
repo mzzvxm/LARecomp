@@ -91,7 +91,7 @@ extern const char kDescribeJson[];  // Generated when CMake writes the install m
 // GX: catalog collection runs without creating the title app, its window or the game-running marker.
 static int ReXTitleEntry(const rex::CLIArgList& args) {
     if (args.Has("describe")) {
-        // CHECK: confirm the WIN32 executable sends the JSON to the launcher's stdout pipe.
+        //
         return std::fputs(larecomp::kDescribeJson, stdout) >= 0 && std::fflush(stdout) == 0 ? 0 : 1;
     }
     constexpr auto dump_flag = larecomp::cli::kDumpSettingsUi;

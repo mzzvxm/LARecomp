@@ -1,9 +1,9 @@
-// MCLA GPU renderer -- the probe field's debug views (gi_field.h, mcla_gpu_rt_gi_view; package G1 of perf/CITY-RT-M3.md).
+// MCLA GPU renderer -- the probe field's debug views (gi_field.h, mcla_gpu_rt_gi_view).
 //
 // The probes of one cascade drawn as small spheres over the picture (the pass blends over the scene colour: a pixel with no sphere is left as it is, alpha 0). A pixel's ray from the
 // camera is walked through the cascade's lattice (gi_field_common.hlsli GifTraceProbes: the cells round the probes, one sphere test a cell) as far as the scene's depth, so the spheres
 // are hidden by the geometry in front of them; the nearest sphere is shaded by the view:
-//   4  (gi_frame.h View::kProbes)  the probe's validity: magenta = inside geometry (G2's classification), grey = beyond the safe range, yellow = new / never traced, else red (weight 0 .. just
+// 4 (View::kProbes): magenta inside geometry, grey beyond the safe range, yellow for a new or untraced probe, otherwise red (weight 0 .. just
 //                                  traced) through to green (converged), shaded with a headlight
 //   7  the irradiance spheres: what the probe holds of the light surfaces send, in the direction of the sphere's own normal at each pixel (the octahedral map read back: a probe that
 //                                  sees a red wall is red on that side), tone mapped x / (1 + x) after the gain; a probe of weight 0 is shown dark and tinted by its state

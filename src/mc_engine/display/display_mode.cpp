@@ -363,8 +363,8 @@ bool MonitorOf(HWND hwnd, MONITORINFOEXW* info) {
 
 // What a display lists, as the book (display_sizes.h) has it from the looks at the driver so far. Windows
 // answers for the mode the display is in, so a look can be a wrong one (the sizes above that mode are
-// missing, the display's own among them: the owner's logs of 2026-11-07 and 2026-11-13, Mz's of
-// 2026-11-13). Two rules keep a wrong look from mattering:
+// missing, sometimes including the display's native resolution).
+// Two rules keep an incomplete mode list from losing available sizes:
 //   - a look only ADDS to the book (it is never replaced by one), and the display's own mode and the
 //     monitor's own size are in it whether the driver listed them or not;
 //   - while this game has the display in a mode of its own choosing, from before the switch is asked for
@@ -661,10 +661,10 @@ enum class Resized {
 // 1600x900 is 1600x900 pixels plus the frame at that DPI, never 2400x1350. The result is read back and
 // corrected once if Windows made the client area anything else (a frame that is not the one asked
 // for), and a size it will not give is said in the log instead of being left silent.
-// CHECK: SetWindowPos in the pixels SDL reports (the process is per-monitor DPI aware once SDL has
-// started its video system; the SDK makes the first window with SizeToPhysical the same way). The first
-// run (next3-window) shows it: 1280x720 asked at 150% scaling made a client area of exactly 1280x720
-// ("the window 1280x720 (1x)" in the render scale line). The log line below says the DPI awareness and
+// SetWindowPos uses the physical pixels SDL reports after setting per-monitor DPI awareness.
+//
+//
+// The log line below reports DPI awareness and
 // the scaling; "DPI unaware" there would mean every size in this file is virtualised.
 Resized ResizeWindow(HWND hwnd, Size want) {
   if (!hwnd || want.empty() || IsIconic(hwnd)) return Resized::kAlready;
@@ -993,9 +993,9 @@ void CentreWindow(SDL_Window* sdl, int client_width, int client_height) {
 // while the window is fullscreen or maximised (the SDL_SetWindowSize documentation), and answers
 // after the compositor has: so this says whether the window should be looked at again, and on the
 // last look says what became of the ask. False: the window has the size, or there is nothing to do.
-// CHECK: SDL_SetWindowSize on X11 and Wayland (WSLg has both): the first run shows the window's size
-// following the RESOLUTION row, and its SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED reaching the renderer's
-// swap chain rebuild.
+//
+//
+//
 bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
   if (!sdl || want.empty()) return false;
   const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);

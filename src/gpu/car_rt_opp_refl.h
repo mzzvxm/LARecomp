@@ -13,16 +13,16 @@
 // image the paint reads, and the denoise's aux image). Everything about it is in car_rt_opp_refl_rules.h (which pixels, each pixel's surface, the rays, the colour of a hit the history cannot show,
 // the blending: the paint variant's own, unchanged, the budget); this file is the host side:
 //
-//   - the pipeline: a layout of its own with the player's four sets (the history's bindless set, the two storage images, the scene's, the city's rows and counters: CITY-RT M2) and a push block of 112 bytes
+//   - the pipeline: a layout with the same four sets as the player path (history bindless set, storage images, scene data, city rows and counters) and a 112-byte push block
 //     (the player's 96 and `opp`: x, y the first texel of the rectangle, z the row of the player's record in the instances' table, w the rays a texel casts), in space 4.
-//   - THE CITY (CITY-RT M2 R2, city_refl_rules.h): with the city in the reflections the base push's parts have its bit, so an opponent's paint reflects the city as the player's does; the pass's texel budget
+//   - THE CITY (city_refl_rules.h): with the city in the reflections the base push's parts have its bit, so an opponent's paint reflects the city as the player's does; the pass's texel budget
 //     and its rays a texel are capped by the level's cell (HIGH 250 k texels at 2 rays, ULTRA 500 k at 4: Cell::opp_texels, opp_rays). The pipeline is made ahead on the host
 //     builder thread where the reflection is on at the start (host_precache.h key (kCarRtRefl, 2)), in the background where it is switched on later, and is optional: a frame whose pipeline
 //     is not ready goes on without it (the opponents' paint takes the march), it is never waited for.
 //   - the frame: the rectangles of the other cars' boxes (CarRtView::boxes, the scene's view-space boxes) projected into the image with the history's lens (BoxRect), the budget's plan
 //     (PlanDispatches), a UAV barrier on the two images (the player's dispatch wrote them; a texel the opponents' dispatch finds is overwritten), one dispatch per merged rectangle with a barrier
 //     between. No dispatch when no instance of another car's paint is in the list (CarRtView::other_paint_instances): cars not drawn this frame and a frame with no other car cost nothing. The
-//     TRAFFIC cars' paint (the ambient paint, RT-TRAFFIC-REFL) counts as paint too: the plan is car_rt_traffic_rules.h's (the opponents first, the traffic a share of the budget of its own,
+//     TRAFFIC cars' paint (the ambient paint) counts as paint too: the plan is car_rt_traffic_rules.h's (the opponents first, the traffic a share of the budget of its own,
 //     the first traffic car always, none too far or too small), and a frame with only traffic paint and the traffic switched off has no dispatch.
 //
 // SETTINGS (all debug-only; the player's own are mcla_gpu_car_selfrefl_rt, the RAY TRACED row of the REFLECTIONS page, and the car self-reflection's):
@@ -34,7 +34,7 @@
 // LOG: "[car rt refl] opponents" lines: the first dispatch (cars, rectangles, rays), then a window every 300 passes: dispatches, cars admitted, texels counted and covered, frames at each
 // number of rays, cars over the budget, the passes with no pipeline or no paint instance. The pass time is the PassTiming row "car rt refl opp" (mcla_gpu_pass_timing).
 //
-// CHECK (the first run's list; car_rt_opp_refl_rules.h and the check script in h11-work/rt-opponent-refl have the numbers):
+// Debugging opponent reflection tracing (see car_rt_opp_refl_rules.h).
 //   1. the pipeline's layout (the player's sets and a 96-byte push block) on D3D12 and Vulkan, validation layers: the barriers between the two dispatches (image and aux GENERAL -> GENERAL) and
 //      the descriptor sets bound again after the layout change.
 //   2. the cost: "car rt refl opp" against the budget's estimate (500k texels High about 0.5 to 0.9 ms on a 5080 class card); the mid class's 200k.
@@ -92,7 +92,7 @@ class CarRtOppRefl {
     HostImage* image = nullptr;                // both are in GENERAL, written by the player's dispatch
     HostImage* aux = nullptr;
     HostImage* guide = nullptr;               // u3 is written only when V2 paint is active
-    const CityRefl::Frame* city = nullptr;     // the city's set (bound at set 3) and cell this frame (CITY-RT M2); null: no set, no pass
+    const CityRefl::Frame* city = nullptr;     // the city's set (bound at set 3) and cell this frame; null: no set, no pass
     uint32_t image_width = 0;                  // the history image's size in texels
     uint32_t image_height = 0;
     uint32_t render_width = 0;                 // the picture's
@@ -124,7 +124,7 @@ class CarRtOppRefl {
   std::string CensusText();
 
  private:
-  // The push block (hlsl/car_rt_refl_cs.hlsl CarRtReflPush with CAR_RT_REFL_OPPONENTS): the player's 96 bytes (CarRtRefl::Push, RT-HIT-SHADING part two added coat) and opp.
+  // The shader push block starts with the player's 96 bytes (CarRtRefl::Push), followed by the opponent-specific fields (CAR_RT_REFL_OPPONENTS in hlsl/car_rt_refl_cs.hlsl).
   struct Push {
     uint32_t slots[4];
     float image[4];
@@ -151,7 +151,7 @@ class CarRtOppRefl {
     uint64_t first_frame = 0;
     uint32_t passes = 0;
     uint64_t dispatches = 0, cars = 0, admitted = 0, skipped = 0, counted = 0, covered = 0;
-    uint64_t traffic_cars = 0, traffic_admitted = 0, traffic_far = 0, traffic_over = 0, traffic_texels = 0;  // RT-TRAFFIC-REFL
+    uint64_t traffic_cars = 0, traffic_admitted = 0, traffic_far = 0, traffic_over = 0, traffic_texels = 0;  //
     uint64_t most_covered = 0;
     uint32_t frames_at_rays[3] = {};  // 4, 2, 1
     uint32_t no_paint = 0, no_rect = 0, not_ready = 0, off = 0;

@@ -654,7 +654,7 @@ void PlaneChecks() {
     Check(plan.requested == 7 && plan.written == 7, "full: asks for all three, the stage writes them all");
     Check(std::string(gb::ConsumerName(gb::Consumer::kAmbientOcclusion)) == "ambient occlusion" && std::string(gb::ConsumerName(gb::Consumer::kCount)) == "?", "the consumers' names");
   }
-  // GB-J, the hidden auto policy: the G-buffer is made only while a consumer that is on wants a plane
+  // the hidden auto policy: the G-buffer is made only while a consumer that is on wants a plane
   {
     const gb::ConsumerStates none;
     Check(gb::AutoPlanes(none) == 0 && gb::PlanFrame(gb::Setting::kAuto, gb::AutoPlanes(none)).attached == 0, "GB-J: with every consumer off auto makes no G-buffer (no image, no changed draw, no cost)");
@@ -756,7 +756,7 @@ void AttachChecks() {
     f.per_target_blend = false;
     f.rt0_write_mask = 0xF;
     Check(gb::Decide(f).why == Why::kWrites, "one blend state, a full RT0 write mask: the planes are written");
-    // GB-W1, GB-W2: the stage's planes are the normal, the albedo (RGBA) and the material: RT0's mask has to be all four channels. A stage with the normal alone (a plane set of 1) needed two.
+    // The normal, albedo and material planes require every channel in RT0's write mask. The normal-only variant needs two.
     f.rt0_write_mask = 0x7;
     Check(gb::ChannelsNeeded(gb::kStagePlanes) == 0xF && gb::Decide(f).why == Why::kMaskedNarrowMask && !gb::Decide(f).attach(),
           "the stage as it is (all three planes): an RGB mask is not enough, the draw is not carried (the lit weight is in alpha)");
@@ -916,8 +916,8 @@ void PauseAndCameraChecks() {
   Check(!gb::MainSamplesAllowed(4, 0, false) && !gb::MainSamplesAllowed(4, 2, true), "pause cannot open when disabled or reuse a play window");
   Check(gb::MainSamplesAllowed(2, 0, false) && gb::MainSamplesAllowed(2, 1, true) &&
         !gb::MainSamplesAllowed(2, 4, true) && !gb::MainSamplesAllowed(0, 0, true), "play and pause cannot share a window");
-  // K9: the pause world is told by the guest's samples. The host's MSAA level (mcla_gpu_msaa 1, 2, 4, 8) is not an input of the decision: the play view at 2 guest samples is the
-  // play view at every host level, and a sidecar at 4 host samples (what the dx-day-m4 run had) belongs to it.
+  // Guest sample count identifies the pause world. The play view uses two guest samples at every
+  // host MSAA level. A four-sample host sidecar can belong to the play view.
   Check(gb::kPauseGuestSamples == 4 && gb::IsPauseWorld(4) && !gb::IsPauseWorld(1) && !gb::IsPauseWorld(2) && !gb::IsPauseWorld(8) && !gb::IsPauseWorld(0), "only the guest's 4 samples are the pause world");
   for (uint32_t host : {1u, 2u, 4u, 8u}) {
     gb::DrawFacts f = GoodDraw();
@@ -1025,7 +1025,7 @@ void ModeChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-W2: the material plane written by the stage: its mode bit, its channels, the per target masks, the cost
+// The material plane written by the stage: its mode bit, its channels, the per target masks, the cost
 // ---------------------------------------------------------------------------
 void MaterialPlaneChecks() {
   using gb::PlaneMode;
@@ -1059,7 +1059,7 @@ void MaterialPlaneChecks() {
             Num("metalness preserves class %.0f and all three flags", c));
     }
   }
-  // the channels: RT3 (RGBA) adds nothing to what RT1 (R and G) and RT2 (R, G, B, A) need, so the D3D12 writers' rule on RT0's mask is the one GB-W1 made
+  // the channels: RT3 writes RGBA, which adds no channels beyond the RGBA already needed by RT2.
   Check(gb::ChannelsNeeded(gb::kStagePlanes) == 0xF && gb::ChannelsNeeded(gb::kStagePlanes) == gb::ChannelsNeeded(3) && gb::ChannelsNeeded(gb::PlaneBit(gb::kPlaneMaterial)) == 0xF,
         "all three planes need the channels the first two did (the lit weight's alpha makes it 0xF)");
   {
@@ -1269,7 +1269,7 @@ void HlslAgainstTwinChecks() {
   Check(!GbRt3MetalFlag(float3(lo.x, lo.y, lo.z)) && GbRt3MetalFlag(float3(hi.x, hi.y, hi.z)) && lo.y == hi.y && lo.w == 0.0f && hi.w == 0.0f &&
             GbRt3Class(float2(hi.x, hi.y)) == GB_CLASS_GARAGE_FLOOR && GbRt3Flags(float2(hi.x, hi.y)) == 7u,
         "RT3.b independently crosses the metal threshold while RT3.g keeps garage floor and all its flags");
-  // the gloss functions and the metalness byte (GB-F2): the .hlsli against the twin, and the formulas against their definitions
+  // the gloss functions and the metalness byte: the .hlsli against the twin, and the formulas against their definitions
   {
     double worst_alpha = 0.0, worst_smooth = 0.0, worst_back = 0.0, worst_power = 0.0;
     int metal_mismatch = 0, metal_keeps = 0, rt3_alpha = 0;

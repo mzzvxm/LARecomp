@@ -6,7 +6,7 @@
 //   <build dir>/src/gpu/larecomp_side_view_use_test [<src/gpu dir>]
 // or by hand: clang++ -std=c++23 -I src/gpu src/gpu/side_view_use_test.cpp -o side_view_use_test
 //
-// The bug it covers (ports\run\wg-rtx-chosen-4k, gv-off-new): the car reflections' class owns the depth kD24FS8 at
+// This test covers a conflict between side views: the car reflections' class owns the depth kD24FS8 at
 // tile 0, pitch 520, 4 samples (declared 512x256) and makes it at the class's scale (2x on a strong card). The night
 // shadow's pass (dusk and night, colour k_8_8_8_8 at tile 832, declared 512x512) draws with the very same depth key,
 // but its colour is no class's, so it was made at 1x: "targets of different resolution scales", every draw of the
@@ -327,7 +327,7 @@ void UnknownSizeAndOtherIdentities() {
         "the layer a caller already set does not hide the identity");
 }
 
-// ---- the foliage bake at night: its second colour (rthit4, 2026-11-21) ---------------------------------------------
+// ---- the foliage bake at night: its second colour ---------------------------------------------
 // The night run's log: "colour k_8_8_8_8@224 pitch 160 4x made at 3x (the UI map views side view ...)", "colour k_8_8_8_8@288 pitch 160 4x made at 3x (an image of the screen; declared 128x128 ...)", "depth
 // kD24FS8@0 pitch 160 4x made at 3x (the UI map views side view ...)": one pass with two colours and a depth. A target that is no class's is made at the draw's scale the first time (the class's 3x, as
 // the draw's first target is a member) and moved by the next live change of a scale to what its declared size classifies at (EdramTargets::ScaleAfter: a 128x128 surface is no image of the screen: 1x). At 8 s

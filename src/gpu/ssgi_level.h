@@ -14,8 +14,8 @@
 //
 //   level       strength  limit  reach  cap   what it is
 //   light         1.0      2.0     5 m   1.5   the old look at its gentlest, with the ring that lets it reach
-//   default       2.0      4.5     9 m   2.0   at or over the most the old cvars gave (owner, 2026-11-13: clamp 4,
-//                                            radius x3 = 9 m, strength 2 "looked believable, still subtle"): the
+//    default       2.0      4.5     9 m   2.0   at or above the old maximum settings (clamp 4,
+//                                             radius scale 3 for 9 m, strength 2), the
 //                                            strongest look the maths keeps clean, since the ceiling (the cap's light)
 //                                            and the soft limit hold a nearly black pixel and a lamp's neighbour
 //   strong        3.0      6.0    11 m   2.5
@@ -41,7 +41,7 @@
 
 namespace mcla::gpu::ssgi_level {
 
-// LT-8 near taps per side of a slice. Ultra keeps its earlier 3x3 pattern;
+// near taps per side of a slice. Ultra keeps its earlier 3x3 pattern;
 // High uses two slices with four steps. The far ring remains separate.
 inline constexpr uint32_t kQuarterHighSlices = 2;
 inline constexpr uint32_t kQuarterHighSteps = 4;

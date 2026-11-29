@@ -49,9 +49,9 @@ constexpr uint32_t kSpinsBeforeSleep = 2000;
 // nobody asleep, which costs the render thread nothing; a sleeping worker costs it a kernel call
 // (about 3 us) per texture. Not on a PC with fewer than 8 usable logical processors, where the
 // worker (the only one, or one of two) would hold a core the game's own threads can use.
-// CHECK: not built or run; 100 us is the span a burst's Submits fall in (about 2-5 of them), not a
-// measurement. The textures line's "workers ran" with the pool on and the render thread's cpu_ms
-// in burst frames are what to read; a loss would show as game-thread time up on a 6-8 thread CPU.
+//
+//
+//
 constexpr std::chrono::microseconds kWorkerSpin{100};
 constexpr unsigned kWorkerSpinMinProcessors = 8;
 

@@ -11,12 +11,12 @@
 //   r17  the pointer to the first float, r20 the pointer to the object's float of the kind: their product is the intensity the guest tests
 //
 // [[r26] + 12] - 16 is the vehicle; the set (at [r31]) holds the array of point pointers at +20, and a point is a world matrix: rows right +0, up +16, direction +32 and
-// POSITION +48 (a car with no owner: the same matrix in the buffer sub_8237A698 filled, whose +48 is r30). All of this was read by the night probe (test/night-probe 3d3bb584,
-// perf/out/NIGHT-PROBE.txt C12, C13) and every one of the pointers is one the guest dereferences itself at this very place (rows 0 and 1 are in the same 64 bytes as the two it
+// POSITION +48 (a car with no owner uses the same matrix in the buffer filled by sub_8237A698, whose +48 is r30).
+// These are pointers the guest itself dereferences here (rows 0 and 1 occupy the same 64 bytes as the two it
 // reads), so the reads here are plain (the probe's Mapped() checks cost a VirtualQuery each). The player's and the racers' Headlight points read intensity 2.00 at night and 0.00 by
 // day; their direction is the car's BACK axis; the traffic's have no owner (3.4 to 3.8 at night).
 //
-// WIDENED (LIGHT-UNIFY U7): the registers, the address and the function's name are what they were, so this is a rebuild and no codegen. Two consumers, each asked for only what it wants,
+// The two consumers request only the light information they need.
 // each one relaxed load when nobody does:
 //   - the headlight rig (headlight_points.h Wanted: mcla_gpu_headlights on): the Headlight points only, as before, what the rig has always read;
 //   - the light manager (light_points.h Want: car lights, RT lens emissives, the debug census): every kind it asked for, with the light object, the whole matrix and the peak
@@ -85,7 +85,7 @@ void MCLAHeadlightPoint(PPCRegister& r17, PPCRegister& r20, PPCRegister& r26, PP
     if (for_rig) hp::Global().Note(lp::ToHeadlightPoint<hp::Point>(point));
 }
 
-// CHECK: Verify each arm skips its branch in the title on both renderers.
+//
 // 0x8237B0C0 is immediately before the branch that selects AddGlow or the
 // call to sub_822FB508. 0x8237B170 advances the point index on both routes.
 bool Hook_ProbeTitleVehicleLight(PPCRegister& r14) {

@@ -1,4 +1,4 @@
-// Check of the ray traced visibility of the top K lights (RT-LIGHTS-D1 part 1): rt_lights_rules.h, hlsl/rt_lights_common.hlsli, hlsl/rt_mask_read.hlsli, the trace shader's text and, with the src
+// Tests for ray-traced visibility of the top K lights: the CPU rules and common shader code, the trace shader source and, with the src
 // folder, the host class, the settings and the wiring. A program of its own: no renderer, no game files, no GPU.
 //
 //   clang++ -std=c++23 -ffp-contract=off -I src -I src/gpu src/gpu/rt_lights_test.cpp -o rt_lights_test
@@ -15,7 +15,7 @@
 //     light without it; the pixel model never goes negative where the pass's term is the grid's;
 //   - the ray's geometry (hlsl/rt_lights_common.hlsli): the world to view move, the reach tests against an independent formula, the ray's origin above the surface and its end short of the light,
 //     the disc's points and strata, the pair's lamp;
-//   - the NOISE (AGENT-RULE-NOISE): the numbers of a light's ray change every frame at every pixel, leave no gap, are uniform, take the same step at every pixel, and the error after an exponential
+//   - the NOISE: the numbers of a light's ray change every frame at every pixel, leave no gap, are uniform, take the same step at every pixel, and the error after an exponential
 //     average has no lattice; no two (light, slot) of a frame share a sample;
 //   - the mask read (hlsl/rt_mask_read.hlsli): the same size reads the texel, a smaller one a depth guided bilinear against a brute force, an edge in depth keeps the far side out, a bad texel is lit;
 //     (VERIFY-RTL: taps of one value, an all lit neighbourhood above all, read back as exactly that value, and a mean never leaves the range of its taps);
@@ -947,7 +947,7 @@ void TestNoise() {
     CHECK(hs::RtvSampleIndex(10, 0, 0) == 10u && hs::RtvSampleIndex(11, 0, 0) == 11u);   // the frame's step along the sequence is the helper's own
     CHECK(hs::RtvSampleIndex(0, 0, hs::kRtvSlotPair) != hs::RtvSampleIndex(0, 0, hs::kRtvSlotCoin) && hs::kRtvSlotPair < hs::kRtvSlots && hs::kRtvSlotCoin < hs::kRtvSlots && hs::kRtvMaxRays <= hs::kRtvSlotPair);
   }
-  // AGENT-RULE-NOISE for a light's rays: the numbers the first ray of light 0 takes (the disc), a pair's pick and a coin, as the shader asks for them
+  // Check the samples used by light 0: the first ray's disc offset, the pair choice and the coin.
   const auto ray_noise = [](uint32_t light, uint32_t slot) {
     return [light, slot](int x, int y, uint32_t frame) {
       const hs::float2 u = hs::BlueNoiseFrame2(x, y, hs::RtvSampleIndex(frame, light, slot));
@@ -975,7 +975,7 @@ void TestNoise() {
     CHECK(!nc::Crawls(r));
   }
   // THE 8 BIT AVERAGE'S RANDOM ROUNDING (part 2, hlsl/rt_denoise_plain_consumer.hlsli RtDnDither3): the shared blue noise at the light pass's own frame number, the three channels n.x, n.y and frac(n.x + 0.618):
-  // the same checks as the rays' streams (AGENT-RULE-NOISE: changes every frame at every pixel, no gap, uniform, nothing slides, no lattice in what the average of the stored values leaves)
+  // the same checks as the rays' streams (changes every frame at every pixel, no gap, uniform, nothing slides, no lattice in what the average of the stored values leaves)
   const auto dither_xy = [](int x, int y, uint32_t frame) {
     const hs::float2 u = hs::BlueNoiseFrame2(x, y, frame);
     return std::pair<float, float>(u.x, u.y);
@@ -1637,7 +1637,7 @@ void TestSelectionAndBuffer() {
 }
 
 // ---------------------------------------------------------------------------
-// the memory (RT-LIGHTS-D1 part 2, C15)
+// Memory use of the ray tracing pass
 // ---------------------------------------------------------------------------
 double Mib(uint64_t bytes) { return double(bytes) / (1024.0 * 1024.0); }
 
@@ -1942,7 +1942,7 @@ void TestHalfSize(bool print) {
 }
 
 // ---------------------------------------------------------------------------
-// the raw frame (RT-LIGHTS-D1 part 2: the Ray Reconstruction hook) and the table's new fields
+// Raw frames for Ray Reconstruction and the associated table fields
 // ---------------------------------------------------------------------------
 void TestRawFrame() {
   CHECK(offsetof(rl::GpuRtHeader, step) == 28 && offsetof(rl::GpuRtHeader, traced_width) == 48 && offsetof(rl::GpuRtHeader, traced_height) == 52 && sizeof(rl::GpuRtHeader) == 64);
@@ -2064,7 +2064,7 @@ void TestShaderText(const std::string& src) {
   CHECK(Has(ps, "const bool rt_ref = (flags & uint(LP_FLAG_RT_MASK)) != 0u && (l.flags & uint(LL_FLAG_RT_VISIBILITY)) != 0u;") &&
         Has(ps, "RtmVisibility(rt_table, l.mask_channel, p, g.size.x, g.size.y, t, (rt_table.flags & uint(RTM_RAW_VIEW)) != 0u)") && Has(ps, "lamp_vis = RtmCombine(lamp_vis, rt_vis);"));
   {
-    // The shader is split in LpOneLight (the term, the neon contact term) and LpShadowed (the shadows and the ray's visibility; GB-NEON-CONTACT made the split so that the capped tube path calls it too). The order is
+    // LpOneLight evaluates the light and neon contact term. LpShadowed applies the shadow and ray visibility and is also used for the capped tube path. The order is
     // the same: the term, then the ray's visibility, then the lamp branch, then the atlas, then the product. The term is now the argument `add` that LpOneLight and LpCappedLights pass in.
     const size_t one_at = ps.find("float4 LpOneLight(");
     const size_t term_at = ps.find("float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));", one_at);
@@ -2219,7 +2219,7 @@ void TestSources(const std::string& src) {
   CHECK(Has(host, "if (why_ != rt::Why::kRuns || !list || light_count_ == 0 || frame_ != in_.frame) {") && Has(host, "if (why_ != rt::Why::kRuns || !list || ran_frame_ != frame_) {"));
   // a frame that does not run the pass trims the lamps it was handed for a ray (a game's lamp with no source would be ADDED on top of the grid's)
   CHECK(Has(host, "ll::TrimSelection(selection);   // a lamp handed over for a ray that will not come"));
-  // the 8 bit average's random rounding: the host gives the frame's number, the consumer reads it for the shared blue noise (AGENT-RULE-NOISE: no hash, no lattice)
+  // the 8 bit average's random rounding: the host gives the frame's number, the consumer reads it for the shared blue noise (no hash, no lattice)
   {
     const std::string plain = ReadFile(gpu + "hlsl/rt_denoise_plain_consumer.hlsli"), engine = ReadFile(gpu + "hlsl/rt_denoise_engine.hlsli"), u8 = ReadFile(gpu + "hlsl/rt_denoise_unorm8.hlsli");
     CHECK(Count(host, "stage.push[rt_denoise::plain::kFrame] = uint32_t(in_.frame);") == 2 && mcla::gpu::rt_denoise::plain::kFrame == 22 && Has(plain, "#define RTDNP_W_FRAME 22"));

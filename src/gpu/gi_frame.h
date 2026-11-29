@@ -1,16 +1,16 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's frame interface: THE FROZEN INTERFACE (package G0 of perf/CITY-RT-M3.md, sections 3, 4, 6, 7)
+// MCLA GPU renderer -- the probe field's frame interface
 // ===========================================================================
-// CITY-RT M3 is global illumination with the real city: a world space field of irradiance probes (cascades round the camera, toroidal addressing, temporal
+// The probe field provides global illumination from city geometry using a world-space irradiance grid (cascades around the camera, toroidal addressing, temporal
 // accumulation in the probes) that REPLACES the colour chain as the SOURCE of the bounce light on ray tracing cards (the screen-space bounce light, ssgi_light.h, stays for
 // cards without ray tracing and as the fallback where the field is not valid). This header is what the packages of M3 and every reader of the field agree on:
 //
-//   G1  the probe field's owner: makes the three textures below, keeps the cascades' origins (toroidal addressing, dirty marking), counts the memory, publishes the GiFrame
-//   G2  the probe update: the ray set, the hit shading in GI mode, the blend with adaptive hysteresis (the integration kernel is IntegrateTexel below), the scheduler
-//   G3  the apply: GiLookup, the ground baseline, albedo x E_net, the bounce light's cap / ceiling / vehicle rules (ssgi_light.h), the AO's multiply, the upsample
-//   G4  the integration and the settings: SSGI skip / fallback / crossfade (SsgiShare), mcla_gpu_rt_gi, the row, the launcher
-//   G5  the per-pixel detail pass (ULTRA, strong ray tracing cards): reads the same field as its second bounce
+// Field management (gi_field.h) allocates textures, tracks cascade origins and dirty probes, accounts for memory, and publishes the GiFrame.
+// The probe update (gi_update.h) schedules rays, shades hits in GI mode, and blends results with adaptive hysteresis (IntegrateTexel below).
+// The apply pass (gi_apply.h) handles GiLookup, the ground baseline, albedo times net irradiance, bounce light limits, AO modulation, and upsampling.
+// The integration (gi_integration.h) controls SSGI fallback and crossfade (SsgiShare) and the mcla_gpu_rt_gi setting.
+// The Ultra detail pass on strong ray tracing cards reads the field for its second bounce.
 //   M2  the reflections' hit shading: AmbientAt(P, N) (below; the library's GI mode reads GiLookup)
 //
 // THIS FILE, hlsl/gi_common.hlsli (the decode, in HLSL) and gi_frame_test.cpp (which compiles the .hlsli as C++ and checks it against this file) are THE INTERFACE. It is
@@ -41,8 +41,8 @@
 // THE ATLASES (one texture each, all cascades in it): the irradiance and the moments atlas have the same size, the tile of probe slot (x, y, z) of cascade c is at texel
 //   X = (x + dimsX x y) x 10,   Y = atlas_y(c) + z x 10           (TileOrigin), atlas_y(c) = the sum of dimsZ x 10 of the cascades before c
 // so a High cascade (32 x 16 x 32) is 5120 x 320 texels, the atlas of three of them 5120 x 960 (13.1 MB of irradiance + 6.6 MB of moments a cascade: 19.7 MB; the weight map one byte a
-// probe). The weight map has the probe's texel at (x + dimsX x y, weight_y(c) + z). ONE texture each (not an array, not 3D): one bindless slot, the widest side is 5120 (CHECK C7:
-// RGBA16F and RG16F as storage images and as sampled textures on both backends; R11G11B10F for the irradiance if short of memory is a new kFormatVersion).
+// probe). The weight map's probe texel is (x + dimsX x y, weight_y(c) + z). Each atlas is a single texture and bindless slot. The widest is 5120.
+// The irradiance and moment textures use RGBA16F and RG16F respectively as sampled textures and storage images.
 //
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // WHAT A READER GETS (the GiFrame, published at the trigger -- the mid-scene depth copy where the AO runs -- after the probe update, valid until the frame's end)
@@ -51,52 +51,52 @@
 // fade, the safe range, the strength and the frame's colours the baseline needs. MakeGpuFrame turns it into the 20 rows (320 bytes) the shaders read through GI_FRAME_ROW(i); every
 // shader reads the field through hlsl/gi_common.hlsli (GiLookup, GiAmbientAt, GiGroundBaseline), never by its own address arithmetic. What each consumer reads (the C++ twin of every
 // function is in this file):
-//   kBounceApply       (G3, the AO's apply path; replaces the colour chain as the bounce light's SOURCE where the field is valid) GiLookup -> E_surf, sky visibility, confidence; then
+//   kBounceApply       (the AO's apply path; replaces the colour chain as the bounce light's SOURCE where the field is valid) GiLookup -> E_surf, sky visibility, confidence; then
 //                      GiGroundBaseline and GiNetIrradiance (E_net = max(E_surf - E_base, 0)); gi = albedo x E_net x lit weight x strength x fade x AO visibility; then the bounce light's own
-//                      rules (ssgi_light.h: SoftClip to the ceiling, the vehicle share, source rejection), which stay as the owner tuned them. The SSGI's share of a pixel is SsgiShare().
+//                      rules (ssgi_light.h: SoftClip to the ceiling, the vehicle share, source rejection), which stay at their tuned values. The SSGI's share of a pixel is SsgiShare.
 //   kAmbientOcclusion  (ao.cpp) reads ReplacesSsgi(): when true the colour chain's gather and capture are not built (the visibility pass keeps running: they share the samples); its
 //                      visibility multiplies the bounce. Nothing else of the field.
-//   kLightPass         (GB-H1, the deferred lamp lights) reads nothing of the field in v1: the lamps still light their own pixels (direct) and the field only carries their bounce. The
+//   kLightPass         (the deferred lamp lights) reads nothing of the field in v1: the lamps still light their own pixels (direct) and the field only carries their bounce. The
 //                      contract is the ORDER: the field's bounce is added in the AO's apply, BEFORE the light pass, so neither the AO nor the bounce multiplies a lamp's direct light. A
 //                      pass that wants the field later (ambient for pixels the lit weight excludes) reads GiLookup like any other.
-//   kHitShading        (M2's library, GI mode and the reflections) GiAmbientAt(P, N): the field's irradiance + the sky ambient x the sky visibility where the field is valid, the flat
+// kHitShading: GiAmbientAt(P, N) combines field irradiance with sky ambient times sky visibility where the field is valid, and uses flat
 //                      hemisphere ambient where it is not, blended by confidence x fade. The PROBE UPDATE itself shades its hits with GiLookup (surfaces only: the sky is not in the
 //                      field) times GiFrame::bounce_weight, never with AmbientAt.
-//   kPixelPass         (G5, ULTRA) the field is its second bounce and its fallback; it adds the product kPixelIrradiance (its own denoised E, slot pixel_slot).
-//   kVolumetrics       (G8, later) the froxel inject's ambient in-scatter term.
+//   kPixelPass         (ULTRA) the field is its second bounce and its fallback; it adds the product kPixelIrradiance (its own denoised E, slot pixel_slot).
+// kVolumetrics denotes ambient in-scattering in the froxel injection pass.
 //   kDebugView         (mcla_gpu_rt_gi_view, View below).
 //
 // THE RULES THAT KEEP THE FIELD SAFE (M3 section 4.2): the field is ADDITIVE and never darkens; the ground baseline (what an unobstructed plane of albedo 0.2 would send) is
 // subtracted so that an open field gains nothing; the owner's bounce light rules (cap, ceiling, vehicle share, source rejection, strength) apply to the result; the AO multiplies it.
 //
 // THE CLASS / RAY TRACING TIER CELLS (Level, Rung, Layout, Budget, Cost): which budget each (ray tracing tier, level) runs and what it is estimated to cost. They are FIRST GUESSES
-// from M3 section 6 (every number marked `COST PASS`); the main session corrects a cell from the measured cost of the first cost run, and the tier thresholds (RT-TIER, feat/rt-tier)
-// are set from the same run. The tier, the `auto` word and the gating by graphics class live in rt_tier.h (gpu_class::RtTier, RtRung, kRtEffects' kRtGi cell); this file keeps only
-// what the field does at each, with a Rung of its own whose order is RtTier's (the glue casts it: static_assert it when the two branches meet).
+// based on the work estimated for each layout.
+// The tier, the auto setting and the graphics-class gate live in rt_tier.h (gpu_class::RtTier, RtRung and kRtEffects' kRtGi cell). This file keeps only
+// the field's behavior at each level. Rung has the same order as RtTier.
 //
 // THREADING: render thread only (the types are plain data). Everything that decides something is a pure function here (no Plume, no device): gi_frame_test.cpp checks it all.
 //
-// CHECK: nothing here was run against the game; each of these is a line of the first runs or a picture (M3 section 10), or a number that is a first guess:
-//   C1  the pack's triangle winding for the probe validity (a back face is only a signal if the winding is consistent): G2's, not this interface's
-//   C5  how far the game's live lamp list reaches (the far cascades need the pack's lamp table): G2b's
-//   C6  the open field's excess against the baseline (< 3% of the pixel's colour): the baseline's analytic form is GroundBaseline, its parity with an integrated open ground is tested
-//       here with 2,048 rays: the field is within 1.0% of the ground's radiance on average and 3.4% at worst (the 8 x 8 octahedral map's bilinear error on a smooth function is
-//       3.7% of its range at worst, 1.0% on average: measured), so E_net on open ground is a ~0.5% glow with texel-sized patches of up to ~3%; the 64 ray field's noise comes on
-//       top and is the run's. G3 decides whether a small dead band on E_base (a few % of it) is wanted.
-//   C7  RGBA16F and RG16F with storage usage and as sampled textures on both APIs, 5120 x 960 and 5120 x 1280 sizes; the weight map's R8 as a Load
-//   C8  the energy parity against the screen-space bounce light at the same strength
-//   C9  the frame rows' ambient (c26 up, c57 down) and the sun colour (c39) the baseline reads: GiFrame's colour fields are filled from the car hit's frame rows (rt-hit-shading)
-//   C10 hysteresis and convergence at 144 FPS: the intervals are in frames, the publisher's fade in seconds
-//   C12 MSAA 2x/4x and the upscaler's jitter against the lookup (the apply reads sample 0 and the traced size depth like the AO)
-//   G0a the blend band (2 probes), the normal offset (0.1 of the spacing), the Chebyshev's cube and floors, the moments' lobe power and the range fade's share are first guesses: the leak
-//       scene (view 6) and the canyon decide them; they are values (changeable without a version), their meaning is not
-//   G0b the y offset of the cascades' centre (8 m under the camera) is M3 section 3.1's, kept for High and Ultra; the lean budget has its own (-2 m, band 1) because its 8 probes
-//       tall window could not hold the camera in the full weight part otherwise (NestingChecks); on a hill the street may leave the finest cascade, and what is more than 0 to 2 m
-//       above the camera at High is already the 4 m cascade's (the first runs)
-//   G0c the weak tier's ULTRA cell (the standard budget without the per-pixel pass) and the Rung-to-RtTier glue are this interface's reading of "weak: probes only"; the owner's
-//       first look and the cost run decide whether a weak card gets ULTRA at all
-//   G0d the irradiance map is 8 x 8 (the design's): a smooth lobe is read back to 5.8% of its range at worst; a finer map (12 x 12 or 16 x 16 interior) is a value of kProbeInterior
-//       and a new kFormatVersion; the memory scales with the tile's square (the High atlas 59 MB: 116 MB at 12 x 12, 191 MB at 16 x 16)
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -163,7 +163,7 @@ inline constexpr float kGroundAlbedo = 0.2f;
 // window's top, less a cell and the 2 probe band): what is higher is blended into the 4 m cascade. G0b.
 inline constexpr double kYCentreOffsetM = -8.0;
 
-// The policy numbers that G2 and G4 share (they are in the design; owned by those packages, listed so that they are written once). COST PASS / G0a.
+// Shared probe update and layout policy constants.
 inline constexpr float kHysteresis = 0.97f;               // the probe blend's weight of the stored value (about 33 updates)
 inline constexpr float kHysteresisJump = 0.85f;           // ... for a probe whose new result differs a lot (a lamp on, the sun's colour, a sector just built)
 inline constexpr float kCutMetres = 200.0f;               // a camera step above this is a cut (the light picker's kCutMetres is the precedent)
@@ -199,7 +199,7 @@ constexpr bool ParseLevel(std::string_view text, Level* out) {
   return false;
 }
 
-// How well the card traces rays: the order and the meaning of gpu_class::RtTier (rt_tier.h on feat/rt-tier), and the same three words. The glue between the two is a cast.
+// Ray tracing tiers use the same order and names as gpu_class::RtTier (rt_tier.h). The integration converts between them by casting.
 enum class Rung : uint8_t { kNone, kWeak, kStrong };
 
 constexpr std::string_view RungName(Rung rung) { return rung == Rung::kNone ? "none" : rung == Rung::kWeak ? "weak" : "strong"; }
@@ -531,7 +531,7 @@ inline Vec3 TexelDirection(uint32_t tx, uint32_t ty) {
 }
 
 // ---------------------------------------------------------------------------
-// the integration of a probe's rays into a texel (the definition G2's blend kernel implements; the units are the header's)
+// The blend kernel integrates a probe's rays into a texel using the units defined in this header.
 // ---------------------------------------------------------------------------
 
 struct RayResult {
@@ -592,7 +592,7 @@ enum Product : uint32_t {
   kIrradiance = 0,       // the irradiance atlas
   kMoments = 1,          // the distance moments atlas
   kProbeWeight = 2,      // the weight map
-  kPixelIrradiance = 3,  // G5's denoised per-pixel irradiance (a product of the per-pixel pass, not of the field)
+  kPixelIrradiance = 3,  // Denoised irradiance written by the per-pixel detail pass.
   kProductCount = 4,
 };
 constexpr uint32_t ProductBit(Product product) { return 1u << uint32_t(product); }
@@ -611,12 +611,12 @@ constexpr const char* ProductName(Product product) {
 
 // The readers (the interface's registry of who reads what, the header's comment above says what each reads). Appended values are allowed.
 enum class Consumer : uint8_t {
-  kBounceApply,        // G3: the AO's apply path
+  kBounceApply,        // The AO's apply path
   kAmbientOcclusion,   // ao.cpp
-  kLightPass,          // GB-H1
+  kLightPass,          //
   kHitShading,         // M2's library
-  kPixelPass,          // G5
-  kVolumetrics,        // G8
+  kPixelPass,          //
+  kVolumetrics,        //
   kDebugView,          // mcla_gpu_rt_gi_view
   kCount,
 };
@@ -665,14 +665,14 @@ inline constexpr uint32_t kFlagValid = 1u;          // the field's three texture
 inline constexpr uint32_t kFlagReplacesSsgi = 2u;   // the colour chain's gather may be skipped this frame (GiFrame::ReplacesSsgi)
 inline constexpr uint32_t kFlagPixelPass = 4u;      // kPixelIrradiance is in the frame
 
-// G5's per-pixel pass parameters (GpuGiFrame row 7, written only where kPixelIrradiance is in the frame and the image has a size): the pixel image is the occlusion's traced size divided by `divisor` (1 or 2), with its own
+// Per-pixel parameters (GpuGiFrame row 7) are written when kPixelIrradiance is available and sized. The image uses the occlusion trace size divided by divisor (1 or 2), with its own
 // depth guide and view normal guide (R32F / RGBA16F bindless slots, each under 65536) for the apply's depth and normal weighted read of a reduced image. Appended into the reserved row: no version.
 struct PixelParams {
   uint32_t depth_slot = kNoSlot;
   uint32_t normal_slot = kNoSlot;
   uint32_t width = 0, height = 0;
   uint32_t divisor = 1;
-  bool raw = false;   // G6: the image is the 1 spp signal itself (a frame DLSS Ray Reconstruction takes: no filter ran, no history length in its alpha): the apply weighs it by gi_pixel_rules.h RawWeight
+  bool raw = false;   // The image is the 1 spp signal itself (a frame DLSS Ray Reconstruction takes: no filter ran, no history length in its alpha): the apply weighs it by gi_pixel_rules.h RawWeight
 };
 
 struct GiFrame {
@@ -691,7 +691,7 @@ struct GiFrame {
   float fade = 0.0f;
   float safe_range_m = 0.0f;   // M1's SafeRange: from the camera, how far the structures stand (the nearest unbuilt hi sector bounds it); 0 = no field this frame
   float strength = 1.0f;       // the BOUNCE LIGHT level's strength (ssgi_level.h), the apply's
-  float bounce_weight = kBounceWeightDefault;  // the probes' own feedback (G2)
+  float bounce_weight = kBounceWeightDefault;  // the probes' own feedback
 
   // The camera's place in the world (double: the cascades' origins are made from it; the shaders read it as float).
   double camera[3] = {0, 0, 0};
@@ -701,7 +701,7 @@ struct GiFrame {
   float ambient_up_rgb[3] = {0, 0, 0};
   float ambient_down_rgb[3] = {0, 0, 0};
   float ground_albedo = kGroundAlbedo;
-  PixelParams pixel;   // G5: where the per-pixel pass's image and guides are (only read where Has(kPixelIrradiance))
+  PixelParams pixel;   // Where the per-pixel pass's image and guides are (only read where Has(kPixelIrradiance))
 
   bool Has(Product product) const { return (valid & ProductBit(product)) != 0 && slot[uint32_t(product)] != kNoSlot; }
   bool FieldPresent() const { return Has(kIrradiance) && Has(kMoments) && Has(kProbeWeight) && cascade_count > 0 && cascade_count <= kMaxCascades; }
@@ -727,7 +727,7 @@ constexpr float SsgiShare(float confidence, float fade) {
 //   row 4   float  sun colour rgb, sin of the sun's elevation
 //   row 5   float  ambient up rgb, 0
 //   row 6   float  ambient down rgb, 0
-//   row 7   uint   G5's per-pixel pass (PixelParams; zero where the frame has no kPixelIrradiance): depth guide slot (low 16) | view normal guide slot << 16, image width | height << 16, divisor, flags (bit 0 raw: G6)
+// row 7: per-pixel guide slots packed into one word, packed image width and height, divisor, and flags (bit 0 is raw mode). All words are zero without kPixelIrradiance.
 //   cascade c at row 8 + 3 c:
 //     +0    int    origin x, y, z, atlas_y (uint)
 //     +1    uint   dims x, y, z, weight_y

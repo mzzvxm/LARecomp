@@ -266,7 +266,7 @@ bool RrGuides::Record(plume::RenderCommandList* list, const Inputs& in) {
   const bool have_transparency = in.transparency && in.transparency->texture && in.transparency->slot != kInvalidBindlessSlot && in.transparency->width == width &&
                                  in.transparency->height == height;
 
-  // RR-4: the reflection effects' hit distance images of this frame, where they are the right ones (the render size, readable): up to two sources.
+  // The reflection effects' hit distance images of this frame, where they are the right ones (the render size, readable): up to two sources.
   const HostImage* hit_used[2] = {nullptr, nullptr};
   for (int i = 0; i < 2; ++i) {
     const HostImage* hit = in.hit[i];
@@ -275,7 +275,7 @@ bool RrGuides::Record(plume::RenderCommandList* list, const Inputs& in) {
     }
   }
 
-  // CITY-RT G6: the bounce light's hit distance image, at the pass's own size (any size above 0; the shader maps the pixel into it), RG16F, readable.
+  // the bounce light's hit distance image, at the pass's own size (any size above 0; the shader maps the pixel into it), RG16F, readable.
   const HostImage* bounce_used = nullptr;
   if (in.bounce_hit && in.bounce_hit->texture && in.bounce_hit->slot != kInvalidBindlessSlot && in.bounce_hit->width != 0 && in.bounce_hit->height != 0 &&
       in.bounce_hit->format == plume::RenderFormat::R16G16_FLOAT) {

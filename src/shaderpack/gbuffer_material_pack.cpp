@@ -49,8 +49,8 @@ MaterialTableResult WriteGBufferMaterialTable(const ContainerSet& containers, co
   result.records = records.size();
   result.message = std::format("{} shaders in the G-buffer material table ({} pixel; {} with a specular exponent), {} bytes", records.size(), pixel, with_gloss, bytes.size());
 
-  // The shader names file (GB-F2's census tool joins a pixel shader's identity, which the renderer logs, to its group and class). Nothing reads it at run time and it is not part of the
-  // table: a failure to write it is a word in the message, never the step's.
+  // The diagnostic shader names file maps pixel shader identities from renderer logs to shader groups and material classes. The renderer does not load it
+  // as part of the material table. A failed write is reported without failing the table build.
   {
     const std::string names = gb::FormatShaderNamesTsv(shaders);
     const std::filesystem::path names_final = out_dir / gb::kShaderNamesFileName;

@@ -1,6 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// Capture mode of the trailer toolkit (work package M2a; feature-parity/CINEMATIC-PLAN.md, CINEMATIC-DESIGN.md sections 1.4, 1.5 and 2.4).
+// Capture mode for the trailer toolkit.
 // The maths and the books are in capture_core.h (with its test); the render thread's half is gpu/capture_readback.cpp. What is here:
 // the settings, the fixed step, the frame gate, the take (a sink of host buffers with a writer thread, ffmpeg or a file), the scene
 // clock and the capture applier of the scene runner.
@@ -69,7 +69,7 @@
 // (GateInTake) it is given the tickets that cover the video frames so far and its frames are written to the take folder's audio.wav, at the end
 // (EndTake) the real output gets its mixer back. Nothing else of the take knows about it.
 //
-// Written without a build or a run. CHECK marks what rests on reading the code and the E7 log only.
+//
 //
 
 #include "capture_mode.h"
@@ -770,7 +770,7 @@ const ExeInfo& GetExeInfo() {
 #endif
         if (!exe.empty()) {
             i.path = Utf8(exe);
-            // The harness's build-set writes SET-SOURCE.txt (ref, sha, patches) next to the exe it makes.
+            // Read executable build metadata from the adjacent sidecar file, when present.
             std::ifstream in(exe.parent_path() / "SET-SOURCE.txt", std::ios::binary);
             if (in) {
                 const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

@@ -1,4 +1,4 @@
-// Check of the consumers' shapes as projections of the LightFrame (light_project.h, LIGHT-UNIFY U4 = package LU-4): for every flip, the bytes a consumer receives from the frame are the
+// Tests the LightFrame projections (light_project.h). For every enabled projection, the bytes a consumer receives are the
 // bytes its own producer made, over recorded frames. A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_light_project_test     (src/gpu/CMakeLists.txt)
@@ -15,7 +15,7 @@
 //       after it, at every level, over every frame; the deliberate differences of every part of the block are found.
 //   4c  the shadow replay's lights: the lights ProjectShadowLights makes from the frame against the ones PickViews makes from the rig's set (bit for bit), and then the real view machinery
 //       (ViewPicker, PlanViews, FitCar, the publication of the maps) run on each over the drive: the same cars, plans, view specs and published maps, at all three levels.
-//   U5  the shadow atlas (shadow_atlas_rules.h): the frame's shadow views read from the atlas's published form BY LIGHT ID (ShadowFrameBuilder at the trigger, RebindByIds at the next frame) against
+//   the shadow atlas (shadow_atlas_rules.h): the frame's shadow views read from the atlas's published form BY LIGHT ID (ShadowFrameBuilder at the trigger, RebindByIds at the next frame) against
 //       the rig's carry and key remap (Collector::SetShadows): the same ShadowFrame, the same lights' refs and rankings, and a headlight block projected from it byte for byte the rig's, at every
 //       level over every frame; the one lookup (light_shadow_lookup.h LightLit) of each light against the block's own views and the variant's kernel, bit for bit.
 //   4b  the volume's light inputs: the lamps (the volume's real LampPicker through VolumeLampPick, the Collector's SetPickedLamps and ProjectVolumeLamps) against FillLamps' (the same
@@ -1382,12 +1382,12 @@ void TestShadowLightMutations() {
 
 
 // ---------------------------------------------------------------------------
-// U5: the shadow views from the atlas's published form, by light id
+// The shadow views from the atlas's published form, by light id
 // ---------------------------------------------------------------------------
 
 // The replay's views made lookup-friendly (a perspective view of a tile of a third of the atlas that looks along +z from the origin, w = z, the unit axis in row 3 and A times it in row 2, a field
 // of 70 degrees, near plane 0.1, far plane 100: PointInView below gives the world point that is at an atlas place and depth; it was the identity until the lookup read the receiver's plane, which
-// needs a real view: HL-SHADOW-QUALITY): both paths read the same views, the identity test is about which view goes to which light, in which order.
+// needs a real view). Both paths read the same views. This test checks the association and order of those views by light.
 constexpr float kLookupNear = 0.1f, kLookupFar = 100.0f;
 constexpr float kLookupA = kLookupFar / (kLookupFar - kLookupNear);
 void ReshapeForLookup(lg::LocalShadowFrame* f) {

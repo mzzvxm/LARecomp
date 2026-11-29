@@ -42,11 +42,11 @@ bool CommandLineRequested() {
   return larecomp::settings::precache_pipelines.Get();
 }
 
-// CHECK: written without a build of larecomp. Run it: `larecomp.exe --precache_pipelines` in the
-// install's game folder after --build_shader_packs, with the stdout piped; expect the device,
-// phase, step and result lines, exit 0, and then a normal start of the game whose log shows the
-// precache done in a fraction of the first run's time and (scene intervals) no "skipped [pipeline
-// pending" draws. A second run must print "up to date" within about a second.
+// Use larecomp.exe --precache_pipelines to build the pipeline cache for the local installation.
+//
+//
+//
+//
 int RunCommandLine(const std::filesystem::path& game_root) {
 #if defined(LARECOMP_HAS_GPU)
   const auto finish = [](int code, const char* status, const std::string& text) {

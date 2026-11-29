@@ -3,7 +3,7 @@
 # LARecomp builds its shader packs itself, on the player's PC, from the player's game files:
 # the Xbox 360 shader containers are translated to HLSL by LAR-XenosRecomp (library target
 # XenosRecompLib) and compiled with a dxcompiler.dll that is loaded at run time. See
-# src/shaderpack/builder.h for the interface and shaderpack/PIPELINE-PLAN.md for the design.
+# src/shaderpack/builder.h for the builder interface.
 #
 # This directory defines one target, the static library larecomp_shaderpack. It has no dependency
 # on the ReXGlue runtime or on Plume, so larecomp links it and tools/shaderpack_tool builds it on
@@ -229,7 +229,7 @@ add_executable(larecomp_car_chrome_test EXCLUDE_FROM_ALL
 target_compile_features(larecomp_car_chrome_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_car_chrome_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
-# The chrome's city stage (variants/car_chrome_city.h, CITY-RT M2 R3a: the chrome reads the colour of the ray traced image) on top of the chrome's, composed through the chain:
+# The chrome's city stage (variants/car_chrome_city.h: the chrome reads the colour of the ray traced image) on top of the chrome's, composed through the chain:
 #   cmake --build <dir> --target larecomp_car_chrome_city_test, then run src/shaderpack/larecomp_car_chrome_city_test
 #   [<folder of translated HLSL> [<folder for the result>]] (exit 0 = passed; variants/car_chrome_city_test.cpp).
 add_executable(larecomp_car_chrome_city_test EXCLUDE_FROM_ALL
@@ -295,7 +295,7 @@ add_executable(larecomp_variant_golden_test EXCLUDE_FROM_ALL
     variants/ui_sharp.cpp)
 target_compile_features(larecomp_variant_golden_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_variant_golden_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
-# The variants of the branches that are not in every tree (feat/headlights, feat/gbuffer-spike) are checked too when their files are there (variant_golden_test.cpp
+# Optional variants are checked when their files are present (variant_golden_test.cpp
 # takes them with __has_include; the G-buffer's helper is `--gbuffer-hlsli src/gpu/hlsl/gbuffer_common.hlsli`): with both, the real pair is composed and compiled.
 foreach(_larecomp_branch_variant IN ITEMS headlight gbuffer gbuffer_night gbuffer_day gbuffer_cars)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/variants/${_larecomp_branch_variant}.cpp")
@@ -351,7 +351,7 @@ add_executable(larecomp_gbuffer_variant_test EXCLUDE_FROM_ALL
     hash.cpp)
 target_compile_features(larecomp_gbuffer_variant_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_gbuffer_variant_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." "${_larecomp_xxhash_include}")
-# The G-buffer variant's night stage (variants/gbuffer_night_test.cpp; package GB-C: the PSMultiLight, ...Env and ...Interior shaders): its anchors on small texts, and with a folder of translated HLSL
+# The G-buffer variant's night stage (variants/gbuffer_night_test.cpp; the PSMultiLight, ...Env and ...Interior shaders): its anchors on small texts, and with a folder of translated HLSL
 # the census of the retail shaders (edited, or left out and why), the colour identity of every edited text, and the composition with the headlight's stage. cmake --build <dir> --target
 # larecomp_gbuffer_night_test, then run it [<src/gpu/hlsl/gbuffer_common.hlsli> [<folder of translated HLSL> [<folder for the transformed texts>]]] (exit 0 = passed).
 add_executable(larecomp_gbuffer_night_test EXCLUDE_FROM_ALL
@@ -372,7 +372,7 @@ add_executable(larecomp_gbuffer_day_test EXCLUDE_FROM_ALL
     hash.cpp)
 target_compile_features(larecomp_gbuffer_day_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_gbuffer_day_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." "${_larecomp_xxhash_include}")
-# The G-buffer's car, traffic and character families (variants/gbuffer_cars.h, package GB-G1: 73 shaders, the table, the transform at 1 to 3 planes, the colour identity, the composition with the car
+# The G-buffer's car, traffic and character families (variants/gbuffer_cars.h, 73 shaders, the table, the transform at 1 to 3 planes, the colour identity, the composition with the car
 # variants, the host's word for each class): cmake --build <dir> --target
 # larecomp_gbuffer_cars_test, then run it [<src/gpu/hlsl/gbuffer_common.hlsli> [<folder of translated HLSL> [<folder for the transformed texts>]]] (exit 0 = passed).
 add_executable(larecomp_gbuffer_cars_test EXCLUDE_FROM_ALL

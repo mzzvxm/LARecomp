@@ -1,4 +1,4 @@
-// LT-5. The old full-size evaluators supply the probe field and the vehicle
+// The old full-size evaluators supply the probe field and the vehicle
 // branch. The half-size pass carries separate direct and indirect terms so
 // only bounce receives the AO multiplier.
 #include "vpl.hlsl"
@@ -54,7 +54,7 @@ float4 DirectIrradiance(View v, int2 p, uint count) {
   bool vehicle;
   if (!DirectReceiver(DirectClass(pixel, vehicle)) || vehicle) return 0.0f;
 
-  // CHECK: compare wall, kerb and track-prop lighting against the full-size draw.
+  //
   // Use the shared depth on the same surface. A block that straddles a
   // silhouette keeps its anchor's depth and uses the nearest normal samples.
   const float shared_depth = Linear(raw);
@@ -117,7 +117,7 @@ float3 DirectApply(View v, float4 position) {
   const uint material = DirectClass(pixel, vehicle);
   if (!DirectReceiver(material)) return 0.0f;
   // Cabin materials under the cockpit camera take no direct light.
-  // CHECK: compare hands, wheel and dash in cockpit and paint in chase.
+  //
   if (v.apply.z != 0u && (material == GB_CLASS_INTERIOR || material == GB_CLASS_SKIN)) {
     const LpGlobals g = LpLoadGlobals();
     float3 world;

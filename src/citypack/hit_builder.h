@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the hit data's builder (CITY-RT M2, package H1)
+// LARecomp city pack -- the hit data's builder
 // ===========================================================================
 // Builds mcla_city_hit.v1.pack (city_hit_format.h) next to the city pack (mcla_city.v1.pack, builder.h) from the player's own game files: the corner attributes (texture
 // coordinates of UV set 0, the vertex colour) of the triangles of the pack, in the pack's own order, the runs (triangles of one material with one UV range), the GLOBAL
@@ -16,7 +16,7 @@
 // is written last.
 //
 // The stamp (mcla_city_hit.stamp) keeps what the pack was made from: the base pack's hash and size, the game archive's stat and the mods' city files (as the base stamp),
-// the rule versions (this builder, the file format, the G-buffer's material rules), the texture set's identity and the GB-F2 table files' hash. The check reads a few
+// the rule versions (this builder, the file format and the G-buffer material rules), the texture-set identity and the per-texture table hash. The check reads a few
 // small files.
 // ===========================================================================
 
@@ -48,7 +48,7 @@ struct HitBuildRequest {
   BuildRequest base;
   // The textures of the materials, already built (package H2's texture set through hit_texture_adapter.h); null: none (no texture file, every texture name is counted unresolved).
   HitTextureSource* textures = nullptr;
-  // GB-F2 per-texture table files (gbuffer_materials.h), read in order; their rows are applied to the materials by the textures' keys. Empty: the F1 words stand.
+  // Per-texture material tables (gbuffer_materials.h). Rows apply in file order by texture key. With no tables, the material words retain their defaults.
   std::vector<std::filesystem::path> texture_rows;
   // How much the corners may lose to stay inside the disk budget (hit_collect.h); in the stamp.
   HitRules rules;
@@ -114,7 +114,7 @@ struct HitBuildResult {
 
 HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* sink);
 
-// Is the hit pack in request.base.out_dir current for these inputs? A few file stats, the base pack's table and the stamp (and the GB-F2 files' bytes).
+// Is the hit pack in request.base.out_dir current for these inputs? A few file stats, the base pack's table and the stamp (and the texture material table files' bytes).
 StampCheck CheckCityHitPack(const HitBuildRequest& request);
 
 // ---------------------------------------------------------------------------

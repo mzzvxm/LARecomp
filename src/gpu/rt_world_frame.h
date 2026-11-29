@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray tracing WORLD FRAME: THE PUBLIC HEADER (CITY-RT package FRAME; for R4 the SSR fallback, R7 emissive and lamps, G2 the probe update)
+// Shared ray-tracing world frame for reflections and the probe field.
 // ===========================================================================
 // Every ray traced pass of the world needs, in EVERY frame that has a top level, the same numbers: the world's light (sun, ambient, sky, the game's sun cascades, the environment map), the
 // camera, the exposure, the hour, the weather, the hit shading's calibration and the lamps near the camera. Until now only the car scene made them, from the car's own draws, so a top level
@@ -20,14 +20,14 @@
 //      gCarRtMaterials[i], the car's light) defines RT_HIT_FRAME_ROW first and calls RtWorldHitFrame() where it wants the world's light for a city hit.
 //        const RtWorld w = RtWorldLoad();   if ((w.flags & RT_WORLD_VALID) == 0u) { ...no data: keep what you had... }
 //        p.units = w.units;  p.wet = w.wet;  p.lampFactor = w.lampFactor;  (CITY_HIT_P_CALIBRATE when w.statsFrame != 0u)  #define CITY_HIT_GAIN(cls) RtWorldClassGain(cls)
-//      The lamp term and the glow (R7, done): `#define CITY_HIT_LAMP_GRID` before including city_hit_shade.hlsli makes CityHitLamps take the cursor's lamps around the hit (the world rows' lookup radius,
-//      at most kCityHitLampMax = 96 of them that reach the hit, the walk bounded at kCityHitLampWalkMax = 288 lamps, their light's sum capped at kCityHitLampSumCap = 6 in luminance; the params' lampFirst / lampCount are not used, p.lampFactor = w.lampFactor);
+// Defining CITY_HIT_LAMP_GRID before including city_hit_shade.hlsli gives CityHitLamps the lights within the world frame's lookup radius around the hit,
+// summing at most 96 lights from a walk bounded at 288. The sum is capped at 6 in luminance. The grid reads p.lampFactor = w.lampFactor and ignores the params' lampFirst and lampCount.
 //      `#define CITY_HIT_GLOW_FACTOR(kind) RtWorldGlowFactor(kind)` makes a lens glow by the street lamps' schedule, neon, signs and lit windows by the fill lights', a traffic signal always (row 47);
 //      `#define CITY_HIT_CENSUS_ADD(word, value) <your counter buffer>.InterlockedAdd((word) * 4u, (value))` counts, in a stats frame, the lamp term and the glowing hits (eight words: hand them
 //      to AddLampCensus). hlsl/rt_world_lamp_light_cs.hlsl is the reference consumer: it compiles beside city_hit_shade.hlsli for DXIL and SPIR-V and validates with spirv-val
-//      (tools/check_rt_hit_identity.py runs it). The first consumer that shades with it is the car reflections' (REFL-LAMPS, hlsl/city_refl.hlsli: the paint, the other cars' paint and the glass in one shader
-//      file, the chrome through the paint's image; the car scene's set they bind has t10 and t11 already, no binding added; mcla_gpu_city_refl_lamps is its switch). The loop the library does, for a
-//      consumer that wants its own:
+// (tools/check_rt_hit_identity.py runs it). The city reflection shader uses it for player paint, opponent paint and glass. Chrome samples the paint's image.
+// The car scene descriptor set already provides t10 and t11. mcla_gpu_city_refl_lamps controls the lamp term. A consumer can also walk the grid
+// directly:
 //        RtLampCursor c = RtLampBegin(w, hitViewPosition, 64.0);
 //        while (c.done == 0u) { const CityHitLamp lamp = CityHitLampFromRows(RtLampRow(w, c.index, 0u), RtLampRow(w, c.index, 1u), RtLampRow(w, c.index, 2u));
 //                               sum += CityHitLampAt(p, lamp, position, normal).radiance;   c = RtLampStep(w, c); }
@@ -54,19 +54,19 @@
 //                 of the AO family or a screen product consumer is on, so this class asks for them (AmbientOcclusion::SetWorldLightWanted) from the frame after the first top level on, and
 //                 asks no more 600 frames after the last. The first frame of a want has no light (kFrameShade clear: the library answers "no data"). Without the AO's light the car frame's, when
 //                 it has one (the car's key light, not the sun: flagged by kWorldLight clear).
-//   sky           the car frame's c57 when a car frame had one, else the ambient. CHECK: nothing in the city hit library reads the sky row yet.
+//   sky           The car frame's c57 when available, otherwise the ambient.
 //   environment   the 512x256 dual paraboloid's slots as a car's paint, chrome or glass draw bound them (CarFrame): the last pair seen, kept 120 frames (kEnvStaleFrames) then dropped (the
-//                 slot is the texture cache's, valid for the frame it was bound in). CHECK: a car-less session has no source until a world draw that binds the map is found
-//                 (the building windows' shader reads a reflection sampler: it may be the same map); the library then takes no sky for glass, metal and water.
+//                 slot belongs to the texture cache and is valid for the frame it was bound in).
+//
 //   cascades      the volumetric light's collector (the game's sun shadow map); none where the volume is off or the frame has none (night, rain): the sun ray against the top level alone.
 //   exposure      ScreenShared::ExposureFactor (2^exp_bias of the main colour target, tracked while a screen product consumer is on), else the game's 2^4 = 16.
 //   hour, weather world_clock.h: published by the time of day hook once a frame (a pinned hour reaches the renderer a frame late). Unknown (-1): the lamp schedule is the world sun's night factor.
 //   wetness       ao.h FrameWetness (VS c43.x, 0.095 dry to 1.17 in rain) mapped to 0..1; 0 where no draw counted it.
 //   lamps         the pack's lights.xlm table (read once from the open pack: CityRtScene::pack_if_open, PackReader::ReadLamps) and the game's live per-frame list (vol_lamp_list.h, the hook that
 //                 copies it runs while we say so: kWantedByWorldFrame), merged by rt_world_frame_rules.h; SetStaticLamps hands in a table that already has the street lamps merged (lamp_merge.h
-//                 MergeLive) for the far ones. CHECK: where the street lamps beyond the game's 300 m list come from (the offline source of the 6,298 was not found: lamp_table.h); until a merged table
-//                 is given, lamps beyond 300 m are the file's fill lights only. CHECK: the live lamp hours (18 and 6) against the lighting manager's floats, the fill lights' night curve against the
-//                 game's ShaderGlobals.w.
+//                 MergeLive) for distant street lamps.
+//                 With only the static file table, the far-list contribution is limited to fill lights.
+//
 //   budget        rt_world::BudgetFor by the scene service's merged city level (High 512 lamps in 320 m, Ultra 1024 in 448 m; no city level: 256 in 192 m).
 //   the check     a debug pass can read both buffers back through the real set with hlsl/rt_world_probe_cs.hlsl and compare with Current() (the same rows and words): not wired.
 //
@@ -128,7 +128,7 @@ class RtWorldFrame {
     const ScreenShared* screen = nullptr; // the exposure
     const CityRtScene* city = nullptr;    // the open pack (the lamp table)
     const RtSceneService* service = nullptr;  // the merged city level (the lamp budget), whether anything wants the scene
-    LightManager* lights = nullptr;       // GI-BOUNCE-RT: the headlights of the frame and the cars' lamps (the emitters); the manager is asked to run while the emitters are wanted
+    LightManager* lights = nullptr;       // ray-traced bounce light: the headlights of the frame and the cars' lamps (the emitters); the manager is asked to run while the emitters are wanted
   };
   bool Initialize(Device& device, FrameRing& frames, const Sources& sources);
   // GPU idle and the FrameRing drained.
@@ -160,14 +160,14 @@ class RtWorldFrame {
   // Replaces the static lamp table (a table with the street lamps merged in: lamp_merge.h MergeLive); null: the pack's own again.
   void SetStaticLamps(std::shared_ptr<const larecomp::citypack::LampTable> table);
 
-  // ---- the emitters (GI-BOUNCE-RT, rt_emitters_rules.h) ----
+  // ---- the emitters (rt_emitters_rules.h) ----
   // The ray traced bounce light asks for the cars' lamps (neon, headlights, tail lamps, police bars, the mods' outside lamps) every frame it runs (GiUpdate::OnWant, before the frame's trigger); `ultra` and `weak`
   // choose the budget table's tier (rt_emitters::TierFor). They are made at OnTrigger, as GpuLight rows in the lamp buffer after the lamps (row 44 of the world rows says where), for every consumer of the
   // world frame: the probe field reads the static ones, the per-pixel pass and the reflections all of them. Not wanted: no list, no rows, and the light manager is not asked to run for it.
   void WantEmitters(bool wanted, bool ultra, bool weak);
   void WantBounceEmitters(bool wanted);
   void UpdateEmitterWant();
-  // GI-BOUNCE-JOIN (gi_bounce_carrier.h): what THIS frame's list says about a light of the deferred light pass, by the light's id: not in the list (not wanted, too far, over the budget, dark, a hole, a frame the
+  //  (gi_bounce_carrier.h): what THIS frame's list says about a light of the deferred light pass, by the light's id: not in the list (not wanted, too far, over the budget, dark, a hole, a frame the
   // world frame was not filled in), a STATIC emitter (the probe field carries its bounce) or a MOVING one (the per-pixel pass does, at ULTRA). The light pass asks it for every light it draws, after OnTrigger.
   enum class EmitterMotion : uint8_t { kNotListed = 0, kStatic = 1, kMoving = 2 };
   EmitterMotion EmitterMotionOf(uint64_t light_id) const;
@@ -235,7 +235,7 @@ class RtWorldFrame {
   rt_world::WorldDecoded decoded_;
   rt_world::Schedule schedule_;
 
-  // the emitters (GI-BOUNCE-RT): the state lives in the .cpp (rt_emitters_rules.h is not light)
+  // the emitters: the state lives in the .cpp (rt_emitters_rules.h is not light)
   struct EmitterState;
   std::unique_ptr<EmitterState> emitters_;
 

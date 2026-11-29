@@ -51,7 +51,7 @@ void CollectProbeLights(const RtWorldFrame::Current& world, std::vector<rules::P
       lights.push_back({lamp.key, VectorOf(lamp.position), lamp.reach});
     }
   }
-  // The static prefix feeds the probe shader. Moving lights use LT-6's
+  // The static prefix feeds the probe shader. Moving lights use
   // per-frame virtual bounce and must not invalidate the slow field.
   const uint32_t base = world.decoded.emitter_row_base;
   constexpr uint32_t rows = rt_world::kEmitterRows;
@@ -348,7 +348,7 @@ bool GiUpdate::EnsureSlot(uint32_t frame_slot, const rules::Budget& budget) {
 
 void GiUpdate::OnWant(gi::Level level) {
   if (world_ != nullptr) {
-    // GI-BOUNCE-RT: the cars' lamps (neon, headlights, tail lamps ...) are lit surfaces' light too: the world frame makes the emitters while the bounce light runs, at the tier its level and rung say.
+    // ray-traced bounce light: the cars' lamps (neon, headlights, tail lamps ...) are lit surfaces' light too: the world frame makes the emitters while the bounce light runs, at the tier its level and rung say.
     world_->WantEmitters(ready_ && service_ != nullptr && level != gi::Level::kOff, level == gi::Level::kUltra, false);
   }
   if (!ready_ || !service_ || level == gi::Level::kOff) {
@@ -497,8 +497,8 @@ void GiUpdate::Record(plume::RenderCommandList* list, uint32_t frame_slot, const
   }
   in.safe_range_m = uf.safe_range_m;
   in.warmup_scale = field_->budget_scale();
-  // CHECK: compare trace/blend, lamp and bounce recovery on both APIs across a
-  // fast turn, passing lit traffic, a sector boundary and the dusk sweep.
+  //
+  //
   in.reuse_coarse = larecomp::settings::mcla_gpu_rt_gi_reuse_coarse_probes.Get();
   in.phased = scheduled;
   in.camera_moving = camera_moving;
@@ -507,8 +507,8 @@ void GiUpdate::Record(plume::RenderCommandList* list, uint32_t frame_slot, const
     slot.list->unmap();
     return;
   }
-  // CHECK: compare secondary-bounce noise and probe convergence during day/night
-  // transitions and streaming. Preserve the nominal ray cone for alpha cut-outs.
+  //
+  //
   uint32_t full_count = plan.Total();
   if (larecomp::settings::mcla_gpu_rt_gi_short_refresh_rays.Get() && budget.rays_per_probe == 64u && in.warmup_scale == 1.0f) {
     const auto split = std::stable_partition(plan.words.begin(), plan.words.end(), [&](uint32_t word) {

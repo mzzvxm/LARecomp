@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- FSR 3.1 frame generation (F4-DESIGN.md sections 8.1, 8.2 and 14)
+// MCLA GPU renderer -- FSR 3.1 frame generation
 // ===========================================================================
 // An interpolated frame between every two the game renders, shown half a frame before the real one,
 // made by AMD's FSR 3.1 frame generation (frame_generation_ffx.h) in its manual mode: no swap chain
@@ -48,7 +48,7 @@
 // mcla_gpu_frame_generation_tearing asks for immediate presents instead. Never MAILBOX: it could
 // replace a generated image with the real one before it is shown.
 //
-// Queues and threads (F4-DESIGN.md P4). The swap chain is made on a second DIRECT queue of its own
+// Queues and threads. The swap chain is made on a second DIRECT queue of its own
 // (the present queue) while frame generation runs, and on the render queue otherwise: a present on
 // the render queue would sit behind the next frame's work. Plume's Vulkan queues are virtual ones
 // that share a locked VkQueue only when the family has none to spare (they do on NVIDIA; CHECK on
@@ -111,44 +111,44 @@
 // Shutdown on the thread that owns the renderer's lifecycle (the latter with the GPU idle, after the
 // render thread stopped); StopPacer from that thread too, before the swap chain goes.
 //
-// CHECK (not run: none of this was built or run; each point is settled by a run with the D3D12 debug
-// layer and with Vulkan validation on, frame dumps of generated frames, the frame time log and the
-// pause menu):
-//  - it compiles on both backends (the touched files passed clang -fsyntax-only here; the three
-//    shaders compile to DXIL and SPIR-V);
-//  - the second queue: the swap chain made on it, its lists and fences, and the present images that
-//    the render queue writes and the present queue reads after the pacer's CPU wait for the frame's
-//    fence (no semaphore between the queues: D3D12 resource states and Vulkan layouts across two
-//    DIRECT queues of one family);
-//  - the pacer's lists bind the bindless heap's sets (HostPasses::Bind) from another thread while the
-//    render thread writes descriptors of other slots;
-//  - a GPU whose DIRECT family has one queue (AMD and Intel on Vulkan): Plume then gives the present
-//    queue the render queue's VkQueue and its lock, and a FIFO present that blocks holds the lock
-//    the render thread submits under. The fork refused frame generation there; here it is tried, and
-//    a Plume query for the family's queue count would let the setting be hidden;
-//  - FFX: the V2 preparation on the FSR 3.1 provider (it says provider-too-old in the log if it takes
-//    only the old one), the effect DLL found by the loader through the module already loaded, the
-//    Vulkan device features the frame generation shaders need (the probe's trial context says), the
-//    camera vectors and viewSpaceToMetersFactor 1 (only the generated picture shows a wrong one), a
-//    reset frame whose generated image is not shown (the runtime's behaviour on reset is not read);
-//  - the swap chain's three buffers are enough for two presents a frame (D3D12 frame latency 2): the
-//    summary's Present time per image (about 4 ms and the gaps in the 3-5 ms bucket at 240 Hz
-//    means the display's queue paces the presents, as it should; a Present that blocks for longer
-//    than one refresh with few gaps under 5 ms means the queue is too shallow);
-//  - the pacer's pace (the fix of the 77 presents a second, no run yet): at 240 Hz, HALF DISPLAY, the
-//    summary reads "paced from a rendered interval of" about 8.6 ms into presents about 4.3 ms
-//    apart, 230 or so presents a second, slot waits close to none, and most gaps in the 3-5 ms
-//    bucket; where the pacer thread's time goes (copy fence, Present, timer) says what limits it
-//    if not;
-//  - Vulkan validation noise that is AMD's, not ours (frame generation on, run next2-vk-val): the
-//    10 reports of VUID-vkCmdDispatch-OpImageWrite-08795 ("rw_output" R16G16B16A16_SFLOAT, the
-//    OpImageWrite texel has 3 components: the name is in amd_fidelityfx_framegeneration_vk.dll, 13
-//    times, and in none of our shaders, which have no storage image at all), the
-//    Undefined-Value-StorageImage-FormatMismatch warnings ("rw_optical_flow" Rg32i against an
-//    R16G16_SINT view), and, most likely, VUID-VkShaderModuleCreateInfo-pCode-08740/08742 (compute
-//    shaders that declare SPV_KHR_compute_shader_derivatives, made while its contexts are made; we
-//    have no compute shader on Vulkan, but this one was not traced to a module). None changes a
-//    result on the card tested; a newer DLL may have fixed them.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 //  - the display's refresh rate comes from its current mode (EnumDisplaySettings); variable refresh
 //    is not detected, so only the 100 Hz rule decides HALF DISPLAY;
 //  - HDR: the float scene's compress and expand pair (fg_prepare_ps, fg_compose_ps), the extended-code

@@ -1,12 +1,12 @@
-// MCLA GPU renderer -- the shared physically based light model (PBR level 1, owner-approved 2026-11-22; design perf\PBR.md section 1). THE TWIN of src/gpu/pbr_brdf_rules.h.
+// MCLA GPU renderer -- the shared physically based light model. THE TWIN of src/gpu/pbr_brdf_rules.h.
 //
 // THE CONTRACT: every pass that lights a surface with OUR light (the deferred local light pass, the RT hit shading of the city and the cars, the side mirrors,
 // the screen-space reflections' weighting, the bounce light's apply, the Ray Reconstruction / Ray Regeneration guides) uses these functions and nothing of its own,
-// so a lamp, a headlight, a neon tube and a reflection agree on the same surface. The signatures of the first version (feat/pbr-base) are fixed: the implementation may be refined (PBR-1 owns
-// it and its C++ twin src/gpu/pbr_brdf_rules.h), a change of a signature or of a meaning is announced in perf\PBR.md first; functions are only ADDED below.
+// so a lamp, a headlight, a neon tube and a reflection agree on the same surface. Keep implementations and calibration
+// in sync with src/gpu/pbr_brdf_rules.h. Changes to signatures or semantics must account for all callers.
 //
 // CONVENTIONS: vectors are unit length, in any one space; n the surface normal, v towards the eye, l towards the light. Roughness is PERCEPTUAL roughness in [0, 1] (the G-buffer's
-// 1 - smoothness: perf\PBR.md 1.2); alpha = roughness * roughness is what the GGX formulas take; it is clamped at kPbrMinRoughness so a mirror-smooth surface lit by a light does not make an
+// 1 - smoothness). The GGX formulas use alpha = roughness * roughness, clamped to kPbrMinRoughness so a mirror-smooth surface lit by a light does not make an
 // infinite highlight. metalness in [0, 1]. f0_dielectric is the reflectance at normal incidence of the non-metal part (0.04 by default; water 0.02; PbrF0OfClass).
 // RADIANCE is in the PHYSICAL convention: a Lambert surface of albedo a lit at normal incidence by `radiance` returns a * radiance / pi. A pass that holds the first model's
 // convention (colour x scale: a Lambert surface returns albedo x colour x scale) passes radiance = kPbrPi * colour * scale.
@@ -31,7 +31,7 @@
 #define PBR_F0_WATER 0.02f
 #define PBR_F0_SKIN 0.028f
 
-// The sources of a light (light_laws.hlsli LL_SOURCE_*) and the radius of the source each one stands for, in metres (perf\PBR.md 1.5).
+// The sources of a light (light_laws.hlsli LL_SOURCE_*) and the radius of the source each one stands for, in metres.
 #define PBR_SOURCE_HEADLIGHT 0
 #define PBR_SOURCE_LAMP 1
 #define PBR_SOURCE_NEON 2
@@ -85,7 +85,7 @@ float PbrRoughnessFromBlinnPower(float n)
     return clamp(sqrt(alpha), kPbrMinRoughness, 1.0f);
 }
 
-// The metalness a surface CLASS has by default (perf\PBR.md 1.4): chrome 1, the metal class 0.85 (grimy city metal, brushed metal, rotors), every other class 0.
+// The metalness a surface CLASS has by default: chrome 1, the metal class 0.85 (grimy city metal, brushed metal, rotors), every other class 0.
 float PbrMetalOfClass(uint cls)
 {
     if (cls == PBR_CLASS_CHROME)
@@ -285,7 +285,7 @@ float3 PbrDirect(PbrSurface s, float3 v, float3 l, float3 radiance)
 
 // ---- a light with a size ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// What a spherical light adds, per unit radiance (perf\PBR.md 1.5): `diffuse` the lobe at the centre's direction WITHOUT its N.L, `nl` that centre N.L, `specular` the specular lobe at
+// What a spherical light adds, per unit radiance: `diffuse` the lobe at the centre's direction WITHOUT its N.L, `nl` that centre N.L, `specular` the specular lobe at
 // the representative point times that point's N.L and the energy normalisation (alpha / alpha')^2 (Karis 2013), alpha' = saturate(alpha + radius / (2 distance)). The light's total is
 // (diffuse * nl + specular) * radiance; a pass that wraps the diffuse term itself puts its own factor where nl is.
 struct PbrSphereLobes

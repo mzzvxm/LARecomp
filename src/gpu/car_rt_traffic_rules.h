@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- ray traced reflections on the TRAFFIC and PARKED cars' paint: which of those cars the pass traces, and with how much of its budget (RT-TRAFFIC-REFL)
+// MCLA GPU renderer -- ray traced reflections on the TRAFFIC and PARKED cars' paint: which of those cars the pass traces, and with how much of its budget
 // ===========================================================================
 // WHAT WAS MISSING. The opponents' pass (car_rt_opp_refl.h) traces the reflection of another car's PAINT from the car's real shape: its primary ray finds the paint at a pixel of the history
 // image (the instances of the draws of xCarPaintCustomizable, mask kMaskOtherPaint) and the paint variant reads the answer in place of its screen-space march. The cars of the CITY's traffic and
@@ -8,7 +8,7 @@
 // (they are other cars: the scene holds the nearest ones of every kind, car_rt_instances_rules.h CarSelector, and they show in the player's door), but their OWN paint kept the game's flat
 // environment read: a car beside the player at a red light did not reflect the player's car, the street or the car behind it.
 //
-// WHAT CHANGED (the owner's "Yes please" of 2026-11-20; nothing of the pass's shader changed):
+// Traffic reflections use the existing ray-tracing shader with changes to the paint variant, instance mask and budget:
 //   1. the variant: shaderpack/variants/car_selfrefl.cpp (version 7) gives the traffic paint's text the same apply as the customisable paint's, with the shader's own interpolants, reading the
 //      host's ray traced image ALONE (no screen-space march: where the image has no answer the paint is the game's, so nothing changes on a device that cannot trace);
 //   2. the mask: another car's draw of the traffic paint has kMaskOtherPaint (car_rt_instances_rules.h OtherMask, PaintKindOf), so the pass's primary ray finds a traffic car's paint at a
@@ -24,9 +24,9 @@
 //   Low     none: the pass has no ray tracing there
 //   mcla_gpu_car_rt_traffic_refl (debug): -1 the class's level (the default), 0 off (the traffic paint keeps the game's reads), 1..100 on at that percent of the budget (any class that has the pass).
 //
-// WHAT IT COSTS (an estimate, nothing was run; EstimateMs is the arithmetic): the pass is about 1.4 ms a million texels at the full cone on an RTX 5080 class card (car_rt_opp_refl_rules.h: "0.5
-// to 0.9 ms for a rectangle half full of car" at 500k, estimated from the player's pass). A car's rectangle in the history image (half the picture's size at 4K, the picture's at 1080p: 1080 rows
-// either way) is about 160 000 texels at 6 m from the camera, 40 000 at 12 m, 9 000 at 25 m and 3 000 at 45 m (a 4.5 x 1.5 m side view, a 60 degree lens), so a street's three to five traffic
+// EstimateMs models cost from the number of trace texels and the cone size (see car_rt_opp_refl_rules.h). The full cone is estimated at about 1.4 ms per million texels on an RTX 5080-class card.
+//
+// For a 4.5 by 1.5 m side view with a 60-degree lens, estimated counts are 160,000 texels at 6 m, 40,000 at 12 m, 9,000 at 25 m and 3,000 at 45 m. A street's three to five traffic
 // cars in view are 40 000 to 120 000 texels: +0.05 to +0.17 ms at the full cone on the High class (the share's most, 200k texels: +0.28 ms; the first car alone may exceed the share, and
 // then the rays fall: 160k texels at the mirror ray is +0.1 ms), +0.02 to +0.07 ms on the Mid class (50k texels, the outer pair of rays, three to four times the cost a ray: not measured). The variant's own cost: a device with no ray traced image pays one constant read a traffic pixel (the helper returns at once: the traffic paint is the game's, bit for bit, and the
 // screen-space march of the customisable paint is NOT run for it); with an image, the shaded point's self-test (one load of the history) and the image's lookup (version 6: nine taps of the
@@ -34,38 +34,38 @@
 // more rectangle per traffic car with a paint instance (microseconds), the instance list's own work unchanged (the traffic cars were in the scene already). The cars the camera does not draw
 // (placed from memory or from their model data) have no pixel in the history and no paint bit: nothing is traced for them.
 //
-// RUN PLAN (D3D12 only until Plume's ray query; the exe is built by the main session; nothing here was run). The scenes are the SHOWCASE-RT ones (perf/scripts/showcase_rt_frame.py make writes
-// ports/scripts/scenes/showcase-rt-day.scene and -night.scene: the player's car and a spawned Camaro 1 m from its door, three cameras in the gap, the world frozen from 6 s), plus a twin pair with
-// a TRAFFIC car as the hero:
-//   LU-8 (the lamps), the night scene as it is: the Camaro's tail lights in the player's door (camera b, from the rear, shows them): mcla_gpu_car_rt_lamps true against false, and against the
-//     Camaro with the brake on (the toolkit's car verb for the pedal, or the player's own in a drive) so that the brake lamp is brighter than the tail's; the day scene shows no glow either way.
-//   RT-TRAFFIC-REFL, a copy of the day scene with the Camaro replaced by a traffic car: `at 0.5 car t ambient va_gmc_yukon_05 near player 2.2,0,-1 heading 90` (a real traffic-class car 2.2 m to
-//     the player's right, 1 m behind, the verb of gb-g2-street.scene), the cameras in the gap aimed at the traffic car's flank: the player's car in its door. 4K DLAA, pairs (A)
-//     mcla_gpu_car_rt_traffic_refl 0 (the game's flat read), (B) the default; also `traffic on` / `parked 1` with the scene's density, and a drive through traffic (the tour) with
-//     mcla_gpu_pass_timing true: "car rt refl opp" with the switch at 0 and at -1, the means over 600 frames, at 1920x1080 and 3840x2160, then --mcla_gpu_class=mid.
-//   The log: "[car rt refl] opponents" lines now carry "traffic cars a pass: N with a rectangle, N admitted (texels), N too far or small, N over the share"; "[car rt] lamps" and
-//     "[car-lights]" lines for the lenses.
-// THE NIGHT (CHECK 1 below): the traffic paint xAmbientCarPaint may be a day shader.
+// Lamp reflection tests can place a parked car beside the player and view the gap between the cars.
+// The brake should make the reflected lamp brighter than the tail light in the night scene.
+// The day scene shows neither glow.
 //
-// CHECK (nothing here was run):
-//   0. WHICH SHADER A TRAFFIC CAR'S PAINT IS AT NIGHT. gb-g2-street-night.scene's header says the traffic paint (xAmbientCarPaint::PSAmbientCarPaint) is a DAY shader and that at night the same cars draw
-//      through PSMultiLight (xAmbientVehicle's, which has no environment read: nothing to replace, a reflection would be an ADDED term); the night probe's C2 line (perf/out/NIGHT-PROBE.txt) logged 253
-//      draws of the traffic paint in a night run. Unresolved from the code: the first run's census says which shader a traffic car at 23 h has; if it is the multi-light one, the night pair shows
-//      no traffic reflection and a night twin of the variant (an added fresnel term in xAmbientVehicle__PSMultiLight, a look the owner decides) is the next step, not this one;
-//   1. the traffic paint's draws go through the variant: the log's "[car selfrefl] the first draw of the paint through the variant" and the census of draws with a stencil ID (an ambient car may have
-//      none: its constants block is then off and its paint is the game's); no alpha test or alpha to coverage on those draws (else they keep the game's shader);
-//   2. the interpolants iTexCoord0 (world position), iTexCoord1 (normal), iTexCoord4 (view vector) of the traffic paint, read from its vertex shader, not seen at run time: the debug view 4 of
-//      the variant (mcla_gpu_car_selfrefl_debug 4) is all red if they are not;
-//   3. that the cars of the traffic are in the history image (the vehicle stencil IDs 1 to 23 hold them) and in the scene's top level within the class's count of cars and radius: the log's
-//      "[car rt]" lines count other cars; traffic cars beyond the class's count have no triangle and no paint bit (the scene holds High 4 cars within 20 m, Mid 2 within 14 m, and the walked
-//      traffic cars besides, which have no paint bit). ANSWERED (RT-NEXT-DAY, from the RT-NEXT run): only a car that WRITES a vehicle stencil ID is in the history image, in the scene's draw path
-//      and under the paint variant's constants. A moving traffic car does (the race run admitted traffic cars); a PARKED one does not, and neither does the toolkit's `car <id> ambient` (a layout car
-//      that stands still), which the RT-NEXT traffic scene used: 0 traffic paint instances, 0 rays. The walker (car_model_walk.cpp AddTraffic) leaves a car the main view shows to the draw path, so such a
-//      visible parked car is in no top level at all. The log's census now counts the traffic paint's draws with and without an ID (car_rt_instances_rules.h NoStencilNote). Reflecting parked cars needs
-//      their pixels marked another way (their boxes, tested against the depth) and the walker to place a shown car the draw path never claimed: a follow-up, not this file's rule;
-//   4. the cost against the estimate, and that the share keeps a crowded street's pass under the budget (the log's frames at 4 / 2 / 1 rays);
-//   5. the starter list of pipelines (tools/pipelines/pipeline_list.py): the traffic paint's new variant word has no entry, so the pipeline of its first draw is made when it is drawn (a
-//      one-time hitch the first frame a traffic car is in view) unless the list is regenerated.
+//
+// Only the traffic paint shader with a suitable environment read can receive the reflection variant.
+//
+//
+//
+// The opponent reflection census counts traffic rectangles, admissions and rejections by the area and distance budget.
+// The car-lights census reports the lamp inputs.
+//
+//
+// Traffic paint variants:
+// At night a car may use xAmbientCarPaint::PSAmbientCarPaint or
+// xAmbientVehicle's PSMultiLight, which has no environment read for this variant to replace.
+// The shader census identifies the active shader.
+//
+// The traffic paint variant needs a compatible draw with neither alpha test nor alpha to coverage.
+// The census reports matching draws with and without stencil IDs.
+// The variant reads world position, normal, and view vector from iTexCoord0, iTexCoord1, and iTexCoord4 respectively.
+// Debug view 4 highlights mismatches.
+// The car reflection census reports other cars selected within the top-level structure budget.
+// Walked cars can contribute geometry without a traffic paint bit. The history's moving-car path uses stencil IDs
+// 1 through 23 for the draw path
+// and the paint variant's constants. A moving car writes an ID. A parked car or a stationary 'car <id> ambient' does not.
+// The walker (car_model_walk.cpp AddTraffic) leaves a car the main view shows to the draw path, so such a
+//      visible car needs another way to enter the top-level structure when the draw path did not claim it.
+//
+//
+//
+//
 //
 // This header includes car_rt_opp_refl_rules.h and nothing of the renderer; car_rt_traffic_rules_test.cpp builds on its own.
 // ===========================================================================

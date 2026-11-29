@@ -6,8 +6,8 @@
 //   cmake --build <build dir> --target larecomp_host_plan_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_host_plan_test
 //
-// The expected values are written out here again on purpose, as gpu_class_test.cpp does: the table of
-// GFX-UPGRADES-DESIGN.md section 9 and the owners' old ReadMode functions are the other side of the check.
+// The test defines expected values independently of the resolver tables and ReadMode helpers.
+//
 
 #include <cstdint>
 #include <cstdio>
@@ -49,7 +49,7 @@ const char* const kClassNames[] = {"low", "mid", "high"};
 
 // What `auto` stands for, written out again (the design's table, section 9): off/high/ultra, in class order. The
 // sun shafts are not here: their setting is a strength, not a level (CheckShafts below). The bounce light's is
-// high on High only (owner, 2026-11-14: about 0.75 ms at 4K on an RTX 5080), off on Mid and Low.
+// high on High only (about 0.75 ms at 4K on an RTX 5080), off on Mid and Low.
 struct AutoRow {
   Pass pass;
   const char* cells[3];
@@ -59,7 +59,7 @@ const AutoRow kAuto[] = {
     {Pass::kBounce, {"off", "off", "off"}},
     // (the car self-reflections are not here: their one level is `on`, which the plan reads as its ultra, so they have a check of
     // their own, CheckCarRefl)
-    // the ambient occlusion: off on Low, high on Mid, ultra on High (gpu_class.h: AO-DESIGN.md section 5)
+    // Ambient occlusion defaults to off on Low, high on Mid and ultra on High (gpu_class.h).
     {Pass::kOcclusion, {"on", "on", "on"}},
 };
 
@@ -301,7 +301,7 @@ void CheckPlans() {
 // The car self-reflections in the plan: they stand alone (no other pass is needed for them, and they need none of the
 // occlusion's images), so the plan holds them on wherever the setting says, with the other four as they were.
 void CheckCarRefl() {
-  // One level, `on` (the plan's ultra): low and high cost the same (perf/out/FXCOST-B6.txt), so the setting has no low. The older
+  // One level, `on` (the plan's ultra): low and high cost the same, so the setting has no low. The older
   // low and high are no values any more: they count as `auto` (the unknown flag says so). Level::kHigh (the occlusion alone) is
   // never what the setting comes to.
   struct Row {

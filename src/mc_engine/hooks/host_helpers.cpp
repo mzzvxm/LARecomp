@@ -3,8 +3,8 @@
 // See host_helpers.h for what each function is and what it declines. This file is only the glue: each
 // override reads its arguments from the guest registers, asks the native function to do the work, and
 // runs the recompiled function (__imp__<name>) when the native one declines or the helper is switched
-// off. The hot list that picked them is perf\CPU-HOT-GUEST.md (guest self time, race window of the
-// AB011 runs).
+// off.
+//
 //
 // What the overrides leave in the registers: r3 and every non-volatile register as the recompiled
 // function leaves them (r3 is the destination for memcpy, the device for the others; none of the

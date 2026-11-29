@@ -1,6 +1,6 @@
-// Check of the game's vehicle light points as the light manager's sources read them (light_points.h, car_lights.h, mod_light_source.h; perf/LIGHT-UNIFY.md package LU-7 = step U7): the kinds and
+// Check of vehicle light points as read by the light manager (light_points.h, car_lights.h, mod_light_source.h). Tests cover the kinds and
 // their families, the hook's decoder on a made-up guest object, the table (keyed by the light object, the peak of a few milliseconds), the headlight rig's own table contract, THE NIGHT
-// PROBE'S RECORDED POINTS (the player, two racers and three traffic cars; ports/run/nprobe1-night, perf/out/NIGHT-PROBE.txt C12 and C13) made into cars (the frame, the sides, the
+// The player, two racers and three traffic cars supply fixture light points (the frame, the sides, the
 // emitted direction, the bits and levels, the ranking and cap), the lights the lamps make, the census line, and a mod's lamps as candidates. A program of its own: no renderer, no
 // ReXGlue, no GPU, no game; it exits 0 when every check holds.
 //

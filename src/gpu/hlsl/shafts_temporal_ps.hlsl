@@ -1,6 +1,6 @@
 // MCLA GPU renderer -- sun shafts, pass 2b: the blurred image averaged over frames (shafts.h, noise_resolve.h).
 //
-// NOISE-RESOLVE (mcla_gpu_noise_resolve_no_upscaler). The radial blur starts every texel's ray a fraction of one step along its way, a blue noise tile stepped along the R2 sequence by the frame
+// per-frame noise filtering (mcla_gpu_noise_resolve_no_upscaler). The radial blur starts every texel's ray a fraction of one step along its way, a blue noise tile stepped along the R2 sequence by the frame
 // (shafts_noise.hlsli), so that the steps do not show as bands. With a temporal upscaler its history averages that noise; with none the noise used to stand still (the host sent frame 0) because
 // nothing averaged a pattern that changed. This pass is the average: the frame's blurred image with the last frame's result, which the host keeps in an image of its own.
 //

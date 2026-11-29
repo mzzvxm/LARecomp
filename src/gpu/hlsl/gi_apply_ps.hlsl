@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe field's apply (gi_apply.h, CITY-RT M3 package G3; the rules and the reasons are gi_apply_rules.h's comment, the maths gi_apply_common.hlsli).
+// Probe field apply shader. See gi_apply_rules.h for the CPU rules and gi_apply_common.hlsli for the shared math.
 //
 // Two passes, one source:
 //   GIA_PASS 0  the LOOKUP, at the occlusion's traced size (half the picture's above 1080 lines), into an RGBA16F image: per texel the world position of the picture's pixel it stands for
@@ -8,7 +8,7 @@
 //               share x the lit weight x the occlusion's term, softly clipped to the room under the bounce light's ceiling. GIA_UP 1 takes the net irradiance from the lookup image (the four nearest
 //               texels weighted by depth and normal agreement, the visibility and the vehicle mark by the same weights); GIA_UP 0 looks the field up itself at the pixel (the traced size is the
 //               picture's). The pixel's own colour is never read.
-//               THE CABIN (gi_cabin_rules.h, INTERIOR-CAM-FIX): on a surface of the player's car's inside (the G-buffer's RT3: a vehicle's part that is not paint, chrome or glass) that is inside the car's box,
+//               THE CABIN (gi_cabin_rules.h): on a surface of the player's car's inside (the G-buffer's RT3: a vehicle's part that is not paint, chrome or glass) that is inside the car's box,
 //               in a frame whose camera is in a roofed car, the field's share is multiplied by the cabin's (the probes cannot see the car's roof: gi_cabin_common.hlsli). Two rows after the apply's 9 and
 //               the material plane's slot in the push block's last word (bits 16-31); a frame with no rule has share 1 in the first row and reads nothing.
 // A debug view (push.info.w bits 8-15, gi_apply_rules.h): the same pass in a pipeline whose blend is SRC_ALPHA / INV_SRC_ALPHA, drawing a colour with alpha 1 where there is something to show and
@@ -70,10 +70,10 @@ ConstantBuffer<GiaPush> g_push : register(b0, space4);
 #include "gi_cabin_common.hlsli"
 #include "nan_guard.hlsli"
 
-// G5: the per-pixel detail pass's term at the traced texel c (the lookup's own coordinates), for the pixel at the view distance t with the world normal n: rgb its denoised irradiance, w its weight against the
+// The per-pixel detail pass's term at the traced texel c (the lookup's own coordinates), for the pixel at the view distance t with the world normal n: rgb its denoised irradiance, w its weight against the
 // field's (GipWeight: the history's length in the image's alpha, 0 where the pass did not trace the pixel). A frame without the image gives w = 0 and nothing else is read. A reduced image (divisor 2) is read by
 // the four nearest of its pixels weighted by bilinear x depth x normal agreement (the guides are the pass's own images).
-// G6: in a RAW frame (row.raw: Ray Reconstruction takes the frame, no filter ran) the image is the 1 spp signal itself, whose alpha is no length: the weight is GipRawWeight (the whole of it where the pass traced).
+// In a RAW frame (row.raw: Ray Reconstruction takes the frame, no filter ran) the image is the 1 spp signal itself, whose alpha is no length: the weight is GipRawWeight (the whole of it where the pass traced).
 float4 GiaPixelTerm(int2 c, float t, float3 n, GiaFrame fr)
 {
     if (!GiPixelPresent())
@@ -161,7 +161,7 @@ uint GiaView()
     return (g_push.info.w >> 8u) & 0xFFu;
 }
 
-// The player's cabin (gi_cabin_rules.h, INTERIOR-CAM-FIX): the host's two rows after the apply's 9 (GIA_ROW(GIA_ROWS + i): the box, the cabin's share, the edge), and the material plane's slot in the
+// The player's cabin (gi_cabin_rules.h): the host's two rows after the apply's 9 (GIA_ROW(GIA_ROWS + i): the box, the cabin's share, the edge), and the material plane's slot in the
 // push block's last word above the flags and the view. A frame with no rule has share 1 in row 0 and no slot is read.
 float4 GiaCabinRow(uint i)
 {
@@ -399,7 +399,7 @@ float4 main(float4 position : SV_Position) : SV_Target
         float vSum = 0.0f;
         float aoSum = 0.0f;
         float wSum = 0.0f;
-        // CHECK: confirm the gather's order and marked depth bits on both APIs.
+        //
         // Gather is only needed on the interior; padded and border pixels use clamped loads.
         bool gather = fast && all(q0 >= 0) && all(q0 + 1 < tsize);
         float4 guideVehicle = 0.0f;

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe update's blend pass (gi_update.h, CITY-RT M3 package G2; the rules and the reasons are gi_update_rules.h's comment, the shared maths gi_update_common.hlsli).
+// Probe update blend shader. See gi_update.h for the host and gi_update_common.hlsli for the shared math.
 //
 // One thread group of 10 x 10 threads a probe of the chunk: the probe's tile of the two atlases, border included. The group reads the probe's ray records (the trace pass's) into group shared
 // memory with each ray's direction (the same rotation as the trace's: the seed is a hash of the frame, the cascade and the probe), then

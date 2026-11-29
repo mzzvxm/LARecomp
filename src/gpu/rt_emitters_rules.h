@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // MCLA GPU renderer -- the EMITTERS of the ray traced bounce light: the lights that are not the world's own (neon, headlights, tail lamps, police bars, mod lamps) and light what a bounce ray hits
-// (GI-BOUNCE-RT, perf/GI-BOUNCE.md; the shader side is hlsl/rt_emitters.hlsli and the library's CityHitEmitters in hlsl/city_hit_shade.hlsli; its C++ twin is city_hit_shade_rules.h)
+// The shader implementation is in hlsl/rt_emitters.hlsli and CityHitEmitters in hlsl/city_hit_shade.hlsli. The CPU counterpart is city_hit_shade_rules.h.
 // ===========================================================================
 // WHAT BOUNCED BEFORE. The hit shading of the bounce light (the probe field's rays and the per-pixel pass; the reflections' city hits too) lit a hit by the sun, the sky, the street lamps and fill lights of
 // the world frame's grid (one of them with a shadow ray), the glow of lit windows, neon SIGNS and lamp lenses, and the field's own light one frame old. A car's own lights were not in it: the per-pixel pass
@@ -12,7 +12,7 @@
 // THE LIST. Once a frame (RtWorldFrame::OnTrigger) the lights of the light pass's classes are gathered by the pass's own functions (local_lights_sources.h: GatherNeonLights, GatherCarLights, GatherModLamps,
 // SelectPassLights), one budget per class and tier (the same tier table as the pass: the rung and the level of the bounce light choose it: TierFor), at most kMaxEmitters (32). A light farther than
 // kMaxDistance from the camera is left out BEFORE the budgets count it, as the pass leaves out the lights no pixel is inside the reach of (a car 300 m away takes no slot). Four GROUPS (kGroup*) each
-// have a debug switch (mcla_gpu_gi_bounce_headlights / _neon / _rear / _other: perf/GI-BOUNCE.md), a group that is switched off is not gathered at all.
+// have debug switches (mcla_gpu_gi_bounce_headlights, _neon, _rear and _other). A disabled group is skipped during collection.
 //   UNITS. The pass multiplies the law's term by night (the game's c63.w, not for the headlight law: its colour has its own night factor), the gain, the exposure and the height factor. The bounce light is in
 //   the paint's units (the exposure is the frame's, p.units), so the colour of a light here is the Light's colour x night (the fill lights' night factor: what neon, signs and lit windows follow, row 47 y of
 //   the world rows) x the pass's gain; the law (light_laws.h kHeadlight / kGameLamp / kOmni) is evaluated on the GPU from the same GpuLight row the pass reads, so a bounce and a direct term agree. The height
@@ -24,12 +24,12 @@
 // THE LAYOUT. The emitters are GpuLight rows (light_frame.h: four float4 each, WORLD space, as the light pass reads them) in gRtLamps after the lamps' rows: row base + 4 i + k (k 0..3); the base, the count, the
 // static count and the groups are row 44 of gRtWorld (rt_world_frame_rules.h kRowEmitters).
 //
-// CHECK (nothing here was run against the game):
-//   E1  the night factor is the world frame's fill lights' (lamp_table.h EstimateNightFactor), a stand-in for the shaders' `c63.w` that the light pass votes for: where the two differ at dusk the bounce of the game
-//       lamps' classes comes on early or late against their direct light (the headlight law is not affected).
-//   E2  the numbers of the motion (1.5 m/s, 0.75 m/s, 6 samples) and of the reach (100 m) are values, not measurements: the neon car's static / moving split and the lights the far cascades miss are judged by eye.
-//   E3  the cars' lights are the manager's last poll (one frame old at the trigger), the neon table's the hook's last 100 ms: a light's ray starts one frame's motion off its car.
-//   E4  the lights the manager does not run for (it is passive unless a consumer asks: WantRt) are not in the list: with the manager off a car's head, rear and police lamps are missing, the neon and the mods' lamps are not.
+//
+//
+//
+//
+//
+//
 //
 // Pure: no renderer, no guest, no SDK. rt_emitters_rules_test.cpp holds it.
 // ===========================================================================

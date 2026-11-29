@@ -2,23 +2,23 @@
 // ===========================================================================
 // LARecomp shader pack builder -- variant "gbuffer": a lit pixel shader that also writes the G-buffer's normal, albedo and material
 // ===========================================================================
-// perf/GBUFFER-SURVEY.md (the hybrid path): the game's forward lighting stays, and the lit pixel shaders are drawn as a variant that, besides the
+// The hybrid path keeps the game's forward lighting. Its lit pixel shaders use a variant that, besides the
 // game's colour, writes the G-buffer's planes into the sidecar render targets the main view's pipelines carry (src/gpu/gbuffer_types.h: RT1 the
 // octahedral world normal, RT2 the albedo and the lit weight, RT3 the smoothness, the class and the flags). The family started as xCityDefault alone (phase 0, the spike); the night's shaders (gbuffer_night.h) and the
 // day's (gbuffer_day.h) are all of it now, each with a transform of its own that this file's TransformGBufferHlsl sends them to. The planes are RT1 (the normal), RT2 (the albedo
-// and the lit weight: gbuffer_albedo.h, package GB-W1) and RT3 (the smoothness, the class and the flags of the draw's material word: gbuffer_material_plane.h, package GB-W2); the stage declares
+// and the lit weight: gbuffer_albedo.h) and RT3 (the smoothness, the class and the flags of the draw's material word: gbuffer_material_plane.h); the stage declares
 // `out float2 oC1 : SV_Target1`, `out float4 oC2 : SV_Target2` and `out float4 oC3 : SV_Target3` (src/gpu/gbuffer_rules.h kStagePlanes).
 //
 // The shaders (found by name, in the executable's and the RPF's containers: needs_rpf):
 //   NIGHT: every `__PSMultiLight`, `...Env` and `...Interior` pixel shader (the city's materials, the props, the traffic cars' body, the pedestrians), xCityDefault::PSMultiLight
 //          among them (the spike's shader: `r0` is the normal the lamps are lit with, `r5.w = saturate(dot(r0.zxy, gMultiLightDynamicLightData(10).zxy))`, the sun's term): shaderpack/
-//          variants/gbuffer_night.cpp (package GB-C), which finds each one's normal itself
+//          variants/gbuffer_night.cpp, which finds each one's normal itself
 //   CARS:  the 73 car, traffic and character shaders (the player's and the racers' paint, plastics, chrome, rims, tyres; the traffic cars' bodies; the drivers, the pedestrians and the characters) that
-//          are not night shaders: shaderpack/variants/gbuffer_cars.cpp (package GB-G1), which takes the normal the game's own vertex shader exports, the albedo from the diffuse texel / the paint's
+//          are not night shaders: shaderpack/variants/gbuffer_cars.cpp, which takes the normal the game's own vertex shader exports, the albedo from the diffuse texel / the paint's
 //          register / a colour constant, and the material from the draw's word; two of its vertex shaders (the day pedestrian's, the traffic paint's) are also edited by the G-buffer's vertex
-//          stage, which writes what no interpolant has (GB-G2: the car stage's rows of feature kFeatureGBufferVs, MakeGBufferVsVariantAll in gbuffer_cars.h)
+//          stage, which writes what no interpolant has (the car stage's rows of feature kFeatureGBufferVs, MakeGBufferVsVariantAll in gbuffer_cars.h)
 //   DAY:   the 69 `PSCity*` / `PSProp*` shaders (42 edited), xCityDefault::PSCityDefault among them (its vertex shader, VSCityDefaultDay, exports the vertex's normal as oTexCoord0.xyz and the
-//          position as oTexCoord1.xyz, both in WORLD space): shaderpack/variants/gbuffer_day.cpp (package GB-D); the day table also says which of them are the day stage's vertex shaders'
+//          position as oTexCoord1.xyz, both in WORLD space): shaderpack/variants/gbuffer_day.cpp; the day table also says which of them are the day stage's vertex shaders'
 //          (feature kFeatureGBufferVs, its own pack entries: gbuffer_day.h) to pair per draw (Scene::GBufferKey)
 // The other pixel shaders of the group (the shadow, depth and AO passes) are not in the variant.
 //
@@ -71,22 +71,22 @@ namespace larecomp::shaderpack {
 // 3: the day families (gbuffer_day.h: 42 PSCity / PSProp shaders, their normals from the interpolant, the vertex stage's export or the derivatives); xCityDefault::PSCityDefault is the
 //    day table's now (the back face flip is in its text). The day stage's own kGBufferDayVersion and the vertex stage's kGBufferVsVersion (its own pack entry: gbuffer_vs) are bumped by hand
 //    for the edits of their own; a change to the day table or the day edits also bumps THIS number, which is the pixel stage's stamp line (variants_gbuffer_version).
-// 4: RT2, the albedo and the lit weight (gbuffer_albedo.h, GB-W1): every shader of the stage declares a third output SV_Target2 (src/gpu/gbuffer_rules.h kStagePlanes is RT1 and RT2 in the same
+// 4: RT2, the albedo and the lit weight (gbuffer_albedo.h): every shader of the stage declares a third output SV_Target2 (src/gpu/gbuffer_rules.h kStagePlanes is RT1 and RT2 in the same
 //    commit) and writes it; xCityDefault::PSMultiLight takes the night stage's text (the spike's own edits are gone). kGBufferDayVersion is 2.
-// 5: the car, traffic and character families (gbuffer_cars.h, GB-G1: 73 shaders; the albedo from the diffuse texel, the paint's register or a colour constant; the draw's word). The xBumpSpec shaders'
+// 5: the car, traffic and character families (gbuffer_cars.h: 73 shaders; the albedo from the diffuse texel, the paint's register or a colour constant; the draw's word). The xBumpSpec shaders'
 //    own `smoothness` constant. gbuffer_albedo.h's analysis takes a sampler and the gradient fetch (the night and the day stages' own results are unchanged). The helper's GbMaterialWord parameter is
-//    gbSmoothness (the file is in the stamp through the fingerprint). Built on feat/gb-g1 alone: its packs have no RT3.
-// 6: RT3, the smoothness, the class and the flags (gbuffer_material_plane.h, GB-W2): every shader of the stage declares a fourth output SV_Target3 and writes it (gbuffer_rules.h kStagePlanes is
-//    RT1, RT2 and RT3 in the same commit); the helper's parameters are renamed (`smoothness` is a macro in the cars' shaders); kGBufferDayVersion is 3. Built on feat/gb-w2 alone: its packs have no cars.
-// 7: both together (the merge of GB-G1 and GB-W2 in feat/gb-phase2): the car stage takes its plane count from kStagePlanes, so it writes oC3 too.
-// 8: the traffic and the pedestrians on top (GB-G2, gbuffer_cars.h: the traffic paint's albedo from the vertex stage, the traffic black matte's black albedo, the day pedestrian's normal from the vertex stage;
-//    kGBufferCarsVersion 3). GB-G2 alone stamped this 6 (on GB-G1's 5): the merge takes the next free number. A pack of 5, 6 or 7 is stale.
-// 9: the night stage's albedo recipes (gbuffer_night_albedo.h, GB-H2-COVER, kGBufferNightAlbedoVersion 1): the road, the tunnel road, the terrain, the grass, the tinted grime, grime decal and grime
+// gbSmoothness (the helper is in the stamp through its fingerprint).
+// 6: RT3, the smoothness, the class and the flags (gbuffer_material_plane.h): every shader of the stage declares a fourth output SV_Target3 and writes it (gbuffer_rules.h kStagePlanes is
+// RT1, RT2 and RT3). The helper parameters avoid the cars' smoothness macro. kGBufferDayVersion is 3.
+// 7: the car stage takes its plane count from kStagePlanes and writes oC3.
+// 8: the traffic and the pedestrians on top (gbuffer_cars.h: the traffic paint's albedo from the vertex stage, the traffic black matte's black albedo, the day pedestrian's normal from the vertex stage;
+//    kGBufferCarsVersion 3). Pack versions 5 through 7 are stale.
+// 9: Night albedo recipes (gbuffer_night_albedo.h, kGBufferNightAlbedoVersion 1) cover the road, tunnel road, terrain, grass, tinted grime, grime decal and grime
 //    metal, the tinted prop and the traffic body write an albedo to RT2 where they wrote "no data" (the deferred headlights light them); no other shader's text changes. A pack of 8 is stale.
 // 10: the night stage's baked occlusion in RT2.a (kGBufferNightOcclusionRows, kGBufferNightAlbedoVersion 2): 52 shaders write the lit weight times the vertex alpha the game multiplies its lights by.
 //    A pack of 9 is stale.
-// 11: the road's and the tunnel road's lit weight also keeps `1 - w` of the planar reflection mix the game lerps its lit colour with (kGBufferNightMixRows, kGBufferNightAlbedoVersion 3,
-//    GB-H2-REVIEW). A pack of 10 is stale.
+// 11: Road and tunnel-road lit weights keep 1 - w of the planar reflection mix (kGBufferNightMixRows, kGBufferNightAlbedoVersion 3).
+// A pack of version 10 is stale.
 inline constexpr uint32_t kGBufferVariantVersion = 12;  // RT3 adds metalness.
 
 // The pixel shaders, by name (the group and the entry point, as the translator names its HLSL files). Found by name alone: the identities are whatever

@@ -1,4 +1,4 @@
-// Check of the shared per-frame blue noise (hlsl/blue_noise_frame.hlsli: the blue noise tile stepped along the R2 sequence; NOISE-AUDIT, perf\NOISE-AUDIT.md) and of the debug setting that switches the
+// Check of the shared per-frame blue noise (hlsl/blue_noise_frame.hlsli: the blue noise tile stepped along the R2 sequence) and of the debug setting that switches the
 // other stochastic passes between it and the first versions' gradient noise (mcla_gpu_noise_blue). A program of its own: no renderer, no ReXGlue, no GPU.
 //
 //   cmake --build <dir> --target larecomp_noise_frame_test, then run src/gpu/larecomp_noise_frame_test [<src/gpu dir>] (a second or two).

@@ -1,4 +1,4 @@
-// Check of the ray traced city sun shadows' disc noise (hlsl/city_rt_shadow_noise.hlsli, city_rt_shadow_cs.hlsl, ao.cpp's noise word for it; NOISE-AUDIT, perf\NOISE-AUDIT.md). A program of its own: no
+// Check of the ray traced city sun shadows' disc noise (hlsl/city_rt_shadow_noise.hlsli, city_rt_shadow_cs.hlsl, ao.cpp's noise word for it). A program of its own: no
 // renderer, no ReXGlue, no GPU.
 //
 //   cmake --build <dir> --target larecomp_city_rt_shadow_noise_test, then run src/gpu/larecomp_city_rt_shadow_noise_test [<src/gpu dir>] [--print] (a few seconds).

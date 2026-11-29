@@ -1,4 +1,4 @@
-// Thread QoS: the calls. See thread_qos.h and perf/HYBRID-QOS.md.
+// Thread QoS implementation. See thread_qos.h.
 
 #include "os/thread_qos.h"
 

@@ -2,8 +2,8 @@
 // ===========================================================================
 // MCLA GPU renderer -- a car's wheels from the game's own model data: the walk of the wheel manager's tyre and rim, and where each wheel stands (RT-MODEL-PARTS)
 // ===========================================================================
-// RT-MODEL-CARS (phases 1 to 3) built the body and the model set's parts of a car the camera does not draw. The four wheels are not in the model set: the wheel draw
-// (Vehicle's sub_82359F58, read from the recompiled code for this file, asm in h11-work/rt-model-parts/asm/) takes them from a manager the game keeps for every car
+// A car's model set contains its body and attached parts. The wheel draw
+// (Vehicle's sub_82359F58) takes the four wheels from a manager the game keeps for every car
 // (the global [0x8288E010]) by two ids the vehicle holds, and draws each wheel with matrices the vehicle holds. This header is that chain as pure functions over a memory
 // reader (the `Mem` of car_model_walk_rules.h); car_model_wheel_rules_test.cpp feeds it made-up bytes.
 //
@@ -37,8 +37,8 @@
 //
 // WHAT IS NOT VERIFIED (nothing here has run): the four placement hypotheses below are what the asm says; the walker CHECKS them against the draws of the cars the camera
 // sees (the player's own wheels at least: car_model_parts_rt_rules.h WheelCalibration) and places no wheel of a car the camera does not draw until one fits within 0.35 m.
-// CHECK: whether V+1344 is the tyre's and V+1600 the rim's in every car (the survey's earlier reading of the wheel draw said V+1600 for all); the meaning of V+4192 / V+4208;
-// that the rim drawable has two bones.
+//
+//
 // ===========================================================================
 
 #include <array>

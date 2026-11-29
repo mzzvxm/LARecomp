@@ -1,6 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The scene camera in the game (trailer toolkit, work package M1b; feature-parity/CINEMATIC-DESIGN.md section 3). The keys, the
+// The scene camera in the game. The keys, the
 // rig and the maths are in camera.h; what is here is the part that touches the game.
 //
 // WHERE. Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868) is the one place every camera mode's result passes, one instruction
@@ -31,7 +31,7 @@
 // Cvar (debug only, live):
 //   mcla_cam_log    log the scene's camera every this many frames ([cam] lines); 0: only the cuts.
 //
-// Written without a build or a run; CHECK where nothing has shown it in a running game (listed in documentation/DEBUG.md).
+//
 //
 
 #include "camera_runtime.h"
@@ -74,7 +74,7 @@ constexpr uint32_t kSlotRow1 = 0x70;
 constexpr uint32_t kSlotRow2 = 0x80;
 constexpr uint32_t kSlotPos = 0x90;
 
-constexpr uint32_t kClock = 0x827D7500;        // the engine timer; +0x2C the frame counter (cin_camtest.cpp of test/cin-e5)
+constexpr uint32_t kClock = 0x827D7500;        // the engine timer; +0x2C the frame counter (cin_camtest.cpp)
 constexpr uint32_t kPauseStatePtr = 0x828CCEA0;  // +4 paused, +10 run-one-frame (map_warp.cpp, cutscene_gallery.cpp)
 constexpr uint32_t kPlayerMgrPtr = 0x82874374;
 constexpr uint32_t kPlayerValidFn = 0x821E80F8;  // (playerMgr, index) -> bool

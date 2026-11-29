@@ -1,5 +1,5 @@
 #pragma once
-// TEST SUPPORT (CITY-RT M2 package H4): the reference of a texture read by slot, written apart from hlsl/rt_hit_sample.hlsli RtHitSample: a bilinear read in two levels, wrap or clamp, the game's
+// TEST SUPPORT: the reference of a texture read by slot, written apart from hlsl/rt_hit_sample.hlsli RtHitSample: a bilinear read in two levels, wrap or clamp, the game's
 // piecewise-linear gamma where asked, over the fake texture set of hlsl_cpp_shim.h. rt_hit_frame_test.cpp checks the shader's read against it, city_hit_shade_rules_test.cpp gives the twin's
 // texture and environment reads from it.
 

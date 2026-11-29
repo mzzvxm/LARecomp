@@ -3,7 +3,7 @@
 // (the SDK has its own for fullscreen, window_*, audio_mute, log_level, mnk_*, keybind_* ...; adding the same one
 // again is harmless) and uses the table for Find/Get/Set by the old name.
 //
-// VERIFIED against the merge tree (C:\mcv\larecomp\sdk\wt-upstream011, 2026-11-18, every REX_SETTING of the SDK): every
+// The SDK declarations provide every REX_SETTING name:
 // target below exists, except the 15 rows marked [fork]. Those are settings that OUR 36 Xenia GPU ports add (Phase 2,
 // not merged yet): their names are the SDK's own naming rule applied to the old name, which the SDK's alias table
 // follows everywhere: 0.10 `d3d12_<x>` -> gpu.d3d12.<x>, `vulkan_<x>` -> gpu.vulkan.<x>, `gpu_<x>` and bare `<x>` ->
@@ -97,7 +97,7 @@
 {"mcla_online_server", "mcla_online.server"},
 {"mcla_online_port", "mcla_online.port"},
 {"mcla_online_connect_timeout_ms", "mcla_online.connect_timeout_ms"},
-// The rest of the 0.10 SDK's flat cvar names (inventory of C:\mcvase\sdk-src, REXCVAR_DEFINE_*), by the same rule, for
+// The rest of the SDK 0.10 flat cvar names (from the REXCVAR_DEFINE_* declarations), by the same rule, for
 // the larecomp.toml of a player who set one (the launcher's Troubleshooting does) and for --d3d12_x= on the command line.
 // Written by a script from the 0.10 definitions and the merge tree's settings; a name with no target is not listed (it was
 // removed upstream: the aliases of the SDK and kRemovedNames in larecomp_settings.cpp cover those).
@@ -189,5 +189,5 @@
 {"bind_identity", "ui.bind.identity"},
 // LARecomp settings that were renamed: the old flat name keeps working in a larecomp.toml, on the command line and in a scene.
 // The target is the full name of the LARecomp setting (scope "larecomp"); the old name is not a setting, so RegisterAll's clash check does not meet it.
-// mcla_gpu_headlight_shadows became mcla_gpu_light_shadows (owner, 2026-11-20: one row, LIGHT SHADOWS, for the headlights now and the street lamps later).
+// mcla_gpu_headlight_shadows is an alias for mcla_gpu_light_shadows, because LIGHT SHADOWS covers both headlights and street lamps.
 {"mcla_gpu_headlight_shadows", "larecomp.mcla_gpu_light_shadows"},

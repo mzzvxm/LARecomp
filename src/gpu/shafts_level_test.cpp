@@ -5,9 +5,9 @@
 //   cmake --build <build dir> --target larecomp_shafts_level_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_shafts_level_test
 //
-// The expected values are written out here again on purpose, as gpu_class_test.cpp does: the owner's mapping of
-// 2026-11-13 (LIGHT 1, DEFAULT 2, STRONG 3, STRONGER 4, STRONGEST 5 times the built-in strength, OFF 0; DEFAULT
-// the usual value; OFF on integrated graphics by `auto`) is the other side of the check.
+// The test specifies the expected multipliers independently: OFF 0, LIGHT 1, DEFAULT 2, STRONG 3,
+// STRONGER 4 and STRONGEST 5 times the built-in strength.
+// It also checks Auto and fallback for invalid setting values.
 
 #include <cstdint>
 #include <cstdio>

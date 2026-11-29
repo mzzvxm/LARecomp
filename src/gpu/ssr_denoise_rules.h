@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the screen-space reflections' use of RtDenoise (CITY-RT package R6 of perf/CITY-RT-M2.md section 7): the host's pure rules
+// MCLA GPU renderer -- the screen-space reflections' use of RtDenoise: the host's pure rules
 // ===========================================================================
 // ssr.cpp asks here whether the denoiser runs in a frame and how many iterations it takes; ssr_denoise_rules / rt_denoise_test.cpp check it. The filter is rt_denoise.h (the shared host class, written once for
 // this and the probe field's detail pass), its numbers and twins are rt_denoise_rules.h, its passes hlsl/rt_denoise_engine.hlsli over hlsl/ssr_denoise_consumer.hlsli's guides.

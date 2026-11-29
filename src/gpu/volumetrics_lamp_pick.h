@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the volumetric light's street lamp pick as a driver of its own (perf/LIGHT-UNIFY.md 7.1 step U4b, package LU-4)
+// MCLA GPU renderer -- the volumetric light's street lamp pick as a driver of its own
 // ===========================================================================
 // VolumetricsInputs::FillLamps does three things with the game's lamp list: it decides whether the pick starts again (the camera jumped, or a long gap since the last fill), works out how
 // many lamps there is room for (the level's, less the ones already in the inputs, at most the debug limit) and runs the LampPicker. With LU-4b the LightManager picks the lamps for the

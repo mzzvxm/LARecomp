@@ -1,6 +1,6 @@
 #pragma once
 //
-// The camera rig of the trailer toolkit (work package M1b; feature-parity/CINEMATIC-DESIGN.md sections 3.1 and 3.3).
+// Camera rigs for the trailer toolkit.
 //
 // This file is the pure half, like scene.h: the maths (vectors, rotations, easing, a centripetal Catmull-Rom spline, the
 // follow lag), the parser of the scene's `cam` and `cut` keys into a camera track, and the rig that turns a track and a scene
@@ -30,7 +30,7 @@
 //   cut <T>                                       a cut: nothing is interpolated across T, and the frame at T starts the
 //                                                 renderer's histories again (the upscaler, the occlusion, the motion blur)
 //
-// RIGS (feature-parity/DIRECTOR-DESIGN.md 4.3): `cam <T> rig <kind> ...` is a shot in one line, written in terms of a car or a place, that
+// RIGS: `cam <T> rig <kind> ...` is a shot in one line, written in terms of a car or a place, that
 // stands for the keys above (a chase camera is an `attach ... heading follow` plus a `look` with the same lag). The words after the kind are in
 // any order; every rig also takes fov, roll, near, far and ease with the meaning they have above. Places are world coordinates, or `spot:<name>`
 // (spots.h), which the scene parser has turned into numbers by the time this file reads them.
@@ -52,7 +52,7 @@
 //        the scene time, so a scrub and a take agree. Aimed like a tripod.
 //   rig hood|bumper|roof car:<id> [ahead <m>] [lag <s>] [shift <dx> <dy> <dz>]
 //        a mount on the car, rigid to its body (it pitches and rolls with it), looking `ahead` metres in front (30). The mount offsets are the
-//        same for every car (kMounts in camera.cpp, CHECK: a per-model table needs the car's bounds); `shift` moves the mount in the car's frame.
+//        same for every car (kMounts in camera.cpp). shift moves the mount in the car's frame.
 //        Near defaults to 0.1 m so the bodywork does not clip.
 //
 // A key names the channels it moves: position (pos, attach, orbit), aim (yaw/pitch, look), roll, fov, near, far. Each channel

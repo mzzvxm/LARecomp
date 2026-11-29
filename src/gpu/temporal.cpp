@@ -245,7 +245,7 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
   if (dlss_) {
     dlss_->Probe(device, frames);
   }
-  // AMD FSR Ray Regeneration (perf/RAY-REGEN.md): the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
+  // AMD FSR Ray Regeneration: the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
   // the device is a Radeon on Direct3D 12 (never on any other PC); a row that leaves OURS later opens it live (the plan: ray_regen_plan.h).
   rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());
   rayregen::StartIfWanted(device, frames);
@@ -649,16 +649,16 @@ Scale TemporalSystem::UpscalerOutputScale(Scale fallback) const {
       .scale;
 }
 
-// CHECK: not run (written without a build). In 720p, 1080p and 1440p windows at the default (Upscaling
-// Off, mcla_gpu_resolution_scale 0) with each upscaler picked from the menu and back: the upscaled
-// picture is the window's size ("live change: ...; upscaling to the window's 1920x1080" and the first
-// upscaled frame "1280x720 to 1920x1080" for QUALITY at 1080p), one "making the new context" line per
-// change (not one at the old output and another at the new), and going back to Off leaves the picture
-// at the window's size. With a saved scale other than 0 (say 2) the same switch moves the output from
-// that scale to the screen's and back in one step each way. A window resized while an upscaler runs
-// moves the output after 0.4 s (DLSS: a new context of several seconds per settled size). A game
-// started with DLSS chosen on a PC that cannot run it and a saved scale other than 0 starts at the
-// screen's scale and moves to the saved one once at the first frame boundary (log line "live change").
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 void TemporalSystem::ReadRenderScale() {
   // The cvars and the window as they are now. The window's size is the swap chain's last one: while
   // none has been published (or a minimised window left none) there is nothing to measure the screen's
@@ -1207,7 +1207,7 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
     return plain(window_.upscale_plain_not_ready, 0, "the upscaler's context is not ready");
   }
   // The scene at the render size (the vectors, the depth and the colour the anchor reads are made
-  // at it); the output at the output's (F4-DESIGN.md 4).
+  // at the render size). The upscaler writes at the output size.
   const uint32_t width = fr.render_size[0];
   const uint32_t height = fr.render_size[1];
   const uint32_t out_width = fr.output_size[0];
@@ -1258,7 +1258,7 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
     return false;
   }
 
-  // Ray Reconstruction's guides (rr_guides.h, RR-2), where the pass is wanted: made from the G-buffer's planes and the kept depth before the backend gets the frame. Their layout is the
+  // Ray Reconstruction's guides (rr_guides.h), where the pass is wanted: made from the G-buffer's planes and the kept depth before the backend gets the frame. Their layout is the
   // upscaler's read state when this returns; RecordRrGuides hands them over (NoteRrGuides) and the dispatch below decides whether they are used.
   RecordRrGuides(list, kept, width, height);
 
@@ -1286,7 +1286,7 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
                        kept.transparency->flags};
   }
   in.output = {output_.texture.get(), out_width, out_height, kOutputFormat, kOutputFlags};
-  // RR-3: which context this frame goes to. Ray Reconstruction's needs the plan, its context, no failure and THIS frame's guides; anything missing is Super Resolution's frame (its
+  // Ray Reconstruction requires the plan, a ready context, no failure and this frame's guides. If any are missing, dispatch Super Resolution (its
   // context is always there), and the backend does the same in the call itself when the rules refuse what the frame carries.
   const rr::DispatchChoice dispatch = ChooseRrDispatch();
   if (dispatch.kind == rr::Dispatch::kRayReconstruction) {
@@ -1463,9 +1463,9 @@ void TemporalSystem::RecordRrGuides(plume::RenderCommandList* list, const Tempor
   in.depth = kept.depth;
   in.mask = kept.mask;
   in.transparency = kept.transparency;
-  in.hit[0] = rr_hit_[0];  // RR-4: the reflection effects' hit distance images of this frame (the guide pass checks each one's size and format)
+  in.hit[0] = rr_hit_[0];  // The reflection effects' hit distance images of this frame (the guide pass checks each one's size and format)
   in.hit[1] = rr_hit_[1];
-  in.bounce_hit = rr_bounce_hit_;  // CITY-RT G6: the bounce light's (the guide pass checks its format and takes it only where no reflection wrote a distance)
+  in.bounce_hit = rr_bounce_hit_;  // the bounce light's (the guide pass checks its format and takes it only where no reflection wrote a distance)
   in.pause_view = frame_.view == temporal::View::kPause;
   for (int i = 0; i < 3; ++i) {
     in.right[i] = float(cam.right[i]);
@@ -1585,12 +1585,12 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
     }
   }
   // Armed only after a frame in which the anchor was accepted: a frame without one never shakes
-  // (F4-DESIGN.md 2.5); with an upscaler chosen, only while its context is ready.
+  // with an upscaler chosen, only while its context is ready.
   // The run's view kind is the last frame's; a frame of the other kind is made plain when its first
   // main view draw says so (StartRun).
   frame_.armed = ran_last_ && !ViewDisarmed(run_view_) && !VectorsOnly() &&
                  (effective_ == Upscaler::kOff || ready);
-  // RR-4: what the boundary knows of whether Ray Reconstruction takes this frame (RawModes adds the play view, known at the first main draw). Nothing is asked of Streamline or the backend unless the
+  // What the boundary knows of whether Ray Reconstruction takes this frame (RawModes adds the play view, known at the first main draw). Nothing is asked of Streamline or the backend unless the
   // plan is RR: with Super Resolution, FSR or no upscaler the facts stay false.
   frame_.raw.plan_rr = rr_plan_.use_rr && effective_ == Upscaler::kDlss;
   // Under AUTO (the debug switch leaving the row to decide) RR takes the frame for the effects kConsumers' auto_uses_rr trusts it with; the others keep their own filter in that frame (RawWhyOf).
@@ -1614,7 +1614,7 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
     frame_.phase_count = JitterPhases(frame_.ratio, from_runtime);
     // While a scene runs the sequence follows the scene's update number (scene_noise.h): the same scene frame has the same jitter in every run. NoiseIndex, not Index: a pinned still (scene_at, the trailer
     // toolkit's stills) shows the same update number in every frame, so the scene's number alone gave ONE sub-pixel offset for ever and the upscaler had nothing to resolve detail from; NoiseIndex adds the
-    // frames the update has been held (NOISE-RESOLVE, NOISE-AUDIT CHECK 2), so a still walks the whole jitter sequence and converges like a supersampled picture. A running scene (a new number every frame)
+    // frames the update has been held, so a still walks the whole jitter sequence and converges like a supersampled picture. A running scene (a new number every frame)
     // and a frame outside a scene are as they were; mcla_gpu_noise_held false gives the scene's number alone again.
     frame_.jitter_index = static_cast<uint32_t>(scene_noise::Active() ? scene_noise::NoiseIndex(jitter_index_) % frame_.phase_count : jitter_index_ % frame_.phase_count);
     // Halton(2,3) from index 1, minus a half: in (-0.5, 0.5) render pixels, +y down.
@@ -1632,7 +1632,7 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
 }
 
 void TemporalSystem::UpdateDenoiserPlan() {
-  rr_hit_[0] = rr_hit_[1] = nullptr;  // RR-4: last frame's hit distance images are not this frame's
+  rr_hit_[0] = rr_hit_[1] = nullptr;  // Last frame's hit distance images are not this frame's
   rr_bounce_hit_ = nullptr;           // ... nor the bounce light's (CITY-RT G6)
   rr::PlanInputs in;
   // The pause menu's row (DLSS RAY RECONSTRUCTION, mcla_gpu_vendor_denoiser, live) is the master switch (denoiser::Setting: the debug chooser mcla_gpu_denoiser overrides it when it says auto, rr or ours). The debug cvar
@@ -1671,12 +1671,12 @@ void TemporalSystem::UpdateDenoiserPlan() {
     in.facts = rr_facts_;
   }
   in.upscaler_is_dlss = effective_ == Upscaler::kDlss;
-  // The room in video memory for the context (RR-3), asked only where RR would be the choice (the rules with the room and the guides taken as met): every other reason is named first by the rules, and
+  // The room in video memory for the context, asked only where RR would be the choice (the rules with the room and the guides taken as met): every other reason is named first by the rules, and
   // nothing is asked of the adapter for an RR that is not wanted.
   in.room_ok = true;
   in.guides_ready = true;
   const bool candidate = rr::SelectDenoiser(in).use_rr;
-  // CHECK: confirm the first-start and preset-switch toggle on an RTX card after DLSS finishes starting.
+  //
   const bool default_on = in.uses_default && in.debug == rr::DebugSwitch::kRow && candidate;
   if (candidate) {
     WarnOnRrMemoryPressure();
@@ -1704,7 +1704,7 @@ void TemporalSystem::UpdateDenoiserPlan() {
   snapshot.default_on = default_on;
   snapshot.plan = rr_plan_;
   denoiser::Publish(snapshot);
-  // RG-3: AMD FSR Ray Regeneration's plan beside it (one vendor: at most one of the two is ever on). Nothing happens on a PC that is not a Radeon RX 9000 on Direct3D 12 with the row on its value.
+  // AMD FSR Ray Regeneration's plan beside it (one vendor: at most one of the two is ever on). Nothing happens on a PC that is not a Radeon RX 9000 on Direct3D 12 with the row on its value.
   {
     rayregen::Planner::Inputs regen_in;
     regen_in.device = device_;
@@ -2584,7 +2584,7 @@ void TemporalSystem::Report() {
                 MsaaKeptUnderUpscaler() ? "yes" : "no",
                 status.failed ? std::format(" | FAILED: {}", status.reason) : std::string());
   }
-  // Ray Reconstruction (RR-3), where RR is in play (a debug switch is set, the plan wants it or its context exists, or it ran): the plan, the frames by who upscaled them, what kept RR from the frames it was wanted for, the context and the
+  // Ray Reconstruction, where RR is in play (a debug switch is set, the plan wants it or its context exists, or it ran): the plan, the frames by who upscaled them, what kept RR from the frames it was wanted for, the context and the
   // backend's own count of evaluations.
   if (rr_plan_logged_ && (rr_debug_ != rr::DebugSwitch::kRow || rr::ContextWanted(rr_plan_last_.why) || rr_plan_last_.use_rr || rr_context_asked_ || w.rr_frames != 0)) {
     const BackendStatus rr_status = dlss_ ? dlss_->Status() : BackendStatus{};

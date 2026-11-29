@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the side mirrors' glass found without ray tracing: the rules that need no renderer (MIRROR-VIEW MV3)
+// MCLA GPU renderer -- the side mirrors' glass found without ray tracing: the rules that need no renderer
 // ===========================================================================
-// perf/MIRROR-VIEW.md 2.6 and 4 (MV3). The shared rear view's side mirror overlay (MV4) and the "is a mirror visible" need rule (mirror_glass_need.h) both need to know which two draws of the
+// The shared rear-view overlay and the visibility rule (mirror_glass_need.h) both need to know which two draws of the
 // player's car are the mirror glass. The shape rules in car_mirror_patch_rules.h find small flat patches across the car at one height facing back and inward. The finder takes
 // the triangles from the ray traced scene's staged meshes, which a card without ray tracing does not have. CarFrame has them on every GPU (car_frame.h: the player's draws of a frame, each with its
 // matrix, its host geometry and a mesh key, and a MeshReader that reads one draw's triangles from guest memory). This header is the part of the listener that needs no renderer:
@@ -21,13 +21,13 @@
 // mirrors for a frame, a car that is replaced or a draw that is missing needs no bookkeeping. The only memory is the cache and (mirror_glass_need.h) the hold of the flag the
 // guest reads.
 //
-// WHAT IT DOES NOT KNOW (nothing here ran in the game):
-// CHECK: with no ray traced scene a draw's Material is not made, so the class comes from the pixel shader's identity alone (the same table, and kNone for a shader the table does not know, which
-// MIRROR-RT also accepts: two lamp lenses of an unknown shader would look like a pair, the test pins it).
-// CHECK: another car's mirror glass is such a patch (car_mirror_patch_rules.h's own CHECK).
-// CHECK: the pause view's and the garage's frames list the car once per tile (car_frame.cpp): the duplicates are the same glass at the same place and are dropped here, but the finder does not tell
-// the views apart (the readers do: play view only).
-// CHECK: Frame::view has z forward (a run says so: "[car rt] the frame's camera matrix has z forward"); Camera::flip_z is fixed false, not decided per frame as the ray traced scene does.
+// Inputs and limits:
+// Without a ray-tracing scene, the finder classifies draws using the pixel shader identity.
+// An unknown identity has class kNone.
+//
+// The finder drops duplicate glass patches at the same position.
+// Consumers decide which view may use the result.
+// Frame::view uses positive z forward. Camera::flip_z is false.
 //
 // This header includes nothing of the renderer: mirror_glass_rules_test.cpp builds on its own.
 // ===========================================================================
@@ -411,7 +411,7 @@ struct Result {
 
 // Enclose the directions the overlay samples, using the bounds of each
 // needed glass in current view space. The rear rig is the main rig spun 180 degrees.
-// CHECK: verify the fitted field covers the live glass in both first-person rigs.
+//
 inline void FitRearField(Result& result) {
   namespace mv = mirror_view;
   mv::Rig rear;

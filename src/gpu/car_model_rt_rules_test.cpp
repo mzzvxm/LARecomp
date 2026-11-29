@@ -595,7 +595,7 @@ void TestPicks() {
   Check(Near(crt::PaintColourOf(paint, identity).rgb[1], 1.0), "a colour is clamped to 0..1");
   Check(crt::Describe(crt::PaintColour{}) == "not known" && crt::Describe(c).find("0.") != std::string::npos, "the words");
 
-  // THE ROW (RT-MODEL-CARS-4): the record's colour made into its lit colour, gamma then the light. The defaults are gamma 2 and 0.8.
+  // THE ROW: the record's colour made into its lit colour, gamma then the light. The defaults are gamma 2 and 0.8.
   {
     const crt::PaintTuning defaults;
     Check(defaults.gamma == crt::kPaintGamma && defaults.lit == crt::kPaintLit && crt::kPaintGamma == 2.0f && crt::kPaintLit == 0.8f, "the defaults");
@@ -721,7 +721,7 @@ void TestChoose() {
   ci::OtherCar empty;
   Check(!crt::PaintForRemembered(empty, cars, rgb), "a car with no draws has no place");
 
-  // paint for a car the camera draws (RT-MODEL-CARS-3): the nearest walked car that is not the player's, within 3 m of the draws' mean origin
+  // paint for a car the camera draws: the nearest walked car that is not the player's, within 3 m of the draws' mean origin
   std::vector<crt::CarInfo> row;
   const auto car_at = [](double x, double z, bool player, bool painted, float r) {
     crt::CarInfo c;
@@ -900,7 +900,7 @@ void TestAssign() {
   }
   as = crt::AssignDraws(cars, positions, draws);
   Check(as.drawn[0] == 1 && as.drawn[1] == 1 && as.ids == 2 && as.ids_assigned == 2 && as.draws[0].car == 0 && as.draws[1].car == 1, "two IDs, two twins: both are drawn, each by its own draws");
-  // RT-MODEL-CARS-3: the debug comparison (car_model_walk::MatchFrame) with each draw's owner: the twin 10 m away that the frame does not draw is not credited with its twin's draws
+  // The debug comparison (car_model_walk::MatchFrame) with each draw's owner: the twin 10 m away that the frame does not draw is not credited with its twin's draws
   // (the first check run's 88.7 percent car: a racer 56 m away of the neighbour's model, 19 part variants different, scored against the neighbour's draws)
   {
     draws.clear();

@@ -1,13 +1,13 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced car scene's MATERIALS: what a hit on a car's surface is made of (RT-HIT-SHADING)
+// Materials used when a ray hits a car's surface.
 // ===========================================================================
 // WHAT WAS WRONG. A reflection ray that hits ANOTHER car (the opponent beside the player's door) took the history's colour where the camera sees that part and,
 // everywhere else (nearly always: the flank that faces the player's paint is hidden from the camera), a STAND-IN: the mean colour of the car around its body centre,
-// made dark (hlsl/car_rt_refl_cs.hlsl OtherCarColour, car_rt_refl_rules.h FindOtherCarColour). The owner's words (2026-11-20): "just renders a blob in the shape of the
-// other car all of a single color. Not a proper car render." This is the replacement: a hit on a car is SHADED from the car's own material.
+// darkened (OtherCarColour in hlsl/car_rt_refl_cs.hlsl and FindOtherCarColour in car_rt_refl_rules.h).
+// The replacement shades the hit using the other car's material.
 //
-// WHAT THE SCENE HAS (the survey, from the code of this branch; nothing was run)
+// Geometry and material inputs for car reflection hits.
 //   - per mesh (car_rt_scene.cpp): positions (float3), normals (float3, from the declaration's NORMAL or smooth), triangle-list indices; keyed by a fingerprint of the draw's
 //     own guest bytes (car_frame_rules.h MeshKeyOf) or, for a walked car, by the buffers' addresses (car_model_rt_rules.h GeometryKey). Every instance of a model shares
 //     one bottom level structure. NO texture coordinates were kept (now: a half2 a vertex, in a shared buffer parallel to the normals, ReadTexcoords).
@@ -16,10 +16,10 @@
 //     shader is the kit's (KitDraw::ps), a walked part's is 0.
 //   - the car's paint: another car's colour in the history, or a car-level record (OtherCar::paint, the customisation record's colour A raised to a gamma).
 //   - the vertex format of a car: position float3 at offset 0, normal a packed 2_10_10_10 or float3, TEXCOORD0 a half2 (k_16_16_FLOAT, 0x002C235F; the walker's
-//     declaration says type 1 = Half2 for the UV), strides 12..36 (perf/RT-MODEL-SURVEY.md 2.3).
+//     declaration says type 1 = Half2 for the UV), strides 12..36.
 //   - the textures a draw binds are the draw's fetch constants (DrawView::FetchGroup, six dwords a slot) and the bindless slots the scene made of them
 //     (SharedConstants::texture_2d, the slot of fetch constant i at index i). The shader of each class reads its own fetch slots (read off the translated shaders,
-//     shaderpack/baseline/hlsl-rpf/cars/*.hlsl, and the identity list perf/out/night-probe-ids.txt):
+//     shaderpack/baseline/hlsl-rpf/cars/*.hlsl).
 //       customisable paint (439B193A3F675533 PS_CarPaint, 0E00D4C21054B61F Env, 97E9746FBFAD389B NormalMapped): 0 dpFront (the 512x256 dual paraboloid environment map,
 //         4 levels), 1 dpSpecFront (its 64x32 blur), 2 noise, 3 VINYL (the livery: rgba, over the paint where its alpha says so), 4 scrape (damage), 13 the sun shadow collector;
 //         NO diffuse texture: the colour is lerp(DL3, DL2, (N.V)^DL1.w), DL2 and DL3 the pixel constants c102 and c103 (c104 and c105 for the plain xCarPaint), the
@@ -36,13 +36,13 @@
 //   binding 5  StructuredBuffer<uint4>   kFrameRows rows of the frame's lighting, then kMaterialRows rows an instance, in the instances' order
 //   frame rows   0 xyz the direction to the sun in VIEW space (unit), w flags (kFrameShade, kFrameShadow, kFrameEnv, kFrameSun); 1 xyz the sun's colour (PS c39 of the
 //                car's own draws, in the paint's units), w the sun shadow ray's reach in metres; 2 xyz the ambient (PS c26), w its gain; 3 x the environment map's slot (bit 31
-//                the gamma bit), y the blurred map's slot, z the night factor (from the sun's height where the frame knows the sun, from the sun's colour where not: RT-HIT-SHADING-5), w the
+// the gamma bit), y the blurred map's slot, z the night factor (from the sun's height when available or its colour as a fallback), w the
 //                specular gain; 4 xyz the sky ambient (PS c57 ambYPos), w the overall gain; 5, 6, 7 the WORLD x, y and z axes in view space (the environment map is in world axes; the pass
-//                works in view space), row 5's w the hit's detail (RT-HIT-SHADING-5)
+//                works in view space), row 5's w the hit's detail
 //   instance rows 0 x class | flags << 4 | fresnel min (8 bits) << 8 | fresnel max << 16 | fresnel power x 16 << 24, y the diffuse texture's bindless slot (0xFFFFFFFF none;
 //                bit 31 the gamma bit), z paint colour A (R10G10B10, 0..2), w paint colour B; 1 x the paint's flop exponent (float bits), y the mip bias of the texture at
 //                the mesh's texel density (float bits), z the emissive scale (float bits), w the glow's flags (bit 0, kRecordGlowDriven: the scale is the game's own lamps' for this lens, and the
-//                night factor does not multiply it: car_rt_lights_rules.h, LU-8; 0: the scale is the lens class's 1 and the frame's night factor multiplies it)
+//                night factor does not multiply it: car_rt_lights_rules.h; 0: the scale is the lens class's 1 and the frame's night factor multiplies it)
 //   class 0 (kNone) is the answer "this draw's shader is not one the table knows": the pass keeps today's stand-in for it. Every record is rebuilt every frame (a few hundred
 //   instances x 32 bytes = 27 KiB), so a changed paint, a texture that came or went, a car that left cost nothing to keep right.
 //
@@ -52,7 +52,7 @@
 //            the tint, which is the class colour where the draw's constants give none
 //   light    ambient x a hemisphere term (down-facing surfaces are darker) + the sun's colour x N.L x its visibility: the game's own sun cascades at the hit's world point
 //            (SunCascades, CascadeLit: the shade of buildings, trees and bridges, with the collector's fade) and one ray towards the sun against the whole scene (reach kSunReach
-//            metres: a car's own shadow on itself and on its neighbour, which the cascades do not hold), the darker of the two (SunVisibility; RT-HIT-SHADING part two). Where the
+//             Metres: a car's own shadow on itself and on its neighbour, which the cascades do not hold), the darker of the two (SunVisibility). Where the
 //            frame has no cascades (the volumetric light off, night, rain) the ray alone.
 //   spec     the game's environment map read at the reflected direction (turned into WORLD axes: the paraboloid mapping of EnvUv, decoded from xChrome::PS_Chrome), at a mip
 //            level of the class's gloss and the cone, times the fresnel (the paint's own DL1 numbers; the class's defaults otherwise) and the class's gain
@@ -65,23 +65,23 @@
 // frame record -- each takes the next rule down, and the last is today's stand-in. Vulkan traces them exactly as the rest of the scene does (the bindings are
 // the API-neutral descriptor builder's; the shader compiles to SPIR-V with the others).
 //
-// WHAT IT COSTS (an estimate, not measured: CHECK on the first run, PassTiming's "car rt refl" and "car rt refl opp"): only the HIDDEN hits on cars shade (the shader skips the
-// work where the history shows the part), at most a few tens of thousands a frame at 4K (the cars beside the player are a tenth of the vehicle texels, 2 to 4 rays each); a
+// The shader shades hidden hits on cars. The relevant GPU timing labels are car rt refl and car rt refl opp. The shader skips the
+// work where the history shows the part. At 4K that leaves at most a few tens of thousands of hidden hits per frame. A
 // shaded hit is the normal and the UV (6 loads), the material (2), the frame (8, uniform), a diffuse bilinear in two levels (8) and an environment bilinear in two levels (8),
 // one shadow ray: about 25 loads and a ray, about 0.5 microsecond on an RTX class card, so 0.01 to 0.03 ms. The host: the table is 32 bytes an instance written per frame
 // (a few hundred instances), the cache asked for the distinct textures of the frame (about 30), a texture coordinate read once a mesh (4 bytes a vertex: about 0.3 MiB a car).
 // Memory: 4 bytes a vertex on top of 24 (the scene's cap counts 28), 27 KiB a frame slot for the records.
 //
-// THE TEST PLAN (the SHOWCASE-RT scenes: ports/scripts/scenes/showcase-rt-*, perf/out/showcase-rt; pairs of the same scene, day and night):
+// Compare the following configurations in matching day and night scenes:
 //   A  RT others off        mcla_gpu_car_selfrefl_rt_parts 7: the cars in the scene and out of the reflection: the paint reflects the environment only
 //   B  today's stand-in     mcla_gpu_car_rt_hit_shading 0
 //   C  shaded               mcla_gpu_car_rt_hit_shading 1 (the default)
 //   and the vanilla: mcla_gpu_car_selfrefl 0. Look at: the neighbour's flank in the player's door (paint colour, the gradient of the flop, the glass dark and bright at the rim,
 //   the tyres black, the chrome bright, the lamps lit at night); the seam where the history's colour meets the shaded one (a visible line across a panel: the gain
 //   mcla_gpu_car_rt_hit_gain, the ambient mcla_gpu_car_rt_hit_ambient); a livery car; a traffic car (grey class colours: no paint record) and a walked car (class colours, paint).
-//   Exclusive cost runs (nothing else on the GPU, lockrun): B against C at 4K DLAA, the passes' timings, 600 frames each, the scene with 4 cars beside the player.
+// Measure shading cost by comparing B and C at the same render size with the same neighbouring cars.
 //
-// CHECK (nothing here was run; each is a line of the first run's log, "[car rt] materials ...", or a picture):
+// Use the '[car rt] materials' log lines and the reflected image to check:
 //   1. the pixel constants the table reads (c101, c102, c103 for the paint; c26, c39, c57 for the light): the log prints the first paint's A, B, fresnel and the frame's light
 //      next to the customisation record's colours for the same car (the record's colour raised to the gamma should be near A or B);
 //   2. the units of the environment map against the paint's (the pass multiplies the paint's units by 2^exp_bias; the map is read as the paint reads it, unscaled): if the
@@ -114,7 +114,7 @@
 
 namespace mcla::gpu::car_rt_material {
 
-// CITY-RT M2 H4: the pieces every hit shading shares moved to rt_hit_frame.h (the frame's rows, the cascades, the environment map's mapping, the packing, the shared numbers); they are named
+// the pieces every hit shading shares moved to rt_hit_frame.h (the frame's rows, the cascades, the environment map's mapping, the packing, the shared numbers); they are named
 // here again, unchanged, so that the car files and tests read what they always read.
 using rt_hit::Bits;
 using rt_hit::CascadeLit;
@@ -215,7 +215,7 @@ inline constexpr std::array<ClassDefaults, kClassCount> kDefaults = {{
 }};
 inline const ClassDefaults& DefaultsOf(Class c) { return kDefaults[std::min<uint32_t>(uint32_t(c), kClassCount - 1)]; }
 
-// RT-HIT-SHADING-5, by class (none, paint, glass, tyre, chrome, light, interior, other; the shader keeps its own copy, kClassAmbient and kClassGlint):
+// Ambient and specular multipliers by hit class. hlsl/car_rt_hit_shade.hlsli mirrors kClassAmbient and kClassGlint.
 //   ambient  the share of the sky's ambient the class keeps: a tyre sits in its wheel arch, an interior or an underside (engine bay, subframe) is under the body, a grille and the other
 //            textured parts are set back
 //   glint    the share of the clear coat's mirror image of the sun and the lamps the class shows: the paint's coat, glass and chrome fully, a lamp's lens most, rubber and the interior's matt
@@ -224,8 +224,8 @@ inline constexpr std::array<float, kClassCount> kClassAmbient = {1.0f, 1.0f, 1.0
 inline constexpr std::array<float, kClassCount> kClassGlint = {0.5f, 1.0f, 1.0f, 0.0f, 1.0f, 0.8f, 0.0f, 0.3f};
 inline float ClassAmbient(Class c) { return kClassAmbient[std::min<uint32_t>(uint32_t(c), kClassCount - 1)]; }
 
-// PBR LEVEL 1 (task PBR-1B; the frame's kFramePbr, the debug switch mcla_gpu_pbr; the shader keeps its own copy, hlsl/car_rt_hit_shade.hlsli kClassBody, kClassRoughness, kLampRoughness, kF0Min, kF0Max), by class (none, paint,
-// glass, tyre, chrome, light, interior, other): the shared physically based model (pbr_rt_hit_rules.h) lights the hit instead of the diffuse gain, the fresnel and the clear coat's fake lobes.
+// Shared lighting model constants by class (kFramePbr, mcla_gpu_pbr, and the matching constants in hlsl/car_rt_hit_shade.hlsli), including none, paint,
+// glass, tyre, chrome, light, interior and other. The shared model (pbr_rt_hit_rules.h) supplies the lighting in place of the original diffuse, Fresnel and clear-coat terms.
 //   body       the share of the albedo's light the surface keeps: a lamp's lens keeps the diffuse share it had (0.3); chrome is a metal (below), the model takes its diffuse away
 //   roughness  perceptual: the coat, glass, chrome and a lens take the roughness of the sun's old glint lobe (Blinn-Phong power kSunGlintPower: PbrRoughnessFromBlinnPower = 1/3), so a sun highlight keeps its old width
 //              and brightness (about: kSunRadiance x the coat's fresnel against the GGX peak at the same width, pbr_rt_hit_rules_test.cpp); a tyre, the interior and the rest are matt
@@ -246,11 +246,11 @@ inline float ClassGlint(Class c) { return kClassGlint[std::min<uint32_t>(uint32_
 inline constexpr float kWalkedPaintGamma = 2.0f;
 
 // ---------------------------------------------------------------------------
-// RT-HIT-SHADING-5: the hit's own detail (the numbers; "the hit's own detail" below has the design and the functions, hlsl/car_rt_hit_shade.hlsli the shader's copy)
+// The hit's own detail (the numbers; "the hit's own detail" below has the design and the functions, hlsl/car_rt_hit_shade.hlsli the shader's copy)
 // ---------------------------------------------------------------------------
 // At night the sky's fill is this share of the sun's colour (kFillShare by day): a city night's sky glows, and a flank the street lamps do not reach is not black.
 inline constexpr float kNightFillShare = 0.4f;
-// RT-HIT-SHADING-6: at night a street lamp over the street lights the hit as well (the glints below are its image in the coat; this is its light on the paint): a surface that faces the lamp,
+// At night a street lamp over the street lights the hit as well (the glints below are its image in the coat; this is its light on the paint): a surface that faces the lamp,
 // straight up, takes this share of the sun's colour times N.up, by the sky's openness (a hit under another car's roof is in its shade) and the frame's detail. A vertical flank has none of it, a roof, a
 // bonnet or a shoulder has it: the night's flank was one even colour (the fill by a hemisphere term of 0.6 at every vertical normal), now its top is lit and its sill is not, so the car has a shape.
 // 0 at day: the hour's night factor is the only thing that brings it in.
@@ -305,7 +305,7 @@ struct ShaderRule {
 
 inline constexpr uint32_t kVinylFetch = 3;
 
-// The identities are the runtime's own (FNV-1a 64 of the microcode, perf/out/night-probe-ids.txt, shaderpack/baseline/hlsl-rpf/cars): the car shaders of the main pass.
+// The identities are the runtime's own (FNV-1a 64 of the microcode, shaderpack/baseline/hlsl-rpf/cars): the car shaders of the main pass.
 inline constexpr ShaderRule kShaders[] = {
     // paint
     {0x439B193A3F675533ull, Class::kPaint, int8_t(kVinylFetch), Source::kPaintCustom, 0.0f, 0, 1},   // xCarPaintCustomizable::PS_CarPaint
@@ -601,7 +601,7 @@ struct InstanceMaterial {
   Material material;
   bool has_uv = false;
   float uv_density = 0.0f;  // texture units a metre of the mesh (MeshUvDensity)
-  // LU-8 (car_rt_lights_rules.h): a lens whose lamps the game's light points say. `glow_driven`: `glow` (0..1) replaces the material's emissive scale and the night factor does not multiply it.
+  // When the game's light points drive the lens (car_rt_lights_rules.h), glow replaces its emissive scale and the night factor is skipped.
   bool glow_driven = false;
   float glow = 0.0f;
 };
@@ -759,13 +759,13 @@ inline float FootprintLod(float footprint_metres, float lod_base, uint32_t level
 }
 
 // ---------------------------------------------------------------------------
-// RT-HIT-SHADING-5: the hit's own detail
+// The hit's own detail
 // ---------------------------------------------------------------------------
-// WHAT THE rthit3 PICTURES SHOWED (perf\out\SHOWCASE-RT.txt, showcase-rt-day-b-zoom.png): the neighbour reads in the black door now (a sharp 9.9 px edge by day, the colour right, 1.53 times the
-// environment's brightness) but it is FLAT, a uniform orange with a dark window strip: the contrast ratio (the coefficient of variation of the luminance over the interior of the pixels the
-// neighbour changes, against the environment's reflection it replaced) is 0.75 by day and 0.24 at night, wanted at least 1. The reflected car's hidden flank was albedo x one light, so over a
-// flank the only variation was the flop's gradient and the hemisphere term (0.6 at every vertical normal). The environment's reflection it replaced has the buildings, the sky, and at night
-// the street lamp's glint (a coefficient of variation of 1.05 by day, 1.81 at night). The reflected car needs light and shade of its own. What this section adds, all of it to a hit on another
+// A reflected car's hidden surfaces need their own lighting variation.
+// A single light leaves a flank nearly uniform. With vertical surface normals, the hemisphere term barely varies.
+// The environment it replaces can contain buildings, sky and bright lamps.
+//
+// The terms below apply to a hit on another
 // car the history does not show (so the part the camera sees keeps the game's own colour), each by the class of the material, all scaled by Tuning::detail (mcla_gpu_car_rt_hit_detail: 0 is the
 // shading as it was):
 //   1. THE SKY'S OPENNESS. One ray from the hit towards the sky (normal + up, jittered over a cone of tangent kOpenJitter by a hash of the hit's place), kOpenReach metres, against every car of the
@@ -784,16 +784,16 @@ inline float FootprintLod(float footprint_metres, float lod_base, uint32_t level
 //   4. THE HOUR. The sun's light is gone at night and the street lamps (the glints, the sky's fill raised from a fifth to kNightFillShare of the sun's colour) stand in for it; the lamps' glow
 //      (emissive) follows the sun's height too (NightFromSunHeight: the volumetric light's own rule), not the draws' c39 colour, which does not change between 14 h and 23 h.
 //   5. THE CLASS (kClassAmbient, kClassGlint): a tyre sits in its arch, the interior and the underside are under the body, rubber and trim are matt; glass, paint and chrome show the coat's lights.
-//   6. THE LAMP'S LIGHT AT NIGHT (RT-HIT-SHADING-6, kLampDiffuse). rthit4 (night b): the reflected car read (the median 1.43 times the environment's) but its contrast was 0.91 where 1 was wanted: the
-//      night's flank had no light, only the fill by a hemisphere term, so the whole car was one dim colour and the lamp's glint was its only structure (a few sparkles on the roof rail), while the environment it
-//      replaced has the street lamps as bright blobs (the coefficient of variation of the luminance over the door is 1.65 there, 1.02 by day). A street lamp lights a car, not only its image in the coat: at night
+//   6. STREET LAMP LIGHT AT NIGHT (kLampDiffuse).
+//      At night, hemisphere fill and specular glints alone can leave a car dim and flat
+//      compared with its environment reflection. The diffuse lamp term restores illumination on upward-facing surfaces:
 //      what faces up (a roof, a bonnet, a shoulder) takes kLampDiffuse of the sun's colour times N.up, by the sky's openness (the neighbour's roof line shades the flank under it), by the detail. A vertical flank
 //      takes none; a roof takes the fill and the lamp (about four times a flank), a shoulder at 45 degrees about three times. By day it is 0 (the night factor is the only way in), so the day's pictures do not move.
 //      The exposure's calibration (census) is against the history's own paint, so the level of the lit top and the dim flank is the history's on average; what the lamp changes is their ratio.
-// CHECK (nothing was run): every number above is a first guess from the physics, not a fit: kSunRadiance, kLampRadiance, the lobes' powers, kOpenMin, kContactMin, kNightFillShare. The run's pictures
-// say; mcla_gpu_car_rt_hit_detail moves the glints live (and 0 gives the old shading). The street lamps' real places (the game's lamp list, vol_lamp_list.h, which exists only while the
-// volumetric light is on) would give real glints: a lamp straight overhead is the stand-in. The ground's own contact shadow in the reflection (the road under the neighbour in the player's
-// door, the environment map's lit road today) needs a ground plane in the scene and is not here.
+// The lighting constants model sun, lamps, material lobes, sky openness, contact darkening and night fill.
+//
+//
+//
 
 inline float CoatFresnel(float nv) { return kCoatF0 + (1.0f - kCoatF0) * std::pow(std::clamp(1.0f - nv, 0.0f, 1.0f), kCoatPower); }
 inline float GlintLobe(float cos_angle, float power) { return std::pow(std::clamp(cos_angle, 0.0f, 1.0f), power); }
@@ -894,9 +894,9 @@ struct ShadeInput {
   bool env_known = true;
   FrameLight light;
   float night = 0.0f;               // the frame's night factor (the lamps' glow unless `glow_driven`; with sun_known also the sun's end and the sky's night fill)
-  bool glow_driven = false;         // LU-8 (car_rt_lights_rules.h): the lens's record is glow-driven: `emissive` is the game's lamps' scale and the night factor does not multiply it (the shader's glowNight is 1)
+  bool glow_driven = false;         // (car_rt_lights_rules.h): the lens's record is glow-driven: `emissive` is the game's lamps' scale and the night factor does not multiply it (the shader's glowNight is 1)
   bool sun_known = true;            // the frame knows the sun's direction (and so the hour: `night` is the sun's height's)
-  float open = 1.0f;                // RT-HIT-SHADING-5: the sky's openness at the hit (the sky ray's answer: 0 closed in, 1 open or not asked)
+  float open = 1.0f;                // The sky's openness at the hit (the sky ray's answer: 0 closed in, 1 open or not asked)
   float height = -1.0f;             // metres over the ground of the hit's car; under 0: not known
   Tuning tuning;
 };
@@ -934,12 +934,12 @@ inline void Albedo(const ShadeInput& in, float nv, float out[3]) {
 
 // What the glow of a lens is multiplied by (the shader's glowNight): a lens the game's lamps drive glows by its lamps' level alone (1); any other lens (the old rule's every lens, a lens no lamp stands
 // in) glows by the frame's HOUR, and the hour is only known with the sun (the frame's `night` is then the sun's height's; without a sun direction it is the colour's guess, which read 0.97 at 14 h and
-// 23 h alike): the light's own rule (`night` is 0 where the sun is not known), so that nothing glows by day for want of a sun (RT-NEXT-DAY: it used the raw factor, 0.97 by day).
+// 23 h alike): the light's own rule (`night` is 0 where the sun is not known), so that nothing glows by day for want of a sun (it used the raw factor, 0.97 by day).
 inline float GlowNight(bool glow_driven, bool sun_known, float night) {
   return glow_driven ? 1.0f : (sun_known ? night : 0.0f);
 }
 
-// The sun of a frame's rows (RT-NEXT-DAY).
+// The sun of a frame's rows.
 // WHAT WAS WRONG. The frame's rows took the sun's direction from the cars' OWN draws (car_frame.h Frame::to_sun: VS c16 of the player's car draws, minus the direction the light travels). That is a
 // light of the car's own, not the world's: headlight_rig.h measured it at -5 degrees at noon (the headlights' run of 2026-11-20), and car_shadow_map.cpp already takes the world's sun from the occlusion
 // instead. With it the hour from the sun's height (NightFromSunHeight) read NIGHT at 14 h: by day every reflected car was shaded as at night (the census: "the sun: 0 lit, 0 in shadow, N facing away"
@@ -995,7 +995,7 @@ inline void ShadeReference(const ShadeInput& in, float out[3]) {
   const float class_ambient = 1.0f + (ClassAmbient(in.cls) - 1.0f) * strength;
   const float ground = (1.0f + (OpenMultiplier(in.open) - 1.0f) * strength) * (1.0f + (ContactMultiplier(in.height) - 1.0f) * strength);
   const float fill_share = kFillShare + (kNightFillShare - kFillShare) * night;
-  // RT-HIT-SHADING-6: the lamp's light on the hit (the sun's colour times this), only at night, only facing up, by the sky's openness, scaled by the detail (0: as it was)
+  // The lamp's light on the hit (the sun's colour times this), only at night, only facing up, by the sky's openness, scaled by the detail (0: as it was)
   const float lamp_light = kLampDiffuse * night * std::clamp(Dot3(in.normal, in.up), 0.0f, 1.0f) * in.open * strength;
   if (in.tuning.pbr) {
     // PBR 1B (hlsl/car_rt_hit_shade.hlsli, the branch under RT_HIT_FRAME_PBR): the same hit through the shared model

@@ -1,7 +1,7 @@
 #pragma once
 //
-// Routes and how a car moves along one (trailer toolkit, work package M4c): the pure half. A route is a polyline on the ground, one point
-// a line in the files the test harness already uses (`x,z,speed`, metres and metres a second; the files of ports\scripts\tours\routes),
+// The scene's path follower reads its waypoints from CSV, with
+// a CSV row (x,z,speed, in metres and metres per second),
 // with an optional fourth column, the height. This file reads one, works out where a car is on it at a given time (position, heading,
 // speed), and cuts it into the few destinations the game's own AI takes. It knows nothing of the game, the SDK or the log, so
 // path_follow_test.cpp builds it on its own.

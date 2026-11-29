@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the side mirrors' glass overlay, the vertex stage (mirror_overlay.h, perf/MIRROR-VIEW.md package MV4).
+// MCLA GPU renderer -- the side mirrors' glass overlay, the vertex stage (mirror_overlay.h).
 //
 // One draw of the glass patch's own triangles, from the host's byte-swapped copy of the vertices the game's draw read (the car shadow map's way: POSITION as the one input, three floats of a float3
 // or float4, or the first three of four halves, the pipeline's element says which). The arithmetic is mirror_overlay.hlsli's; the 128 byte push block is shared with the pixel stage. On Vulkan dxc

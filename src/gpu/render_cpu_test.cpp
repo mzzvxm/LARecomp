@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_render_cpu_test          (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_render_cpu_test [--bench]
 //
-// --bench times the old and the new path of each saving on this PC (cache-hot, one core), the numbers perf\RENDER-CPU-HOT.md quotes.
+// Use --bench to time the old and new paths on one core with a warm cache.
 
 #include <algorithm>
 #include <array>

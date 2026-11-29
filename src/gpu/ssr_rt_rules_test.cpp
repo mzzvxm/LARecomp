@@ -439,7 +439,7 @@ struct ModelFrame {
   uint32_t listed = 0;     // the counter's value (may exceed the capacity)
   std::vector<uint32_t> list;   // the entries written (index < capacity), 0xFFFFFFFF where nothing was written
 };
-// THE THINNING'S NOISE (NOISE-AUDIT, perf\NOISE-AUDIT.md): which candidate pixels are traced in a frame. The first version read interleaved gradient noise at a position moved by (7.7, 3.1) pixels a frame, a lattice
+// THE THINNING'S NOISE: which candidate pixels are traced in a frame. The first version read interleaved gradient noise at a position moved by (7.7, 3.1) pixels a frame, a lattice
 // that slid across the picture; now the blue noise tile stepped along the R2 sequence by the frame (hlsl/blue_noise_frame.hlsli). Over a pixel's frames the share kept is the keep; in one frame the
 // kept pixels are a stipple with no lattice; the error of what the history makes of the weighted trace has no lattice and does not move.
 void TestThinNoise() {

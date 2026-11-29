@@ -6,7 +6,7 @@
 //   <build dir>/src/gpu/larecomp_resolve_variants_test [<src/gpu dir>]
 // or by hand: clang++ -std=c++23 -I src/gpu -I thirdparty/plume src/gpu/resolve_variants_test.cpp -o resolve_variants_test
 //
-// The bug it covers (starter verify round of 2026-11-17, ports\run\sgv-high-race-circuit and sgv-high-menus-night): the copy
+// The regression occurs when the copy
 // into a k_1_5_5_5 texture from a multisampled source ("resolve colour msaa -> B5G5R5A1_UNORM") was not in the host
 // builder's hand-written list, so the render thread compiled it when the game view's first scene began. The list now
 // comes from the same table that Execute converts with, so a destination the pass can make is a destination the start

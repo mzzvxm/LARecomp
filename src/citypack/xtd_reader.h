@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the city's texture dictionaries (CITY-RT M2 package H2)
+// LARecomp city pack -- the city's texture dictionaries
 // ===========================================================================
-// Read from the player's own files (checked on all 441 of them; CITY-RT-M2 section 3.4 expected two dictionaries and "the third", which is NOT one):
+// The loader reads the common, LOD and sector texture dictionaries from the player's game files.
 //
 //   resources/city/sc/common.xtd   a dictionary: 508 textures, 31 MB, with no mips on 10 of them
 //   resources/city/sc/lod_0.xtd    a dictionary: 1,240 textures, 36 MB, 1,058 of them single level

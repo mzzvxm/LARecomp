@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shadow atlas's rules: one atlas for every provider of shadow views (perf/LIGHT-UNIFY.md section 4 and step U5, package LU-5)
+// MCLA GPU renderer -- the shadow atlas's rules: one atlas for every provider of shadow views
 // ===========================================================================
 // Pure: no renderer, no guest, no SDK, no GPU (shadow_atlas_test.cpp holds it to the replay's own rules, and light_project_test.cpp to a recorded drive). The renderer's half is
-// shadow_atlas.{h,cpp}; the providers (shadow_provider.h) are the draw replay (local_shadow.h, the first), the street lamps' shadows (lamp_shadows.h: LAMP-SHADOWS-4, read by the deferred light pass,
+// shadow_atlas.{h,cpp}. Providers (shadow_provider.h) include the draw replay (local_shadow.h) and street lamp shadows (lamp_shadows.h, read by the deferred light pass,
 // joined only while the lamps are shadowed) and the ray traced mask (CITY-RT CP-D, later: it makes no tiles at all, only channels).
 //
 //   POOLS AND LAYOUT   A provider asks for POOLS (PoolRequest): `slots` square tiles of `tile` texels, a role (single, live or static: ShadowLayer) and whether a slot STAYS with a light
@@ -450,7 +450,7 @@ inline Fit FitLevel(lb::Level wanted, int views_per_car, bool lamps, bool lamp_s
   return fit;
 }
 
-// The same with the lamps' live pool only (the first form: LU-5, kept for its callers and tests).
+// This overload uses only the lamp live pool.
 template <class HasRoom>
 inline Fit FitLevel(lb::Level wanted, int views_per_car, bool lamps, uint64_t held_bytes, HasRoom&& has_room, ls::LevelTable table = ls::kLevelTable) {
   return FitLevel(wanted, views_per_car, lamps, false, held_bytes, std::forward<HasRoom>(has_room), table);
@@ -790,9 +790,9 @@ inline lg::ShadowAtlasInfo InfoOf(const Layout& layout, uint32_t slot, uint32_t 
   return info;
 }
 
-// Every light the masks name reads its channel: its mask_channel and the flag kLightFlagRtVisibility (RT-LIGHTS-D1: the ray traced visibility's way into the deferred light pass). THE PRODUCT RULE (the survey's
-// O2: neither caster set is complete): a light that also has atlas views KEEPS them, its kind and its weight stay, and the light pass multiplies the two visibilities; a light with no atlas views takes kind
-// kRtMask and the mask's weight. (Before D1 the mask won only where there were no views.)
+// Bind each mask's channel and set kLightFlagRtVisibility. The light pass multiplies ray-traced visibility by atlas visibility where both are available
+// and keeps the atlas kind and weight in that case. A light with no atlas views gets kind
+// kRtMask and the mask's weight.
 inline void BindMaskRefs(lg::LightFrame* frame, const Published& published) {
   for (uint32_t m = 0; m < published.mask_count && m < kMaxMasks; ++m) {
     const int32_t slot = frame->Find(published.masks[m].light);

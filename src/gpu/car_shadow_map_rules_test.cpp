@@ -708,7 +708,7 @@ void TestRasterReuse() {
   cs::ModelToClip(parked_fit, parked, original.clip);
   cs::ModelToClip(cs::AttachFit(saved, moved_pose), moved, translated.clip);
   // The car-space round trip can change roundoff near zero. Check the projected box at the same precision as a fresh fit.
-  // CHECK: Confirm the projection bound with the pinned Linux compiler.
+  //
   for (const auto& corner : kBox) {
     for (int mask = 0; mask < 4; ++mask) {
       const double point[4] = {kBox[mask & 1][0], corner[1], kBox[(mask >> 1) & 1][2], 1.0};

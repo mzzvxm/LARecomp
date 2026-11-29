@@ -1,8 +1,8 @@
 #pragma once
 //
-// The active-device state machine, plain C++ (no SDK, no Windows, no clock of its own): the rules of
-// KBM-DESIGN.md 2.2 and 2.3, tested by input_state_test.cpp without a game. input_state.cpp is the glue
-// that feeds it from the window's events, the pad state and the SDK's device list.
+// The active-device state machine is standalone C++ with a supplied clock. input_state_test.cpp exercises it without the game.
+// input_state.cpp connects it to actual inputs
+// from window events, the pad state and the SDK's device list.
 //
 // Everything takes `now` in milliseconds from any steady clock. The state the readers see is one
 // atomic word; every writer takes one mutex (a call is a few comparisons: a pad poll, a key, a mouse
@@ -27,7 +27,7 @@
 
 namespace larecomp::input {
 
-// ---- the thresholds (KBM-DESIGN.md 2.2) ----------------------------------------------------------
+// ---- the thresholds ----------------------------------------------------------
 // XInput's dead zones; the stick test runs on the state the game reads, after the player's own dead
 // zones, so a larger setting silences drift too.
 inline constexpr int kLeftStickDeadzone = 7849;

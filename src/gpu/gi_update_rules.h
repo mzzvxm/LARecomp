@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe update's rules: what needs no renderer (package G2 of perf/CITY-RT-M3.md, sections 3.1, 3.2, 3.3, 6, 7)
+// MCLA GPU renderer -- the probe update's rules: what needs no renderer
 // ===========================================================================
-// gi_frame.h (G0) FIXES what the field is, gi_field_rules.h (G1) what its owner decides. This file is what the UPDATE decides with those, as plain functions and small classes with no device, so that
+// gi_frame.h FIXES what the field is, gi_field_rules.h what its owner decides. This file is what the UPDATE decides with those, as plain functions and small classes with no device, so that
 // gi_update_rules_test.cpp checks them alone, and the C++ TWIN of hlsl/gi_update_common.hlsli (which that test compiles as C++ and compares with this file on random inputs):
 //
 //   THE RAY SET             a probe's rays are a spherical Fibonacci set (rays_per_probe of the budget: 64, lean 32) turned by a random rotation that is new at every update (a hash of the frame, the
@@ -15,21 +15,21 @@
 //                           luminance JUMPED (moved by more than kJumpRelative and by more than kJumpSigmas standard errors of the rays' mean: noise from a probe that sees a small bright thing with a few rays is not a change);
 //                           none for a probe with no history (new, or back from being inside geometry).
 //   THE CLASSIFICATION      a probe is INSIDE geometry (switched off: weight 0, no light) when more than kInsideBackShare of its rays hit back faces (the geometric normal against the ray) or its nearest hit is
-//                           nearer than kInsideNearestSpacings of a spacing. It is traced again at one visit in eight (SkipInside) so that streaming geometry is noticed. CHECK C1: the pack's winding.
+//                           nearer than kInsideNearestSpacings of a spacing. SkipInside allows one in eight visits so new geometry can be noticed.
 //   THE SCHEDULER           New and stale probes go first, nearest to the camera. Fixed cohorts reserve visits for every in-range slot, even while other probes are dirty.
 //                           The GPU can skip alternate visits for settled far probes, and retests inside probes on a separate, bounded phase.
-//   THE BUDGETS             BudgetOf(fit): rays a probe, the chunk (the probes one pass of the two holds: the ray buffer is sized for the layout's rays a frame, G1's update_reserve; a larger plan, the
+// THE BUDGETS BudgetOf(fit): rays a probe, the chunk (the probes one pass of the two holds: the layout's update_reserve sizes the ray buffer; a larger plan, the
 //                           warm-up's, runs in several chunks), the ray buffer's bytes, the cap of the governor, per (tier, level) cell through the layout (gi::LayoutFor).
-//   THE CENSUS              the counters' words the two passes add to (Stats), their decode (DecodeStats) and the text of the four '[rt gi]' lines (perf/city-rt-m3/scenes/README.md).
+//   THE CENSUS              the counters' words the two passes add to (Stats), their decode (DecodeStats) and the text of the four '[rt gi]' lines.
 //
 // Everything here is plain data and pure functions (render thread only where a class has state). The header includes nothing of Plume. Numbers marked `G2a` are first guesses (values, changeable without
 // a version); `COST PASS` as in gi_frame.h. gi_frame.h and gi_field_rules.h are not edited.
 //
-// CHECK (nothing here was run against the game):
-//   G2a  kInsideBackShare / kInsideNearestSpacings / kJumpRelative / kJumpFloor and the retest rate are the design's and first guesses; the canyon, the underpass and the leak scene decide
-//   G2b  the ray reach (RayReachM: the safe range, 64 m to 1,000 m): rays that meet nothing within it escape (the sky), which lifts the sky visibility and adds nothing to the irradiance
-//   G2c  the radiance clamp (kMaxRadiance: 32 scene units) against the game's real sun and neon values
-//   G2d  the half precision of the ray records: the shader rounds with f32tof16 (the GPU's rounding), the twin to nearest even; the records only carry radiance of at most 32
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -380,7 +380,7 @@ struct Budget {
   uint32_t rays_per_frame = 0;       // ... times the rays: the design's 12 K, 459 K and 983 K
   uint32_t chunk_probes = 0;         // the probes one chunk (one trace dispatch and one blend dispatch) holds: the ray buffer's capacity
   uint32_t max_probes = 0;           // the most a frame's plan holds (kMaxChunks chunks)
-  uint64_t ray_buffer_bytes = 0;     // chunk_probes x rays_per_probe x kRayBytes: G1's update_reserve exactly
+  uint64_t ray_buffer_bytes = 0;     // chunk_probes x rays_per_probe x kRayBytes equals the layout's update_reserve
   uint64_t list_bytes = 0;           // the probe list's upload buffer: a uint a probe of max_probes
   float cap_ms = 0.0f;               // the governor's cap on the update's GPU time (the trace and the blend of a frame)
 };
@@ -786,7 +786,7 @@ struct IntervalInfo {
   double finest_dirty_share = 0;                              // 0..1
 };
 
-// The four '[rt gi]' lines, the text after the prefix. The names and the order of the numbers are perf/city-rt-m3/scenes/README.md's (the report's regexes read them).
+// These functions format the four lines printed after the [rt gi] prefix. Tests check the field names and their order.
 inline std::string FirstLine(uint64_t frame, gi::Layout layout, uint32_t cascades, uint32_t rays_per_probe, uint32_t instances, uint32_t hi, uint32_t lod, float bounce_weight, float hysteresis, float strength) {
   char text[512];
   std::snprintf(text, sizeof(text),

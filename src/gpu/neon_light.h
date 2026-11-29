@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a car's neon underglow as a light: what the game holds, how it is read, and the tube the light pass lights from (GB-NEON; perf/LIGHT-UNIFY.md, feature-parity/NEON-PULSE.md,
-// NEON-COLOUR.md)
+// The car's neon underglow light and how its tube is represented for lighting.
+//
 // ===========================================================================
-// WHAT THE GAME DOES (sub_823553F8, the car effect object's light update, once an update; [guest] = the recompiled code of default.xex, native\tree-k1\generated, larecomp_recomp.44.cpp). The
+// The car effect object's light update (sub_823553F8) runs once per update. The
 // effect object `this` holds the car's neon as a LIGHT OBJECT at this + 560 (the exterior underglow; this + 568 is the interior neon, which lights the cabin and is not read here). Each update:
 //
 //     intensity = ExtNeonIntensity (config + 368) x pulse (this[404]) x fade       fade = ((y + 1) x K) x this[268] x a visibility clamp x (0.2 at night, 0.125 by day)
@@ -19,20 +19,20 @@
 //     +80         a 4x4 matrix, rows right, up, back, position as row vectors: the car's body matrix (this + 4512 rows) as sub_823553F8 builds it with scale 1
 //     +144        the colour (xyz; the vector's w is the config colour's)
 //
-// THE LIGHT PASS lights nearby surfaces with it (owner, 2026-11-21: the underglow lights the ground, the kerbs, the walls and the other cars within a short range, ON by default): the colour
+// THE LIGHT PASS lights nearby surfaces with it (the underglow lights the ground, the kerbs, the walls and the other cars within a short range, ON by default): the colour
 // and the pulse are the game's own, read from the object AFTER its update, so the 30 Hz hold, the day and night constants and the fade are in it exactly as the game's own underglow has them
 // (the twin below says how they are made, and the hook checks the stored colour against it). The tube's points make a few neon law lights (local_lights_sources.h MakeNeonTubeLights): the colour
 // is read as a hue and a strength, not as a light intensity (it is the glow shader's HDR multiplier: 30 for a red neon), and the light is a few street lamps' worth near the tube with a smooth
-// reach of 5 to 6 m (GB-NEON-TUNE, perf/GB-NEON-TUNE.md).
+// reach of 5 to 6 m.
 //
-// WHAT IS NOT KNOWN WITHOUT A RUN (every line is a CHECK in the run plan, h11-work\gb-neon-notes\RUNPLAN-gb-neon.txt):
-//   N1  whether the four points are in WORLD space or in the car's (the code adds the car's position row to the tube's ends, which says world): ResolveTube accepts the reading whose
-//       middle is within kMaxMidFromCar of the car's own position and says which one it took (the log's first line); a tube neither reading puts there is not lit, and the line prints the
-//       raw numbers.
-//   N2  whether the game's multi-light renderer already lights the road with this very object (the red pool under the car in NEON-COLOUR.md's pictures says it does): the pass then ADDS
-//       a second pool; the run plan's A/B (the pass's neon off / on) and mcla_gpu_neon_light_gain decide the strength and the plateau.
-//   N3  the units: the game's colour here is NOT the "rgb" of its lamp law: it is the glow shader's HDR multiplier (30 for a red neon; the pass used it as a lamp's colour and lit a road 7 m round the
-//       car). GB-NEON-TUNE reads it as a hue and a strength (over kNeonFullColour = 32) and gives the tube kNeonIntensity street lamp units; the pass multiplies that by the exposure like every game lamp.
+// Neon tube placement and colour:
+// ResolveTube tests both world-space and car-space interpretations of the four points. It accepts a tube whose
+// midpoint is within kMaxMidFromCar of the car and logs which interpretation it used. If neither is plausible, it skips the tube and logs the
+// raw values.
+// The game's multi-light renderer can light the road from the same source. In that case the deferred light adds
+// a second pool. mcla_gpu_neon_light_gain scales the deferred contribution.
+// The colour is the glow shader's HDR multiplier, so the light source converts it before shading the road and other surfaces near the
+// car. The light manager reads this value as hue and strength relative to kNeonFullColour (32), sets the tube's intensity in street lamp units, and applies the same exposure as other lamps.
 //
 // Pure: no guest, no renderer, no SDK (the hook's decode is a template over a memory reader, so a test lays out a fake effect object). neon_light_test.cpp holds all of it.
 // ===========================================================================
@@ -147,7 +147,7 @@ inline bool ColourFollowsTwin(const float colour[3], const float cfg_rgb[3], flo
 
 inline float Brightest(const float colour[3]) { return std::max({colour[0], colour[1], colour[2], 0.0f}); }
 
-// Whether the neon has a reason to ask for the G-buffer's planes this frame (NEONALL-REVIEW M2): a car with its neon lit is in the table (`lit_car`) AND one of its lights can reach a pixel of the
+// Whether the neon has a reason to ask for the G-buffer's planes this frame: a car with its neon lit is in the table (`lit_car`) AND one of its lights can reach a pixel of the
 // picture (`light_seen`: local_lights_sources.h AnyNeonLightSeen, against the last frame's camera). Without that camera (`camera_known` false: the first frame, a pause or garage view, a cut) the
 // second condition cannot be tested and a lit car alone asks, as it always did. The planes are shared (every consumer has its own want: the reflections' and the others' stay whatever this says).
 inline constexpr bool LitNow(bool lit_car, bool camera_known, bool light_seen) {
@@ -240,7 +240,7 @@ inline bool ResolveTube(const NeonCar& car, Tube* out) {
 // the hook's decode
 // ---------------------------------------------------------------------------
 
-// Reads the car effect object `self` after the game's update (sub_823553F8): `mem` has U8(addr), U32(addr) and F32(addr) as the guest sees them (big-endian values read). False when a pointer
+// Reads the car effect object after the game's update (sub_823553F8). The memory reader provides U8, U32 and F32 in guest byte order. Returns false when a pointer
 // is not plausible (nothing is noted). `player_record` is the player's vehicle record (0: none known).
 template <class Mem>
 inline bool ReadNeonCar(const Mem& mem, uint32_t self, uint32_t player_record, NeonCar* out) {

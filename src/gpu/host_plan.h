@@ -22,7 +22,7 @@
 //             and apply passes; the bounce light adds passes of its own)
 //
 // What each setting's text can be, and what anything else means (the words are the ones the pause menu and the launcher show: no
-// graphics setting has a level called low, owner 2026-11-14; a word that is no value, such as the low of an older larecomp.toml,
+// graphics setting has a level called low; a word that is no value, such as the low of an older larecomp.toml,
 // counts as `auto`: the SDK already refuses it in a larecomp.toml, and a command line or an environment variable is not checked there):
 //   occlusion  mcla_gpu_ao            auto, off, high, ultra, rt; anything else counts as `auto`
 //   contact    mcla_gpu_contact_shadows   auto, off, high, ultra; anything else counts as `auto`

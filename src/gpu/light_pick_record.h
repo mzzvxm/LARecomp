@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // MCLA GPU renderer -- a recording of the pickers' inputs: the text format the game's recorder writes and light_pick_test.cpp replays
-// (perf/LIGHT-UNIFY.md step U3, package LU-3)
+//
 // ===========================================================================
 // To prove the unified picker (light_pick.h) picks what the legacy code picked, the test needs the INPUTS of the two old pickers frame after frame: the cars the rig's Tracker was given
 // (headlight_rules::Candidate, with the frame's camera frustum) and the lights, the cap and the context the shadow replay's ViewPicker was given (local_shadow::Light, PickContext). With

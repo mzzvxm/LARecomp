@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe field's apply: the per-pixel maths (CITY-RT M3 package G3; the rules and the reasons are src/gpu/gi_apply_rules.h's comment, of which this file is THE TWIN).
+// Per-pixel probe field apply math, shared with src/gpu/gi_apply_rules.h.
 //
 // Included after hlsl/gi_common.hlsli (GiLookup, GiGroundBaseline, the frame's rows) by hlsl/gi_apply_ps.hlsl. Everything that is a function of numbers only is here so that
 // src/gpu/gi_apply_test.cpp can compile THIS FILE as C++ (through a shim of the HLSL vector types, gi_common.hlsli's resources and the intrinsics below) and compare each function with

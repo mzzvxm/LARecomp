@@ -90,7 +90,7 @@ struct GeometrySink {
   bool lod = false;
 
   void Take(const SourceGeometry& g, MeshBuilder* builder, const SectorInfo* box_of) {
-    static const ShaderNames& kNoNames = larecomp::Leak<const ShaderNames>();   // never destroyed (EXIT-HARD)
+    static const ShaderNames& kNoNames = larecomp::Leak<const ShaderNames>();   // never destroyed
     const ShaderNames& names = g.shader ? *g.shader : kNoNames;
     const MaterialClass cls = ClassifyShader(names.group, names.preset);
     const uint64_t triangles = g.index_count / 3;

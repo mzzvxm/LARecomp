@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the HUD fade: how much of the game's UI the picture shows
 // ===========================================================================
-// Trailer toolkit M1c (feature-parity/CINEMATIC-PLAN.md). The frame layers (frame_layers.h) keep the
+// The frame layers (frame_layers.h) keep the
 // game's UI as a layer of its own, so the present can show the 3D picture plus the UI times an alpha:
 // 1 is the game's frame, 0 the picture with no HUD, no phone, no map icons, no prompts and no world
 // markers the UI phase draws. The alpha is the debug-only cvar mcla_cin_hud_alpha (0..1, live; a

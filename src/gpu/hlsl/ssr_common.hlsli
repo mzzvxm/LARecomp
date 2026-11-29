@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- screen-space reflections (ssr.h, GB-I1 and GB-I2): the pure functions the three passes share, and the push block's words.
+// Screen-space reflections (ssr.h). Shared functions and push constants for the three passes.
 //
 // The passes (ssr_trace_ps, ssr_temporal_ps, ssr_apply_ps) are full-screen triangles on a pipeline layout of their own: the host pass layout with a push range of 128 bytes (the AO's
 // way, ao.cpp), 32 words read through SsrW(). Everything here that does not touch a texture lives in this file and in ssr_trace.hlsli so that src/gpu/ssr_test.cpp can compile them AS C++
@@ -9,11 +9,11 @@
 // View space is the AO's (hlsl/ao_common.hlsli): x right, y up, z forward = the linear depth t, in the game's world units; pixels y down; the guest's depth is 1 near and 0 far. The
 // world's y is up. A "texel" is a pixel of the Hi-Z's level 0 (the AO's traced size); "SSR pixel" is a pixel of the SSR images, which are half the picture's size (ssr_rules.h SsrSize).
 //
-// THE MATERIAL. RT3 (gbuffer_types.h) holds the smoothness s (r) and the class + flags (g); the class table decides what reflects (GB-F1 flags the road, sidewalk, metal, glass, water and
-// the tunnel's tiles as SSR eligible), this file's SsrClassGain says how much of the term each class takes and keeps the car's paint and chrome out (they keep their own reflections: the
-// game's env map, the self-reflection history, the ray traced ones). The GGX alpha is (1 - s)^2 (gbuffer_rules.h AlphaOfSmoothness).
+// THE MATERIAL. RT3 (gbuffer_types.h) holds smoothness (r), class and flags (g). The class table flags roads, sidewalks, metal, glass, water and
+// tunnel tiles as SSR eligible. SsrClassGain weights each class and excludes vehicle paint and chrome, which keep their own reflections (the
+// game's env map, self-reflection history and ray tracing). The GGX alpha is (1 - s)^2 (gbuffer_rules.h AlphaOfSmoothness).
 //
-// THE STUB. GB-W2 writes RT3 now, so the frame has a material plane and the stub is only the fallback for a frame without one (and the debug setting mcla_gpu_ssr_stub): SsrStubGain gives every pixel whose
+// RT3 carries the material plane. The stub covers frames without the plane and can be forced with mcla_gpu_ssr_stub. SsrStubGain gives every pixel whose
 // world normal points up (the road, a flat roof) the class ROAD with the stub's smoothness (a debug number), and the vehicle mark of the depth keeps the cars out. The pictures it makes are not the feature's.
 
 #ifndef MCLA_GPU_SSR_COMMON_HLSLI
@@ -98,9 +98,9 @@ float SsrHitThickness(float depth, float relative, float support) {
 #define SSR_W_HISTORY_WEIGHT SSR_W_FRAME
 #define SSR_W_MOTION 20
 #define SSR_W_HISTORY_GUIDE SSR_W_COL01    // temporal: previous frame's plane normal, virtual depth and history state
-// GB-I2: the words the new parts use, each in a pass that does not read the word's first meaning (ssr_rules.h push::)
+// The words the new parts use, each in a pass that does not read the word's first meaning (ssr_rules.h push::)
 #define SSR_W_ROAD_VIEW 2         // trace: the game's road reflection view (256x256 at the guest's size): its slot (bits 0-15, 0xFFFF none) | its host samples - 1 << 16 (3 bits) | its side in host pixels << 19 (10 bits)
-#define SSR_W_FALLBACK 26         // trace: float, the share of that view the effect takes out of the road where a ray finds a reflection (0 adds the reflection on top, as GB-I1)
+#define SSR_W_FALLBACK 26         // Trace: float, fraction of the road reflection removed where a ray hits. Zero adds the traced reflection over the original.
 #define SSR_REFLHIT_PLANAR_BIT 0x20000000u  // capture only: the native side view was drawn, independent of the subtraction setting
 #define SSR_W_VEH_TABLE 1         // temporal: the AO's vehicle table (4 x 24 texels, a row an ID: three rows of the 3x4 motion, then a flag) in the low 16 bits, 0xFFFF none; the high 16 bits: SSR_TEMPORAL_* options
 #define SSR_TEMPORAL_FIRST_RESOLVE 1u   // bit 0 of the high half of SSR_W_VEH_TABLE: the first version's resolve (the trace's centre pixel alone, the clip takes the history to the box whole), for mcla_gpu_ssr_resolve false
@@ -135,7 +135,7 @@ static const float kSsrFacingStart = -0.15f;    // a ray that points back at the
 static const float kSsrFacingEnd = 0.15f;
 static const float kSsrConeScale = 0.25f;       // the colour's blur: the lobe's half width at the hit over a colour texel, times this, is the footprint in texels
 static const float kSsrMissLength = 4096.0f;    // what the trace's alpha holds for a ray that found nothing (the virtual image is then nearly at infinity)
-// GB-I2
+//
 static const float kSsrRampSpan = 0.20f;        // a surface goes from "not reflected" (the smoothness floor) to the whole term over this much smoothness (at most up to the wet road's)
 static const float kSsrVehicleRowWeight = 0.8f;     // the history weight kept for a reflected vehicle that has a motion row (the clip does the rest)
 static const float kSsrVehicleNoRowWeight = 0.35f;  // ... and for one that has none (its image is taken as the world's: it smears, so it keeps little)
@@ -143,7 +143,7 @@ static const float kSsrClipGamma = 1.25f;       // the history is clipped to the
 static const float kSsrClipMargin = 0.1f;
 static const float kSsrGuard = 0.8f;            // the road view taken out may never leave less than this share's complement of the colour that was there (a bad estimate must not black the road)
 static const float kSsrClipKeep = 0.75f;       // the clip may take away at most 1 - this of a positive history in one frame (the box of ONE noisy frame is no proof that a bright reflection is gone)
-// CHECK: not run on a device: a take of a moving bright reflection (a lamp across a puddle, a tail light) with DLSS on should show no trail of ours now; if the dimming without the floor is the worse of the two, move this one number (0.5 keeps half of the floor's brightness gain with a tenth after 3 frames).
+//
 static const float kSsrClipKeepUpscaler = 0.0f; // ... and with a temporal upscaler (no floor: the upscaler's history is on top of ours). ssr_test.cpp's sweep of the Monte Carlo: 0 fades a lamp in 1 / 1 frames (half / a tenth) and keeps 0.83 / 0.48 / 0.90 of the lobe's mean
                                                 //   (three small bright things); 0.5: 1 / 3 frames, 0.86 / 0.55 / 0.92; 0.75 (without an upscaler): 2 / 6 frames, 0.89 / 0.66 / 0.94; the flicker is the tent average's in all (0.18 to 0.23)
 static const float kSsrHistoryBorder = 1.0f;    // a history position nearer than this many texels to the picture's edge is not read (the clamped sample would smear the edge's texel)
@@ -222,10 +222,10 @@ float SsrAlphaOfSmooth(float smoothness) {
   return max(r * r, kSsrMinAlpha);
 }
 
-// ---- PBR level 1C: the roughness and the reflection's weight through the shared model (pbr_screen_common.hlsli, perf\PBR.md "1C screen passes and guides") ------------------------------------------------------
+// ---- Reflection roughness and weighting (pbr_screen_common.hlsli) ----
 // `pbr` is the flags' SSR_PBR bit (mcla_gpu_pbr). Off: the passes' own maths as they were (roughness 1 - smoothness, F0 0.04 and a metal's albedo through the environment BRDF below). On: the contract's roughness
 // (PbrRoughnessFromSmoothness) and weight (PbrEnvSpecularWeight, through PbrScreenReflectionWeight: the metalness of RT3's metal flag or of the class, the class's F0: water 0.02, and the contract's own fit of
-// the split sum). What PBR-1 refines in the contract reaches every SSR pass through here.
+// the split sum). All SSR passes share these helpers.
 
 // ---- Fresnel: the environment BRDF's scale and bias (Karis, "Physically Based Shading on Mobile", 2014): the reflected colour is F0 * x + y of the pair this returns, `rough` the perceptual
 // roughness (1 - smoothness), `nov` the cosine between the normal and the direction to the camera.
@@ -331,7 +331,7 @@ float3 SsrSampleReflection(float3 n, float3 v, float alpha, float u1, float u2) 
   return SsrReflect(h, v);
 }
 
-// CITY-RT R4: the reflection ray of an SSR pixel (px, py the SSR image's pixel, `frame` the frame's word (the number, bit 31 for the first version's noise), `ray` the pixel's ray index of `rays`, which the noise's sample number needs: frame * rays + ray), the ONE place both the trace (hlsl/ssr_trace_ps.hlsl) and the ray
+// Build a reflection ray at SSR pixel (px, py). frame carries the frame number and the legacy-noise flag in bit 31. ray is the sample index within rays (noise index: frame * rays + ray). Both the raster trace and the ray
 // traced fallback (hlsl/ssr_rt_trace_cs.hlsl) take it from: the fallback regenerates the very ray the trace walked, so nothing is stored. A sample that points below the surface is the mirror direction.
 float3 SsrSampleRay(float3 n, float3 v, float alpha, int px, int py, uint frame, uint ray, uint rays) {
   float3 dir = SsrSampleReflection(n, v, alpha, SsrNoise1(px, py, frame, ray, rays), SsrNoise2(px, py, frame, ray, rays));
@@ -438,7 +438,7 @@ bool SsrSameSurface(float stored_z, float expected_z) {
   return abs(stored_z - expected_z) <= 0.08f * expected_z + 0.05f;
 }
 
-// ---- GB-I2: the history's clip -----------------------------------------------------------------------------------------------------------------------------------------------------
+// ---- History clipping ----
 // One ray a pixel is noise, so the neighbourhood the history is held to is the 3x3 of the TRACE (the pixels that were traced): its mean, its standard deviation and its min and max, per channel.
 // The box is mean +- kSsrClipGamma sigma, no wider than min / max widened by a tenth of their range (the variance clip, Salvi 2016, with the plain clamp's box as its limit), and the history
 // is brought to its inside along the line to its centre, not channel by channel (a clamp turns a colour; the clip keeps it).
@@ -462,19 +462,19 @@ bool SsrHistoryInside(float u, float v, float width, float height) {
   return u * width >= kSsrHistoryBorder && (1.0f - u) * width >= kSsrHistoryBorder && v * height >= kSsrHistoryBorder && (1.0f - v) * height >= kSsrHistoryBorder;
 }
 
-// ---- the spatial resolve and the clip's floor (2026-11-22, SSR-STRIPES-2) --------------------------------------------------------------------------------------------------------
+// ---- the spatial resolve and the clip's floor --------------------------------------------------------------------------------------------------------
 // WHAT WAS LEFT. One ray a pixel through a lobe with a few pixels' reach finds a small bright thing (a lamp, a tail light, a splash) in a few of the frames, in a few of the pixels round its image:
 // a hit or nothing. The history's exponential mean (0.9: about ten frames) cannot average that out, and the clip made it worse. Its box is the mean +- 1.25 deviations of the 3x3 of ONE
 // frame's trace, and where those nine pixels hold no hit at all (the commonest case round a small thing's image) the box is a point: the history, a mean of earlier hits, is thrown to the road's
 // colour, so the next hit starts from nothing (the flicker stays near the raw noise) and the reflection comes out dimmer than it is. In a Monte Carlo of the shader's own numbers (the noise, the
-// clip, the weights: ssr_test.cpp TestResolve) a lamp's reflection flickered by 37 to 44 per cent of its brightness and came out 7 to 52 per cent too dim. The measured take of 2026-11-22
-// (BLACK-LINES-NOISE.txt) shows the same: the flicker the reflections add (d2 0.52 to 0.58 levels over 0.28 without them) sits in 5% of the blocks, on the images of lamps and tail lights.
+// clip and weights; ssr_test.cpp TestResolve), a lamp's reflection flickered by 37 to 44 percent of its brightness and came out 7 to 52 percent too dim.
+//
 // THE FIX, two parts. (1) The trace's 3x3 is averaged with a tent (1 2 1 / 2 4 2 / 1 2 1, SsrTapKernel) before the history takes it: the nine rays of a neighbourhood are nine samples of the same
 // lobe, so the average is nearer the lobe's mean, and a blue noise's energy sits at the highest frequencies, so a 3 x 3 kernel covers it; only pixels of the SAME surface join
 // (SsrTapSameSurface: a road's average must not take a kerb's or a car's rays). (2) The clip may not take more than 1 - kSsrClipKeep of a positive history away in a frame (SsrKeepClip): a
 // reflection that really went away (a light out, a car gone) fades to half in 2 frames and to a tenth in 6, a frame whose nine rays all missed does not wipe it. Together: the flicker is
 // 51 to 54 per cent of the first version's and the brightness is 1 to 17 points nearer the truth.
-// Both are the first version's behaviour when SSR_TEMPORAL_FIRST_RESOLVE is set. THE FLOOR ONLY WHERE OUR RESOLVE IS THE ONLY TEMPORAL FILTER (NOISE-FOLLOW, 2026-11-22): with a temporal upscaler the upscaler's own
+// Both are the first version's behaviour when SSR_TEMPORAL_FIRST_RESOLVE is set. THE FLOOR ONLY WHERE OUR RESOLVE IS THE ONLY TEMPORAL FILTER: with a temporal upscaler the upscaler's own
 // history averages what is left, and cannot reject a reflection that moved (its vectors describe the surface the reflection is on, not the mirror image): a floor on top of it is a trail of 6 frames at 60 fps
 // (a tenth of a second) on a moving lamp or a pedestrian's light. SsrClipKeepFor gives the floor 0 with an upscaler (SSR_TEMPORAL_UPSCALER): the clip is whole there and the history trails as the first version's did.
 // The tent average (1) stays on in both. The sparkle resolve can restore a motion-tapered floor under the upscaler.
@@ -509,7 +509,7 @@ float SsrReprojectDistance(float own, float nearest_tap) {
   return own < kSsrMissLength - 1.0f ? own : min(own, nearest_tap);
 }
 
-// ---- GB-I2: what the trace says of a hit, in its alpha -----------------------------------------------------------------------------------------------------------------------------------
+// ---- Hit information in the trace alpha ----
 // The alpha of the trace is a half float: the distance from the receiver to the hit (the virtual image's), and where the hit is on a VEHICLE's pixel, the sign bit set and the vehicle's ID (the
 // stencil's, 1 to 23; 0 = a vehicle whose ID is not known) in the low five bits of the half's ten mantissa bits (float bits 13 to 17), leaving five bits (3%) for the distance: a 3% error in the length
 // of a reflected vehicle's image moves its reprojection by far less than a texel (the error is second order: the image is hardly parallax at the lengths a car is reflected from). A hit that is no
@@ -533,7 +533,7 @@ float SsrHitDistance(float alpha) {
   return SsrHitIsVehicle(alpha) ? asfloat((bits & 0xFFFC0000u) | 0x00020000u) : asfloat(bits);
 }
 
-// ---- GB-I2: the image of a reflected vehicle -----------------------------------------------------------------------------------------------------------------------------------------
+// ---- Reflected vehicle image ----
 // A point mirrored across the plane through `plane_point` with the unit normal `n`.
 float3 SsrMirror(float3 p, float3 plane_point, float3 n) {
   return p - n * (2.0f * dot(p - plane_point, n));
@@ -557,7 +557,7 @@ SsrPrevious SsrVehicleImage(float4 m0, float4 m1, float4 m2, float4 v0, float4 v
   return SsrToPrevious(float4(1.0f, 0.0f, 0.0f, 0.0f), float4(0.0f, 1.0f, 0.0f, 0.0f), float4(0.0f, 0.0f, 1.0f, 0.0f), image, tan_x, tan_y);
 }
 
-// ---- GB-I2: the road view's share and the guard ------------------------------------------------------------------------------------------------------------------------------------------
+// ---- Road-view blend and guard ----
 // The apply adds the term to a colour that already holds the game's own reflection, so where the trace took the road view out of the term (the term can then be negative) a bad estimate must not
 // turn the road black: each channel of the term keeps at least kSsrGuard of the colour the pixel had before (colour_post's, at the apply's position) taken away.
 float3 SsrGuardTerm(float3 term, float3 base) {

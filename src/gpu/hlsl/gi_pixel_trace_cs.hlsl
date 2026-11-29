@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe field's per-pixel detail pass: the trace (gi_pixel.h, CITY-RT M3 package G5; the rules and the reasons are gi_pixel_rules.h's comment, the shared maths gi_pixel_common.hlsli).
+// Per-pixel probe detail trace. See gi_pixel.h for the host and gi_pixel_common.hlsli for the shared math.
 //
 // One thread a pixel of the pass's image (the occlusion's traced size, or half of it: the divisor in the rows). The pixel is read exactly as the apply's lookup reads it (hlsl/gi_apply_ps.hlsl GIA_PASS 0:
 // the G-buffer's RT1 normal and RT2 albedo and the main depth at the picture's pixel the traced texel stands for): a pixel with no normal, no albedo, a lit weight of 0, no geometry, or a vehicle's mark in
@@ -8,7 +8,7 @@
 //                       jittered, the temporal stage averages it), ONE of the lamps of the world frame's grid with a shadow ray (R7: CITY_HIT_LAMP_GRID), the glow of what glows, the EMITTERS of the world frame (the
 //                       static lamps and parked car lights, with one shadow ray) and the
 //                       field one frame old as the second bounce (CITY_HIT_FEEDBACK);
-//   a hit on a car      a neutral diffuse in the frame's ambient and the sun (an occluder: CHECK G5-d);
+// a hit on a car: neutral diffuse shaded by the frame's ambient light and sun;
 //   nothing in reach    the field's irradiance at the pixel (the long range is the field's: gi_pixel_rules.h MISS).
 // in the paint's units (params.units = 1), the field's. The signal image takes the sample's radiance, the guides the denoiser (hlsl/rt_denoise_plain_consumer.hlsli) wants: the depth along the view axis, the view
 // space normal facing the camera (roughness 1: diffuse), and the hit distance with the share 1.
@@ -86,7 +86,7 @@ float3 GipFeedback(float3 viewPoint, float3 viewNormal)
 #define CITY_HIT_LAMP_GRID
 #define CITY_HIT_GLOW_FACTOR(kind) RtWorldGlowFactor(kind)
 #define CITY_HIT_FEEDBACK(P, N) GipFeedback((P), (N))
-// The same static emitter prefix as the probes. LT-6 carries the moving emitters.
+// The probe and detail passes share a static emitter prefix. Moving emitters are supplied by the world light frame.
 #define CITY_HIT_EMITTER_COUNT (g_world.emitterStatic)
 #define CITY_HIT_EMITTER_RADIANCE(i, P, N) RtEmitterRadiance(g_world, (i), (P), (N))
 #define CITY_HIT_EMITTER_TO(i, P) RtEmitterTo(g_world, (i), (P))

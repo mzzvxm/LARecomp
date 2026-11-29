@@ -12,16 +12,16 @@
 //     whose text was carried over but whose version stamp was not (or the other way round) fails (the pack's stamp lines are what the player's pack
 //     is checked against). A golden without header lines (the older ones) is checked on the text only.
 //     Nothing of the text is in the file, only its hash, and the file is not committed. `--golden FILE` checks against it; `--write FILE` writes this
-//     tree's own lines in the same format (to make a new reference after a variant's text was changed on purpose). WHENEVER MAIN CHANGES A VARIANT'S
-//     TEXT (fix/shadow-dither's shadow_filter version 3, fix/rt-chrome-edge's and the RT line's car_chrome versions 2 and 3): make the golden again from
-//     origin/main as it is now (perf\scripts\variant-golden.ps1 does the export, the dumper's build and this test in one go) and run this test on the
-//     branch that carries the chain: 0 differ is the pass. The mechanical port of a changed stage: the transform takes the StageContext, DeclareConstants
-//     replaces the two declarations and the kChecks lines about them (variants/stage_constants.h).
+//     tree's own lines in the same format. To test changes in composition infrastructure, generate a reference using an
+//     approved version of the variant code, then compare the corresponding candidate build.
+//     Zero differences passes. A stage transform uses StageContext; DeclareConstants
+//     handles the declarations and their checks (variants/stage_constants.h).
+//
 //  2. COMPOSITION ON RETAIL TEXT. Each built-in stage composed with a test stage of this file's own (32 bytes of constants, a helper before main, a local after
 //     the cube map's line), with the real stage first and with it second: the composition applies, both blocks are declared once at the offsets the chain gives,
 //     and with `--dxc DIR` (the folder of dxc.exe and dxil.dll) the composed text compiles to DXIL and SPIR-V with the pack's arguments. A vertex stage is
 //     composed with a real vertex shader the same way.
-//     2b. THE REAL PAIR. A tree that has both the headlight's and the G-buffer's variants (feat/headlights and feat/gbuffer-spike together) also composes the two on the
+// 2b. The real pair. Compose the headlight and G-buffer variants on the
 //     retail shaders they share (xCityDefault's night shader) and compiles that: the headlight's block at 608, the G-buffer's at 1680, both helpers once, and DXIL and SPIR-V
 //     with the shader's spec constants 0 and 2 (the alpha test twin).
 //
@@ -63,7 +63,7 @@
 #include "shaderpack/variants/stage_constants.h"
 #include "shaderpack/variants/text_edit.h"
 #include "shaderpack/variants/ui_sharp.h"
-// The variants of the branches that are not in every tree (feat/headlights, feat/gbuffer-spike): the test takes the ones this tree has, so that the same file serves each branch and
+// The variants of the branches that are not in every tree: the test takes the ones this tree has, so that the same file serves each branch and
 // their union. The G-buffer's helper (src/gpu/hlsl/gbuffer_common.hlsli) is a file the variant pastes: `--gbuffer-hlsli FILE`.
 #if __has_include("shaderpack/variants/headlight.h")
 #include "shaderpack/variants/headlight.h"
@@ -73,7 +73,7 @@
 #include "shaderpack/variants/gbuffer.h"
 #define GOLDEN_HAS_GBUFFER 1
 #endif
-// The G-buffer's day stage (package GB-D): its vertex stage (feature 12) is checked on the three real vertex shaders it is for (section 2c).
+// The golden test checks the G-buffer's day vertex variant (feature 12) against its three retail shader inputs.
 #if __has_include("shaderpack/variants/gbuffer_day.h")
 #include "shaderpack/variants/gbuffer_day.h"
 #define GOLDEN_HAS_GBUFFER_DAY 1

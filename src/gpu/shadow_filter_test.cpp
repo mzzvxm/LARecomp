@@ -82,7 +82,7 @@ void CheckConstants() {
   CheckNum(c.noise_frame, 0, "defaults: no upscaler: the frame is not used");
   CheckNum(c.mode, 0, "defaults: bilinear taps");
 
-  // The noise (the owner's "dithering", 2026-11-19): a per pixel turn of the disk is a grain on every edge unless a temporal
+  //   A per-pixel rotation of the disk produces grain on shadow edges unless a temporal
   // upscaler's history averages it, so only a frame that has one gets the bit; without it the disk keeps its turn.
   CheckNum(static_cast<uint32_t>(c.mode + 0.5f) & shadow_filter::kModeNoise, 0, "no upscaler: no noise bit (the disk is the same on every pixel)");
   CheckNum(shadow_filter::kModeNoise, 4, "kModeNoise is 4 (the HLSL reads `& 4u`)");

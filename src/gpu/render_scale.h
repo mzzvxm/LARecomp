@@ -202,8 +202,8 @@ inline RenderScaleChoice ChooseUpscalerOutputScale(double asked, bool fsr, FsrPr
   return c;
 }
 
-// The scale the 3D scene itself is drawn at while a temporal upscaler works on it (F4-DESIGN.md 4,
-// stage U3): the output's scale (`output`, the render scale above) divided by the vendor's ratio
+// The temporal upscaler's 3D input scale is the output scale divided by the vendor's ratio
+//
 // of output to render, per axis (FSR 3.1 and 4: 1, 1.5, 1.7, 2, 3). The grid is Scale's twentieths,
 // the one every resolve and encode shader works in, so the render size is the nearest step: the
 // main view's 1280x720 comes out at multiples of 64x36 (1728x972 for Quality at 2x, where exactly
