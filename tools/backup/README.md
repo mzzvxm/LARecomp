@@ -27,7 +27,7 @@ working tree. Each run writes two files:
 Options:
 
 ```powershell
-.\tools\backup\backup_repo.ps1 -Dest E:\backups\larecomp   # somewhere else
+.\tools\backup\backup_repo.ps1 -Dest '<backup folder>'
 .\tools\backup\backup_repo.ps1 -Keep 20                    # keep 20, 0 keeps all
 .\tools\backup\backup_repo.ps1 -SkipDirty                  # committed history only
 ```

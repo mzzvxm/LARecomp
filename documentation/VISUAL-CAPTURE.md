@@ -39,7 +39,7 @@ dimensions, crop or source during the take fails visibly.
 
 The `atmosphere-light-v1` metadata lists deliberate zero-light updates in
 `empty_frames`. Those updates have no binary payload. An update missing from
-both lists lacks capture evidence. A fully gated stream has zero dimensions.
+both lists lacks a sample. A fully gated stream has zero dimensions.
 
 Score `roadrefl` on class 1 receivers. `combined_luma` is nonnegative
 scene-linear luma before receiver shading. The native estimate uses the
@@ -120,14 +120,13 @@ what geometry the planar view shows, is already in scene color and has no hit
 labels here. A missing G-buffer or a wanted SSR pass without a usable trace
 produces a missing sample.
 
-For `accept.py`, read `np.uint8` and reshape to `(h, w, 2)`. Join matching
+Read the payload as `np.uint8` and reshape to `(h, w, 2)`. Join matching
 frame indices and nearest-sample `class == 1` on the hit grid using normalized
 pixel centers on full captures. Report road coverage (`visible != 0`) and
 source mix over covered road pixels. Split known hit classes using the visible
 lane, with ID 1 as a vehicle contribution. Keep coverage by native source and
-rejected RT car queries as separate measurements. Vehicle share for matched
-TOP and PLAYER frames requires attributable hit content on both arms. Mark
-native-only vehicle share UNPROVEN. The `refl` manifest identifies
+rejected RT car queries as separate measurements. Comparing vehicle share across two takes requires attributable vehicle hits
+in both. The `refl` manifest identifies
 `ssr-resolve-input` or `car-rt-history`. The SSR RGB can be signed because the
 renderer subtracts native road-view color before adding the traced result.
 Neither RGB source gives total wet-road reflection energy.
@@ -140,72 +139,3 @@ native at 1x render scale, and write about 1 MiB or 4 MiB respectively. The
 capture pool reserves from the largest grid in the take. Shader and pipeline
 objects are created on first use. Normal frames use the regular shaders,
 attachments and RT descriptor layout.
-
-## Coordinator smoke
-
-After merging the change into the test ref, run the build and pack steps
-under the coordinator's leases from `C:\mcv\larecomp`. The smoke uses a new
-scene and should be checked on both APIs before relying on its buffers.
-The existing `scene_check.py` predates `rects`, so the command sends the scene
-straight to the game's parser through the existing `scene-run` tour.
-
-```powershell
-$Ref = 'test/integration12-1124-opt'
-$Tree = 'C:\mcv\larecomp\h11-work\integration12-1124-opt'
-& .\perf\scripts\build-set-011.ps1 -Name vismet -Ref $Ref -Sdk setm -ExtraTargets 'larecomp_capture_visual_test,larecomp_scene_test,larecomp_take_test'
-& .\ports\exe\vismet\larecomp_capture_visual_test.exe
-& .\ports\exe\vismet\larecomp_scene_test.exe
-& .\ports\exe\vismet\larecomp_take_test.exe
-& .\perf\scripts\chain-verify-1122.ps1 -Stage pack -ExeName vismet -TestRef $Ref -TestWt $Tree
-$Scene = Join-Path $env:TEMP 'vismet-smoke.scene'
-@'
-scene vismet-smoke fps 30
-world hour 23 hold weather stormy
-at 2 capture fps 30 sink none rects "160,80,800,560;960,240,160,320"
-end 3
-'@ | Set-Content -Encoding ascii -LiteralPath $Scene
-$Packs = (Resolve-Path .\ports\scratch\packs-vismet).Path
-$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-foreach ($Backend in 'd3d12', 'vulkan') {
-    $Run = "vismet-smoke-$Backend-$Stamp"
-    $Take = "C:\mcv\larecomp\ports\takes\$Run"
-    python -I .\ports\scripts\opt_run.py --name $Run --exe-dir .\ports\exe\vismet --backend $Backend --scale 1 --window 1280x720 --log-level info --save mzlate --fps-limit 60 --no-tour-shots --tour-delay-s 0 --tour scene-run --tour-var "SCENE=$Scene" --tour-var 'STEPS=' --tour-var 'TIMEOUT_S=60' --tour-timeout-s 120 --max-run-s 240 --extra "--shader_pack_dir=$Packs" "--mcla_capture_out=$Take" --mcla_gpu_hdr=off --mcla_capture_buffers=all --mcla_capture_buffer_every=4 --mcla_capture_buffer_region=rects --mcla_capture_lag=1 --mcla_gpu_ao=rt --mcla_gpu_ssr=high --mcla_gpu_ssr_rt=high --mcla_gpu_ssgi=high --mcla_gpu_rt_gi=off
-}
-```
-
-Check frame indices and byte lengths against the metadata, then inspect the last
-sample, the HDR channel order, class edges and the sign of motion. Repeat with
-`full` and a moving camera to check cross-buffer alignment.
-
-For the reflection stream, substitute the merged test ref and its worktree in
-the build and pack commands. The three arms exercise the native view, SSR and
-the RT fallback independently of the presets.
-
-```powershell
-$HitRef = 'test/refl-hit-class-opt'
-$HitTree = 'C:\mcv\larecomp\h11-work\refl-hit-class-opt'
-& .\perf\scripts\build-set-011.ps1 -Name reflhit -Ref $HitRef -Sdk rsync -ExtraTargets 'larecomp_capture_visual_test,larecomp_ssr_test,larecomp_ssr_rt_rules_test'
-& .\perf\scripts\chain-verify-1122.ps1 -Stage pack -ExeName reflhit -TestRef $HitRef -TestWt $HitTree
-$HitPacks = (Resolve-Path .\ports\scratch\packs-reflhit).Path
-$HitScene = Join-Path $env:TEMP 'reflhit-smoke.scene'
-@'
-scene reflhit-smoke fps 30
-world hour 23 hold weather stormy
-at 2 capture fps 30 sink none
-end 3
-'@ | Set-Content -Encoding ascii -LiteralPath $HitScene
-$HitStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-foreach ($HitBackend in 'd3d12', 'vulkan') {
-    foreach ($HitSsr in 'off', 'high', 'ultra') {
-        $HitRt = if ($HitSsr -eq 'ultra') { 'high' } else { 'off' }
-        $HitRun = "reflhit-$HitBackend-$HitSsr-$HitStamp"
-        $HitTake = "C:\mcv\larecomp\ports\takes\$HitRun"
-        python -I .\ports\scripts\opt_run.py --name $HitRun --exe-dir .\ports\exe\reflhit --backend $HitBackend --scale 1 --window 1280x720 --log-level info --save mzlate --fps-limit 60 --no-tour-shots --tour-delay-s 0 --tour scene-run --tour-var "SCENE=$HitScene" --tour-var 'STEPS=' --tour-var 'TIMEOUT_S=60' --tour-timeout-s 120 --max-run-s 240 --extra "--shader_pack_dir=$HitPacks" "--mcla_capture_out=$HitTake" --mcla_gpu_hdr=off '--mcla_capture_buffers=class,refl,reflhit' --mcla_capture_buffer_region=full --mcla_capture_buffer_every=1 --mcla_capture_lag=1 "--mcla_gpu_ssr=$HitSsr" "--mcla_gpu_ssr_rt=$HitRt"
-    }
-}
-```
-
-Check a parked street with cars in the visible reflections. Compare per-frame
-ID maps against the picture and `refl`, check that IDs 32-34 occur only in the
-query lane, and verify the native stream and the SSR stream each use their
-declared grid. Then repeat with a crop, subsampling and API validation on.
