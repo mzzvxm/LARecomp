@@ -477,11 +477,16 @@ class Director {
         std::string car;
         uint32_t racer = 0;
         PathDrive::Teleport teleport;
+        std::optional<CarHoldPose> hold;
+        bool hold_activated = false;
     };
     // `frame`: the update counter the poses were stamped with (the game side's); a pose older than kPoseFreshUpdates is not passed to the path.
     void PollTeleports(double clock, std::vector<TeleportDue>* out, uint64_t frame = kNoFrame);
     void ReportTeleport(const std::string& car, bool called);
-    void RequireRoutePlacements();
+    // Suspension is sampled after the preceding update's physics step. Returns true when physics can be skipped.
+    bool ReportHoldPlacement(const std::string& car, double clock, uint64_t update, bool called,
+                             const CarSuspension& suspension = {});
+    void RequirePlacements();
     bool CarsSettled(std::optional<double> take_clock, std::string* waiting_for = nullptr) const;
     struct Placement {
         bool spawn_complete = false;
@@ -489,6 +494,8 @@ class Director {
         uint32_t racer = 0;
         int32_t layout_id = -1;
         const PathDrive::Teleport* route_placement = nullptr;
+        const CarHoldPose* hold = nullptr;
+        std::optional<uint64_t> hold_final_update;
     };
     Placement PlacementOf(const std::string& id, double clock);
     // The cars whose brain runs: the game side reads each one's state and destination index and hands them to NoteBrain.
@@ -533,6 +540,7 @@ class Director {
     bool PlayerPutBackPending() const { return restore_ || place_pending_ != PlaceKind::kNone; }
     size_t SceneCarCount() const { return cars_.size() + ambient_.size(); }
     int spawned() const { return spawned_; }
+    uint64_t placement_progress() const { return static_cast<uint64_t>(spawned_) + suspension_progress_; }
     int deleted() const { return deleted_; }
     int failed() const { return failed_; }
     const Dresser& dresser() const { return dresser_; }
@@ -542,6 +550,15 @@ class Director {
         std::string id;
         Spawner spawner;
         PathDrive path;
+        std::optional<CarHoldPose> hold;
+        std::optional<double> hold_clock;
+        std::optional<uint64_t> hold_last_update;
+        std::optional<uint64_t> hold_final_update;
+        CarSuspension suspension_anchor;
+        unsigned stable_samples = 0;
+        unsigned settling_updates = 0;
+        void ResetHoldSettlement();
+        void HoldAtSpawn();
         bool ended = false;  // its scene is over: it is no longer reachable by id
         bool was_ready = false;
         explicit SceneCar(const CarTiming& t) : spawner(t), path(t) {}
@@ -611,6 +628,7 @@ class Director {
     bool pending_dresser_ = false;
     std::vector<CarEvent> events_;
     int spawned_ = 0;
+    uint64_t suspension_progress_ = 0;
     int deleted_ = 0;
     int failed_ = 0;
     std::map<std::string, std::string> spawn_failures_;  // required cars whose machines have already been cleaned up

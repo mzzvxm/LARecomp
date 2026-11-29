@@ -41,29 +41,29 @@ namespace mc::cinematic {
 
 inline constexpr uint64_t kNoClockFrame = ~0ull;
 
-// A Director take seeks while held, then waits for fresh route placements before recording.
+// A Director take seeks while held, then waits for fresh car placements before recording.
 void PrepareSceneCarsForTake(double scene_t);
 bool SceneCarsReadyForTake(std::string* waiting_for = nullptr);
-int SceneCarSpawnCount();
+uint64_t SceneCarPlacementProgress();
 
-// A take gives the scene's cars another interval when a spawn completes.
+// A take gives the scene's cars another interval when a spawn completes or suspension settlement progresses.
 class TakeCarWait {
   public:
     using Clock = std::chrono::steady_clock;
 
-    void Reset(Clock::time_point now, int spawned) {
+    void Reset(Clock::time_point now, uint64_t progress) {
         last_progress_ = now;
-        spawned_ = spawned;
+        progress_ = progress;
     }
 
-    bool Expired(Clock::time_point now, int spawned) {
-        if (spawned != spawned_) Reset(now, spawned);
+    bool Expired(Clock::time_point now, uint64_t progress) {
+        if (progress != progress_) Reset(now, progress);
         return now - last_progress_ >= std::chrono::seconds(30);
     }
 
   private:
     Clock::time_point last_progress_;
-    int spawned_ = 0;
+    uint64_t progress_ = 0;
 };
 
 struct TakeCarState {
@@ -72,6 +72,9 @@ struct TakeCarState {
     bool route_controlled = false;
     std::optional<CarPose> pose;
     std::optional<std::array<double, 3>> route_target;
+    std::optional<CarHoldPose> hold_target;
+    CarSuspension suspension;
+    std::optional<uint64_t> hold_final_update;
 };
 // Read scene-owned cars at frame hand-over, after the game's update.
 std::vector<TakeCarState> ReadTakeCarStates();

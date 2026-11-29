@@ -820,6 +820,20 @@ Director::SceneCar* Director::FindLive(const std::string& id) {
     return nullptr;
 }
 
+void Director::SceneCar::HoldAtSpawn() {
+    const CarCommand& spawn = spawner.command();
+    hold = CarHoldPose{{spawn.position[0], spawn.position[1], spawn.position[2]}, spawn.heading, spawn.pitch, spawn.roll};
+    settling_updates = 0;
+    ResetHoldSettlement();
+}
+
+void Director::SceneCar::ResetHoldSettlement() {
+    hold_clock.reset();
+    hold_last_update.reset();
+    hold_final_update.reset();
+    stable_samples = 0;
+}
+
 void Director::BeginScene() {
     scene_on_ = true;
     ambient_calls_ = 0;
@@ -855,6 +869,7 @@ Director::Applied Director::StartCar(const CarCommand& cmd) {
     auto car = std::make_unique<SceneCar>(timing_);
     car->id = cmd.id;
     car->spawner.Start(cmd);
+    if (cmd.hold) car->HoldAtSpawn();
     cars_.push_back(std::move(car));
     if (!registry_.Find(cmd.id)) registry_.Add(cmd.id, false);
     a.message = "spawning " + DescribeCarCommand(cmd);
@@ -942,6 +957,22 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
             dresser_.Dress(cmd.slot);
             a.message = "the player's car to garage slot " + std::to_string(cmd.slot);
             return a;
+        case CarVerb::kHold:
+        case CarVerb::kRelease: {
+            SceneCar* car = FindLive(cmd.id);
+            if (!car) return {false, "car " + cmd.id + " must be a spawned scene car to hold or release it"};
+            if (cmd.verb == CarVerb::kRelease) {
+                car->hold.reset();
+            } else {
+                if (!car->spawner.command().anchor.empty()) return {false, "car " + cmd.id + " needs an absolute spawn position to hold it"};
+                if (car->path.BrainStarted() || (car->path.Active() && car->path.mode() == PathMode::kBrain)) {
+                    return {false, "car " + cmd.id + " is assigned to a brain path"};
+                }
+                car->path = PathDrive(timing_);
+                if (!car->hold) car->HoldAtSpawn();
+            }
+            return {true, DescribeCarCommand(cmd)};
+        }
         case CarVerb::kPath: {
             if (IsDeferred(cmd.id)) {
                 a.ok = false;
@@ -970,6 +1001,7 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
                 a.message = "car " + cmd.id + " path " + cmd.route + ": " + why;
                 return a;
             }
+            car->hold.reset();
             a.message = DescribeCarCommand(cmd) + (car->spawner.Ready() ? "" : " (when the car is ready)");
             return a;
         }
@@ -1468,12 +1500,19 @@ uint64_t UnreadUpdates(const CarEntry* e, uint64_t frame) {
 
 void Director::PollTeleports(double clock, std::vector<TeleportDue>* out, uint64_t frame) {
     for (auto& c : cars_) {
-        if (c->ended || !c->spawner.Ready()) continue;
-        const CarEntry* e = registry_.Find(c->id);
-        const uint64_t unread = UnreadUpdates(e, frame);
-        const CarPose* pose = e && e->have_pose && unread == 0 ? &e->pose : nullptr;  // a stale pose is not where the car is
+        if (c->ended) continue;
         TeleportDue due;
-        if (!c->path.PollTeleport(clock, pose, &due.teleport, unread)) continue;
+        if (c->hold) {
+            if (!c->spawner.InWorld()) continue;
+            due.hold = c->hold;
+            due.hold_activated = c->spawner.HasEntity() && c->spawner.stage() != Spawner::Stage::kActivate;
+        } else {
+            if (!c->spawner.Ready()) continue;
+            const CarEntry* e = registry_.Find(c->id);
+            const uint64_t unread = UnreadUpdates(e, frame);
+            const CarPose* pose = e && e->have_pose && unread == 0 ? &e->pose : nullptr;
+            if (!c->path.PollTeleport(clock, pose, &due.teleport, unread)) continue;
+        }
         due.car = c->id;
         due.racer = c->spawner.racer();
         out->push_back(std::move(due));
@@ -1489,9 +1528,56 @@ void Director::ReportTeleport(const std::string& car, bool called) {
     }
 }
 
-void Director::RequireRoutePlacements() {
+bool Director::ReportHoldPlacement(const std::string& car, double clock, uint64_t update, bool called, const CarSuspension& suspension) {
+    SceneCar* c = FindLive(car);
+    if (!c || !c->hold) return false;
+    const bool consecutive = c->hold_last_update && update == *c->hold_last_update + 1;
+    if (!called || !consecutive) c->ResetHoldSettlement();
+    if (!called) return false;
+    c->hold_last_update = update;
+    c->hold_clock = clock;
+
+    if (!c->hold_final_update) {
+        constexpr unsigned kStableSuspensionSamples = 12;
+        constexpr double kSuspensionToleranceM = 0.00015;
+        const auto& heights = suspension.wheel_y;
+        const auto readable = std::count_if(heights.begin(), heights.end(), [](const auto& height) {
+            return height && std::isfinite(*height);
+        });
+        if (!consecutive || !suspension.contacts || !suspension.wheel_count || readable != suspension.wheel_count) {
+            c->stable_samples = 0;
+            return false;
+        }
+        // While a take holds scene time the physics step can be as short as 0.1 ms.
+        // Allow progress for up to 0.6 seconds at that step, then let a stalled hold time out.
+        constexpr unsigned kMaxSettlingUpdates = 6000;
+        if (c->settling_updates < kMaxSettlingUpdates) {
+            ++c->settling_updates;
+            ++suspension_progress_;
+        }
+        bool stable = c->stable_samples > 0 && suspension.contacts == c->suspension_anchor.contacts;
+        for (size_t i = 0; stable && i < heights.size(); ++i) {
+            const auto& anchor = c->suspension_anchor.wheel_y[i];
+            stable = heights[i].has_value() == anchor.has_value() &&
+                     (!heights[i] || std::fabs(*heights[i] - *anchor) <= kSuspensionToleranceM);
+        }
+        if (!stable) {
+            c->suspension_anchor = suspension;
+            c->stable_samples = 0;
+        }
+        if (++c->stable_samples == kStableSuspensionSamples) {
+            c->hold_final_update = update;
+            events_.push_back({false, "car " + car + " hold finalized at update " + std::to_string(update)});
+        }
+    }
+    return c->hold_final_update.has_value();
+}
+
+void Director::RequirePlacements() {
     for (const auto& c : cars_) {
-        if (!c->ended) c->path.RequirePlacement();
+        if (c->ended) continue;
+        c->path.RequirePlacement();
+        c->hold_clock.reset();
     }
 }
 
@@ -1509,6 +1595,10 @@ bool Director::CarsSettled(std::optional<double> take_clock, std::string* waitin
         if (c->ended) continue;
         if (!c->spawner.ok()) return wait("car " + c->id + " failed to spawn: " + c->spawner.failure());
         if (!c->spawner.Ready()) return wait("car " + c->id + " has not had its final placement");
+        if (c->hold && (!c->hold_clock || (take_clock && c->hold_clock != take_clock))) {
+            return wait("car " + c->id + " has not had its hold placement for the current scene time");
+        }
+        if (c->hold && !c->hold_final_update) return wait("car " + c->id + " is settling its held suspension");
         if (take_clock && !c->path.PlacementReady(*take_clock)) return wait("car " + c->id + " has not had its route placement for the current scene time");
         if (!have_pose(c->id)) return wait("car " + c->id + " is not ready (its pose is not readable yet)");
     }
@@ -1525,9 +1615,13 @@ Director::Placement Director::PlacementOf(const std::string& id, double clock) {
     Placement result;
     if (const SceneCar* c = FindLive(id)) {
         result.spawn_complete = c->spawner.Ready();
-        if (c->spawner.HasEntity()) result.racer = c->spawner.racer();
+        if (c->spawner.HasEntity() || (c->hold && c->spawner.InWorld())) result.racer = c->spawner.racer();
         result.route_placement = c->path.PlacementAt(clock);
         result.route_controlled = c->path.Active() || result.route_placement != nullptr;
+        if (c->hold) {
+            result.hold = &*c->hold;
+            result.hold_final_update = c->hold_final_update;
+        }
     } else if (const AmbientEntry* a = FindLiveAmbient(id); a && a->car.Placed()) {
         result.spawn_complete = true;
         result.layout_id = a->car.layout_id();

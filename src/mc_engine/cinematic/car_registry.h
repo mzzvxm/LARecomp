@@ -10,7 +10,9 @@
 // and Racer_GetMatrixC read the same words). The car's forward is the negative of the third row.
 //
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +27,19 @@ struct CarPose {
     double heading = 0.0;  // degrees in [0, 360), the scene's heading convention: 0 along +Z, 90 along +X
 };
 
+struct CarHoldPose {
+    double position[3] = {};
+    double heading = 0.0;
+    double pitch = 0.0;
+    double roll = 0.0;
+};
+
+struct CarSuspension {
+    std::array<std::optional<double>, 4> wheel_y;  // tyre centre height relative to the body
+    std::optional<unsigned> contacts;              // one bit per physics wheel
+    unsigned wheel_count = 0;
+};
+
 // `m` = right, up, back, position as 4 floats each. The w words (m[3], m[7], m[11], m[15]) are IGNORED, whatever they hold: the game
 // does not keep them. Racer_Teleport's wrapper (sub_822AF0F8) copies only x, y, z of the position it is given to its own frame and
 // sub_822AB838 then loads the whole 16 bytes from there, so the position row's w word is whatever was on the stack, which may well
@@ -37,6 +52,7 @@ bool PoseFromMatrix(const float m[16], CarPose* out);
 // 90 along +X) on level ground: where a car that is not made yet will be, for a camera that is attached to it (cars.cpp CarMatrixById). PoseFromMatrix reads the heading
 // and the position back.
 void MatrixAtScenePlace(const double pos[3], double heading_deg, float out[16]);
+void MatrixAtHoldPose(const CarHoldPose& pose, float out[16]);
 
 // For the log: why `m` is not a car's matrix, or "" when PoseFromMatrix takes it ("word 13 (position y) is not finite (nan)",
 // "the back row is 0.00 long").

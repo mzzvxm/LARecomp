@@ -52,7 +52,8 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | `label "text" [side s] [fade s] [for s]`, `mark <name>` | data for a compositor / an alignment point in the logs |
 | `split <x>\|<a>..<b> over <s>\|off` | the before/after split of the renderer |
 | `hud off\|on\|<alpha>`, `hud fade over <s> to <x>` | the game's own UI |
-| `car <id> spawn <model>\|profile <N> at <place> [heading <deg>] [paint <n>]` | a car; `profile N` = garage slot N, dressed as the owner left it; `ambient <model>` = a real traffic car that stands still; `near <car> <right,up,forward>` instead of `at` |
+| `car <id> spawn <model>\|profile <N> at <place> [heading <deg>] [paint <n>] [hold [pitch <deg>] [roll <deg>]]` | a car; `profile N` = garage slot N, dressed as the owner left it; `ambient <model>` = a real traffic car that stands still; `near <car> <right,up,forward>` instead of `at` for cars without a hold |
+| `car <id> hold`, `car <id> release` | return a spawned car to its authored spawn pose and hold it there, or let physics take over |
 | `car <id> path <route> [speed 12\|x1.5] [mode kinematic\|brain]`, `stop`, `delete`, `car player profile N`, `car player at <place>` | a route (kinematic = put on the route every update: exact; brain = the game's AI drives: not exact); the id is what `car:<id>` names |
 | `cam <T> <keys>`, `cut <T>` | the camera (next section); `cut` = no interpolation across T, the renderer's histories restart |
 | `capture fps <n> [name x] [sink none\|ffmpeg\|png\|raw] [statelog on]`, `capture off` | a take |
@@ -83,6 +84,28 @@ World metres: x east, y up, z south. A **heading/yaw** is degrees: 0 faces +Z (s
 
 `st query spots [--near spot:hw-lot --r 80]` lists them (from the files, or `--live` from the game: a running game knows the spots of the scene it has loaded, so with no scene the answer is empty and says so in `note`: load a scene first). To add one: put a line in the scene folder's `spots.txt` (name, x y z heading, a one-line note with where the numbers came
 from). Heights are the height a car stands at on the road there.
+
+Use `hold` on a spawn to keep the car at its authored position and heading.
+Set the height for the model and road surface at that spot. The placement
+uses the written Y without snapping to the road. Pitch and roll default to
+zero. Positive pitch raises the nose (-89° to 89°), and positive roll lowers
+the right side (-180° to 180°).
+
+```text
+at 0 car p1 spawn vp_aud_r8_08 at spot:hw-street heading spot:hw-street hold pitch 2 roll -1
+at 4 car p1 release
+at 6 car p1 hold
+```
+
+A path key ends the hold when the route starts. A later `hold` key returns the
+car to the absolute pose from its spawn, including any authored tilt. Use
+`at` to author a spawn for holding. The hold applies to spawned scene cars
+up to the point where a brain path takes control.
+
+The car starts using its authored tilt as soon as it has a physics body. The game updates
+the suspension at that pose until the wheel heights and road contacts are
+stable. The wheels may adjust briefly in preview. A take waits for the hold
+to finish settling.
 
 ## Roads, lights, routes: ask, don't guess
 

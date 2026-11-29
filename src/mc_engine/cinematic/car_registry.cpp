@@ -72,6 +72,21 @@ void MatrixAtScenePlace(const double pos[3], double heading_deg, float out[16]) 
     out[15] = 1.0f;
 }
 
+void MatrixAtHoldPose(const CarHoldPose& pose, float out[16]) {
+    MatrixAtScenePlace(pose.position, pose.heading, out);
+    constexpr double kRad = 3.14159265358979323846 / 180.0;
+    const double sp = std::sin(pose.pitch * kRad), cp = std::cos(pose.pitch * kRad);
+    const double sr = std::sin(pose.roll * kRad), cr = std::cos(pose.roll * kRad);
+    // Pitch lifts the nose. Roll lowers the right side around the pitched nose axis.
+    for (int i = 0; i < 3; ++i) {
+        const double right = out[i], up = out[4 + i], back = out[8 + i];
+        const double pitched_up = cp * up + sp * back;
+        out[i] = static_cast<float>(cr * right - sr * pitched_up);
+        out[4 + i] = static_cast<float>(sr * right + cr * pitched_up);
+        out[8 + i] = static_cast<float>(cp * back - sp * up);
+    }
+}
+
 CarEntry* CarRegistry::Add(const std::string& id, bool is_player) {
     if (Find(id)) return nullptr;
     CarEntry e;

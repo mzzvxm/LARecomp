@@ -69,10 +69,19 @@ The take's `state.csv` records `scenery_t` in seconds for each frame. It is the 
 `spawn_complete` is 1 after the spawner verifies its final placement, or
 after an ambient car's layout item is placed. `route_controlled` is 1 while
 a route is active or a terminal placement applies at the current route clock.
-The game pose (`x,y,z` in metres and `heading` in scene degrees) is read after
-the update. An unreadable pose leaves those fields empty. `target_x,target_y,target_z`
+The game pose (`x,y,z` in metres and `heading,pitch,roll` in scene degrees) is
+read after the update. An unreadable pose leaves those fields empty. `target_x,target_y,target_z`
 record the last kinematic placement issued for the current route clock. They
 are empty when there is no such placement, including on brain routes.
+`held` is 1 while a hold is active. `hold_x,hold_y,hold_z` in metres and
+`hold_heading,hold_pitch,hold_roll` in degrees give its authored target.
+Those fields are empty while the car is free. A take waits for stable
+suspension and a successful hold placement at its start time.
+`hold_final_update` records the Director car update when the hold froze its
+suspension. It is empty while the car is settling or free.
+`wheel_y0` through `wheel_y3` give the tyre centre heights in metres in the
+car's frame. `wheel_contacts` is a bit mask with one bit per physics wheel
+in contact with the ground. Unreadable wheel data leaves the relevant fields empty.
 
 ## Reflection hit IDs
 

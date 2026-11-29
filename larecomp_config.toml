@@ -26345,6 +26345,14 @@ name = "Patch_DeltaTime"
 registers = ["r24"]
 after_instruction = true
 
+# Skip the opponent physics step for a scene car placed at its hold pose
+# this update. r3 is the opponent racer. The model still updates for drawing.
+[[midasm_hook]]
+address = 0x822C2608
+name = "MCLASkipHeldCarPhysics"
+registers = ["r3"]
+jump_address_on_true = 0x822C260C
+
 # Guest GPU interrupt probe (diagnostic, timing-log only).
 #
 # sub_82411478 is the callback the runtime hands to SetInterruptCallback, so it

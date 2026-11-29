@@ -105,7 +105,7 @@ void StartTakePass(TakeJob& j) {
     }
     j.phase = TakePhase::kWaitReady;
     j.since = internal::TickCount();
-    j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarSpawnCount());
+    j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarPlacementProgress());
     j.finished_seen = CaptureGetStatus().finished;
     j.last_progress = 0;
     j.settle = {};
@@ -436,7 +436,7 @@ void TickCaptureHandlers() {
     const SceneTransport tr = GetSceneTransport();
     // SceneSeekTo pins the validated 'from' double and SceneClock::SetTime stores it directly while held.
     const bool at_start = tr.t == j.from;
-    if ((j.phase == TakePhase::kWaitReady || j.phase == TakePhase::kSeeking) && j.car_wait.Expired(TakeCarWait::Clock::now(), SceneCarSpawnCount())) {
+    if ((j.phase == TakePhase::kWaitReady || j.phase == TakePhase::kSeeking) && j.car_wait.Expired(TakeCarWait::Clock::now(), SceneCarPlacementProgress())) {
         std::string why;
         if (j.phase == TakePhase::kSeeking && !at_start) return FailTakeJob("timed out waiting for the take's start time");
         if (!SceneCarsReadyForTake(&why)) return FailTakeJob("timed out waiting for scene cars: " + why);
@@ -452,7 +452,7 @@ void TickCaptureHandlers() {
                 SceneSeekTo(j.from);
                 PrepareSceneCarsForTake(j.from);
                 j.since = TickCount();
-                j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarSpawnCount());
+                j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarPlacementProgress());
                 j.settle = {};
                 j.phase = TakePhase::kSeeking;
             } else {
