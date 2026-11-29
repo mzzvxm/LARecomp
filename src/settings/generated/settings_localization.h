@@ -42,8 +42,9 @@ class LocalizationSettings final : public rex::SettingOwner {
 
 };
 
-inline LocalizationSettings& g_localization = larecomp::Leak<LocalizationSettings>();
+inline larecomp::StaticImmortal<LocalizationSettings> g_localization_storage;
+inline constexpr LocalizationSettings& g_localization = g_localization_storage.value;
 
-inline auto& language = g_localization.language;
+constinit inline auto& language = g_localization.language;
 
 }  // namespace larecomp::settings

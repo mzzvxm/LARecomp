@@ -24,8 +24,9 @@ class CarbonSettings final : public rex::SettingOwner {
 
 };
 
-inline CarbonSettings& g_carbon = larecomp::Leak<CarbonSettings>();
+inline larecomp::StaticImmortal<CarbonSettings> g_carbon_storage;
+inline constexpr CarbonSettings& g_carbon = g_carbon_storage.value;
 
-inline auto& carbon_menu_diag = g_carbon.carbon_menu_diag;
+constinit inline auto& carbon_menu_diag = g_carbon.carbon_menu_diag;
 
 }  // namespace larecomp::settings

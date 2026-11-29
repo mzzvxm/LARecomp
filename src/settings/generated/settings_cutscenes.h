@@ -115,21 +115,22 @@ class CutscenesSettings final : public rex::SettingOwner {
 
 };
 
-inline CutscenesSettings& g_cutscenes = larecomp::Leak<CutscenesSettings>();
+inline larecomp::StaticImmortal<CutscenesSettings> g_cutscenes_storage;
+inline constexpr CutscenesSettings& g_cutscenes = g_cutscenes_storage.value;
 
-inline auto& cutscene_bind_coordsys = g_cutscenes.cutscene_bind_coordsys;
-inline auto& cutscene_debug = g_cutscenes.cutscene_debug;
-inline auto& cutscene_force_camera = g_cutscenes.cutscene_force_camera;
-inline auto& cutscene_force_events = g_cutscenes.cutscene_force_events;
-inline auto& cutscene_keep_movies = g_cutscenes.cutscene_keep_movies;
-inline auto& cutscene_menu_autoclose = g_cutscenes.cutscene_menu_autoclose;
-inline auto& cutscene_pad_racers = g_cutscenes.cutscene_pad_racers;
-inline auto& cutscene_play_now = g_cutscenes.cutscene_play_now;
-inline auto& cutscene_probe_log = g_cutscenes.cutscene_probe_log;
-inline auto& cutscene_replay = g_cutscenes.cutscene_replay;
-inline auto& cutscene_run_script = g_cutscenes.cutscene_run_script;
-inline auto& cutscene_setup = g_cutscenes.cutscene_setup;
-inline auto& cutscene_skip_uses_teardown = g_cutscenes.cutscene_skip_uses_teardown;
-inline auto& cutscene_stop = g_cutscenes.cutscene_stop;
+constinit inline auto& cutscene_bind_coordsys = g_cutscenes.cutscene_bind_coordsys;
+constinit inline auto& cutscene_debug = g_cutscenes.cutscene_debug;
+constinit inline auto& cutscene_force_camera = g_cutscenes.cutscene_force_camera;
+constinit inline auto& cutscene_force_events = g_cutscenes.cutscene_force_events;
+constinit inline auto& cutscene_keep_movies = g_cutscenes.cutscene_keep_movies;
+constinit inline auto& cutscene_menu_autoclose = g_cutscenes.cutscene_menu_autoclose;
+constinit inline auto& cutscene_pad_racers = g_cutscenes.cutscene_pad_racers;
+constinit inline auto& cutscene_play_now = g_cutscenes.cutscene_play_now;
+constinit inline auto& cutscene_probe_log = g_cutscenes.cutscene_probe_log;
+constinit inline auto& cutscene_replay = g_cutscenes.cutscene_replay;
+constinit inline auto& cutscene_run_script = g_cutscenes.cutscene_run_script;
+constinit inline auto& cutscene_setup = g_cutscenes.cutscene_setup;
+constinit inline auto& cutscene_skip_uses_teardown = g_cutscenes.cutscene_skip_uses_teardown;
+constinit inline auto& cutscene_stop = g_cutscenes.cutscene_stop;
 
 }  // namespace larecomp::settings

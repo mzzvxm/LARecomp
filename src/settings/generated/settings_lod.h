@@ -29,9 +29,10 @@ class LODSettings final : public rex::SettingOwner {
 
 };
 
-inline LODSettings& g_lod = larecomp::Leak<LODSettings>();
+inline larecomp::StaticImmortal<LODSettings> g_lod_storage;
+inline constexpr LODSettings& g_lod = g_lod_storage.value;
 
-inline auto& lod_city_scale = g_lod.lod_city_scale;
-inline auto& lod_traffic_scale = g_lod.lod_traffic_scale;
+constinit inline auto& lod_city_scale = g_lod.lod_city_scale;
+constinit inline auto& lod_traffic_scale = g_lod.lod_traffic_scale;
 
 }  // namespace larecomp::settings

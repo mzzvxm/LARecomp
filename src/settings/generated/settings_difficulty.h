@@ -118,18 +118,19 @@ class DifficultySettings final : public rex::SettingOwner {
 
 };
 
-inline DifficultySettings& g_difficulty = larecomp::Leak<DifficultySettings>();
+inline larecomp::StaticImmortal<DifficultySettings> g_difficulty_storage;
+inline constexpr DifficultySettings& g_difficulty = g_difficulty_storage.value;
 
-inline auto& ai_difficulty = g_difficulty.ai_difficulty;
-inline auto& difficulty_preset = g_difficulty.difficulty_preset;
-inline auto& rubberband_catchup_scale = g_difficulty.rubberband_catchup_scale;
-inline auto& rubberband_distance_scale = g_difficulty.rubberband_distance_scale;
-inline auto& rubberband_dump = g_difficulty.rubberband_dump;
-inline auto& rubberband_holdback_scale = g_difficulty.rubberband_holdback_scale;
-inline auto& rubberband_level = g_difficulty.rubberband_level;
-inline auto& rubberband_nitro_behind_scale = g_difficulty.rubberband_nitro_behind_scale;
-inline auto& rubberband_nitro_finish_scale = g_difficulty.rubberband_nitro_finish_scale;
-inline auto& rubberband_nitro_start_dist = g_difficulty.rubberband_nitro_start_dist;
-inline auto& rubberband_shortcut_scale = g_difficulty.rubberband_shortcut_scale;
+constinit inline auto& ai_difficulty = g_difficulty.ai_difficulty;
+constinit inline auto& difficulty_preset = g_difficulty.difficulty_preset;
+constinit inline auto& rubberband_catchup_scale = g_difficulty.rubberband_catchup_scale;
+constinit inline auto& rubberband_distance_scale = g_difficulty.rubberband_distance_scale;
+constinit inline auto& rubberband_dump = g_difficulty.rubberband_dump;
+constinit inline auto& rubberband_holdback_scale = g_difficulty.rubberband_holdback_scale;
+constinit inline auto& rubberband_level = g_difficulty.rubberband_level;
+constinit inline auto& rubberband_nitro_behind_scale = g_difficulty.rubberband_nitro_behind_scale;
+constinit inline auto& rubberband_nitro_finish_scale = g_difficulty.rubberband_nitro_finish_scale;
+constinit inline auto& rubberband_nitro_start_dist = g_difficulty.rubberband_nitro_start_dist;
+constinit inline auto& rubberband_shortcut_scale = g_difficulty.rubberband_shortcut_scale;
 
 }  // namespace larecomp::settings

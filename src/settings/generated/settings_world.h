@@ -73,23 +73,24 @@ class WorldSettings final : public rex::SettingOwner {
 
 };
 
-inline WorldSettings& g_world = larecomp::Leak<WorldSettings>();
+inline larecomp::StaticImmortal<WorldSettings> g_world_storage;
+inline constexpr WorldSettings& g_world = g_world_storage.value;
 
-inline auto& mod_breakable_speed_scale = g_world.mod_breakable_speed_scale;
-inline auto& mod_breakables = g_world.mod_breakables;
-inline auto& mod_glow_intensity = g_world.mod_glow_intensity;
-inline auto& mod_glow_size = g_world.mod_glow_size;
-inline auto& mod_glows = g_world.mod_glows;
-inline auto& mod_glows_max = g_world.mod_glows_max;
-inline auto& mod_light_intensity = g_world.mod_light_intensity;
-inline auto& mod_lights = g_world.mod_lights;
-inline auto& start_garage = g_world.start_garage;
-inline auto& start_garage_last = g_world.start_garage_last;
-inline auto& time_of_day = g_world.time_of_day;
-inline auto& time_of_day_hold = g_world.time_of_day_hold;
-inline auto& time_of_day_realtime = g_world.time_of_day_realtime;
-inline auto& time_of_day_speed = g_world.time_of_day_speed;
-inline auto& warp_spot = g_world.warp_spot;
-inline auto& weather = g_world.weather;
+constinit inline auto& mod_breakable_speed_scale = g_world.mod_breakable_speed_scale;
+constinit inline auto& mod_breakables = g_world.mod_breakables;
+constinit inline auto& mod_glow_intensity = g_world.mod_glow_intensity;
+constinit inline auto& mod_glow_size = g_world.mod_glow_size;
+constinit inline auto& mod_glows = g_world.mod_glows;
+constinit inline auto& mod_glows_max = g_world.mod_glows_max;
+constinit inline auto& mod_light_intensity = g_world.mod_light_intensity;
+constinit inline auto& mod_lights = g_world.mod_lights;
+constinit inline auto& start_garage = g_world.start_garage;
+constinit inline auto& start_garage_last = g_world.start_garage_last;
+constinit inline auto& time_of_day = g_world.time_of_day;
+constinit inline auto& time_of_day_hold = g_world.time_of_day_hold;
+constinit inline auto& time_of_day_realtime = g_world.time_of_day_realtime;
+constinit inline auto& time_of_day_speed = g_world.time_of_day_speed;
+constinit inline auto& warp_spot = g_world.warp_spot;
+constinit inline auto& weather = g_world.weather;
 
 }  // namespace larecomp::settings

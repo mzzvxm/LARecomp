@@ -30,11 +30,12 @@ class InputExtraButtonsSettings final : public rex::SettingOwner {
 
 };
 
-inline InputExtraButtonsSettings& g_input_extra_buttons = larecomp::Leak<InputExtraButtonsSettings>();
+inline larecomp::StaticImmortal<InputExtraButtonsSettings> g_input_extra_buttons_storage;
+inline constexpr InputExtraButtonsSettings& g_input_extra_buttons = g_input_extra_buttons_storage.value;
 
-inline auto& extra_button_l4 = g_input_extra_buttons.extra_button_l4;
-inline auto& extra_button_l5 = g_input_extra_buttons.extra_button_l5;
-inline auto& extra_button_r4 = g_input_extra_buttons.extra_button_r4;
-inline auto& extra_button_r5 = g_input_extra_buttons.extra_button_r5;
+constinit inline auto& extra_button_l4 = g_input_extra_buttons.extra_button_l4;
+constinit inline auto& extra_button_l5 = g_input_extra_buttons.extra_button_l5;
+constinit inline auto& extra_button_r4 = g_input_extra_buttons.extra_button_r4;
+constinit inline auto& extra_button_r5 = g_input_extra_buttons.extra_button_r5;
 
 }  // namespace larecomp::settings

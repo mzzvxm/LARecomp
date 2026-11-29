@@ -25,11 +25,12 @@ class SystemStringReplacementSettings final : public rex::SettingOwner {
 
 };
 
-inline SystemStringReplacementSettings& g_system_string_replacement = larecomp::Leak<SystemStringReplacementSettings>();
+inline larecomp::StaticImmortal<SystemStringReplacementSettings> g_system_string_replacement_storage;
+inline constexpr SystemStringReplacementSettings& g_system_string_replacement = g_system_string_replacement_storage.value;
 
-inline auto& string_dump_enabled = g_system_string_replacement.string_dump_enabled;
-inline auto& string_folder = g_system_string_replacement.string_folder;
-inline auto& string_language = g_system_string_replacement.string_language;
-inline auto& string_replace_enabled = g_system_string_replacement.string_replace_enabled;
+constinit inline auto& string_dump_enabled = g_system_string_replacement.string_dump_enabled;
+constinit inline auto& string_folder = g_system_string_replacement.string_folder;
+constinit inline auto& string_language = g_system_string_replacement.string_language;
+constinit inline auto& string_replace_enabled = g_system_string_replacement.string_replace_enabled;
 
 }  // namespace larecomp::settings

@@ -80,31 +80,32 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
 
 };
 
-inline InputKeyboardDrivingSettings& g_input_keyboard_driving = larecomp::Leak<InputKeyboardDrivingSettings>();
+inline larecomp::StaticImmortal<InputKeyboardDrivingSettings> g_input_keyboard_driving_storage;
+inline constexpr InputKeyboardDrivingSettings& g_input_keyboard_driving = g_input_keyboard_driving_storage.value;
 
-inline auto& kb_drive_brake = g_input_keyboard_driving.kb_drive_brake;
-inline auto& kb_drive_camera = g_input_keyboard_driving.kb_drive_camera;
-inline auto& kb_drive_camera_keys = g_input_keyboard_driving.kb_drive_camera_keys;
-inline auto& kb_drive_camera_views = g_input_keyboard_driving.kb_drive_camera_views;
-inline auto& kb_drive_gas = g_input_keyboard_driving.kb_drive_gas;
-inline auto& kb_drive_handbrake = g_input_keyboard_driving.kb_drive_handbrake;
-inline auto& kb_drive_headlights = g_input_keyboard_driving.kb_drive_headlights;
-inline auto& kb_drive_horn = g_input_keyboard_driving.kb_drive_horn;
-inline auto& kb_drive_lookback = g_input_keyboard_driving.kb_drive_lookback;
-inline auto& kb_drive_map = g_input_keyboard_driving.kb_drive_map;
-inline auto& kb_drive_nitro = g_input_keyboard_driving.kb_drive_nitro;
-inline auto& kb_drive_pause = g_input_keyboard_driving.kb_drive_pause;
-inline auto& kb_drive_popup_back = g_input_keyboard_driving.kb_drive_popup_back;
-inline auto& kb_drive_popup_select = g_input_keyboard_driving.kb_drive_popup_select;
-inline auto& kb_drive_shift_down = g_input_keyboard_driving.kb_drive_shift_down;
-inline auto& kb_drive_shift_up = g_input_keyboard_driving.kb_drive_shift_up;
-inline auto& kb_drive_steer_left = g_input_keyboard_driving.kb_drive_steer_left;
-inline auto& kb_drive_steer_right = g_input_keyboard_driving.kb_drive_steer_right;
-inline auto& kb_drive_talk = g_input_keyboard_driving.kb_drive_talk;
-inline auto& kb_drive_weight = g_input_keyboard_driving.kb_drive_weight;
-inline auto& kb_steer_log = g_input_keyboard_driving.kb_steer_log;
-inline auto& kb_steer_ramp = g_input_keyboard_driving.kb_steer_ramp;
-inline auto& kb_steer_return = g_input_keyboard_driving.kb_steer_return;
-inline auto& kb_steer_rise = g_input_keyboard_driving.kb_steer_rise;
+constinit inline auto& kb_drive_brake = g_input_keyboard_driving.kb_drive_brake;
+constinit inline auto& kb_drive_camera = g_input_keyboard_driving.kb_drive_camera;
+constinit inline auto& kb_drive_camera_keys = g_input_keyboard_driving.kb_drive_camera_keys;
+constinit inline auto& kb_drive_camera_views = g_input_keyboard_driving.kb_drive_camera_views;
+constinit inline auto& kb_drive_gas = g_input_keyboard_driving.kb_drive_gas;
+constinit inline auto& kb_drive_handbrake = g_input_keyboard_driving.kb_drive_handbrake;
+constinit inline auto& kb_drive_headlights = g_input_keyboard_driving.kb_drive_headlights;
+constinit inline auto& kb_drive_horn = g_input_keyboard_driving.kb_drive_horn;
+constinit inline auto& kb_drive_lookback = g_input_keyboard_driving.kb_drive_lookback;
+constinit inline auto& kb_drive_map = g_input_keyboard_driving.kb_drive_map;
+constinit inline auto& kb_drive_nitro = g_input_keyboard_driving.kb_drive_nitro;
+constinit inline auto& kb_drive_pause = g_input_keyboard_driving.kb_drive_pause;
+constinit inline auto& kb_drive_popup_back = g_input_keyboard_driving.kb_drive_popup_back;
+constinit inline auto& kb_drive_popup_select = g_input_keyboard_driving.kb_drive_popup_select;
+constinit inline auto& kb_drive_shift_down = g_input_keyboard_driving.kb_drive_shift_down;
+constinit inline auto& kb_drive_shift_up = g_input_keyboard_driving.kb_drive_shift_up;
+constinit inline auto& kb_drive_steer_left = g_input_keyboard_driving.kb_drive_steer_left;
+constinit inline auto& kb_drive_steer_right = g_input_keyboard_driving.kb_drive_steer_right;
+constinit inline auto& kb_drive_talk = g_input_keyboard_driving.kb_drive_talk;
+constinit inline auto& kb_drive_weight = g_input_keyboard_driving.kb_drive_weight;
+constinit inline auto& kb_steer_log = g_input_keyboard_driving.kb_steer_log;
+constinit inline auto& kb_steer_ramp = g_input_keyboard_driving.kb_steer_ramp;
+constinit inline auto& kb_steer_return = g_input_keyboard_driving.kb_steer_return;
+constinit inline auto& kb_steer_rise = g_input_keyboard_driving.kb_steer_rise;
 
 }  // namespace larecomp::settings

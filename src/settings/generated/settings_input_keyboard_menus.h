@@ -52,21 +52,22 @@ class InputKeyboardMenusSettings final : public rex::SettingOwner {
 
 };
 
-inline InputKeyboardMenusSettings& g_input_keyboard_menus = larecomp::Leak<InputKeyboardMenusSettings>();
+inline larecomp::StaticImmortal<InputKeyboardMenusSettings> g_input_keyboard_menus_storage;
+inline constexpr InputKeyboardMenusSettings& g_input_keyboard_menus = g_input_keyboard_menus_storage.value;
 
-inline auto& kb_ui_accept = g_input_keyboard_menus.kb_ui_accept;
-inline auto& kb_ui_back = g_input_keyboard_menus.kb_ui_back;
-inline auto& kb_ui_down = g_input_keyboard_menus.kb_ui_down;
-inline auto& kb_ui_lb = g_input_keyboard_menus.kb_ui_lb;
-inline auto& kb_ui_left = g_input_keyboard_menus.kb_ui_left;
-inline auto& kb_ui_lt = g_input_keyboard_menus.kb_ui_lt;
-inline auto& kb_ui_rb = g_input_keyboard_menus.kb_ui_rb;
-inline auto& kb_ui_right = g_input_keyboard_menus.kb_ui_right;
-inline auto& kb_ui_rt = g_input_keyboard_menus.kb_ui_rt;
-inline auto& kb_ui_select = g_input_keyboard_menus.kb_ui_select;
-inline auto& kb_ui_start = g_input_keyboard_menus.kb_ui_start;
-inline auto& kb_ui_up = g_input_keyboard_menus.kb_ui_up;
-inline auto& kb_ui_x = g_input_keyboard_menus.kb_ui_x;
-inline auto& kb_ui_y = g_input_keyboard_menus.kb_ui_y;
+constinit inline auto& kb_ui_accept = g_input_keyboard_menus.kb_ui_accept;
+constinit inline auto& kb_ui_back = g_input_keyboard_menus.kb_ui_back;
+constinit inline auto& kb_ui_down = g_input_keyboard_menus.kb_ui_down;
+constinit inline auto& kb_ui_lb = g_input_keyboard_menus.kb_ui_lb;
+constinit inline auto& kb_ui_left = g_input_keyboard_menus.kb_ui_left;
+constinit inline auto& kb_ui_lt = g_input_keyboard_menus.kb_ui_lt;
+constinit inline auto& kb_ui_rb = g_input_keyboard_menus.kb_ui_rb;
+constinit inline auto& kb_ui_right = g_input_keyboard_menus.kb_ui_right;
+constinit inline auto& kb_ui_rt = g_input_keyboard_menus.kb_ui_rt;
+constinit inline auto& kb_ui_select = g_input_keyboard_menus.kb_ui_select;
+constinit inline auto& kb_ui_start = g_input_keyboard_menus.kb_ui_start;
+constinit inline auto& kb_ui_up = g_input_keyboard_menus.kb_ui_up;
+constinit inline auto& kb_ui_x = g_input_keyboard_menus.kb_ui_x;
+constinit inline auto& kb_ui_y = g_input_keyboard_menus.kb_ui_y;
 
 }  // namespace larecomp::settings

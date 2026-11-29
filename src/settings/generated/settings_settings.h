@@ -19,8 +19,9 @@ class SettingsSettings final : public rex::SettingOwner {
 
 };
 
-inline SettingsSettings& g_settings = larecomp::Leak<SettingsSettings>();
+inline larecomp::StaticImmortal<SettingsSettings> g_settings_storage;
+inline constexpr SettingsSettings& g_settings = g_settings_storage.value;
 
-inline auto& show_test_movie = g_settings.show_test_movie;
+constinit inline auto& show_test_movie = g_settings.show_test_movie;
 
 }  // namespace larecomp::settings

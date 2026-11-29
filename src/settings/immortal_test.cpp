@@ -66,6 +66,34 @@ constexpr int kWatchdog = 99;      // the child ran out of time (a bug in the te
 #endif
 }
 
+// A settings owner can require runtime construction while its member references
+// still bind before any startup initializer runs.
+struct SettingsProbe {
+  int first;
+  int second;
+
+  SettingsProbe() : first(11), second(17) {}
+  ~SettingsProbe() {
+    std::puts("FAIL: the static settings owner was destroyed");
+    std::fflush(stdout);
+    EndNow(kMetDestroyed);
+  }
+};
+
+inline larecomp::StaticImmortal<SettingsProbe> g_settings_storage;
+inline constexpr SettingsProbe& g_settings = g_settings_storage.value;
+constinit inline auto& g_first = g_settings.first;
+constinit inline auto& g_second = g_settings.second;
+
+void CheckStaticImmortal() {
+  CHECK(&g_first == &g_settings.first);
+  CHECK(&g_second == &g_settings.second);
+  CHECK(g_first == 11);
+  CHECK(g_second == 17);
+  g_second = 23;
+  CHECK(g_settings.second == 23);
+}
+
 // larecomp::settings::State in miniature.
 struct Table {
   std::mutex mutex;
@@ -170,6 +198,7 @@ int main(int argc, char** argv) {
   if (argc >= 2 && std::strcmp(argv[1], "immortal") == 0) return RunChild(true);
 
   CheckImmortalAlone();
+  CheckStaticImmortal();
   const int plain = Spawn(argv[0], "plain");
   const int immortal = Spawn(argv[0], "immortal");
   std::printf("child statuses: plain %d, immortal %d\n", plain, immortal);

@@ -97,20 +97,21 @@ class UISettings final : public rex::SettingOwner {
 
 };
 
-inline UISettings& g_ui = larecomp::Leak<UISettings>();
+inline larecomp::StaticImmortal<UISettings> g_ui_storage;
+inline constexpr UISettings& g_ui = g_ui_storage.value;
 
-inline auto& button_prompts = g_ui.button_prompts;
-inline auto& prompts_live = g_ui.prompts_live;
-inline auto& ui_advance_on_input = g_ui.ui_advance_on_input;
-inline auto& ui_color_buttons = g_ui.ui_color_buttons;
-inline auto& ui_countdown_fix = g_ui.ui_countdown_fix;
-inline auto& ui_input_repeat_30hz = g_ui.ui_input_repeat_30hz;
-inline auto& ui_interpolate = g_ui.ui_interpolate;
-inline auto& ui_interpolate_camera = g_ui.ui_interpolate_camera;
-inline auto& ui_movie_pacing = g_ui.ui_movie_pacing;
-inline auto& ui_theme_accent = g_ui.ui_theme_accent;
-inline auto& ui_theme_frame = g_ui.ui_theme_frame;
-inline auto& ui_theme_skip_movies = g_ui.ui_theme_skip_movies;
-inline auto& ui_theme_title = g_ui.ui_theme_title;
+constinit inline auto& button_prompts = g_ui.button_prompts;
+constinit inline auto& prompts_live = g_ui.prompts_live;
+constinit inline auto& ui_advance_on_input = g_ui.ui_advance_on_input;
+constinit inline auto& ui_color_buttons = g_ui.ui_color_buttons;
+constinit inline auto& ui_countdown_fix = g_ui.ui_countdown_fix;
+constinit inline auto& ui_input_repeat_30hz = g_ui.ui_input_repeat_30hz;
+constinit inline auto& ui_interpolate = g_ui.ui_interpolate;
+constinit inline auto& ui_interpolate_camera = g_ui.ui_interpolate_camera;
+constinit inline auto& ui_movie_pacing = g_ui.ui_movie_pacing;
+constinit inline auto& ui_theme_accent = g_ui.ui_theme_accent;
+constinit inline auto& ui_theme_frame = g_ui.ui_theme_frame;
+constinit inline auto& ui_theme_skip_movies = g_ui.ui_theme_skip_movies;
+constinit inline auto& ui_theme_title = g_ui.ui_theme_title;
 
 }  // namespace larecomp::settings

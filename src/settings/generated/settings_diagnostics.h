@@ -73,22 +73,23 @@ class DiagnosticsSettings final : public rex::SettingOwner {
 
 };
 
-inline DiagnosticsSettings& g_diagnostics = larecomp::Leak<DiagnosticsSettings>();
+inline larecomp::StaticImmortal<DiagnosticsSettings> g_diagnostics_storage;
+inline constexpr DiagnosticsSettings& g_diagnostics = g_diagnostics_storage.value;
 
-inline auto& cam_trace = g_diagnostics.cam_trace;
-inline auto& lowcpu_probe = g_diagnostics.lowcpu_probe;
-inline auto& lzx_native_check_all = g_diagnostics.lzx_native_check_all;
-inline auto& mcla_guest_timing = g_diagnostics.mcla_guest_timing;
-inline auto& mcla_traffic_probe = g_diagnostics.mcla_traffic_probe;
-inline auto& mcla_traffic_probe_ahead = g_diagnostics.mcla_traffic_probe_ahead;
-inline auto& mcla_traffic_probe_detail = g_diagnostics.mcla_traffic_probe_detail;
-inline auto& mcla_traffic_probe_model = g_diagnostics.mcla_traffic_probe_model;
-inline auto& mcla_traffic_probe_spawn = g_diagnostics.mcla_traffic_probe_spawn;
-inline auto& photo_ui_trace = g_diagnostics.photo_ui_trace;
-inline auto& tune_field_probe = g_diagnostics.tune_field_probe;
-inline auto& ui_color_log = g_diagnostics.ui_color_log;
-inline auto& warp_transition_test_miss = g_diagnostics.warp_transition_test_miss;
-inline auto& warp_transition_trace = g_diagnostics.warp_transition_trace;
-inline auto& mouse_drag_diag = g_diagnostics.mouse_drag_diag;
+constinit inline auto& cam_trace = g_diagnostics.cam_trace;
+constinit inline auto& lowcpu_probe = g_diagnostics.lowcpu_probe;
+constinit inline auto& lzx_native_check_all = g_diagnostics.lzx_native_check_all;
+constinit inline auto& mcla_guest_timing = g_diagnostics.mcla_guest_timing;
+constinit inline auto& mcla_traffic_probe = g_diagnostics.mcla_traffic_probe;
+constinit inline auto& mcla_traffic_probe_ahead = g_diagnostics.mcla_traffic_probe_ahead;
+constinit inline auto& mcla_traffic_probe_detail = g_diagnostics.mcla_traffic_probe_detail;
+constinit inline auto& mcla_traffic_probe_model = g_diagnostics.mcla_traffic_probe_model;
+constinit inline auto& mcla_traffic_probe_spawn = g_diagnostics.mcla_traffic_probe_spawn;
+constinit inline auto& photo_ui_trace = g_diagnostics.photo_ui_trace;
+constinit inline auto& tune_field_probe = g_diagnostics.tune_field_probe;
+constinit inline auto& ui_color_log = g_diagnostics.ui_color_log;
+constinit inline auto& warp_transition_test_miss = g_diagnostics.warp_transition_test_miss;
+constinit inline auto& warp_transition_trace = g_diagnostics.warp_transition_trace;
+constinit inline auto& mouse_drag_diag = g_diagnostics.mouse_drag_diag;
 
 }  // namespace larecomp::settings

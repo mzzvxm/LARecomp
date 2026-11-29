@@ -24,9 +24,10 @@ class OnlineSettings final : public rex::SettingOwner {
 
 };
 
-inline OnlineSettings& g_online = larecomp::Leak<OnlineSettings>();
+inline larecomp::StaticImmortal<OnlineSettings> g_online_storage;
+inline constexpr OnlineSettings& g_online = g_online_storage.value;
 
-inline auto& net_lift_big_session_limits = g_online.net_lift_big_session_limits;
-inline auto& net_max_players = g_online.net_max_players;
+constinit inline auto& net_lift_big_session_limits = g_online.net_lift_big_session_limits;
+constinit inline auto& net_max_players = g_online.net_max_players;
 
 }  // namespace larecomp::settings
