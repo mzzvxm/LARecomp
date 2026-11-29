@@ -64,6 +64,8 @@ Each captured update has one row per current scene-owned car. Join rows to
 `state.csv` by zero-based `frame`. `scene_t` is the scene time in seconds and
 `car_id` is the id from the scene.
 
+The take's `state.csv` records `scenery_t` in seconds for each frame. It is the scene clock handed to the scenery hooks, or `-1` when the frame uses the game's scenery clock. Compare it by frame when checking two takes made with `world scenery scene`.
+
 `spawn_complete` is 1 after the spawner verifies its final placement, or
 after an ambient car's layout item is placed. `route_controlled` is 1 while
 a route is active or a terminal placement applies at the current route clock.

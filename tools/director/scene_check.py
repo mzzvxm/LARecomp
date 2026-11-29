@@ -20,10 +20,10 @@ DIRECTOR_EXE_MARKERS = (b"a spot name is letters, digits", b"cam: unknown rig")
 WEATHER = ("nice", "cloudy", "stormy", "foggy")
 EASES = ("linear", "in", "out", "inout")
 SIDES = ("left", "right", "center", "top", "bottom")
-WORLD_KEYS = ("hour", "weather", "traffic", "peds", "parked", "police", "timescale")
+WORLD_KEYS = ("hour", "weather", "scenery", "traffic", "peds", "parked", "police", "timescale")
 TOGGLES = ("traffic", "peds", "parked", "police")
 OPAQUE = ("cam", "cut", "hud", "car", "start")
-VERB_LIST = "hour, weather, traffic, peds, parked, police, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
+VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
 MIN_CAPTURE_FPS = 10.0
 CAPTURE_SINKS = ("none", "ffmpeg", "png", "raw")  # capture_core.h SinkKind (M2b)
 TAKE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")  # a take's folder name (scene.cpp IsTakeName)
@@ -1281,6 +1281,11 @@ class Parser:
             return self.hour(n, t, a)
         if verb == "weather":
             return self.weather(n, t, a)
+        if verb == "scenery":
+            mode = a[0].lower() if len(a) == 1 else ""
+            if mode not in ("scene", "game"):
+                return self.err(n, "scenery needs scene or game")
+            return self.add(Ev(t, n, verb, state=int(mode == "scene")))
         if verb in DENSITY_TRACKS:
             return self.density(n, t, a, verb)
         if verb in TOGGLES:
@@ -1317,7 +1322,7 @@ class Parser:
 
     def world(self, n, t, a):
         if not a:
-            return self.err(n, "world needs keys: hour, weather, traffic, peds, parked, police, timescale")
+            return self.err(n, "world needs keys: " + ", ".join(WORLD_KEYS))
         i = 0
         while i < len(a):
             key = a[i].lower()
@@ -1325,7 +1330,7 @@ class Parser:
                 i += 1
                 continue
             if key not in WORLD_KEYS:
-                return self.err(n, f"world: unknown key '{a[i]}' (hour, weather, traffic, peds, parked, police, timescale)")
+                return self.err(n, f"world: unknown key '{a[i]}' ({', '.join(WORLD_KEYS)})")
             if i + 1 >= len(a):
                 return self.err(n, f"world: '{a[i]}' needs a value")
             self.verb(n, t, key, [a[i + 1]])
@@ -2193,6 +2198,14 @@ def selftest():
     clean = lint("# c\nscene c fps 60 step 1/60\nat 0 capture fps 60 step 1/60\nworld hour 17.4 hold weather nice traffic off\nat 2 timescale 1..0.2 over 1 ease inout\nat 1:00.5 mark late\nend 2:00\n", FAKE_SRC)
     check_(not clean.diags, f"a clean scene is silent; got {[x.text('c') for x in clean.diags]}")
     check_(abs(clean.end - 120) < 1e-9 and abs(clean.sorted_events()[-1].t - 60.5) < 1e-9, "1:00.5 is 60.5 s and 2:00 is 120 s")
+
+    scenery = lint("world hour 12 hold scenery SCENE weather nice\nat 9 scenery game\nend 12\n", FAKE_SRC)
+    check_(not scenery.diags and [(e.t, e.state) for e in scenery.events if e.track == "scenery"] == [(0, 1), (9, 0)],
+           "scenery scene and game select the scenery clock on the timeline")
+    check_(has(lint("world scenery hold\nend 3\n", FAKE_SRC), "error", 1, "scenery needs scene or game"),
+           "reject an unknown scenery clock")
+    check_(has(lint("world scenery\nend 3\n", FAKE_SRC), "error", 1, "'scenery' needs a value"),
+           "require a scenery clock value")
 
     pr = lint("scene s\npreset vanilla\nat 3 preset enhanced\nat 6 preset enhanced_rt\nat 6 preset_label on\nend 9\n", FAKE_SRC)
     check_(not pr.diags and len(pr.events) == 4, "preset names and a label key parse")
