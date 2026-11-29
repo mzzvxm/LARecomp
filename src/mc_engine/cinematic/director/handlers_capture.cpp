@@ -72,6 +72,7 @@ struct TakeJob {
     double fps = 0.0, from = 0.0;
     CaptureSpec spec;
     uint64_t since = 0;
+    TakeCarWait car_wait;
     uint64_t finished_seen = 0;
     uint64_t last_progress = 0;
     std::string name;
@@ -85,8 +86,8 @@ struct TakeJob {
 };
 TakeJob& g_take = larecomp::Leak<TakeJob>();
 
-bool CaptureSettled(uint64_t since, uint64_t frames, SessionSettle& settle) {
-    const bool world = internal::WorldSettled(since, 3, nullptr);
+bool CaptureSettled(uint64_t since, uint64_t frames, SessionSettle& settle, bool for_take = false) {
+    const bool world = internal::WorldSettled(since, 3, nullptr) && (!for_take || SceneCarsReadyForTake());
 #if defined(LARECOMP_HAS_GPU)
     return settle.Observe(world, mcla::gpu::scene_noise::Get().presents.load(std::memory_order_relaxed), frames, gfx::Generation());
 #else
@@ -104,6 +105,7 @@ void StartTakePass(TakeJob& j) {
     }
     j.phase = TakePhase::kWaitReady;
     j.since = internal::TickCount();
+    j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarSpawnCount());
     j.finished_seen = CaptureGetStatus().finished;
     j.last_progress = 0;
     j.settle = {};
@@ -269,7 +271,10 @@ void RegisterCapture() {
             double to = req.args.NumberOr("to", scene ? scene->Duration() : -1.0);
             if (!std::isfinite(from) || from < 0.0) return r.Fail(ErrorCode::kBadArgs, "take.render: 'from' must be a finite time of 0 or more");
             if (!std::isfinite(to) || to <= from) return r.Fail(ErrorCode::kBadArgs, to < 0.0 ? "take.render: the scene has no `end`: give 'to'" : "take.render: 'to' must be a finite time after 'from'");
-            if (scene && scene->Duration() >= 0.0 && to > scene->Duration() + 1e-9) return r.Fail(ErrorCode::kBadArgs, "take.render: 'to' is past the scene's end");
+            if (scene && scene->Duration() >= 0.0) {
+                if (from >= scene->Duration()) return r.Fail(ErrorCode::kBadArgs, "take.render: 'from' must precede the scene's end");
+                if (to > scene->Duration() + 1e-9) return r.Fail(ErrorCode::kBadArgs, "take.render: 'to' is past the scene's end");
+            }
             const auto presets = ParseTakePresets(req.args.Get("presets"));
             if (!presets.error.empty()) return r.Fail(ErrorCode::kBadArgs, presets.error);
             if (!presets.values.empty()) {
@@ -429,16 +434,25 @@ void TickCaptureHandlers() {
     if (j.scene_path != SceneFilePath() || j.scene_rev != Doc().rev) return FailTakeJob("the scene changed during the take");
     const CaptureStatus st = CaptureGetStatus();
     const SceneTransport tr = GetSceneTransport();
+    // SceneSeekTo pins the validated 'from' double and SceneClock::SetTime stores it directly while held.
+    const bool at_start = tr.t == j.from;
+    if ((j.phase == TakePhase::kWaitReady || j.phase == TakePhase::kSeeking) && j.car_wait.Expired(TakeCarWait::Clock::now(), SceneCarSpawnCount())) {
+        std::string why;
+        if (j.phase == TakePhase::kSeeking && !at_start) return FailTakeJob("timed out waiting for the take's start time");
+        if (!SceneCarsReadyForTake(&why)) return FailTakeJob("timed out waiting for scene cars: " + why);
+    }
     switch (j.phase) {
         case TakePhase::kWaitReady: {
             if (tr.state == SceneState::kFailed || tr.state == SceneState::kOff) {
                 return FailTakeJob("the scene stopped before the take could start");
             }
             if (tr.state == SceneState::kRunning && !tr.held) SceneHold(true);
-            if (!CaptureSettled(j.since, 20, j.settle) || tr.holding_for_ready) return;
+            if (!CaptureSettled(j.since, 20, j.settle, true) || tr.holding_for_ready) return;
             if (j.from > 0.0) {
                 SceneSeekTo(j.from);
+                PrepareSceneCarsForTake(j.from);
                 j.since = TickCount();
+                j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarSpawnCount());
                 j.settle = {};
                 j.phase = TakePhase::kSeeking;
             } else {
@@ -450,7 +464,7 @@ void TickCaptureHandlers() {
         }
         case TakePhase::kSeeking: {
             if (tr.state != SceneState::kRunning) return FailTakeJob("the scene stopped while seeking");
-            if (!CaptureSettled(j.since, 20, j.settle)) return;
+            if (!at_start || !CaptureSettled(j.since, 20, j.settle, true)) return;
             SceneHold(false);
             CaptureDirectorRequest(j.fps, j.spec);
             j.phase = TakePhase::kRecording;

@@ -21,7 +21,7 @@
 //   mcla_capture_luma <crop>      for a PNG take, store a lossless luma stream instead (full or x,y,width,height). Empty: PNG.
 //   mcla_capture_buffers         optional raw visual comparison streams (documentation/VISUAL-CAPTURE.md).
 //   mcla_capture_buffer_every, mcla_capture_buffer_region   take-relative sampling interval and full/scene rectangle mode.
-//   mcla_capture_statelog          a state.csv in the take (the scene's `statelog on` does the same).
+//   mcla_capture_statelog          state.csv and cars.csv in the take (the scene's `statelog on` does the same).
 //   mcla_capture_ffmpeg <path>, mcla_capture_ffmpeg_args <text>   the program and its output options (the mkv sink's).
 //   mcla_capture_ring <n>          host buffers between the readback and the writer (2 to 8, 4 default); fewer when the memory cap says.
 //   mcla_capture_memory_mb <n>     the hard cap on the memory a take holds (GPU readback buffers and the ring, 2048 default); a take that
@@ -267,6 +267,7 @@ std::atomic<uint64_t> g_progress{0};
 // The state log: written on the game thread, at the hand-over of each frame of the take.
 std::atomic<bool> g_state_log_on{false};
 std::FILE* g_state_file = nullptr;  // game thread
+std::FILE* g_cars_file = nullptr;   // game thread
 uint64_t g_state_rows = 0;
 
 void TakeFail(const std::string& reason) {
@@ -805,14 +806,14 @@ std::vector<std::pair<std::string, std::string>> SnapshotCvars() {
 // CHECK: the guest addresses are the ones scene_runtime.cpp and map_warp.cpp use; no RNG state or traffic is in the row (their addresses are not
 // known to this package), so a take that matches in this log matches in the player's car and the clock, not necessarily in the traffic.
 void WriteStateRow(const core::HandOver& h) {
-    if (!g_state_file) return;
+    if (!g_state_file && !g_cars_file) return;
     core::StateRow row;
     row.frame = g_handover.Handed() - 1;  // Note counted this frame already
     row.update = core::TagUpdate(h.tag);
     const SceneState state = CurrentSceneState();
     row.scene_t = (state == SceneState::kRunning || state == SceneState::kFinished) ? SceneTime() : -1.0;
     GameStateSample s;
-    if (SampleGameState(&s)) {
+    if (g_state_file && SampleGameState(&s)) {
         row.hour = s.hour;
         row.time_scale = s.time_scale;
         row.dt_ms = s.dt * 1000.0f;
@@ -827,9 +828,29 @@ void WriteStateRow(const core::HandOver& h) {
             row.matrix_hash = core::Fnv1a64(s.matrix, sizeof(s.matrix));
         }
     }
-    const std::string text = core::StateCsvRow(row);
-    std::fwrite(text.data(), 1, text.size(), g_state_file);
-    ++g_state_rows;
+    if (g_state_file) {
+        const std::string text = core::StateCsvRow(row);
+        std::fwrite(text.data(), 1, text.size(), g_state_file);
+        ++g_state_rows;
+    }
+    if (g_cars_file) {
+        for (const TakeCarState& car : ReadTakeCarStates()) {
+            std::fprintf(g_cars_file, "%llu,%.6f,%s,%d,%d", static_cast<unsigned long long>(row.frame), row.scene_t,
+                         car.id.c_str(), car.spawn_complete ? 1 : 0, car.route_controlled ? 1 : 0);
+            if (car.pose) {
+                const CarPose& pose = *car.pose;
+                std::fprintf(g_cars_file, ",%.9g,%.9g,%.9g,%.9g", pose.position[0], pose.position[1], pose.position[2], pose.heading);
+            } else {
+                std::fputs(",,,,", g_cars_file);
+            }
+            if (car.route_target) {
+                const auto& target = *car.route_target;
+                std::fprintf(g_cars_file, ",%.9g,%.9g,%.9g\n", target[0], target[1], target[2]);
+            } else {
+                std::fputs(",,,\n", g_cars_file);
+            }
+        }
+    }
 }
 
 // How a take ended; the running take.json has the defaults.
@@ -1173,15 +1194,23 @@ void BeginTake(uint64_t u0, double fps) {
     t.started_utc = core::FormatUtc(UnixNow());
     CopySceneFile(t);
     t.cvars = SnapshotCvars();
-    t.state_log = spec.state_log || larecomp::settings::mcla_capture_statelog.Get();
+    const Scene* loaded = t.scene_running ? LoadedScene() : nullptr;
+    t.state_log = spec.state_log || (loaded && loaded->statelog) || larecomp::settings::mcla_capture_statelog.Get();
     g_state_rows = 0;
     if (t.state_log) {
+        const std::string cars_path = core::JoinPath(t.layout.folder, "cars.csv");
+        g_cars_file = OpenWrite(cars_path);
+        if (g_cars_file) {
+            std::fputs("frame,scene_t,car_id,spawn_complete,route_controlled,x,y,z,heading,target_x,target_y,target_z\n", g_cars_file);
+        } else {
+            LARECOMP_APP_WARN("[cap] cannot open {}: no car state log in this take", cars_path);
+        }
         g_state_file = OpenWrite(t.layout.state_csv);
         if (g_state_file) {
             const std::string header = core::StateCsvHeader();
             std::fwrite(header.data(), 1, header.size(), g_state_file);
         } else {
-            LARECOMP_APP_WARN("[cap] cannot open {}: no state log in this take", t.layout.state_csv);
+            LARECOMP_APP_WARN("[cap] cannot open {}: no player state log in this take", t.layout.state_csv);
             t.state_log = false;
         }
     }
@@ -1202,7 +1231,7 @@ void BeginTake(uint64_t u0, double fps) {
     t.t0 = Clock::now();
     g_take_first.store(u0, std::memory_order_release);
     g_take_ticks.store(t.ticks, std::memory_order_release);
-    g_state_log_on.store(t.state_log, std::memory_order_release);
+    g_state_log_on.store(g_state_file || g_cars_file, std::memory_order_release);
     g_take_active.store(true, std::memory_order_release);
     if (t.visual.mask) {
         std::lock_guard lock(g_visual_mutex);
@@ -1245,6 +1274,10 @@ void EndTake(uint64_t u_end) {
     if (g_state_file) {
         std::fclose(g_state_file);
         g_state_file = nullptr;
+    }
+    if (g_cars_file) {
+        std::fclose(g_cars_file);
+        g_cars_file = nullptr;
     }
     {
         std::lock_guard<std::mutex> lock(g_gate_mutex);

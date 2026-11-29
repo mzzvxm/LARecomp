@@ -398,6 +398,7 @@ struct State {
     double path_clock = 0.0;                   // the scene's time with its time scale applied, in seconds
     double last_scene_t = 0.0;
     bool have_scene_t = false;
+    std::optional<double> take_seek_t;
     std::map<std::string, ReadHealth> reads;  // how each scene car's matrix reads (for the log only)
     uint32_t ambient_manager = 0;               // the ambient manager the item cache belongs to
     std::map<int32_t, uint32_t> ambient_items;  // layout item id -> the item's address (found by a walk of the layout pool's lists, then kept while the id still reads there)
@@ -1252,6 +1253,7 @@ void ApplierBegin(const Scene& scene) {
     g.path_clock = 0.0;
     g.last_scene_t = 0.0;
     g.have_scene_t = false;
+    g.take_seek_t.reset();
     g.reads.clear();
     g.ambient_items.clear();
     ClearAllForcedSeeds();
@@ -1269,12 +1271,16 @@ void ApplierApply(const Scene& scene, double t) {
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
     uint64_t take_frame = 0;
     const bool take_start = CapturePinnedSceneTime(&take_frame) >= 0.0 && take_frame == 0;
+    const bool take_seek = g.take_seek_t && t == *g.take_seek_t;
     // The path clock: the scene's time, with the time scale the scene asked for at the last update applied to the step (the engine timer takes the
     // scale one update late, so a car follows the slowed-down world, not the scene's own wall time).
-    if (take_start) {
+    if (take_start || take_seek) {
         // A take's route position starts at the pinned scene time, independent of the preview's frame sizes.
-        // CHECK: a route started before the take has the same first captured pose in two runs.
         g.path_clock = director::WorldTimeAt(scene, t);
+        if (take_seek) {
+            g.dir.RequireRoutePlacements();
+            g.take_seek_t.reset();
+        }
     } else if (!g.have_scene_t) {
         g.path_clock = t;
     } else if (std::fabs(t - g.last_scene_t) > 0.3) {
@@ -1595,7 +1601,9 @@ std::vector<std::string> ListCarModels() {
     return names;
 }
 
-bool SceneCarsSettled(std::string* waiting_for) {
+namespace {
+
+bool CarsSettled(bool for_take, std::string* waiting_for) {
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
     if (g.keys.empty()) return true;
     const auto wait = [&](const std::string& why) {
@@ -1603,13 +1611,57 @@ bool SceneCarsSettled(std::string* waiting_for) {
         return false;
     };
     if (!g.have_scene_t) return wait("the scene's first update has not run");
+    if (for_take && g.take_seek_t) return wait("the car keys for the take's start time have not run");
     for (const CarKey& k : g.keys) {
-        if (!k.applied && k.t <= g.last_scene_t + 1e-9) return wait("the car key of line " + std::to_string(k.line) + " is not given to the cars yet");
+        if (!k.applied && k.t <= g.last_scene_t + 1e-9) return wait("the key for car " + k.cmd.id + " on line " + std::to_string(k.line) + " has not run");
     }
+    return g.dir.CarsSettled(for_take ? std::optional<double>(g.path_clock) : std::nullopt, waiting_for);
+}
+
+}  // namespace
+
+bool SceneCarsSettled(std::string* waiting_for) {
+    return CarsSettled(false, waiting_for);
+}
+
+bool SceneCarsReadyForTake(std::string* waiting_for) {
+    return CarsSettled(true, waiting_for);
+}
+
+int SceneCarSpawnCount() {
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    return g.dir.spawned();
+}
+
+void PrepareSceneCarsForTake(double scene_t) {
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    if (g.keys.empty()) return;
+    g.take_seek_t = scene_t;
+}
+
+std::vector<TakeCarState> ReadTakeCarStates() {
+    std::vector<TakeCarState> rows;
+    const uint8_t* base = Membase();
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
     for (const CarEntry& e : g.dir.registry().entries()) {
-        if (!e.is_player && !e.have_pose) return wait("car " + e.id + " is not ready (its pose is not readable yet)");
+        if (e.is_player) continue;
+        const Director::Placement placement = g.dir.PlacementOf(e.id, g.path_clock);
+        TakeCarState& row = rows.emplace_back();
+        row.id = e.id;
+        row.spawn_complete = placement.spawn_complete;
+        row.route_controlled = placement.route_controlled;
+        if (placement.route_placement) {
+            const double* xyz = placement.route_placement->position;
+            row.route_target = std::array{xyz[0], xyz[1], xyz[2]};
+        }
+        if (!base) continue;
+        float matrix[16];
+        const bool read = placement.layout_id >= 0 ? ReadAmbientMatrix(base, placement.layout_id, matrix)
+                                                   : placement.racer && ReadCarMatrix(base, placement.racer, matrix);
+        CarPose pose;
+        if (read && PoseFromMatrix(matrix, &pose)) row.pose = pose;
     }
-    return true;
+    return rows;
 }
 
 std::vector<SceneRouteInfo> ListSceneRoutes() {
@@ -1647,6 +1699,7 @@ void MCLAAmbientCarSeed(PPCRegister& r3, PPCRegister& r31) {
 #include <rex/ppc/context.h>
 
 #include "cars.h"
+#include "capture_mode.h"
 
 void MCLAAmbientCarSeed(PPCRegister&, PPCRegister&) {}
 
@@ -1659,6 +1712,10 @@ std::vector<SceneCarInfo> ListSceneCars() { return {}; }
 int PlaceCar(std::string_view, const double[3], double, bool) { return 1; }
 std::vector<std::string> ListCarModels() { return {}; }
 bool SceneCarsSettled(std::string*) { return true; }
+void PrepareSceneCarsForTake(double) {}
+bool SceneCarsReadyForTake(std::string*) { return true; }
+int SceneCarSpawnCount() { return 0; }
+std::vector<TakeCarState> ReadTakeCarStates() { return {}; }
 std::vector<SceneRouteInfo> ListSceneRoutes() { return {}; }
 }  // namespace mc::cinematic
 

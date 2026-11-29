@@ -473,8 +473,8 @@ bool PathDrive::Start(const CarCommand& cmd, const Route& route, double clock, s
     stopping_ = false;
     stop_wanted_ = false;
     stop_tau_ = 0.0;
-    teleported_ = false;
-    last_clock_ = -1e300;
+    placement_required_ = false;
+    last_placement_.reset();
     next_log_tau_ = 0.0;
     have_hold_y_ = false;
     stage_ = BStage::kIdle;
@@ -544,8 +544,10 @@ void PathDrive::Summary(const char* why) {
 // ---- kinematic
 
 bool PathDrive::PollTeleport(double clock, const CarPose* pose, Teleport* out, uint64_t unread) {
-    if (!active_ || mode_ != PathMode::kKinematic) return false;
-    if (teleported_ && !stopping_ && clock == last_clock_) return false;  // the clock stood still (a frozen time scale): the car is where it was put
+    if (mode_ != PathMode::kKinematic) return false;
+    // A take seek may need the terminal sample again. Normal playback releases control after that sample.
+    if (!active_ && !(placement_required_ && last_placement_ && last_placement_->last)) return false;
+    if (!placement_required_ && last_placement_ && !stopping_ && clock == last_clock_) return false;
     const double tau = clock - start_clock_;
     const PathSample s = stopping_ ? sampler_.AtTime(stop_tau_) : sampler_.AtTime(tau);
 
@@ -563,7 +565,7 @@ bool PathDrive::PollTeleport(double clock, const CarPose* pose, Teleport* out, u
     }
 
     const bool last = stopping_ || s.finished;
-    if (!pose && unread > 0 && teleported_ && !stopping_) {
+    if (!pose && unread > 0 && last_placement_ && !stopping_) {
         // The matrix cannot be read: there is nothing to compare the route's place with, and the last pose is not where the car is (the car is put on the route
         // all the same: the picture shows it). The progress line says so, so that a run is not read as "the car lags" (M4c's first run).
         ++stats_.unread;
@@ -576,7 +578,7 @@ bool PathDrive::PollTeleport(double clock, const CarPose* pose, Teleport* out, u
             Event(false, buf);
         }
     }
-    if (pose && teleported_ && !stopping_) {
+    if (pose && last_placement_ && !stopping_) {
         const double dx = pose->position[0] - s.x;
         const double dz = pose->position[2] - s.z;
         const double off = std::hypot(dx, dz);
@@ -603,25 +605,42 @@ bool PathDrive::PollTeleport(double clock, const CarPose* pose, Teleport* out, u
     out->heading_native = NativeHeadingDeg(s.heading);
     out->speed = last ? 0.0 : s.speed;
     out->along = s.s;
-    out->first = !teleported_;
+    out->first = !last_placement_;
     out->last = last;
-    teleport_last_ = last;
-    last_clock_ = clock;
+    pending_placement_ = *out;
+    pending_clock_ = clock;
     return true;
 }
 
 void PathDrive::ReportTeleport(bool called) {
     if (!called) {
         ++stats_.refused;
+        last_placement_.reset();
         Fail("Racer_Teleport could not be called (no guest thread, no such function, or no block for the context): the car stays where it is");
         return;
     }
     ++stats_.teleports;
-    teleported_ = true;
-    if (teleport_last_) {
+    last_placement_ = pending_placement_;
+    last_clock_ = pending_clock_;
+    placement_required_ = false;
+    if (active_ && last_placement_->last) {
         active_ = false;
         Summary(stopping_ ? "stopped" : "finished: the car stands at the last point");
     }
+}
+
+void PathDrive::RequirePlacement() {
+    if (mode_ == PathMode::kKinematic && sampler_.Valid()) placement_required_ = true;
+}
+
+bool PathDrive::PlacementReady(double clock) const {
+    if (mode_ != PathMode::kKinematic || !sampler_.Valid()) return true;
+    if (placement_required_ || !last_placement_) return false;
+    return active_ ? !stopping_ && last_clock_ == clock : last_placement_->last;
+}
+
+const PathDrive::Teleport* PathDrive::PlacementAt(double clock) const {
+    return !placement_required_ && last_placement_ && last_clock_ == clock ? &*last_placement_ : nullptr;
 }
 
 // ---- brain
@@ -806,6 +825,7 @@ void Director::BeginScene() {
     ambient_calls_ = 0;
     paint_ordinal_ = 0;
     deferred_.clear();
+    spawn_failures_.clear();
     place_.clear();
     // A put-back still waiting from the scene before is dropped: this scene places him itself, and its own end puts him back to where he stood BEFORE the first scene (the origin is kept).
     restore_ = false;
@@ -866,11 +886,13 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
                 a.message = "car " + cmd.id + " already exists: a second " + (cmd.verb == CarVerb::kAmbient ? "ambient" : "spawn") + " of it is ignored";
                 return a;
             }
+            spawn_failures_.erase(cmd.id);
             if (cmd.relative) {
                 // The place is in another car's frame: it is worked out when that car has a pose worth taking (ResolveDeferred, from Poll). The id is known at once (the camera may name it).
                 if (!registry_.Find(cmd.anchor)) {
                     a.ok = false;
                     a.message = "car " + cmd.id + " near " + cmd.anchor + ": there is no car " + cmd.anchor + " (never spawned, or already deleted): not placed";
+                    spawn_failures_[cmd.id] = a.message;
                     return a;
                 }
                 Deferred d;
@@ -888,6 +910,7 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
             return a;
         }
         case CarVerb::kDelete: {
+            spawn_failures_.erase(cmd.id);
             for (auto it = deferred_.begin(); it != deferred_.end(); ++it) {
                 if (it->cmd.id != cmd.id) continue;
                 deferred_.erase(it);
@@ -981,6 +1004,7 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
 }
 
 void Director::EndScene() {
+    spawn_failures_.clear();
     if (!scene_on_ && cars_.empty() && ambient_.empty() && !dresser_.Busy() && !dresser_.Changed()) return;
     int n = 0;
     for (auto& c : cars_) {
@@ -1032,12 +1056,14 @@ Director::Next Director::Poll(int64_t now_ms, uint32_t player_racer, bool allow_
     // Finished spawns leave: the log lines first, then the registry.
     for (auto it = cars_.begin(); it != cars_.end();) {
         SceneCar& car = **it;
-        Collect(car);
         for (CarEvent& e : car.path.TakeEvents()) events_.push_back(std::move(e));
         if (car.spawner.Finished()) {
             if (!car.spawner.ok()) {
                 ++failed_;
                 events_.push_back({true, "car " + car.id + " failed: " + car.spawner.failure()});
+                if (!car.ended) {
+                    spawn_failures_[car.id] = "car " + car.id + " failed to spawn: " + car.spawner.failure();
+                }
             } else if (car.was_ready) {
                 ++deleted_;
                 events_.push_back({false, "car " + car.id + " is deleted"});
@@ -1054,13 +1080,10 @@ Director::Next Director::Poll(int64_t now_ms, uint32_t player_racer, bool allow_
     for (auto it = ambient_.begin(); it != ambient_.end();) {
         AmbientEntry& a = **it;
         for (CarEvent& e : a.car.TakeEvents()) events_.push_back(std::move(e));
-        if (a.car.EverPlaced() && !a.was_placed) {
-            a.was_placed = true;
-            ++spawned_;
-        }
         if (a.car.Finished()) {
             if (!a.car.ok()) {
                 ++failed_;
+                if (!a.ended) spawn_failures_[a.id] = "car " + a.id + " failed to spawn: " + a.car.failure();
             } else if (a.was_placed) {
                 ++deleted_;
                 events_.push_back({false, "car " + a.id + " (ambient) is removed: layout item " + std::to_string(a.car.layout_id()) + " given back"});
@@ -1163,8 +1186,14 @@ void Director::Report(const Outcome& outcome) {
         else pending_path_car_->path.ReportBrain(outcome);
     } else if (pending_car_) {
         pending_car_->spawner.Report(outcome);
+        Collect(*pending_car_);
     } else if (pending_ambient_) {
-        pending_ambient_->car.Report(outcome);
+        AmbientEntry& ambient = *pending_ambient_;
+        ambient.car.Report(outcome);
+        if (ambient.car.EverPlaced() && !ambient.was_placed) {
+            ambient.was_placed = true;
+            ++spawned_;
+        }
     }
     pending_car_ = nullptr;
     pending_ambient_ = nullptr;
@@ -1250,6 +1279,7 @@ void Director::ResolveDeferred(int64_t now_ms) {
             ++failed_;
             events_.push_back({true, state == Anchor::kGone ? "car " + d.cmd.id + " is not placed: car " + d.cmd.anchor + ", which it is near, is gone (deleted, failed, or never made)"
                                                           : "car " + d.cmd.id + " is not placed: it waited " + std::to_string(kNearGiveUpMs / 1000) + " s for " + why});
+            spawn_failures_[d.cmd.id] = events_.back().text;
             registry_.Remove(d.cmd.id);
             deferred_.erase(deferred_.begin() + static_cast<std::ptrdiff_t>(k));
             continue;
@@ -1438,7 +1468,7 @@ uint64_t UnreadUpdates(const CarEntry* e, uint64_t frame) {
 
 void Director::PollTeleports(double clock, std::vector<TeleportDue>* out, uint64_t frame) {
     for (auto& c : cars_) {
-        if (c->ended || !c->spawner.Ready() || !c->path.Active() || c->path.mode() != PathMode::kKinematic) continue;
+        if (c->ended || !c->spawner.Ready()) continue;
         const CarEntry* e = registry_.Find(c->id);
         const uint64_t unread = UnreadUpdates(e, frame);
         const CarPose* pose = e && e->have_pose && unread == 0 ? &e->pose : nullptr;  // a stale pose is not where the car is
@@ -1457,6 +1487,52 @@ void Director::ReportTeleport(const std::string& car, bool called) {
             return;
         }
     }
+}
+
+void Director::RequireRoutePlacements() {
+    for (const auto& c : cars_) {
+        if (!c->ended) c->path.RequirePlacement();
+    }
+}
+
+bool Director::CarsSettled(std::optional<double> take_clock, std::string* waiting_for) const {
+    const auto wait = [&](const std::string& why) {
+        if (waiting_for) *waiting_for = why;
+        return false;
+    };
+    const auto have_pose = [&](const std::string& id) {
+        const CarEntry* entry = registry_.Find(id);
+        return entry && entry->have_pose;
+    };
+    if (!spawn_failures_.empty()) return wait(spawn_failures_.begin()->second);
+    for (const auto& c : cars_) {
+        if (c->ended) continue;
+        if (!c->spawner.ok()) return wait("car " + c->id + " failed to spawn: " + c->spawner.failure());
+        if (!c->spawner.Ready()) return wait("car " + c->id + " has not had its final placement");
+        if (take_clock && !c->path.PlacementReady(*take_clock)) return wait("car " + c->id + " has not had its route placement for the current scene time");
+        if (!have_pose(c->id)) return wait("car " + c->id + " is not ready (its pose is not readable yet)");
+    }
+    for (const auto& a : ambient_) {
+        if (a->ended) continue;
+        if (!a->car.ok()) return wait("car " + a->id + " failed to spawn: " + a->car.failure());
+        if (!a->car.Placed() || !have_pose(a->id)) return wait("ambient car " + a->id + " has not appeared at its placement");
+    }
+    if (!deferred_.empty()) return wait("car " + deferred_.front().cmd.id + " is waiting for its relative spawn placement");
+    return true;
+}
+
+Director::Placement Director::PlacementOf(const std::string& id, double clock) {
+    Placement result;
+    if (const SceneCar* c = FindLive(id)) {
+        result.spawn_complete = c->spawner.Ready();
+        if (c->spawner.HasEntity()) result.racer = c->spawner.racer();
+        result.route_placement = c->path.PlacementAt(clock);
+        result.route_controlled = c->path.Active() || result.route_placement != nullptr;
+    } else if (const AmbientEntry* a = FindLiveAmbient(id); a && a->car.Placed()) {
+        result.spawn_complete = true;
+        result.layout_id = a->car.layout_id();
+    }
+    return result;
 }
 
 std::vector<Director::BrainReader> Director::BrainReaders() const {

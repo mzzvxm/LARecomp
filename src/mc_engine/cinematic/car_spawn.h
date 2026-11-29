@@ -49,7 +49,9 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -354,6 +356,9 @@ class PathDrive {
     // `pose` is the car as read this update (null: not read yet, or not read for `unread` updates: 0 when it never was). True when a teleport is due.
     bool PollTeleport(double clock, const CarPose* pose, Teleport* out, uint64_t unread = 0);
     void ReportTeleport(bool called);
+    void RequirePlacement();
+    bool PlacementReady(double clock) const;
+    const Teleport* PlacementAt(double clock) const;
 
     // ---- brain: the program of natives, one at a time
     Call PollBrain(int64_t now_ms, uint32_t racer, double y_ref);
@@ -401,9 +406,11 @@ class PathDrive {
     double stop_tau_ = 0.0;
     bool stopping_ = false;
     // kinematic
-    bool teleported_ = false;
-    bool teleport_last_ = false;  // the teleport handed out last is the last one of the path
-    double last_clock_ = -1e300;
+    bool placement_required_ = false;  // a take seek needs a new placement even if world time stands still
+    Teleport pending_placement_;
+    double pending_clock_ = 0.0;
+    std::optional<Teleport> last_placement_;  // set only when the native was called
+    double last_clock_ = 0.0;
     double next_log_tau_ = 0.0;
     double hold_y_ = 0.0;
     bool have_hold_y_ = false;
@@ -474,6 +481,16 @@ class Director {
     // `frame`: the update counter the poses were stamped with (the game side's); a pose older than kPoseFreshUpdates is not passed to the path.
     void PollTeleports(double clock, std::vector<TeleportDue>* out, uint64_t frame = kNoFrame);
     void ReportTeleport(const std::string& car, bool called);
+    void RequireRoutePlacements();
+    bool CarsSettled(std::optional<double> take_clock, std::string* waiting_for = nullptr) const;
+    struct Placement {
+        bool spawn_complete = false;
+        bool route_controlled = false;
+        uint32_t racer = 0;
+        int32_t layout_id = -1;
+        const PathDrive::Teleport* route_placement = nullptr;
+    };
+    Placement PlacementOf(const std::string& id, double clock);
     // The cars whose brain runs: the game side reads each one's state and destination index and hands them to NoteBrain.
     struct BrainReader {
         std::string id;
@@ -596,6 +613,7 @@ class Director {
     int spawned_ = 0;
     int deleted_ = 0;
     int failed_ = 0;
+    std::map<std::string, std::string> spawn_failures_;  // required cars whose machines have already been cleaned up
 };
 
 }  // namespace mc::cinematic
