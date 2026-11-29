@@ -42,13 +42,14 @@ class DebugSettings final : public rex::SettingOwner {
 
 };
 
-inline DebugSettings& g_debug = larecomp::Leak<DebugSettings>();
+inline larecomp::StaticImmortal<DebugSettings> g_debug_storage;
+inline constexpr DebugSettings& g_debug = g_debug_storage.value;
 
-inline auto& lzx_stats = g_debug.lzx_stats;
-inline auto& mcla_gfx_probe = g_debug.mcla_gfx_probe;
-inline auto& mcla_gfx_probe_frames = g_debug.mcla_gfx_probe_frames;
-inline auto& mcla_dbg_capture_at = g_debug.mcla_dbg_capture_at;
-inline auto& mcla_dbg_capture_pass = g_debug.mcla_dbg_capture_pass;
-inline auto& mcla_test_crash = g_debug.mcla_test_crash;
+constinit inline auto& lzx_stats = g_debug.lzx_stats;
+constinit inline auto& mcla_gfx_probe = g_debug.mcla_gfx_probe;
+constinit inline auto& mcla_gfx_probe_frames = g_debug.mcla_gfx_probe_frames;
+constinit inline auto& mcla_dbg_capture_at = g_debug.mcla_dbg_capture_at;
+constinit inline auto& mcla_dbg_capture_pass = g_debug.mcla_dbg_capture_pass;
+constinit inline auto& mcla_test_crash = g_debug.mcla_test_crash;
 
 }  // namespace larecomp::settings

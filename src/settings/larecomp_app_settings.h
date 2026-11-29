@@ -117,19 +117,20 @@ class AppSettings final : public rex::SettingOwner {
               "(default 31002). A port typed into rmr_server overrides it.");
 };
 
-inline AppSettings& g_app = larecomp::Leak<AppSettings>();
-inline auto& graphics_backend = g_app.graphics_backend;
-inline auto& debug_menu = g_app.debug_menu;
-inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
-inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
-inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
-inline auto& render_wait_mode = g_app.render_wait_mode;
-inline auto& mcla_gpu_vk_present_pacing = g_app.mcla_gpu_vk_present_pacing;
-inline auto& cpu_limit_lp = g_app.cpu_limit_lp;
-inline auto& mcla_test_present_nowait = g_app.mcla_test_present_nowait;
-inline auto& mcla_gpu_cross_adapter_present = g_app.mcla_gpu_cross_adapter_present;
-inline auto& mcla_test_d3d12_latency_one = g_app.mcla_test_d3d12_latency_one;
-inline auto& frame_step_cap = g_app.frame_step_cap;
-inline auto& rmr_server_port = g_app.rmr_server_port;
+inline larecomp::StaticImmortal<AppSettings> g_app_storage;
+inline constexpr AppSettings& g_app = g_app_storage.value;
+constinit inline auto& graphics_backend = g_app.graphics_backend;
+constinit inline auto& debug_menu = g_app.debug_menu;
+constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
+constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
+constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
+constinit inline auto& render_wait_mode = g_app.render_wait_mode;
+constinit inline auto& mcla_gpu_vk_present_pacing = g_app.mcla_gpu_vk_present_pacing;
+constinit inline auto& cpu_limit_lp = g_app.cpu_limit_lp;
+constinit inline auto& mcla_test_present_nowait = g_app.mcla_test_present_nowait;
+constinit inline auto& mcla_gpu_cross_adapter_present = g_app.mcla_gpu_cross_adapter_present;
+constinit inline auto& mcla_test_d3d12_latency_one = g_app.mcla_test_d3d12_latency_one;
+constinit inline auto& frame_step_cap = g_app.frame_step_cap;
+constinit inline auto& rmr_server_port = g_app.rmr_server_port;
 
 }  // namespace larecomp::settings

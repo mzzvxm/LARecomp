@@ -42,12 +42,13 @@ class PhotoModeSettings final : public rex::SettingOwner {
 
 };
 
-inline PhotoModeSettings& g_photomode = larecomp::Leak<PhotoModeSettings>();
+inline larecomp::StaticImmortal<PhotoModeSettings> g_photomode_storage;
+inline constexpr PhotoModeSettings& g_photomode = g_photomode_storage.value;
 
-inline auto& photo_album_export = g_photomode.photo_album_export;
-inline auto& photo_album_export_dir = g_photomode.photo_album_export_dir;
-inline auto& photo_album_keep_new_preview = g_photomode.photo_album_keep_new_preview;
-inline auto& photo_auto_readback = g_photomode.photo_auto_readback;
-inline auto& photo_readback_debug = g_photomode.photo_readback_debug;
+constinit inline auto& photo_album_export = g_photomode.photo_album_export;
+constinit inline auto& photo_album_export_dir = g_photomode.photo_album_export_dir;
+constinit inline auto& photo_album_keep_new_preview = g_photomode.photo_album_keep_new_preview;
+constinit inline auto& photo_auto_readback = g_photomode.photo_auto_readback;
+constinit inline auto& photo_readback_debug = g_photomode.photo_readback_debug;
 
 }  // namespace larecomp::settings

@@ -28,9 +28,10 @@ class UIWindowSettings final : public rex::SettingOwner {
 
 };
 
-inline UIWindowSettings& g_ui_window = larecomp::Leak<UIWindowSettings>();
+inline larecomp::StaticImmortal<UIWindowSettings> g_ui_window_storage;
+inline constexpr UIWindowSettings& g_ui_window = g_ui_window_storage.value;
 
-inline auto& fullscreen_exclusive = g_ui_window.fullscreen_exclusive;
-inline auto& fullscreen_resolution = g_ui_window.fullscreen_resolution;
+constinit inline auto& fullscreen_exclusive = g_ui_window.fullscreen_exclusive;
+constinit inline auto& fullscreen_resolution = g_ui_window.fullscreen_resolution;
 
 }  // namespace larecomp::settings
