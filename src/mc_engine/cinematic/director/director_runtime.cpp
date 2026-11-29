@@ -762,6 +762,7 @@ void WriteInfoFile(State& s) {
 
 void Start(State& s) {
     Engine& e = GlobalEngine();
+    internal::RegisterInputCommands();
     e.SetEnabled(true);
     e.SetPingFields([](Json& j) {
         const SceneTransport t = GetSceneTransport();
