@@ -78,6 +78,11 @@ clock and the cars are kept, only a car whose statement changed is made again). 
 | `ui.select` | `{line}` -> `{}`: points at a key; the panel highlights it |
 | `quit` | `{}` -> `{quitting:true}`: ends the game |
 
+### input
+| Command | Args -> result |
+|---|---|
+| `input.press_start` | `{}` -> `{accepted:bool}`. Requests one press of Start on the title screen or opens the game's pause menu in free roam. Works without a physical controller. `accepted` confirms the request was queued for input polling. It is false if a press is still outstanding. |
+
 ### transport (the scene's clock)
 | Command | Args -> result |
 |---|---|
