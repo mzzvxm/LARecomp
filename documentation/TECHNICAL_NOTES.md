@@ -2,7 +2,7 @@
 
 Findings from running Midnight Club: Los Angeles (Xbox 360, Title ID `545407F8`) as a static recompilation on Windows x86-64 via **ReXGlue 0.10.0**.
 
-Everything here was verified by measurement or by reading the disassembly. Where something is inferred rather than proven, it says so. The investigation log, including the hypotheses that turned out wrong, is in [`MCLA_WORKPLAN.md`](MCLA_WORKPLAN.md).
+Everything here was verified by measurement or by reading the disassembly. Where something is inferred rather than proven, it says so.
 
 ---
 

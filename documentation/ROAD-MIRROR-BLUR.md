@@ -15,7 +15,7 @@
 | Tunnel road PS, day | `xCityTunnelRoad::PSCityTunnelRoad` | `8EC549775CE702DF` |
 | Tunnel road PS, night | `xCityTunnelRoad::PSMultiLight` | `922697AD3493F601` |
 
-The road pixel shader divides the projected UV by W, adds the ripple, samples `ReflectionSampler`, and blends the texel over the lit road using the game's wetness and puddle terms. Windows and water sample the same resolve. `side_view_reflection.cpp` identifies the pass and implements ROAD REFLECTIONS. GAME keeps the 256² view and two samples. HIGH and ULTRA draw it one sample per pixel at 512² and 768² respectively. The resolve is read directly at that size. The rain showcases show hard building edges at both resolutions.
+The road pixel shader divides the projected UV by W, adds the ripple, samples `ReflectionSampler`, and blends the texel over the lit road using the game's wetness and puddle terms. Windows and water sample the same resolve. `side_view_reflection.cpp` identifies the pass and implements ROAD REFLECTIONS. GAME keeps the 256² view and two samples. HIGH and ULTRA draw it one sample per pixel at 512² and 768² respectively. The resolve is read directly at that size.
 
 ## Filter
 
@@ -25,22 +25,6 @@ The wetness register supplies a roughness proxy and ramps the change in from 0.1
 
 The road stage composes with the forward headlight and G-buffer stages. On night roads the G-buffer captures the faded blend weight for deferred lights. If a new pipeline is pending or fails, the renderer can fall back to drawing the road without this filter. The variant's version and helper fingerprint invalidate the variant stamp at setup. The pack layout stays at v3.
 
-## Capture and validation
-
-Build a showcase-capable test ref containing this branch and use its matching pack. The commands below assume the coordinator names the ref `test/road-mirror-blur-opt` and the executable set `roadblur`. Run the build under the coordinator's lease.
-
-```powershell
-$perfScripts = 'C:\mcv\larecomp\perf\scripts'
-$roadPack = 'C:\mcv\larecomp\ports\scratch\packs-roadblur'
-& "$perfScripts\build-set-011.ps1" -Name roadblur -Ref test/road-mirror-blur-opt -Sdk setm -ExtraTargets larecomp_road_mirror_blur_test
-& 'C:\mcv\larecomp\ports\exe\roadblur\larecomp_road_mirror_blur_test.exe'
-& "$perfScripts\make-pack-011.ps1" -Name roadblur -Exe roadblur -Ref test/road-mirror-blur-opt -PacksDir $roadPack
-& "$perfScripts\chain-showcase.ps1" -Stage shots,post -Weathers rain -ExeName roadblur -TestRef test/road-mirror-blur-opt -UltraExtra 'mcla_gpu_road_mirror_blur:off,mcla_gpu_ssr:off,mcla_gpu_ssr_rt:off' -OutTag roadblur_off
-& "$perfScripts\chain-showcase.ps1" -Stage shots,post -Weathers rain -ExeName roadblur -TestRef test/road-mirror-blur-opt -UltraExtra 'mcla_gpu_road_mirror_blur:on,mcla_gpu_ssr:off,mcla_gpu_ssr_rt:off' -OutTag roadblur_on
-```
-
-Compare the ULTRA images of the two runs at the grazing cameras, including the reflected building edge, nearby light streaks and the road toward the horizon. Check the live toggle, Vulkan and D3D12, and GPU timing with ROAD REFLECTIONS held at the same value.
-
-`chain-ssr-motion.ps1` currently accepts only integ8/integ9 and has no extra-cvar parameter. To use its existing pinned and dolly scenes for this A/B, allow the new executable set in both the PowerShell and `ssr_motion.py` arguments. Forward a `-RoadMirrorBlur on|off` parameter as `--mcla_gpu_road_mirror_blur=<value>` in `opt_run.py`'s `--extra` argument list. Use separate tags and start with `-Smoke`. Compare the two runs' base clips, which keep SSR and its RT fallback off. Those scenes use stormy weather, so run the rain showcase for the still comparison.
+## Validation
 
 `larecomp_road_mirror_blur_test` checks the filter math and transform with a built-in fixture. It also takes three optional arguments together, the local translated `city` shader folder, `src/gpu/hlsl/gbuffer_common.hlsli` and a scratch directory for the transformed compositions. Compile those with the shader pack's DXC flags (`ps_6_0`, `main`, `XENOS_SPEC_CONSTANTS=0` and `2`), then validate the SPIR-V with `spirv-val --target-env vulkan1.2`. Translated shaders and blobs stay in scratch.
