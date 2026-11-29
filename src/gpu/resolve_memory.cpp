@@ -913,7 +913,7 @@ bool ResolveMemory::LevelStorage(const TextureKey& key, uint32_t level, TextureL
     return stored;
   });
   // Only address and layout are cached. They depend on the full key and level.
-  // CHECK: compare resolve-memory reference results through format and mip changes.
+  //
   if (result.present) {
     out = result.storage;
   }

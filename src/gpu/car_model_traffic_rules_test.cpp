@@ -685,7 +685,7 @@ void SelectionTests() {
 }
 
 
-// RT-PARKED-CARS: a traffic car the main view shows and no draw claims (a parked car writes no vehicle stencil ID) is staged and placed like a hidden one, within the traffic count and the radius,
+// parked-car ray tracing: a traffic car the main view shows and no draw claims (a parked car writes no vehicle stencil ID) is staged and placed like a hidden one, within the traffic count and the radius,
 // and a car a draw or the draw path's car at its place claims is left to the draw path.
 crt::CarInfo ShownCar(uint32_t id, double distance, bool unclaimed, uint32_t parts = 10) {
   crt::CarInfo c = Car(id, true, distance, parts);
@@ -918,7 +918,7 @@ void ParkedStreetTests() {
 
 
 // The wiring of the rules above in the walker, the scene and the settings, as text (the walker reads guest memory and the scene a device: neither builds here). The sources are the ones next to
-// this file (src/gpu) and src/settings; the log's words are the ones perf\scripts\rtnext_post.py reads (its selftest takes them from this list too).
+// It checks this file and the settings declarations. The field names and message text form the log format.
 std::string ReadSource(const std::string& relative) {
   std::string self = __FILE__;
   std::replace(self.begin(), self.end(), '\\', '/');

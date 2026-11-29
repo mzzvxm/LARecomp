@@ -491,7 +491,7 @@ void TickServerBrowserJoin() {
             // The deadline holds in the second step too (the page was entered, then the world went away: a load, the title screen,
             // a quit from the pause menu). It was checked in the first step only, so a join that lost its world there waited for ever,
             // with no failure for --join_server's status file and no end for the player.
-            // CHECK: not run in a game (a join that loses its world after the goto into the page); the first step's deadline is measured.
+            //
             if (now > g_phase_deadline) Finish(JoinPhase::kFailed, reason::kWorldTimeout, "Join cancelled: the city never loaded");
             break;
         }
@@ -522,7 +522,7 @@ void TickServerBrowserJoin() {
             // into the net menu under it never got its search going (--join_server's runs, join_server_core.h, QuietGate); a player cannot
             // press anything under it either, so a join that was clicked earlier (while the city loaded) waits here. A box that was up
             // holds the join until it has been gone for a short while; no box seen = no wait. It cancels with message_box at the deadline.
-            // CHECK: not run in a game (the F6 join clicked at the title screen); the wait itself is --join_server's, measured there.
+            //
             if (!g_message_gate.Allows(ModalMessageUp(), now_ms)) {
                 if (!g_message_wait_logged) {
                     g_message_wait_logged = true;

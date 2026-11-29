@@ -1,4 +1,4 @@
-// CITY-RT R7: the city hit library compiled as C++ a SECOND time, in its own namespace (hlsl_shim::grid), the way a pass that takes the world frame's lamp grid and glow schedule includes it
+// the city hit library compiled as C++ a SECOND time, in its own namespace (hlsl_shim::grid), the way a pass that takes the world frame's lamp grid and glow schedule includes it
 // (hlsl/rt_world_lamp_light_cs.hlsl): `#define CITY_HIT_LAMP_GRID`, `CITY_HIT_GLOW_FACTOR(kind) RtWorldGlowFactor(kind)`, a counter for the census (CITY_HIT_CENSUS_ADD). Not a header: it is
 // included by city_hit_shade_rules_test.cpp at namespace scope, right after the first inclusion (the flat lamp range, in hlsl_shim::flat), so the two paths are compiled side by side and the
 // flat one is shown to be unchanged. The checks are city_hit_lamp_term_checks.inc.

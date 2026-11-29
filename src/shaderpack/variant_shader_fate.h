@@ -7,14 +7,14 @@
 //
 //   built     the edits fit: the shader gets the stage's variant.
 //   left out  the transform looked and the shader is not one the edits are for (`skip`: a shadow collector shader with no lookup, a lit shader with no per pixel light). Counted by reason in the summary line.
-//   failed    the edits do not fit this text (`!ok`, not `skip`: an anchor not found, an input the text does not declare, a recipe the game's text is not the one it was written for). Since GB-H2-FOLLOW
-//             (the review's S5) this costs that SHADER its variant and nothing else: it keeps the game's own shader for the stage, the rest of the stage's shaders still get theirs, and the builder says
+// failed: the edit could not be applied to the shader text. Examples include a missing anchor, an undeclared input and a mismatched shader recipe.
+// The failure affects that shader only. It keeps the game's own shader for the stage, the other shaders still get their variants, and the builder reports
 //             it in one log line per failed shader and in the stamp. Before, one such shader failed the whole stage ("the shader variant gbuffer was not built", all 142 shaders), so on a game build
 //             other than the retail one (a title update, another translator) one text lost the planes of every shader. The reason this is acceptable is the same as for a left out shader: the draw of
 //             a shader with no variant keeps working with the game's own text; what the stage must never do is write a QUIET wrong value, and a failed shader writes nothing.
 //
-// A shader whose edited text does not COMPILE is the same: `failed`, from CompileFailed (GB-H2-DXC, the review's GB-H2-FOLLOW part: before, one dxc failure of one shader failed the whole
-// stage on the player's PC). It is told apart from the edits not fitting only by the reason text; both lose that shader's variant and nothing else.
+// If the edited shader fails to compile, CompileFailed gives it the same failed status and the original shader remains available. The rest of the pack
+// builds. The reason distinguishes a compile failure from an edit that did not fit.
 //
 // A stage with no shader that could be built (every one left out or failed) is still a failure of the stage, with the first reason: that is a stage written for another game, not a shader that
 // does not fit. A cancel, and a compiler that cannot be used at all (variant_stage_shaders.h CompileVerdict::kStop), are not decided here: they stop the stage.

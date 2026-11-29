@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- what the cars' lights say, from the game's own light points (perf/LIGHT-UNIFY.md package LU-7 = step U7): the producer of CarLights
+// MCLA GPU renderer -- what the cars' lights say, from the game's own light points: the producer of CarLights
 // ===========================================================================
 // light_points.h is the table of every light point the game submits (head, hi-beam, fog, brake, tail, turn, reverse, police ...) as the hook at 0x8237AFB8 saw them. This turns them,
 // once a frame on the render thread, into per CAR records:
@@ -22,13 +22,13 @@
 // head = max of the head, hi-beam and fog lamps, brake = the brake family, tail/turn = the taillights and the turn signals, police = the three police kinds; reverse has its bit only.
 //
 // WHAT THE CONSUMERS TAKE
-//   RT hit shading (feat/rt-hit-shading's emissive scale, LU-8, DONE: car_rt_lights_rules.h): per LENS instance of another car, the lamps of `Car::lamps` (their kind, family, level, on, and place in the
+// Reflection hit shading (car_rt_lights_rules.h) uses the light points in Car::lamps to set each lens instance's emissive scale (kind, family, level, on state and position in the
 //     WORLD) that stand in the lens mesh's box give its glow (the lamp's world place taken into the lens mesh's own space by the inverse of the draw's matrix): no car join is needed, the lamps of
 //     another car are metres from the lens, so a racer (owned light object), a traffic car (none) and a car placed from memory or model data all join the same way. The scale replaces the night
 //     factor's guess for that lens; a lens no lamp stands in keeps the guess. The ray traced scene has a CarLightsSource of its own (consumer kRt), so its switching does not touch the manager's.
 //   per-headlight views (hl-per-lamp's two views per car): Car::lamps with kind 3 (index 0 the left lamp, 1 the right: `side` and `local[0]` say it), their `world` places and `emit` axes; the rig
-//     keeps its own tracking for now (it matches lens lamps to headlight_points.h's table) and takes the lamp pair from here when the manager owns the cars (LU-3).
-//   the picker (LU-3) and the deferred pass (GB-H3): MakePointLights.
+//     keeps its own tracking for now (it matches lens lamps to headlight_points.h's table) and takes the lamp pair from here when the manager owns the cars.
+//   the picker and the deferred pass: MakePointLights.
 //
 // Pure: no guest, no renderer, no SDK (it includes light_frame.h, light_id.h, light_laws.h, light_convert.h and light_points.h only); car_lights_test.cpp holds it to the probe's recorded points.
 // ===========================================================================
@@ -451,8 +451,8 @@ inline const Car* FindByPlace(const CarLightsFrame& frame, const double place[3]
 // the lights the lamps make (candidates for the picker)
 // ---------------------------------------------------------------------------
 
-// Which families make Light candidates. Police only to begin with (LIGHT-UNIFY U7: "police and mod lights in the LightFrame"); the others are a switch of the manager's policy, for the deferred
-// pass (GB-H3) once it exists.
+// Convert lamp records to point-light candidates for selection.
+//
 inline constexpr uint32_t FamilyBit(Family f) { return 1u << uint32_t(f); }
 inline constexpr uint32_t kFamiliesPolice = FamilyBit(Family::kPolice);
 inline constexpr uint32_t kFamiliesRear = FamilyBit(Family::kBrake) | FamilyBit(Family::kTail) | FamilyBit(Family::kTurn) | FamilyBit(Family::kReverse);
@@ -495,7 +495,7 @@ inline void MakePointLights(const Car& car, uint32_t families, std::vector<Light
 }
 
 // ---------------------------------------------------------------------------
-// the census line (the probe the CHECKs of LIGHT-UNIFY C3 and C4 are read from)
+// The light-point census line.
 // ---------------------------------------------------------------------------
 
 // One line a car: its vehicle, who it is, where its frame came from, the bits and the four levels, then per kind the points seen, how many are on and the largest intensity.
@@ -534,7 +534,7 @@ inline std::string FormatCensus(const Car& car) {
 class CarLightsSource {
  public:
   // `consumer` names who asks the hook for the kinds (light_points.h Want: one mask a consumer, the hook notes the union): the manager's source is kManager, the ray traced car
-  // scene's (car_rt_lights_rules.h, LU-8) kRt, so that one switching off does not take the kinds the other still reads.
+  // scene's (car_rt_lights_rules.h) kRt, so that one switching off does not take the kinds the other still reads.
   explicit CarLightsSource(lp::Consumer consumer = lp::Consumer::kManager) : consumer_(consumer) {}
 
   // The owner's switch: while it is on the hook notes every kind. Off: the hook costs one relaxed load.

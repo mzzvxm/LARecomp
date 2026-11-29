@@ -95,7 +95,7 @@ std::vector<DebugCvarChange> NonDefaultDebugCvars() {
 }
 
 // The call is in LarecompApp::OnInit, after the SDK has read larecomp.toml, the environment and the command line (App::Init
-// runs OnInit last) and before anything draws a menu. CHECK: not built or run on 0.11 yet.
+// runs OnInit last) and before anything draws a menu.
 void InitDebugMenu() {
   if (g_latched.load()) {
     return;

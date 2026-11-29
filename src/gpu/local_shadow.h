@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- shadow maps for the cars' headlights (perf/LOCAL-SHADOWS-SURVEY.md, option A)
+// MCLA GPU renderer -- shadow maps for vehicle headlights
 // ===========================================================================
 // The game has no shadow from a light that is not the sun. This draws the main view's opaque draws again, depth only, from each lit car's
 // headlights into a small atlas of spot views, and publishes the atlas and the views' matrices (local_shadow_types.h) for the pass that
@@ -11,12 +11,12 @@
 // WHAT IT DOES, and when.
 //   mcla_gpu_light_shadows       auto | off | medium | high | ultra (the pause menu's LIGHT SHADOWS: the headlights now, the street lamps later; it was
 //                                mcla_gpu_headlight_shadows, which stays as an alias; local_shadow_rules.h kLevelTable has the rows and is the one place to change:
-//                                the three level shape, owner 2026-11-20, after the cost runs of a view for each headlamp). The levels differ by how many cars are
+//                                 the three-level shape). The levels differ by how many cars are
 //                                shadowed, by how many of them have a view for EACH HEADLAMP, and by how sharp. medium: the player's car and the nearest other car,
 //                                one view for each car, 2 views of 768 x 768 (9 MiB of video memory); high: the same two cars, the player's car with a view for
 //                                each lamp and the other car with one, 3 views of 1024 x 1024 (24 MiB); ultra: the player's car and the two nearest other cars, every
 //                                car with a view for each lamp, 6 views of 1280 x 1280 (75 MiB). The sizes are chosen so that a texel is 1.3 to 1.9 cm in the world at
-//                                10 m from the lamps (the first version's 512 gave 3.5 cm and lost every shadow thinner than 3 texels: HL-SHADOW-QUALITY, 2026-11-21). `auto` is medium on Mid, ultra on High, off on Low (gpu_class.h
+//                                10 m from the lamps. The previous 512 layout gave 3.5 cm and could miss shadows thinner than three texels. Auto uses medium on Mid, ultra on High and off on Low (gpu_class.h
 //                                Effect::kLightShadows). Live: a change applies at the next frame.
 //                                A CAR'S LIGHT IS ONE TERM (the middle of its two lamps: headlight_types.h) AND ITS SHADOW IS THE MEAN OF ITS LAMPS' VIEWS: a
 //                                pole in front of the car that both lamps light casts two shadows, each half as dark where only one lamp is blocked, and the
@@ -27,7 +27,7 @@
 //                                views come and go together. A car the rig lights but that has no view is lit without a shadow. mcla_gpu_headlight_shadow_views
 //                                (debug) is the views of a car: 1 one for the car (the first version's), 2 one for each lamp, 0 the level's.
 //                                A view costs about 0.02 ms of the graphics card and 0.05 to 0.1 ms of the render thread (the draws are replayed once more for
-//                                each view); the size barely costs. perf/HL-PER-LAMP-RUN.md has the cost plan of the lamps' views.
+//                                each view). The table is small compared with the cost of replaying the shadow draws.
 //   COLLECT (Scene::OnDraw, every prepared draw of the main view's colour pass before the anchor): the draw's shaders, input layout, host
 //   geometry (valid until the frame's lists are submitted), its vertex constants (a host copy of the bank, 4 KiB, once per bank version),
 //   its shared constants (once per distinct block) and its pixel constants span. A draw is a caster when it is opaque (blend off, depth
@@ -47,7 +47,7 @@
 //   root is within 3.5 m of the view's eye) and everything nearer than 1.5 m to the lamps (the near plane) are left out.
 //   THE GROUND SKIRT: each vehicle part is drawn a second time into the same view, 0.22 m lower and 0.6 m farther along the light (local_shadow_rules.h "the
 //   ground skirt"; mcla_gpu_headlight_shadow_skirt turns it off). A car floats 0.1 to 0.2 m over the road and a lamp as low as a car's own shines through that
-//   gap onto the road behind it, so the road behind a car was lit except for four stripes where the tyres are (the owner's picture of 2026-11-20); the copy puts
+//   gap onto the road behind it, leaving four shadow stripes where the tyres are. The copy puts
 //   the underbody on the road. It sits behind the car's own surfaces for the lamp, so it shadows none of them.
 //   The map is of THIS frame's draws but the lit draws that read it came BEFORE the trigger, so they read the previous frame's map: one frame of
 //   latency (survey finding 4). Frame() and AtlasInfo() are what the lit draws of the next frame read (and the translucent draws after the
@@ -63,7 +63,7 @@
 //     collection, before its bank is copied. The car's view there is ONE for both lamps (local_shadow_rules.h FitCar: a cone from behind both lamps that holds both of
 //     theirs), so a draw is tested once for a car, and collected once for both lamp views; each view then keeps only its own (SphereInView), and what is the same for
 //     every view (the place is a world matrix, the pixel constants, a made pipeline) is settled once.
-//   - NOT ONE DRAW INTO BOTH LAMP TILES (considered 2026-11-20, HL-PER-LAMP). A caster could be drawn once with two instances and a per-instance matrix, each to its own tile
+//    - Drawing into both lamp tiles in one call would require two instances per caster, each with its own matrix and tile
 //     (SV_ViewportArrayIndex), which would halve the draws and the constant banks. It needs three things this tree does not have and a blind change should not add: (1) a
 //     vertex stage in the variant pack that rewrites c8-c11 for the game's ~700 vertex shaders (the pack's vertex stages name at most four shaders, variant_pack.h
 //     kVariantVertexShaders; skinned, instanced and wind vertex shaders each read the matrix their own way), (2) the viewport index written from a vertex shader on both
@@ -80,7 +80,7 @@
 //
 // THE TEST LIGHT. mcla_gpu_headlight_shadow_test 1 makes a map from a light of its own at the camera whenever no car's headlight is lit (by day
 // too), published to nobody: with mcla_gpu_headlight_shadow_view 1 the map from the camera's own point of view must look like the main view's depth
-// (survey CHECK C10: c8-c11 as the position matrix in every draw), which tells the replay's matrices before the rig's lamps exist.
+// when the replay uses the position matrix from c8-c11.
 //
 // THE PIPELINES. One per (vertex shader, vertex declaration layout, topology, faces, pixel shader for the alpha tested), the game's own shaders
 // and layout (the guest pipeline layout), made on the host builder (HostPrecache::AddLive) the first time any main-view draw of that shape is
@@ -90,8 +90,8 @@
 // THE LOG. "[local-shadow] ..." lines: one when the choice changes, one at the first map and then every 1800 frames while the feature runs:
 // views, draws replayed (of the collected), skipped by kind (the cone cull's too), the vertex constant banks written, the atlas, the time of the
 // pass and of the collecting on the render thread (CPU). And, from the first frame that has a car in it and then every 1800 frames, a line that counts the
-// vehicle draws of that frame by vertex shader identity (collected, or why not: local_shadow_rules.h VehicleCensus; perf/scripts/vs_identities.py names the
-// identities): what a car is made of in the map.
+// vehicle draws grouped by vertex shader identity. VehicleCensus in local_shadow_rules.h reports successful and skipped draws.
+//
 //
 // THE GLUE. After the maps of a frame are recorded (and whenever they are given up) HandOver() tells headlight_rig::SetLocalShadows the views and the
 // atlas's bindless slot with the fixed point/clamp sampler (kSamplerPointClamp): the lit shaders of the headlight variant compare the texels themselves, as the
@@ -99,7 +99,7 @@
 // contact and widens with the distance from the blocker (light_shadow_filter.h ViewLit is the CPU twin; headlight_rig_rules.h SoftShadow is the first version's 3 x 3 box).
 // The rig copies the views and moves them to the lights of the set that reads them by the car (headlight_rig_rules.h RemapShadowViews).
 //
-// THE SHADOW ATLAS (LIGHT-UNIFY U5, shadow_atlas.h). LocalShadow is the FIRST PROVIDER of the one shadow atlas (ShadowProvider: it asks for its pool of tiles, draws into them and hands over its
+// THE SHADOW ATLAS (shared light sources, shadow_atlas.h). LocalShadow is the FIRST PROVIDER of the one shadow atlas (ShadowProvider: it asks for its pool of tiles, draws into them and hands over its
 // views with the id of the light each is of). With mcla_gpu_light_frame bit 8 (light_project.h kFlipAtlas) it records into the atlas object (the texture, the layout of the tiles, the clear,
 // THE ONE barrier for the pixel and the compute readers, the memory fitted to the video memory budget) instead of its own atlas code below, which stays for the A/B (one release after the
 // default flips). The collection, the replay and the pipelines do not move: the lamp shadows' branch (parked) edits them heavily, and the provider interface is what a second provider needs.
@@ -195,16 +195,16 @@ class LocalShadow final : public ShadowProvider {
     picker_.SetPicker(picker ? &picker->shadow_cars : nullptr);
   }
 
-  // The light manager (light_manager.h): with mcla_gpu_light_frame bit 4 the replay picks its cars and makes its views from the manager's frame of lights instead of the rig's set (LIGHT-UNIFY
-  // U4c), the same lights bit for bit. Null (the default): the rig's set. Render thread.
+  // With mcla_gpu_light_frame bit 4 set, the replay chooses cars and builds views from the light manager's frame (light_manager.h).
+  // A null manager uses the rig's set. Render thread only.
   void SetLightManager(LightManager* light_manager) { light_manager_ = light_manager; }
 
-  // LAMP-SHADOWS-4 (lamp_shadows.h, perf/LAMP-SHADOWS-2.md): the street lamps' shadows are a second provider of the shared atlas, drawn by THIS replay: the same collected main-view draws, replayed from
+  // street lamp shadows (lamp_shadows.h): the street lamps' shadows are a second provider of the shared atlas, drawn by THIS replay: the same collected main-view draws, replayed from
   // each picked lamp's frustum into the lamp's tiles at the same trigger, in the same record pass. While mcla_gpu_lamp_shadows is on the replay records into the shared atlas (the lamps' pools are
   // there) and, by night, collects the draws for the lamps as well as for the cars (the cone cull keeps the draws a lamp's or a car's view can see). Null (the default): nothing of it runs.
   void SetLampShadows(LampShadows* lamps) { lamps_ = lamps; }
 
-  // The one shadow atlas (shadow_atlas.h): this replay is its first provider. With mcla_gpu_light_frame bit 8 (LIGHT-UNIFY U5, light_project.h kFlipAtlas) it records into the atlas object and
+  // The one shadow atlas (shadow_atlas.h): this replay is its first provider. With mcla_gpu_light_frame bit 8 (shared light sources, light_project.h kFlipAtlas) it records into the atlas object and
   // publishes its views through it; without, its own atlas code runs as before. Null: its own. Render thread, before the first frame.
   void SetShadowAtlas(ShadowAtlas* atlas);
   // Whether this frame records into the shadow atlas (the flip, decided at BeginFrame).
@@ -380,7 +380,7 @@ class LocalShadow final : public ShadowProvider {
   uint32_t frame_views_ = 0;
   local_shadow::ViewPicker picker_;
   light_pick::LightPicker* light_picker_ = nullptr;  // the manager's (SetLightPicker)
-  ShadowAtlas* shadow_atlas_ = nullptr;              // the one shadow atlas (SetShadowAtlas, LU-5)
+  ShadowAtlas* shadow_atlas_ = nullptr;              // the one shadow atlas (SetShadowAtlas)
   bool use_atlas_ = false;                           // this frame records into it (mcla_gpu_light_frame bit 8, decided at BeginFrame)
   bool banded_ = false;
   std::array<uint32_t, local_shadow::kMaxViews> request_tiles_{};
@@ -390,7 +390,7 @@ class LocalShadow final : public ShadowProvider {
   int replay_pool_ = -1;
   std::array<uint64_t, 4> published_ids_{};          // the id of the rig's light i, for the lights the last map was made for (CollectViews)
   LightManager* light_manager_ = nullptr;            // the manager's frame of lights (SetLightManager, LU-4c)
-  LampShadows* lamps_ = nullptr;                     // the street lamps' provider (SetLampShadows, LAMP-SHADOWS-4)
+  LampShadows* lamps_ = nullptr;                     // the street lamps' provider (SetLampShadows)
   bool pass_partial_ = false;                        // the last record pass ran out of upload room (the lamps' static layers are then built again)
   std::string record_path_;  // mcla_gpu_light_pick_record: the pick's inputs of every frame, for light_pick_test (light_pick_record.h)
   std::ofstream record_file_;

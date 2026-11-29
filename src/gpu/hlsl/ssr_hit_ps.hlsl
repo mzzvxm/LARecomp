@@ -1,7 +1,7 @@
-// MCLA GPU renderer -- screen-space reflections (ssr.h, RR-4a), the raw mode's extra pass: the hit distance guide of DLSS Ray Reconstruction.
+// MCLA GPU renderer -- screen-space reflections (ssr.h), the raw mode's extra pass: the hit distance guide of DLSS Ray Reconstruction.
 //
 // Recorded only in a frame Ray Reconstruction takes and the reflections run RAW (ssr_rules.h DecideRaw): right after the apply, which added the trace's one ray a pixel to the colour with no
-// accumulation of its own, this pass tells Ray Reconstruction how far each of those reflections went, which is what it moves the reflection's history by (perf/DLSS-RR.md, the specular hit
+// accumulation of its own, this pass tells Ray Reconstruction how far each of those reflections went, which is what it moves the reflection's history by (the specular hit
 // distance guide). A full-screen triangle into an R16_FLOAT image of the PICTURE's size (rr_guides.h Inputs::hit[0]; the guide pass reads it at the anchor, the larger of it and the cars' own
 // image wins):
 //

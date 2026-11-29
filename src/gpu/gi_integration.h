@@ -1,47 +1,47 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's integration (CITY-RT M3, package G4 of perf/CITY-RT-M3.md sections 4.3, 9)
+// MCLA GPU renderer -- the probe field's integration
 // ===========================================================================
-// G1 made the field (gi_field.h), G3 the apply (gi_apply.h); this is what ties them to the setting and to the frame, so that "RT BOUNCE LIGHT" does something:
+// This ties the probe field (gi_field.h) and its apply pass (gi_apply.h) to the RT BOUNCE LIGHT setting and to the frame.
 //
 //   BeginFrame(frame)   at the scene's frame start, BEFORE GiApply::BeginFrame (which reads GiField::running() to make its wants): reads the setting (gi_setting.h Current: the word, the class, the ray tracing tier,
 //                       the gate), tells gi_setting.h whether the field replaced the screen-space bounce light in the last frame (the BOUNCE LIGHT row's "(REPLACED)"), and starts the field's frame with
 //                       its inputs: the rung and level, outdoor city eligibility, the camera and light of the last trigger, M1's safe range, the bounce light level's strength and the probes' feedback.
 //   OnResolve(...)      at the mid-scene depth copy, the FIRST copy of the main view's depth in a frame, BEFORE the occlusion's OnResolve (which asks GiApply::TakeSsgiShare while it plans): notes the world
-//                       the frame is in and latches the pose and the light for the next BeginFrame, then, while the field runs, RecordMaintenance, the probe update (G2: SetUpdate), RecordFinish: the order
+//                       the frame is in and latches the pose and the light for the next BeginFrame, then, while the field runs, RecordMaintenance, the probe update (SetUpdate), RecordFinish: the order
 //                       the field's header fixes. The field is published before the occlusion plans, so the occlusion knows whether the screen-space bounce light may be skipped.
 //
-// WHERE THE SCREEN-SPACE BOUNCE LIGHT GOES (the crossfade and the fallback; the rules are G3's, gi_apply_rules.h SsgiShareFor / FieldShare): it runs whole where there is no field (the setting is off,
-// the card cannot trace, the view lacks the outdoor city inputs or M1 has no structures standing: safe range 0), at (1 - fade) while the field fades in (0.4 s after it is ready: the
-// finest cascade mostly traced; a cut makes it start again) and out (0.5 s where the world stops being usable), and not at all once the field stands. This class adds the two things that decision needs and G3
-// could not know:
+// The screen-space bounce fallback and crossfade follow SsgiShareFor and FieldShare in gi_apply_rules.h. It runs at full strength without a field (the setting is off,
+// the card cannot trace, or the view lacks the outdoor city inputs or ray tracing structures), at (1 - fade) while the field fades in (0.4 s after it is ready: the
+// finest cascade mostly traced; a cut makes it start again) and out (0.5 s where the world stops being usable). At full field strength, the screen-space share is zero. Integration supplies
+// two inputs to that decision:
 //   * THE WORLD. Play, pause and photo can use the field. The current view must have a published normal and albedo before the field takes any of the bounce share.
 //   * THE WATCHDOG. A field that stands but cannot draw its light (GiApply::Starved: no pipeline or camera) must not leave the picture without any bounce light: the field is idled
 //     for kStarvedHoldFrames (it fades out, the screen-space bounce light crossfades back) and tried again after.
 //
-// THE PROBE UPDATE (G2) IS A SEAM: SetUpdate gives the integration the function that traces and blends (it is called between RecordMaintenance and RecordFinish, with the update's frame), and says the update
-// exists (gi_setting.h NoteUpdateBuilt: until then the RT BOUNCE LIGHT row is grey with "(NOT READY)", the setting resolves to off and no field is made). G2 (gi_update.h GiUpdate) calls it in the renderer's start,
+// THE PROBE UPDATE IS A SEAM: SetUpdate gives the integration the function that traces and blends (it is called between RecordMaintenance and RecordFinish, with the update's frame), and says the update
+// exists (gi_setting.h NoteUpdateBuilt). Until then, the RT BOUNCE LIGHT row is grey with "(NOT READY)", the setting resolves to off and no field is made. The renderer calls SetUpdate at startup
 // where the device can trace and its layouts and shaders exist, with its Record as the update and its OnWant as the want.
 // mcla_gpu_rt_gi_dry_run (debug) opens the gate without an update, to run the field's owner and the frame's order alone (nothing traces into the probes: the field never becomes ready, the screen-space bounce
 // light stays the source, 75 MiB are held at HIGH on a strong card).
 //
 // THREADING: render thread only, except SetUpdate (the renderer's start, before the first frame).
 //
-// CHECK (nothing here was run: no build, no game):
-//   G4a  the first frame's order: GiField::BeginFrame, GiApply::BeginFrame, then the trigger's RecordMaintenance / RecordFinish before the occlusion's OnResolve: Scene::BeginFrame and OnResolve have the calls
-//   G4b  the trigger is the shared mid-scene depth copy (ScreenShared::IsTrigger), the same copy the occlusion's Judge qualifies; a frame with no such copy has no field
-//        (the occlusion would not have run either)
-//   G4c  the camera and the light are the last trigger's (AmbientOcclusion::TriggerViewInverse, FrameLight): the field's windows follow the camera one frame late, which the cascades' 2 to 16 m cells never show
-//   G4d  GiField::Inputs' ambient_down is the same registers as ambient_up (PS c26): the car hit's frame rows have a c57 sky colour that this branch does not read; only the apply's baseline reads the up colour
-//   G4e  confirm SSGI holds its full share on cutscene frames where the G-buffer has no planes.
-//   G4f  a camera cut the game asked for (the trailer toolkit's shots: Scene::NoteAnchorCut, cut_request.h) is a teleport for the field (NoteRequestedCut, Inputs::cut = kTeleport on the next frame's start: every
-//        probe and the pixel pass's history start again, whatever the camera's step); any other jump is a cut by the camera's step only (GiField::Move, 200 m, by design: the probes are fixed to the world, a jump under
-//        200 m moves the windows and keeps the data that is still in them). A time of day jump (the Director's hour, a mission start's, a skip) is a relight: world_clock.h counts the hour's jumps
-//        (a step over 0.5 h between two frames of the lighting hook) and the sun's direction of the draws is tested for a step (gi_field_rules.h RelightDetector, in LatchPoseAndLight); when both
-//        happened within 30 frames of each other, the next frame's Inputs carry kRelight, once: every probe is cleared like a cut's (the field starts again from the new hour's light, the
-//        screen-space bounce light meanwhile) and the pixel pass's history is reset. A teleport asked in the same frame wins.
-//   G4g  the relight's two witnesses: the clock's step threshold (kHourJumpHours, derived from the game's rates, not measured), the sun's step (3 degrees) and the 30 frame window are values; a real
-//        hour jump trace (a Director scene with `at T hour`) tells whether the clock names the jump before or after the draws carry the new light (the pairing is in either order)
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <cstdint>
@@ -71,10 +71,10 @@ class GiIntegration {
   void Initialize(GiField* field, GiApply* apply, AmbientOcclusion* ao, CityRtScene* city);
   void Shutdown();
 
-  // The probe update (package G2): called between RecordMaintenance and RecordFinish while the field runs, with the field's update frame (the same table the readers get, the products marked present). Giving
+  // The probe update: called between RecordMaintenance and RecordFinish while the field runs, with the field's update frame (the same table the readers get, the products marked present). Giving
   // one says the update exists; an empty function takes it away.
   using UpdateFn = std::function<void(plume::RenderCommandList* list, uint32_t frame_slot, const gi::GiFrame& update_frame)>;
-  // The update's other seam (G2: gi_update.h OnWant): called every frame in BeginFrame, after the setting is read and BEFORE the field's own BeginFrame, with the level the setting comes to (off where the gate is
+  // The update's other seam (gi_update.h OnWant): called every frame in BeginFrame, after the setting is read and BEFORE the field's own BeginFrame, with the level the setting comes to (off where the gate is
   // shut). The update asks the ray tracing scene service for the city's structures and hit data with it: without them there is no safe range and the field never starts.
   using WantFn = std::function<void(gi::Level level)>;
   void SetUpdate(UpdateFn update, WantFn want = nullptr);

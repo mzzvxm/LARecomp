@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the occlusion's use of the G-buffer's normal plane (ao.h, GB-E): the rules every pass shares.
+// MCLA GPU renderer -- the occlusion's use of the G-buffer's normal plane (ao.h): the rules every pass shares.
 //
 // The G-buffer (gbuffer_types.h) keeps the WORLD normal of the surfaces whose shader has the G-buffer variant, octahedral, in RT1 (hlsl/gbuffer_common.hlsli), and 0 =
 // "no data" in every pixel that no variant wrote. The occlusion works in VIEW space (hlsl/ao_common.hlsli: x right, y up, z forward, in the game's world units) and used to

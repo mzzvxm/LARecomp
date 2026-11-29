@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- one city texture decoded to the host's formats (CITY-RT M2 package H2)
+// LARecomp city pack -- one city texture decoded to the host's formats
 // ===========================================================================
 // A DictionaryTexture (xtd_reader.h) becomes what the GPU takes: its mip chain as linear BC1 / BC2 / BC3 blocks (RGBA8 for a raw k_8_8_8_8 texture), the levels one after the other, the
 // full size first, tightly packed (HitTexture::MipOffset / ChainBytes). The levels are the ones the game stored (the fetch constant's mip range: a texture of 512 pixels may have 3 of

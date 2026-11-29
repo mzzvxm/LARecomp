@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the shared screen products: the extraction of the depth chain, the normal image and the bounce light's colour chain (SS-2). See screen_shared.h and screen_extract.h.
+// MCLA GPU renderer -- the shared screen products: the extraction of the depth chain, the normal image and the bounce light's colour chain. See screen_shared.h and screen_extract.h.
 //
 // This file is the AO's recording moved here: the passes are the AO's shaders (host_shaders.h AmbientOcclusionPixelShader's passes 0, 1, 2, 11, 12, 13, 27, 28), the layout is the AO's (the host's
 // pass layout with a push block of 128 bytes), the push blocks are built by screen_extract.h from the AO's frame block, and the order and the pass timing labels are the AO's. What is different is
@@ -92,7 +92,7 @@ void ScreenShared::InitializeChain(Device& device, BindlessHeap& heap) {
     REXLOG_ERROR("{} the extraction's layout or a shader could not be made: the ambient occlusion's depth chain, normals and colour chain are recorded by its own passes this session", kPrefix);
     return;
   }
-  // The fused passes (SS-3) are an addition: one that cannot be made leaves the Hi-Z to its own passes (the owner never fuses) and costs the extraction nothing.
+  // The fused passes are an addition: one that cannot be made leaves the Hi-Z to its own passes (the owner never fuses) and costs the extraction nothing.
   for (uint32_t i = screen::extract::kFirstFusedKind; i < uint32_t(Kind::kCount); ++i) {
     const HostShaderBlob blob = ScreenFusedDepthPixelShader(screen::extract::FusedPassOf(Kind(i)));
     chain_shaders_[i] = passes_->CreateShader(blob.data, blob.size, blob.name);
@@ -446,7 +446,7 @@ void ScreenShared::EndDepthChain(bool trade) {
 
 uint32_t ScreenShared::RecordDepthFused(plume::RenderCommandList* list, const screen::extract::Frame& frame, const AoPush& level0, plume::RenderPipeline* mip, uint32_t stencil_slot, bool source_bits,
                                         bool multisampled) {
-  // SS-3: the Hi-Z's first levels are written by the depth chain's own passes (screen_extract.h "the fused Hi-Z"). The depth chain's levels 0 to 2 are recorded HERE when this returns more than 0, and the
+  // The Hi-Z's first levels are written by the depth chain's own passes (screen_extract.h "the fused Hi-Z"). The depth chain's levels 0 to 2 are recorded HERE when this returns more than 0, and the
   // caller records them when it returns 0. What the frame needs: the Hi-Z wanted, the setting, the fused pipelines made and the Hi-Z's own pass (it records the levels above the fused ones), and the
   // images; anything missing and the plain passes are recorded (and Publish makes the whole chain the separate way).
   using screen::extract::Kind;
@@ -512,7 +512,7 @@ void ScreenShared::RecordDepth(plume::RenderCommandList* list, const screen::ext
   // The depth target's stencil plane (the vehicles' IDs): the pass marks the vehicles' pixels. At half size with the G-buffer's normals the pass also records which sample of each 2x2 block it
   // took (slots2.w; hlsl/ao_depth_ps.hlsl, ao_gbuffer_normal.hlsli).
   const AoPush level0 = screen::extract::DepthPush(base, frame, stencil_slot, source_bits);
-  // SS-3: with the Hi-Z wanted the same passes also write its first levels, and the levels above them follow (RecordDepthFused records the depth chain's levels 0 to 2 itself then).
+  // With the Hi-Z wanted the same passes also write its first levels, and the levels above them follow (RecordDepthFused records the depth chain's levels 0 to 2 itself then).
   hiz_made_ = RecordDepthFused(list, frame, level0, mip, stencil_slot, source_bits, multisampled);
   if (hiz_made_ == 0) {
     DrawWide(list, depth_[0], depth, level0);

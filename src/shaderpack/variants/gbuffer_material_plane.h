@@ -1,21 +1,21 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the G-buffer stage's RT3 writer: the smoothness, the class and the flags (package GB-W2 of perf/LIGHT-UNIFY.md 11.2)
+// LARecomp shader pack builder -- the G-buffer stage's RT3 writer: the smoothness, the class and the flags
 // ===========================================================================
 // src/gpu/gbuffer_types.h: RT3 is R8G8B8A8_UNORM, r = the smoothness (the perceptual one: the GGX alpha is (1 - s)^2, gbuffer_rules.h part 3), g = the class (5 bits) with the three flags
-// (SSR eligible, alpha covered, vehicle) in the byte's top bits. Both stages of the G-buffer variant (the night's gbuffer_night.cpp and the day's gbuffer_day.cpp; the car stage of
-// GB-G1 builds its own word first, see below) put them there with the code of this file, so the two cannot drift apart. Header only (the day test builds without gbuffer.cpp).
+// (SSR eligibility, alpha coverage, vehicle) in its top bits. The night and day variants
+// both use this header to pack RT3. The car stage first builds its own material word.
 //
 // WHERE THE NUMBERS COME FROM. Nothing is computed in the shader: RT3 is the draw's material word (GBufferConstants::material, which the host makes per draw and uploads as
 // g_GBufferMode.y: src/gpu/scene.cpp FillVariantBlock) written to its three populated channels by `GbMaterialRt3` of the frozen helper (hlsl/gbuffer_common.hlsli):
-//     the class table of GB-F1 (gbuffer_material.h: the shader group's class and flags, the smoothness of the class, the gloss the draw's own `SpecularExponent` gives),
-//     then the per-texture row of GB-F2 (gbuffer_materials.h: the texture the draw takes its colour from says it is glass, chrome, wet asphalt, or how rough it is),
+// the shader-group row (gbuffer_material.h), which supplies class, flags and smoothness from the class and the draw's SpecularExponent,
+// and the per-texture row (gbuffer_materials.h), which can override the surface class or roughness,
 //     then the alpha test twin's flag (the pixel shader the draw takes is the spec 1 / 2 variant).
 // The word's other fields are not in RT3: the lit weight (bits 16 to 23) goes to RT2.a (gbuffer_albedo.h), and the metalness byte (bits 24 to 31: the per-texture rows' `metal=`) has no plane
 // (the interface is frozen: kMetal and kChrome mean F0 = albedo, which is what a consumer reads), so the shader does not write it.
 //
 // THE PIXEL'S OWN PART is not here yet: a shader that has a specular map could multiply the smoothness by its texel (the survey's "smoothness times a specular map"); the plane is the draw's
-// value for now, the same for every pixel of the draw. CHECK: whether the reflections' pictures want the map (a brushed floor, a chrome strip on a wall) once they run.
+// value, the same for every pixel of the draw.
 //
 // WHAT IS WRITTEN. After the game's colour statement (so after the alpha test's discard) every shader of the stage writes, in this order,
 //     oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);                                                      the "no data" code (class 0): a draw whose mode bit is clear, the day stage's cards

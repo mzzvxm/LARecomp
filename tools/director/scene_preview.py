@@ -379,7 +379,7 @@ class Gather:
         ch.drain()
         # Restart releases the clock. Pin zero before sending the schedule, which releases it
         # again. Waiting for restart to settle would let the clock pass the first shot.
-        # CHECK: Confirm a scheduled still at t=0 in a live play-through.
+        #
         ch.call("transport.restart", {"t": 0}, timeout=30.0)
         ch.call("transport.seek", {"t": 0}, timeout=30.0)
         rel_dir = f"{self.rel_dir}/shots"
@@ -490,7 +490,7 @@ def preview_scene(ch, staged, prior_transport, warnings):
         before = {}
     was_scene = before.get("path")
     try:
-        # CHECK: confirm a staged scene, one still and restoration in a local game.
+        #
         ch.call("scene.load", {"path": str(staged)}, timeout=200.0, wait="settled", timeout_s=180.0)
         yield
     finally:

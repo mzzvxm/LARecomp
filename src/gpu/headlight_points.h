@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the game's own headlight points, from its light submit (the headlight rig's best source)
 // ===========================================================================
-// The night probe (perf/out/NIGHT-PROBE.txt, C12 and C13) read the game's vehicle light submit (sub_8237AC90, one light point at 0x8237AFB4):
+// The night probe read the game's vehicle light submit (sub_8237AC90, one light point at 0x8237AFB4):
 // every vehicle has its light points by kind (3 Headlight x2, 4 HiBeam x2, 0 Brakelight, 1 Taillight, 6 TurnSignal ...), each with a WORLD position
 // (a racer's and the player's points are stored with it; the traffic's are made by sub_8237A698: position only), for a racer's a direction (it is the
 // car's BACK axis: the lamps lie along minus it: the player's pair at +1.95 m along -dir, 1.2 m apart across it), and an intensity (the kind's table entry

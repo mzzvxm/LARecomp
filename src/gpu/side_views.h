@@ -4,7 +4,7 @@
 // ===========================================================================
 // Besides the picture itself the game draws three small views every frame, each into a target of
 // its own size and each read back, through a resolve, by the lit shaders of the picture
-// (feature-parity/GFX-UPGRADES-DESIGN.md, sections 1 and 6A):
+//
 //
 //   - the sun's shadow cascades: four 640x640 depth views with 4 samples, resolved with one sample
 //     each into the quadrants of a 1280x1280 atlas that the shadow collector looks up;
@@ -55,7 +55,7 @@
 // tile range lose nothing (the pause view's UI depth is the same kind of split, DepthLayer).
 //
 // A class's settings read `auto | game | high | ultra`: game = the guest's size (1x), high = 2x,
-// ultra = 3x; `auto` is the cell of the GPU class table (gpu_class.h, GFX-UPGRADES-DESIGN.md 9).
+// ultra = 3x; `auto` is the cell of the GPU class table (gpu_class.h).
 // A class at `game` changes nothing about its targets (the guest's size and samples, the same
 // pipelines): the picture is the game's own.
 //

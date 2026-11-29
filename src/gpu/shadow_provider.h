@@ -1,10 +1,10 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the interface of a provider of shadow views for the one atlas (perf/LIGHT-UNIFY.md 4.2, package LU-5)
+// MCLA GPU renderer -- the interface of a provider of shadow views for the one atlas
 // ===========================================================================
-// WHO PLUGS IN. The headlight draw replay (local_shadow.h LocalShadow: the FIRST provider), the street lamps' shadows (feat/lamp-shadows, PARKED by the owner: when it lands it becomes a
-// second provider asking for a live pool and a static pool, and keeps its picker and its draw cap; nothing of it is here) and the ray traced mask (CITY-RT CP-D: a provider that asks for NO
-// pool and publishes channels). The atlas (shadow_atlas.h) owns the texture, the layout, the barriers and the memory; a provider owns what it draws and the views it makes.
+// Providers include the headlight draw replay (local_shadow.h), the street lamp shadows (lamp_shadows.h) and the ray-traced mask.
+// The mask publishes channels without requesting an atlas pool.
+// The atlas (shadow_atlas.h) owns the texture, layout, barriers and memory. Providers own their draws and views.
 //
 // WHAT A PROVIDER DOES, per frame (the Scene's calls into the atlas and the providers are in shadow_atlas.h):
 //   1 RequestPools   at the frame's start (after the level is resolved and the cars or lamps are picked): the pools it wants (shadow_atlas_rules.h PoolRequest: a tile, a count, a role, sticky or

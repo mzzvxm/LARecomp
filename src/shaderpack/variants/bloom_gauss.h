@@ -8,7 +8,7 @@
 // texture's own size (shader_common.h tfetch2D), and the host makes that image at the render scale S
 // (it is a screen image, or at the output scale under an upscaler), so the taps are 1 / S as far apart
 // in UV: the glow is 1 / S as wide on the screen (1080p: 0.67, 4K: 0.33), the console's by a third at 4K
-// (feature-parity/GFX-UPGRADES-DESIGN.md 7.1; measured: a window's glow 24 px at 1x, 9 px at 3x).
+// (measured: a window's glow 24 px at 1x, 9 px at 3x).
 //
 // The variant of the two Gaussians (xrage_postfx__PSGaussX and PSGaussY) replaces each of the nine
 // tfetch2D calls by a call of a helper that is the tap as an area average at the scale, S = 1 /
@@ -39,8 +39,8 @@
 // g_InvResolutionScale is in the shared block of every draw. The edits (anchors that must match, or the
 // variant is not built):
 //
-//   1. the nine calls  tfetch2D(RenderMapBilinearSampler_Texture2DDescriptorIndex,
-//                       RenderMapBilinearSampler_SamplerDescriptorIndex, r0.xy, float2(  ->  GaussTap(dir, ...
+//   1. Replace the nine tfetch2D calls that use the RenderMapBilinearSampler texture and sampler descriptors
+//      with GaussTap calls for the pass's blur direction.
 //      (exactly nine in each shader, each along its axis: the offset's other component is 0)
 //   2. the helper, before `void main(`
 //

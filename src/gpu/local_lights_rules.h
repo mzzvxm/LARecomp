@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the deferred local light pass: the rules (perf/LIGHT-UNIFY.md 6.2 and 11.2, package GB-H1)
+// MCLA GPU renderer -- the deferred local light pass: the rules
 // ===========================================================================
 // WHAT THE PASS IS. At the game's mid-scene depth copy (the trigger), after the ambient occlusion's apply and before the sun shafts, the volumetric light and the game's own light volumes and
 // glows, one scissored additive draw per light adds `albedo x lit weight x LightTerm(light, surface)` into the main colour, for every pixel the G-buffer holds a normal and an albedo for
@@ -12,11 +12,11 @@
 // hlsl/local_light.hlsli), the units (the game's night light intensity and its height factor), the scissor of a light, the votes that pick the frame's constants, the layout of the buffer
 // the shader reads and of its push block. Pure: no renderer, no guest, no SDK.
 //
-// WHICH LIGHTS. mcla_gpu_local_lights_sources (a mask): bit 0 the frame's surface lights (LightFrame: the lights that may add surface light and that the game's own shaders do not already
-// light with; today the headlight rig's, which ALSO have the forward headlight stage: with the forward stage on the two add, so the headlight route mcla_gpu_headlight_pass (headlight_pass_rules.h, GB-H2) takes the forward stage away when this source is wanted for them: `pass`), bit 1 a test lamp 8 m ahead of the camera and 4.5 m up. The lamps the
-// A/B hands over (below) are in the pass whatever the mask says. The game's own lamps (kLightFlagGameLit) are never taken from the frame: its grid lights them. GB-H3's bits 2 to 5 (the police
-// light bars, the head lamps of the cars the forward stage does not light, the cars' rear lamps, the mods' lamps outside their grid) and their budgets are local_lights_sources.h's; the
-// selection of all of it is its SelectPassLights, which starts from the SelectLights below.
+// LIGHT SOURCES. Bit 0 of mcla_gpu_local_lights_sources enables surface lights from LightFrame, including the headlight rig.
+// The pass route disables the forward headlight variant on covered draws to avoid double lighting. Bit 1 adds a test lamp 8 m ahead and 4.5 m up.
+// Explicit comparison lights bypass the source mask. The game still lights its own grid. Bits 2 through 5 select police
+// light bars, headlights outside the forward rig, rear lamps and mod lamps missing from the grid. local_lights_sources.h defines the budgets.
+// SelectPassLights there builds on SelectLights below.
 //
 // THE LAMP A/B (mcla_gpu_local_lights_ab, restart): ONE lamp through the game's grid and through the pass, the same lamp in the same place on the same surfaces, so the two pictures differ
 // only by what the two paths do with it. The route is the mod loader's second light grid (mod_lights.cpp): while the camera is over a mod's rectangle the shader globals point at the mod's
@@ -25,8 +25,8 @@
 //   2  the pass: the grid is built with the lamp OFF (intensity 0, the on flag cleared: mod_lights.cpp WriteLight), and the lamp, as the manager's source publishes it (mod_light_source.h),
 //      goes into the pass as a surface light. "B".
 //   1  nowhere: the grid has it off and the pass does not take it. The control "C": A - C and B - C are the lamp's own light in each path, free of the ambient, which is the comparison.
-// The picture must match within noise: the mean of the lamp's light in B over A inside 5 per cent and per pixel inside 10 per cent (LIGHT-UNIFY section 8, item 7; the test of the run
-// plan measures both and the noise floor of two runs of the same path).
+// After subtracting the control, the mean lamp light should agree within 5 percent and individual pixels within 10 percent.
+//
 //
 // THE UNITS (the one thing the G-buffer does not hold, CHECK C9 and C8): the game's lit shaders compute  colour = diffuse x (lamps + ambient) x H(y)  with
 //   lamp  = rgb x saturate(I / d^2) x cone x N.L x ShaderGlobals.w                         (PS c63.w: the night light intensity; Light::color holds rgb x I; the headlight's colour holds its own night factor)
@@ -35,10 +35,10 @@
 // 4, so 16: screen_rules.h ExposureOf, from ScreenCamera::exposure_bias) and gain is mcla_gpu_local_lights_gain (1: as read). The two constants of the shaders are read from the main view's draws
 // (the frame's vote, as the AO picks the sun's) and are CHECK until the lamp A/B holds: a mismatch that depends on height is H, one that does not is night, the exposure or the gain (a ratio near
 // 16 or 1/16 is the exposure applied twice or not at all).
-// THE BAKED OCCLUSION (GB-H2-COVER, measured on the retail text): the lit shaders also multiply the SUM of their lights by the vertex colour's alpha (iColor1.w; the windows by its square), so the
-// same headlight through the forward stage is darker than through the pass by that factor: GB-H2's A/B read pass over forward at 2.1 to 2.2 on the walls, larger where the base picture is darker.
+// BAKED OCCLUSION. The lit shaders multiply the sum of their lights by vertex alpha (iColor1.w, squared for windows), so the
+// forward headlight would be darker than the deferred term on surfaces with baked occlusion.
 // The night stage writes lit weight x saturate(occlusion) to RT2.a (gbuffer_night_albedo.h kGBufferNightOcclusionRows), and `lit` below carries it, so the pass is darkened as the game's lamps are.
-// The screen space AO apply still darkens the forward light and not the pass's (the pass runs after it, by design: HP11).
+// Screen-space occlusion applies before the deferred lights, so it only modulates the forward headlight term.
 // ===========================================================================
 
 #include <algorithm>
@@ -69,15 +69,15 @@ namespace larecomp::gpu::local_lights {
 inline constexpr uint32_t kMaxPassLights = kMaxSurfaceLights;  // 32: one draw each
 inline constexpr uint32_t kHeaderBytes = 128;
 inline constexpr uint32_t kLightsOffset = kHeaderBytes;
-// GB-H2: after the lights' rows the shadow view table of the frame (light_shadow_lookup.h GpuShadowBuffer: a 32 byte header with the atlas's bindless slot and size and the layers, then eight of the
+// Local light replay: after the lights' rows the shadow view table of the frame (light_shadow_lookup.h GpuShadowBuffer: a 32 byte header with the atlas's bindless slot and size and the layers, then eight of the
 // 96 byte views), so that a light with a ShadowRef of the atlas is looked up through the one lookup (hlsl/light_shadow_lookup.hlsli): the pass reads it from the same buffer, no set of its own.
 inline constexpr uint32_t kShadowOffset = kLightsOffset + uint32_t(sizeof(GpuLight)) * kMaxPassLights;
 inline constexpr uint32_t kShadowBytes = uint32_t(sizeof(shadow_lookup::GpuShadowBuffer));
-// LAMP-SHADOWS-4: after the headlights' table the street lamps' (lamp_shadow_frame.h GpuLampTable: a 32 byte header with the atlas's slot and size and the layers of up to 32 entries, then twenty
+// Street lamp shadows: after the headlights' table the street lamps' (lamp_shadow_frame.h GpuLampTable: a 32 byte header with the atlas's slot and size and the layers of up to 32 entries, then twenty
 // of the 96 byte views): a lamp's light names its entries in the combined entry space (kLampEntryBase + the row) and is looked up through the same one lookup (hlsl/lamp_shadow_lookup.hlsli).
 inline constexpr uint32_t kLampOffset = kShadowOffset + kShadowBytes;
 inline constexpr uint32_t kLampBytes = uint32_t(sizeof(GpuLampTable));
-// RT-LIGHTS-D1: after the lamps' table the ray traced visibility's table (rt_lights_rules.h GpuRtMaskTable: the filtered and the raw images' bindless slots, their size and the occlusion's linear depth
+// Local light ray tracing: after the lamps' table the ray traced visibility's table (rt_lights_rules.h GpuRtMaskTable: the filtered and the raw images' bindless slots, their size and the occlusion's linear depth
 // image that guides the upsample): a light with the flag kLightFlagRtVisibility reads its ShadowRef::mask_channel from them (hlsl/rt_mask_read.hlsli).
 inline constexpr uint32_t kRtOffset = kLampOffset + kLampBytes;
 inline constexpr uint32_t kRtBytes = uint32_t(sizeof(rt_lights::GpuRtMaskTable));
@@ -87,17 +87,17 @@ inline constexpr uint32_t kBufferAlloc = (kBufferBytes + 255u) & ~255u;  // an u
 // PassHeader::flags (LP_FLAG_*).
 inline constexpr uint32_t kFlagMaterial = 1u << 0;    // RT3 holds this frame's class: the pass skips the classes that take no light
 inline constexpr uint32_t kFlagOcclusion = 1u << 1;   // OcclusionInfo was read: the height factor is applied
-inline constexpr uint32_t kFlagShadow = 1u << 2;      // GB-H2: the shadow view table is in the buffer and its atlas is there: a light with views of the atlas is shadowed
-inline constexpr uint32_t kFlagLampShadow = 1u << 3;  // LAMP-SHADOWS-4: the street lamps' table is in the buffer and its atlas is there: a lamp's light with views is shadowed (or, for a lamp the game lights, its shadowed share taken away)
-inline constexpr uint32_t kFlagRtMask = 1u << 4;      // RT-LIGHTS-D1: the ray traced visibility's table is in the buffer and its images are this frame's: a light with a channel reads it
+inline constexpr uint32_t kFlagShadow = 1u << 2;      // Local light replay: the shadow view table is in the buffer and its atlas is there: a light with views of the atlas is shadowed
+inline constexpr uint32_t kFlagLampShadow = 1u << 3;  // Street lamp shadows: the street lamps' table is in the buffer and its atlas is there: a lamp's light with views is shadowed (or, for a lamp the game lights, its shadowed share taken away)
+inline constexpr uint32_t kFlagRtMask = 1u << 4;      // Local light ray tracing: the ray traced visibility's table is in the buffer and its images are this frame's: a light with a channel reads it
 
 // PassHeader::debug: what the pass draws for a street lamp's light instead of the light (mcla_gpu_lamp_shadows_view): 0 the light, 1 the shadow's own picture (red where the lamp's shadow takes
 // light, green where it is lit), 2 the lamp's table row (a colour for each lamp, brighter in the shadow), 3 REMOVE: the lamp's whole term taken away whatever the shadow (a game lamp: -term; an owned
 // lamp: nothing added): the UNITS CHECK, the pool must go to the ambient and no pixel may go negative.
 inline constexpr uint32_t kDebugNone = 0, kDebugVisibility = 1, kDebugLamps = 2, kDebugRemove = 3;
 
-// The sources mask of mcla_gpu_local_lights_sources. Bits 0 and 1 are GB-H1's; bits 2 to 5 are GB-H3's (local_lights_sources.h makes their lights and holds their budgets): the police light bars,
-// the headlights of the cars the forward headlight stage does not light, the cars' brake / tail / turn / reverse lamps, and the mods' lamps the game's grid is not lighting. Bit 6 is GB-NEON's:
+// mcla_gpu_local_lights_sources is a bit mask. Bits 0 and 1 select frame lights and a test lamp. local_lights_sources.h supplies bits 2 through 5 for police bars,
+// headlights outside the forward rig, rear and signal lights, and mod lamps missing from the game's grid. The next source is neon:
 // the cars' underglow (neon_light.h); the debug setting's range stays 0..63, NEON LIGHT (mcla_gpu_neon_light) puts the bit in, as the headlight route does for bit 0.
 inline constexpr uint32_t kSourceFrame = 1u << 0;
 inline constexpr uint32_t kSourceTest = 1u << 1;
@@ -106,7 +106,7 @@ inline constexpr uint32_t kSourceHeadLamps = 1u << 3;
 inline constexpr uint32_t kSourceRearLamps = 1u << 4;
 inline constexpr uint32_t kSourceMod = 1u << 5;
 inline constexpr uint32_t kSourceMask = kSourceFrame | kSourceTest | kSourcePolice | kSourceHeadLamps | kSourceRearLamps | kSourceMod;
-// GB-NEON: the cars' underglow. NOT a bit of the debug setting (its range is 0..kSourceMask): the player's NEON LIGHT row (mcla_gpu_neon_light) puts it in, as the headlight route puts bit 0 in.
+// The NEON LIGHT setting injects the underglow source, just as the headlight route can inject the frame-light source bit. The debug source mask does not include underglow.
 inline constexpr uint32_t kSourceNeon = 1u << 6;
 inline constexpr uint32_t kSourceAll = kSourceMask | kSourceNeon;
 // The sources that need the cars' light points (the manager's car lights source).
@@ -120,8 +120,8 @@ constexpr uint32_t GarageSources(uint32_t sources, bool garage) {
 
 inline constexpr uint32_t kSourceFrameAndTest = kSourceFrame | kSourceTest;
 
-// Where a light of the pass came from, for the budgets and the log lines (GB-H3). kFrame: the frame's surface lights (the rig's headlights today); kHandedOver: the lamp A/B's mod lamps and the
-// test lamp; the others are local_lights_sources.h's classes (kNeon, GB-NEON: the cars' underglow, last so that the numbers of the others stay).
+// Where a light of the pass came from, for the budgets and the log lines. kFrame: the frame's surface lights (the rig's headlights today); kHandedOver: the lamp A/B's mod lamps and the
+// test lamp; the others are local_lights_sources.h's classes (kNeon: the cars' underglow, last so that the numbers of the others stay).
 enum class SourceClass : uint8_t { kFrame = 0, kHandedOver, kPolice, kHeadLamps, kRearLamps, kMod, kNeon };
 inline constexpr uint32_t kSourceClassCount = 7;
 inline constexpr const char* SourceClassName(SourceClass c) {
@@ -147,7 +147,7 @@ inline constexpr float kSky = 60000.0f;  // what the depth chain stores for the 
 inline constexpr uint64_t kTestLampId = 0x7E57'1A3B'00C0'FFEEull;
 
 // ---------------------------------------------------------------------------
-// the buffer the pixel shader reads (a ByteAddressBuffer: 128 bytes of header, the GpuLight rows, then, GB-H2, the frame's shadow view table) and its push block
+// the buffer the pixel shader reads (a ByteAddressBuffer: 128 bytes of header, the GpuLight rows, then, the frame's shadow view table) and its push block
 // ---------------------------------------------------------------------------
 
 struct PassHeader {
@@ -173,24 +173,24 @@ static_assert(offsetof(PassHeader, right) == 0 && offsetof(PassHeader, up) == 16
               "the header's rows (hlsl/local_light.hlsli LP_OFF_*)");
 
 // The push block of one draw (hlsl LocalLightPush): the bindless slots of the main depth plane and of RT1 to RT3 (kNoLightSlot: not there), then info: x the first light's row in the buffer,
-// y how many consecutive lights the draw has (GB-NEON-COST: 0 counts as 1; at most kMaxDrawLights), z the host sample that is the guest's sample 0, w the flags (kPushLateReach).
+// y how many consecutive lights the draw has (0 counts as 1; at most kMaxDrawLights), z the host sample that is the guest's sample 0, w the flags (kPushLateReach).
 struct PassPush {
   uint32_t slots[4];
   uint32_t info[4];
 };
 static_assert(sizeof(PassPush) == 32, "the push block is two rows");
 
-// GB-NEON-COST (hlsl LP_MAX_DRAW_LIGHTS, LP_PUSH_LATE_REACH): the lights one draw may carry, and the push flag that puts the shader's old order back (the planes read before the reach test).
+// (hlsl LP_MAX_DRAW_LIGHTS, LP_PUSH_LATE_REACH): the lights one draw may carry, and the push flag that puts the shader's old order back (the planes read before the reach test).
 inline constexpr uint32_t kMaxDrawLights = 4;
 inline constexpr uint32_t kPushLateReach = 1u << 0;
-// GB-NEON-CONTACT (hlsl LP_PUSH_FULL_CONTACT, LP_PUSH_NO_CONTACT): the push flags of the neon light's contact term: bit 1 takes the term's cost cap off (every light of a tube marches for itself: the
+// (hlsl LP_PUSH_FULL_CONTACT, LP_PUSH_NO_CONTACT): the push flags of the neon light's contact term: bit 1 takes the term's cost cap off (every light of a tube marches for itself: the
 // term as it was before the cap), bit 2 the term itself (mcla_gpu_neon_contact off: no neon light is shut out of the car it lights).
 inline constexpr uint32_t kPushFullContact = 1u << 1;
 inline constexpr uint32_t kPushNoContact = 1u << 2;
 inline constexpr uint32_t kPushFarDepthShift = 4;
 inline constexpr uint32_t kPushReachMask = 1u << 31;
 static_assert((uint32_t(kSky * 16.0f) << kPushFarDepthShift) < kPushReachMask);
-// PBR level 1 (hlsl LP_PUSH_NO_PBR, perf/PBR.md): bit 3 puts the first model's light back (mcla_gpu_pbr off): albedo x colour x scale, no highlight.
+// LP_PUSH_NO_PBR (bit 3) selects albedo times light colour and scale, with no specular lobe (mcla_gpu_pbr off).
 inline constexpr uint32_t kPushNoPbr = 1u << 3;
 // mcla_gpu_local_lights_cost_off, a sum of the savings to switch OFF (0, the default: every one on; the picture is the same either way, so the setting is the A/B of the cost, except the third,
 // which trades a little of the contact term's accuracy for its reads: ContactDonors): the reach test before the planes are read (the pixel shader's order), one draw for a car's neon tube (its
@@ -237,7 +237,7 @@ inline bool RowsFromViewInverse(const float m[16], Rows* out) {
   return true;
 }
 
-// GB-NEON (NEONALL-REVIEW M2): the camera the neon asks "does any of my lights reach a pixel of the picture" with at the START of a frame, before the frame's own camera exists (the game's motion
+// the camera the neon asks "does any of my lights reach a pixel of the picture" with at the START of a frame, before the frame's own camera exists (the game's motion
 // blur draw, the anchor, comes after the trigger): the LAST frame's (screen_shared.h Cameras().Previous), its lens widened by kNeonProbeLensMargin so that a car that comes into the picture in
 // the frame between is not missed (a miss would only light it a frame late: the hold keeps the planes once they are wanted). The numbers are those of temporal::Camera, as doubles.
 inline constexpr float kNeonProbeLensMargin = 1.25f;
@@ -349,7 +349,7 @@ inline void PixelLight(const Light& l, const Units& u, const float world[3], con
 }
 
 // ---------------------------------------------------------------------------
-// PBR level 1: the model's light (the twin of hlsl/local_light.hlsli LpMaterial .. LpLightAt; the model is hlsl/pbr_brdf.hlsli / pbr_brdf_rules.h, perf/PBR.md)
+// Shared lighting model for local lights (CPU twin of LpMaterial and LpLightAt in hlsl/local_light.hlsli).
 // ---------------------------------------------------------------------------
 
 inline constexpr float kDefaultSmoothness = 0.15f;  // a frame with no RT3: a world surface (gbuffer_material.h DefaultSmoothness(kWorld))
@@ -445,7 +445,7 @@ inline void QuadNormal(const float w00[3], const float w10[3], const float w01[3
   }
 }
 
-// GB-H2: the pass's whole per-pixel path, the twin of hlsl/local_light_ps.hlsl main after the surface and the depth are read: the light's term (PixelLight), then, for a light that has views of the
+// Local light replay: the pass's whole per-pixel path, the twin of hlsl/local_light_ps.hlsl main after the surface and the depth are read: the light's term (PixelLight), then, for a light that has views of the
 // atlas and a frame whose table is in the buffer (kFlagShadow), the ONE lookup's visibility (shadow_lookup::LightLit, the lit shaders' lookup: Mode::kSurface, the receiver's plane from the unit
 // normal `shadow_normal`, which is the surface's geometric one: QuadNormal; null: `normal`) multiplied in. `depth_at(ix, iy)` is the atlas's stored depth of a texel, the index clamped into the
 // atlas. Returns whether the pixel adds anything (the shader discards otherwise).
@@ -462,7 +462,7 @@ inline bool PixelLightShadowed(const Light& l, const Units& u, const ShadowFrame
     visibility = shadow_lookup::LightLit(*shadow, l.shadow, world, shadow_normal != nullptr ? shadow_normal : normal, shadow_lookup::Mode::kSurface, depth_at);
   }
   if (rt_ref && (l.flags & kLightFlagRtVisibility) != 0) {
-    // RT-LIGHTS-D1: the ray's visibility is multiplied in (the product with the atlas's: rt_lights::Combine), a light the game lights is only taken away from
+    // Combine the ray-traced visibility with the atlas visibility (rt_lights::Combine). A light already handled by the game contributes only a reduction.
     const float term[3] = {out[0], out[1], out[2]};
     rt_lights::Apply((l.flags & kLightFlagGameLit) != 0, term, rt_lights::Combine(visibility, rt_visibility), out);
     return out[0] != 0.0f || out[1] != 0.0f || out[2] != 0.0f;
@@ -475,14 +475,14 @@ inline bool PixelLightShadowed(const Light& l, const Units& u, const ShadowFrame
   return out[0] > 0.0f || out[1] > 0.0f || out[2] > 0.0f;
 }
 
-// LAMP-SHADOWS-4: the pass's per-pixel path for a STREET LAMP's light, the twin of the lamp branch of hlsl/local_light_ps.hlsl main. The light's term is PixelLight's. A lamp whose ShadowRef names
+// Street lamp shadows: the pass's per-pixel path for a STREET LAMP's light, the twin of the lamp branch of hlsl/local_light_ps.hlsl main. The light's term is PixelLight's. A lamp whose ShadowRef names
 // entries of the lamps' table and a frame whose table is in the buffer (kFlagLampShadow) is looked up (shadow_lookup::LampLit: the ONE lookup plus the edge fade, Mode::kSurface), and then
 //   a lamp the GAME LIGHTS (kLightFlagGameLit: its grid already added the term)  ->  the shadowed share is taken away:  out = -term x (1 - visibility)   (the blend is ADD: a negative colour)
 //   a lamp the pass OWNS (the flag clear: the grid has it off)                   ->  out = term x visibility
 // A game lamp with no table (the frame has none, the table's atlas is gone) has nothing to take away. `debug` (kDebug*) draws the shadow's picture instead. Returns whether the pixel adds (or
 // takes) anything (the shader discards otherwise). `depth_at(ix, iy)` is the atlas's stored depth of a texel, the index clamped into the atlas. `shadow_normal` is the surface's GEOMETRIC unit
 // normal for the lookup's plane test (QuadNormal, as the headlights'; null: `normal`).
-// RT-LIGHTS-D1: a lamp with the flag kLightFlagRtVisibility and a ray traced table in the buffer (`rt_ref`: kFlagRtMask) has the ray's visibility `rt_visibility` (1 where its ray was free) multiplied into
+// Local light ray tracing: a lamp with the flag kLightFlagRtVisibility and a ray traced table in the buffer (`rt_ref`: kFlagRtMask) has the ray's visibility `rt_visibility` (1 where its ray was free) multiplied into
 // the atlas's (rt_lights::Combine: the product of two partial caster sets); a lamp with ONLY the ray (no atlas views) is looked at too, and a lamp the game lights is still only ever taken away from:
 // with every visibility 1 nothing is drawn, as if the pass did not know the lamp.
 template <class Depth>
@@ -499,7 +499,7 @@ inline bool PixelLampShadowed(const Light& l, const Units& u, const LampShadowFr
     return true;
   }
   if (!atlas_ref && !rt_here) {
-    return !game_lit;   // RT-LIGHTS-D1: a lamp the game lights with no source of visibility is never added on top of the grid's (the shader discards it); an owned lamp is added as it was
+    return !game_lit;   // Local light ray tracing: a lamp the game lights with no source of visibility is never added on top of the grid's (the shader discards it); an owned lamp is added as it was
   }
   if (debug == kDebugRemove) {
     for (int i = 0; i < 3; ++i) {
@@ -541,9 +541,9 @@ inline bool PixelLampShadowed(const Light& l, const Units& u, const LampShadowFr
 }
 
 // ---------------------------------------------------------------------------
-// GB-NEON-BLEED: a neon light does not shine through the car that is lit (the twins of hlsl/local_light.hlsli LpTakesContact, LpContactVisibility)
+// A neon light does not shine through the car that is lit (the twins of hlsl/local_light.hlsli LpTakesContact, LpContactVisibility)
 // ---------------------------------------------------------------------------
-// The owner's report (2026-11-22, the blue Lamborghini beside the neon car, rows kerb and chase, every time of day): parts of the other car that the light cannot reach turn red, some on the side
+// Without the depth test, underglow can leak through the body of a nearby car and tint partly hidden surfaces, including parts on the side
 // that faces away from the light. N.L is right (the far side of a body, a box's far face, gets 0; the car's paint shows the terminator where the panel turns away). What N.L cannot tell is a
 // surface that faces the light through a body: the inside wall of a side vent, the bumper's lip, the seats and the dash through the door, the wheel's dish. The underglow has no shadow (a glow
 // under a car, not a lamp that casts), and its tube sits inside one car (0.45 m over the body matrix's origin) and a few metres from the next, so nothing stood between the light and those
@@ -606,7 +606,7 @@ inline float ContactVisibility(const Rows& rows, float tan_x, float tan_y, float
   return 1.0f - shut;
 }
 
-// GB-NEON-CONTACT: the cost cap of the contact term (the twin of hlsl/local_light.hlsli LpContactDonors; the numbers that chose it are measured in local_lights_test.cpp ContactCapChecks).
+// The cost cap of the contact term (the twin of hlsl/local_light.hlsli LpContactDonors; the numbers that chose it are measured in local_lights_test.cpp ContactCapChecks).
 // A tube of up to four lights a car is ONE draw and, before the cap, each light of it marched for itself: kContactSteps depth reads a light, up to 20 a vehicle pixel. The lights of a tube lie in
 // a row a metre or so apart, so the ways from a pixel to two neighbours go the same way and meet the same depth. A pixel now marches for its kContactMarches strongest lights only (the strength is
 // the size of the light's term at the pixel, 0 for a light that adds nothing or takes no contact; the lowest index on a tie) and every other light that adds something takes the visibility of
@@ -819,13 +819,13 @@ struct Selection {
   uint32_t from_frame = 0;   // taken from the frame
   uint32_t from_extra = 0;   // handed over (the A/B lamps, the test lamp)
   uint32_t dropped = 0;      // wanted and over the budget
-  // GB-H3 (local_lights_sources.h SelectPassLights): the lights taken from each class (SourceClass) and the wanted ones it cut for its class budget or the pass's 32.
+  // (local_lights_sources.h SelectPassLights): the lights taken from each class (SourceClass) and the wanted ones it cut for its class budget or the pass's 32.
   std::array<uint32_t, kSourceClassCount> from_class{};
   std::array<uint32_t, kSourceClassCount> cut_class{};
 };
 
 // The lights of the pass: the frame's surface lights in the frame's own ranking (the surface role's, best first; the slots in order where the frame has no ranking) when
-// `sources` has kSourceFrame, at most `frame_cap` of them (GB-H2: the frame class's budget, local_lights_sources.h BudgetOf; the headlights' four), then `extra` (the A/B's lamps and the test
+// `sources` has kSourceFrame, at most `frame_cap` of them (the frame class's budget, local_lights_sources.h BudgetOf; the headlights' four), then `extra` (the A/B's lamps and the test
 // lamp), at most kMaxPassLights over all. A frame light over the cap is counted in cut_class[kFrame].
 inline Selection SelectLights(const LightFrame& frame, uint32_t sources, const Light* extra, uint32_t extra_count, uint32_t frame_cap = kMaxPassLights) {
   Selection s;
@@ -869,7 +869,7 @@ inline Selection SelectLights(const LightFrame& frame, uint32_t sources, const L
   return s;
 }
 
-// RT-LIGHTS-D1: what the pass does with a selection of lights and the ray traced channels of the frame, in the pass's own terms.
+// Local light ray tracing: what the pass does with a selection of lights and the ray traced channels of the frame, in the pass's own terms.
 //   AnnotateSelection  every selected light whose id holds a channel gets the flag kLightFlagRtVisibility and ShadowRef::mask_channel (its atlas kind and views are NOT touched: the product reads both);
 //                      a light that holds none loses the flag. Returns how many lights hold a channel.
 //   TrimSelection      a light the GAME lights that has no source of visibility at all (no atlas views, no channel) is taken out: the pass would ADD its term on top of the grid's. A lamp that was handed to
@@ -1030,7 +1030,7 @@ inline PixelRect SphereScissorOfLight(const Light& l, const Rows& rows, float ta
 }
 
 // ---------------------------------------------------------------------------
-// the draws (GB-NEON-COST)
+// the draws
 // ---------------------------------------------------------------------------
 // WHY: the lights of a car's neon tube (2 to 4 omni lights, 6 to 8 m reach, along a tube that is 4.5 m long) all contain the camera in a chase view (it is 5 to 6 m behind the car), so each is a
 // scissor of the WHOLE picture (ScissorOfLight: a box corner behind the camera): four full picture draws, each reading the depth and three planes for every pixel, to light the few square metres of
@@ -1077,9 +1077,9 @@ inline bool MergesWithin(const Light& head, const Light& next) {
   return head.source == LightSource::kNeon && next.source == LightSource::kNeon && head.car_key != 0 && next.car_key == head.car_key && !shadowed(head) && !shadowed(next);
 }
 
-// The draws of a selection, in order: runs of consecutive lights that MergesWithin (at most kMaxDrawLights) when the merge is on, else one draw a light (the pass's way before GB-NEON-COST).
+// Plan consecutive merged lights in order (up to kMaxDrawLights) when MergesWithin permits; otherwise plan one draw per light.
 // `rects` are the lights' rectangles (ScissorOfLight); a draw whose lights are all off the picture is left out. Returns how many draws were written to `out` (kMaxPassLights at most).
-// GI-BOUNCE-JOIN: `begin` / `last` plan only the lights [begin, last) of the selection (the light pass draws the lights outside the screen-space bounce's pair and the pair's own as two runs; a draw never reaches across
+// `begin` / `last` plan only the lights [begin, last) of the selection (the light pass draws the lights outside the screen-space bounce's pair and the pair's own as two runs; a draw never reaches across
 // the border, whatever the lights' own merge rule says). The defaults are the whole selection.
 inline uint32_t PlanDraws(const Selection& selection, const PixelRect* rects, uint32_t cost_off, PassDraw* out, uint32_t begin = 0, uint32_t last = kMaxPassLights) {
   const bool merge = (cost_off & kCostOffMerge) == 0;
@@ -1129,14 +1129,14 @@ struct PassInputs {
   uint32_t width = 0, height = 0;
   Units units;
   uint32_t flags = 0;  // kFlag*
-  // GB-H2: the frame's shadow views and atlas as of this trigger (the replay's maps of THIS frame, recorded just before the pass), null: none. kFlagShadow is set by BuildBuffer, not by the caller.
+  // Local light replay: the frame's shadow views and atlas as of this trigger (the replay's maps of THIS frame, recorded just before the pass), null: none. kFlagShadow is set by BuildBuffer, not by the caller.
   const ShadowFrame* shadow = nullptr;
-  // LAMP-SHADOWS-4: the street lamps' views of this trigger (lamp_shadows.h: recorded just before the pass), null: none. kFlagLampShadow is set by BuildBuffer, not by the caller.
+  // Street lamp shadows: the street lamps' views of this trigger (lamp_shadows.h: recorded just before the pass), null: none. kFlagLampShadow is set by BuildBuffer, not by the caller.
   const LampShadowFrame* lamp_shadow = nullptr;
   uint32_t debug = 0;  // kDebug*
-  // RT-LIGHTS-D1: the ray traced visibility's images of this trigger (rt_lights.h: traced just before the pass), null: none. kFlagRtMask is set by BuildBuffer, not by the caller.
+  // Local light ray tracing: the ray traced visibility's images of this trigger (rt_lights.h: traced just before the pass), null: none. kFlagRtMask is set by BuildBuffer, not by the caller.
   const rt_lights::MaskFrame* rt_mask = nullptr;
-  // HSQ-PCSS: the shadow lookup's kernel word (light_shadow_filter.h PackParams: the gathers a side and the lamp's radius; 0: the defaults), written to the table header's last word.
+  // The shadow lookup's kernel word (light_shadow_filter.h PackParams: the gathers a side and the lamp's radius; 0: the defaults), written to the table header's last word.
   uint32_t kernel_word = 0;
 };
 
@@ -1181,7 +1181,7 @@ inline bool ShadowTableNeeded(const Selection& selection, const ShadowFrame* sha
   return false;
 }
 
-// LAMP-SHADOWS-4: whether the lamps' table is worth writing and reading: the frame has a valid lamp atlas the pass can name and at least one selected street lamp names entries of it (a ref past the
+// Street lamp shadows: whether the lamps' table is worth writing and reading: the frame has a valid lamp atlas the pass can name and at least one selected street lamp names entries of it (a ref past the
 // table's count is lit by the shader, so a stale ref never reads past it).
 inline bool LampTableNeeded(const Selection& selection, const LampShadowFrame* lamps) {
   if (lamps == nullptr || !lamps->atlas.valid || lamps->atlas.slot == kNoLightSlot || lamps->count == 0) {
@@ -1198,7 +1198,7 @@ inline bool LampTableNeeded(const Selection& selection, const LampShadowFrame* l
   return false;
 }
 
-// RT-LIGHTS-D1: whether the ray traced table is worth writing and reading: the frame has valid mask images and at least one selected light reads a channel of them.
+// Local light ray tracing: whether the ray traced table is worth writing and reading: the frame has valid mask images and at least one selected light reads a channel of them.
 inline bool RtTableNeeded(const Selection& selection, const rt_lights::MaskFrame* rt_mask) {
   if (rt_mask == nullptr || !rt_lights::MaskTableValid(rt_lights::BuildMaskTable(*rt_mask))) {
     return false;

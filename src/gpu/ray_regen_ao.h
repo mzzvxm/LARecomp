@@ -7,8 +7,8 @@
 namespace mcla::gpu {
 
 // Builds the AO signal (1 = open) and AMD's shared guides in one dispatch.
-// CHECK (RG-7): callers must supply the AO site's context. The SSR context
-// dispatches later and cannot also hold this signal.
+// The caller supplies the AO site's context. SSR dispatches later
+// using a separate context.
 class RayRegenAoPass {
  public:
   void Initialize(Device&, FrameRing&, BindlessHeap&, HostPasses&);

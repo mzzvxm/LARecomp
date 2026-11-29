@@ -7,8 +7,8 @@
 // at +16 and its bound through two pointers, `lwz r9, 4(r4)` then `lwz r4, 12(r9)`, on both of its paths (the sphere test and the box test). Its
 // callers (sub_8256CF78, and sub_8256CEC8 which walks the node's chain until one test answers yes) take the node from the pool by index. A node whose
 // pointer at +4 is 0 is a node that has been dropped or is not filled yet (inferred: the thread that drops it was not seen): the first read then lands
-// on guest 0xC and the title dies (run vol3-race-vulkan, 2026-11-20, 3 s into a race load, 1 race load in 318 logged, three game instances running
-// at once). A node like that can contain nothing, so the test answers no (r3 = 0) and the callers go on to the next node of the chain.
+// at guest address 0xC and can crash the game.
+// A node with no bound cannot pass the test. Returning false (r3 = 0) lets the caller move to the next node.
 // ===========================================================================
 
 #include <cstdint>

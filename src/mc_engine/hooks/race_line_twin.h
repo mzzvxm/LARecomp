@@ -1,7 +1,7 @@
 #pragma once
 //
 // Host twins of the Race Line's two path functions, rex_sub_8216E408 (headings, curvature and speed limits of the path's samples) and rex_sub_8216F900 (the
-// samples from the control points), with the helpers they call. perf\RACELINE-TWIN.md has the reading of the code, the design and what the first run has to check.
+// samples from the control points), with the helpers they call.
 //
 // The build writes race_line_twin_gen.h from the player's recompiled sources. It holds one line per instruction over a LOCAL register file.
 // This header defines the memory and vector operations, the hook entry points and the context comparison:

@@ -67,7 +67,7 @@ constexpr std::string_view kTrafficAfterSharpRead =
     "\n\tr4.xyz = CarReflApply(r4.xyz, carRefl, 1.0);";
 constexpr std::string_view kTrafficAfterBlurredRead = "\n\tr0.xyz = CarReflApply(r0.xyz, carRefl, 0.5);";
 constexpr std::string_view kTrafficAfterFinalWrite = "\n\t[branch] if (g_CarReflB.y > 0.5) { oC0.xyz = CarReflDebug(carRefl, 1.0); }";
-// The traffic paint takes the host's ray traced image ALONE (RT-TRAFFIC-REFL): the screen-space march of the customisable paint is not run for it, so the paint is the game's, bit for bit, wherever the
+// The traffic paint takes the host's ray traced image ALONE: the screen-space march of the customisable paint is not run for it, so the paint is the game's, bit for bit, wherever the
 // image has no answer (a device that cannot trace, a frame with no image, a car the pass did not trace, a texel it has no data for). Two edits of the helper's copy that goes into the traffic
 // text (the paint's own helper is untouched): an early return when the frame has no image at all (the constants' flag, before any read of the history), and a return where the march would begin.
 constexpr std::string_view kHelperBeforeSettingsB = "    const float4 more = g_CarReflB;\n";
@@ -803,7 +803,7 @@ VariantTransformResult TransformCarSelfReflHlsl(const VariantShader& shader, std
   }
 
   // 2. The anchored edits: the local result, the constants of both backends and the helper.
-  // CHECK: build both pack formats and compare the paint and cockpit regions with the switch off and on.
+  //
   if (!AddLocalConstantsAndHelper(text, shader, ctx, &error, std::string(kSpecularOcclusionHlsl) + std::string(kHelper))) {
     result.error = error;
     return result;

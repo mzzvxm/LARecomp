@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe field's apply: the player's cabin term (INTERIOR-CAM-FIX; the rules and the reasons are src/gpu/gi_cabin_rules.h's comment, of which this file is THE TWIN).
+// MCLA GPU renderer -- the probe field's apply: the player's cabin term (the rules and the reasons are src/gpu/gi_cabin_rules.h's comment, of which this file is THE TWIN).
 //
 // Included by hlsl/gi_apply_ps.hlsl. Everything here is a function of numbers only, so that src/gpu/gi_cabin_test.cpp can compile THIS FILE as C++ (through a shim of the HLSL vector types)
 // and compare each function with gi_cabin_rules.h on random inputs. That is why the text keeps to the subset both languages read: scalar and float3 arithmetic, .x .y .z .w, no swizzles of more

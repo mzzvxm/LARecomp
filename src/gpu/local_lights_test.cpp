@@ -1,4 +1,4 @@
-// Check of the deferred local light pass's rules (local_lights_rules.h, hlsl/local_light.hlsli; perf/LIGHT-UNIFY.md 6.2 and 11.2, package GB-H1): the layout of the buffer the shader reads and of
+// Tests of the deferred local light rules and shader twin (local_lights_rules.h and hlsl/local_light.hlsli), including the shader buffer layout and
 // its push block, the camera's rows and a pixel's world position (held to a projection back to the pixel), the units (the game's night light intensity and height factor) and the light one
 // light adds to a pixel (held to the one laws' LightTerm and to the game's own lamp numbers: the lamp A/B's CPU half), which lights the pass takes (the frame's, the A/B's mod lamps, the test
 // lamp, the budget), the scissor of a light (every pixel a light can reach is inside it), the votes that pick the units from the draws' constants, and the HLSL twin compiled as C++ and compared
@@ -41,7 +41,7 @@ namespace lp = larecomp::gpu::local_lights;
 namespace mls = larecomp::gpu::mod_light_source;
 using namespace larecomp::gpu;
 
-// GB-NEON-BLEED: the seam of hlsl/local_light.hlsli LpContactVisibility reads the check's own depth field.
+// The seam of hlsl/local_light.hlsli LpContactVisibility reads the check's own depth field.
 std::function<float(int, int)> g_stored_depth;
 namespace hlsl_shim {
 float LpStoredDepth(int px, int py) { return g_stored_depth(px, py); }
@@ -202,7 +202,7 @@ void LayoutChecks(const std::string& hlsli) {
   want("LP_FLAG_MATERIAL", lp::kFlagMaterial);
   want("LP_FLAG_OCCLUSION", lp::kFlagOcclusion);
   want("LP_FLAG_SHADOW", lp::kFlagShadow);
-  // GB-H2: the shadow view table the pass reads after the lights (the offsets of the shader's seams are these defines)
+  // Local light replay: the shadow view table the pass reads after the lights (the offsets of the shader's seams are these defines)
   want("LP_SHADOW_OFFSET", lp::kShadowOffset);
   want("LP_SHADOW_HEADER_BYTES", sizeof(shadow_lookup::GpuShadowHeader));
   want("LP_SHADOW_VIEWS_OFFSET", lp::kShadowOffset + sizeof(shadow_lookup::GpuShadowHeader));
@@ -213,7 +213,7 @@ void LayoutChecks(const std::string& hlsli) {
   want("LP_SHADOW_OFF_LAYERS", lp::kShadowOffset + offsetof(shadow_lookup::GpuShadowHeader, layers));
   want("LP_SHADOW_OFF_KERNEL", lp::kShadowOffset + offsetof(shadow_lookup::GpuShadowHeader, reserved));
   Check(offsetof(shadow_lookup::GpuShadowHeader, atlas_height) == offsetof(shadow_lookup::GpuShadowHeader, atlas_width) + 4, "the atlas's height follows its width (one Load of two uints)");
-  // LAMP-SHADOWS-4: the street lamps' table after the headlights' (the shader's seams read these offsets), the flag and the debug word
+  // Street lamp shadows: the street lamps' table after the headlights' (the shader's seams read these offsets), the flag and the debug word
   want("LP_OFF_DEBUG", offsetof(lp::PassHeader, debug));
   want("LP_FLAG_LAMP_SHADOW", lp::kFlagLampShadow);
   want("LP_DEBUG_NONE", lp::kDebugNone);
@@ -229,17 +229,17 @@ void LayoutChecks(const std::string& hlsli) {
   Check(offsetof(GpuLampHeader, layers_hi) == offsetof(GpuLampHeader, layers_lo) + 4 && offsetof(GpuLampHeader, atlas_height) == offsetof(GpuLampHeader, atlas_width) + 4,
         "the lamps' layers are two words in a row (one Load2) and the atlas's size two uints (one Load4 with the count and the slot)");
   Check(lp::kLampOffset % 16 == 0 && lp::kLampOffset == lp::kShadowOffset + lp::kShadowBytes, "the lamps' table follows the headlights' table, 16 byte aligned");
-  // RT-LIGHTS-D1: the ray traced visibility's table after the lamps' (hlsl/rt_mask_read.hlsli reads it through the pass's own loads)
+  // Local light ray tracing: the ray traced visibility's table after the lamps' (hlsl/rt_mask_read.hlsli reads it through the pass's own loads)
   want("LP_FLAG_RT_MASK", lp::kFlagRtMask);
   want("LP_RT_OFFSET", lp::kRtOffset);
   want("LP_RT_BYTES", lp::kRtBytes);
   Check(lp::kRtOffset % 16 == 0 && lp::kRtOffset == lp::kLampOffset + lp::kLampBytes, "the ray traced table follows the lamps' table, 16 byte aligned");
   want("LP_CLASS_NONE", 0);
   want("LP_CLASS_EMISSIVE", 13);
-  // GB-NEON-COST: the lights a draw may carry and the push flag of the A/B (the push block is the same two rows)
+  // The lights a draw may carry and the push flag of the A/B (the push block is the same two rows)
   want("LP_MAX_DRAW_LIGHTS", lp::kMaxDrawLights);
   want("LP_PUSH_LATE_REACH", lp::kPushLateReach);
-  // GB-NEON-CONTACT: the push flags of the contact term (the cap taken off, the term off) and the cap's number of marches
+  // The push flags of the contact term (the cap taken off, the term off) and the cap's number of marches
   want("LP_PUSH_FULL_CONTACT", lp::kPushFullContact);
   want("LP_PUSH_NO_CONTACT", lp::kPushNoContact);
   want("LP_PUSH_FAR_DEPTH_SHIFT", lp::kPushFarDepthShift);
@@ -535,7 +535,7 @@ void SelectionChecks() {
   s = lp::SelectLights(frame, lp::kSourceFrame, extras.data(), uint32_t(extras.size()));
   Check(s.count == lp::kMaxPassLights && s.dropped == 2 + 41 - lp::kMaxPassLights, "the budget is 32 lights and the rest is counted");
   Check(s.from_frame == 2 && s.from_extra == lp::kMaxPassLights - 2, "the frame's lights come first, the handed over ones after");
-  // GB-H2: the frame class's budget: the rig's four at every tier, the rest counted as cut (a frame is never over it today, but the headlights are the dear lights: a lookup each)
+  // Local light replay: the frame class's budget: the rig's four at every tier, the rest counted as cut (a frame is never over it today, but the headlights are the dear lights: a lookup each)
   {
     LightFrame many;
     for (uint32_t i = 0; i < 7; ++i) {
@@ -791,11 +791,11 @@ void BufferChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-H2: the shadow view table in the buffer and the pass's pixel with a shadow
+// Local light replay: the shadow view table in the buffer and the pass's pixel with a shadow
 // ---------------------------------------------------------------------------
 
 // A frame's shadow views as the replay makes them: `views` views, each a perspective view looking along +z from the origin (w = z; the unit axis in row 3 and A times it in row 2, as the lookup
-// reads a view: HL-SHADOW-QUALITY), in tiles of a 2 x 2 atlas of `tile` texels.
+// reads a view), with tiles of a 2 x 2 atlas of tile texels each.
 ShadowFrame MakeShadowFrame(uint32_t views, uint32_t tile, Lcg& rng) {
   ShadowFrame f;
   f.atlas.valid = true;
@@ -880,7 +880,7 @@ void ShadowBufferChecks() {
     uint32_t layers;
     std::memcpy(&layers, bytes.data() + LP_SHADOW_OFF_LAYERS, 4);
     Check(layers == 0, "every view is a single layer: the layers' bits are zero");
-    // HSQ-PCSS: the shadow lookup's kernel word is the header's last word; with none the word is 0 (the defaults), with one the rest of the table is what it was
+    // The shadow lookup's kernel word is the header's last word; with none the word is 0 (the defaults), with one the rest of the table is what it was
     uint32_t no_word;
     std::memcpy(&no_word, bytes.data() + LP_SHADOW_OFF_KERNEL, 4);
     Check(no_word == 0u, std::string("no kernel word: the header's last word stays 0, ") + lv.name);
@@ -1214,8 +1214,8 @@ void TwinChecks() {
 // PBR level 1: the model's light in the pass (hlsl LpMakeMaterial .. LpLightAt against local_lights_rules.h Material .. LightAt)
 // ---------------------------------------------------------------------------
 // The claims: the .hlsli and the twin agree on every light kind, surface and material (and on the degenerate ones: finite, no NaN); the model is off for the first model (a material with `on`
-// false) and for a lamp the game lights, which are then EXACTLY LpPixelLight; and the brightness stays near the first model's for the typical (rough, dielectric) surface, which is the calibration
-// the owner asked for: the picture changes in the highlight and the metals, not in the exposure.
+// false) and for lamps already lit by the game. Both cases match LpPixelLight. The shared model stays near the original brightness for typical rough dielectrics
+// while changing highlights and metals.
 void PbrLightChecks() {
   Lcg rng;
   int finite_bad = 0, off_differs = 0, game_differs = 0, cases = 0, pbr_cases = 0, game_cases = 0;
@@ -1393,7 +1393,7 @@ void PbrLightChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-NEON-COST: the reach test before the planes, and one draw for a car's tube
+// The reach test before the planes, and one draw for a car's tube
 // ---------------------------------------------------------------------------
 // The claims, each held here to numbers:
 //   1. THE REACH TEST (hlsl LpReaches) is exact: a pixel it rejects takes nothing from the light under any of the three laws, whatever the surface; one it accepts goes the whole way as before. (The
@@ -1436,18 +1436,18 @@ struct PixelData {
   bool rt2_any = true;        // RT2 has any channel over 0
   float lit = 1.0f;           // RT2.w
   uint32_t surface_class = 1;  // RT3's class (GB_CLASS_*)
-  bool vehicle = false;        // RT3's vehicle flag (GB-NEON-BLEED)
+  bool vehicle = false;        // RT3's vehicle flag
   std::function<float(int, int)> field;  // the main depth plane round the pixel, for the contact term's reads (empty: the sky everywhere)
 };
 struct FlowResult {
   bool written = false;
   hlsl_shim::float3 sum;
-  uint32_t depth_reads = 0;  // the contact term's reads of the depth plane (GB-NEON-BLEED; the pixel's own read is not counted)
+  uint32_t depth_reads = 0;  // the contact term's reads of the depth plane (the pixel's own read is not counted)
 };
 
 // hlsl/local_light_ps.hlsl main, line by line, on the twin's functions: `lights` are the draw's rows (count 1 to 4), `material` is LP_FLAG_MATERIAL with RT3 bound, `reach_first` the shader's order.
-// The shadow lookup is left out (nothing of the neon has views of the atlas, and the order does not touch it). GB-NEON-BLEED: RT3's vehicle flag is read with its class, and a neon light on a vehicle
-// pixel takes the contact term inside its own turn of the sum (LpOneLight: after the law's term, before the shadow), its reads counted. GB-NEON-CONTACT: `contact_on` is the term's switch (push flag
+// The fixture skips the shadow lookup because neon lights have no atlas views. RT3 supplies both the class and vehicle flag. On a vehicle
+// pixel LpOneLight applies neon contact after the light law and before the shadow. The fixture counts its depth reads. contact_on toggles the term (push flag
 // LP_PUSH_NO_CONTACT when false) and `capped` the cap on its reads (LP_PUSH_FULL_CONTACT when false): a draw of more than two lights at a pixel that takes the term then makes LpCappedLights' marches.
 FlowResult ShaderFlow(const PixelData& px, const hlsl_shim::LpGlobals& g, const hlsl_shim::LlLight* lights, uint32_t count, bool material, bool reach_first, float px_x, float px_y, bool capped = true,
                       bool contact_on = true) {
@@ -1579,7 +1579,7 @@ void CostChecks() {
   Lcg rng;
   uint64_t pixels = 0, rejected = 0, lit_pixels = 0, written_both = 0;
   uint64_t contact_pixels = 0, contact_reads = 0, contact_spared = 0;
-  uint64_t cap_saved_pixels = 0, cap_saved_reads = 0;  // GB-NEON-CONTACT: the pixels where the cap read less than the term before it, and by how much
+  uint64_t cap_saved_pixels = 0, cap_saved_reads = 0;  // The pixels where the cap read less than the term before it, and by how much
   double worst_steps = 0.0, worst_rel = 0.0;
   for (int round = 0; round < 6000; ++round) {
     float vi[16];
@@ -1614,7 +1614,7 @@ void CostChecks() {
     pd.surface_class = rng.Next() < 0.15f ? (rng.Next() < 0.5f ? 0u : 13u) : 1u + rng.Below(12);
     float wc[3];
     lp::WorldPosition(rows, in.tan_x, in.tan_y, px, py, float(in.width), float(in.height), lp::LinearDepth(pd.stored, in.lin), wc);
-    // GB-NEON-BLEED: some pixels are a car's (RT3's vehicle flag), with a ragged depth plane round them (a shell in front of the contact term's points, open air, the sky). A random stream of its own, so
+    // Some pixels are a car's (RT3's vehicle flag), with a ragged depth plane round them (a shell in front of the contact term's points, open air, the sky). A random stream of its own, so
     // that the draws above are the ones this check made before the contact term joined the shader.
     {
       Lcg vr;
@@ -1696,7 +1696,7 @@ void CostChecks() {
     // 2: the two orders of the shader are the same pixel
     const FlowResult fast = ShaderFlow(pd, g, rows_of.data(), count, material, true, px, py);
     const FlowResult slow = ShaderFlow(pd, g, rows_of.data(), count, material, false, px, py);
-    // GB-NEON-CONTACT: the same pixel with the cap taken off (the term as it was: every light of the tube marches for itself) and with the term off
+    // The same pixel with the cap taken off (the term as it was: every light of the tube marches for itself) and with the term off
     const FlowResult full = ShaderFlow(pd, g, rows_of.data(), count, material, true, px, py, false);
     const FlowResult nocontact = ShaderFlow(pd, g, rows_of.data(), count, material, true, px, py, true, false);
     PixelData plain = pd;
@@ -1704,7 +1704,7 @@ void CostChecks() {
     const FlowResult not_vehicle = ShaderFlow(plain, g, rows_of.data(), count, material, true, px, py);
     Check(fast.written == slow.written, Num("the early reach test keeps the pixels the planes-first order writes (round %.0f)", round));
     Check(fast.sum.x == slow.sum.x && fast.sum.y == slow.sum.y && fast.sum.z == slow.sum.z, "the early reach test gives bit for bit the same sum");
-    // GB-NEON-BLEED with GB-NEON-COST: the contact term reads the depth only for a vehicle pixel a neon light of the draw really lights, in either order; a pixel the reach test rejects reads none
+    // Both orders read contact depth only for vehicle pixels the neon draw lights. Pixels rejected by the reach test make no depth reads.
     Check(fast.depth_reads == slow.depth_reads, Num("the two orders make the same contact reads (round %.0f)", round));
     if (pd.stored > 0.0f) {
       bool any_reach = false;
@@ -1721,7 +1721,7 @@ void CostChecks() {
       contact_reads += fast.depth_reads;
       Check(pd.vehicle && material, "only a vehicle pixel with RT3 takes contact reads");
     }
-    // GB-NEON-CONTACT: the cap: never more than two marches (2 x LP_CONTACT_STEPS reads) at a pixel, the term before it up to a march for each light; with one or two lights nothing changes; the term off is
+    // The cap: never more than two marches (2 x LP_CONTACT_STEPS reads) at a pixel, the term before it up to a march for each light; with one or two lights nothing changes; the term off is
     // a pixel that is not a vehicle's (no read, the law's light as it is)
     Check(fast.depth_reads <= uint32_t(2 * LP_CONTACT_STEPS) || count <= uint32_t(LP_CONTACT_MARCHES), "the capped term reads at most two marches' worth of the depth at a pixel");
     Check(full.depth_reads <= count * uint32_t(LP_CONTACT_STEPS) && fast.depth_reads <= full.depth_reads, "the cap never reads more than the term before it, which is a march a light at most");
@@ -2096,9 +2096,9 @@ void SourceChecks(const std::string& src) {
             Has(vpl_shader, "if (v.material_code != 0u)") &&
             Has(vpl_shader, "albedo *= PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy), nv);"),
         "PBR preserves the indirect composite while its direct draws shade the full-size material");
-  // GB-NEON-CONTACT: the setting is read live, with its A/B
+  // The pass reads the neon contact setting live.
   Check(Has(cpp, "const bool contact_on = st::mcla_gpu_neon_contact.Get();") && Has(cpp, "contact_on_ = contact_on;"), "the pass reads mcla_gpu_neon_contact live (the A/B of the contact term)");
-  // GB-NEON-COST: the pass makes its draws from the plan (a car's tube is one) and reads the A/B's setting live
+  // The pass draws from PlanDraws and reads the cost override live.
   Check(Has(cpp, "ll::PlanDraws(selection, rects.data(), cost_off_, plan.data())") && Has(cpp, "st::mcla_gpu_local_lights_cost_off.Get()") &&
             Has(cpp, "for (uint32_t d = from; d < to; ++d) {") && Has(cpp, "const ll::PassDraw& draw = plan[d];") &&
             Has(cpp, "run(0, draws_outside);") && Has(cpp, "run(draws_outside, draws_outside + draws_pair);"),
@@ -2178,7 +2178,7 @@ void SourceChecks(const std::string& src) {
         "the wants are the pass's while it is on and HEADLIGHTS (or its own setting) wants the planes, and 0 otherwise");
   Check(Has(manager, "(every <= 0 && flips == 0 && !wanted_)") && Has(manager, "if (Checking()) {\n      Upload();") && Has(manager, "const bool cars = every > 0 || wanted_;"),
         "the light manager runs for a consumer of its frame, polls the cars for it and uploads only for its census");
-  // GB-H2: the shadow in the shader and the buffer
+  // Local light replay: the shadow in the shader and the buffer
   Check(Has(ps, "#include \"light_shadow_lookup.hlsli\"") && Has(ps, "float LslTexel(uint slot, int ix, int iy)") && Has(ps, "LslView LslLoadView(uint entry)") && Has(ps, "uint LslLayerOf(uint entry)") &&
             Has(ps, "uint LslAtlasWidth(uint slot)") && Has(ps, "uint LslAtlasHeight(uint slot)"),
         "the shader includes the one lookup and defines its five seams");
@@ -2189,7 +2189,7 @@ void SourceChecks(const std::string& src) {
   Check(Has(ps, "(flags & uint(LP_FLAG_SHADOW)) != 0u && l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u") &&
             Has(ps, "LslLightLit(l.shadow_kind, l.first_view, l.view_count, l.shadow_weight, world.x, world.y, world.z, shadow_normal.x, shadow_normal.y, shadow_normal.z, atlas_slot, uint(LSL_MODE_SURFACE))"),
         "the shader looks a light's views up in the surface mode (the plane lookup), only for a light with views and a table");
-  // HL-SHADOW-QUALITY on the pass: the lookup takes the surface's geometric normal, from the depth plane's pixel quad (the lit shaders take it from the derivatives of the world position), the
+  // The lookup uses the depth plane's pixel quad for the geometric normal. The lit shaders use derivatives of world position. The
   // G-buffer's normal only where the quad is not there
   Check(Has(ps, "float3 LpShadowNormal(LpGlobals g, int2 p, float3 world, float3 fallback)") && Has(ps, "const int2 q = int2(p.x & ~1, p.y & ~1);") &&
             Has(ps, "float3 n = cross(w01 - w00, w10 - w00);") && Has(ps, "if (dot(n, g.position - world) < 0.0f)") && Has(ps, "const float3 shadow_normal = LpShadowNormal(g, p, world, normal);"),
@@ -2206,7 +2206,7 @@ void SourceChecks(const std::string& src) {
   Check(Has(cpp, "in.shadow = &frame.shadow;") && Has(cpp, "ll::ShadowTableNeeded(selection, in.shadow)"), "the pass hands the frame's shadow to the buffer");
 }
 
-// HL-SHADOW-QUALITY on the pass: the shadow lookup's surface normal is the depth plane's quad normal (QuadNormal, the twin of local_light_ps.hlsl LpShadowNormal): a unit vector perpendicular to the
+// The deferred pass's geometric normal is perpendicular to the depth plane's pixel quad (QuadNormal, the CPU twin of LpShadowNormal in local_light_ps.hlsl).
 // quad's two edges, turned to the camera, with the G-buffer's normal where a quad pixel is the sky and where the quad is degenerate.
 void QuadNormalChecks() {
   Lcg rng;
@@ -2264,7 +2264,7 @@ void QuadNormalChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-NEON-BLEED: a neon light does not shine through the car that is lit (local_lights_rules.h ContactVisibility, hlsl/local_light.hlsli LpContactVisibility)
+// A neon light does not shine through the car that is lit (local_lights_rules.h ContactVisibility, hlsl/local_light.hlsli LpContactVisibility)
 // ---------------------------------------------------------------------------
 
 // A solid made of boxes, and the picture's depth of it for a camera: the stored depth of a pixel is that of the nearest box its ray enters (the ray's parameter along the camera's forward is the
@@ -2498,7 +2498,7 @@ void ContactChecks(const std::string& src) {
   Check(Has(ps, "float LpStoredDepth(int px, int py)") && Has(ps, "g_textures[g_push.slots.x].Load(int3(px, py, 0)).r") && Has(ps, "g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r"),
         "the shader defines the contact term's seam: the main depth plane at the guest's sample 0");
   Check(Has(ps, "vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;") && Has(ps, "bool vehicle = false;"), "the vehicle flag is RT3's, false where the frame has no RT3");
-  // (GB-NEON-COST: the lights' sum is LpOneLight; the contact term is its own step of one light, so a pixel the reach test discarded, and a light that adds nothing, take no read)
+  // (the lights' sum is LpOneLight; the contact term is its own step of one light, so a pixel the reach test discarded, and a light that adds nothing, take no read)
   const size_t one_at = At(ps, "float4 LpOneLight(uint index, LpGlobals g, uint flags, int2 p, bool contact, float3 world, float3 normal, float3 albedo, float lit, LpMaterial mat) {");
   const size_t lit_at = At(ps, "float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));");
   const size_t contact_at = At(ps, "if (LpTakesContact(l, contact)) {");
@@ -2506,7 +2506,7 @@ void ContactChecks(const std::string& src) {
   const size_t capped_at = At(ps, "float4 LpCappedLights(");
   Check(Has(ps, "add *= LpContactVisibility(g, world, normal, l.pos);") && one_at < lit_at && lit_at < contact_at && contact_at < shadow_at && shadow_at < capped_at,
         "the contact term runs inside the light's turn, after the law's term is known (a pixel the light does not light takes no read) and before the shadow's lookup");
-  // GB-NEON-CONTACT: the term's switch and its cap in the shader: the push flags, the draw of three or four lights takes the capped path, every term is known before the first march, the marches are the
+  // The term's switch and its cap in the shader: the push flags, the draw of three or four lights takes the capped path, every term is known before the first march, the marches are the
   // donors' (a light that is its own donor), the others copy, and the shadow runs after the visibility as in the single light's turn
   Check(Has(ps, "const bool contact = vehicle && (g_push.info.w & uint(LP_PUSH_NO_CONTACT)) == 0u;") &&
             Has(ps, "const bool capped = contact && count > uint(LP_CONTACT_MARCHES) && (g_push.info.w & uint(LP_PUSH_FULL_CONTACT)) == 0u;") && Has(ps, "if (capped) {\n    const float4 tube = LpCappedLights(first, count, reach_mask, g, flags, p, world, normal, albedo, rt2.w, mat);"),
@@ -2526,7 +2526,7 @@ void ContactChecks(const std::string& src) {
 }
 
 // ---------------------------------------------------------------------------
-// GB-NEON-CONTACT: the cost cap of the contact term (local_lights_rules.h ContactDonors, hlsl/local_light.hlsli LpContactDonors, hlsl/local_light_ps.hlsl LpCappedLights)
+// The cost cap of the contact term (local_lights_rules.h ContactDonors, hlsl/local_light.hlsli LpContactDonors, hlsl/local_light_ps.hlsl LpCappedLights)
 // ---------------------------------------------------------------------------
 // Before the cap each light of a car's tube marched the picture's depth for itself: 5 reads a light, up to 20 a vehicle pixel. The cap is "march for the two strongest, the others take the nearest
 // marched light's answer along the tube". It was CHOSEN by measuring, on random cars with vents and their tubes, what each way of spending fewer reads gets wrong (CapScenes below; the table is

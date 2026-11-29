@@ -1,4 +1,4 @@
-// Check of the runtime's reader of the city hit file (hit_reader.h): CITY-RT M2 package H3. A program of its own: it writes a small hit file with city_hit_format.h's writers into a scratch
+// Check of the runtime's reader of the city hit file (hit_reader.h). A program of its own: it writes a small hit file with city_hit_format.h's writers into a scratch
 // folder, opens it beside a made-up base pack identity, and checks what it reads back and what it refuses. No game files, no renderer, no GPU; exit 0 = passed.
 //
 //   build: cmake --build <dir> --target larecomp_hit_reader_test, then run src/citypack/larecomp_hit_reader_test [<scratch folder>]

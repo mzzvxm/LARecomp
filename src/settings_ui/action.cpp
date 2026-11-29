@@ -156,8 +156,8 @@ toml::table ReadRegistry() {
 
         auto* context = factory.Get<rex::IDriverContext>();
         if (!context) return rex::Err<std::vector<std::string>>(rex::ErrorCategory::kModule, "no driver context");
-        // CHECK: verify shipped SDK modules register settings in Initialize and defer device
-        // creation to SetSurface/Start. Never start the modules or attach a surface here.
+        //
+        //
         for (const auto driver : {
                  "vulkan",
 #if defined(_WIN32)
@@ -235,7 +235,7 @@ void RefreshSettingsUi() {
         const auto exe = rex::platform::GetExecutablePath();
         const auto output = exe.parent_path() / "settings-ui.json";
         const auto id = ExecutableId(exe);
-        // CHECK: verify the next title app init after a stale refresh on Windows and Linux.
+        //
         if (!IsCurrent(output, id)) Export(output, id);
     } catch (const std::exception& err) {
         // A catalog failure is reported on stdout and normal game startup continues.

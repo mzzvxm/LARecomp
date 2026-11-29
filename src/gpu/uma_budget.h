@@ -10,7 +10,7 @@
 // the caches get is the memory the GPU can really use, or only the slice the API labels "local"
 // (the Deck's BIOS carve-out is 1 GiB by default, up to 4 GiB, while the GPU can use far more).
 //
-// What each API says (perf\UMA-BUDGET.md has the sources, the measurements and the confidence of each):
+// Budget reporting by graphics API.
 //   D3D12/DXGI   a UMA adapter has ONE pool (Microsoft's residency page), and QueryVideoMemoryInfo's LOCAL
 //                segment group is that pool: measured on the 2-CU iGPU, "dedicated VRAM 485 MiB, budget 15648
 //                MiB" (DXGI_ADAPTER_DESC's DedicatedVideoMemory is the BIOS carve-out; the budget is the

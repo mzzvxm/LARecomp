@@ -5,7 +5,7 @@
 // The pack is the city's geometry for ray tracing, read from the PLAYER's OWN game files on the player's PC (like the shader packs:
 // src/shaderpack) and never shipped or committed: resources/city/sc/<sector>.xcs (439 streamed sectors, the table city.xct) and the
 // far level of detail lod.xmd (one model per sector). One file, mcla_city.v1.pack, in the folder `city` next to the shader packs, and
-// a small text stamp (stamp.h) that says what it was built from. perf/CITY-RT-SURVEY.md has the sources' layout (section 1.2).
+// a small text stamp (stamp.h) that identifies the inputs used to build it.
 //
 //   PackHeader            128 bytes at 0
 //   sector table          sector_count x kSectorRecordBytes (160), at table_offset
@@ -30,7 +30,7 @@
 // would shadow their own surface), store interiors and water. Everything else is a caster: windows too (their class is kept in the runs, so
 // a later version can split them). The classes come from the shader names of the sector's shader group (material_class.h).
 //
-// RESERVED FOR HIT SHADING (reflections, global illumination: CITY-RT M2/M3): stream ids from kStreamFirstAttribute up. They hold PER
+// RESERVED FOR HIT SHADING (reflections and global illumination): stream IDs start at kStreamFirstAttribute. They hold PER
 // TRIANGLE CORNER attributes (triangle_count x 3 elements, in the index stream's order: uv0 as half2, colour as 4 bytes, ...), not per
 // vertex, so the positional weld above stays valid and a hit reads corner `3 * PrimitiveIndex() + k`. Version 1 writes none and a reader
 // skips every stream id it does not know.

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// The city pack's start-up rules: what the app decides and says (CITY-RT M1)
+// The city pack's start-up rules: what the app decides and says
 // ===========================================================================
 // The ray traced city shadows need the city pack (src/citypack), built on the player's PC from their own game files. bootprogress/larecomp_city_pack.h runs it; this header
 // holds the decisions and the words that need no game, no renderer and no threads, so that city_pack_rules_test.cpp checks them on their own.

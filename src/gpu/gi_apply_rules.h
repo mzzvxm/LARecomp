@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's APPLY: the rules and the twin of the shader's maths (CITY-RT M3, package G3 of perf/CITY-RT-M3.md sections 4, 6, 9, 10)
+// MCLA GPU renderer -- the probe field's APPLY: the rules and the twin of the shader's maths
 // ===========================================================================
-// WHAT G3 DOES. At the trigger, right after the ambient occlusion's apply and BEFORE the deferred light pass, one additive full screen draw puts the field's bounce light into the main
+// At the trigger, right after ambient occlusion applies and before the deferred light pass, an additive full-screen draw puts the field's bounce light into the main
 // colour:
 //
 //   E_surf  = GiLookup(P, N)                       the eight probes of the finest cascade that holds the pixel, Chebyshev x back face weights, blended into the coarser cascades (gi_frame.h)
@@ -19,7 +19,7 @@
 //
 // THE PIXEL'S OWN COLOUR is not read (the pass adds to the render target: it cannot sample it). The ceiling's room is therefore `cap x (ambient + sun) - luma(albedo) x T` with
 // T = ambient + sun x N.L (the light the game's constants say falls on it, without the sun's shadow and without the lamps): a pixel a lamp already fills keeps more room than it has.
-// CHECK C8 / G3a: the energy against the SSGI at the same strength on the canyon scene (perf/CITY-RT-M3.md section 10); a dead band or a ceiling from colour_post if it shows.
+//
 //
 // THE AO'S ORDER. The occlusion's apply multiplies the pixel's colour by its factor first (the ambient's share of the light, contact shadows); this pass runs after it and multiplies its OWN
 // term by the occlusion's visibility (the near mask: contact scale, which the probes' 2 m spacing cannot see): lerp(1, ao_seen, saturate(strength x fade)), ao_seen the denoised
@@ -45,7 +45,7 @@
 // THIS FILE IS THE TWIN of hlsl/gi_apply_common.hlsli: gi_apply_test.cpp compiles the .hlsli as C++ and compares each function with the one here on random inputs. It includes nothing of Plume
 // or ReXGlue. Threading: render thread only (plain data and pure functions).
 //
-// CHECK: nothing here was run against the game; the list is in the commit's report and in GiApply's header (gi_apply.h).
+//
 // ===========================================================================
 
 #include <algorithm>

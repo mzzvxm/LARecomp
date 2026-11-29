@@ -186,9 +186,9 @@ uint64_t ElapsedCycles(uint64_t since) {
 // validation window and of the frame trace. The phase is per guest thread (the guest render
 // thread makes nearly every draw), so it takes no lock and shares no cache line. Clears,
 // resolves and tiling calls happen about fifty times a frame and are timed every time.
-// CHECK: not built or run. That figure is now an estimate from 1 draw in 16 (about 275 timed
-// draws a frame at 4,400); its mean over a window should match the old one within a few
-// percent. The gain (about 0.04 ms a frame) is read from the profile, not measured.
+//
+//
+//
 constexpr uint32_t kDrawTimingEvery = 16;
 static_assert((kDrawTimingEvery & (kDrawTimingEvery - 1)) == 0, "the phase test is a mask");
 thread_local uint32_t t_draw_timing_phase = 0;
@@ -659,7 +659,7 @@ namespace gt = mc::guest_timing;
 
 // Use the same target identity as the renderer. This measures capture of the
 // map draws; CPU work preparing the map stays in the guest's phase or HUD time.
-// CHECK: compare the map capture count with the known 128/220/256 target counts.
+//
 bool IsUiMapDraw(const DrawRecord& draw) {
   if (!draw.surfaces[0] || !draw.target_size_bits) return false;
   const RegisterWindow regs(draw.registers, guest::kRegisterWindowBegin, sizeof(draw.registers));

@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray tracing scene service: who wants what, and what the top level holds (CITY-RT M2 package H3)
+// MCLA GPU renderer -- the ray tracing scene service: who wants what, and what the top level holds
 // ===========================================================================
-// Until now the top level acceleration structure was the player's car's: it was built only in a frame where the car scene had been asked and the car was found, and the
-// city's structures (city_rt_scene.h) rode along in it ("the city is in the top level only in a frame the car scene builds one", CITY-RT-M1-RUNPLAN section 4). Every consumer
-// that comes after M1 breaks that: the city's reflections (M2), the screen space reflections' ray traced fallback, the global illumination's probes (M3) look at the WORLD and
-// have no business with whether the car is in the picture (a Director camera far from the car, the pause menu's world, a photo with the car hidden).
+// The scene service builds the top-level acceleration structure from consumer requests.
+// City reflections, the ray-traced SSR fallback and probe GI need world geometry even when the player's car is outside the view.
+// That covers a Director camera far from the car, the pause view, and photos where the car is hidden.
+//
 //
 // So there is ONE place that decides, every frame, what the top level holds, and consumers ask it: the scene service (rt_scene_service.h, the device side). This header is its
 // rules, as pure functions on plain numbers so that rt_scene_rules_test.cpp builds on its own:

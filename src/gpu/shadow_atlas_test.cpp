@@ -1,18 +1,18 @@
-// Check of the shadow atlas's rules and the one shadow lookup (shadow_atlas_rules.h, shadow_provider.h, light_shadow_lookup.h, hlsl/light_shadow_lookup.hlsli; perf/LIGHT-UNIFY.md package
-// LU-5 = step U5). A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
+// Tests the shadow atlas rules and shared lookup (shadow_atlas_rules.h, shadow_provider.h, light_shadow_lookup.h and hlsl/light_shadow_lookup.hlsli).
+//
 //
 //   cmake --build <build dir> --target larecomp_shadow_atlas_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_shadow_atlas_test [<hlsl/light_shadow_lookup.hlsli>]   (exit 0 = passed; the hlsli is found next to this file without an argument)
 // or by hand: clang++ -std=c++23 -I src/gpu src/gpu/shadow_atlas_test.cpp -o shadow_atlas_test
 //
 //   LAYOUT      one pool is local_shadow::MakeAtlas / AtlasFor for every level of both shapes (tile positions, uv, bytes); several pools (the replay's and the parked lamps': live, static) are
-//               sound for every level (no overlap, inside, contiguous slots); the memory table of perf/LIGHT-UNIFY.md 4.2 (replay 4 / 6 / 48 MiB; with the lamps 12 / 18 / 72); a fuzz of specs.
+// valid for every level (no overlap, inside the atlas, contiguous slots). Checks memory totals and runs randomized specifications.
 //   BUDGET      SpecFor takes the budget's own numbers (and the lamp rows while the budget's are reserved); FitLevel steps a level down when there is no room, asks nothing when nothing is new.
 //   BARRIER     UseTracker: depth write before the pass, shader read for PIXEL AND COMPUTE after it, every time (the f427298a rule), a partial pass publishes too.
 //   CLEARS      one clear of the whole texture when every pool is drawn every record, rectangles when a static pool exists.
 //   SLOTS       StickySlots: a light keeps its slot, the spare slots of a fading light, a newcomer, the worst fading holder, the refusal; a fuzz of 4000 frames.
 //   PUBLISHED   ShadowFrameBuilder = light_convert.h ShadowFrameFromLocal on random frames; RebindByIds = headlight_rules::RemapShadowViews + ShadowFrameFromLocal on random sets.
-//   LOOKUP      ViewLit kSurface = light_shadow_filter.h ViewLit (the variant's CPU twin: HL-SHADOW-QUALITY), kAir = volumetrics_rules.h ShadowShare (the volume's), LightLit = light_laws.h CombineShadow; the
+// The surface lookup matches light_shadow_filter.h ViewLit, the air lookup matches volumetrics_rules.h ShadowShare, and LightLit matches light_laws.h CombineShadow. The
 //               HLSL twin compiled as C++ gives the same numbers; the view table's builder; the edge rules of both modes.
 
 #include <algorithm>
@@ -176,7 +176,7 @@ void TestLevelsMakeTheReplaysAtlas() {
       }
     }
   }
-  // the memory of the three level shape (local_shadow.h: medium 9 MiB, high 24, ultra 75: the tiles of HL-SHADOW-QUALITY, 768 / 1024 / 1280)
+  // the memory of the three level shape (local_shadow.h: medium 9 MiB, high 24, ultra 75: the tiles, 768 / 1024 / 1280)
   CheckNear(sa::Mib(sa::Bytes(sa::LayoutForLevel(lb::Level::kMedium, 0))), 9.0, 1e-9, "medium holds 9 MiB");
   CheckNear(sa::Mib(sa::Bytes(sa::LayoutForLevel(lb::Level::kHigh, 0))), 24.0, 1e-9, "high holds 24 MiB");
   CheckNear(sa::Mib(sa::Bytes(sa::LayoutForLevel(lb::Level::kUltra, 0))), 75.0, 1e-9, "ultra holds 75 MiB");
@@ -218,7 +218,7 @@ void TestBudgetSpec() {
 }
 
 void TestMemoryTable() {
-  // perf/LIGHT-UNIFY.md 4.2: with the lamps' live pool, the figures the doc counted (4 / 6 / 48 for the replay before HL-SHADOW-QUALITY, now 9 / 24 / 75; the rows of the lamps rounded up to a whole row)
+  // Also test the lamp pools; lamp rows are rounded up to whole rows in the atlas.
   struct Row {
     lb::Level level;
     double replay, with_lamps, with_static;
@@ -762,7 +762,7 @@ void TestInfoAndMasks() {
   sa::BindMaskRefs(&frame, p);
   Check(frame.lights[0].shadow.kind == lg::ShadowKind::kRtMask && frame.lights[0].shadow.mask_channel == 5 && frame.lights[0].shadow.weight == 0.75f, "a light with no atlas view reads its mask channel");
   Check(frame.lights[1].shadow.kind == lg::ShadowKind::kAtlas, "a light that has atlas views keeps them");
-  // RT-LIGHTS-D1: the product rule: the mask's channel and the flag are on both lights (the light pass multiplies the atlas's visibility and the ray's); the atlas light keeps its kind and its weight
+  // Local light ray tracing: the product rule: the mask's channel and the flag are on both lights (the light pass multiplies the atlas's visibility and the ray's); the atlas light keeps its kind and its weight
   Check((frame.lights[0].flags & lg::kLightFlagRtVisibility) != 0 && (frame.lights[1].flags & lg::kLightFlagRtVisibility) != 0 && frame.lights[1].shadow.mask_channel == 6 && frame.lights[1].shadow.weight == 1.0f,
         "a light with atlas views reads its mask channel too (the product), and keeps its kind and weight");
 }
@@ -1171,7 +1171,7 @@ void TestHlslTwin(const std::string& hlsli_path) {
     shim_state::atlas = nullptr;
   }
   Check(checked == 40000, "every random light was looked up in both modes");
-  // THE KERNEL WORD (HSQ-PCSS): G x G gathers and the lamp's radius from the table's header; the twin against light_shadow_filter.h's ViewLit with the Params the word unpacks to, bit for bit
+  // THE KERNEL WORD: G x G gathers and the lamp's radius from the table's header; the twin against light_shadow_filter.h's ViewLit with the Params the word unpacks to, bit for bit
   Check(LSL_MAX_GATHERS == sf::kMaxGathers && LSL_MAX_SIDE == 2 * sf::kMaxGathers, "the twin's widest footprint is light_shadow_filter.h's");
   uint64_t wide_checked = 0;
   uint64_t wide_dark = 0, wide_part = 0;

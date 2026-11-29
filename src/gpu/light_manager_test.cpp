@@ -1,4 +1,4 @@
-// Check of the passive LightManager's rules (light_manager_rules.h; perf/LIGHT-UNIFY.md package LU-2 = step U2): the slot table (a light keeps its slot while it lives), the
+// Check of the passive LightManager's rules (light_manager_rules.h): the slot table (a light keeps its slot while it lives), the
 // collector (the rig's headlights with their ids, slots, velocity and order; the volume's street lamps found in the game's list with the picker's weight), the shadow bookkeeping
 // (the replay's maps as the rig keeps them), the GPU buffer, and the self-checks against the REAL structs of the headlight block, the volume's inputs and the lamp picker: a frame
 // the manager made says what they say (bit for bit but for the picker's weight), and a deliberate difference in any one field is found. A program of its own: no renderer, no
@@ -667,7 +667,7 @@ void TestVolumeHeadlights() {
 }
 
 // ---------------------------------------------------------------------------
-// a light with two views (a car's two headlamps: feat/hl-per-lamp; the block has shadow_of_b and eight views): only where the tree has them
+// Test separate views for a car's two headlamps when the block has shadow_of_b and supports eight views.
 // ---------------------------------------------------------------------------
 
 template <class BlockT>

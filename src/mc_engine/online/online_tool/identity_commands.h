@@ -1,7 +1,7 @@
 #pragma once
 //
-// `larecomp_online_tool identity ...`: the player's online identity from the command line, for the launcher (README-
-// identity.md has the commands and the documents). It is built from the game's own identity code: the key file, its
+// The launcher uses the larecomp_online_tool identity command to manage the player's online identity.
+// See src/mc_engine/online/online_tool/README-identity.md for the commands. The tool uses the game's identity code: the key file, its
 // DPAPI seal, the ticket cache and the backup file (identity/identity_core.*), and the relay and master exchange
 // (identity/identity_net.*), so a key written here is the game's key and the other way round.
 //

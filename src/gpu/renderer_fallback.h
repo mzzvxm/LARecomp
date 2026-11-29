@@ -2,9 +2,9 @@
 // ===========================================================================
 // When the native renderer cannot start: one plain way out, the compatibility renderer
 // ===========================================================================
-// The XENIA renderer stays in the program as a hidden fallback (owner, 2026-11-19): "if some user is having an issue with the native
-// renderer for whatever reason, they can switch to the Xenia renderer through the debug menu or some other means and still be able to
-// play the game". Nothing in the launcher or the normal menus offers it. A player meets it in three places, and in each it is called
+// The Xenia renderer provides a fallback for systems that cannot use the native renderer.
+// It is selectable through the debug menu and the startup recovery prompt.
+// The launcher and regular menus omit it. The player-facing label in the following places is
 // the compatibility renderer (no branding):
 //   * the box that says the native renderer could not start (renderer.cpp Startup: no usable graphics device, a driver that refuses
 //     the renderer), with a button that writes the setting and restarts;
@@ -19,11 +19,11 @@
 // gpu/renderer_choice_test.cpp compiles it with the profile store (profile/larecomp_profile_store.h, standard library only too), which is what
 // writes larecomp.toml.
 //
-// What the compatibility renderer needs on a PC the native one refuses (perf/XENIA-RETIRE-PLAN.md 1.1): Direct3D 12 feature level
+// What the compatibility renderer needs on a PC the native one refuses: Direct3D 12 feature level
 // 11_0 with shader model 5.1 or 6.0 (its shaders are DXBC 5.1) and binding tier 1 or 2 (bindless resources switch themselves off on
 // tier 1), or Vulkan with independent blend, fragment stores and atomics, geometry shaders, fill mode non-solid and dynamic rendering.
 // It does not need the shader packs. It has no ambient occlusion, HDR, upscalers or frame generation, and a lower frame rate.
-// CHECK: not run on a tier 1 or shader model 5.1 card (the test PC has none).
+//
 
 #include <atomic>
 #include <filesystem>

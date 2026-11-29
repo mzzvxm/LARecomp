@@ -356,7 +356,7 @@ void TestRadius() {
   // the group count of the host
   Check(rd::Groups(1) == 1 && rd::Groups(8) == 1 && rd::Groups(9) == 2 && rd::Groups(960) == 120 && rd::Groups(540) == 68, "the dispatch's groups of 8 round up");
   Check(rd::ImageBytes(960, 540) == 960ull * 540 * 8, "an RGBA16F image's bytes");
-  // RT-LIGHTS-D1 part 2: the format a consumer may ask for (RGBA8 for the ray traced light visibility): the default is RGBA16F, so nothing of the other consumers changes
+  // A consumer can request RGBA8 for visibility. Consumers that use the default still get RGBA16F.
   Check(rd::ImageBytes(960, 540, rd::Format::kRgba16f) == rd::ImageBytes(960, 540) && rd::ImageBytes(960, 540, rd::Format::kRgba8) == 960ull * 540 * 4 && rd::BytesPerPixel(rd::Format::kRgba8) == 4 && rd::BytesPerPixel(rd::Format::kRgba16f) == 8 &&
             int(rd::Format::kRgba16f) == 0,
         "the result images' formats: RGBA16F (the default, 8 bytes) and RGBA8 (4 bytes)");

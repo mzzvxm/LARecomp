@@ -75,8 +75,8 @@ struct RendererState {
   int64_t quiet_ms = 0;
 };
 
-// The words of the watchdog's first log line, without the "[quit] " tag. The beginning is what the checkers read (gb_neon_report.py QUIT_SLOW_RX,
-// chain-quit1.ps1: "the process was still running <N> s"), N = the whole seconds the close really took before it was ended, so it stays 5 when the
+// The watchdog's first log line omits the quit tag. Log readers match the stable prefix
+// "the process was still running <N> s". N is the whole elapsed seconds before termination, so it stays 5 when the
 // renderer had nothing to do with it and says 8 or 12 when the watchdog waited for a driver call. What follows says where the renderer's shutdown was.
 inline std::string EndText(int64_t elapsed_ms, const RendererState& renderer) {
   char seconds[32];

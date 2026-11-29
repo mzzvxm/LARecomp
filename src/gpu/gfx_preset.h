@@ -119,7 +119,7 @@ constexpr int Col(Preset p) { return static_cast<int>(p); }
 
 // Concrete settings in menu order.
 inline constexpr Row kRows[] = {
-    {"mcla_gpu_anisotropy", Page::kImageQuality, {"game", "16", "16"}},  // owner 11-27: 16x on both ENHANCED presets (integrated GPUs start on VANILLA)
+    {"mcla_gpu_anisotropy", Page::kImageQuality, {"game", "16", "16"}},  // 16x on both ENHANCED presets (integrated GPUs start on VANILLA)
     {"disable_dof", Page::kImageQuality, {"false", "true", "true"}},
     {"disable_motion_blur", Page::kImageQuality, {"false", "false", "false"}},
 
@@ -147,7 +147,7 @@ inline constexpr Row kRows[] = {
     {"mcla_gpu_volumetrics", Page::kLighting, {"off", "medium", "high"}},
 
     {"mcla_gpu_reflection_resolution", Page::kReflections, {"game", "high", "high"}},
-    // CHECK: compare wet-road motion and pinned highlights with these preset levels.
+    //
     {"mcla_gpu_ssr", Page::kReflections, {"off", "high", "ultra"}},
     {"mcla_gpu_ssr_rt", Page::kReflections, {"off", "off", "high"}},
     {"mcla_gpu_env_resolution", Page::kReflections, {"off", "on", "on"}},

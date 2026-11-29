@@ -44,7 +44,7 @@ struct Entry {
 };
 
 constexpr Entry kEntries[] = {
-    // --- the cars' shadow decals (GHOSTING-DESIGN.md 9.4, the census's pairs) -------------------
+    // --- the cars' shadow decals (the census's pairs) -------------------
     // xAmbientOcclusionShadows PS_CalcShadowsQuad / VS_DrawQuad: the contact shadow of a car.
     {0x0252424701F07592ull, 0xA829AE1437B66C8Bull, Kind::kShadowDecal},
     // xAmbientOcclusionShadows PS_CalcShadowsSingle / VS_DrawSingle: the four wheel patches.
@@ -482,8 +482,8 @@ bool UpscalerMasks::Resolve(plume::RenderCommandList* list, uint32_t render_widt
     prepared[i] = true;
   }
 
-  // CHECK: compare both mask attachments with the separate resolves on D3D12 and Vulkan,
-  // including MSAA and a frame with only one layer.
+  //
+  //
   const bool paired = upscaler_mask_plan::FuseResolves(lean, prepared[0], prepared[1]) &&
                       PreparePair() &&
                       pair_targets_.Ensure(*passes_, layers_[0].mask, layers_[1].mask,

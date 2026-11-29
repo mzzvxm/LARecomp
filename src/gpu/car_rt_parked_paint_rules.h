@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the PARKED cars' own ray traced paint reflections: the rules that need no renderer (RT-PARKED-PAINT)
+// Rules for ray-traced paint reflections on parked cars.
 // ===========================================================================
-// A parked car writes no vehicle stencil ID (the game hands the IDs to cars that MOVE, for its own motion blur: perf/CAR-RT-PARKED.md section 1). RT-PARKED-CARS (car_model_rt_rules.h,
-// feat/rt-parked-cars) put such a car into the ray traced scene from its model data, so it is REFLECTED. Its own paint stayed the game's, because every step of the paint's reflection is keyed
+// A parked car has no vehicle stencil ID because the game's motion blur assigns IDs to moving cars. The model path places it in the ray-traced scene,
+// so it appears in reflections. Without the steps below, its own paint keeps the original shading because the reflection path is keyed
 // on the ID: the history image holds only the pixels whose stencil byte says a vehicle, the paint variant's constants are the game's for a draw with no ID, the opponents' pass finds a paint by
-// a history texel, and the placed car had no paint bit. This is the rest (perf/CAR-RT-PARKED.md section 6, as built):
+// a history texel, and the placed car had no paint bit. This is the rest:
 //
 //   1. THE MARKS. At the history trigger, after the pass that fills the history from the stencil, one more small draw per parked car marks the texels INSIDE the car's rectangle (the scissor) that
 //      the stencil says are no vehicle's (the ID is 0: the world) and whose view distance is inside the car's box's depth range (MarksTexel): the texel gets the scene colour and the NEGATED

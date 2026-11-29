@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the INDEXED corner stream of a hit blob (CITY-RT M2, package H1)
+// LARecomp city pack -- the INDEXED corner stream of a hit blob
 // ===========================================================================
 // WHY. city_hit_format.h writes the corners of a blob raw (8 bytes a corner) or delta coded against the corner before (the plan's estimate was 2.5 bytes a corner). Measured on
 // the retail game's 22.2 M triangles (67.9 M corners) the delta coding gives 7.2 bytes a corner, 457 MiB: the vertex colour (the baked ambient occlusion) differs from corner to
@@ -30,7 +30,7 @@
 //   colour index      M x varint: the entry's colour as an index into the palette
 // An entry is the PAIR (uv word, colour word): two corners are "equal" when both words are. The decoder checks every number against the stream's sizes and never reads past them.
 //
-// COMPRESSED (CITY-HIT-SIZE; city_zstd.h): the stream above is tokens, varints and a palette, and still compresses to 62 percent (the colour indices and the escapes are the part that
+// COMPRESSED (city_zstd.h): the stream above is tokens, varints and a palette, and still compresses to 62 percent (the colour indices and the escapes are the part that
 // does not). The builders therefore keep the stream as ONE ZSTD FRAME, marked by the stream table's `encoding` = kIndexedCornersZstd (2) instead of kIndexedCornersVersion (1); the frame
 // holds the version 1 stream byte for byte and states its size. Which of the two a blob has is the stream entry's business alone: the container, the flags, the blob hash (over the
 // compressed bytes) and DecodeHitBlobAny's result are the same, so the format version does not change and a blob of either encoding reads.

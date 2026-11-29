@@ -378,7 +378,7 @@ void RtLights::BeginFrame(bool pass_runs, bool ultra, bool garage) {
     service_->Want(rt_scene::Consumer::kRtLights, needs);
     wanted_ = true;
   }
-  denoiser::NoteConsumer(rr::Consumer::kRtLights, wanted_);   // RT-LIGHTS-D1 part 2: the effect runs this frame (the plan is made after, RawModes follows the plan)
+  denoiser::NoteConsumer(rr::Consumer::kRtLights, wanted_);   // Reports whether the effect is wanted for this frame before the denoiser reads its consumers.
   if (want != lamp_hook_on_) {
     lamp_hook_on_ = want;
     vol_lamps::SetWantedBy(vol_lamps::kWantedByRtLights, want);   // the game's lamp list hook runs while a reader wants the list
@@ -624,7 +624,7 @@ void RtLights::RecordTrace(plume::RenderCommandList* list) {
   ran_frame_ = frame_;
 }
 
-// RT-LIGHTS-D1 part 2, THE RAW MODE: Ray Reconstruction takes the frame and is the denoiser, so RtDenoise's stages do not run. The light pass reads the 1 spp signal itself (the table's slots are the signal
+// In a Ray Reconstruction frame, RtDenoise is skipped. The light pass reads the one-sample-per-pixel signal directly (the table's slots are the signal
 // images': the shader reads them like any other, depth guided and bilinear), so the signals go to the read state of both stages; the guides too (the pixel stage never reads them, the next frame's
 // temporal stage might: a frame that is not raw follows). No history is written: the next frame that is not raw starts it again (have_prev_ false: Plan resets the denoisers). A visibility has no hit
 // distance to give the guide pass.

@@ -339,7 +339,7 @@ void TestStates() {
     }
   }
 
-  // The named cases of the design's table (MIRROR-VIEW.md 2.4), spelled out.
+  // Enumerate the cases for HUD, side-mirror-only, and suppressed phases.
   {
     const rs::Mode on_no{true, true, false};  // HUD mirror on, side mirrors do not need it: the phase as today, the stamp
     Check(rs::PhaseWanted(on_no) && !rs::SideOnly(on_no) && rs::PhaseVisible(on_no, true) && !rs::FrameHidden(on_no, true) && rs::HudStamp(on_no, true), "row 1: HUD on, no need: phase, frame, stamp");

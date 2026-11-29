@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the volumetric light's stability rules (VOL-STABLE, 2026-11-20): the C++ twins of the shader changes and the host rules that keep the
+// MCLA GPU renderer -- the volumetric light's stability rules: the C++ twins of the shader changes and the host rules that keep the
 // volume from flickering in motion. See volumetrics_stable_test.cpp for the numbers that say why each one is there.
 // ===========================================================================
-// The owner's words (2026-11-20): "with the lampposts, the volumetrics isn't super stable in motion". The causes, from the code and from the simulation of the
+// This header describes the sources of flicker during camera motion. The tests model the
 // passes in the test (a camera driving past a lamp, frame by frame), most to least:
 //
 //   1. THE LAMP'S POOL IS POINT SAMPLED IN DEPTH (lamps; any small light). A voxel took ONE sample of the lamp's term at a random point of its slice, and the
@@ -25,9 +25,9 @@
 //   4. THE LAMPS' FADE AND THE HAZE'S DRIFT RAN ON A 60 FPS CLOCK (lamps entering or leaving the pick; the wind). `elapsed_s` was the frames since the last volume
 //      over 60: at 240 FPS a lamp faded in 88 ms, not 350. It is the scene clock's time now (the wall clock, or a take's frames times its step).
 //   5. THE CAMERA OF THE VOLUME IS THE PREVIOUS FRAME'S WHEN THE VERTEX CONSTANTS ARE NOT TRUSTED (every effect; the first frame of a move, or after a frame
-//      that mismatched): the volume is one frame behind the picture. VOL-STABLE-2: the census of the takes says `camera this frame's in 697 of 697 volumes` (every
-//      take of the first run): the vertex pose is trusted all through a drive, so this is NOT what is left of the chase's flicker; where it is not trusted the volume now
-//      takes the previous camera moved on by its own last step (ExtrapolateCamera), which is a frame closer than the previous one at any steady move.
+//      that mismatched), using the previous camera alone leaves the volume a frame behind.
+//      When the current vertex pose is unusable, the volume extrapolates from the previous camera,
+//      advancing it by its most recent step (ExtrapolateCamera).
 //   6. THE HEADLIGHTS (headlights only). Two things: (a) the shadow edge. A voxel is up to a slice thick (5 to 10 m at 40 to 80 m) and a shadow's edge is a hard step
 //      inside it, but the voxel took ONE jittered sample, so an edge voxel flipped between lit and shadowed by its jitter and the history only averaged it over a few
 //      frames. Now a shadowed headlight takes kHeadlightShadowTaps samples, one in each third of the slice with the frame's one offset (StratifiedDepth), and averages
@@ -48,14 +48,14 @@
 //   The haze's thickness read at a random place of the voxel is not it either: in a simulation of the inject's value noise (50 m features, 0.35 deep) along a drive at 12 m/s the
 //   slice's value after the history jitters 0.02 per cent at 19 m and 0.09 at 97 m (a throwaway simulation, not kept).
 //
-//   WHAT THE FIRST RUN'S NUMBERS WERE (VOL-STABLE-2, from the takes, no game run): the chase's and the headlight-only flicker that the first run kept were mostly the test
-//   and the view, not the volume. (i) The chase scene's camera is not smooth: the pole's image in the PICTURE take moves 0.25 to 1.1 pixels a frame (mean 0.69) in the same
-//   order in the first version's run and the steady one, a sub-pixel jitter that every sharp glow and edge answers with a second difference; the rigid dolly's steps are
-//   exact to 0.01 pixel and its flicker is 0.07 per cent. A chase run's floor is the camera's own. (ii) The headlights alone light 1.8 levels in the x8 view: 97.5 per
-//   cent of the lit pixels are the same in two frames and 95 per cent of what the metric sums is within one level (the picture is 8 bits: a band's edge that moves a level),
-//   the metric's own floor. What is above one level (`ex` of vol_stable_metric.py) fell from 0.125 to 0.008 per cent: 6 per cent of the first version's, where the metric's
-//   px said 57. The view 3 (x32) and a camera that moves exactly (scenes\vol-stable-pan.scene) measure what is left. (iii) What the volume still does, from the simulation of
-//   the passes: a lamp narrower than a slice (a pool of 6 m past 40 m) still pulses 1.7 per cent of its light as the camera passes a slice, because a surface in the lamp's own
+//
+//
+//
+//
+//
+//
+//
+// A light narrower than a depth slice can still pulse as the camera crosses the slice because a surface in the lamp's own
 //   slice (the pole) gets the cumulative light by a ramp across the slice; only a second value per voxel (where in the slice the light is) would take that away.
 //
 // NOT CAUSES (read in the code): the lamp list popping (volumetrics_lamps.h: lamps are keyed by their place, fade over kFadeSeconds, keep their slot while they
@@ -79,11 +79,11 @@ namespace mcla::gpu::volumetrics {
 // ---------------------------------------------------------------------------
 
 // The inject's push (VolPush::slots.w): bit 0: the lamps' term is averaged over each slice (1 / the first version's point sample) and sampled at the voxel's centre in x
-// and y, not at a jittered place (VOL-STABLE-2: the term is smooth across a voxel, so the jitter was noise and nothing else); bit 1: the headlights' rules (the stratified
+// and y, not at a jittered place (the term is smooth across a voxel, so the jitter was noise and nothing else); bit 1: the headlights' rules (the stratified
 // shadow taps and the history's weight under a light's motion).
 inline constexpr uint32_t kInjectFlagSliceLamps = 1u;
 inline constexpr uint32_t kInjectFlagSteadyHeads = 2u;
-// bit 2: the voxel's own sample offset is the blue noise tile's (hlsl/volumetrics_noise.hlsli, mcla_gpu_noise_blue), else the first version's interleaved gradient noise slid by the frame (NOISE-AUDIT).
+// bit 2: the voxel's own sample offset is the blue noise tile's (hlsl/volumetrics_noise.hlsli, mcla_gpu_noise_blue), else the first version's interleaved gradient noise slid by the frame.
 inline constexpr uint32_t kInjectFlagBlueNoise = 4u;
 // The composite's push (VolApplyPush::slots.w): bits 0 to 7 the host sample that is the guest's sample 0, bit 8: every sample's depth is used (0: sample 0 only),
 // bits 9 and 10 the debug view (0 the picture, 1 the volume's light alone, 2 the same times 8, 3 the same times 32).
@@ -325,9 +325,9 @@ inline float HeadlightTermUnshadowed(const VolLamp& l, const float p[3], const f
 // 4b. a moving light against the history (VOL-HL-STEADY): the history's beam taken to where the light is now
 // ---------------------------------------------------------------------------
 //
-// The history is the volume at the previous camera, so a light that moves leaves its old beam in it (1.8 m of trail at 12 m/s, 8 m at 60 m/s with a weight of 0.9). The
-// second pass of VOL-STABLE answered with a rule that lowered the history's weight wherever the beam's own term had changed by a few per cent: it took the trail away
-// and the smoothing with it (the headlights alone flickered at 78 to 90 per cent of the first version's, where the first pass had 47). The history was only wrong by how
+// The history stores the volume at the previous camera, so a moving light leaves its old beam in it.
+// Reducing history weight when the beam term changes reduces the trail at the cost of less smoothing.
+// The correction instead accounts for how
 // much the BEAM moved, and the beam is analytic: the history's headlight part is (about) colour x term(then) x visibility, so the volume takes its own old beam and makes it
 // colour x term(NOW) x the same visibility, by the ratio of the two terms, which the inject can evaluate at the voxel (both sets of lights are in the constants). The history
 // then averages the visibility (a shadow, the haze, the jitter) and follows the light exactly, so the weight stays where the time constant puts it.

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the city hit data's probe (city_hit_probe.h, CITY-RT M2 package H3).
+// MCLA GPU renderer -- the city hit data's probe (city_hit_probe.h).
 //
 // A compute pass that reads the hit data the way the hit shading will, through the descriptor set's t6..t9 (city_hit_common.hlsli), and writes what it read to a buffer the host compares
 // with what it copied: for every sector table slot, in one thread each, a sampled checksum of the slot's block (the regions the sector row sizes: the indices, the first three vertices,

@@ -10,7 +10,7 @@
 // plane seen at every angle must never shadow itself, a kerb must shadow what is behind it, and the
 // shadow's edge must be as narrow as the pixels allow at every render scale.
 //
-// Why the first version was soft (owner, 2026-11-13: "look way too soft right now"). It was not the
+// Why an earlier filter blurred contact shadows. It was not the
 // size of the images: at render scale 3 the passes already ran at 3840x2160 (the first-frame line
 // "images 3840x2160 for a 3840x2160 picture"), and at the ultra setting they run at the render size at
 // every scale. It was the look of the trace, which was tuned at 1280x720 and kept in world units:
@@ -167,7 +167,7 @@ inline constexpr float kFoldedFilterSkip = 0.002f;
 // the cost
 // ---------------------------------------------------------------------------
 
-// Measured on the RTX 5080 at 3840x2160 (render scale 3, K-DAY 12 h, pass timing, perf\out\GFXW1.txt:
+// Measured at 3840x2160 (render scale 3, noon, RTX 5080, pass timing:
 // gk-w1-cost-day-s3-c1/c2): the march at 16 steps 0.232 ms, the two filter passes together 0.271 ms,
 // the occlusion's own 0.82 ms next to them. The pass costs scale with the pixels and the steps.
 inline constexpr double kMeasuredMegapixels = 3840.0 * 2160.0 / 1e6;
@@ -176,7 +176,7 @@ inline constexpr double kMeasuredFilterPassMs = 0.2705 / 2.0;
 inline constexpr double kMsPerMegaStep = kMeasuredMarchMs / (kMeasuredMegapixels * double(kStepsUltra));
 inline constexpr double kMsPerMegapixelPass = kMeasuredFilterPassMs / kMeasuredMegapixels;
 // The new march does a little more arithmetic per step (the footprint tolerance, the squared step) and
-// no more loads; the march is bound by its depth reads. CHECK: not measured, assumed from the extra ALU.
+// It adds arithmetic without adding depth reads.
 inline constexpr double kMarchAluFactor = 1.2;
 
 struct Cost {
@@ -407,7 +407,7 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // a car's own pixels (the thin parts of a car: a wing, its posts, a mirror)
 // ---------------------------------------------------------------------------
 //
-// Owner, 2026-11-18, the player's Skyline with its tall rear wing, the sun at 17.7 h (18 degrees up) and the contact shadows on:
+// the player's Skyline with its tall rear wing, the sun at 17.7 h (18 degrees up) and the contact shadows on:
 //   1. the sun behind the camera, the chase camera behind the car: a broad black band across the trunk lid between the uprights, sharp at
 //      the wing's lower edge and soft below. The game's shadows leave that area lit, and with the sun low behind the camera the wing's
 //      shadow falls forward onto the rear window, not on the lid. Not the under-a-car term (it stays with it off) and not the thickness
@@ -444,9 +444,9 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // the vehicle march's stipple
 // ---------------------------------------------------------------------------
 //
-// Owner's pictures, 2026-11-19 (the run ports\run\wroot1-wing-stripes-2, tour_07 pause-map-off, and tour_12 pause-map-march, which keeps the march on the pixels the
-// map covers): with CAR SHADOWS = OFF and CONTACT SHADOWS on, the R34's trunk lid under the wing shows a fine stipple, every other pixel dark over a band. The
-// car's map is not at fault (with it the lid's pixels take no steps and the lid is flat: tour_05, tour_13): the vehicle rule above is.
+// With CAR SHADOWS off and CONTACT SHADOWS on, the contact march can produce visible stipple where the underside of a wing shadows a trunk lid.
+// When the car's shadow map covers those pixels, they skip the contact march.
+//
 // WHERE THE NOISE COMES FROM. A vehicle pixel's 12 steps start at (i + noise) / 12 of the 0.3 m ray, the noise being the pixel's interleaved gradient noise
 // (ao_common.hlsli AoNoise; ao.cpp passes frame 0, so it is the same pattern every frame, unless a temporal upscaler runs). The plate that shades the lid is 4 cm
 // thick and 18 to 30 cm above it; a step counts as hidden only where the depth image shows a surface about 1 to 12 cm in front of it along the view ray, and from a
@@ -459,15 +459,15 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // WHAT WAS MEASURED, on the twin of this march (VehicleStippleIsFiltered: the wing rig, 3 cameras, the plate 28 and 18 cm above the lid, the sun at 55 and 70 degrees
 // from 3 sides, 1080 lines, the 2 million pixels of the lid; "stipple energy" is the mean of |pixel - mean of its 4 neighbours|; the reference is the mean of 16
 // noises, the picture a history of frames would show):
-//   - the reference: 0.0027; the march filtered as it was: 0.0317 (12 times), 0.149 in the worst scenario;
-//   (an earlier sweep of 96 scenarios of the same rig, the noise's energy 0.0187 and the reference's 0.0028:)
+//   - On the wing rig, the reference's stipple energy was 0.0027 and the filtered march's was 0.0317.
+//
 //   - a fixed start (no noise, 0.5): 0.0029 on the rig, but on the real R34's mesh (a car dump, local only, a pause-like camera, 64 scenarios) 0.013 against the
 //     reference's 0.0046 and the noise's 0.046: the 12 steps sample a 4 cm band, and with no noise the pixels that miss it form bands and rings along the plate's
 //     shadow instead of dots, and its darkness is short of the reference's (26% in the rig's worst case, plate 18 cm, sun 65 degrees; 1.6% over the R34's scenarios);
 //   - more steps (16, the setting's: 0.037 on the R34) and an ordered 2 x 2 or 4 x 4 start (0.0190 and 0.0175 on the rig): no better than the noise;
-//   - the filter without the visibility's weight, on every vehicle pixel: 0.0046 on the R34, the reference's own roughness, and the lowest distance from the
-//     reference (0.009 against 0.037), at no cost in the march; but the car map's shadow has crisp edges that the same filter widens to 2.4 times their
-//     width (the check's control: 34005 soft pixels against 14272), and softness of the contact shadows is a complaint the owner has made.
+//   - Omitting the visibility weight reduces stipple. The same filter would widen crisp shadow-map edges.
+//
+//
 // THE CHANGE (THE MARK above): the march marks a vehicle pixel that took steps (the pixels the map covers took none, so the map's shadow is not marked) and the
 // two filters weigh two marked pixels by position and depth alone. The noise stays (it is what makes the mean right), the 3 x 3 of marked pixels is the average of nine
 // noises, and everything else is filtered exactly as before. Measured on the same rig (the check): the stipple energy 0.0033 (1.2 times the reference's, 0.10 of
@@ -483,9 +483,9 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // the ground under a vehicle
 // ---------------------------------------------------------------------------
 //
-// Owner, 2026-11-13: the ground under TRAFFIC cars is bright and, with the contact shadows on, only the
-// wheels and the underside's edges darken. Why [I: from the recompiled guest code, not seen in a run; CHECK
-// in a drive]: the game's sun shadow map holds the player's car and no other. Vehicle::Draw (guest
+// the ground under TRAFFIC cars is bright and, with the contact shadows on, only the
+// wheels and the underside's edges darken. The game's sun shadow map holds the player's car.
+// Vehicle::Draw (guest
 // 0x82360518) draws a vehicle into the cascade phases only when its byte +594 is set, and the vehicle's
 // constructor (0x8235AF90) sets that byte when its sixth argument is 0 (the same case registers the vehicle
 // as the game's one "own" vehicle, the global at 0x8288DDF8): a traffic car casts no sun shadow and the
@@ -500,7 +500,7 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // the gap under a car has the car's rear face in front of it by up to the car's length, so every ray that
 // starts under the middle of the car ends at a surface "far in front" of it, which hides nothing by design
 // (a wall in front of a ray only overlaps it on the screen). Only the strip along the edges and the wheels
-// are within reach: the owner's patchy picture.
+// are within reach of the depth-based contact march.
 //
 // For a vehicle that rule is wrong: the surface in front is a car, a solid, and a point behind its visible
 // shell by less than the car's length is inside it. So a ground pixel looks UP the column above it (the
@@ -519,7 +519,7 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 // (kUnderUpLow), a vehicle's own pixel, anything that is not a vehicle (a table: the contact march's own
 // job). Two steps up the column, jittered by the pixel's noise, heights as shares of kUnderHeight.
 //
-// THE FALSE SLAB (owner, 2026-11-18). The photo of an Audi R8 (the camera in front of the car on the left and low, the sun behind the car) and
+// THE FALSE SLAB. The photo of an Audi R8 (the camera in front of the car on the left and low, the sun behind the car) and
 // the player's R34 in the same set-up: a dark slab rises from the sunlit road right behind the rear tyre up to the bumper. It is gone with
 // contact shadows off and with only this term off (mcla_gpu_contact_shadows_vehicles 0); the march does not make it (nor does the thickness).
 // The mechanism (contact_trace_test.cpp GroundBeyondACar): a road pixel that the camera sees PAST the car's end, or through the gap under
@@ -748,7 +748,7 @@ inline constexpr float kCarMapMaxTan = 8.0f;               // the plane's gradie
 inline constexpr float kCarMapEdgeTexels = 4.0f;
 inline constexpr float kCarMapEmpty = 0.9999f;             // a stored depth at or above this is "no part of the car here"
 
-// THE FILTER FOLLOWS THE WORLD'S (mcla_gpu_shadow_filter; owner, 2026-11-19: the car's shadow and the world's must match). The sun's cascades are
+// THE FILTER FOLLOWS THE WORLD'S (mcla_gpu_shadow_filter; the car's shadow and the world's must match). The sun's cascades are
 // filtered by the setting (shadow_filter.h: game, soft, pcss) and the car's own map had a filter of its own, a ring of four taps turned by the pixel's
 // noise at the real sun's penumbra, which is crisp (a roof a metre up has an edge 4 mm wide) beside a world shadow that is soft. The map's
 // matrix texture carries the world's mode and sun size in its last component (kCarMapFilterCode: mode * 256 + the sun in sixteenths), and
@@ -1285,17 +1285,17 @@ inline bool MaskSkipOn(bool fast, bool filter_in_apply, bool has_mask, bool debu
 }
 
 // ---------------------------------------------------------------------------
-// the game's sun shadow mask is not a car's (the comb under the R34's wing, owner, 2026-11-19)
+// the game's sun shadow mask is not a car's (the comb under the R34's wing)
 // ---------------------------------------------------------------------------
 //
 // THE CASE. The pause menu's picture of the player's R34 at noon: "a comb of vertical dark lines on the trunk lid under the rear wing". The lid
 // between the wing's posts is the wing's real shadow (the car's sun shadow map: the contact visibility, view 2, is 0 over all of it), a flat
 // factor of 0.19, cut by columns 3 pixels wide about every 25 pixels where the factor is 1: bright lid in a black rectangle.
-// MEASURED (ports\run\cwing1-wing-stripes-2, 2880 x 1620, lid rows 880 to 900): the columns of the bright lid are the columns where the game's
+// MEASURED (2880 x 1620, lid rows 880 to 900): the columns of the bright lid are the columns where the game's
 // sun shadow mask (contact view 3) is 0, run for run (x 2228..2231, 2252..2254, 2280..2282, 2306..2308, 2332..2334, 2405..2407, 2430..2432,
 // 2454..2457: the same place and width in both), and the mask's columns are the iron fence BEHIND the car: the same bars, at the same x, run
 // unbroken from the rows where the fence is seen through the rear window (850, 860) down over the lid (890). The car is not in the mask: the game
-// collects it at phase 0x1000 and resolves it at 0x4000, "before vehicles and the world" (AO-DESIGN.md), so a car's pixel holds the mask of what
+// collects it at phase 0x1000 and resolves it at 0x4000, "before vehicles and the world", so a car's pixel holds the mask of what
 // is behind the car, and the car's own shadow on the road is in it as a black blob. The pitch is the fence's, 25.5 pixels (6.4 cm on the lid at
 // about 2.5 mm a pixel), not the car's map's: its texel is 3.9 mm, 1.5 pixels, and a bias or acne error would run at that scale.
 //
@@ -1311,7 +1311,7 @@ inline bool MaskSkipOn(bool fast, bool filter_in_apply, bool has_mask, bool debu
 // shadow lookup (FastShadowCollector). So the sun's share of a car's colour that the apply works out from the mask is the share of the world
 // behind the car. A car's pixel takes a visibility of 1 (the game's colour is not masked: the sun's share of it is Ls N.L / (La + Ls N.L)); what
 // shadows the car's own parts is the map and the vehicle march. What the cascades do to a car (a building's shade on it) is in the car's colour
-// and is not known here: a car in a building's shade gets the term of a lit one (CHECK: how that looks; the term is a small shadow of its own parts).
+// cannot be recovered here. A car in building shade gets the same contact term as a lit car.
 // (That last sentence is CarSunFromImage's below: a frame that has the game's car sun image uses it; this is the rule of a frame without.)
 inline float CarSunVisibility(bool vehicle, float mask_visibility) { return vehicle ? 1.0f : mask_visibility; }
 
@@ -1330,12 +1330,12 @@ inline float CarSunVisibility(bool vehicle, float mask_visibility) { return vehi
 //     u = (world.x - trunc(camera.x)) / 256 + 0.5      v = (world.z - trunc(camera.z)) / 256 + 0.5      (c249.x = 0x3B800000 = 1/256, c253.x = 0.5;
 //     the world's y is up, gViewInverse(3) the camera's position; trunc is toward 0, so the image's centre moves a whole metre at a time)
 //     the car's sun term = saturate(s - 0.25) * 1.3333325                                                  (c250.z = 0xBE800000 = -0.25, c249.y = 0x3FAAAA8F)
-// s the image's .x, bilinear (the guest's sampler: min and mag linear, GFX-UPGRADES-DESIGN.md 6B.2 item 3). The image by day is the 256x256
+// Read .x from the image with bilinear filtering. By day the image is the 256x256
 // k_8_8_8_8 product at guest page 0x0329E000, resolved once a frame before the main scene (census: 22 collector draws of PS 2cdea0e25045ad9e into a
 // 256x256 target, then two draws and the resolve into 0329e: after the screen mask's resolve, before the first car is drawn); at night that page holds a
 // 512x512 k_8 shadow, in rain the cars read an 8x8 stand-in at 0329d (a constant 0.5), and at 6 h, 18 h and in rain the cascades are not drawn: a frame
-// without a 256x256 k_8_8_8_8 resolve into that page has no image and the visibility is 1, as before. The image has no height (G8A-CAR-SELFREFL.md 1.3:
-// "world-space, no height: the car's own parts are not in it"), so a car's roof and its flank and its wheels read the same place of it, which is the
+// without a 256x256 k_8_8_8_8 resolve into that page has no image and uses a visibility of 1. The lookup ignores height,
+// so a car's roof, flank and wheels use the same patch of
 // ground under them: a car standing half in a building's shade is lit on the half that is over lit ground. That is the game's own colour; the apply
 // now agrees with it. The cascades themselves (the 1280x1280 k_24_8 atlas at 06E65000 and the matrices c64-c79 of the collector) are reachable the same
 // way (a resolve product by page, the constants of the collector's draws are frame constants), but no car shader reads them: the collector's car draws

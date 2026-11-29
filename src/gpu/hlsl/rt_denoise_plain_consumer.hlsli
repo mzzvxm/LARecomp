@@ -1,5 +1,5 @@
 // MCLA GPU renderer -- RtDenoise (CITY-RT package R6; hlsl/rt_denoise_common.hlsli has the design): the PLAIN consumer, for a signal whose guides are plain images at the signal's own size. This is the
-// shared entry for the effects that have no guides of their own to read in place (the probe field's per-pixel detail pass, CITY-RT M3 G5, is the first): it makes the guides it has into the
+// shared entry for the effects that have no guides of their own to read in place (the probe field's per-pixel detail pass, is the first): it makes the guides it has into the
 // four images below, and every pass of this consumer takes them as they are; hlsl/ssr_denoise_consumer.hlsli is the other way (guides read in place from the effect's own planes).
 //
 // Images (bindless slots in the push block; all at the signal's size):
@@ -15,7 +15,7 @@
 //   9..20 the 3 x 4 motion into the last frame's view space (rows of 4 floats)                                   21 float: the history length the spatial pass assumes (the kernel shrinks as it grows)
 // Compilations: rt_denoise_plain_spatial_cs, rt_denoise_plain_temporal_cs; RT_DN_PROFILE is the consumer's (the compile defines it: RT_DN_PROFILE_SPECULAR is the default here).
 //
-// RT_DN_VIS (RT-LIGHTS-D1 part 2, the ray traced light visibility: rt_lights_rules.h "the memory"): the same block and the same words over lighter guides. The signal and the history are RGBA8_UNORM
+// RT_DN_VIS uses the same layout with lighter visibility guides (rt_lights_rules.h). Signal and history use RGBA8_UNORM
 // (RT_DN_OUT_UNORM8: the history's length is the alpha as n / 32, decoded in RtDnHistoryAt), depth and history_depth are R16F, and the normal image is RGBA8_SNORM with the SHARE in its alpha: word 1's
 // low half names it, its high half is not read; the roughness is 1 and the hit distance 0 (a visibility has neither). Word 22 is the frame's number: the temporal pass rounds its 8 bit average at random
 // with the shared per-frame blue noise at that sample (RtDnDither3). Without the macro nothing here changes (the compiled shaders are the same).

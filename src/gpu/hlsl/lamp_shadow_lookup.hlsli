@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- a street lamp's shadow lookup in HLSL: THE TWIN of src/gpu/lamp_shadow_lookup.h (perf/LAMP-SHADOWS-2.md, package LAMP-SHADOWS-4).
+// MCLA GPU renderer -- a street lamp's shadow lookup in HLSL: THE TWIN of src/gpu/lamp_shadow_lookup.h.
 //
 // The ONE lookup (hlsl/light_shadow_lookup.hlsli) over the street lamps' table, plus the edge fade: the lamp's shadow map ends at its reach (14 to 30 m), so the visibility is faded to 1 over the
 // last fifth of the reach by the distance from the lamp (an edge at the far plane would show as a line across the road). A lamp's light names its entries in the pass's COMBINED entry space

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city hit data -- the runtime's reader of mcla_city_hit.v1.pack (CITY-RT M2 package H3)
+// LARecomp city hit data -- the runtime's reader of mcla_city_hit.v1.pack
 // ===========================================================================
 // city_hit_format.h is the frozen file format and writes/reads each piece; H1's builder writes the file. This is the other end, the one the renderer's streamer uses: Open reads the
 // header, the three tables (sectors, materials, textures) and checks them against the BASE PACK the file must sit beside (the hash of the base pack's table, its size, the sectors'

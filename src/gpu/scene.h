@@ -175,7 +175,7 @@ class Scene {
   // The player car's draws (car_frame.h): told of the main view's draws that write a vehicle ID in the frames a car effect asks for them,
   // and of the frame's start and its present. Null: none.
   void SetCarFrame(CarFrame* car_frame) { car_frame_ = car_frame; }
-  // The side mirrors' glass finder (mirror_glass.h, MIRROR-VIEW MV3): told of the frame's start (it asks CarFrame for the draws) and the present (it evaluates before the frame is cleared). Null: none.
+  // The side mirrors' glass finder (mirror_glass.h): told of the frame's start (it asks CarFrame for the draws) and the present (it evaluates before the frame is cleared). Null: none.
   void SetMirrorGlass(MirrorGlass* mirror_glass) { mirror_glass_ = mirror_glass; }
   // The cars' headlights (headlight_rig.h): told of the main view's lens draws, of the frame's start and its present; the draws of the lit shaders' headlight
   // variant (ShaderStore::kHeadlightVariant) take its block of lights as constants (Scene::FillVariantBlock). Null: none (the variant then is never chosen).
@@ -187,7 +187,7 @@ class Scene {
   // phase go into its image instead of the main target (RecordMirrorDraw, OnClear), and its picture is stamped into the HUD's rectangle at the first copy of the main colour after the phase (OnResolve).
   // Null: none.
   void SetMirrorView(MirrorView* mirror_view) { mirror_view_ = mirror_view; }
-  // The side mirrors' glass overlay (mirror_overlay.h, MIRROR-VIEW MV4): told of the frame's start and of the end marker of a phase that drew a fresh picture (the camera the picture was drawn from), and run at the
+  // The side mirror overlay (mirror_overlay.h) gets the frame start and the end marker with the camera used for a fresh view. The overlay runs at the
   // first copy of the main colour after the phase's end, right after the HUD stamp: the car's mirror glasses drawn again with a lookup into the view's picture. Null: none.
   void SetMirrorOverlay(MirrorOverlay* mirror_overlay) { mirror_overlay_ = mirror_overlay; }
   // The headlight shadow maps (local_shadow.h): offered the main view's colour pass draws while they are on, told of the frame boundary, the
@@ -210,11 +210,11 @@ class Scene {
   void SetLocalLights(LocalLights* local_lights) { local_lights_ = local_lights; }
   // The screen-space reflections (ssr.h; null: none). Not owned.
   void SetScreenReflections(ScreenReflections* ssr) { ssr_ = ssr; }
-  // The probe field's apply (gi_apply.h; CITY-RT M3 G3): told of the frame's start (before the G-buffer's and the shared products', which read the wants it makes) and run at the mid-scene depth copy
+  // The probe field's apply (gi_apply.h): told of the frame's start (before the G-buffer's and the shared products', which read the wants it makes) and run at the mid-scene depth copy
   // right after the ambient occlusion's apply and before the deferred lights. Null: none. Not owned.
   void SetVirtualBounce(VirtualBounce* vpl) { vpl_ = vpl; }
   void SetGiApply(GiApply* gi_apply) { gi_apply_ = gi_apply; }
-  // The probe field's integration (gi_integration.h; CITY-RT M3 G4): told of the frame's start BEFORE the apply (the field's frame starts there) and run at the mid-scene depth copy BEFORE the occlusion's
+  // The probe field's integration (gi_integration.h): told of the frame's start BEFORE the apply (the field's frame starts there) and run at the mid-scene depth copy BEFORE the occlusion's
   // OnResolve (the field's maintenance, the probe update and the weights: the occlusion asks whether the screen-space bounce light may be skipped while it plans). Null: none. Not owned.
   void SetGiIntegration(GiIntegration* gi_integration) { gi_integration_ = gi_integration; }
   // The ray tracing world frame (rt_world_frame.h; CITY-RT FRAME): told of the frame's start, given the volumetric light's sun cascades and, at the mid-scene depth copy right after the car scene's
@@ -595,7 +595,7 @@ class Scene {
   ScreenShared* screen_ = nullptr;
   LocalLights* local_lights_ = nullptr;
   ScreenReflections* ssr_ = nullptr;
-  // The order the frame's passes ran in at the trigger and the end-of-scene copy, held to frame_order.h's table at each guest present (LIGHT-UNIFY U9).
+  // The order the frame's passes ran in at the trigger and the end-of-scene copy, held to frame_order.h's table at each guest present.
   frame_order::Recorder order_;
   VirtualBounce* vpl_ = nullptr;
   GiApply* gi_apply_ = nullptr;

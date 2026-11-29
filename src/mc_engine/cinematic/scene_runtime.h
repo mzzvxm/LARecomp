@@ -66,7 +66,7 @@ struct TrackApplier {
     void (*begin)(const Scene& scene);
     void (*apply)(const Scene& scene, double t);
     void (*end)();
-    // Optional (the Director's soft reload, feature-parity/DIRECTOR-DESIGN.md 2.5): the scene file changed while the scene runs at time `t`; the clock and the
+    // Optional (the Director's soft reload): the scene file changed while the scene runs at time `t`; the clock and the
     // game are kept. Re-read the keys from `scene` and keep what is running (the cars make again only a car whose statement changed). An applier with none is
     // ended and begun again with the new scene, as a restart did.
     void (*reload)(const Scene& scene, double t) = nullptr;
@@ -79,7 +79,7 @@ bool RegisterTrackApplier(const TrackApplier* applier);
 
 // ---------------------------------------------------------------------------------------------------------------- the Director's handles
 //
-// What src/mc_engine/cinematic/director uses to run the scene as a transport (DIRECTOR-DESIGN.md 2.4 and 2.5). Game thread only (Director::Tick runs after
+// What src/mc_engine/cinematic/director uses to run the scene as a transport. Game thread only (Director::Tick runs after
 // TickScene), and nothing here changes anything until the Director calls it.
 
 // The parsed scene that runs, or null when none is armed or the file was never read. Valid until the next TickScene.

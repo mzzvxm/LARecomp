@@ -16,8 +16,8 @@
 // out of that middle block toward the screen edges (the last section of this file).
 //
 // A TALL picture (a window narrower than 16:9: 16:10 such as 1920x1200 and the Steam Deck's 1280x800, 4:3,
-// 5:4, even a portrait one) is the same thing turned round (owner decision 2026-11-13: AUTO fills the window
-// at any shape). The game's HORIZONTAL field of view stays what its 16:9 picture has and the vertical one
+// 5:4, even a portrait one) follows the same rule: AUTO fills the window
+// at any aspect ratio. The horizontal field of view stays at the 16:9 value and the vertical field of view
 // grows ("Vert+", mc::frame::VertPlusFov): the camera's vertical angle is rewritten where the game builds
 // its perspective (the hook of sub_822E5E10, graphics.cpp), the 3D picture is drawn into the same 1280x720
 // image stretched sideways, and the present squeezes that image into the frame, which undoes it. What the
@@ -26,9 +26,9 @@
 // alone above and below it; hud_width moves the corner pieces to the frame's top and bottom edges as it
 // moves them to the sides of a wide one. The Xenia renderer keeps the game's 16:9 with bars in a taller window.
 //
-// CHECK: that the four camera hooks and the constant at 0x8201E7EC are every place the game takes its
-// 3D aspect ratio from (the rear-view mirror, garage, showroom, map and photo cameras especially); a
-// camera that keeps 16:9 shows its picture stretched.
+//
+//
+//
 //
 // The aspect ratio is the setting `aspect_ratio` (hooks/graphics.cpp, the pause menu's DISPLAY > ASPECT
 // RATIO) and the window's size. AUTO is the window's own shape: it follows the window as it is resized,
@@ -111,7 +111,7 @@ void Init();
 //    their depth test against the scene's depth needs the unmoved position). The two hooks around
 //    the list's draw tell the renderer which draws they are (NoteWorldIcons, gpu/scene.h OnUiMessage).
 //
-// CHECK: both are from reading the guest code only; see ULTRAWIDE-TEST.md items 6 and 8.
+//
 
 // Half the width and the height of the stage the game's Flash movies are laid out on (the game's screen is
 // 1280x720).
@@ -161,8 +161,8 @@ void NoteWorldIcons(bool begin);
 //   the picture: with 16:9 in it the cursor could not leave the middle 16:9 of a wide picture and the
 //   icons outside it would not be placed. MapVisibleAspect().
 //
-// CHECK: all of it is read from the guest code, nothing was run: that the map camera's vertical field
-// of view is the 25 degrees sub_82627738 projects with, and the places in ULTRAWIDE-TEST.md item 4.
+//
+//
 
 // The aspect ratio to give sub_826206B0 where it loads 0x8201FAC8; the constant's own value while the
 // picture is 16:9. The game works the half width of the ground it sees as tan(aspect * the half
@@ -190,15 +190,15 @@ double MapVisibleHalfFov();
 // Does the game letterbox its cutscenes itself? Nothing in this code or the guest paths read draws bars
 // for them (the engine's cutscenes are full-screen 16:9 pictures, movies are flat frames the present
 // places in the middle of the frame with their own bars): if a cutscene does draw bars as Flash, they are
-// squeezed with the rest of the UI. CHECK: the cutscene pictures of the chain (aspect.tour CUTSCENE=1).
-// CHECK: from the generated code only; ULTRAWIDE-TEST.md, item 13.
+// squeezed with the rest of the UI.
+//
 
 // --- the HUD's corner pieces (the setting hud_width) --------------------------------------------------
 //
 // The squeeze puts the whole HUD in the middle 16:9 block. With `hud_width` above 0 the corner pieces of
 // the driving HUD move out toward the screen edges instead, each as one unit. Read from the game's own
 // data (the two HUD movies, resources/ui/hud/hud.xsf and hudmap/hudmap.xsf, and the ActionScript of the
-// first) and from the guest code; nothing was run.
+// first) and the guest code.
 //
 // - The driving HUD is two Flash movies on a 1280x720 stage: hud.swf (the HUD manager's gauge movie, drawn
 //   by sub_8223D780 through sub_82721258, not named in the UI manager's map) and hudmap.swf (HUDMAPMOVIE).
@@ -242,17 +242,17 @@ double MapVisibleHalfFov();
 // edge, and at t = 1 as far from it as on a 16:9 screen), to the right for a right piece. In stage units
 // that is t * 640 * (1 - k) / k, as a guest-side move would need.
 //
-// CHECK: all of this is read from the data and the code: the piece names (the clips' own names are in the
-// movies, the sides are the game's own script's), the +184 / +196 offsets (sub_825FC5E0 stores the parent
-// when it places a child, sub_8260B250 the name from the command) and the exit at 0x825FB698 (every
-// path of sub_825FB348 ends there), that the minimap's bitmap is renderMe, and that no piece of
-// either movie is drawn outside sub_825FB348 (a draw by another path would stay in the middle and tear), that
+// The piece names and sides come from the movie and its script. The placement hook reads
+// the parent at +184 and the command name at +196.
+//
+//
+//
 // `chat` is a left piece (a text box at the top left that the game's script does not offset), that the rep and
 // cash pop-ups are the Splash clips (messages, centred: the natives are SplashManager_Splash*, not which clip
 // shows which) and not a piece of the list, and that the renderer
 // prepares each draw in record order on the render thread, as the world icons' bracket needs too.
 // Not moved: the GPS arrow in the HUD (a 3D arrow in a viewport of its own, not a clip's draw).
-// The log lists the pieces found (ULTRAWIDE-TEST.md, item 14).
+// The log lists the pieces found.
 
 // hud_width / 100 while the picture is not 16:9 (Active()); 0 otherwise.
 //

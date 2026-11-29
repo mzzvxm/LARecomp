@@ -1,6 +1,6 @@
 #pragma once
 //
-// Edits of the scene file as line-addressed text patches (DIRECTOR-DESIGN.md sections 2.4 and 4.6; documentation/DIRECTOR-PROTOCOL.md "scene.edit").
+// Line-addressed scene text patches. See scene.edit in documentation/DIRECTOR-PROTOCOL.md.
 // FROZEN with director.h. Pure: text in, text out; the file, the revision counter and the reload are the handlers'.
 //
 // The text scene file stays the single source of truth, so an edit changes lines and nothing else: comments, blank lines, the order of the file,

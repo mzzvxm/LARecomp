@@ -1727,7 +1727,7 @@ void SkipCost() {
 }
 
 // ---------------------------------------------------------------------------
-// the thin parts of a car and the ground seen past a car (owner, 2026-11-18: three false shadows with the sun low)
+// the thin parts of a car and the ground seen past a car (three false shadows with the sun low)
 // ---------------------------------------------------------------------------
 //
 // THE RIG. The scenes above look level along +z from the origin, which cannot show a chase camera looking down at a car's trunk or a
@@ -3083,8 +3083,8 @@ void CarMapLeavesTheRestAlone() {
   Check(view_total > 1000 && view_ok == view_total, "the debug view is the map's term alone: in 0 to 1, no march steps");
 }
 
-// The wing from behind and from the side, the owner's cases of 2026-11-18: against the exact truth the false shadow on the car's own pixels goes (the map
-// replaces the vehicle march where it covers) and the real shadows of the posts and the plate stay. Judged on the interior of the shadows and of the light.
+// Views from behind and beside the wing check that false vehicle self-shadowing disappears where the map
+// replaces the vehicle march. The real shadows of the posts and plate remain. The test samples inside both lit and shadowed regions.
 void CarMapFalseShadowOnTheWing() {
   CarMapTally march_only, with_map, march_tight, map_tight;
   const auto run = [&](const Rig& rig, const RigImage& im, Vec3 sun) {
@@ -3138,10 +3138,10 @@ void CarMapFalseShadowOnTheWing() {
 }
 
 // ---------------------------------------------------------------------------
-// the game's sun shadow mask is not a car's: the comb on the trunk lid under the wing (owner, 2026-11-19; contact_trace.h has the measurements)
+// the game's sun shadow mask is not a car's: the comb on the trunk lid under the wing (contact_trace.h has the measurements)
 // ---------------------------------------------------------------------------
 
-// The mask as the owner's pause picture has it over a car's pixels: the iron fence behind the car, columns of shadow 3 pixels wide every 26 pixels,
+// The mask as the paused frame has it over a car's pixels: the iron fence behind the car, columns of shadow 3 pixels wide every 26 pixels,
 // lit between them (the stored 0.5 the sun gives; the apply's gain 2 makes it a visibility of 1).
 MaskImage MakeCombMask(int width, int height) {
   MaskImage m;
@@ -3504,7 +3504,7 @@ LidStats MeasureLid(LidCase& c, const MaskImage& mask, const ApplyConfig& a) {
   return r;
 }
 
-// The case the owner asked for, three ways (the rig, the sun at 55 degrees behind the camera, the plate's shadow on the lid):
+// Three cases with the sun at 55 degrees behind the camera and the plate's shadow on the lid:
 //   1. a lit car under its own wing: the car sun image says lit (1) over the car: the wing's shadow is there, flat, as the first fix had it (to the bit);
 //   2. a car in a building's shade: the image says shade over the whole car: the sun's share is 0, the contact term adds nothing (the factor is 1 on every pixel of
 //      the lid): the first fix (visibility 1 everywhere) darkened the plate's shadow there as for a lit car; a frame without the image still does;

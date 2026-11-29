@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the city's hit data, the shader side of src/citypack/city_hit_format.h (CITY-RT M2 package H0: THE FROZEN INTERFACE of H1 to H4 and G0).
+// Shader-side layout of the city ray-hit data defined in src/citypack/city_hit_format.h.
 //
 // What a ray's hit on the city looks up: the sector table (which pool block a structure's triangles are in), the pool (indices, positions, run ids, the run table, the
 // corner attributes), the global material table and the texture table. The layouts, the reasons and the file side are city_hit_format.h's comment; this file is the DECODE only:

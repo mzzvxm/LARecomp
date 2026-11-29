@@ -4,7 +4,7 @@
 // ===========================================================================
 // gpu_class.h puts every card in Low, Mid or High by memory and speed. The ray traced effects (the car's reflections, ambient occlusion and sun ray,
 // the city's shadows, later the city reflections and bounce light) need a second question: how well does THIS card trace rays? An RTX 3060 and an
-// RTX 5080 are both High, and the 5080 is several times faster at it. The owner's decision (2026-11-21, perf/CITY-RT-M2.md and M3, owner answers):
+// RTX 5080 are both High, and the 5080 is several times faster at ray tracing.
 // split High by ray tracing strength, so that `auto` differs between the two, with the thresholds taken from the measured cost.
 //
 // THE TIER (RtTier): none / weak / strong, found once when the device opens (InitializeRt, called by Device::Open after gpu_class::Initialize):
@@ -28,11 +28,11 @@
 // weak, High is the tier. The classes keep their own table (kEffects); an RT effect has its own, with a column per rung.
 //
 // THE `auto` TABLE (kRtEffects): for each ray traced effect the value `auto` stands for at each rung, like gpu_class.h's kEffects but with the columns
-// none / weak / strong. The effect's package calls
+// none / weak / strong. Effects resolve their settings as follows:
 //     std::string mode = gpu_class::ResolveRt(gpu_class::RtEffect::kRtShadows, setting_text);
-// as it calls Resolve for the others, and the pause row's label is AutoLabelRt. The cells are FIRST GUESSES from the cost estimates in
-// the design files, the way gpu_class.h's are; the main session corrects a cell from the measured cost, and the thresholds (kBenchThresholds,
-// and which SKU group is weak or strong in the tables) are set from the GFX cost pass. Weak means lighter: a lighter level where the effect has one
+// as it calls Resolve for the other settings. AutoLabelRt supplies the pause-menu label. The Auto values are stored in
+// the per-effect table. kBenchThresholds and the device tables define tier selection. A weak tier uses a lighter level when one exists
+// for that effect
 // (the car's occlusion without its AO rays), and the Mid budgets everywhere else (RtClass: the class an effect's own per-class budget table is read
 // with: 2 cars within 10 m, not 4 within 14 m; the city shadows' 150 m, not 300 m).
 //
@@ -53,11 +53,11 @@
 // Everything that decides something is a pure function in this header (no Plume, no ReXGlue): rt_tier_test.cpp checks the tables' every row, the
 // detection's order, the benchmark's decision with synthetic rates, the rungs, the cells and the labels. rt_tier.cpp adds the process's state.
 //
-// NEEDS FROM THE MAIN SESSION when this merges (code of other branches that this branch does not touch):
-//   - feat/city-rt-m1: gpu_class.h's kRtShadows cell (off, off, high) and city_rt_rules.h's LevelFor / BudgetFor read the class; they read RtCell(kRtShadows)
-//     and RtClass instead (this table's kRtShadows is the same cvar, mcla_gpu_rt_shadows; the old cell goes).
-//   - CITY-RT-M2 / M3 (mcla_gpu_rt_reflections, mcla_gpu_rt_gi): their `auto` cells are this table's, their budgets read RtClass.
-//   - the launcher: the marker line above and the three sentences.
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <cstdint>
@@ -501,9 +501,9 @@ constexpr RtTier TierForForcedClass(GpuClass forced, bool api_rt) {
 enum class RtEffect : uint8_t {
   kCarSelfReflRt,  // mcla_gpu_car_selfrefl_rt   auto, off            (car_rt_refl.h: the car's reflection of itself, traced)
   kCarRtAo,        // mcla_gpu_ao_rt             auto, off, ao, contact (car_rt_ao.h: the car's occlusion rays and its sun ray)
-  kRtShadows,      // mcla_gpu_rt_shadows        auto, off, high, ultra (city_rt_rules.h, feat/city-rt-m1: the sun's shadows from the city's triangles)
-  kRtReflections,  // mcla_gpu_rt_reflections    auto, off, high, ultra (CITY-RT-M2 R1 and R8: the city in the car's reflections; the pause row RT CITY REFLECTIONS, city_refl_setting.h)
-  kRtGi,           // mcla_gpu_rt_gi             auto, off, high, ultra (CITY-RT-M3, not built yet: the probe field's bounce light)
+  kRtShadows,      // mcla_gpu_rt_shadows        auto, off, high, ultra (city_rt_rules.h: the sun's shadows from the city's triangles)
+  kRtReflections,  // mcla_gpu_rt_reflections accepts auto, off, high and ultra (RT CITY REFLECTIONS in city_refl_setting.h).
+  kRtGi,           // mcla_gpu_rt_gi             auto, off, high, ultra (probe field bounce light)
   kRtAo,           // mcla_gpu_ao                auto, off, high, ultra, rt (RTAO: the world's ambient occlusion)
 };
 inline constexpr int kRtEffectCount = 6;
@@ -552,7 +552,7 @@ inline std::string AutoLabelRtFor(GpuClass c, RtTier t, RtEffect effect) {
   return AutoLabelOf(RtCell(effect, RtRung(c, t)));
 }
 
-// The suffix a ray traced pause row shows where it cannot run (CITY-RT-M2 section 12): " (NO RT GPU)" where the card does not trace (tier none), " (GPU TOO
+// The suffix a ray traced pause row shows where it cannot run: " (NO RT GPU)" where the card does not trace (tier none), " (GPU TOO
 // SLOW)" where it does but the class is Low (shared memory), else nothing. The row is grey with it.
 constexpr std::string_view RtRowSuffix(GpuClass, RtTier t) {
   if (t == RtTier::kNone) {

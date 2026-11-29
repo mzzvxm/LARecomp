@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared screen-space products: THE FROZEN INTERFACE (package SS-0a of perf/LIGHT-UNIFY.md section 5 and 11.1)
+// THE FROZEN INTERFACE for shared screen-space products.
 // ===========================================================================
 // One module (screen_shared.h, ScreenShared) makes, once per frame at the mid-scene depth copy (the trigger), every screen-space product that more than one effect
 // reads; the consumers read a ScreenFrame. It follows the pattern of the G-buffer (gbuffer_types.h, gbuffer.h): a consumer says what it wants with
@@ -8,12 +8,12 @@
 // the frame's end (BeginFrame empties it), the images are in bindless slots, and a `generation` says when the set of images was replaced. Nothing is made unless
 // something wants it.
 //
-// THIS FILE is the interface the packages SS-0 (adopt what the AO makes, add the Hi-Z), SS-1 (the colour captures, the history, the car history rewired), SS-2 (the AO's
-// passes move into the owner), GB-I (SSR) and the consumers are written against. It is frozen: a package that needs another field or value says so in its report, it
-// does not edit it. New products, consumers, flags and view modes may be APPENDED (never renumbered); the layouts, the formats and the meanings never change without every
-// package agreeing. The header stays free of Plume so that the tests build alone (screen_shared_test.cpp pins every value below).
+// The AO, depth hierarchy, colour capture, car history and reflections share this interface.
+// Coordinate changes to fields with their writers and readers.
+// New products, consumers, flags and view modes may be appended without renumbering existing values.
+// The header stays free of Plume so screen_shared_test.cpp can check the values without a renderer.
 //
-// THE PRODUCTS (LIGHT-UNIFY.md 5.2), host images in bindless slots, read as Texture2D in space 0 (hlsl/host_pass_common.hlsli; none is multisampled: the depth chain
+// THE PRODUCTS, host images in bindless slots, read as Texture2D in space 0 (hlsl/host_pass_common.hlsli; none is multisampled: the depth chain
 // takes the guest's sample 0, the colour captures average the MSAA samples):
 //
 //   lin_depth       R32_FLOAT level 0 at the traced size, R16_FLOAT levels 1 and 2 at 1/2 and 1/4 of it: the linear view-space distance along z in the game's world units
@@ -25,22 +25,22 @@
 //   lin_depth_full  the same at the picture's size (R32_FLOAT, level 0 only): present only while the contact shadows keep a larger size than the traced one.
 //   hiz_min         R32_FLOAT, a chain of kHizMaxLevels at most (HizLevelCount for the size): level 0 is lin_depth's level 0 with the marks cleared, every level above it the MIN
 //                   of the 2x2 texels below (nearest, never a mean: a mean over a depth edge hides the surface a ray hits), down to 1/64. Texel (x, y) of level L covers the
-//                   level 0 texels [x << L, min((x + 1) << L, width)) x [y << L, ...): an odd edge is clamped, not dropped. One image (one slot) per level.
-//   normal          R16G16_UNORM, the octahedral code (hlsl/gbuffer_common.hlsli GbOctDecode) of the unit VIEW-space normal at the traced size (GB-E's `ao normals` pass: the
-//                   G-buffer's RT1 where valid, else the depth's); present only in the frames whose passes read it.
+//                   level 0 texels from x << L up to but excluding min((x + 1) << L, width), and likewise for y. Odd edges are clamped. Each level has one image slot.
+// normal: R16G16_UNORM with the octahedrally encoded view-space unit normal at the traced size (see hlsl/gbuffer_common.hlsli GbOctDecode and the ao normals pass).
+//                   Uses G-buffer RT1 where valid, otherwise the depth-derived normal. Present only in frames that need it.
 //   colour_pre      RGBA16F, the main colour averaged over the MSAA samples at the traced size, 3 levels, CAPPED (the bounce light's rule: a lamp or a neon is not a bounce
 //                   source): before the AO's apply, only while the bounce light is on.
-//   colour_post     RGBA16F, MSAA-averaged, UNCAPPED, after the AO apply and the deferred lights, with a mip chain for rough reflections: SS-1 makes it (ScreenShared::CapturePost), only
+// colour_post: MSAA-averaged, uncapped RGBA16F after ambient occlusion and deferred lights, with mips for rough reflections. ScreenShared::CapturePost records it
 //                   while a consumer outside the car history wants it. Its size is the picture's up to 1080 lines of render height and half of it (rounded up) above (screen_rules.h
 //                   ColourPostSize, the AO's height rule): the Image's width and height say, `traced` is the depth's. Each texel is the mean of the host samples (and of the 2x2 pixels at half size)
 //                   of the main colour in the target's own units, a NaN counted as black and clamped to what a half float keeps.
-//   history         SS-1: the last frame's colour_post (level 0: history_colour_slot) with the camera pair (camera.prev_view_projection); present only while a consumer wants it, and only when the
-//                   last frame was the frame before, of the same kind of view and at the same size. history_depth_slot stays kNoSlot until SS-2 (the depth chain's images are the AO's).
+// history: last frame's colour_post (level 0, history_colour_slot) and camera.prev_view_projection. It is present only when requested and when the
+// last frame was the frame before, of the same view kind and size. Check the depth history slot before reading it.
 //   camera          always filled while the frame is published (ScreenCamera below).
 //
-// What exists in a given frame is `valid`; a product that is not in it has slot kNoSlot and must not be read. SS-0 PUBLISHES what the AO already makes (lin_depth, lin_depth_full,
-// normal, colour_pre: the AO still builds them) and makes hiz_min itself; it is published only in a frame whose depth chain ran (the AO's trigger frame, or a frame run for the
-// screen products alone when only a consumer outside the AO wants them).
+// The valid bits identify available products. An unavailable product has slot kNoSlot and must not be read.
+// The publisher exposes the AO's linear depth, normal and colour_pre and makes hiz_min itself. A frame is published only when the depth chain ran,
+// including frames whose depth chain ran solely for another screen consumer.
 //
 // Threading: render thread only (the types are plain data).
 // ===========================================================================
@@ -125,13 +125,13 @@ enum class Consumer : uint8_t {
   kBounceLight,       // the SSGI: lin_depth, normal, colour_pre
   kCarRtAo,           // car_rt_ao.h: lin_depth level 0
   kCarRtCheck,        // car_rt_scene.h's check pass (debug): lin_depth level 0
-  kReflections,       // SSR (GB-I): lin_depth, hiz_min, normal, colour_post, history
-  kCarHistory,        // car_selfrefl.h's history pass (SS-1): colour_post, lin_depth
-  kCarRtRefl,         // car_rt_refl.h (SS-1): history, camera
+  kReflections,       // SSR: lin_depth, hiz_min, normal, colour_post, history
+  kCarHistory,        // car_selfrefl.h's history pass: colour_post, lin_depth
+  kCarRtRefl,         // car_rt_refl.h: history, camera
   kVolumetrics,       // volumetrics.h: lin_depth (it may keep reading the depth product directly)
-  kLocalLights,       // GB-H's light pass: lin_depth
+  kLocalLights,       // the deferred local light pass: lin_depth
   kDebugView,         // mcla_gpu_screen_view: the product the view shows (made by the setting, never by a caller)
-  kRtBounce,          // the probe field's apply (gi_apply.h, CITY-RT M3 G3): lin_depth (the vehicle mark, the upsample's depth) and the camera
+  kRtBounce,          // the probe field's apply (gi_apply.h): lin_depth (the vehicle mark, the upsample's depth) and the camera
   kVirtualBounce,     // moving-light landing points, from the shared depth chain
   kCount,
 };
@@ -178,7 +178,7 @@ class Wants {
 // trigger); a consumer that needs this frame's own matrices reads the draws' constants as before. Matrices are row-major, row vectors (the game's and temporal::Mat4's
 // convention), single precision.
 inline constexpr uint32_t kCameraValid = 1u << 0;         // the lens and matrices below hold a camera
-inline constexpr uint32_t kCameraHasPrevious = 1u << 1;   // prev_view_projection holds the matrix of the frame before (SS-1; 0 in SS-0)
+inline constexpr uint32_t kCameraHasPrevious = 1u << 1;   // prev_view_projection holds the matrix of the frame before
 
 struct ScreenCamera {
   float tan_half_fov[2] = {0.0f, 0.0f};        // x, y
@@ -187,7 +187,7 @@ struct ScreenCamera {
   float lin[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   float near_plane = 0.0f;                     // view-space distance at stored depth 1
   float far_plane = 0.0f;                      // ... at stored depth 0
-  float exposure_bias = 1.0f;                  // SS-1 (1 until a package fills it). CHECK: SS-0 has no source for it (the AO knows no exposure); where it comes from is SS-1's to find
+  float exposure_bias = 1.0f;                  //
   uint32_t flags = 0;                          // kCamera*
   float view_projection[16] = {};              // world to clip, without the jitter
   float prev_view_projection[16] = {};         // the frame before's (kCameraHasPrevious)
@@ -231,8 +231,8 @@ enum class View : uint8_t {
   kHizCheck = 3,    // the Hi-Z level against lin_depth level 0: RED where the texel is deeper than a pixel it covers (never: the chain is a min), else green, brighter the more the min differs
   kNormal = 4,      // the normal image (0.5 + 0.5 n), black where the frame has none
   kVehicle = 5,     // the vehicle mark of level 0: white on a vehicle's pixels
-  kColourPost = 6,  // SS-1: colour_post level mcla_gpu_screen_view_level (the same stretch over the pixels it covers), black where the frame has none
-  kHistory = 7,     // SS-1: the history's colour (the last frame's colour_post), black where the frame has none
+  kColourPost = 6,  // colour_post level mcla_gpu_screen_view_level (the same stretch over the pixels it covers), black where the frame has none
+  kHistory = 7,     // The history's colour (the last frame's colour_post), black where the frame has none
   kCount = 8,
 };
 

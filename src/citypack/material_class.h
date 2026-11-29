@@ -8,7 +8,7 @@
 // the survey saw in the first sectors (25 groups in a 14 sector sample, CITY-RT-SURVEY C7) and are completed by the builder's census
 // (`citypack_tool census`: every group and preset of all 439 sectors with its triangles, the class each got): a name the rules do not know is
 // a solid caster, which is the safe side for shadows (a layer left in shadows its surface, a wall left out leaks light), and the census lists
-// the classes by name so the main session can see what each rule caught.
+// the classes by name to see what each rule caught.
 // ===========================================================================
 
 #include <cstdint>

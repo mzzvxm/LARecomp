@@ -3,7 +3,7 @@
 // Saving the settings the player changed into larecomp.toml.
 //
 // The SDK's rex::cvar::SaveConfig is not used for this: it writes a string as
-// "C:\Users\..", where \U starts an escape and the whole file fails to parse on
+// a quoted Windows path with bare backslashes, so a sequence such as \U starts an escape and the file fails to parse on
 // the next launch; it truncates the file in place, so a crash mid-write loses it;
 // it drops the lines of cvars this process never registered; and it saves every
 // value that differs from its default, including the ones given on the command

@@ -64,8 +64,8 @@
 // factor multiplies all of it: on dark glossy paint nearly all of that colour is the reflection of the environment, which
 // only a blocker on the mirror ray takes away, not the share of the hemisphere that a part cannot see (the visibility is
 // stored raised to the look's power, 3.6 by default, which makes a part that sees 70% of its sky 0.28: with the
-// reflection multiplied like a diffuse term the uprights of a wing and the lid under it lost over half of their colour,
-// owner, 2026-11-17). A vehicle's pixel takes ao raised to the paint power (flags bits 17-20, 5/16 by default: the look's
+// reflection multiplied like a diffuse term, the uprights of a wing and the lid under it lost over half of their colour).
+// A vehicle's pixel takes ao raised to the paint power (flags bits 17-20, 5/16 by default: the look's
 // own power taken out again, 3.6 * 5/16 = 1.125, the visibility itself, a little more, which is what the specular occlusion
 // of a clear coat comes to; mcla_gpu_ao_paint) in place of ao. Nothing else of the factor changes: the share, the fade, the
 // contact factor and the bounce light, and a pixel with at most half of its neighbourhood vehicle (the world, the road under
@@ -90,7 +90,7 @@
 //                a smaller strength (ssgi_common.hlsli SsgiStrengthFor): its colour is mostly the paint's gloss, the
 //                reflection of the sky and the floor, not a diffuse albedo, so colour / T over-reads its albedo, and the
 //                low parts of a car (skirts, lower doors, tyres, the underside) are what the bright floor lights most:
-//                at the full strength a black car glowed (owner, the garage, 2026-11-13).
+// at full diffuse strength, this can make black paint appear to glow.
 //
 // The scene colour is albedo * (T + point lights) + specular and the game's ambient stands for "the average
 // surroundings": the multiply by lerp(1, V, share) took the blocked part of the ambient away, the bounce gives
@@ -104,7 +104,7 @@
 // (alpha: the share of its samples above the cap of ao_color_ps: a source of light, not a surface) the pixel
 // receives nothing. Replace, not add: a flat surface has B near 0 and its factor stays the occlusion's, a crease
 // beside a lit wall gets the wall's colour back where the occlusion took the ambient away.
-// PBR LEVEL 1C (perf\PBR.md; mcla_gpu_pbr): the bounce is multiplied by the DIFFUSE SHARE of the pixel in the shared model (pbr_screen_common.hlsli PbrScreenDiffuseShare: 0 for a metal, 1 - the
+// The shared model multiplies bounce lighting by the pixel's diffuse share (pbr_screen_common.hlsli PbrScreenDiffuseShare: 0 for a metal, 1 - the
 // reflection's weight for a dielectric: what the specular layer lets through), read from RT3 where the frame has the plane at the picture's size: slots.y or the car-sun lookup holds
 // its bindless slot + 1 (0: none, the share is 1 as it was). The estimate of the albedo (colour / T) is unchanged: the share is the part of it that takes incoming diffuse light.
 // Push fields of this variant (the apply's others as above): slots.z the image of the visibility and the bounce
@@ -456,7 +456,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
 #endif
 
-  // The normal: the normal image's where the frame has one at this size (GB-E; ao_normal_ps.hlsl: the G-buffer's where a pixel has it, else the depth's), else from the full
+  // The normal: the normal image's where the frame has one at this size (ao_normal_ps.hlsl: the G-buffer's where a pixel has it, else the depth's), else from the full
   // resolution depth, as the main pass has it. The four neighbours' depths below are the folded contact filter's too (they are read for it where the normal comes from the image).
   const float3 pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
   const uint normal_slot = ApplyNormalSlot();
@@ -566,7 +566,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // a source starts) is not a surface and gets less, none when it is entirely one.
   const uint receiver_vehicle = quarter ? QuarterReceiverVehicle(pixel) : 0u;
   if (quarter && tc < fade_end) {
-    // CHECK: Verify the four-tap resolve on kerbs, thin props and vehicle silhouettes.
+    //
     QuarterGiAt(pixel, tc, pc, normal, receiver_vehicle, gi_image.yzw, gi_colour);
     gi_vehicle = receiver_vehicle != 0u ? 1.0f : 0.0f;
   }

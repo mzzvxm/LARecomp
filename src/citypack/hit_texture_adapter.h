@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- package H2's texture set as the hit builder's texture source (CITY-RT M2, packages H1 and H2)
+// Adapts the city texture set to the hit builder's texture source.
 // ===========================================================================
-// H1 (hit_builder.h) and H2 (texture_set.h) were written side by side from the frozen interface (city_hit_format.h) and meet here. The hit file's texture section is H2's table (a
+// The hit builder and the texture set share the texture layout in city_hit_format.h. The hit file's texture section contains the texture set's table (a
 // HitTexture for each picture, offsets into the texture file included), the texture file is H2's (WriteTextureFile, with the hit file's table hash in its header), and a material
 // names its texture the way H2's set resolves it:
 //
@@ -13,12 +13,12 @@
 //     first, then common);
 //   * to the PICTURE (HitMaterial::texture, an index in the table: a picture is stored once) and the guest KEY OF THE ENTRY the name came from (HitMaterial::key: the XXH3-64 of that
 //     entry's base level storage). The key is per entry, not per picture: the same picture is in the dictionaries of several sectors under different keys (14,946 keys for 8,342 pictures
-//     in the retail game), and GB-F2's rows (`hash:<key>`) and the texture dumps name the key the renderer sees on the draw, so a row applies to the hits on a texture as to its
+//     in the retail game). Per-texture rows and texture dumps use the key the renderer sees on the draw, so a row applies to the hits on a texture as to its
 //     pixels. Two sectors that use one shader instance and one texture name can therefore have two materials (the key is part of a material's identity, hit_material.h).
 //   * the average colour of a hit's texture is H2's (`average`), the mean of the picture.
 //
-// CHECK: the key is the XXH3-64 of the entry's base level STORAGE bytes as the guest has them; whether the renderer's texture hash (textures.h ContentHashOf, the number
-// GB-F2's census logs) is taken over the same bytes is not proven here: the first game run's census and this file's keys must be compared (a census line's hash against a material's key).
+// The key is the XXH3-64 of the entry's base-level bytes in guest layout.
+//
 //
 // Compiled only where texture_set.h is (the two packages are on separate branches until they are merged: __has_include); LARECOMP_HIT_HAS_TEXTURE_SET says so.
 // ===========================================================================

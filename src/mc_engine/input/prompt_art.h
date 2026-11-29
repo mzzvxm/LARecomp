@@ -1,10 +1,10 @@
 #pragma once
 //
-// The picture work of the live button prompts (KBM-DESIGN.md phase P4): fitting a replacement glyph into the ink of the glyph it replaces. Pure: no game memory, no files, no
+// The picture work of the live button prompts: fitting a replacement glyph into the ink of the glyph it replaces. Pure: no game memory, no files, no
 // compressor (keyboard_native.cpp decodes the pictures into a Bitmap, calls FitArt and compresses what comes back); the unit test is prompt_glyphs_test.cpp.
 //
-// THE RULE (owner, 2026-11-15, after the first P4 run: the PlayStation Create button and the TAB cap filled the whole 64x64 bitmap of the Sidekick phone's accept glyph, spilled past the
-// ring they replace, and were nearly invisible on the phone's light bar; only the Xbox original, a thin dark ring with a dark arrow and a clear margin, looked right):
+// The Sidekick phone's accept glyph has a dark ring and arrow on a light bar. Using the full 64x64 bitmap for a replacement
+// would exceed the ring and could leave the glyph hard to see. Fitting preserves the original margin and ink:
 //
 //   MEASURE  the glyph being replaced, once, when its art is built: the box of its ink (the pixels whose alpha is above kInkAlpha) and its ink colours AS ENCODED IN ITS BITMAP: the colour of its
 //            dark band (the pixels no lighter than the middle of its luma range: a ring, an outline), the colour of its marks (the darkest quarter: an arrow, a letter), the alpha its strokes
@@ -22,7 +22,7 @@
 //            faces), which is what passed; only its footprint is the original's.
 //   MEASURE ONCE  the original's Ink is taken when the dictionary (or the Sidekick glyph) is found and kept with the texture; FitArt runs when the art is built (WarmArt), never on a repaint.
 //
-// Numbers (CheckFit, logged by keyboard_native.cpp as `[prompts] fit ...` and read back by perf\scripts\kbm\kbm_p4_report.py): the replacement's ink box within the original's + kBoxSlack
+// CheckFit logs these measurements through keyboard_native.cpp (the "[prompts] fit" line): the replacement ink box fits within the original's box plus kBoxSlack
 // pixel; and, for line art, its ink COLOUR (the alpha-weighted mean of its ink pixels) within kColourTolerance levels per channel of the original's dark-band colour and its alpha (the level
 // its strokes reach) within kAlphaTolerance of the original's: the replacement is encoded like the original, not judged by a guess about brightness. A Look::Solid one is checked for the
 // tonal SIDE of the backdrop (a white key cap against a green ball is brighter by design and the pictures that look right today must not be dulled to match); its numbers are only logged.

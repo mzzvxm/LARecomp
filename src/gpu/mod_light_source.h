@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a mod's lamps (lights.bin) as the light manager's source (perf/LIGHT-UNIFY.md package LU-7 = step U7; LU-1 light_convert.h LightFromModLight)
+// Loads mod lamps from lights.bin for the light manager, using light_convert.h to convert each record.
 // ===========================================================================
 // A mod that adds ground outside the city's light rectangle ships <exe>/models/<mod>/lights.bin; mod_lights.cpp builds a second MCLA light grid from it, and the shader globals point at that grid
 // while the camera is over the mod's rectangle (and at the city's otherwise). The grid lights the SURFACES by the game's own shaders; nothing else knows the lamps: not the volume, not
@@ -9,9 +9,9 @@
 //
 // `Candidates` is the manager's half: the lamps that matter near the camera, as Lights (LightFromModLight: source kMod, the game's law, id from the mod's key and the record's own id,
 // the roles of a game-lit lamp: volume, shadow and RT, no surface ADD because the grid already lights the surface), at most `max_out` of them, the nearest by the lamp picker's own score.
-// A lamp outside the city's rectangle is not in the game's per-frame list either (the list is the city's), so these are the only lamps there: LIGHT-UNIFY C14.
+// A lamp outside the city's rectangle is absent from the game's per-frame city list, so a mod can supply the only lamps there.
 //
-// ALL THE MODS' SETS (GB-H3, LIGHT-UNIFY C14). The set above is the grid the camera is OVER: a lamp of a mod the camera is not over (it is outside that mod's rectangle: the city's grid, or none
+// ALL THE MODS' SETS. The set above is the grid the camera is OVER: a lamp of a mod the camera is not over (it is outside that mod's rectangle: the city's grid, or none
 // where the city has none, is what the shaders read there) is lit by NOTHING, however near the camera it is. The deferred local light pass (local_lights_sources.h) can light such a lamp
 // without any grid, so mod_lights.cpp also publishes every set it built (`PublishBuilt`, when the city's lights load) and the pass takes the lamps of the sets the camera is not over:
 // the lamps the game is not lighting. The set the camera is over stays the game's grid's (the pass takes it only in the lamp A/B's pass mode, where the grid is built with it off).
@@ -93,7 +93,7 @@ class Feed {
 };
 
 inline Feed& Global() {
-  // Never destroyed (EXIT-HARD): the render thread and a mod's loader both reach it until the process is gone. The same as larecomp::Leak<Feed>(), spelled out because this header is
+  // Never destroyed: the render thread and a mod's loader both reach it until the process is gone. The same as larecomp::Leak<Feed>, spelled out because this header is
   // compiled by test targets whose include path has no src/ (settings/immortal.h would not be found).
   static Feed& feed = *new Feed();
   return feed;

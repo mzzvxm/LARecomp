@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the masks for the temporal upscalers (reactive; transparency and composition)
 // ===========================================================================
-// feature-parity/GHOSTING-DESIGN.md 4 and 9.4/9.5. A motion vector says where one thing moved; a pixel
+// A motion vector says where one thing moved; a pixel
 // that shows two things at once (a dark patch on the road that moves with the car while the road moves
 // with the camera, smoke in front of a wall, glass in front of a car's seat) has no right vector, and
 // the upscalers drag the older picture along behind it. The remedy is a mask: how much of the pixel is
@@ -46,9 +46,9 @@
 // the same walk that gives the pack's keys; the shadow decals' pair, the anchor and the tone map came out
 // with the names the census gave them (PS_CalcShadowsQuad, PSStreakMotionBlur, PSToneMap). The tables in
 // upscaler_masks.cpp say each identity's family and entry point.
-// CHECK: that each of these families really draws into the main view's colour target before the anchor,
-// blended, in the phases GHOSTING-DESIGN.md 4.2 names, and what blends they use: the census test patch
-// (ports\diffs\upscaler-masks-census.patch) lists, for every blended main view draw before the anchor,
+//
+// The census reports the blend modes for eligible guest phases.
+// For each blended main-view draw before the anchor, it lists
 // its pair, blend, depth state and how many a frame, with the family the tables give it (or none).
 //
 // Not covered, on purpose: the fog quad (it changes every far pixel smoothly: not reactive), the night

@@ -159,8 +159,8 @@ class NvapiReflex final : public Reducer {
     // which is the state a game that never calls NVAPI leaves it in (Reflex off, no limit): the
     // answer comes without turning anything on, and a player who leaves the setting off keeps
     // their driver's own. NVIDIA's samples test support the same way, by this call's result.
-    // CHECK: not run here. A refusal at this point (a driver that wants a swap chain first) would
-    // hide the row on a GPU that has Reflex; the log line says the status.
+    //
+    //
     const NvAPI_Status status = reflex->SetSleepMode(false, false);
     if (status != kNvApiOk) {
       why = "NvAPI_D3D_SetSleepMode refused the neutral mode (status " + std::to_string(status) +

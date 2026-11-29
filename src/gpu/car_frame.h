@@ -96,7 +96,7 @@ struct Draw {
   // vertices are blended afresh in every frame).
   uint64_t mesh_key = 0;
   // What the surface is made of (car_rt_material_rules.h): the shader's class, its colours, its diffuse texture's fetch. Made only while the ray traced scene asks for the
-  // other cars (RT-HIT-SHADING); class kNone otherwise and for a shader the table does not know.
+  // other cars; class kNone otherwise and for a shader the table does not know.
   car_rt_material::Material material;
   // kBody: the model-space box of the draw's mesh (the vertices its triangles name; read once per mesh_key, kept while it is
   // seen). has_box false: not known; box_deferred: it will be known in a frame or two (a frame reads a few boxes at most).
@@ -113,7 +113,7 @@ struct Draw {
   uint32_t position_offset = 0;  // bytes into a vertex of that view
   uint32_t position_stride = 0;  // bytes
   plume::RenderFormat position_format = plume::RenderFormat::UNKNOWN;  // R32G32B32(A32)_FLOAT, R32G32_FLOAT, R16G16B16A16_FLOAT, ...
-  // For a host replay that must land where the draw did (mirror_overlay.h, MIRROR-VIEW MV4): the viewport and the NDC transform the draw was issued with (ViewportInfo: the host viewport with its depth range, and
+  // For a host replay that must land where the draw did (mirror_overlay.h): the viewport and the NDC transform the draw was issued with (ViewportInfo: the host viewport with its depth range, and
   // the scale and offset the vertex shader's epilogue applies) and its pipeline key's depth word (enable | write << 1 | the comparison function << 2, plume's values). viewport_known false: not recorded.
   ViewportInfo viewport;
   uint32_t depth_word = 0;
@@ -403,7 +403,7 @@ class CarFrame {
   bool LoadMesh();
   bool ReadForListener(std::vector<float>* positions, std::vector<uint32_t>* indices, std::vector<float>* normals);
   bool ReadTexcoordsForListener(std::vector<float>* uvs);
-  // RT-HIT-SHADING: the material of a vehicle draw (its shader's class, constants and diffuse fetch) and the frame's light and environment map slots from it.
+  // ray-hit shading: the material of a vehicle draw (its shader's class, constants and diffuse fetch) and the frame's light and environment map slots from it.
   car_rt_material::Material MaterialOf(const MainDraw& d) const;
   void NoteLight(const MainDraw& d, const car_rt_material::Material& material);
   void LogUnreadable(const char* what);

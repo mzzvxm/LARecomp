@@ -256,7 +256,7 @@ void TestMouseKeyCaps() {
     }
 }
 
-// The menu's buttons as keys (the mouse in the menus, KBM-DESIGN.md P6): ids and scancodes that nothing else uses, found both ways, and a press that reaches exactly one poll.
+// The menu's buttons as keys (the mouse in the menus): ids and scancodes that nothing else uses, found both ways, and a press that reaches exactly one poll.
 void TestMenuKeys() {
     CHECK(kMenuKeyCount == 6);
     std::set<int> ids;

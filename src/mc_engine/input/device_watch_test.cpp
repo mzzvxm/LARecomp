@@ -2,7 +2,7 @@
 // schedule (device_watch_core.h) and the DualSense effect worker's mailbox and write pacing
 // (trigger_mailbox.h). Build: cmake --build <build dir> --target larecomp_device_watch_test, then run
 // it; exit 0 = passed. The OS side (CM_Register_Notification, SDL's event watch, the HID writes) is
-// not in here: it needs a pad, see perf\scripts\chain-dshitch.ps1.
+// requires a controller.
 
 #include <atomic>
 #include <chrono>

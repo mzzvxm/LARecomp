@@ -421,8 +421,8 @@ bool SunShafts::EnsureImages(const Pending& plan) {
   } else if (blur_segment_.texture) {
     passes_->ReleaseImage(blur_segment_);
   }
-  // NOISE-RESOLVE: the history's two images while the frames are averaged here (no temporal upscaler); given back when the setting goes off, or after an upscaler has run for kHistoryKeepFrames frames in a row
-  // (NOISE-FOLLOW: until then they stay, so the plain frames of an upscaler session do not make them again; RecordTemporal's gap rule treats what they hold as stale).
+  // per-frame noise filtering: the history's two images while the frames are averaged here (no temporal upscaler); given back when the setting goes off, or after an upscaler has run for kHistoryKeepFrames frames in a row
+  // (until then they stay, so the plain frames of an upscaler session do not make them again; RecordTemporal's gap rule treats what they hold as stale).
   const bool hist_held = hist_[0].texture || hist_[1].texture;
   const bool hist_size_ok = hist_[0].width == plan.image[0] && hist_[0].height == plan.image[1] && hist_[1].width == plan.image[0] && hist_[1].height == plan.image[1];
   const noise_resolve::HistoryImages hist_keep = hist_life_.Frame(plan.history, plan.history_gap, hist_held, hist_size_ok);
@@ -957,10 +957,10 @@ bool SunShafts::OnResolve(const ResolveRecord& record, const ResolveCache::Summa
   plan.level = level;
   plan.density = float(std::clamp(larecomp::settings::mcla_gpu_sun_shafts_density.Get(), 0.3, 1.0));
   plan.view = uint32_t(std::clamp(larecomp::settings::mcla_gpu_sun_shafts_view.Get(), 0, 3));
-  // The noise moves every frame while something averages it: a temporal upscaler, or (NOISE-RESOLVE) the history of the blurred image (RecordTemporal) while none runs; else a fixed pattern.
+  // The noise moves every frame while something averages it: a temporal upscaler, or the history of the blurred image (RecordTemporal) while none runs; else a fixed pattern.
   plan.history = !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_shafts.Get()) && plan.view == 0;
   plan.noise_shift = float(noise_resolve::FrameTerm(upscaler_running, plan.history, scene_noise::NoiseIndex(frame_), 1023u));
-  plan.history_gap = upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_shafts.Get()) && plan.view == 0;   // NOISE-FOLLOW: the images the history would use stay over an upscaler's frames
+  plan.history_gap = upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_shafts.Get()) && plan.view == 0;   // The images the history would use stay over an upscaler's frames
 
   if (!RecordSky(summary, list, plan)) {
     outcome_ = Outcome::kNotRecorded;
@@ -1196,11 +1196,11 @@ const HostImage* SunShafts::PrepareComposite(plume::RenderCommandList* list) {
     push.slots[3] = std::bit_cast<uint32_t>(weights[1]);
     std::copy_n(weights.begin() + 2, 2, push.sizes + 2);
     std::copy_n(weights.begin() + 4, 4, push.tint);
-    // CHECK: measure the compound kernel and offscreen fade against the legacy arm.
+    //
     passes_->DrawInto(list, shaft_, accumulate, &push, sizeof(push));
   }
   pass_timing_->Mark(list, "after shafts blur");
-  // NOISE-RESOLVE: the blurred image averaged over frames (the add pass reads the result); without the pass or the images the blurred image itself.
+  // per-frame noise filtering: the blurred image averaged over frames (the add pass reads the result); without the pass or the images the blurred image itself.
   const HostImage* resolved = plan.history ? RecordTemporal(list, plan) : nullptr;
   return resolved ? resolved : &shaft_;
 }
@@ -1275,7 +1275,7 @@ void SunShafts::RecordCapture(plume::RenderCommandList* list, const Pending& pla
   push.sizes[0] = float(plan.render[0]);
   push.sizes[1] = float(plan.render[1]);
   std::copy_n(plan.tint, 3, push.tint);
-  // CHECK: compare the captured light against the composited increment on both APIs.
+  //
   pass_timing_->Mark(list, "capture shaft light");
   passes_->DrawInto(list, capture_, capture_pipeline_.get(), &push, sizeof(push));
   pass_timing_->Mark(list, "after capture shaft light");

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city in the car paint's reflections: the SETTING and its pause row (CITY-RT M2, package R8 of perf/CITY-RT-M2.md section 9)
+// MCLA GPU renderer -- the city in the car paint's reflections: the SETTING and its pause row
 // ===========================================================================
 // RT CITY REFLECTIONS on GRAPHICS > REFLECTIONS offers Off and On. Legacy
 // values still load, and the four-ray debug arm keeps the old decision. This header is
@@ -9,7 +9,7 @@
 // city_refl_rules.h has the levels and the cells (LevelFor, CellFor); this is the part the menu and the host share.
 //
 // WHAT THE WORDS COME TO (Decide). `auto` is rt_tier.h's table cell of mcla_gpu_rt_reflections at the card's RUNG (the ray tracing tier gated by the class: Low is none, Mid is at most weak): OFF without
-// ray tracing and on a weak card, HIGH on a strong one (the owner's goal is a strong card's look: the buildings, lamp posts and signs of the street clearly in the paint). off / high / ultra are the
+// ray tracing and on a weak card, HIGH on a strong one (a strong card's look: the buildings, lamp posts and signs of the street clearly in the paint). off / high / ultra are the
 // player's own and never overridden, except where the gate is shut (below); a weak card set to HIGH or ULTRA by hand runs the Mid class's cell (city_refl_rules.h CellFor: 60 m, two rays). A word that
 // is none of the four (an older larecomp.toml) is `auto`. `wanted` is what the word comes to on the card; `level` is what runs now: `wanted` once the gate is open and the city's data stands, else off.
 //
@@ -37,8 +37,8 @@
 //
 // Header only apart from the two flags (city_refl_setting.cpp); includes nothing of Plume or ReXGlue.
 //
-// CHECK: nothing here was run in the game. The wording of the reasons is the width's (the owner may prefer another within the budget); the state is read by the menu thread from two atomics the render
-// thread writes at a probe (every two seconds while a build runs).
+// The menu thread reads the state from two atomics written by the render thread.
+//
 // ===========================================================================
 
 #include <cstddef>

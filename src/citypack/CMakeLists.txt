@@ -1,10 +1,10 @@
-# The city pack (src/citypack): the city's geometry for ray tracing, built on the player's PC from their own game files (CITY-RT M1).
+# The city pack (src/citypack): the city's geometry for ray tracing, built on the player's PC from their own game files.
 #
-# One static library, larecomp_citypack: the pack format (pack_format.h), the hit data's format (city_hit_format.h: CITY-RT M2) and its builder (hit_builder.h, with hit_params.h, hit_collect.h,
+# The larecomp_citypack static library includes the pack format (pack_format.h), the hit data format (city_hit_format.h), and its builder (hit_builder.h, with hit_params.h, hit_collect.h,
 # hit_material.h), the reader of the game's city resources (sector_parse.h), the class of a
 # shader (material_class.h), the welder (mesh_builder.h), the builder (builder.h), the hit data as one operation for the tool, larecomp.exe and the game (hit_data.h) and the reader the streamer uses (pack_reader.h), and the lamps: the
 # static light table with its grid and the game's laws (lamp_table.h), the reader of lights.xlm (lamp_parse.h) and the merge with the running game's lists
-# (lamp_merge.h; CITY-RT M3 package G2b). It has no
+# (lamp_merge.h). It has no
 # dependency on the ReXGlue runtime, Plume or libmspack: the builder is given the LZX function, and it expects, from whoever links it
 # (larecomp already has them in LARECOMP_SOURCES; the tool and the test compile them themselves): src/mc_engine/modloader/{rpf3,aes256,texture}.cpp.
 
@@ -39,9 +39,9 @@ add_library(larecomp_citypack STATIC
 target_compile_features(larecomp_citypack PUBLIC cxx_std_23)
 # Consumers include "citypack/builder.h" (and the others) from src/.
 target_include_directories(larecomp_citypack PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
-# xxhash.h for guest_hash.cpp alone (the texture key, XXH3-64: the number the renderer's texture dumps and GB-F2's rows name a texture by). Header only (XXH_INLINE_ALL): an include folder,
-# nothing to link. The same folder src/gpu and src/shaderpack use: LARECOMP_XXHASH_INCLUDE_DIR, else LAR-XenosRecomp's thirdparty/xxHash (they define these cache variables with the same
-# text; whichever runs first wins, and the value is the same).
+# guest_hash.cpp uses header-only xxHash (XXH_INLINE_ALL). Texture dumps and material table rows use the same XXH3-64 key.
+# The renderer and shader pack share an xxHash include directory. Set LARECOMP_XXHASH_INCLUDE_DIR to override the SDK's thirdparty/xxHash.
+#
 set(LARECOMP_XXHASH_INCLUDE_DIR "" CACHE PATH "Folder with xxhash.h (empty: LAR-XenosRecomp's)")
 get_filename_component(_larecomp_citypack_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(LARECOMP_XENOSRECOMP_DIR "${_larecomp_citypack_root}/thirdparty/LAR-XenosRecomp"
@@ -62,7 +62,7 @@ if(NOT _larecomp_citypack_xxhash_include)
 endif()
 target_include_directories(larecomp_citypack SYSTEM PRIVATE "${_larecomp_citypack_xxhash_include}")
 
-# zstd (BSD-3-Clause, Meta Platforms; https://github.com/facebook/zstd) for city_zstd.cpp: the hit pack's corner streams and the texture file's chains are stored as zstd frames (CITY-HIT-SIZE:
+# zstd (BSD-3-Clause, Meta Platforms; https://github.com/facebook/zstd) for city_zstd.cpp: the hit pack's corner streams and the texture file's chains are stored as zstd frames (
 # 419 MB -> about 250 MB on the retail game). The sources are LAR-XenosRecomp's thirdparty/zstd (a nested submodule that is checked out already, as xxHash above: no new submodule); the
 # static library has the library's three folders only (common, compress, decompress): no assembly, no threads (the builders run their own workers), no legacy formats, no dictionary
 # builder; third-party C, its warnings off. LARECOMP_ZSTD_DIR (the folder with lib/zstd.h) names another checkout.
@@ -116,7 +116,7 @@ if(WIN32)
     target_compile_definitions(larecomp_citypack_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
-# The city hit data's interface (city_hit_format.h, CITY-RT M2 package H0): the records, the UV transform, the corner streams, the hit blob, the file's headers, the pool block, and the
+# The city hit data's interface (city_hit_format.h): the records, the UV transform, the corner streams, the hit blob, the file's headers, the pool block, and the
 # HLSL decode (src/gpu/hlsl/city_hit_common.hlsli) compiled as C++ and checked against the twin and against the data that went in. It reads two headers of src/gpu (the G-buffer's material word and
 # the instance id) so that the interface cannot drift from them:
 #   cmake --build <dir> --target larecomp_city_hit_format_test, then run src/citypack/larecomp_city_hit_format_test [<hlsl/city_hit_common.hlsli>] (exit 0 = passed).
@@ -128,7 +128,7 @@ if(WIN32)
     target_compile_definitions(larecomp_city_hit_format_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
-# The runtime's reader of the city hit file (hit_reader.h, CITY-RT M2 package H3): a small hit file written with city_hit_format.h's writers, opened beside a made-up base pack identity;
+# The runtime's reader of the city hit file (hit_reader.h): a small hit file written with city_hit_format.h's writers, opened beside a made-up base pack identity;
 # what it reads back and what it refuses (another pack, another name, a cut file, a damaged table, a damaged blob):
 #   cmake --build <dir> --target larecomp_hit_reader_test, then run src/citypack/larecomp_hit_reader_test [<scratch folder>] (exit 0 = passed).
 add_executable(larecomp_hit_reader_test EXCLUDE_FROM_ALL hit_reader_test.cpp)
@@ -138,7 +138,7 @@ if(WIN32)
     target_compile_definitions(larecomp_hit_reader_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
-# The hit data's builder (hit_builder.h, CITY-RT M2 package H1) on a SYNTHETIC archive: the shader instance parameters, the vertex layouts, the corners and the runs, the material table through the G-buffer's rules,
+# The hit data's builder (hit_builder.h) on a SYNTHETIC archive: the shader instance parameters, the vertex layouts, the corners and the runs, the material table through the G-buffer's rules,
 # the file's bytes (the same with one thread and four), the reader and the validator, the stamp. It needs the same archive writer as the pack's test:
 #   cmake --build <dir> --target larecomp_city_hit_builder_test, then run src/citypack/larecomp_city_hit_builder_test [<scratch folder>] (exit 0 = passed).
 add_executable(larecomp_city_hit_builder_test EXCLUDE_FROM_ALL
@@ -152,7 +152,7 @@ if(WIN32)
     target_compile_definitions(larecomp_city_hit_builder_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
-# The city texture set (src/citypack/texture_set.h, CITY-RT M2 package H2): the Xenos layout and untiling (checked against the mod loader's own tiler, which writes the synthetic textures), the
+# The city texture set (src/citypack/texture_set.h): the Xenos layout and untiling (checked against the mod loader's own tiler, which writes the synthetic textures), the
 # dictionaries' reader, the BC decoders and means, the set builder on a synthetic archive (one thread and four give the same file), the texture file and the residency rules. With a game folder as
 # the second argument it also builds the retail archive's set and checks the golden counts and the sizes at each class's cap (that part needs the LZX decoder: libmspack, as the tool):
 #   cmake --build <dir> --target larecomp_texture_set_test, then run src/citypack/larecomp_texture_set_test [<scratch folder> [<game folder>]] (exit 0 = passed).

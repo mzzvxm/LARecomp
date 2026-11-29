@@ -1,10 +1,10 @@
-// MCLA GPU renderer -- screen-space reflections (ssr.h, GB-I1), pass 1: the trace and the colour of what it finds.
+// MCLA GPU renderer -- screen-space reflections (ssr.h), pass 1: the trace and the colour of what it finds.
 //
 // A full-screen triangle into an RGBA16F image of the SSR size (half the picture's). One pixel stands for a 2x2 block of the picture's pixels:
 //
 //   the surface   the Hi-Z (at this size) gives the block's depth; the pixel of the block whose depth is nearest to it is the receiver (its RT3 gives the class, flags and smoothness, its RT1 the
-//                 normal). The class gate (ssr_common.hlsli SsrReceiverGain): roads, sidewalks, metal, glass, water and the tiles the table flags. Garage paint and chrome also keep
-//                 their own reflections) and the smoothness decide whether anything is traced: a pixel that reflects nothing writes (0, 0, 0, 0) and costs the gate's reads.
+//                  normal). SsrReceiverGain admits eligible materials such as roads, sidewalks, metal, glass, water and tunnel tiles. Vehicle paint and chrome keep
+// their own reflections. The class gate and smoothness decide whether to trace. A pixel that reflects nothing writes (0, 0, 0, 0).
 //   the ray       one GGX visible-normal sample of the surface's lobe (two at ultra), the road's smoothness raised by the wetness, the origin moved off the surface; walked through the Hi-Z
 //                 (ssr_trace.hlsli). A hit is rejected where the surface faces away from the ray (a back face the screen does not show).
 // Current hits use mip-filtered colour_post. At screen edges, occluders

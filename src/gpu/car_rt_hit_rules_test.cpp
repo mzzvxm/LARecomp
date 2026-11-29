@@ -1,4 +1,4 @@
-// Check of RT-HIT-SHADING part two's rules (car_rt_hit_rules.h): the level table by class and its overrides, the distance a reflection ray is cast and the weight of a hit by its own
+// Tests of the car reflection hit rules (car_rt_hit_rules.h): class levels and overrides, reflection ray reach, and weighting by the hit's own
 // reach, the radius of the cars the scene holds against that reach, the clear coat's share by the paint's fresnel, the two lobes added (exact for the paint's blend), the aux image's
 // word that keeps the denoise off the mirror, the push block's packed word; and that hlsl/car_rt_hit_shade.hlsli, hlsl/car_rt_refl_cs.hlsl, hlsl/car_rt_refl_opp.hlsli,
 // hlsl/car_rt_refl_denoise_cs.hlsl, the host (car_rt_refl.cpp, car_rt_opp_refl.h, scene.cpp, volumetrics.h) and the settings hold the header's numbers.
@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
     Check(Near(own + (blurred - own) * strength * hr::DenoiseScale(hr::EncodeAuxSharp(0.0f)), blurred), "a texel with no mirror is denoised in full");
   }
 
-  // ---- RT-HIT-SHADING-4: the mirror decides for another car, and the clear coat's layer ------------------------------------------------------------------
+  // ---- Mirror rays for other cars and the clear-coat layer ----
   {
     // the mirror's share
     Check(hr::kOthersSharpShare == 0.9f && hr::kOthersSharpShare <= hr::kCoatMax, "a texel whose mirror ray hit another car is at least 0.9 the mirror's (the coat's own cap is 0.9: the cone stays a little of the texel)");
@@ -262,11 +262,11 @@ int main(int argc, char** argv) {
     Check(Near(hr::CoatLayerMix(0.2f, 0.8f, 0.0f), 0.2) && Near(hr::CoatLayerMix(0.2f, 0.8f, 1.0f), 0.8) && Near(hr::CoatLayerMix(0.2f, 0.8f, 0.25), 0.35, 1e-6),
           "the layer is a lerp: the paint's colour at amount 0, the car's at 1");
 
-    // WHAT THE FIX BUYS, in the numbers of the rthit2 door (day, camera b): the paint's own reflectance for the environment there is 0.0146 (the door's luminance over the buildings it
-    // reflects), and the layer's fresnel at the door's N.V (0.2 to 0.42) is 8 to 24 times that: the neighbour's flank (a quarter of its sunlit fender's radiance) lands over the
-    // buildings' 0.0049, not under it.
+    // The door fixture uses a paint reflectance of 0.0146 (door luminance divided by the luminance of the reflected buildings).
+    // At the fixture's N.V of 0.2 to 0.42, the clear-coat Fresnel term lets the flank signal exceed the reflected
+    // buildings' 0.0049 luminance.
     {
-      const double paint_reflectance = 0.0146;   // rthit2: 0.0024 of the buildings' 0.165
+      const double paint_reflectance = 0.0146;   // The fixture uses the ratio of the door's 0.0024 luminance to the reflected buildings' 0.165.
       const double flank_over_fender = 0.25;     // the lower flank 0.062 / the fender 0.256 (red channel), in the shade of the player's car
       const double fender = 0.19;                // the sunlit fender's luminance
       const double buildings_in_door = 0.0049;   // OFF, mean luminance of the pixels the neighbour changes
@@ -350,7 +350,7 @@ int main(int argc, char** argv) {
           "the phase is taken mod 1024 (it was mod 8: a period of 8 frames) and the rays clamped to 1 .. 4");
   }
 
-  // ---- RT-HIT-SHADING-3: the census, the exposure and the sky fill ---------------------------------------------------------------------------
+  // ---- Census, exposure and sky fill ----
   {
     namespace ce = hr::census;
     // the fixed-point log of a luminance
@@ -549,7 +549,7 @@ int main(int argc, char** argv) {
               std::string("the setting ") + name + " is defined, aliased, in the manifest and in the meta list");
       }
 
-      // RT-HIT-SHADING-3: the census, the exposure and the fill, in the shaders, the host and the settings
+      // The census, the exposure and the fill, in the shaders, the host and the settings
       {
         namespace ce = hr::census;
         const std::pair<const char*, uint32_t> words[] = {{"kStatTexels", ce::kTexels}, {"kStatRays", ce::kRays}, {"kStatOwn", ce::kOwn}, {"kStatSeen", ce::kSeen}, {"kStatBlend", ce::kBlend},
@@ -591,7 +591,7 @@ int main(int argc, char** argv) {
                   Has(meta, std::string("{\"") + name + "\", \"MCLA/GPU\"}"),
               "the setting mcla_gpu_car_rt_hit_calibrate is defined, aliased, in the manifest and in the meta list");
       }
-      // RT-HIT-SHADING-4: the shaders', the variant's and the host's copies
+      // The shaders', the variant's and the host's copies
       {
         const std::string variant = ReadFile(src + "/shaderpack/variants/car_selfrefl.cpp");
         const std::string selfrefl_cpp = ReadFile(src + "/gpu/car_selfrefl.cpp");

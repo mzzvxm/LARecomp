@@ -41,7 +41,7 @@ int main() {
   g.SetU32(0x20000 + 4, 0x82A00000);
   Check(!BoundNodeIsDropped(base, 0x20000), "a node with a bound pointer is not dropped");
 
-  // The crash of vol3-race-vulkan: the node's bound pointer is 0 (the title read guest 0xC through it).
+  // A null bound pointer would make the guest read address 0xC.
   g.SetU32(0x21000 + 4, 0);
   Check(BoundNodeIsDropped(base, 0x21000), "a node whose bound pointer is 0 is dropped");
 

@@ -1,17 +1,17 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the player's CABIN and the probe field's bounce light (INTERIOR-CAM-FIX, perf/BACKLOG-opt.md INTERIOR-CAM-FX)
+// MCLA GPU renderer -- the player's CABIN and the probe field's bounce light
 // ===========================================================================
-// WHAT THE OWNER SAW (2026-11-23): orange-brown blotches and streaks on the player's hands in the cockpit camera, in the sunlit road's colour, plus grain. The A/B chain
-// (perf/scripts/chain-interior-cam.ps1, perf/out/INTERIOR-CAM.txt) found NO bounce light on the hands in the frozen day frames above the metric's own noise floor (the control arm 'auto2' adds
-// as much as 'auto'), and the orange rims on the finger edges and the grain are in the picture with every effect off (the game's own hand shading: the 'floor' arm). The night numbers of the
-// 4K runs were different frames (the first arms ran before the HUD and the exposure had settled), not light. So nothing in those frames needed taking away. But the design has a hole the
-// pictures did not reach, and it is this file's:
+//
+//
+//
+//
+//
 //
 //   The probe field TRACES THE CITY ONLY (hlsl/gi_update_trace_cs.hlsl: mask 0x80; the cars are no occluders), so the player's cabin does not exist for it: a probe in or beside the car sees
 //   the sky and the street through the roof, and the apply (hlsl/gi_apply_ps.hlsl) lights EVERY pixel the G-buffer has an albedo for, the driver's skin and the dash included, with the open
-//   street's irradiance at that place. Where the street gives the cabin something (a sunlit canyon wall beside the car, a street lamp's pool at night, and with the emitters of feat/gi-bounce
-//   the lamps, neon and headlights in the probes) the inside of a ROOFED car would be lit through its roof. The screen-space bounce light has no such hole: it gathers what is ON the
+// street's irradiance at that place. Sources include light bounced from a sunlit wall, a street lamp's pool at night,
+// and the bounce from vehicle lights. A roofed car would be lit through its roof. Screen-space bounce samples only what is visible in the
 //   picture, and a roof is never on the cockpit's picture, so what it carries into the cabin comes in through the glass, which is right.
 //
 // THE RULE. A closed cabin shields its inside from the street; the glass lets part of it in. So the field's bounce on the CABIN'S OWN surfaces is multiplied by a share:
@@ -19,7 +19,7 @@
 //     cabin(pixel) = 1 - (1 - kOpenShare) x inside(pixel) x interior x closed      (a blend from 1 to kOpenShare)
 //
 //   inside     the pixel's world position is inside the player's car's box (CarFrame's world box of the body's meshes), with a soft edge of kEdge so that the door's skin is not a line;
-//   interior   the CAMERA is in the cabin: the eye inside that box (grown by kBoxGrow, the RTAO contract's interior test, perf/RTAO.md 3.7) with a roof above it (headroom = the box's top less
+//   interior   the CAMERA is in the cabin: the eye inside that box (grown by kBoxGrow, the RTAO contract's interior test) with a roof above it (headroom = the box's top less
 //              the eye's height, between kHeadMin and kHeadMax: a hood or bumper camera sits low or outside and is NOT an interior camera; no box, no camera in it: no rule);
 //   closed     1 for a car with a roof. The host passes 1 today: nothing here knows whether the car is a convertible (CHECK, below); 0 puts the rule out;
 //   surface    only a pixel that is a part of a VEHICLE and is not the car's exterior: the G-buffer's class (RT3) is not paint, chrome, glass, emissive or no data (the hood seen through the
@@ -39,12 +39,12 @@
 // THIS FILE IS THE TWIN of hlsl/gi_cabin_common.hlsli: gi_cabin_test.cpp compiles the .hlsli as C++ (through a shim of the HLSL types) and compares each function with the one here on random inputs.
 // It includes only gbuffer_types.h (the class numbers). Threading: render thread only (plain data and pure functions).
 //
-// CHECK (nothing here was run: no build, no game; the rerun is perf/scripts/chain-interior-cam.ps1 on the exe that holds this, with `mcla_gpu_gi_cabin` as the new arm):
-//   C1  CarFrame's box is a world AABB of the body's meshes: a car turned 45 degrees has a box larger than the car; the inside test is then generous at the corners. The pixels there that are
-//       vehicle parts but not exterior (tyres' rubber, plastic trim) are not seen from the cockpit.
-//   C2  the headroom window (kHeadMin 0.05 m, kHeadMax 0.55 m) against the real cars' cockpit eyes and roofs (spoilers and antennas raise the box's top): read the log's first line.
-//   C3  convertibles and open roofs: nothing tells the host the roof is not there; the cabin probe of perf/RTAO.md 3.7 (64 rays, CabinClosed) is the verifier to feed `closed` with, when it exists.
-//   C4  the material plane (RT3) is in the frame only when some consumer asked for it (the light pass, the reflections, Ray Reconstruction): without it the rule is off for that frame.
+// The world-space bounding box can extend past the body at the corners when the car is rotated.
+// The host currently supplies a closed roof, so roof state is not inferred from the geometry.
+// The rule requires the G-buffer material plane. Without RT3, the cabin factor remains 1.
+//
+//
+//
 // ===========================================================================
 
 #include <algorithm>

@@ -18,16 +18,16 @@
 //   the HIT DATA (mcla_city_hit.v1.pack, built over the city pack in --out: hit_builder.h; the same game files):
 //   citypack_tool build-hit --game <folder> --out <folder> [--mods <xarchive_mods.rpf>] [--threads N] [--force] [--census] [--rows <table file>]...
 //                          builds the hit pack next to the city pack (--out is the city pack's folder); --census reads, parses and encodes everything and writes nothing (the golden counts
-//                          and the sizes); --rows adds a GB-F2 per-texture table file (applied to the materials by their texture keys)
-//                          the textures: where package H2's texture set is built in (citypack/texture_set.h), build-hit builds it first (the dictionaries of common, lod_0 and the 439 sectors:
-//                          mcla_city_tex.v1.pack beside the hit pack, its table in the hit file, the materials' pictures, keys and averages); --no-textures leaves it out
+// and the sizes); --rows adds a per-texture material table matched by texture key.
+// where to find the textures (citypack/texture_set.h). The build-hit command builds the texture set first from the dictionaries of common, lod_0 and the 439 sectors:
+// mcla_city_tex.v1.pack beside the hit pack and writes its texture table to the hit file. --no-textures skips the texture set.
 //                          --uv-step N (the texture coordinate step is never finer than 2^-N of a repeat; 0 = the full 16 bits), --ao-bits N, --tint-bits N (8 = lossless): hit_collect.h HitRules
 //                          --zstd N (zstd level of the hit file's corner streams and of the texture file's chains, 1..19, 0 = stored as they are; default 9: city_zstd.h)
 //   citypack_tool check-hit --game <folder> --out <folder> [--rows <table file>]... [--deep]
 //                          stat only: is the hit pack current? (exit 0 = yes); --deep also decodes every blob and compares it with the city pack (exit 0 = whole)
 //   citypack_tool info <hit pack file> [sector number | sector name --out <the city pack's folder>]
 //   citypack_tool check-tex --out <folder>                                 the texture file against the hit pack beside it: every picture read and unpacked (exit 0 = whole), timed
-//   citypack_tool tex-census --game <folder> [--threads N]                 the city texture set (CITY-RT M2 H2): read every dictionary (common.xtd, lod_0.xtd, the sectors' own), decode,
+//   citypack_tool tex-census --game <folder> [--threads N]                 the city texture set: read every dictionary (common.xtd, lod_0.xtd, the sectors' own), decode,
 //                                                                          dedupe, print the counts, the formats and the size at each class's cap; writes nothing
 //   citypack_tool tex-build  --game <folder> --out <folder> [--threads N]  the same, then the texture file mcla_city_tex.v1.pack (its hit table hash is 0: a development file; the
 //                                                                          hit data build writes the real one) and a read back of every texture

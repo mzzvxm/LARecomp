@@ -111,8 +111,8 @@ inline constexpr uint64_t kCarSelfReflConstantsOffset = sizeof(SharedConstants);
 // SharedConstants followed by ui_sharp::UiSharpConstants (Scene::FillVariantBlock).
 inline constexpr uint64_t kUiSharpConstantsOffset = sizeof(SharedConstants);
 
-// The headlight variant (headlight_rig.h, shaderpack/variants/headlight.h, shaders.h kHeadlightVariant and its alpha test twin) reads 1072 bytes (672 until
-// HL-PER-LAMP) at the same place when it is the draw's only feature, in the draws of the city's lit shaders that take it: headlight_rules::HeadlightConstants
+// The headlight variant (headlight_rig.h, shaderpack/variants/headlight.h) reads the 1072-byte HeadlightConstants block
+// at this offset when it is the draw's only feature.
 // (c38 to c104 of the block), uploaded after SharedConstants by Scene::FillVariantBlock. In a composed shader (with the G-buffer's stage) its block is at the place
 // shaderpack/variant_chain.h OffsetOf gives for the draw's feature set; this constant is for a draw with no other feature only.
 inline constexpr uint64_t kHeadlightConstantsOffset = sizeof(SharedConstants);

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced car occlusion's and sun ray's noise (car_rt_ao_cs.hlsl; NOISE-AUDIT, perf\NOISE-AUDIT.md).
+// MCLA GPU renderer -- the ray traced car occlusion's and sun ray's noise (car_rt_ao_cs.hlsl).
 //
 // The pixel's part of both is the blue noise tile (blue_noise.hlsli) in place of interleaved gradient noise, which is a lattice: the traced occlusion goes through the same blur and history as the
 // screen-space occlusion (ao_main_ps.hlsl takes min() of the two), so its error was the same diagonal lattice, and the sun ray's spread, which a still view without a temporal upscaler keeps at one

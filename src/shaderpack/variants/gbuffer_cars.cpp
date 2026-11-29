@@ -1,4 +1,4 @@
-// LARecomp shader pack builder -- the G-buffer's car, traffic and character families: the table, the transform (see gbuffer_cars.h). Package GB-G1.
+// LARecomp shader pack builder -- G-buffer variants for cars, traffic and characters (gbuffer_cars.h).
 
 #include "shaderpack/variants/gbuffer_cars.h"
 
@@ -19,10 +19,10 @@ namespace larecomp::shaderpack {
 
 using namespace textedit;
 
-// The census of perf/GB-G0.md, one row per lit pixel shader of the cars, the traffic and the characters of the retail translation (shaderpack/baseline/hlsl-rpf/cars and characters):
+// One row per lit pixel shader for cars, traffic and characters:
 // name, where the normal comes from and its slot, the albedo source (with the sampler, the gradient fetch, the colour constants; the paint's statement and register), the material, the family.
-// Generated from the numeric runs of the vertex shaders (h11-work/gb-g0-analysis/scripts/vsnorm_cars.py), the pixel shaders' declarations (census_ps.py) and, for the albedo, the Jacobians of the
-// colour constants (h11-work/gb-g1-notes/jac_batch.py: oC0.rgb is linear in each, per channel) and the paint registers (paint_final.py). The class of a shader is not here: it is the host's word.
+// The table records normal and albedo sources from vertex outputs, pixel shader declarations and the colour constants'
+// contributions to oC0.rgb. The host determines material class separately.
 const GBufferCarShader kGBufferCarShaders[] = {
     {"xCarPaintCustomizable__PS_CarPaint", GBufferCarNormal::kInterpolant, 2, GBufferCarAlbedo::kPaint, "", false, "", "r7.xyz = r7.xyz * r0.yyy + r3.yzx;", "float3(r7.z, r7.x, r7.y)", GBufferCarMaterial::kHost, "player/racer"},
     {"xCarPaintCustomizable__PS_HoodCarbonFiber", GBufferCarNormal::kInterpolant, 2, GBufferCarAlbedo::kConstant, "", false, "BaseColorC.xyz", "", "", GBufferCarMaterial::kHost, "player/racer"},
@@ -276,7 +276,7 @@ std::string GBufferCarsWriteText(const GBufferCarShader& row, const GBufferCarEd
   std::string text = "\n\toC1 = float2(0.0f, 0.0f);";
   if (planes >= 2) text += std::string(kGBufferAlbedoNoData);
   if (planes >= 3) text += "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);";
-  // The draw's material word (GB-F1, the host's per draw word: row 0 of the block, `y`); the xBumpSpec family's own smoothness replaces its smoothness byte.
+  // The draw's material word (the host's per draw word: row 0 of the block, `y`); the xBumpSpec family's own smoothness replaces its smoothness byte.
   const bool albedo = planes >= 2 && edits.found;
   if (albedo || planes >= 3) {
     text += "\n\tuint gbMat = g_GBufferMode.y;";
@@ -393,7 +393,7 @@ VariantTransformResult TransformGBufferCarsHlsl(const VariantShader& shader, std
     return fail(std::move(error));
   }
 
-  // 4. The derivative block (the fragment's world point and its two derivatives) at the top of main, before the game's alpha test: GB-D's text.
+  // 4. Insert the shared position-derivative block at the start of main, before alpha testing.
   if (UsesDerivative(*row)) {
     static constexpr Piece kLastDeclaration[] = {Lit("CubeMapData cubeMapData = (CubeMapData)0;")};
     if (!ReplaceOnce(text, kLastDeclaration, 0, 0, "the last declaration of main", [](std::string_view group) { return std::string(group) + GBufferDayDerivativeText(); }, &error)) {
@@ -432,9 +432,9 @@ VariantTransformResult TransformGBufferCarsHlsl(const VariantShader& shader, std
   return result;
 }
 
-// ---- the car stage's rows of the G-buffer's vertex stage (GB-G2) -------------------------------------------------------------------------------------------------------------
+// ---- the car stage's rows of the G-buffer's vertex stage -------------------------------------------------------------------------------------------------------------
 
-// Both statements were found by running the retail vertex shaders on made-up vertices (h11-work/gb-g2-notes/scripts: ped_vs_check.py of GB-G0 for the pedestrian, traffic_paint_vs*.py for the paint).
+// Both statements were checked against the retail vertex shaders with synthetic vertices.
 const GBufferCarVsShader kGBufferCarVsShaders[] = {
     // r0.xyz after this statement is the unit world normal the game lights the pedestrian with (the bone blend, then gWorld, normalised): cos 1.0 with N.C.W in the run; r0.x is written again on the next line
     {"xPed__VSPedDay", "xPed__PS", "r0.xyz = r5.xyz * r0.xxx;", "", "r0.xyz", false, "the pedestrian's world normal (the bone blended, gWorld rotated, normalised vector the game lights with)"},

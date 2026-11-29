@@ -1,4 +1,4 @@
-// The lamps' checks (CITY-RT M3 package G2b): no game files, no renderer, no archive.
+// The lamps' checks: no game files, no renderer, no archive.
 //   - the game's laws (the term, the reach, the cone, the key) held to the volumetric light's own (gpu/volumetrics_lamps.h, header only),
 //   - the on hours,
 //   - the table: build, the grid, every query against brute force (borders, negatives, huge and empty questions, a coarsened grid), the strongest lamps, a cell's emitter,

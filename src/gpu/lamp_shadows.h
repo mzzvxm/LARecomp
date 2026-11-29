@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the street lamps' shadows, second try: the PROVIDER of the shadow atlas that the deferred light pass reads (perf/LAMP-SHADOWS-2.md, package LAMP-SHADOWS-4)
+// MCLA GPU renderer -- the street lamp shadow provider for the deferred light pass
 // ===========================================================================
 // WHAT IT IS. A ShadowProvider (shadow_provider.h) of the one shadow atlas (shadow_atlas.h): it asks for two pools of tiles (a lamp's LIVE tile and its STATIC twin, sticky: a tile stays with a lamp),
 // picks the lamps that get them (lamp_shadows_rules.h Picker: the nearest N by what a lamp adds to the view, N = the LIGHT SHADOWS level's row), plans what each lamp's passes draw from the casters the
@@ -15,8 +15,8 @@
 //   Commit     the trigger, after the passes were recorded: what the static layers hold now, the published frame (Frame()), the lights (AppendPassLights).
 //
 // WHERE THE LAMPS COME FROM. The game's per-frame list (vol_lamp_list.h; the guest hook MCLAVolLampList runs while this or the volume wants it: SetWantedBy). By day the list is empty and the
-// provider costs the settings' reads and one lock. With no list at all (the hook is not in this build, a toolkit scene) the lamps may be handed over by SetTableLamps (the static lamp table's
-// selection of the frame, CITY-RT G2b: lamp_shadows_rules.h FromTableLamp). LocalShadow does not call it yet (CHECK: the main session wires it when the city pack's lamp table is on main).
+// provider costs the settings' reads and one lock. If the game list is unavailable, SetTableLamps can provide
+// the static lamp selection (lamp_shadows_rules.h FromTableLamp).
 //
 // THE SETTINGS (settings_gpu.h, debug only; the row comes after the owner has seen the pictures): mcla_gpu_lamp_shadows (0 off, the default; 1 on: the level of LIGHT SHADOWS decides how many lamps, a
 // level of off means none), mcla_gpu_lamp_shadows_mode (0 subtract: the game's grid lights the lamps and the pass takes the shadowed share away, the default; 1 own: the lamps are the pass's, the grid

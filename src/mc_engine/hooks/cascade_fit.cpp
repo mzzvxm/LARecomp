@@ -158,8 +158,8 @@ void Patch_CascadeConeReady(PPCRegister& r1, PPCRegister& r29, PPCRegister& r31)
   WriteDirection(base, state.basis + 32, basis.sun);
 }
 
-// CHECK: confirm the viewport, tile matrix and collector planes use the same
-// box on guest codegen, and that the snap stays on the host atlas's texels.
+//
+//
 void Patch_CascadeBox(PPCRegister& f6, PPCRegister& f7, PPCRegister& f8,
                       PPCRegister& f9, PPCRegister& f10, PPCRegister& f11) {
   if (!(state.box.half > 0.0)) return;

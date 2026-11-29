@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the city texture set and the texture file (CITY-RT M2 package H2)
+// LARecomp city pack -- the city texture set and the texture file
 // ===========================================================================
 // What H2 builds, on the player's PC, from the player's own game files (never shipped, never committed): every texture the city's shaders can name, once each.
 //
@@ -8,15 +8,15 @@
 //             files measured (xtd_reader.h): every texture is 2D, tiled, 8in16 swapped, DXT1 or DXT4/5.
 //   PICTURES  a picture is one set of decoded levels (the blocks, the size, the format, the level count, the gamma bit): 8,342 of them. The same picture is in the dictionaries of several
 //             sectors, and in most of them its guest bytes differ (the padding of the tiles is whatever the game's packer left there), so the guest KEY (XXH3 of the base level's storage, the
-//             number GB-F2's rows and the texture dumps name a texture by) is per ENTRY: 14,946 distinct keys name 8,342 pictures. A picture is stored once (232 MB at full detail instead of
-//             264 MB); every entry keeps its own key (ResolvedTexture::key: H1 puts it in the material record so that a GB-F2 row for a texture applies to the hits on it as to the pixels).
+//             key used by per-texture material rows and texture dumps) is per entry: 14,946 distinct keys name 8,342 pictures. A picture is stored once (232 MB at full detail instead of
+//             264 MB). Each entry's ResolvedTexture::key goes into its material record so the same per-texture row applies to raster pixels and ray hits.
 //   TABLE     the pictures in the order of first appearance (common, lod_0, then the sectors in the city table's order, each in its dictionary's order): the HitTexture table that goes in
 //             the hit file (H1 writes it; city_hit_format.h), with data_offset and data_size set for the texture file; HitTexture::key is the key of the picture's first entry. The order does
 //             not depend on the number of threads.
 //   FILE      mcla_city_tex.v1.pack: TexHeader, then each picture's levels, the stored mip chain (the full size first, each level tightly packed, BC1 / BC2 / BC3 blocks) on 16 bytes. FULL
 //             detail, whatever the graphics class: the class's cap (city_hit_format.h HitBudget::texture_cap_px) is applied when a texture is made resident, from the first mip it keeps
-//             (texture_residency.h), reading only the levels it needs from the file. The owner's answer of 2026-11-21: 200 to 300 MB on disk for the hit data pack is fine.
-//   ZSTD      (CITY-HIT-SIZE, kTextureRulesVersion 2) a picture's chain is stored as ONE zstd frame of its levels split into BC planes (city_zstd.h) when that is smaller than the chain
+//             (texture_residency.h), reading only the levels it needs from the file.
+//   ZSTD      (kTextureRulesVersion 2) a picture's chain is stored as ONE zstd frame of its levels split into BC planes (city_zstd.h) when that is smaller than the chain
 //             (HitTexture::stored_size says how many bytes the picture takes in the file; TexHeader::flags has kTexFlagZstd): the retail set's 244 MB is 138 MB at the default level 6, and a picture
 //             is still read on its own. The reader unpacks the whole chain (a chain is 29 KB on average) and keeps the levels a class's cap wants. The table, the keys, the data_size
 //             (the CHAIN's size) and every consumer's view are the same as without it; only data_offset and the file's size differ.

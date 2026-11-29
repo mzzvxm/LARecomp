@@ -333,7 +333,7 @@ void CheckHelper() {
   Check(Contains(helper, "float radius = lampRadius * 0.5 * (lenU + lenV) * (s.z - blockerSum / blockers) / max(scaleA - s.z, 1.0e-6);") &&
             Contains(helper, "radius = clamp(radius, kHlPcfMinRadius, kHlPcfMaxRadius);"),
         "the kernel's half width is the lamp's disc through the average blocker, held to its range");
-  // THE TWO SETTINGS and the wide footprint (HSQ-PCSS): the block's header y is the lamp's radius (0: the default), z the gathers a side (0: 2); 3 and 4 take HeadlightShadowWide, whose arithmetic is
+  // THE TWO SETTINGS and the wide footprint: the block's header y is the lamp's radius (0: the default), z the gathers a side (0: 2); 3 and 4 take HeadlightShadowWide, whose arithmetic is
   // light_shadow_filter.h ViewLit's for any footprint (the twin and the deferred pass's copy are held to each other bit for bit in shadow_atlas_test.cpp; this text is held to them by what follows).
   Check(Contains(helper, "float lampRadius = g_HlHeader.y > 0.0 ? g_HlHeader.y : kHlLampRadius;") && Contains(helper, "int gathers = clamp(int(g_HlHeader.z + 0.5), 2, 4);") &&
             sf::kMinGathers == 2 && sf::kMaxGathers == 4,
@@ -369,7 +369,7 @@ void CheckHelper() {
   // The shadow hook's number of views and taps, the light count, the loop bound.
   Check(Contains(helper, "min(uint(g_HlHeader.x + 0.5), 4u)") && hr::kMaxLights == 4, "the helper takes at most four lights, as the rules do");
   Check(Contains(helper, "view * 6u + 5u") && sizeof(larecomp::gpu::LocalShadowView) == 96, "a shadow view is six registers (96 bytes) in the block");
-  // A light is a car's and has up to two views, one for each lamp: its share is the mean of the views it has (HL-PER-LAMP).
+  // A light is a car's and has up to two views, one for each lamp: its share is the mean of the views it has.
   Check(Contains(helper, "uint4 shadowOfB = g_HlShadowOfB;") && Contains(helper, "uint viewA = shadowOf[i];") && Contains(helper, "uint viewB = shadowOfB[i];"),
         "a light's two views are read from the two tables");
   Check(Count(helper, "HeadlightShadow(view") == 2 && Contains(helper, "seen += HeadlightShadow(viewA, world, normal);") && Contains(helper, "seen += HeadlightShadow(viewB, world, normal);") &&

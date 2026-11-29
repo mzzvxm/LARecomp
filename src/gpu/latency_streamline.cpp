@@ -27,11 +27,11 @@ namespace mcla::gpu::latency {
 
 namespace {
 
-// A call into Streamline that took long is said (at most one line a second). In run next6-vk-dlssg the
-// game and its present stopped for the 8 s of a DLSS feature's creation on Vulkan, and the logs do not
-// say what the render thread was waiting in; this says whether one of the latency calls was it.
-// CHECK: that a Vulkan start with DLSS frame generation saved, played through the feature's creation
-// (about 8 s into the first scene), has no stall; if it has, whether this line names a call.
+// Log slow Streamline latency calls, at most once per second. The log identifies the call
+// when the render thread stalls waiting for Streamline.
+//
+//
+//
 class SlowCall {
  public:
   explicit SlowCall(const char* name) : name_(name), start_(std::chrono::steady_clock::now()) {}

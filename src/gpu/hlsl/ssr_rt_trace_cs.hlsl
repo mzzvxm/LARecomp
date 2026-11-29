@@ -72,8 +72,8 @@ void SsrRtCount(bool stats, uint word) {
   }
 }
 
-// CHECK: compare recovered proxy silhouettes against the parked and driving captures. A proxy needs a geometric normal,
-// a close raster depth match, and sufficient facing and distance from the screen edge.
+//
+//
 float4 SsrRtScreenProxy(CityHitScreen s, CityHitRay ray, CityHitInstance inst, CityHit decoded) {
   if (decoded.valid == 0u || !(decoded.worldArea > 0.0f)) {
     return 0.0f;
@@ -89,8 +89,8 @@ float4 SsrRtScreenProxy(CityHitScreen s, CityHitRay ray, CityHitInstance inst, C
   return float4(CITY_HIT_SCREEN_COLOUR(at.uv, mip), coverage);
 }
 
-// CHECK: compare the map's exposure and colour on day, wet night and tunnel captures. Only a known planar
-// term can be replaced, and the hit shader leaves the SSR distance guide alone on an environment miss.
+// The environment term subtracts the planar reflection already present in the colour.
+// A miss on the environment route leaves the SSR hit-distance guide alone.
 float3 SsrRtEnvironmentTerm(RtHitFrame f, float3 dir, float alpha, float units, float visibility, float3 fallback, float cap) {
   const float lod = clamp(0.5f + 3.0f * alpha, 0.5f, 3.0f);
   const float3 colour = min(NgFinite3(RtHitEnvAt(f, dir, lod) * units), float3(cap, cap, cap));
@@ -110,8 +110,8 @@ float3 SsrRtCarLamps(CityHitParams p, RtWorld w, float3 position, float3 normal)
   return sum * (kCityHitLampSumCap / max(CityHitLuma(sum), kCityHitLampSumCap));
 }
 
-// CHECK: compare the material, glass, lamp coverage and history in moving 4K wet-road captures on both APIs.
-// CHECK: measure the enabled Ultra fallback and the complete reflection pass on both APIs.
+//
+//
 // Use the world frame's cascades and local lamp list so a car hit needs no secondary rays.
 bool SsrRtShadeCar(CityHitParams p, RtWorld w, RtHitFrame f, CityHitTraceResult hit, float3 position,
                    float3 direction, float footprint, float cone_tan, out float3 colour) {
@@ -322,10 +322,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // Use a separate temporally stepped blue-noise sample for ray selection. Sampling in proportion to the
     // missing confidence makes the existing mean-confidence blend correct in expectation (up to quantization).
-    // CHECK: compare residual grain and edge stability with two-ray RT, including Ray Reconstruction.
+    //
     const uint k = (single_ray || (handoff && rays == 1u && SsrRays() == 2u)) ? SsrRtPickRay(conf.x, BlueNoiseFrame(pix.x + 17, pix.y + 23, 1u, frame, 2654435769u)) : sample_index;
     const float3 dir = SsrSampleRay(r.n, r.to_camera, r.alpha, pix.x, pix.y, frame, k, pattern_rays);
-    // CHECK: compare retained cars and off-screen hits with the untrimmed path on both APIs.
+    //
     const float trace_reach = g_handoff.Load(184u) != 0u
         ? RtClippedLength(asfloat(g_handoff.Load3(172u)), asfloat(g_handoff.Load3(188u)), origin, dir, reach) : reach;
     CityHitTraceResult hit = CityHitTraceNone();

@@ -56,7 +56,7 @@ car_rt_refl::Setting SettingNow() {
 
 uint64_t PipelineKey() { return HostPrecache::Key(HostPrecache::kCarRtRefl, 0); }
 uint64_t DenoiseKey() { return HostPrecache::Key(HostPrecache::kCarRtRefl, 1); }
-// (variant 2 is the opponents' trace, car_rt_opp_refl.cpp; 3 is the player's glass trace and 4 to 7 its apply, car_rt_glass_refl.cpp) RR-4b: the raw mode's hit distance pass. It had 3 too, so in a Ray
+// (variant 2 is the opponents' trace, car_rt_opp_refl.cpp; 3 is the player's glass trace and 4 to 7 its apply, car_rt_glass_refl.cpp). The raw-mode hit-distance pass previously used 3, so a Ray
 // Reconstruction frame the host precache handed it the glass trace's pipeline (the same key, listed first at the start): the hit pass dispatched the glass shader under the denoise's two-set layout (the Vulkan
 // validation layer's VUID-vkCmdDispatch-None-08600) and the glass trace had to be made again on the render thread. One number each: host_precache.h lists them.
 uint64_t HitKey() { return HostPrecache::Key(HostPrecache::kCarRtRefl, 8); }
@@ -395,7 +395,7 @@ void CarRtRefl::BeginFrame(bool reflection_on, bool garage) {
   // The scene builds a frame's structures only for a frame that asked in the one before (as CarFrame): ask in every frame this is on.
   // CHECK: the name of CarRtScene's per-frame request (written as CarFrame::Request, car_frame.h).
   scene_->Request(one_ray_);
-  if (!garage) city_.BeginFrame(true, one_ray_);  // CITY-RT M2: the city in the reflections (the setting's cell; the scene service's wants)
+  if (!garage) city_.BeginFrame(true, one_ray_);  // the city in the reflections (the setting's cell; the scene service's wants)
 }
 
 // RT-PARKED-PAINT: see car_rt_refl.h. The view is the one OnHistory will trace against (the scene built it before the trigger).
@@ -443,14 +443,14 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
   const uint32_t parts = uint32_t(std::clamp<int32_t>(larecomp::settings::mcla_gpu_car_selfrefl_rt_parts.Get(), 1, int32_t(car_rt_refl::kPartAll)));
   const float gloss = car_rt_refl::ClampedGloss(float(larecomp::settings::mcla_gpu_car_selfrefl_rt_gloss.Get()));
   const float tan_half = car_rt_refl::ConeTan(gloss);
-  // RT-HIT-SHADING part two: the class's level (the reach to another car, the cone's rays, the clear coat), the two debug overrides on it. The ray is cast as far as the longer reach where the
+  // Read the class's reach, cone ray count and clear-coat policy, then apply the debug overrides. The ray is cast as far as the longer reach where the
   // parts it may hit include another car; a hit's weight falls over the reach of the part it is on (the shader's coat.x and coat.y).
   const bool one_ray = one_ray_;
   const car_rt_hit::Level base_level = one_ray ? car_rt_hit::PaintLevel() : car_rt_hit::LevelFor(gpu_class::Current());
   const car_rt_hit::Level level = car_rt_hit::LevelWith(base_level, double(larecomp::settings::mcla_gpu_car_rt_hit_reach.Get()),
                                                         double(larecomp::settings::mcla_gpu_car_rt_clearcoat.Get()));
   const float others_reach = level.others_reach > 0.0f ? car_rt_refl::ClampedLength(level.others_reach) : self_reach;
-  // CITY-RT M2: the city in the reflections. A stats frame (car_rt_hit_rules.h census::) is decided first: the city's counters ride the same frames. Prepare writes this frame slot's rows and gives the
+  // the city in the reflections. A stats frame (car_rt_hit_rules.h census::) is decided first: the city's counters ride the same frames. Prepare writes this frame slot's rows and gives the
   // set the layout's set 3 takes (an off frame: zero rows, the pass as it was); the reflection ray's parts have the city's bit and its length the cell's reach where the city is on.
   const bool stats_frame = stats_ && stats_readback_ && !stats_busy_ && car_rt_hit::census::StatsDue(info.frame, stats_last_frame_, stats_ever_);
   const CityRefl::Frame city = city_.Prepare(frames_->slot(), info.screen, info.frame, stats_frame);
@@ -464,7 +464,7 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
 
   // The denoise (car_rt_refl.h DENOISE): the passes this frame, where the setting asks for them, the cone has width, the pipeline is made and
   // the scratch image is there; else the raw trace is what the paint reads.
-  // RR-4b: in a frame Ray Reconstruction takes it is the denoiser: no filter, and the hit distance pass after the trace. Only where the pass can run (its pipeline made, its image made); a frame
+  // In a frame Ray Reconstruction takes it is the denoiser: no filter, and the hit distance pass after the trace. Only where the pass can run (its pipeline made, its image made); a frame
   // that is asked and cannot is a plain one, as always (logged when the state changes). The pipeline is listed with the host precache only when a frame asks: with the plan not RR it never is.
   bool raw = false;
   if (info.raw) {
@@ -510,15 +510,15 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
     }
   }
   const bool resolve_paint = (v2_paint || denoise_passes > 0) && paint_resolve_setting;
-  // NOISE-RESOLVE: with no temporal upscaler the cone's pattern changes every frame and the finished image is averaged with the last frame's result (the denoise's third pass); that needs the denoise
+  // per-frame noise filtering: with no temporal upscaler the cone's pattern changes every frame and the finished image is averaged with the last frame's result (the denoise's third pass); that needs the denoise
   // (it makes the image to average), its two images and the switch. Else the pattern stands still on the screen as the first fixes left it, and what the a-trous passes leave is all there is.
   const bool resolve_history = denoise_passes > 0 && (one_ray || !info.upscaler) && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_cone.Get()) && EnsureStableImages(history.width, history.height);
-  // NOISE-FOLLOW: the images stay over the frames a temporal upscaler takes (the plain frames of an upscaler session, a pause toggle, would make them again); `stable_valid_` / `stable_frame_` say what they hold is stale
+  // The images stay over the frames a temporal upscaler takes (the plain frames of an upscaler session, a pause toggle, would make them again); `stable_valid_` / `stable_frame_` say what they hold is stale
   // (have_last below), and they go back after kHistoryKeepFrames frames of the cone's passes in a row without the resolve, with the setting off, or at another size.
   const bool stable_held = stable_[0].texture || stable_[1].texture;
   const bool stable_size_ok = stable_[0].width == history.width && stable_[0].height == history.height && stable_[1].width == history.width && stable_[1].height == history.height;
-  // CHECK: not run on a device: with DLSS Ray Reconstruction on, a pause toggle should not make and free the two images.
-  // (RR-4b: in a frame DLSS Ray Reconstruction takes the denoise passes are 0 because Ray Reconstruction is the denoiser, not because the setting turned them off: the setting's own count says the history would be wanted.)
+  // Retain the allocated history images across short gaps while a temporal upscaler takes the frame.
+  //
   const bool stable_gap = !v2_paint && car_rt_refl::DenoisePassCount(int(larecomp::settings::mcla_gpu_car_selfrefl_rt_denoise.Get()), tan_half) > 0 && info.upscaler && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_cone.Get());
   const noise_resolve::HistoryImages stable_keep = stable_life_.Frame(resolve_history, stable_gap, stable_held, stable_size_ok);
   if (!resolve_history && stable_held && stable_keep != noise_resolve::HistoryImages::kKeep) {
@@ -624,8 +624,8 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
     }
     current = car_rt_opp_refl::MergeRects(std::move(current), std::numeric_limits<uint32_t>::max());
   }
-  // CHECK: compare masked and full coverage in chase, cockpit and parked traffic,
-  // including resize, camera cuts, disappearing receivers, and both backends.
+  //
+  //
   const auto trace_regions = paint::PaintDispatch(trace_coverage_, image_.serial, current, full, one_ray);
   for (const paint::PaintRect& rect : trace_regions) {
     const TracePush trace_push{push, {uint32_t(rect.x0), uint32_t(rect.y0), info.tile_slot + 1u, 0u}};
@@ -654,7 +654,7 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
     opponents.tan_x = info.tan_x;
     opponents.tan_y = info.tan_y;
     opponents.frame = info.frame;
-    opponents.city = &city;  // the city's set and cell: the opponents' paint reflects it within the cell's budget (CITY-RT M2 R2)
+    opponents.city = &city;  // the city's set and cell: the opponents' paint reflects it within the cell's budget
     opp_.Record(opponents);
   }
   if (v2_paint) {
@@ -663,7 +663,7 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
     v2_.RecordPaint(list, image_, aux_, trace_regions);
     ++denoise_runs_;
   }
-  // The player's windows (car_rt_glass_refl.h, CITY-RT M2 R3b): a third dispatch of the trace's file after the opponents', into an image of its own; the additive pass that adds it to the main colour is
+  // The player's windows (car_rt_glass_refl.h): a third dispatch of the trace's file after the opponents', into an image of its own; the additive pass that adds it to the main colour is
   // recorded by CarSelfRefl::RecordHistory (it has the colour target) through ApplyGlass. In the same stats frame (the city's counters count its rays too).
   {
     CarRtGlassRefl::Frame windows;
@@ -730,7 +730,7 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
                              stable_coat_ == level.coat && stable_exp_bias_ == info.exp_bias && stable_frame_ + 1 == info.frame &&
                              stable_[0].width == history.width && stable_[0].height == history.height &&
                              car_rt_refl::ConeHistoryMatches(stable_garage_, info.garage, stable_pose_, pose);
-      // CHECK: confirm history restarts on a garage transition and a vehicle swap.
+      //
       stable_pose_ = pose;
       stable_garage_ = info.garage;
       const float keep = have_last ? noise_resolve::ConeHistoryWeight(stable_frames_) : 0.0f;

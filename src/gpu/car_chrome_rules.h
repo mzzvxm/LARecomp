@@ -22,7 +22,7 @@
 // window opens 14 mm behind a vehicle pixel at 6.7 m (the paint's: 37 mm) and closes at a thickness of 12 cm (the paint's: 30 cm).
 // How sure that is: on the car dump of an R34 seen from 6.7 m (4K and 1080p, with 3 to 8 mm of noise in the history's depth and its
 // half float storage) the probes found 73 to 94 percent of the hits a ray cast against the real triangles finds, and none that is not there
-// (ports/scratch/carchrome, not committed: it needs the dump). car_chrome_rules_test.cpp checks the same on synthetic parts: a tube under
+// car_chrome_rules_test.cpp checks the same rules on synthetic parts: a tube under
 // a lip, a tube in the open, and a plane of every slope.
 //
 // THE RAY TRACED IMAGE (src/gpu/car_rt_refl.h): where the frame has it (constants g_CarReflC.w bit 0) the shader reads

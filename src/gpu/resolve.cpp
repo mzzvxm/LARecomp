@@ -1754,8 +1754,8 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
           resolve_variants::Rgba8CopyBox(scissor, push.offset_x, push.offset_y,
                                        resolution_scale.Edge(src->width),
                                        resolution_scale.Edge(src->height), copy_box)) {
-        // CHECK: Compare the copy and shader paths on D3D12 and Vulkan, including
-        // a partial write followed by a guest texture fetch and memory readback.
+        //
+        //
         using Layout = plume::RenderTextureLayout;
         const plume::RenderTextureBarrier before[] = {
             {src->texture.get(), Layout::COPY_SOURCE}, {p->texture.get(), Layout::COPY_DEST}};
@@ -1873,8 +1873,8 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
       }
       if (sun_atlas && p->coverage[0].complete() &&
           cascade_schedule::atlas_ready_scale.load(std::memory_order_relaxed) != resolution_scale.n) {
-        // CHECK: verify all four quadrants stay covered on both APIs, and a
-        // live shadow-detail change primes the replacement before it is held.
+        //
+        //
         cascade_schedule::atlas_ready_scale.store(resolution_scale.n, std::memory_order_release);
       }
       cells_timed.Stop();

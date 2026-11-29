@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city texture set on the GPU: the rules and the maths that need no renderer (CITY-RT M2 package H2, finished for M1c)
+// Device-independent rules for the city texture set.
 // ===========================================================================
 // city_texture_set.h makes the textures of the city's hit data resident (the texture file the hit file's builder writes, citypack/texture_set.h), reading them on a worker thread, creating
 // them as BC1 / BC2 / BC3 (RGBA8 for the few raw ones) textures, copying their levels through the upload ring and giving each a bindless slot that the texture table (t9) names. What

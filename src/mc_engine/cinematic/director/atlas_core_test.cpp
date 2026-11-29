@@ -52,7 +52,7 @@ struct Buf {
     }
 };
 
-// The same tiny rail network ports\scripts\atlas_game.py synth_railnet builds: root, two rails (CV 0..3 and 3..6, a join at CV 3), one road.
+// Synthetic rail network with a root, two rails (CV 0 through 3 and 3 through 6, joined at CV 3) and one road.
 std::vector<uint8_t> SynthRailnet() {
     Buf b(0x1000);
     b.W32(0x2C, kP + 0x300);
@@ -550,7 +550,7 @@ void TestFiles() {
     w2.cars = {{0, "vp_a", "player"}};
     Check(CarsJson(w2).find("\"class\":\"player\"") != std::string::npos, "files: cars.json");
     Check(MetaJson(w).find("\"hash\":\"") != std::string::npos && MetaJson(w).find("\"rails\":2") != std::string::npos, "files: meta.json");
-    // ports\scripts\atlas.py computes the same hash for the same world (atlas.py content_hash on the synthetic railnet + lights): one city, one folder name
+    // The synthetic rail network and lights produce a stable content hash for the atlas directory.
     Check(ContentHash(w) == "53449146e329", "files: the content hash equals atlas.py's for the same world (53449146e329)");
     std::string s;
     AppendJsonString("a\"b\\c\n\x01", &s);

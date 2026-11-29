@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the night stage's ALBEDO RECIPES: the lit shaders whose surface colour is not a DiffuseSampler texel (package GB-H2-COVER)
+// Albedo recipes for lit night shaders whose surface colour does not come directly from a DiffuseSampler texel.
 // ===========================================================================
 // gbuffer_albedo.h finds the albedo as the shader's own `DiffuseSampler` fetch at the texel's centre. Sixteen of the 58 shaders the forward headlight stage edits have none: the road and the
 // tunnel road (a grey texel, a decal and a grime layer), the terrain and the grass (three diffuse layers weighted by a channel map), the tinted grime, grime decal and grime metal (a tint
 // constant lerped to the grime texel), the tinted prop (a constant), the traffic car's body (no surface colour at all), and the neon and lamp glass tints. A pixel of such a shader got the "no
 // data" code in RT2, so the deferred light pass (which skips RT2 = 0) could not light it: the headlights of the light pass lit walls and cars but not the road, the terrain, the grass, the
-// tints or the traffic's body (GB-H2-ANALYSE of 2026-11-22: 89 to 97 per cent of the `forward only` lit pixels are the road). This file is the table that gives them an albedo.
+// tints or the traffic body. This table supplies their albedo.
 //
 // A RECIPE says, for one shader by name, where in the translated text the surface colour is and what it is (the retail text, found by hand and CHECKED NUMERICALLY, below):
 //   kBefore / kAfter  the statement `anchor` (one line at the top level of main, found exactly once) is the place: the stage inserts `float3 gbAlbedo = <expression>;` right before / after it
@@ -17,7 +17,7 @@
 // found once (a game or translator that is not the retail one) makes the variant NOT BUILD for that shader (the transform fails, like every anchor of the stages: the renderer keeps the game's
 // shader), it never writes a wrong albedo quietly.
 //
-// THE CHECK. h11-work/gb-h2-notes/albedo_check.py runs each shader of the retail translation in the numeric interpreter of the GB-G0 analysis on 12 random inputs and constant sets (grime and
+// Evaluate the translated shaders over synthetic inputs and constant sets (grime and
 // decal branches both ways), reads the expression at its anchor and compares it with the game's own colour: oC0 = (sum of the lights + ambient) * albedo * F + specular, so d oC0.k / d ambient.k
 // = albedo.k * F with F a scalar, and the cross terms vanish. All 11 rows below give the same F in the three channels and no cross term (cover/table_rows.py writes the rows file from this
 // table, so what is checked is what the stage uses). The interior shaders (the interior light model picks the ambient with a flag) are checked by the vertex colour that joins their light sum
@@ -25,7 +25,7 @@
 //
 // WHAT STAYS WITHOUT ONE (kGBufferNightHeadlightExempt): the lit weight of an EMISSIVE class is 0 (gbuffer_material.h), the light pass never lights an emissive surface (RT2.a = 0), so an albedo
 // there would change nothing: the neon and the lamp glass tints (5 shaders) keep the "no data" code, and a headlight no longer lights a neon tube or a lamp lens, which the forward stage did by
-// accident of adding the sum of the lights to their colour. The plain neon and the store sign (xCityNeon, xCityStoreSign: GB-H2-REVIEW) do have a diffuse texel, but their class is emissive too, so
+// accident of adding light to their colour. The plain neon and the store sign (xCityNeon and xCityStoreSign) have a diffuse texel but their class is emissive, so
 // their weight is 0 and the pass skips them just the same: they are on the list with the tints (8 shaders), not among the covered ones, and carry no occlusion row. The tangent space bump decal
 // (xCityTintBumpDecal) has no world normal in its text, so it has no stage at all (kGBufferNightSkipTangent).
 // ===========================================================================
@@ -122,18 +122,18 @@ inline const NightHeadlightExempt* FindGBufferNightHeadlightExempt(std::string_v
 // ---- the baked occlusion (RT2.a) -------------------------------------------------------------------------------------------------------------------------------------------
 // The game's lit shaders multiply the SUM of their lights (the grid's four lamps, the dynamic slots, the ambient, and the headlights the forward stage adds) by the baked occlusion the city's meshes
 // carry in the alpha of the vertex colour COLOR1 (`iColor1.w`; the windows by its square). The deferred light pass has no plane for it, so its light was brighter than the same light through the
-// forward stage by 1 / occlusion: GB-H2's A/B measured pass over forward at 2.1 to 2.2 on the walls, larger where the picture is darker (the occlusion is smallest there). RT2.a, the lit weight,
+// forward stage by the inverse of occlusion. RT2.a stores the effective lit weight,
 // is the draw's weight "how much the deferred lights add", so it carries the shader's occlusion too: lit weight x saturate(occlusion), and the pass multiplies it in as it does the weight
-// (hlsl/local_light.hlsli LpPixelLight: `lit`). Measured on the retail text, h11-work/gb-h2-notes/cover/fwd_factors.py (the numeric interpreter: d [the ambient's term] / d [the input scaled by 1.25]
-// is 1.25 for iColor1.w in the 48 shaders below with power 1 and 1.5625 in the 4 windows with power 2, and 1 for every other input of the vertex stage's colours that is not the weight of a grime or
-// decal layer). The shaders that have no row do not have the factor (the LOD and foliage materials, the props' metal and default, the ocean, the emissive tints, the traffic body) or were not clean
-// in the measurement (the interior twins of the grime and decal families, whose ambient is picked with a flag), or write no albedo anyway (the interior twins of the road, the tunnel road,
-// the grime metal and the bump spec tints): they keep the draw's weight alone, exactly as before.
-// CHECK (GB-H2-FOLLOW, no row added): six interior twins have an albedo and no occlusion row: xCityBumpSpec, xCityGrime, xCityGrimeDecal, xCityGroundGrime, xCityGroundGrimeDecal and
-// xCityGroundDecalGrime, all __PSMultiLightInterior. The review's probe (perf/scripts/gb_h2_review_probes/perseed.py: scale iColor1.w by 1.25, read the ambient term) gives exactly 1.25 on 6 of 6 seeds
-// for all six, so a row of power 1 would be as exact for their ambient as the 48 above. What stops it: these shaders weigh each lamp group by its own channel of iColor1 (not one factor over the
-// whole sum), and pick the ambient by a draw level constant test (ShaderGlobals.z against a literal), and with that test one way a lamp colour term scales by iColor1.w with it (1.25) and the other
-// way it does not scale at all (1.0, 3 of 5 seeds for xCityGrime and xCityGrimeDecal). The forward headlight stage never edited an interior twin, so there is no forward picture to match. A row would
+// (hlsl/local_light.hlsli LpPixelLight, lit). Scaling iColor1.w by 1.25 scales the occlusion term by 1.25 in the 48 power-one shaders
+// and by 1.5625 in the four windows with power two.
+// Shaders without a row either lack the factor (including LOD and foliage, some props, the ocean, emissive tints and traffic bodies), use different interior lighting,
+// or supply no albedo. These shaders keep the draw's weight alone.
+//
+// Six interior shaders have albedo and no occlusion row: xCityBumpSpec, xCityGrime, xCityGrimeDecal, xCityGroundGrime, xCityGroundGrimeDecal and
+// xCityGroundDecalGrime, all __PSMultiLightInterior. Their ambient term scales linearly with iColor1.w.
+// Their lamp terms use separate iColor1 channels rather than applying one factor to the
+// whole sum. A test of ShaderGlobals.z controls which terms are used and whether lamp colour also scales with iColor1.w.
+// The forward headlight stage did not edit those shaders. An occlusion row would
 // darken the headlight on these walls by the baked occlusion exactly when the game's own lamps are darkened by it, and wrongly (too dark) when the test runs the other way; no row leaves the light
 // undarkened (brighter than a lamp beside it where the test runs the first way). Decide by the picture: a garage or tunnel wall in the beam (these shaders are the grime and decal layers of such
 // walls), pass against the lamp-lit wall beside it, before adding `{"<name>", 1}` rows (and bump gbuffer.h's kGBufferVariantVersion: the tables' text is in the fingerprint anyway).
@@ -208,7 +208,7 @@ inline constexpr std::string_view kNightOcclusionDeclaration = "in centroid floa
 // The road and the tunnel road do not output their lit colour as it is: `oC0 = lerp(lit, ReflectionSampler texel, w)` with `w = (puddle mask ...) * gReflectionParams.y` (`r5.w = r5.z *
 // gReflectionParams.y;`, a register nothing writes again), so every light of the sum, the forward headlight included, keeps only `1 - w` of itself: 0.095 of the reflection on a dry road, and up
 // to the whole of it on a puddle in rain (VS c43.y 0.095 dry, 1.19 in rain: ssr_rules.h). The deferred pass has no plane for it, so it was brighter than the same light through the forward stage
-// by 1 / (1 - w) on the road in the wet (GB-H2-REVIEW: the numeric interpreter's jacobian of the ambient term, with the reflection strength 0 and 0.5, is 1 - r5.w exactly on 5 seeds, both shaders: perf/scripts/gb_h2_review_probes/wet2.py).
+// by 1 / (1 - w) on the wet road because the reflection reduces the baked ambient component by 1 - w.
 // The stage captures the weight right after its statement and the lit weight (RT2.a) takes `saturate(1 - w)` like the occlusion. The other shaders that read a reflection add it
 // (`oC0 = lit + reflection * k`: the sidewalk, the river road, the garage floor, the windows, the pond and the glass) and leave the lit colour as it is, so they have no row.
 struct NightMixRow {
@@ -266,9 +266,9 @@ inline NightMixCapture AnalyseGBufferNightMixRow(std::string_view hlsl, const Ni
   return out;
 }
 
-// THE TABLES' TEXT, for the variant's fingerprint (gbuffer.cpp: MakeGBufferVariantFromText adds it to the helper's): the pack's stamp keeps the fingerprint (variant_pack.cpp `variants_gbuffer_input`),
-// so an edit of a row, of a number or of an expression above makes the pack stale by itself, whether or not anyone remembers to bump the versions (kGBufferNightAlbedoVersion and gbuffer.h's
-// kGBufferVariantVersion stay the record of what changed; this was the only thing that said a table had changed, by hand: GB-H2-REVIEW).
+// MakeGBufferVariantFromText uses this text in the shader variant fingerprint, stored in the pack stamp as variants_gbuffer_input.
+// Changing the table's contents invalidates the pack even if the version numbers stay the same.
+// kGBufferVariantVersion records the format changes.
 inline std::string NightTablesFingerprintText() {
   std::string out = "night albedo tables, version " + std::to_string(kGBufferNightAlbedoVersion) + "\n";
   for (const NightAlbedoRow& row : kGBufferNightAlbedoRows) {

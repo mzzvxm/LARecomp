@@ -1,6 +1,6 @@
 #pragma once
-// Written by merge-tools/wpl/cvar_convert.py from LARecomp's REXCVAR_DEFINE_* lines. From here on it is
-// plain source: edit it like any other header. All owners share the scope "larecomp" and the members keep
+// LARecomp settings declared through REX_SETTING.
+// All setting owners share the scope "larecomp". Members retain
 // the names players know, so `larecomp.<name>` is the full name and `<name>` stays an alias (RegisterAll).
 
 #include "settings/generated/settings_audio.h"

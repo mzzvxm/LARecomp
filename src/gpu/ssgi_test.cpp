@@ -387,7 +387,7 @@ void ApplyChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// vehicles (the garage glow, owner 2026-11-13)
+// vehicles (the garage glow)
 // ---------------------------------------------------------------------------
 // A black car's low body in the garage: colour 0.04 (mostly gloss), T 0.4, the lit floor's radiance 0.25 over half the hemisphere.
 ApplyIn BlackCarSkirt(const ssgi_level::Preset& p, float vehicle) {
@@ -644,7 +644,7 @@ void ShaderConstantsMatch(const std::string& dir) {
             common.find("lerp(strength, on_car, saturate(vehicle))") != std::string::npos,
         "the shader's vehicle strength is the header's formula");
   Check(apply.find("SsgiStrengthFor(g_push.shape.y, gi_vehicle)") != std::string::npos &&
-            apply.find("AoIsVehicle(AoLoadLinear(ApplyDepthSlot(), pixel))") != std::string::npos &&  // (the depth image's slot is the low half of slots.w since GB-E: the normal image's is the high half)
+            apply.find("AoIsVehicle(AoLoadLinear(ApplyDepthSlot(), pixel))") != std::string::npos &&  // (the depth image's slot is the low half of slots.w and the normal image's slot is the high half)
             apply.find("vehicle_sum += (AoIsVehicle(td) ? 1.0f : 0.0f) * w;") != std::string::npos,
         "the apply takes the strength from the vehicle share of the pixel's depth neighbourhood (the depth pass's mark)");
   // ao.cpp

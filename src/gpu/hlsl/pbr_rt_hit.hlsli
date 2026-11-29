@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced hit shading's thin layer over the shared physically based light model (PBR level 1, task PBR-1B; design perf\PBR.md "1B RT hit shading").
+// Ray-traced hit shading built on the renderer's shared physically based light model.
 //
 // hlsl/pbr_brdf.hlsli is THE CONTRACT (PbrSurface, PbrDirect, PbrEnvSpecularWeight, PbrEnvDiffuseWeight ...); this file only says how the hit shading's own units meet it, once, so that the city hit library
 // (hlsl/city_hit_shade.hlsli) and the car hit shading (hlsl/car_rt_hit_shade.hlsli) agree. C++ twin: src/gpu/pbr_rt_hit_rules.h (src/gpu/pbr_rt_hit_rules_test.cpp checks the two against each other).

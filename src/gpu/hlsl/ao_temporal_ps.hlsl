@@ -34,7 +34,7 @@
 //   no history at all (a cut, the first frame, the pause view switching, a new size) had its two
 //   denoise passes already and passes through.
 //
-// THE CONTACT SHADOWS' HISTORY (NOISE-RESOLVE, mcla_gpu_noise_resolve_no_upscaler). With no temporal upscaler the contact march's start noise and the ray traced sun rays' sample change every frame and
+// THE CONTACT SHADOWS' HISTORY (mcla_gpu_noise_resolve_no_upscaler). With no temporal upscaler the contact march's start noise and the ray traced sun rays' sample change every frame and
 // nothing averaged them; ao.cpp runs this same pass over the contact filter's result (plain visibilities: the filter has taken the vehicle march's marks out) with a history of its own, flag bit 22
 // (AoContactHistory): the wide blur is not taken where the history does not hold. Everything else, the reprojection, the plane and depth tests, the vehicles' rows, the clamp and the weight, is
 // the occlusion's: a moving shadow's ghost is bounded by the same clamp.
@@ -100,7 +100,7 @@ static const uint kLastVehicleId = 23u;
 static const uint kNoSlot = 0xFFFFFFFFu;
 
 bool AoHistoryOn() { return (g_push.slots2.z & (1u << 20)) != 0u; }
-// NOISE-RESOLVE (ao.cpp RecordContactHistory): the pass runs over the contact shadows' filtered image. A thin contact shadow is lost in the wide blur the occlusion's pixels without a history take, so
+// per-frame noise filtering (ao.cpp RecordContactHistory): the pass runs over the contact shadows' filtered image. A thin contact shadow is lost in the wide blur the occlusion's pixels without a history take, so
 // where the history does not hold this frame's own (already filtered) value stands. Bit 22 of slots2.z, which the apply's flags use but this pass does not.
 bool AoContactHistory() { return (g_push.slots2.z & (1u << 22)) != 0u; }
 // The pause and map view: a vehicle pixel moves with the camera like the world (nothing moves by

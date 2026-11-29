@@ -1,4 +1,4 @@
-// Check of the probe update's rules (gi_update_rules.h and hlsl/gi_update_common.hlsli): CITY-RT M3 package G2. A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every
+// Check of the probe update's rules (gi_update_rules.h and hlsl/gi_update_common.hlsli). A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every
 // check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_update_rules_test (src/gpu/CMakeLists.txt), or by hand
@@ -10,7 +10,7 @@
 // conversion by its definition; the ray set (uniform over the sphere, a closed environment integrates to its radiance, the rotation is a rotation and new every update); the classification on analytic
 // scenes (a probe under the ground, in a box, above the ground, outside a box, close to a surface); the blend (the running mean while a probe is young, the step response with and without the jump, noise
 // that is not a jump, a real change that is); the scheduler on the field's real windows and dirty sets (the warm-up, the steady state's coverage, the governor's scales, the safe range, the stale boxes, a move's
-// exposed probes, the order); the governor; the budgets of the cells; the counters' decode and the four census lines against the chain's regexes; and, given the source folder, the shaders' registers, the
+// exposed probes, the order); the governor; the budgets of the cells; counter decoding and the four census lines; and, given the source folder, the shaders' registers, the
 // CMake lines, host_shaders.h and the wiring in the renderer, the integration and the city scene.
 
 #include <algorithm>
@@ -997,7 +997,7 @@ void TestCensus() {
   Check(out[gu::kStatRays] == 0x200u, "the difference of two readbacks is right across a wrap");
   Check(gu::DecodeStats(out).converged_share == 0.0 && gu::DecodeStats(out).p95 == 0.0, "an interval with no blended probe decodes to zeros");
 
-  // the lines, against the chain's regexes (perf/scripts/city_rt_m3_report.py)
+  // Check the layout and values of the four census lines.
   gu::IntervalInfo info;
   info.frame = 240;
   info.frames = 120;

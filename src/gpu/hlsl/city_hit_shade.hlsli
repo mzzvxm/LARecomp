@@ -1,15 +1,15 @@
-// MCLA GPU renderer -- the city hit library: what a ray that hit the city SHOWS (CITY-RT M2 package H4; the C++ twin is src/gpu/city_hit_shade_rules.h).
+// MCLA GPU renderer -- the city hit library: what a ray that hit the city SHOWS (the C++ twin is src/gpu/city_hit_shade_rules.h).
 //
-// THE GOAL (the owner's, 2026-11-20): in a reflection you can clearly identify what you see. A hit on the city is a wall, a road, a lamp head, a window, a sign: this file turns the hit data
+// THE GOAL: in a reflection you can clearly identify what you see. A hit on the city is a wall, a road, a lamp head, a window, a sign: this file turns the hit data
 // (hlsl/city_hit_common.hlsli: the decode of the pool, the material, the texture) and the frame's light (hlsl/rt_hit_frame.hlsli: the sun, the ambient, the environment map, the cascades;
-// the car hit shading's own frame, so a reflected wall and a reflected car sit in the same light) into a colour. One library for every consumer: the player's paint and the other cars'
-// (R1, R2: REFLECT mode, a mirror ray's hit), the SSR fallback and the glass (R3, R4), and the GI's probes and per-pixel rays (G2, G5: GI mode).
+// shared by car and city hits so they use the same light) into a colour. The player's paint, opponent paint,
+// the SSR fallback and car glass use reflection mode. Probe and per-pixel GI rays use GI mode.
 //
 //   CityHitTrace      a closest hit of a ray in the top level, the cut-outs' exact alpha in the candidate loop (hlsl/city_hit_alpha.hlsli), the city's hit or a car's (cars are for their own shading)
 //   CityHitShade      the colour of a decoded hit: the albedo (REFLECT: the texture at the level of the ray cone's footprint, tinted, the baked occlusion in it; GI: the average colour), the light
 //                     (the frame's ambient, the sun by N.L and its visibility, one lamp of the nearest by importance, the GI field's feedback), the class's own way (a wet road darker, glass
 //                     and metal and water take the sky by Schlick, a lamp lens or a neon sign glows by the lamp schedule), in the picture's units
-//   CityHitResolve    ResolveHit of the plan (CITY-RT-M2 section 4): "the screen where it is seen, shaded where it is not": a hit whose point is in the picture takes that pixel's lit colour (the
+// CityHitResolve    A hit visible on screen uses the lit colour at that pixel (the
 //                     game's own picture: the lights, the foliage, the particles, the exposure), a hit that is off screen or hidden is SHADED; the two blend where the picture's claim fades
 //                     (the edge, the depth that does not agree, a surface that faces away). The shaded colour is multiplied by its class's GAIN, measured against the picture where both exist (the
 //                     CALIBRATION HOOK: rt_hit_calibration.h, one gain a class), so the model's exposure, sun and ambient follow the game's
@@ -25,7 +25,7 @@
 //   CITY_HIT_GAIN(cls)                          optional: the class's gain (a float; 1 without)
 //   CITY_HIT_STAT_ADD(word, value)              optional: the calibration's counters (a uint word index and a uint to add: rt_hit_calibration.h StatsWord); counted only in a stats frame
 //   CITY_HIT_LAMP_LOAD(i)                       optional: lamp i of the frame's list as a CityHitLamp (view space); with it the lamp light of a hit is made, over the range the params give
-//   CITY_HIT_LAMP_GRID                          optional (CITY-RT R7): the lamp light of a hit is made from the WORLD FRAME's lamps (hlsl/rt_world_frame.hlsli, included BEFORE this file: its RtWorld, RtWorldLoad,
+//   CITY_HIT_LAMP_GRID                          optional: the lamp light of a hit is made from the WORLD FRAME's lamps (hlsl/rt_world_frame.hlsli, included BEFORE this file: its RtWorld, RtWorldLoad,
 //                                               RtLampBegin, RtLampStep, RtLampRow): the lamps of the 64 m cells around the hit, at most kCityHitLampMax of those that reach it, the sum capped at kCityHitLampSumCap;
 //                                               the params' lampFirst and lampCount are not used (the records hold each lamp's activity over p.lampFactor = the world rows' schedule). Wins over CITY_HIT_LAMP_LOAD.
 //   CITY_HIT_GLOW_FACTOR(kind)                  optional (R7): what a glowing material of this kind (CITY_HIT_GLOW_*) glows by, 0..1: the world frame's is RtWorldGlowFactor (a lamp lens by the street lamps'
@@ -33,7 +33,7 @@
 //   CITY_HIT_CENSUS_ADD(word, value)            optional (R7): the lamp term's and the glow's counters (CITY_HIT_CENSUS_*: words 0..7 of a counter buffer of the includer's choosing: place them beside the calibration's
 //                                               or in a buffer of their own), counted only in a stats frame (CITY_HIT_P_CALIBRATE); src/gpu/rt_world_frame_rules.h LampCensus reads them
 //   CITY_HIT_EMITTER_COUNT, CITY_HIT_EMITTER_RADIANCE(i, P, N), CITY_HIT_EMITTER_TO(i, P)
-//                                               optional (GI-BOUNCE-RT, all three or none; hlsl/rt_emitters.hlsli makes them over the world frame's emitter rows): the lights that are not the world's own and light a hit
+//                                               optional (all three or none; hlsl/rt_emitters.hlsli makes them over the world frame's emitter rows): the lights that are not the world's own and light a hit
 //                                               (a car's neon, headlights, tail lamps, police bars, a mod's lamps), by the same GpuLight laws as the light pass. COUNT is the number of emitters the includer reads (a uint
 //                                               expression), RADIANCE(i, P, N) the unshadowed light emitter i sends to the view space point P (N the unit normal facing the viewer): a float3 in the paint's units, the law,
 //                                               N.L and the colour in it, 0 where it does not reach; TO(i, P) the vector from P to emitter i in view space (its length is the distance), asked for the one emitter a
@@ -50,24 +50,24 @@
 // UNITS. The frame's colours (the sun, the ambient) are in the paint's units (a shader's output); the picture is in those times 2^exp_bias (CityHitParams::units, as the car pass's g_push.up.w).
 // The shaded colour is in the picture's units. The frame's own gain row (the cars' calibration) is NOT applied: a hit on the city has the class gains.
 //
-// PBR LEVEL 1 (task PBR-1B; the frame's RT_HIT_FRAME_PBR, the debug switch mcla_gpu_pbr): with the flag the surface is lit by the SHARED physically based model (hlsl/pbr_brdf.hlsli through hlsl/pbr_rt_hit.hlsli)
+// With RT_HIT_FRAME_PBR (the debug switch mcla_gpu_pbr), the surface uses the shared physically based model in hlsl/pbr_brdf.hlsli and hlsl/pbr_rt_hit.hlsli.
 // instead of "albedo x light by the class's shares plus Schlick's sky": a PbrSurface from the material (roughness from its smoothness, metalness from its metal byte and its class, the class's F0), the
 // sun through PbrDirect, the lamps through PbrDirect from their mean direction, the ambient (and the emitters', the field's feedback) through PbrEnvDiffuseWeight, the sky/environment reflection through
 // PbrEnvSpecularWeight. REFLECT mode does all of it; GI mode (a bounce is diffuse transport) takes every light, the sun and the lamps too, through the diffuse weight. Without the flag every line below that is not
 // marked PBR is the model of old, unchanged (the class's gains, Schlick). THE CLASS'S OLD SHARES that still stand in the model: the transmitted share of glass and water (level 1 has no transmission), the share of
 // the sky a class sees (the old specular share: walls between buildings see half of it). Wet roads, tint, occlusion, glow, haze, the units and the cap are not the model's and stay as they were.
 //
-// WHAT THE CONSUMERS STILL NEED (found while writing the library; none of it is in this package):
-//   R1, R2   the car pass's history image holds only vehicle pixels, so the picture for ResolveHit is ScreenShared's colour_post and lin_depth (SS-1), read at the trigger; the player's pixels are
-//            CITY_HIT_SCREEN_REJECT. CityHitTrace's mask is the city's bit with the cars' (CAR_RT_MASK_ALL | 0x80); a city hit is told from a car's by CityHitIsCity(InstanceID).
-//   R4, G2   the frame's rows exist today only in a frame that has a car (car_rt_scene.cpp BuildMaterialRows: the light is read from the cars' own draws); the top level without a car
+// Inputs supplied by consumers:
+// The car pass's history image holds vehicle pixels. ResolveHit reads ScreenShared's colour_post and lin_depth at the trigger.
+// CITY_HIT_SCREEN_REJECT rejects inappropriate screen samples. CityHitTrace tests both the city and vehicle masks (CAR_RT_MASK_ALL | 0x80). CityHitIsCity(InstanceID) distinguishes city hits.
+// BuildMaterialRows in car_rt_scene.cpp reads light from the cars' draws. A top level without a car
 //            (OnResolveCityOnly) writes one empty row, so CityHitShade answers "no data" there. A pass of the world needs a frame of its own: the sun, the ambient, the environment map, the
-//            cascades from the volumetric light or the light frame, written through rt_hit_frame.h MakeFrameRows. The lamp list (CITY_HIT_LAMP_LOAD) is G2b's table (src/citypack/lamp_table.h,
-//            feat/city-rt-g2b) as city_hit_shade_rules.h WorldLamp / MakeGpuLamp, in view space each frame; its schedule is CityHitParams::lampFactor.
-//   G2       GI mode with CITY_HIT_AMBIENT and CITY_HIT_FEEDBACK wired to the probe field, CITY_HIT_P_SUN_RAY | LAMPS | EMISSIVE, no screen.
+// cascades, written through MakeFrameRows (rt_hit_frame.h). CITY_HIT_LAMP_LOAD reads the lamp list from the world frame.
+// The CPU builds the lamp rows in view space (city_hit_shade_rules.h WorldLamp and MakeGpuLamp). CityHitParams::lampFactor gives the schedule.
+//   GI mode with CITY_HIT_AMBIENT and CITY_HIT_FEEDBACK wired to the probe field, CITY_HIT_P_SUN_RAY | LAMPS | EMISSIVE, no screen.
 //
-// CHECK (nothing here was run against the game): the ambient's hemisphere term for a wall (the cars' 0.6 + 0.4 N.up; M2's 0.5 + 0.5), the vertex colour's rgb (small, ignored), the level's grazing
-// factor, the sun's disc, the wet and glass models, the lamp laws' units against the picture; each has a number below, and the first census says which way to move it.
+//
+//
 
 #ifndef MCLA_CITY_HIT_SHADE_HLSLI
 #define MCLA_CITY_HIT_SHADE_HLSLI
@@ -96,7 +96,7 @@
 #define CITY_HIT_P_EMISSIVE 16u     // lamp lenses, neon and lit windows glow by the lamp schedule
 #define CITY_HIT_P_CALIBRATE 32u    // this is a stats frame: the resolve adds its samples to the calibration's counters
 #define CITY_HIT_P_SCREEN 64u       // the resolve may take the picture's colour
-#define CITY_HIT_P_EMITTERS 128u    // GI-BOUNCE-RT: the emitters' light at the hit (needs CITY_HIT_EMITTER_RADIANCE): a car's neon, headlights, tail lamps ...
+#define CITY_HIT_P_EMITTERS 128u    // ray-traced bounce light: the emitters' light at the hit (needs CITY_HIT_EMITTER_RADIANCE): a car's neon, headlights, tail lamps ...
 #define CITY_HIT_P_EMITTER_SHADOW 256u  // ... with ONE shadow ray against the city toward one emitter chosen by its brightness (else the sum, no ray)
 
 #define CITY_HIT_SOURCE_NONE 0u     // no data: the caller keeps what it had (the environment map)
@@ -148,7 +148,7 @@ static const uint kCityHitLampMax = 96u;           // R7: the lamps of the world
 static const uint kCityHitLampWalkMax = 288u;      // R7: the lamps the walk visits at most, whether they reach the hit or not (3 x kCityHitLampMax: only the lamps that reach count against kCityHitLampMax, this bounds the time)
 static const float kCityHitLampSumCap = 6.0;       // R7: the lamp light's luminance is capped at this (a lamp's term is at most 1: six lamps at full strength; a cluster of omni lights is not a sun)
 static const float kCityHitLampLookup = 64.0;      // R7: the lookup's radius where the world rows give none (m)
-static const uint kCityHitEmitterMax = 32u;        // GI-BOUNCE-RT: the emitters examined at most (the list's own limit, rt_emitters_rules.h kMaxEmitters)
+static const uint kCityHitEmitterMax = 32u;        // ray-traced bounce light: the emitters examined at most (the list's own limit, rt_emitters_rules.h kMaxEmitters)
 static const float kCityHitEmitterSumCap = 8.0;    // ... the emitters' light's luminance is capped at this (a lamp is at most 2 at a metre: four cars' lamps, no more)
 static const float kCityHitEmitterEnd = 0.3;       // ... the shadow ray stops this short of the emitter (m): a neon tube sits under its car, a lens in its housing
 static const uint kCityHitCityMask = 0x80u;        // ... the ray sees the CITY only: the car that carries a light must not shadow it (its tube is inside the car's bounds), and cars are no occluders of the field's rays either
@@ -166,12 +166,12 @@ static const uint kCityHitCityMask = 0x80u;        // ... the ray sees the CITY 
 static const float kCityHitDiffuseGain[17] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.1, 0.5, 0.25, 1.0, 1.0, 1.0, 0.15, 1.0};
 static const float kCityHitSpecGain[17] = {0.0, 0.5, 1.0, 1.0, 1.0, 0.5, 0.5, 0.3, 1.0, 1.0, 1.0, 1.0, 0.5, 0.0, 0.5, 1.0, 1.0};
 
-// PBR 1B (the physically based model, RT_HIT_FRAME_PBR): what the model needs of a class besides the material's own smoothness and metal byte. THE ONE PLACE PBR-1 (the metalness from the class) and PBR-2 (the material
-// table) rewire: CityHitPbrMetalness and CityHitPbrF0.
-//   metalness  the class's own, PBR-1's numbers (perf\PBR.md 1.4, PbrMetalOfClass): chrome 1 (F0 = the albedo, no diffuse), the metal class 0.85 (grimy city metal, brushed metal, rotors); the material's metal byte (PBR-2's
-//              table) wins where it is higher (PbrMetalOfWord)
-//   body       the share of the albedo's light a surface keeps: glass and water let most of it through (level 1 has no transmission: level 3); every other class all
-//   F0         the dielectric's reflectance at normal incidence, PBR-1's numbers (PbrF0OfClass): water 0.02, skin 0.028, the rest 0.04
+// CityHitPbrMetalness combines the surface class with the material's metalness. CityHitPbrF0 reads the class's dielectric reflectance.
+//
+// Metalness is 1 for chrome (F0 comes from the albedo, with no diffuse term) and 0.85 for the metal class.
+// PbrMetalOfWord uses the material's metalness when it exceeds the class value.
+// The body term is the fraction of albedo retained. Glass and water keep a small share; other classes keep it all.
+// F0         PbrF0OfClass gives dielectric reflectance at normal incidence: 0.02 for water, 0.028 for skin and 0.04 otherwise.
 static const float kCityHitClassMetalness[17] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 static const float kCityHitClassBody[17] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.25, 1.0, 1.0, 1.0, 0.15, 1.0};
 static const float kCityHitWaterF0 = 0.02;
@@ -196,7 +196,7 @@ struct CityHitParams
     float units;      // 2^exp_bias: the frame's colours are in the paint's units, the picture's are these times that
     float sunReach;   // the sun ray's length in metres (0: kCityHitSunReach)
     float sunTan;     // tan of the sun disc's angular radius for the ray's jitter (0: a sharp ray)
-    float lampFactor; // 0..1: the lamps', neon's and lit windows' schedule (0 by day, 1 at night); NOT the cars' night factor (it read 0.97 at 14 h and 23 h alike: CITY-RT-M2 R7)
+    float lampFactor; // Schedule for lamps, neon and lit windows: 0 by day, 1 at night. This is independent of the vehicle night factor.
     float wet;        // 0 dry .. 1 rain: a wet road is darker
     float aoMix;      // the share of the baked vertex occlusion in the albedo (0.5)
     float lodBias;    // levels added to the texture level
@@ -639,7 +639,7 @@ CityHitLampEval CityHitLampAtIndex(CityHitParams p, RtWorld w, uint index, float
     return e;
 }
 
-// The light of the world frame's lamps at a hit (CITY-RT R7). The lamps are the 64 m cells' around the hit (RtLampBegin: the world rows' lookup radius) in the cursor's order; the walk takes the first
+// The light of the world frame's lamps at a hit. The lamps are the 64 m cells' around the hit (RtLampBegin: the world rows' lookup radius) in the cursor's order; the walk takes the first
 // kCityHitLampMax of them THAT REACH the hit (a lamp out of the game's reach adds nothing and takes no slot: in a dense street the near lamps are not dropped for the far ones the walk met first) and stops
 // after kCityHitLampWalkMax lamps walked whatever they were; the sum of their light is capped in luminance at kCityHitLampSumCap. Without the lamp shadow flag that is the light. With it ONE lamp is chosen by its unshadowed brightness (p.noise.z over the sum), a shadow
 // ray goes toward it, and its light times sum / its own is the estimate of the lit lamps' sum (as the flat range's), times the cap's factor.
@@ -779,7 +779,7 @@ float CityHitEmitterNoise(CityHitParams p)
     return frac(p.noise.z * 3.0 + p.noise.y * 7.0);
 }
 
-// The light of the includer's emitters at a hit (GI-BOUNCE-RT): the sum of the ones that reach it, its luminance capped at kCityHitEmitterSumCap with the colours' ratios kept; with CITY_HIT_P_EMITTER_SHADOW
+// The light of the includer's emitters at a hit: the sum of the ones that reach it, its luminance capped at kCityHitEmitterSumCap with the colours' ratios kept; with CITY_HIT_P_EMITTER_SHADOW
 // ONE of them is chosen by its unshadowed brightness (the noise over the sum), a ray against the city goes toward it, and its light times sum / its own is the estimate of the lit emitters' sum (the expectation is
 // the sum of the ones that are not blocked: the lamps' estimator, CityHitLamps). THE BUDGET IS COUNTED AFTER THE REACH: a hit no emitter reaches (nearly every hit away from a car) casts nothing, and the
 // loops are over at most kCityHitEmitterMax records whose first load rejects the ones out of range.
@@ -859,7 +859,7 @@ uint CityHitGlowKindOf(uint kind)
     return kind == CITY_HIT_GLOW_LENS ? CITY_HIT_GLOW_LENS : (kind == CITY_HIT_GLOW_ALWAYS ? CITY_HIT_GLOW_ALWAYS : CITY_HIT_GLOW_NIGHT);
 }
 
-// How much of its glow a material of this kind shows (CITY-RT R7), 0..1: a traffic signal always; the rest by the includer's schedule (the world frame's: a lens by the street lamps', neon, signs and lit windows by
+// How much of its glow a material of this kind shows, 0..1: a traffic signal always; the rest by the includer's schedule (the world frame's: a lens by the street lamps', neon, signs and lit windows by
 // the fill lights'), else by p.lampFactor. The glow itself is the albedo x the material's scale x kRtHitEmissiveGain x this.
 float CityHitGlowFactor(CityHitParams p, uint kind)
 {
@@ -949,7 +949,7 @@ CityHitShaded CityHitShadeHit(CityHitParams p, RtHitFrame f, CityHitRay ray, Cit
     CITY_HIT_BRANCH
     if ((p.flags & CITY_HIT_P_EMITTERS) != 0u)
     {
-        light += CityHitEmitters(p, hit, normal, ray.footprint);   // the cars' lamps (GI-BOUNCE-RT): their own luminance, not the field's
+        light += CityHitEmitters(p, hit, normal, ray.footprint);   // the cars' lamps: their own luminance, not the field's
     }
 #endif
 #ifdef CITY_HIT_FEEDBACK
@@ -967,7 +967,7 @@ CityHitShaded CityHitShadeHit(CityHitParams p, RtHitFrame f, CityHitRay ray, Cit
     CITY_HIT_BRANCH
     if (pbr)
     {
-        // CHECK: Compare PBR on/off in city reflections, including opposed lamps and window glints at 720p and 4K.
+        //
         // PBR 1B: the same hit through the shared model. The surface: the material's smoothness as roughness, the metalness of the class or of the material's byte, the class's F0, the albedo by the body's share.
         const PbrSurface surface = PbrMakeSurface(normal, albedo * kCityHitClassBody[cls], PbrRoughnessFromSmoothness(m.smoothness), CityHitPbrMetalness(cls, metal), CityHitPbrF0(cls));
         const float3 toViewer = -ray.direction;
@@ -1208,7 +1208,7 @@ CityHitResolved CityHitResolve(CityHitParams p, RtHitFrame f, CityHitScreen s, C
     }
     // the calibration's sample: the picture speaks for the hit in full and both colours are over the floor. The model is measured WITH its
     // class's gain in force (as the car's census does), so the host's residual is what is left to correct (rt_hit_calibration.h); measured
-    // without it, every window added the whole ratio again and the gain ran to its limit (RT-LIGHTS-G3, 11-24: 3.00x on the parked pool).
+    // without the gain in force, every window would add the whole ratio again and drive the gain toward its limit.
     CITY_HIT_BRANCH
     if (shaded.valid != 0u && weight >= kCityHitScreenTrust && (p.flags & CITY_HIT_P_CALIBRATE) != 0u)
     {

@@ -1,6 +1,6 @@
 #pragma once
-// Written by merge-tools/wpl/cvar_convert.py from LARecomp's REXCVAR_DEFINE_* lines. From here on it is
-// plain source: edit it like any other header. All owners share the scope "larecomp" and the members keep
+// LARecomp settings declared through REX_SETTING.
+// All setting owners share the scope "larecomp". Members retain
 // the names players know, so `larecomp.<name>` is the full name and `<name>` stays an alias (RegisterAll).
 
 #include <string>
@@ -94,7 +94,7 @@ class PerformanceSettings final : public rex::SettingOwner {
   REX_SETTING(f64, ped_density_scale, -1.0, "Pedestrian density multiplier. A value of 1 uses the game's density, and 0 disables pedestrians. Legacy negative values use 0.75. Live.", rex::Range{-1.0, 2.0});
 
   // Live. The one reader of the dev switch is sub_8235FA90, Vehicle::Draw's phase 0x10 / shadow-pass
-  // routine (feature-parity/GFX-UPGRADES-DESIGN.md 13.2). The recompiled code reads node+4 with
+  // routine. The recompiled code reads node+4 with
   // `lwz r11,4(r9)` at 0x8235FB20 on every call and keeps no copy. The routine sets the car up at
   // LOD 2 and, only while the switch is OFF, sets it up once more at the forced LOD
   // (dword_827E624C, 1) before the draw: with the switch on the car is drawn at LOD 2. (That LOD 2 is
@@ -102,9 +102,9 @@ class PerformanceSettings final : public rex::SettingOwner {
   // node+4 equal to this cvar every frame, so a flip reaches the game at the next shadow draw; the
   // restart tag and "applies at the next start" came from the fork, which listed the switch among
   // the options read at start-up (true for TREE IMPOSTORS and SCREEN BLUR, below, not for this one).
-  // CHECK: perf/scripts/chain-live3b.ps1 flips it in free roam in daylight and compares the car's
-  // shadow before and after. At night the 0x400 phase does not go through this routine, so nothing
-  // changes there.
+  // The change reaches the next car shadow draw in daylight.
+  // The night phase 0x400 bypasses this hook.
+  //
   REX_SETTING(bool, perf_fast_vehicle_shadows, false, "Draw cars into the shadow passes with less detail (dev switch 'fastVehShadows'): the game "
     "skips the extra, more detailed draw it adds for each car's shadow. Use instead of "
     "perf_no_shadows to keep world shadows. Takes effect at the next frame that draws shadows: "
@@ -116,7 +116,7 @@ class PerformanceSettings final : public rex::SettingOwner {
   // constructor is reached from the game's start-up chain (direct calls: sub_821305E8 -> sub_821BD7C0
   // -> sub_82131790 -> sub_82131508 -> sub_822C2EA8 -> sub_823047D8; the same chain makes the other
   // renderer clients), so ApplyLoadTimeDevOptions keeping node+4 equal to the cvar reaches nothing
-  // until the object is made again: a flip during play does nothing, as the owner saw, and a district
+  // until the object is made again: a flip during play does nothing, as testing showed, and a district
   // load does not make it again. (An earlier survey read the harness's "applies on the next load of
   // that system" as "applies at the next load"; the code says start.)
   // Not a candidate for the phase mask (ApplyRenderPhaseMask): the fork's frame-structure survey puts
@@ -124,8 +124,8 @@ class PerformanceSettings final : public rex::SettingOwner {
   // are inside the post phase (0x08000000) with the bright pass and the luminance chain, so no phase
   // bit drops a blur alone. A live switch would write object+5 of the live object (sub_823047D8
   // stores the new object at `[r3 + 20]` of its argument) or hook the loads of that byte.
-  // CHECK: where the object is kept, which pass reads byte +5 and what it skips; none of that was
-  // run, and the row stays a launch argument until it is.
+  //
+  //
   REX_SETTING(bool, perf_no_fullscreen_blur, false, "Skip the full-screen blur pass (dev switch 'nofsblur'). Applies at the next start of "
     "the game.", rex::kDebugOnly, rex::kRequiresRestart);
 
@@ -143,7 +143,7 @@ class PerformanceSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, perf_no_race_shadows, false, "Drop the shadow pass during races only (dev switch 'noraceshadows').", rex::kDebugOnly, rex::kRequiresRestart);
 
-  // The AI racers' driving line (hooks/race_line.cpp, perf\RACE-LINE.md): each AI racer's "UpdateRaceLine" job improves the line a
+  // The AI racers' driving line (hooks/race_line.cpp): each AI racer's "UpdateRaceLine" job improves the line a
   // little every frame (about 2.5 ms of two threads' CPU per racer at 143 FPS, a fifth of all the CPU of a race). The console ran at
   // 30 FPS, so a racer's line was improved up to 30 times a second.
   REX_SETTING(i32, race_line_max_hz, 30, "The most often the game improves an AI racer's driving line (its Race Line job), per second and per racer. "

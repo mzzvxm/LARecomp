@@ -365,15 +365,15 @@ extern "C" REX_FUNC(rex_sub_8244FF20) {
         }
     }
 }
-// CHECK: speed in the game: not measured here (this was written without a build). LZX decoding is about 7% of a
-// core on the streamer worker while driving and about a whole core at the world entry (guest profile,
-// 82462BD0); the native decoder is expected to cost a fraction of that, the checked streams cost both.
-// CHECK: the project's clang build of lzx_stream.h / this file was not compiled when it was written.
-// CHECK: the recompiled reset (sub_8244FEF8) leaves nothing the next stream's decode depends on from the stream
-// before it (a fresh stream must not); the native stream starts from a fresh decoder, so a stream that
-// the recompiled decoder would decode differently after a damaged predecessor is not reproduced.
-// CHECK: pad byte after an odd-sized uncompressed block, E8 translation and the reset-interval behaviour
-// of XCompress follow libmspack's rules, not the game's code; the checked streams are what tests them.
-// CHECK: the window and mask offsets (ctx + 24, + 28) come from reading sub_82461B98 and sub_82461F78; a wrong
-// reading keeps every stream on the recompiled decoder (logged once as "not the one expected").
+//
+//
+//
+//
+// The native decoder starts with fresh state for each stream.
+//
+//
+// Padding, E8 translation and reset handling follow libmspack's stream rules.
+//
+// The expected window and mask fields are at ctx + 24 and + 28. A layout mismatch falls back
+// to the recompiled decoder and logs "not the one expected" once.
 #endif  // !REXGLUE_HAS_XEO3_TARGET

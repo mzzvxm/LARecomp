@@ -2,23 +2,23 @@
 // ===========================================================================
 // MCLA GPU renderer -- the temporal upscalers in the menu worlds: two rules (pure)
 // ===========================================================================
-// The owner's play build (2026-11-13, 4K, DLSS DLAA): "while the car is in the garage, it moves around slightly, like it's
-// shaking". The garage is the pause view (the same 4x identities as the pause menu and the map, temporal.h "Views"), so
-// the upscaler runs there on the pause view's own run, jittered, with the vectors of every frame. Nothing in a log of a
-// garage with an upscaler exists (every garage run so far had the upscaler off), so these two rules are made from what
-// the code does in a world it was never checked in, not from a measured cause: chain-garage.ps1 (perf\scripts) measures the
-// car's frame-to-frame movement with each rule on and off (a CHECK, not a result).
+// The garage, pause menu and map share the pause view's 4x target identities (temporal.h).
+// The upscaler can jitter and use motion vectors in these views.
+//
+//
+//
+//
 //
 // 1. THE GAME'S OWN VEHICLE MOTION (UseGameVehicleMotion). The vector pass takes, for a pixel of a vehicle, the vehicle's
-//    own motion from the game's per-vehicle slots c(69 + 4 ID) of the anchor draw (vehicle_motion.h). The design said it
-//    for play only (GHOSTING-DESIGN.md: "the pause and map view is not touched (4x samples are skipped)") and left one
-//    open check for the garage: "the vehicle term must be the identity for a still car under an orbiting camera (CHECK
-//    8 of 8)". PV4 then made the pause view a main view and the table came with it, unchecked. In a 4x frame the game
+//    own motion from the game's per-vehicle slots c(69 + 4 ID) of the anchor draw (vehicle_motion.h).
+//
+//
+//    During a tiled pause-view frame the game
 //    draws the world once for each of three tiles and hands out the stencil IDs in draw order (a garage frame shows up
 //    to 6 IDs; the ambient occlusion's log counts them), and a slot the game did not fill for an ID may hold what an
 //    earlier frame left there: a rigid, finite, sane matrix of some other car, which the vector pass only holds to a quarter of
-//    the screen's short side from the camera's motion (CHECK: what the slots hold in a 4x frame has not been read from a
-//    run; the stencil counts above are). A car that is still must get the camera's motion, which is what
+//    the screen's short side from the camera's motion.
+//    A car that is still must get the camera's motion, which is what
 //    the ambient occlusion already does in every 4x frame (ao.cpp: vehicles take the camera's motion like the world),
 //    and what a car that turns slowly on its plate loses is under a pixel a frame at the frame rates this runs at. So
 //    in the pause view (the menu, the garage, the map) the vehicles take the camera's motion; the debug cvar

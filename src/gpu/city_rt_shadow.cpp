@@ -234,12 +234,12 @@ void CityRtShadow::BeginFrame(bool contact_on) {
   if (level_ == city_rt::Level::kOff || !contact_on) {
     return;  // the contact march is the consumer: without it nothing would read the image (the structures go back by their idle count: the service sees no want)
   }
-  // The structures: asked of the scene service (CITY-RT M2 H3), which is the one that tells the city scene its level every frame, so that this pass and the reflections share them. They are
+  // The structures: asked of the scene service, which is the one that tells the city scene its level every frame, so that this pass and the reflections share them. They are
   // built while the pipeline is still being made.
   rt_scene::Needs needs;
   needs.city = level_;
   needs.city_radius = float(larecomp::settings::mcla_gpu_city_rt_radius.Get());
-  // CITY-RT M1c: the exact cut-out alpha reads the hit data's texture coordinates (the pool) and the cut-outs' textures: asked of the scene service, which makes them where the hit file and
+  // the exact cut-out alpha reads the hit data's texture coordinates (the pool) and the cut-outs' textures: asked of the scene service, which makes them where the hit file and
   // the texture file are built and gives them back when nobody asks. Without them the candidates follow the stochastic rule.
   if (rules::ParseAlphaMode(AlphaSetting().Get()) == rules::AlphaMode::kExact) {
     needs.hit = level_;
@@ -322,7 +322,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   if (vehicle_receivers) {
     push.slots[3] |= rules::kFlagVehicleReceivers;
   }
-  // CHECK: compare thin-caster and tunnel masks with the full ray path on both APIs.
+  //
   if (selective && !check && !alpha_view) {
     push.slots[3] |= rules::kFlagSelective;
     if (view.bounds.Usable()) {
@@ -507,7 +507,7 @@ void CityRtShadow::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t
     REXLOG_INFO("{} check of frame {}: no city pixel in the {}x{} depth image in the last interval (the camera sees no city surface, or the sun-less structures are not built)", kPrefix, frame, width, height);
     return;
   }
-  // The line the chain reads (perf/CITY-RT-M1-RUNPLAN.md R2): coverage, how many hits are within 1 and 5 percent, the error's median and 95th percentile (the upper edge of the
+  // Log coverage, the shares of hits within 1 and 5 percent of the depth image, and the median and 95th-percentile error (the upper edge of the
   // histogram's bin that holds it).
   REXLOG_INFO("{} check of frame {}: {} city pixels over the last interval ({}x{} image, {} instances), {:.1f}% hit a triangle of the city's structures ({} on the hi detail, {} on the lod), "
               "{:.1f}% of the hits are within 1% of the depth image's distance and {:.1f}% within 5%, the error's median is under {:.2f}% and its 95th percentile under {:.2f}%; {} pixels met "

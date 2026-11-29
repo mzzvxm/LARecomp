@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the HDR frame at the present: the scene and the UI composed
 // ===========================================================================
-// HDR stage 2 (feature-parity/HDR-PLAN.md). With an HDR10 back buffer the present normally shows
+// With an HDR10 back buffer the present normally shows
 // the guest's front buffer, the scene and the UI already blended in 8 bits. When FrameLayers
 // (frame_layers.h) kept the frame's two layers, Compose draws them into one float image in the
 // game's code values -- the UI's premultiplied colour plus the scene times (1 - the UI's

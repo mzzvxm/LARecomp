@@ -1,7 +1,7 @@
 // MCLA GPU renderer -- the road reflection side view: its identities, its setting and its samples.
 // See side_views.h.
 //
-// What the game draws (GFX-UPGRADES-DESIGN.md 5.1 and 6A.2 item 4, census of 2026-11-13): the
+// The game draws the road reflection into a small side view:
 // reflection view draws the LOD city again with the MAIN camera and the geometry mirrored about a
 // plane by the vertex shader (gReflectionParams.z), 53 to 277 draws a frame, every frame, into
 //   colour k_2_10_10_10_FLOAT (7e3) at EDRAM tile 128, pitch 320, 2 samples, and
@@ -16,28 +16,28 @@
 // source; at 2x or more a pixel is a quarter of the guest's, one sample there is denser than the guest's
 // two at 1x). At 1x it keeps the guest's 2: `game` is the game's own picture.
 //
-// CHECK (nothing here was built or run; D3D12 and Vulkan, debug layer / validation on, K-WET and K-RAIN):
-//  1. The log at the first reflection draw has the two "[gpu] edram: ... made at 2x (the road reflection
-//     side view, 1 host sample; declared 256x256 ...)" lines, for colour k_2_10_10_10_FLOAT@128 pitch 320
-//     2x and depth kD24FS8@0 pitch 320 2x, and no "was made at ... and is now bound through a surface
-//     declared ..." line for either (a second declared size at these keys would show there and keep the
-//     view at the guest's size: Matches asks for 256x256 whenever the size is known).
-//  2. The census build's reflection view: host viewport 512x512 (768x768 at ultra), 1 sample; the draws
-//     a frame as before (61 parked by day); the product 05AC3000 is 512x512 (768x768) and read directly
-//     by the road, window and water shaders: the texture cache summary counts those reads "at their
-//     own scale" and mcla_gpu_census_scale says "read by a draw at 1x directly" for it, never "through
-//     a reduced copy".
-//  3. K-WET and K-RAIN with `game` against main: pixel-identical (the class changes nothing at 1x); with
-//     `high` and `ultra` the window-light streaks of the wet road are about 1/2 and 1/3 as wide.
-//  4. A live change game -> ultra -> game: no validation message, "the road reflection side view ... is
-//     now made at" lines, a few frames of an empty reflection at most while the 1 sample pipelines are
-//     built the first time (below), the memory line grows by about 4 MiB (high) and 13 MiB (ultra).
-//  5. The pipelines of the reflection's draws at 1 host sample are new keys: a first run, or a pipeline
-//     cache and starter list recorded before this change, builds them on demand ("pending" draws in the
-//     pipeline statistics). Pipelines::StartSampleCounts adds counts for the MSAA level only; a count
-//     for the side views would have to name the reflection's records, not every multisampled one.
-//  6. The pause menu's and the GPS map's world views draw the same identities: the same scale applies
-//     (the reflection is read by their roads too).
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 
 #include <cstdint>
 #include <string>
@@ -104,7 +104,7 @@ const SideViewRule kReflectionRule = {
     .name = "road reflection",
     .matches = Matches,
     .setting = Setting,
-    // `auto` is game on Low, high on Mid and High (gpu_class.h, GFX-UPGRADES-DESIGN.md 9).
+    // `auto` is game on Low, high on Mid and High (gpu_class.h).
     .effect = gpu_class::Effect::kReflectionResolution,
     .test_scale = TestScale,
     .host_samples = HostSamples,

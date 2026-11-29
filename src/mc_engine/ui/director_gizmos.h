@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director panel's world gizmos: the pure half (DIRECTOR-DESIGN.md section 3, "Paths" and CHECK 2). The panel draws the routes, the camera's path, the key
+// The Director panel's world gizmos. The panel draws routes, the camera path, the key
 // frusta, the cars' labels and the waypoint handles over the picture with ImGui's background draw list; this file is the maths under that: where a world point
 // lands in the WINDOW, a world segment cut at the camera's near plane, the ray through a window pixel, the colours, and the lists of lines and dots a drawer
 // only has to paint. No ImGui, no game, no log: director_panel_test.cpp builds it on its own.

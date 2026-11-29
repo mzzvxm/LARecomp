@@ -278,7 +278,7 @@ struct TakeReport {
     double scene_step_s = 0.0;
 
     std::string exe_path;
-    std::string exe_commit;  // from SET-SOURCE.txt next to the exe (the harness writes it), else ""
+    std::string exe_commit;  //
     std::string version;
 
     uint32_t width = 0;
@@ -367,7 +367,7 @@ std::string Hex64(uint64_t value);  // 16 digits
 bool IsSecretCvarName(std::string_view name);
 // "2026-11-13T09:05:01Z" for seconds since 1970 (UTC); no time zone database, no C library clock.
 std::string FormatUtc(int64_t unix_seconds);
-// The commit the harness's build-set wrote next to the exe: "ref=feat/x sha=3f1755e3... patches=..." -> "3f1755e3...". Empty when there is none.
+// Read the sha field from the build metadata next to the executable. Return an empty string when the field is absent.
 std::string ParseSetSourceSha(std::string_view text);
 
 }  // namespace mc::cinematic::capture

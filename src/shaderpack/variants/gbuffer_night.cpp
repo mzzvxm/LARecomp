@@ -517,7 +517,7 @@ VariantTransformResult TransformGBufferNightHlsl(const VariantShader& shader, st
     }
   }
 
-  // 0. The captures: of a normal the shader computes, before the statement that uses it, of the diffuse texel the shader overwrites later, right after its fetch, and (GB-H2-REVIEW) of the
+  // 0. Capture normals before their use, diffuse texels before they are overwritten, and the
   // road's reflection weight (offsets of the text as it is now: the later offset first so that the earlier one does not move; at one offset the normal's goes in first, so the albedo's and
   // the weight's come before it, as they did with two).
   {

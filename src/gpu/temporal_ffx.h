@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the FidelityFX upscaler backend (F4 step 2, F4-DESIGN.md section 7)
+// MCLA GPU renderer -- the FidelityFX upscaler backend
 // ===========================================================================
 // AMD's FidelityFX SDK 2.4 upscaler through its ffx API: FSR 3.1 and, where the runtime's own
 // provider list has it and a context really gets it, FSR 4. Compiled only when CMake is given
@@ -12,8 +12,8 @@
 // folder as the only places its dependencies are looked for), never by name through the search
 // path. The loader is the one the ffx functions come from; the upscaler DLL is opened first, by the
 // same rule, so that when the loader asks for it by name Windows hands it the module that is
-// already there (CHECK: that this is how the loader finds it; the alternative is the loader's own
-// search, which would also look in the exe's folder).
+// already there.
+//
 //
 // Lazy load (upscaler_load_policy.h, mcla_gpu_upscaler_lazy_load): on a GPU that is not an AMD one,
 // with no FSR chosen at the start, the probe checks only the files and the device, lists FSR 3.1 and

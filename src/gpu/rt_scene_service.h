@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray tracing scene service (CITY-RT M2 package H3)
+// MCLA GPU renderer -- the ray tracing scene service
 // ===========================================================================
 // ONE place decides what the ray tracing scene holds each frame, and any consumer asks it: the car effects, the city's sun shadows, M2's reflections (the car paint, glass and chrome, the
 // screen space reflections' fallback), M3's probes. The rules are rt_scene_rules.h (the wants, the plan, the camera predictor; rt_scene_rules_test.cpp); this class is their device side:

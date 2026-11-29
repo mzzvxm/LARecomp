@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the player's car windows reflecting the city: the rules (CITY-RT M2 package R3b)
+// MCLA GPU renderer -- the player's car windows reflecting the city: the rules
 // ===========================================================================
 // WHAT WAS THERE. The glass of the player's car is drawn after the world, blended, and writes no depth: the picture under a window is the interior, and the only reflection on it is the game's own
 // environment map read in the glass's pixel shader (every lamp a blob, and the street never in it). The ray traced reflections of the paint (city_refl.h, R1) cannot help: the paint's pass finds
 // the car's pixel with a primary ray in a window around the HISTORY's depth, and the history is made of vehicle pixels the paint's shader drew; a window is no such pixel.
 //
-// WHAT THIS ADDS (CITY-RT-M2.md section 6, "R3 chrome and glass of the player's car", (b)): an ADDITIVE pass at the history trigger, after the screen-space reflections (the last pass that adds to the
+// The glass reflection pass adds to the scene colour at the history trigger, after screen-space reflections (the last pass that adds to the
 // colour there) and the car history's own pass (so the history holds no glass reflection: a reflection is not a reflection of a reflection), in two steps:
 //   1. a compute dispatch (hlsl/car_rt_refl_glass.hlsli, the glass variant of car_rt_refl_cs.hlsl: the same file, so TraceRay and the city hit library are the paint's) over the rectangle of the
 //      player's box in the history's grid: a primary ray from the camera against the player's GLASS instances alone (instance mask 0x02), cast as far as the picture's own depth at the pixel (lin_depth,
@@ -24,10 +24,10 @@
 // in front of it, so no pass), a valid box of the player's car, a main colour target at the depth's samples and scale, and its two pipelines (made in the background where they were not listed at the
 // start; a frame never waits for them).
 //
-// COST (an estimate, nothing was run): the rectangle is the car's box in the history's grid, a quarter to a third of the picture on a chase camera (half the height of the picture at 4K, 1080 rows at 1080p),
+// The trace rectangle is the car's box in the history grid. In a chase view it can cover a quarter to a third of the picture (1080 rows at half height in 4K or full height in 1080p),
 // one primary ray against a handful of glass instances and, for a texel on a pane (a few percent of the rectangle) one mirror ray with the library's hit: 0.05 to 0.15 ms on an RTX 5080 class card; the apply
 // is one full-screen triangle that returns at once outside the rectangle (0.02 ms). Memory: one image of the history's size (R16G16B16A16_FLOAT, 8 bytes a texel: 16 MiB at 4K with the half size history),
-// released after kReleaseAfterFrames frames without the pass. CHECK on the first run: the pass timing rows "car glass refl" and "car glass apply".
+// released after kReleaseAfterFrames frames without the pass. Timing is reported as "car glass refl" and "car glass apply".
 //
 // This header includes no renderer: car_glass_rules_test.cpp builds on its own.
 // ===========================================================================

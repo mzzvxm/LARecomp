@@ -89,7 +89,7 @@ void AddAuto(Table& settings) {
     }
 }
 
-// The graphics presets (LAUNCHER-FOLLOWS-GAME.md 1.9): the table the game applies (gpu/gfx_preset.h), as the launcher reads it. Written from that header, never from a copy: the values of every
+// The graphics presets: the table the game applies (gpu/gfx_preset.h), as the launcher reads it. Written from that header, never from a copy: the values of every
 // preset, what each needs, the recommendation rule and the sections they cover. The effect pages' ids are the section ids of ui_text.toml; the DISPLAY and UPSCALING sections are not among them.
 Table BuildPresets() {
     namespace gp = mcla::gpu::gfx_preset;
@@ -120,7 +120,7 @@ Table BuildPresets() {
     }
     presets.insert("order", std::move(order));
     presets.insert("first_start", std::string(gp::Id(gp::kFallbackPreset)));
-    // CHECK: verify the installed launcher uses this rule with its machine.json and with missing facts.
+    //
     presets.insert("first_start_by", "class_to_preset");
     presets.insert("legacy_file_preset", std::string(gp::Id(gp::Preset::kCustom)));
     Array legacy_keys;

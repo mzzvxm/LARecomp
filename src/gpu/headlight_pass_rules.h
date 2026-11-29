@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // MCLA GPU renderer -- the forward headlight stage against the deferred local light pass: the A/B, the picture-identity rule and the retirement gate
-// (perf/LIGHT-UNIFY.md 6.3 and 11.2, package GB-H2)
+//
 // ===========================================================================
 // THE TWO WAYS TO LIGHT WITH A CAR'S HEADLIGHTS (the same lights: the frame's, the rig's four, each with its views of the shadow atlas):
 //
@@ -12,14 +12,14 @@
 //   pass      the deferred local light pass (local_lights.h): one scissored additive draw per light from the G-buffer (normal, albedo, lit weight, class) and the depth, the light a row of the frame's
 //             GpuLight buffer, the term the one law (light_laws.h, hlsl/light_laws.hlsli), the shadow the ONE lookup (hlsl/light_shadow_lookup.hlsli, the plane lookup of the lit shaders: light_shadow_filter.h) read from the
 //             atlas through the frame's view table. It lights every pixel the G-buffer holds a normal and an albedo for: the shaders the forward stage edits AND, where the G-buffer's stage writes
-//             them (GB-W1: an albedo from the diffuse texel on 71 of the 100 night and 25 of the 40 day shaders that have one), the ones it leaves out, the cars (73 car, traffic and character
-//             shaders: GB-G1, GB-G2) and the pedestrians; and it reads THIS frame's maps (the replay recorded them at the same trigger, before the pass).
+// them (an albedo from the diffuse texel on 71 of the 100 night and 25 of the 40 day shaders that have one). The extra coverage includes 73 car, traffic and character shaders
+// and pedestrians. The pass reads this frame's shadow maps, recorded by replay at the same trigger.
 //
 // THE SWITCH (mcla_gpu_headlight_pass, a hidden debug setting, live): which of the two light the frame's headlights.
 //   forward   the default, the game as it is: the variant lights, the pass takes no headlight of the frame (unless mcla_gpu_local_lights_sources says so, which is the old double lighting test).
 //   pass      the pass lights the frame's headlights, and the variant is kept ONLY for the draws the pass does not light (see "THE DRAWS IN `pass`" below): a pixel is lit once.
 //   both      the variant lights and the pass adds the same lights again (the covered surfaces are lit twice: a diagnostic, the sum of the two).
-// THE DRAWS IN `pass` (GB-H2-FOLLOW, from the review's S4). The first version of `pass` took the variant away from EVERY draw, so what the pass does not light had no headlight at all: the neon, the
+// In pass mode, dropping the variant from every draw would leave the deferred pass's uncovered surfaces without headlights. Examples include neon, the
 // store sign and the lamp glass (the 7 emissive shaders of the 8 the night stage holds out: their lit weight is 0 and the pass skips them), and every draw that does not write the planes (a pipeline still
 // being made, a view the G-buffer does not carry, a draw whose shader has no G-buffer word). Now the variant stays in `pass` and the Scene drops it per draw (Scene::GBufferKey) exactly for the draws
 // whose pixels the pass lights, so every pixel is lit once, by one of the two:
@@ -37,22 +37,22 @@
 // from sRGB first; the pixels a channel of which is saturated are left out: the tone map compresses). Over the pixels where BOTH are over a floor:
 //   ratio       sum(pass light) / sum(forward light) inside 0.95 .. 1.05
 //   same share  the share of those pixels where |pass - forward| <= 10 per cent of forward (a floor of 2 codes of mid grey) is at least 0.90
-// that is the lamp A/B's rule (LIGHT-UNIFY section 8 item 7) and the rule here, JudgeIdentity (headlight_ab_compare.py is the picture tool, the same numbers). The pixels only one path lights are
+// JudgeIdentity and headlight_ab_compare.py use those same thresholds. Pixels lit by only one path count towards
 // COVERAGE, not identity: `pass only` is the new light (the left-out shaders, the cars, the pedestrians), `forward only` is what the pass fails to cover (it must be about nothing, and its places are
 // the list of what the G-buffer does not hold: glass, emissive, the unlit rage and power-up shaders, a shader with no albedo plane). The two cannot be bit for bit: the forward stage lights by the
 // geometric normal from the derivatives and the interpolated world position, the pass by the G-buffer's exported normal and the position rebuilt from the depth, and at a shadow edge a sample's
 // place differs by a texel's depth bias; the lamp law and the lookup ARE bit for bit (the golden tests of light_frame_test.cpp and shadow_atlas_test.cpp, and the pixel identity test of
 // headlight_pass_test.cpp that puts them together on random surfaces).
 //
-// THE RETIREMENT (the forward stage is deleted only after the owner has seen the A/B pictures and said so: nothing is deleted in this package). THE GATE (MayRetire): on every scene of the plan the
-// identity rule passes, `forward only` is under 2 per cent of the lit pixels, the pass's GPU time with the G-buffer's planes is no more than 0.3 ms over the forward stage's at 4K and 0.15 ms at
-// 1080p on the reference GPU (the stage's cost is 1072 bytes of upload and 4 lights x a 16 tap lookup on every lit draw: it is paid by the render thread too, which the pass is not), and the owner
-// looked. THE STEPS after the gate: (1) the default of mcla_gpu_headlight_pass becomes `pass` and the pass runs while HEADLIGHTS is on (the planes are wanted for it); one release; (2) the variant is
-// deleted: shaderpack/variants/headlight.{h,cpp} and its test, kFeatureHeadlight and its row in variant_chain.h (and the two composes_with entries that name it), the pack's version and stamp, the
-// starter list's words, scene.cpp's FillVariantBlock case for it and `headlights_->Block()` with the rig's block code (headlight_rig_rules.h HeadlightConstants, MakeConstants: the LU-4a projection
-// ProjectHeadlightBlock goes with it), pipelines.cpp's WantedFeatures line, VariantSelected, the manager's kFlipHeadlightBlock and its self-check, and the G-buffer's composed words with the
-// headlight (the chain's 1680 byte offset goes back to 608); (3) the headlight SHADOW providers STAY (the replay, the atlas, the one lookup: the pass and the volume read them). The 1072 bytes a lit
-// draw uploads, the 4 lights' loop and the 16 tap lookup in 58 shaders and their pipeline permutations go; the pack shrinks by the headlight words.
+// MayRetire requires at least one scene, all scenes passing identity, and forward-only coverage within the limit.
+// The allowed deferred overhead is 0.3 ms at 4K and 0.15 ms at 1080p.
+// The caller also supplies a visual-review result.
+//
+//
+//
+//
+// The deferred pass and the volume continue to read the shared shadow atlas.
+//
 //
 // Pure: no renderer, no guest, no SDK. headlight_pass_test.cpp holds it.
 // ===========================================================================
@@ -179,15 +179,15 @@ inline IdentityVerdict JudgeIdentity(const float* forward, const float* pass, si
 }
 
 // ---------------------------------------------------------------------------
-// the screen-space occlusion's share of the identity (GB-H2-REST, 2026-11-24)
+// Screen-space occlusion and the identity comparison
 // ---------------------------------------------------------------------------
-// The identity rule above compares two pictures that differ in more than the light's law. The pass adds its light AFTER the screen-space occlusion's apply (scene.cpp OnResolve: so the occlusion does
-// not darken the light and the bounce light does not see it: LIGHT-UNIFY 6.2, a choice, and a headlight is direct light), while the forward stage's light is part of the lit colour the apply multiplies:
-// the apply knows the ambient and the sun, not the headlights, and at night its ambient share is 1, so it darkens the forward headlight like the ambient (ao_apply_ps.hlsl). Where the occlusion is
-// (a wall's foot, under a car, a kerb) the forward picture's headlight is therefore darker than the pass's, by the occlusion's own factor; nowhere is it brighter. On the integ3 runs of 2026-11-23
-// (night, three parked cars, tier high, both APIs): pass / forward 1.06 .. 1.15 over the walls and the road, the ratio by pixel follows 1 / (the occlusion's factor measured on the base picture:
-// the same scene with the occlusion on and off), the pixels with no occlusion are at 1.01 .. 1.04, and the 11-22 runs with the occlusion off were 8 to 12 per cent under the same runs with it on.
-// So the identity is judged like with like: with the occlusion OFF in all three pictures (the `noao` config) the rule above holds as it stands, and with it ON the pass may be brighter than the
+// The deferred pass adds its light after screen-space occlusion applies (scene.cpp OnResolve). This ordering
+// leaves the direct light untouched, while the forward light is part of the colour the occlusion apply multiplies.
+// At night the apply darkens the forward headlight like ambient light (ao_apply_ps.hlsl). On occluded surfaces
+// such as walls, kerbs and the ground under a car, it darkens the forward result by the occlusion factor.
+// The ratio of deferred to forward light therefore follows the inverse of that factor.
+//
+// Use the same occlusion setting in all three images when judging identity. With occlusion enabled, the deferred pass can be brighter than the
 // forward stage by the occlusion's share and not darker. A picture with no occlusion-off twin cannot say how much of its excess is the occlusion: the excess up to kAoBrighterMax is a CHECK to be
 // confirmed with the twin, more is a FAIL (a ratio of 2.2 is the baked vertex occlusion, a ratio of 16 the exposure: headlight_ab_compare.py's hints).
 inline constexpr double kAoShareLow = 0.98;     // ratio (occlusion on) / ratio (occlusion off): the occlusion only takes light from the forward picture, so not under 1 but a hair of noise
@@ -219,7 +219,7 @@ inline IdentityClass ClassifyIdentity(const IdentityVerdict& v, bool ao_is_off, 
 // the retirement gate
 // ---------------------------------------------------------------------------
 
-// CHECK: the three limits below are [I] (the rule's 5 / 10 per cent are the lamp A/B's; these are set to be confirmed by run R2 and R4 of RUNPLAN-gb-h2.txt, not measured).
+// The three limits below are estimates. The lamp A/B uses the 5% mean and 10% per-pixel limits.
 inline constexpr double kForwardOnlyShareMax = 0.02;  // of the pixels either path lights, the share only the forward stage lights
 inline constexpr double kCostOver4kMs = 0.3;          // the pass's GPU time over the forward stage's, 4K, the reference GPU
 inline constexpr double kCostOver1080Ms = 0.15;       // ... at 1080p

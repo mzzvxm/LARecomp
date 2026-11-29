@@ -7,7 +7,7 @@
 // screen would set, and goes to the search. That works from free roam, where nothing of the pause screen is loaded. With the
 // pause menu open (the server browser is opened from it: SYSTEM LINK > SERVER BROWSER, or F6 over it) the machine is already
 // inside the pause screen's own states, and a goto from there tears down the pause screen's UI objects while the game still
-// holds them: Mz, 2026-11-21, "if you press join while in pause menu, the game crashes". The same row of the code already had
+// holds them: "if you press join while in pause menu, the game crashes". The same row of the code already had
 // to skip the goto when the machine sat in the target state (it read a freed UIObject, guest 0x50).
 //
 // So a join does not start while the pause menu is up: it closes it first the way the game's own PM_Continue does, waits until

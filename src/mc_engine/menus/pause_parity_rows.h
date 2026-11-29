@@ -1,6 +1,6 @@
 #pragma once
 //
-// Pause-menu rows that the launcher already had (SETTINGS-REVIEW.md, package SX-G7): the value steps and the
+// Pause-menu rows shared with the launcher: the value steps and the
 // text of the two kinds of row that need more than a checkbox. The rows themselves are in pause_menu.cpp, next
 // to their neighbours; this header only holds what has no game code in it, so a standalone program can check it
 // (pause_parity_rows_test.cpp).

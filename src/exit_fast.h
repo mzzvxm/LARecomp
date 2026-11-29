@@ -1,6 +1,6 @@
 #pragma once
 //
-// How the process ends once the orderly shutdown is done (EXIT-HARD, 2026-11-22): at once, without the C runtime's exit, so that none of the
+// How the process ends once the orderly shutdown is done: at once, without the C runtime's exit, so that none of the
 // static destructors of the exe (and, on Windows, none of the DLL detach routines of the SDK's libraries) runs.
 //
 // WHY. The exe ends two times in the same way for years: LarecompMain returns the SDK's exit code, the C runtime runs every atexit handler and
@@ -104,8 +104,8 @@ inline void SetNote(Hook hook) {
 }
 
 // Runs the note hook now, once (EndNow then skips it). The off switch's path (mcla_fast_exit=false) calls it before main returns: the SDK's
-// main wrapper ends its logger after main, so the C runtime's atexit handler could no longer write the line (EXIT-HARD 11-24: no "Process
-// exiting normally" line in the off runs of both APIs).
+// main wrapper closes its logger after main, leaving no logger for the C runtime's atexit handler.
+//
 inline void RunNote() {
   detail::State& s = detail::S();
   Hook note = nullptr;

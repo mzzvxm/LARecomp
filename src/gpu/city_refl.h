@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city in the car paint's reflections: the host side (CITY-RT M2 packages R1 and R2)
+// MCLA GPU renderer -- host interface for city reflections on car paint.
 // ===========================================================================
 // city_refl_rules.h has the design, the levels and the numbers; hlsl/city_refl.hlsli and hlsl/car_rt_refl_cs.hlsl the shader. This class is what the pass needs from the host that is not the pass
 // itself (car_rt_refl.h records that, and the opponents' variant, car_rt_opp_refl.h, the same):
@@ -13,32 +13,32 @@
 //   THE ROWS     a set of its own (set 3 of the pass's layout: t0 the constants rows, city_refl_rules.h kRows; u1 the counters), a copy for each frame slot, the rows written by Prepare at the
 //                history trigger: the level, the picture's slots and sizes, the reach, the class gains, the debug view. An off frame writes zero rows (the shader sees flags 0 and the pass is as it was).
 //   THE CENSUS   the counters of a stats frame (the same frames as the cars' census: one in twenty) are read back; the calibration's part moves the class gains (rt_hit_calibration.h ClassGains, one a class of
-//                the G-buffer's, 0.5 to 3, in force from the frame after the window closes) and the census lines the report reads (perf/city-rt-m2/README.md):
+//                the G-buffer's, 0.5 to 3, in force from the frame after the window closes) and the census lines the report reads:
 //                  [city refl] frame N: level high, reach 150 m, texels T, rays R, city C, car K, miss M, screen S, shaded H, lamps L
 //                  [city refl] gain frame N: solid 1.20, ground 0.95, glass 1.10, emissive 1.40, samples 5120
 //                every 120 frames while the pass runs and at its first stats frame, each number the mean of a stats frame of the window.
 //
-//   CHROME AND GLASS (CITY-RT M2 R3): the player's chrome takes the chrome variant's city stage (shaderpack/variants/car_chrome_city.h) while ChromeWanted() says so: a level above off, the pass active this
+//   CHROME AND GLASS: the player's chrome takes the chrome variant's city stage (shaderpack/variants/car_chrome_city.h) while ChromeWanted says so: a level above off, the pass active this
 //                frame and mcla_gpu_city_refl_chrome on (pipelines.cpp WantedFeatures reads it at every draw; the flag is set here, at the frame's start, like the paint's CarSelfRefl::Selected). The glass is a pass of its own
 //                (car_rt_glass_refl.h) that asks GlassWanted() of the same cell and mcla_gpu_city_refl_glass.
 //
-//   THE LAMPS    (REFL-LAMPS) a shaded city hit is lit by the world frame's lamp grid and what glows glows by its schedule (the paint, the other cars' paint and the glass in one shader file; the chrome reads
-//                the paint's image): the rows' kFlagLamps from mcla_gpu_city_refl_lamps, nothing new to bind (t10 and t11 are in the car scene's 12 view set), the lamp term's counters in the city's counter buffer and
-//                one more census line `[city refl] lamp term frame N: ...` (city_refl_rules.h LampCensusText).
+// THE LAMPS. The world frame's lamp grid illuminates a shaded city hit, and emissive materials follow its light schedule.
+//                Paint and glass use the same shader file; chrome samples the paint image. mcla_gpu_city_refl_lamps sets kFlagLamps. For the world rows and lamp grid, t10 and t11 are in the car scene's 12 view set.
+//                The lamp term writes the city counter buffer and a census line (city_refl_rules.h LampCensusText).
 //
-//   THE LIGHT    (CITY-M2-OPEN) a city hit is shaded with the WORLD frame's light (the sun's direction and colour, the ambient, the sky and the environment map of the main view's draws: t10's rows 0 to 31), not
+//   THE LIGHT a city hit is shaded with the WORLD frame's light (the sun's direction and colour, the ambient, the sky and the environment map of the main view's draws: t10's rows 0 to 31), not
 //                with the constants of the cars' draws (the pass's own frame rows, whose sun is a rig of its own): the rows' kFlagWorldLight from mcla_gpu_city_refl_world_light, used where the world rows are valid and
 //                hold a light (city_refl_rules.h WorldLightFor), else the cars' frame as before. Five more counters and one more census line `[city refl] light frame N: ...` (LightCensusText) say how the shaded
 //                hits fared: sun reached, blocked, facing away, behind the camera, the world's light taken.
 //
-// DEBUG SETTINGS (all live): mcla_gpu_city_refl_world_light (false: the cars' draws' light on a hit, as before CITY-M2-OPEN), mcla_gpu_city_refl_lamps (false: no lamp light and the sun's glow schedule on a hit, as before REFL-LAMPS), mcla_gpu_city_refl_chrome and mcla_gpu_city_refl_glass (false: the chrome / the glass as before, the A/B of R3), mcla_gpu_city_refl_screen (false: the picture's colour is never the answer, every hit is shaded: the A/B of the shortcut), mcla_gpu_city_refl_coat (false: a city hit is a soft
-// cone's hit as before, not a mirror's and the coat layer's), mcla_gpu_city_refl_reach (the cell's reach in metres, 0: the level's), mcla_gpu_city_refl_view (1 the hit's source, 2 its class, drawn in the
-// paint through mcla_gpu_car_selfrefl_view 2, the colour the ray sees).
+// LIVE DEBUG SETTINGS: mcla_gpu_city_refl_world_light selects world lighting over car-draw lighting, mcla_gpu_city_refl_lamps enables the lamp term, mcla_gpu_city_refl_chrome and mcla_gpu_city_refl_glass control player chrome and glass, mcla_gpu_city_refl_screen enables the screen-colour shortcut, and mcla_gpu_city_refl_coat treats a city hit as a clear-coat mirror hit instead of a soft
+// cone hit. mcla_gpu_city_refl_reach overrides the reach in metres (0 uses the level). mcla_gpu_city_refl_view shows the hit source at 1 or class at 2 in the
+//                paint debug view mcla_gpu_car_selfrefl_view 2, which shows the ray's colour.
 //
-// CHECK (nothing here was run): the set's registers on both APIs (t0 and u1 in space 3, the push block in space 4); the D3D12 descriptor count of the set (2 views: the lamp term's counters are in u1's buffer,
-// no view added; the car scene's set the pass binds as set 2 holds t10 and t11 since CITY-RT FRAME: 12 views); the upload buffers' reads by the
-// pass; the screen images' layouts at the trigger (SHADER_READ, as the car history's own read of colour_post: a barrier to the same layout is recorded); the first stats frame's readback; the lag of the
-// screen wants (one frame: the first frame after a switch resolves by the model alone).
+// The pass binds t0 and u1 in space 3 and the push block in space 4. The lamp counters are stored in the u1 buffer.
+//
+//
+//
 //
 // Threading: the render thread; Initialize and Shutdown on the lifecycle thread.
 // ===========================================================================
@@ -61,7 +61,7 @@ namespace mcla::gpu {
 class Device;
 class RtSceneService;
 
-// CITY-RT M2 R3a: whether the player's chrome draws of this frame take the chrome variant's city stage (pipelines.cpp WantedFeatures). Set at the frame's start by CityRefl::BeginFrame (false until a frame has
+// whether the player's chrome draws of this frame take the chrome variant's city stage (pipelines.cpp WantedFeatures). Set at the frame's start by CityRefl::BeginFrame (false until a frame has
 // begun, false while the city is not in the reflections or mcla_gpu_city_refl_chrome is off); read by the draw recorder, any thread.
 bool CityReflChromeWanted();
 
@@ -110,7 +110,7 @@ class CityRefl {
   // What the pass asks the screen owner for (screen_frame.h products), 0 while off.
   uint32_t ScreenProducts() const;
   bool on() const { return cell_.level != city_refl::Level::kOff && pass_active_; }
-  // CITY-RT M2 R3b: the player's glass reflects the city this frame (the city is on at a level that serves the glass and mcla_gpu_city_refl_glass is on).
+  // the player's glass reflects the city this frame (the city is on at a level that serves the glass and mcla_gpu_city_refl_glass is on).
   bool glass_wanted() const { return glass_wanted_; }
   const city_refl::Cell& cell() const { return cell_; }
   // The level the cell came to for this frame's setting, the debug cells included (a log and a test read it).

@@ -1081,8 +1081,8 @@ void FrameGeneration::WaitUntil(int64_t target_us) {
 #else
   // Elsewhere: sleep to 1 ms before the target (a Linux sleep wakes about 50-100 us late, the timer
   // slack) and spin the rest.
-  // CHECK: not run on Linux (frame generation is not offered there: it needs the FidelityFX or
-  // Streamline runtimes, which are Windows DLLs).
+  //
+  //
   constexpr int64_t kSpinUs = 1000;
   const int64_t remaining = target_us - NowUs();
   if (remaining > kSpinUs + 100) {

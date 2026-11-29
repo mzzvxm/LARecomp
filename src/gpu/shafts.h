@@ -8,7 +8,7 @@
 // radially toward the sun's position in the picture, so the gaps in front of the sun stream light
 // across the scene, and the result is added to the scene colour as scattered sunlight.
 //
-// WHERE (the frame, see AO-DESIGN.md 2.1 and GFX-UPGRADES-DESIGN.md 6B.1): two points of the main view.
+// The pass uses two points in the main view.
 //   1. the game's mid-scene depth copy (phase 0x02000000, into 078B0000: the ambient occlusion's
 //      point, ao.h): every opaque draw is in the colour target, the fog, particles and the post chain
 //      are not. Here the sky's brightness is taken from the colour and the depth (one image at a quarter of the
@@ -26,7 +26,7 @@
 //      found by its source (colour 0, the main colour's identity at the depth's samples), its place
 //      (after the first point, before the anchor draw) and by being a copy; it does NOT have to be
 //      issued from inside EndTiling: the census shows the game's tile copies of the main depth as plain
-//      Resolve calls (perf/out/AO.txt, caller 0x821790e4), and the first version of this pass, which
+//      Resolve calls (caller 0x821790e4), and the first version of this pass, which
 //      asked for a copy inside EndTiling, never found one (w1s-survey-h17_7-both).
 // The second point is the preferred one, and the shafts_anchor.h policy keeps the pass alive if a build
 // or a scene gives no such copy: after a few frames without it the shafts go in at the first point (the
@@ -46,7 +46,7 @@
 // taken from the draws of the main view before the first point. The sun the player sees is the sky's:
 // PS c65 `SunDirection` of the sky shaders (the city's xSkyhat ps_main*, ps_sunonly, listed in
 // shafts_sun.h; the direction toward the sun), told by the sky's own draws (NoteSkyDraw). The two differ: at 17.7 h the light is 18.7
-// degrees above the horizon and the disc about 2 (ports/run/w1s-survey-h17_7-both), so a blur toward the
+// degrees above the horizon and the disc about 2, so a blur toward the
 // light's place converged above the picture. The rays radiate from the disc: THE PLACE IN THE PICTURE
 // comes from the sky's constant, and from the light when no sky draw has told it, when it is not a
 // direction or when it is more than shafts_sun::kMaxSkyLightAngle from the light (not the sun in these
@@ -190,7 +190,7 @@ class SunShafts {
     kPassSkyMs,
     kPassBlur,
     kPassAdd,
-    kPassTemporal,  // NOISE-RESOLVE: the blurred image averaged over frames while no temporal upscaler runs
+    kPassTemporal,  // per-frame noise filtering: the blurred image averaged over frames while no temporal upscaler runs
     kPassLegacyBlur,
     kPassBlurAccumulate,
     kPassCount,
@@ -234,8 +234,8 @@ class SunShafts {
     Level level = Level::kOff;     // the strength it was planned at
     float density = 0.9f;
     float noise_shift = 0.0f;
-    bool history = false;          // NOISE-RESOLVE: no temporal upscaler averages the frames, so the noise moves every frame and the blurred image is averaged over frames (RecordTemporal)
-    bool history_gap = false;      // NOISE-FOLLOW: it would be, but a temporal upscaler runs this frame: the history's images that are held stay (noise_resolve.h HistoryLifetime)
+    bool history = false;          // per-frame noise filtering: no temporal upscaler averages the frames, so the noise moves every frame and the blurred image is averaged over frames (RecordTemporal)
+    bool history_gap = false;      // It would be, but a temporal upscaler runs this frame: the history's images that are held stay (noise_resolve.h HistoryLifetime)
     uint32_t view = 0;
   };
 
@@ -308,7 +308,7 @@ class SunShafts {
   bool RecordAdd(plume::RenderCommandList* list, EdramTargets::Target& colour,
                  const Pending& plan, const HostImage& shine);
   void RecordCapture(plume::RenderCommandList* list, const Pending& plan, const HostImage& shine);
-  // NOISE-RESOLVE: the blurred image averaged with the last frame's result (hlsl/shafts_temporal_ps.hlsl); the image holding the result, or null (no pipeline or images yet: the add pass takes the blurred one).
+  // per-frame noise filtering: the blurred image averaged with the last frame's result (hlsl/shafts_temporal_ps.hlsl); the image holding the result, or null (no pipeline or images yet: the add pass takes the blurred one).
   const HostImage* RecordTemporal(plume::RenderCommandList* list, const Pending& plan);
   bool EnsureImages(const Pending& plan);
   void ReleaseImages();
@@ -425,7 +425,7 @@ class SunShafts {
   bool capture_wanted_ = false;
   bool capture_off_ = false;
   bool captured_ = false;
-  // NOISE-RESOLVE (noise_resolve.h): the blurred image's history while no temporal upscaler runs, two R16_FLOAT images of the same size that take turns (the add pass reads the one written last), and what
+  // per-frame noise filtering (noise_resolve.h): the blurred image's history while no temporal upscaler runs, two R16_FLOAT images of the same size that take turns (the add pass reads the one written last), and what
   // the next frame needs to know of it: that it exists, which frame wrote it, where the sun was, how long a history it holds.
   HostImage hist_[2];
   uint32_t hist_index_ = 0;

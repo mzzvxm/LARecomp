@@ -1,4 +1,4 @@
-// Check of the city hit library (CITY-RT M2 package H4): hlsl/city_hit_shade.hlsli and its C++ twin src/gpu/city_hit_shade_rules.h. A program of its own: no renderer, no game files, no GPU.
+// Check of the city hit library: hlsl/city_hit_shade.hlsli and its C++ twin src/gpu/city_hit_shade_rules.h. A program of its own: no renderer, no game files, no GPU.
 //
 //   clang++ -std=c++23 -I src -I src/gpu src/gpu/city_hit_shade_rules_test.cpp src/citypack/city_hit_format.cpp src/citypack/lamp_merge.cpp src/citypack/lamp_table.cpp src/citypack/pack_format.cpp \
 //           -o city_hit_shade_rules_test
@@ -28,7 +28,7 @@
 
 #include "citypack/city_hit_format.h"
 #include "city_hit_shade_rules.h"
-#include "city_refl_rules.h"  // REFL-LAMPS: the reflection passes' lamp term in front of the library (ReflectionGlueChecks)
+#include "city_refl_rules.h"  // The reflection passes' lamp term in front of the library (ReflectionGlueChecks)
 #include "gbuffer_types.h"
 #include "hlsl_cpp_shim.h"
 #include "pbr_rt_hit_rules.h"
@@ -118,7 +118,7 @@ using namespace flat;
 // R7: the same library again, in a namespace of its own, with the world frame's grid for its lamps and the world rows' schedule for its glow (city_hit_lamp_term_lib.inc; the checks are in
 // city_hit_lamp_term_checks.inc)
 #include "city_hit_lamp_term_lib.inc"
-// GI-BOUNCE-RT: and a third time with the emitters' hooks (city_hit_emitter_lib.inc; the checks are in city_hit_emitter_checks.inc)
+// Compile another copy with the emitter hooks. city_hit_emitter_checks.inc checks that version.
 #include "city_hit_emitter_lib.inc"
 
 namespace {
@@ -1141,7 +1141,7 @@ void ResolveChecks(const City& city, Lcg& rng, int rounds, int* sources_seen) {
 
 
 // ---------------------------------------------------------------------------
-// PBR level 1 (task PBR-1B): the library's physically based surface (the frame's flag) against the twin, and against the model of old
+// Compare the shared lighting model's surface inputs with the shader and the original lighting model.
 // ---------------------------------------------------------------------------
 
 // A random unit vector.
@@ -1212,7 +1212,7 @@ void PbrChecks(const City& city, Lcg& rng, const std::string& src) {
     for (const float byte : {0.0f, 0.3f, 0.5f, 0.86f, 1.0f}) functions = functions && Near(hlsl_shim::CityHitPbrMetalness(c, byte), cs::PbrMetalness(c, byte)) && Near(hlsl_shim::CityHitPbrF0(c), cs::PbrF0(c));
   }
   CHECK(functions);
-  // what the classes mean (PBR-1's numbers, perf\PBR.md 1.4): chrome a metal, the metal class 0.85 of one, a table row's metal byte wins where it is higher, water and skin the low F0s, glass and water let most of the
+  // what the classes mean (shared lighting model's numbers): chrome a metal, the metal class 0.85 of one, a table row's metal byte wins where it is higher, water and skin the low F0s, glass and water let most of the
   // body's light through, the rest all of it
   CHECK(cs::kClassMetalness[uint32_t(gb::SurfaceClass::kChrome)] == 1.0f && cs::kClassMetalness[uint32_t(gb::SurfaceClass::kMetal)] == 0.85f && cs::kClassMetalness[uint32_t(gb::SurfaceClass::kWorld)] == 0.0f);
   CHECK(Near(cs::PbrMetalness(uint32_t(gb::SurfaceClass::kMetal), 0.95f), 0.95) && Near(cs::PbrMetalness(uint32_t(gb::SurfaceClass::kMetal), 0.1f), 0.85) && Near(cs::PbrMetalness(uint32_t(gb::SurfaceClass::kWorld), 0.0f), 0.0));

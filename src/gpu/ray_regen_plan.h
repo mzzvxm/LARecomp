@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- AMD FSR Ray Regeneration: the plan of a frame, and what the DENOISER row reads (perf/RAY-REGEN.md, packages RG-3 and RG-5)
+// AMD FSR Ray Regeneration frame plan and denoiser menu inputs.
 // ===========================================================================
 // ray_regen_rules.h has every rule; ray_regen.h the runtime. This is the small piece of state between them that needs no AMD header, so that it is built on every PC (the row and the plan read it
 // everywhere; on a PC that is not a Radeon RX 9000 on Direct3D 12 it says "not this graphics card" and nothing of AMD's is ever opened):

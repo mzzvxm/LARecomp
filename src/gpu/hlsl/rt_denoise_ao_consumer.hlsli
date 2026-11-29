@@ -41,7 +41,7 @@ float4 RtDnColourAt(int2 p) {
   const float4 signal = RtDnSignal(p);
 #if defined(RT_DN_PASS_TEMPORAL)
   // Trace publishes the same binary judged flag in raw.g and id_share.y.
-  // CHECK: compare temporal history across cockpit and trace extent changes.
+  //
   const bool temporal = true;
 #else
   // The temporal output carries normals. Spatial iteration 0 restores raw.gb.

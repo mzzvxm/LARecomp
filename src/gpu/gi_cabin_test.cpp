@@ -1,4 +1,4 @@
-// Check of the player's cabin term of the probe field's apply (gi_cabin_rules.h and hlsl/gi_cabin_common.hlsli, with the wiring in hlsl/gi_apply_ps.hlsl and gi_apply.cpp): INTERIOR-CAM-FIX.
+// Check of the player's cabin term of the probe field's apply (gi_cabin_rules.h and hlsl/gi_cabin_common.hlsli, with the wiring in hlsl/gi_apply_ps.hlsl and gi_apply.cpp).
 // A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_cabin_test (src/gpu/CMakeLists.txt), or by hand

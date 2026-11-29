@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe field owner's shared HLSL (package G1 of perf/CITY-RT-M3.md; src/gpu/gi_field_rules.h is the C++ twin and says what everything is).
+// MCLA GPU renderer -- the probe field owner's shared HLSL (src/gpu/gi_field_rules.h is the C++ twin and says what everything is).
 //
 // What the owner's three passes share (hlsl/gi_field_reset_cs.hlsl clears the probes a window move exposed, hlsl/gi_field_weights_cs.hlsl turns the probes' state into the weight map,
 // hlsl/gi_field_view_ps.hlsl draws the probes as spheres): the state word of a probe, the weight rule, the slot of a coordinate and the coordinate of a slot, the reset list, and the
@@ -64,7 +64,7 @@ uint GifMakeState(uint updates, bool inside, bool isNew, uint back)
     return min(updates, GIF_STATE_UPDATES_MAX) | (inside ? GIF_STATE_INSIDE : 0u) | (isNew ? GIF_STATE_NEW : 0u) | (min(back, 255u) << GIF_STATE_BACK_SHIFT);
 }
 
-// One more update blended: the count rises (saturating), the new bit goes, the rest is kept (the probe update, G2, writes this word back).
+// Blending another update increments the count up to saturation, clears the new bit and preserves the other fields.
 uint GifStateAfterUpdate(uint state)
 {
     uint updates = GifStateUpdates(state);

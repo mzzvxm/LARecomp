@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the side mirrors' glass overlay: the arithmetic of both stages (mirror_overlay.h, mirror_overlay_rules.h, perf/MIRROR-VIEW.md package MV4).
+// MCLA GPU renderer -- the side mirrors' glass overlay: the arithmetic of both stages (mirror_overlay.h, mirror_overlay_rules.h).
 //
 // Written in the subset of HLSL that C++ reads too, so that mirror_overlay_rules_test.cpp can compile THIS TEXT as C++ (hlsl_cpp_shim.h) and hold it against the double precision reference
 // (mirror_view_rules.h UvForMirrorPixel): what the test runs is what the GPU runs. The stages (mirror_overlay_vs.hlsl, mirror_overlay_ps.hlsl) only declare the push block, the input and the
@@ -43,7 +43,7 @@ struct MirrorOverlayDraw {
 
 #ifndef __cplusplus
 // One declaration keeps DXIL registers and SPIR-V locations in the same order.
-// CHECK: confirm the repaired pipeline draws the rear view in the EV-6 census on both APIs.
+//
 struct MirrorOverlayVaryings {
   float4 position : SV_Position;
   float3 view_pos : TEXCOORD0;

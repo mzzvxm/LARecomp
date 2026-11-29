@@ -1,5 +1,5 @@
-// TEST ONLY, not built by CMake: a compute shader that includes hlsl/light_shadow_lookup.hlsli the way a deferred light pass (GB-H) would, to prove the include compiles with dxc (D3D12) and
-// dxc -spirv (Vulkan, then spirv-val), with both modes, a light's ShadowRef and the five seams defined by the includer (LIGHT-UNIFY U5). Run by hand (dxc and dxv: C:\mcv\larecomp\downloads\dxc-v1.9.2609\x\bin\x64; spirv-val: the Vulkan SDK's Bin):
+// TEST ONLY, not built by CMake: a compute shader that includes hlsl/light_shadow_lookup.hlsli the way a deferred light pass would, to prove the include compiles with dxc (D3D12) and
+// dxc -spirv (Vulkan, then spirv-val), with both modes, a light's ShadowRef and the five seams defined by the includer. Use DXC and DXV from the shader toolchain and spirv-val from the Vulkan SDK.
 //   dxc -T cs_6_0 -E main -I src/gpu/hlsl src/gpu/hlsl/probes/light_shadow_lookup_probe_cs.hlsl -Fo probe.dxil && dxv probe.dxil
 //   dxc -spirv -fspv-target-env=vulkan1.1 -T cs_6_0 -E main -I src/gpu/hlsl src/gpu/hlsl/probes/light_shadow_lookup_probe_cs.hlsl -Fo probe.spv && spirv-val --target-env vulkan1.1 probe.spv
 #include "../light_shadow_lookup.hlsli"

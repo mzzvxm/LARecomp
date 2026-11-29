@@ -1,8 +1,8 @@
 // MCLA GPU renderer -- the environment map as a side view class: its identities, its setting and its samples.
 // See side_views.h.
 //
-// What the game draws (GFX-UPGRADES-DESIGN.md 1.1, 4.2 2a, 6A.2 item 6 and 6B.2 item 2, the census of
-// 2026-11-13): the car paint, the windows and the bonnet reflect a 512x256 dual paraboloid view of the world
+// The car paint, windows and bonnet reflect a 512x256 dual-paraboloid view of the world
+// that the game normally draws each frame
 // that the game normally draws every frame (about 240 draws, in two halves) into
 //   colour k_2_10_10_10_FLOAT at EDRAM tile 416, pitch 520, 4 samples, and
 //   depth kD24FS8 at tile 0, pitch 520, 4 samples,
@@ -34,32 +34,32 @@
 // its colour and depth are one scale (before, the depth was 2x and the colour 1x: every draw of the pass was left
 // out, "targets of different resolution scales"). Whatever Matches accepts here must stay what DepthLayer asks.
 //
-// CHECK (nothing here was built or run; D3D12 and Vulkan, debug layer / validation on, K-DAY with the
-// camera on the car and K-DRIVE):
-//  1. The log at the first env draw has the two "[gpu] edram: ... made at 2x (the car reflections side
-//     view, 1 host sample; declared 512x256 ...)" lines, for colour k_2_10_10_10_FLOAT@416 pitch 520 2x and
-//     depth kD24FS8@0 pitch 520 2x, and no "was made at ... and is now bound through a surface declared ..."
-//     line for either (a second declared size at these keys would show there and keep the view at the guest's
-//     size: Matches asks for 512x256 whenever the size is known).
-//  2. The census build's env view: host viewport 8192x8192 (unclipped, the scissor clips it: viewport.cpp
-//     divides the cap by the scale, so 8190 at 3x), scissor (0,0)-(1024,512) at 2x; the product 032E2000 is
-//     1,024x512 with 4 levels (512x256, 256x128, 128x64) and read by the car shaders "at its own scale"
-//     (the texture cache summary), never "through a reduced copy"; no "null texture is bound" line for it
-//     (a product with more than one level had no texture at all at another scale than its reader's before
-//     GF1: the black reflection).
-//  3. The three level draws and the reduction use the env_map variants (the pack stamp's
-//     variants_env_map_shaders has 4aa33d052d8aad13 and f92316724cfa62ed); the levels of the 2x map look like
-//     the game's (not twice as blurry) and the 3x map's levels do not shimmer; the specular copy does not
-//     sparkle while the sun or a lamp crosses the map (K-DRIVE).
-//  4. With hold disabled, Off uses the stock picture and On halves the width of a building
-//     edge in the rear-window reflection (gfx_measure.py edge).
-//  5. A live change Off -> On -> Off: no validation message, "the car reflections side view ... is now
-//     made at" lines, a few frames of a reflection from the game's map at most while the pipelines of the
-//     1 sample draws (new keys, as the road reflection's) and of the variants are built the first time, the
-//     memory line grows by about 4 MiB at 2x.
-//  6. The pause menu's and the GPS map's world views draw the same identities (6B.2 item 6): the same scale
-//     applies, and the pause menu's car view (`tour_01_pause` of the race tour) shows the car with its
-//     reflection.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 
 #include <algorithm>
 #include <cstdint>
@@ -141,8 +141,8 @@ uint32_t env_fallback::MapWord(ResolveCache& resolves, const EdramTargets& edram
   if (!written) return 0;
   // Recheck after the marker in case the guest since aliased or rewrote the
   // texture. A read can update Product::last_frame without changing its mips.
-  // CHECK: verify this binding and probe alignment on fresh and held captures,
-  // during cuts, live scale changes and menu transitions, on both APIs.
+  //
+  //
   resolves.Sync();
   const ResolveCache::Product* found = resolves.FindOverlap(kMapBase, 1);
   if (!found || !found->active || !found->texture || !found->own_scale() || found->depth_source ||

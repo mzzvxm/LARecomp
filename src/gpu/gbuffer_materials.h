@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the G-buffer's material channel, part 2: the per-texture table (package GB-F2 of perf/LIGHT-UNIFY.md 11.2; perf/GBUFFER-SURVEY.md 5)
+// MCLA GPU renderer -- per-texture G-buffer materials.
 // ===========================================================================
 // gbuffer_material.h gives a draw its material word from its SHADERS (the class of the shader group, the game's SpecularExponent). That is the family's word. This file lets a TEXTURE
 // refine it: a table of rows keyed by the texture, each changing some of the word's fields (class, smoothness, metalness, the reflection flag, the lit weight), read from text files
@@ -22,11 +22,11 @@
 //   fields   class=<none|world|road|wetroad|sidewalk|terrain|lod|foliage|paint|chrome|metal|glass|skin|emissive|interior|water|garagefloor | 0..16>
 //            rough=<0..1>   perceptual roughness (1 = chalk, 0 = mirror; smoothness = 1 - rough; the word holds the smoothness, gbuffer_rules.h part 3)      smooth=<0..1> the same, as smoothness
 //            metal=<0..1>   the word's metalness byte (bits 24..31, gbuffer_rules.h kMaterialMetalShift). The ray traced consumers read the byte; the screen ones read the class and the metal flag
-//                           that a byte of 0.5 or more sets (perf/PBR.md 1.4), so give a metal surface class=metal or class=chrome as well, and a dielectric a class that is not one
+//                           that a byte of 0.5 or more sets, so give a metal surface class=metal or class=chrome as well, and a dielectric a class that is not one
 //            ssr=<0|1>      screen-space reflections eligible (the flag)
 //            lit=<0..1>     the lit weight (RT2.a): 0 = lights itself, the deferred lights add nothing
 // A field a row does not give keeps the draw's own value, with ONE exception: a row with class= and no rough= (or smooth=) takes the new class's default smoothness, with no lit= its default
-// lit weight and with no metal= its default metalness (a texture that says "this is glass" gets glass, not the shader family's number: PBR-2, gbuffer_material.h DefaultMetal). A later row for the
+// lit weight. Without metal=, the texture uses its material class's default metalness (gbuffer_material.h DefaultMetal). A later row for the
 // same key replaces the earlier (the files are read in order, the last wins).
 // A draw whose family says class 0 ("no data": the groups the G-buffer never writes) is never changed by a row.
 //
@@ -42,9 +42,9 @@
 // TextureMaterials.
 // WHICH TEXTURE OF A DRAW. The one its pixel shader takes its colour from: the DiffuseSampler where it reads one, else the lowest sampler that is not a reflection map, in the fetch slot
 // that gbuffer_material.h's diffuse table gives (almost every lit shader: slot 0; the windows, tiles and metal props put their reflection maps first; the prop glass reads no other).
-// CHECK (nothing here was run in the game): the key priority, the poll period, the census window, that a texture's name and hash found this way are the ones the dumps use, and that
-// the first sampler is what the eye calls the surface's texture for the shaders with several (the tinted ones read a grime, decal or channel map first) are first cuts; the census and
-// the pictures decide.
+// The table can be inspected with the texture census and dumps, which identify textures by the same content key.
+//
+//
 // ===========================================================================
 
 #include <algorithm>

@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the headlight shadow maps: the rules that need no renderer
 // ===========================================================================
-// The renderer's half is local_shadow.h (perf/LOCAL-SHADOWS-SURVEY.md, option A). This header holds what needs no Plume, no ReXGlue and
+// The renderer-facing part is local_shadow.h. This header contains the device-independent rules:
 // no game, as pure functions on plain numbers, so that local_shadow_rules_test.cpp builds on its own:
 //
 //   - the setting: mcla_gpu_light_shadows' words and THE LEVEL TABLE (kLevelTable: the size of a view, how many cars a level shadows and for how many of them each
@@ -75,12 +75,12 @@ constexpr bool ReplayViewMatches(bool pause, bool pause_ready, bool play_casters
 // ---------------------------------------------------------------------------
 
 // mcla_gpu_light_shadows (was mcla_gpu_headlight_shadows): auto, off, medium, high or ultra (the three level shape below; the two level shape has no medium). No level is
-// called low (owner, 2026-11-14): the levels are the table's.
+// called low: the levels are the table's.
 //
-// THE LEVELS (owner, 2026-11-20): a level differs by how many cars' lights are shadowed, by how many of those have a view for EACH HEADLAMP (a pole that both lamps light
+// THE LEVELS: a level differs by how many cars' lights are shadowed, by how many of those have a view for EACH HEADLAMP (a pole that both lamps light
 // casts two shadows, and a car's shadow has the half-lit band of one lamp) and by how sharp the views are. A car's light is one term (the middle of its two lamps,
 // headlight_types.h) whose shadow is the mean of its lamps' views.
-// THE LEVEL TABLE LIVES IN light_budget.h since LU-3 (the one budget table of the lights): the level words, the rows, the two shapes, and the cars and views a level gives. The names here
+// light_budget.h defines the levels, their shapes and the number of cars and views. The names here
 // are the same ones, so nothing that reads them changes.
 using Level = light_budget::Level;
 
@@ -88,14 +88,14 @@ using Level = light_budget::Level;
 // (in the same order) have a view for each lamp: the other cars have one view for the car.
 using LevelRow = light_budget::ShadowRow;
 
-// THE TWO LEVEL SHAPE (the first plan of 2026-11-20, kept for the tests and as a way back) and THE THREE LEVEL SHAPE (IN USE since 2026-11-20): light_budget.h holds both tables and the
-// reasons for the three level shape (medium 2 views, high 3 views, ultra 6 views; auto: Mid medium, High ultra, Low off: gpu_class.h).
-// THE SIZE OF A VIEW (HL-SHADOW-QUALITY, 2026-11-21: the owner saw the poles', signs' and kerbs' shadows "extremely dither-y and nowhere near as sharp as they should be" on 4K):
+// light_budget.h defines both the active three-level layout and the two-level test layout. The three-level layout uses
+// two views for medium, three for high, and six for ultra. Auto uses medium on Mid, ultra on High, and off on Low (gpu_class.h).
+// SHADOW VIEW SIZE:
 // the tile is chosen so that one texel stays small in the WORLD where the shadows are looked at, whatever the level: TexelMeters below says how many centimetres a texel is at 10 m
 // from the lamps (the view's field is about 72 degrees for a car's view and 80 for a lamp's: kShadowConeCapDegrees). The first version's 512 gave 3.5 cm at 10 m, 7 cm at 20 m
 // and a bollard (10 cm) or a sign post 1.4 to 3 texels wide: thinner than the old lookup's 3 texel box, so its shadow came and went as the car moved. Now medium 768 (1.9 cm at
 // 10 m, 9 MiB), high 1024 (1.4 to 1.6 cm, 24 MiB), ultra 1280 (1.3 cm for a lamp's view, 75 MiB): the numbers are in light_budget.h kThreeLevels. The graphics card time of a view
-// hardly depends on its size (the replay is vertex bound: perf/out/HL-PER-LAMP.txt), what grows is the video memory and the clear of the atlas.
+// depends little on its size because the replay is vertex bound. Larger tiles take more video memory and cost more to clear.
 inline constexpr auto& kTwoLevels = light_budget::kTwoLevels;
 inline constexpr auto& kThreeLevels = light_budget::kThreeLevels;
 // THE ONE DATA CHANGE between the shapes. The rest follows: the pause menu's words (MenuWords), the class table's cells (gpu_class.h kEffects: Mid's `auto` is `medium` in the
@@ -465,7 +465,7 @@ struct PickContext {
   double reference[3] = {};              // the camera's eye
   bool have_screen = false;
   tp::Mat4 view_projection;              // world -> the game's clip (row vectors: DeriveCamera's)
-  // HL-EDGE-FADE (owner 2026-11-20: a traffic car's headlights fade near the frame's edge): the camera's frustum. When it is valid a car's importance is how much of its BEAM
+  // The camera's frustum controls headlight ranking. When the frustum is valid a car's importance depends on how much of its beam
   // is in the view (light_influence.h BeamReach of the car's lamps: the strongest), not where its lamp is: a car at the edge of the frame whose beam crosses the picture is
   // as important as one in the middle of it. Without it (not valid) the first version's rule applies: have_screen and view_projection say whether the lamps are on the screen.
   light_influence::ViewFrustum frustum;
@@ -517,7 +517,7 @@ inline double ViewImportance(double distance, bool on_screen, bool holds_view) {
 
 // Picks the cars that get a view, frame after frame: it remembers which cars held one in the last pick (the hysteresis). One of these lives as long as the
 // feature does; Forget() when the lights have been off for a while (a new night is a new start).
-// LU-3: the pick itself is light_pick.h's (the held pick of its shadow_cars picker: the importance, the keep bonus of 1.3, the rank); this class finds the groups, the reference and each car's
+// The pick itself is light_pick.h's (the held pick of its shadow_cars picker: the importance, the keep bonus of 1.3, the rank); this class finds the groups, the reference and each car's
 // reach and hands them over (the unified mode, the default), or runs the code that was here (mcla_gpu_light_pick = legacy, the A/B). `held_` is the last pick either way.
 class ViewPicker {
  public:
@@ -1207,9 +1207,9 @@ constexpr const char* KindName(Kind k) {
 // distant buildings' cards) and the foliage impostors in the main view (xPropFoliageImpostor VSPropInstanceFoliage and its night twin). The
 // impostors also fold four corners onto one source vertex, which the pack flags (ShaderStore::kComputedFetchIndex, also the rain's particle
 // vertex shader), so they are left out by that flag as well; the billboards only by this list. Sorted by identity.
-// The identities were made from the game's containers by perf/scripts/vs_identities.py (the runtime's normalisation ported to Python and checked on
-// the anchor's and the tone map's vertex shaders, which it finds among the 1280 of the game): `python -I perf/scripts/vs_identities.py
-// "Billboard|Impostor"`. A different game build gives other identities and then nothing here matches: a billboard is drawn like any card.
+// The shader identities use the same normalization as the runtime.
+//
+// The list is specific to the shader identities below. Unrecognized billboards are drawn like other cards.
 struct NamedVs {
   uint64_t key;
   const char* name;
@@ -1302,8 +1302,8 @@ inline Cull ResolveCull(int policy, Cull game) {
 // The faces a CASTER is drawn with. The world keeps the policy's (faces turned from the light: a ground, a wall or a facade that faces the lamps casts no
 // shadow on itself); a VEHICLE's part is drawn on both faces under the default policy. A car's body is an open shell of panels that face outwards, and from a
 // lamp as low as a car's own the shadow on the road behind it is made by the panels the lamp SEES (the bumper, the sills, the front of the underbody), which a
-// "faces turned from the light" pass throws away (the owner's picture of 2026-11-20: dark stripes where the tyres are and the road between them lit, behind a car
-// that should shadow its whole width). Both faces keep the nearest, which is the face the lamp sees.
+// "faces turned from the light" pass throws away. This can leave only the tyre shadows, with lit road between them.
+// Drawing both faces keeps the panels nearest the lamp.
 inline Cull ResolveCasterCull(int policy, Cull game, bool vehicle) {
   if (vehicle && policy == 0) {
     return Cull::kNone;
@@ -1319,7 +1319,7 @@ inline Cull ResolveCasterCull(int policy, Cull game, bool vehicle) {
 // alpha is turned into a coverage by a 2 x 2 ordered dither on the PIXEL's parity (shared constants word 540, shader_recompiler.cpp computeAlphaToMask: offsets 3, 1, 0, 2 of the
 // game's colour passes with MSAA, one of four thresholds 0.625 / 0.875 / 1.0 / 0.75 at 2 samples). In the main view that pattern is one pixel of a 720p picture resolved by the MSAA;
 // replayed into the atlas it is one TEXEL: a prop that is fading by distance, and any cut-out with a soft edge, casts a shadow with one texel in two missing, a stipple the lookup
-// cannot tell from a real dither (HL-SHADOW-QUALITY, 2026-11-21: the "dither-y" shadows of the world's objects). The atlas has ONE sample, so the replay hands those draws the solid
+// can treat as a stippled shadow. Since the atlas has one sample, the replay supplies the solid
 // offsets (2, 2, 2, 2: coverage when alpha >= 0.5, a plain cut-out that the lookup filters like any edge): the same pixel shader, only the constant differs.
 inline constexpr uint32_t kAlphaToMaskEnable = 0x100u;                                 // bit 8 of the word: alpha to mask is on for the draw
 inline constexpr uint32_t kAtlasAlphaToMask = 0xAAu | kAlphaToMaskEnable;               // offsets 2 2 2 2, samples log2 0 (bits 9 and up)
@@ -1455,9 +1455,9 @@ inline double Mib(uint64_t bytes) { return double(bytes) / (1024.0 * 1024.0); }
 // the vehicles' census
 // ---------------------------------------------------------------------------
 
-// What became of the vehicle draws of a frame, by vertex shader identity: a car is some 200 draws of some 20 shaders (perf/scripts/vs_identities.py names the
-// identities), and the logs of 2026-11-20 only said "vehicle 314" for two cars, which could not tell a car whose body is in the map from a car that is only
-// tyres. `Note` is called once for each vehicle draw with the verdict it got at collection (kNone: collected).
+// The vehicle census groups draw outcomes by vertex shader identity.
+//
+// Note records the collection result for each vehicle draw (kNone means collected).
 struct VehicleCensus {
   static constexpr uint32_t kRows = 32;
   struct Row {

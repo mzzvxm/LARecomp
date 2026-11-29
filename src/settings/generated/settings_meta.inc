@@ -1,5 +1,5 @@
 // name, category (the old REXCVAR_DEFINE category string): the settings panel groups by it.
-// Written by merge-tools/wpl/cvar_convert.py.
+//
 {"adaptive_triggers", "MCLA/Input"},
 {"ai_difficulty", "MCLA/Difficulty"},
 {"aspect_ratio", "MCLA/Patches"},

@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // MCLA GPU renderer -- the passive LightManager's rules: today's producers collected into one LightFrame, and the checks that the frame says what the consumers use
-// (perf/LIGHT-UNIFY.md 7.1 step U2, package LU-2)
+//
 // ===========================================================================
 // Pure: no renderer, no guest, no SDK, no GPU (light_manager_test.cpp holds it to the real structs of the headlight rig, the shadow replay and the volumetric light). Everything
 // that has to be decided lives here so that the renderer's half (light_manager.{h,cpp}) is only the glue: where the producers' outputs are read, the upload and the log.
@@ -11,10 +11,10 @@
 //                 atlas's slot; read for the next frame's set through the rig's own remap (headlight_rules::RemapShadowViews, handed in as a function, so the manager follows
 //                 whatever branch it is built on).
 //   Collector     the LightFrame of a guest frame, built in stages as the producers have their data: the headlights of the rig at BeginFrame (ids, slots, velocity), the shadow
-//                 views at BeginFrame (the last trigger's, moved to this set) and again at the trigger (this frame's), the street lamps at the volume's fill (the ones the volume's
-//                 picker chose, found in the game's list: the passive manager does not pick; LU-3 moves the pick here).
+//                 views from the last trigger at BeginFrame, then the current views at the trigger, plus the street lamps that the volume's
+// picker chose from the game's list. The manager preserves that selection in passive mode.
 //   SelfCheck     the counts of what was compared with what and the first thing that differed.
-//   Check*        the comparisons: the frame against the headlight block the lit shaders read (672 B, or 1072 B on feat/hl-per-lamp), against the volume's inputs (lamps, headlights,
+// Check* compares the frame to the headlight block read by the lit shaders (672 or 1072 bytes depending on its layout), and to the volume's inputs (lamps, headlights,
 //                 shadow views) and against its own invariants (unique ids, slots kept, rankings, the GPU twin's round trip, the id formulas). Templates over "any type with those
 //                 members" (the convention of light_convert.h), so this header needs no producer's header.
 //
@@ -294,7 +294,7 @@ class Collector {
     AdoptShadows(ShadowsFromLocal(local, atlas));
   }
   // The frame's shadow views as the replay's frame says them (what SetShadows adopts): its views grouped by the rig's lights of this frame (ShadowFrameFromLocal), the atlas named when there
-  // are none. LU-5 compares it with the atlas's published form (shadow_atlas_rules.h RebindByIds).
+  // are none. RebindByIds in shadow_atlas_rules.h remaps the references against the atlas's published form.
   template <class LocalShadowFrameT>
   ShadowFrame ShadowsFromLocal(const LocalShadowFrameT* local, const ShadowAtlasInfo& atlas) const {
     std::array<uint64_t, kRigLights> ids{};
@@ -308,7 +308,7 @@ class Collector {
     empty.atlas = atlas;
     return empty;
   }
-  // The frame's shadow views are `shadow` (LU-5: the atlas's published form read for this frame's lights, or what ShadowsFromLocal made): every light names its views, the counts, the rankings.
+  // The frame's shadow views are `shadow` (the atlas's published form read for this frame's lights, or what ShadowsFromLocal made): every light names its views, the counts, the rankings.
   void AdoptShadows(const ShadowFrame& shadow) {
     frame_.shadow = shadow;
     BindShadowRefs(&frame_);
@@ -477,7 +477,7 @@ class Collector {
     return slot;
   }
   // order[] and role_count of the frame: headlights in the rig's order are the surface role's; the volume's is the headlights, then the lamps in the order the volume's picker gave them;
-  // the shadow role's is the lights with views, in the rig's order. (LU-3 ranks; passive, the producers' own orders stand.)
+  // For the shadow role, select lights with views in the rig's order. Passive mode preserves the producers' orders.
   void RebuildOrder() {
     frame_.order = {};
     frame_.role_count = {};
@@ -570,7 +570,7 @@ enum class Check : uint32_t {
   kBlockBytes,        // LU-4a: the projection of the frame (light_project.h) against the rig's block, byte for byte (at the frame's start and after the trigger)
   kVolumeBytes,       // LU-4b: the volume's light inputs made from the frame against the legacy producer's, byte for byte
   kShadowLights,      // LU-4c: the lights the shadow replay picks from, made from the frame against the rig's set, bit for bit
-  kShadowFrame,       // LU-5: the frame's shadow views read from the shadow atlas's published form by light id against the ones the rig's carry and key remap make, field by field
+  kShadowFrame,       // The frame's shadow views read from the shadow atlas's published form by light id against the ones the rig's carry and key remap make, field by field
   kCount
 };
 inline constexpr uint32_t kCheckCount = uint32_t(Check::kCount);

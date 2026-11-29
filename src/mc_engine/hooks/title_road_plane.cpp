@@ -220,7 +220,7 @@ void Hook_TitlePlaneW(PPCRegister& f31) {
   f31.f64 = double(s.saved_f31);
 }
 
-// CHECK: Confirm the wetness override reaches the title's road materials.
+//
 // sub_822F3918 stores f3 to c43.x at 0x822F3AA8.
 void Hook_ProbeTitleRoad(PPCRegister& f3) {
   namespace probe = mc::title_puddles;

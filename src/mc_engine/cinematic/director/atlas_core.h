@@ -1,11 +1,11 @@
 #pragma once
 //
-// The Director's atlas, the pure half (package C, DIR-ATLAS; DIRECTOR-DESIGN.md 4.2, feature-parity/DIRECTOR-ATLAS-NOTES.md has the layouts and the checks).
+// Pure operations on the Director's world atlas.
 //
 // World knowledge for scenes, tools and agents: the city's lights and street lamps, the traffic rail network (roads, lanes, directions, how the lanes join),
 // garages, the car table, ground height, a route along the roads. It reads game memory through a GuestView (so a unit test feeds it a byte buffer and the
-// game feeds it guest memory), decodes it into plain structs, answers questions about them and writes them as the JSON files ports\atlas\<hash>\ holds
-// (the same files ports\scripts\atlas.py builds offline from the player's own game files and reads: the shapes are one contract).
+// game supplies guest memory), decodes it into plain structs, answers queries and serializes the results as JSON.
+//
 //
 // No game, no SDK, no JSON library, no log: larecomp_atlas_test builds this alone. Everything here runs on the game thread when the game uses it, and on
 // any thread when it does not touch a GuestView.
@@ -293,7 +293,7 @@ void RayThrough(const CameraPose& pose, double u, double v, Vec3* origin, Vec3* 
 // ---------------------------------------------------------------------------------------------------------------- files
 
 // Content hash of a world: 12 hex digits of FNV-1a (64 bit) over "ATLAS1", the light and rail counts (u32 LE) and every rail's control vertex indices
-// (u16 count, u16 each, LE). ports\scripts\atlas.py computes the same, so one city has one folder name offline and live.
+// (u16 count, u16 each, little endian). The hash gives each city a stable output folder name.
 std::string ContentHash(const World& world);
 
 // The JSON text of each file (compact, UTF-8). The shapes are atlas.py's loaders'.

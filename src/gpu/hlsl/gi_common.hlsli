@@ -1,7 +1,7 @@
-// MCLA GPU renderer -- the probe field's shared HLSL: THE FROZEN INTERFACE (package G0 of perf/CITY-RT-M3.md; the layouts, the units and the reasons are src/gpu/gi_frame.h's comment).
+// MCLA GPU renderer -- the probe field's shared HLSL: THE FROZEN INTERFACE (the layouts, the units and the reasons are src/gpu/gi_frame.h's comment).
 //
-// One include for every shader that reads the global illumination field (G3's apply, the AO's apply path, the light pass if it ever wants the field, M2's hit shading, G5's per-pixel
-// pass, the debug view): the decode of the frame's rows (GpuGiFrame), the lookup (GiLookup: the cascades, the eight probes, the weights), the ambient at a point (GiAmbientAt), the ground
+// Shared probe field reads for the apply, ambient occlusion, reflection hit shading and per-pixel
+// pass, plus the debug view. The helpers decode the frame rows (GpuGiFrame), sample the cascades (GiLookup), read ambient light (GiAmbientAt), apply the ground
 // baseline (GiGroundBaseline, GiNetIrradiance) and the octahedral map. The C++ twin is src/gpu/gi_frame.h; src/gpu/gi_frame_test.cpp compiles THIS FILE as C++ (through a shim of the HLSL
 // vector types and of the four resources below) and checks it against the twin on random frames and random points, and compares every #define below with gi_frame.h, so the two cannot
 // drift. That is why the text keeps to a subset both languages read: scalar and vector arithmetic (float3 + float3, float3 * float), .x .y .z .w, no swizzles of more than one component,
@@ -125,7 +125,7 @@ uint GiSlot(uint product)
     return product == 0u ? r.x : (product == 1u ? r.y : (product == 2u ? r.z : r.w));
 }
 
-// G5's per-pixel pass (gi_frame.h PixelParams, row 7): whether the frame has the denoised image, its slot, its guides and its size; the image is the traced size divided by the divisor.
+// The detail pass (PixelParams in gi_frame.h row 7) reads the denoised image, guide slots and extent. Its extent is the traced size divided by divisor.
 bool GiPixelPresent()
 {
     return (GiFlags() & GI_FLAG_PIXEL_PASS) != 0u && GiSlot(GI_PRODUCT_PIXEL_IRRADIANCE) != GI_NO_SLOT;

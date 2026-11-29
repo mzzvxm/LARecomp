@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// The rear view mirror's guest half of the SHARED VIEW: the rules (perf/MIRROR-VIEW.md, package MV2)
+// The rear view mirror's guest half of the SHARED VIEW: the rules
 // ===========================================================================
 // rear_view.cpp holds the hooks; what each one decides is here, as pure functions and small state machines on plain numbers, so a test needs no game (rear_view_shared_test.cpp).
 // The host half (the view, the stamp, the glass overlay) talks to this one through gpu/mirror_view_link.h, the one link header; every rule here returns what the game did before when the switch
 // (mcla_gpu_mirror_view, the same one that drives the host) is off.
 //
-//   1. THREE STATES of the mirror's phase (MIRROR-VIEW.md 2.4): the HUD mirror shown (the game's way), the phase run for the side mirrors with the HUD form hidden, and off.
+//   1. THREE STATES of the mirror's phase: the HUD mirror shown (the game's way), the phase run for the side mirrors with the HUD form hidden, and off.
 //   2. THE MARKERS that bracket the game's mirror phase for the host: one BEGIN and one END per phase, never nested, never an END without a BEGIN, a lost END closed at the next frame.
 //   3. THE CAMERA: the mirror camera's field of view and aspect from the host's request (sub_8217D460's f1 is the VERTICAL field in DEGREES, f2 the aspect w/h).
 //   4. THE CADENCE: the view's every-Nth-frame rate is the larger of the debug setting's and the host's.
@@ -36,8 +36,8 @@ struct Mode {
 };
 
 // The side mirrors' need as the guest acts on it: the guest half is on, the host says it redirects the phase (a phase run for the side mirrors with nothing to catch its draws would put an
-// unframed mirror picture into the main target), and the host's request says the side mirrors need the view. The host builds that bit from MV3's flag (mirror_glass::SideNeed(), in
-// MirrorView::BeginFrame): the request is the one source, the guest does not read MV3's flag itself.
+// unframed mirror picture into the main target), and the host's request says the side mirrors need the view. MirrorView::BeginFrame copies
+// mirror_glass::SideNeed into that request. The guest reads the request alone.
 inline bool EffectiveSideNeed(bool shared, const vlink::Request& req) { return shared && req.redirect && req.side_need; }
 
 // Is the camera step's own clear skipped (the first sub_82178C40 of sub_82307F28, 0x82307F8C: colour 0xFFFF0000, depth 0.0, stencil, over the rectangle of the MAIN target at the colour
@@ -74,7 +74,7 @@ inline bool FrameHidden(const Mode& m, bool form_visible) {
 inline bool HudStamp(const Mode& m, bool form_visible) { return m.hud && form_visible; }
 
 // Do the racers' cars join the phase (CARS IN REAR VIEW)? The player's setting, or the side mirrors' need: a side mirror that never shows the car alongside is not a mirror. One view
-// serves both readers, so with the HUD mirror also on its stamp then holds the racers too (MIRROR-VIEW.md section 8 notes it; a decision, one line here).
+// serves both readers, so the HUD mirror's stamp also holds the racers when it is active.
 inline bool CarsInView(const Mode& m, bool cars_setting) { return cars_setting || (m.shared && m.side_need); }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +85,7 @@ inline bool CarsInView(const Mode& m, bool cars_setting) { return cars_setting |
 // the mirror's bit, the HUD mirror up or not, and does nothing unless the pass's active byte is set. The tracker sends a BEGIN for a tracked, requested phase with the consumer active.
 // An END goes out for every BEGIN, once; a BEGIN that finds one open is ignored (counted); the frame's start closes one
 // whose end never came. A HELD frame (the cadence took the phase out) sends the two back to back, an empty phase at the place the phase would have ended: the host then draws its stamp from
-// the picture it kept (MV1's rule: no end marker, no stamp).
+// the picture it kept. Without an end marker, the host draws no stamp.
 class MarkerTracker {
  public:
   bool open() const { return open_; }

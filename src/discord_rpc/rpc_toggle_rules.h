@@ -1,6 +1,6 @@
 #pragma once
 // The Discord presence switch (larecomp_discord_rpc) as a live setting: what each side of it decides, with no SDK, no thread and no Discord
-// in it, so rpc_toggle_rules_test.cpp can check it on its own (LIVE-SETTINGS.md section 9, row L4-1).
+// in it, so rpc_toggle_rules_test.cpp can check it on its own.
 //
 // How the setting applies:
 //   * The game's hooks tell discord_rpc.cpp their state at every change (LARECOMP_Discord_SetStateText). The text is kept in a PresenceMemory

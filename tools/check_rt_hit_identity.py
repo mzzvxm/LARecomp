@@ -30,14 +30,14 @@ import tempfile
 
 DEFAULT_DXC = r'C:\mcv\larecomp\downloads\dxc-v1.9.2609\x\bin\x64\dxc.exe'
 DEFAULT_SPIRV_BIN = r'C:\VulkanSDK\1.4.363.0\Bin'
-# REFL-LAMPS: the reflection passes (the player's paint, the opponents' variant, the glass variant) take the world frame's lamp term and glow in hlsl/city_refl.hlsli unless CITY_REFL_NO_LAMPS is defined. The
+# The reflection passes (the player's paint, the opponents' variant, the glass variant) take the world frame's lamp term and glow in hlsl/city_refl.hlsli unless CITY_REFL_NO_LAMPS is defined. The
 # three compiled WITH that define must still be what the parent's were (the lamp term left out changes no instruction: the A/B of the debug setting is a runtime flag on top of this); the same three without
 # it (the *_lamps_cs entries) have no base: they only have to compile (DXIL, SPIR-V) and validate.
 ENTRIES = [
     ('car_rt_refl_cs', 'car_rt_refl_cs.hlsl', ['CITY_REFL_NO_LAMPS=1']),
     ('car_rt_refl_opp_cs', 'car_rt_refl_cs.hlsl', ['CAR_RT_REFL_OPPONENTS=1', 'CITY_REFL_NO_LAMPS=1']),
     ('car_rt_refl_glass_cs', 'car_rt_refl_cs.hlsl', ['CAR_RT_REFL_GLASS=1', 'CITY_REFL_NO_LAMPS=1']),
-    ('car_rt_refl_lamps_cs', 'car_rt_refl_cs.hlsl', []),  # REFL-LAMPS: the paint with the world frame's lamp term: new, it only has to compile and validate
+    ('car_rt_refl_lamps_cs', 'car_rt_refl_cs.hlsl', []),  # The paint with the world frame's lamp term: new, it only has to compile and validate
     ('car_rt_refl_opp_lamps_cs', 'car_rt_refl_cs.hlsl', ['CAR_RT_REFL_OPPONENTS=1']),
     ('car_rt_refl_glass_lamps_cs', 'car_rt_refl_cs.hlsl', ['CAR_RT_REFL_GLASS=1']),
     ('car_rt_refl_denoise_cs', 'car_rt_refl_denoise_cs.hlsl', []),
@@ -247,7 +247,7 @@ def main():
         for tag, directory in (('base', base_dir), ('new', new_dir)):
             path = os.path.join(directory, source)
             if tag == 'base' and name.endswith('_lamps_cs'):
-                results[tag] = None  # REFL-LAMPS: the entries with the lamp term have no base
+                results[tag] = None  # The entries with the lamp term have no base
                 continue
             if not os.path.exists(path):
                 print('%-24s %s: no %s' % (name, tag, path))

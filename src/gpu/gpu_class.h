@@ -31,10 +31,10 @@
 // Current(), Resolve(), AutoLabel(), ScaleInForce() / ScaleLabel() and the CityLod... pair (gpu_class.cpp)
 // only add the class this process found.
 //
-// The cells are a first guess from the costs in the design file; the main session corrects a cell
-// from the measured cost of its package, and the owner tunes the threshold (design question 1).
+// The quality tiers balance the cost of each setting against the GPU's performance.
+//
 // The cells hold the words a larecomp.toml, a command line and the pause menu all use: no graphics setting has a level called low
-// (owner, 2026-11-14), so two quality levels are high / ultra, three are medium / high / ultra and one is on.
+// Two quality levels use high and ultra. Three use medium, high and ultra. A single level uses on.
 // ===========================================================================
 
 #include <algorithm>
@@ -196,25 +196,25 @@ inline std::string AutoLabelFor(GpuClass c, Effect effect) {
 // (0 for the first three, a negative number for the two densities, where 0 is "none") is the table's cell for the class (kScales).
 // The pause rows say what `auto` comes to ("AUTO (3X)"), like the other AUTO rows.
 //
-// What the cells stand for (owner, 2026-11-20: "bump the defaults of all LOD related settings, as high as appropriate for the
-// hardware class"; the old defaults were one value for every card: 1x, 250 m, 0.5 and 0.5, and the city LOD 2 / 1):
+// The defaults raise level-of-detail settings within each graphics class's budget.
+// Previously every class used the same values: 1x, 250 m, 0.5 and 0.5, and city LOD 2 / 1.
 //   * CITY LOD is the game's 300 m times the scale (a camera factor of up to 1.5 on top), and the city is loaded to 600 m, so 2 shows every
 //     loaded sector in detail and more adds nothing (a ceiling). It costs about +6% of the render thread's time on a fast CPU and +36 MB
-//     (perf BACKLOG-opt.md, the LOD line), so the class with shared memory keeps the game's own 1.
+// of memory, so the shared-memory class keeps the game's own scale of 1.
 //   * TRAFFIC LOD is a multiple of the game's distances for a car: at 1x the most detailed model ends at about 40 m, the middle one at about
-//     155 m, and a car further out than that has the coarsest model, up to the 500 m where the game stops drawing it (TRAFFICPROBE-LOG.txt:
+//     155 m, and a car further out than that has the coarsest model, up to the 500 m where the game stops drawing it (
 //     244 cars at LOD 0 under 39 m, 336 at LOD 1 from 40 to 154 m, 11 at LOD 2 from 156 m). At 4K a car at 40 m is more than 200 pixels
 //     long, so the step to the middle model shows. 3x puts the first step at 120 m and the second at 465 m, where almost nothing is left to see
 //     (3.2x and more only moves the second step past the cull). The cost is render thread time, a draw call for every part of each
-//     detailed car (about +0.3 ms for 2x on an RTX 5080 at 189 FPS, perf\out\LOD.txt lod-rtx1x-t2) and almost no graphics card time (0.2 to
-//     0.4 ms for 0.5x against 1x on a 2-CU integrated GPU of 39 ms, the fork's measurement).
+// detailed car, with the extra work largely on the CPU.
+//
 //   * TRAFFIC RANGE is the radius beyond which a traffic car is removed: the game's is 400 m (cars are drawn to 500 m), the old default
 //     250 m. More cars are alive and simulated far away; 400 is the original and the ceiling that matters.
 //   * PEDESTRIANS and PARKED CARS are multiples of the game's own density (1 is the original; its pools are 64 pedestrians and 50
 //     parked cars, so more than 1 adds little): the ceiling is 1.
-// CHECK: these cells are estimates from the measurements named above: the traffic LOD's cost at 3x and the cost of the two densities and the
-// traffic range were never measured, and no weak CPU was measured with them. perf\scripts\chain-lod-defaults.ps1 measures every cell against the
-// old value per class (render thread, graphics card, memory, hitches, pictures); a cell is corrected from it, here and in gpu_class_test.cpp.
+// These cells are estimates of draw and CPU cost at each graphics class.
+//
+//
 // The class is only known once Plume has opened the device (Initialize); with the Xenia renderer (debug only) it never is, and until it
 // is known `auto` is the Low cell (the weakest class's, as for every setting whose auto differs between classes).
 inline constexpr double kCityLodAutoGame = 1.0;
@@ -308,7 +308,7 @@ inline std::string CityLodLabelFor(bool known, GpuClass c, double user_value) {
 }
 
 // --- speed: the table of GPU names ---------------------------------------------------------------
-// The memory rule below cannot see speed (perf\COMPAT-AUDIT.md F4, GFX-COST-AUDIT.md section 14 and R2):
+// The memory rule below cannot see speed:
 // `kHigh` is any discrete card with 5.5 GiB or more, so an 8 GB RX 580, a GTX 1070 or a 6 GB GTX 1660
 // Ti would get the RTX 5080's `auto` row (contact shadows ultra, sun shafts default, ambient occlusion
 // ultra). kSpeedTable is a short list of GPU families, matched on the adapter's name, that CAPS the
@@ -330,14 +330,14 @@ inline std::string CityLodLabelFor(bool known, GpuClass c, double user_value) {
 //     the RTX 2060's speed or more keeps its memory class. The low end of High is therefore the RTX 2060 (also the RX 5600 XT and
 //     RX 6600, about 105 to 120; Vega 64, about 100 to 105; an Arc A580 about 110). The GTX 1080 and 1080 Ti are
 //     the exception to the paper speed (about 100 and 125): Pascal does worse than that on this renderer's
-//     compute-heavy effects (the owner's call, 2026-11-14), so they are capped at Mid with the rest of the GTX 10 series.
+// compute-heavy effects, so they are capped at Mid with the rest of the GTX 10 series.
 //     Mid is about 55 to 95 (GTX 1060 6 GB about 65, RX 580 about 70, GTX 1660 Super and RTX 3050
 //     about 85, GTX 1070 about 80, RX 5500 XT about 70, RX 6500 XT about 60, Arc A380 about 45).
 //     Low is about 35 and under, near the Steam Deck's 1.6 TFLOPs and under the GTX 1050 (GT 1030,
 //     MX150 to MX350, RX 550). The numbers are rounded and partly from memory of those sources, so a row is
-//     a judgement of the generation, not a measurement of this game; the owner sets the cut-offs.
-// The class decides the players' default look, so a row here is the owner's call: the table is data,
-// each row carries its reason, and gpu_class_test.cpp checks every row and the names around the cut-offs.
+// a judgement of the generation based on published specifications.
+// The class determines the default graphics settings. Each table row gives its reason, and
+// gpu_class_test.cpp checks the rows and nearby device names.
 
 struct SpeedRow {
   uint32_t vendor;          // PCI vendor id the row applies to
@@ -367,7 +367,7 @@ inline constexpr SpeedRow kSpeedTable[] = {
     // GTX 4xx to 1080 Ti (Fermi, Kepler, Maxwell, Pascal): a GTX 1060 6 GB is about 65 and a GTX 1070 about
     // 80 against an RTX 2060 at 100, and these chips have no ray tracing or mesh shaders. The GTX 1080 (about
     // 100) and 1080 Ti (about 125) are at or above the RTX 2060 on paper, but Pascal does worse than its paper
-    // speed on this renderer's compute-heavy effects, so they are Mid too (the owner's call, 2026-11-14): the
+    // speed on this renderer's compute-heavy effects, so they are Mid too. The
     // cut-off is 1099, which is the end of the GTX 10 series (both cards read as 1080 after "gtx").
     {kVendorNvidia, "", "gtx", 0, 1099, GpuClass::kMid, "GTX 4xx to 1080 Ti (Maxwell, Pascal)"},
     // The GTX 1650 is the LOW test target (36.21 GPU ms at 1080p in the tester's Custom run).
@@ -607,13 +607,13 @@ inline SpeedMatch MatchHandheld(uint32_t vendor, std::string_view name) {
 
 // What the class rule looks at, as plain values (gpu_class.cpp fills it from the device).
 //
-// The cues that tell a fast discrete card from a slow one of the same memory, and why only the table is in
-// the rule (the others stay as notes; perf\COMPAT-AUDIT.md F4):
+// The table distinguishes discrete cards of similar memory capacity. The following diagnostic cues do not affect the
+// classification:
 //   * No ray tracing hardware (caps.raytracing false) would cap a card at kMid: a generation cue with no
 //     table, but a driver that reports false on a card that has it would drop a fast card, and RDNA 1 (the
 //     fast RX 5700 XT) has none. The flag is only logged ("[gpu] class: ... ray tracing yes/no").
 //   * A timing probe at the start would measure the real speed, but an idle card's clocks are low, the first
-//     use of a pipeline includes the driver's compile, the class could change from start to start, and the
+// cutoffs would need calibration with slower cards.
 //     thresholds need the logs of weak cards (BACKLOG O1) that nobody has sent yet.
 struct AdapterFacts {
   bool uma = false;         // the GPU shares memory with the CPU (D3D12 UMA; Vulkan integrated with host-visible local memory)

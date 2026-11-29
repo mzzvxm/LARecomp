@@ -1,13 +1,13 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the builder (CITY-RT M1, package CP-A)
+// LARecomp city pack builder.
 // ===========================================================================
-// Builds mcla_city.v1.pack from the player's own game files, once, on the player's PC (route C of perf/CITY-RT-SURVEY.md): the launcher's setup or the
+// Builds mcla_city.v1.pack from the player's game files, once on the player's PC. The launcher's setup or the
 // first start runs it after the shader packs, like them (src/shaderpack/builder.h): progress and cancel through a sink, stat-only up-to-date check,
 // temporary file then rename, the stamp written last, a cancelled or failed build leaves nothing that reads as a pack.
 //
 //   inputs   <game>/xarchive_cache.rpf   resources/city/sc/city.xct, <sector>.xcs for each sector of the table, lod.xmd, and lights.xlm (the lamps section: lamp_table.h)
-//            <game>/xarchive_mods.rpf    (optional) the mod loader's overlay: a path found there wins, as it does in the game (CHECK C4: the overlay's order)
+//   <game>/xarchive_mods.rpf    optional overlay. A file found here takes precedence over the base archive.
 //   output   <out_dir>/mcla_city.v1.pack and mcla_city.stamp
 //
 // The work is one task a sector (read, LZX decompress, parse, weld, encode) on `threads` workers; the file is written in the table's order whatever

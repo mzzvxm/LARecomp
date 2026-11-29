@@ -66,14 +66,14 @@ const char* SkipName(uint32_t why) {
 }
 
 // The budgets' tier: the light shadows' level (the pause menu's LIGHT SHADOWS, `auto` from the GPU class), by its word: local_lights_sources.h TierOfWord. The pass has no level of its own
-// (LIGHT-UNIFY Q3: LIGHT SHADOWS covers headlights and lamps).
+// because LIGHT SHADOWS controls both headlights and street lamps.
 larecomp::gpu::local_lights::Tier TierNow() {
   static LiveText text("mcla_gpu_light_shadows");
   const local_shadow::Choice choice = local_shadow::Resolve(gpu_class::Current(), text.Get());
   return ll::TierOfWord(local_shadow::LevelName(choice.level));
 }
 
-// GB-NEON: whether NEON LIGHT (mcla_gpu_neon_light, `auto` resolved for this graphics card: gpu_class.h Effect::kNeonLight) is on; a word that is no value counts as `auto`. Render thread.
+// Whether NEON LIGHT (mcla_gpu_neon_light, `auto` resolved for this graphics card: gpu_class.h Effect::kNeonLight) is on; a word that is no value counts as `auto`. Render thread.
 bool NeonSettingOn() {
   static LiveText neon_text("mcla_gpu_neon_light");
   std::string mode = gpu_class::Resolve(gpu_class::Effect::kNeonLight, neon_text.Get());
@@ -263,9 +263,9 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
   const bool garage = pause_fx == gbuffer::PauseFxView::kGarage;
   garage_ = garage;
   namespace st = larecomp::settings;
-  // GB-H2: the headlight route (headlight_pass_rules.h): `pass` and `both` give this pass the frame's headlights and run it whatever mcla_gpu_local_lights says.
+  // Local light replay: the headlight route (headlight_pass_rules.h): `pass` and `both` give this pass the frame's headlights and run it whatever mcla_gpu_local_lights says.
   const hp::Route route = headlight_rig::CurrentRoute();  // read once for the frame by the Scene (headlight_rig::SampleRoute, through LiveText: the debug menu's thread writes the cvar)
-  // LAMP-SHADOWS-4: the street lamps' shadows are drawn by this pass. mcla_gpu_lamp_shadows -1 (auto, the default) follows the LIGHT SHADOWS row while the pass runs for anything else (the provider is told
+  // Street lamp shadows: the street lamps' shadows are drawn by this pass. mcla_gpu_lamp_shadows -1 (auto, the default) follows the LIGHT SHADOWS row while the pass runs for anything else (the provider is told
   // whether it does), 1 runs the pass for the lamps (and wants the planes) whatever mcla_gpu_local_lights says, 0 is off.
   if (lamp_shadows_ != nullptr) {
     lamp_shadows_->SetPassRuns(garage || hp::PassOn(route, st::mcla_gpu_local_lights.Get()));
@@ -273,7 +273,7 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
   const bool lamps_on = lamp_shadows_ != nullptr && lamp_shadows_->active();  // lamps are live now (enabled, by night): by day the pass and the G-buffer's planes cost nothing for them
   const bool setting_on = st::mcla_gpu_local_lights.Get() || lamps_on;
   const bool on_for_lights = garage || hp::PassOn(route, setting_on);
-  // GB-NEON: NEON LIGHT runs the pass for the cars' underglow whatever the setting and the route say, and tells the hook whether anyone reads the game's neon (it reads nothing while off).
+  // NEON LIGHT runs the pass for the cars' underglow whatever the setting and the route say, and tells the hook whether anyone reads the game's neon (it reads nothing while off).
   const bool neon_now = NeonSettingOn();
   if (neon_now != neon_on_) {
     neon_on_ = neon_now;
@@ -293,7 +293,7 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
     sources_ |= ll::kSourceNeon;
   }
   neon_gain_ = float(std::clamp(double(st::mcla_gpu_neon_light_gain.Get()), 0.0, 4.0));
-  // GB-NEON-TUNE: the reach's scale and the A/B of the retune (debug, live): the one reach (ll::NeonReachOf) is the light's range, the pass's reach test, the scissor and the want of the planes alike.
+  // The reach's scale and the A/B of the retune (debug, live): the one reach (ll::NeonReachOf) is the light's range, the pass's reach test, the scissor and the want of the planes alike.
   neon_reach_scale_ = float(std::clamp(double(st::mcla_gpu_neon_light_reach.Get()), double(ll::kNeonReachScaleMin), double(ll::kNeonReachScaleMax)));
   neon_tuned_ = st::mcla_gpu_neon_light_tuned.Get();
   ab_ = ll::AbOf(int(st::mcla_gpu_local_lights_ab.Get()));
@@ -307,7 +307,7 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
   if (garage) ab_ = ll::Ab::kGrid;
   gain_ = float(std::clamp(double(st::mcla_gpu_local_lights_gain.Get()), 0.0, 16.0));
   car_gain_ = float(std::clamp(double(st::mcla_gpu_local_lights_car_gain.Get()), 0.0, 16.0));
-  // GB-NEON-COST: the A/B of the cost savings (0: the reach test before the planes, one draw for a car's tube and the contact term's cap are on): the picture is the same either way (the cap
+  // The A/B of the cost savings (0: the reach test before the planes, one draw for a car's tube and the contact term's cap are on): the picture is the same either way (the cap
   // moves a little of the contact term's accuracy for its reads: local_lights_rules.h ContactDonors).
   const uint32_t cost_off = uint32_t(std::clamp<int>(int(st::mcla_gpu_local_lights_cost_off.Get()), 0, int(ll::kCostOffMask))) & ll::kCostOffMask;
   if (cost_off != cost_off_) {
@@ -315,13 +315,13 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
     REXLOG_INFO("{} cost savings (mcla_gpu_local_lights_cost_off {}; live): the reach test before the planes are read {}, one draw for a car's neon tube {}, the contact term's cap (two marches a pixel) {}", kPrefix,
                 cost_off_, (cost_off_ & ll::kCostOffReachFirst) != 0 ? "OFF" : "on", (cost_off_ & ll::kCostOffMerge) != 0 ? "OFF" : "on", (cost_off_ & ll::kCostOffContactCap) != 0 ? "OFF" : "on");
   }
-  // GB-NEON-CONTACT: the contact term (a neon light does not shine through the car it lights, GB-NEON-BLEED), on by default; its A/B is live.
+  // The contact term (a neon light does not shine through the car it lights), on by default; its A/B is live.
   const bool contact_on = st::mcla_gpu_neon_contact.Get();
   if (contact_on != contact_on_) {
     contact_on_ = contact_on;
     REXLOG_INFO("{} neon contact term {} (mcla_gpu_neon_contact; live): a neon light {} shut out of the car's own panels on a vehicle pixel", kPrefix, contact_on_ ? "on" : "off", contact_on_ ? "is" : "is not");
   }
-  // PBR level 1 (perf/PBR.md): the light model of the lights the pass owns, on by default; mcla_gpu_pbr off is the first model (albedo x colour x scale, no highlight). Live.
+  // The shared lighting model is on by default. Setting mcla_gpu_pbr off restores the original albedo-times-light model with no specular highlight. Applies live.
   const bool pbr_on = st::mcla_gpu_pbr.Get();
   if (pbr_on != pbr_on_) {
     pbr_on_ = pbr_on;
@@ -346,7 +346,7 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
       REXLOG_INFO("{} off", kPrefix);
     }
   }
-  // GB-H2-FOLLOW: in `pass` the forward stage stays on the draws the pass does not light unless mcla_gpu_headlight_pass_keep_forward is off (headlight_pass_rules.h).
+  // In pass mode, keep forward headlights on draws the deferred pass does not light while mcla_gpu_headlight_pass_keep_forward is enabled.
   const bool keep_forward = st::mcla_gpu_headlight_pass_keep_forward.Get();
   if (route != route_ || keep_forward != keep_forward_) {
     route_ = route;
@@ -357,9 +357,9 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
                 hp::PassLightsHeadlights(route) ? "lights" : "does not light", hp::PassLightsHeadlights(route) ? " with their shadows from the atlas (the one lookup)" : "");
   }
   // The wants (sticky; the G-buffer and the shared products read them at their own BeginFrame, which the Scene runs after this): with the pass off nothing asks for any plane or product,
-  // so no sidecar is made and the AO's depth chain runs for nobody. A route that gives the pass the headlights (GB-H2) wants them only while HEADLIGHTS is on (a rig with no light has nothing for
+  // so no sidecar is made and the AO's depth chain runs for nobody. A route that gives the pass the headlights wants them only while HEADLIGHTS is on (a rig with no light has nothing for
   // the pass to add, and a car passing in and out of the rig's four must not make the sidecar again): the setting's own use wants them always, as before.
-  // GB-NEON: a lit neon car in the hook's table with a light that can reach a pixel of the picture (held for neon_light.h kHoldFrames frames after the last) wants them too; NEON LIGHT alone does not, so a
+  // A lit neon car in the hook's table with a light that can reach a pixel of the picture (held for neon_light.h kHoldFrames frames after the last) wants them too; NEON LIGHT alone does not, so a
   // player with no neon car, or with only cars out of reach (100 m away, behind the camera), pays nothing. Every consumer has its own want: the reflections' and the others' stay whatever this says.
   // The camera history is kept while NEON LIGHT is on (the frame's own camera comes after the trigger: the probe uses the last frame's).
   if (screen_ != nullptr) {
@@ -378,7 +378,7 @@ void LocalLights::BeginFrame(gbuffer::PauseFxView pause_fx) {
     manager_->Want(planes_wanted_ && (sources_ & (ll::kSourceFrame | ll::kSourceCars)) != 0);
   }
   if (rt_lights_ != nullptr) {
-    rt_lights_->BeginFrame(planes_wanted_, tier_ == ll::Tier::kUltra, garage);   // RT-LIGHTS-D1: reads its settings and asks for the structures while it is wanted
+    rt_lights_->BeginFrame(planes_wanted_, tier_ == ll::Tier::kUltra, garage);   // Local light ray tracing: reads its settings and asks for the structures while it is wanted
   }
   votes_.Reset();
   trigger_seen_ = false;
@@ -411,7 +411,7 @@ void LocalLights::OnMainDraw(const ConstantBanks::Banks& banks, bool colour) {
 bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published, uint32_t frame_slot, VirtualBounce* composite, GiApply* gi) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kLocalLights);
   (void)record;
-  const gi_bounce::Pair* const pair = pair_;  // GI-BOUNCE-JOIN: for this call only
+  const gi_bounce::Pair* const pair = pair_;  // For this call only
   pair_ = nullptr;
   if (!planes_wanted_ || !list || trigger_seen_ || !gbuffer_published || gbuffer_ == nullptr || screen_ == nullptr || edram_ == nullptr || !summary.source) {
     return false;
@@ -466,7 +466,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     return false;
   }
 
-  // The lights: the frame's (when the sources say so), the lamp A/B's, the test lamp, then GB-H3's classes: the cars' police, head and rear lamps (the manager's last poll of the light points),
+  // The lights: the frame's (when the sources say so), the lamp A/B's, the test lamp, then the pass's classes: the cars' police, head and rear lamps (the manager's last poll of the light points),
   // the mods' lamps the game's grid is not lighting. The classes' lights that no pixel of the picture is inside the reach of are left out BEFORE the budgets count them.
   extras_.clear();
   const std::shared_ptr<const mls::Set> active_mod = mls::Global().Current();
@@ -480,7 +480,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   }
   const uint32_t lamp_extras = uint32_t(extras_.size()) - extras_before_lamps;
   if (rt_lights_ != nullptr && rt_lights_->wanted() && pause_fx != gbuffer::PauseFxView::kGarage) {
-    // RT-LIGHTS-D1: the nearest street lamps the atlas did not pick, as lights the game lights with no views: they are in the pass only to get a ray (a lamp not picked for a channel is trimmed below)
+    // Local light ray tracing: the nearest street lamps the atlas did not pick, as lights the game lights with no views: they are in the pass only to get a ray (a lamp not picked for a channel is trimmed below)
     rt_lights_->AppendLampLights(rows.position, &extras_);
   }
   const bool manager_on = manager_ != nullptr && manager_->active();
@@ -490,7 +490,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     return ll::ScissorOfLight(l, rows, sf.camera.tan_half_fov[0], sf.camera.tan_half_fov[1], gb.width, gb.height).Empty();
   };
   if ((sources_ & ll::kSourceNeon) != 0) {
-    // GB-NEON: the cars the hook saw in the last 100 ms, the nearest lit ones as whole tubes (the game's colour: pulse, fade and the 30 Hz hold are in it). A car whose tube is out of the picture (behind
+    // The cars the hook saw in the last 100 ms, the nearest lit ones as whole tubes (the game's colour: pulse, fade and the 30 Hz hold are in it). A car whose tube is out of the picture (behind
     // the camera: the pack of racers behind the player) takes none of the car budget, as the other classes' lights that no pixel is inside the reach of take none of theirs.
     nl::Global().Recent(&neon_cars_);
     ll::NeonSourceInputs neon_in;
@@ -536,7 +536,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   ll::Selection selection = ll::SelectPassLights(frame, sources_, extras_.data(), uint32_t(extras_.size()), candidates_, tier_);
   bool rt_ran = false;
   if (rt_lights_ != nullptr && rt_lights_->wanted()) {
-    // RT-LIGHTS-D1: the top K of the lights the pass is going to draw get a channel of the ray traced visibility; the selection is annotated (the flag and the channel) and trimmed (a game's lamp with no source
+    // Local light ray tracing: the top K of the lights the pass is going to draw get a channel of the ray traced visibility; the selection is annotated (the flag and the channel) and trimmed (a game's lamp with no source
     // of visibility is taken out: the pass would ADD it on top of the grid's). With the pass not running this frame the selection is only trimmed.
     RtLights::Inputs rin;
     rin.frame = frame_;
@@ -561,7 +561,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     Count(Skip::kNoLights);
     return false;
   }
-  // CHECK: compare lit coverage at the edges of moving headlight and lamp volumes.
+  //
   const auto scissor_of_light = larecomp::settings::mcla_gpu_local_lights_sphere_scissor.Get() ? ll::SphereScissorOfLight : ll::ScissorOfLight;
   std::array<ll::PixelRect, ll::kMaxPassLights> rects;
   uint32_t visible = 0;
@@ -588,7 +588,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     return false;
   }
 
-  // RT-LIGHTS-D1: the ray traced visibility is traced and filtered now, outside any render pass (the colour is drawn into after it), so that the buffer below can name the images the pixel shader reads.
+  // Local light ray tracing: the ray traced visibility is traced and filtered now, outside any render pass (the colour is drawn into after it), so that the buffer below can name the images the pixel shader reads.
   if (rt_ran) {
     pass_timing_->Mark(list, "rt lights");
     rt_lights_->RecordTrace(list);
@@ -613,15 +613,15 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   in.units.gain = gain_;
   in.units.exposure = (std::isfinite(sf.camera.exposure_bias) && sf.camera.exposure_bias > 0.0f) ? sf.camera.exposure_bias : 1.0f;
   in.flags = gb.Has(gbuffer::kPlaneMaterial) ? ll::kFlagMaterial : 0u;
-  in.shadow = &frame.shadow;  // GB-H2: the replay's maps of this frame (recorded just before: scene.cpp OnResolve) and their views, which the frame's lights name
+  in.shadow = &frame.shadow;  // Local light replay: the replay's maps of this frame (recorded just before: scene.cpp OnResolve) and their views, which the frame's lights name
   if (lamp_shadows_ != nullptr) {
-    in.lamp_shadow = &lamp_shadows_->Frame();  // LAMP-SHADOWS-4: the street lamps' views of this trigger, which the lamps' lights name (the combined entry space)
+    in.lamp_shadow = &lamp_shadows_->Frame();  // Street lamp shadows: the street lamps' views of this trigger, which the lamps' lights name (the combined entry space)
     in.debug = lamp_shadows_->debug_view();
   }
   in.rt_mask = (rt_ran && rt_lights_ != nullptr && rt_lights_->Masks().valid) ? &rt_lights_->Masks() : nullptr;
   in.kernel_word = larecomp::gpu::shadow_filter::PackParams(larecomp::gpu::shadow_filter::MakeParams(0.01 * larecomp::settings::mcla_gpu_headlight_shadow_lamp_cm.Get(),
-                                                                       int(larecomp::settings::mcla_gpu_headlight_shadow_kernel.Get())));  // HSQ-PCSS: live
-  // GI-BOUNCE-JOIN (gi_bounce_carrier.h): while the screen-space bounce light wants the pair of captures around the lights IT carries, the lights it does not carry (the probe field's and the per-pixel pass's, the
+                                                                       int(larecomp::settings::mcla_gpu_headlight_shadow_kernel.Get())));  //
+  // When screen-space bounce requests captures before and after its eligible lights (gi_bounce_carrier.h), all other lights (including those carried by ray-traced bounce and the detail pass, the
   // switched-off groups', the ones too dark to light anything) are put first, outside the pair, and the pair's last: the lights are additive, so the order changes no picture. `outside` lights are drawn, then the
   // "before" capture is made, then the pair's. Without a pair given nothing moves.
   uint32_t outside = 0;
@@ -661,7 +661,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     Count(Skip::kNoTarget);
     return false;
   }
-  // GI-BOUNCE-JOIN: the draws are planned in two runs where the screen-space bounce light wants its pair (the lights outside it, then its own): no draw reaches across the border.
+  // The draws are planned in two runs where the screen-space bounce light wants its pair (the lights outside it, then its own): no draw reaches across the border.
   std::array<ll::PassDraw, ll::kMaxPassLights> plan;
   uint32_t draws_outside = 0;
   uint32_t draws_pair = 0;
@@ -671,20 +671,20 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   } else {
     draws_outside = ll::PlanDraws(selection, rects.data(), cost_off_, plan.data());
   }
-  // GB-NEON-COST: the draws (local_lights_rules.h PlanDraws): one for each light, but a car's neon tube (its lights share the car, the surface and nearly the rectangle) is one draw the pixel
+  // The draws (local_lights_rules.h PlanDraws): one for each light, but a car's neon tube (its lights share the car, the surface and nearly the rectangle) is one draw the pixel
   // shader sums; the flags tell the shader whether to test the reach before it reads the planes.
-  // GB-NEON-CONTACT: and whether the contact term runs at all (mcla_gpu_neon_contact), and whether it marches for every light of a tube (its cap off).
+  // The flags also control whether neon contact shadows are enabled and whether each light in the tube marches its own ray.
   const uint32_t draw_flags = ((cost_off_ & ll::kCostOffReachFirst) != 0 ? ll::kPushLateReach : 0u) |
                               ((cost_off_ & ll::kCostOffContactCap) != 0 ? ll::kPushFullContact : 0u) | (contact_on_ ? 0u : ll::kPushNoContact) |
                               (pbr_on_ ? 0u : ll::kPushNoPbr) |
                               (larecomp::settings::mcla_gpu_local_lights_reach_mask.Get() ? ll::kPushReachMask : 0u);
-  // CHECK: compare coverage and pass time for full-screen neon tubes in chase view.
+  //
   const bool use_far_depth = (draw_flags & ll::kPushLateReach) == 0 && larecomp::settings::mcla_gpu_local_lights_depth_bound.Get();
   std::array<bool, ll::kMaxPassLights> in_composite{};
   bool combined = false;
   if (composite && composite->composite_enabled()) {
     VirtualBounce::Direct direct;
-    // CHECK: measure the full-size PBR light draws alongside the GI/VPL composite.
+    //
     // The half-size direct composite stores irradiance before it knows the receiver material.
     if (!pbr_on_ && gb.Has(gbuffer::kPlaneMaterial)) {
       static_assert(vpl::kMaxDraws == ll::kMaxPassLights);
@@ -830,7 +830,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
 
 void LocalLights::OnPresent() {
   if (rt_lights_ != nullptr) {
-    rt_lights_->OnPresent();   // RT-LIGHTS-D1: the denoisers' frame boundary and the images' idle count (also while the pass is off: they go back)
+    rt_lights_->OnPresent();   // Local light ray tracing: the denoisers' frame boundary and the images' idle count (also while the pass is off: they go back)
   }
   if (!enabled_) {
     return;

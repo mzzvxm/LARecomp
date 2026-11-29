@@ -188,7 +188,7 @@ bool Run(RenderDevice& device, const std::vector<char>& code, RenderShaderFormat
   auto scratch = device.createBuffer(RenderBufferDesc::DefaultBuffer(info.scratchSize, kScratch));
   if (!original.structure || !scratch) return Fail("original BLAS");
 
-  // CHECK: run this fixture on D3D12 and Vulkan with validation enabled.
+  //
   auto& list = *commands.list;
   list.begin();
   list.barriers(kBuild, RenderBufferBarrier(scratch.get(), kReadWrite));

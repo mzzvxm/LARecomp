@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- reading a light's ray traced visibility in the deferred light pass (rt_lights_rules.h GpuRtMaskTable; hlsl/local_light_ps.hlsl; RT-LIGHTS-D1).
+// MCLA GPU renderer -- reading a light's ray traced visibility in the deferred light pass (rt_lights_rules.h GpuRtMaskTable; hlsl/local_light_ps.hlsl).
 //
 // A light's visibility is one channel (rgb of an RGBA8 image: channel = image x 3 + component) of the filtered images the ray pass wrote at the MASK's size: the occlusion's TRACED size over the
 // table's `step` (1, or 2 where the traced size is taller than 720 lines: a mask texel is the traced pixel at the corner of a 2 x 2 block), and the traced size is the picture's size or less (half of

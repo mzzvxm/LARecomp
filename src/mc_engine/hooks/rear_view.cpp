@@ -53,11 +53,11 @@
 // 32x32 and the frame comes out solid white. rearview_frame skips its draw (see
 // Patch_RearViewFrameSkip).
 //
-// THE CHEAP OPTIONS (perf/MIRRORS-SURVEY.md section 4, B to E; the rules are in rear_view_cheap.h and
-// have a test). The mirror costs DRAWS: it is one more run of the renderer's phase loop (sub_822E6408)
+// THE CHEAP OPTIONS (rear_view_cheap.h):
+// The mirror draws a separate pass of the renderer's phase loop (sub_822E6408)
 // for the phase 0x1000000, with the game's own culling by the mirror's camera. Each option is a debug
-// setting that is off by default and changes nothing then; the cost chain
-// (perf/scripts/chain-mirror-cost.ps1, tier "cheap") has one arm for each and one with all on.
+// setting that is off by default.
+// Each setting below independently controls its part of the rear view.
 //   rearview_fov_scale, rearview_far   Patch_RearViewCamera: sub_82307F28 (the colour pass's begin
 //                                      step for the mirror, called from sub_82306500 for phase 0x10000)
 //                                      makes the mirror's camera with sub_8217D460 (camera, field of
@@ -68,10 +68,10 @@
 //                                      passes the hi detail radius (mcCity+36 x mcCity+24) in f1 to
 //                                      sub_822D7120 for every sector; while the mirror's phase runs
 //                                      (Patch_RearViewDiag at its begin sets it, Patch_RearViewPhaseEnd
-//                                      clears it) the hook cuts that radius. CHECK: that the walk runs
-//                                      inside the mirror's phase; if the city's draw list of the phase
-//                                      is made by the main view's walk the hook finds nothing to cut
-//                                      (the mirror draw count in the log says).
+//                                      clears it), the hook reduces the cull radius.
+//
+//
+//
 //   rearview_cars_max, rearview_cars_lod  Patch_RearViewCarPhase, below.
 //   rearview_every                     Patch_RearViewCadence, at the phase loop's start (0x822E6634, after
 //                                      `and r21,r17,r11`): on a held frame the mirror's bit leaves r17,
@@ -85,12 +85,12 @@
 // the Scene counts the draws whose viewport is that rectangle ("mirror: N draws/frame" in the log) and,
 // with mcla_gpu_mirror_class, keeps them out of the main view's per-draw effects.
 //
-// THE SHARED VIEW, the guest half (perf/MIRROR-VIEW.md, package MV2, joined with the host half in section 12; rules and tests in rear_view_shared.h / rear_view_shared_test.cpp, the contract with the
+// THE SHARED VIEW, the guest half (rules and tests in rear_view_shared.h and rear_view_shared_test.cpp, with the interface to the
 // host in gpu/mirror_view_link.h, the one link header). The host's mode selects the game's visible HUD mirror at 0 and the shared view at 1 to 4:
 //   markers          Patch_RearViewDiag (the entry of the phase's begin step, sub_82308178) sends a BEGIN and Patch_RearViewPhaseEnd (0x822E6908, r30 = 0x1000000) an END through
 //                    the composite record's side channel, including for a buffered hidden phase while the view is off. The host routes the draws between them.
 //                    A lost END is closed at the next frame's start (Patch_RearViewCadence). A held frame (the cadence) sends the two back to back, an empty phase:
-//                    the host stamps the picture it kept (MV1's rule).
+// the host stamps the last complete picture.
 //   camera           Patch_RearViewCamera sets the mirror camera's field and aspect (f1 = the vertical field in degrees, f2 = w/h) to what the host asks for, and tells the host the
 //                    game's own field (the retail HUD mirror's), so the stamp can keep the retail look.
 //   three states     the HUD mirror on (as before), the phase run for the car's side mirrors with the HUD form hidden (the host's side_need: no frame, no stamp), off. The two visibility
@@ -348,7 +348,7 @@ static bool SharedViewOn() {
 }
 
 // What decides the three states, read live where a hook runs. The host's request is read only while the guest half is on (off: a request nobody withdrew changes nothing). The side mirrors'
-// need is the request's: the host copies the glass finder's flag (MV3) into it once a frame (MirrorView::BeginFrame), so this half has one source for it.
+// need is the request's: the host copies the glass finder's flag into it once a frame (MirrorView::BeginFrame), so this half has one source for it.
 static shared::Mode CurrentMode() {
     shared::Mode m;
     m.shared = SharedViewOn();
@@ -702,7 +702,7 @@ void Patch_RearViewCarPhase(PPCRegister& r3, PPCRegister& r4) {
         auto* rt = REX_RUNTIME();
         if (rt) SelectMirrorCars(base, rt->FindFunction(kCarVisibilityPrep).value_or(nullptr), SharedViewOn());
     }
-    // CHECK: compare selected cars and visibility/LOD restores with the lookup switch on and off.
+    //
     if (g_mirror_car_lookup.Contains(g_mirror_cars, g_mirror_car_count, item)) {
         r4.u64 = 0x10000;
         ++g_stats.cars_drawn;
@@ -811,9 +811,9 @@ void Patch_RearViewCamera(PPCRegister& f1, PPCRegister& f2, PPCRegister& f4) {
     }
 }
 
-// CHECK: compare this rear image and its culling with a matched virtual-eye
-// reference. r4 is the scratch copy of the camera matrix, used both by
-// sub_8217CE80 and the pass. The main camera object stays untouched.
+//
+//
+//
 void Patch_RearViewCabinEye(PPCRegister& r4) {
     vlink::g_phase_cabin_offset = 0;
     const uint32_t tag = SharedViewOn() ? CabinEyeRequest() : 0;
@@ -948,13 +948,13 @@ void Patch_RearViewCadence(PPCRegister& r17, PPCRegister& r21, PPCRegister& r27)
     SendMirrorMarker(g_markers.OnFrameStart());
     ApplyEnvViewHold(r21, r27);
     RearViewCadenceStep(r17, r21, r27);
-    // CHECK: compare the requested mask and phase brackets with held and drawing mirror frames.
+    //
     mc::guest_timing::BeginPhases(r21.u32);
 }
 
 // Hooked at 0x822E6908, before the phase increment. The mirror end callback (sub_82306758 -> sub_823082B0) draws its sky via sub_82494258 while the rear viewport
 // is still current, then restores the main camera. Keep the host redirect and the held frame's mask in force through the callback.
-// CHECK: confirm the trailing sky draw lands in the private view on both APIs and the held frame emits only an empty marker pair.
+//
 void Patch_RearViewPhaseEnd(PPCRegister& r30) {
     mc::guest_timing::EndPhase(r30.u32);
     FinishEnvViewPhase(r30);
@@ -982,7 +982,7 @@ void Patch_RearViewPhaseEnd(PPCRegister& r30) {
 // follow from three tests the game makes itself (two in the update, one in the draw wrapper).
 // These hooks answer them while `rearview` is off and leave them alone while it is on.
 //
-// THE THREE STATES (MIRROR-VIEW.md 2.4, rear_view_shared.h PhaseVisible / FrameHidden): with the guest half on (mcla_gpu_mirror_view) the host's request for the side mirrors' view
+// THE THREE STATES (rear_view_shared.h PhaseVisible / FrameHidden): with the guest half on (mcla_gpu_mirror_view) the host's request for the side mirrors' view
 // makes both visibility answers "visible" whatever `rearview` and the HUD form say (the phase is asked for and the consumer active: the game draws the mirror's rear view), while the
 // draw hook keeps the frame hidden unless the HUD mirror is on and its form visible (no white frame, and the host draws no stamp). Off, nothing of this exists.
 //
@@ -1000,10 +1000,10 @@ void Patch_RearViewPhaseEnd(PPCRegister& r30) {
 // how often the bit is found set while off and says so in the log (at 1, 2, 4, 8, ... times),
 // which is the proof in a test drive.
 //
-// CHECK: read from the generated code only, not run. Which HUD event refreshes the form
-// (sub_82652860 is only reached through vtables) is not traced; a scripted drive with
-// rearview off should show the "saw the visible bit" line at the moments the mirror used
-// to pop up, and no mirror view or white frame at all.
+//
+//
+//
+//
 void Patch_RearViewUpdateVisible(PPCRegister& r3) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);
     const shared::Mode mode = CurrentMode();

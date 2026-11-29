@@ -13,7 +13,7 @@
 //          a native that TAKES a vector or a string gets a guest pointer in its argument slot (GuestPutVec, GuestPutString)
 //
 // The context, the return slot, the arguments and a small ring of vectors and strings live in one block taken once from the game's
-// own allocator. Wrapper addresses are the second column of feature-parity/natives/natives.tsv.
+// own allocator.
 //
 // Only on the game thread (Patch_DeltaTimePre), at a point where the world is up; the caller decides what is safe for the native
 // it calls. E4 called 21 read-only natives this way without a refusal; the natives that write (the ambient and police switches

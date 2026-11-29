@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the exact alpha of a cut-out triangle: the C++ twin of hlsl/city_hit_alpha.hlsli (CITY-RT M1c)
+// MCLA GPU renderer -- the exact alpha of a cut-out triangle: the C++ twin of hlsl/city_hit_alpha.hlsli
 // ===========================================================================
 // The ray traced sun shadows read the alpha of the texture a cut-out candidate (fence, grate, neon cut-out) has, at the candidate's own texture coordinates, to decide whether the ray is
 // blocked (city_rt_shadow_rules.h AlphaMode::kExact, hlsl/city_rt_shadow_cs.hlsl). This header is the same arithmetic in plain C++, so that a test can check the shader's text (compiled as C++

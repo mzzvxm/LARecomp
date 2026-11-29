@@ -9,8 +9,8 @@
 // while the game had switched a 3840x2160 display to 1280x720, the driver's list lost the sizes above it,
 // the display's own among them; asked while a 1920x1080 display is in 1280x720, 1920x1080 is not in what
 // comes back), so any look can be a wrong one, and a list that was replaced by each look lost the
-// display's own size whenever a wrong look was the last one (the owner's and Mz's logs of 2026-11-13: the
-// RESOLUTION row had no 3840x2160 and no 1920x1080). Folded in, a wrong look costs nothing: what an
+// display's own size whenever the last query returned an incomplete list. This can hide native 3840x2160 or 1920x1080 modes from the
+// RESOLUTION row. Merging mode lists preserves what an
 // earlier look found stays.
 //
 // What is always in the list, whatever the driver listed (from the game's own screen, kMin, up):
@@ -247,7 +247,7 @@ inline Size Nearest(const std::vector<Size>& sizes, Size want) {
 // from BORDERLESS leaves the display as it is. It is never the smallest mode of the list: a display whose
 // own mode is not known yet (empty `own`) is asked for nothing (empty), not for 1280x720.
 // A window's size (`resolution`) is not a `saved` here: that was the way the display was once switched to
-// 1280x720 by a player who had only ever used a window of that size (Mz, 2026-11-16).
+// 1280x720 by a player who had only ever used a window of that size.
 inline Size ChooseExclusive(const std::vector<Size>& sizes, Size own, Size saved) {
   if (saved.empty()) return own;
   return sizes.empty() ? saved : Nearest(sizes, saved);

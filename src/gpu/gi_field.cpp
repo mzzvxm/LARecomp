@@ -601,7 +601,7 @@ bool GiField::RecordMaintenance(plume::RenderCommandList* list, uint32_t frame_s
         list->setComputeDescriptorSet(s.field_set.get(), 0);
         list->setPipeline(reset);
         list->dispatch(rules::kResetGroupsX, reset_list.GroupsY(), 1);
-        // The update (G2) writes the same textures and the state words: its first pass finds the clears done.
+        // The update writes the same textures and the state words: its first pass finds the clears done.
         list->barriers(Stage::COMPUTE, buffers, 1, textures, 3);
         ++reset_runs_;
       }

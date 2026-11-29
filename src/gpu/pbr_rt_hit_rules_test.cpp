@@ -1,4 +1,4 @@
-// Check of the ray traced hit shading's physically based layer (PBR level 1, task PBR-1B): src/gpu/pbr_rt_hit_rules.h (the contract's arithmetic in float and the layer over it), its shim
+// Check the physically based ray-hit layer in src/gpu/pbr_rt_hit_rules.h, its matching BRDF arithmetic, its shim
 // for the shader-as-C++ test (the real hlsl/pbr_brdf.hlsli compiled as C++), the switch (pbr_rt_hit_switch.h), the car hit shading's PBR branch (car_rt_material_rules.h ShadeReference with the frame's pbr flag), and the text of the
 // shaders (hlsl/pbr_brdf.hlsli, hlsl/pbr_rt_hit.hlsli, hlsl/car_rt_hit_shade.hlsli, hlsl/city_hit_shade.hlsli, hlsl/rt_hit_frame.hlsli). A program of its own: no renderer, no game files, no GPU.
 //
@@ -9,7 +9,7 @@
 //   the contract     the twin's functions: energy, the limits of the fresnel, the metal that has no diffuse, the weights in [0, 1], the Blinn-Phong power's roughness (what the car classes' roughness is made of)
 //   the shim         the shader's contract (hlsl/pbr_brdf.hlsli itself, compiled as C++ in the shim's float3: what city_hit_shade_rules_test.cpp compiles the library against) equals the twin on random inputs
 //   the layer        the game's light units meet the contract: a light of the game's colour on a surface with no fresnel is albedo x colour x N.L exactly (the lit shaders' law), the irradiance form
-//   calibration      what the owner asked for: a reflected wall and a road keep about today's brightness (the model of old against the physically based one, over random views and suns), the cars' too
+//   calibration      a reflected wall and a road keep about today's brightness (the model of old against the physically based one, over random views and suns), the cars' too
 //   the cars         the PBR branch of the car hit shading: the highlight keeps the old lobe's width and about its brightness, the lamp at night, detail 0 the shading without highlights, chrome a metal
 //   the shaders' text  the flag, the includes, the tables the car shader keeps beside the twin's, the hosts that write the flag
 //   the switch       the text the debug switch reads
@@ -392,7 +392,7 @@ void CarChecks(Lcg& rng) {
   }
 
   {
-    // INTEGRATION (PBR + LU-8's lamp glow law): a lens the game's lamps drive glows by its lamps' level alone, so at noon too (the shader's glowNight is 1 for it); the others glow by the night factor
+    // A lens driven by the game's lamps glows at its lamp level independently of the night factor. Other emissive surfaces use the night factor.
     auto in = CarBase(crm::Class::kPaint);
     in.tuning.pbr = true;
     in.emissive = 1.0f;

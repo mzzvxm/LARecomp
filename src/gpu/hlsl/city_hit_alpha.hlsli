@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the exact alpha of a cut-out triangle of the city (CITY-RT M1c; the C++ twin is src/gpu/city_hit_alpha_rules.h).
+// MCLA GPU renderer -- the exact alpha of a cut-out triangle of the city (the C++ twin is src/gpu/city_hit_alpha_rules.h).
 //
 // The ray traced sun shadows meet the city's cut-out triangles (fences, grates, neon cut-outs: the pack's second geometry of a sector, not opaque) as CANDIDATES of a ray query. Until now a
 // candidate was a blocker by a rule that knew nothing of the texture (never, always, or by a hash: city_rt_shadow_rules.h AlphaMode). With the hit data's corner streams (H1) and the

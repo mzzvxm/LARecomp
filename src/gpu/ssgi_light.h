@@ -6,7 +6,7 @@
 // once in plain C++ so that ssgi_test.cpp can check the rules and that the shaders' constants are these. This file
 // includes nothing of Plume or ReXGlue.
 //
-// WHAT LIMITED THE BOUNCE LIGHT (owner, 2026-11-13: "nearly invisible, even strength 2 shows a minimal difference")
+// What limited the earlier bounce-light implementation:
 //   1. A per-pixel cap relative to the pixel's OWN colour (the bounce could add at most half of it). The bounce
 //      matters most where the pixel is dark (a shaded wall beside a sunlit road, the ground under an overpass), and
 //      there half of nothing is nothing: the cap made the strength setting stop working above about 0.5.
@@ -38,9 +38,9 @@
 //   over the light the game's constants say fell on it, which is right for a matt wall and wrong for paint: a car's
 //   colour is mostly the gloss, the reflection of the sky and the floor, so the estimate reads a black car as a
 //   grey one (0.1 instead of 0.03), and the parts of a car that look at the floor (skirts, lower doors, tyres, the
-//   underside) are what a bright floor lights most. At the full strength a black car in the garage glowed (owner,
-//   2026-11-13, strength 2, clamp 4). The share is not a guess at paint: it is what makes DEFAULT (2) on a car the
-//   0.7 that the owner found "relatively okay" as the old default (0.75), and the cap keeps the stronger levels
+//   underside) are what a bright floor lights most. A black car in a garage
+//   glowed (at strength 2, clamp 4). The Default level gives paint a bounce-light strength of
+//   0.7, close to the previous default of 0.75. The cap keeps the stronger levels
 //   from putting the glow back.
 // ===========================================================================
 

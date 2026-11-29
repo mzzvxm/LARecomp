@@ -2,11 +2,11 @@
 //
 // LARecomp's settings on rexglue 0.11 (REX_SETTING owners, scoped names, TOML tables).
 //
-// DESIGN (the owner's rule D4: the names players have in larecomp.toml keep working)
+// Names in existing larecomp.toml files keep working.
 //   * Every LARecomp setting is a member of an owner whose scope is "larecomp" and that is named exactly like the
-//     old cvar, so mcla_gpu_ao is `larecomp.mcla_gpu_ao`. The generated owners are in settings/generated/ (written
-//     by merge-tools/wpl/cvar_convert.py from the old REXCVAR_DEFINE_* lines), the few hand-written ones in
-//     larecomp_app_settings.h.
+// old cvar, so mcla_gpu_ao is larecomp.mcla_gpu_ao. The setting owners are in settings/generated/ and
+// the application-level settings are in larecomp_app_settings.h.
+//
 //   * RegisterAll() registers them in LarecompApp::OnConfigure, BEFORE the config file is read, and adds an alias
 //     `mcla_gpu_ao` -> `larecomp.mcla_gpu_ao` for each, plus the aliases of the SDK names that moved
 //     (sdk_names.inc: vsync -> gpu.vsync ...). So a flat line in larecomp.toml, --mcla_gpu_ao=high on the command
@@ -31,7 +31,7 @@
 //     <file>.unreadable.bak and the start goes on with defaults. A 0.10 file with one stale word must not lose its
 //     other lines, so ApplyPlayerConfig reads it first in OnConfigure, key by key, and keeps every valid value at the
 //     file layer (the SDK's own Load then repeats the same values: harmless, and it adds the "old name" notices).
-//     CHECK (SDK): Load should skip a refused value and go on; then the second read and the .bak notice go away.
+//
 //   * The environment: the SDK reads REX_<SCOPE>_<NAME> (REX_LARECOMP_DEBUG_MENU). The 0.10 names were REX_<NAME>
 //     (REX_DEBUG_MENU, REX_MCLA_GPU_AO): ApplyLegacyEnvironment keeps them working for the LARecomp settings.
 //

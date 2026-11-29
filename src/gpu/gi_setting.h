@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced bounce light's SETTING and its pause row (CITY-RT M3, package G4 of perf/CITY-RT-M3.md section 9)
+// MCLA GPU renderer -- the ray traced bounce light's SETTING and its pause row
 // ===========================================================================
 // One row on GRAPHICS > LIGHTING AND SHADOWS, after BOUNCE LIGHT: RT BOUNCE LIGHT, AUTO / OFF / HIGH / ULTRA (mcla_gpu_rt_gi, live, saved). This header is every decision about it that
 // needs no device, so that gi_setting_test.cpp (and the pause menu, which includes it) can check them: what a setting's word comes to on a card, the gate that greys the row and what it says,
@@ -8,12 +8,12 @@
 // and the setting's LiveText.
 //
 // WHAT THE WORDS COME TO (Decide). `auto` is rt_tier.h's table cell of mcla_gpu_rt_gi at the card's RUNG (the ray tracing tier gated by the class: Low is none, Mid is at most weak): OFF without
-// ray tracing and on a weak card, HIGH on a strong one (the owner's decision of 2026-11-21: split the High class by ray tracing strength; AUTO ON where the card traces quickly, the screen-space
-// bounce light everywhere else). off / high / ultra are the player's own and are never overridden, except where the gate is shut (below): the layout a level runs on a rung is gi_frame.h LayoutFor
+// ray tracing and on weak cards, HIGH on strong cards. Screen-space bounce is the fallback
+// when ray-traced bounce is off. Explicit off, high and ultra selections are honored subject to the hardware gate. See LayoutFor in gi_frame.h for each level and tier.
 // (a weak card by hand gets the lean field at HIGH, the standard one at ULTRA; none never runs a field). A word that is none of the four (an older larecomp.toml) is `auto`.
 //
 // THE GATE (Gate): the row is grey, with its reason after the label, where the field cannot run: " (NO RT GPU)" where the card does not trace (tier none: the API cannot, or it has no ray tracing
-// units), " (TOO SLOW)" where it does but the class is Low (shared memory: nothing heavy runs there), and " (NOT READY)" while the probe update (package G2) is not built into this renderer: with
+// units), " (TOO SLOW)" where it does but the class is Low (shared memory: nothing heavy runs there), and " (NOT READY)" while the probe update is not built into this renderer: with
 // no update the field would hold nothing, and the screen-space bounce light must stay the source (gi_apply.h IDENTITY: the field fades in only when it stands, so a missing update would only waste
 // 75 MiB; the flag keeps even that from happening). THE WIDTH: a pause page may be 41 characters of its widest label (suffix included) plus its widest value (pause_menu.cpp "Page width"); the page's widest
 // value is 14 ("AUTO (DEFAULT)") and its widest label 27 (FOLIAGE SHADOWS (NO SHADOW)), so "RT BOUNCE LIGHT" (15) takes a reason of 12 characters at most: rt_tier.h's " (GPU TOO SLOW)" (15) would make
@@ -25,7 +25,7 @@
 //
 // Header only, includes nothing of Plume or ReXGlue. THREADING: pure functions; the flags are in gi_setting.cpp.
 //
-// CHECK: nothing here was run in the game. The wording " (NOT READY)" is for the time between this package and G2 and goes with the flag when G2 lands.
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -69,7 +69,7 @@ enum class Gate : uint8_t {
   kRuns,      // the field may run: the row is on
   kNoRt,      // the card does not trace rays (tier none)
   kTooSlow,   // it does, but the class is Low (shared memory)
-  kNotBuilt,  // the probe update (G2) is not in this renderer
+  kNotBuilt,  // the probe update is not in this renderer
 };
 
 constexpr Gate GateFor(gc::GpuClass, gc::RtTier tier, bool update_built) {

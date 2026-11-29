@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- screen-space reflections (ssr.h, GB-I1): the Hi-Z ray march. Pure: it reads the Hi-Z through SsrHizAt, which the includer defines, so that src/gpu/ssr_test.cpp can compile
+// MCLA GPU renderer -- screen-space reflections (ssr.h): the Hi-Z ray march. Pure: it reads the Hi-Z through SsrHizAt, which the includer defines, so that src/gpu/ssr_test.cpp can compile
 // this text as C++ and trace through analytic scenes (it is checked against a brute force march of the full resolution depth and against the planes' own geometry).
 //
 // THE SPACE. A ray starts at the receiver (view space, z forward) and runs along R. It is projected into the Hi-Z's level 0 grid (texels, y down) with the stored depth's own coordinate d

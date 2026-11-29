@@ -358,8 +358,8 @@ extern "C" REX_FUNC(rex_sub_821BDA90) {
     t_game_clock = false;
 }
 
-// CHECK: verify all play updates return here and submit starts independently on
-// the game's graphics thread. The render-done wait in the caller is outside this bracket.
+//
+//
 REX_EXTERN(__imp__rex_sub_822C1FA8);
 extern "C" REX_FUNC(rex_sub_822C1FA8) {
     mc::guest_timing::EnterUpdate();

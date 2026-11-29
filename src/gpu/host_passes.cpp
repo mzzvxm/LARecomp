@@ -144,7 +144,7 @@ std::unique_ptr<plume::RenderPipeline> HostPasses::CreatePipeline(
 std::unique_ptr<plume::RenderPipeline> HostPasses::CreatePipeline(
     const plume::RenderPipelineLayout& layout, const plume::RenderShader& pixel_shader,
     const plume::RenderFormat* formats, uint32_t count, const char* name) {
-  // CITY-RT R4's overload (2 to 8 targets): the one implementation is CreateMrtPipeline below (SS-3), which also takes one.
+  // The overload for 2 to 8 targets shares CreateMrtPipeline below with the single-target overload.
   if (!formats || count < 2) {
     return nullptr;
   }

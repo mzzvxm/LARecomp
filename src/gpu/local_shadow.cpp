@@ -131,7 +131,7 @@ struct LocalShadow::Plan {
   uint32_t views = 0;
   uint32_t lamp_views = 0;    // views made from a headlamp (the others are a car's)
   View view[rules::kMaxViews];
-  // LAMP-SHADOWS-4: the street lamps' passes (lamp_shadows.h), drawn after the cars' in the same record pass, and the static tiles built again (cleared before the passes)
+  // Street lamp shadows: the street lamps' passes (lamp_shadows.h), drawn after the cars' in the same record pass, and the static tiles built again (cleared before the passes)
   std::vector<View> lamp_view;
   std::vector<shadow_atlas::Rect> lamp_clears;
   double sx = 1.0;
@@ -356,7 +356,7 @@ void LocalShadow::SetShadowAtlas(ShadowAtlas* atlas) {
   }
 }
 
-// The atlas the frame records into: the shadow atlas object with the flip (LU-5), else the replay's own.
+// The atlas the frame records into: the shadow atlas object with the flip, else the replay's own.
 uint32_t LocalShadow::AtlasSlot() const { return use_atlas_ && shadow_atlas_ != nullptr ? shadow_atlas_->slot() : atlas_.slot; }
 uint32_t LocalShadow::AtlasWidth() const { return use_atlas_ && shadow_atlas_ != nullptr ? shadow_atlas_->width() : atlas_.width; }
 uint32_t LocalShadow::AtlasHeight() const { return use_atlas_ && shadow_atlas_ != nullptr ? shadow_atlas_->height() : atlas_.height; }
@@ -396,7 +396,7 @@ void LocalShadow::CollectViews(shadow_atlas::ShadowFrameBuilder* builder) const 
 
 bool LocalShadow::EnsureAtlas(const rules::AtlasLayout& layout) {
   if (use_atlas_ && shadow_atlas_ != nullptr) {
-    return shadow_atlas_->Ensure();  // LU-5: the layout of the pools was planned for this frame (RecordMaps: ShadowAtlas::Plan); the texture is the atlas's
+    return shadow_atlas_->Ensure();  // The layout of the pools was planned for this frame (RecordMaps: ShadowAtlas::Plan); the texture is the atlas's
   }
   const uint32_t width = layout.width();
   const uint32_t height = layout.height();
@@ -440,7 +440,7 @@ bool LocalShadow::EnsureAtlas(const rules::AtlasLayout& layout) {
 
 void LocalShadow::ReleaseImages() {
   held_views_ = {};
-  // LU-5: the shared atlas, when the replay recorded into it (it holds nothing otherwise, and then nothing changes here).
+  // The shared atlas, when the replay recorded into it (it holds nothing otherwise, and then nothing changes here).
   const bool shared = shadow_atlas_ != nullptr && shadow_atlas_->has_texture();
   if (shared) {
     shadow_atlas_->Release();
@@ -482,7 +482,7 @@ void LocalShadow::HandOver() {
   // has no atlas slot and its shaders skip the lookup (every light is lit), so no fallback texture is read.
   const bool have = atlas_info_.valid && published_.count != 0;
   headlight_rig::SetLocalShadows(have ? &published_ : nullptr, have ? atlas_info_.slot : kInvalidBindlessSlot, kSamplerPointClamp);
-  // LU-5: the same maps in the atlas's published form (the views with their lights' ids), for the light manager (mcla_gpu_light_frame bit 8).
+  // The same maps in the atlas's published form (the views with their lights' ids), for the light manager (mcla_gpu_light_frame bit 8).
   if (use_atlas_ && shadow_atlas_ != nullptr) {
     shadow_atlas_->Collect(kSamplerPointClamp);
   }
@@ -510,7 +510,7 @@ void LocalShadow::PickViews() {
   frame_cars_ = 0;
   frame_views_ = 0;
   frame_plan_ = rules::ViewPlan{};
-  // The lights: the rig's set, or (mcla_gpu_light_frame bit 4, LIGHT-UNIFY U4c) the light manager's frame, the same lights bit for bit. With the census on both are made and compared.
+  // The lights: the rig's set, or (mcla_gpu_light_frame bit 4, shared light sources) the light manager's frame, the same lights bit for bit. With the census on both are made and compared.
   if (light_manager_ != nullptr && light_manager_->Serving(light_project::kFlipShadowLights)) {
     frame_light_count_ = light_manager_->ShadowLights(frame_lights_);
     if (light_manager_->Checking()) {
@@ -528,7 +528,7 @@ void LocalShadow::PickViews() {
     context.have_screen = true;
     std::memcpy(context.reference, last_camera_.eye, sizeof(context.reference));
     context.view_projection = last_camera_.view_projection;
-    // HL-EDGE-FADE: the camera's frustum, so that a car is ranked by how much of its beam is in the view (the rig's ranking, mcla_gpu_headlight_edge, the same switch).
+    // Headlight fade at the frame edge: the camera's frustum, so that a car is ranked by how much of its beam is in the view (the rig's ranking, mcla_gpu_headlight_edge, the same switch).
     if (larecomp::settings::mcla_gpu_headlight_edge.Get()) {
       light_influence::MakeViewFrustum(last_camera_.view_projection.m, last_camera_.eye, &context.frustum);
     }
@@ -624,10 +624,10 @@ void LocalShadow::BeginFrame(gbuffer::PauseFxView pause_fx, bool pause_ready) {
   const bool view_changed = pause_fx != pause_fx_;
   pause_fx_ = pause_fx;
   pause_ready_ = pause_ready;
-  // LU-5: whether this frame records into the one shadow atlas (mcla_gpu_light_frame bit 8; the manager answers false when it is off or its frame is not open: the replay's own atlas then).
+  // Whether this frame records into the one shadow atlas (mcla_gpu_light_frame bit 8; the manager answers false when it is off or its frame is not open: the replay's own atlas then).
   // A change (live) gives the images of the other code up: one frame without maps, the same as a level change.
   {
-    // LAMP-SHADOWS-4: the street lamps' pools are in the shared atlas: while the lamps are shadowed (mcla_gpu_lamp_shadows: on, or auto with the light pass running) the replay records into it
+    // Street lamp shadows: the street lamps' pools are in the shared atlas: while the lamps are shadowed (mcla_gpu_lamp_shadows: on, or auto with the light pass running) the replay records into it
     // whatever the flip says.
     const bool lamps_on = lamps_ != nullptr && lamps_->Enabled();
     const bool banded = shadow_atlas_ != nullptr && larecomp::settings::mcla_gpu_light_shadow_bands.Get();
@@ -702,7 +702,7 @@ void LocalShadow::BeginFrame(gbuffer::PauseFxView pause_fx, bool pause_ready) {
   } else if (lit_frames_left_ > 0) {
     --lit_frames_left_;
   }
-  // LAMP-SHADOWS-4: by night, with mcla_gpu_lamp_shadows on, the street lamps are shadowed too: the draws are collected for them whether a headlight is lit or not.
+  // Street lamp shadows: by night, with mcla_gpu_lamp_shadows on, the street lamps are shadowed too: the draws are collected for them whether a headlight is lit or not.
   const bool lamps_active = lamps_ != nullptr && lamps_->Poll(wanted_, frame_, pause_fx == gbuffer::PauseFxView::kGarage);
   collecting_ = wanted_ && (lit_frames_left_ > 0 || test_mode_ != 0 || lamps_active);
   if (lamps_ != nullptr) {
@@ -846,7 +846,7 @@ void LocalShadow::Collect(const MainDraw& d) {
     }
     if (lamp_early != nullptr) {
       for (size_t v = 0; v < lamp_early->size() && !in_view; ++v) {
-        in_view = rules::SphereInView((*lamp_early)[v], eval_origin_, reach);  // LAMP-SHADOWS-4: a lamp's frustum (a mover's reach is the smaller kDynamicReach at the plan; this keeps the draws either needs)
+        in_view = rules::SphereInView((*lamp_early)[v], eval_origin_, reach);  // Street lamp shadows: a lamp's frustum (a mover's reach is the smaller kDynamicReach at the plan; this keeps the draws either needs)
       }
     }
     if (!in_view) {
@@ -996,7 +996,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
       plan.views = view_plan.count;
     }
   }
-  const bool lamp_views = lamps_ != nullptr && lamps_->HasViews();  // LAMP-SHADOWS-4: lamps with a view this frame (they have maps with no headlight lit)
+  const bool lamp_views = lamps_ != nullptr && lamps_->HasViews();  // Street lamp shadows: lamps with a view this frame (they have maps with no headlight lit)
   if (plan.views == 0 && !lamp_views) {
     ++no_map_[0];
     return false;
@@ -1015,7 +1015,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
     }
   }
   if (use_atlas_) {
-    // LU-5: the atlas lays out the pools every provider asked for (the replay's is AtlasFor's tiles); the replay's tiles are the pool's. A pool that is not the plan's (it can only be if a
+    // The atlas lays out the pools every provider asked for (the replay's is AtlasFor's tiles); the replay's tiles are the pool's. A pool that is not the plan's (it can only be if a
     // provider changed what it asked for between the plan and now) is no map for this frame, never a wrong one.
     if (!shadow_atlas_) {
       return false;
@@ -1170,7 +1170,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
     REXLOG_INFO("{} atlas {}x{} D32 float + S8 ({:.1f} MiB), {}{}", kPrefix, AtlasWidth(), AtlasHeight(), rules::Mib(HeldBytes()), tiles,
                 use_atlas_ && shadow_atlas_ ? " (" + shadow_atlas_->Describe() + ")" : std::string());
   }
-  // LAMP-SHADOWS-4: the street lamps' passes, from the casters every view may draw (a usable place, a made pipeline: `usable`), planned now that the atlas exists (its generation says whether the static
+  // Street lamp shadows: the street lamps' passes, from the casters every view may draw (a usable place, a made pipeline: `usable`), planned now that the atlas exists (its generation says whether the static
   // layers still hold what they believe). A mover is a vehicle's part or a person's; a draw's identity (for the static layers) is its mesh and its place.
   LampShadows::Plan lamp_plan;
   if (lamps_ != nullptr && use_atlas_ && lamp_views) {
@@ -1225,7 +1225,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
       plan.lamp_clears = lamp_plan.clears;
     }
   }
-  // CHECK: verify preserved depth and per-tile clears with validation on D3D12 and Vulkan during traffic turns and lamp handoffs.
+  //
   const bool needs_record = !banded_ || !lamp_plan.empty() ||
                             std::any_of(plan.view, plan.view + plan.views, [](const Plan::View& view) { return !view.reuse; });
   pass_partial_ = false;
@@ -1309,7 +1309,7 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
                 vehicle_census_.draws, rules::DescribeVehicleCensus(vehicle_census_), skirt_ != 0 ? "on" : "off");
   }
   if (maps_ == 1) {
-    // The first map: the line the run plan reads (views, draws replayed, skipped by kind).
+    // Log the first map's view count, replayed draws and skips by kind.
     std::string skipped;
     for (size_t k = 1; k < size_t(rules::Skip::kCount); ++k) {
       const uint32_t n = verdicts[k] + counts_[k];
@@ -1349,7 +1349,7 @@ bool LocalShadow::RecordPass(Plan& plan, plume::RenderCommandList* list, uint32_
   };
   pass_timing_->Mark(list, "headlight shadows");
   if (use_atlas_) {
-    // LU-5: the shared atlas: the barrier to depth write, the target and the clear are its (the same commands, in the same order, as the lines below).
+    // The shared atlas: the barrier to depth write, the target and the clear are its (the same commands, in the same order, as the lines below).
     if (!shadow_atlas_ || !shadow_atlas_->BeginRecord(list)) {
       return false;
     }
@@ -1390,7 +1390,7 @@ bool LocalShadow::RecordPass(Plan& plan, plume::RenderCommandList* list, uint32_
   float rows[16];
   bool upload_failed = false;
   uint32_t banks_written = 0;
-  const uint32_t pass_views = plan.views + uint32_t(plan.lamp_view.size());  // the cars' views, then the street lamps' passes (LAMP-SHADOWS-4)
+  const uint32_t pass_views = plan.views + uint32_t(plan.lamp_view.size());  // the cars' views, then the street lamps' passes
   for (uint32_t v = 0; v < pass_views; ++v) {
     Plan::View& view = v < plan.views ? plan.view[v] : plan.lamp_view[v - plan.views];
     if (view.reuse) {
@@ -1520,7 +1520,7 @@ bool LocalShadow::RecordPass(Plan& plan, plume::RenderCommandList* list, uint32_
   // this frame: volumetrics_headlights.h) reads it too: both stages (D3D12: ALL_SHADER_RESOURCE, a compute shader may not read PIXEL_SHADER_RESOURCE;
   // Vulkan: fragment and compute). The pixel readers are unchanged.
   if (use_atlas_ && shadow_atlas_) {
-    shadow_atlas_->EndRecord(list);  // LU-5: leaves the target and makes THE ONE barrier: shader read for the pixel and the compute stage (shadow_atlas_rules.h UseTracker)
+    shadow_atlas_->EndRecord(list);  // Leaves the target and makes THE ONE barrier: shader read for the pixel and the compute stage (shadow_atlas_rules.h UseTracker)
   } else {
     const plume::RenderTextureBarrier read(atlas_.texture.get(), plume::RenderTextureLayout::SHADER_READ);
     list->barriers(plume::RenderBarrierStages(plume::RenderBarrierStage::GRAPHICS | plume::RenderBarrierStage::COMPUTE), read);

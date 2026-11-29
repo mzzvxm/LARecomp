@@ -2,7 +2,7 @@
 // exit 0 = passed.
 //
 // What it proves, each in a child process (the exit has to be real):
-//   * THE RACE (EXIT-HARD, the class of the 2026-11-21 crash): a function-local static whose destructor marks its table destroyed, and a
+//   * THE RACE: a function-local static whose destructor marks its table destroyed, and a
 //     straggler thread that keeps using the table, as a guest thread does while the C runtime's exit runs the exe's static destructors.
 //       legacy   mcla_fast_exit off: Finish returns, main returns, the destructor runs, the straggler meets the destroyed table (status 77: the
 //                control, the test sees the bug's order happen; if it does not, the test proves nothing)

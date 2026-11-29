@@ -1,5 +1,5 @@
 // Check of the value steps and texts of the pause-menu rows that bring the launcher's rows into the game
-// (pause_parity_rows.h, SETTINGS-REVIEW.md package SX-G7). A program of its own: it needs no game, no
+// (pause_parity_rows.h). The test needs no game or
 // ReXGlue and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_pause_parity_test     (CMakeLists.txt)

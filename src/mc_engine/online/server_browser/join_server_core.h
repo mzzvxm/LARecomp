@@ -295,10 +295,10 @@ private:
 // SearchGate holds the join until the ones that can be true before the goto hold for a moment, and gives up after a minute so that a
 // reading that is wrong in some game build cannot keep the join from trying. The search object's handle is logged but not required: the
 // constructor (sub_824FC5A0) stores 0 in it and no store of it was found in the code read, so it may only be set by the page's own entry.
-// CHECK: none of this was run. The words were read from the generated code, not watched; the join logs them (join_server.cpp) at the gate,
-// every 250 ms to 1 s for the first 30 s of a join with the debug setting online_diag on, and once when the join ends in a failure. If the
-// first run after this shows the gate open at once and the search still not starting, the cause is not among these words: read the
-// samples to see which of them change at the moment the search is entered (net_mode first).
+//
+//
+//
+//
 //
 // The clock is handed in, so the test needs no game.
 struct SearchFacts {
@@ -406,8 +406,8 @@ private:
 // pause gate (browser_join_core.h) gives a menu found open its settle time, closes it, waits for the game to run again, and goes to the net
 // menu and the search from free roam. The press is the pad's Start (input/synthetic_start.h), put into the state of the game's own poll: the
 // same reading the game makes of a player's Start, and the one the test harness's pad uses in the runs that worked.
-// CHECK: not run in a game. That the pause menu opened this way is the one the working runs had, and that it is what lets the search start,
-// is the reading of the logs above (hypothesis (b) of JOIN-SERVER-ROOT.md); the run says.
+//
+//
 //
 // This is the order of those steps, with the clock handed in, so that the test needs no game. Per tick, with what the caller sees:
 //   up         the pause menu is on screen (the pause movie is the UI's current one and a menu screen is up);

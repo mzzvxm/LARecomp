@@ -1,24 +1,24 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's per-pixel detail pass: the host (CITY-RT M3, package G5 of perf/CITY-RT-M3.md section 5)
+// MCLA GPU renderer -- the probe field's per-pixel detail pass: the host
 // ===========================================================================
-// gi_pixel_rules.h is the specification (read its first page: what the pass is, the ray, the hit, the miss, the denoiser, the mix, the raw mode prepared for G6, the identity), hlsl/gi_pixel_common.hlsli its
-// twin, hlsl/gi_pixel_trace_cs.hlsl the trace. This file is the Plume side, modelled on the probe update (gi_update.h): the compute layout with the ray tracing set, the pass set, the buffers, the pipelines,
+// gi_pixel_rules.h defines ray scheduling, hit and miss shading, denoising, blending, and the raw signal. hlsl/gi_pixel_common.hlsli implements the shader rules;
+// hlsl/gi_pixel_trace_cs.hlsl traces the rays. This file defines the Plume compute layout, ray tracing and pass sets, buffers, pipelines,
 // the timestamps and the census; and on RtDenoise's first consumer (rt_denoise.h: the DIFFUSE profile over the plain guides).
 //
 //   WHEN      GiApply::OnTrigger calls Begin / RecordTrace / RecordDenoise / Publish BEFORE its lookup (the lookup reads the image), at the mid-scene depth copy after the occlusion's apply, outside any
 //             render pass, in the list the frame's top level was built in. The marks are the apply's ('rt gi pixel' before the trace, 'rt gi denoise' before the temporal stage: gi_apply.cpp): the frame
 //             order's table holds them to that file. A frame that does not run the pass records nothing and marks nothing.
 //   WHAT      Begin decides (gi_pixel_rules.h Decide: the layout, the field, the top level, the world rows, the hit data, the pipelines, the images), writes the rows (the apply's buffer, the pixel rows)
-//             and keeps the frame's numbers (the cars' lamps are the world frame's emitters: GI-BOUNCE-RT). RecordTrace: one dispatch, the signal and the three guides written as storage images. RecordDenoise: RtDenoise's
+// and keeps the frame constants. Vehicle lamps come from the world frame. RecordTrace writes the signal and three guides as storage images in one dispatch. RecordDenoise runs RtDenoise's
 //             temporal stage (the last frame's result by the camera's motion; this class keeps the last pose, the guides' ping-pong and the history's count) then up to three spatial iterations, and the
 //             barriers that let the apply's pixel stage read the result and the guides. Publish puts the image's slot, the guides' slots and the flag in the apply's copy of the field's frame.
 //   GOVERNOR  two timestamps a frame slot around the trace and the denoiser feed gi_pixel_rules.h Governor, which takes the pass from the traced size to half of it on each axis (a quarter of the pixels)
 //             when it stays over its cap, and back. Without timestamps the pass stays at the traced size.
-//   RAW (G6)  in a frame DLSS Ray Reconstruction takes (Inputs::raw, from TemporalSystem::RawModes().RtGi()) RtDenoise's two stages do not run: the 1 spp signal image is what the apply reads (published as the
-//             pixel image; a raw frame's weight is gi_pixel_rules.h RawWeight, 1 where traced) and the hit distance image is the guide pass's last-choice hit distance (RawOutput). The consumer is registered by the
-//             apply (GiApply::BeginFrame: denoiser::NoteConsumer(rr::Consumer::kRtGi, ...)); the denoiser's history is not written in a raw frame, so the next frame starts it again. With the plan not RR nothing
-//             of this exists: the same passes, the same words, the same shaders as before G6.
+// When DLSS Ray Reconstruction takes the frame, Inputs::raw comes from TemporalSystem::RawModes().RtGi(). RtDenoise is skipped and the apply reads the one-sample signal as the
+// pixel image with full weight where it traced (gi_pixel_rules.h RawWeight). RawOutput supplies the fallback hit distance. The consumer is registered by the
+// apply (GiApply::BeginFrame: denoiser::NoteConsumer(rr::Consumer::kRtGi, ...)); the denoiser history is untouched in a raw frame and starts again when filtering resumes.
+// The raw path is allocated and dispatched only when the frame requests it.
 //
 // IDENTITY. Nothing is made, recorded or bound while the layout has no per-pixel pass (HIGH, OFF, every card without a strong ray tracing tier), and the apply's shader reads nothing of it while the field's frame
 // has no kPixelIrradiance. Images go back after kReleaseAfterFrames frames without a run.
@@ -28,21 +28,21 @@
 //
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 //
-// CHECK (nothing here was run: no build, no game; each is a line of the first runs):
-//   G5-1  the trace layout's five sets and the push block at space 5 (the heap's texture set twice, the samplers, the pass set, the ray tracing set); the pass set's six views (D3D12 counts them)
-//   G5-2  typed storage image STORES of RGBA16F, R32F and RG16F (no typed loads here: D3D12 and Vulkan both do these); the denoiser's own reads are sampled
-//   G5-3  the barriers: the four images to GENERAL for the trace, RtDenoise's reads to the compute stage's read state, the apply's guides to the read state of both stages (the pixel stage reads them)
-//   G5-4  the previous depth guide bound but never written in the first frame (the temporal stage reads it only where the history is valid)
-//   G5-5  the motion: the last pose of this class's own (the previous run's frame), valid when that run was the previous frame's and the camera did not cut (GiField::move)
-//   G5-6  the cost against the doc (trace 1.0 to 1.5 ms, denoise 0.3 to 0.6 ms at a traced 1080 lines on the 5080): the first cost run decides every number marked COST PASS
-//   G6-1  the raw barrier: the signal and the hit image go from GENERAL to SHADER_READ at GRAPHICS_AND_COMPUTE in a raw frame (the denoiser's own last pass does it in a plain one); the guide pass then
-//         states the hit image at the compute stage (RR-4's images do the same)
-//   G6-2  the raw frame's weight is 1 where traced: the apply's net-irradiance rules (baseline, ceiling, cap, dead band) act on the NOISY sample, so the mean of the clamped samples is not the clamp of the
-//         mean where the clamps bite (a bright lamp's bounce): A/B against the filtered result (mcla_gpu_dlss_rr_rt_gi 0)
-//   G6-3  the noise Ray Reconstruction gets is the traced size's (half the picture's above 1080 lines, and the governor's half of that): spatially correlated (the apply's reads are nearest or depth and
-//         normal weighted bilinear), whereas RR's guide asks for independent noise per pixel: A/B a full size raw trace if the pictures show blocks
-//   G6-4  the hit distance of a pixel whose ray found nothing within 12 m is kMissDistance (4096 m): "reflects far away" for a diffuse bounce whose reach is 12 m; mcla_gpu_dlss_rr_rt_gi 2 leaves the
-//         hit distance out (NVIDIA's advice for a diffuse term) and is the A/B
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <array>
@@ -85,7 +85,7 @@ class GiPixel {
     uint32_t depth_slot = gi::kNoSlot, normal_slot = gi::kNoSlot, albedo_slot = gi::kNoSlot, lin_slot = gi::kNoSlot;   // the main depth plane, RT1, RT2, the occlusion's linear depth
     uint32_t sample0 = 0;                            // the host sample that is the guest's sample 0
     bool multisampled = false;
-    bool raw = false;                                // G6: Ray Reconstruction takes this frame and the effect's switch is on (TemporalSystem::RawModes().RtGi()): no denoiser, the signal is handed on as it is
+    bool raw = false;                                // Ray Reconstruction takes the frame and the effect's switch is on. The pass hands over the raw signal without denoising.
     bool regen = false;
     uint32_t material_slot = gi::kNoSlot;
     float jitter[2] = {};
@@ -113,7 +113,7 @@ class GiPixel {
   bool Publish(gi::GiFrame* frame) const;
   bool ran_this_frame() const { return ran_frame_ == frame_; }
 
-  // G6's door: the 1 spp radiance image and the hit distance image of the frame the pass ran (the apply's pixel image, and the guide pass's hit distance input), valid only after RecordTrace and only in a
+  // Returns the current raw one-sample radiance and hit distance for the apply and guide passes. These are valid only after RecordTrace and only in a
   // frame whose plan says raw. Both are in the read state of the graphics and compute stages once RecordDenoise has run.
   struct RawOutput {
     bool valid = false;

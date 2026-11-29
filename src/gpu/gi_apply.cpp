@@ -265,7 +265,7 @@ void GiApply::BeginFrame() {
   if (enabled_ != was) {
     REXLOG_INFO("{} {} (the probe field {}running)", kPrefix, enabled_ ? "on" : "off", enabled_ ? "" : "is not ");
   }
-  // INTERIOR-CAM-FIX: the player's cabin term needs the car's box (CarFrame collects it the frame after it is asked for; the car's own shadow map asks every frame it runs, so this costs nothing more there).
+  // The player's cabin term needs the car's box (CarFrame collects it the frame after it is asked for; the car's own shadow map asks every frame it runs, so this costs nothing more there).
   cabin_on_ = larecomp::settings::mcla_gpu_gi_cabin.Get();
   if (enabled_ && cabin_on_ && car_frame_ != nullptr) {
     car_frame_->Request();
@@ -273,7 +273,7 @@ void GiApply::BeginFrame() {
   if (screen_ != nullptr) {
     screen_->Want(screen::Consumer::kRtBounce, enabled_ ? screen::ProductBit(screen::kLinDepth) : 0u);
   }
-  // G6: the per-pixel pass is a consumer of the DENOISER row (dlss_rr_rules.h rr::kConsumers kRtGi: its raw mode exists, AUTO does not trust Ray Reconstruction with it before the RR-6 A/B). It says it is
+  // The per-pixel pass is a DENOISER consumer (rr::kConsumers, kRtGi). It reports that it is
   // wanted every frame, whatever the plan is: the field runs, the frame's layout has the pass (the strong card at ULTRA, gi_frame.h) and the pass is made. This call comes before the temporal system's frame
   // boundary (frame_order.h kBeginGiApply before kBeginTemporal: no lag).
   pixel_wanted_ = enabled_ && pixel_ != nullptr && pixel_->available() && gi_pixel::ConsumerWanted(field_->fit().wanted);
@@ -432,7 +432,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     Count(ga::Skip::kNoBuffer);
     return false;
   }
-  // CHECK: compare thin geometry, curb edges and moving shadows in 4K DLAA.
+  //
   // The quarter-size grid is for the field alone. AO and vehicle weights keep
   // their half-size guides, and poorly supported pixels look up the field directly.
   const bool field_only = gi::BudgetOf(gf.layout).pixel_rays_per_pixel == 0;
@@ -474,7 +474,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     fr.paint_power = ov.paint_power;
   }
   // The probes and the pixel rays use units=1. Limit the daylight correction to the main colour target's usual conversion (bias 4).
-  // CHECK: compare legacy and units-only at the same scene clock, including the upsampled path and the presented tone map.
+  //
   fr.scene_units = std::clamp(sf.camera.exposure_bias, 1.0f, 16.0f);
   fr.daylight_recovery = float(larecomp::settings::mcla_gpu_rt_gi_daylight_recovery.Get());
   // THE CABIN (gi_cabin_rules.h): the camera inside a roofed car shields the cabin's own surfaces from the street the probes see through the roof. Off (share 1) unless the setting is on, the car's box is
@@ -502,7 +502,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
   }
   edram_->Transition(list, depth, plume::RenderTextureLayout::SHADER_READ);
 
-  // G5, ULTRA on a strong card only (gi_pixel_rules.h): the per-pixel detail pass, BEFORE the lookup (which mixes its denoised term into the field's irradiance). The layout decides first: at HIGH, OFF and on every
+  // ULTRA on a strong card only (gi_pixel_rules.h): the per-pixel detail pass, BEFORE the lookup (which mixes its denoised term into the field's irradiance). The layout decides first: at HIGH, OFF and on every
   // card without the extended layout nothing is asked, recorded or marked. The pass is the same trigger's compute work (outside any render pass: the depth plane is in the shader-read layout above), and it
   // publishes its image in the apply's own copy of the field's frame, so that the rows below carry its slot, its guides and the flag.
   gi::GiFrame shown = gf;

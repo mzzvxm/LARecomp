@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- THE shadow atlas: one depth texture for every provider of shadow views (perf/LIGHT-UNIFY.md section 4, package LU-5 = step U5)
+// MCLA GPU renderer -- THE shadow atlas: one depth texture for every provider of shadow views
 // ===========================================================================
 // Until now the headlight replay (local_shadow.h) made, held, cleared, transitioned and published its own atlas, and the volume's inject and the lit draws each had to be told the state it
 // was left in. This is that part, extracted and shared: the texture (D32 float + S8, the depth plane viewed as one float on both backends), its layout (shadow_atlas_rules.h: pools of tiles

@@ -1,5 +1,5 @@
-// Check of the denoiser setting and its pause row (denoiser_setting.h, ray_regen_rules.h, dlss_rr_rules.h, upscaling_menu.cpp, frame_generation_menu.cpp, pause_menu.cpp, temporal.cpp, temporal_dlss.cpp): package RR-5 of perf/DLSS-RR.md,
-// and the one on / off row of the backlog item DENOISER-TOGGLE (DLSS RAY RECONSTRUCTION on an RTX card, AMD FSR RAY REGENERATION on a Radeon RX 9000, folded into DISPLAY). A program of its own: it needs no renderer, no game
+// Tests the denoiser setting and its pause row across the menu and temporal backend,
+// and the DISPLAY denoiser row. The test checks DLSS Ray Reconstruction on GeForce RTX and FSR Ray Regeneration on Radeon RX 9000. It needs no renderer or game
 // files and no GPU, and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_denoiser_setting_test (src/gpu/CMakeLists.txt), or by hand
@@ -139,7 +139,7 @@ void WordChecks() {
             Has(dn::kLauncherDescription, "GeForce RTX graphics card") && Has(dn::kLauncherDescription, "needs DLSS as the upscaler"),
         "the launcher's description uses NVIDIA's words and names the two requirements (a GeForce RTX card, DLSS Super Resolution as the upscaler)");
   Check(Has(dn::kCreditLine, "NVIDIA") && Has(dn::kCreditLine, "trademarks"), "the credit line carries NVIDIA's trademark notice");
-  // the owner's rule: no graphics setting has a level called low
+  // no graphics setting has a level called low
   for (const char* text : {dn::kMenuLabel, dn::kMenuShortLabel, dn::kLauncherLabel, dn::kLauncherDescription}) {
     Check(!HasWord(text, "low"), std::string("nothing is called low: ") + text);
   }
@@ -279,7 +279,7 @@ void GateChecks() {
   m.setting = rr::Denoiser::kAuto;  // the debug chooser's auto leaves OFF too
   m.facts.streamline_running = false;
   Check(dn::GateOf(m, made) == dn::Gate::kStarting, "Streamline still starting: on, nothing said yet");
-  // the shipped table (RR-INT, CITY-RT R6, CITY-RT G6): all four effects have a raw mode. The row is grey (NOT NEEDED) while none is on, and on for a PC that could use it while one is.
+  // All four effects have a raw mode. The row is disabled with NOT NEEDED when none is on. When one is on, the row is available on a supported PC.
   dn::MenuInputs s;
   s.dlss_listed = s.dlss_chosen = true;
   s.facts = {true, true, true, true, false, true, false};
@@ -628,7 +628,7 @@ void MenuChecks(const std::string& dir) {
   Check(Has(toml, "normal_files = [") && Has(toml.substr(At(toml, "normal_files = ["), 260), "\"menus/upscaling_menu.cpp\""), "tools/settings_exposure.toml lists upscaling_menu.cpp among the files whose rows are for every player (so the row's cvar needs no entry)");
 }
 
-// RR-INT: the effects are consumers (the table's cells and the calls of the effects' BeginFrame, as text).
+// The effects are consumers (the table's cells and the calls of the effects' BeginFrame, as text).
 void ConsumerWiringChecks(const std::string& dir) {
   const std::string rules = ReadFile(dir + "/dlss_rr_rules.h");
   Check(Has(rules, "{\"screen-space reflections\", true, false},") && Has(rules, "{\"ray traced car reflections\", true, false},"), "dlss_rr_rules.h: SSR and the cars' reflections have a raw mode and are not trusted to AUTO yet");
@@ -650,7 +650,7 @@ void ConsumerWiringChecks(const std::string& dir) {
   Check(!cfn.empty() && Has(cfn, "denoiser::NoteConsumer(rr::Consumer::kCarRtReflections, rt_ && rt_->active());"), "CarSelfRefl::BeginFrame tells the board whether the ray traced reflections run");
   Check(Before(cfn, "rt_->BeginFrame(mode != Mode::kOff, garage_fx_);", "denoiser::NoteConsumer(rr::Consumer::kCarRtReflections"), "... after the ray traced pass has decided whether it is wanted");
   Check(Has(car, "#include \"denoiser_setting.h\""), "car_selfrefl.cpp includes the board");
-  // CITY-RT G6: the bounce light's per-pixel pass says it is wanted from the probe field's apply (gi_apply.cpp) at the frame's start, before the temporal system's boundary (frame_order.h: kBeginGiApply is before
+  // the bounce light's per-pixel pass says it is wanted from the probe field's apply (gi_apply.cpp) at the frame's start, before the temporal system's boundary (frame_order.h: kBeginGiApply is before
   // kBeginTemporal, so the plan does not lag); nobody else claims to be it
   const std::string gi_apply = ReadFile(dir + "/gi_apply.cpp");
   const size_t gb = At(gi_apply, "void GiApply::BeginFrame() {");

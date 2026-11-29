@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city hit library's C++ twin: what a ray that hit the city shows (CITY-RT M2 package H4; the shader is hlsl/city_hit_shade.hlsli)
+// MCLA GPU renderer -- the city hit library's C++ twin: what a ray that hit the city shows (the shader is hlsl/city_hit_shade.hlsli)
 // ===========================================================================
-// The owner's goal (2026-11-20) for the reflections is that you can clearly identify what you see in them: a wall, a road, a lamp head, a window, a sign. This header is the library's
+// The goal for the reflections is that you can clearly identify what you see in them: a wall, a road, a lamp head, a window, a sign. This header is the library's
 // arithmetic in plain C++, written apart from the shader: city_hit_shade_rules_test.cpp compiles the .hlsli ITSELF as C++ (through a shim of the HLSL types, the pool, the tables and a fake
 // texture set) and checks it against this header on thousands of random hits, and checks this header's own claims (the laws, the estimator of the lamp choice, the calibration).
 //
@@ -22,12 +22,12 @@
 //   calibration   a hit the picture speaks for in full adds the log of its luminance and of the ungained model's to the class's counters (rt_hit_calibration.h), the host turns the windows
 //                 into one gain a class
 //
-// R7 (CITY-RT M2 R7): the lamps of a hit come from the WORLD FRAME's grid (rt_world_frame_rules.h: LampLightAt walks the 64 m cells around the hit, the twin of the shader's CITY_HIT_LAMP_GRID path): the
+// LampLightAt in rt_world_frame_rules.h walks the 64 m world-frame cells around the hit. The shader's CITY_HIT_LAMP_GRID path does the same. The
 // first kLampMax lamps of the lookup THAT REACH the hit (a lamp out of the game's reach takes no slot; the walk stops after kLampWalkMax lamps whatever they were), their light summed and capped in
 // luminance at kLampSumCap (LampsCapped), or ONE lamp chosen with a shadow ray (LampPickCapped) with the same cap; and what a
 // glowing material glows by follows its kind (a lamp lens the street lamps' schedule, neon, signs, lit windows the fill lights', a traffic signal always: Reads::glow_factor, the world rows' row 47).
 //
-// GI-BOUNCE-RT: the EMITTERS (rt_emitters_rules.h: a car's neon, headlights, tail lamps, police bars, a mod's lamps) light a hit as the lamps do, from the includer's own list: Emitters sums the ones that reach
+// ray-traced bounce light: the EMITTERS (rt_emitters_rules.h: a car's neon, headlights, tail lamps, police bars, a mod's lamps) light a hit as the lamps do, from the includer's own list: Emitters sums the ones that reach
 // the hit, caps the sum's luminance at kEmitterSumCap, and with the shadow flag chooses ONE by its brightness (a number made of the params' noise: EmitterNoise) and casts one ray against the city toward it
 // (EmittersPick, the lamps' estimator). A hit no emitter reaches casts nothing. The law of each is the includer's (hlsl/rt_emitters.hlsli over light_laws.hlsli), Reads::emitters_at stands for it here.
 //
@@ -95,7 +95,7 @@ inline float Smoothstep(float lo, float hi, float x) {
 inline constexpr uint32_t kModeReflect = 0;
 inline constexpr uint32_t kModeGi = 1;
 inline constexpr uint32_t kPSunRay = 1, kPSunCascade = 2, kPLamps = 4, kPLampShadow = 8, kPEmissive = 16, kPCalibrate = 32, kPScreen = 64;
-inline constexpr uint32_t kPEmitters = 128, kPEmitterShadow = 256;   // GI-BOUNCE-RT
+inline constexpr uint32_t kPEmitters = 128, kPEmitterShadow = 256;   //
 inline constexpr uint32_t kSourceNone = 0, kSourceScreen = 1, kSourceShaded = 2, kSourceBlend = 3;
 inline constexpr uint32_t kClassCount = 17;  // gbuffer_types.h SurfaceClass: none, world, road, wet road, sidewalk, terrain, lod, foliage, paint, chrome, metal, glass, skin, emissive, interior, water, garage floor
 inline constexpr uint32_t kClassRoad = 2, kClassWetRoad = 3, kClassSidewalk = 4;
@@ -120,7 +120,7 @@ inline constexpr uint32_t kLampMax = 96;          // R7: the lamps of a lookup t
 inline constexpr uint32_t kLampWalkMax = 3 * kLampMax;  // R7: the lamps the walk visits at most, reaching or not (the shader's kCityHitLampWalkMax: the bound on the time)
 inline constexpr float kLampSumCap = 6.0f;        // R7: the lamp light's luminance is capped at this
 inline constexpr float kLampLookup = 64.0f;       // R7: the lookup's radius where the world rows give none
-inline constexpr uint32_t kEmitterMax = 32;       // GI-BOUNCE-RT: the emitters examined at most (the shader's kCityHitEmitterMax)
+inline constexpr uint32_t kEmitterMax = 32;       // ray-traced bounce light: the emitters examined at most (the shader's kCityHitEmitterMax)
 inline constexpr float kEmitterSumCap = 8.0f;     // ... the emitters' light's luminance cap
 inline constexpr float kEmitterEnd = 0.3f;        // ... the shadow ray stops this short of the emitter (m)
 inline constexpr uint32_t kEmitterMask = 0x80;    // ... the ray sees the city only (the shader's kCityHitCityMask)
@@ -131,9 +131,9 @@ inline constexpr uint32_t kCensusLookups = 0, kCensusExamined = 1, kCensusLit = 
 // Per class: the diffuse's share (glass and chrome let most of the light go through or off) and the sky reflection's share.
 inline constexpr float kDiffuseGain[kClassCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.1f, 0.5f, 0.25f, 1.0f, 1.0f, 1.0f, 0.15f, 1.0f};
 inline constexpr float kSpecGain[kClassCount] = {0.0f, 0.5f, 1.0f, 1.0f, 1.0f, 0.5f, 0.5f, 0.3f, 1.0f, 1.0f, 1.0f, 1.0f, 0.5f, 0.0f, 0.5f, 1.0f, 1.0f};
-// PBR 1B (the shader's kCityHitClassMetalness, kCityHitClassBody, kCityHitWaterF0): what the physically based model needs of a class besides the material's own smoothness and metal byte. The one place PBR-1
-// (the metalness from the class) and PBR-2 (the material table) rewire: PbrMetalness and PbrF0 (PBR-1's PbrMetalOfWord and PbrF0OfClass are the same two functions: the numbers here are theirs, perf\PBR.md 1.4). The metalness
-// of the class (chrome 1, the metal class 0.85), the share of the albedo's light a surface keeps (glass and water pass most of it: level 1 has no transmission), the dielectric F0 (water 0.02, skin 0.028, the rest 0.04).
+// Material inputs used by the shared lighting model (the shader mirrors these tables).
+// PbrMetalness and PbrF0 use the same metalness and dielectric reflectance values as PbrMetalOfWord and PbrF0OfClass.
+// Chrome uses metalness 1 and the metal class uses 0.85. Dielectric F0 is 0.02 for water, 0.028 for skin and 0.04 otherwise.
 inline constexpr float kClassMetalness[kClassCount] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.85f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 inline constexpr float kClassBody[kClassCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.25f, 1.0f, 1.0f, 1.0f, 0.15f, 1.0f};
 inline constexpr float kWaterF0 = 0.02f;
@@ -384,7 +384,7 @@ inline LampLight LampPickCapped(float lamp_factor, const Lamp* lamps, uint32_t c
   return t;
 }
 // ---------------------------------------------------------------------------
-// the emitters (GI-BOUNCE-RT)
+// the emitters
 // ---------------------------------------------------------------------------
 
 // The number the choice of the one emitter is made with (hlsl CityHitEmitterNoise): frac(3 z + 7 y) of the params' noise (whole number factors: exactly uniform given z and given y).
@@ -540,7 +540,7 @@ struct Reads {
   std::function<float(uint32_t)> glow_factor;
   // R7: the counters (the census words kCensus*) of the pass: called with (word, value); null: not counted
   std::function<void(uint32_t, uint32_t)> census;
-  // GI-BOUNCE-RT: the emitters' light at a hit (view-space point, unit normal, the shadow flag, the params' noise y and z, the footprint): the shader's CityHitEmitters. Null: no emitters.
+  // ray-traced bounce light: the emitters' light at a hit (view-space point, unit normal, the shadow flag, the params' noise y and z, the footprint): the shader's CityHitEmitters. Null: no emitters.
   std::function<V3(V3, V3, bool, float, float, float)> emitters_at;
 };
 

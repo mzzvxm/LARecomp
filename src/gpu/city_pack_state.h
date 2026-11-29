@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city pack's state, as the app tells the renderer (CITY-RT M1)
+// MCLA GPU renderer -- the city pack's state, as the app tells the renderer
 // ===========================================================================
 // The ray traced city shadows read the city pack (src/citypack: mcla_city.v1.pack and its stamp in the shader pack folder's `city` folder), which LARecomp builds on the
 // player's PC from the player's own game files: by the launcher's setup (larecomp.exe --build_city_pack) or, when that did not happen, by the game itself in the

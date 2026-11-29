@@ -111,7 +111,7 @@ void ReadDisplayFacts(Facts& out, bool probe) {
     if (out.displays.front().hdr == true) out.hdr_capable = true;
 
     // Keep the menu's live list where it exists. In the batch, use its 16:9 steps against the
-    // primary work area. CHECK: verify the headless work-area and fullscreen lists on both OSes.
+    // primary work area.
     if (!probe) {
       for (Size size : mcla::display::WindowedSizes()) {
         out.windowed_sizes.push_back({size.width, size.height});

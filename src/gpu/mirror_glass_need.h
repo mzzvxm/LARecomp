@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- do the car's side mirrors need the shared rear view? The flag the render thread publishes to the guest (MIRROR-VIEW MV3)
+// MCLA GPU renderer -- do the car's side mirrors need the shared rear view? The flag the render thread publishes to the guest
 // ===========================================================================
-// perf/MIRROR-VIEW.md 2.4: the shared rear view (the game's own mirror phase, redirected into a small target) is wanted when the HUD mirror is on OR the car's side mirrors are on the picture and
+// the shared rear view (the game's own mirror phase, redirected into a small target) is wanted when the HUD mirror is on OR the car's side mirrors are on the picture and
 // big enough to be worth a view. The second half is decided on the render thread by MirrorGlass (mirror_glass.h: it finds the glass among the car's draws, mirror_glass_rules.h places it on the
 // picture) and travels to the guest like the HUD mirror's rectangle does (mirror_draws.h): one relaxed atomic, written by the render thread once a frame. The guest does not read it itself: MirrorView::
-// BeginFrame (mirror_view.cpp) copies SideNeed() into the request it publishes once a frame (mirror_view_link.h Request::side_need), and the three-state visibility hooks of MV2 (hooks/rear_view.cpp) read that.
+// BeginFrame copies SideNeed into Request::side_need once per frame. The visibility hooks in hooks/rear_view.cpp read that field.
 //
 // This header is all the guest side includes. It holds nothing of the renderer: the state's packing, the atomic, and the hold that keeps the flag from toggling the phase when the car's draws
 // are missing for a frame or two (a camera cut, a culled mirror). mirror_glass_rules_test.cpp has its test.

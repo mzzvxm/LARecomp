@@ -1,4 +1,4 @@
-// The city texture set's checks (CITY-RT M2 package H2): no GPU, and no game files unless one is named (then the retail archive's golden counts are checked).
+// The city texture set's checks: no GPU, and no game files unless one is named (then the retail archive's golden counts are checked).
 //
 //   build: cmake --build <dir> --target larecomp_texture_set_test (src/citypack/CMakeLists.txt); it needs src/mc_engine/modloader/{rpf3,aes256,texture}.cpp (the archive reader and writer, and
 //   the mod loader's own tiler, which writes the synthetic textures here independently of the reader being tested) and xxhash.h.
@@ -915,7 +915,7 @@ void TestSetBuilder(const fs::path& scratch) {
 }
 
 // ---------------------------------------------------------------------------
-// the compressed set and file (CITY-HIT-SIZE)
+// the compressed set and file
 // ---------------------------------------------------------------------------
 
 SynthTex Smooth(const char* name, uint32_t w, uint32_t h, uint32_t format, uint32_t levels, uint32_t seed, bool gamma = false) {
@@ -1379,7 +1379,7 @@ void TestResidency() {
     CHECK(run() == run() && !run().empty());
   }
   {
-    // CITY-RT M1c: a block compressed texture keeps a whole block on each side at its first resident level (D3D12 refuses a BC texture of 2 x 128); a raw one has no such floor
+    // a block compressed texture keeps a whole block on each side at its first resident level (D3D12 refuses a BC texture of 2 x 128); a raw one has no such floor
     const HitTexture strip = MakeRecord(8, 512, 7);  // 8x512, 4x256, 2x128, 1x64, 1x32, 1x16, 1x8
     CHECK(FirstResidentMip(strip, 512) == 0 && FirstResidentMip(strip, 256) == 1 && FirstResidentMip(strip, 128) == 1 && FirstResidentMip(strip, 4) == 1 && FirstResidentMip(strip, 0) == 0);
     const HitTexture raw_strip = MakeRecord(8, 512, 7, HitTextureFormat::kRgba8);
@@ -1668,8 +1668,8 @@ void TestRetailArchive(const fs::path& game, const fs::path& scratch) {
   CHECK(ValidateTextureFile(file, r.set.textures, 0xABCDEFull, &problems) == 0);
   fs::remove_all(scratch / "retail");
 
-  // CITY-HIT-SIZE: the same set with its chains as zstd frames (the default level): every one of the 8,342 pictures unpacks to the plain set's bytes, and the file is the size the owner's
-  // 200 to 300 MB for both files wants (the hit file is 110 MB beside it: 248 MB in all at level 6)
+  // The test checks that all 8,342 textures decode byte-for-byte to the uncompressed chains and checks the compressed size.
+  //
   {
     TextureSetRequest zrequest = request;
     zrequest.zstd_level = kZstdLevelDefault;

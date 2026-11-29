@@ -18,7 +18,7 @@
 //                         the display's own size, so no switch. It is not `resolution` because that is the
 //                         window's size: a player who had only ever used a 1280x720 window (the default
 //                         size) found the display switched to 1280x720 on entering FULLSCREEN, and the
-//                         list of sizes was no way back to the display's own (Mz, 2026-11-16).
+//                         list of sizes was no way back to the display's own.
 //
 // Units. Every size here, in the RESOLUTION row, in `resolution` and in the log is in PHYSICAL pixels:
 // the window's client area as the swap chain and the picture see it (what GetClientRect says), the

@@ -494,7 +494,7 @@ int main(int argc, char** argv) {
   // ---- the shading ---------------------------------------------------------------------------------------------------------------------
   {
     crm::ShadeInput in;
-    in.tuning.detail = 0.0f;  // the shading as it was (RT-HIT-SHADING-5's detail has its own checks below)
+    in.tuning.detail = 0.0f;  // the shading as it was (the pass's detail has its own checks below)
     in.cls = crm::Class::kOther;
     in.tint_a[0] = in.tint_a[1] = in.tint_a[2] = 1.0f;
     in.light.valid = true;
@@ -633,7 +633,7 @@ int main(int argc, char** argv) {
     Check(smooth, "the blend has no step: a hundredth of the visible share moves the colour by a hundredth of the difference");
   }
 
-  // ---- RT-HIT-SHADING-5: the hit's own detail ------------------------------------------------------------------------------------------
+  // ---- Hit detail ----
   {
     const auto unit = [](float v[3]) {
       const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -746,7 +746,7 @@ int main(int argc, char** argv) {
     {
       crm::FrameInput in;
       in.light.valid = true;
-      in.light.sun[0] = in.light.sun[1] = in.light.sun[2] = 0.05f;  // the draws' c39 at 14 h and at 23 h alike (rthit1): the colour's rule says night
+      in.light.sun[0] = in.light.sun[1] = in.light.sun[2] = 0.05f;  // the draws' c39 at 14 h and at 23 h alike: the colour's rule says night
       in.sun_known = true;
       const float elevation = 2.0f * 3.14159265358979f / 180.0f;
       in.to_sun_view[0] = 0.0f;
@@ -946,7 +946,7 @@ int main(int argc, char** argv) {
       Check(Near(out[0], 0.0, 1e-6), "with no sun direction the frame has no hour and no lamp image");
     }
     {
-      // RT-HIT-SHADING-6: the street lamp's LIGHT on a hit at night (the glints above are its image): the sun's colour times kLampDiffuse times N.up, by the openness and the detail, at night only
+      // The street lamp's LIGHT on a hit at night (the glints above are its image): the sun's colour times kLampDiffuse times N.up, by the openness and the detail, at night only
       crm::ShadeInput in = base();
       for (int c = 0; c < 3; ++c) {
         in.tint_a[c] = in.tint_b[c] = 1.0f;  // a white matt surface: the colour is the light
@@ -1456,7 +1456,7 @@ int main(int argc, char** argv) {
 
   // ---- the shaders, the host and the settings hold the numbers ------------------------------------------------------------------------------------
   {
-    // the car's file and the two halves of what every hit shading shares (hlsl/rt_hit_frame.hlsli, rt_hit_sample.hlsli: CITY-RT M2 H4 moved the frame, the cascades and the environment map there)
+    // The car shader shares its frame inputs, cascades and environment-map sampling with hlsl/rt_hit_frame.hlsli and hlsl/rt_hit_sample.hlsli.
     const std::string hlsli = ReadFile(src + "/gpu/hlsl/car_rt_hit_shade.hlsli") + ReadFile(src + "/gpu/hlsl/car_rt_hit_material.hlsli") + ReadFile(src + "/gpu/hlsl/rt_hit_frame.hlsli") +
                               ReadFile(src + "/gpu/hlsl/rt_hit_sample.hlsli");
     const std::string refl = ReadFile(src + "/gpu/hlsl/car_rt_refl_cs.hlsl");
@@ -1554,7 +1554,7 @@ int main(int argc, char** argv) {
       Check(Has(scene, "crm::MakeFrameRows(in, rows);") && Has(scene, "in.cascades = sun_cascades_;") && Has(scene, "car_rt_instances::CameraWorld(frame.view, camera)") &&
                 Has(scene_h, "void SetSunCascades(const car_rt_material::SunCascades& cascades) { sun_cascades_ = cascades; }"),
             "the scene puts the cascades it was given and the camera's world place into the frame's rows");
-      // RT-HIT-SHADING-5: the shader's numbers, tables and arithmetic are the header's
+      // The shader's numbers, tables and arithmetic are the header's
       Check(Near(Constant(hlsli, "static const float kNightFillShare"), crm::kNightFillShare) && Near(Constant(hlsli, "static const float kLampDiffuse"), crm::kLampDiffuse) && Near(Constant(hlsli, "static const float kCoatF0"), crm::kCoatF0) && Near(Constant(hlsli, "static const float kCoatPower"), crm::kCoatPower) &&
                 Near(Constant(hlsli, "static const float kSunRadiance"), crm::kSunRadiance) && Near(Constant(hlsli, "static const float kSunGlintPower"), crm::kSunGlintPower) &&
                 Near(Constant(hlsli, "static const float kLampRadiance"), crm::kLampRadiance) && Near(Constant(hlsli, "static const float kLampGlintPower"), crm::kLampGlintPower) &&
@@ -1598,7 +1598,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  // ---- RT-NEXT-DAY: the sun of the frame's rows is the world's -------------------------------------------------------------------
+  // ---- the sun of the frame's rows is the world's -------------------------------------------------------------------
   {
     const double up[3] = {0.0, 1.0, 0.0};
     const double zero[3] = {0.0, 0.0, 0.0};

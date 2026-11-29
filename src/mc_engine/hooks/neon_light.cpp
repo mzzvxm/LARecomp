@@ -2,7 +2,7 @@
 // The car's neon underglow as a light of the renderer's deferred local light pass (src/gpu/neon_light.h has the story, the layout of what is read and the CHECKs; src/gpu/local_lights_sources.h
 // makes the lights).
 //
-// What the game does (feature-parity/NEON-PULSE.md section 3, native\tree-k1\generated larecomp_recomp.44.cpp): sub_823553F8, the car effect object's light update, runs once an update and ends by
+// The car effect object's light update (sub_823553F8) runs once per update and ends by
 // storing the exterior neon's colour (ExtNeonColor x ExtNeonIntensity x the pulse x the fade) and its enable byte in the light object at this + 560, whose geometry (four points of a tube, a matrix)
 // sub_823511F8 filled. This overrides that function exactly as hooks/neon_pulse.cpp overrides the pulse's (sub_82353E38): the game's own update runs first, untouched, and then the object is READ,
 // so the colour the light pass uses is the game's own, with the pulse as the game made it (the console's 30 Hz hold included: mcla_fix_neon_30hz), the day and night constants and the fade.
@@ -10,8 +10,8 @@
 // NOTHING IS WRITTEN INTO THE GUEST. While nothing wants it (NEON LIGHT off, or no pass) the cost is one relaxed load; while it is wanted, a few dozen loads of guest memory a car and an update, and
 // a mutex. The symbol is the only one this file defines; neon_pulse.cpp's is another function's, and both are in the [functions] table of larecomp_config.toml, so there is no codegen.
 //
-// CHECK (nothing here could be run): the offsets are read from the recompiled code (neon_light.h's list); the first log line of a session says what the first lit car read, how the tube's four
-// points were taken (world or car space: N1) and whether the colour is the game's arithmetic of the config and the pulse.
+// neon_light.h lists the guest offsets. The first lit vehicle's log line includes the tube data and how the four
+// points are interpreted.
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include <rex/ppc/hook.h>

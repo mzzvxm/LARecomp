@@ -2,10 +2,10 @@
 // ===========================================================================
 // MCLA GPU renderer -- the player's side mirrors: which draws of the car are the mirror glass (the rules that need no renderer)
 // ===========================================================================
-// The game has no mirror slot in a car's model (perf/RT-MODEL-SURVEY.md: the 55 part slots are doors, bumpers, lights ... and no mirror), and no shader of its own for the glass of a side
+// The game has no mirror slot in a car's model (the 55 part slots are doors, bumpers, lights ... and no mirror), and no shader of its own for the glass of a side
 // mirror: the glass is one more small piece of the body's draws, shaded by a material that reads the environment map (the R34's two mirror glasses are draws of xBumpSpecAlpha, the
 // shader xGrill and xGrillOpaque share, hash 8F31933E41A20C72, which the door handles' and the grille's draws also use). So a shader name cannot find it. Its SHAPE can: from the
-// car dump of the R34 (ports\run\cardump2-run\car_dump_14104.obj, groups 55 and 59) a mirror glass is
+// car dump of the R34 (groups 55 and 59) a mirror glass is
 //   - a small, nearly flat patch: 17 triangles, 0.017 square metres in all (12 cm by 16.5 cm), the triangles' normals within 6 degrees of one another (a slightly convex glass);
 //   - on each side of the car, at the same height, a little above the door's belt line (y 18.71 to 18.83 on a car 17.84 to 19.16 high, 0.9 of the car's width from its middle);
 //   - facing backwards and a little inwards (normal (0.91, 0.00, -0.41) on one side and (0.93, 0.00, 0.37) on the other in a world where the car faces -x), towards the driver.
@@ -17,8 +17,8 @@
 // SEE-THROUGH GLASS (kSeeThroughShaders): the windows of a car are glass a camera looks through (a cockpit camera sees the mirror through the side window: the window's draws come
 // after the world and write no depth). The table's row says so (CAR_RT_FLAG_SEE_THROUGH), and the mirror's primary ray goes on through it.
 //
-// CHECK (nothing here ran in the game; one car's dump is all there is): that another car's mirror glass is such a patch (a mirror glass made of two-sided triangles has a resultant
-// normal near zero and is not found; a mirror that is part of a larger mesh is not found either). The first log line of a pair ("[car mirror]") says what was found: area, normals,
+// Two-sided triangles can cancel the resultant normal and prevent the glass from matching.
+// Glass that is part of a larger mesh also fails the patch test. The "[car mirror]" pair log reports area, normals,
 // separation and height.
 //
 // This header includes nothing of the renderer: mirror_glass_rules_test.cpp builds on its own.

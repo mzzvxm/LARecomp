@@ -84,7 +84,7 @@ ConsumerTable Cells(bool built0, bool auto0, bool built1, bool auto1, bool built
 
 void CheckConsumers() {
   Check(rr::kConsumerCount == 6 && kConsumers.size() == rr::kConsumerCount, "the table has six consumers");
-  // RG-3: the screen-space reflections have their signal writer; no cell is trusted by AUTO until a Radeon A/B; the cars' reflections are not a fit (RAY-REGEN.md 4.2); the city's and the bounce light's
+  // Screen-space reflections have a signal writer. Auto uses the built-in denoiser. Car ray-traced reflections have no writer; the city's and the bounce light's
   // effects are on other branches.
   Check(AnySignalBuilt(), "shipped: an effect writes a signal (the screen-space reflections)");
   for (size_t i = 0; i < rr::kConsumerCount; ++i) {
@@ -630,7 +630,7 @@ void CheckGameViewSpace() {
   Check(!kLinearDepthPositiveAhead, "the dispatch uses the game's own view space: the signed linear depth is negative ahead (the sign a Radeon run confirms, RAY-REGEN.md section 8)");
   Check(SignedLinearDepth(1.0, p.m) < 0.0 && Near(SignedLinearDepth(0.5, p.m), ViewZOfDepth(0.5, p.m)), "signed linear depth is the view-space z");
 
-  // A rotated camera that is not at the origin, as the RR-INT-REVIEW blocker had it: one view space for the matrices, the depth and the projection.
+  // Use a rotated camera away from the origin to check that matrices, depth and projection use one view space.
   const double a = 0.6;
   const double right[3] = {std::cos(a), 0, -std::sin(a)};
   const double up[3] = {0, 1, 0};
@@ -849,7 +849,7 @@ void CheckGate() {
   Check(GateOf(nobuild, rr::DebugSwitch::kRow, ssr, false, built) == Gate::kNotAvailable, "a build without it: not available");
 }
 
-// --- the DENOISER row's AMD value, end to end (RG-5) --------------------------------------------------------------------------------------------------
+// --- the DENOISER row's AMD value, end to end --------------------------------------------------------------------------------------------------
 
 // The row on a Radeon RX 9000 with the shipped table: what each setting and each set of effects comes to, with the plan's own function (the row's gate asks the same one), and the live switch that needs
 // no restart.

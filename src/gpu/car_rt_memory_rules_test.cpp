@@ -121,7 +121,7 @@ struct Frame {
       d.vs = 7;
       d.indices = 300;
       d.after_world = p.key % 7 == 0;
-      d.material.cls = p.key % 2 == 0 ? mcla::gpu::car_rt_material::Class::kPaint : mcla::gpu::car_rt_material::Class::kGlass;  // RT-HIT-SHADING: a kit keeps what each draw's surface is made of
+      d.material.cls = p.key % 2 == 0 ? mcla::gpu::car_rt_material::Class::kPaint : mcla::gpu::car_rt_material::Class::kGlass;  // The kit keeps each draw's surface data.
       d.material.tint_a[0] = float(p.key % 10) / 10.0f;
       d.model_to_world = tp::Mul(Translation(p.dx + offset_x, p.dy, p.dz), m);
       cm::NoteSeen(&seen, id, d.model_to_world.m[3]);

@@ -1,5 +1,5 @@
-// Check of NOISE-RESOLVE: the stochastic effects that held one pattern without a temporal upscaler now change their noise every frame and resolve it themselves (noise_resolve.h; perf\NOISE-AUDIT.md CHECK 1 and
-// CHECK 2). A program of its own: no renderer, no ReXGlue, no GPU.
+// Tests of per-frame noise and temporal accumulation without a temporal upscaler (noise_resolve.h).
+// This standalone test needs no renderer, ReXGlue or GPU.
 //
 //   cmake --build <dir> --target larecomp_noise_resolve_test, then run src/gpu/larecomp_noise_resolve_test [<src/gpu dir>] [--print] (about ten seconds).
 //
@@ -617,7 +617,7 @@ void TestShafts() {
           "the shafts' history is dropped when the sun jumps by more than 15% of the image's height, and its weight ramps from the plain mean to its cap");
 }
 
-// REVIEW F1 (perf\LIGHT-STACK-REVIEW.md): the two history images are made again when the shafts' image changes size, and a new image holds nothing. This is the host's side (shafts.cpp EnsureImages +
+// The shafts pass recreates both history images when its size changes. New images start empty. This checks the host path (shafts.cpp EnsureImages +
 // RecordTemporal) as a twin, written from the source (the statements are pinned in TestSources below): a frame at a new size must have weight 0, and the frame after it the plain mean of one frame
 // (not a leftover of the old counters).
 struct ShaftsHost {
@@ -842,7 +842,7 @@ void TestCone() {
   const nc::PerFrame p = nc::PerFrameOf(turn, 0, 104);
   g_check(p.changed > 0.99 && p.step_spread < 1e-4 && std::fabs(p.mean - 0.5) < 0.01,
           nc::Num("the cone's turn changes at every texel every frame (%.3f: the golden step of the phase) and takes the same step at every texel (%.6f)", p.changed, p.step_spread));
-  // NOISE-FOLLOW: no short period. A phase that wraps at 8 keeps a third of the noise as a 7.5 Hz shimmer under the history's weight of 0.75 (0.25 / |1 - 0.75 e^(-j pi / 4)| = 0.35); the phase counts to 1024 now.
+  // No short period. A phase that wraps at 8 keeps a third of the noise as a 7.5 Hz shimmer under the history's weight of 0.75 (0.25 / |1 - 0.75 e^(-j pi / 4)| = 0.35); the phase counts to 1024 now.
   const uint32_t period = nc::ShortestPeriod(turn, 104);
   const double gain_8 = 0.25 / std::abs(std::complex<double>(1.0, 0.0) - 0.75 * std::polar(1.0, -kPi / 4.0));
   g_check(period == 0 && std::fabs(gain_8 - 0.35) < 0.01, nc::Num("the cone's turn repeats with no period under 128 frames (found %u; the old phase of 8 frames would keep %.2f of its fundamental under the history)", period, gain_8));
@@ -896,7 +896,7 @@ void TestCone() {
 }
 
 // ---------------------------------------------------------------------------
-// NOISE-NA6: the histories at pan and orbit speeds
+// The histories at pan and orbit speeds
 // ---------------------------------------------------------------------------
 // The ghost check's pan (the camera turns 2.5 degrees a frame: 45 to 100 pixels) and orbit (2.25 degrees a frame around the car: its reflections move a whole cone's width a frame) FAILED on 2026-11-23, and the cause
 // was not a history: the two takes were a half millisecond apart (noise_ghost_check.py). The twins above measure the ghosts at the speeds the histories were designed for (a texel a frame, 0.5 degrees); this test
@@ -1040,7 +1040,7 @@ void TestJitter() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// NOISE-FOLLOW, CHECK 2: how long the histories' images live (noise_resolve.h HistoryLifetime)
+// How long the histories' images live (noise_resolve.h HistoryLifetime)
 // ---------------------------------------------------------------------------
 
 // The effect's side of the rule, as the three hosts do it: Frame() once a frame, kMake makes the images, kRelease gives back what is held. Counts the texture creations (a hitch and a VRAM spike each).
@@ -1184,7 +1184,7 @@ void TestSources(const std::string& dir) {
   g_check(nc::Has(settings, decl.c_str()) && nc::Has(settings, "inline auto& mcla_gpu_noise_resolve_no_upscaler = g_gpu.mcla_gpu_noise_resolve_no_upscaler;") && nc::Has(manifest, "\"mcla_gpu_noise_resolve_no_upscaler\": {") &&
               nc::Has(meta, "{\"mcla_gpu_noise_resolve_no_upscaler\", \"MCLA/GPU\"},") && nc::Has(pages, "NativeOnly(Bool(\"PM_RxDbgNoiseResolve\", \"mcla_gpu_noise_resolve_no_upscaler\""),
           "mcla_gpu_noise_resolve_no_upscaler: a live debug setting, on by default, in the settings header, its alias, the manifest, the meta list and the debug menu's FIXES page");
-  // NOISE-NA6: the ghost check's arms. One live debug setting for each effect, on by default, in the same four files (no row: a debug setting needs none), AND-ed with the master switch where the plan is made.
+  // Each effect has a live debug setting, on by default, gated by the master history switch where the effect's plan is made.
   for (const char* effect : {"contact", "shafts", "cone"}) {
     const std::string name = std::string("mcla_gpu_noise_resolve_") + effect;
     const std::string def = std::string("REX_") + "SETTING(bool, " + name + ", true,";
@@ -1263,7 +1263,7 @@ void TestSources(const std::string& dir) {
               nc::Has(cone, "const uint32_t pattern_phase = (v2_paint || one_ray || noise_resolve::Varies(info.upscaler, resolve_history)) ? info.pattern_phase : 0u;") &&
               nc::Has(selfrefl, "info.pattern_phase = uint32_t(scene_noise::NoiseIndex(frame_) & 1023u);"),
           "the cone advances for V2 paint, one ray, an upscaler or legacy history. One-ray paint can keep its legacy history while an upscaler runs");
-  // NOISE-FOLLOW, CHECK 2: the three histories' images stay over the frames a temporal upscaler takes (HistoryLifetime, asked once a frame in the place that makes the images), and what they hold is stale across the gap
+  // The three histories' images stay over the frames a temporal upscaler takes (HistoryLifetime, asked once a frame in the place that makes the images), and what they hold is stale across the gap
   g_check(nc::Has(ao, "plan.contact_history_gap = contact && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&\n                             larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&") &&
               nc::Has(ao, "plan.contact_history_keep = ContactHistoryKeep(plan);") && nc::Has(ao, "} else if (!plan.contact_history_keep) {") &&
               nc::Has(ao, "return contact_life_.Frame(plan.contact_history && plan.apply, plan.contact_history_gap && plan.apply, held, size_ok) == noise_resolve::HistoryImages::kKeep;") &&

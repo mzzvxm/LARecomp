@@ -1,10 +1,10 @@
 #pragma once
 // A value made on first use and never destroyed, for state that a thread of the exe can still read while the process ends.
 //
-// The case of 2026-11-21 (run neon1-ab-vk-g2, one in about 1400): the exe crashed two milliseconds AFTER its "Process exiting
-// normally" line, in larecomp::settings::Find, reading a hash bucket through a null bucket vector. Find looks a setting up by name in
-// a table that was a function-local `static State s`, so the exe's static destruction destroyed it while a thread that is not the
-// main one still called Find. The crash report was cut off before it named that thread (it never logged); the likely one is a guest
+// A thread can still call larecomp::settings::Find after the executable starts static destruction.
+// The lookup would then read a hash bucket through the destroyed table. The table
+// was a function-local static State s, so one thread could destroy it while another was using it.
+// One possible caller is a guest
 // thread: the SDK's TerminateTitle gives the guest threads 200 ms to leave and then
 // "deliberately leaves the stragglers running, never force-killed" (system/kernel_state.cpp), so the game's hooks (rubber band, world
 // tuning, the developer options: each reads settings by name every frame) can keep calling into the exe until ExitProcess ends them,
@@ -20,7 +20,7 @@
 // joined): its destructor will not run.
 //
 // Leak<T>(args...) is the same idea for a global or a function-local static that is used by name in many places and must keep its spelling
-// at every use (EXIT-HARD, 2026-11-22): the declaration becomes a reference to an object made on the heap and never freed,
+// at every use: the declaration becomes a reference to an object made on the heap and never freed,
 //
 //     static std::vector<Key>& g_keys = larecomp::Leak<std::vector<Key>>();     // was: static std::vector<Key> g_keys;
 //

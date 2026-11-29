@@ -10,8 +10,8 @@
 //   view 4  the class as a colour (a hue per class; a pixel that has a normal and no RT3 is dark green: written, class unknown); black: no data
 //   view 5  coverage: white where RT1 holds a normal, black where it does not (the "missing pixels" picture of the survey's run plan R2)
 //   view 6  the lit weight (RT2.a) as a grey
-//   view 8  the metals: white where the screen consumers see a metal (the class chrome or metal, or the metal flag, RT3.g's bit 4: perf/PBR.md 1.4), black elsewhere (PBR-2)
-//   view 9  the roughness (1 - RT3.r, the perceptual roughness) as a grey: white chalk, black mirror (PBR-2)
+// View 8 shows metals in white and other surfaces in black. Metal includes chrome, the metal class and the flag in RT3.g bit 4.
+//   view 9  the roughness (1 - RT3.r, the perceptual roughness) as a grey: white chalk, black mirror
 //   view 7  the missing pixels: GREEN where RT1 holds a normal, RED where the main view's depth holds geometry (stored depth above 0: the guest's depth is 1 near, 0 far) and RT1
 //           holds no data (a shader with no variant yet, a mirror's window, a masked draw), black where there is neither (the sky). The survey's R2 picture: which families still have
 //           no data.
@@ -99,7 +99,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   } else if (view == 2u) {
     if (have_albedo) {
       const float4 rt2 = LoadPlane(g_push.slots.y, p);
-      // RT2 = (0, 0, 0, 0) is "no albedo"; an emissive pixel has an albedo and a lit weight of 0 (GB-W1): it shows here too
+      // RT2 = (0, 0, 0, 0) is "no albedo"; an emissive pixel has an albedo and a lit weight of 0: it shows here too
       if (any(rt2 > 0.0f)) {
         colour = GbAlbedoDecode(rt2.rgb);
       }

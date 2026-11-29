@@ -319,7 +319,7 @@ void AoGiSample(float2 p, uint level, float2 away, float side, float low, float3
   // camera), and the weight is 0 for a surface that faces away (a roof seen from the ground, a wall
   // seen from behind), 1 from a quarter of the way to facing straight at the pixel, a ramp between.
   // No second depth (the sky, the image's edge): it is taken to face the pixel.
-  // With the normal image (GB-E; ao_common.hlsli AoNormalAt, ao_gbuffer_normal.hlsli) the second depth is not read: the surface's own normal at the sample's pixel, cut by the slice
+  // With the normal image (ao_common.hlsli AoNormalAt, ao_gbuffer_normal.hlsli) the second depth is not read: the surface's own normal at the sample's pixel, cut by the slice
   // plane, is the same profile normal on a plane (ao_gbuffer_test.cpp compares them) and it is not another surface across a depth edge; a sample in the sky is taken to face the
   // pixel as before. The image's pixel is the sample's own, at the traced size (the chain's coarser levels average the depth, not the normal).
   float facing = 1.0f;

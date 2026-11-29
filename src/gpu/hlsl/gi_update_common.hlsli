@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe update's shared HLSL (package G2 of perf/CITY-RT-M3.md; src/gpu/gi_update_rules.h is the C++ twin and says what everything is).
+// MCLA GPU renderer -- the probe update's shared HLSL (src/gpu/gi_update_rules.h is the C++ twin and says what everything is).
 //
 // What the update's two passes share (hlsl/gi_update_trace_cs.hlsl traces the rays of the probes the scheduler chose and shades their hits in the library's GI mode, hlsl/gi_update_blend_cs.hlsl
 // integrates the rays into the probes' maps with adaptive hysteresis and classifies the probes inside geometry): the hash and the rotation of a probe's ray set, the spherical Fibonacci

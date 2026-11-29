@@ -1,4 +1,4 @@
-// LT-6: camera-space depth tests, world-space history. Only hit placement
+// camera-space depth tests, world-space history. Only hit placement
 // stores history. The current receivers are shaded afresh each frame.
 #include "host_pass_common.hlsli"
 #include "gbuffer_common.hlsli"

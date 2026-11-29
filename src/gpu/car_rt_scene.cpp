@@ -54,7 +54,7 @@ constexpr uint64_t kPageBytes = 8ull << 20;
 constexpr uint64_t kVertexStep = 16384;
 constexpr uint64_t kIndexStep = 65536;
 // What a mesh's structure is guessed to take before it is built, per triangle (for the cap's room only; the build's own size replaces it).
-// CHECK: the first run's "[car rt] ... structures N MiB" line for the real number (about 40 to 60 bytes a triangle is expected).
+//
 constexpr uint64_t kStructureBytesPerTriangle = 96;
 // Frames a staged mesh may find no room before it is given up.
 constexpr uint32_t kMaxAttempts = 30;
@@ -128,9 +128,9 @@ bool CarRtScene::Initialize(Device& device, FrameRing& frames, UploadRing& uploa
   table_index_ = set_builder_.addStructuredBuffer(1);
   indices_index_ = set_builder_.addByteAddressBuffer(2);
   normals_index_ = set_builder_.addByteAddressBuffer(3);
-  uvs_index_ = set_builder_.addByteAddressBuffer(4);              // RT-HIT-SHADING: the texture coordinates ...
+  uvs_index_ = set_builder_.addByteAddressBuffer(4);              // ray-hit shading: the texture coordinates ...
   materials_index_ = set_builder_.addStructuredBuffer(5);         // ... and the frame's lighting and the instances' materials
-  hit_bindings_ = CityHitScene::AddBindings(set_builder_);  // CITY-RT M2 H3: t6 the pool, t7 the sector table, t8 the materials, t9 the textures (after rt-hit-shading's t4 and t5)
+  hit_bindings_ = CityHitScene::AddBindings(set_builder_);  // t6 is the pool, t7 the sector table, t8 the materials and t9 the textures. Car UV and material data use t4 and t5.
   world_bindings_ = RtWorldFrame::AddBindings(set_builder_);  // CITY-RT FRAME: t10 the world's rows, t11 the lamps (rt_world_frame.h)
   set_builder_.end();
   for (SlotResources& slot : slots_) {
@@ -218,7 +218,7 @@ void CarRtScene::Shutdown() {
   tlas_instances_.clear();
   tlas_keys_.clear();
   ++generation_;
-  lights_source_.SetEnabled(false);  // the hook notes no kind for this consumer any more (LU-8)
+  lights_source_.SetEnabled(false);  // the hook notes no kind for this consumer any more
   lamp_set_.Clear();
   instances_.SetLamps(nullptr);
   view_ = CarRtView{};
@@ -488,7 +488,7 @@ uint32_t CarRtScene::ReadAndStage(uint64_t key, const car_frame::MeshReader& rea
     ++stats_counts_.read_failed;
     return 0;
   }
-  // RT-HIT-SHADING: the draw's texture coordinates, once a mesh (a draw without them, or in a format not read, shades with its class colour).
+  // ray-hit shading: the draw's texture coordinates, once a mesh (a draw without them, or in a format not read, shades with its class colour).
   if (reader.ReadTexcoords(&staged.uv_floats)) {
     ++material_stats_.uv_meshes_read;
   } else {
@@ -739,14 +739,14 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   extra_cars_.assign(remembered_.cars.begin(), remembered_.cars.end());
   extra_draws_.assign(remembered_.draws.begin(), remembered_.draws.end());
   PlaceWalkedCars(frame, flip_z);
-  // === RT-CARS BLOCK (reconcile with feat/rt-vulkan): the instance list (car_rt_instances.h) -> the top level's instances. The player's draws and
+  // === Map car mesh instances into the top-level structure === The player's draws and
   // the other cars' draws whose mesh has a structure come out of `instances_` as items (mesh key, transform in view space, mask) and as the table's
   // rows (one per item, then one per other car); this block only turns an item into a RenderTopLevelASInstance on the mesh's structure.
   // The traffic cars the walk placed have a count of their own (car_model_parts_rt_rules.h TrafficCarsFor): the list keeps the class's count of cars and these besides.
   car_rt_instances::Limits build_limits = car_frame_->other_limits();
   const uint32_t car_cap = build_limits.camera_relative ? car_rt_instances::kShadowCars : car_rt_instances::kMaxCars;
   build_limits.cars = std::min(build_limits.cars + walked_traffic_placed_, car_cap);
-  UpdateLamps(frame, build_limits.On());  // LU-8: the game's lamps of this frame, for the other cars' lenses
+  UpdateLamps(frame, build_limits.On());  // The game's lamps of this frame, for the other cars' lenses
   cpu_timing::Scope instances_time(cpu_timing::Section::kRtInstances);
   const car_rt_instances::List& cars = instances_.Build(
       frame, build_limits, flip_z, glass_rule, [&](uint64_t key, car_rt_instances::MeshRef* ref) {
@@ -784,12 +784,12 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   }
   // The instances' rows, then the other cars' records: one table. A top level that holds only the city (no car has a built mesh yet) still has a table of one row (the buffer is made
   // for the set; no instance names it).
-  static const std::vector<rr::InstanceRow>& kOneRow = larecomp::Leak<const std::vector<rr::InstanceRow>>(1);   // never destroyed (EXIT-HARD)
+  static const std::vector<rr::InstanceRow>& kOneRow = larecomp::Leak<const std::vector<rr::InstanceRow>>(1);   // never destroyed
   const std::vector<rr::InstanceRow>& rows = cars.rows.empty() ? kOneRow : cars.rows;
   instances_time.Stop();
   // === END OF THE RT-CARS BLOCK ===
 
-  // === CITY-RT BLOCK (city_rt_scene.h, CITY-RT M1): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
+  // === CITY-RT BLOCK (city_rt_scene.h): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
   // described in the frame's view space with the cars' own transform and the mask kMaskCity, which none of the cars' passes traces and the city's shadow pass does. Nothing when the
   // city scene is off or has no pack.
   bool city_recorded = false;
@@ -806,7 +806,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   const uint32_t count = uint32_t(tlas_instances_.size());
   plume::RenderTopLevelASBuildInfo tlas_info;
   bool reused_top = false;
-  std::vector<uint32_t> material_words;  // RT-HIT-SHADING: the frame's lighting rows and the instances' materials (car_rt_material_rules.h)
+  std::vector<uint32_t> material_words;  // ray-hit shading: the frame's lighting rows and the instances' materials (car_rt_material_rules.h)
   if (count != 0) {
     reused_top = DescribeTopLevel(res, tlas_info, larecomp::settings::mcla_gpu_rt_tlas_fast_build.Get());
     const cpu_timing::Scope material_time(cpu_timing::Section::kRtInstances);
@@ -922,16 +922,16 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
 }
 
 // ---------------------------------------------------------------------------
-// the top level without the car (CITY-RT M2 H3, rt_scene_service.h)
+// the top level without the car (rt_scene_service.h)
 // ---------------------------------------------------------------------------
 // The player's car is what finds the frame's camera (CarFrame reads it out of the car's draws) and what the top level was built for. A consumer of the WORLD (the city's sun shadows where the
 // car is out of the picture, M2's reflections of the street, M3's probes) needs the city in a top level in every frame, car or no car. So when OnResolve finds no car in the frame, or
 // nobody asked for the cars, the scene service decides (PlanTlas): with the city wanted and a camera known, the city's instances alone are placed by the PREDICTED camera (the last frames'
 // anchor poses carried one step on, rt_scene_rules.h CameraPredictor; a frame that is a cut holds the last pose), built into this slot's top level and bound in this slot's set exactly as
 // the car's is. `view_.valid` stays false (it is the CAR's top level: no car effect runs on it), `view_.scene_valid` is true.
-// This stays apart from OnResolve's own tail on purpose (the car path and its descriptor writes are rt-hit-shading's too): merge the two once both have landed.
-// CHECK: the predicted camera against the depth image: mcla_gpu_city_rt_check (the primary rays against the depth, within 1 and 5 percent) in a frame with no car is the proof; its numbers
-// are in perf/CITY-RT-H3-RUNPLAN.md.
+//
+//
+//
 bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot) {
   if (service_ == nullptr || city_ == nullptr || hit_ == nullptr || !standin_ || !city_->wanted()) {
     return false;
@@ -962,7 +962,7 @@ bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot
     return recorded;
   }
   std::memcpy(res.table_cpu, &kOneRow, sizeof(rr::InstanceRow));
-  std::memset(res.materials_cpu, 0, sizeof(uint32_t) * 4);  // RT-HIT-SHADING's materials binding (t5): one empty row, no instance of this top level is a car
+  std::memset(res.materials_cpu, 0, sizeof(uint32_t) * 4);  // ray-hit shading's materials binding (t5): one empty row, no instance of this top level is a car
   if (!RecordTopLevel(res, list, tlas_info, reused_top, /*with_car_pages=*/false)) {
     return recorded;
   }
@@ -986,7 +986,7 @@ bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot
 }
 
 // ---------------------------------------------------------------------------
-// LU-8: the game's lamps for the other cars' lenses
+// The game's lamps for the other cars' lenses
 // ---------------------------------------------------------------------------
 
 // The light points' source is on while the setting is and other cars are in the scene (the hook then notes every kind of every car: light_points.h Want, the ray traced scene's own
@@ -1054,7 +1054,7 @@ void CarRtScene::UpdateLamps(const car_frame::Frame& frame, bool others_on) {
 }
 
 // ---------------------------------------------------------------------------
-// RT-HIT-SHADING: the frame's material rows
+// ray-hit shading: the frame's material rows
 // ---------------------------------------------------------------------------
 
 // The diffuse texture of a material as a bindless slot THIS frame, asked of the texture cache by the fetch constant the draw had (the slot a draw bound may be gone by now: a car
@@ -1094,7 +1094,7 @@ void CarRtScene::BuildMaterialRows(const car_frame::Frame& frame, bool flip_z, c
   in.tuning.ambient = float(larecomp::settings::mcla_gpu_car_rt_hit_ambient.Get());
   in.tuning.spec = float(larecomp::settings::mcla_gpu_car_rt_hit_spec.Get());
   in.tuning.cascade = larecomp::settings::mcla_gpu_car_rt_hit_cascade.Get();
-  in.tuning.detail = float(larecomp::settings::mcla_gpu_car_rt_hit_detail.Get());  // RT-HIT-SHADING-5: the hit's own detail (the sky's openness, the contact, the coat's glints)
+  in.tuning.detail = float(larecomp::settings::mcla_gpu_car_rt_hit_detail.Get());  // The hit's own detail (the sky's openness, the contact, the coat's glints)
   in.tuning.pbr = pbr_rt::HitShadingEnabled();  // PBR 1B: the hit shading through the shared physically based model (the frame's kFramePbr; pbr_rt_hit_switch.h)
   in.cascades = sun_cascades_;
   {
@@ -1106,8 +1106,8 @@ void CarRtScene::BuildMaterialRows(const car_frame::Frame& frame, bool flip_z, c
       }
     }
   }
-  // The sun is the WORLD's (SetWorldSun), not the cars' own draws' light direction (Frame::to_sun): that one read -5 degrees at noon, so the hour from the sun's height said night by day (RT-NEXT-DAY,
-  // car_rt_material_rules.h PickFrameSun). No world sun this frame: no sun, the shading by daylight.
+  // Use the world's sun direction from SetWorldSun for shading (car_rt_material_rules.h PickFrameSun).
+  // Without a known world sun, shade for daylight.
   if (world_sun_known_) {
     in.sun_known = car_rt_instances::ViewVector(frame.view, flip_z, world_sun_, in.to_sun_view);
   }
@@ -1303,7 +1303,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
     infos.push_back(info);
   }
   // the cars the camera draws take the paint of the walked car at their place (CarRtInstances::Build): the game draws a neighbour beside the door while the camera, in the gap
-  // beside it, sees none of it, so the history has no colour of it (RT-MODEL-CARS-3)
+  // beside it, sees none of it, so the history has no colour of it
   paint_infos_ = infos;
   const crt::Mode mode = instances_.ModelMode();
   std::vector<uint32_t> placed = car_model_parts::ChoosePlacedAll(infos, limits, mode, remembered_.cars, walker.production().traffic_cars);
@@ -1356,7 +1356,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
   std::string entered;
   std::unordered_map<uint32_t, car_model_parts::Composition> resident_by_car;
   uint32_t traffic_placed = 0, racers_placed = 0, parts_body = 0, parts_tyres = 0, parts_rims = 0, parts_model = 0, parts_wheels_held = 0;
-  uint32_t parked_placed = 0, parked_instances = 0;  // RT-PARKED-CARS: placed cars the main view shows (no draw is theirs)
+  uint32_t parked_placed = 0, parked_instances = 0;  // parked-car ray tracing: placed cars the main view shows (no draw is theirs)
   const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();  // RT-PARKED-PAINT: live, read once a frame
   uint32_t parked_paint_cars = 0;
   for (const uint32_t index : placed) {
@@ -1397,7 +1397,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
       car_rt_instances::OtherDraw draw;
       draw.stencil_id = other.stencil_id;
       draw.order = order++;
-      draw.part = part.part;  // RT-HIT-SHADING: the part's usual material (the model data has no shader to ask)
+      draw.part = part.part;  // ray-hit shading: the part's usual material (the model data has no shader to ask)
       draw.parked_paint = parked_paint;
       draw.mesh_key = part.key;
       draw.indices = part.indices;
@@ -1484,7 +1484,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
                 walker.calibration().decided() ? (walker.calibration().fits() ? "decided against the draws: it fits" : "decided against the draws: NO hypothesis fits") : "not decided yet",
                 w.proof_pairs, w.proof_worst, proof.walked_cars, proof.drawn_cars,
                 proof.ran ? std::format("{} geometries of {} cars, mean {:.4f} m, worst {:.4f} m", proof.pairs, proof.cars, proof.mean, proof.worst) : std::string("did not run"));
-    // THE PAINT ROWS (RT-MODEL-CARS-4): for every car near the player, the game's customisation record (colours A and B, paint type, gradient mode) and the row made of it (the
+    // THE PAINT ROWS: for every car near the player, the game's customisation record (colours A and B, paint type, gradient mode) and the row made of it (the
     // colour raised to the gamma and times the light, in the paint's units); the reflection pass multiplies the row by 2^exp_bias and its shade, so a hidden hit on the car reaches the
     // paint as row x shade. The paint probe (the check's line) says the shader reads these rows as written.
     {
@@ -1599,7 +1599,7 @@ void CarRtScene::NotePartsKinds(car_model_walk::Walker& walker, const std::vecto
   }
 }
 
-// RT-PARKED-CARS: the window line. A traffic car the main view shows is the draw path's when a draw of the frame is its or the draw path keeps a car at its place; the rest are UNCLAIMED (a parked
+// parked-car ray tracing: the window line. A traffic car the main view shows is the draw path's when a draw of the frame is its or the draw path keeps a car at its place; the rest are UNCLAIMED (a parked
 // car writes no vehicle stencil ID) and the walk places them like hidden cars, within the traffic count and radius. The line says how many there were and how many entered the top level.
 void CarRtScene::NoteParkedCars(const car_model_walk::ProofReport& proof, uint32_t placed, uint32_t instances, uint32_t paint_cars) {
   ParkedStats& s = parked_stats_;
@@ -2410,7 +2410,7 @@ void CarRtScene::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t i
   std::memcpy(words, mapped, sizeof(words));
   readback_->unmap();
   const rr::CheckSummary s = rr::DecodeCheckStats(words);
-  // THE PAINT PROBE (RT-MODEL-CARS-4): the first cars' records as the shader's own loads read them from the table, against what the host wrote there that frame. This is the proof
+  // THE PAINT PROBE: the first cars' records as the shader's own loads read them from the table, against what the host wrote there that frame. This is the proof
   // that the paint the reflection pass hands the paint reaches the shader unchanged (the units and the mapping are the pass's and the rules'; the log's paint rows say what they are).
   if (scope.car_count != 0) {
     std::string cars_text;
@@ -2429,7 +2429,7 @@ void CarRtScene::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t i
     REXLOG_INFO("{} paint probe of frame {}: {} of the first {} cars' records (of {}) read by the shader are the bits the host wrote [{}]", kPrefix, frame, same, checked, scope.car_count,
                 cars_text);
   }
-  // The line the chain reads (perf/scripts/chain-rtint.ps1): "check of frame N: P vehicle pixels ... X% hit" and "on the other cars' parts" as before, and
+  // The diagnostic log reports vehicle hit percentages, including hits on other cars, and
   // since the scope "O vehicle pixels not in the scene by design" and "K other kept cars". P counts only the pixels the scene is meant to hold (the player's
   // car and the other cars the frame kept); O is the vehicle pixels of the cars outside the selection, counted apart.
   const std::string no_player_box = scope.player_box ? std::string() : std::string("; the player's car's box was not known (none of its meshes had a box): "

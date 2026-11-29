@@ -195,7 +195,7 @@ void Patch_CascadePhaseBegin(PPCRegister& r30) {
 // The fit and bind skip together. The viewport, tile matrix and planes stay
 // paired with the old quadrant. Cascade 4 still populates the cull context
 // from the four tiles, so a held 4 can coexist with a freshly fitted 3.
-// CHECK: exercise held 4 with refreshed 3 in the cull and collector captures.
+//
 bool Patch_CascadeFit(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {
   const uint8_t cascade = static_cast<uint8_t>(r4.u32 + 1);
   if (r4.u32 >= 4) return false;

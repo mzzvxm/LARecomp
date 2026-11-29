@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared physically based light model, the C++ twin of hlsl/pbr_brdf.hlsli (PBR level 1, owner-approved 2026-11-22; design perf/PBR.md section 1)
+// MCLA GPU renderer -- the shared physically based light model, the C++ twin of hlsl/pbr_brdf.hlsli
 // ===========================================================================
 // What a surface answers to a light, for every consumer that lights with OUR lights: GGX / Trowbridge-Reitz normal distribution, height-correlated Smith visibility, Schlick Fresnel, the cheap
 // multi-scatter compensation, Lambert diffuse with the (1 - F) energy split, metals with no diffuse and F0 = albedo, a spherical light's representative point, the split-sum weights of a

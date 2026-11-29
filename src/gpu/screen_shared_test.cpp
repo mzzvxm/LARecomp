@@ -11,7 +11,7 @@
 // hlsl/screen_hiz.hlsli ITSELF as C++ (through the shim of the HLSL types below) and compares its two functions with the twin on random inputs. Given the src/gpu folder it also reads the
 // sources: the shaders' registration, the push blocks' layout, the settings, the hooks in the AO, the Scene and the Renderer and the order they are called in.
 //
-// SS-1 adds: the colour captures' sizes, levels and memory, the plan's rule for colour_post and the history, the frame with both and the generation that a trade of the capture with its history
+// The colour-capture tests cover sizes, levels, memory, the plan's rule for colour_post and history, publication, and the generation that swapping these images
 // does not move, the exposure bias, the history's usability rule, the camera history (Previous, Before, Current, LensAgrees, the pair for the products' camera), the capture's arithmetic against the
 // car history pass's (a twin of the two loops, bit for bit on random samples, and the two shader texts compared where the twin cannot reach), and the sources: the order of the hooks (the anchor's
 // camera before the effects', the capture after the occlusion and before the car history, the present after the world's classification), what moved out of the car self-reflection and the AO, and
@@ -187,7 +187,7 @@ void SizeChecks() {
           Num("level sizes of %.0f follow the AO's coarser levels (1: %.0f, 2: %.0f)", double(extent), double(s.level0[0]), double(s.level1[0])));
   }
   Check(sc::HizLevelSize(1080, 6) == 17 && sc::HizLevelSize(1920, 6) == 30 && sc::HizLevelSize(1, 5) == 1 && sc::HizLevelSize(0, 3) == 1, "the last level of 1920x1080 is 30x17; sizes never go below 1");
-  // The memory: 1080p traced is the 11 MiB of the plan (LIGHT-UNIFY.md 5.4: hiz_min about 11 MiB), the half size of a 4K or 1080p picture at the AO's high a quarter of it.
+  // The Hi-Z chain holds about 11 MiB at 1080p trace resolution. Halving both dimensions takes about one quarter of the memory.
   const double mib = double(sc::HizBytes(1920, 1080)) / (1024.0 * 1024.0);
   Check(mib > 10.0 && mib < 11.2, Num("the Hi-Z at 1920x1080 is %.2f MiB (the plan says about 11)", mib));
   Check(sc::HizBytes(960, 540) * 3 < sc::HizBytes(1920, 1080) && sc::HizBytes(960, 540) * 5 > sc::HizBytes(1920, 1080), "half size is about a quarter");
@@ -357,7 +357,7 @@ void GenerationChecks() {
 
 
 // ---------------------------------------------------------------------------
-// SS-1: the colour captures, the history, the exposure
+// The colour captures, the history, the exposure
 // ---------------------------------------------------------------------------
 void ColourChecks() {
   using sc::Consumer;
@@ -395,7 +395,7 @@ void ColourChecks() {
   wants.Set(Consumer::kReflections, ProductBit(sc::kColourPost));
   Check(sc::ColourPostWithMips(wants, sc::View::kOff, 0), "the reflections' want makes the mips");
   {
-    // CITY-RT M2: the ray traced reflections of the car paint read the city hits' colour at the mip of the hit's footprint: their want makes the mips too
+    // the ray traced reflections of the car paint read the city hits' colour at the mip of the hit's footprint: their want makes the mips too
     sc::Wants rt;
     rt.Set(Consumer::kCarRtRefl, ProductBit(sc::kColourPost) | ProductBit(sc::kLinDepth));
     Check(sc::ColourPostWithMips(rt, sc::View::kOff, 0), "the car ray traced reflections' want of colour_post makes the mips");
@@ -523,7 +523,7 @@ void ColourChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// SS-1: the camera history
+// The camera history
 // ---------------------------------------------------------------------------
 mcla::gpu::temporal::Camera MakeCamera(double fov_y, double aspect, double near_plane, double far_plane, double x) {
   mcla::gpu::temporal::Camera camera;
@@ -623,7 +623,7 @@ void CameraHistoryChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// SS-1: the capture's arithmetic against the car history pass's
+// The capture's arithmetic against the car history pass's
 // ---------------------------------------------------------------------------
 // The two HLSL loops as C++ (the same operations in the same order on float): hlsl/car_history_ps.hlsl's multisampled colour and hlsl/screen_colour_ps.hlsl's level 0 at the picture's size. The
 // car history pass makes its colour from the samples directly; with the source setting the capture makes it, the pass reads it, and the image must be the same bytes.
@@ -981,7 +981,7 @@ void SourceChecks(const std::string& gpu) {
   Check(Has(shared_cpp, "if (plan_.view == screen::View::kOff || !list || !summary.source) {"), "the view draws nothing while it is off");
 
   // BEHAVIOUR IDENTICAL WITHOUT A WANT, by construction: the only code of the owner that records a command is RecordHiz (under the plan's make) and DrawView (under the view); the
-  // frame's publication and the AO's hand-over copy numbers and nothing else. (The run plan's frozen views check it on a GPU.)
+  // frame's publication and the AO's hand-over copy numbers and nothing else.
   const auto body = [](const std::string& text, const std::string& from, const std::string& to) {
     const size_t a = At(text, from);
     const size_t b = a == std::string::npos ? a : At(text, to, a + from.size());
@@ -1001,7 +1001,7 @@ void SourceChecks(const std::string& gpu) {
 
 
 // ---------------------------------------------------------------------------
-// SS-1's sources (given the src/gpu folder)
+// Capture implementation checks (given the src/gpu folder).
 // ---------------------------------------------------------------------------
 void SourceChecksSs1(const std::string& gpu) {
   std::string shared_h, shared_cpp, colour_ps, car_ps, view_ps, car_cpp, car_h, ao_cpp, ao_h, scene_cpp, renderer, cmake, shaders_h, history_h, rt_h, rt_cpp;

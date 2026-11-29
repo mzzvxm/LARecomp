@@ -5,9 +5,9 @@
 // title_road_plane.cpp holds the hooks and the game calls; what they decide is here, as pure functions on plain numbers, so a test needs no game
 // (title_road_plane_test.cpp).
 //
-// THE DEFECT (found 2026-11-25 while looking into the owner's report of flat white puddles on the title screen in rain, which the stock
-// Xenia renderer shows too, so it is the game's own): the wet road's pixel shaders (xCityRoad, xCityTunnelRoad, the sidewalks, the windows, the
-// water) mix their lit colour with ONE texture, the road reflection view: the game draws the LOD city a second time from the main camera with every
+// In rain, the title screen can show flat white puddles. The same artifact appears with the Xenia renderer.
+// Wet-road pixel shaders (xCityRoad, xCityTunnelRoad, sidewalks, windows and water)
+// mix their lit colour with the road reflection texture. The game draws the LOD city a second time from the main camera with every
 // vertex mirrored about a plane by the vertex shader (VS c43.z, gReflectionParams.z) and stretches the 256 x 256 result over the screen. The plane
 // is the street's height, which sub_822F3918 puts there every frame from the PLAYER's ground height (the matrix of player slot 0, +52). The
 // title screen has no player: sub_822A39C0 says no view, and the function stores its default, the float constant 1.0 at 0x82001D14, which is a
@@ -17,7 +17,7 @@
 // their plane is right: only the front end does not.
 //
 // WHAT THIS DOES NOT DO: with the plane at the road the reflection image shows the mirrored city (view 5), and the road's puddles in rain
-// look the same as before. The flat white blocks of a rainy title are not made by the plane. See the AGENTS.md row TITLE-RAIN-PUDDLES for what is known.
+// look the same as before. The flat white blocks of a rainy title are not made by the plane.
 //
 // THE FIX: when the game has no player view, the plane is the height of the ground the camera is looking at. The camera's final pose is published
 // by the front-end camera hook (mc_engine/camera/final_camera.h); a few segments through the lower part of the picture are probed against the

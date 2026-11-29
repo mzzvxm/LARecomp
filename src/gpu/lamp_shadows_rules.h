@@ -1,14 +1,14 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the street lamps' shadows, second try: the rules of the PROVIDER that needs no renderer (perf/LAMP-SHADOWS-2.md, package LAMP-SHADOWS-4)
+// MCLA GPU renderer -- device-independent rules for the street lamp shadow provider
 // ===========================================================================
-// WHY AGAIN. The first try (feat/lamp-shadows, parked 2026-11-21) worked (the lit shaders' lamp stage multiplied each grid lamp by a visibility) and was nearly invisible: the game's own lamps
-// light a lot weakly next to the ambient, and a shadow can only darken what the lamp adds (under 1 per cent of the picture, +0.2 to +0.6 ms). Since then the deferred light pass exists
-// (local_lights.h: GB-H1..H3), the shadow atlas is one object with providers (shadow_atlas.h: LU-5) and the lamp table is exact (CITY-RT G2b). So the lamps' shadows are re-made as a PROVIDER
-// of the atlas read by the light pass, with the lamp's light under the pass's control (its strength, its law, its edge) instead of inside the game's shaders:
+// Lamp shadows affect only the lamp's own contribution, which in the original game is weak relative to ambient lighting.
+// The renderer instead shades the lamps in the deferred light pass (local_lights.h).
+// The lamp table holds the light IDs. A provider in the shared shadow atlas (shadow_atlas.h) supplies the shadow views
+// so the pass can control each lamp's contribution, attenuation and shadow edge.
 //
 //   WHICH LAMPS   the lamps of the game's per-frame list (vol_lamp_list.h: the hook, mean 64 a night frame, none by day; positions as the game's unpacked light has them: the exact ones) or,
-//                 with no list (the hook is not in the build, a toolkit scene), the static lamp table's selection (CITY-RT G2b: citypack/lamp_merge.h SelectLamps; FromTableLamp adapts it).
+//                 with no list (the hook is not in the build, a toolkit scene), the static lamp table's selection (citypack/lamp_merge.h SelectLamps; FromTableLamp adapts it).
 //                 The nearest N by what they add to the view (Picker: light x the share of the lamp's SHADOW sphere in the camera's frustum / (d^2 + I)), N = the level's row.
 //   WHICH VIEW    ONE downward spot frustum a lamp (a street lamp points down: cone 125 degrees), never a cube: FitLampView = local_shadow_rules.h FitView on a group of the one lamp.
 //   LAYERS        STATIC (the world that does not move: drawn once, added to as the main view shows more, kept) and LIVE (cars and people: every frame). PlanLampPass decides what each pass draws.
@@ -61,7 +61,7 @@ namespace tp = ::mcla::gpu::temporal;
 // ---------------------------------------------------------------------------
 
 inline constexpr uint32_t kTile = 512;                       // texels a lamp's tile (a 114 degree view over 512 texels is about 5.4 cm a texel straight below a 9 m lamp; 8 cm with the whole cone)
-// A lamp's view holds its cone up to this half angle only (HL-SHADOW-QUALITY's rule for the headlights' beams, local_shadow_rules.h kShadowConeCapDegrees): a street lamp's term at 55 degrees from
+// A lamp's view holds its cone up to this half angle only (the pass's rule for the headlights' beams, local_shadow_rules.h kShadowConeCapDegrees): a street lamp's term at 55 degrees from
 // its axis is under 5 per cent of what it is straight below (the cone's smoothstep is 0.25 there, cos^3 of the angle 0.19: ground that far out is 13 m from a 9 m lamp), so the last 7.5 degrees
 // of the cone would cost every texel a quarter of its size for a share nobody sees. A receiver outside the view's rectangle is lit and the lookup fades the shadow out over the last 5 per cent
 // of the tile (kHlBorderFade), so the view's edge is no line in the picture.
@@ -560,7 +560,7 @@ class Picker {
 // A draw is a MOVER (drawn again every frame, into the live tile) when it is a vehicle's part (the draws that write a vehicle's stencil ID: cars and the people in them) or a person's (a skinned
 // character); every other caster is the static world's. The city's props have skinned twins (xProp*Skinned: palms and their trunks, traffic signals, neon, glass, metal props, the lamps' own
 // glass: a skeleton that sways them, never a place that changes): taking EVERY skinned vertex shader for a mover (the first run) put a hundred and more world draws a lamp view into the live pass
-// and the cache saved nothing. The identities (runtime FNV-1a 64 of the vfetch-normalised microcode; perf/scripts/vs_identities.py) of the prop families' skinned main-view shaders: sorted.
+// and the cache saved nothing. The identities (runtime FNV-1a 64 of the vfetch-normalised microcode) of the prop families' skinned main-view shaders: sorted.
 inline constexpr ls::NamedVs kStaticSkinnedVertexShaders[] = {
     {0x049FE324815E9A08ull, "xPropFoliage__VSPropFoliageSkinnedNight"},
     {0x093190AECF16C878ull, "xPropDefault__VSPropDefaultNightSkinned"},

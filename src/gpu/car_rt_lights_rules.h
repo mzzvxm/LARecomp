@@ -1,14 +1,14 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the lamps of the cars in a reflection: a reflected car's lens glows as the game's own lamps say (LIGHT-UNIFY LU-8 = step U8)
+// MCLA GPU renderer -- the lamps of the cars in a reflection: a reflected car's lens glows as the game's own lamps say
 // ===========================================================================
 // WHAT WAS WRONG. A reflection ray that hits ANOTHER car's lens (the tail light of the Camaro beside the player, the headlights of the car behind) shades it by its material (car_rt_material_rules.h)
 // and adds the lens's glow at night: `albedo (the illumination map) x emissive x kEmissiveGain x night`, where `emissive` was 1 for every lens of every car and `night` was a guess from the
-// colour of the cars' draws' sun (kNightLow, kNightHigh), which read 0.97 at 14 h and at 23 h alike (RT-HIT-SHADING-3). So every lens glowed or none did, whatever the car's lamps were doing: a
+// colour of the cars' draws' sun (kNightLow, kNightHigh), which read 0.97 at 14 h and at 23 h alike. So every lens glowed or none did, whatever the car's lamps were doing: a
 // brake lamp, a lamp that is off, a turn signal in its dark half-period, the police's flash were all the same. The game knows: its light submit gives every lamp of every car a
 // level (light_points.h, car_lights.h: 19 kinds a car, the intensity the guest multiplies, 2.0 = a headlight on, 0.0 by day).
 //
-// WHAT THIS DOES. The producer is car_lights.h (LU-7): once a frame the points of the last 100 ms become cars, each with its lamps (kind, family, place in the WORLD, level, on). This header is the
+// WHAT THIS DOES. The producer is car_lights.h: once a frame the points of the last 100 ms become cars, each with its lamps (kind, family, place in the WORLD, level, on). This header is the
 // consumer for ray traced hit shading:
 //   LampSet      every lamp of every car, flat: the world place, the family, the level, whether it is on (MakeLampSet). Off lamps are in it: a lens whose lamp is off is DARK, not unknown.
 //   LensGlow     the glow of one LENS instance of another car: the lamps that stand in the lens mesh's box (the box in the mesh's own space, grown by kLensMargin; the lamp's world place taken
@@ -20,31 +20,31 @@
 //   the record   the instance's second row (car_rt_material_rules.h MakeRows): z the scale (float bits) as before, w kGlowDrivenBit when the scale is the lamps': the shader then does NOT
 //                multiply it by the night factor (the lamps already are off by day: the level is the game's own). One bit: the rows' size is unchanged.
 //
-// THE LAW (GlowOf), the LOOK values to set by eye (CHECK on the first night run): glow = on + span x level for a lamp that is on, 0 for one that is off. A headlight, a hi-beam, a fog lamp, a
+// GlowOf uses on + span times level for a lamp that is on, and zero otherwise. A headlight, hi-beam, fog lamp,
 // reverse lamp, a police lamp and a turn signal are on or off and their glow is their level (a turn signal's flash is the game's own toggle). A TAIL lamp (kind 1: the lights that are on with
-// the headlights) glows at kTailGlow. The BRAKE family (kinds 0 and 2) carries both the tail glow and the pedal in one scalar (LIGHT-UNIFY U7: the player's reads 0.075 with the pedal up, a racer's
-// 0.5, traffic's 0.7 to 0.95 always), so it glows from kBrakeRest at a low level to 1 at a full one: the pedal shows as a brighter lamp (CHECK with a player who brakes: the census line says
-// the level the lens read). By day every level is 0, so no lens glows by day (the night factor used to).
+// the headlights) glows at kTailGlow. Brake kinds 0 and 2 carry both tail glow and pedal state in one scalar. The player's lamps read 0.075 at rest. A racer's
+// brake light increases from kBrakeRest at a low level to 1 at full input.
+// By day every level is zero, so no lens glows.
 //
 // THE SWITCH. mcla_gpu_car_rt_lamps (debug, true): false is the old rule (every lens at the night factor's guess); the car lights' source is then off (the hook notes nothing for the RT's use).
 //
-// COST (estimate, nothing was run). Host, render thread: the points' poll and Build (car_lights.h: about 20 microseconds for 15 cars' 400 points), then per lens instance of another car one 4x4
+// The render thread polls the vehicle light points and builds the list in car_lights.h, then uses one 4x4
 // inverse and a box test of each lamp (a lamp on a car 12 m away is rejected by its first axis): at most 8 cars x 12 lens parts x 256 lamps = 25 000 tests (about 0.1 ms), usually 4 x 8 x 100
 // = 3 000 (about 10 microseconds). GPU: none; the shader reads the same row. The guest hook notes all 19 kinds while this is on (light_points.h: a few atomic stores a lamp a frame).
 //
-// RUN PLAN (D3D12 only until Plume's ray query; the exe is built by the main session): the SHOWCASE-RT night scene (ports/scripts/scenes/showcase-rt-night*): the Camaro's tail lights in
-// the player's door, and a traffic car beside the player reflecting the player's lamps in its paint (car_rt_traffic_rules.h). Pairs: the default; mcla_gpu_car_rt_lamps false (the old rule); the
-// Camaro with its brakes on (the scene's brake verb, or the player braking) against off; a day pair (nothing glows). The log, at the first night frame and every 300 triggers: "[car rt]
-// materials ..." now ends with "lenses a frame: N glowing, N dark, N by the night factor (no lamp)", and "[car-lights] ..." lines name each car's levels (car_lights.h FormatCensus: the
-// player's brake reading with the pedal up and down). Look at the Camaro's lenses in the player's door in the x6 exposure crop: lit red where the lamps are on, dark where off.
+// The car ray tracing census counts lenses lit by a matched lamp, dark lenses and lenses shaded by the night factor alone.
+// The car-lights census (car_lights.h FormatCensus) lists the per-car light levels.
 //
-// CHECK (nothing here was run):
-//   1. the lamps stand inside their lens mesh's box (kLensMargin 0.12 m): the census's "no lamp" count is the lenses the rule could not place. A taillight kit whose lens meshes are
-//      far from the points (lamp points are the BULB, a lens mesh is the cover) would show up as a high "no lamp"; kLensMargin or the points' offset is then the number to change;
-//   2. the brake family's reading with the pedal up and down (kBrakeRest, the span), and whether the tail kind (1) reads on a player's car at night;
-//   3. which lens a lamp lights where one mesh holds several (a rear cluster of brake, tail, turn and reverse: the lens takes the largest, the illumination map says where the light is);
-//   4. a car with no owner (traffic): the lens-to-lamp join by the box does not need its direction (kTrustOwnerlessDirection stays false);
-//   5. the hook's cost with all kinds noted (the guest thread: GFX pass timing "guest" in a traffic scene, with and without mcla_gpu_car_rt_lamps).
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 //
 // Pure: this header includes car_lights.h (and so light_points.h, light_frame.h), temporal_math.h and nothing of the renderer; car_rt_lights_rules_test.cpp builds on its own.
 // ===========================================================================

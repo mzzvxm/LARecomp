@@ -98,7 +98,7 @@ MaterialDef MaterialFromShader(const ShaderNames* names, MaterialClass base_clas
   float smoothness = gb::DefaultSmoothness(cls);
   const float lit = gb::DefaultLit(cls);
   float metal = gb::DefaultMetal(cls);
-  // PBR-2: the group's own numbers where the class's do not fit it (the same FamilyRow the raster side's record has: gbuffer_material.h kFamilyRows)
+  // Material table: the group's own numbers where the class's do not fit it (the same FamilyRow the raster side's record has: gbuffer_material.h kFamilyRows)
   if (const gb::FamilyRow* family = gb::FindFamilyRow("x" + names->group); family != nullptr) {
     if (family->smoothness >= 0.0f) smoothness = family->smoothness;
     if (family->metal >= 0.0f) metal = family->metal;
@@ -205,7 +205,7 @@ bool FinalizeMaterials(const MaterialSet& set, const HitTextureSource* textures,
         if (stats->unresolved_names.size() < 12) stats->unresolved_names.push_back(def.texture);
       }
       {
-        // PBR-2: the row of the texture through the layers the raster side reads: the files' (the generated table, the player's own) beat the compiled-in table (gpu/gbuffer_texture_rows.h).
+        // Material table: the row of the texture through the layers the raster side reads: the files' (the generated table, the player's own) beat the compiled-in table (gpu/gbuffer_texture_rows.h).
         // The hit data knows a texture by its file name stem (no dictionary) and by the entry's key (the content hash).
         const gb::TextureTable no_files;
         const gb::TextureRow* row = gb::FindTextureRow(rows != nullptr ? *rows : no_files, gb::kRowLayersAll, std::string_view(), TextureStem(def.texture), m.key);

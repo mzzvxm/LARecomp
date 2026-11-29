@@ -1,4 +1,4 @@
-// Check of the exact alpha of the city's cut-outs (hlsl/city_hit_alpha.hlsli and its C++ twin city_hit_alpha_rules.h): CITY-RT M1c. A program of its own: no renderer, no game files, no GPU;
+// Check of the exact alpha of the city's cut-outs (hlsl/city_hit_alpha.hlsli and its C++ twin city_hit_alpha_rules.h). A program of its own: no renderer, no game files, no GPU;
 // exit 0 = passed.
 //
 //   build: cmake --build <dir> --target larecomp_city_hit_alpha_rules_test, then run src/gpu/larecomp_city_hit_alpha_rules_test [<src/gpu dir>]

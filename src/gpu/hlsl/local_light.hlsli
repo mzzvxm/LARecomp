@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the deferred local light pass's per-pixel maths: THE TWIN of src/gpu/local_lights_rules.h (perf/LIGHT-UNIFY.md 6.2, package GB-H1).
+// MCLA GPU renderer -- the deferred local light pass's per-pixel maths: THE TWIN of src/gpu/local_lights_rules.h.
 //
 // hlsl/local_light_ps.hlsl reads the frame's buffer (a 128 byte header, then the GpuLight rows: LP_OFF_*, LP_LIGHTS_OFFSET) and the G-buffer's planes and calls these. Everything that is a
 // function of numbers only is here, so src/gpu/local_lights_test.cpp compiles THIS FILE as C++ (through a small shim of the HLSL vector types, the way light_frame_test.cpp does for
@@ -32,9 +32,9 @@
 
 #define LP_FLAG_MATERIAL 1    // RT3 holds this frame's class
 #define LP_FLAG_OCCLUSION 2   // the height factor is applied
-#define LP_FLAG_SHADOW 4      // the shadow view table is in the buffer and its atlas is there (GB-H2)
-#define LP_FLAG_LAMP_SHADOW 8 // the street lamps' table is in the buffer and its atlas is there (LAMP-SHADOWS-4)
-#define LP_FLAG_RT_MASK 16    // the ray traced visibility's table is in the buffer and its images are this frame's (RT-LIGHTS-D1)
+#define LP_FLAG_SHADOW 4      // the shadow view table is in the buffer and its atlas is there
+#define LP_FLAG_LAMP_SHADOW 8 // the street lamps' table is in the buffer and its atlas is there
+#define LP_FLAG_RT_MASK 16    // the ray traced visibility's table is in the buffer and its images are this frame's
 
 #define LP_DEBUG_NONE 0
 #define LP_DEBUG_VISIBILITY 1 // the lamp's shadow as a picture: red where it takes light, green where it is lit
@@ -56,9 +56,9 @@
 #define LP_SHADOW_OFF_LAYERS 2192   // two bits for each entry: 0 single, 1 static, 2 live
 #define LP_SHADOW_OFF_KERNEL 2204   // the header's last word: the shadow lookup's kernel word (gathers a side, the lamp's radius in mm; 0: the defaults; light_shadow_filter.h PackParams)
 
-// GB-NEON-COST (the draw's push block, local_lights_rules.h kMaxDrawLights / kPushLateReach): one draw lights a pixel with up to LP_MAX_DRAW_LIGHTS consecutive rows of the buffer (a car's neon tube:
+// (the draw's push block, local_lights_rules.h kMaxDrawLights / kPushLateReach): one draw lights a pixel with up to LP_MAX_DRAW_LIGHTS consecutive rows of the buffer (a car's neon tube:
 // its points are the lights of one car), summed in the shader; push.info.w bit 0 puts the reach test back after the planes are read (the A/B of the early test).
-// GB-NEON-CONTACT (local_lights_rules.h kPushFullContact / kPushNoContact): bit 1 is the contact term's cost cap taken off (every light of a tube marches for itself), bit 2 the contact term itself
+// (local_lights_rules.h kPushFullContact / kPushNoContact): bit 1 is the contact term's cost cap taken off (every light of a tube marches for itself), bit 2 the contact term itself
 // (mcla_gpu_neon_contact off: a neon light is not shut out of the car it lights).
 #define LP_MAX_DRAW_LIGHTS 4
 #define LP_PUSH_LATE_REACH 1
@@ -93,7 +93,7 @@
 #define LP_CLASS_NONE 0
 #define LP_CLASS_EMISSIVE 13
 
-// GB-NEON-BLEED (LpContactVisibility at the end of this file; local_lights_rules.h kContact*): the first LP_CONTACT_LENGTH metres of a vehicle pixel's way to a neon light are looked up in the
+// (LpContactVisibility at the end of this file; local_lights_rules.h kContact*): the first LP_CONTACT_LENGTH metres of a vehicle pixel's way to a neon light are looked up in the
 // picture's own depth. The numbers are metres of the view distance.
 #define LP_CONTACT_STEPS 5
 #define LP_CONTACT_LENGTH 0.8f   // the part of the way to the light that is looked at
@@ -171,7 +171,7 @@ float3 LpPixelLight(LlLight l, LpGlobals g, float3 world, float3 normal, float3 
   return albedo * l.color * factor;
 }
 
-// ---- PBR level 1: the light model of the lights the pass owns (hlsl/pbr_brdf.hlsli, perf/PBR.md 1.2 to 1.5) -----------------------------------------------------------------------------
+// Shared lighting model for the local light pass (hlsl/pbr_brdf.hlsli).
 
 // What the G-buffer says a surface is made of: RT3's smoothness, class and metal flag as the model's roughness, metalness and F0; `on` is 0 for the first model (LP_PUSH_NO_PBR). A frame
 // with no RT3 (no material plane) uses LP_DEFAULT_SMOOTHNESS (gbuffer_material.h DefaultSmoothness(kWorld)) and the class 1 (a world surface: no metal, F0 0.04).
@@ -238,7 +238,7 @@ float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 alb
   return LpPixelLight(l, g, world, normal, albedo, lit);
 }
 
-// ---- GB-NEON-BLEED: a neon light does not shine through the car that is lit -----------------------------------------------------------------
+// ---- Keep a neon light from shining through its own car ----
 
 // The stored depth of the pixel (px, py) of the main depth plane at the guest's sample 0 (the including shader defines it; LpContactVisibility keeps the index inside the target).
 float LpStoredDepth(int px, int py);
@@ -286,7 +286,7 @@ float LpContactVisibility(LpGlobals g, float3 world, float3 normal, float3 light
   return 1.0f - shut;
 }
 
-// GB-NEON-CONTACT: the cost cap of the contact term. A tube of up to four lights a car is one draw and each light of it marched for itself (LP_CONTACT_STEPS reads each: up to 20 depth reads a pixel).
+// The cost cap of the contact term. A tube of up to four lights a car is one draw and each light of it marched for itself (LP_CONTACT_STEPS reads each: up to 20 depth reads a pixel).
 // The lights of a tube lie in a row, a metre or so apart, so the ways from a pixel to two neighbours go the same way and ask the same depth: a pixel marches for its LP_CONTACT_MARCHES strongest
 // lights only (strength: the size of the light's term at the pixel; the lowest index on a tie), and each other light that adds something takes the visibility of the marched light that is nearest to it
 // along the tube (the lowest index distance; the stronger on a tie). The word packs 4 bits for each light i: bits 0..1 the index of the light whose visibility light i takes (itself when it marches),

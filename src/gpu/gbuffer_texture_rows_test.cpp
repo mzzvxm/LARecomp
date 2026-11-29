@@ -1,4 +1,4 @@
-// Check of the compiled-in texture rows (gbuffer_texture_rows.h, PBR level 2, package PBR-2): the sorted arrays and their binary search, the order of the keys (hash, dictionary/name, name),
+// Tests compiled-in per-texture rows (gbuffer_texture_rows.h), binary search and key priority (hash, dictionary/name, name),
 // the layers (a higher layer's row beats a lower one's, whole), the setting's layers, the fingerprint the city hit data's stamp carries, the shipped data (sorted, sound rows), and, with the
 // sample the Python tools make, that the emitter's keys and rows are the ones the renderer's parser and its FNV give. A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits
 // 0 when every check holds.

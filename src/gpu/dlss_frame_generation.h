@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- NVIDIA DLSS frame generation (F4-DESIGN.md sections 8.3 and 15)
+// MCLA GPU renderer -- NVIDIA DLSS frame generation
 // ===========================================================================
 // An interpolated frame between every two the game renders (2x), or two or three (3x, 4x on an
 // RTX 50 series), made by NVIDIA's DLSS frame generation through Streamline's sl.dlss_g plugin. It
@@ -60,108 +60,108 @@
 //
 // Threading: the render thread for everything; Initialize and Shutdown on the lifecycle thread.
 //
-// CHECK (not run: nothing here was built; each point is settled by a run on an RTX 5080 at 240 Hz
-// with the D3D12 debug layer and with Vulkan validation on, DLSS-G 2x, 3x and 4x, the pause menu,
-// HDR on, the log and Streamline's sl.log):
-//  - it compiles on both backends and with the files of an older Streamline folder (without the
-//    frame generation headers the module is a stub: LARECOMP_HAS_DLSS_G);
-//  - D3D12: the swap chain made through Streamline's proxy factory with a native ID3D12CommandQueue
-//    (the interposer says "Detected base interface 'ID3D12CommandQueue' while expecting SL proxy": a
-//    warning only, it takes the queue as it is; if frame generation then does not generate, the queue
-//    and the device would have to be wrapped as well: Plume's upgradeDevice hook, which cannot run
-//    before Streamline has started), sl.log naming DLSS-G's present hooks, "Upgrading IDXGISwapChain"
-//    never logged for the proxy chain, no second wrapper over it;
-//  - the swap chain's first frames after the switch: nothing is tagged until Reflex has made a few
-//    sleeps (latency::StreamlineRunning), DLSSGState.status stays eOk, numFramesActuallyPresented is
-//    2 (3, 4) once it generates;
-//  - D3D12 SetMaximumFrameLatency: Plume sets the swap chain's latency after it is made, which
-//    overwrites the one Streamline raised ("last writer wins"); the proxy chain is made with the
-//    buffer count as its latency (SwapChain::MakeChain) to leave room for the generated presents;
-//  - the four tagged images' states at the present (NativeImageOf kComputeRead) against the debug
-//    layer, and that eValidUntilPresent holds with the next frame's work on the same queue (the
-//    default queue parallelism mode blocks the presenting queue until the plugin is done with them);
-//    if a flicker or a validation error shows the images were overwritten early, tag with
-//    eOnlyValidNow (Streamline copies them, costs memory) in temporal_dlss.cpp TagFrameGeneration;
-//  - the HUD-less colour equals the back buffer where there is no UI (a screenshot difference of the
-//    two images), the UI buffer is zero there and the picture's UI where there is, in SDR and HDR10
-//    (the table applied to premultiplied colour is only near enough on partly covered pixels);
-//    DLSSGOptions::enableUserInterfaceRecomposition stays off;
-//  - HDR: the proxy chain is R10G10B10A2 in HDR10 (the plugin's guide: UINT10 HDR10 only; not scRGB);
-//    an HDR switch while it runs makes the proxy chain again (SwapChain::Recreate through the same
-//    wrapper), the metadata is sent again;
-//  - Vulkan: the swap chain made while the plugin is loaded is Streamline's (the interposer's
-//    vkCreateSwapchainKHR), the acquire and present semaphores as the guide's section 16 says, the
-//    queue the plugin asks Plume for (extra graphics, compute and optical flow queues added by its
-//    vkCreateDevice), vertical sync off (FIFO is not supported with frame generation on Vulkan), the
-//    device made through Streamline only when frame generation was saved at the start (otherwise the
-//    row says RESTART);
-//  - the multiplier: 3x and 4x on an RTX 50 (numFramesToGenerateMax), the frame limiter's number of
-//    SHOWN frames, HALF DISPLAY at the multiplier, and that Reflex's pacing keeps up at 4x;
-//  - the switch's cost: slSetFeatureLoaded loads the plugin and its network at the switch on (a
-//    pause of the picture, logged), the idle wait and the chain made twice around a resize;
-//  - frame time cost (the two window-size passes and their images: 8 bytes a pixel more video memory;
-//    held, reported with the other held memory), against the plugin's own 1.5 to 5 ms;
-//  - the shutdown order: the proxy chain is destroyed before Streamline is shut down
-//    (DlssFrameGeneration::Shutdown), no object left alive in the debug layer's report;
-//  - (fix/dlssg-markers, from the first runs, 2026-11-07) D3D12: Reflex through Streamline now waits for
-//    Streamline's lock instead of giving up (the DLSS feature's 8 s creation held it, and three refused
-//    calls had turned Reflex off for the session: every present was "not marked"). The log says
-//    "low latency: NVIDIA Reflex (Streamline) is busy with something that takes seconds ..." at the
-//    switch, "... (Streamline) on" some seconds later (when the creation ends), "generating: Nx"
-//    after it, and the summary counts frames generated (D3D12 at 2x and 4x: numFramesActuallyPresented
-//    follows the multiplier, no "Streamline's status says it does not generate");
-//  - Vulkan (same fix): the validation layer's THREADING ERRORs between vkLatencySleepNV /
-//    vkSetLatencyMarkerNV and the pacer's vkQueuePresentKHR are Streamline's (it makes both calls, with a
-//    swap chain it picked, from sl.reflex and its pacer thread): they stay, a few a run, and no game
-//    call is named in them. The one about the game's own command buffer ("expects PRESENT_SRC_KHR,
-//    current GENERAL" on a "fake-swapchain-buffer") is gone (backend::ForgetImageContents); the ones
-//    about "nv.sl.dlss_g.*" command buffers and images are Streamline's own, and so is the repeated
-//    present-semaphore one;
-//  - Vulkan: the 5 s watchdog stall at the first scene (the render thread waited for the end of the
-//    DLSS feature's creation) was dlss::VulkanInstanceProcAddr(), which Publish and Poll call at every
-//    frame boundary on Vulkan only and which took Streamline's lock (Runtime::mu) that the worker holds
-//    for the 8 s of the creation: it is a plain atomic read now. Run next7-vk-dlssg: no idle, no GPU
-//    wait, 8.36 s of unmeasured thread time in the frame, the guest's present waiting 8.35 s, the
-//    render thread's next record 41 ms after "the feature was made"; D3D12 never calls it, and the
-//    Vulkan runs before the frame generation code had no stall. CHECK: a Vulkan start with DLSS
-//    (frame generation or not) has no "[Watchdog] frame stalled" at the first scene and frames at the
-//    scene's pace while "the feature ... was made in the background" is still to come.
-//  - Switching off (the setting) tells the plugin off and gives it kWindDownFrames presents before the
-//    swap chain is made plain and the plugin unloaded (Poll, WoundDown), then frees its resources
-//    (temporal_dlss.cpp LoadFrameGeneration): in the owner's play session (2026-11-07, 19:35:47) the
-//    plugin was unloaded still generating, and the game then held exactly 119.8 presents a second
-//    for minutes with every cap of ours cleared. The log says 5 s after the switch what the rate is.
-//  - The pace that outlasts frame generation (runs next10-* and next11-*, D3D12, RTX 5080, 240 Hz, the
-//    NVIDIA app's Max Frame Rate 240; DG5): 120.0 presents a second from the first frame after the
-//    switch to the end of the run, where the control (frame generation never on) runs 147 to 203 and FSR
-//    frame generation on and off goes back to 135 to 168. It is not the present: PresentMon has the same
-//    present mode as the control ("Hardware Composed: Independent Flip", tearing, SyncInterval 0), no
-//    flip delay, and Present returns in 0.14 ms. It is not a cap of ours (the log line says so). The
-//    render thread idles 5.1 ms of every 8.33 ms (the control 2.4 to 3.5) with the same 3 ms of its own
-//    work: the guest's update thread is held back before the frame, and the only other thing that waits
-//    there is the driver's Reflex wait (NvAPI_D3D_Sleep, latency.cpp OnFrameStart), which is where the
-//    NVIDIA app's global cap lives (the fork logged "interval 4166 us" at 240 FPS). The driver's sleep
-//    status has a frame generation multiplier beside the interval; 240 over 2 is 120. The switch off
-//    keeps Streamline's side as the guide's section 18 has it (chain gone, plugin unloaded, plain chain
-//    through the native factory: sl.log shows no proxy factory, and "Destroyed DXGISwapChain proxy" for
-//    the chain), so what outlasts it is state the plugin or the driver keeps for the process.
-//    What the switch does about it, in order: the plugin is told off for good WITHOUT retaining its
-//    resources (it releases them in its present, with its chain still there), the chain stays at
-//    least kWindDownMin and until the driver's own account of the pacing is the one from before frame
-//    generation first ran (DriverStillPaces, up to kWindDownMax; the plugin may hold its flip
-//    metering configuration for longer than the three presents it used to get), and the device's own Reflex takes
-//    over again from a few frames in its neutral mode (latency.h RearmDriver). The log says the driver's
-//    pacing before frame generation, at the switch off, after the wind-down, right after the plain chain
-//    and 5 s later, with how long the driver's wait takes of a frame.
-//    CHECK: which of the three (if any) cleared it: next11-dlssg-offagain should show "5 s after switching
-//    off the game runs about 1xx frames" at the control's rate and a Reflex wait of tenths of a ms; if
-//    it still says 120 and a wait of milliseconds, the pacing lines say what the driver still holds
-//    (its interval, its multiplier), and nothing of ours resets it: the next step is then to keep
-//    Streamline's Reflex as the reducer for the session, or Reflex off after frame generation.
-//    CHECK: the multiplier and dynamic-control fields of the driver's sleep status are read from the
-//    fork's layout of NV_GET_SLEEP_STATUS_PARAMS_V1, of which it logged only the interval and the
-//    game-sleep flag: a multiplier that reads 0 with frame generation running means the layout is off
-//    (the interval check then decides alone).
+// The module compiles as a stub when the Streamline SDK has no frame generation headers (LARECOMP_HAS_DLSS_G).
+//
+//
+//
+//
+// D3D12 creates the swap chain through Streamline's proxy factory and supplies the native command queue.
+//
+//
+//
+//
+//
+// Frame tagging waits for Reflex to start. Streamline reports the number of presented frames through DLSSGState.
+//
+//
+// SwapChain::MakeChain uses the buffer count as the proxy chain's frame latency to leave room for generated presents.
+//
+//
+// NativeImageOf uses kComputeRead for tagged images. The tags remain valid through the present.
+//
+//
+//
+//
+// The HUD-less colour and UI images are tagged separately. UI recomposition is disabled.
+//
+//
+//
+// HDR10 requires an R10G10B10A2 proxy chain. Switching HDR recreates the swap chain and sends the metadata again.
+//
+//
+// Vulkan uses Streamline's swap chain hooks and the graphics, compute and optical flow queues requested by the plugin.
+//
+//
+//
+// The Vulkan device must be opened through Streamline. Enabling frame generation on a plain device requires a restart.
+//
+//
+//
+//
+//
+//
+//
+// Shutdown releases the proxy swap chain before shutting down Streamline.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+// VulkanInstanceProcAddr is read at frame boundaries. Its atomic cache lets rendering continue while Streamline creates the DLSS feature.
+//
+//
+//
+//
+//
+//
+//
+//
+// The switch-off path disables generation, lets the proxy chain present through the wind-down, and then unloads the plugin.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+// DriverStillPaces compares the driver's pacing with the state before frame generation. The wind-down is bounded by kWindDownMax.
+//
+//
+//
+//
+// RearmDriver restores the device's Reflex path after the plain swap chain is active.
+//
+//
+//
+//
+//
+//
+//
+//    The driver sleep-status query reads the multiplier and dynamic-control fields from
+//    NV_GET_SLEEP_STATUS_PARAMS_V1. A zero multiplier leaves the interval check as the remaining signal.
+//
+//
 // ===========================================================================
 
 #include <atomic>

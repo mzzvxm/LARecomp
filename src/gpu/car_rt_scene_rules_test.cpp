@@ -410,7 +410,7 @@ void TestScope() {
 }
 
 
-// The probe (RT-MODEL-CARS-4): the first cars' two rows as the shader read them, against what the host wrote.
+// The probe: the first cars' two rows as the shader read them, against what the host wrote.
 void TestProbe() {
   Check(rr::kStatProbe == 20 && rr::kProbeCars == 4 && rr::kProbeWordsPerCar == 8 && rr::kStatsWords == rr::kStatProbe + rr::kProbeCars * rr::kProbeWordsPerCar,
         "the probe's words follow the counters'");

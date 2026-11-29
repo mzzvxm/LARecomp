@@ -2,13 +2,13 @@
 // ===========================================================================
 // MCLA GPU renderer -- volumetric light: beams under the lamps and the headlights, a haze light shows in, the sun through the cascades
 // ===========================================================================
-// perf/VOLUMETRICS-SURVEY.md is the design. The game has a flat distance fog (one full-screen quad), and in rain a cone mesh under each lamp
+// The game draws a full-screen distance fog quad and, in rain, a cone mesh under each lamp
 // (xrage_spotlightfog); nothing in it is lit. This adds a froxel volume (volumetrics_types.h: a camera aligned grid of voxels, x and y over the
 // picture, z in log spaced slices, stored as a 2D slice atlas so that no 3D descriptor is needed on D3D12 or Vulkan) that is lit by compute
 // passes and composited into the scene colour once. WHAT lights it: the sun through the game's own cascade shadow atlas (lamp posts and trees
 // throw shafts), the street lamps of the game's per frame list, the cars' headlights (and their shadow maps), and the game's own fog colour.
 //
-// WHERE (the frame, as the sun shafts: shafts.h, AO-DESIGN.md 2.1): two points of the main view.
+// WHERE (the frame, as the sun shafts: shafts.h): two points of the main view.
 //   1. the mid-scene depth copy (phase 0x02000000 into 078B0000: shafts.h kTriggerDestination): the lamp cull and fused INJECT/INTEGRATE
 //      (hlsl/volumetrics_inject_cs.hlsl, volumetrics_cull_cs.hlsl) run here, after the car shadow map, the headlights' shadow replay and the
 //      ambient occlusion have recorded, so the beams see THIS frame's shadow atlas. The inputs of the frame are gathered by then: the sun's
@@ -265,7 +265,7 @@ class Volumetrics {
   uint32_t off_frames_ = 0;
   bool keep_cones_ = false;
   float test_flags_ = 0.0f;
-  bool stable_ = true;      // mcla_gpu_vol_stable: the VOL-STABLE rules (volumetrics_stable.h); false is the first version, for the A/B
+  bool stable_ = true;      // mcla_gpu_vol_stable enables stability filtering (volumetrics_stable.h). Disable it to compare with the earlier path.
   bool amortize_ = true;
   uint32_t view_ = 0;       // mcla_gpu_vol_view: 0 the picture, 1 the volume's light alone, 2 the same x8, 3 x32
 
@@ -332,7 +332,7 @@ class Volumetrics {
   double history_clock_ms_ = 0.0;  // the scene clock when the history's volume was made (the history's weight follows the time between)
   float motion_ = 0.0f;            // the camera's move, smoothed over about a tenth of a second (volumetrics_stable.h HistoryMotion)
   float last_weight_ = 0.0f;       // the history's weight of the last volume (the census)
-  uint32_t extrapolated_camera_ = 0;  // the volumes whose camera was the previous one moved on (VOL-STABLE-2; the census)
+  uint32_t extrapolated_camera_ = 0;  // the volumes whose camera was the previous one moved on (the census)
 
   // --- the GPU side ---
   Device* device_ = nullptr;
@@ -393,10 +393,10 @@ class Volumetrics {
   uint64_t volumes_ = 0;         // the frames that made the passes (the census: how many of them had the frame's own camera)
   uint64_t current_camera_ = 0;  // ... of which the vertex constants gave the frame's own camera, not the previous frame's
   float census_sun_[4] = {};     // the last usable light constants' direction TO the sun (x, y, z, in the game's world: heading = atan2(x, z)) and its elevation in degrees: the census says it,
-                                 // so that a scene's camera can be aimed at the sun (chain-volumetrics.ps1's dusk views)
+                                 // This lets a scene aim the camera at the sun.
   bool census_sun_valid_ = false;
   float census_sun_colour_[3] = {};  // the sun's colour of the frame (PS c39) as the first point read it, and the collector's fade (ShaderGlobals.z; sun_dir.w): the census says
-  float census_sun_fade_ = 0.0f;     // them, to calibrate the sun's gain against a dusk picture (VOL-LOOK-TUNE CHECK)
+  float census_sun_fade_ = 0.0f;     // them, to calibrate the sun's gain against the rendered result.
   // The look of the last frame (volumetrics_rules.h LookFor): the weights of the weathers and hours and the cell they came to, for the census.
   volumetrics::LookWeights look_weights_;
   volumetrics::VolLook look_;

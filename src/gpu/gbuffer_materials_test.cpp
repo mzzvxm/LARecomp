@@ -1,4 +1,4 @@
-// Check of the G-buffer's per-texture material table (gbuffer_materials.h, package GB-F2): the text format and its parser, the keys and their priority, what a row does to a draw's word,
+// Check of the G-buffer's per-texture material table (gbuffer_materials.h): the text format and its parser, the keys and their priority, what a row does to a draw's word,
 // the files' hot reload, the census lines and the shader names file. A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_gbuffer_materials_test     (src/gpu/CMakeLists.txt)
@@ -269,7 +269,7 @@ void ApplyChecks() {
   Check(gb::MaterialClassOf(word) == gb::SurfaceClass::kChrome && gb::MaterialRt3Smoothness(word) == 240 && gb::MaterialMetalByte(word) == 255 && gb::MaterialLitByte(word) == 255 &&
             gb::MaterialFlagsOf(word) == (gb::kMaterialFlagSsr | gb::kMaterialFlagVehicle | gb::kMaterialFlagAlphaCovered),
         "a full row");
-  // PBR-2: a row with a class and no metal= takes the class's metalness (chrome 1, glass 0), whatever the draw had; metal= beats it
+  // Material table: a row with a class and no metal= takes the class's metalness (chrome 1, glass 0), whatever the draw had; metal= beats it
   {
     const uint32_t shiny = gb::MaterialWordWithMetalByte(base, 255);
     gb::TextureRow to_glass;

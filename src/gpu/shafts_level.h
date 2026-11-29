@@ -5,7 +5,7 @@
 // The player's setting mcla_gpu_sun_shafts is how strong the shafts are, not how finely they are drawn:
 //   off        no shafts: the game's own picture
 //   light      the built-in strength x1
-//   default    x2 (the look the owner judged "great" on 2026-11-13; the setting's usual value)
+//   default    x2 (the usual value)
 //   strong     x3
 //   stronger   x4
 //   strongest  x5

@@ -40,7 +40,7 @@
 #include <sl.h>
 #include <sl_dlss.h>
 #if defined(LARECOMP_HAS_DLSS_RR)
-// DLSS Ray Reconstruction (perf/DLSS-RR.md): the plugin's options, optimal sizes and state.
+// DLSS Ray Reconstruction: the plugin's options, optimal sizes and state.
 #include <sl_dlss_d.h>
 #endif
 #if defined(LARECOMP_HAS_DLSS_G)
@@ -302,7 +302,7 @@ bool WantFrameGenerationPlugins(Backend backend, const std::string& gpu_name) {
   return backend == Backend::kD3D12 && dlss::NameLooksLikeFrameGeneration(gpu_name);
 }
 
-// --- Ray Reconstruction (perf/DLSS-RR.md; the rules are dlss_rr_rules.h) ---------------------------------------------------------------------
+// --- Ray Reconstruction (the rules are dlss_rr_rules.h) ---------------------------------------------------------------------
 
 // The debug cvar mcla_gpu_dlss_rr (restart, so a plain read is safe): auto leaves the choice to the DENOISER row.
 rr::DebugSwitch RrDebugSwitch() {
@@ -602,7 +602,7 @@ std::mutex g_fg_mutex;
 dlss::FrameGenerationFacts& g_fg_facts = larecomp::Leak<dlss::FrameGenerationFacts>();
 // The Ray Reconstruction facts (dlss::RayReconstructionFacts), the same way: written by the worker with Runtime::mu held, read under their own lock.
 std::mutex g_rr_mutex;
-dlss::RayReconstructionFacts& g_rr_facts = larecomp::Leak<dlss::RayReconstructionFacts>();  // never destroyed, like g_fg_facts (EXIT-HARD: a straggler thread may still read it at exit)
+dlss::RayReconstructionFacts& g_rr_facts = larecomp::Leak<dlss::RayReconstructionFacts>();  // never destroyed, like g_fg_facts (a straggler thread may still read it at exit)
 // The last refusal of a frame's guides that was logged (verdict and culprit packed), so that the log says each kind once. Render thread.
 std::atomic<uint32_t> g_rr_refusal_seen{0};
 std::atomic<bool> g_rr_tags_logged{false};        // the first Ray Reconstruction warm-up evaluation's tags were logged (EvaluateRr)
@@ -631,10 +631,10 @@ void PublishRrMeasured(uint64_t bytes, uint64_t pixels) {
 std::atomic<bool> g_building{false};
 // Vulkan: the interposer's vkGetInstanceProcAddr while Plume loads Vulkan through it (BeforeDevice
 // stored it, AbandonVulkanHook cleared it), null otherwise. Read by the render thread at every frame
-// boundary (DlssFrameGeneration::Poll and Publish), so never behind Runtime::mu: the worker holds that
-// for the whole 8 s a DLSS feature takes to make, and a read that waited for it stopped the game
-// there on Vulkan (run next7-vk-dlssg: the guest's present waited 8.35 s, the watchdog's "frame
-// stalled 5s", the render thread running again 41 ms after the feature was made).
+// boundary (DlssFrameGeneration::Poll and Publish). The atomic read avoids Runtime::mu, which the worker holds while
+// creating a DLSS feature. Waiting for that lock can stall Vulkan presentation.
+//
+//
 std::atomic<void*> g_vk_instance_proc_addr{nullptr};
 // The swap chain Plume presents on is Streamline's own proxy (frame generation made it through the
 // proxy factory): no wrapper of ours goes over it, and a chain made again is plain until frame
@@ -966,7 +966,7 @@ void FillStaticConstants(sl::Constants& consts) {
   consts.motionVectorsJittered = sl::Boolean::eFalse;  // the jitter is taken out of them
 }
 
-// --- Ray Reconstruction: options, support, sizes (perf/DLSS-RR.md) ------------------------------------------------------------------------------
+// --- Ray Reconstruction: options, support, sizes ------------------------------------------------------------------------------
 
 #if defined(LARECOMP_HAS_DLSS_RR)
 rr::Mode RrModeOf(UpscaleMode mode) {
@@ -1304,7 +1304,7 @@ struct DlssBackend::Impl {
   std::unique_ptr<WarmImages> next_images;
   std::shared_ptr<Context> next_ctx;
   std::vector<std::shared_ptr<Context>> doomed;  // to be freed by the worker
-  // The companion context (RR-3, Ray Reconstruction's): made by the same worker, in the background, beside `ctx` (which is never given up for it), with the guide images of its warm-up.
+  // The companion context (Ray Reconstruction's): made by the same worker, in the background, beside `ctx` (which is never given up for it), with the guide images of its warm-up.
   bool comp_want = false;
   BackendRequest comp_request;
   std::unique_ptr<WarmImages> comp_images;
@@ -1507,7 +1507,7 @@ void DlssBackend::Probe(Device& device, FrameRing& frames) {
   const std::string missing = MissingFiles(ExeDirectory());
   if (!missing.empty() || (runtime_off && runtime_files_problem)) {
     // The files cannot be used. An RTX card lists the row greyed as "needs setup"; no other
-    // card lists anything (owner, F4-DESIGN.md 13 and 14).
+    // card lists anything.
     const std::string why =
         !missing.empty() ? "these files are not next to the game's exe: " + missing : runtime_why;
     if (rtx_name) {
@@ -3686,10 +3686,10 @@ bool SwapChainUpgradePending() {
          g_swap_chain_again.load(std::memory_order_acquire);
 }
 
-// CHECK: not run. After an HDR switch on D3D12 with Streamline: sl.log says "Upgrading IDXGISwapChain
-// to use SL proxy" again and the game log "Streamline's swap chain wrapper is in" a second time,
-// no "presentCommon() was not observed", and no refcount warning at exit (the old wrapper was
-// released with its chain).
+//
+//
+//
+//
 void SwapChainRecreated() {
   // Before the first offer the pending flag does it all (Streamline is still starting, or the
   // first present will offer the chain that exists then). A proxy chain of Streamline's own
@@ -4098,10 +4098,10 @@ ReflexModeResult SetMode(bool on, bool boost, std::string* why) {
   Runtime& rt = Rt();
   std::unique_lock<std::mutex> lock;
   if (!LockForFrame(rt, lock)) {
-    // The worker has Streamline for a DLSS feature's creation (8 s on an RTX 5080). That is not
-    // Streamline saying no: the latency reducer must not count it as a refusal (three of them, a
-    // second apart, gave Reflex up for the session, and DLSS frame generation never had a marked
-    // frame: the D3D12 runs next6-dlssg-2x and -4x), it asks again soon.
+    // If the worker holds the lock while creating a DLSS feature, report a busy result so the latency reducer can retry.
+    // Counting contention as a refusal could disable Reflex for the session and leave DLSS frame generation without marked frames.
+    //
+    //
     return ReflexModeResult::kBusy;
   }
   if (!rt.initialized || rt.shut_down || !rt.api.reflex_set_options) {

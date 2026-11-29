@@ -1,21 +1,21 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- ONE light description and the frame's lights: THE FROZEN INTERFACE (perf/LIGHT-UNIFY.md section 2, package LU-1 = step U1)
+// MCLA GPU renderer -- ONE light description and the frame's lights: THE FROZEN INTERFACE
 // ===========================================================================
-// Replaces light_set.h (the GB-SPIKE interface, which is now a thin include of light_convert.h). Today the same lights are described in seven shapes (the headlight rig's
-// Headlight and its 672 byte block, VolLamp, the game's GameLamp, light_set.h's Light, local_shadow's Light and Group, the lamp-shadow block) and picked four times; every
-// consumer wrote its own adapter. This header is the one record they all read:
+// light_set.h includes the shared light types and conversions. Producers use different layouts, including the headlight rig's
+// Headlight and its 672-byte block, VolLamp, GameLamp, Light, the shadow group's light data and the lamp-shadow block.
+// This header defines the shared frame record:
 //
 //   Light        what ONE light is: where, which way, how wide, how much (the colour is already times the strength, the fade and the night factor), WHICH FALLOFF the numbers
 //                mean (the law), who made it, what it may be used for (the role mask), who it is (a stable 64 bit id), how it moves, where its shadow comes from (ShadowRef).
 //   LightFrame   what a frame has: up to kMaxLights lights, each role's ranking, the shadow views and the atlas, the cars' light state (CarLights), the GPU buffer's handles.
 //   GpuLight     the 64 byte twin of a Light the deferred light pass reads (four float4), one buffer a frame (GpuLightBuffer).
 //
-// The producer is the LightManager (light_manager.{h,cpp}, LU-2): the only writer. Consumers get `const LightFrame&`. Everything here is PLAIN DATA (no renderer, no guest, no
+// The producer is the LightManager (light_manager.{h,cpp}): the only writer. Consumers get `const LightFrame&`. Everything here is PLAIN DATA (no renderer, no guest, no
 // SDK), so a test or a mock fills a LightFrame the way volumetrics_types.h's VolInputs is filled.
 //
 // WHAT IS NOT HERE: the laws (the falloff each `law` names, light_laws.h and its HLSL twin hlsl/light_laws.hlsli), the ids (light_id.h), and the conversions from the
-// producers that exist today (light_convert.h). The picker, the budgets and the shadow atlas are LU-3 and LU-5.
+// producers (light_convert.h). The selection rules are in light_pick.h, the budgets in light_budget.h and the atlas in shadow_atlas.h.
 //
 // UNITS AND CONVENTIONS (the volume's, the rig's and light_set.h's, now stated once)
 //   world        the game's: y up, metres; positions and directions are world space; `dir` is a unit vector (the way the light points).
@@ -24,7 +24,7 @@
 //   the cone     `cos_outer` the cosine of the outer half angle (the term is 0 beyond it), `cos_inner` of the inner one (full inside), smooth between; cos_outer <= -0.999
 //                is a POINT light (no cone; kind kPoint).
 //   range        the reach in metres: the term is 0 at and beyond it (a lamp's is where the game's term is 1 per cent: sqrt(100 I), kept between 8 and 120 m).
-//   time         a light's fades run on the scene clock in seconds (LU-3); `state` and the three weights below say where they are.
+//   time         a light's fades run on the scene clock in seconds; `state` and the three weights below say where they are.
 //   slots        a light keeps its index in LightFrame::lights while it lives ("slot-stable").
 // ===========================================================================
 
@@ -48,17 +48,17 @@ enum class LightKind : uint8_t { kSpot = 0, kPoint = 1 };
 enum class LightSource : uint8_t {
   kHeadlight = 0,  // a car's headlight (headlight_rig.h)
   kLamp = 1,       // a street lamp or a window the game does not draw as a light volume (the game's lamp list)
-  kNeon = 2,       // a car's underglow (GB-NEON: neon_light.h; the game has no light data for its neon SIGNS, only for the cars' own)
+  kNeon = 2,       // a car's underglow (neon_light.h; the game has no light data for its neon SIGNS, only for the cars' own)
   kPolice = 3,
   kMod = 4,        // lights.bin of a mod (mod_lights.cpp)
   kOther = 5,
 };
 
-// Which falloff the numbers mean (light_laws.h; the three the game and the renderer have today, perf/LIGHT-UNIFY.md 1.3):
+// Which falloff the numbers mean (light_laws.h; the three the game and the renderer have today):
 //   kHeadlight  the lit shaders' headlight term, calibrated by eye: kPeak 2.0 x 1/(1+(d/D)^2) x (1-(d/range)^2)^2 x cone x surface wrap x low beam cut x near fade; law_a = D.
 //   kGameLamp   the game's own lamp (PSMultiLight): colour x min(1/I, 1/d^2) x cone x N.L; law_a = I (the plateau's radius squared).
 //   kOmni       the game's lamp without a cone (police, a point lamp): the same distance law and N.L; law_a = the plateau's radius squared.
-//   kNeon       the cars' underglow (GB-NEON-TUNE): colour x w(d)^2 / (d^2 + near^2) x a wrap of N.L, w = saturate(1 - (d / range)^4): a smooth window that is 0 AND flat at `range`, so
+//   kNeon       the cars' underglow: colour x w(d)^2 / (d^2 + near^2) x a wrap of N.L, w = saturate(1 - (d / range)^4): a smooth window that is 0 AND flat at `range`, so
 //               the reach test, the light's bounds and the culling are one radius and there is no edge there; law_a = the near radius squared (the volume's lamp law, with a wrap).
 enum class LightLaw : uint8_t { kHeadlight = 0, kGameLamp = 1, kOmni = 2, kNeon = 3 };
 

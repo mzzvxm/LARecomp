@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- DLSS Ray Reconstruction's guide pass (perf/DLSS-RR.md, package RR-2)
+// MCLA GPU renderer -- DLSS Ray Reconstruction's guide pass
 // ===========================================================================
 // Ray Reconstruction reads, next to the noisy colour, the depth and the motion vectors, five guide images at the render size that the frame has to make: the diffuse albedo, the specular albedo,
 // the normals with the roughness, the specular hit distance and (optional) a responsivity mask. This class makes them with ONE compute pass at the anchor (the game's motion blur draw, where the
@@ -15,9 +15,9 @@
 // says why once (rr::FrameGate), and that frame is Super Resolution's.
 //
 // WHAT IT HANDS OVER. guides() is the TemporalGuides the frame's evaluate path tags (temporal_backend.h), ready() says that this frame's images were made. TemporalSystem::RecordRrGuides passes both to
-// TemporalSystem::NoteRrGuides right after Record (RR-3): the frame's dispatch is Ray Reconstruction's only with them (and the plan, and the RR context: dlss_rr_rules.h ChooseDispatch), the next frame's
+// TemporalSystem::NoteRrGuides right after Record: the frame's dispatch is Ray Reconstruction's only with them (and the plan, and the RR context: dlss_rr_rules.h ChooseDispatch), the next frame's
 // plan reads that they were there. The hit distance image is written by this pass (0 on a surface,
-// 65504 in the sky) and takes up to two writers' images through Inputs::hit (RR-4: the screen-space reflections' and the cars' ray traced ones, each drawing its distances into an R16F image of its
+// 65504 in the sky) and takes up to two writers' images through Inputs::hit (the screen-space reflections' and the cars' ray traced ones, each drawing its distances into an R16F image of its
 // own at the render size, written in the frame's trigger and handed over by TemporalSystem::NoteRrHit; the larger distance stays where both hold one).
 //
 // THE DEBUG VIEW (mcla_gpu_dlss_rr_view 1..6): after the upscaler has written its output, RecordView draws one guide over it (hlsl/rr_guides_view_cs.hlsl); the game's tone map and UI are drawn over
@@ -26,10 +26,10 @@
 // MEMORY: five images at the render size, 28 bytes a pixel (rr_guides_rules.h): 58 MB at 1920x1080, 232 MB at 3840x2160 (DLAA at 4K), made by the first pass, kept while the pass is wanted and for
 // kReleaseAfter frames after it stops being wanted (a quick switch back finds them), counted in TemporalSystem::HeldBytes.
 //
-// CHECK (nothing here was run): the planes' state at the anchor (SHADER_READ since the publish; a COMPUTE-stage barrier is recorded before the read, as RecordUpscale does for the depth), the storage
-// image formats R16F on both backends (Vulkan: shaderStorageImageExtendedFormats, which every RTX card reports and Plume enables with the rest of what the device supports; the first image that cannot
-// be made is logged by EnsureImage and the pass makes no guides, RR stays off; if it ever mattered the hit distance and the responsivity would become RGBA16F), the UAV barrier between the upscaler's write and the view's read-modify-write of its output, MSAA above 1 (the shader's variant for planes of the host's MSAA
-// level; the upscalers hold the host MSAA at 1 except with the debug lever mcla_gpu_msaa_with_upscaler).
+//
+//
+//
+//
 //
 // Threading: render thread only, after Initialize.
 // ===========================================================================
@@ -63,11 +63,11 @@ class RrGuides {
     const HostImage* depth = nullptr;          // the kept depth: R32_FLOAT, render size, 1 near / 0 far, SHADER_READ
     const HostImage* mask = nullptr;           // the upscaler's reactive mask (R8_UNORM, R16_FLOAT on Vulkan; render size), or null
     const HostImage* transparency = nullptr;   // the transparency and composition mask, or null
-    // RR-4: the hit distance writers' images of THIS frame (null: none): R16_FLOAT at the render size, the distance in x (0: nothing traced there), in SHADER_READ. [0] the screen-space reflections'
+    // The hit distance writers' images of THIS frame (null: none): R16_FLOAT at the render size, the distance in x (0: nothing traced there), in SHADER_READ. [0] the screen-space reflections'
     // (ssr.h), [1] the cars' ray traced reflections' (car_rt_refl.h). A writer's image that is not the render size, or has no texture or slot, is left out (the other still counts).
     const HostImage* hit[2] = {nullptr, nullptr};
-    // CITY-RT G6: the bounce light's per-pixel pass's hit distance image of THIS frame (null: none): RG16F at the PASS's size (the occlusion's traced size over its divisor: not the render size), the distance
-    // in x (0: nothing traced there), in the read state. The shader takes it as the LAST choice of the hit distance, where neither reflection effect wrote one, at the texel under the pixel
+    // The per-pixel bounce light pass supplies an RG16F hit distance image at its trace size (the occlusion size divided by its trace divisor). The distance
+    // is in x (0: no ray traced), and the image must be readable. The shader uses it only where neither reflection effect supplied hit distance, at the texel under the pixel
     // (rr_guides_rules.h BounceTexel). An image with no texture or slot, another format or no size is left out.
     const HostImage* bounce_hit = nullptr;
     // The camera of the frame's anchor: its axes in the world and the projection's numbers (temporal::Camera).
@@ -173,8 +173,8 @@ class RrGuides {
   std::array<bool, 8> refused_logged_{};
   uint32_t image_for_[2] = {};
   uint64_t passes_run_ = 0;
-  uint64_t hits_used_ = 0;   // hit distance images of the reflection effects the pass read (RR-4), summed over the frames
-  uint64_t bounce_hits_used_ = 0;   // ... and the bounce light's (CITY-RT G6)
+  uint64_t hits_used_ = 0;   // hit distance images of the reflection effects the pass read, summed over the frames
+  uint64_t bounce_hits_used_ = 0;   // counts frames where the guides use the bounce light's hit distance
   uint64_t views_run_ = 0;
   uint64_t not_ready_ = 0;   // frames the pass was wanted and the pipeline was still being made
   uint64_t refused_ = 0;     // frames the pass was wanted and the frame could not have guides

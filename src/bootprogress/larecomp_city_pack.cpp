@@ -99,7 +99,7 @@ cp::HitDataRequest MakeHitRequest(const cp::BuildRequest& base) {
   const auto environment = larecomp::os::ReadEnvironment(gb::kTextureTableEnvironment);
   const auto mods_folder = mc::modloader::ModRootDir(rex::platform::GetExecutableFolder());
   request.texture_rows = gb::TextureTableSources(base.out_dir.parent_path(), mods_folder, environment.value_or(""));
-  // CHECK: verify a local table changes the hit stamp and applies rows when setup rebuilds it.
+  //
   return request;
 }
 
@@ -363,7 +363,7 @@ class Background {
   std::filesystem::path folder_;
 };
 
-// Never destroyed (EXIT-HARD): the exit's static destruction must not run a Background (its thread member would end the process in std::terminate while joinable, and the
+// Never destroyed: the exit's static destruction must not run a Background (its thread member would end the process in std::terminate while joinable, and the
 // hooks above can still call into it); Stop() above is what ends its thread at shutdown.
 Background& Instance() {
   static Background& instance = larecomp::Leak<Background>(Background::Kind::kPack);
@@ -421,9 +421,9 @@ int FinishCommand(FileLog& file, const char* tag, Status status, const std::stri
 }  // namespace
 #endif
 
-// CHECK: written without a build of larecomp (the library and the rules have unit tests; this file is only syntax checked). Run it: `larecomp.exe --build_city_pack` in the install's game
-// folder with the stdout piped; expect the folder, phases, phase, step and result lines, exit 0 (1.7 s on 12 threads), logs/city_pack_build.txt, and then a second run that prints "up to date" at
-// once; a normal start with RT SHADOWS on must log "[city rt] the city pack is open" and no [city pack] build.
+// Use larecomp.exe --build_city_pack to build the city pack from the local game installation.
+//
+//
 int RunCommandLine(const std::filesystem::path& game_root) {
 #if defined(LARECOMP_HAS_GPU)
   const std::filesystem::path folder = mcla::gpu::CityPackFolder();

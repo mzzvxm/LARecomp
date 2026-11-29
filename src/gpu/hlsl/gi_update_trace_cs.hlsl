@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe update's trace pass (gi_update.h, CITY-RT M3 package G2; the rules and the reasons are gi_update_rules.h's comment, the shared maths gi_update_common.hlsli).
+// Probe update trace shader. See gi_update.h for the host and gi_update_common.hlsli for the shared math.
 //
 // One thread a ray of a probe the scheduler chose (64 rays a probe: a group of 64 threads is one probe; 32 rays a probe: two probes). The probe's rays are a spherical Fibonacci set turned by a random
 // rotation that is new every update. A ray goes from the probe through the top level (the city only: mask 0x80, cars are not occluders of the field's rays, they RECEIVE its light), and its closest hit
@@ -78,7 +78,7 @@ float3 GiuFeedback(float3 viewPoint, float3 viewNormal)
 #define RT_HIT_TLAS gCarRtTlas
 #define CITY_HIT_FEEDBACK(P, N) GiuFeedback((P), (N))
 #define CITY_HIT_LAMP_LOAD(i) CityHitLampFromRows(RtLampRow(g_world, g_lampIndex[(i)], 0u), RtLampRow(g_world, g_lampIndex[(i)], 1u), RtLampRow(g_world, g_lampIndex[(i)], 2u))
-// GI-BOUNCE-RT: the cars' lamps (neon, headlights, tail lamps ...) that light a hit: the STATIC emitters only, the first emitterStatic of the world frame's list. The probes are fixed to the world and blend 33 updates, so a
+// ray-traced bounce light: the cars' lamps (neon, headlights, tail lamps ...) that light a hit: the STATIC emitters only, the first emitterStatic of the world frame's list. The probes are fixed to the world and blend 33 updates, so a
 // light that moves at the speed of a car would leave a smear of its colour along its path; the per-pixel pass (no history to speak of) and the reflections take the moving ones too.
 #define CITY_HIT_EMITTER_COUNT (g_world.emitterStatic)
 #define CITY_HIT_EMITTER_RADIANCE(i, P, N) RtEmitterRadiance(g_world, (i), (P), (N))

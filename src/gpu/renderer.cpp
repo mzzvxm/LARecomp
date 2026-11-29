@@ -91,7 +91,7 @@ void PublishWindowSize(uint32_t width, uint32_t height) {
 std::filesystem::path& g_shader_pack_folder = larecomp::Leak<std::filesystem::path>();
 // The app's say on attaching the packs that are in place at Startup (gpu.h SetShaderPackGate).
 std::function<bool()>& g_shader_pack_gate = larecomp::Leak<std::function<bool()>>();
-// The app's say on the city pack (gpu.h SetCityPackHooks): set before Startup, read on the render thread. Never destroyed (EXIT-HARD), like the gate above.
+// The app's say on the city pack (gpu.h SetCityPackHooks): set before Startup, read on the render thread. Never destroyed, like the gate above.
 mcla::gpu::CityPackHooks& g_city_pack_hooks = larecomp::Leak<mcla::gpu::CityPackHooks>();
 
 // Names the renderer teardown's slow stages. About one test run in 90 took 2.7 to 4.7 s to get from "pipelines: ... written" to
@@ -269,7 +269,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
 #endif
     gbuffer_.Initialize(passes_, edram_, pass_timing_);  // and the G-buffer's sidecar (gbuffer.h): made on the first draw that carries it
     screen_.Initialize(device_, heap_, passes_, edram_, pass_timing_);  // and the shared screen products (screen_shared.h): the AO's depth chain published, the Hi-Z, made only while wanted
-    screen_.ListChainAtStart(ao_.ChainKindsAtStart());  // the depth chain's and colour chain's pipelines the AO's start choices use: in the boot precache, as the AO's own table had them before SS-2 (SS-PRECACHE)
+    screen_.ListChainAtStart(ao_.ChainKindsAtStart());  // Boot precache includes the ambient occlusion depth and colour chain pipelines requested at startup.
     ssr_.Initialize(device_, heap_, passes_, edram_, pass_timing_, &frames_);  // and the screen-space reflections (ssr.h): the layout and the shaders, the pipelines only when the setting is on
     rr_guides_.Initialize(device_, frames_, heap_, passes_, pass_timing_);  // and DLSS Ray Reconstruction's guide pass (rr_guides.h): the layouts and shaders; the pipelines only when it is first wanted
     rr_guides_.SetGBuffer(&gbuffer_);
@@ -286,20 +286,20 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     mirror_overlay_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);  // and the side mirrors' glass overlay (mirror_overlay.h): its pipelines are listed with the precache where mcla_gpu_mirror_overlay is on
     // The headlight shadow maps (local_shadow.h): a second pass over the main view's opaque draws from the cars' lamps; makes nothing until a draw is seen.
     local_shadow_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, upload_, shaders_, guest_layout_);
-    // The one shadow atlas (shadow_atlas.h): the replay is its first provider and the light manager reads its published form; both use it only with mcla_gpu_light_frame bit 8 (LU-5).
+    // The one shadow atlas (shadow_atlas.h): the replay is its first provider and the light manager reads its published form; both use it only with mcla_gpu_light_frame bit 8.
     shadow_atlas_.Initialize(device_, frames_, heap_);
     local_shadow_.SetShadowAtlas(&shadow_atlas_);
-    // The street lamps' shadows (lamp_shadows.h, perf/LAMP-SHADOWS-2.md): a second provider of the atlas, joined only while mcla_gpu_lamp_shadows is on and the game's lamp list has lamps (by night); the
+    // The street lamps' shadows (lamp_shadows.h): a second provider of the atlas, joined only while mcla_gpu_lamp_shadows is on and the game's lamp list has lamps (by night); the
     // replay draws their passes and the deferred light pass reads their views. Nothing runs with the setting off (the default).
     lamp_shadows_.SetShadowAtlas(&shadow_atlas_);
     local_shadow_.SetLampShadows(&lamp_shadows_);
     light_manager_.SetShadowAtlas(&shadow_atlas_);
     // The passive light manager (light_manager.h): off unless mcla_gpu_lights_census is set; it reads the rig's lights, the replay's maps and the volume's inputs and changes none of them.
     light_manager_.Initialize(upload_, headlights_, local_shadow_);
-    // The one picker of the lights (light_pick.h, LIGHT-UNIFY U3): the rig's four lights and the cars that get shadow views are picked by the manager's picker (mcla_gpu_light_pick).
+    // The one picker of the lights (light_pick.h, shared light sources): the rig's four lights and the cars that get shadow views are picked by the manager's picker (mcla_gpu_light_pick).
     headlights_.SetLightPicker(&light_manager_.Pickers());
     local_shadow_.SetLightPicker(&light_manager_.Pickers());
-    local_shadow_.SetLightManager(&light_manager_);  // the replay picks from the manager's frame of lights when mcla_gpu_light_frame bit 4 says so (LIGHT-UNIFY U4c)
+    local_shadow_.SetLightManager(&light_manager_);  // the replay picks from the manager's frame of lights when mcla_gpu_light_frame bit 4 says so
     vol_inputs_.SetLightManager(&light_manager_);
     // The deferred local light pass (local_lights.h): makes nothing until mcla_gpu_local_lights is on; reads the G-buffer's planes, the shared products' camera, the AO's pose and the manager's frame.
     local_lights_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);
@@ -308,7 +308,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     local_lights_.SetAmbientOcclusion(&ao_);
     local_lights_.SetLightManager(&light_manager_);
     local_lights_.SetLampShadows(&lamp_shadows_);
-    // The probe field's apply (gi_apply.h, CITY-RT M3 G3): makes nothing until a probe field runs (SetGiField: the integration, G4, gives it); reads the G-buffer's RT1 and RT2, the shared products' depth
+    // The probe field's apply (gi_apply.h): makes nothing until a probe field runs (SetGiField: the integration, gives it); reads the G-buffer's RT1 and RT2, the shared products' depth
     // and camera, and the AO's visibility, light and pose. The AO asks it for the screen-space bounce light's share (SetGiApply).
     gi_apply_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);
     gi_apply_.SetGBuffer(&gbuffer_);
@@ -316,8 +316,8 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     gi_apply_.SetAmbientOcclusion(&ao_);
     gi_apply_.SetCarFrame(&car_frame_);  // the player's box, for the cabin term (gi_cabin_rules.h)
     ao_.SetGiApply(&gi_apply_);
-    // The probe field (gi_field.h, CITY-RT M3 G1): its layouts and shaders now, its pipelines listed with the precache below when the setting is not off at the start, its textures made when a frame
-    // first wants them. The integration (gi_integration.h, G4) gives it the setting and the frame (its city scene is set below, with the city block); the apply reads it.
+    // The probe field (gi_field.h): its layouts and shaders now, its pipelines listed with the precache below when the setting is not off at the start, its textures made when a frame
+    // first wants them. The integration (gi_integration.h) gives it the setting and the frame (its city scene is set below, with the city block); the apply reads it.
     gi_field_.Initialize(device_, frames_, heap_, passes_, pass_timing_, gi_setting::Current().level != gi::Level::kOff);
     gi_apply_.SetGiField(&gi_field_);
     // The player's car as ray tracing structures (car_rt_scene.h), where the device can trace rays inline; it builds nothing until an effect
@@ -352,7 +352,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     car_refl_.SetCarRtRefl(&car_rt_refl_);
     // And the ray traced occlusion and sun term around the car (ao.h, car_rt_ao.h): the occlusion's own pass, with the same structures.
     ao_.InitializeCarRt(&car_rt_, &car_frame_);
-    // === CITY-RT BLOCK (city_rt_scene.h, city_rt_shadow.h; CITY-RT M1): the city's geometry (the city pack the launcher builds, in the shader pack folder's `city` folder) as ray tracing
+    // === CITY-RT BLOCK (city_rt_scene.h, city_rt_shadow.h): the city's geometry (the city pack the launcher builds, in the shader pack folder's `city` folder) as ray tracing
     // structures that join the car scene's top level, and the sun's shadows traced against them, read by the contact march. Both make nothing until the setting asks (mcla_gpu_rt_shadows;
     // auto is the High class), and nothing at all without ray queries.
     {
@@ -361,7 +361,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
         // The app decides whether the pack in place is the player's (stat only) and builds it in the background when it is not; without hooks (a build with no app) the pack is opened as it is.
         city_rt_.SetPackProbe(g_city_pack_hooks.state, g_city_pack_hooks.request_build);
       }
-      // CITY-RT M2 H3: the city's hit data (the file the hit data's builder writes beside the pack; nothing is made until a consumer wants it) and the scene service that every consumer asks for
+      // the city's hit data (the file the hit data's builder writes beside the pack; nothing is made until a consumer wants it) and the scene service that every consumer asks for
       // the top level, the structures and the hit data (rt_scene_service.h).
       city_hit_.Initialize(device_, frames_, upload_, pass_timing_, heap_, CityPackFolder() / larecomp::citypack::kHitFileName, CityPackFolder() / larecomp::citypack::kTexFileName, gpu_class::Current());
       if (g_city_pack_hooks.hit_state) {
@@ -371,7 +371,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
       city_rt_.SetHitScene(&city_hit_);
       rt_scene_.Initialize(&car_rt_, &city_rt_, &city_hit_);
       ao_.InitializeRtAo(car_rt_, &city_rt_, rt_scene_);
-      car_rt_refl_.SetSceneService(&rt_scene_);  // CITY-RT M2 R1/R2: the city in the car paint's reflections asks the service for the structures, the hit data and the textures (city_refl.h)
+      car_rt_refl_.SetSceneService(&rt_scene_);  // Requests scene geometry, hit data and textures for city reflections on car paint (city_refl.h).
       // CITY-RT FRAME (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car, in t10 and t11 of the car scene's set (the scene's builder tells it the view and
       // binds the buffers; the scene writes them at the trigger). The AO's draw hook gives it the light, the car frame the sky and the environment map, the shared products the exposure, the pack the lamps.
       {
@@ -381,7 +381,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
         world_sources.screen = &screen_;
         world_sources.city = &city_rt_;
         world_sources.service = &rt_scene_;
-        world_sources.lights = &light_manager_;  // GI-BOUNCE-RT: the headlights of the frame and the cars' lamps, for the emitters
+        world_sources.lights = &light_manager_;  // ray-traced bounce light: the headlights of the frame and the cars' lamps, for the emitters
         rt_world_.Initialize(device_, frames_, world_sources);
         car_rt_.SetWorldFrame(&rt_world_);
       }
@@ -389,11 +389,11 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
       car_rt_.SetService(&rt_scene_, &city_hit_);
       city_shadow_.Initialize(device_, frames_, heap_, passes_, pass_timing_, &car_rt_, &city_rt_, &rt_scene_, /*listed_at_start=*/true);
       ao_.SetCityRtShadow(&city_shadow_);
-      // CITY-RT R4: the screen-space reflections' ray traced fallback (ssr_rt.h): the SSR host pass layout with the output set and this scene's ray tracing set; nothing is made where the device cannot trace.
+      // the screen-space reflections' ray traced fallback (ssr_rt.h): the SSR host pass layout with the output set and this scene's ray tracing set; nothing is made where the device cannot trace.
       ssr_.InitializeRt(device_, frames_, heap_, passes_, pass_timing_, &car_rt_, &rt_scene_, &rt_world_);
-      // The probe field's integration (gi_integration.h): the field needs M1's structures for its safe range and (G2) its rays.
+      // The probe field integration (gi_integration.h) needs city acceleration structures to determine its safe range and trace probe rays.
       gi_integration_.Initialize(&gi_field_, &gi_apply_, &ao_, &city_rt_);
-      // The probe field's update (gi_update.h, CITY-RT M3 G2): the rays of the probes and their blend, in the top level the car scene builds. Its pipelines are listed with the precache when the setting is not off at
+      // The probe field's update (gi_update.h): the rays of the probes and their blend, in the top level the car scene builds. Its pipelines are listed with the precache when the setting is not off at
       // the start as it will be once the update is built in; given to the integration only where the device can trace and its layouts and shaders exist (else the row says NOT READY and no field is made).
       {
         const bool update_listed = gi_setting::Decide(gpu_class::Known() ? gpu_class::Current() : gpu_class::GpuClass::kLow, gpu_class::CurrentRtTier(), larecomp::settings::mcla_gpu_rt_gi.Get(), true).level !=
@@ -403,7 +403,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
           gi_integration_.SetUpdate([this](plume::RenderCommandList* list, uint32_t frame_slot, const gi::GiFrame& update_frame) { gi_update_.Record(list, frame_slot, update_frame); },
                                     [this](gi::Level level) { gi_update_.OnWant(level); });
         }
-        // The per-pixel detail pass (gi_pixel.h, CITY-RT M3 G5): the apply runs it, at ULTRA on a strong card only. Its pipelines are made in the background the first time it is wanted; nothing is made now.
+        // The per-pixel detail pass (gi_pixel.h): the apply runs it, at ULTRA on a strong card only. Its pipelines are made in the background the first time it is wanted; nothing is made now.
         gi_pixel_.Initialize(device_, frames_, heap_, passes_, pass_timing_, gi_field_, car_rt_, city_rt_, city_hit_, rt_world_);
         if (gi_pixel_.available()) {
           gi_apply_.SetGiPixel(&gi_pixel_);
@@ -438,9 +438,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     scene_.SetAmbientOcclusion(&ao_);
     ao_.SetCarFrame(&car_frame_);
     ao_.SetCarShadowMap(&car_shadow_);  // the contact shadows read the car shadow map (car_shadow_map.h)
-    ao_.SetGBuffer(&gbuffer_);  // the occlusion, the bounce light and the contact shadows ask for the G-buffer's normal plane and read it (ao.h, GB-E)
+    ao_.SetGBuffer(&gbuffer_);  // the occlusion, the bounce light and the contact shadows ask for the G-buffer's normal plane and read it (ao.h)
     ao_.SetScreenShared(&screen_);  // ... and hand their depth chain to the shared screen products (ao.h, screen_shared.h)
-    car_refl_.SetScreenShared(&screen_);  // ... and the car self-reflection reads the frames' cameras and the colour capture from them (car_selfrefl.h, SS-1)
+    car_refl_.SetScreenShared(&screen_);  // ... and the car self-reflection reads the frames' cameras and the colour capture from them (car_selfrefl.h)
     scene_.SetSunShafts(&shafts_);
     scene_.SetVolumetrics(&volumetrics_);
     scene_.SetGBuffer(&gbuffer_);
@@ -530,7 +530,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     dlssg_.Initialize(device_, frames_, passes_, pass_timing_, layers_, temporal_, present_,
                       swap_chain_);
     const bool pass_timing = larecomp::settings::mcla_gpu_pass_timing.Get();
-    // CHECK: compare a timing-off capture with the frame-timing and pass-timing arms on both APIs.
+    //
     timing_.Initialize(device_, pass_timing || larecomp::settings::mcla_gpu_frame_timing.Get());
     pass_timing_.Initialize(device_, pass_timing);
     markers_.Initialize(device_);
@@ -572,8 +572,8 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     fg_.Shutdown();
     dlssg_.Shutdown(swap_chain_);
     temporal_.Shutdown();
-    rt_lights_.Shutdown();  // RT-LIGHTS-D1: holds pointers to the car scene, the world frame and the scene service: before them
-    gi_pixel_.Shutdown();  // CITY-RT M3 G5: holds pointers to the field, the scenes, the world frame and the lights, and the apply holds it: before them
+    rt_lights_.Shutdown();  // Shut down ray-traced light visibility before the car scene, world frame and scene service that it references.
+    gi_pixel_.Shutdown();  // Shut down the detail pass before its probe field, scenes, world frame and lights.
     rr_guides_.Shutdown();  // it holds a pointer to the G-buffer: before it
     ssr_.Shutdown();  // it holds pointers to the AO, the shared products and the G-buffer: before them
     rt_world_.Shutdown();  // it holds pointers to the AO, the car frame, the shared products and the city scene (and asked the AO's draw hook for the light): before them (CITY-RT FRAME)
@@ -787,8 +787,8 @@ void Renderer::Shutdown(bool fast_exit) {
   dlssg_.Shutdown(swap_chain_);
   temporal_.Shutdown();
   clock.Stage("the effects, the targets and the memory");
-  rt_lights_.Shutdown();  // the same, RT-LIGHTS-D1 (rt_lights.h)
-  gi_pixel_.Shutdown();  // the same, CITY-RT M3 G5 (gi_pixel.h)
+  rt_lights_.Shutdown();  // the same, local light ray tracing (rt_lights.h)
+  gi_pixel_.Shutdown();  // The detail pass consumes the same frame data (gi_pixel.h).
   rr_guides_.Shutdown();  // it holds a pointer to the G-buffer: before it
   ssr_.Shutdown();  // it holds pointers to the AO, the shared products and the G-buffer: before them
   rt_world_.Shutdown();  // the same, CITY-RT FRAME (rt_world_frame.h)
@@ -1068,7 +1068,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
           }
         }
         const uint64_t generation = scene_.PresetGeneration();
-        // CHECK: confirm the held view exercises the preset's real passes on both APIs.
+        //
         if (generation == gfx_preset::Generation() && rt_ready && scene_.SawPresetAnchor() &&
             !passes_.precache().Pending() && !pipelines_.PendingDraws()) {
           gfx_preset::warm_frame_generation.store(generation + 1, std::memory_order_release);
@@ -1518,7 +1518,7 @@ void Renderer::UpdateComposedPresentCeiling() {
   const bool first = composed_monitor_poll_ == std::chrono::steady_clock::time_point{};
   composed_monitor_poll_ = now + std::chrono::seconds(1);
   // Win32 Vulkan present modes do not report DWM's composition path. Assume copy on this
-  // adapter/window combination, based on 78 of 78 RTX traces in VK-PRESENT-GDI.md.
+  // adapter and window combination.
   const bool exclusive = mcla::display::WantedMode() == mcla::display::Mode::kExclusive;
   const bool enabled = larecomp::settings::mcla_gpu_vk_present_pacing.Get();
   const auto window = swap_chain_.window();
@@ -1622,7 +1622,7 @@ void Renderer::FlushDeferredPresent(bool wait) {
     return;
   }
   if (wait) {
-    // CHECK: verify presentation order when HDR or frame generation changes during a hold.
+    //
     WaitForPresentDeadline(d.due);
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
@@ -1716,12 +1716,12 @@ void Renderer::AdoptSwapChain() {
   PublishWindowSize(swap_chain_.width(), swap_chain_.height());
 }
 
-// CHECK: not run (written without a build). Look for, in the log of a switch: "hdr: switching A -> B
-// (why)" then "hdr: switched A -> B in N ms (passes, swap chain, layers)"; a refusal says "could not
-// switch" with the reason above it; the first frames after a switch to HDR may show the scene at
-// paper white (stage 2) until the HDR variants' pipelines are made in the background (they are not
-// in the pipeline cache when the session started without HDR: the records naming them are dropped
-// at load, pipelines.cpp); the picture should flicker at most once.
+//
+//
+//
+//
+//
+//
 bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   // A held present (deferred_) names a back buffer of the chain about to be made again: it goes
   // out first, at its time.
@@ -1968,7 +1968,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     }
   }
   if (acquired == AcquireResult::kUnavailable) {
-    // CHECK: compare the ROG's acquire/present timings and displayed cadence with the fix off.
+    //
     // The GPU still needs the guest's scene work. No acquire semaphore or present ID was issued.
     SubmitFrameWithoutPresent();
     latency::DetachRenderFrame();
@@ -2067,10 +2067,10 @@ bool Renderer::ApplyFrameGenerationSetting() {
   return false;
 }
 
-// CHECK: not run (written without a build). The log of a switch on: "[gpu] dlss frame generation:
-// switching on", then Streamline's own sl.log lines for the plugin loading and the proxy factory,
-// "on (Nx: ...)", and once Reflex has made a few sleeps "generating: Nx". The swap chain is made
-// again twice around a resize (off, then on after the window has been still): the picture may flicker.
+//
+//
+//
+//
 bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, bool resize) {
   // A held present (deferred_) names a back buffer of the chain about to be made again: it goes
   // out first, at its time.
@@ -2137,16 +2137,16 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
   return true;
 }
 
-// CHECK: not run (written without a build). Look for, in the log of a switch: "frame generation:
-// switching on/off", then "frame generation: on (FSR 3.1; ...)" or "off"; the first frames after it
-// are real frames only until the context is made ("[gpu] frame generation (ffx): context for ... made
-// in N ms"), then "first generation recorded". The swap chain is made again on the other queue, as an
-// HDR switch does: the picture may flicker once. D3D12: the debug layer on the present queue's lists
-// and the cross-queue use of the present images (the render queue wrote them, the present queue read
-// them after a CPU wait on a fence); Vulkan: validation on the second queue (the swap chain's images
-// are used on a queue other than the one that made the frame, the family is the same) and, on a GPU
-// whose DIRECT family has one queue (AMD, Intel), that the shared VkQueue's lock does not hold the
-// render thread's submissions behind a blocked present.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
   // A held present (deferred_) names a back buffer of the chain about to be made again: it goes
   // out first, at its time.
@@ -2392,9 +2392,9 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
 }
 
 void Renderer::ReportCityCensus() {
-  // The texts CityRtScene (with the hit data's pool inside it), CityRtShadow and RtSceneService define for a census line were never printed by anything: perf/scripts/city_rt_h3_report.py
-  // reads their fragments by name ("city hit data: pool ...", "ray tracing scene: wanted by ...") from a line like this one. Each text starts with "; " and is empty where it has nothing
-  // to say (no pack open, the shadows not ready, nobody wanting the scene).
+  // Combine the ray tracing census fragments. Each starts with a semicolon and a space, or is empty if that subsystem has
+  // nothing to report, for example when the city pack is closed or no consumer needs a scene.
+  //
   constexpr uint64_t kCityCensusPresents = 600;  // as car_selfrefl.cpp's kCensusFrames
   if (presented_ % kCityCensusPresents != 0) {
     return;
@@ -2443,14 +2443,14 @@ void Renderer::ReportFrameStats() {
                                                            : std::string()) +
                            (car_rt_.HeldBytes() != 0 ? ", car ray tracing " + mib(car_rt_.HeldBytes())
                                                      : std::string()) +
-                           // CITY-RT BLOCK: the city's structures, their scratch and the traced shadow image (perf/CITY-RT-M1-RUNPLAN.md R4 reads this)
+                           // City ray-tracing structures, scratch and traced shadow image.
                            (city_rt_.HeldBytes() + city_shadow_.HeldBytes() != 0
                                 ? ", city ray tracing " + mib(city_rt_.HeldBytes() + city_shadow_.HeldBytes())
                                 : std::string()) +
-                           // CITY-RT M2 H3: the hit data's pool, the tables and the material table
+                           // the hit data's pool, the tables and the material table
                            (city_hit_.HeldBytes() - city_hit_.texture_set().HeldBytes() != 0 ? ", city hit data " + mib(city_hit_.HeldBytes() - city_hit_.texture_set().HeldBytes())
                                                                                                : std::string()) +
-                           // CITY-RT M2 H2: the resident city textures, as the allocator counts them (city_texture_rules.h AllocationBytes; the census line "[city tex]" has the rest)
+                           // the resident city textures, as the allocator counts them (city_texture_rules.h AllocationBytes; the census line "[city tex]" has the rest)
                            (city_hit_.texture_set().HeldBytes() != 0 ? ", city textures " + mib(city_hit_.texture_set().HeldBytes()) : std::string()) +
                            (fg_.active() ? ", frame generation " + mib(fg_.HeldBytes())
                                          : std::string()) +

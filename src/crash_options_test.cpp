@@ -1,7 +1,7 @@
 // A check that needs no game: the switch that skips the crash box (crash_options.h). Build:
 // cmake --build <build dir> --target larecomp_crash_options_test, then run it; exit 0 = passed.
 // The handler's side (the box not shown, the process ended with kNoDialogExitCode) needs a crashing process: the test harness
-// runs it (ports\scripts\crash_watch.py, the harness's own selftest), and a deliberate crash of a build with the variable set shows it.
+// runs it (the harness's own selftest), and a deliberate crash of a build with the variable set shows it.
 
 #include <cstdio>
 #include <cstdlib>

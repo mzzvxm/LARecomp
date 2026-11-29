@@ -204,37 +204,37 @@ add_executable(larecomp_blue_noise_test EXCLUDE_FROM_ALL blue_noise_test.cpp)
 #   cmake --build <dir> --target larecomp_ao_blue_noise_test, then run src/gpu/larecomp_ao_blue_noise_test <src/gpu dir> [--print] (about ten seconds).
 add_executable(larecomp_ao_blue_noise_test EXCLUDE_FROM_ALL ao_blue_noise_test.cpp)
 # The shared per-frame blue noise (hlsl/blue_noise_frame.hlsli: the tile stepped along the R2 sequence, which the stochastic passes other than the occlusion and the reflections of the screen use;
-# NOISE-AUDIT) and the debug setting mcla_gpu_noise_blue that switches them to the first versions' gradient noise: uniform, changes every frame, nothing slides, no lattice after the average:
+# ) and the debug setting mcla_gpu_noise_blue that switches them to the first versions' gradient noise: uniform, changes every frame, nothing slides, no lattice after the average:
 #   cmake --build <dir> --target larecomp_noise_frame_test, then run src/gpu/larecomp_noise_frame_test [<src/gpu dir>] [--print] (a second or two).
 add_executable(larecomp_noise_frame_test EXCLUDE_FROM_ALL noise_frame_test.cpp)
-# The ray traced city sun shadows disc noise (hlsl/city_rt_shadow_noise.hlsli: the blue noise tile in place of gradient noise; NOISE-AUDIT): numbers, error after the average, still pattern, sources:
+# The ray traced city sun shadows disc noise (hlsl/city_rt_shadow_noise.hlsli: the blue noise tile in place of gradient noise): numbers, error after the average, still pattern, sources:
 #   cmake --build <dir> --target larecomp_city_rt_shadow_noise_test, then run src/gpu/larecomp_city_rt_shadow_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_city_rt_shadow_noise_test EXCLUDE_FROM_ALL city_rt_shadow_noise_test.cpp)
-# The noise of a city hit sun ray and lamp choice in the car reflections (hlsl/city_refl_noise.hlsli: the blue noise tile stepped along R2, no gradient noise and no direction salt; NOISE-AUDIT):
+# The noise for city-hit sun rays and lamp choice in car reflections (hlsl/city_refl_noise.hlsli): per-frame blue noise with no direction salt.
 #   cmake --build <dir> --target larecomp_city_refl_noise_test, then run src/gpu/larecomp_city_refl_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_city_refl_noise_test EXCLUDE_FROM_ALL city_refl_noise_test.cpp)
-# The ray traced car occlusion's and sun ray's noise (hlsl/car_rt_ao_noise.hlsli: the blue noise tile in place of gradient noise; NOISE-AUDIT): numbers, history, sources:
+# The ray traced car occlusion's and sun ray's noise (hlsl/car_rt_ao_noise.hlsli: the blue noise tile in place of gradient noise): numbers, history, sources:
 #   cmake --build <dir> --target larecomp_car_rt_ao_noise_test, then run src/gpu/larecomp_car_rt_ao_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_car_rt_ao_noise_test EXCLUDE_FROM_ALL car_rt_ao_noise_test.cpp)
-# The ray traced car reflection's cone turn (hlsl/car_rt_refl_cs.hlsl ConeRotation and its twin: the blue noise tile in place of gradient noise; NOISE-AUDIT): turns, error after the average, flag, sources:
+# The ray traced car reflection's cone turn (hlsl/car_rt_refl_cs.hlsl ConeRotation and its twin: the blue noise tile in place of gradient noise): turns, error after the average, flag, sources:
 #   cmake --build <dir> --target larecomp_car_refl_noise_test, then run src/gpu/larecomp_car_refl_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_car_refl_noise_test EXCLUDE_FROM_ALL car_refl_noise_test.cpp)
-# The sun shafts' ray-start noise (hlsl/shafts_noise.hlsli: the blue noise tile in place of gradient noise; NOISE-AUDIT): numbers, error after the average, still pattern, sources:
+# The sun shafts' ray-start noise (hlsl/shafts_noise.hlsli: the blue noise tile in place of gradient noise): numbers, error after the average, still pattern, sources:
 #   cmake --build <dir> --target larecomp_shafts_noise_test, then run src/gpu/larecomp_shafts_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_shafts_noise_test EXCLUDE_FROM_ALL shafts_noise_test.cpp)
-# The fog volume per-voxel sample offset (hlsl/volumetrics_noise.hlsli: the blue noise tile, no sliding gradient noise; NOISE-AUDIT): offsets, history error, sources:
+# The fog volume per-voxel sample offset (hlsl/volumetrics_noise.hlsli: the blue noise tile, no sliding gradient noise): offsets, history error, sources:
 #   cmake --build <dir> --target larecomp_volumetrics_noise_test, then run src/gpu/larecomp_volumetrics_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_volumetrics_noise_test EXCLUDE_FROM_ALL volumetrics_noise_test.cpp)
-# The sun shadow filter disk turn (shaderpack/variants/shadow_filter.cpp ShadowFilterNoise and its blue noise table, shadow_filter.h mode bit 5; NOISE-AUDIT): table, turn, penumbra error, host:
+# The sun shadow filter disk turn (shaderpack/variants/shadow_filter.cpp ShadowFilterNoise and its blue noise table, shadow_filter.h mode bit 5): table, turn, penumbra error, host:
 #   cmake --build <dir> --target larecomp_shadow_filter_noise_test, then run src/gpu/larecomp_shadow_filter_noise_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_shadow_filter_noise_test EXCLUDE_FROM_ALL shadow_filter_noise_test.cpp)
-# What the sun shadow filter's disk does while no temporal upscaler runs (NOISE-RESOLVE, noise_resolve.h): the model of the variant's disk (a straight edge, the weights, the golden angle taps) against the options
+# What the sun shadow filter's disk does while no temporal upscaler runs (noise_resolve.h): the model of the variant's disk (a straight edge, the weights, the golden angle taps) against the options
 # (fixed turn, a per pixel turn, more taps, an average over frames) with the numbers the decision rests on:
 #   cmake --build <dir> --target larecomp_shadow_filter_resolve_test, then run src/gpu/larecomp_shadow_filter_resolve_test [<src/gpu dir>] [--print] (a few seconds).
 add_executable(larecomp_shadow_filter_resolve_test EXCLUDE_FROM_ALL shadow_filter_resolve_test.cpp)
 add_executable(larecomp_cascade_schedule_test EXCLUDE_FROM_ALL cascade_schedule_test.cpp)
 add_executable(larecomp_cascade_fit_test EXCLUDE_FROM_ALL cascade_fit_test.cpp)
-# NOISE-RESOLVE (noise_resolve.h, NOISE-AUDIT.md CHECK 1 and 2): the effects that held one pattern without a temporal upscaler (the contact march, the traced sun rays, the shafts, the car reflection cone) change their noise
+# Without a temporal upscaler, the contact march, traced sun rays, shafts and car reflection cone change their noise
 # every frame and resolve it with a history; the twins of the passes measure the per-frame variation, the error after the history under a still and a moving camera, the flicker and the ghost; the upscaler's jitter in
 # a pinned still; the memory; the sources:
 #   cmake --build <dir> --target larecomp_noise_resolve_test, then run src/gpu/larecomp_noise_resolve_test [<src/gpu dir>] [--print] (about ten seconds).
@@ -245,7 +245,7 @@ add_executable(larecomp_noise_resolve_test EXCLUDE_FROM_ALL noise_resolve_test.c
 #   cmake --build <dir> --target larecomp_ao_size_test, then run src/gpu/larecomp_ao_size_test <src/gpu dir> [--print].
 add_executable(larecomp_ao_size_test EXCLUDE_FROM_ALL ao_size_test.cpp)
 add_executable(larecomp_ao_rate_test EXCLUDE_FROM_ALL ao_rate_test.cpp)
-# The occlusion's use of the G-buffer's normal plane (ao_gbuffer.h; GB-E: the normal image the passes read, the rules, the camera's rows, the facing of the bounce light's samples; it also
+# The occlusion's use of the G-buffer's normal plane (ao_gbuffer.h: the normal image the passes read, the rules, the camera's rows, the facing of the bounce light's samples; it also
 # compiles hlsl/ao_gbuffer_normal.hlsli as C++ and compares it with the header, and reads the sources it is given) has a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_ao_gbuffer_test, then run src/gpu/larecomp_ao_gbuffer_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_ao_gbuffer_test EXCLUDE_FROM_ALL ao_gbuffer_test.cpp)
@@ -263,8 +263,8 @@ target_include_directories(larecomp_variant_wait_test PRIVATE ${CMAKE_SOURCE_DIR
 #   cmake --build <dir> --target larecomp_guest_frame_test, then run src/gpu/larecomp_guest_frame_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_guest_frame_test EXCLUDE_FROM_ALL guest_frame_test.cpp)
 target_include_directories(larecomp_guest_frame_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The render thread's own pipeline builds and waits as log lines (sync_build_log.h: the rate limit, the counts, the wording that perf/scripts/stall_check.py reads) have a check
-# that needs no renderer:
+# The render-thread pipeline log test checks the rate limit, counts and message formats in sync_build_log.h.
+# Build larecomp_sync_build_log_test and run it to verify the format.
 #   cmake --build <dir> --target larecomp_sync_build_log_test, then run src/gpu/larecomp_sync_build_log_test (exit 0 = passed).
 add_executable(larecomp_sync_build_log_test EXCLUDE_FROM_ALL sync_build_log_test.cpp)
 # The render thread's wait for a guest pipeline that a worker is making (pipeline_wait.h: after 30 ms the worker gets normal priority, after 400 ms the render thread makes the
@@ -320,9 +320,9 @@ add_executable(larecomp_volumetrics_level_test EXCLUDE_FROM_ALL volumetrics_leve
 # shaders' constants and byte offsets are the header's) likewise:
 #   cmake --build <dir> --target larecomp_volumetrics_rules_test, then run src/gpu/larecomp_volumetrics_rules_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_volumetrics_rules_test EXCLUDE_FROM_ALL volumetrics_rules_test.cpp)
-# The volumetric light's light inputs (volumetrics_lamps.h: the game's lamp law and the calibration against the lit road, the pick with its hysteresis and fades;
-# vol_lamp_list.h: the guest list's record and the table; volumetrics_headlights.h: the headlights' units and the shadow atlas's state, with the real headers
-# of feat/headlights when they are in the tree) likewise:
+# The volumetric light inputs test covers the lamp law, selection hysteresis and fades (volumetrics_lamps.h),
+# the game lamp list (vol_lamp_list.h), and headlight and shadow atlas inputs (volumetrics_headlights.h).
+#
 #   cmake --build <dir> --target larecomp_volumetrics_inputs_test, then run src/gpu/larecomp_volumetrics_inputs_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_volumetrics_inputs_test EXCLUDE_FROM_ALL volumetrics_inputs_test.cpp)
 target_include_directories(larecomp_volumetrics_inputs_test PRIVATE ${CMAKE_SOURCE_DIR}/src)  # settings/immortal.h (vol_lamp_list.h, cut_request.cpp)
@@ -346,7 +346,7 @@ add_executable(larecomp_atmosphere_test EXCLUDE_FROM_ALL atmosphere_test.cpp)
 # checks that the shaders' constants are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ssgi_test, then run src/gpu/larecomp_ssgi_test [<src/gpu/hlsl dir>].
 add_executable(larecomp_ssgi_test EXCLUDE_FROM_ALL ssgi_test.cpp)
-# The bounce light's lights' share (ssgi_lights.h, GI-BOUNCE-SS: the last frame's light reprojected into the colour chain: the C++ twin of hlsl/ao_color_ps.hlsl LightsHistory and SsgiCarryLights, its rejection rules, the energy
+# The bounce light's lights' share (ssgi_lights.h: the last frame's light reprojected into the colour chain: the C++ twin of hlsl/ao_color_ps.hlsl LightsHistory and SsgiCarryLights, its rejection rules, the energy
 # cap, the history's validity, mutation-checked; given the src/gpu folder it also checks the shaders', the push block's, the frame order's and the scene's text) likewise:
 #   cmake --build <dir> --target larecomp_ssgi_lights_test, then run src/gpu/larecomp_ssgi_lights_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_ssgi_lights_test EXCLUDE_FROM_ALL ssgi_lights_test.cpp)
@@ -414,7 +414,7 @@ add_executable(larecomp_car_rt_refl_rules_test EXCLUDE_FROM_ALL car_rt_refl_rule
 # the decision for a hit on the player's car; and that hlsl/car_rt_refl_opp.hlsli, car_rt_refl_cs.hlsl and the host hold the header's numbers) likewise; run it with the src folder or from there:
 #   cmake --build <dir> --target larecomp_car_rt_opp_refl_rules_test, then run src/gpu/larecomp_car_rt_opp_refl_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_opp_refl_rules_test EXCLUDE_FROM_ALL car_rt_opp_refl_rules_test.cpp)
-# The traffic and parked cars' ray traced reflection (car_rt_traffic_rules.h, RT-TRAFFIC-REFL: the traffic paint's identity and mask, which boxes are a traffic car's, the class levels, the plan with the
+# The traffic and parked cars' ray traced reflection (car_rt_traffic_rules.h, the traffic paint's identity and mask, which boxes are a traffic car's, the class levels, the plan with the
 # traffic's share of the budget against the opponents' own plan on random scenes, the cost estimate; and that the variant, the host and the settings hold the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_traffic_rules_test, then run src/gpu/larecomp_car_rt_traffic_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_traffic_rules_test EXCLUDE_FROM_ALL car_rt_traffic_rules_test.cpp)
@@ -428,16 +428,16 @@ add_executable(larecomp_car_rt_parked_paint_rules_test EXCLUDE_FROM_ALL car_rt_p
 # hlsl/car_rt_hit_shade.hlsli, hlsl/car_rt_refl_cs.hlsl, the host and the settings hold the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_material_rules_test, then run src/gpu/larecomp_car_rt_material_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_material_rules_test EXCLUDE_FROM_ALL car_rt_material_rules_test.cpp)
-# The ray traced hit shading's physically based layer (PBR level 1, task PBR-1B; pbr_rt_hit_rules.h: the contract's arithmetic in float and the layer over it, the shim the shader-as-C++ test compiles against, the
+# The physically based hit shading layer (pbr_rt_hit_rules.h) checks the CPU math, the shader shim and the
 # switch, the calibration against the model of old for walls, roads and cars, the car hit shading's PBR branch, and that hlsl/pbr_brdf.hlsli, hlsl/pbr_rt_hit.hlsli, hlsl/car_rt_hit_shade.hlsli, hlsl/city_hit_shade.hlsli,
-# hlsl/rt_hit_frame.hlsli and the two hosts that write the frame's rows hold the header's numbers):
+# hlsl/rt_hit_frame.hlsli and the two hosts that write the frame's rows use the same values:
 #   cmake --build <dir> --target larecomp_pbr_rt_hit_rules_test, then run src/gpu/larecomp_pbr_rt_hit_rules_test <src dir> (exit 0 = passed).
 add_executable(larecomp_pbr_rt_hit_rules_test EXCLUDE_FROM_ALL pbr_rt_hit_rules_test.cpp)
 target_include_directories(larecomp_pbr_rt_hit_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_pbr_rt_hit_rules_test PRIVATE cxx_std_23)
-# RT-HIT-SHADING part two (car_rt_hit_rules.h: the level table by class and its overrides, the reach to another car and the weight of a hit by it, the scene's radius against the reach, the clear
-# coat's share by the paint's fresnel, the two lobes added (exact for the paint's blend), the aux image's word and the denoise's scale, the push block's packed word; and that
-# hlsl/car_rt_hit_shade.hlsli, the trace, the opponents' variant, the denoise, the host and the settings hold the header's numbers) likewise:
+# Car hit shading rules (car_rt_hit_rules.h): class-level budgets and overrides, reach to other cars, weight of their hits, scene bounds and clear
+# coat weighting, packed hit data, denoiser scaling and push constants. The test also checks the matching values in
+# the shaders, host and settings:
 #   cmake --build <dir> --target larecomp_car_rt_hit_rules_test, then run src/gpu/larecomp_car_rt_hit_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_hit_rules_test EXCLUDE_FROM_ALL car_rt_hit_rules_test.cpp)
 # The car chrome's rules (car_chrome_rules.h: the numbers of the two short probes of the chrome variant and a reference march of them over
@@ -461,45 +461,45 @@ add_executable(larecomp_headlight_rig_test EXCLUDE_FROM_ALL headlight_rig_test.c
 # and the host's pure rules (which draws get the sidecar, the frame window, the trigger) likewise:
 #   cmake --build <dir> --target larecomp_gbuffer_rules_test, then run src/gpu/larecomp_gbuffer_rules_test [<hlsl/gbuffer_common.hlsli>] (exit 0 = passed).
 add_executable(larecomp_gbuffer_rules_test EXCLUDE_FROM_ALL gbuffer_rules_test.cpp)
-# The probe field's frame interface (gi_frame.h, CITY-RT M3 package G0: the budgets and the (ray tracing tier, level) cells, the cascades' toroidal addressing, the octahedral
-# probe maps, the frame rows, the lookup with its weights, the ambient and the ground baseline; it compiles hlsl/gi_common.hlsli as C++ and compares it with the twin, and reads
-# gbuffer_rules.h's octahedral map to check that they are the same) likewise:
+# The standalone probe field test checks budgets, toroidal cascade addressing and frame rows from gi_frame.h.
+# It compares the octahedral mapping with gbuffer_rules.h.
+#
 #   cmake --build <build dir> --target larecomp_gi_frame_test, then run src/gpu/larecomp_gi_frame_test [-v] [<hlsl/gi_common.hlsli>] (exit 0 = passed).
 add_executable(larecomp_gi_frame_test EXCLUDE_FROM_ALL gi_frame_test.cpp)
-# The probe field owner's rules (gi_field_rules.h, CITY-RT M3 package G1: the memory of each cell and the order of loss, the windows' toroidal moves and their dirty sets, cuts, the fade,
-# the state word and the weight rule, the reset list; it compiles hlsl/gi_field_common.hlsli as C++ and compares it with the twin, checks the traversal that finds the nearest probe sphere
-# against a brute force, and reads the three gi_field_*.hlsl files for their registers) likewise:
+# The probe field rules test covers cell storage, eviction, toroidal movement, dirty sets, cuts, fade, state and weights.
+# It compares the C++ and HLSL rules, checks the nearest-probe traversal against brute force,
+# and checks register declarations in the three gi_field shaders.
 #   cmake --build <build dir> --target larecomp_gi_field_rules_test, then run src/gpu/larecomp_gi_field_rules_test [-v] [<hlsl dir>] (exit 0 = passed).
 add_executable(larecomp_gi_field_rules_test EXCLUDE_FROM_ALL gi_field_rules_test.cpp)
-# The probe update's rules (gi_update_rules.h, CITY-RT M3 package G2: the ray set and its rotation, the ray record, the inside / back face classification, the blend with adaptive hysteresis, the scheduler
-# (dirty and stale probes, the round robin, the safe range, the warm-up and the governor's scales), the governor, the budgets of the cells, the census lines; it compiles hlsl/gi_update_common.hlsli as C++
-# and compares it with the twin and with gi_frame.h's IntegrateTexel, and reads the two shaders' registers, the CMake lines, host_shaders.h and the wiring) likewise:
+# The probe update test covers ray sampling, ray records, inside and back-face classification, adaptive hysteresis and scheduling.
+# It compares the CPU and shader math, including gi_frame.h's IntegrateTexel, and checks shader registers and build wiring.
+#
 #   cmake --build <dir> --target larecomp_gi_update_rules_test, then run src/gpu/larecomp_gi_update_rules_test [-v] [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_gi_update_rules_test EXCLUDE_FROM_ALL gi_update_rules_test.cpp)
-# The probe field's apply (gi_apply_rules.h, CITY-RT M3 package G3: the identity of an empty or open field, the ceiling and the cap, the parity with the screen-space bounce light's rules, the vehicle share,
-# the SSGI switch, the upsample's weights, the buffer's rows, the leak test; it compiles hlsl/gi_apply_common.hlsli together with gi_common.hlsli as C++ and compares them with the twin, and reads the
-# shader's registers, the CMake lines, host_shaders.h and the settings) likewise:
+# The probe field apply test covers empty or open fields, ceilings, caps and vehicle shares.
+# The test checks the shader registers and host wiring.
+#
 #   cmake --build <dir> --target larecomp_gi_apply_test, then run src/gpu/larecomp_gi_apply_test [-v] [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_gi_apply_test EXCLUDE_FROM_ALL gi_apply_test.cpp)
-# The player's cabin and the probe field's bounce light (gi_cabin_rules.h, INTERIOR-CAM-FIX: the interior camera's weight, the shares and the rows, the cabin's surfaces by the G-buffer's class and flag, the
-# identity of every frame without a rule; it compiles hlsl/gi_cabin_common.hlsli as C++ and compares it with the twin, and reads the apply's shader, host, settings, debug row and the CMake lines) likewise:
+# The cabin lighting test (gi_cabin_rules.h) covers the interior camera, light share, G-buffer material flags and the bypass cases.
+# It compares the CPU and shader math and checks the apply shader, host, settings and build wiring.
 #   cmake --build <dir> --target larecomp_gi_cabin_test, then run src/gpu/larecomp_gi_cabin_test [-v] [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_gi_cabin_test EXCLUDE_FROM_ALL gi_cabin_test.cpp)
-# The per-pixel detail pass (gi_pixel_rules.h, CITY-RT M3 package G5: the cell and the identity of the other cells, the governor, the plan, the ray's direction and noise, the estimator's pieces, the mix with the
-# field, the surface lights picked from the light manager's frame, the denoiser's push block and the camera's motion; it compiles hlsl/gi_pixel_common.hlsli as C++ and compares it with the twin, and reads the
-# shader, the host and the CMake lines) likewise:
+# The per-pixel detail pass test covers budget, governor, ray directions, mixing with the field, surface lights, denoiser input and camera motion.
+# It compares the C++ and HLSL rules, then checks the shader, host and CMake wiring:
+#
 #   cmake --build <dir> --target larecomp_gi_pixel_test, then run src/gpu/larecomp_gi_pixel_test [-v] [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_gi_pixel_test EXCLUDE_FROM_ALL gi_pixel_test.cpp)
-# The ray traced bounce light's setting and its pause row (gi_setting.h, CITY-RT M3 package G4: what a word comes to on each class and ray tracing tier, the gate that greys the row and what it says, AUTO's
+# The ray-traced bounce light test (gi_setting.h) covers per-class and per-tier values, disabled-row reasons, Auto
 # label, the launcher's line, the BOUNCE LIGHT rows' "(REPLACED)" and the strength row's rule, the debug feedback; it also reads gi_integration.h / .cpp, scene.cpp, renderer.cpp, pause_menu.cpp, the settings and
-# the CMake lines for the order and the wiring) likewise:
+# the CMake lines for ordering and wiring:
 #   cmake --build <dir> --target larecomp_gi_setting_test, then run src/gpu/larecomp_gi_setting_test [-v] [<src/gpu dir>] (exit 0 = passed; the folder defaults to the test's own, src/gpu).
 add_executable(larecomp_gi_setting_test EXCLUDE_FROM_ALL gi_setting_test.cpp)
-# RTAO-R3 begin
+# Ray-traced ambient occlusion setting and test
 target_sources(larecomp_gpu PRIVATE rtao_setting.cpp)
 # Check the Auto table, gate, labels and reader wiring, then run larecomp_rtao_setting_test [<src dir>].
 add_executable(larecomp_rtao_setting_test EXCLUDE_FROM_ALL rtao_setting_test.cpp)
-# RTAO-R3 end
+# End of the ray-traced ambient occlusion setting and test
 # The one light description (light_frame.h: Light, LightFrame, the 64 byte GpuLight and its bits; light_id.h: the ids, a street lamp's being the old LampKey / KeyOf; light_laws.h: the
 # headlight's, the game's lamp's and the volume's laws held to the rig's LampScale and the game's numbers; light_convert.h: the conversions from the headlight rig, the game's lamp
 # list, the shadow replay and into the volume's lamp; and it compiles hlsl/light_laws.hlsli as C++ and compares it with the twin) likewise:
@@ -509,11 +509,11 @@ add_executable(larecomp_light_frame_test EXCLUDE_FROM_ALL light_frame_test.cpp)
 # generation; it compiles hlsl/screen_hiz.hlsli as C++ and compares it with the twin, and reads the sources it is given) likewise:
 #   cmake --build <dir> --target larecomp_screen_shared_test, then run src/gpu/larecomp_screen_shared_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_screen_shared_test EXCLUDE_FROM_ALL screen_shared_test.cpp)
-# The shared screen products' extraction (screen_extract.h, SS-2: the push blocks of the depth chain, the normal image and the colour chain built from the AO's frame block, held to a verbatim copy of the
+# The shared screen products' extraction (screen_extract.h: the push blocks of the depth chain, the normal image and the colour chain built from the AO's frame block, held to a verbatim copy of the
 # statements ao.cpp's old path records them with and to ao.cpp's own text, over a grid of frames; the pass list and the cost model, printed for 1080p and 4K) likewise:
 #   cmake --build <dir> --target larecomp_screen_extract_test, then run src/gpu/larecomp_screen_extract_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_screen_extract_test EXCLUDE_FROM_ALL screen_extract_test.cpp)
-# The fused Hi-Z (screen_extract.h, SS-3: the depth chain's passes write the Hi-Z's first levels beside their images; hlsl/screen_hiz.hlsli and hlsl/ao_mip.hlsli compiled as C++, a whole frame's depth chain and
+# The fused Hi-Z (screen_extract.h: the depth chain's passes write the Hi-Z's first levels beside their images; hlsl/screen_hiz.hlsli and hlsl/ao_mip.hlsli compiled as C++, a whole frame's depth chain and
 # Hi-Z made the separate way and the fused way on random depth buffers and compared bit for bit; the rules, the push blocks, the pass list and the bandwidth model printed for 1080p and 4K, the sources) likewise:
 #   cmake --build <dir> --target larecomp_screen_hiz_fuse_test, then run src/gpu/larecomp_screen_hiz_fuse_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_screen_hiz_fuse_test EXCLUDE_FROM_ALL screen_hiz_fuse_test.cpp)
@@ -537,21 +537,21 @@ add_executable(larecomp_car_rt_denoise_v2_test EXCLUDE_FROM_ALL car_rt_denoise_v
 # standard library on every kind of NaN, the infinities and random bit patterns) and the places that use it (the reflections', the occlusion's, the volume's and the lights' shaders: the text of each place) likewise:
 #   cmake --build <dir> --target larecomp_nan_guard_test, then run src/gpu/larecomp_nan_guard_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_nan_guard_test EXCLUDE_FROM_ALL nan_guard_test.cpp)
-# The frame's order (frame_order.h, LIGHT-UNIFY U9: the one table of every pass that makes or reads the shared screen and light data, what each makes, reads, must follow and Wants, and the recorder the
-# Scene notes its trigger passes in) held to itself (every read has an earlier maker, every step moved before what it needs is found), to the consumers' own wants (gbuffer_rules.h, screen_rules.h), to a model of
-# frames with passes missing and every kind of mistake, and, given the src/gpu folder (it defaults to the one the test is in), to scene.cpp, ao.cpp and the consumers' sources (the calls stand in the table's
-# order, each has its Note line, the PassTiming labels and the Want calls exist) likewise:
+# The frame order test checks that screen and light producers run before their readers and that each pass requests the data it needs.
+# It compares those rules with the G-buffer and screen policies and exercises incomplete frame schedules.
+# With a source directory, it also checks scene.cpp, ao.cpp and the consumers for call order, Note records,
+# PassTiming labels and Want calls:
 #   cmake --build <dir> --target larecomp_frame_order_test, then run src/gpu/larecomp_frame_order_test [<src/gpu dir>] [--print] (exit 0 = passed).
 add_executable(larecomp_frame_order_test EXCLUDE_FROM_ALL frame_order_test.cpp)
 add_executable(larecomp_present_rules_test EXCLUDE_FROM_ALL present_rules_test.cpp)
 add_executable(larecomp_swap_chain_rules_test EXCLUDE_FROM_ALL swap_chain_rules_test.cpp)
 target_compile_features(larecomp_swap_chain_rules_test PRIVATE cxx_std_20)
 
-# RTAO-R4 begin
+# Ray-traced ambient occlusion integration test
 # Compile the test, then run src/gpu/larecomp_rtao_integration_test [<src/gpu dir>] against the merged renderer sources.
 add_executable(larecomp_rtao_integration_test EXCLUDE_FROM_ALL rtao_integration_test.cpp)
 target_compile_features(larecomp_rtao_integration_test PRIVATE cxx_std_23)
-# RTAO-R4 end
+# End of the ray-traced ambient occlusion integration test
 # The material channel (gbuffer_material.h: the class table of the 192 shader groups, the gloss table, the specular exponent's mapping to a smoothness, the material word, the table file the
 # shader pack build writes and the draw's word) likewise; with the folder shaderpack/baseline (hlsl-rpf and hlsl-xex with their shader_report.tsv) it also checks the tables against the
 # translated HLSL of the retail game:
@@ -562,9 +562,9 @@ add_executable(larecomp_gbuffer_material_test EXCLUDE_FROM_ALL gbuffer_material_
 # deliberate difference found) likewise:
 #   cmake --build <dir> --target larecomp_light_manager_test, then run src/gpu/larecomp_light_manager_test (exit 0 = passed).
 add_executable(larecomp_light_manager_test EXCLUDE_FROM_ALL light_manager_test.cpp)
-# The shared physically based light model (hlsl/pbr_brdf.hlsli and its twin pbr_brdf_rules.h, PBR level 1, perf/PBR.md: GGX, height-correlated Smith, Schlick, Lambert with the (1 - F) split, metals, the multi-scatter
+# The shared physically based light model (hlsl/pbr_brdf.hlsli and pbr_brdf_rules.h): GGX, height-correlated Smith, Schlick, Lambert with the (1 - F) split, metals, the multi-scatter
 # factor and the fitted directional albedo, a spherical light's representative point, the roughness the G-buffer's byte means; it compiles the .hlsli as C++ and compares it with the twin, holds the twin to the
-# white furnace, reciprocity, the GGX normalisation and the exact directional albedo, and to the first model's brightness, and reads the .hlsli's text) likewise:
+# white furnace, reciprocity, the GGX normalisation and the exact directional albedo, and compares shader source and brightness:
 #   cmake --build <dir> --target larecomp_pbr_brdf_test, then run src/gpu/larecomp_pbr_brdf_test [<src/gpu dir>] (exit 0 = passed; the folder defaults to the test's own).
 add_executable(larecomp_pbr_brdf_test EXCLUDE_FROM_ALL pbr_brdf_test.cpp)
 # The deferred local light pass's rules (local_lights_rules.h: which lights the pass takes from the frame and from the lamp A/B, the camera's rows and a pixel's world position, the game's night
@@ -572,39 +572,39 @@ add_executable(larecomp_pbr_brdf_test EXCLUDE_FROM_ALL pbr_brdf_test.cpp)
 # hlsl/local_light.hlsli as C++ and compares it with the twin, and reads the sources it is given: the shaders' CMake lines, the settings, the A/B's hook in mod_lights.cpp) likewise:
 #   cmake --build <dir> --target larecomp_local_lights_test, then run src/gpu/larecomp_local_lights_test <src dir> (exit 0 = passed).
 add_executable(larecomp_local_lights_test EXCLUDE_FROM_ALL local_lights_test.cpp)
-# What feeds that pass besides the frame's lights (local_lights_sources.h, GB-H3: the police light bars, the other cars' head, rear, turn and reverse lamps, the mods' lamps the game's grid is not
+# What feeds that pass besides the frame's lights (local_lights_sources.h: the police light bars, the other cars' head, rear, turn and reverse lamps, the mods' lamps the game's grid is not
 # lighting, the budgets a class and a tier), held to the night probe's recorded points (the player, a racer, three traffic cars), to the lamp picker's score and to the one laws' pixel term;
 # it also reads the sources it is given (the settings, the manager's cars, the mod loader's publish, the pass's wiring):
 #   cmake --build <dir> --target larecomp_local_lights_sources_test, then run src/gpu/larecomp_local_lights_sources_test <src dir> (exit 0 = passed).
 add_executable(larecomp_local_lights_sources_test EXCLUDE_FROM_ALL local_lights_sources_test.cpp)
-# A car's neon underglow as lights of that pass (neon_light.h, GB-NEON: the decode of the game's car effect object laid out in a fake guest memory, the colour and the pulse as the game makes them and the
+# A car's neon underglow as lights of that pass (neon_light.h: the decode of the game's car effect object laid out in a fake guest memory, the colour and the pulse as the game makes them and the
 # console's 30 Hz hold at every frame rate, the tube and the two readings of its four points, the lights, their budget (whole cars, the tier, the pass's 32 and the priority), the pixel term held to
 # the one laws, the table the hook fills, the ids, the one budget table); it includes hooks/neon_pulse.h for the pulse, and reads the sources it is given (the settings, the class table, the row, the hook, the wiring):
 #   cmake --build <dir> --target larecomp_neon_light_test, then run src/gpu/larecomp_neon_light_test <src dir> (exit 0 = passed).
 add_executable(larecomp_neon_light_test EXCLUDE_FROM_ALL neon_light_test.cpp)
 target_include_directories(larecomp_neon_light_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The emitters of the ray traced bounce light (rt_emitters_rules.h, GI-BOUNCE-RT, perf/GI-BOUNCE.md: the cars' lamps and the other lights of the light pass's classes that light what a bounce ray hits: the groups and
+# The ray-traced bounce light emitter test (rt_emitters_rules.h) covers vehicle lamps and other lights that illuminate bounce hits,
 # their switches, the light pass's own gathers and budgets, the night factor and the gains, the lights too far or with no colour taken out before the budgets, static first with the motion of each light by its id,
 # the GpuLight rows; it compiles hlsl/rt_emitters.hlsli as C++ over the world rows' emitter records and holds RtEmitterRadiance to light_laws.h's LightTerm and RtEmitterTo to the geometry, and reads the sources
-# it is given): no citypack sources
+# provided to it. It does not link citypack.
 #   cmake --build <dir> --target larecomp_rt_emitters_rules_test, then run src/gpu/larecomp_rt_emitters_rules_test <src dir> (exit 0 = passed).
 add_executable(larecomp_rt_emitters_rules_test EXCLUDE_FROM_ALL rt_emitters_rules_test.cpp)
 target_include_directories(larecomp_rt_emitters_rules_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The rule that joins the screen-space and the ray traced halves of the lights that bounce (gi_bounce_carrier.h, GI-BOUNCE-JOIN: who carries a light's bounce at RT off / HIGH / ULTRA, with every group switch, so each light
+# The rule that joins the screen-space and the ray traced halves of the lights that bounce (gi_bounce_carrier.h, who carries a light's bounce at RT off / HIGH / ULTRA, with every group switch, so each light
 # bounces exactly once; the partition of the light pass's draws; the lights-only chain's plan; given the src/gpu folder it also checks the text of the places that wire it, mutation-checked):
 #   cmake --build <dir> --target larecomp_gi_bounce_carrier_test, then run src/gpu/larecomp_gi_bounce_carrier_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_vpl_rules_test EXCLUDE_FROM_ALL vpl_rules_test.cpp)
 add_executable(larecomp_light_composite_test EXCLUDE_FROM_ALL light_composite_test.cpp)
 add_executable(larecomp_gi_bounce_carrier_test EXCLUDE_FROM_ALL gi_bounce_carrier_test.cpp)
 target_include_directories(larecomp_gi_bounce_carrier_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The forward headlight stage against the deferred pass (headlight_pass_rules.h, GB-H2: the switch mcla_gpu_headlight_pass and what each route does, the retail census of the stage, the
+# The forward headlight stage against the deferred pass (headlight_pass_rules.h: the switch mcla_gpu_headlight_pass and what each route does, the retail census of the stage, the
 # picture-identity rule and the retirement gate on made-up pictures, and the PIXEL IDENTITY: the pass's light, the one law and the one shadow lookup, equals the forward stage's CPU twins on random
 # lights, surfaces and maps at all three levels of LIGHT SHADOWS; it also reads the sources it is given: the route's wiring in the rig, the pass and the pipelines, the setting, the debug row):
 #   cmake --build <dir> --target larecomp_headlight_pass_test, then run src/gpu/larecomp_headlight_pass_test <src dir> (exit 0 = passed).
 add_executable(larecomp_headlight_pass_test EXCLUDE_FROM_ALL headlight_pass_test.cpp)
-# The consumers' shapes as projections of the light manager's frame (light_project.h, LIGHT-UNIFY U4: the headlight variant's constant block, the volume's light inputs, the lights the
-# shadow replay picks from) held to the producers that make them today, byte for byte, over a recorded drive (the rig's real tracker, the replay's real rules at all three levels, the volume's
-# real lamp picker; and the game's own recording when one is given), with each part of each shape deliberately changed and found:
+# The light frame projections (light_project.h): the headlight constant block, inputs for volumetric lighting and the lights the
+# shadow replay picks. The test compares them across the rig, replay and volume with
+# the same inputs:
 #   cmake --build <dir> --target larecomp_light_project_test, then run src/gpu/larecomp_light_project_test [<path>.rig.txt] (exit 0 = passed).
 add_executable(larecomp_light_project_test EXCLUDE_FROM_ALL light_project_test.cpp)
 # The one shadow atlas's rules (shadow_atlas_rules.h: pools of tiles by provider laid out in one texture by the level, one pool = local_shadow::MakeAtlas bit for bit; the memory table; the fit of a level to
@@ -613,7 +613,7 @@ add_executable(larecomp_light_project_test EXCLUDE_FROM_ALL light_project_test.c
 # CPU twin (headlight_rules::SoftShadow), the volume's (volumetrics_rules.h ShadowShare) and light_laws.h CombineShadow; light_project_test.cpp holds the published form to a recorded drive:
 #   cmake --build <dir> --target larecomp_shadow_atlas_test, then run src/gpu/larecomp_shadow_atlas_test [<hlsl/light_shadow_lookup.hlsli>] (exit 0 = passed).
 add_executable(larecomp_shadow_atlas_test EXCLUDE_FROM_ALL shadow_atlas_test.cpp)
-# The street lamps' shadows, second try (lamp_shadows_rules.h, lamp_shadow_frame.h, lamp_shadow_lookup.h, hlsl/lamp_shadow_lookup.hlsli, LAMP-SHADOWS-4: the lamps' sources and ids, the game's
+# The street lamps' shadows, second try (lamp_shadows_rules.h, lamp_shadow_frame.h, lamp_shadow_lookup.h, hlsl/lamp_shadow_lookup.hlsli: the lamps' sources and ids, the game's
 # half float, the level budgets and pools, the pick and its fades in scene seconds, the movers and the static layers' rules, the passes' plan, the published table, the pass's light and its pixel path
 # in both modes, the buffer, the shader's text; the HLSL twin is compiled as C++ and compared bit for bit):
 #   cmake --build <dir> --target larecomp_lamp_shadows_test, then run src/gpu/larecomp_lamp_shadows_test [<src/gpu folder>] (exit 0 = passed).
@@ -632,12 +632,12 @@ add_executable(larecomp_car_lights_test EXCLUDE_FROM_ALL car_lights_test.cpp)
 # with tools/gbuffer_materials/sample_table.txt (the file the Python tools' tests also read) it checks that the sample parses:
 #   cmake --build <dir> --target larecomp_gbuffer_materials_test, then run src/gpu/larecomp_gbuffer_materials_test [<tools/gbuffer_materials/sample_table.txt>] (exit 0 = passed).
 add_executable(larecomp_gbuffer_materials_test EXCLUDE_FROM_ALL gbuffer_materials_test.cpp)
-# The other cars' lamps in a ray traced reflection (car_rt_lights_rules.h, LIGHT-UNIFY LU-8: the glow law of each lamp family, the lamp set, the lens's glow from the lamps that stand in its mesh's
-# box, the record's driven bit, AppendOthers' use of the lamps, the light points' consumers; and that hlsl/car_rt_hit_shade.hlsli, the host and the settings hold the header's numbers) likewise; run it
+# The reflected vehicle lamp test covers glow laws by lamp family, lamp selection and lens placement,
+#
 # with the src folder or from there:
 #   cmake --build <dir> --target larecomp_car_rt_lights_rules_test, then run src/gpu/larecomp_car_rt_lights_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_lights_rules_test EXCLUDE_FROM_ALL car_rt_lights_rules_test.cpp)
-# The compiled-in texture rows (gbuffer_texture_rows.h and gbuffer_texture_rows.inc, PBR-2: the sorted arrays and their binary search, the keys' order, the layers, the fingerprint, the shipped data)
+# The compiled-in texture rows (gbuffer_texture_rows.h and gbuffer_texture_rows.inc: the sorted arrays and their binary search, the keys' order, the layers, the fingerprint, the shipped data)
 # with the sample the Python tools make (tools/gbuffer_materials/sample_rows.inc, from sample_table.txt and sample_overrides.txt): every row of it is found with the parsed fields:
 #   cmake --build <dir> --target larecomp_gbuffer_texture_rows_test, then run src/gpu/larecomp_gbuffer_texture_rows_test [<tools/gbuffer_materials/sample_table.txt>] (exit 0 = passed).
 add_executable(larecomp_gbuffer_texture_rows_test EXCLUDE_FROM_ALL gbuffer_texture_rows_test.cpp)
@@ -654,7 +654,7 @@ add_executable(larecomp_car_shadow_map_rules_test EXCLUDE_FROM_ALL car_shadow_ma
 #   cmake --build <dir> --target larecomp_local_shadow_rules_test, then run src/gpu/larecomp_local_shadow_rules_test (exit 0 = passed).
 add_executable(larecomp_local_shadow_rules_test EXCLUDE_FROM_ALL local_shadow_rules_test.cpp)
 # The headlight shadows' lookup (light_shadow_filter.h, the CPU twin of the lit shaders' HeadlightShadow: four gathers at the receiver's plane, contact hardening, the
-# fade at the tile's border) on ray cast maps of a road, a post, a kerb and a wall, against the first version's box, and the levels' sizes (HL-SHADOW-QUALITY):
+# fade at the tile's border) on ray cast maps of a road, a post, a kerb and a wall, against the first version's box, and the levels' sizes:
 #   cmake --build <dir> --target larecomp_light_shadow_filter_test, then run src/gpu/larecomp_light_shadow_filter_test (exit 0 = passed).
 add_executable(larecomp_light_shadow_filter_test EXCLUDE_FROM_ALL light_shadow_filter_test.cpp)
 # The player's car as ray tracing structures (car_rt_scene_rules.h: the instance transform and the camera's z, the masks, the mesh clean-up, the
@@ -662,7 +662,7 @@ add_executable(larecomp_light_shadow_filter_test EXCLUDE_FROM_ALL light_shadow_f
 # hlsl/car_rt_common.hlsli use the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_scene_rules_test, then run src/gpu/larecomp_car_rt_scene_rules_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_car_rt_scene_rules_test EXCLUDE_FROM_ALL car_rt_scene_rules_test.cpp)
-# The city as ray tracing structures (city_rt_rules.h, CITY-RT M1: the setting and the class budgets, the instance mask against the car scene's, the streaming plan
+# The city as ray tracing structures (city_rt_rules.h: the setting and the class budgets, the instance mask against the car scene's, the streaming plan
 # with its hysteresis and memory cap on a synthetic city, the frame's build schedule) likewise:
 #   cmake --build <dir> --target larecomp_city_rt_rules_test, then run src/gpu/larecomp_city_rt_rules_test (exit 0 = passed).
 add_executable(larecomp_city_rt_rules_test EXCLUDE_FROM_ALL city_rt_rules_test.cpp)
@@ -676,11 +676,11 @@ target_link_libraries(larecomp_rt_as_parity_test PRIVATE plume)
 if(WIN32)
   target_link_libraries(larecomp_rt_as_parity_test PRIVATE d3d12 dxgi)  # Plume D3D12 calls CreateDXGIFactory2
 endif()
-# The ray tracing scene service's rules (rt_scene_rules.h, CITY-RT M2 H3: the Want lifecycle, the merge of the consumers, the top level's plan with and without the player's car, the
+# The ray tracing scene service's rules (rt_scene_rules.h: the Want lifecycle, the merge of the consumers, the top level's plan with and without the player's car, the
 # camera predictor on made-up drives) likewise:
 #   cmake --build <dir> --target larecomp_rt_scene_rules_test, then run src/gpu/larecomp_rt_scene_rules_test (exit 0 = passed).
 add_executable(larecomp_rt_scene_rules_test EXCLUDE_FROM_ALL rt_scene_rules_test.cpp)
-# The city hit data's pool (city_hit_pool_rules.h, CITY-RT M2 H3: the budgets, the pool's cap in the streaming plan, the allocator, the sector table, the book with its deferred frees,
+# The city hit data's pool (city_hit_pool_rules.h: the budgets, the pool's cap in the streaming plan, the allocator, the sector table, the book with its deferred frees,
 # 30,000 random operations, the probe's checksum, and the chain from a block through the table to the decode); given the src/gpu folder it also checks hlsl/city_hit_probe_cs.hlsl:
 #   cmake --build <dir> --target larecomp_city_hit_pool_rules_test, then run src/gpu/larecomp_city_hit_pool_rules_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_city_hit_pool_rules_test EXCLUDE_FROM_ALL city_hit_pool_rules_test.cpp
@@ -688,9 +688,9 @@ add_executable(larecomp_city_hit_pool_rules_test EXCLUDE_FROM_ALL city_hit_pool_
     "${CMAKE_CURRENT_SOURCE_DIR}/../citypack/pack_format.cpp")
 target_include_directories(larecomp_city_hit_pool_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_hit_pool_rules_test PRIVATE cxx_std_23)
-# The city texture set's rules (city_texture_rules.h, CITY-RT M2 H2 finished for M1c: the bindless slot maths, the footprints of every level against Plume's D3D12 arithmetic, the memory a
+# The city texture rules test (city_texture_rules.h) checks bindless slot calculation, per-mip footprints and memory
 # texture takes, the budgets by class, level and scope, the pressure rule, a sector's two texture lists, and the loader's conversation with a fake device over a retail-sized table with
-# the residency's invariants held at every frame) likewise:
+# the residency invariants checked at every frame:
 #   cmake --build <dir> --target larecomp_city_texture_rules_test, then run src/gpu/larecomp_city_texture_rules_test (exit 0 = passed).
 add_executable(larecomp_city_texture_rules_test EXCLUDE_FROM_ALL city_texture_rules_test.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}/../citypack/city_hit_format.cpp"
@@ -706,7 +706,7 @@ add_executable(larecomp_city_hit_alpha_rules_test EXCLUDE_FROM_ALL city_hit_alph
     "${CMAKE_CURRENT_SOURCE_DIR}/../citypack/pack_format.cpp")
 target_include_directories(larecomp_city_hit_alpha_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_hit_alpha_rules_test PRIVATE cxx_std_23)
-# What every hit shading shares (CITY-RT M2 H4: rt_hit_frame.h and hlsl/rt_hit_frame.hlsli + hlsl/rt_hit_sample.hlsli compiled as C++ through hlsl_cpp_shim.h and checked against it: the frame's rows,
+# What every hit shading shares (rt_hit_frame.h and hlsl/rt_hit_frame.hlsli + hlsl/rt_hit_sample.hlsli compiled as C++ through hlsl_cpp_shim.h and checked against it: the frame's rows,
 # the cascades' lookup, the environment map's mapping, a texture read by slot with the game's gamma; the exposure calibration of rt_hit_calibration.h, the car's numbers unchanged and the city's
 # per class gains); given the src folder it also reads the shader files' text:
 #   cmake --build <dir> --target larecomp_rt_hit_frame_test, then run src/gpu/larecomp_rt_hit_frame_test <src dir> (exit 0 = passed).
@@ -715,7 +715,7 @@ target_include_directories(larecomp_rt_hit_frame_test PRIVATE "${CMAKE_CURRENT_S
 target_compile_features(larecomp_rt_hit_frame_test PRIVATE cxx_std_23)
 # The city hit library (hlsl/city_hit_shade.hlsli compiled as C++ against its twin city_hit_shade_rules.h on a synthetic city of a wall, a road, glass, a lamp lens, metal, a wet road, water, a neon
 # sign and a lit window, thousands of random rays, frames and parameters: CityHitShade, CityHitResolve, the rays they cast, the calibration's counters; the twin's laws: the texture's level, the lamps'
-# laws and the estimator of the lamp choice, the sun ray, the fresnel, the screen's weight, the mix, the lamp's GPU record; and (CITY-RT R7, city_hit_lamp_term_lib.inc and
+# laws and the estimator of the lamp choice, the sun ray, the fresnel, the screen's weight, the mix, the lamp's GPU record; and (city_hit_lamp_term_lib.inc and
 # city_hit_lamp_term_checks.inc) the library once more with the world frame's lamp grid and glow schedule: the lamp term at hits against the twin, its caps, the glow kinds, the emissive calibration);
 # given the src folder it also reads the library's text:
 #   cmake --build <dir> --target larecomp_city_hit_shade_rules_test, then run src/gpu/larecomp_city_hit_shade_rules_test <src dir> (exit 0 = passed).
@@ -726,20 +726,20 @@ add_executable(larecomp_city_hit_shade_rules_test EXCLUDE_FROM_ALL city_hit_shad
     "${CMAKE_CURRENT_SOURCE_DIR}/../citypack/pack_format.cpp")
 target_include_directories(larecomp_city_hit_shade_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_hit_shade_rules_test PRIVATE cxx_std_23)
-# The city in the car paint's reflections (CITY-RT M2 R1, R2: city_refl_rules.h: the mask, the levels and cells by class and tier, the opponents' budget, the lamp schedule, the constants rows the shader reads,
-# the counters and the census lines; given the src folder it also checks that hlsl/city_refl.hlsli, car_rt_refl_cs.hlsl, the host and the settings hold the header's numbers):
+# City reflections in car paint (city_refl_rules.h): instance masks, class and tier budgets, opponent budget, lamp schedule, shader constants,
+# counters and census lines. With a source directory, it also checks the shader, host and settings wiring:
 #   cmake --build <dir> --target larecomp_city_refl_rules_test, then run src/gpu/larecomp_city_refl_rules_test <src dir> (exit 0 = passed).
 add_executable(larecomp_city_refl_rules_test EXCLUDE_FROM_ALL city_refl_rules_test.cpp)
 target_include_directories(larecomp_city_refl_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_refl_rules_test PRIVATE cxx_std_23)
-# The player's car windows reflecting the city (CITY-RT M2 R3b: car_glass_rules.h: the Fresnel, the primary ray's reach, the colour a pane adds, the dispatch's rectangle, the decision, the apply pass's
+# The player's car windows reflecting the city (car_glass_rules.h: the Fresnel, the primary ray's reach, the colour a pane adds, the dispatch's rectangle, the decision, the apply pass's
 # arithmetic; given the src folder it checks that the shaders, the host, the CMake files and the settings hold the header's numbers and are wired as the design says) likewise:
 #   cmake --build <dir> --target larecomp_car_glass_rules_test, then run src/gpu/larecomp_car_glass_rules_test <src dir> (exit 0 = passed).
 add_executable(larecomp_car_glass_rules_test EXCLUDE_FROM_ALL car_glass_rules_test.cpp)
 target_include_directories(larecomp_car_glass_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_car_glass_rules_test PRIVATE cxx_std_23)
 
-# The city reflections' setting and its pause row (city_refl_setting.h, CITY-RT M2 package R8: what a word comes to on each class and ray tracing tier, the gate that greys the row and what it says, how the
+# The city reflections' setting and its pause row (city_refl_setting.h: what a word comes to on each class and ray tracing tier, the gate that greys the row and what it says, how the
 # state of the city's files becomes a word, the interplay with the ray traced CAR SELF-REFLECTIONS row, AUTO's label, the page width; it also reads the scenes, the host, pause_menu.cpp, the settings and the CMake
 # lines for the wiring) likewise:
 #   cmake --build <dir> --target larecomp_city_refl_setting_test, then run src/gpu/larecomp_city_refl_setting_test [-v] [<src/gpu dir>] (exit 0 = passed; the folder defaults to the test's own, src/gpu).
@@ -769,7 +769,7 @@ add_executable(larecomp_city_rt_shadow_rules_test EXCLUDE_FROM_ALL city_rt_shado
 add_executable(larecomp_city_rt_vulkan_test EXCLUDE_FROM_ALL city_rt_vulkan_test.cpp)
 target_include_directories(larecomp_city_rt_vulkan_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_rt_vulkan_test PRIVATE cxx_std_23)
-# The ray traced visibility of the top K lights (RT-LIGHTS-D1: rt_lights_rules.h, hlsl/rt_lights_common.hlsli and hlsl/rt_mask_read.hlsli compiled as C++ through hlsl_cpp_shim.h: the top K, the channels, the
+# The ray traced visibility of the top K lights (rt_lights_rules.h, hlsl/rt_lights_common.hlsli and hlsl/rt_mask_read.hlsli compiled as C++ through hlsl_cpp_shim.h: the top K, the channels, the
 # rows, the composition with the identity, the ray's geometry, the noise rule, the mask read against brute force; given the src folder it also reads the shader, the host class, the settings and the wiring) likewise:
 #   cmake --build <dir> --target larecomp_rt_lights_test, then run src/gpu/larecomp_rt_lights_test <src dir> (exit 0 = passed).
 add_executable(larecomp_rt_lights_test EXCLUDE_FROM_ALL rt_lights_test.cpp)
@@ -808,7 +808,7 @@ add_executable(larecomp_car_model_traffic_rules_test EXCLUDE_FROM_ALL car_model_
 # ao_main_ps.hlsl and ao_contact_ps.hlsl use the header's numbers and flags) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_ao_rules_test, then run src/gpu/larecomp_car_rt_ao_rules_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_car_rt_ao_rules_test EXCLUDE_FROM_ALL car_rt_ao_rules_test.cpp)
-# The plain side mirrors' setting and its pause row (mirror_setting.h, MIRROR-VIEW.md MV6: what each word of mcla_gpu_side_mirrors comes to on every class, handheld flag and ray tracing tier next to every
+# The plain side mirrors' setting and its pause row (mirror_setting.h: what each word of mcla_gpu_side_mirrors comes to on every class, handheld flag and ray tracing tier next to every
 # word of the traced mirrors' setting and every value of the two debug switches under it, that the traced mirrors win exactly where the pass's own Wanted says, the class table's cells, the levels' size and rate,
 # the row's words and page width; it also reads pause_menu.cpp, the settings, gpu_class.h, the readers and the CMake lines for the wiring) likewise:
 #   cmake --build <dir> --target larecomp_mirror_setting_test, then run src/gpu/larecomp_mirror_setting_test [-v] [--table] [<src/gpu dir>] (exit 0 = passed; the folder defaults to the test's own, src/gpu).
@@ -862,7 +862,7 @@ add_executable(larecomp_rr_guides_test EXCLUDE_FROM_ALL rr_guides_test.cpp)
 # The screen passes' side of the shared physically based model (PBR level 1C: pbr_screen_rules.h, hlsl/pbr_screen_common.hlsli, the switch, the contract's pins; the test compiles the .hlsli as C++):
 # cmake --build <dir> --target larecomp_pbr_screen_test, then run src/gpu/larecomp_pbr_screen_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_pbr_screen_test EXCLUDE_FROM_ALL pbr_screen_test.cpp)
-# The DENOISER setting (denoiser_setting.h, RR-5: the words, the gate that greys the row and what it says, AUTO's label, the consumers' rule, the launcher's text, and the text of the wiring: the row in
+# The DENOISER setting (denoiser_setting.h: the words, the gate that greys the row and what it says, AUTO's label, the consumers' rule, the launcher's text, and the text of the wiring: the row in
 # upscaling_menu.cpp, the plan in temporal.cpp, the plugin request in temporal_dlss.cpp, the three settings files, the CMake lines): cmake --build <dir> --target larecomp_denoiser_setting_test, then run
 # src/gpu/larecomp_denoiser_setting_test [-v] [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_denoiser_setting_test EXCLUDE_FROM_ALL denoiser_setting_test.cpp)
@@ -885,23 +885,23 @@ target_include_directories(larecomp_cut_request_test PRIVATE ${CMAKE_SOURCE_DIR}
 # The rear view mirror's draw class (mirror_draws.h: the rectangle the guest publishes and the viewport rule) likewise:
 #   cmake --build <dir> --target larecomp_mirror_draws_test, then run src/gpu/larecomp_mirror_draws_test (exit 0 = passed).
 add_executable(larecomp_mirror_draws_test EXCLUDE_FROM_ALL mirror_draws_test.cpp)
-# The shared rear view's rules (mirror_view_rules.h: the reflection and lookup of a side mirror pixel, the parallax error, the view's field and size, the viewport redirect, the HUD's crop, and MV1's markers, phase, route of a draw, life and maps into the view; perf/MIRROR-VIEW.md)
+# The shared rear view's rules (mirror_view_rules.h: the reflection and lookup of a side mirror pixel, the parallax error, the view's field and size, the viewport redirect, the HUD's crop, and the pass's markers, phase, route of a draw, life and maps into the view)
 # have a check that needs no renderer; `--table` prints the design's tables:
 #   cmake --build <dir> --target larecomp_mirror_view_rules_test, then run src/gpu/larecomp_mirror_view_rules_test (exit 0 = passed).
 add_executable(larecomp_mirror_view_rules_test EXCLUDE_FROM_ALL mirror_view_rules_test.cpp)
 # The side mirrors' glass found without ray tracing (mirror_glass_rules.h: the gate of the draws worth reading, the cache by mesh_key, the pair among synthetic cars, the need rule; mirror_glass_need.h: the flag
-# the guest reads and its hold; and that the listener, the setting, the scene's calls and these build lines are there; perf/MIRROR-VIEW.md MV3) likewise:
+# the guest reads and its hold; and that the listener, the setting, the scene's calls and these build lines are there) likewise:
 #   cmake --build <dir> --target larecomp_mirror_glass_rules_test, then run src/gpu/larecomp_mirror_glass_rules_test [<src dir>] (exit 0 = passed); `--table` prints the pair's verdict for a few cameras.
 add_executable(larecomp_mirror_glass_rules_test EXCLUDE_FROM_ALL mirror_glass_rules_test.cpp)
 add_executable(larecomp_cabin_mirror_rules_test EXCLUDE_FROM_ALL cabin_mirror_rules_test.cpp)
 # The JOIN of the shared rear view's three halves (mirror_view_join_test.cpp: the one switch over the guest's rules and the host's, the request published once a frame with the finder's need and its hold,
-# the racers, and that the files hold one link header, one publisher and one switch; perf/MIRROR-VIEW.md section 12) likewise:
+# the racers, and that the files hold one link header, one publisher and one switch) likewise:
 #   cmake --build <dir> --target larecomp_mirror_view_join_test, then run src/gpu/larecomp_mirror_view_join_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_mirror_view_join_test EXCLUDE_FROM_ALL mirror_view_join_test.cpp)
 target_include_directories(larecomp_mirror_view_join_test PRIVATE ${CMAKE_SOURCE_DIR}/src)  # mc_engine/hooks/rear_view_shared.h
 # The side mirrors' glass overlay (mirror_overlay_rules.h: the hand-off with the ray traced side mirrors and the rest of the frame's decision, the camera and the pose of the view, the quaternion, the depth test, the pipeline
 # variants, the 128 byte push block; hlsl/mirror_overlay.hlsli compiled as C++ through hlsl_cpp_shim.h and held against the design's UvForMirrorPixel; and that the shaders, the setting, the scene's calls, the precache and these
-# build lines are there; perf/MIRROR-VIEW.md MV4) likewise:
+# build lines are there) likewise:
 #   cmake --build <dir> --target larecomp_mirror_overlay_rules_test, then run src/gpu/larecomp_mirror_overlay_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_mirror_overlay_rules_test EXCLUDE_FROM_ALL mirror_overlay_rules_test.cpp)
 # The HUD fade's alpha clamp and ramp (ui_fade.h) have a check that needs no renderer:
@@ -1015,8 +1015,8 @@ if(LARECOMP_FFX_KIT)
         target_include_directories(larecomp_gpu PRIVATE "${LARECOMP_FFX_KIT}/framegeneration/include")
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_FFX_FG=1)
     endif()
-    # AMD FSR Ray Regeneration (ray_regen.h, perf/RAY-REGEN.md): the denoiser header; Direct3D 12 only (AMD ships no Vulkan provider). Nothing in the renderer calls it yet (package RG-1); the file is
-    # built so that it cannot rot, and never opens AMD's DLLs on a PC that is not a Radeon RX 9000 on Direct3D 12.
+    # AMD FSR Ray Regeneration (ray_regen.h) is built for the Direct3D 12 provider.
+    # The runtime gates activation on the supported Radeon RX 9000 series.
     if(LARECOMP_FFX_HAS_DENOISER AND "D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
         target_sources(larecomp_gpu PRIVATE ray_regen.cpp)
         target_include_directories(larecomp_gpu PRIVATE "${LARECOMP_FFX_KIT}/denoisers/include")
@@ -1038,7 +1038,7 @@ if(LARECOMP_STREAMLINE_KIT)
     if(LARECOMP_STREAMLINE_HAS_FRAMEGEN)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_G=1)
     endif()
-    # DLSS Ray Reconstruction (perf/DLSS-RR.md): the plugin's header and its two files (the top-level CMake checked them). Without them temporal_dlss.cpp
+    # DLSS Ray Reconstruction: the plugin's header and its two files (the top-level CMake checked them). Without them temporal_dlss.cpp
     # builds as before and the debug setting mcla_gpu_dlss_rr says the build has no RR.
     if(LARECOMP_STREAMLINE_HAS_RR)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_RR=1)
@@ -1284,7 +1284,7 @@ larecomp_gpu_host_shader(gbuffer_view_ps ps_6_0 DEFINES GB_VIEW_MS=0)
 larecomp_gpu_host_shader(gbuffer_view_ms_ps ps_6_0 SOURCE gbuffer_view_ps DEFINES GB_VIEW_MS=1)
 larecomp_gpu_host_shader(reflhit_native_ps ps_6_0 DEFINES GB_VIEW_MS=0)
 larecomp_gpu_host_shader(reflhit_native_ms_ps ps_6_0 SOURCE reflhit_native_ps DEFINES GB_VIEW_MS=1)
-# The deferred local light pass (local_lights.h, GB-H1): one scissored additive draw per light into the main colour, the surface from the G-buffer and the main depth; once for planes with one
+# The deferred local light pass (local_lights.h): one scissored additive draw per light into the main colour, the surface from the G-buffer and the main depth; once for planes with one
 # sample, once for the host's MSAA level.
 larecomp_gpu_host_shader(local_light_ps ps_6_0 DEFINES LL_PASS_MS=0)
 larecomp_gpu_host_shader(local_light_ms_ps ps_6_0 SOURCE local_light_ps DEFINES LL_PASS_MS=1)
@@ -1300,7 +1300,7 @@ larecomp_gpu_host_shader(screen_view_ps ps_6_0)
 # The screen-space reflections (ssr.h): the trace (over plain and multisampled planes), the accumulation, the resolve into the main colour (plain and multisampled).
 larecomp_gpu_host_shader(ssr_trace_ps ps_6_0 DEFINES SSR_MS=0)
 larecomp_gpu_host_shader(ssr_trace_ms_ps ps_6_0 SOURCE ssr_trace_ps DEFINES SSR_MS=1)
-# ... the same two with the confidence as a second target (SSR_RT=1), for a frame the ray traced fallback follows (ssr_rt.h, CITY-RT R4), and the fallback's compute passes: the candidates' tile list (no rays,
+# ... the same two with the confidence as a second target (SSR_RT=1), for a frame the ray traced fallback follows (ssr_rt.h), and the fallback's compute passes: the candidates' tile list (no rays,
 # Shader Model 6.0) and the rays into the city's top level (inline ray queries: Shader Model 6.5, SPIR-V 1.5 on Vulkan), the latter over plain and multisampled planes.
 larecomp_gpu_host_shader(ssr_trace_rt_ps ps_6_0 SOURCE ssr_trace_ps DEFINES SSR_MS=0 SSR_RT=1)
 larecomp_gpu_host_shader(ssr_trace_rt_ms_ps ps_6_0 SOURCE ssr_trace_ps DEFINES SSR_MS=1 SSR_RT=1)
@@ -1319,32 +1319,32 @@ larecomp_gpu_host_shader_rt(ssr_rt_trace_reflhit_ms_cs cs_6_5 SOURCE ssr_rt_trac
 larecomp_gpu_host_shader(ssr_temporal_ps ps_6_0 DEFINES SSR_MS=0)
 larecomp_gpu_host_shader(ssr_apply_ps ps_6_0 DEFINES SSR_MS=0)
 larecomp_gpu_host_shader(ssr_apply_ms_ps ps_6_0 SOURCE ssr_apply_ps DEFINES SSR_MS=1)
-# RR-4a: the same resolve for a frame DLSS Ray Reconstruction takes (it reads the trace itself: the accumulation does not run), and the pass that writes the reflections' hit distance guide (an R16_FLOAT image
+# The same resolve for a frame DLSS Ray Reconstruction takes (it reads the trace itself: the accumulation does not run), and the pass that writes the reflections' hit distance guide (an R16_FLOAT image
 # of the picture's size). Plain planes only: a raw frame has one host sample.
 larecomp_gpu_host_shader(ssr_apply_raw_ps ps_6_0 SOURCE ssr_apply_ps DEFINES SSR_MS=0 SSR_RAW=1)
 larecomp_gpu_host_shader(ssr_hit_ps ps_6_0 DEFINES SSR_MS=0)
-# RtDenoise (rt_denoise.h, CITY-RT R6): the bilateral a-trous over the reflections' accumulated image (the screen-space reflections' use; plain planes only), and the two plain-guide compiles the other
-# consumers start from (the probe field's detail pass, CITY-RT M3 G5): the spatial pass and the temporal pass over guides that are plain images. Shader Model 6.0 compute for both backends.
+# RtDenoise (rt_denoise.h): the bilateral a-trous over the reflections' accumulated image (the screen-space reflections' use; plain planes only), and the two plain-guide compiles the other
+# consumers start from (the probe field's detail pass): the spatial pass and the temporal pass over guides that are plain images. Shader Model 6.0 compute for both backends.
 larecomp_gpu_host_shader(ssr_denoise_spatial_cs cs_6_0 DEFINES SSR_MS=0)
 larecomp_gpu_host_shader(rt_denoise_plain_spatial_cs cs_6_0)
 larecomp_gpu_host_shader(rt_denoise_plain_temporal_cs cs_6_0)
 # The same two stages with the DIFFUSE profile (the probe field's per-pixel detail pass's denoiser, gi_pixel.h): a fixed radius of six pixels that shortens as the history grows, no hit distance, looser weights.
 larecomp_gpu_host_shader(rt_denoise_diffuse_spatial_cs cs_6_0 SOURCE rt_denoise_plain_spatial_cs DEFINES RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE)
 larecomp_gpu_host_shader(rt_denoise_diffuse_temporal_cs cs_6_0 SOURCE rt_denoise_plain_temporal_cs DEFINES RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE)
-# The same two stages over 8 bit images and lighter guides (the ray traced light visibility, rt_lights.h, RT-LIGHTS-D1 part 2): RGBA8 signal and results (the history's length in the alpha as n / 32, the
+# The same two stages handle 8-bit images and lighter guides for ray-traced light visibility (rt_lights.h). The signal and results use RGBA8 (history length in alpha as n / 32, the
 # temporal pass keeps the 8 bit average from stalling: hlsl/rt_denoise_unorm8.hlsli), R16F depth, the normal and the share in one RGBA8 snorm image (RT_DN_VIS in hlsl/rt_denoise_plain_consumer.hlsli).
 larecomp_gpu_host_shader(rt_denoise_vis_spatial_cs cs_6_0 SOURCE rt_denoise_plain_spatial_cs DEFINES RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE RT_DN_VIS=1 RT_DN_OUT_UNORM8=1)
 larecomp_gpu_host_shader(rt_denoise_vis_temporal_cs cs_6_0 SOURCE rt_denoise_plain_temporal_cs DEFINES RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE RT_DN_VIS=1 RT_DN_OUT_UNORM8=1)
-# DLSS Ray Reconstruction's guide pass (rr_guides.h, RR-2): the five guide images from the G-buffer's planes in one compute pass at the anchor (over planes with one sample and over the host's MSAA
+# DLSS Ray Reconstruction's guide pass (rr_guides.h): the five guide images from the G-buffer's planes in one compute pass at the anchor (over planes with one sample and over the host's MSAA
 # level), and the debug view that draws one of them over the upscaler's output. Plain Shader Model 6.0 compute for both backends.
 larecomp_gpu_host_shader(rr_guides_cs cs_6_0 DEFINES RR_MS=0)
 larecomp_gpu_host_shader(rr_guides_ms_cs cs_6_0 SOURCE rr_guides_cs DEFINES RR_MS=1)
 larecomp_gpu_host_shader(rr_guides_view_cs cs_6_0)
-# AMD FSR Ray Regeneration's guide and signal pass for the screen-space reflections (ray_regen_guides.h, RG-2 / RG-3): the trace's radiance as a signal and the five guides in AMD's formats at the trace's size, one compute
+# AMD FSR Ray Regeneration's guide and signal pass for screen-space reflections (ray_regen_guides.h) writes the trace's radiance and five guides at the trace size in one compute
 # pass. Plain Shader Model 6.0 (the 6.6 AMD asks for is its own runtime's); run on Direct3D 12 only, built for both backends like every host shader.
 larecomp_gpu_host_shader(ray_regen_ssr_cs cs_6_0)
 larecomp_gpu_host_shader(ray_regen_bounce_cs cs_6_0)
-# RTAO-R2 begin
+# Ray-traced ambient occlusion shaders
 target_sources(larecomp_gpu PRIVATE
     rtao_denoise.cpp
     rtao_compose.cpp
@@ -1366,7 +1366,7 @@ larecomp_gpu_host_shader(rt_denoise_v2_shadow_temporal_cs cs_6_0 SOURCE rt_denoi
 larecomp_gpu_host_shader(rtao_compose_cs cs_6_0)
 larecomp_gpu_host_shader(rtao_compose_gi_cs cs_6_0 SOURCE rtao_compose_cs DEFINES RTAO_GI=1)
 larecomp_gpu_host_shader(ray_regen_ao_cs cs_6_0)
-# RTAO-R2 end
+# End of the ray-traced ambient occlusion shaders
 # The screen-space ambient occlusion's passes (ao.h): the linear depth and its coarser levels, the
 # GTAO visibility, the denoise, the accumulation over frames and the apply into the scene colour; the
 # depth, the accumulation (its vehicle stencil test) and the apply read the EDRAM depth target's
@@ -1374,12 +1374,12 @@ larecomp_gpu_host_shader(ray_regen_ao_cs cs_6_0)
 larecomp_gpu_host_shader(ao_depth_ps ps_6_0 DEFINES AO_DEPTH_MS=0)
 larecomp_gpu_host_shader(ao_depth_ms_ps ps_6_0 SOURCE ao_depth_ps DEFINES AO_DEPTH_MS=1)
 larecomp_gpu_host_shader(ao_mip_ps ps_6_0)
-# The same two passes writing the Hi-Z's level of the same size into a second target (SS-3, screen_shared.h mcla_gpu_screen_hiz_fused): one draw makes the depth chain's image and the Hi-Z's
+# The same two passes writing the Hi-Z's level of the same size into a second target (screen_shared.h mcla_gpu_screen_hiz_fused): one draw makes the depth chain's image and the Hi-Z's
 # beside it (the depth pass: Hi-Z level 0; the coarser level 1 and 2: Hi-Z levels 1 and 2). The first target is the old pass's, the same code.
 larecomp_gpu_host_shader(ao_depth_hiz_ps ps_6_0 SOURCE ao_depth_ps DEFINES AO_DEPTH_MS=0 AO_HIZ0=1)
 larecomp_gpu_host_shader(ao_depth_hiz_ms_ps ps_6_0 SOURCE ao_depth_ps DEFINES AO_DEPTH_MS=1 AO_HIZ0=1)
 larecomp_gpu_host_shader(ao_mip_hiz_ps ps_6_0 SOURCE ao_mip_ps DEFINES AO_HIZ=1)
-# The normal image the passes read (ao.h, GB-E): the unit view-space normal of every pixel, from the G-buffer's normal plane where it has one and from the depth where it has not;
+# The normal image the passes read (ao.h): the unit view-space normal of every pixel, from the G-buffer's normal plane where it has one and from the depth where it has not;
 # once for a plane with one sample, once for the host's MSAA level.
 larecomp_gpu_host_shader(ao_normal_ps ps_6_0 DEFINES AO_NORMAL_MS=0)
 larecomp_gpu_host_shader(ao_normal_ms_ps ps_6_0 SOURCE ao_normal_ps DEFINES AO_NORMAL_MS=1)
@@ -1437,7 +1437,7 @@ larecomp_gpu_host_shader(shafts_sky_ms_ps ps_6_0 SOURCE shafts_sky_ps DEFINES SH
 larecomp_gpu_host_shader(shafts_blur_ps ps_6_0)
 larecomp_gpu_host_shader(shafts_blur_accumulate_ps ps_6_0 SOURCE shafts_blur_ps DEFINES SHAFTS_ACCUMULATE=1)
 larecomp_gpu_host_shader(shafts_add_ps ps_6_0)
-# The blurred image averaged over frames while no temporal upscaler runs (NOISE-RESOLVE, noise_resolve.h):
+# The blurred image averaged over frames while no temporal upscaler runs (noise_resolve.h):
 larecomp_gpu_host_shader(shafts_temporal_ps ps_6_0)
 # The volumetric light's passes (volumetrics.h): the inject and the integrate (compute, Shader Model 6.0, a typed RGBA16F storage image store on both
 # APIs) and the composite (plain or multisampled depth plane).
@@ -1465,10 +1465,10 @@ larecomp_gpu_host_shader(car_shadow_map_vs vs_6_0)
 larecomp_gpu_host_shader(cabin_mask_ps ps_6_0)
 larecomp_gpu_host_shader(car_shadow_matrix_ps ps_6_0)
 larecomp_gpu_host_shader(car_shadow_view_ps ps_6_0)
-# The shared rear view (mirror_view.h, perf/MIRROR-VIEW.md): the average of the multisampled view's samples into the picture the readers sample, and the HUD stamp's quad into the main colour.
+# The shared rear view (mirror_view.h): the average of the multisampled view's samples into the picture the readers sample, and the HUD stamp's quad into the main colour.
 larecomp_gpu_host_shader(mirror_view_resolve_ps ps_6_0 SOURCE mirror_view_ps DEFINES MIRROR_RESOLVE=1)
 larecomp_gpu_host_shader(mirror_view_stamp_ps ps_6_0 SOURCE mirror_view_ps DEFINES MIRROR_RESOLVE=0)
-# The side mirrors' glass overlay (mirror_overlay.h, package MV4): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
+# The side mirrors' glass overlay (mirror_overlay.h): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
 larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)
 larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)
 # The headlight shadow atlas's debug view (local_shadow.h): the atlas in a rectangle of the picture. The replay itself uses the game's own shaders.
@@ -1482,7 +1482,7 @@ larecomp_gpu_host_shader(car_rt_view_ps ps_6_0)
 larecomp_gpu_host_shader_rt(car_rt_refl_cs cs_6_5)
 # Its opponents' variant (car_rt_opp_refl.h): the same file with CAR_RT_REFL_OPPONENTS, whose entry point (hlsl/car_rt_refl_opp.hlsli) traces the pixels of the paint of the cars beside the player.
 larecomp_gpu_host_shader_rt(car_rt_refl_opp_cs cs_6_5 SOURCE car_rt_refl_cs DEFINES CAR_RT_REFL_OPPONENTS=1)
-# Its glass variant (car_rt_glass_refl.h, CITY-RT M2 R3b): the same file with CAR_RT_REFL_GLASS, whose entry point (hlsl/car_rt_refl_glass.hlsli) finds the player's windows with a primary ray and traces their
+# Its glass variant (car_rt_glass_refl.h): the same file with CAR_RT_REFL_GLASS, whose entry point (hlsl/car_rt_refl_glass.hlsli) finds the player's windows with a primary ray and traces their
 # mirror reflection; and the additive pass that puts the result into the main colour (a host pass pixel shader, one per sample count of the target, the same blob).
 larecomp_gpu_host_shader_rt(car_rt_refl_glass_cs cs_6_5 SOURCE car_rt_refl_cs DEFINES CAR_RT_REFL_GLASS=1)
 larecomp_gpu_host_shader(car_glass_apply_ps ps_6_0)
@@ -1490,20 +1490,20 @@ larecomp_gpu_host_shader(car_glass_apply_ps ps_6_0)
 # both backends like any host shader (the pass runs only where the trace does).
 larecomp_gpu_host_shader(car_rt_refl_denoise_cs cs_6_0)
 larecomp_gpu_host_shader(car_rt_denoise_v2_cs cs_6_0)
-# RR-4b: the hit distance pass of the raw mode (a frame DLSS Ray Reconstruction takes: the denoise above does not run): one compute pass writing an R16_FLOAT image of the picture's size from the aux
+# The hit distance pass of the raw mode (a frame DLSS Ray Reconstruction takes: the denoise above does not run): one compute pass writing an R16_FLOAT image of the picture's size from the aux
 # image, on the denoise's layout.
 larecomp_gpu_host_shader(car_rt_refl_hit_cs cs_6_0)
 # The ray traced occlusion and sun term around the player's car (car_rt_ao.h): one compute pass inside the occlusion's own passes with inline ray queries
 # against the car's structures (car_rt_scene.h). Shader Model 6.5, and SPIR-V 1.5 on Vulkan, through the same function as the others (larecomp_gpu_host_shader_rt).
 larecomp_gpu_host_shader_rt(car_rt_ao_cs cs_6_5)
-# The city's ray traced sun shadows (city_rt_shadow.h, CITY-RT M1): the same shape, one compute pass with inline ray queries against the same top level, which holds the
+# The city's ray traced sun shadows (city_rt_shadow.h): the same shape, one compute pass with inline ray queries against the same top level, which holds the
 # city's sectors beside the cars (city_rt_scene.h). Shader Model 6.5, and SPIR-V 1.5 on Vulkan.
 larecomp_gpu_host_shader_rt(city_rt_shadow_cs cs_6_5)
-# The ray traced visibility of the top K lights (rt_lights.h, RT-LIGHTS-D1): one compute pass over the occlusion's linear depth, a ray a pixel to each light that reaches it, into the visibility images the
+# The ray traced visibility of the top K lights (rt_lights.h): one compute pass over the occlusion's linear depth, a ray a pixel to each light that reaches it, into the visibility images the
 # light pass reads. Shader Model 6.5 (wave intrinsics for the counters), SPIR-V 1.5 on Vulkan like the city shadows'.
 larecomp_gpu_host_shader_rt(rt_lights_trace_cs cs_6_5)
 
-# RTAO-R1 begin
+# World ray-traced ambient occlusion sources
 target_sources(larecomp_gpu PRIVATE rtao.cpp)
 # The world ray traced ambient occlusion's rules (rtao_rules.h: the plan, the fallback ladder, the calibration, the memory and ray models) held to the trace shader's text and the frame term's statements, and its noise
 # (hlsl/rtao_noise.hlsli compiled as C++: the sub-pixel pick covers the corners, every lane is a low discrepancy set over 16 frames):
@@ -1512,23 +1512,23 @@ add_executable(larecomp_rtao_rules_test EXCLUDE_FROM_ALL rtao_rules_test.cpp)
 add_executable(larecomp_rtao_noise_test EXCLUDE_FROM_ALL rtao_noise_test.cpp)
 larecomp_gpu_host_shader_rt(rtao_trace_cs cs_6_5 DEFINES RTAO_MS=0)
 larecomp_gpu_host_shader_rt(rtao_trace_ms_cs cs_6_5 SOURCE rtao_trace_cs DEFINES RTAO_MS=1)
-# RTAO-R1 end
-# The city hit data's probe (city_hit_probe.h, CITY-RT M2 H3): the pool and the tables read through the ray tracing set's t6..t9.
+# End of the world ray-traced ambient occlusion sources
+# The city hit data's probe (city_hit_probe.h): the pool and the tables read through the ray tracing set's t6..t9.
 larecomp_gpu_host_shader_rt(city_hit_probe_cs cs_6_5)
-# The probe field owner's passes (gi_field.h, CITY-RT M3 package G1): the reset of the probes a window move exposed and the weights pass (compute, Shader Model 6.0, typed storage image
+# The probe field owner's passes (gi_field.h): the reset of the probes a window move exposed and the weights pass (compute, Shader Model 6.0, typed storage image
 # stores of RGBA16F, RG16F and R8_UNORM with the format given to SPIR-V), and the debug view's pixel shader (the probes as spheres over the picture).
 larecomp_gpu_host_shader(gi_field_reset_cs cs_6_0)
 larecomp_gpu_host_shader(gi_field_weights_cs cs_6_0)
 larecomp_gpu_host_shader(gi_field_view_ps ps_6_0)
-# The probe update's passes (gi_update.h, CITY-RT M3 package G2): the trace (inline ray queries against the top level, the city hit library in GI mode: Shader Model 6.5, SPIR-V 1.5 on Vulkan) and the blend (typed
+# The probe update's passes (gi_update.h): the trace (inline ray queries against the top level, the city hit library in GI mode: Shader Model 6.5, SPIR-V 1.5 on Vulkan) and the blend (typed
 # RGBA16F and RG16F storage image loads and stores with the format given to SPIR-V).
 larecomp_gpu_host_shader_rt(gi_update_trace_cs cs_6_5)
 larecomp_gpu_host_shader(gi_update_blend_cs cs_6_0)
-# The probe field's per-pixel detail pass (gi_pixel.h, CITY-RT M3 package G5): one cosine ray a pixel into the city and the cars, shaded by the city hit library in GI mode; once over plain planes, once over the
+# The probe field's per-pixel detail pass (gi_pixel.h): one cosine ray a pixel into the city and the cars, shaded by the city hit library in GI mode; once over plain planes, once over the
 # host's MSAA level. Shader Model 6.5 with inline ray queries, as the probe update's trace.
 larecomp_gpu_host_shader_rt(gi_pixel_trace_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs DEFINES GIP_MS=1)
-# The probe field's apply (gi_apply.h, CITY-RT M3 package G3): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
+# The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.
 foreach(ms 0 1)
     larecomp_gpu_host_shader(vpl_hit_${ms}_cs cs_6_0 SOURCE vpl DEFINES VPL_MS=${ms} HitMain=main)

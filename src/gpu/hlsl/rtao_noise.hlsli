@@ -13,7 +13,7 @@ uint RtAoNoiseSample(uint frame_term, uint lane) {
 }
 
 uint RtAoSubpixel(int px, int py, uint frame_term) {
-  // RTAO.md 3.1: one R2 step per frame (the lanes of RtAoNoiseSample step the same way). A stride of eight steps advances by only 0.039 modulo 1
+  // Advance one R2 step per frame, as in RtAoNoiseSample. A stride of eight steps advances by only 0.039 modulo 1
   // and leaves corners unsampled in a 16-frame window.
   return uint(4.0f * BlueNoiseFrame(px + 31, py + 7, 0u, frame_term & 0xFFFFFu, kBlueNoiseR2StepA));
 }

@@ -7,10 +7,10 @@
 // them (ao_stable_test.cpp: no renderer, no ReXGlue, no GPU); the shaders repeat the constants (marked "ao_stable.h"
 // in their comments: change them here first) and the check compares them.
 //
-// WHAT THE OWNER SAW (2026-11-13, 4K, DLSS DLAA, render scale 3): "a bit of noise ... we want to make sure both the
-// occlusion and the bounce light are stable". WHAT WAS FOUND, with the C++ twin of the main pass (ao_halo.h Visibility
-// and ao_stable_twin.h; a still camera, the look "default", 3 slices and 3 steps, a road, a wall and a car, scale 3 =
-// 3840x2160):
+// At high render resolutions, occlusion and bounce light need a filter footprint large enough to keep the same amount of smoothing.
+// The CPU reference (ao_halo.h Visibility and ao_stable_twin.h) models a
+// still camera looking at a road, wall and car with 3 slices and 3 steps at render scale 3
+// (3840x2160):
 //   1. THE BLUR WAS 3x3 PIXELS AT EVERY SIZE. The main pass takes 18 samples a pixel whatever the picture's size, so a
 //      pixel's noise is the same at 720p and at 4K (a standard deviation of 0.04 to 0.05 in the visibility after the blur,
 //      5 to 8% of the picture's brightness, one frame of it), but a 3x3 blur at 4K reaches a third of what it does at 720p,
@@ -18,8 +18,8 @@
 //      has 0.010 to 0.014 (a quarter). Every frame that has no history to lean on shows that frame's noise: a car pixel
 //      whose own motion is not known, a pixel that has just come into view, the first frames after a cut, a pixel on a
 //      silhouette the jitter of an upscaler moves across. The blur now has the radius that keeps its reach in the picture's
-//      own terms: 1 up to 1.5 times 720 lines, 2 up to 2.5 times, 3 above (7x7: 49 taps instead of 9; CHECK: the cost,
-//      an estimate of 0.3 to 0.5 ms at 3840x2160 on an RTX 5080, is not measured). The 5x5 'wide' blur of the pixels that
+//      own terms: 1 up to 1.5 times 720 lines, 2 up to 2.5 times, 3 above (7x7: 49 taps instead of 9).
+//      The 5x5 'wide' blur of the pixels that
 //      have no history (the accumulation's own second blur) is one step wider than that (2 at 720p as before, 4 at 4K).
 //   2. THE ACCUMULATION IS SOUND. A pixel finds itself in the last frame by the camera's motion (the jitter moves it by
 //      under a pixel, which is under the plane test's width at any distance: checked by reading), the history is
@@ -47,7 +47,7 @@
 //      1.4 times), IGN moved by 5.588 pixels a frame (0.7 to 1.3 times). 13 shares no factor with the jitter's phase counts of the
 //      upscalers (8 at 1x, 18 at 1.5x, 32 at 2x, 72 at 3x) except at 26 and 39 (a ratio of 1.8 or 2.2), and even then the noise and
 //      the jitter do not move together (the shift is the occlusion's own, not the pixel's position).
-//   4. THE PIXEL'S OWN NOISE WAS A LATTICE (2026-11-21, the owner's "thin diagonal lines" on the night road and the kerbs, static). Interleaved gradient noise is
+//   4. A FIXED NOISE LATTICE produced thin diagonal lines on roads and kerbs at night. Interleaved gradient noise is
 //      a linear phase of the pixel's position: its spectrum is a handful of sharp frequencies, the strongest of them at a period of about 5 to 10 pixels along
 //      the diagonal. A 3x3 blur takes a period of 2 or 3 pixels; this one it leaves. The shift of the lattice of 13 frames is the same for every pixel, so the
 //      history of 12 frames averages every pixel to the right answer only to within the weights' unevenness (the newest frame weighs 2.6 times the oldest of

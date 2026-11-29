@@ -1,4 +1,4 @@
-// Check of the ray tracing scene service's rules (rt_scene_rules.h): CITY-RT M2 package H3. A program of its own: no renderer, no game files, no GPU; exit 0 = passed.
+// Check of the ray tracing scene service's rules (rt_scene_rules.h). A program of its own: no renderer, no game files, no GPU; exit 0 = passed.
 //
 //   build: cmake --build <dir> --target larecomp_rt_scene_rules_test, then run src/gpu/larecomp_rt_scene_rules_test
 //   or by hand: clang++ -std=c++23 -O1 -I src/gpu src/gpu/rt_scene_rules_test.cpp
@@ -62,7 +62,7 @@ void TestNeeds() {
   const Needs m = Merge(Merge(CarsOnly(), CityAt(Level::kHigh, 120.0f)), Merge(HitAt(Level::kUltra), CityAt(Level::kHigh, 300.0f)));
   CHECK(m.cars && m.city == Level::kUltra && m.hit == Level::kUltra && m.city_radius == 300.0f);
   CHECK(Merge(Needs{}, Needs{}) == Needs{});
-  // CITY-RT M1c: the textures a consumer of the hit data needs resident; the widest scope wins, and a want of textures without hit data is no want of textures
+  // the textures a consumer of the hit data needs resident; the widest scope wins, and a want of textures without hit data is no want of textures
   Needs alpha = HitAt(Level::kHigh);
   alpha.textures = TextureScope::kAlpha;
   Needs everything = HitAt(Level::kHigh);

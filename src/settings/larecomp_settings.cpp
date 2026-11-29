@@ -33,9 +33,9 @@ constexpr SdkName kSdkNames[] = {
 #include "settings/sdk_names.inc"
 };
 
-// Names of settings that 0.10 had and 0.11 removed (the FSR / CAS present effects belonged to the Xenia presenter,
-// D4 of UPSTREAM-0.11-PLAN.md; mcla_gpu and mcla_native_gfx_nocp were LARecomp's renderer switches, gpu.driver chooses the
-// renderer now and cvar_convert.py's DROPPED makes no setting of them). A name like this in an old larecomp.toml, on the
+// Settings removed in ReXGlue 0.11 include the Xenia presenter's FSR and CAS effects.
+// The former LARecomp renderer switches mcla_gpu and mcla_native_gfx_nocp are superseded by gpu.driver.
+// A removed name in an old larecomp.toml, on the
 // command line or in the environment is not an error and not an "unknown setting": the alias to "" makes the registry
 // ignore the value and note "<name> was removed and is ignored" in the log. The two renderer keys are still READ, from the
 // raw file, by ApplyPlayerConfig (below) to set gpu.driver for an old file, so that they need no setting to be read.
@@ -582,7 +582,7 @@ std::mutex g_cb_mutex;
 // The guards of the change callbacks, under g_cb_mutex. A guard released after its setting is gone (the SDK's settings are destroyed with their
 // systems before the exe's static destruction) only drops its reference, because the SDK detaches the watches of a setting when the setting
 // is destroyed (settings/watch_table.h): that is what the SDK's settings thread model gave back, and larecomp_watch_table_test checks it. The
-// table itself is never destroyed (immortal.h, like every static of the exe that a thread the SDK left running can still reach: EXIT-HARD): a
+// table itself has process lifetime (see immortal.h), like other static data that a surviving SDK thread can reach. A
 // straggler calling RegisterChangeCallback or UnregisterChangeCallbacks while the exe's static destruction runs (mcla_fast_exit off) must not
 // meet a destroyed map. Nothing is lost by it: UnregisterAll takes every guard out and releases it in OnShutdown, and RegisterChangeCallback
 // adds none after that (the settings are not found any more). A guard is never released under g_cb_mutex: its release waits for a call in

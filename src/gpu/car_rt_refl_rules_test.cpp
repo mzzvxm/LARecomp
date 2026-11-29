@@ -314,7 +314,7 @@ void CollectKeyRuns(const std::string& text, const std::string& file, uint32_t r
   }
 }
 
-// RR-4b: the raw mode's rules, the hit pass as a C++ twin of the shader, and the sources (given the src/gpu folder).
+// The raw mode's rules, the hit pass as a C++ twin of the shader, and the sources (given the src/gpu folder).
 void RawChecks(const std::string& dir) {
   namespace rr = mcla::gpu::rr;
   // the filter's passes: the setting's, and none in a raw frame whatever the setting says
@@ -421,7 +421,7 @@ void RawChecks(const std::string& dir) {
   const size_t call_at = cpp.find("HitPipeline() != nullptr");
   Check(asked_at != std::string::npos && call_at != std::string::npos && asked_at < call_at && Count(cpp, "raw = HitPipeline() != nullptr") == 1 && Count(cpp, "= HitPipeline()") == 1 && Count(cpp, "HitKey()") >= 3,
         "RR-4b: the hit pass's pipeline is asked for in one place, inside `if (info.raw)`: a frame that is not asked never makes its shader or lists its pipeline with the host precache");
-  // The filter's own count is DenoisePassesFor's. The setting-only DenoisePassCount is called in ONE place, on purpose: `stable_gap` (NOISE-FOLLOW), which asks whether the setting wants the history
+  // The filter's own count is DenoisePassesFor's. The setting-only DenoisePassCount is called in ONE place, on purpose: `stable_gap`, which asks whether the setting wants the history
   // although the passes are 0 in a Ray Reconstruction frame; any other call would run the filter in a raw frame (or drift the two counts apart).
   Check(Has(cpp, "int denoise_passes = car_rt_refl::DenoisePassesFor(raw, int(larecomp::settings::mcla_gpu_car_selfrefl_rt_denoise.Get()), tan_half);") && Count(cpp, "car_rt_refl::DenoisePassCount(") == 1 &&
             Has(cpp, "const bool stable_gap = !v2_paint && car_rt_refl::DenoisePassCount(int(larecomp::settings::mcla_gpu_car_selfrefl_rt_denoise.Get()), tan_half) > 0 && info.upscaler"),
@@ -852,7 +852,7 @@ int main(int argc, char** argv) {
     all = rt::CombineRays(shares, 4, 4.0f);
     Check(all.kind == rt::Kind::kHit && Near(all.weight, (3.0 * 0.85 + 1.0) / 4.0) && all.rgb[0] > surface[0] * 0.4f && all.rgb[0] < 0.9f,
           "three hidden hits and a visible one, none of them on another car: still a plain hit (the sign says another car, not what the camera sees), the colour between the shade and the hit's");
-    // RT-HIT-SHADING-4: the code's sign is the weight's majority ON ANOTHER CAR, whatever the camera sees
+    // The code's sign is the weight's majority ON ANOTHER CAR, whatever the camera sees
     for (auto& share : shares) {
       share = rt::MakeShare(1.0f, length, hidden, surface, true);
     }
@@ -1220,7 +1220,7 @@ int main(int argc, char** argv) {
         Check(both.alpha == raw.alpha && both.rgb == raw.rgb,
               "a cone narrower than " + std::to_string(rt::kDenoiseFootprintFrom) + " texels (a part a few cm off the panel): the image is left exactly as the trace made it");
       } else if (width >= 4.0f) {
-        // The turn is the blue noise tile's (NOISE-AUDIT), no longer interleaved gradient noise: the gradient noise is even over any 3 x 3 block, which the first pass of the filter (all a 4 texel cone gets)
+        // The turn is the blue noise tile's, no longer interleaved gradient noise: the gradient noise is even over any 3 x 3 block, which the first pass of the filter (all a 4 texel cone gets)
         // takes out well, but a lattice that the filter leaves as thin diagonal lines (car_refl_noise_test.cpp: 9% of the error in one frequency, a direction 4 times the mean, against 0.6% and 2).
         // The blue tile leaves a little more grain at the narrowest cone (0.015 against 0.010) and the same, or less, from 8 texels (0.010 against 0.0085).
         Check(s2.grain <= 0.55 * s0.grain && s2.grain < 0.017,
@@ -1379,7 +1379,7 @@ int main(int argc, char** argv) {
     const rt::OtherCarColour painted = rt::FindOtherCarColour(taps, 10.0f, -1.6f, paint, 1.0f);
     Check(painted.known() && Near(painted.share, 1.0, 1e-6) && Near(painted.rgb[0], 0.063, 1e-6) && Near(painted.rgb[1], 0.349, 1e-6) && Near(painted.rgb[2], 0.071, 1e-6),
           "a car the camera does not draw, with its paint known: the paint, known in full");
-    // A car the camera draws (a positive radius) whose taps hold nothing (the history has no vehicle there): its paint stands in, in full (RT-MODEL-CARS-3: the neighbour
+    // A car the camera draws (a positive radius) whose taps hold nothing (the history has no vehicle there): its paint stands in, in full (the neighbour
     // the game draws beside the player while the camera looks at the player's door); with no paint, no colour, as before.
     const rt::OtherCarColour drawn_unseen = rt::FindOtherCarColour(taps, 10.0f, 1.6f, paint, 1.0f);
     Check(drawn_unseen.known() && Near(drawn_unseen.share, 1.0, 1e-6) && Near(drawn_unseen.rgb[0], 0.063, 1e-6) && Near(drawn_unseen.rgb[2], 0.071, 1e-6),
@@ -1404,7 +1404,7 @@ int main(int argc, char** argv) {
     const rt::OtherCarColour seen = rt::FindOtherCarColour(taps, 10.0f, 1.6f, paint, 1.0f);
     Check(Near(seen.share, 1.0, 1e-5) && Near(seen.rgb[0], 0.5, 1e-5) && Near(seen.rgb[1], 0.25, 1e-5), "a car the camera draws and the history shows keeps the colour of the history, whatever its paint row says");
 
-    // UNITS (RT-MODEL-CARS-4). The image is in the history's units (the target's: the shader's output times 2^bias), the paint's constants and the grey are in the paint's (the
+    // UNITS. The image is in the history's units (the target's: the shader's output times 2^bias), the paint's constants and the grey are in the paint's (the
     // shader's output): at the game's bias of 4 they are multiplied by 16; what the history shows is the history's already and is not multiplied.
     const float units = 16.0f;
     for (rt::SurfaceTap& tap : taps) {

@@ -81,7 +81,7 @@ void TestHalton() {
 }
 
 void TestPhases() {
-  // The standard ratios (F4-DESIGN.md 3): 8 x ratio^2.
+  // The standard ratios: 8 x ratio^2.
   CheckEq(JitterPhases(1.0, 0), 8, "ratio 1: 8 phases");
   CheckEq(JitterPhases(1.5, 0), 18, "ratio 1.5 (Quality): 18 phases");
   CheckEq(JitterPhases(2.0, 0), 32, "ratio 2 (Performance): 32 phases, not 33 by rounding noise");

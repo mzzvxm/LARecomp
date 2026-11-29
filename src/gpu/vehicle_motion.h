@@ -2,15 +2,15 @@
 // ===========================================================================
 // MCLA GPU renderer -- the motion of vehicles, for the temporal upscalers' vectors
 // ===========================================================================
-// feature-parity/GHOSTING-DESIGN.md sections 3 and 9. The motion vectors of temporal_mv.h carry the
+// The motion vectors in temporal_mv.h carry the
 // camera's motion for every pixel, which is wrong for what moves by itself: the player's car and the
 // traffic ghost under FSR and DLSS. The game already computes the right thing for its own motion blur:
 // the anchor draw (temporal_identities.h) reads, for each pixel, a stencil ID (the byte >> 2 that the
 // main view's draws write: 0 the world, 1 to 23 a vehicle) and one matrix a vehicle, the pixel
 // constants c(69 + 4 ID) to c(72 + 4 ID), which takes the world position of a point to its guest pixel
 // one frame ago when the point belongs to that vehicle (c69 is the world's: the same for a point that
-// does not move). The census of the real game (GHOSTING-DESIGN.md 9, six runs of 60 s on D3D12 with the
-// blur on and off, at 30, 60 and 144 FPS) found:
+// does not move). The per-vehicle slots have the following properties:
+//
 //   - the slots are alive with the motion blur off, every frame, as with it on;
 //   - c(69 + 4 ID) times the inverse of c69 is the vehicle's own motion, a rigid transform in world
 //     coordinates, in 99.97% of the slot-frames (the others: a car placed in that frame);

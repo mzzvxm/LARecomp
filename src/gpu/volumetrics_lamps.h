@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the volumetric light's street lamps: the game's units, the pick and its hysteresis (perf/VOLUMETRICS-SURVEY.md sections 2.2, V7)
+// MCLA GPU renderer -- the volumetric light's street lamps: the game's units, the pick and its hysteresis
 // ===========================================================================
 // What this holds, with no guest, no renderer and no GPU in it (volumetrics_lamps_test.cpp checks all of it):
 //   1. THE GAME'S LAMP LAW and the conversion of a record of the game's lamp list (vol_lamp_list.h GameLamp) into the volume's VolLamp.
@@ -10,14 +10,14 @@
 // 1. THE LAW. What the game's PSMultiLight shaders do for each of the four grid lamps of a pixel (read in the translated xCityRoad__PSMultiLight,
 //    the constants in the recompiled sub_823033F0 that writes the light textures; [V] read, [I] inferred, CHECK = a run has to confirm):
 //      term(lamp) = lamp colour (rgb 0..1) x saturate(I / d^2) x cone(angle) x N.L x ShaderGlobals.w            (road, props, cars alike)
-//    `saturate(256 x T1.w / d^2)` with T1.w = I x 1/256 [V: sub_823033F0 stores intensity x 1.0 x 0.00390625 before packing; CHECK: the packed value],
+//    saturate(256 x T1.w / d^2), with T1.w holding intensity scaled by 1/256,
 //    so a lamp lights with its FULL colour out to d = sqrt(I) (a plateau 7.4 m wide for the common 55) and falls as I / d^2 beyond, which is the
 //    inverse square law with the intensity as the numerator. The reach the mod loader quotes, sqrt(100 I), is where the term is 1 per cent.
 //    The cone is a ramp in the cosine (sub_822FD2C8: half angles a = angle / 2 and s = spread / 2, in degrees): full at cos(a) and zero at cos(a + s) for
 //    a spread of 0 or more (0 counts as 1), full at cos(a + s) and zero at cos(a) for a negative one. A Los Angeles street lamp (every one of the 6298 in the
 //    city list: cone 125, spread -50.5, intensity 55 to 100, pointing down, warm white) is therefore full inside 37 degrees of its axis and gone at 62.5.
 //    ShaderGlobals.w (PS c63.w) is the game's night light intensity (sm_fGlobalNightLightIntensity); the prop pass's own scale (the record's +112) is
-//    its fade by distance and hour. CHECK: the record's scale already holds the night factor; if not, the volume's lamps are as bright by dusk as at midnight.
+//    its fade by distance and hour.
 //
 //    The volume's lamp term (hlsl/volumetrics_inject_cs.hlsl SpotLight) is  colour x w(d)^2 / (d^2 + near^2)  with the window w = saturate(1 - (d / range)^4):
 //    the game's inverse square with a near radius where the game has its plateau. MakeVolLamp gives a lamp   colour = lamp colour x I x scale,
@@ -38,8 +38,8 @@
 //        (kLightGain 60, volumetrics_rules.h) is that times kVisibilityBoost = 19.1: the haze of a clear night (sigma_t 0.0012 per metre, which nobody
 //        would see a lamp in) is shown as if it were 19 times thicker, the way every game shows a halo. HaloToPoolRatio says what that comes to: how bright
 //        a column of air is beside the road it lights. The debug value is mcla_gpu_vol_lamp_strength (default 1 = the boost above); 0.052 (= pi / 60)
-//        is the physical one, where the halo is the haze's real brightness and a lamp shows nothing in clear air. The run plan's calibration arms are
-//        0.052, 0.25, 1, 4 at the low camera under one lamp (perf/VOL-INPUTS-RUNPLAN.md).
+//        is the physical one, where the halo is the haze's real brightness and a lamp shows nothing in clear air. Useful comparison values are
+//        0.052, 0.25, 1, 4 at the low camera under one lamp.
 //
 // 3. THE PICK. The list holds 64 lamps in a night frame (at most 83) and a level reads 12 / 32 / 48 (GridDesc::lamps). A lamp's score is what it adds to the
 //    view: its light (colour x intensity x the game's fade) over its distance squared plus its plateau, times how much of its reach is inside the camera's

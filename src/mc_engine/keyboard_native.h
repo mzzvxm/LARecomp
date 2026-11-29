@@ -53,7 +53,7 @@
 //
 // ── Glyphs ──────────────────────────────────────────────────────────────
 //
-// The prompts follow the device in use, live, on every screen (KBM-DESIGN.md P4; the pure part is prompt_glyphs.h). The movies' platform flag is pinned to Xbox (hooks/ui.cpp,
+// The prompts follow the device in use, live, on every screen (the pure part is prompt_glyphs.h). The movies' platform flag is pinned to Xbox (hooks/ui.cpp,
 // prompts_live) and the glyph family in use (input_state.h: Xbox, PlayStation, Keyboard) is painted into the Xbox A/B/X/Y/LB/RB/LT/RT/Start/Back bitmaps of shared_latin.xtd and the
 // Sidekick phone's embedded accept glyph: the originals for Xbox, the PlayStation set (the game's own PlayStation bitmaps, scaled up; the shoulders from the pictures shipped next to
 // the key caps until the game's own are identified), or key caps (the menu's keys while a menu is open, the driving keys on the road). The movies carry separate copies of each
@@ -94,7 +94,7 @@ bool Hook_ControlCaptureKey(PPCRegister& r11, PPCRegister& r28);
 // function own `blr` at 0x82679BD4 with r3 = the label string.
 bool Hook_ControlLabel(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5);
 
-// ── What mouse look and the steering ramp need from the keyboard layer (KBM-DESIGN.md phase P5) ─────────────────────────────────────
+// ── What mouse look and the steering ramp need from the keyboard layer ─────────────────────────────────────
 namespace larecomp::keyboard {
 
 // The screen the game is on, as the last input poll saw it (the same facts that choose between the menu's and the road's key caps, prompt_glyphs.h UiSignals). Any thread.
@@ -119,7 +119,7 @@ mcla::gpu::gbuffer::MenuState CurrentMenuState();
 // poll are one press, and presses in consecutive polls merge into one held press: leave a poll between them (menu_mouse_core.h PressPacer). Any thread.
 void PressMenuKey(larecomp::kbm::MenuKey key);
 
-// What the settings say about a key that just went down, for the active-device rules (input_state.h KeyRole, KBM-DESIGN.md 2.2): ExtraButton for a host key of an
+// What the settings say about a key that just went down, for the active-device rules (input_state.h KeyRole): ExtraButton for a host key of an
 // extra_button_* setting (the pad's paddles: the key is a pad button, the keyboard feed does not pass it on as a key), Bound for a key that a kb_ui_* / kb_drive_* binding
 // names (the only way an F1-F12 key counts as keyboard activity), else Plain. The answer follows the settings: the lists are read again when a binding changed (the same
 // generation number the mappers use), and not otherwise. Any thread; the window's key-down handler asks.

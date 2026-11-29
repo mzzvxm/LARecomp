@@ -1,4 +1,4 @@
-// Check of the G-buffer's day families (gbuffer_day.h): the pixel stage's normal sources, RT2's albedo (gbuffer_albedo.h, GB-W1) and the vertex stage. A program of its own: it needs no renderer, no ReXGlue, no compiler and
+// Check of the G-buffer's day families (gbuffer_day.h): the pixel stage's normal sources, RT2's albedo (gbuffer_albedo.h) and the vertex stage. A program of its own: it needs no renderer, no ReXGlue, no compiler and
 // no game files, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_gbuffer_day_test     (src/shaderpack/CMakeLists.txt)
@@ -560,13 +560,13 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
     if (!r.ok) continue;
     ++edited;
     {
-      // RT3 (GB-W2): the class of the draw's word is the table's (GB-F1) by the shader's name, and no shader of the stage may be class 0 ("nothing written here"); the cards write the no data
+      // RT3: the class of the draw's word is the table's by the shader's name, and no shader of the stage may be class 0 ("nothing written here"); the cards write the no data
       // code on purpose, but their class is counted too
       const mcla::gpu::gbuffer::ShaderMaterial material = mcla::gpu::gbuffer::MaterialOfShaderName(row.name);
       ++day_by_class[int(material.cls)];
-      // xPhysics__PSPhysics is the one exception: the day table has it as a stage shader (physics props, a normal from TEXCOORD1) while GB-F1 files its group with the blended effects (class none: "never
+      // xPhysics__PSPhysics is the one exception. The day table includes it for physics props with normals in TEXCOORD1, while the material table classifies it with blended effects (class none, so it never
       // written"). A draw of it is blended, which the host masks (Why::kMaskedBlended), so it never writes; if one ever draws opaque it writes class 0 over a normal, which a consumer reads as "no material".
-      // CHECK: that no opaque draw of xPhysics reaches the main view (the family picture's red / the class view's dark green would show it); then drop it from the table or give the group a class.
+      //
       const bool exception = row.name == "xPhysics__PSPhysics";
       Check(exception ? material.cls == mcla::gpu::gbuffer::SurfaceClass::kNone : (material.known && material.cls != mcla::gpu::gbuffer::SurfaceClass::kNone),
             std::string(row.name) + ": the material table gives it a class (so RT3 never says 'no data' where the stage wrote the normal; xPhysics is the one listed exception)");
@@ -611,7 +611,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
   std::printf("RT2: %zu of the %zu edited day shaders that are not cards have a DiffuseSampler texel for the albedo (%zu read at the end of main, %zu captured after the fetch); %zu have none:\n", with_albedo,
               edited - 2, with_albedo - albedo_captured, albedo_captured, no_albedo.size());
   for (const std::string& name : no_albedo) std::printf("      no albedo: %s\n", name.c_str());
-  // RT2 (GB-W1): 25 of the 40 edited shaders that are not cards have the albedo (8 capture it); the 15 without are the lamp lenses, the neon tints and the tinted bump spec (no diffuse fetch of their own),
+  // RT2: 25 of the 40 edited shaders that are not cards have the albedo (8 capture it); the 15 without are the lamp lenses, the neon tints and the tinted bump spec (no diffuse fetch of their own),
   // the road and the tunnel road (a two lane diffuse), the grass and the terrain (three layers by a channel map), the physics props (a ColorSampler), the grime tints, and the store interior (its
   // fetch is in a branch)
   {

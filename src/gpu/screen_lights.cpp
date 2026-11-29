@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- the shared screen products: the lights' share of the bounce light's radiance (GI-BOUNCE-SS). See screen_shared.h, ssgi_lights.h and perf/GI-BOUNCE.md.
+// Capture the local lights' contribution for screen-space bounce (screen_shared.h and ssgi_lights.h).
 //
-// (GI-BOUNCE-JOIN: the two sides are those of the lights the screen-space bounce carries: the light pass draws the lights the probe field and the per-pixel pass carry first, outside the pair: gi_bounce_carrier.h.)
+// (the two sides are those of the lights the screen-space bounce carries: the light pass draws the lights the probe field and the per-pixel pass carry first, outside the pair: gi_bounce_carrier.h.)
 // Two plain captures of the main colour at the two sides of the deferred light pass (neon, headlights, street lamps), at the AO's traced size, the MSAA samples averaged (the colour_post capture's shader and
 // pipelines: hlsl/screen_colour_ps.hlsl): the colour BEFORE the pass (after the occlusion's apply and the probe field's apply) and the colour AFTER it. The next frame's colour chain (hlsl/ao_color_ps.hlsl)
 // reprojects them with the AO's own camera motion and takes their difference as the last frame's light. Nothing here reads a depth and nothing writes the main colour.
@@ -125,7 +125,7 @@ bool ScreenShared::CaptureLightsInto(HostImage& image, const char* label, const 
   push.slots[1] = depth.host_samples;
   push.slots[2] = (frame_.flags & screen::kFrameHalfTraced) != 0 ? 2u : 1u;
   if (lights_quarter_) {
-    // CHECK: Compare the residual before/after pair on both APIs with moving lights.
+    //
     if (lights_quarter_sample_ >= depth.host_samples) {
       return false;
     }

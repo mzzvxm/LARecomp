@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the side mirrors' glass found without ray tracing (MIRROR-VIEW MV3)
+// MCLA GPU renderer -- the side mirrors' glass found without ray tracing
 // ===========================================================================
-// perf/MIRROR-VIEW.md 2.6 and 4. The shared rear view's side mirror overlay (MV4) and the "is a mirror visible" need rule need to know which two draws of the player's car are the mirror glass. On a
-// card uses the same finder: a listener on CarFrame (car_frame.h), which every
+// The side mirror overlay and the visibility rule both need to identify the player's two mirror glass draws. Every graphics
+// card uses the same finder, a listener on CarFrame (car_frame.h). CarFrame is available on all
 // GPU has (it feeds the car shadow map), reading the car's draws the way the ray traced scene does but keeping nothing of the ray traced scene.
 //
 //   LISTEN   OnPlayerDraw, inside CarFrame's call for a draw of the player's car: a small rigid draw of a class that may be a glass (mirror_glass_rules.h WhySkipped) whose mesh_key the cache does not
@@ -15,28 +15,28 @@
 //            phase request does not flicker): MirrorView::BeginFrame (mirror_view.cpp) copies mirror_glass::SideNeed() into the
 //            request it publishes to the guest once a frame (mirror_view_link.h Request::side_need), which hooks/rear_view.cpp reads.
 //
-// THE INTERFACE FOR MV4 (the overlay) AND THE SCENE'S READERS: see perf/MIRROR-VIEW.md section 9.
+// Interface for the mirror overlay and scene readers.
 //   const mirror_glass::Result& Current()  the frame's answer; evaluated once per frame (again only if more draws arrived since), so a reader may call it at any step after the car's draws are in
-//                                          (the scene's last colour step is the one MV4 uses) and OnPresent's own call shares the result.
+// The overlay reads the last scene colour step. OnPresent publishes the result.
 //   const car_frame::Draw* DrawOf(k)       glass k's draw in CarFrame::Current().draws (its host geometry, position element and matrix: valid until the frame's lists are submitted); null when
 //                                          there is no pair.
 //   Result::glass[k] k = 0 the glass on the left of the picture, 1 on the right.
 //
-// WHEN IT RUNS (mirror_setting.h, MV6): while the SIDE MIRRORS row's view runs (never where RT SIDE MIRRORS replaces it, never on the Low class under AUTO), or while the debug setting mcla_gpu_mirror_glass
+// WHEN IT RUNS (mirror_setting.h): while the SIDE MIRRORS row's view runs (never where RT SIDE MIRRORS replaces it, never on the Low class under AUTO), or while the debug setting mcla_gpu_mirror_glass
 // (live, default off) says so, on any card. While it is not running nothing is asked of CarFrame, nothing is read and nothing is published (the guest reads "no need"). It is not an effect switch for
 // players: the row is.
 //
 // LOG ("[mirror glass]"): the first pair and every change of it (keys, areas, normals, separation, height, the widths on the picture: the CHECK of car_mirror_patch_rules.h for other cars), and a window
 // every kLogEveryFrames frames (frames with a pair, with a need, why not, reads, skips, cache size).
 //
-// Nothing here ran in the game (no game, no build). What only a run can say:
-// CHECK: that the MeshReader's triangles of the R34's two glass draws measure as MIRROR-RT's dump says (17 triangles, 0.017 m2, normals within 6 degrees: the first "[mirror glass]" pair line prints
-// them) and that the pair is found a frame or two after the car appears (a frame reads at most kReadsPerFrame meshes).
-// CHECK: the cost of CarFrame collecting when nothing else asks for it (the debug switch is the only asker on a card without the car shadow map): the draw census, recipes, matrices, mesh keys and the
-// boxes of new meshes for the car's ~210 draws a frame (the "[car frame]" counts); MV0's chain with the switch on and off says.
-// CHECK: that Draw::geometry.count is the host index count of a strip-converted draw (the 480 index gate) and that Draw::ps is the identity the class table knows on a card with no ray traced scene.
-// CHECK: that another car's glass is such a patch (car_mirror_patch_rules.h's own CHECK: three other cars).
-// CHECK: the pause view's and the garage's frames list the car once per tile (car_frame.cpp's CHECK): the duplicates are dropped, the finder does not tell the views apart, the readers must (play view only).
+// The finder reads at most kReadsPerFrame meshes per frame and drops duplicate glass patches.
+//
+//
+//
+//
+//
+//
+//
 //
 // Threading: render thread only (the listener runs inside a draw's call on it); the published flag is one atomic the guest thread reads.
 // ===========================================================================

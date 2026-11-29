@@ -1,5 +1,5 @@
 #pragma once
-// LT-6 routes car lights to virtual bounce. City lights retain the SSGI
+// Virtual bounce carries vehicle lights. City lights retain the SSGI
 // and probe-field crossfade. Reflection hit shading has its own light list.
 
 #include <algorithm>
@@ -16,7 +16,7 @@ namespace lg = ::larecomp::gpu;
 namespace re = ::mcla::gpu::rt_emitters;
 
 enum class Carrier : uint8_t {
-  kVirtual,    // the surface struck by a car light (LT-6)
+  kVirtual,    // the surface struck by a car light
   kScreen,     // the colour chain's lights' share (the screen-space bounce)
   kField,      // the probe field (the lamp grid and the static emitters)
   kNone,       // nobody: the light does not bounce (its group's switch is off, or it is too dark to light anything)

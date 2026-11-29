@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the checks every stochastic effect's noise runs (a test helper, no GPU, no renderer; NOISE-AUDIT, perf\NOISE-AUDIT.md)
+// MCLA GPU renderer -- the checks every stochastic effect's noise runs (a test helper, no GPU, no renderer)
 // ===========================================================================
-// AGENT-RULE-NOISE: a stochastic effect's noise changes every frame, resolves under a filter whose kernel covers it, and is never a fixed per-pixel lattice or a pattern that slides with the
+// A stochastic effect's noise changes every frame, resolves under a filter whose kernel covers it, and never forms a fixed lattice or a pattern that slides with the
 // camera. Two measures say it for a noise function `noise(x, y, frame)` that gives the two uniform numbers of a pixel (the shader's own function, compiled as C++ through hlsl_shim.h):
 //   PerFrameOf  the numbers change from frame to frame at (almost) every pixel; a pixel's numbers over 16 frames leave no gap over 0.25; they are uniform; and the step from one frame to the next
 //               is the same for every pixel (the picture of the noise is moved round the circle: nothing slides across the screen)
@@ -216,7 +216,7 @@ inline void Print(const char* what, const PerFrame& p) {
   std::printf("  %-34s changed %.3f, widest gap in 16 frames %.3f, mean %.3f, variance %.4f, step spread %.5f\n", what, p.changed, p.max_gap, p.mean, p.var, p.step_spread);
 }
 
-// The shortest period P (2 .. max_period) with which the noise repeats over `frames` frames (every probed pixel's two numbers at frame f + P equal those at f for every f), or 0 for none (NOISE-FOLLOW). A frame term
+// The shortest period P (2.. max_period) with which the noise repeats over `frames` frames (every probed pixel's two numbers at frame f + P equal those at f for every f), or 0 for none. A frame term
 // that wraps after 8 or 16 frames is not a fault of the per-frame checks (it changes every frame, 16 values are spread) but its line in the spectrum survives an exponential average: at a weight of 0.75 a third
 // of a period-8 term, at 0.9 a quarter of a period-16 term, as a shimmer of 7.5 / 3.75 Hz at 60 fps. The effects' frame terms count to 1024 (`& 1023`) and no period under max_period shows.
 inline uint32_t ShortestPeriod(const Noise2& noise, uint32_t first_frame = 100, uint32_t frames = 512, uint32_t max_period = 128) {

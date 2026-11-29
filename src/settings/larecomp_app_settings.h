@@ -50,9 +50,9 @@ class AppSettings final : public rex::SettingOwner {
               "game never writes it to the file. Settings changed in the DEBUG menu are not saved either.",
               rex::kInitOnly, rex::kDebugOnly);
 
-  // A test of the compatibility renderer offer (gpu/renderer_fallback.h), for the main session and testers: no graphics card is needed that
-  // the native renderer refuses. Read in mcla::gpu::Startup, which hands it to Device::Options, so the real failure path runs (Plume's device
-  // is refused at Device::Open for each API, the box lists the two refusals, the button writes gpu.driver and restarts).
+  // Force the native renderer to refuse the graphics device, exercising the compatibility renderer offer (gpu/renderer_fallback.h) even if
+  // the device would otherwise work. mcla::gpu::Startup passes this flag through Device::Options.
+  // Both APIs then fail at Device::Open. The dialog lists both errors and offers to write gpu.driver and restart.
   REX_SETTING(bool, mcla_gpu_force_refusal, false,
               "A test of the box that offers the compatibility renderer: both graphics APIs are refused on purpose, as if the graphics card "
               "could not run the native renderer, so the game shows that box (with its Use the compatibility renderer button) and stops instead "

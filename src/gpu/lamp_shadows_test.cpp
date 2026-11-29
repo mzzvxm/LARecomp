@@ -1,5 +1,5 @@
-// Check of the street lamps' shadows, second try (lamp_shadows_rules.h, lamp_shadow_frame.h, lamp_shadow_lookup.h, hlsl/lamp_shadow_lookup.hlsli; perf/LAMP-SHADOWS-2.md, package
-// LAMP-SHADOWS-4). A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
+// Street lamp shadow tests for lamp_shadows_rules.h, lamp_shadow_frame.h, lamp_shadow_lookup.h, and hlsl/lamp_shadow_lookup.hlsli.
+// This program needs no renderer, ReXGlue or GPU. It exits 0 when every check passes.
 //
 //   cmake --build <build dir> --target larecomp_lamp_shadows_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_lamp_shadows_test [<src/gpu folder>]   (exit 0 = passed; the folder is found next to this file without an argument)
@@ -50,7 +50,7 @@ struct float4 {
   float4() = default;
   float4(float a, float b, float c, float d) : x(a), y(b), z(c), w(d) {}
 };
-// float3 and what the plane lookup (HL-SHADOW-QUALITY: light_shadow_lookup.hlsli LslPlaneLit) uses of it; the same subset shadow_atlas_test.cpp's shim gives the headlights' reader
+// float3 and what the plane lookup (light_shadow_lookup.hlsli LslPlaneLit) uses of it; the same subset shadow_atlas_test.cpp's shim gives the headlights' reader
 struct float3 {
   float x = 0, y = 0, z = 0;
   float3() = default;
@@ -279,7 +279,7 @@ void TestLevels() {
     const sa::Layout layout = sa::MakeLayout(mine);
     Check(layout.valid() && sa::ValidateLayout(layout).empty(), "the layout is sound");
     // The atlas texture grows by whole ROWS of its shelf layout (shadow_atlas_rules.h MakeLayout: a pool is a block of `cols` x `rows` tiles in the width the widest pool makes): the headlights'
-    // tiles are 768 / 1024 / 1280 now (HL-SHADOW-QUALITY), so the lamps' 512 tiles fill 3 / 5 of 6 / 7 of 7.5 columns: the growth is the pools' tiles or more, never less, and at most the tiles
+    // tiles are 768 / 1024 / 1280 now, so the lamps' 512 tiles fill 3 / 5 of 6 / 7 of 7.5 columns: the growth is the pools' tiles or more, never less, and at most the tiles
     // plus a row's slack for each pool (ultra: 10 tiles in rows of 7 = 14 slots a pool).
     const uint64_t lamp_bytes = sa::Bytes(sa::MakeLayout(want)) - sa::Bytes(sa::LayoutForLevel(levels[i], 0));
     Check(la::PoolBytes(b) <= lamp_bytes && lamp_bytes <= la::PoolBytes(b) * 3 / 2, "the atlas grew by the pools' tiles plus at most the shelf's row slack (1.5x)");
@@ -741,7 +741,7 @@ void TestView() {
   Check(std::fabs(spec.near_m - ls::kNearMeters) < 1e-9 && std::fabs(spec.lamps_m) < 1e-9, "the near plane is 1.5 m below the lamp (its housing and arm cast nothing)");
   CheckNear(spec.far_m, la::ShadowReach(70.0f), 1e-3, "the far plane is the shadow reach");
   const double fov_deg = spec.fov * 180.0 / 3.14159265358979;
-  // the view holds the cone up to the cap (HL-SHADOW-QUALITY: the beam's 38 degrees are held to 34; the lamp's 62.5 to kConeCapDegrees = 55) and the margin, not the cone's whole 125 degrees
+  // the view holds the cone up to the cap (the beam's 38 degrees are held to 34; the lamp's 62.5 to kConeCapDegrees = 55) and the margin, not the cone's whole 125 degrees
   CheckNear(fov_deg, 2.0 * (la::kConeCapDegrees + ls::kFovMarginDegrees), 1e-6, "as wide as the capped cone with the margin on each side (114 degrees)");
   Check(fov_deg < 125.0 && std::fabs(light.shadow_half - ls::Rad(la::kConeCapDegrees)) < 1e-9, "narrower than the lamp's own cone: its half angle is the cap's");
   // the points inside the capped cone are in the view; the ground at the cap's edge is in it, the ground at the cone's own edge (62.5 degrees) is outside (lit: no shadow there)
@@ -1096,7 +1096,7 @@ uint LslLayerOf(uint entry) {
   const uint e = entry - uint(LSL_LAMP_ENTRY_BASE);
   return LslLayerBits(e < 16u ? shim_state::table.header.layers_lo : shim_state::table.header.layers_hi, e & 15u);
 }
-uint LslKernelWord() { return 0u; }  // HSQ-PCSS: a street lamp's lookup is the default one (the pass zeroes the word before it; the kernel settings are the headlights')
+uint LslKernelWord() { return 0u; }  // A street lamp's lookup is the default one (the pass zeroes the word before it; the kernel settings are the headlights')
 }  // namespace hlsl_shim
 
 namespace {
@@ -1145,7 +1145,7 @@ void TestHlslTwin(const std::string& gpu_dir) {
     const lg::ShadowRef ref = RefOf(w.refs[k]);
     const float lp[3] = {lamp_data[k].pos[0], lamp_data[k].pos[1], lamp_data[k].pos[2]};
     float p[3] = {lp[0] + rng.Range(-25.0f, 25.0f), rng.Range(-1.0f, 4.0f), lp[2] + rng.Range(-25.0f, 25.0f)};
-    // the receiver's unit normal (the pass gives the depth plane's quad normal: HL-SHADOW-QUALITY's plane lookup needs it): random, every second sample the facing-the-lamp default
+    // the receiver's unit normal (the pass gives the depth plane's quad normal: the pass's plane lookup needs it): random, every second sample the facing-the-lamp default
     float nrm[3] = {rng.Range(-1.0f, 1.0f), rng.Range(0.05f, 1.0f), rng.Range(-1.0f, 1.0f)};
     const float nlen = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
     for (float& c : nrm) {
@@ -1267,7 +1267,7 @@ void TestPass(const std::string& gpu_dir) {
   Check(!lp::PixelLampShadowed(own, units, &w.frame, true, lp::kDebugRemove, lit_p, normal, albedo, 1.0f, depth, out), "debug 3: an owned lamp adds nothing");
   Check(!lp::PixelLampShadowed(sub, units, &w.frame, true, lp::kDebugRemove, far_p, normal, albedo, 1.0f, depth, out), "debug 3: out of reach, nothing");
 
-  // RT-LIGHTS-D1: the ray traced visibility on the lamp's path. THE IDENTITY first: with the flag, the table and every visibility 1 the pixel is bit for bit what it was without the ray, in the shadow, in the
+  // Local light ray tracing: the ray traced visibility on the lamp's path. THE IDENTITY first: with the flag, the table and every visibility 1 the pixel is bit for bit what it was without the ray, in the shadow, in the
   // light, for a lamp the game lights and for one the pass owns; a visibility that is not a number is a lit one; a lamp the game lights is only ever taken away from.
   {
     const auto lit_term_of = [](const lg::Light& l, const lp::Units& un, const float* pos, const float* n, const float* alb, int i) {
@@ -1433,7 +1433,7 @@ void TestPass(const std::string& gpu_dir) {
   Check(!ps.empty() && !hlsli.empty(), "the shader and its twin are readable");
   Check(Has(ps, "#define LSL_MAX_VIEWS 28") && Has(ps, "#include \"lamp_shadow_lookup.hlsli\"") && Has(ps, "LpLampLayersLo") && Has(ps, "LpLampLayersHi"),
         "the pass raises the lookup's room to both tables and includes the lamps' lookup");
-  // HSQ-PCSS: the kernel word is the headlights' (read from their table's header); a lamp's lookup zeroes it first, so the order of the lights in a pixel's loop never changes a lamp's shadow
+  // The kernel word is the headlights' (read from their table's header); a lamp's lookup zeroes it first, so the order of the lights in a pixel's loop never changes a lamp's shadow
   {
     const size_t zero_at = ps.find("\n        LpKernelWord = 0u;");
     const size_t lamp_at = ps.find("lamp_vis = LslLampLit(");
@@ -1444,7 +1444,7 @@ void TestPass(const std::string& gpu_dir) {
   }
   Check(Has(ps, "if (entry >= uint(LSL_LAMP_ENTRY_BASE))") && Has(ps, "at = uint(LP_LAMP_VIEWS_OFFSET) + (entry - uint(LSL_LAMP_ENTRY_BASE)) * uint(LP_SHADOW_VIEW_BYTES);"),
         "the view seam reads the lamps' table from the combined entry space's base");
-  // RT-LIGHTS-D1: a lamp that has only a ray traced channel (no atlas views) is looked at too: `|| rt_ref`; the atlas's lookup runs inside it for a lamp that has views
+  // Local light ray tracing: a lamp that has only a ray traced channel (no atlas views) is looked at too: `|| rt_ref`; the atlas's lookup runs inside it for a lamp that has views
   Check(Has(ps, "l.source == uint(LL_SOURCE_LAMP) && ((l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u) || rt_ref)") &&
             Has(ps, "LslLampLit(l.shadow_kind, l.first_view, l.view_count, l.shadow_weight, l.pos.x, l.pos.y, l.pos.z, world.x, world.y, world.z, lamp_normal.x, lamp_normal.y, lamp_normal.z, lamp_head.y, uint(LSL_MODE_SURFACE))") &&
             Has(ps, "const float3 lamp_normal = LpShadowNormal(g, p, world, normal);"),
@@ -1464,7 +1464,7 @@ void TestPass(const std::string& gpu_dir) {
 }
 
 // ---------------------------------------------------------------------------
-// the port to the pass of the headlights (feat/lamp-shadows-pass: gb-h2 + the sharper headlight shadows)
+// Plane-aware street lamp shadows in the deferred pass
 // ---------------------------------------------------------------------------
 
 // 4 x 4 inverse by Gauss-Jordan with partial pivoting (the test's own: the view's world -> atlas matrix is not the game's).
@@ -1588,7 +1588,7 @@ void TestPortToThePass(const std::string& gpu_dir) {
   Check(la::BudgetFor(lb::Level::kMedium, -1, true).wanted == 0 && la::BudgetFor(lb::Level::kMedium, 10, true).wanted <= la::kMaxSlots,
         "the lamps override: -1 none, 1..10 at most the largest level's slots");
 
-  // 3. THE QUALITY OF THE HEADLIGHTS' SHADOWS (HL-SHADOW-QUALITY) FOR A LAMP: its views carry the texel size and the lookup takes the receiver's plane, so a wall seen from the side (a plane the lamp's map
+  // 3. THE QUALITY OF THE HEADLIGHTS' SHADOWS FOR A LAMP: its views carry the texel size and the lookup takes the receiver's plane, so a wall seen from the side (a plane the lamp's map
   // sees at a grazing angle) is not shadowed by its own texels, and a blocker still shadows. A lamp 9 m up, the wall x = 5 m (normal -x), looked at from the lamp.
   {
     const World w = MakeWorld(false);
@@ -1655,8 +1655,8 @@ void TestPortToThePass(const std::string& gpu_dir) {
         "the setting's default is -1 (auto: it follows LIGHT SHADOWS), a debug-only setting with no row of its own");
   Check(Has(settings, define + "mcla_gpu_lamp_shadows_mode, 0,") && Has(settings, define + "mcla_gpu_lamp_shadows_cache, 1,"), "subtract mode and the static layers stay the defaults");
 
-  // 6. THE NOISE RULE (AGENT-RULE-NOISE): the lamps' shadow has no stochastic term, so there is no pattern to vary: the lookup is deterministic, the fade is in scene seconds. A noise source added later
-  // must come with its per-frame variation and its twin in noise_vary_test.cpp (perf/scripts/noise_guard_units.py), so this fails until it does.
+  // 6. THE NOISE RULE: the lamps' shadow has no stochastic term, so there is no pattern to vary: the lookup is deterministic, the fade is in scene seconds. A noise source added later
+  // must come with its per-frame variation and its twin in noise_vary_test.cpp, so this fails until it does.
   const size_t lamp_from = ps.find("// A STREET LAMP's light with views of the lamps' table");
   const size_t lamp_to = ps.find("// The shadow: only for a light that has views of the atlas");
   Check(lamp_from != std::string::npos && lamp_to != std::string::npos && lamp_from < lamp_to, "the lamp branch of the pass is found");

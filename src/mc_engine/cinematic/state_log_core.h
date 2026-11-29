@@ -1,10 +1,10 @@
 #pragma once
 //
-// The per-update state log of the trailer toolkit (feature-parity/CINEMATIC-PLAN.md, work package M3a): the pure half.
+// Formatting and data rules for the trailer toolkit's per-update state log.
 //
 // One CSV row per game update with what a second take of the same scene has to agree on: the player's car and the scene's cars
 // (the entity's world matrix and the player's speed), the camera block the game publishes, the hour and weather, the game's
-// clocks, the scene's own clock and the state of the random number generator. take_diff.py (ports/scripts) reads two of these
+// clocks, the scene clock and the random number generator state. Comparing two logs
 // and names the first row, column and values where they differ, with a tolerance per column.
 //
 // This file knows nothing of the game, the SDK or the log: the format of a row, the hashes, where the file goes, the bounded

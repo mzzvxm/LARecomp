@@ -8,10 +8,10 @@
 // reads the accumulated volume at that depth: two bilinear fetches of the 2D atlas (the slices around it), (S.rgb, T).
 // The output is (S, lerp(1, T, extinction_scale)): the added medium dims the picture only by the share the setting asks for (the game's own
 // fog attenuates already). The light S is soft limited first (SoftLimit, the push's cap): no number of lights and no thickness of air may add more
-// than the cap to a pixel (VOL-LOOK-TUNE: the first look's white ball around the oncoming headlights in rain).
+// than the cap to a pixel.
 //
 // The depth is the guest's sample 0 of the (possibly multisampled) depth plane: APPLY_MS 1 reads a Texture2DMS in space 1.
-// VOL-STABLE: with the push's all-samples flag a multisampled pixel reads EVERY sample's depth and looks the volume up at each (one lookup at their mean where they
+// With the push's all-samples flag a multisampled pixel reads EVERY sample's depth and looks the volume up at each (one lookup at their mean where they
 // agree within half a slice), and its light is their mean: at a depth edge (a lamp post against the street behind it) the light is the near and the far one by the
 // coverage, an anti-aliased edge, where sample 0 alone gave one of the two by a hard flip that crawled with the motion (volumetrics_stable.h DepthsAgree,
 // AverageOverSamples are the twins). The debug view (the push's slots.w, bits 9 and 10) shows the volume's light alone: the picture is replaced by it (the alpha 0

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the G-buffer's material table (package GB-F1, src/gpu/gbuffer_material.h)
+// LARecomp shader pack builder -- the G-buffer's material table (src/gpu/gbuffer_material.h)
 // ===========================================================================
 // The renderer knows a shader by its identity (a hash of the microcode); the game's names (group and entry point: xCityRoad__PSMultiLight) are only known while the pack is built
 // from the player's own game files. The material table is what the build derives from them for the G-buffer: per shader, its surface class and flags (the table of groups in

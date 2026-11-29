@@ -11,7 +11,7 @@
 //     registers. The tests of the constant-bank flush also require that the native version declines exactly when
 //     the recompiled one calls its ring-wrap routine.
 //
-// Compile (the dev PC; INCLUDE and LIB as perf\scripts\unit-test.ps1 sets them):
+// Compile with the SDK and compiler include and library paths available.
 //   clang++ -std=c++23 -O1 -msse4.1 -I src/mc_engine/hooks host_helpers_test.cpp                         (1 only)
 //   clang++ -std=c++23 -O1 -msse4.1 -DHH_WITH_ORIGINALS -I <dir of hh_originals.inc> -I <rexglue 0.11 install>/include
 //           -I src/mc_engine/hooks host_helpers_test.cpp                                                 (1 and 2)

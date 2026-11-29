@@ -1,9 +1,9 @@
 // Check of the close watchdog's decision (close_watchdog.h): when a close that has not finished is ended as hung. A program of its own: it needs no
 // renderer, no ReXGlue, no driver and no threads (the watcher's polling is replayed here, on a clock of its own), and exits 0 when every check holds.
 //
-// The timelines are the logged closes of 2026-11-20 to 11-22 (VK-SLOW-CLOSE): the seven Vulkan closes whose renderer teardown took 4.4 to 4.7 s
-// against 0.1 s normally and that the old fixed 5 s limit ended 0.3 s before they finished by themselves (onl3-race-vulkan, neon1-ab-vk-on, ...),
-// and the hangs the watchdog is for, which must still end.
+// The fixtures replay slow Vulkan teardowns that would have exceeded the original fixed five-second timeout,
+// and include teardowns that return after 4.4 to 4.7 seconds in the driver.
+// A separate set of fixtures covers genuine hangs that the watchdog must still end.
 //
 //   cmake --build <build dir> --target larecomp_close_watchdog_test, then run <build dir>/larecomp_close_watchdog_test (exit 0 = passed).
 
@@ -141,12 +141,12 @@ void TestMakeLook() {
 }
 
 void TestTheSlowDriverCloseIsLeftToFinish() {
-  // onl3-race-vulkan 11-22 19:14:57: the device teardown from 0.3 s to 4.65 s, the title's terminate 3 ms later, the old watchdog at 5.007 s, the
-  // process would have finished about 0.35 s after the renderer.
+  // The first timeline finishes renderer teardown at 4.65 s and exits at 5.05 s.
+  //
   Check(Replay(DriverClose(300, 4650, 5050)) == -1, "onl3-race-vulkan (renderer done at 4.65 s, close done at 5.05 s): not ended");
-  // neon1-ab-vk-on 11-21 12:55:57: renderer shut down 4.767 s after the quit line, the old watchdog 5.018 s.
+  // This timeline finishes renderer teardown at 4.767 s and exits at 5.1 s.
   Check(Replay(DriverClose(200, 4767, 5100)) == -1, "neon1-ab-vk-on (renderer done at 4.77 s): not ended");
-  // neon1-ab-vk-off2: 4.447 s; the same for 4.35 (onl3's gap) and a teardown of 3.96 (gw1-gb-night-vk-m8, which the old watchdog did not end).
+  // The remaining timelines use shorter teardown times and still exit without the watchdog.
   Check(Replay(DriverClose(200, 4447, 4800)) == -1, "neon1-ab-vk-off2 (renderer done at 4.45 s): not ended");
   Check(Replay(DriverClose(200, 3960, 4300)) == -1, "gw1-gb-night-vk-m8 (renderer done at 3.96 s): not ended");
   // A teardown well past anything seen (7 s) is still a call that returned.
@@ -226,7 +226,7 @@ void TestOnceEndedStaysEnded() {
 }
 
 void TestTheLineKeepsItsWords() {
-  // gb_neon_report.py QUIT_SLOW_RX = '\[quit\] the process was still running (\d+) s' and chain-quit1.ps1's 'still running 5 s after'.
+  // Log parsers rely on the stable prefix "the process was still running <N> s".
   const std::string prefix = "the process was still running ";
   RendererState none;
   RendererState finished;

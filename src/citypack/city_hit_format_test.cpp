@@ -1,4 +1,4 @@
-// Check of the city hit data's interface (city_hit_format.h and .cpp, hlsl/city_hit_common.hlsli): CITY-RT M2 package H0. A program of its own: it needs no renderer, no game files
+// Check of the city hit data's interface (city_hit_format.h and .cpp, hlsl/city_hit_common.hlsli). A program of its own: it needs no renderer, no game files
 // and no GPU, and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_city_hit_format_test (src/citypack/CMakeLists.txt), or by hand
@@ -191,7 +191,7 @@ void SharedNumberChecks() {
   // the retail game's table: 439 sectors, two slots each
   Check(SectorRowOfInstance(mcla::gpu::city_rt::InstanceId(438, mcla::gpu::city_rt::Detail::kLod)) == 2 * 439 - 1, "the last sector's lod is the table's last slot");
 
-  // the cars' R10G10B10 (car_rt_material_rules.h PackRgb10 on feat/rt-hit-shading 0a1cc4e4: copied here)
+  // Matches PackRgb10 in car_rt_material_rules.h.
   Lcg rng;
   int mismatch = 0;
   for (int i = 0; i < 20000; ++i) {
@@ -420,7 +420,7 @@ void RecordChecks() {
     ByteReader r(w.bytes().data(), w.size());
     HitTexture read;
     Check(w.size() == kHitTextureBytes && HitTexture::Read(r, &read) && read.key == t.key, "a texture record writes 32 bytes and reads");
-    // CITY-HIT-SIZE: the record's last word is the stored size (0: the chain as it is); a record written before it (word 7 = 0) reads as a plain one
+    // Hit pack compression: the record's last word is the stored size (0: the chain as it is); a record written before it (word 7 = 0) reads as a plain one
     Check(words[7] == 0 && u.stored_size == 0 && !u.IsCompressed() && u.StoredBytes() == t.data_size && read.stored_size == 0, "a texture record without a stored size is a plain chain");
     HitTexture z = t;
     z.stored_size = t.data_size / 2;
@@ -786,7 +786,7 @@ void FileChecks() {
   tbytes[8] = 3;
   ByteReader tr2(tbytes.data(), tbytes.size());
   Check(!TexHeader::Read(tr2, &tb, &error), "a texture file of another version is refused");
-  // CITY-HIT-SIZE: the flags word carries kTexFlagZstd; a flag this build does not know is the reader's to refuse (TextureFileReader::Open)
+  // Hit pack compression: the flags word carries kTexFlagZstd; a flag this build does not know is the reader's to refuse (TextureFileReader::Open)
   Check(t.flags == 0 && kTexFlagsKnown == kTexFlagZstd && kTexFlagZstd == 1, "the texture file's flags: none, and zstd is the one known bit");
   TexHeader tz = t;
   tz.flags = kTexFlagZstd | 0x80u;

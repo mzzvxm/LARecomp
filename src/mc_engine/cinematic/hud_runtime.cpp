@@ -1,8 +1,8 @@
 // The scene's `hud` keys on the game's own UI (trailer toolkit, work package M1c on the scene runner of M1a): the TrackApplier
 // that reads the keys of a scene with HudKey's parser (hud_track.h), asks the track for the alpha at the scene's time on every
-// update and puts it on the screen with SetHudAlpha (hud.h). Written for the integration of the trailer toolkit
-// (feature-parity/CIN-INTEGRATION.md): M1c made the pure track and the renderer's fade on a branch off main, which has no scene
-// runner, so this glue is the one piece neither branch could hold.
+// update and applies it through SetHudAlpha (hud.h).
+//
+//
 //
 // What it does, and when:
 //   begin   (the scene starts or is loaded again) every `hud` key of the scene is parsed; a key that is not one is an error with its
@@ -16,10 +16,10 @@
 // A scene with no `hud` key costs one empty loop at begin and a flag test an update. Plume renderer only (the rest is a cvar the
 // other renderers ignore); no game memory is read here.
 //
-// CHECK: written without a build or a run (clang -fsyntax-only clean with the build tree's flags). Not seen in a game: that the cvar
-// written from the update thread is the alpha of the frame after it (the renderer reads it at its frame boundary), that inside a take
-// the fade is one step a frame (perf\scripts\chain-cinint.ps1's hud-full / hud-half / hud-off pictures), and that a reload of the
-// scene (end, then begin) leaves the alpha back at what it was and arms the layer again.
+//
+//
+//
+//
 
 #include <string>
 

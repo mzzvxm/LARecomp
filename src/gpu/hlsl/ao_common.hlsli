@@ -203,7 +203,7 @@ float3 AoNormalFromImage(uint slot, int2 p, int2 size, float tc, float3 pc) {
   return len > 1e-20f ? n / len : float3(0.0f, 0.0f, -1.0f);
 }
 
-// THE NORMAL IMAGE (GB-E; ao_normal_ps.hlsl, ao_gbuffer_normal.hlsli, ao_gbuffer.h): where the frame has the G-buffer's normal plane one pass makes the unit view-space normal of every
+// THE NORMAL IMAGE (ao_normal_ps.hlsl, ao_gbuffer_normal.hlsli, ao_gbuffer.h): where the frame has the G-buffer's normal plane one pass makes the unit view-space normal of every
 // pixel of the traced image once (R16G16_UNORM, octahedral: the plane's normal turned into view space where a pixel has one that faces the camera, the depth's normal, this file's
 // AoNormalFromImage, where it has not) and the passes load it here. `normal_slot` is the image's bindless slot, 0 for none (the heap's reserved null texture): without the image,
 // a frame without the G-buffer, or with mcla_gpu_ao_gbuffer_normals off, this is AoNormalFromImage and the pass is what it was. The slot rides in a field each pass does not

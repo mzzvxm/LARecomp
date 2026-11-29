@@ -4,15 +4,15 @@
 # against the tree as it was at -OldRef and once against this tree, runs every scenario on both, and compares what they
 # print: the checks (all must pass on both) and the lines the code logged (must be identical).
 #
-# The online review (2026-11-22) added rules the code before the split never had: a second unreadable key never replaces the first
+# The revised identity code adds three rules: a second unreadable key never replaces the first
 # set-aside copy, an import of another key keeps the key it replaces, a file that cannot be moved is left alone. They are scenarios
 # of their own ($AfterOnly: setaside2, importkeeps, locked); the "before" build is not asked to run them, only the "after" build
 # must pass them. The scenarios above them are unchanged and still have to agree line for line with the code before the split.
 #
 #   powershell -NoProfile -File identity_adapter_compare.ps1 [-OldRef 4364d9ca] [-Clang <clang++.exe>] [-Work <folder>] [-Scenarios a,b,...]
 #
-# Needs git and tar on the PATH and a clang++ that targets Windows (the repo's labuild\tools\clang+llvm-... is the
-# default). No game, no SDK, no real server: the only network is 127.0.0.1. Exit code 0 = both passed and agree.
+# Needs git and tar on the PATH and a clang++ that targets Windows. Pass its path with -Clang.
+# No game, SDK or live server is needed. The test uses 127.0.0.1. Exit code 0 means both builds passed and agreed.
 
 param(
     [string]$OldRef = '4364d9ca',

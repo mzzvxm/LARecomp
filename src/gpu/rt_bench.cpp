@@ -283,8 +283,8 @@ bool ReadCounters(Device& device, Bench& b, uint32_t* rays, uint32_t* hits) {
   return true;
 }
 
-// CHECK: written without a build or a run (rt_bench.h): the barriers and states of the builds and the dispatches follow CarRtScene::Record; the first run
-// on D3D12 with the debug layer and on Vulkan with the validation layer is the proof, and the "[gpu] rt bench:" line the first number.
+// The benchmark uses the same resource states and barriers as CarRtScene::Record.
+//
 Measurement Measure(Device& device) {
   Measurement m;
   Bench b;

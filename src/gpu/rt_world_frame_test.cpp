@@ -27,8 +27,8 @@
 #include <vector>
 
 #include "hlsl_cpp_shim.h"
-#include "city_refl_rules.h"  // REFL-LAMPS: the reflection passes' lamp term, checked against the world frame's numbers (TestSources)
-#include "rt_emitters_rules.h"  // GI-BOUNCE-RT: the emitters' list holds the same limits as the buffer's layout (TestEmitters)
+#include "city_refl_rules.h"  // The reflection passes' lamp term, checked against the world frame's numbers (TestSources)
+#include "rt_emitters_rules.h"  // ray-traced bounce light: the emitters' list holds the same limits as the buffer's layout (TestEmitters)
 #include "rt_world_frame_rules.h"
 #include "world_clock.h"
 
@@ -207,7 +207,7 @@ void TestNumbers(const std::string& hlsl) {
   CHECK(number("RT_WORLD_ROW_CALIBRATION") == rw::kRowCalibration);
   CHECK(number("RT_WORLD_ROW_GAINS") == rw::kRowGains);
   CHECK(number("RT_WORLD_ROW_SCHEDULE") == rw::kRowSchedule && rw::kRowSchedule == 47 && rw::kRowSchedule < rw::kTotalRows);
-  // GI-BOUNCE-RT: the emitters' row, their records and the limit (rt_emitters_rules.h holds kMaxEmitters and kRowsEach equal: rt_emitters_rules_test)
+  // ray-traced bounce light: the emitters' row, their records and the limit (rt_emitters_rules.h holds kMaxEmitters and kRowsEach equal: rt_emitters_rules_test)
   CHECK(number("RT_WORLD_ROW_EMITTERS") == rw::kRowEmitters && rw::kRowEmitters == 44 && rw::kRowEmitters < rw::kRowSchedule && rw::kRowEmitters >= rw::kRowGains + rw::kClasses / 4);
   CHECK(number("RT_WORLD_EMITTER_ROWS") == rw::kEmitterRows && rw::kEmitterRows == 4 && number("RT_WORLD_MAX_EMITTERS") == rw::kMaxEmitters && rw::kMaxEmitters == 32);
   CHECK(number("RT_WORLD_EVIDENCE_ON") == rw::kEvidenceOn && number("RT_WORLD_EVIDENCE_OFF") == rw::kEvidenceOff);
@@ -241,7 +241,7 @@ void TestNumbers(const std::string& hlsl) {
   CHECK(rw::kWorldBytes == 768);
   CHECK(rw::kWorldRegister == 10 && rw::kLampsRegister == 11 && rw::kBindingCount == 2);
   CHECK(rw::kMaxWindowCells == 256 && rw::kCellRowsMax == 128);
-  CHECK(rw::kLampBufferBytes == (1 + 128 + 3 * 2048 + 4 * 32) * 16);  // the lamps' rows at the budget's hard limit, then the emitters' (GI-BOUNCE-RT)
+  CHECK(rw::kLampBufferBytes == (1 + 128 + 3 * 2048 + 4 * 32) * 16);  // the lamps' rows at the budget's hard limit, then the emitters'
   // the registers in the shader
   CHECK(Has(hlsl, "gRtWorld : register(t10, RT_WORLD_SPACE_NAME)"));
   CHECK(Has(hlsl, "gRtLamps : register(t11, RT_WORLD_SPACE_NAME)"));
@@ -734,7 +734,7 @@ rw::WorldInput RandomWorld(Lcg& rng, const rw::LampFrame* lamps) {
   in.schedule = rw::ScheduleAt(ch::LampHours{}, rng.Below(6) == 0 ? -1.0f : in.hour, rng.Range(0.0f, 1.0f));
   in.schedule.evidence = rng.Below(4) == 0 ? rng.Below(3) : 0u;
   in.live_shining = rng.Below(3) == 0 ? rng.Below(90) : 0u;
-  if (rng.Below(3) == 0) {  // GI-BOUNCE-RT: emitters (row 44)
+  if (rng.Below(3) == 0) {  // ray-traced bounce light: emitters (row 44)
     in.emitter_count = 1 + rng.Below(rw::kMaxEmitters);
     in.emitter_row_base = 100 + rng.Below(6000);
     in.emitter_static = rng.Below(in.emitter_count + 3);
@@ -764,7 +764,7 @@ void TestWorldRows() {
     bool zero = true;
     for (uint32_t r = 45; r < rw::kRowSchedule; ++r) for (int c = 0; c < 4; ++c) zero = zero && rows[r][c] == 0;
     CHECK(zero);
-    // GI-BOUNCE-RT: row 44 is the emitters' (count, row, static count capped at the count, groups) or all zero with none
+    // ray-traced bounce light: row 44 is the emitters' (count, row, static count capped at the count, groups) or all zero with none
     {
       const bool any = in.emitter_count != 0;
       CHECK(rows[rw::kRowEmitters][0] == in.emitter_count && rows[rw::kRowEmitters][1] == (any ? in.emitter_row_base : 0u) && rows[rw::kRowEmitters][2] == (any ? std::min(in.emitter_static, in.emitter_count) : 0u) &&
@@ -863,7 +863,7 @@ void TestWorldRows() {
 }
 
 // ---------------------------------------------------------------------------
-// the emitters (GI-BOUNCE-RT): appended after the lamps' rows, found by row 44
+// the emitters: appended after the lamps' rows, found by row 44
 // ---------------------------------------------------------------------------
 
 void TestEmitters() {
@@ -1167,7 +1167,7 @@ void TestLampLight() {
       CHECK(grid.x <= full.x * (1.0f + 1e-5f) + 1e-6f);
       loses += cs::Luma(full) - cs::Luma(grid) > 1e-6f ? 1 : 0;
     }
-    CHECK(loses > 0);  // a limit to know about, not a bug: R7 may raise rt_world::kMaxLookupCells (and the walk's five cells) if the first run says the strong lights matter
+    CHECK(loses > 0);  //
   }
 }
 
@@ -1176,7 +1176,7 @@ void TestLampLight() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// the game's live lamp list as evidence of the street lamps (CITY-RT R7)
+// the game's live lamp list as evidence of the street lamps
 // ---------------------------------------------------------------------------
 
 rw::LiveLamp ShiningLive(float scale) {
@@ -1533,7 +1533,7 @@ void TestSources(const std::string& src) {
     CHECK(Has(cpp, "rt_world::EvidenceOf(live_fresh_, live_, 0)") && Has(cpp, "table->NearSphere(eye, rt_world::kLiveListReach, &near_table)") &&
           Has(cpp, "schedule_ = rt_world::ApplyLiveEvidence(schedule_, evidence);") && Has(cpp, "in.live_shining = evidence.shining;") && Has(cpp, "rt_world::LampCensusText(lamp_census_)"));
     CHECK(Has(ReadFile(src + "/gpu/rt_world_frame.h"), "void AddLampCensus(const uint32_t words[city_hit_shade::kCensusWords]) { lamp_census_.Add(words); }"));
-    // GI-BOUNCE-RT: the emitters are built after the lamps, appended after their words and said in row 44 (the world rows are made after); only while the bounce light wants them; the light manager is asked to run
+    // ray-traced bounce light: the emitters are built after the lamps, appended after their words and said in row 44 (the world rows are made after); only while the bounce light wants them; the light manager is asked to run
     // only for the groups that need it, and let go when the world frame shuts down
     {
       const size_t lamps_at = cpp.find("rt_world::BuildLampFrame(li, &lamp_frame_);"), build_at = cpp.find("BuildEmitters(&in, camera);"), rows_at = cpp.find("rt_world::MakeWorldRows(in, rows);");
@@ -1547,7 +1547,7 @@ void TestSources(const std::string& src) {
       CHECK(Has(ReadFile(src + "/gpu/renderer.cpp"), "world_sources.lights = &light_manager_;"));
     }
   }
-  // REFL-LAMPS: the car reflection passes (the player's paint, the opponents' variant, the glass: one shader file) are consumers of the world frame through the car scene's set, which they all bind as set 2
+  // The car reflection passes (the player's paint, the opponents' variant, the glass: one shader file) are consumers of the world frame through the car scene's set, which they all bind as set 2
   // (scene.SetDesc()) and which holds t10 and t11 since the frame package: no layout of theirs gained a binding and no D3D12 descriptor count changed (recounted here: the car scene's set 12 views, the
   // city's own set 2: its rows and its counters).
   {

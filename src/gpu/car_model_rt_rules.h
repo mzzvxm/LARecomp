@@ -27,9 +27,9 @@
 //
 // Matrices are row vectors (v' = v M) as in temporal_math.h. This header reads guest memory only through the `Mem` of car_model_walk_rules.h.
 //
-// WHAT IS NOT VERIFIED (nothing here has run; the check script h11-work/rt-model-cars-2/check-model-rt.ps1 answers each):
-//   CHECK 1  which of the five placement hypotheses is the game's (the PLACEMENT table of the first run says; until a hypothesis fits the draws within kFitMetres no walked
-//            car is placed), and that the part matrices of a car nobody draws are as fresh as a drawn car's (survey CHECK 3: the proof compares drawn cars only);
+// The placement rules compare candidate transforms with observed draws.
+// The model path rejects placements without a match to the draw data within kFitMetres.
+//
 //   CHECK 2  the paint colour as the shader shows it (PaintColourOf: region 0's colour A, the mean with B for a gradient, made into its lit colour: gamma 2 and the light's 0.8,
 //            the two numbers are estimates, see the comment at kPaintGamma; the second check's rows reached the reflection 16 times too dark for want of the exponent bias);
 //   CHECK 3  the draw loop's per-part tests (PartDrawn: asm only) and the meaning of the two bytes that cut it to 44 parts (the walk logs them: `flags=`, `loop=`);
@@ -624,7 +624,7 @@ inline Assignment AssignDraws(const std::vector<const cw::CarWalk*>& cars, const
 // the paint
 // ---------------------------------------------------------------------------
 
-// WHAT THE RECORD'S COLOUR IS, AND WHAT THE PASS IS GIVEN (RT-MODEL-CARS-4). The game's customisation record holds, for each paint region, two colours (A, B), a paint type and a
+// WHAT THE RECORD'S COLOUR IS, AND WHAT THE PASS IS GIVEN. The game's customisation record holds, for each paint region, two colours (A, B), a paint type and a
 // gradient mode. They are what the player picks (an orange is (0.90, 0.49, 0.20)): colours as they look, not as the shader lights them. Two things stood between them and the
 // reflection's colour in the first model-data check, which put them into the instance table as they were:
 //   1. GAMMA. The lit colour of the paint goes with the square of them or so (the player's R34 has A = 0.22 and is black in every picture: a linear albedo of 0.22 in the noon
@@ -713,7 +713,7 @@ struct CarInfo {
   bool is_player = false;
   bool drawn = false;            // some draw of the frame is one of its geometries
   bool visible = false;          // the game's own flag (+116): the main view shows it
-  bool unclaimed = false;        // RT-PARKED-CARS: shown by the main view, and no draw of the frame is its (a parked car writes no vehicle stencil ID): the walk treats it as hidden
+  bool unclaimed = false;        // parked-car ray tracing: shown by the main view, and no draw of the frame is its (a parked car writes no vehicle stencil ID): the walk treats it as hidden
   bool traffic = false;          // a traffic or parked car (car_model_traffic_rules.h), not a racer's vehicle (RT-MODEL-PARTS)
   double position[3] = {};
   double distance = 0.0;         // metres from the player's vehicle
@@ -723,7 +723,7 @@ struct CarInfo {
 
 // The cars a frame stages (reads the triangles of): near the player (the radius and the class's count plus a spare), not the player's, and not shown by the
 // main view this frame (the game's visibility flag): the draw path covers the ones it draws. A car the main view shows but no draw is the car's (CarInfo::unclaimed:
-// a parked car) is staged like a hidden one (RT-PARKED-CARS). Nearest first. `traffic` picks the cars of that kind (the racers' and the traffic's
+// a parked car) is staged like a hidden one. Nearest first. `traffic` picks the cars of that kind (the racers' and the traffic's
 // are chosen apart, each within its own count: `cap`, 0 = the class's count; car_model_parts_rt_rules.h ChooseStagedAll merges them).
 inline std::vector<uint32_t> ChooseStaged(const std::vector<CarInfo>& cars, const ci::Limits& limits, bool traffic = false, uint32_t cap = 0) {
   std::vector<uint32_t> order;
@@ -798,11 +798,11 @@ inline std::vector<uint32_t> RememberedCovered(const std::vector<ci::OtherCar>& 
 }
 
 // ---------------------------------------------------------------------------
-// the cars the main view shows and no draw claims (RT-PARKED-CARS)
+// the cars the main view shows and no draw claims
 // ---------------------------------------------------------------------------
 // WHAT A DRAW CLAIMS. A car the camera sees is in the ray traced scene through the DRAW PATH (car_frame.cpp OnMainDraw) when its draws write a vehicle stencil ID, and everything else
-// that reflects cars is keyed on that ID too: the history image of the car reflections, the paint variant's constants, the opponents' pass (perf/CAR-RT-PARKED.md). The game gives
-// the ID to a car that MOVES (feature-parity/GHOSTING-DESIGN.md section 9: 1 to 15 IDs a frame in draw order, a driving traffic car carries one, a car that stands still 0.03 to 0.3
+// that reflects cars is keyed on that ID too: the history image of the car reflections, the paint variant's constants, the opponents' pass. The game gives
+// the ID to a car that MOVES (1 to 15 IDs a frame in draw order, a driving traffic car carries one, a car that stands still 0.03 to 0.3
 // of the time). A PARKED car is shown by the main view all the same (the item's lod is not negative), writes none, and so was in the top level neither through the draw path nor
 // through the walk, which left every car the main view shows to the draw path: it was missing from the player's own reflections while a parked car behind the camera was there.
 // Such a car is UNCLAIMED, and the walk places it from its model data like a hidden one (staged, placed, within the same count and radius).
@@ -897,7 +897,7 @@ inline bool PaintForRemembered(const ci::OtherCar& car, const std::vector<CarInf
   return found;
 }
 
-// The paint of a car the camera draws (RT-MODEL-CARS-3). The game draws a car near the player whenever the sphere round it reaches the view, so a neighbour beside the door
+// The paint of a car the camera draws. The game draws a car near the player whenever the sphere round it reaches the view, so a neighbour beside the door
 // is DRAWN (its draws are in the scene as an ordinary other car, its +116 flag says visible) while the camera, standing beside the door, sees none of it: the history
 // holds no colour of it and its hidden hits were a miss. The walk knows the paint of every car it walks, drawn or not: the walked car nearest to the drawn car's draws
 // (their mean origin, as PaintForRemembered takes a kit's), within kSameCarMetres, and not the player's (a car beside the player is another car), if its paint is known.

@@ -1,13 +1,13 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- ALL of the game's vehicle light points, from its light submit (perf/LIGHT-UNIFY.md package LU-7 = step U7)
+// MCLA GPU renderer -- ALL of the game's vehicle light points, from its light submit
 // ===========================================================================
 // headlight_points.h holds the Headlight points only, for the headlight rig. This is the same table widened to every kind a vehicle has, with the light OBJECT (the car) and the
 // point's whole matrix, for the light manager's sources (car_lights.h: brake, tail, turn, reverse, police, and what a car's lens does at night).
 //
-// WHAT THE GAME HOLDS (the night probe, test/night-probe 3d3bb584: perf/out/NIGHT-PROBE.txt C12 and C13, the run ports/run/nprobe1-night: 12 825 point lines in 230 logged frames; the
-// recompiled sub_8237AC90 and sub_8237A698). sub_8237AC90(r3 = a vehicle's light object, r4 a flag) loops over the object's 19 SETS, one per light KIND (the pointer to set k is at
-// object + 16 + 4 k), and over the points of each set (+4 the count, +20 the array of point pointers). A point is a 4x4 matrix in WORLD space: rows right (+0), up (+16), direction (+32)
+// The game's light points, grouped by the frame in which the hook sees them.
+// sub_8237AC90 (r3 = vehicle light object, r4 = flag) walks 19 sets, one per light kind. The pointer to set k is at
+// object + 16 + 4 k. It walks each set's points (+4 count, +20 array of point pointers). A point is a world-space 4x4 matrix: right (+0), up (+16), direction (+32)
 // and position (+48); sub_8237A698 makes it for a car with no owner (traffic) in a stack buffer whose +48 is r30 at the hook. The lamp is lit by `table x value`: two floats the guest
 // multiplies at 0x8237AFB4 (r17 the first, r20 the second: the object's own float of the kind, object + 400 + 4 k). The glow is drawn when that product is above a threshold, times
 // how much the lamp faces the camera: the stored direction is the way the lamp is SEEN FROM (the glow is brightest when the eye-to-lamp vector matches it), so a lamp SHINES along

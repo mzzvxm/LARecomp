@@ -7,7 +7,7 @@
 // DXIL 0, DXIL 1, SPIR-V 0, SPIR-V 1. The constants are pack_format.h's; the reader is
 // src/gpu/shaders.cpp.
 //
-// Single-format packs (the owner's decision: the first start builds the active backend's format
+// Single-format packs (the first start builds the active backend's format
 // only): the header's `formats` says which formats the pack carries, and the blob records of a
 // format that was not built are zero (offset 0, size 0, fnv 0). ShaderStore::Validate only asks the
 // active backend's blobs to be there.

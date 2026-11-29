@@ -1,9 +1,9 @@
 #pragma once
 //
-// Named places ("spots") of the trailer toolkit's scene files (feature-parity/DIRECTOR-DESIGN.md section 4.3, package B DIR-VERBS).
+// Named places ("spots") of the trailer toolkit's scene files.
 //
 // A scene that names a street corner by its three coordinates breaks the day the corner moves and says nothing to the next reader. A spot is
-// a place with a name, written once in a `spots.txt` (ports\scripts\scenes\spots.txt is the shared one) and used in any statement that takes a
+// a named place defined in a spots.txt file and usable in any statement that takes a
 // position or a heading:
 //
 //   spot:<name>                          the spot's place: x,y,z. In `car <id> spawn <model> at spot:hw-street`, `cam 3 pos spot:hw-street@0,1.7,-8`,
@@ -379,7 +379,7 @@ bool ParseSpots(std::string_view text, std::string_view file, SpotTable* table, 
 
 // The spots files that apply to a scene file, in the order they apply (a later one replaces a spot of an earlier one): the shared file of the
 // scenes folder (`<scene folder>\..\scenes\spots.txt`), then `<scene folder>\..\spots.txt`, then `<scene folder>\spots.txt`. Only files that exist; a
-// scene in ports\scripts\scenes (or any of its subfolders, recipes\) gets that folder's spots.txt.
+// A scene can use a spots.txt in its directory or inherit one from a parent directory.
 std::vector<std::string> SpotFilesFor(const std::string& scene_path);
 
 struct SpotFileStamp {

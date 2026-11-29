@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city's ray traced sun shadows (CITY-RT M1)
+// MCLA GPU renderer -- the city's ray traced sun shadows
 // ===========================================================================
 // One compute pass inside the occlusion's passes (ao.cpp Run, next to car_rt_ao.h): from every pixel of the occlusion's level 0 linear depth image a few rays go toward
 // the sun, spread over the sun's disc, against this frame's top level structure, which holds the city's sectors (city_rt_scene.h) beside the cars (car_rt_scene.h). The share
@@ -15,7 +15,7 @@
 // exact mode's picture and counters), _radius (the hi detail ring in metres), _range (the most a shadow is applied to, metres), _check (the structures' check: primary rays against the
 // depth, statistics in the log), _view (the check's picture as the contact shadow view 7: white within 1 percent, grey within 5, black else).
 //
-// THE CUT-OUTS (CITY-RT M1c). The fences, grates and neon cut-outs are the pack's non opaque triangles. In the exact mode, the default, a ray that meets one reads its alpha: the candidate's
+// THE CUT-OUTS. The fences, grates and neon cut-outs are the pack's non opaque triangles. In the exact mode, the default, a ray that meets one reads its alpha: the candidate's
 // texture coordinates come from the hit data's corner streams (city_hit_scene.h, the pool at t6..t9 of the ray tracing set) and its diffuse texture's alpha from the city texture set
 // (city_texture_set.h: the cut-outs' textures of the sectors in the ring, resident through the bindless heap, nearest first), at the level the ray's footprint calls for and not below the
 // lowest that keeps a cut-out's shape (hlsl/city_hit_alpha.hlsli, city_hit_alpha_rules.h); the ray is blocked where the alpha reaches the reference. This pass asks the scene service for the
@@ -30,7 +30,7 @@
 // nearest sector whose hi structure is not built yet (city_rt_rules.h SafeReceiverRange). Beyond it the pass writes 1 (the game's own shadows stand). ao.cpp lets the contact
 // term reach as far as that (its fade is 40 to 80 m without the traced sun term).
 //
-// THE COST (CHECK: measure; estimated 0.2 to 0.5 ms at 4K on an RTX 5080 class card for 2 rays a pixel at the occlusion's half size): pass timing label "city rt shadow",
+// Pass timing labels are "city rt shadow" for dispatch and
 // and "city rt build" for the structures. Memory: the image is R8G8B8A8_UNORM at the occlusion's traced size (8 MiB at 1080 lines), given back after 2 s without the pass.
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread.

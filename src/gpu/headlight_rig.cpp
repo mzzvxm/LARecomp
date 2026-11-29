@@ -57,9 +57,9 @@ constexpr uint64_t kWorldSunKeepFrames = 600;
 // The frame being built, as the render thread last published it.
 HeadlightSet g_set;
 std::atomic<bool> g_selected{false};
-// GB-H2: the headlight route (headlight_pass_rules.h) as the rig last read the setting; the forward stage is `selected` only while the route keeps it.
+// Local light replay: the headlight route (headlight_pass_rules.h) as the rig last read the setting; the forward stage is `selected` only while the route keeps it.
 std::atomic<uint8_t> g_route{uint8_t(larecomp::gpu::headlight_pass::Route::kForward)};
-// GB-H2-FOLLOW: mcla_gpu_headlight_pass_keep_forward as the rig last read it: in the route `pass` the draws still ask for the forward stage (the Scene drops it for the draws the pass lights).
+// Last value of mcla_gpu_headlight_pass_keep_forward. In pass mode the variant remains available so Scene can drop it per draw.
 std::atomic<bool> g_keep_in_pass{true};
 // The shadow views of the producer (SetLocalShadows), as a copy (the producer's frame changes in place), with the car key of each light of the set they were
 // made for: the set that reads them is the next frame's and can be another (headlight_rig_rules.h RemapShadowViews).
@@ -97,7 +97,7 @@ larecomp::gpu::headlight_pass::Route CurrentRoute() { return larecomp::gpu::head
 larecomp::gpu::headlight_pass::Route SampleRoute(bool rt_lights) {
   namespace hp = larecomp::gpu::headlight_pass;
   const hp::Route route = hp::RouteForRtLights(hp::ParseRoute(light_text::HeadlightPass().Get()), rt_lights);
-  g_route.store(uint8_t(route), std::memory_order_relaxed);  // GB-H2: `pass` takes the forward stage away from the draws (VariantSelected); the rig still tracks, ranks and publishes the lights the pass and the volume read
+  g_route.store(uint8_t(route), std::memory_order_relaxed);  // Local light replay: `pass` takes the forward stage away from the draws (VariantSelected); the rig still tracks, ranks and publishes the lights the pass and the volume read
   return route;
 }
 
@@ -173,7 +173,7 @@ void HeadlightRig::ReadSettings() {
   const bool was_enabled = enabled_;
   enabled_ = memory_ != nullptr && headlight_rig::SettingOn();  // mcla_gpu_headlights with `auto` resolved for this graphics card (gpu_class.h: off on Low, on on Mid and High); a word that is no value counts as `auto`
   // The route was read for this frame by the Scene (headlight_rig::SampleRoute, through LiveText) and is in g_route (CurrentRoute()): the rig only tracks, ranks and publishes in every route.
-  g_keep_in_pass.store(s::mcla_gpu_headlight_pass_keep_forward.Get(), std::memory_order_relaxed);  // GB-H2-FOLLOW: off = `pass` asks for no forward stage at all (a bool: no LiveText needed, unlike the route's word)
+  g_keep_in_pass.store(s::mcla_gpu_headlight_pass_keep_forward.Get(), std::memory_order_relaxed);  // When disabled, pass mode requests no forward headlight stage.
   headlight_points::SetWanted(enabled_);
   strength_ = float(std::clamp(double(s::mcla_gpu_headlight_strength.Get()), 0.0, 8.0));
   range_ = float(std::clamp(double(s::mcla_gpu_headlight_range.Get()), 10.0, 200.0));
@@ -539,7 +539,7 @@ void HeadlightRig::OnPresent(uint64_t scene_frame) {
   last_cars_ = cars;
   last_cars_lit_ = lit;
   std::array<headlight_rules::Tracked, headlight_rules::kMaxLights> tracked{};
-  // The frame's camera as a frustum (HL-EDGE-FADE): only when a lens draw gave it in THIS frame (the camera of an older frame is not where the lights are being looked at from),
+  // Use the frame's camera frustum only if a lens draw provided it in this frame,
   // else the tracker has no view and a car the game did not draw fades out as it did.
   light_influence::ViewFrustum frustum;
   const bool have_view = edge_ && facts_read_ && projection_ok_ && camera_ok_ && light_influence::MakeViewFrustum(view_projection_.m, camera_, &frustum);

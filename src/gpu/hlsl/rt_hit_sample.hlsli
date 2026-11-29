@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the reads every hit shading shares: bindless textures by slot, the environment map, the game's sun cascades, the sun's ray (CITY-RT M2 package H4; second half of
+// MCLA GPU renderer -- the reads every hit shading shares: bindless textures by slot, the environment map, the game's sun cascades, the sun's ray (second half of
 // rt_hit_common.hlsli, the first is rt_hit_frame.hlsli; the C++ twin is src/gpu/rt_hit_frame.h).
 //
 // A bindless texture read by slot (the game's piecewise-linear gamma where the slot's bit 31 asks, bilinear, two levels, wrap or clamp), the environment map's paraboloid, the lookup into the

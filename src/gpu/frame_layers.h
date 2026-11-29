@@ -2,9 +2,9 @@
 // ===========================================================================
 // MCLA GPU renderer -- the frame in two layers: the scene and the UI
 // ===========================================================================
-// HDR stage 2 (feature-parity/HDR-PLAN.md) and the HUD-less colour of the upscalers and frame
-// generation (feature-parity/F4-DESIGN.md section 5) are the same split, built here once. For a
-// guest frame it keeps two 8-bit images in the game's code values, at the size of the UI target:
+// The HDR scene, upscalers and frame generation share these scene and UI layers.
+// For each guest frame,
+// this code keeps two 8-bit images in the game's code values, at the size of the UI target:
 //   hudless  the scene as the game's post chain finished it (the underlay),
 //   ui       what the UI phase drew, premultiplied, with its coverage in alpha,
 // while the guest's own frame -- the front buffer and everything it reads back -- stays what it
@@ -99,8 +99,8 @@
 // pixel at `gap` for those before it. Without that the edge of the screen shows what those pixels
 // hold: black in a clean image (the 3x test pictures of the HDR runs have a black first column and
 // row), and after a pause menu or the garage a one pixel line, whitish and reddish, along the left
-// and the top of the picture that stayed until the images were made again (owner's report,
-// 2026-11-07, 4K at 3x, DLSS and HDR on).
+// and top edges that persisted until the images were recreated. This was observed at 4K and 3x render scale with
+// DLSS and HDR enabled.
 //
 // HDR stage 3 (hdr_tonemap.h) makes a float image of the scene as well, with the tone map's light
 // above white and the glows drawn after it, up to the marker. It is not made here: the frame's
@@ -113,7 +113,7 @@
 // full-region draw (the put-back) -- about 0.4 ms at 3x on a desktop GPU. A multisampled pause
 // view replaces each copy by a pass over the samples and draws the put-back at the target's
 // sample count.
-// CHECK: that cost at 3x with 8 samples (pass timing labels "frame layers ...").
+//
 //
 // Live (mcla_gpu_hdr): Request may also come from the render thread, at a frame boundary (no frame
 // open, so no phase is under way). Taking the last requester away drops the frame kept for the

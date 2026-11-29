@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the car dump: the cars' triangles of one frame, from guest memory (a debug prototype)
 // ===========================================================================
-// perf/CAR-RT-SPIKE.md section 7. A car-only ray traced or rasterised effect (the car's own reflections, shadows, ambient
+// A car-only ray traced or rasterised effect (the car's own reflections, shadows, ambient
 // occlusion) needs the player car's triangles every frame. This is the one-run prototype that shows whether the renderer can
 // have them: for ONE frame it takes the triangles of every main-view draw that writes a vehicle's stencil ID out of guest memory,
 // puts them in world space with the draw's own constants, writes them to a file and checks them against an image the renderer
