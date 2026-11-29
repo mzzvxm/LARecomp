@@ -127,6 +127,7 @@ extern char** environ;
 #include "larecomp_log.h"
 #include "larecomp_version.h"
 #include "scene_runtime.h"
+#include "scenery_phase.h"
 #include "spots.h"
 #include "take_folder.h"
 
@@ -812,6 +813,7 @@ void WriteStateRow(const core::HandOver& h) {
     row.update = core::TagUpdate(h.tag);
     const SceneState state = CurrentSceneState();
     row.scene_t = (state == SceneState::kRunning || state == SceneState::kFinished) ? SceneTime() : -1.0;
+    row.scenery_t = scenery::RenderTime();
     GameStateSample s;
     if (g_state_file && SampleGameState(&s)) {
         row.hour = s.hour;

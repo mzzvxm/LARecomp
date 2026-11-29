@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "scene.h"
+#include "scenery_phase.h"
 #include "spots.h"
 
 using namespace mc::cinematic;
@@ -1051,6 +1052,28 @@ int main(int argc, char** argv) {
     TestCvarRefusal();
     TestCaptureOptions();
     TestAmbientWorld();
+    const auto scenery_scene = ParseScene(
+        "world hour 12 hold scenery SCENE weather nice\nat 9 scenery game\nend 12\n");
+    Check(scenery_scene.Ok() && EvaluateWorld(scenery_scene.scene, 0.0).scene_scenery &&
+              EvaluateWorld(scenery_scene.scene, 8.9).scene_scenery &&
+              !EvaluateWorld(scenery_scene.scene, 9.0).scene_scenery,
+          "a world scenery key applies until the game key, including on a backward seek");
+    CheckError("world scenery hold", "scenery needs scene or game");
+    CheckError("at 1 scenery scene extra", "scenery needs scene or game");
+    CheckError("world scenery", "'scenery' needs a value");
+    const auto clouds = scenery::CloudsAt(58.0, 0.5f);
+    Check(clouds.wraps == 1 && clouds.offset == 15.0f, "clouds advance from the stock start and wrap the offset");
+    const auto signal = scenery::SignalsAt(21.5, 2, 10.0);
+    Check(signal.approach == 0 && signal.elapsed == 1.5f, "signals repeat the complete intersection cycle");
+    const auto later_signal = scenery::SignalsAt(10.0, 2, 10.0);
+    Check(later_signal.approach == 1 && later_signal.elapsed == 0.0f, "signals change approach at the interval boundary");
+    scenery::SetUpdateTime(7.0);
+    scenery::OnHandOver();
+    scenery::SetUpdateTime(8.0);
+    Check(scenery::RenderTime() == 7.0 && scenery::UpdateTime() == 8.0, "the next update keeps the frame's scenery phase latched");
+    scenery::SetUpdateTime(scenery::kGameTime);
+    scenery::OnHandOver();
+    Check(scenery::RenderTime() == scenery::kGameTime, "release takes effect when the first live frame is handed over");
     TestSpotWords();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

@@ -923,9 +923,11 @@ void TestSmall() {
     r.y = 14.3f;
     r.z = 368.4f;
     r.matrix_hash = 0xCBF29CE484222325ull;
-    CheckEq(StateCsvHeader(), "frame,update,scene_t,hour,time_scale,dt_ms,dt_unscaled_ms,paused,world_ready,player,x,y,z,matrix_fnv64\n", "the header");
+    r.scenery_t = 7.125;
+    CheckEq(StateCsvHeader(), "frame,update,scene_t,hour,time_scale,dt_ms,dt_unscaled_ms,paused,world_ready,player,x,y,z,matrix_fnv64,scenery_t\n", "the header");
     const std::string row = StateCsvRow(r);
-    CheckEq(row, "7,7404,0.133333,17.50000,1.00000,16.66670,16.66670,0,1,4A2C1000,-2932.899902,14.300000,368.399994,cbf29ce484222325\n", "a row");
+    CheckEq(row, "7,7404,0.133333,17.50000,1.00000,16.66670,16.66670,0,1,4A2C1000,-2932.899902,14.300000,368.399994,cbf29ce484222325,7.125\n", "a row with scenery time");
+    Check(StateCsvRow(StateRow{}).ends_with(",-1\n"), "a take without a scenery clock writes -1");
     size_t commas = 0;
     for (const char c : StateCsvHeader()) commas += c == ',';
     size_t row_commas = 0;
