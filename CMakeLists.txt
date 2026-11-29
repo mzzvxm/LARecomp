@@ -1120,11 +1120,16 @@ else()
 
     find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
     set(_race_line_twin_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/race_line")
-    # The header is optional. Tracking it as a byproduct lets Ninja retry if it is missing.
-    # CHECK: verify fresh, incremental and fallback builds on Windows and Linux.
+    # The header is optional: without Python the command writes only the stamp. Declare the header as a
+    # byproduct only when it can be generated, so Ninja regenerates a missing header with Python and
+    # does not wait forever for one without it.
+    set(_race_line_twin_byproducts)
+    if(Python3_Interpreter_FOUND)
+        list(APPEND _race_line_twin_byproducts BYPRODUCTS "${_race_line_twin_dir}/race_line_twin_gen.h")
+    endif()
     add_custom_command(
         OUTPUT "${_race_line_twin_dir}/race_line_twin.stamp"
-        BYPRODUCTS "${_race_line_twin_dir}/race_line_twin_gen.h"
+        ${_race_line_twin_byproducts}
         COMMAND "${CMAKE_COMMAND}" "-DPYTHON=${Python3_EXECUTABLE}"
                 "-DGENERATOR=${CMAKE_CURRENT_SOURCE_DIR}/tools/race_line_twin_gen.py"
                 "-DINPUT_DIR=${REXGLUE_ENTRYPOINT_INCLUDE_DIR}"
