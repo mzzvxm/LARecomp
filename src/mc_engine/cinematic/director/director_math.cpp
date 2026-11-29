@@ -306,6 +306,7 @@ EventKind KindOfTrack(Track track) {
         case Track::kCar: return EventKind::kCar;
         case Track::kHour:
         case Track::kWeather:
+        case Track::kScenery:
         case Track::kTraffic:
         case Track::kPeds:
         case Track::kParked:

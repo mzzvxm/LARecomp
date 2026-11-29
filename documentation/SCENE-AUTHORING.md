@@ -47,7 +47,7 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | Statement | What it does |
 |---|---|
 | `scene <name> [fps n] [step 1/n]` | header; `fps` is the take's rate |
-| `world hour <h> hold weather <w> traffic\|peds\|parked\|police on\|off` | the world at time 0; `hour a..b over <s> [ease e]` ramps; `weather nice\|cloudy\|stormy\|foggy\|game`; `timescale <x>`; peds/parked also take a density 0 to 2 |
+| `world hour <h> hold weather <w> traffic\|peds\|parked\|police on\|off` | the world at time 0; `hour a..b over <s> [ease e]` ramps; `weather nice\|cloudy\|stormy\|foggy\|game`; `scenery scene\|game`; `timescale <x>`; peds/parked also take a density 0 to 2 |
 | `set <setting> <value>` | a live setting for the scene (put back at the end); never a path, program or `mcla_capture_*`/`mcla_scene*`/`mcla_director*` |
 | `label "text" [side s] [fade s] [for s]`, `mark <name>` | data for a compositor / an alignment point in the logs |
 | `split <x>\|<a>..<b> over <s>\|off` | the before/after split of the renderer |
@@ -58,6 +58,8 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | `capture fps <n> [name x] [sink none\|ffmpeg\|png\|raw] [statelog on]`, `capture off` | a take |
 | `statelog on` | the per-update state log (take_diff.py) |
 | `end <T>` | the end; without it the scene never finishes |
+
+Use `world scenery scene` to start clouds, wind and the visible traffic light cycle from the scene clock. They animate as scene time advances, and seeking to the same scene time selects the same phase. Omit the key to use the game's clock, or use `at T scenery game` to return to it mid-scene. The scene ending also returns control to the game. Aircraft and traffic AI use their own simulation.
 
 **Camera keys** (words in any order after `cam <T>`): `pos x y z`; `attach car:<id> dx dy dz [heading] [follow s]` (right, up, forward of the car; 0 2 -6 is six metres
 behind); `orbit car:<id> r <m> az <deg> el <deg>` (az 0 behind, 90 right); `yaw <deg> pitch <deg>` (yaw 0 looks along +Z, 90 along +X); `look car:<id> [dx dy dz]` or `look x y z`;

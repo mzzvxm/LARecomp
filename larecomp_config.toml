@@ -25035,6 +25035,81 @@ registers = ["r3", "r31"]
 
 # Timer precision (hooks/timer_precision.cpp).
 #
+# The sky update has loaded its local cloud offset (f1) and wrap count (r5).
+# Pass the scene's time to the evaluator for the dome and environment map.
+# The sky manager keeps advancing its own offset and wrap count.
+[[midasm_hook]]
+name = "MCLASceneryCloudPhase"
+address = 0x822DCC14
+registers = ["r31", "f1", "r5"]
+
+# The procedural cloud texture's own integrated offset is read here when the
+# texture generator sets its shader inputs. Keep the live integrator intact.
+[[midasm_hook]]
+name = "MCLASceneryCloudNoise"
+address = 0x8249A7AC
+after_instruction = true
+registers = ["r29", "f0"]
+
+# The foliage producers splat the engine clock to all lanes before evaluating
+# gWindVector. Substitute the time of the frame being drawn at both sites.
+[[midasm_hook]]
+name = "MCLASceneryWindPhase"
+address = 0x8230EE7C
+after_instruction = true
+registers = ["v56"]
+
+[[midasm_hook]]
+name = "MCLASceneryWindPhase"
+address = 0x8230F92C
+after_instruction = true
+registers = ["v55"]
+
+# The traffic-light draw reads its controller's active approach (r7) and
+# elapsed time (f13) in sub_82739D80. Its three colour branches each load
+# elapsed time independently. The same colour calculation runs on the
+# scene's approach and elapsed time while the simulation retains its state.
+[[midasm_hook]]
+name = "MCLAScenerySignalApproach"
+address = 0x82739DE4
+after_instruction = true
+registers = ["r3", "r7"]
+
+[[midasm_hook]]
+name = "MCLAScenerySignalElapsed"
+address = 0x82739DFC
+after_instruction = true
+registers = ["r3", "f13"]
+
+[[midasm_hook]]
+name = "MCLAScenerySignalElapsed"
+address = 0x82739E5C
+after_instruction = true
+registers = ["r3", "f13"]
+
+[[midasm_hook]]
+name = "MCLAScenerySignalElapsed"
+address = 0x82739E9C
+after_instruction = true
+registers = ["r3", "f13"]
+
+# The signal's glow pass queries the same controller separately for each
+# colour. Use the same scene phase for the three results at these call sites.
+[[midasm_hook]]
+name = "MCLAScenerySignalRedGlow"
+address = 0x8273A0B4
+registers = ["r28", "r30", "r3"]
+
+[[midasm_hook]]
+name = "MCLAScenerySignalAmberGlow"
+address = 0x8273A0F0
+registers = ["r28", "r30", "r3"]
+
+[[midasm_hook]]
+name = "MCLAScenerySignalGreenGlow"
+address = 0x8273A130
+registers = ["r28", "r30", "r3"]
+
 # The engine timer adds the frame time to two float clocks, [r3+0x14] and [r3+0x18], by
 # `fadds` + `stfs`, once on each of four paths through sub_821BDA90 (f0 is the frame time
 # the path adds). A float cannot hold the sum for long: its step is 0.24 ms near an hour

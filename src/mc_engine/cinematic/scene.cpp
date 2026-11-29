@@ -197,6 +197,7 @@ bool IsWorldTrack(Track t) {
         case Track::kParked:
         case Track::kPolice:
         case Track::kTimeScale:
+        case Track::kScenery:
             return true;
         default:
             return false;
@@ -204,7 +205,7 @@ bool IsWorldTrack(Track t) {
 }
 
 constexpr const char* kVerbList =
-    "hour, weather, traffic, peds, parked, police, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
+    "hour, weather, scenery, traffic, peds, parked, police, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
 
 // The slowest and fastest step a capture can take: the engine timer clamps the scaled step to 0.0001 .. 0.1 s.
 constexpr double kMinCaptureFps = 10.0;
@@ -351,6 +352,7 @@ class Parser {
         if (verb == "world") return World(line, t, a);
         if (verb == "hour") return Hour(line, t, a);
         if (verb == "weather") return Weather(line, t, a);
+        if (verb == "scenery") return Scenery(line, t, a);
         if (verb == "traffic") return Toggle(line, t, a, Track::kTraffic, verb);
         if (verb == "peds") return Density(line, t, a, Track::kPeds, verb);
         if (verb == "parked") return Density(line, t, a, Track::kParked, verb);
@@ -370,7 +372,7 @@ class Parser {
 
     void World(int line, double t, const Args& a) {
         if (a.empty()) {
-            Error(line, "world needs keys: hour, weather, traffic, peds, parked, police, timescale");
+            Error(line, "world needs keys: hour, weather, scenery, traffic, peds, parked, police, timescale");
             return;
         }
         size_t i = 0;
@@ -381,9 +383,9 @@ class Parser {
                 continue;
             }
             const bool known = key == "hour" || key == "weather" || key == "traffic" || key == "peds" || key == "parked" ||
-                               key == "police" || key == "timescale";
+                               key == "police" || key == "timescale" || key == "scenery";
             if (!known) {
-                Error(line, "world: unknown key '" + a[i] + "' (hour, weather, traffic, peds, parked, police, timescale)");
+                Error(line, "world: unknown key '" + a[i] + "' (hour, weather, scenery, traffic, peds, parked, police, timescale)");
                 return;
             }
             if (i + 1 >= a.size()) {
@@ -393,6 +395,20 @@ class Parser {
             Verb(line, t, key, Args{a[i + 1]});
             i += 2;
         }
+    }
+
+    void Scenery(int line, double t, const Args& a) {
+        const std::string mode = a.size() == 1 ? Lower(a[0]) : std::string{};
+        if (mode != "scene" && mode != "game") {
+            Error(line, "scenery needs scene or game");
+            return;
+        }
+        Event e;
+        e.line = line;
+        e.t = t;
+        e.track = Track::kScenery;
+        e.state = mode == "scene";
+        Add(std::move(e));
     }
 
     void Hour(int line, double t, const Args& args) {
@@ -952,7 +968,7 @@ class Parser {
         std::stable_sort(events_.begin(), events_.end(), [](const Event& x, const Event& y) { return x.t < y.t; });
 
         // One slot per track: sized from the enum's last value (kPreset/kPresetLabel at 16/17 wrote past a fixed 16, which crashed on Linux).
-        std::array<const Event*, static_cast<size_t>(Track::kCapture) + 1> last{};
+        std::array<const Event*, static_cast<size_t>(Track::kScenery) + 1> last{};
         for (const Event& e : events_) {
             if (!IsWorldTrack(e.track) && e.track != Track::kSplit && e.track != Track::kPreset && e.track != Track::kPresetLabel) continue;
             const size_t k = static_cast<size_t>(e.track);
@@ -1093,6 +1109,7 @@ const char* TrackName(Track track) {
     switch (track) {
         case Track::kHour: return "hour";
         case Track::kWeather: return "weather";
+        case Track::kScenery: return "scenery";
         case Track::kTraffic: return "traffic";
         case Track::kPeds: return "peds";
         case Track::kParked: return "parked";
@@ -1223,7 +1240,7 @@ std::string Summarize(const Scene& scene) {
     constexpr Track kOrder[] = {Track::kHour,   Track::kWeather, Track::kTraffic, Track::kPeds,   Track::kParked,
                                 Track::kPolice, Track::kTimeScale, Track::kCvar,  Track::kLabel,  Track::kMark,
                                 Track::kSplit,  Track::kCapture, Track::kCamera,  Track::kCut,     Track::kHud,     Track::kCar,
-                                Track::kStart, Track::kPreset, Track::kPresetLabel};
+                                Track::kStart, Track::kPreset, Track::kPresetLabel, Track::kScenery};
     std::string out = std::to_string(scene.events.size()) + (scene.events.size() == 1 ? " event" : " events");
     std::string parts;
     for (const Track track : kOrder) {
@@ -1253,6 +1270,9 @@ WorldState EvaluateWorld(const Scene& scene, double t) {
                 break;
             case Track::kWeather:
                 w.weather = e.release ? -1 : e.index;
+                break;
+            case Track::kScenery:
+                w.scene_scenery = e.state != 0;
                 break;
             case Track::kTraffic:
                 w.traffic = e.state;

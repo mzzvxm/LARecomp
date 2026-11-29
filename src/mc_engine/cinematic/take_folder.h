@@ -351,6 +351,7 @@ struct StateRow {
     uint32_t player = 0;  // the player's racer (guest address), 0 = none
     float x = 0.0f, y = 0.0f, z = 0.0f;
     uint64_t matrix_hash = 0;
+    double scenery_t = -1.0;  // -1: use the game's own scenery phase
 };
 std::string StateCsvHeader();
 std::string StateCsvRow(const StateRow& row);

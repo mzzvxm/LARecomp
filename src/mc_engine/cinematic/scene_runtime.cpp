@@ -110,6 +110,7 @@
 #endif
 
 #include "../hooks/hooks.h"  // MCLATimeScaleOverride, defined at the end of this file
+#include "scenery_phase.h"
 #include "larecomp_guest.h"
 
 // ---------------------------------------------------------------- cvars
@@ -231,6 +232,8 @@ std::string Describe(const Event& e) {
         case Track::kWeather:
             if (e.release) return out + "game (the game's own weather)";
             return out + (Weather_IndexToName(e.index) ? Weather_IndexToName(e.index) : "?");
+        case Track::kScenery:
+            return out + (e.state ? "scene" : "game");
         case Track::kPeds:
         case Track::kParked:
             if (e.state == kStateScale) return out + Fmt(e.to) + " (the setting " + (e.track == Track::kPeds ? "ped_density_scale" : "parked_car_scale") + ", held for the scene)";
@@ -752,6 +755,7 @@ void ReleaseAll(const char* why) {
     if (base) FlushState(base);  // the last update's state line, before the hand-back line
     LARECOMP_APP_INFO("[scene] handing the game back ({})", why);
     statelog::SceneEnd();
+    scenery::SetUpdateTime(scenery::kGameTime);
     if (base) {
         g.calls_this_tick = 0;
         ApplyWorld(WorldState{}, base, 8);
@@ -826,6 +830,7 @@ void RunAt(double t, uint8_t* base) {
                 break;
             case Track::kHour:
             case Track::kWeather:
+            case Track::kScenery:
             case Track::kTraffic:
             case Track::kPeds:
             case Track::kParked:
@@ -858,6 +863,7 @@ void RunAt(double t, uint8_t* base) {
         if (o.timescale_set) w.timescale_set = true, w.timescale = o.timescale;
     }
     ApplyWorld(w, base, 2);
+    scenery::SetUpdateTime(w.scene_scenery ? t : scenery::kGameTime);
     for (size_t i = 0; i < g_applier_count; ++i) {
         if (g_appliers[i]->apply) g_appliers[i]->apply(g.scene, t);
     }
@@ -1136,6 +1142,7 @@ SceneWant& g_want = larecomp::Leak<SceneWant>(SceneWant::Source{
 // ---------------------------------------------------------------- the public side
 
 void TickScene() {
+    scenery::SetUpdateTime(scenery::kGameTime);
     statelog::Tick();  // the per-update state log (mcla_state_log or a scene's `statelog on`): the row is the state after the update before; one string test when off
 #if defined(LARECOMP_HAS_GPU)
     const unsigned cycles = g_preset_cycles.exchange(0, std::memory_order_acquire);

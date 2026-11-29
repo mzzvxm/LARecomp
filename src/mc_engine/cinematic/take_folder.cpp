@@ -610,15 +610,15 @@ std::string BuildTakeJson(const TakeReport& r) {
 // ---------------------------------------------------------------------------------------------------------------- the state log
 
 std::string StateCsvHeader() {
-    return "frame,update,scene_t,hour,time_scale,dt_ms,dt_unscaled_ms,paused,world_ready,player,x,y,z,matrix_fnv64\n";
+    return "frame,update,scene_t,hour,time_scale,dt_ms,dt_unscaled_ms,paused,world_ready,player,x,y,z,matrix_fnv64,scenery_t\n";
 }
 
 std::string StateCsvRow(const StateRow& r) {
     char buf[320];
-    std::snprintf(buf, sizeof(buf), "%llu,%llu,%.6f,%.5f,%.5f,%.5f,%.5f,%d,%d,%08X,%.6f,%.6f,%.6f,%s\n", static_cast<unsigned long long>(r.frame),
+    std::snprintf(buf, sizeof(buf), "%llu,%llu,%.6f,%.5f,%.5f,%.5f,%.5f,%d,%d,%08X,%.6f,%.6f,%.6f,%s,%.17g\n", static_cast<unsigned long long>(r.frame),
                   static_cast<unsigned long long>(r.update), r.scene_t, static_cast<double>(r.hour), static_cast<double>(r.time_scale),
                   static_cast<double>(r.dt_ms), static_cast<double>(r.dt_unscaled_ms), r.paused ? 1 : 0, r.world_ready ? 1 : 0, r.player,
-                  static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z), Hex64(r.matrix_hash).c_str());
+                  static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z), Hex64(r.matrix_hash).c_str(), r.scenery_t);
     return buf;
 }
 

@@ -19,7 +19,104 @@
 #include "guest_work_rules.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
+#include "mc_engine/cinematic/scenery_phase.h"
 #include "mc_engine/core/world_detail.h"
+
+namespace {
+
+namespace scenery = mc::cinematic::scenery;
+
+constexpr uint32_t kSignalsAllRed = 0x8282E91C;
+constexpr uint32_t kSignalsAmber = 0x8282E920;
+constexpr uint32_t kSignalsGreen = 0x8282E924;
+
+scenery::SignalPhase ReadSceneSignalPhase(double t, uint32_t controller) {
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return {};
+    // The controller counts its approaches at +148. The timing globals are the
+    // stock all-red, amber and green durations used by its update and draw code.
+    const uint32_t approaches = (uint32_t(base[controller + 148]) << 8) | base[controller + 149];
+    const double interval = static_cast<double>(ReadGuestF32(base, kSignalsAllRed)) +
+                            ReadGuestF32(base, kSignalsAmber) + ReadGuestF32(base, kSignalsGreen);
+    return scenery::SignalsAt(t, approaches, interval);
+}
+
+}  // namespace
+
+void MCLASceneryCloudPhase(PPCRegister& sky, PPCRegister& phase, PPCRegister& wraps) {
+    const double t = scenery::UpdateTime();
+    if (t < 0.0) return;
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return;
+    const auto sample = scenery::CloudsAt(t, ReadGuestF32(base, sky.u32 + 832));
+    phase.f64 = sample.offset;
+    wraps.s64 = sample.wraps;
+}
+
+void MCLASceneryCloudNoise(PPCRegister& noise, PPCRegister& phase) {
+    const double t = scenery::RenderTime();
+    if (t < 0.0) return;
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return;
+    // The procedural texture uses an independently accumulated offset. Its
+    // stock speed is the sky clock's rate times the texture generator's rate.
+    const double rate = ReadGuestF32(base, noise.u32 + 24) / 60.0;
+    phase.f64 = t * rate;
+}
+
+void MCLASceneryWindPhase(PPCVRegister& phase) {
+    const double t = scenery::RenderTime();
+    if (t < 0.0) return;
+    for (float& lane : phase.f32) lane = static_cast<float>(t);
+}
+
+void MCLAScenerySignalApproach(PPCRegister& controller, PPCRegister& approach) {
+    const double t = scenery::RenderTime();
+    if (t < 0.0) return;
+    approach.u64 = ReadSceneSignalPhase(t, controller.u32).approach;
+}
+
+void MCLAScenerySignalElapsed(PPCRegister& controller, PPCRegister& elapsed) {
+    const double t = scenery::RenderTime();
+    if (t < 0.0) return;
+    elapsed.f64 = ReadSceneSignalPhase(t, controller.u32).elapsed;
+}
+
+namespace {
+
+enum class SignalColour { kRed, kAmber, kGreen };
+
+void SignalGlow(PPCRegister& controller, PPCRegister& approach, PPCRegister& result, SignalColour colour) {
+    const double t = scenery::RenderTime();
+    if (t < 0.0) return;
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return;
+    const auto phase = ReadSceneSignalPhase(t, controller.u32);
+    const float green = ReadGuestF32(base, kSignalsGreen);
+    const float amber = ReadGuestF32(base, kSignalsAmber);
+    const bool active = approach.u32 == phase.approach;
+    const uint32_t mode = ReadGuestU32(base, 0x8286D8E4);
+    const bool all_green = mode && base[mode + 0x64234] != 0;
+    switch (colour) {
+        case SignalColour::kRed: result.u64 = !all_green && (!active || phase.elapsed >= green + amber); break;
+        case SignalColour::kAmber: result.u64 = !all_green && active && phase.elapsed >= green && phase.elapsed < green + amber; break;
+        case SignalColour::kGreen: result.u64 = all_green || (active && phase.elapsed < green); break;
+    }
+}
+
+}  // namespace
+
+void MCLAScenerySignalRedGlow(PPCRegister& controller, PPCRegister& approach, PPCRegister& result) {
+    SignalGlow(controller, approach, result, SignalColour::kRed);
+}
+
+void MCLAScenerySignalAmberGlow(PPCRegister& controller, PPCRegister& approach, PPCRegister& result) {
+    SignalGlow(controller, approach, result, SignalColour::kAmber);
+}
+
+void MCLAScenerySignalGreenGlow(PPCRegister& controller, PPCRegister& approach, PPCRegister& result) {
+    SignalGlow(controller, approach, result, SignalColour::kGreen);
+}
 
 // BadassBaboon's Recomp Adjustments: ambient traffic / pedestrian density.
 //
