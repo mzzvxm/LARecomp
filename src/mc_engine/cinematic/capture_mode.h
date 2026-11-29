@@ -14,7 +14,7 @@
 //                every update of it.
 //   take folder  (M2b) every take is a folder of its own (take_folder.h): take.json (the scene, the exe, the cvars, the size, the rate,
 //                the frame count, the update map, the dropped and repeated counts), the video or the pictures, frames.csv, the scene's
-//                copy and, when the scene asks, state.csv. A take never overwrites another.
+//                copy and, when requested, state.csv and cars.csv. A take never overwrites another.
 //   memory       (M2b) what a take holds is bounded: a plan made at its first frame (CaptureMemoryPlan) fits a hard cap and the free
 //                memory, the GPU readback buffers and the host ring are made once at that size, a slow writer makes the render thread
 //                wait (the frame gate holds the game), and a take that cannot fit, whose writer stops, or that sees the PC run out of
@@ -27,14 +27,54 @@
 // capture_mode.cpp lists the settings; documentation/DEBUG.md describes the whole.
 //
 
+#include <array>
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
+#include "car_registry.h"
 #include "capture_visual.h"
 
 namespace mc::cinematic {
 
 inline constexpr uint64_t kNoClockFrame = ~0ull;
+
+// A Director take seeks while held, then waits for fresh route placements before recording.
+void PrepareSceneCarsForTake(double scene_t);
+bool SceneCarsReadyForTake(std::string* waiting_for = nullptr);
+int SceneCarSpawnCount();
+
+// A take gives the scene's cars another interval when a spawn completes.
+class TakeCarWait {
+  public:
+    using Clock = std::chrono::steady_clock;
+
+    void Reset(Clock::time_point now, int spawned) {
+        last_progress_ = now;
+        spawned_ = spawned;
+    }
+
+    bool Expired(Clock::time_point now, int spawned) {
+        if (spawned != spawned_) Reset(now, spawned);
+        return now - last_progress_ >= std::chrono::seconds(30);
+    }
+
+  private:
+    Clock::time_point last_progress_;
+    int spawned_ = 0;
+};
+
+struct TakeCarState {
+    std::string id;
+    bool spawn_complete = false;
+    bool route_controlled = false;
+    std::optional<CarPose> pose;
+    std::optional<std::array<double, 3>> route_target;
+};
+// Read scene-owned cars at frame hand-over, after the game's update.
+std::vector<TakeCarState> ReadTakeCarStates();
 
 // ---------------------------------------------------------------------------------------------------------------- game thread
 
@@ -70,7 +110,7 @@ void CaptureSceneInterrupted();
 void CaptureSceneRequest(double fps);
 
 // What the scene's `capture fps` key asked for besides the rate (M2b), read when a take starts: the take's folder name, the sink (none,
-// ffmpeg, png, raw), and whether state.csv is written. Empty / false: the debug settings (mcla_capture_name, mcla_capture_sink,
+// ffmpeg, png, raw), and whether state logs are written. Empty / false: the debug settings (mcla_capture_name, mcla_capture_sink,
 // mcla_capture_statelog) and the scene's own name decide.
 struct CaptureSpec {
     std::string visual_rects;
