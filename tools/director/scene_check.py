@@ -40,7 +40,7 @@ MARK = re.compile(r"^[A-Za-z0-9_.:-]+$")
 CAR_REF = re.compile(r"\bcar:([A-Za-z_][A-Za-z0-9_]*)")
 CAR_MODEL = re.compile(r"^[a-z0-9_.-]{1,47}$")
 CAR_MAX_COORD = 100000.0
-CAR_SPAWN_USAGE = "car <id> spawn <model|profile N> (at <x,y,z> | near <car> <right,up,forward>) [heading <deg>] [paint <n>]"
+CAR_SPAWN_USAGE = "car <id> spawn <model|profile N> (at <x,y,z> | near <car> <right,up,forward>) [heading <deg>] [paint <n>] [hold [pitch <deg>] [roll <deg>]]"
 CAR_AMBIENT_USAGE = "car <id> ambient <model> (at <x,y,z> | near <car> <right,up,forward>) [heading <deg>] [paint <n>]"
 CAR_PLACE_USAGE = "car player at <x,y,z> [heading <deg>]"
 CAR_MAX_NEAR = 1000.0  # car_verbs.h kMaxNearOffset
@@ -166,6 +166,8 @@ def car_spawn_error(w, ambient=False):
     have_near = False
     have_heading = False
     have_paint = False
+    hold = False
+    tilt = set()
     garage = what == "profile" or what.startswith("garage:") or what.startswith("slot:")
     while i < len(w):
         key = w[i].lower()
@@ -203,6 +205,20 @@ def car_spawn_error(w, ambient=False):
                 return "heading needs degrees (heading 270)"
             have_heading = True
             i += 2
+        elif not ambient and key == "hold":
+            if hold:
+                return "spawn: a second 'hold'"
+            hold = True
+            i += 1
+        elif not ambient and key in ("pitch", "roll"):
+            if key in tilt:
+                return f"spawn: a second '{key}'"
+            limit = 89 if key == "pitch" else 180
+            angle = car_number(w[i + 1]) if i + 1 < len(w) else None
+            if angle is None or abs(angle) > limit:
+                return f"{key} needs degrees from {-limit} to {limit}"
+            tilt.add(key)
+            i += 2
         elif key in ("paint", "colour", "color"):
             if have_paint:
                 return f"{verb}: a second 'paint'"
@@ -213,11 +229,16 @@ def car_spawn_error(w, ambient=False):
             have_paint = True
             i += 2
         else:
-            return f"{verb}: unknown option '{w[i]}' (at, near, heading, paint)"
+            options = "at, near, heading, paint" if ambient else "at, near, heading, paint, hold, pitch, roll"
+            return f"{verb}: unknown option '{w[i]}' ({options})"
     if have_at and have_near:
         return f"{verb}: `at` (a place in the world) and `near` (a place in a car's frame) do not go together: give one of them"
     if not have_at and not have_near:
         return f"{verb} needs a place: {usage}"
+    if hold and have_near:
+        return "spawn hold needs an absolute position with 'at'"
+    if tilt and not hold:
+        return "pitch and roll need 'hold'"
     return None
 
 
@@ -471,6 +492,12 @@ def car_words_error(w):
             return "'player' is the player's own car: it cannot be stopped by a scene"
         if len(w) != 2:
             return "car <id> stop takes nothing after it"
+        return None
+    if verb in ("hold", "release"):
+        if player:
+            return f"car {verb} is for spawned scene cars"
+        if len(w) != 2:
+            return f"car <id> {verb} takes nothing after it"
         return None
     return None
 
@@ -1884,12 +1911,15 @@ def check(scene, cvars=None, cars=None):
     spawn = {}  # id -> (t, line)
     gone = {}  # id -> (t, line)
     ambient_ids = set()  # the ids made with `car <id> ambient`
+    relative_ids = set()
     for e in scene.sorted_events():
         if e.track != "car":
             continue
         cid, verb = e.words[0], e.words[1].lower()
         if verb == "ambient":
             ambient_ids.add(cid)
+        if verb == "spawn" and any(word.lower() == "near" for word in e.words[3:]):
+            relative_ids.add(cid)
         if verb in ("spawn", "ambient"):
             if cid in spawn:
                 err(e.line, f"car {cid} is spawned twice (line {spawn[cid][1]} and this one)")
@@ -1933,11 +1963,28 @@ def check(scene, cvars=None, cars=None):
                 err(e.line, f"car {cid} is used at t={fmt(e.t)} before it is spawned at t={fmt(spawn[cid][0])} (line {spawn[cid][1]})")
             elif cid in gone and e.t > gone[cid][0] + EPS:
                 err(e.line, f"car {cid} is used at t={fmt(e.t)} after it was removed at t={fmt(gone[cid][0])} (line {gone[cid][1]})")
+            elif e.track == "car" and e.words[0] == cid and e.words[1].lower() in ("hold", "release"):
+                if abs(e.t - spawn[cid][0]) <= EPS and spawn[cid][1] > e.line:
+                    err(e.line, f"car {cid} is spawned on a later line (line {spawn[cid][1]})")
+                if cid in gone and abs(e.t - gone[cid][0]) <= EPS and gone[cid][1] < e.line:
+                    err(e.line, f"car {cid} was removed on an earlier line (line {gone[cid][1]})")
 
-    # an ambient car stands where it is put: no route (the Director refuses a path or a stop on it)
+    # Holds and routes apply to spawned opponents.
+    brain_ids = set()
     for e in scene.sorted_events():
-        if e.track == "car" and len(e.words) >= 2 and e.words[0] in ambient_ids and e.words[1].lower() in ("path", "stop"):
-            err(e.line, f"car {e.words[0]} is an ambient car: it stands where it was placed and takes no route (spawn a car for a path)")
+        if e.track != "car":
+            continue
+        cid, verb = e.words[0], e.words[1].lower()
+        if cid in ambient_ids and verb in ("path", "stop"):
+            err(e.line, f"car {cid} is an ambient car: it stands where it was placed and takes no route (spawn a car for a path)")
+        if cid in ambient_ids and verb in ("hold", "release"):
+            err(e.line, f"car {cid} is an ambient car: hold and release are for spawned scene cars")
+        if verb == "path" and any(a.lower() == "mode" and b.lower() == "brain" for a, b in zip(e.words[3:], e.words[4:])):
+            brain_ids.add(cid)
+        if verb == "hold" and cid in relative_ids:
+            err(e.line, f"car {cid} needs an absolute spawn position to hold it")
+        if verb == "hold" and cid in brain_ids:
+            err(e.line, f"car {cid} is assigned to a brain path")
 
     # the parked spawner makes an ambient car from its layout item: closed when the car is asked for (parked off, a parked scale of 0), no car appears
     for e in scene.sorted_events():
@@ -2388,6 +2435,26 @@ def selftest():
     check_(has(sc, "error", 4, "car n1 is used at t=4.00 after it was removed at t=3.00"), "near a car that was deleted")
     sc = lint("scene c\nat 1 car a spawn vp_x at 1,2,3 heading 90\nat 2 car b spawn profile 2 at 1 2 3\nat 3 car player profile 4\nat 4 car a delete\nat 5 car b path r.route speed 1\nend 9\n")
     check_(not sc.diags, f"the car statements are silent; got {[x.text('c') for x in sc.diags]}")
+    sc = lint("scene c\ncar a spawn vp_x at 1,2,3 heading 90 hold pitch -2 roll 4\ncar b spawn profile 2 at 1 2 3 hold\nat 1 car a release\nat 2 car a hold\nat 3 car a path r.route\nend 9\n")
+    check_(not sc.diags, f"held spawns and hold and release keys are accepted; got {[x.text('c') for x in sc.diags]}")
+    for line, message in [
+        ("car a spawn vp_x at 1,2,3 hold hold", "a second 'hold'"),
+        ("car a spawn vp_x at 1,2,3 roll 0", "pitch and roll need 'hold'"),
+        ("car a spawn vp_x at 1,2,3 hold pitch 90", "pitch needs degrees from -89 to 89"),
+        ("car a spawn vp_x at 1,2,3 hold roll inf", "roll needs degrees from -180 to 180"),
+        ("car a spawn vp_x at 1,2,3 hold roll 2 roll 3", "a second 'roll'"),
+        ("car a spawn vp_x near player 1,2,3 hold", "needs an absolute position"),
+        ("car player hold", "hold is for spawned scene cars"),
+        ("car a release now", "release takes nothing after it"),
+    ]:
+        sc = lint(f"scene c\n{line}\nend 9\n")
+        check_(has(sc, "error", 2, message), f"hold syntax rejects {line}")
+    sc = lint("scene c\ncar a ambient va_x at 1,2,3\nat 1 car a hold\nat 2 car a release\nat 3 car b hold\nend 9\n")
+    check_(has(sc, "error", 3, "is an ambient car") and has(sc, "error", 4, "is an ambient car") and has(sc, "error", 5, "never spawned"),
+           "hold and release require a spawned opponent")
+    sc = lint("scene c\ncar a spawn vp_x near player 1,2,3\nat 1 car a hold\ncar b spawn vp_x at 1,2,3\nat 1 car b path r.route mode brain\nat 2 car b hold\nend 9\n")
+    check_(has(sc, "error", 3, "needs an absolute spawn position") and has(sc, "error", 6, "assigned to a brain path"),
+           "hold requires an absolute spawn and cannot take over a brain path")
     sc = lint("scene c\nat 1 car a spawn vp_x at 1,2,3\nat 2 car a path r.route speed x1.5 mode brain\nat 3 car a path routes/r2.route speed 12 mode kinematic\nat 4 car a stop\nend 9\n")
     check_(not sc.diags, f"path (both modes, both speed forms) and stop are silent; got {[x.text('c') for x in sc.diags]}")
     sc = lint("scene c\nat 2 car a path r.route\nat 3 car a spawn vp_x at 1,2,3\nend 9\n")

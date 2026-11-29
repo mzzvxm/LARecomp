@@ -30,6 +30,7 @@ constexpr uint32_t kCtxBytes = 128;              // the context, 16-byte aligned
 constexpr uint32_t kRetBytes = 16;
 constexpr uint32_t kMaxArgs = 8;
 constexpr uint32_t kVecEntries = 16;   // the ring of vectors a native may take by pointer
+constexpr uint32_t kMatrixBytes = 64;
 constexpr uint32_t kStrBytes = 512;    // ... and of strings
 constexpr uint32_t kRetSentinel = 0xDEADC0DEu;
 
@@ -38,6 +39,7 @@ struct Block {
     uint32_t ret = 0;
     uint32_t args = 0;
     uint32_t vecs = 0;
+    uint32_t matrix = 0;
     uint32_t strs = 0;
     uint32_t vec_next = 0;
     uint32_t str_next = 0;
@@ -71,7 +73,7 @@ bool EnsureBlock(uint8_t* base) {
     if (g_block.ctx) return true;
     if (g_block.failed) return false;
     PPCFunc* malloc_fn = GuestFn(kGuestMallocFn);
-    const uint32_t total = kCtxBytes + kRetBytes + kMaxArgs * 4 + kVecEntries * 16 + kStrBytes;
+    const uint32_t total = kCtxBytes + kRetBytes + kMaxArgs * 4 + kVecEntries * 16 + kMatrixBytes + kStrBytes;
     const uint32_t raw = malloc_fn ? larecomp::guest::Call<uint32_t>(malloc_fn, total + 16) : 0;
     if (!raw) {
         g_block.failed = true;
@@ -84,7 +86,8 @@ bool EnsureBlock(uint8_t* base) {
     g_block.ret = at + kCtxBytes;
     g_block.args = g_block.ret + kRetBytes;
     g_block.vecs = g_block.args + kMaxArgs * 4;
-    g_block.strs = g_block.vecs + kVecEntries * 16;
+    g_block.matrix = g_block.vecs + kVecEntries * 16;
+    g_block.strs = g_block.matrix + kMatrixBytes;
     LARECOMP_APP_INFO("[scene] native calls: context block at 0x{:08X}", at);
     return true;
 }
@@ -113,6 +116,13 @@ uint32_t GuestPutVec(float x, float y, float z, float w) {
     PutF(base, at + 8, z);
     PutF(base, at + 12, w);
     return at;
+}
+
+uint32_t GuestPutMatrix(const float matrix[16]) {
+    uint8_t* base = Membase();
+    if (!base || !rex::kernel::ThreadState::Get() || !EnsureBlock(base)) return 0;
+    for (uint32_t i = 0; i < 16; ++i) PutF(base, g_block.matrix + i * 4, matrix[i]);
+    return g_block.matrix;
 }
 
 uint32_t GuestPutString(const char* text) {
@@ -171,6 +181,9 @@ NativeResult CallNative(uint32_t, std::initializer_list<uint32_t>, bool) {
     return {};
 }
 uint32_t GuestPutVec(float, float, float, float) {
+    return 0;
+}
+uint32_t GuestPutMatrix(const float[16]) {
     return 0;
 }
 uint32_t GuestPutString(const char*) {

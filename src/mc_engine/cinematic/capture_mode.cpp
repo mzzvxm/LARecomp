@@ -847,10 +847,35 @@ void WriteStateRow(const core::HandOver& h) {
             }
             if (car.route_target) {
                 const auto& target = *car.route_target;
-                std::fprintf(g_cars_file, ",%.9g,%.9g,%.9g\n", target[0], target[1], target[2]);
+                std::fprintf(g_cars_file, ",%.9g,%.9g,%.9g", target[0], target[1], target[2]);
             } else {
-                std::fputs(",,,\n", g_cars_file);
+                std::fputs(",,,", g_cars_file);
             }
+            if (car.pose) {
+                constexpr double kDeg = 180.0 / 3.14159265358979323846;
+                const CarPose& pose = *car.pose;
+                const double pitch = std::atan2(pose.forward[1], std::hypot(pose.forward[0], pose.forward[2])) * kDeg;
+                const double roll = std::atan2(-pose.right[1], pose.up[1]) * kDeg;
+                std::fprintf(g_cars_file, ",%.9g,%.9g", pitch, roll);
+            } else {
+                std::fputs(",,", g_cars_file);
+            }
+            if (car.hold_target) {
+                const CarHoldPose& target = *car.hold_target;
+                std::fprintf(g_cars_file, ",1,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g", target.position[0], target.position[1], target.position[2],
+                             target.heading, target.pitch, target.roll);
+            } else {
+                std::fputs(",0,,,,,,", g_cars_file);
+            }
+            for (const auto& height : car.suspension.wheel_y) {
+                std::fputc(',', g_cars_file);
+                if (height) std::fprintf(g_cars_file, "%.9g", *height);
+            }
+            std::fputc(',', g_cars_file);
+            if (car.suspension.contacts) std::fprintf(g_cars_file, "%u", *car.suspension.contacts);
+            std::fputc(',', g_cars_file);
+            if (car.hold_final_update) std::fprintf(g_cars_file, "%llu", static_cast<unsigned long long>(*car.hold_final_update));
+            std::fputc('\n', g_cars_file);
         }
     }
 }
@@ -1203,7 +1228,8 @@ void BeginTake(uint64_t u0, double fps) {
         const std::string cars_path = core::JoinPath(t.layout.folder, "cars.csv");
         g_cars_file = OpenWrite(cars_path);
         if (g_cars_file) {
-            std::fputs("frame,scene_t,car_id,spawn_complete,route_controlled,x,y,z,heading,target_x,target_y,target_z\n", g_cars_file);
+            std::fputs("frame,scene_t,car_id,spawn_complete,route_controlled,x,y,z,heading,target_x,target_y,target_z,pitch,roll,held,"
+                       "hold_x,hold_y,hold_z,hold_heading,hold_pitch,hold_roll,wheel_y0,wheel_y1,wheel_y2,wheel_y3,wheel_contacts,hold_final_update\n", g_cars_file);
         } else {
             LARECOMP_APP_WARN("[cap] cannot open {}: no car state log in this take", cars_path);
         }
