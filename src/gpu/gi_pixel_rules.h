@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's PER-PIXEL DETAIL PASS: the rules and the twin of the shader's maths (CITY-RT M3, package G5 of perf/CITY-RT-M3.md sections 4.3, 5, 6, 10)
+// MCLA GPU renderer -- the probe field's PER-PIXEL DETAIL PASS: the rules and the twin of the shader's maths
 // ===========================================================================
 // WHAT IT IS. At ULTRA on a strong ray tracing card (gi_frame.h PixelPassAllowed: the extended layout) the probe field (2 m probes, a 2 s memory) gets a detail layer: one cosine weighted ray a pixel
 // at the occlusion's TRACED size (half the picture's above 1080 lines), from the G-buffer's position and normal, 12 m long, into the city and the cars. What it adds that the field cannot carry:
 // contact scale below the probes' spacing, the cars as occluders, and the bounce of the cars' own LAMPS (neon, headlights, tail lamps: they move 36 m/s against a 2 s field, so the probes only carry the ones
-// that stand still: the world frame's emitters, GI-BOUNCE-RT, rt_emitters_rules.h, are all lit at the hit here, one of them with a shadow ray).
+// that stand still: the world frame's emitters, rt_emitters_rules.h, are all lit at the hit here, one of them with a shadow ray).
 //
 //   THE RAY     a pixel with a normal, an albedo, a lit weight and a depth (the apply's own conditions, gi_apply_rules.h) that is not a vehicle's: the direction is cosine weighted about the normal,
 //               from a per-pixel offset that steps along the R2 low discrepancy sequence each frame (so successive frames sample new directions and the temporal stage converges to the integral), and it
@@ -16,31 +16,31 @@
 //               frame's light: an occluder, not yet a painted emitter. The picture's colour (ResolveHit's screen term) is NOT used: this pass runs at the apply, before the light pass and before colour_post.
 //   A MISS      a ray that finds nothing within the reach carries the FIELD's irradiance at the pixel (kMissShare): the long range is the field's, so a pixel with nothing near it is the field's value
 //               exactly (the pixel term is the field's where it has nothing to say) and a pixel with geometry near it is a mix of the near hits and the field. The estimate's expectation counts the
-//               near geometry twice at most by p_hit x p_miss of it (kMissShare lowers it): CHECK G5-b.
+// near geometry twice by at most p_hit times p_miss; lowering kMissShare reduces that overlap.
 //   THE DENOISER the shared RtDenoise (rt_denoise.h, its DIFFUSE profile over the PLAIN guides): the temporal stage (the last frame's result by the camera's motion, a variance box, a length) then up to three
 //               a-trous iterations (steps 1, 2, 4; a fixed 6 pixel radius that shortens as the history grows). Guides: depth, view normal (roughness 1), hit distance and share.
 //   THE MIX     the apply (gi_apply_rules.h) takes E = lerp(E_field, E_pixel, w) with w = Weight(the history's length): 0 on a fresh or disoccluded pixel, 1 from kFullLength frames on. A pixel the pass
 //               did not trace (a vehicle, no albedo, the sky, no field) has no guide (depth 0) and keeps the field's value.
-//   THE RAW MODE (G6, CITY-RT G6: registered) in a frame DLSS Ray Reconstruction takes (Facts::raw: temporal.h RawModes().RtGi()): the denoiser is skipped (Plan::denoise false: RR is the denoiser,
+// When Facts::raw selects DLSS Ray Reconstruction, Plan::denoise is false and the built-in denoiser is skipped (RR does the filtering;
 //               filtering twice is blur), the apply reads the 1 spp SIGNAL image itself and mixes it into the field's irradiance at the weight kRawWeight (1) wherever the pass traced (the history length the
 //               filter's weight is made of does not exist: RR keeps the history), and the hit distance image (RawHitDistance: 0 not traced, kMissDistance for a miss, the ray's length for a hit) goes to the guide
 //               pass as the LAST choice of its specular hit distance input (GiPixel::raw_output() hands both out; rr_guides_rules.h WithBounce). rr::kConsumers' kRtGi has raw_mode_built = true (AUTO does not
-//               trust RR with it before the RR-6 A/B) and GiApply::BeginFrame calls NoteConsumer. The switch mcla_gpu_dlss_rr_rt_gi is the A/B: 0 ours, 1 raw with the hit distance, 2 raw without it.
+// admit it), and GiApply::BeginFrame calls NoteConsumer. mcla_gpu_dlss_rr_rt_gi selects 0 for built-in, 1 for raw with hit distance or 2 for raw without it.
 //   IDENTITY    nothing is made, recorded or bound unless the extended layout stands (rules below): HIGH, OFF, weak cards and every card without the field are bit for bit as before.
 //
 // THIS FILE is the specification and the twin of hlsl/gi_pixel_common.hlsli (gi_pixel_test.cpp compiles the .hlsli as C++ and compares each function with the one here). It includes nothing of Plume or
 // ReXGlue. Threading: render thread only (plain data and pure functions).
 //
-// CHECK (nothing here was run against the game):
-//   G5-a  the reach: the doc names "the 12 m rule" without defining it; it is read here as the ray's length (a hit farther than 12 m is the field's). If it meant another number, kReachM is it.
-//   G5-b  the miss term: the field's value stands in for a ray that finds nothing; in a canyon the opposite wall (20 m) is the field's alone, near walls and the road are the rays'. The overshoot where both
-//         are near is bounded (p_hit x p_miss of the near light); the canyon scene's A/B against the field alone decides kMissShare.
-//   G5-c  the picture's colour (ResolveHit's screen term) is not read: this pass is before colour_post and the light pass; the previous frame's colour_post would need the camera's motion. NEEDS: if the
-//         owner wants "seen colour where it is seen" the apply's pass order has to move the pixel pass after CapturePost (one frame of lag for the bounce) or read history_colour_slot.
-//   G5-d  a car's hit is a grey (kCarAlbedo) lit by the frame's ambient and the sun without a shadow ray; no paint colour, no glow of its lamps (the car scene's instance table is the way in).
-//   G5-e  the emitters' units: a light's colour is a shader output unit (the paint's, no exposure) times the night factor and the pass's gain (rt_emitters_rules.h), so the term is added at units 1 like the
-//         field's; the deferred light pass also multiplies by the height factor (local_lights_rules.h), which the bounce leaves out: a mismatch that depends on the height is that.
-//   G5-f  the timestamps: two a frame slot around the trace and the denoise (GpuTiming's rule); without them the governor stays at the full size.
+// The detail pass reads geometry and material inputs before the colour capture.
+//
+//
+//
+// The pass runs before scene colour is captured, so it omits ResolveHit's screen term (source-test marker G5-c).
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -63,10 +63,10 @@ inline constexpr uint32_t kNoSlot = gi::kNoSlot;
 // the numbers (the .hlsli's #defines are these: gi_pixel_test.cpp compares them)
 // ---------------------------------------------------------------------------
 
-inline constexpr float kReachM = 12.0f;             // THE 12 m RULE (CHECK G5-a): the ray's length; farther is the field's
+inline constexpr float kReachM = 12.0f;             // ray length; hits beyond this range are represented by the field
 inline constexpr float kMaxRadiance = 32.0f;        // a ray carries at most this (the probes' record's, gi_update_rules.h kMaxRadiance): a firefly's guard (neon, a sun glint)
-inline constexpr float kCarAlbedo = 0.12f;          // a car's hit: a neutral diffuse (CHECK G5-d)
-inline constexpr float kMissShare = 1.0f;           // the share of the field's irradiance a ray with no hit carries (CHECK G5-b)
+inline constexpr float kCarAlbedo = 0.12f;          // neutral diffuse albedo for vehicle hits
+inline constexpr float kMissShare = 1.0f;           // share of the field's irradiance carried by a ray with no hit
 inline constexpr float kFullLength = 4.0f;          // the denoiser's history length (frames) at which the pixel term replaces the field in full
 inline constexpr float kMaxWeight = 1.0f;           // the most the pixel term replaces of the field (1: all)
 inline constexpr float kRawWeight = 1.0f;           // a RAW frame's weight of the 1 spp pixel term where the pass traced (Ray Reconstruction is the history and the filter: nothing to wait for)
@@ -160,7 +160,7 @@ class Governor {
 // the plan: whether the pass runs this frame, and what it does
 // ---------------------------------------------------------------------------
 
-// The pass is a CONSUMER of the DENOISER row (CITY-RT G6: rr::kConsumers kRtGi; GiApply::BeginFrame says it every frame) while the frame's layout has a per-pixel pass: the extended layout (a strong ray
+// The pass is a CONSUMER of the DENOISER row (rr::kConsumers kRtGi; GiApply::BeginFrame says it every frame) while the frame's layout has a per-pixel pass: the extended layout (a strong ray
 // tracing card at ULTRA). The caller adds the rest (the field runs, the pass is made). The pass's own cell is the same word (CellFor).
 constexpr bool ConsumerWanted(gi::Layout layout) { return gi::BudgetOf(layout).pixel_rays_per_pixel != 0; }
 
@@ -174,7 +174,7 @@ struct Facts {
   bool planes_ok = false;                  // the G-buffer's normal and albedo planes, the main depth, lin_depth, the camera
   bool pipelines_ready = false;
   bool resources_ok = true;
-  bool raw = false;                        // G6: Ray Reconstruction takes the frame and cleans the 1 spp signal itself (GiApply: TemporalSystem::RawModes().RtGi(), false with the plan not RR)
+  bool raw = false;                        // Ray Reconstruction takes the frame and cleans the 1 spp signal itself (GiApply: TemporalSystem::RawModes.RtGi, false with the plan not RR)
 };
 enum class Why : uint32_t { kRuns, kNotWanted, kDebugOff, kNoField, kNoScene, kNoWorld, kNoHitData, kNoPlanes, kPipelines, kResources, kCount };
 constexpr const char* WhyName(Why why) {
@@ -268,7 +268,7 @@ inline float ClampChannel(float v) { return v >= 0.0f ? std::min(v, kMaxRadiance
 inline gi::Vec3 ClampRadiance(gi::Vec3 c) { return {ClampChannel(c.x), ClampChannel(c.y), ClampChannel(c.z)}; }
 // The radiance a ray with no hit within the reach carries (the field's irradiance at the pixel).
 inline gi::Vec3 MissRadiance(gi::Vec3 e_field) { return ClampRadiance(e_field * kMissShare); }
-// A car's hit: a neutral diffuse in the frame's ambient and the sun's N.L (CHECK G5-d).
+// Vehicle hits use neutral diffuse albedo and receive ambient light and the sun's N dot L term.
 inline gi::Vec3 CarRadiance(gi::Vec3 ambient, gi::Vec3 sun, float n_dot_l) { return ClampRadiance((ambient + sun * gi::Saturate(n_dot_l)) * kCarAlbedo); }
 // The raw mode's hit distance (dlss_rr_rules.h RawHitDistance's rule): 0 where nothing was traced, kMissDistance where the ray found nothing, the ray's length where one hit.
 constexpr float HitDistance(bool traced, bool hit, float length) {

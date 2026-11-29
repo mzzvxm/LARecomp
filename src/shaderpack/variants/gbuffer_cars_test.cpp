@@ -1,4 +1,4 @@
-// Check of the G-buffer's car, traffic and character families (gbuffer_cars.h, packages GB-G1 and GB-G2: the traffic's paint and black matte, the pedestrian, the vertex stage's two rows). A program of its own: it needs no renderer, no ReXGlue, no compiler and no game files, and exits 0
+// Tests the G-buffer car, traffic and character families (gbuffer_cars.h), including traffic paint, black matte, pedestrian shaders and the vertex stage rows. It needs no renderer, ReXGlue, compiler or game files, and exits 0
 // when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_gbuffer_cars_test     (src/shaderpack/CMakeLists.txt)
@@ -331,7 +331,7 @@ void CheckFixture() {
   }
 }
 
-// ---- GB-G2: the traffic's paint and black matte, the pedestrian (fixtures) -------------------------------------------------------------------------------------
+// ---- Traffic paint, black matte and pedestrian fixtures ----
 
 // The pedestrian's texel: a plain fetch whose lanes are w x y z (the translator's `.wxyz` of an ARGB texture), read at the end of main.
 constexpr const char* kPedBody =
@@ -411,7 +411,7 @@ void CheckTrafficAndPeds() {
   }
 }
 
-// ---- GB-G2: the vertex stage's two rows --------------------------------------------------------------------------------------------------------------------------
+// ---- The two vertex-stage rows ----
 
 // The shape of the pedestrian's vertex shader the row looks at: TEXCOORD15 only zeroed, the statement once at the top level, the register written again after it.
 constexpr const char* kPedVsFixture =
@@ -669,7 +669,7 @@ void CheckTable() {
   std::printf("; by albedo source:");
   for (const auto& [plan, n] : by_plan) std::printf(" '%s'=%zu", std::string(plan).c_str(), n);
   std::printf("; own smoothness %zu\n", own_smoothness);
-  // the planes the stage declares are the core's; GB-D's derivative block is shared
+  // The stage shares the core plane count and the day stage's position-derivative code.
   Check(sp::kGBufferCarsPlanes == gb::PlaneCount(gb::kStagePlanes) && sp::kGBufferCarsPlanes >= 1 && sp::kGBufferCarsPlanes <= 3, "the stage declares as many planes as the core carries");
   Check(!sp::GBufferDayDerivativeText().empty(), "GB-D's derivative block is there to share");
   // the pack's names: a shader name of the stage is one the VariantDef finds
@@ -677,7 +677,7 @@ void CheckTable() {
   Check(def.feature == sp::kFeatureGBuffer && def.pixel_name_suffixes.size() == sp::kGBufferCarShaderCount && def.needs_rpf, "the stage's definition lists the table's names, in the RPF");
 }
 
-// ---- the host's word: the classes the shaders write (GB-F1) ------------------------------------------------------------------------------------------------------
+// ---- the host's word: the classes the shaders write ------------------------------------------------------------------------------------------------------
 
 struct ClassPin {
   std::string_view group;
@@ -1017,7 +1017,7 @@ void CheckComposed(const std::filesystem::path& folder, const std::string& helpe
       std::ofstream(out / "composed" / (std::string(pair.name) + ".gbcars.hlsl"), std::ios::binary) << composed.hlsl;
     }
     if (pair.other != sp::kFeatureCarChrome) continue;
-    // CITY-RT M2 R3a: the chrome's city stage (feature 13) on top of the chrome's and the G-buffer's: the three in one text, the chrome's stage first (the chain's order), the city stage rewriting the
+    // the chrome's city stage (feature 13) on top of the chrome's and the G-buffer's: the three in one text, the chrome's stage first (the chain's order), the city stage rewriting the
     // line the chrome's stage wrote, the G-buffer's constants still at byte 720 (the city stage has no block).
     const std::vector<sp::VariantDef> three = {pair.def, sp::MakeGBufferCarsStageFromText(helper), sp::MakeCarChromeCityVariant()};
     const uint32_t triple = set | chain::FeatureBit(sp::kFeatureCarChromeCity);

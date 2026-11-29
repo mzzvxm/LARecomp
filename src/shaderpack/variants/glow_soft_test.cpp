@@ -344,9 +344,9 @@ void CheckRule(const std::string& transformed) {
     Check(largest == 1.0, "the game's single tap steps by 1 across the edge (the pop)");
   }
 
-  // The sway of the K-NIGHT palm (LAMP3X.md 3.6): the glow 0.25 of a pixel inside the edge, the trunk moving by
-  // 0.3 pixels either way: the sprite stays in a narrow band of brightness, it does not flip from in full to
-  // nothing (the game's single tap does).
+  // The test moves a palm trunk 0.3 pixels either way with the glow 0.25 pixels inside the edge.
+  // The filter keeps the sprite in a narrow brightness band.
+  // A single depth tap flips it between fully visible and hidden.
   int flips = 0;
   for (const double centre : {399.75, 400.25}) {
     double low = 2.0;
@@ -372,7 +372,7 @@ void CheckRule(const std::string& transformed) {
 }
 
 // ---------------------------------------------------------------------------
-// The screen's edge (HL-EDGE-FADE): a glow whose centre is off the screen is not tested against the edge pixel
+// The screen's edge: a glow whose centre is off the screen is not tested against the edge pixel
 // ---------------------------------------------------------------------------
 
 void CheckEdge(const std::string& transformed) {

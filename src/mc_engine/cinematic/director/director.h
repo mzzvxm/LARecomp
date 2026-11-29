@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director's command layer (DIRECTOR-DESIGN.md section 2; documentation/DIRECTOR-PROTOCOL.md is the wire's reference). FROZEN: the names and the
+// The Director's command layer (documentation/DIRECTOR-PROTOCOL.md is the wire's reference). FROZEN: the names and the
 // shapes of this header and of the wire format are what the verbs (B), the world queries (C), the tools (D) and the panel (E) build against; add to
 // it, never change a name or a shape.
 //

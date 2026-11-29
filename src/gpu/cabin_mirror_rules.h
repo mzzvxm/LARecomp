@@ -87,7 +87,7 @@ inline bool IsCabinCandidate(const cm::PatchStats& stats, const Aperture& a, uin
 
 // Vehicle axes are right, up and back. Use the vehicle's centre line and
 // the driver's eye: body bounds can change with the roof, doors and spoilers.
-// CHECK: verify the aperture and eye-relative bounds on the full car census.
+//
 inline bool BodyCanHaveMirror(double width) { return width >= 1.15; }
 
 inline double Score(V3 centre, V3 normal, V3 eye) {

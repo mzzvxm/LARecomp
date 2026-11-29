@@ -1,10 +1,10 @@
-// MCLA GPU renderer -- the city hit library's reference consumer: a ray per pixel into the city, resolved as a reflection's hit (CITY-RT M2 package H4; the library is hlsl/city_hit_shade.hlsli).
+// MCLA GPU renderer -- the city hit library's reference consumer: a ray per pixel into the city, resolved as a reflection's hit (the library is hlsl/city_hit_shade.hlsli).
 //
-// What the library does for R1 to R4 and G2 in one small pass, so that the library is compiled (DXIL, SPIR-V, spirv-val) and so that the first run of the hit shading does not need a car:
-// for every pixel of an image a primary ray goes from the camera into the top level (the city's structures, instance mask 0x80, and the cars' parts), the closest hit goes through
+// A small compute pass exercises hit shading so the helpers can be compiled and checked without a car in the scene.
+// For every pixel a primary ray goes from the camera into the top level (city structures use mask 0x80). The closest hit goes through
 // CityHitTrace (the cut-outs' exact alpha in the candidate loop) and CityHitResolve (the picture where the hit's point is seen, the model where it is not), and the colour is written. With the
 // view flag the output shows what the resolve decided instead of the colour: the source (screen green, shaded red, blend yellow, none black), the class by a ramp, the sun's visibility, the
-// glow. NOT WIRED: no host pass records it (a debug pass would, once the car scene's frame rows exist for a frame with no car: CITY-RT-H4 "needs"); the chain's unit stage compiles it.
+// glow. The unit test compiles this shader. No host pass dispatches it.
 //
 // Layout (the car scene's set, as city_rt_shadow_cs.hlsl): set 0 the bindless texture set (t0, space0), set 1 this pass's own (space1: t0 the frame's rows, t1 the lamps, t2 the class gains,
 // u0 the output image, u1 the calibration's counters), set 2 the car RT set (CAR_RT_SPACE 2: the top level, the car's tables, the hit data's t6..t9), the push block at (b0, space3).

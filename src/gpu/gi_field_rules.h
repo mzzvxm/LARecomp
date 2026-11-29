@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's owner: the rules that need no renderer (package G1 of perf/CITY-RT-M3.md, sections 3.1, 3.3, 6, 7)
+// MCLA GPU renderer -- the probe field's owner: the rules that need no renderer
 // ===========================================================================
-// gi_frame.h (package G0) FIXES what the field is: the cascades' table, the atlases' layout, the toroidal addressing, the lookup. This file is what the field's OWNER (gi_field.h,
+// gi_frame.h FIXES what the field is: the cascades' table, the atlases' layout, the toroidal addressing, the lookup. This file is what the field's OWNER (gi_field.h,
 // the Plume side) decides with those, as plain functions and small classes with no device, so that gi_field_rules_test.cpp checks them alone:
 //
-//   THE MEMORY OF A CELL       MemoryOf(budget): the bytes the three textures and the state buffer take (what G1 allocates), what G2's ray buffers and G3's / G5's images are
-//                              estimated to add (what they will allocate: the design's totals, M3 section 6), per (ray tracing tier, level) cell (Cells()).
+// MEMORY PER CELL: MemoryOf adds the field textures and state buffer, the update ray buffers, and the apply and detail pass images.
+//
 //   THE ORDER OF LOSS          ChooseFit: when video memory is short the field steps down, per-pixel images first, then the fourth cascade, then the third (M3 section 6: "the
 //                              effect never fails the renderer"; M2's texture cap sits between the fourth and the third cascade and is not this file's). A step is asked of the
 //                              caller's room test (vram_room.h HasRoom), and a refused step waits before it is asked again (vram_room::RefusalBook).
@@ -14,17 +14,17 @@
 //                              boxes of coordinates that entered a window (their slots held the data of coordinates that left it: they are CLEARED on the GPU, ResetList) and marks
 //                              them DIRTY. A step over kCutMetres, or a request (the Director's hour, the garage exit, a race start), is a cut: every probe is cleared and dirty,
 //                              the fade starts again from 0 and the next kCutWarmupFrames frames carry kCutWarmupBudgetScale times the probe budget (BudgetScale).
-//   DIRTY MARKING              the CPU keeps one bit a probe (DirtySet): the probes whose data is new or stale and that the update (G2) traces FIRST, without history. G2's scheduler
+// DirtySet keeps a bit for each probe whose data is new or stale. The update traces dirty probes first, without history. The scheduler
 //                              takes them with TakeDirty (nearest the camera first) and marks the world boxes that changed (MarkWorldBox: a sector that was just built). The
 //                              GPU's state word (below) has a NEW bit as well, for the debug view; the CPU's bit is the scheduler's.
 //   THE VALIDITY MAPS          the state word a probe has in the state buffer (one uint a probe, all cascades in one RWByteAddressBuffer, StateIndex), and the rule that turns it
-//                              into the weight map's byte (ProbeWeight): inside geometry or outside the safe range or never traced = 0, then a ramp over the first updates. G2 writes
-//                              the state (updates, the inside flag, the back face share: GifStateAfterUpdate); G1's weights pass (hlsl/gi_field_weights_cs.hlsl) writes the weight map
-//                              from it, once a frame after G2 (the reset writes 0 to the probes it clears, which is what the pass would make of them).
+// into the weight map's byte (ProbeWeight). It is zero inside geometry, outside the safe range or before the first trace, then ramps up over the first updates. The blend writes
+// the state (updates, inside flag and back-face share in GifStateAfterUpdate). The weights shader (hlsl/gi_field_weights_cs.hlsl) writes the weight map
+// from it once a frame after the update. The reset gives cleared probes zero weight.
 //   THE FADE                   FadeState: the field's weight in the picture (GiFrame::fade): 0 while the field is not ready (a cut, a new layout, most of the finest cascade still
 //                              dirty), rising over kFadeInSeconds once it is, falling over kFadeOutSeconds when it is not usable (a crossfade with the screen-space bounce light).
 //
-// THE FRAME'S ORDER (gi_field.h): BeginFrame (CPU: the fit, the textures, Move, the fade, the GiFrame) -> RecordMaintenance (the reset of the exposed probes on the GPU) -> G2's trace and
+// The probe frame runs BeginFrame (layout, textures, move and fade), RecordMaintenance (GPU reset for exposed probes), then the update's trace and
 // blend (the textures and the state buffer are in the GENERAL layout) -> RecordFinish (the weights pass, the textures to the readers' layout, the frame is published).
 //
 // Everything here is plain data and pure functions (render thread only where a class has state). The header includes nothing of Plume; gi_frame.h is the frozen interface and is not
@@ -53,10 +53,10 @@ inline constexpr uint64_t kMiB = 1024ull * 1024ull;
 // the state word of a probe (the state buffer: one uint a probe)
 // ---------------------------------------------------------------------------
 //   bits  0..7   updates   how many traces were blended into the probe since it was cleared (saturating at 255): 0 = never traced (weight 0)
-//   bit   8      inside    G2's classification: the probe is inside geometry (switched off: no update, weight 0)
-//   bit   9      new       set by the reset (the probe was cleared), cleared by G2's blend: the first trace has no history. The CPU's DirtySet is the scheduler's own record
-//   bits 10..17  back      G2: the share of the last update's rays that hit a back face, 0..255 = 0..100% (the validity debug view shows it; the 30% rule is G2's)
-//   bits 18..31  reserved  G2's (the frame of the last update, the nearest hit): the reset writes 0 there
+// bit 8: the probe is inside geometry. It has zero weight and is skipped by the update.
+// bit 9: the reset marks the probe new, and the blend clears the flag. The first trace has no history. The CPU's DirtySet is the scheduler's own record
+// bits 10 through 17 encode the share of rays that hit back faces during the last update. The byte maps 0 through 255 to 0 through 100 percent.
+// bits 18 through 31: reserved for update data. Reset writes zero here.
 
 inline constexpr uint32_t kStateUpdatesMask = 0xFFu;
 inline constexpr uint32_t kStateUpdatesMax = 255u;
@@ -141,9 +141,9 @@ constexpr uint64_t StateBytes(const ProbeTable& t) { return uint64_t(t.Total()) 
 // the memory of a cell
 // ---------------------------------------------------------------------------
 
-// What G2 and G3 / G5 will allocate on top of what this owner does, from M3 section 6's totals (every number COST PASS / G1a): the trace results of a frame's rays (the radiance, the
-// distance: 16 bytes a ray) and the apply's images (the traced size's irradiance and its upsample). The per-pixel pass's images (G5: the denoiser's history and moments) are what is
-// left of the design's total for the extended layout.
+// Update, apply and detail pass allocations are separate from the field textures. Each trace result stores radiance and distance in 16 bytes.
+// The apply pass keeps irradiance and its upsample. The per-pixel pass owns denoiser history and moments.
+//
 inline constexpr uint64_t kRayRecordBytes = 16;
 constexpr uint64_t ApplyReserveBytes(gi::Layout layout) {
   switch (layout) {
@@ -160,9 +160,9 @@ struct Memory {
   uint64_t moments = 0;         // the RG16F atlas
   uint64_t weight = 0;          // the R8 weight map
   uint64_t state = 0;           // the state buffer
-  uint64_t update_reserve = 0;  // G2's ray buffers (an estimate: rays a frame x kRayRecordBytes)
-  uint64_t apply_reserve = 0;   // G3's images (an estimate)
-  uint64_t pixel_reserve = 0;   // G5's per-pixel images (an estimate; the extended layout with its pixel images only)
+  uint64_t update_reserve = 0;  // probe update ray buffers (rays per frame times kRayRecordBytes)
+  uint64_t apply_reserve = 0;   // probe field apply images (estimated)
+  uint64_t pixel_reserve = 0;   // per-pixel detail images (estimated; extended layout only)
   constexpr uint64_t Field() const { return irradiance + moments + weight + state; }  // what this owner allocates
   constexpr uint64_t Total() const { return Field() + update_reserve + apply_reserve + pixel_reserve; }
 };
@@ -265,7 +265,7 @@ struct Fit {
   gi::Layout wanted = gi::Layout::kNone;  // what the cell asked for
   Step step = Step::kNone;                // what is made
   gi::Budget budget;                      // the cascades that are made (budget.layout = wanted; cascade_count 0 for none)
-  bool pixel_images = false;              // G5 may make its images
+  bool pixel_images = false;              // whether the layout includes per-pixel images
   Memory memory;
   constexpr bool On() const { return step != Step::kNone && budget.cascade_count > 0; }
   // The field is smaller than the cell asked for.
@@ -635,7 +635,7 @@ class FieldState {
     return float(cascades_[c].dirty.Count()) / float(cascades_[c].dirty.Size());
   }
 
-  // The probe budget's scale for this frame: kCutWarmupBudgetScale for kCutWarmupFrames frames after a cut or a fresh start, else 1 (G2's scheduler multiplies its probes by it).
+  // The update scheduler multiplies its budget by kCutWarmupBudgetScale for kCutWarmupFrames after a cut or fresh start, and by 1 otherwise.
   float BudgetScale() const { return warmup_left_ > 0 ? gi::kCutWarmupBudgetScale : 1.0f; }
   uint32_t WarmupFramesLeft() const { return warmup_left_; }
 
@@ -673,7 +673,7 @@ class FieldState {
     if (c < budget_.cascade_count) cascades_[c].dirty.MarkAll();
   }
 
-  // G2's scheduler: up to `max` dirty probes of cascade c, the nearest to the lattice coordinate `ref` first (Chebyshev distance in cells, then the index), written to `out`. Does not
+  // Write up to max dirty probe indices for cascade c to out. Order by Chebyshev distance to the lattice coordinate ref, then by index. Does not
   // clear them (Take does).
   uint32_t CollectDirty(uint32_t c, uint32_t max, const gi::Coord& ref, uint32_t* out) const {
     if (c >= budget_.cascade_count || max == 0) return 0;
@@ -804,7 +804,7 @@ constexpr uint32_t WeightsGroups(uint32_t probes) { return (probes + kWeightsGro
 // the debug views the owner draws (mcla_gpu_rt_gi_view, hlsl/gi_field_view_ps.hlsl)
 // ---------------------------------------------------------------------------
 // gi::View's own values for the one the owner draws (kProbes: the probes' positions, by validity), and two appended here (gi_frame.h allows appended view modes; it is not edited): the
-// probes as spheres shaded by what the field holds, in each probe's own atlas tile. The other views of gi::View are the apply's (G3): a per-pixel lookup needs the G-buffer.
+// probes as spheres shaded by what the field holds, in each probe's own atlas tile. The other views of gi::View are the apply's: a per-pixel lookup needs the G-buffer.
 inline constexpr uint32_t kViewProbes = uint32_t(gi::View::kProbes);  // 4: sphere colour = the probe's state and weight
 inline constexpr uint32_t kViewIrradianceSpheres = 7;                // the sphere shows the irradiance atlas in its own normal's direction
 inline constexpr uint32_t kViewSkySpheres = 8;                       // ... the sky visibility (alpha) in it

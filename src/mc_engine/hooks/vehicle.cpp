@@ -135,10 +135,10 @@ bool MCLA_CarShaderBindDone_823794C8(PPCRegister& r31) {
 // The game's bound-node test sub_82574FF8(r3 = the query, r4 = a node of the bound pool, r5 = a mask): the query's box against the node's matrix (+16)
 // and bound (the pointer at +4, then the box through it). Its callers (sub_8256CF78, and sub_8256CEC8, which walks the node's chain until a test says
 // yes) take the node from the pool by index. A node whose bound pointer is 0 (dropped, or not filled yet) makes the first read land on guest 0xC: the
-// title died that way 3 s into a race load on a guest thread (vol3-race-vulkan, 2026-11-20; 1 of 318 logged race loads, with three game
-// instances running at once; a game-side race, the volumetric light's hook is not on that path). Such a node contains nothing: the test answers no
+// null pointer would otherwise cause a fault during a race load.
+// The guard treats such a node as empty and returns false
 // (r3 = 0, then a `blr`) and the callers take the next node. It fires only where the title would have died. See hooks/bound_node_guard.h.
-// CHECK: which thread drops the node was not seen (inferred from the race load's timing); the guard holds whichever it is.
+//
 static std::atomic<uint32_t> g_bound_node_races{0};
 
 bool MCLA_BoundNodeTest_82574FF8(PPCRegister& r3, PPCRegister& r4) {

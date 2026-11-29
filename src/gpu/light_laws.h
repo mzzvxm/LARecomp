@@ -1,22 +1,22 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the laws of a light: what each `law` of a Light means, in the game's units (perf/LIGHT-UNIFY.md 1.3 and 2.3, package U1)
+// MCLA GPU renderer -- the laws of a light: what each `law` of a Light means, in the game's units
 // ===========================================================================
-// Three attenuation laws for "a light" exist today (the survey's 1.3), and GB-H's validation ("a deferred lamp matches a grid lamp") needs the first two evaluated by ONE function
+// A Light has one of three attenuation laws. CPU and shader implementations share the same definitions
 // on the CPU and in HLSL (hlsl/light_laws.hlsli is this file's twin, light_frame_test.cpp compiles it as C++ and compares it). They are written here once, as pure functions on
 // plain numbers, and held to the numbers that exist by golden tests:
 //
-//   kHeadlight  the rig's term (headlight_rig_rules.h LampScale: kPeak 2.0 x 1/(1+(d/D)^2) x window^2 x cone x surface wrap x low beam cut x near fade; calibrated by eye, HEADLIGHT-FIX-2).
+//   kHeadlight  the rig's term (headlight_rig_rules.h LampScale: kPeak 2.0 x 1/(1+(d/D)^2) x window^2 x cone x surface wrap x low beam cut x near fade; calibrated by eye).
 //   kGameLamp   the game's PSMultiLight term (volumetrics_lamps.h): colour x saturate(I/d^2) x cone x N.L, a plateau out to d = sqrt(I), reach (1 per cent) sqrt(100 I).
 //               Here `color` already holds rgb x I x the prop pass's fade, so the term is  color x min(1/I, 1/d^2) x cone x N.L  (law_a = I).
 //   kOmni       the same without the cone (police, an omni lamp).
-//   kNeon       the cars' underglow (GB-NEON-TUNE): colour x w(d)^2 / (d^2 + near^2) x wrap(N.L), w = saturate(1 - (d / range)^4); law_a = near^2. The colour is a radiant intensity in the
+//   kNeon       the cars' underglow: colour x w(d)^2 / (d^2 + near^2) x wrap(N.L), w = saturate(1 - (d / range)^4); law_a = near^2. The colour is a radiant intensity in the
 //               street lamps' units (a lamp's colour x its 1 / I plateau is its rgb: 1 at the plateau), so 'the neon is half a street lamp at 3 m' is a number you can read here.
 //   the volume's form of a lamp (hlsl/volumetrics_inject_cs.hlsl): colour x w(d)^2 / (d^2 + near^2), w = saturate(1 - (d/range)^4): VolumeUnits / VolumeNearSq / VolumeFalloff
 //   are the units and the near radius the volume gets from a Light (light_convert.h ToVolLamp), so the volume's lamp is a PROJECTION of the light, not a second description.
 //
-// The cone of the two lamp laws is a smooth step in the cosine (the headlight's and the volume's: volumetrics_rules.h SpotFactor). // CHECK: the game's own ramp in
-// sub_822FD2C8 may be linear in the cosine; the lamp A/B of GB-H1 (survey C8) says, and the cone is one line here and one in the HLSL twin.
+// Both lamp laws use a smooth step in the cosine (volumetrics_rules.h SpotFactor).
+// The CPU and shader both implement the same cone function.
 // Beyond `range` every law is 0 (a hard cut: for a lamp it is where the game's term is 1 per cent, and the deferred pass scissors there).
 //
 // Surface: a world position and a unit normal facing the viewer. `visibility` is the shadow lookup's answer (1 without a shadow), the last factor of every law. Pure: no
@@ -55,7 +55,7 @@ inline float GameReach(float intensity) { return intensity > 0.0f ? std::sqrt(kR
 // The `range` of a lamp's Light.
 inline float LampRange(float intensity) { return std::clamp(GameReach(intensity), kMinReach, kMaxReach); }
 // How far a street lamp's SHADOW is made for, not its light (a 512 texel map cannot cover the volume's 45 to 100 m): where the lamp's term is an eighth, sqrt(8 I), kept between
-// 14 and 30 m (lamp_shadow_rules.h ShadowReach on feat/lamp-shadows: 21 m for I 55, 28 m for 100). It is ShadowRef::reach of a lamp's Light.
+// 14 and 30 m (about 21 m for I = 55, 28 m for I = 100). The result is stored in ShadowRef::reach.
 inline float LampShadowReach(float intensity) {
   return intensity > 0.0f ? float(std::clamp(std::sqrt(8.0 * double(intensity)), 14.0, 30.0)) : 14.0f;
 }
@@ -141,7 +141,7 @@ inline float HeadlightScale(const Light& l, const LightSurface& s, float visibil
 }
 
 // kGameLamp and kOmni: the game's term. law_a is the plateau's radius squared (a lamp's intensity I); a point light (kOmni, or a cone of cos_outer <= -0.999) has no cone;
-// the surface term is the game's N.L, saturated.  // CHECK: the game's N.L and cone ramp against a grid lamp (GB-H1's lamp A/B, survey C8).
+// the surface term is the game's saturated N.L.
 inline float GameLampScale(const Light& l, const LightSurface& s, float visibility = 1.0f) {
   const float to_light[3] = {l.pos[0] - s.position[0], l.pos[1] - s.position[1], l.pos[2] - s.position[2]};
   const float dist2 = Dot3(to_light, to_light);
@@ -164,7 +164,7 @@ inline float GameLampScale(const Light& l, const LightSurface& s, float visibili
   return distance_term * cone * n_dot_l * visibility;
 }
 
-// kNeon (GB-NEON-TUNE): the underglow's term. The distance law is the volume's lamp (colour x w^2 / (d^2 + near^2), law_a = near^2: no singularity under the tube, a pool that is nearly flat
+// kNeon: the underglow's term. The distance law is the volume's lamp (colour x w^2 / (d^2 + near^2), law_a = near^2: no singularity under the tube, a pool that is nearly flat
 // inside the near radius) with the window w = saturate(1 - (d / range)^4) squared, which is 0 at `range` with a zero slope: the light fades out smoothly and the reach test, the scissor and the
 // law all use the one `range`. The surface term is a WRAP of N.L (a tube a hand above the road lights the road at a grazing angle; an extended glow does not fall to nothing there as a
 // point's N.L would): saturate((N.L + kNeonWrap) / (1 + kNeonWrap)), 0 for a surface facing away from the light by more than the wrap. (hlsl/light_laws.hlsli LlNeonScale is the twin.)

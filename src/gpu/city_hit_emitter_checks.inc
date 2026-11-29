@@ -1,4 +1,4 @@
-// GI-BOUNCE-RT: the emitters' light at hits, checked. Not a header: included by city_hit_shade_rules_test.cpp inside its anonymous namespace (so City, Lcg, Check, CHECK, Near, Num, Num2, Close, RandomCase,
+// ray-traced bounce light: the emitters' light at hits, checked. Not a header: included by city_hit_shade_rules_test.cpp inside its anonymous namespace (so City, Lcg, Check, CHECK, Near, Num, Num2, Close, RandomCase,
 // BindFrame, MakeReads, CallsAgree, GridParams / GridRay / GridInstance, DecodeCaseWith ... are the test's own), after city_hit_emitter_lib.inc compiled the library a third time as hlsl_shim::emit with the
 // emitter hooks over a list of the test's own (hlsl_shim::gEmitters) and CityHitEmitterRay.
 //
@@ -148,7 +148,7 @@ void EmitterTwinChecks(Lcg& rng) {
   }
   // the estimate: over a stratified set of noise the one emitter's estimate averages to the sum of the emitters that are not blocked (the same as the lamps' estimator); with the cap, to the capped sum when none is
   // blocked. Keep lit emitters on both sides of the wall (x > 3 is blocked) for every run.
-  // CHECK: Run this fixture and the randomized shading comparison in the Linux test binary.
+  //
   {
     const std::vector<hlsl_shim::EmitterRec> list = {
         {{-1.0f, 2.5f, 6.0f}, {0.2f, 0.1f, 0.3f}, 80.0f, 4.0f},

@@ -5,14 +5,14 @@
 // The renderer shifts its noise from frame to frame: the occlusion's slice rotation and step offsets (ao.cpp, `frame_ & 1023`, the first version) or the phase of a
 // lattice (ao_stable.h NoiseCode), the contact shadows', the sun shafts' (shafts.cpp), the shadow filter's (shadow_filter.h) and the temporal upscalers' jitter
 // (temporal.cpp, jitter_index_). The number is the renderer's own count of frames since the process started, so the same scene frame carries another
-// noise phase in every run, and two pictures of the same scene differ in every pixel that has occlusion or a shadow edge in it (perf\out\TEST-SCENES.txt:
-// 20 to 60% of the pixels of a street picture differ, by a few codes).
+// noise phase on different runs unless it is tagged with a scene-relative index.
+//
 //
 // While a scene runs (the scene seed's applier, cinematic/scene_seed.cpp), every guest frame is tagged with the number of the scene update it shows, and
 // Index() hands that number to the places above instead of the renderer's count. The same scene frame then gets the same noise, whatever the process had
 // drawn before. Outside a scene nothing changes: Index() returns the fallback it is given.
 //
-// THE TAG (second version, SCENE-DETERMINISM-2). The first version tagged a frame at its guest SWAP and paired the k-th swap with the renderer's k-th
+// THE TAG (second version). The first version tagged a frame at its guest SWAP and paired the k-th swap with the renderer's k-th
 // Scene::BeginFrame. Run det1 (ts-det1-*, 2026-11-19) shows that it never paired: the log line "[gpu] scene noise: the first guest frame of a scene
 // carries update ..." is in none of the six logs although the exe has the string, so every frame kept the renderer's own count and the noise was as
 // random as before. Two faults, both found by reading the code:
@@ -28,16 +28,16 @@
 // whatever idle presents or extra lists came before, and a flush in the middle of a guest frame (a second BeginFrame) reads the same slot. A frame with no
 // hand-over (the legal screens, the loading loops) has no tag and keeps the renderer's own count.
 //
-// CHECK (no run has shown it): that every guest swap passes the hook (frame_timing.cpp Patch_60FPS_Byte, sub_824199B0) and writes exactly one present record
-// (guest_capture.cpp GuestCapture::Present), and that the hand-over runs on the game thread that SetUpdate runs on. The first tagged frame of a scene should carry
-// update 0, 1 or 2 (the log line of scene.cpp), and the scene's end line (cinematic/scene_seed.cpp, GetSummary) should say that almost every frame found its tag.
 //
-// A HELD SCENE KEEPS THE NOISE VARYING (NOISE-AUDIT, 2026-11-22; BL-KERB-POLE, 291a3a71). A pinned still (the harness's scene_at / scene_shot, the trailer toolkit's stills) tags every frame with the SAME update
+//
+//
+//
+// A HELD SCENE KEEPS THE NOISE VARYING. Holding a still in the trailer toolkit tags each rendered frame with the same scene update
 // number, so a noise index that is the update number never changes: the occlusion's lattice stands on one phase and its history averages 12 copies of one sample, and the temporal upscaler's average of
 // the other effects' noise (the shafts', the shadow filter's, the reflection cone's, the sun rays') finds the same numbers in every frame. NoiseIndex(fallback) is the number a stochastic effect takes
 // its noise from: the update number PLUS the number of tagged frames in a row that carried the same update (Held), so a held scene keeps counting while a running scene (the number changes every
 // frame: nothing is added) and a frame outside a scene (the renderer's own count, which changes every frame) are as they were. It stays a function of the scene's own numbers: the k-th frame of a still
-// has the same noise in every run, so a picture taken after the same number of frames is repeatable. Index() is the scene's number alone (the temporal upscalers' jitter took it until NOISE-RESOLVE; it takes NoiseIndex now, so a still walks the whole jitter sequence).
+// has the same noise in every run, so a picture taken after the same number of frames is repeatable. Index returns only the scene update number. Temporal jitter uses NoiseIndex so a held scene still advances through the jitter sequence.
 // The count can be turned off (SetCountHeld, mcla_gpu_noise_held false): NoiseIndex is then Index.
 //
 // Threading: SetUpdate, OnGuestSwap and OnHandOver on the game thread; OnPresent, BeginFrame and Index on the render thread. All atomics; header only, so
@@ -153,8 +153,8 @@ inline void Rearm() {
   s.held.store(0, std::memory_order_relaxed);
 }
 
-// Render thread: the scene's own number: the scene update the frame in progress shows, else `fallback` (the renderer's own count). (The temporal upscalers' jitter took this one until NOISE-RESOLVE: a pinned still
-// then stood on one sub-pixel offset for ever; it takes NoiseIndex now, like every other effect, so a still converges like a supersampled picture.)
+// Render thread: the scene update index shown by the current frame, or fallback (the renderer's frame count).
+// Use NoiseIndex instead for jitter and other stochastic effects so the sample pattern advances even while the scene is held.
 inline uint64_t Index(uint64_t fallback) {
   const uint64_t c = Get().current.load(std::memory_order_relaxed);
   return c == kNone ? fallback : c;

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city's hit data in the GPU: the pool, the sector table, the eviction and the memory it holds (CITY-RT M2 package H3)
+// MCLA GPU renderer -- the city's hit data in the GPU: the pool, the sector table, the eviction and the memory it holds
 // ===========================================================================
 // src/citypack/city_hit_format.h froze WHAT the GPU holds for a ray that hits the city: one pool buffer (gCityPool, t6) with a block for every sector detail's per-triangle data
 // (indices, positions, run ids, the run table, the corners), the sector table (gCitySectors, t7: two rows a slot, slot = InstanceID & 0x7FFFFF), the material table (t8) and the

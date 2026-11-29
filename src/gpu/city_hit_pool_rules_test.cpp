@@ -1,4 +1,4 @@
-// Check of the city hit data's pool (city_hit_pool_rules.h): CITY-RT M2 package H3. A program of its own: no renderer, no game files, no GPU; exit 0 = passed.
+// Check of the city hit data's pool (city_hit_pool_rules.h). A program of its own: no renderer, no game files, no GPU; exit 0 = passed.
 //
 //   build: cmake --build <dir> --target larecomp_city_hit_pool_rules_test, then run src/gpu/larecomp_city_hit_pool_rules_test [<src/gpu dir>]
 //   or by hand: clang++ -std=c++23 -O1 -I src -I src/gpu src/gpu/city_hit_pool_rules_test.cpp src/citypack/city_hit_format.cpp src/citypack/pack_format.cpp

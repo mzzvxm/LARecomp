@@ -316,7 +316,7 @@ Checks CheckBounceMutations(const Contract& doc, std::span<const BounceMachine> 
 }
 
 int CheckBounceDump(const std::filesystem::path& dump, const std::filesystem::path& examples) {
-    // CHECK: run this against the staged executable's dump and compare the launcher's exact-pin UI readback.
+    //
     const auto doc = ReadContract(dump);
     const BounceMachine machines[] = {
         {"GTX 1080 probe", ReadContract(examples / "machine.probe-no-rt.example.json"), false},
@@ -465,7 +465,7 @@ Checks CheckPbrMutations(const Contract& doc) {
 }
 
 int CheckPbrDump(const std::filesystem::path& dump) {
-    // CHECK: compare the staged executable's version-1 export and the launcher's exact-pin UI readback.
+    //
     const auto doc = ReadContract(dump);
     const auto check = CheckPbrExport(doc);
     for (const auto& failure : check.failures) std::cerr << "FAIL " << failure << '\n';
@@ -479,7 +479,7 @@ int CheckPbrDump(const std::filesystem::path& dump) {
 
 }  // namespace
 
-// CHECK: compare the installed executable's dump with the source harness dump.
+//
 int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--pbr-export") {
         if (argc != 3) {

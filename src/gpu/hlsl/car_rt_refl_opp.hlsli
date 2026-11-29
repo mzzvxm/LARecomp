@@ -7,14 +7,14 @@
 // WHAT IT DOES. It is the player's TraceTexel for a texel of ANOTHER car's paint: the primary ray's mask is the push's z (CAR_RT_MASK_OTHER_PAINT: only the instances of
 // another car's draws of the paint's shader), so the hit is the opponent's own panel at the pixel, with its mesh normal; the cone of rays goes from it against the push's parts
 // (the player's body, glass and tyres and every other car, the opponent's own other instances among them), and the texel is written in the player's codes (alpha 0 no data,
-// 1 + w a hit on the opponent's own parts (or nothing of another car), -(1 + w) a hit on ANOTHER CAR (the player's, another opponent's: RT-HIT-SHADING-4), rgb the colour; the aux image: hit distance, an instance code of its own, N.V, 1). What differs from
+// 1 + w for a hit on the opponent's own parts or no other car, and -(1 + w) for a hit on another car), with RGB for colour. The aux image holds hit distance, instance code, N.V and 1. What differs from
 // the player's texel:
 //   - the colour of a hit on the PLAYER's car the history does not show. The player's pass takes the pixel's own surface in shade for it (the pixel IS the player's car); here
 //     the pixel is the opponent's, so the player's car has a record in the instances' table (List::player_row, the row in the push's opp.z) and OtherCarColour reads it as it
 //     reads another car's: the colour the camera sees of the car round its centre, or its paint. See ResolvePlayerHit in car_rt_opp_refl_rules.h (the same decision).
 //   - the instance code (EncodeOppInstance): an opponent's instance index is past 255 with a second car, and 255 is the chrome texel's.
 //   - the rays: the push's opp.w (4 the full cone, 2 the outer pair, 1 the mirror: car_rt_opp_refl_rules.h PlanDispatches says by the area it spends), at most the level's (slots.w).
-//   - RT-HIT-SHADING part two, as the player's texel: the others' reach, the clear-coat mirror ray (only at the full cone: it is the budget's top cell), the cascades' sun shadow at a
+//   - The rules match the player's texel: other-car reach, the clear-coat mirror ray at the full cone budget, the sun cascade shadow at a
 //     shaded hit. The clear coat's lobe and the cone's are mixed by CarCoatMix as TraceTexel does.
 //   - a texel with no data is NOT written: the dispatch runs after the player's over the same images, and a texel that is not an opponent's paint (the player's own, another car's
 //     chrome, a vehicle with no triangles in the scene) is the first dispatch's.
@@ -105,7 +105,7 @@ float4 TraceOpponentTexel(Texture2D<float4> history, uint2 texel, float4 own, ou
 
     if (CityReflOn(g_push.slots.y) && CityReflStatsOn())
     {
-        CityStat(kCityStatTexels, 1u);  // a texel of another car's paint that casts city rays (CITY-RT M2 R2), in a frame the city's counters count
+        CityStat(kCityStatTexels, 1u);  // a texel of another car's paint that casts city rays, in a frame the city's counters count
     }
 
     // 2. the clear coat's ray and the cone of reflection rays, off the surface along the normal: as the player's, with the push's number of rays (the level's at most)
@@ -212,7 +212,7 @@ float4 TraceOpponentTexel(Texture2D<float4> history, uint2 texel, float4 own, ou
     {
         return float4(0.0, 0.0, 0.0, 1.0);  // nothing of any car in the reflection: the environment stays
     }
-    // RT-HIT-SHADING-4, as the player's texel: the mirror decides for another car (the player's car, the other opponents)
+    // as the player's texel: the mirror decides for another car (the player's car, the other opponents)
     const bool mirrorOnCar = coatHit && coatCar;
     [unroll]
     for (int q = 0; q < 4; ++q)

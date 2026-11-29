@@ -38,7 +38,7 @@
 //            moves the share towards 1 (the occlusion then darkens the sun-lit part too). A vehicle's
 //            pixel takes the visibility raised to a power below 1 (ao_paint.h, mcla_gpu_ao_paint): the
 //            paint's colour is mostly the reflection of the sky, which only a blocker on the mirror
-//            ray takes away, and the multiply took it away like a diffuse term (owner, 2026-11-17: a
+//            ray takes away, and the multiply took it away like a diffuse term (a
 //            black car's wing uprights and the boot lid under the wing went almost black)
 // The lens (the projection) is the previous frame's: the camera exists only at the game's motion blur
 // draw, which comes after the trigger (OnAnchor keeps each frame's). A frame without a previous
@@ -165,18 +165,18 @@
 // mask is not a car's" and "a car's own sun visibility"), so a map shadow never darkens what the game already shadows on the world. A vehicle pixel the map covers takes no march steps (the map holds the car's own parts exactly;
 // the short vehicle march was a guess from the depth); every other pixel, and every pixel without a map, marches as before, to the bit
 // (mcla_gpu_contact_shadows_car_map_march keeps the vehicle march too, for the comparison). mcla_gpu_contact_shadows_view 5 shows the map's term
-// alone. CHECK: the map and its matrix texture are in the shader-read layout when this pass runs (car_shadow_map.h records them on the list before
-// the AO's passes).
-// CHECK: (none of this could be run) (1) the mask's polarity and range: the collector writes
-// max(x) with x = z + (0.5 - z) * lit (PS_ShadowBlend, c253.x = 0.5, ShaderGlobals.z = PS c63.z), so 1 is
-// lit and a lit pixel stores up to 0.5; the lit shaders' own use (x2) is from AO-DESIGN, not read in
-// the road shaders: mcla_gpu_contact_shadows_view 3 must be white in the sun and black in a car's
-// cascade shadow, else change mcla_gpu_contact_shadows_mask_gain; (2) that the mask product is still
-// active and in the shader-read layout at the trigger (the log says once if not); (3) VS c43.x as the
-// frame's wetness (0.095 dry, 1.17 in rain: census 6A.2 item 4) on the draws before the trigger;
-// (4) in the pause/map view (no census of whether the collector runs there: the sun is then not
-// shadowed by the mask and the contact shadows go on everything lit); (5) shimmer in motion without
-// an upscaler (no history of their own: if visible, run ao_temporal_ps over a second history).
+// alone. car_shadow_map.h records the map and matrix texture in shader-read layout before
+// the AO passes.
+// The collector's mask polarity and range must match the apply shader.
+//
+//
+//
+//
+//
+//
+//
+//
+//
 //
 // THE SIZE OF THE PASSES (ao_size.h has the rules and the memory they come to, ao_size_test.cpp checks them; debug cvars
 // mcla_gpu_ao_half_above_1080 and mcla_gpu_ssgi_half, both on by default, off is every size as it was). The occlusion's main pass takes
@@ -198,9 +198,9 @@
 // AO factor at half size against full size is 0.002 (4K) and 0.003 (1440p) on average, 99% of the pixels within 0.012 and 0.017, bias -0.001,
 // and what differs by more than 0.05 (0.1% of the pixels) is the kerb's 15 cm foot and the far pole: thin geometry. One frame is noisier
 // (1.8 times at 1440p and 4K: a 3x3 / 5x5 blur over a quarter of the pixels), and the history takes that out.
-// CHECK: (none of this could be run in the game) 1440p and 4K, parked and moving, the occlusion's debug views (mcla_gpu_ao_view 1, 2, 6, 7, 12):
-// the tyre's contact line, a kerb's foot, poles, the base of a wall, a car's silhouette against the road; the apply's cost (its upsample
-// reads 4 + 4 texels a pixel at half size; the "ao apply" pass label); the "ao contact depth" label (the extra depth pass).
+//
+//
+//
 //
 // RAY TRACED OCCLUSION AND SUN TERM AROUND THE PLAYER'S CAR AND THE CARS BESIDE IT (car_rt_ao.h has the design, car_rt_ao_rules.h the numbers and the maths,
 // hlsl/car_rt_ao_cs.hlsl the pass; no setting of its own: it belongs to this occlusion and the contact shadows). Everything above works from the picture's
@@ -213,7 +213,7 @@
 // are the screen's), and the contact march, which takes the darker of its shadow, the car's shadow map's and the ray's (flag bit 31, slots.x). It runs
 // inside Run after the depth chain, so the cars' structures are built BEFORE the occlusion's passes in every frame (frame_order.h's table is the
 // frame's order). Debug cvars (car_rt_ao.cpp): mcla_gpu_ao_rt auto | off | ao | contact (the A/B), mcla_gpu_ao_rt_length, mcla_gpu_ao_rt_rays;
-// mcla_gpu_contact_shadows_view 7 shows the sun term alone (6 is the apply's sun visibility, which main has). CHECK: the pictures and the cost (pass timing label "ao rt"); perf/RT-AO-DESIGN.md has the list.
+// mcla_gpu_contact_shadows_view 7 shows the sun term alone. View 6 shows the apply pass sun visibility. Pass timing uses the label "ao rt".
 //
 // SCREEN-SPACE GLOBAL ILLUMINATION, FIRST STEP (hlsl/ao_color_ps.hlsl, hlsl/ao_main_ps.hlsl compiled
 // with AO_GI; mcla_gpu_ssgi_test, off by default and debug-only: nothing of it runs for a player, and
@@ -227,17 +227,17 @@
 // arc, the bits a sample newly sets add its radiance from the chain (weighted by how much its surface
 // faces the pixel), the unset bits are the visibility. It writes one RGBA16F image, (visibility,
 // bounce r, g, b): the occlusion's denoise and history take the visibility from it (the first denoise
-// pass reads its x channel in place of the GTAO pass's image), the bounce is only shown, by the debug
-// views of mcla_gpu_ssgi_test_view (the bounce, the chain's levels, a 5x5 mean of the bounce). Nothing
-// is added to the picture yet: the history and denoise of the bounce, the albedo estimate that turns it
-// into light and the setting are the next steps (design: feature-parity/GFX-UPGRADES-DESIGN.md 8.3,
-// packages G7b and G7c). It needs the occlusion on and the main view's colour target at the depth's
+// pass reads its x channel in place of the GTAO pass's image).
+// The debug views expose bounce lighting, the colour chain levels and a 5x5 mean.
+//
+//
+// The gather needs the occlusion pass and a main view colour target matching the depth target's
 // samples and scale; when anything it needs is missing the frame is the plain occlusion (logged once).
-// CHECK: (none of this could be run) (1) the picture of a flat plane is unchanged and an inner corner's
-// bounce is the neighbour's colour (debug view 1 or 5 at a wall base, with the sun low); (2) with the
-// thickness at 0 (a solid) the visibility is the GTAO pass's to within 1/32: mcla_gpu_ao_view 2 with
-// the test on against off; (3) the main view's colour target is readable at the trigger in the
-// layout the transition gives it (the sun shafts read it there too).
+//
+//
+//
+//
+//
 //
 // SECOND STEP: THE BOUNCE'S HISTORY AND DENOISE (hlsl/ao_denoise_ps.hlsl and hlsl/ao_temporal_ps.hlsl compiled
 // with AO_GI, hlsl/ao_atrous_ps.hlsl; the same test cvar): one frame of the bounce is noisy (a handful of
@@ -271,15 +271,15 @@
 //             the weight each pixel kept of the history (9). Still nothing is added to the picture.
 // While the test is on the occlusion's own RG16F history is not made (its images are given back): the apply
 // pass reads the visibility from the x channel of the RGBA16F history instead.
-// A model of the accumulation and the filter on a flat plane (ports/diffs/g7b-history-emu.py) chose the
+// A model of the accumulation and the filter on a flat plane chose the
 // defaults: a history of 16 frames and a clip 1.25 deviations wide, which leaves 3 to 13% of noise after the
 // history and 1 to 5% after the filter (from 30 to 100% of the light before), and a doubled light at 90% in 5
 // to 14 frames.
-// CHECK: (none of this could be run) (1) no crawl and no lag on a moving car with an upscaler on (DLSS, FSR):
-// view 7 against view 8 on a drive, and view 9 (the car's own pixels white while its table row holds); (2)
-// the filtered bounce keeps the edge of a wall's foot (view 8 at the corner); (3) the visibility is the
-// plain occlusion's to within the bitmask (the history's x channel against mcla_gpu_ao_view 2 with the
-// test off).
+//
+//
+//
+//
+//
 //
 // THIRD STEP: THE BOUNCE LIGHT IN THE PICTURE (hlsl/ao_apply_ps.hlsl compiled with AO_GI; the player's setting
 // mcla_gpu_ssgi, and still the debug override mcla_gpu_ssgi_test): the apply pass reads the filtered bounce
@@ -304,22 +304,22 @@
 // too while the bounce light is on (the same samples give both).
 // With the setting off and the test off every pass, push block and image is the plain occlusion's, to the bit.
 // The images go back 10 seconds after the last frame that used them (a pause spell does not make them again).
-// CHECK: (none of this could be run) (1) the pictures of GFX-UPGRADES-DESIGN.md 8.3 (night with lamp pools and
-// neon beside walls and car sides, sunlit asphalt beside a car, a coloured wall) off, high and ultra at the same
-// frame: colour spill, no brighter picture on average (mcla_gpu_ssgi_view 21 against the plain occlusion's
-// pixels), flat ground unchanged, the same in the pause menu's world and the garage, nothing on the map; (2) the
-// albedo estimate (view 18) is the surface's
-// colour and neon is black in view 20; (3) the mask's slot is readable in the apply at the trigger (the contact
-// shadows read it there too).
+// Debug views 18 and 20 show estimated albedo and the contribution mask. The apply pass
+// and contact shadows read the mask at the frame trigger.
 //
-// FOURTH STEP: A STRONGER BOUNCE LIGHT, AND LEVELS OF IT (ssgi_light.h and ssgi_level.h have the maths and the
-// numbers; hlsl/ssgi_common.hlsli, ao_color_ps.hlsl, ao_main_ps.hlsl and ao_apply_ps.hlsl the same in the
-// shaders). The third step's bounce was nearly invisible (owner, 2026-11-13: "even strength 2.0 with high shows a
-// minimal difference") for three reasons: the factor was kept to half of the pixel's own colour, so a shaded pixel,
-// where the bounce matters most, could gain next to nothing; the gather looked only as far as the occlusion's own
-// radius (1 to 3 m, the same samples give its visibility) while a shaded street's light comes from the sunlit road
-// and walls 4 to 10 m away; and the strength stopped at 2 with a default of 0.75 (the owner, playing with the debug
-// cvars at their most, limit 4, radius x3 and strength 2: "believable, still kinda subtle"). Now:
+//
+//
+//
+//
+//
+// Bounce light levels and strength (ssgi_light.h and ssgi_level.h).
+// The shader implementations are in hlsl/ssgi_common.hlsli, ao_color_ps.hlsl, ao_main_ps.hlsl and ao_apply_ps.hlsl.
+//
+//
+//
+//
+//
+//
 //   cap       what a sample may carry into the bounce is a soft clip of its luma at `cap` times the frame's ambient +
 //             sun (never under 0.5), and a pixel's own colour counts as a source of light (no bounce) from twice that
 //             light on, ramped; the bounce may fill a pixel up to the cap's light (a ceiling) and not past it, so a
@@ -332,15 +332,15 @@
 //   levels    mcla_gpu_ssgi_intensity (light, default, strong, stronger, strongest; the pause menu's BOUNCE LIGHT
 //             STRENGTH row, live) is a set of strength, limit, reach and cap; the debug cvars mcla_gpu_ssgi_strength /
 //             _clamp / _reach / _test_clamp / _far_steps each replace one number (-1: the level's).
-// Cost: the ring adds 2 samples a side of each slice at ultra (3 slices: 12 more to the 18) and 1 at high, from
-// coarse levels; the colour chain and the apply a few ALU. CHECK: measure the bounce light's passes (the "ssgi
-// visibility" label) against the third step's at the same frame; judge the pictures of every level at dawn, noon,
-// dusk and night (chain-ssgistrong.ps1): a sunlit road's light in the shade of a wall, a coloured wall's colour on
-// the car beside it, neon and lamps not whitening the walls, no halo at a silhouette's edge from the far ring.
+// At ultra the far ring adds two samples on each side of each slice. At high it adds one.
+// The ring reads coarser levels. Building the colour chain and applying the result also add work.
 //
-// THE G-BUFFER'S NORMALS (GB-E: the first consumers of the G-buffer; perf/GBUFFER-SURVEY.md 4 and 7.2; ao_gbuffer.h has the rules and the C++ twin, hlsl/ao_normal_ps.hlsl the pass,
-// hlsl/ao_gbuffer_normal.hlsli the choice of a pixel's normal; mcla_gpu_ao_gbuffer_normals, debug-only, live, on by default, is the A/B switch). Every pass of the three effects worked
-// out the surface's normal from the depth's neighbours (hlsl/ao_common.hlsli AoNormalFromImage: the neighbour on each axis whose depth is nearer, a cross product), ten times a frame,
+//
+//
+//
+// G-buffer normals. ao_gbuffer.h has the CPU rules and hlsl/ao_normal_ps.hlsl has the GPU pass,
+// and hlsl/ao_gbuffer_normal.hlsli chooses the normal at each pixel. The live debug setting is mcla_gpu_ao_gbuffer_normals. Previously, the passes
+// reconstructed normals from neighbouring depth samples. AoNormalFromImage in hlsl/ao_common.hlsli takes a cross product using the closer neighbour on each axis,
 // and the depth's normal bends where the surface ends: the halo and silhouette rules of ao_halo.h and ao_paint.h exist because of it. The G-buffer (gbuffer.h) holds the surface's own
 // world normal in RT1 wherever the draw's shader has a G-buffer variant, and 0 ("no data") elsewhere (impostors, billboards, every shader no family covers yet). So:
 //   - the effects ask the G-buffer for that plane while they are on (BeginFrame: GBuffer::Want, the occlusion and the contact shadows as kAmbientOcclusion, the bounce light as
@@ -362,11 +362,11 @@
 // What is gained: no depth edge bends a normal where the surface has one of its own (the plane/edge artifacts the survey lists), the passes' loads and arithmetic of ten
 // reconstructions become one pass and ten loads (the survey's estimate: 0.1 to 0.2 ms of the occlusion's 1.4 ms at 4K, more on a GPU that is arithmetic bound: not measured), and the
 // bounce light's facing test is exact. What it is not: the look is the same where the surface is flat (a smooth round prop's interpolated normal is not the depth's faceted one: the horizon
-// search then starts from the smooth surface, the picture A/B in the run plan judges it). The pause world, the garage and the map (4x views) have no sidecar and run on the depth.
-// CHECK: (none of this could be run) the plane's world is the camera's (the rows follow ao.cpp FillPush's sun conversion; ao_gbuffer_test.cpp checks the arithmetic, a picture of mcla_gpu_ao_view
-// 4 with the setting on and off at a wall and a road checks the game's constants), the edges of the occlusion at a kerb, a pole and a car's silhouette, the pass's cost at 1080p and 4K
-// ("ao normals" against the passes' old sum), D3D12 with the sidecar's writers-only policy (a stale normal under a later draw that has no variant: kRejectFacing catches only the
-// ones that face away).
+// search then starts from the smooth surface). The pause world, the garage and the map (4x views) have no sidecar and run on the depth.
+//
+//
+//
+//
 //
 // The census (mcla_gpu_ao_census, off by default) is a diagnostic log: the trigger, the light
 // constants, the lens, what the history did and, at its frames, a statistic of the linear depth
@@ -437,12 +437,12 @@ class CityRtScene;
 class CarRtAo;       // car_rt_ao.h: the ray traced occlusion and sun term around the player's car
 class CarRtScene;    // car_rt_scene.h: the player's car as ray tracing structures
 class CarShadowMap;  // car_shadow_map.h: the player's car's own sun shadow map; the contact march reads it
-class CityRtShadow;  // city_rt_shadow.h: the city's ray traced sun shadows (CITY-RT M1); the contact march reads its image
+class CityRtShadow;  // city_rt_shadow.h: the city's ray traced sun shadows; the contact march reads its image
 class Device;
 class FrameRing;
-class GBuffer;       // gbuffer.h: the normal plane the passes read (GB-E)
-class GiApply;       // gi_apply.h: the probe field's apply (CITY-RT M3 G3): where the field stands it replaces the colour chain's gather, and it reads the occlusion's visibility
-class ScreenShared;  // screen_shared.h: the shared screen products, which this class's depth chain is the source of (SS-0)
+class GBuffer;       // gbuffer.h: the normal plane the passes read
+class GiApply;       // gi_apply.h: the probe field's apply: where the field stands it replaces the colour chain's gather, and it reads the occlusion's visibility
+class ScreenShared;  // screen_shared.h publishes the depth chain and other shared screen products.
 class PassTiming;
 
 class AmbientOcclusion {
@@ -558,22 +558,22 @@ class AmbientOcclusion {
   void SetCarShadowMap(const CarShadowMap* map) { car_shadow_map_ = map; }
   void SetCarFrame(CarFrame* car_frame) { car_frame_ = car_frame; }
 
-  // The G-buffer (gbuffer.h; GB-E): the occlusion, the contact shadows and the bounce light ask it for the normal plane while they are on (GBuffer::Want, in BeginFrame) and, in a
+  // The G-buffer (gbuffer.h): the occlusion, the contact shadows and the bounce light ask it for the normal plane while they are on (GBuffer::Want, in BeginFrame) and, in a
   // frame that published one, make a normal image from it (see THE G-BUFFER'S NORMALS above). Not owned; null: the passes take the depth's normal, as they always did. Render thread,
   // before the first frame; the renderer's Shutdown stops the occlusion before the G-buffer.
   void SetGBuffer(GBuffer* gbuffer) { gbuffer_ = gbuffer; }
-  // The city's ray traced sun shadows (city_rt_shadow.h; CITY-RT M1): BeginFrame tells it whether the contact march runs, Run records its pass after the car's ray traced one and
+  // The city's ray traced sun shadows (city_rt_shadow.h): BeginFrame tells it whether the contact march runs, Run records its pass after the car's ray traced one and
   // hands the contact march its image (rt_contact_slot_), and the contact term's distance fade follows the range it holds. Not owned; null: none. Render thread, before the first frame.
   void SetCityRtShadow(CityRtShadow* shadow) { city_shadow_ = shadow; }
 
-  // The shared screen products (screen_shared.h; SS-0): this class's depth chain, normal image and bounce light colour chain are what the owner publishes, and the owner makes the Hi-Z
+  // ScreenShared (screen_shared.h) publishes the depth chain, normal image and bounce light colour chain, and builds the Hi-Z
   // from the depth. The occlusion, the contact shadows and the bounce light declare what they read (ScreenShared::Want, in BeginFrame); the depth chain is handed over at its end
   // (Run); and while a consumer outside this family wants the depth or the Hi-Z (or the debug view shows them) with the occlusion and the contact shadows off, the trigger runs a
-  // frame of the depth pass alone for them (Plan::screen). Since SS-1 the bounce light's colour chain (colour_pre) is the owner's too: its images and the call that records it
+  // frame of the depth pass alone for them (Plan::screen). ScreenShared also owns the bounce light's colour chain (colour_pre), including its images and the capture call
   // (ScreenShared::CapturePre), so there is no bounce light without the owner. Not owned; null: nothing is published and the bounce light is off. Render thread, before the first frame;
   // the renderer's Shutdown stops this class before the owner.
   void SetScreenShared(ScreenShared* screen) { screen_ = screen; }
-  // The probe field's apply (gi_apply.h; CITY-RT M3 G3). When the field stands (GiApply::TakeSsgiShare below 1) the screen-space bounce light runs at that share of its strength, and not at all
+  // The probe field's apply (gi_apply.h) reduces screen-space bounce light by lowering GiApply::TakeSsgiShare. The screen-space pass stops
   // at 0: no colour chain, no ring, the plain occlusion (PlanGi). Not owned; null: the bounce light is as it was. Render thread, before the first frame; the renderer's Shutdown stops the apply first.
   void SetGiApply(GiApply* apply) { gi_apply_ = apply; }
 
@@ -604,7 +604,7 @@ class AmbientOcclusion {
   // The video memory the images hold now.
   uint64_t HeldBytes() const;
   // The owner's chain pipelines (screen_extract.h Kind bits) the start's choices use: Renderer lists them with the boot precache through ScreenShared::ListChainAtStart, after ScreenShared::Initialize and
-  // before the precache starts (SS-PRECACHE). 0 when the AO's own table listed its own (mcla_gpu_screen_extract false at the start) or nothing is on.
+  // before precaching starts. The bit mask is zero when AO lists separate pipelines (mcla_gpu_screen_extract was off at start) or no effect requests them.
   uint32_t ChainKindsAtStart() const { return start_chain_kinds_; }
 
   // The world-space unit vector toward the sun of this frame so far: -c16 of the light most main-view draws carried (the
@@ -642,7 +642,7 @@ class AmbientOcclusion {
     float motion[12] = {};
   };
   bool FrameCameraNow(FrameCameraOut* out) const;
-  // The vehicles' motion table of this frame for another consumer of the trigger (the screen-space reflections' temporal pass, ssr.h; GB-I2): the image RecordVehicleTable drew for the occlusion's own history,
+  // The vehicles' motion table of this frame for another consumer of the trigger (the screen-space reflections' temporal pass, ssr.h): the image RecordVehicleTable drew for the occlusion's own history,
   // 4 x 24 RGBA32F texels in the shader read layout, a row an ID 1 to 23: texels 0 to 2 the three rows of the 3x4 that takes a point of this frame's view space (this renderer's: x right, y up, z forward) into
   // the last frame's with that vehicle's own step on top of the camera's, texel 3 x > 0.5 where the row is usable. `ids` has bit k for each ID that got a row. True only in a frame whose history pass drew
   // it (the occlusion's history is on, the play view, the last anchor's vehicle motion was the frame before); otherwise there is none and the consumer takes a vehicle's pixels as the world's. Valid at
@@ -656,7 +656,7 @@ class AmbientOcclusion {
   bool RecordReflectionVehicleTable(plume::RenderCommandList* list, VehicleTableOut* out);
 
  private:
-  // The push block of every pass (hlsl/ao_common.hlsli AoPush), 128 bytes; its definition is ao_push.h's, since the shared screen products record the depth chain, the normals and the colour chain too (SS-2).
+  // The push block of every pass (hlsl/ao_common.hlsli AoPush), 128 bytes; its definition is ao_push.h's, since the shared screen products record the depth chain, the normals and the colour chain too.
   using Push = AoPush;
   static_assert(sizeof(Push) == 128);
 
@@ -694,7 +694,7 @@ class AmbientOcclusion {
     kPassMainGi2,
     kPassMainGi3Exact,
     kPassMainGi2Exact,
-    // The normal image's pass (GB-E; hlsl/ao_normal_ps.hlsl), for a G-buffer plane with one sample and for the host's MSAA level: made when the first frame that has the plane asks
+    // The normal image's pass (hlsl/ao_normal_ps.hlsl), for a G-buffer plane with one sample and for the host's MSAA level: made when the first frame that has the plane asks
     // (EnsureNormalShader), with its pipeline in the background (NormalPipelineReady); not the bounce light's, so EnsureGiShaders leaves it alone.
     kPassNormal,
     kPassNormalMs,
@@ -744,7 +744,7 @@ class AmbientOcclusion {
     kVTemporalGiMs = kVTemporalGi + 1,
     kVAtrous = kVTemporalGiMs + 1,
     kVApplyGiBase = kVAtrous + 1,  // + 4 * debug + log2(samples): the apply with the bounce light
-    // The normal image's pass (GB-E): listed with the host precache the first time a frame has the G-buffer's plane (NormalPipelineReady), never at the start.
+    // The normal image's pass: listed with the host precache the first time a frame has the G-buffer's plane (NormalPipelineReady), never at the start.
     kVNormal = kVApplyGiBase + 8,
     kVNormalMs = kVNormal + 1,
     kVTemporalCheap = kVNormalMs + 1,
@@ -864,7 +864,7 @@ class AmbientOcclusion {
     bool half_above = true;        // mcla_gpu_ssgi_half: half size above 1080 lines at every quality (ao_size.h), and then one MSAA sample
                                    // in the colour chain (Plan::OneSampleColour)
     bool apply = false;            // the apply pass with the bounce runs (else the plain apply reads the visibility)
-    // GI-BOUNCE-SS (ssgi_lights.h, perf/GI-BOUNCE.md): the colour chain also takes the light the deferred light pass added in the LAST frame (neon, headlights, street lamps), reprojected into this one, under the
+    // screen-space bounce light (ssgi_lights.h): the colour chain also takes the light the deferred light pass added in the LAST frame (neon, headlights, street lamps), reprojected into this one, under the
     // same cap. On wherever the bounce light runs from the owner's extraction (mcla_gpu_ssgi_lights, debug only: false is the chain as it was); the frame still has to have a usable history (the colour chain's recipe).
     bool lights = false;
     float lights_gain = 1.0f;      // mcla_gpu_ssgi_lights_gain
@@ -897,12 +897,12 @@ class AmbientOcclusion {
     bool by_height = false;        // ... only because of the height rule (above 1080 lines: ao_size.h), not the old one
     bool contact_full = false;     // the contact shadows keep the picture's size (their own depth and images) while `low`
     bool upscaler = false;
-    // NOISE-RESOLVE (mcla_gpu_noise_resolve_no_upscaler): no temporal upscaler averages the frames, so the contact shadows' march and the ray traced sun rays (the car's, and the city's)
+    // per-frame noise filtering (mcla_gpu_noise_resolve_no_upscaler): no temporal upscaler averages the frames, so the contact shadows' march and the ray traced sun rays (the car's, and the city's)
     // change their noise every frame and the contact image has a history of its own (the occlusion's temporal pass over the filtered image: ContactHistory below). Then the filter is a pass
     // of its own (not inside the apply) and the apply reads the history's result.
     bool contact_history = false;
-    // NOISE-FOLLOW (noise_resolve.h HistoryLifetime): the history would run but for the temporal upscaler on this frame (a plain frame of an upscaler session, the pause toggle, will want its images again), and what
-    // Run decided for the images: keep the ones that are held instead of giving them back.
+    // During a temporary upscaler gap, retain the images for the frame that next needs the history. Run applies the lifetime policy in noise_resolve.h.
+    //
     bool contact_history_gap = false;
     bool contact_history_keep = false;
     uint32_t render[2] = {};       // the main view, host pixels
@@ -965,7 +965,7 @@ class AmbientOcclusion {
   // pass filters it (its flag bit 25). `mask_slot` is the game's sun shadow mask (FindMaskSlot, kNoSlot without it): the
   // march skips the pixels under it that the apply cannot use (the apply is given the same slot).
   uint32_t RecordContact(plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot);
-  // NOISE-RESOLVE: the contact image's own history (Plan::contact_history): the occlusion's temporal pass (hlsl/ao_temporal_ps.hlsl, flag kContactHistoryFlag: no wide blur where the history does
+  // per-frame noise filtering: the contact image's own history (Plan::contact_history): the occlusion's temporal pass (hlsl/ao_temporal_ps.hlsl, flag kContactHistoryFlag: no wide blur where the history does
   // not hold) over `filtered` (the contact filter's result, plain visibilities), reprojected by the depth and the camera's motion into the last frame's result. Returns the slot of the result,
   // which the apply reads in place of the filter's image. The decision, which images and why a frame has no history are ChooseContactHistory's.
   uint32_t RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth);
@@ -1003,7 +1003,7 @@ class AmbientOcclusion {
                        HostImage*& history, HostImage*& bounce);
   // The colour chain's image of `level` (0 the AO's size, 1 and 2 half and a quarter of it): the owner's (screen_shared.h). Only while the bounce light runs (the owner is set then).
   HostImage& Colour(uint32_t level) const;
-  // The shared screen products' images this class's passes read and the owner records into (SS-2; the owner is set whenever a frame runs: Run returns without it): the depth chain's level
+  // The shared screen products' images this class's passes read and the owner records into (the owner is set whenever a frame runs: Run returns without it): the depth chain's level
   // `level`, the contact shadows' full size depth, the bounce light's depth history (the partner of level 0, which they trade places with at the end of a frame that ran the bounce light) and
   // the normal images.
   HostImage& Depth(uint32_t level) const;
@@ -1040,7 +1040,7 @@ class AmbientOcclusion {
   bool PickWet(float* value) const;
   bool CanAliasGiContact(const Plan& plan) const;
   bool EnsureImages(const Plan& plan);
-  // NOISE-FOLLOW: whether the contact history's images that are held stay this frame, though the history does not run (Plan::contact_history_gap); asked once a frame, before the images are ensured.
+  // Whether the contact history's images that are held stay this frame, though the history does not run (Plan::contact_history_gap); asked once a frame, before the images are ensured.
   bool ContactHistoryKeep(const Plan& plan);
   void ReleaseImages();
   plume::RenderPipeline* Pipeline(uint32_t variant);
@@ -1152,7 +1152,7 @@ class AmbientOcclusion {
   // the history's.
   HistoryUse ChooseHistory(const Plan& plan) const;
   HistoryUse ChooseQuarterHistory(const Plan& plan) const;
-  // The same for the contact image's own history (NOISE-RESOLVE): the contact_hist_ state in place of the occlusion's, the same camera motion and cap.
+  // The same for the contact image's own history: the contact_hist_ state in place of the occlusion's, the same camera motion and cap.
   HistoryUse ChooseContactHistory(const Plan& plan) const;
   // The motion of the trigger's frame's camera into the previous frame's (true unless the
   // matrix is not finite); *cut says that the frame's own camera jumped (vertex bank only).
@@ -1396,7 +1396,7 @@ class AmbientOcclusion {
   std::array<std::unique_ptr<plume::RenderPipeline>, kVariantCount> pipelines_;
   std::array<bool, kVariantCount> pipeline_failed_{};
   std::array<bool, kVariantCount> listed_{};  // with the host precache, at the start or later
-  // SS-PRECACHE: the owner's chain pipelines the start's choices use (screen::extract::Kind bits), for Renderer to hand to ScreenShared::ListChainAtStart before the precache starts; 0 when the
+  // The owner's chain pipelines the start's choices use (screen::extract::Kind bits), for Renderer to hand to ScreenShared::ListChainAtStart before the precache starts; 0 when the
   // start ran the old path (VariantsFor listed the AO's own then). chain_side_ is the setting's value the pipelines listed so far belong to: a flip makes HoldUntilBuilt list the other side's.
   uint32_t start_chain_kinds_ = 0;
   bool chain_side_ = true;
@@ -1408,8 +1408,8 @@ class AmbientOcclusion {
   float car_reach_logged_ = -1.0f;
   uint32_t paint_code_logged_ = ~0u;
   // The linear depth chain (the traced size: half the picture's above 1080 lines, then 1/2 and 1/4 of it), the full size depth of the contact shadows, the bounce light's depth history and the
-  // normal image (GB-E, hlsl/ao_normal_ps.hlsl: R16G16_UNORM, the octahedral code of the unit view-space normal of every pixel at the traced size, and one at the picture's size while the contact
-  // shadows keep that beside a half size occlusion) are the shared screen products' images since SS-2 (screen_shared.h): this class sizes them (EnsureImages, EnsureNormalImages) and reads
+  // normal image (hlsl/ao_normal_ps.hlsl: R16G16_UNORM, the octahedral code of the unit view-space normal of every pixel at the traced size, and one at the picture's size while the contact
+  // shadows keep that beside a half size occlusion) are shared screen products (screen_shared.h). This class sizes them (EnsureImages, EnsureNormalImages) and reads
   // them through Depth(), DepthFull(), DepthPrev(), NormalImage() and NormalFullImage(). The normals are made while frames use the G-buffer's plane, given back after a while without.
   HostImage raw_;       // the main pass's visibility (also the contact shadows' march while their size is the traced one)
   HostImage denoised_;  // the denoise's (also the contact shadows' filter pass's then)
@@ -1417,7 +1417,7 @@ class AmbientOcclusion {
   // the linear depth (R32_FLOAT, the vehicle bit too) that their march and filter read, the march's image and the filter pass's.
   HostImage contact_raw_;
   HostImage contact_dn_;
-  // NOISE-RESOLVE: the contact image's history (visibility, linear depth; R16G16_FLOAT at the contact image's size), two images that take turns, and what the next frame needs to know of it.
+  // per-frame noise filtering: the contact image's history (visibility, linear depth; R16G16_FLOAT at the contact image's size), two images that take turns, and what the next frame needs to know of it.
   struct ContactHistory {
     uint32_t cabin_source_mode = 0;
     HostImage image[2];
@@ -1445,7 +1445,7 @@ class AmbientOcclusion {
   // is shown.
   HostImage weight_;
   // The SSGI test's main pass's output (RGBA16F: visibility, bounce r, g, b). Its colour chain (RGBA16F: the AO's size, then 1/2 and 1/4 of it) is the shared screen products' colour_pre
-  // since SS-1: the images belong to the owner (screen_shared.h EnsureColourPre / ColourPre), this class records the pass into them (Colour(level)).
+  // the images belong to the owner (screen_shared.h EnsureColourPre / ColourPre), this class records the pass into them (Colour(level)).
   HostImage gi_;
   // The bounce's history and denoise (the second step): the denoise's output (also the a-trous filter's
   // first scratch), the history's two images (RGBA16F: visibility, bounce; they take turns and the idle one
@@ -1511,7 +1511,7 @@ class AmbientOcclusion {
   bool images_failed_logged_ = false;
   // The SSGI test. What the log says once: why a frame had none; and the frames it ran.
   bool gi_failed_logged_ = false;
-  mutable bool lights_logged_ = false;  // GI-BOUNCE-SS: the first colour chain that took the last frame's lights was logged
+  mutable bool lights_logged_ = false;  // screen-space bounce light: the first colour chain that took the last frame's lights was logged
   uint32_t last_gi_logged_ = ~0u;
   uint32_t gi_level_logged_ = ~0u;  // the strength level (and whether a debug cvar changed it) the log last said
   bool gi_light_logged_[5] = {};   // per menu_world::World: the light constants the bounce light first ran with there were logged

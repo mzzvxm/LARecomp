@@ -3,8 +3,8 @@
 // MCLA GPU renderer -- the traffic's and the parked cars' own model data: the walk of an ambient car's render item down to its geometries, and its bones (RT-MODEL-PARTS)
 // ===========================================================================
 // The racers' cars are mcCarModel vehicles (car_model_walk_rules.h). The traffic and the parked cars are not: they are the items of the renderer's slot-9 client
-// (mcAmbientCarRenderClass, the object whose vtable is 0x820D8C0C; perf/RT-MODEL-SURVEY.md section 3, gpu/traffic_shadow.h and traffic_shadow_pose.h, and the draw's asm in
-// h11-work/rt-model-parts/asm/827914B8.txt, read again for this file). This header is that chain as pure functions over a memory reader (the `Mem` of
+// (mcAmbientCarRenderClass, vtable 0x820D8C0C; see gpu/traffic_shadow.h and traffic_shadow_pose.h).
+// This header exposes that chain as functions over a memory reader (the Mem of
 // car_model_walk_rules.h); car_model_traffic_rules_test.cpp feeds it made-up bytes.
 //
 // THE CHAIN   (offsets decimal; every word big endian)

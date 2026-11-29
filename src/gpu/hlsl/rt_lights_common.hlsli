@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced visibility of the top K lights: the shared maths of the trace (rt_lights.h, rt_lights_rules.h; perf/RT-DIRECT-SURVEY.md section 4 O1, RT-LIGHTS-D1).
+// MCLA GPU renderer -- the ray traced visibility of the top K lights: the shared maths of the trace (rt_lights.h, rt_lights_rules.h).
 //
 // What is here has no resource of its own: it takes plain numbers and gives plain numbers back, so that src/gpu/rt_lights_test.cpp compiles THIS FILE as C++ (hlsl_cpp_shim.h) and checks every function
 // against the twin in rt_lights_rules.h and against brute force. hlsl/rt_lights_trace_cs.hlsl is the pass that reads the buffers, traces and writes. Keep to the subset both languages read: scalars and
@@ -9,7 +9,7 @@
 // above the surface's tangent plane (RtvMinAbove) and ends `stopShort` before the light (its own head and arm are in the structures: CHECK C10). A pair of lamps (a car's two headlamps) sends the
 // ray to one of the two, picked by the noise: the average over the pixel's neighbours and frames is the average of the two views, which is what the atlas's views are combined by.
 //
-// THE NOISE (AGENTS.md AGENT-RULE-NOISE): every number a ray takes comes from the shared per-frame blue noise (blue_noise_frame.hlsli, the pass includes it) at its own SAMPLE INDEX
+// THE NOISE: every number a ray takes comes from the shared per-frame blue noise (blue_noise_frame.hlsli, the pass includes it) at its own SAMPLE INDEX
 // RtvSampleIndex(frame, light, slot): the sample moves along the R2 sequence every frame, the same step for every pixel, so nothing is a fixed lattice and nothing slides; no two rays of a pixel's
 // frame share a sample. The filter (RtDenoise: temporal + a-trous) resolves it.
 

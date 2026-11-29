@@ -1,4 +1,4 @@
-// CPU checks for the atmosphere blend, shaft kernel, and POST-0 grid.
+// CPU checks for the atmosphere blend, shaft kernel and volumetric grid.
 #include <algorithm>
 #include <array>
 #include <cmath>

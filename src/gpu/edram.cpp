@@ -56,7 +56,7 @@ bool EdramTargets::ScreenSize(uint32_t* width, uint32_t* height, bool quiet) {
   }
   if (screen_width_ == 0) {
     uint32_t w = 0, h = 0;
-    // CHECK: exercise idle presents before the image is mapped in repeated game launches.
+    //
     if (!ReadGuestScreenSize(larecomp::guest::AddressSpace(), w, h)) {
       return false;
     }

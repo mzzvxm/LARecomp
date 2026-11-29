@@ -7,7 +7,7 @@
 // paint kept the screen-space march. This is the same thing for them (car_rt_opp_refl.h is the pass, hlsl/car_rt_refl_opp.hlsli its shader).
 //
 // WHICH PIXELS. The pixels the paint variant (shaderpack/variants/car_selfrefl.cpp, versions 5 and 6) reads: a draw of xCarPaintCustomizable::PS_CarPaint of ANOTHER car (and, since version 7,
-// RT-TRAFFIC-REFL, of the TRAFFIC paint xAmbientCarPaint::PSAmbientCarPaint: its instances carry the same bit, and car_rt_traffic_rules.h says which of those cars the pass traces and with how
+// Of the TRAFFIC paint xAmbientCarPaint::PSAmbientCarPaint: its instances carry the same bit, and car_rt_traffic_rules.h says which of those cars the pass traces and with how
 // much of the budget).
 // The instance of such a draw carries kMaskOtherPaint (0x40, car_rt_scene_rules.h) beside kMaskOthers (OtherMask); the pass's primary ray has that bit alone, in the
 // window around the history's distance, so it finds an opponent's paint at a texel and nothing else (glass, tyres, lights, chrome, traffic's own shaders are not

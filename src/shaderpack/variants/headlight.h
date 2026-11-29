@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp shader pack builder -- variant "headlight": the lit shaders add the headlights of the cars as spot lights
 // ===========================================================================
-// perf/LOCAL-SHADOWS-SURVEY.md finding 1 and section 5.1: in the original game a car's headlights light nothing. The city's lit shaders (the
+// In the original game, car headlights do not light the city. The affected city shaders (the
 // 120 pixel shaders named ...PSMultiLight, ...PSMultiLightEnv, ...PSMultiLightInterior and the debug ones, in the RPF: every city material, the props
 // and the traffic cars' body, xAmbientVehicle) add up their light as `lights + gLightAmbient`, and then multiply the sum by what the surface is
 // (or add it to the car's colour): the grid's four lamps per pixel, the three dynamic slots, then the ambient. This variant adds one more term to that
@@ -64,12 +64,12 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_headlight_version).
-// 2: the beam's calibration (peak 2.0, half distance 26 m: the road is lit out to 40 m; HEADLIGHT-FIX-2), a new helper text: the packs are built again.
+// 2: the beam's calibration (peak 2.0, half distance 26 m: the road is lit out to 40 m), a new helper text: the packs are built again.
 // 3: the shadow lookup is a soft box of 3 x 3 texels instead of four point compares (LIGHT-SHADOW-SHAPE, 2026-11-20): a new helper text.
 // 4: a light has up to two shadow views, one for each headlamp of its car, and its share is their mean; eight views and a second view table in the block, 1072 bytes
-// instead of 672 (HL-PER-LAMP, 2026-11-20): a new helper text and a new block, and the G-buffer's block after it (the composed shaders) moves from byte 1280 to 1680.
+// instead of 672: a new helper text and a new block, and the G-buffer's block after it (the composed shaders) moves from byte 1280 to 1680.
 // 5: the shadow lookup is four Gathers of the 4 x 4 footprint compared at the receiver's plane, a contact hardening box and a fade at the view's border, instead of the 3 x 3 box
-// with its four-tap shortcut that lost every shadow thinner than a box (HL-SHADOW-QUALITY, 2026-11-21): a new helper text (HeadlightShadow takes the surface's normal); the
+// with its four-tap shortcut that lost every shadow thinner than a box: a new helper text (HeadlightShadow takes the surface's normal); the
 // block of constants is the same 1072 bytes.
 inline constexpr uint32_t kHeadlightVariantVersion = 5;
 

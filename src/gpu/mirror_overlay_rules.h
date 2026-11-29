@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the side mirrors' glass overlay: the rules that need no renderer (perf/MIRROR-VIEW.md, package MV4)
+// MCLA GPU renderer -- the side mirrors' glass overlay: the rules that need no renderer
 // ===========================================================================
 // WHAT THE OVERLAY IS. The player's two side mirror glasses, drawn again into the main colour at the end of the scene, after the HUD stamp, with a pixel shader that reflects the eye's ray off the
 // glass plane and reads the shared rear view (mirror_view.h) where the reflected ray goes: a planar mirror lookup (mirror_view_rules.h UvForMirrorPixel, the reference this file's math is checked

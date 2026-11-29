@@ -23,12 +23,12 @@
 //   1  the error as colour: green below 2%, yellow at 2%, red from 10%; magenta for a vehicle pixel with no hit; grey-blue for one not in
 //      the scene by design
 //   2  the hit's view-space normal (turned to face the ray) as colour: its x (right), y (up) and z (forward) times 0.5 plus 0.5
-//   3  another car's PAINT as the reflection pass reads it (RT-MODEL-CARS-4): a pixel whose hit is on another car's part shows the HUE of that car's record's second row
+//   3  another car's PAINT as the reflection pass reads it: a pixel whose hit is on another car's part shows the HUE of that car's record's second row
 //      (CarRtLoadCar, the table the reflection shader reads; its largest channel at 1: the picture is 8 bits, the strength is in the probe); a car whose record has no paint is
 //      purple, the player's own car dark grey
 //   a  0.85 on a vehicle's pixel (0.6 where not in the scene by design), 0 elsewhere (the display pass blends the picture into the scene)
 //
-// THE PROBE (RT-MODEL-CARS-4): the thread (0, 0) also copies the first kProbeCars cars' records (two rows each, from the row g_push.scope.w, as many as bits 16 to 23 of slots.w say)
+// THE PROBE: the thread (0, 0) also copies the first kProbeCars cars' records (two rows each, from the row g_push.scope.w, as many as bits 16 to 23 of slots.w say)
 // as they are in the table into the words from kStatProbe, raw: the host compares them with what it wrote (car_rt_scene_rules.h DecodeProbe) and logs whether the shader read
 // the paint the host sent.
 //

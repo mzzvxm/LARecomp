@@ -1,5 +1,5 @@
 # RECIPE all-rigs: every camera rig and the spot words in one scene, a car that drives the street and a still at the middle of every shot. This is the
-# scene to run after a change to the camera or to the spots (the run R-B1 of DIRECTOR-DESIGN.md): look at the eight pictures, each should show the car
+# scene to run after a change to the camera or to the spots. Check that each of the eight pictures shows the car
 # the way its line says. Copy a line from it for the rig you want.
 #
 # The car is p1 (a Murcielago), driving lane 1 (the eastbound shot line at hw-lane1) of the street outside the Hollywood garage gate from its spawn at 0 along routes\street-lane1.route at 5 m/s:

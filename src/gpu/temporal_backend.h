@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the temporal upscaler backends (F4 step 2)
+// MCLA GPU renderer -- temporal upscaler backends
 // ===========================================================================
-// feature-parity/F4-DESIGN.md sections 6.2, 7 and 14. The TemporalSystem (temporal.h) finds the
+// The TemporalSystem (temporal.h) finds the
 // anchor, jitters the scene, makes the depth and the motion vectors; a TemporalBackend turns
 // colour + depth + vectors + jitter + camera into the picture the rest of the frame uses. This
-// step has two backends: AMD's FidelityFX upscaler (FSR 3.1, and FSR 4 where its provider loads;
+// The two backends are AMD's FidelityFX upscaler (FSR 3.1, and FSR 4 where its provider loads;
 // temporal_ffx.h) and NVIDIA's DLSS Super Resolution through Streamline (temporal_dlss.h), each at
 // its vendor's five ratios (render size = output size over 1, 1.5, 1.7, 2 or 3: "Native AA" or
 // "DLAA" to "Ultra Performance").
@@ -109,9 +109,9 @@ struct TemporalImage {
   plume::RenderTextureFlags flags = plume::RenderTextureFlag::NONE;
 };
 
-// DLSS Ray Reconstruction's guide images (dlss_rr_rules.h, perf/DLSS-RR.md): all at the render size, in SHADER_READ at the COMPUTE stage like the other inputs, linear
+// DLSS Ray Reconstruction's guide images (dlss_rr_rules.h): all at the render size, in SHADER_READ at the COMPUTE stage like the other inputs, linear
 // (never sRGB); a null texture is a guide this frame does not have. Only a context made for ray reconstruction (BackendRequest::ray_reconstruction) reads them; the
-// rules (rr::PlanTags) say which are required and what a missing or wrong one means. The guide pass (rr_guides.h, package RR-2) makes them (RrGuides::guides()); TemporalSystem hands them to the dispatch (RR-3: NoteRrGuides, TemporalInputs::ray_reconstruction).
+// rules (rr::PlanTags) say which are required and what a missing or wrong one means. The guide pass (rr_guides.h) makes them (RrGuides::guides); TemporalSystem hands them to the dispatch (NoteRrGuides, TemporalInputs::ray_reconstruction).
 struct TemporalGuides {
   TemporalImage diffuse_albedo;             // RGB linear
   TemporalImage specular_albedo;            // RGB linear
@@ -124,7 +124,7 @@ struct TemporalGuides {
   TemporalImage color_before_transparency;  // optional, the colour's format
 };
 
-// Everything a frame's dispatch reads (F4-DESIGN.md 6.1, in the conventions the groundwork keeps).
+// Everything a frame's dispatch reads (in the conventions the groundwork keeps).
 struct TemporalInputs {
   uint64_t frame = 0;
   uint32_t render_size[2] = {};
@@ -147,7 +147,7 @@ struct TemporalInputs {
   TemporalImage output;
   // Ray Reconstruction's guides (above), read only by a context made for it.
   TemporalGuides guides;
-  // This dispatch is Ray Reconstruction's (RR-3, dlss_rr_rules.h ChooseDispatch): the backend evaluates its companion context (RequestCompanion) with `guides`. Where that cannot be done (no
+  // This dispatch is Ray Reconstruction's (dlss_rr_rules.h ChooseDispatch): the backend evaluates its companion context (RequestCompanion) with `guides`. Where that cannot be done (no
   // companion, or the guides are refused) it does the ordinary upscale instead, in the same call, and LastUpscaleUsedCompanion says so. False: the ordinary upscale.
   bool ray_reconstruction = false;
   // Debug lever (mcla_gpu_dlss_rr_test 3): the companion's evaluation of this dispatch fails as if Streamline had said no (nothing is recorded for it).
@@ -184,7 +184,7 @@ struct BackendRequest {
   // visualization on and its dispatches draw the runtime's own views into the output. Part of the
   // request, so that a change of the setting makes another context (UpscalerDebugView).
   bool debug_view = false;
-  // DLSS only (dlss_rr_rules.h, perf/DLSS-RR.md): the context is made for Ray Reconstruction, which denoises and upscales in one and replaces Super Resolution while
+  // DLSS only (dlss_rr_rules.h): the context is made for Ray Reconstruction, which denoises and upscales in one and replaces Super Resolution while
   // it is the plan. Part of the request, so that the choice changing makes another context (Prepare / Commit).
   bool ray_reconstruction = false;
   bool operator==(const BackendRequest& o) const {
@@ -336,7 +336,7 @@ class TemporalBackend {
   // check (DLSS: Streamline gives no figure before a feature exists). Any thread.
   virtual bool NoRoom(const BackendRequest&) const { return false; }
 
-  // A companion context (DLSS Ray Reconstruction, RR-3; the defaults are for a runtime with none). The current context (Request) is the upscaler the player chose and is never given up for
+  // A companion context (DLSS Ray Reconstruction; the defaults are for a runtime with none). The current context (Request) is the upscaler the player chose and is never given up for
   // it: the companion is a second context, for a request with BackendRequest::ray_reconstruction set, made in the background beside the current one (its feature is built on the worker
   // with the guide images, never by a frame) and kept ready while it is asked for. A dispatch with TemporalInputs::ray_reconstruction goes to it, any other to the current one; a frame
   // the companion cannot take (not made yet, the guides refused) is the current context's, so the upscale is never lost to it. A failing companion is dropped for the session and the

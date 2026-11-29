@@ -107,7 +107,7 @@ constexpr float AtlasRadiusScale(Scale atlas_scale) {
 // `atlas_scale_inverse` is what the cascade resolution package gives (AtlasRadiusScale: 1 at the game's 1280, 0.5 at
 // 2x); the tuning cvar multiplies it. `temporal_frame_valid`: a temporal upscaler works on the frame, so the noise
 // moves from frame to frame and the upscaler's history averages it (kModeNoise); otherwise there is NO noise: a
-// per pixel turn of the disk that nothing averages is a grain on every shadow edge (the owner's "dithering", 2026-11-19),
+// per-pixel rotation of the disk leaves grain on shadow edges without a temporal history,
 // so every pixel takes the same disk and the edge is smooth.
 // `pcss`: contact hardening with the sun `sun_tuning` times its real size.
 constexpr ShadowFilterConstants MakeConstants(int forced_taps, double radius_tuning,

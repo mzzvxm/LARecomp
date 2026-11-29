@@ -1,4 +1,4 @@
-// What the sun shadow filter's disk should do while no temporal upscaler runs (NOISE-RESOLVE, perf\NOISE-AUDIT.md CHECK 1, src/gpu/noise_resolve.h). A program of its own: no renderer, no ReXGlue, no GPU, no game files.
+// Tests the sun shadow filter's sampling disk without a temporal upscaler (src/gpu/noise_resolve.h). The test runs without the renderer, ReXGlue, a GPU or game files.
 //
 //   cmake --build <dir> --target larecomp_shadow_filter_resolve_test, then run src/gpu/larecomp_shadow_filter_resolve_test [<src/gpu dir>] [--print] (a few seconds).
 //
@@ -7,7 +7,7 @@
 // every pixel takes the same fixed turn. The options for the frames without an upscaler, each measured here on the model that the variant's own text defines (a straight shadow edge across the disk, the
 // disk's weights 1 - share / 2, taps at the golden angle, point samples: the filter's lit share against the integral of the same weights):
 //   S0 fixed turn, 16 taps        what it is now: no grain, the error is a fixed function of the edge's direction and place (bands along an edge)
-//   S1 blue tile turn fixed per pixel, 16 taps   the fixed pattern of the first noise fixes: a per pixel grain that nothing averages (the owner's "dithering artifacts" of 2026-11-19)
+//   S1 blue tile turn fixed per pixel, 16 taps   a fixed grain pattern without temporal averaging
 //   S2 the same with 24 and 32 taps   more taps for less grain: the cost grows with the taps (16 gathers a pixel at the sun's penumbra now)
 //   S3 fixed turn, 32 taps        the same cost, no grain
 //   S4 the turn changes every frame (blue tile + R2 by the frame) and the mask has a history   what an upscaler gives; the history would be an average over ~9 frames (weight 0.8)
@@ -20,9 +20,9 @@
 //      error (bands along an edge against grain), not its size. So S1 trades the owner's "no grain" for nothing in accuracy, and S4's gain is only the average over frames (1 / sqrt(9)).
 //   2. The error falls slowly with the taps (about N^-0.75): 32 taps leave 0.6 of 16's, and the 3 times smaller error that an average over about 9 frames gives (weight 0.8) would take about 100 taps.
 //   3. The worst edge direction of a fixed turn has 1.2 to 1.3 times the mean's RMS error and 1.7 to 1.8 times the best direction's: the banding along an edge, and what a history would have removed.
-// DECISION (noise_resolve.h): the shadow filter's disk is NOT turned per frame without an upscaler. The disk keeps its fixed turn (S0; the owner approved it 2026-11-19, the noise bit stays off), because
-// a per frame turn needs the history that the game's mid frame mask cannot have without a pass inside the game's own frame order, and the per pixel turn (S1/S2) is a grain nothing averages that costs
-// as much as S3's taps for the same error. With an upscaler the turn changes every frame and the upscaler's history averages it, as before.
+// The sun shadow filter uses a fixed disk rotation when no temporal upscaler runs (noise_resolve.h),
+// because there is no history at the game's mid-frame mask to average per-frame rotation. Per-pixel rotation leaves visible grain
+// at a cost similar to adding fixed samples. With a temporal upscaler, the disk rotates each frame and the upscaler averages the noise.
 
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,4 @@
-// Check of a car's neon underglow as lights of the deferred local light pass (GB-NEON; neon_light.h, local_lights_sources.h, light_budget.h): the decode of the game's car effect object (a fake
+// Check of a car's neon underglow as lights of the deferred local light pass (neon_light.h, local_lights_sources.h, light_budget.h): the decode of the game's car effect object (a fake
 // guest memory lays one out), the colour and the pulse as the game makes them (the twin: the 30 Hz hold of hooks/neon_pulse.h gives every frame rate the console's colours), the tube and the
 // two readings of its four points, the lights it makes and their budget (whole cars, the tier, the pass's 32 and the priority), the pixel term of such a light held to the one laws (the ground,
 // a wall, another car, out of reach, the edge of the reach), the table the hook fills, the ids, and the one budget table. With the `src` folder it also reads the sources: the settings, the
@@ -404,7 +404,7 @@ void LightChecks() {
       Check(again[i].id == lights[i].id && std::memcmp(again[i].pos, lights[i].pos, sizeof(again[i].pos)) == 0, "a light keeps its id and place" + at);
     }
   }
-  // NEONALL-REVIEW M4 (GB-NEON-TUNE): the guest's colour is a hue and a strength before it becomes a light, so a wrong read or a stale object cannot put an Inf or a NaN into the half-float target
+  // The guest's colour is a hue and a strength before it becomes a light, so a wrong read or a stale object cannot put an Inf or a NaN into the half-float target
   {
     const nl::NeonCar base = CarAt(kSelf, camera, 1.5f, 0.8f, true);
     nl::Tube tube;
@@ -532,7 +532,7 @@ void LightChecks() {
     const nl::NeonCar half = CarAt(kSelf, camera, 1.5f, 0.5f, true);
     CheckNear(half.colour[0] * 2.0, bright.colour[0], 1.0e-6, "half the pulse is half the colour");
   }
-  // the look's numbers are pinned (a change of one is a decision, made with the pictures and the table of perf/GB-NEON-TUNE.md)
+  // Pin the values used by the neon falloff and tint conversion.
   Check(lp::kNeonIntensity == 5.0f && lp::kNeonNearSq == 0.64f && lp::kNeonFullColour == 32.0f && lp::kNeonMinColour == 0.1f && lp::kNeonSeenMetres == 40.0f && light_laws::kNeonWrap == 0.3f,
         "the neon look's numbers are the tuned ones (intensity 5, near radius 0.8 m, full colour 32, floor 0.1, 40 m, wrap 0.3)");
   Check(lp::NeonReach(lp::Tier::kMedium) == 5.0f && lp::NeonReach(lp::Tier::kHigh) == 5.5f && lp::NeonReach(lp::Tier::kUltra) == 6.0f, "the neon's reach is 5 / 5.5 / 6 m by tier");
@@ -567,7 +567,7 @@ void LightChecks() {
     lp::GatherNeonLights(none, &out, &report);
     Check(out.empty() && report.seen == 0, "no cars, no lights");
   }
-  // NEONALL-REVIEW: a car whose tube is out of the picture takes none of the car budget (the pack of racers behind the camera must not push the car ahead out of the nearest few)
+  // A car whose tube is out of the picture takes none of the car budget (the pack of racers behind the camera must not push the car ahead out of the nearest few)
   {
     // two cars behind the camera (x - 6, x - 9: the nearest), then three in front (x + 12, +20, +30): the picture looks along +x, a light is seen when its reach (the tier's) is on the +x side of the camera
     std::vector<nl::NeonCar> pack;
@@ -772,7 +772,7 @@ void PixelChecks() {
   float gone[3];
   lit(beyond, up, gone);
   Check(gone[0] == 0.0f && gone[1] == 0.0f && gone[2] == 0.0f, "12 m away (past the 5.5 m reach and the tube's own length) takes no light");
-  // the edge of the reach: there is none. The law's window is 0 at the reach and flat there, so the step across it is nothing (before GB-NEON-TUNE it was 6 % of the plateau's value)
+  // The window reaches zero with zero slope at the range boundary.
   {
     Light l = lights[0];
     l.pos[0] = 0.0f;
@@ -806,7 +806,7 @@ void PixelChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// GB-NEON-TUNE: the colour as a hue and a strength, the one reach, the law's numbers against the street lamps' (perf/GB-NEON-TUNE.md)
+// The colour as a hue and a strength, the one reach, the law's numbers against the street lamps'
 // ---------------------------------------------------------------------------
 
 // The tube's light at a surface (the sum of the lights' colour x the law's scale, the first channel): `normal` facing the tube.
@@ -907,7 +907,7 @@ void TuneChecks() {
       }
     }
   }
-  // the law's numbers against the street lamps' (the table of perf/GB-NEON-TUNE.md): the light a surface FACING the tube gets, in street lamp units (a lamp's rgb inside its plateau is 1)
+  // These checks use a surface facing the tube, in street lamp units (a lamp's RGB inside its plateau is 1).
   {
     const float origin[3] = {0.0f, 0.0f, 0.0f};
     nl::NeonCar car = CarAt(kSelf, origin, 1.5f, 1.0f, true);
@@ -1047,7 +1047,7 @@ void HoldChecks() {
   }
   Check(nl::kHoldFrames >= 30, "the hold is longer than a flash cycle at the slowest visible rate");
 
-  // THE LINE: planes_wanted_ = enabled_ && (setting_on || (PassLightsHeadlights(route) && HeadlightsOn) || neon_active_), against what it was (GB-H2): enabled_ && (setting_on || HeadlightsOn), where enabled_ was
+  // THE LINE: planes_wanted_ = enabled_ && (setting_on || (PassLightsHeadlights(route) && HeadlightsOn) || neon_active_), against what it was: enabled_ && (setting_on || HeadlightsOn), where enabled_ was
   // PassOn(route, setting_on); and with NEON LIGHT enabled_ is PassOn(...) || neon_on. Without a lit neon car the want is what it was for every setting, route and HEADLIGHTS state (a player with no neon
   // car pays nothing), with one the planes are wanted whenever the pass is enabled.
   namespace hp = larecomp::gpu::headlight_pass;
@@ -1074,7 +1074,7 @@ void HoldChecks() {
 }
 
 // ---------------------------------------------------------------------------
-// the planes' want follows the neon light that can reach the picture (NEONALL-REVIEW M2)
+// the planes' want follows the neon light that can reach the picture
 // ---------------------------------------------------------------------------
 
 // A camera at `at` looking along +x (right +z, up +y), a 1 rad vertical field of view at 16:9, 1280 x 720.
@@ -1097,7 +1097,7 @@ void ReachChecks() {
   // the decision: a lit car in the table asks for the planes only when a light of it can reach the picture; with no camera of the last frame it asks as it always did
   Check(nl::LitNow(true, true, true) && !nl::LitNow(true, true, false) && nl::LitNow(true, false, false) && nl::LitNow(true, false, true), "a lit car asks when its light can reach the picture, or when there is no camera to tell by");
   Check(!nl::LitNow(false, true, true) && !nl::LitNow(false, false, false) && !nl::LitNow(false, true, false) && !nl::LitNow(false, false, true), "no lit car, no ask");
-  // GB-NEON-TUNE: the reach scale is part of the probe: the planes are wanted by the same radius the light has (a larger scale keeps a car just off the picture's edge, a smaller one loses it)
+  // The reach scale is part of the probe: the planes are wanted by the same radius the light has (a larger scale keeps a car just off the picture's edge, a smaller one loses it)
   {
     const lp::Tier tier = lp::Tier::kHigh;
     float edge = -1.0f;
@@ -1279,7 +1279,7 @@ void IdChecks() {
             light_id::NeonCarId(kSelf, 0) != light_id::PointId(kSelf, 0),
         "neon ids are not the place's, nor a car point's");
   Check(LightSource::kNeon != LightSource::kPolice && uint8_t(LightSource::kNeon) == 2, "the neon source keeps its number");
-  // NEONALL-REVIEW: two effect objects that differ in one address bit only (the bit the old tag 0x10000000 swallowed) are two cars
+  // Two effect objects that differ in one address bit only (the bit the old tag 0x10000000 swallowed) are two cars
   for (uint32_t bit = 0; bit < 32; ++bit) {
     const uint32_t a = 0x40123000u, b = a ^ (1u << bit);
     Check(light_id::NeonCarId(a, 0) != light_id::NeonCarId(b, 0) && light_id::NeonCarId(a, 3) != light_id::NeonCarId(b, 3), "objects that differ in address bit " + std::to_string(bit) + " have their own ids");
@@ -1326,7 +1326,7 @@ void SourceChecks(const std::string& src) {
     const size_t gend = settings.find(");", g);
     Check(g != std::string::npos && settings.substr(g, gend - g).find("rex::kDebugOnly") != std::string::npos, "the gain is a debug setting, 1 by default");
     Check(Has(settings, "inline auto& mcla_gpu_neon_light = g_gpu.mcla_gpu_neon_light;") && Has(settings, "inline auto& mcla_gpu_neon_light_gain = g_gpu.mcla_gpu_neon_light_gain;"), "both have their alias");
-    // GB-NEON-TUNE: the gain is 0 to 4 (1 is the tuned look), the reach scale 0.25 to 2 (1 the tier's), the A/B of the retune is on by default; all three are debug only
+    // The gain is 0 to 4 (1 is the tuned look), the reach scale 0.25 to 2 (1 the tier's), the A/B of the retune is on by default; all three are debug only
     Check(Has(settings.substr(g, gend - g), "rex::Range{0.0, 4.0}"), "the gain is 0 to 4");
     const size_t r = settings.find(rex_setting + "f64, mcla_gpu_neon_light_reach, 1.0,");
     const size_t rend = settings.find(");\n", r);
@@ -1374,7 +1374,7 @@ void SourceChecks(const std::string& src) {
   {
     Check(Has(cpp, "sources_ = hp::SourcesFor(route, uint32_t(std::clamp<int>(int(st::mcla_gpu_local_lights_sources.Get()), 0, int(ll::kSourceMask))) & ll::kSourceMask);"), "the debug setting is still read as before");
     Check(Has(cpp, "sources_ |= ll::kSourceNeon;") && Has(cpp, "nl::Want("), "NEON LIGHT puts the neon source in and tells the hook");
-    // NEONALL-REVIEW: the pass that runs for NEON LIGHT alone (its own setting off, the route `forward`) lights nothing but the neon: the debug sources, the test lamp and the lamp A/B stay with the pass's own setting
+    // The pass that runs for NEON LIGHT alone (its own setting off, the route `forward`) lights nothing but the neon: the debug sources, the test lamp and the lamp A/B stay with the pass's own setting
     {
       const size_t neon_in_at = At(cpp, "sources_ |= ll::kSourceNeon;");
       const size_t ab_read = At(cpp, "ab_ = ll::AbOf(int(st::mcla_gpu_local_lights_ab.Get()));");
@@ -1387,7 +1387,7 @@ void SourceChecks(const std::string& src) {
     }
     Check(Has(cpp, "ll::GatherNeonLights(neon_in, &candidates_.neon, &neon_report);") && Has(cpp, "std::erase_if(candidates_.neon, unseen);"), "the pass gathers the neon lights and drops the ones no pixel is inside the reach of");
     Check(Has(cpp, "mcla_gpu_neon_light_gain.Get()") && Has(cpp, "static LiveText neon_text(\"mcla_gpu_neon_light\");"), "the gain and the setting are read live");
-    // GB-NEON-TUNE: the reach scale and the A/B are read each frame and reach BOTH the gather and the planes' probe: one reach for the light, the reach test, the scissor and the want of the planes
+    // The reach scale and the A/B are read each frame and reach BOTH the gather and the planes' probe: one reach for the light, the reach test, the scissor and the want of the planes
     Check(Has(cpp, "mcla_gpu_neon_light_reach.Get()") && Has(cpp, "mcla_gpu_neon_light_tuned.Get()") && Has(cpp, "neon_in.reach_scale = neon_reach_scale_;") && Has(cpp, "neon_in.tuned = neon_tuned_;"),
           "the reach scale and the A/B are read live and given to the gather");
     const size_t gather = At(cpp, "ll::GatherNeonLights(neon_in, &candidates_.neon, &neon_report);");
@@ -1397,7 +1397,7 @@ void SourceChecks(const std::string& src) {
     Check(Has(cpp, "planes_wanted_ = enabled_ && (garage || setting_on || (hp::PassLightsHeadlights(route) && headlight_rig::SettingOn()) || neon_active_);"),
           "the G-buffer's planes are wanted for the setting, for the headlight route while HEADLIGHTS is on, and while a neon car is lit (not for NEON LIGHT alone)");
     Check(Has(cpp, "neon_hold_ = nl::NextHold(neon_on_, neon_on_ && NeonLightReachesPicture(), neon_hold_);"), "the planes are held a while after the last lit neon car in reach (no sidecar flapping)");
-    // NEONALL-REVIEW M2: the planes are asked for only while a lit car has a light that can reach the picture (the last frame's camera, widened), and the camera history is kept for it while NEON LIGHT is on
+    // A lit car requests planes only if its light can reach the view. While NEON LIGHT is enabled, the widened previous camera is kept for this check.
     {
       const size_t fn = At(cpp, "bool LocalLights::NeonLightReachesPicture() {");
       const size_t lit = At(cpp, "if (!nl::Global().AnyLit(ll::kNeonMinColour)) {");
@@ -1421,10 +1421,10 @@ void SourceChecks(const std::string& src) {
 // VERIFY-1122 V22 and V23: the game's REAL colours past the full colour, and the tour's own cameras
 // ---------------------------------------------------------------------------
 
-// V22: the red neon of the integration runs (ports\run\integ3-v-neon-night-dx / -day-dx) reads (37.7179, 0.0219, 0.0125) at the night pulse's peak (pulse 1.000, fade 0.1998) and (23.5737, 0.0137, 0.0078)
-// by day (fade 0.1249): the profile's ExtNeonColor x ExtNeonIntensity is 188.7 on red, not the 2 the M4 review assumed, so the colour passes the full colour 32 at the top of the night's pulse (from a pulse of
-// 0.85). The tuned look does not bound a colour per channel (that bound, 32, is the old look's, kLegacyNeonMaxColour): a colour past the full colour is strength 1 with the hue it was read with, so the
-// pulse's top is a flat full strength (the look the owner approved) and no hue is bent by it.
+// The red neon fixture uses (37.7179, 0.0219, 0.0125) at the night pulse peak (pulse 1.000, fade 0.1998), and (23.5737, 0.0137, 0.0078)
+// by day (fade 0.1249). The red channel exceeds kNeonFullColour (32) near the peak of the night pulse.
+// The tuned path clamps strength and preserves hue when the strongest channel exceeds kNeonFullColour, producing a
+// flat peak for the night pulse.
 void RealColourChecks() {
   float hue[3], strength = -1.0f;
   const float night[3] = {37.7179f, 0.0219f, 0.0125f};
@@ -1480,11 +1480,11 @@ void RealColourChecks() {
   }
 }
 
-// V23: the cameras of ports\scripts\scenes\v1122-neon-reach.scene against the planes' want (M2). The player has no neon; three AI cars with a red underglow stand at +8, +16 and +29 m (n1 to n3). The tour's camera
-// A is on the player's roof looking back along the street (the cars are behind it), camera B the chase camera (the cars are ahead): the log of integ3-v-neonreach-dx says `on` 22 ms after the cut to B and `off`
-// a hold after the cut to A. The probe says no for the two far cars from A and yes for every car from B at every tier. NOT pinned: n1, 8.5 m behind the roof camera. The scissor's box test is
-// conservative (a light whose box has a corner in front of the camera takes the whole picture: the 5 to 6 m sphere 8.5 m behind has such corners), so the probe alone would still ask for the planes for
-// n1; in the run the game itself stores the enable byte 0 for a car that is not in view (no `[neon-light]` line before the cut to B), so no lit car was in the table during A.
+// Test whether the G-buffer planes are requested with three AI cars whose neon is lit, at +8, +16 and +29 m. The player has no neon. The camera
+// on the roof looks away from the cars while the chase camera looks toward them.
+// The coverage probe excludes the two far cars at the roof camera and includes all three at the chase camera.
+// The nearest car at the roof camera is excluded from this assertion because the conservative box test can still request the planes for
+// it when one corner lies in front of the camera.
 void SceneReachChecks() {
   const auto unit = [](double v[3]) {
     const double n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);

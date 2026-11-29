@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the frame's rows and what a hit's light is made of (CITY-RT M2 package H4; the C++ twin is src/gpu/rt_hit_frame.h). First half of rt_hit_common.hlsli.
+// MCLA GPU renderer -- the frame's rows and what a hit's light is made of (the C++ twin is src/gpu/rt_hit_frame.h). First half of rt_hit_common.hlsli.
 //
 // The frame's rows (the sun's direction and colour, the ambient, the environment map's slots, the night factor, the world's axes, the game's sun cascades' places), RtHitFrame and its loader,
 // the unpacking of a packed colour, the hemisphere term and the ambient light of a hit. The reading of textures, the environment map, the cascades and the sun's ray are the second half,
@@ -54,7 +54,7 @@ struct RtHitFrame
     float3 axisX;      // the world's axes in view space
     float3 axisY;
     float3 axisZ;
-    float detail;      // RT-HIT-SHADING-5: the car's hit detail (row 5's w; 0: the shading as it was); the city's shading ignores it
+    float detail;      // The car's hit detail (row 5's w; 0: the shading as it was); the city's shading ignores it
 };
 
 RtHitFrame RtHitLoadFrame()

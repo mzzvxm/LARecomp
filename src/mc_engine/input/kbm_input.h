@@ -5,7 +5,7 @@
 //  KeyLatch        the keys and the mouse as one table of 256 ids, fed by WINDOW EVENTS (key down / key up, mouse button, wheel) on the UI
 //                  thread and read once per input poll on the game thread. Nothing is polled from the OS: no GetAsyncKeyState, no focus
 //                  call, so it works the same on Windows, Linux and the Steam Deck. A key that goes down and up again between two polls
-//                  is not lost: it is held for exactly one poll (the "pressed since the last poll" latch). Idea of the audit INPUT-EVENTS-AUDIT.md item 2.
+// is held for exactly one poll (the pressed-since-last-poll latch).
 //  mouse keys      the five mouse buttons and the two wheel directions as keys with scancodes of their own, so the game's own Options >
 //                  Controller > Customize can bind them and kb_ui_* / kb_drive_* can name them (LMB, RMB, MMB, MB4, MB5, WheelUp, WheelDown).
 //
@@ -35,7 +35,7 @@ struct MouseKey {
     uint8_t scancode;     // the scancode the game's key table gets for it
 };
 
-// The scancodes: the game's table byte_82825050 uses none of 0x80..0x86 (KBM-P0 P0d: free codes 67-9C 9E-B4 ...), and the four back
+// The game's scancode table byte_82825050 does not use 0x80 through 0x86. The four back
 // paddles (0x7B-0x7E) and the camera jump (0x7F) are right below them (keyboard_native.cpp).
 constexpr MouseKey kMouseKeys[] = {
     {"LMB", 0x01, 0x80},
@@ -63,11 +63,11 @@ inline const MouseKey* FindMouseKeyByScancode(uint8_t scancode) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
-// The menu's buttons as keys of their own, for the mouse in the menus (menu_mouse.cpp, KBM-DESIGN.md phase P6): a click is ACCEPT, the right button BACK, the wheel and the hover's
+// The menu buttons are separate keys (menu_mouse.cpp). A click is ACCEPT, the right mouse button is BACK, and the wheel and hover's
 // walk the arrows. The game's menu mapper (keyboard_native.cpp EnsureNavKeys) gets one entry per button pointing at the SAME output the pad's button writes, so what the pointer
 // does is exactly what the button does (its sound, its transition, the form's own handler), and the keys of kb_ui_* are not involved: a click on empty space is no key. No keyboard
 // produces these ids: 0x97..0x9C are Windows virtual-key numbers that nothing uses (0x88..0x8F are the gamepad navigation keys, 0x96 and 0xA0 the neighbours); the scancodes
-// 0x87..0x8C follow the mouse keys' and are free in the game's table too (KBM-P0 P0d).
+// 0x87..0x8C follow the mouse keys' and are free in the game's table too.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 enum class MenuKey : uint8_t { Accept = 0, Back, Up, Down, Left, Right };
 constexpr int kMenuKeyCount = 6;

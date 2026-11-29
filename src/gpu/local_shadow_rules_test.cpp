@@ -982,7 +982,7 @@ void CheckKeyPadding() {
 }
 
 // ---------------------------------------------------------------------------
-// a car between a lamp and the road (the owner's picture of 2026-11-20: four thin stripes behind a car that should shadow its whole width)
+// A car between a lamp and the road must cast a body shadow across its full width.
 // ---------------------------------------------------------------------------
 
 struct P2 {
@@ -1260,11 +1260,11 @@ void CheckVehicleCensus() {
 }
 
 // ---------------------------------------------------------------------------
-// the levels: views, sizes, memory (owner, 2026-11-20: the levels differ by how many cars are shadowed, not only by how sharp)
+// the levels: views, sizes, memory (the levels differ by how many cars are shadowed, not only by how sharp)
 // ---------------------------------------------------------------------------
 
 void CheckLevels() {
-  // THE TWO LEVEL SHAPE (the default, owner 2026-11-20): both levels have a view for every lamp of every car they shadow.
+  // THE TWO LEVEL SHAPE (the default): both levels have a view for every lamp of every car they shadow.
   const ls::LevelTable two(ls::kTwoLevels);
   const ls::LevelTable three(ls::kThreeLevels);
   Check(ls::MaxCars(ls::Level::kHigh, two) == 2 && ls::MaxCars(ls::Level::kUltra, two) == 3 && ls::MaxCars(ls::Level::kOff, two) == 0, "two level shape: two cars on high, three on ultra");
@@ -1521,7 +1521,7 @@ void CheckPicking() {
         "nearer and on the screen is more important");
 }
 
-// The views of cars at the edge of the frame (HL-EDGE-FADE, owner 2026-11-20: a traffic car's headlights fade near the frame's edge). A car is ranked for a view by how much of
+// Cars near the edge of the frame are ranked for a shadow view based on how much of
 // its BEAM is in the picture (light_influence.h), not by whether its LAMP is on the screen: the first version ranked a car off the screen at 0.35 and so gave the view to a car
 // whose beam points out of the picture rather than to one at the edge whose beam crosses it.
 void CheckPickingReach() {
@@ -1624,8 +1624,8 @@ void CheckPickingReach() {
   }
 }
 
-// HL-EDGE-FADE and HL-THREE-LEVELS together (feat/hl-combined): the edge rule decides WHICH cars are shadowed (a car at the edge of the frame whose beam crosses the picture is worth what
-// a car in the middle at its distance is), the level table decides HOW MANY views each of them has (medium one each, high the player's two lamps, ultra every car's two lamps).
+// The edge rule ranks cars by their projected contribution. The level determines how many cars can get a view.
+// Medium gives one view per car, high gives two to the player's car, and ultra gives two to each shadowed car.
 void CheckEdgeRuleWithLevels() {
   namespace li = mcla::gpu::light_influence;
   const ls::LevelTable three(ls::kThreeLevels);
@@ -1781,7 +1781,7 @@ void CheckPickingHysteresis() {
 }
 
 // ---------------------------------------------------------------------------
-// the views of a car: one for each headlamp (HL-PER-LAMP, owner 2026-11-20)
+// the views of a car: one for each headlamp
 // ---------------------------------------------------------------------------
 
 // A car's light (the middle of its two headlamps, the right one `half` metres at +x) facing +z, a cone of `outer_degrees`.
@@ -2128,7 +2128,7 @@ Commands SimulateCasterOuter(const std::vector<SimDraw>& draws, int views) {
   return c;
 }
 
-// A POST OUTSIDE THE BEAM CASTS NO VISIBLE SHADOW (HL-SHADOW-QUALITY-2, 2026-11-21: "the pole casts no headlight shadow 5 m from the lamps in the old build or the new, 10 and 20 m do").
+// A post outside the beam casts no visible headlight shadow.
 // It is no bug of the lookup or of the replay: at the q5 place of hl-shadow-quality-street.scene the lamp pole stands 45 degrees off the lamps' axis, outside the beam (38 degrees) and
 // outside the shadow view (34 degrees + 2), and the shadow of a thin post lies on the ray from the lamp through it, at the post's own angle all along: every receiver of that shadow
 // is outside the beam too, so there is nothing for it to darken. The scene's notes took the pole to be 2.1 m beside the car's axis and 5 m from the lamps (24 degrees: the atlas
@@ -2330,7 +2330,7 @@ int main() {
   Check(!ls::ReplayViewMatches(true, true, true, true) && !ls::ReplayViewMatches(false, true, true, true),
         "a mixed list cannot be replayed into either view");
   CheckViewSchedule();
-  // LU-3: the whole suite runs twice, once with the unified picker (light_pick.h, the default) and once with the legacy code of ViewPicker (mcla_gpu_light_pick = legacy).
+  // The whole suite runs twice, once with the unified picker (light_pick.h, the default) and once with the legacy code of ViewPicker (mcla_gpu_light_pick = legacy).
   for (const mcla::gpu::light_pick::PickMode mode : {mcla::gpu::light_pick::PickMode::kUnified, mcla::gpu::light_pick::PickMode::kLegacy}) {
     mcla::gpu::light_pick::DefaultMode() = mode;
     std::printf("-- the view picks through the %s picker\n", std::string(mcla::gpu::light_pick::ModeName(mode)).c_str());

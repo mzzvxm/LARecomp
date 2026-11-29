@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- which city textures are resident, and what a graphics class keeps of them (CITY-RT M2 package H2)
+// LARecomp city pack -- which city textures are resident, and what a graphics class keeps of them
 // ===========================================================================
 // The texture file holds every picture at full detail (texture_set.h). What a class makes RESIDENT on the GPU is decided here, without any GPU in sight (the renderer's loader,
 // gpu/city_texture_set.h, does what this says: it reads, creates, uploads and publishes the rows):

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the merge of the static lamp table with the running game's lights (CITY-RT M3 G2b; lamp_table.h says why there are two lists)
+// LARecomp city pack -- the merge of the static lamp table with the running game's lights (lamp_table.h says why there are two lists)
 // ===========================================================================
 // THE INPUT. The running game keeps its lights in the lighting manager's packed object (the Director's ReadRuntimeLights reads it with the game's own unpacker, sub_822F1B08):
 //   the +8 list   lights.xlm's own lights again, packed: the SAME 15,174 in the same order, but the packing costs precision. A position is a 16 bit step of the grid's extent

@@ -1,4 +1,4 @@
-// Check of the ray traced car occlusion's and sun ray's noise (hlsl/car_rt_ao_noise.hlsli, car_rt_ao_cs.hlsl, ao.cpp's noise code for it; NOISE-AUDIT, perf\NOISE-AUDIT.md). A program of its own: no renderer,
+// Check of the ray traced car occlusion's and sun ray's noise (hlsl/car_rt_ao_noise.hlsli, car_rt_ao_cs.hlsl, ao.cpp's noise code for it). A program of its own: no renderer,
 // no ReXGlue, no GPU.
 //
 //   cmake --build <dir> --target larecomp_car_rt_ao_noise_test, then run src/gpu/larecomp_car_rt_ao_noise_test [<src/gpu dir>] [--print] (a few seconds).

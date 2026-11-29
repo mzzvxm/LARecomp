@@ -1,5 +1,5 @@
-// Check of AMD FSR Ray Regeneration's guide conversion (ray_regen_guides_rules.h, hlsl/ray_regen_common.hlsli, hlsl/ray_regen_ssr_cs.hlsl, ray_regen_guides.h / ray_regen_guides.cpp, perf/RAY-REGEN.md,
-// packages RG-2 and RG-3). A program of its own: no renderer, no Windows, no GPU, no AMD runtime; exits 0 when every check holds.
+// Tests the CPU and HLSL guide conversion and host wiring for AMD FSR Ray Regeneration.
+// The test needs no renderer, Windows, GPU or AMD runtime. It exits 0 when all checks pass.
 //
 //   cmake --build <build dir> --target larecomp_ray_regen_guides_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_ray_regen_guides_test [<src/gpu dir>]    (the folder defaults to the one this file is in)
@@ -392,7 +392,7 @@ void CheckCamera() {
   }
   Check(Near(clip[3], 10.0, 1e-3) && clip[3] > 0, "the projection gives clip w +10 for that point (in front)");
   Check(Near(clip[0] / clip[3], 1.5 / (10.0 * 0.85), 1e-4) && Near(clip[1] / clip[3], 0.8 / (10.0 * 0.48), 1e-4), "the projection puts it where the lens says (x over the tangent, y over the tangent)");
-  // the rules' signed depth of the point's NDC depth is the view z (RG-1's convention test, seen from this camera)
+  // Converting NDC depth gives the point's signed view-space z for this camera.
   const double p[4][4] = {{1.0 / 0.85, 0, 0, 0}, {0, 1.0 / 0.48, 0, 0}, {0, 0, in.lin[0], in.lin[1]}, {0, 0, in.lin[2], in.lin[3]}};
   Check(clip[2] / clip[3] > 0.0 && clip[2] / clip[3] < 1.0, "its depth is inside 0..1 (0 at the near plane)");
   Check(Near(rg::ViewZOfDepth(clip[2] / clip[3], p), -10.0, 1e-3), "the rules' view z of that point's depth is -10 (the game's convention)");

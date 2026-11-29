@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_gfx_preset_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_gfx_preset_test
 //
-// The expected values are written out here again on purpose, from the sources that decided them (the old `auto` tables, perf\LEGACY-GFX-AUDIT.md and the owner's calls on its grey cases):
+// The test spells out the expected preset values independently of the production tables.
 // a cell changed in gfx_preset.h alone fails the check, and changing one on purpose means changing it here too. tools\check_gfx_presets.py is the other half: it reads the pause menu's
 // pages and the settings' own lists.
 
@@ -173,8 +173,8 @@ struct Want {
   const char* cvar;
   const char* vanilla;
 };
-// perf\LEGACY-GFX-AUDIT.md, with the owner's calls on its grey cases (anisotropy: the game's own; anti-aliasing: the original's 2x MSAA; LOD, draw distance and street density: stock; the
-// shadow detail: the game's own atlas); every new effect off.
+// Vanilla keeps the game's anisotropy, 2x MSAA, LOD, draw distance and street density, and
+// the game's shadow atlas. New effects start off.
 const Want kVanilla[] = {
     {"mcla_gpu_anisotropy", "game"},
     {"disable_dof", "false"},                   // the game has depth of field
@@ -239,7 +239,7 @@ struct EnhancedValues {
   const char* enhanced_rt;
 };
 constexpr EnhancedValues kEnhanced[] = {
-    {"mcla_gpu_anisotropy", "16", "16"},  // owner 11-27: 16x on both ENHANCED presets
+    {"mcla_gpu_anisotropy", "16", "16"},  // 16x on both ENHANCED presets
     {"disable_dof", "true", "true"},
     {"disable_motion_blur", "false", "false"},
     {"perf_no_shadows", "false", "false"},

@@ -5,11 +5,11 @@
 //   <build dir>/src/gpu/larecomp_uma_budget_test
 //
 // The inputs are what the real adapters list: a Steam Deck's RADV (the two fake heaps of Mesa's
-// radv_physical_device.c, with the budget formula of radv_get_memory_budget_properties), the 2-CU iGPU
-// of the test PC on Windows (Vulkan heaps and D3D12's LOCAL segment, both from the logs of
-// ports\run\vk6-rad-*), a discrete RTX card, and the corners (a driver that lists only the carve-out,
-// a small RAM, an unknown RAM, heaps that report no budget). The old rule is written out here again
-// (LegacyBiggest) so that "a discrete card is unchanged" is a comparison and not a promise.
+// radv_physical_device.c and its budget formula), a 2-CU Windows iGPU (Vulkan heaps and the D3D12 LOCAL segment),
+// and a discrete RTX card. Edge cases include drivers that report only the carve-out, small or unknown RAM,
+// and heaps with no reported budget.
+// LegacyBiggest checks that the discrete-card case keeps its previous result.
+//
 
 #include <cstdint>
 #include <cstdio>
@@ -203,7 +203,7 @@ void CheckCarveOutOnly() {
 }
 
 void CheckIgpu() {
-  // The test PC's 2-CU iGPU, Vulkan on Windows (ports\run\vk6-rad-vulkan-A1 and G1-VK-IGPU.md): heap 0
+  // The test PC's 2-CU iGPU, Vulkan on Windows: heap 0
   // 5.27 GiB host-only, heap 1 10.54 GiB device-local with a budget of 10251 MiB and 768 MiB in use. The
   // host heap's own budget was not logged: 5200 MiB is a stand-in [M].
   Heap vk[2] = {H(5396, 5200, 0, false, true), H(10791, 10251, 768, true, true)};
@@ -214,7 +214,7 @@ void CheckIgpu() {
   Check(!r.capped && !r.floored, "igpu vulkan: inside the cap (23895 MiB of 31860 MiB RAM)");
   CheckNum(RamCap(kRam32), M(23895), "the cap of the test PC's RAM");
 
-  // The same adapter on D3D12: LOCAL budget 15648 MiB (ports\run\vk6-rad-d3d12-A1), 639 MiB in use. One
+  // The same adapter on D3D12: LOCAL budget 15648 MiB, 639 MiB in use. One
   // pool: unchanged.
   const Result d = Segment(M(639), M(15648), kRam32);
   CheckNum(d.budget, M(15648), "igpu d3d12: LOCAL budget unchanged");

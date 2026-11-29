@@ -51,10 +51,10 @@
 // what it listed and why with Note: Start writes one log line with the count and the words of every
 // note. A pass whose setting is switched on later lists its pipelines with AddLive, which makes them
 // on a worker thread of their own while the game runs; the owner draws without the pass until Ready
-// says every pipeline is made (a frame never waits for a compile), as perf/boot-lazy-pipelines does
-// for the anti-aliasing and FSR1 pipelines with its BackgroundBuild. Acquire still serves what is
-// made, takes nothing from a pipeline that is being made, and a pipeline the render thread has to
-// make itself (listed but not begun, or not listed) is logged as it happens.
+// says every pipeline is ready. Acquire still serves what is
+// ready immediately. If the render thread makes a pipeline itself,
+// whether the pipeline was queued or unlisted,
+// the compile is logged.
 //
 // Threading: Add, Note, Start and Stop on the lifecycle thread (Stop also from the
 // owners' Shutdown, after the render thread has stopped); Acquire, AddLive and Ready on the render

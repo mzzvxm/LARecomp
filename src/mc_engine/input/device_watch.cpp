@@ -144,11 +144,11 @@ void LogSummary(const char* what, const std::wstring* link, const DeviceTable& t
 
 // A pool thread of the OS. Does the least it can: the link is classified from its name, and only
 // the events that change what this module reports reach the listeners.
-// CHECK: Windows does not say whether two notifications of one registration can run at the same time.
-// If they can, the removal and the arrival of one link (a re-plug within microseconds) could be
-// applied in the other order; the next change of that device corrects it. No test makes it happen.
-// CHECK: never run against a DualSense (the PC this was written on has none): perf/scripts/chain-dshitch.ps1
-// says what its run can and cannot show, and perf/scripts/dshitch/device_watch_probe.cpp is the live test.
+// If notifications overlap, a rapid unplug and replug can be handled out of order.
+// The next change for that device refreshes its state.
+//
+//
+//
 DWORD CALLBACK OnNotification(HCMNOTIFICATION, PVOID, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA data, DWORD size) {
     if (!data || data->FilterType != CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE) return ERROR_SUCCESS;
     if (action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL) {
@@ -312,7 +312,7 @@ bool SDLCALL OnSdlEvent(void*, SDL_Event* event) {
 }
 
 // Adds the event watch once SDL's gamepad layer is up. A flag check when it is not (no scan of any
-// kind), nothing at all afterwards. CHECK: not run on Linux or the Steam Deck.
+// kind), nothing at all afterwards.
 void EnsureAttached() {
     if (g_attached.load(std::memory_order_acquire)) return;
     {

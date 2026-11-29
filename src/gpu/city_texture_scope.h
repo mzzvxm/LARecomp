@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- which of the city's textures a consumer of the hit data reads (CITY-RT M2 H2 / M1c)
+// MCLA GPU renderer -- which of the city's textures a consumer of the hit data reads
 // ===========================================================================
 // The city texture set (city_texture_set.h) keeps resident what the streaming ring's sectors can show. What that is depends on who reads it:
 //

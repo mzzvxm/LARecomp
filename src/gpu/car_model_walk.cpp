@@ -295,7 +295,7 @@ void Walker::StartFrame(uint64_t guest_frame, bool collecting) {
   production_walked_ = false;
   fresh_ = false;
   walked_cars_.clear();
-  parked_on_ = larecomp::settings::mcla_gpu_car_rt_cars_parked.Get();  // RT-PARKED-CARS: live, read once a frame
+  parked_on_ = larecomp::settings::mcla_gpu_car_rt_cars_parked.Get();  // parked-car ray tracing: live, read once a frame
   // The parts' pose is calibrated against the draws every kCalibrateEveryFrames and until it is decided; the wheels' and the traffic's hypotheses, which only some frames can
   // test (a drawn traffic car, a wheel draw), are tried every few frames until they are decided (the reading of the poses costs the render thread a little).
   const bool wheels_undecided = production_frame_ && production_now_.wheels && !(wheel_calibration_.decided(false) && wheel_calibration_.decided(true));
@@ -896,7 +896,7 @@ void Walker::RunProduction(const double* selection_eye) {
 // of the player. The model's one drawable is walked at the reflection's lod (the game's own lod where the main view shows the car: its draws are then the same geometry),
 // cached per item; the pose data (the root and the bones of the item's block, the car's render-copy matrix) is read here, in the draw's call, in the frames that place the car or
 // calibrate; a car the main view does not show is placed by the traffic calibration's hypothesis once one fits the draws of the traffic cars the camera sees.
-// RT-PARKED-CARS: a car the main view shows that no draw claims (a parked car writes no vehicle stencil ID, so the draw path never takes it: car_model_rt_rules.h UnclaimedTracker) is
+// parked-car ray tracing: a car the main view shows that no draw claims (a parked car writes no vehicle stencil ID, so the draw path never takes it: car_model_rt_rules.h UnclaimedTracker) is
 // walked, posed and placed like a hidden one, and the pose and the parts are read for the NEAREST cars only (TrafficPartsCap: a street has dozens of parked cars).
 void Walker::AddTraffic(const GuestReader& mem, const Production& prod, const double origin[3], double scan, uint32_t min_indices, uint32_t per_car) {
   cw::AmbientScan list;
@@ -949,7 +949,7 @@ void Walker::AddTraffic(const GuestReader& mem, const Production& prod, const do
     car.distance = Distance(car.position, origin);
     car.visible = info.Visible();
     traffic_scan_.visible += car.visible ? 1u : 0u;
-    // RT-PARKED-CARS: shown by the main view and no draw claimed it in the last frames (a parked car): the walk's, as a hidden car is
+    // A parked car shown by the main view is still eligible for the walk if no draw has recently claimed it.
     car.unclaimed = parked_on_ && car.visible && claims_.Unclaimed(item);
     traffic_scan_.unclaimed += car.unclaimed ? 1u : 0u;
     const bool draw_path = crt::LeftToDrawPath(car.visible, car.unclaimed);
@@ -1069,7 +1069,7 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
   for (uint32_t u = 0; u < usable.size(); ++u) {
     WalkedCar& car = walked_cars_[index_of[u]];
     car.drawn = assigned.drawn[u] != 0;
-    // RT-PARKED-CARS: a traffic car the main view shows is the draw path's also when the draw path keeps a car at its place: the draws of a moving car beside a parked one of the same
+    // parked-car ray tracing: a traffic car the main view shows is the draw path's also when the draw path keeps a car at its place: the draws of a moving car beside a parked one of the same
     // model name the same buffers, which AssignDraws cannot tell apart where the draws have no model-to-world, and then gives them to neither.
     if (car.traffic && car.visible) {
       const bool claimed = crt::ClaimedThisFrame(car.drawn, draw_path, car.position);

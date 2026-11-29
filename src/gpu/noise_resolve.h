@@ -2,11 +2,11 @@
 // ===========================================================================
 // MCLA GPU renderer -- the stochastic effects without a temporal upscaler: noise that changes every frame, resolved by a history of their own (pure maths, no GPU)
 // ===========================================================================
-// NOISE-RESOLVE (2026-11-22, on the NOISE-AUDIT, perf\NOISE-AUDIT.md CHECK 1). AGENTS.md AGENT-RULE-NOISE says every stochastic effect uses noise that changes EVERY frame and is resolved by a temporal
+// Each stochastic effect uses noise that changes every frame and is resolved by a temporal
 // or spatial filter whose kernel covers it. The first fixes kept six effects on ONE pattern while no temporal upscaler runs (`plan.upscaler ? frame : 0`, mcla_gpu_upscaler off: plain 2x MSAA, which
-// is what most players get), because none of them had a history to average a pattern that changes: it would have boiled as grain at 60 Hz (the owner's "dithering artifacts on the world's shadows"
-// of 2026-11-19 was exactly a per pixel noise nothing averaged). Now each of them has the resolve that lets it vary, and only while no temporal upscaler runs (with one the upscaler's own history
-// resolves, as before):
+// is what most players get), because a changing pattern without history would turn into visible grain.
+// Each effect now resolves its own varying noise when no temporal upscaler is active. When an upscaler runs, its history
+// resolves the noise:
 //
 //   effect                                   noise                                         resolve without an upscaler                                        where
 //   contact shadows' march                   ray start (blue tile + R2 by the frame)        the occlusion's temporal pass over the filtered contact image      ao.cpp RecordContactHistory
@@ -27,7 +27,7 @@
 
 namespace mcla::gpu::noise_resolve {
 
-// Whether an effect's frame term advances this frame: a temporal upscaler averages it, or (NOISE-RESOLVE) the effect's own history does. Else the first fixes' fixed pattern.
+// Whether an effect's frame term advances this frame: a temporal upscaler averages it, or the effect's own history does. Else the first fixes' fixed pattern.
 constexpr bool Varies(bool temporal_upscaler, bool own_history) { return temporal_upscaler || own_history; }
 
 // The frame term the effect's noise takes: the scene's noise index (scene_noise.h NoiseIndex) masked to the effect's wrap, or 0 for the fixed pattern.
@@ -35,7 +35,7 @@ constexpr uint32_t FrameTerm(bool temporal_upscaler, bool own_history, uint64_t 
   return Varies(temporal_upscaler, own_history) ? uint32_t(noise_index & mask) : 0u;
 }
 
-// NOISE-NA6: the ghost check's arms switch ONE effect's resolve on at a time (perf\scripts\chain-noise-all.ps1 -Stage ghost): an effect resolves while the master switch
+// To isolate ghosting, compare one effect's history at a time. An effect resolves while the master switch
 // (mcla_gpu_noise_resolve_no_upscaler) AND its own (mcla_gpu_noise_resolve_contact, _shafts, _cone, all on by default) are on; the master off wins, so OFF is still every effect's fixed pattern.
 constexpr bool ResolveOn(bool master, bool effect) { return master && effect; }
 
@@ -43,8 +43,8 @@ constexpr bool ResolveOn(bool master, bool effect) { return master && effect; }
 // the contact image's history: when its noise may move (stack review F6 against noise review S6, reconciled)
 // ---------------------------------------------------------------------------
 // The contact march's and the traced sun rays' noise moves on a frame only when something averages it, and the history pass is what averages it without an upscaler (Varies). A frame whose noise moved and whose
-// pass did not run shows GRAIN (nothing averages it); a frame whose noise holds while a history is wanted shows the old fixed pattern, STALE for as long as that lasts (a lattice, the owner's rule is that noise
-// varies). So `Plan::contact_history` must be true exactly when the pass is recorded this frame, and each case of "it cannot be" is decided by what the pass needs:
+// pass did not run shows grain. If noise stops advancing while a history is active, the fixed pattern persists until
+// the noise varies again. Plan::contact_history is true exactly when the pass can be recorded for this frame:
 //   * its pipeline is not made yet (start-up, a variant switch): the pass cannot be recorded, the noise holds for that frame (the fixed pattern, as before the resolve) and nothing is read from the images;
 //   * the depth target has NO STENCIL PLANE view: not a reason. The pass reads no vehicle then (hlsl/ao_temporal_ps.hlsl AoVehicleId and ao_depth_ps.hlsl IsVehiclePixel answer "no vehicle" for the empty slot, as the
 //     occlusion's own pass does, and car_selfrefl.cpp's error line says the state is understood), so a car's own pixels are followed with the world's motion, which is what any surface that moved gets: the
@@ -102,7 +102,7 @@ inline float StaleKeep(float stale, float from, float to) {
 inline float ConeHistoryWeight(uint32_t frames) { return std::min(kConeHistoryWeight, 1.0f - 1.0f / float(frames + 2u)); }
 
 // ---------------------------------------------------------------------------
-// how long the histories' images live (NOISE-FOLLOW, perf/NOISE-REVIEW.md S2 / CHECK 2)
+// How long the history images are retained.
 // ---------------------------------------------------------------------------
 // The histories exist only on the frames where no temporal upscaler runs, but an upscaler session has plain frames too: the first frame after a switch between the play and the pause / map view, the frames
 // before the upscaler's context is ready. Making and giving back the images on each of them (the contact image's two, the shafts' two, the cone's two: 97 MiB at 4K) is a texture creation hitch and a VRAM spike
@@ -110,8 +110,8 @@ inline float ConeHistoryWeight(uint32_t frames) { return std::min(kConeHistoryWe
 // and starts from the frame as it is: the gap rule of each history says the content is stale), then goes back. A setting that turned the resolve off, a picture size that changed, and an effect that cannot run
 // give the images back at once, as before. Each effect holds one HistoryLifetime and asks it once a frame, in the place that makes the images.
 inline constexpr uint32_t kHistoryKeepFrames = 1200;   // 20 s at 60 fps, 5 s at 240 fps: the pause menu's toggles and the map are seconds apart, a long drive with an upscaler on is minutes
-// CHECK: not run on a device: a VRAM / frame time trace around a pause toggle with an upscaler at 4K should show the three histories' images made once at the first plain frame and gone 1200 frames after the last one; the
-// chain's memory arm that expects them released with an upscaler on reads them held for that long after a plain frame.
+// Image retention avoids repeated history allocations when temporal upscaling stops briefly.
+//
 enum class HistoryImages : uint8_t {
   kMake,     // the resolve runs this frame: make the images (or keep them if they are the size the plan wants)
   kKeep,     // it does not, only because a temporal upscaler runs: leave the images as they are

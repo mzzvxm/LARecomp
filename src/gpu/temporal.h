@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the groundwork of the temporal upscalers (F4 step 1a)
+// MCLA GPU renderer -- temporal upscaling and its frame inputs
 // ===========================================================================
-// feature-parity/F4-DESIGN.md sections 0, 2, 3 and 6.1, as the census of the real game corrected
-// them (feature-parity/CENSUS-FINDINGS.md section 3). One component, owned by the Renderer and
-// called by the Scene, for the frames that have a 3D scene. At ratio 1 (the scene is drawn at the
-// size it is shown at) it does:
+// The Renderer owns this component. Scene calls it on frames with a 3D view.
+//
+// At scale ratio 1, the scene is drawn at the size at which it is shown.
+// The component handles:
 //
 //   Jitter.   A Halton(2,3) sub-pixel offset is added to SharedConstants::pos_offset, on the copy
 //             of the shared constants a draw is about to upload (the memo keeps the unjittered
@@ -95,7 +95,7 @@
 // before the anchor, and those reads: a run with the stand-in set and no read served means the
 // reads name a product it does not cover.
 //
-// Step 3 (F4-DESIGN.md 4, stage U3) draws the scene smaller than the output: with an upscaler in a
+// The upscaler renders the scene below the output resolution. With an upscaler in a
 // mode below 100% the main view's colour and depth are made at a scale of their own (edram.h
 // SceneScale: the images of the screen's over the mode's ratio, render_scale.h ChooseSceneScale).
 // The render size is that scale over the guest's size, the output size the anchor's (an image of
@@ -208,7 +208,7 @@ class TextureCache;
 
 class TemporalSystem {
  public:
-  // Phases of the sequence at ratio 1: 8 x ratio^2, rounded up (F4-DESIGN.md 3); at another
+  // Phases of the sequence at ratio 1: 8 x ratio^2, rounded up; at another
   // ratio the runtime's own count (FFX's query for the sizes) or that formula (JitterPhases).
   static constexpr uint32_t kPhasesAtRatio1 = upscaler_math::kPhasesAtRatio1;
   static constexpr uint32_t kMaxPhases = upscaler_math::kMaxPhases;
@@ -274,7 +274,7 @@ class TemporalSystem {
     const EdramKey* depth = nullptr;              // null: no depth target
   };
 
-  // The textures the anchor draw binds: what the motion vector pass reads (F4-DESIGN.md 2.3), as
+  // The textures the anchor draw binds: what the motion vector pass reads, as
   // the draw's own fetch constants and the table the shaders index (SharedConstants::texture_2d,
   // the bindless slot and the gamma bit).
   struct AnchorTextures {
@@ -294,7 +294,7 @@ class TemporalSystem {
     // view, +y down (zero when not armed). The projection of the vertex shader epilogue shifts
     // the image by +x to the right and +y down by that much.
     bool armed = false;
-    // RR-4: what the frame boundary knows of whether Ray Reconstruction takes this frame (RawModes adds the view); all false with the plan not RR.
+    // What the frame boundary knows of whether Ray Reconstruction takes this frame (RawModes adds the view); all false with the plan not RR.
     rr::RawFrame raw;
     bool raw_counted = false;   // RawModes counted this frame's answer already (the census)
     bool raw_any = false;       // some effect was told to run raw in this frame
@@ -331,7 +331,7 @@ class TemporalSystem {
     float frame_time_ms = 1000.0f / 60.0f;  // between this anchor and the one before, 1 to 100
     uint32_t guest_size[2] = {};   // c62: the frame in guest pixels
     uint32_t render_size[2] = {};  // the main view in host pixels (guest size at the scene's scale)
-    // What the upscaler makes (F4-DESIGN.md 4): the anchor draws into an image of the screen, whose
+    // What the upscaler makes: the anchor draws into an image of the screen, whose
     // scale is the output's however much smaller the scene was drawn.
     Scale output_scale = Scale::None();
     uint32_t output_size[2] = {};  // the guest size at output_scale
@@ -435,7 +435,7 @@ class TemporalSystem {
   // D8: whether FXAA and SMAA are held off this frame (an upscaler is chosen and can run). Logs
   // once per change when `aa_asked` (mcla_gpu_aa is not off).
   bool HoldsAaOff(bool aa_asked);
-  // DLSS Ray Reconstruction (dlss_rr_rules.h, perf/DLSS-RR.md, package RR-3). The guide pass (rr_guides.h) makes the frame's guide images and RecordRrGuides hands them over here right after it,
+  // DLSS Ray Reconstruction (dlss_rr_rules.h). The guide pass (rr_guides.h) makes the frame's guide images and RecordRrGuides hands them over here right after it,
   // with whether the frame's G-buffer planes allowed them (NoteRrGuides: the pass's guides() and ready()). Last frame's word is this frame's plan (UpdateDenoiserPlan); this frame's is the
   // dispatch's (ChooseRrDispatch). Render thread, before the upscale.
   //
@@ -453,11 +453,11 @@ class TemporalSystem {
   }
   // The plan this frame: whether Ray Reconstruction does the denoising and the upscale (and why not).
   const rr::Plan& DenoiserPlan() const { return rr_plan_; }
-  // RR-4: which effects run RAW this frame, because Ray Reconstruction takes the frame and is their denoiser (dlss_rr_rules.h RawModes: the plan says RR, its context is made, nothing failed, the frame is
+  // Which effects run RAW this frame, because Ray Reconstruction takes the frame and is their denoiser (dlss_rr_rules.h RawModes: the plan says RR, its context is made, nothing failed, the frame is
   // upscaled and the play view, and the effect's own debug switch is on). Asked by the effects at their trigger (Scene), after the frame's main view is known; with the plan not RR it says "not raw" for
   // every effect and nothing else happens (no log, no count). Logs the answer each time it changes once the plan has been RR. Render thread.
   rr::RawModes RawModes();
-  // RG-3, AMD FSR RAY REGENERATION (ray_regen_plan.h, perf/RAY-REGEN.md): the plan is made at the frame boundary beside DLSS Ray Reconstruction's (UpdateDenoiserPlan: the DENOISER row, the effects that are
+  // AMD FSR RAY REGENERATION (ray_regen_plan.h): the plan is made at the frame boundary beside DLSS Ray Reconstruction's (UpdateDenoiserPlan: the DENOISER row, the effects that are
   // on, the runtime, the video memory; the context is made while the plan is on and freed after rr::kContextHoldFrames), and the effects ask at their trigger which of them are Ray Regeneration's this
   // frame: the twin of RawModes() (the effect's own debug switch is the A/B; no upscaled frame is needed). With the plan not Ray Regeneration (every PC but a Radeon RX 9000 with the row on its value) it
   // says "not Ray Regeneration's" for every effect and nothing else happens. The frame's jitter, render pixels +y down, is what the effect's guide pass takes the jitter out with.
@@ -467,17 +467,17 @@ class TemporalSystem {
     out[1] = frame_.jitter[1];
   }
   const rayregen::Planner& RegenPlanner() const { return regen_; }
-  // RR-4: the effects' hit distance images of this frame (R16_FLOAT at the render size; null where an effect did not write one), handed over by Scene after the trigger's passes and read by the guide
+  // The effects' hit distance images of this frame (R16_FLOAT at the render size; null where an effect did not write one), handed over by Scene after the trigger's passes and read by the guide
   // pass at the anchor (rr_guides.h Inputs::hit): [0] the screen-space reflections', [1] the cars' ray traced reflections'. Forgotten at the next frame boundary.
   bool WantsRrHitImages() const;
   void NoteRrHit(const HostImage* ssr, const HostImage* car_refl) {
     rr_hit_[0] = ssr;
     rr_hit_[1] = car_refl;
   }
-  // CITY-RT G6: the bounce light's per-pixel pass's hit distance image of this frame (RG16F at the pass's own size, the distance in x; null where the pass did not run raw, or its switch leaves the hit distance
+  // the bounce light's per-pixel pass's hit distance image of this frame (RG16F at the pass's own size, the distance in x; null where the pass did not run raw, or its switch leaves the hit distance
   // out), handed over by Scene after the trigger's passes: the guide pass reads it as the LAST choice of its hit distance (rr_guides.h Inputs::bounce_hit). Forgotten at the next frame boundary.
   void NoteRrBounceHit(const HostImage* bounce) { rr_bounce_hit_ = bounce; }
-  // The guide pass (rr_guides.h, RR-2): made and owned by the Renderer, run by RecordUpscale right before the backend is given the frame, and asked at each frame boundary (UpdateDenoiserPlan) whether
+  // The guide pass (rr_guides.h): made and owned by the Renderer, run by RecordUpscale right before the backend is given the frame, and asked at each frame boundary (UpdateDenoiserPlan) whether
   // it is wanted. RecordRrGuides passes its guides() and ready() to NoteRrGuides. Null: no guide pass (a build or a Renderer without one).
   void SetRrGuidePass(RrGuides* pass) { rr_pass_ = pass; }
   // The composite marker: the UI starts.
@@ -539,12 +539,12 @@ class TemporalSystem {
     uint64_t post_stand_in_set = 0;        // frames the post chain was offered the previous output
     uint64_t post_on_previous = 0;         // ... of them, frames a read before the anchor got it
     uint64_t post_reads_served = 0;        // reads before the anchor the stand-in served
-    // Ray Reconstruction (RR-3): upscaled frames that were its own, the frames the plan wanted it for that Super Resolution took instead (by rr::DispatchWhy), and of the frames that were
+    // Ray Reconstruction: upscaled frames that were its own, the frames the plan wanted it for that Super Resolution took instead (by rr::DispatchWhy), and of the frames that were
     // asked to be RR's the ones the backend refused and gave to Super Resolution in the same call.
     uint64_t rr_frames = 0;
     uint64_t rr_sr_frames[size_t(rr::DispatchWhy::kCount)] = {};
     uint64_t rr_backend_fallbacks = 0;
-    // RR-4: frames an effect was asked to run raw (by effect: rr::RawEffect), and of the frames that were asked for any effect the ones that Super Resolution took after all (the guide pass's pipeline
+    // Frames an effect was asked to run raw (by effect: rr::RawEffect), and of the frames that were asked for any effect the ones that Super Resolution took after all (the guide pass's pipeline
     // was being made, the backend refused the guides or an evaluation failed: the noise of those frames is not cleaned).
     uint64_t rr_raw_frames[size_t(rr::RawEffect::kCount)] = {};
     uint64_t rr_raw_but_sr = 0;
@@ -694,7 +694,7 @@ class TemporalSystem {
   // The upscale's Ray Reconstruction guide pass (rr_guides.h): records it into `list` where it is wanted and the frame has what it reads. `kept` is the frame's kept depth and masks, `width` and
   // `height` the render size. Hands the guides (or their absence) to NoteRrGuides.
   void RecordRrGuides(plume::RenderCommandList* list, const TemporalMotion::Kept& kept, uint32_t width, uint32_t height);
-  // RR-3. At the frame boundary, with the Super Resolution request the frame asks for (`base`): asks the DLSS backend for the Ray Reconstruction companion context (the same sizes and mode) while
+  // At the frame boundary, with the Super Resolution request the frame asks for (`base`): asks the DLSS backend for the Ray Reconstruction companion context (the same sizes and mode) while
   // the plan wants it, keeps it, releases it after the hold, and logs when it is asked for, made and released.
   void ManageRrContext(const BackendRequest& base);
   void WarnOnRrMemoryPressure();
@@ -811,22 +811,22 @@ class TemporalSystem {
   BackendRequest request_;
   // Ray Reconstruction: this frame's plan, the guide images the frame's guide pass handed over (NoteRrGuides) and the plan last logged.
   rr::Plan rr_plan_;
-  rr::RawModes rr_raw_last_;               // RR-4: the raw answer last logged
-  rayregen::Planner regen_;                // RG-3: AMD FSR Ray Regeneration's plan, context and modes
+  rr::RawModes rr_raw_last_;               // The raw answer last logged
+  rayregen::Planner regen_;                // AMD FSR Ray Regeneration's plan, context and modes
   bool rr_raw_logged_ = false;
-  const HostImage* rr_hit_[2] = {nullptr, nullptr};   // RR-4: this frame's hit distance images (NoteRrHit)
-  const HostImage* rr_bounce_hit_ = nullptr;          // CITY-RT G6: the bounce light's hit distance image of this frame (NoteRrBounceHit)
+  const HostImage* rr_hit_[2] = {nullptr, nullptr};   // This frame's hit distance images (NoteRrHit)
+  const HostImage* rr_bounce_hit_ = nullptr;          // This frame's bounce light hit distance image (NoteRrBounceHit)
   RrGuides* rr_pass_ = nullptr;  // the guide pass (SetRrGuidePass)
   TemporalGuides rr_guides_;
   bool rr_guides_ready_ = false;
   bool rr_plan_logged_ = false;
   rr::Plan rr_plan_last_;
-  // RR-5: what Streamline and the files said, read again every 16 frames (UpdateDenoiserPlan), whether it was read, and the debug switch of the last plan.
+  // What Streamline and the files said, read again every 16 frames (UpdateDenoiserPlan), whether it was read, and the debug switch of the last plan.
   rr::Facts rr_facts_;
   bool rr_facts_valid_ = false;
   rr::DebugSwitch rr_debug_ = rr::DebugSwitch::kRow;
   rr::Denoiser rr_setting_ = rr::Denoiser::kAuto;  // the row as the last plan read it (RawFrame::row_auto)
-  // RR-3: the companion context. `rr_keeper_` holds it after the want stops; `rr_request_` is what it was asked for (the Super Resolution request with ray_reconstruction set);
+  // The companion context. `rr_keeper_` holds it after the want stops; `rr_request_` is what it was asked for (the Super Resolution request with ray_reconstruction set);
   // `rr_context_asked_` it is asked for now; `rr_asked_at_` for the "made after" line; `rr_ready_reported_` that line was written. The room check's answer, when it is asked again
   rr::ContextKeeper rr_keeper_;
   BackendRequest rr_request_;

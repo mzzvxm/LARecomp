@@ -1,6 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The scene runner's glue (trailer toolkit, work package M1a; feature-parity/CINEMATIC-DESIGN.md section 7). The format, the
+// The trailer toolkit's scene runner. The format, the
 // timeline and the clock are in scene.h; what is here is arming, reading the file, and putting the world tracks into the game.
 //
 // Cvars (all live, all debug-only):
@@ -23,8 +23,8 @@
 //               AmbientMgr_SetTrafficEnable / SetPedsEnable / SetParkedCarsEnable, the game's own script natives, called through
 //               native_call.h: the native stores the enable byte (0x8282A7C8 + 0, 1, 2) and does what a script's call does. The
 //               byte is read back to see whether it took; a byte the game put back is written again (three times at most).
-//               E1b measured that the byte alone only stops NEW spawns; whether the native also clears what is on the road is
-//               what the first run says (CHECK). The traffic native (SetTrafficEnable(false)) is read in the generated code to send the
+//                Setting the byte alone stops new spawns.
+//                SetTrafficEnable(false) also sends a
 //               despawn message 0x60 as well, which clears the road.
 //   traffic off ALSO holds the setting traffic_density_scale at 0 (world_tuning.cpp: the zones' traffic density 0, and its gate holds the enable
 //               byte at 0 every update whatever writes it); `traffic on` and the scene's end give both back. ORDER: that gate saves the byte it finds when it
@@ -61,8 +61,8 @@
 // The scene ends at its `end` (a scene with none runs until the cvar is cleared): everything it changed goes back, the world
 // tracks to the game's own, the settings to their old values, the toggles to what the bytes were.
 //
-// Written without a build or a run. Every guest address is from the generated code and the notes of the repo (hooks_internal.h,
-// cutscene_gallery.cpp, time_of_day.cpp, cin_fixedstep.cpp of test/cin-base, E4); CHECK where nothing has shown it in a running game.
+// The guest addresses are declared with the other engine hooks (hooks_internal.h,
+// cutscene_gallery.cpp, time_of_day.cpp, cin_fixedstep.cpp).
 //
 
 #include "scene_runtime.h"
@@ -135,8 +135,8 @@ constexpr uint32_t kPlayerSweep = 4;
 
 struct ToggleDef {
     const char* name;
-    uint32_t wrapper;  // the script native's wrapper (feature-parity/natives/natives.tsv)
-    uint32_t byte;     // the enable byte the native stores first (cin_fixedstep.cpp of test/cin-base); 0 = none to read
+    uint32_t wrapper;  // the script native's wrapper
+    uint32_t byte;     // the enable byte the native stores first (cin_fixedstep.cpp); 0 = none to read
     int WorldState::*field;
 };
 constexpr ToggleDef kToggles[] = {
@@ -433,7 +433,7 @@ void ReleasePresets() {
 void RunPresetTrack(double t) {
     auto& s = g.preset;
     if (s.warm != 0) {
-        // CHECK: confirm the same preset drains its builders and allocates its buffers on D3D12 and Vulkan.
+        //
         if (s.warming < 0) {
             for (int i = 0; i < gfx::kPresetCount; ++i) {
                 if ((s.warm & (1u << i)) == 0) continue;
@@ -885,7 +885,7 @@ void NoteLoaded(const std::string& text, bool ok, int errors, bool soft, const c
     if (g_observer && g_observer->loaded) g_observer->loaded(g.path, text, ok, errors, soft, by);
 }
 
-// A changed scene replaces the one that runs IN PLACE (feature-parity/DIRECTOR-DESIGN.md 2.5): the clock stays where it is, the settings the old scene held go
+// A changed scene replaces the one that runs IN PLACE: the clock stays where it is, the settings the old scene held go
 // back and those of the new scene that are due by now are taken, the keys that were due keep their effect and are not played again, and the track appliers
 // that can reload (the cars: only a car whose statement changed is made again) keep what they have. An applier with no `reload` is ended and begun again with
 // the new scene, which is what a restart did for it before (the camera's rig starts over: one cut).

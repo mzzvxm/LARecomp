@@ -1,6 +1,6 @@
 #pragma once
 //
-// The pause menu's upscaling rows (on the DISPLAY page, after its output rows: the owner folded the old UPSCALING page into DISPLAY, 2026-11-23), next to nothing but themselves: the rows,
+// The pause menu's upscaling rows follow DISPLAY's output rows. This header defines the rows,
 // what greys them, and what the POST AA / MSAA rows (the NATIVE renderer's own anti-aliasing, on the IMAGE
 // QUALITY page) say while an upscaler does its job.
 //

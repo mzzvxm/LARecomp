@@ -36,12 +36,12 @@
 // (kRayPartsWithOthers, 0x15), so the road between two cars is darkened by both and a car's shadow falls on the other. A thread outside the rectangle
 // writes "open" and ends, so the image is whole every frame and the consumers read it with no rectangle of their own.
 //
-// COST (an estimate, not measured: CHECK on the first run; the pass is timed as "ao rt" by PassTiming): a chase view has the car and its
+// Cost estimate for a chase view. Pass timing uses the label "ao rt". A chase view has the car and its
 // surroundings in about a tenth to a fifth of the picture; at the occlusion's traced size (1080 lines at 1080p and at 4K, the half size) that is
 // 200,000 to 400,000 pixels, each with at most 4 occlusion rays, 1 sun ray and, for the car's own pixels, 1 primary ray: 1 to 2 million rays of at
 // most 0.6 m (and the sun rays of up to 8 m against a tree of about 25 instances), which the refl pass's estimate (3 to 5 G rays/s on an RTX 5080
 // class card) puts at 0.2 to 0.5 ms; the image write of the whole traced size is about 0.02 ms. High (2 rays) is a third less. Memory: one R8G8B8A8
-// image of the traced size (8 MiB at 1080 lines), given back after 2 s without the pass. See perf/RT-AO-DESIGN.md.
+// image of the traced size (8 MiB at 1080 lines), given back after 2 s without the pass.
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipeline is made ahead on the host builder thread where the
 // occlusion or the contact shadows are on at the start (host_precache.h), and in the background where one is switched on later; the pass is not

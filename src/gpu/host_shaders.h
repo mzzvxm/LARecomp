@@ -505,7 +505,7 @@ inline HostShaderBlob NativeReflectionHitShader(bool multisampled) {
   return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(reflhit_native_ms_ps) : MCLA_GPU_HOST_SHADER_BLOB(reflhit_native_ps);
 }
 
-// The probe field owner's passes (gi_field.h, CITY-RT M3 package G1): the reset of the probes a window move exposed and the weights pass (compute, Shader Model 6.0, typed RGBA16F /
+// The probe field owner's passes (gi_field.h): the reset of the probes a window move exposed and the weights pass (compute, Shader Model 6.0, typed RGBA16F /
 // RG16F / R8 storage image stores on both APIs), and the debug view's pixel shader.
 inline HostShaderBlob GiFieldResetShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(gi_field_reset_cs);
@@ -519,7 +519,7 @@ inline HostShaderBlob GiFieldViewShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(gi_field_view_ps);
 }
 
-// The probe update's passes (gi_update.h, CITY-RT M3 package G2): the trace (inline ray queries against the top level, Shader Model 6.5, the city hit library in GI mode) and the blend (Shader Model 6.0,
+// The probe update's passes (gi_update.h): the trace (inline ray queries against the top level, Shader Model 6.5, the city hit library in GI mode) and the blend (Shader Model 6.0,
 // typed RGBA16F / RG16F storage image loads and stores).
 inline HostShaderBlob GiUpdateTraceShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(gi_update_trace_cs);
@@ -529,13 +529,13 @@ inline HostShaderBlob GiUpdateBlendShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(gi_update_blend_cs);
 }
 
-// The probe field's per-pixel detail pass (gi_pixel.h, CITY-RT M3 package G5): the trace (inline ray queries, Shader Model 6.5, the city hit library in GI mode) over plain planes, or over the host's MSAA
+// The probe field's per-pixel detail pass (gi_pixel.h): the trace (inline ray queries, Shader Model 6.5, the city hit library in GI mode) over plain planes, or over the host's MSAA
 // level (hlsl/gi_pixel_trace_cs.hlsl, GIP_MS).
 inline HostShaderBlob GiPixelTraceShader(bool multisampled) {
   return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(gi_pixel_trace_ms_cs) : MCLA_GPU_HOST_SHADER_BLOB(gi_pixel_trace_cs);
 }
 
-// The probe field's apply (gi_apply.h, CITY-RT M3 package G3): 0 the lookup at the traced size, 1 the same over multisampled planes, 2 the apply, 3 the apply over multisampled planes, 4 the apply that takes
+// The probe field's apply (gi_apply.h): 0 the lookup at the traced size, 1 the same over multisampled planes, 2 the apply, 3 the apply over multisampled planes, 4 the apply that takes
 // the net irradiance from the lookup's image, 5 the same over multisampled planes. All pixel shaders of one source (hlsl/gi_apply_ps.hlsl).
 inline HostShaderBlob VirtualBounceShader(uint32_t stage, bool ms) {
   switch (stage) {
@@ -593,8 +593,8 @@ inline HostShaderBlob ScreenColourPixelShader(uint32_t pass) {
 }
 
 // The screen-space reflections (ssr.h, hlsl/ssr_*_ps.hlsl): 0 the trace, 1 the trace over multisampled planes, 2 the accumulation, 3 the resolve into the main colour, 4 the same over a multisampled colour
-// target and planes; 5 and 6 (CITY-RT R4) the trace and the multisampled trace with the confidence as a second target, for a frame the ray traced fallback follows (ssr_rt.h); 7 (RR-4a) the resolve that
-// reads the trace itself (the frames DLSS Ray Reconstruction takes: no accumulation), 8 (RR-4a) the pass that writes their hit distance guide.
+// target and planes; 5 and 6 the trace and the multisampled trace with the confidence as a second target, for a frame the ray traced fallback follows (ssr_rt.h); 7 the resolve that
+// reads the trace itself (the frames DLSS Ray Reconstruction takes: no accumulation), 8 the pass that writes their hit distance guide.
 inline HostShaderBlob ScreenReflectionsPixelShader(uint32_t pass) {
   switch (pass) {
     case 0: return MCLA_GPU_HOST_SHADER_BLOB(ssr_trace_ps);
@@ -609,7 +609,7 @@ inline HostShaderBlob ScreenReflectionsPixelShader(uint32_t pass) {
   }
 }
 
-// The ray traced fallback's compute passes (ssr_rt.h, CITY-RT R4): 0 the candidates' tile list, 1 the rays into the city's top level, 2 the same over multisampled planes (inline ray queries: Shader Model 6.5,
+// The ray traced fallback's compute passes (ssr_rt.h): 0 the candidates' tile list, 1 the rays into the city's top level, 2 the same over multisampled planes (inline ray queries: Shader Model 6.5,
 // SPIR-V 1.5 on Vulkan).
 inline HostShaderBlob ShadowFitDepthShader(bool multisampled) {
   return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(shadow_fit_depth_ms_cs)
@@ -639,7 +639,7 @@ inline HostShaderBlob ScreenReflectionsRtHitShader(bool ms) {
   return ms ? MCLA_GPU_HOST_SHADER_BLOB(ssr_rt_trace_reflhit_ms_cs) : MCLA_GPU_HOST_SHADER_BLOB(ssr_rt_trace_reflhit_cs);
 }
 
-// RtDenoise (rt_denoise.h, CITY-RT R6): the screen-space reflections' spatial pass (hlsl/ssr_denoise_spatial_cs.hlsl over plain planes), and the plain-guide compiles of the two stages the other
+// RtDenoise (rt_denoise.h): the screen-space reflections' spatial pass (hlsl/ssr_denoise_spatial_cs.hlsl over plain planes), and the plain-guide compiles of the two stages the other
 // consumers start from (hlsl/rt_denoise_plain_consumer.hlsli). Plain Shader Model 6.0 compute.
 inline HostShaderBlob SsrDenoiseSpatialShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(ssr_denoise_spatial_cs);
@@ -651,7 +651,7 @@ inline HostShaderBlob RtDenoisePlainShader(bool temporal) {
 inline HostShaderBlob RtDenoiseDiffuseShader(bool temporal) {
   return temporal ? MCLA_GPU_HOST_SHADER_BLOB(rt_denoise_diffuse_temporal_cs) : MCLA_GPU_HOST_SHADER_BLOB(rt_denoise_diffuse_spatial_cs);
 }
-// The same two stages over 8 bit images and the visibility's lighter guides (rt_lights.h, RT-LIGHTS-D1 part 2: RT_DN_VIS, RT_DN_OUT_UNORM8).
+// The same stages use 8-bit images and lighter guides for light visibility (rt_lights.h, RT_DN_VIS and RT_DN_OUT_UNORM8).
 inline HostShaderBlob RtDenoiseVisShader(bool temporal) {
   return temporal ? MCLA_GPU_HOST_SHADER_BLOB(rt_denoise_vis_temporal_cs) : MCLA_GPU_HOST_SHADER_BLOB(rt_denoise_vis_spatial_cs);
 }
@@ -841,7 +841,7 @@ inline HostShaderBlob DlssFrameGenerationUiPixelShader(bool hdr) {
 // the apply pass with the bounce light, for a plain and for a multisampled colour target (ao_apply_ps.hlsl
 // compiled with AO_GI; G7c), then the visibility pass with its counts compiled in (ao_fast.h; ao_main_ps.hlsl with
 // AO_SLICES, AO_STEPS and for the bitmask AO_FAR_STEPS): 21 the occlusion's at 3 slices of 3 steps, 22 at 2 of 2, 23 the
-// bitmask's at 3x3 with 2 ring steps and the polynomial acos, 24 at 2x2 with 1, 25 and 26 the same with the hardware's acos, then the normal image's pass (GB-E,
+// bitmask's at 3x3 with 2 ring steps and the polynomial acos, 24 at 2x2 with 1, 25 and 26 the same with the hardware's acos, then the normal image's pass (
 // ao_normal_ps.hlsl): 27 for a G-buffer plane with one sample, 28 for the host's MSAA level.
 inline HostShaderBlob AmbientOcclusionPixelShader(uint32_t pass) {
   switch (pass) {
@@ -951,12 +951,12 @@ inline HostShaderBlob RtAoTraceShader(bool ms) {
   return ms ? MCLA_GPU_HOST_SHADER_BLOB(rtao_trace_ms_cs) : MCLA_GPU_HOST_SHADER_BLOB(rtao_trace_cs);
 }
 
-// The ray traced visibility of the top K lights (rt_lights.h, RT-LIGHTS-D1): the rays' trace into the visibility images, over the occlusion's linear depth.
+// The ray traced visibility of the top K lights (rt_lights.h): the rays' trace into the visibility images, over the occlusion's linear depth.
 inline HostShaderBlob RtLightsTraceShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(rt_lights_trace_cs);
 }
 
-// The city hit data's probe (city_hit_probe.h, CITY-RT M2 H3): reads the pool and the tables through the ray tracing descriptor set's t6..t9.
+// The city hit data's probe (city_hit_probe.h): reads the pool and the tables through the ray tracing descriptor set's t6..t9.
 inline HostShaderBlob CityHitProbeShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(city_hit_probe_cs);
 }
@@ -977,7 +977,7 @@ inline HostShaderBlob CarRtReflDenoiseShader() {
 
 inline HostShaderBlob CarRtDenoiseV2Shader() { return MCLA_GPU_HOST_SHADER_BLOB(car_rt_denoise_v2_cs); }
 
-// RR-4b: the raw mode's hit distance pass (hlsl/car_rt_refl_hit_cs.hlsl), on the denoise's layout.
+// The raw mode's hit distance pass (hlsl/car_rt_refl_hit_cs.hlsl), on the denoise's layout.
 inline HostShaderBlob CarRtReflHitShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_hit_cs);
 }
@@ -987,7 +987,7 @@ inline HostShaderBlob CarRtReflOppShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_opp_cs);
 }
 
-// The glass variant of the trace (car_rt_glass_refl.h, CITY-RT M2 R3b): hlsl/car_rt_refl_cs.hlsl built with CAR_RT_REFL_GLASS (its own entry point, hlsl/car_rt_refl_glass.hlsli), the same kind as the trace; and the
+// The glass variant of the trace (car_rt_glass_refl.h): hlsl/car_rt_refl_cs.hlsl built with CAR_RT_REFL_GLASS (its own entry point, hlsl/car_rt_refl_glass.hlsli), the same kind as the trace; and the
 // additive pass that puts its image into the main colour (hlsl/car_glass_apply_ps.hlsl, a host pass pixel shader).
 inline HostShaderBlob CarRtReflGlassShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_glass_cs);

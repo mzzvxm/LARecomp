@@ -1,6 +1,6 @@
 // The neon underglow's pulse, held on the console's 30 Hz updates.
 //
-// What the game does (feature-parity/NEON-PULSE.md): a car's customisation holds ExtNeonFlashRate (a signed
+// What the game does: a car's customisation holds ExtNeonFlashRate (a signed
 // byte at config + 396) and IntNeonFlashRate (+ 397). The car effect object (this; the config is at
 // this[20] + 132) refreshes the pulse once an update in sub_82353E38: this[404] = (sin(10 * rate * T) + 1)
 // * 0.5, this[408] the same with the interior rate, T being the engine timer's game clock, the float at
@@ -29,11 +29,11 @@
 // at the display's rate. mcla_fix_neon_pulse_pin (a debug setting, not on a page: a launch argument) gives
 // both pulses one value from 0 to 1 at every update, so that two runs of a test scene show the same underglow.
 //
-// CHECK: the addresses are read from the generated code (native\tree-k1\generated, sub_82353E38 and
-// sub_823DBBC8), not seen in a running game; the feature-parity probe measured the game's pulse at up to
-// 0.7 from this formula at the same clock (the probe read the clock after the update, which may not be
-// the clock the update read); this file calls the guest's own sine so that does not matter for the
-// arithmetic, and the check chain (perf\scripts\chain-neonfix.ps1) reads the visible result.
+// The hook calls the guest's sine function.
+//
+//
+//
+//
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"

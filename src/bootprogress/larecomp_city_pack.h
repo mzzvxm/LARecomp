@@ -1,7 +1,7 @@
 #pragma once
 
 // The city pack (src/citypack: the city's geometry for ray traced shadows, built from the player's own game files) as the app builds it: the launcher's setup step and the
-// game's own background build (CITY-RT M1). The decisions and the words are in city_pack_rules.h (checked on their own); this is the part that runs.
+// game's own background build. The decisions and the words are in city_pack_rules.h (checked on their own); this is the part that runs.
 //
 //   OnInit                  RunCommandLine        larecomp.exe --build_city_pack: the whole build on every core with no window and no runtime (the launcher's setup runs it after
 //                                                 --build_shader_packs, where the PC's graphics card can ray trace), then the program ends

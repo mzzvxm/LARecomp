@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_car_chrome_rt_rules_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_car_chrome_rt_rules_test [<the src folder, which holds gpu and shaderpack>]
 //
-// Without an argument the src folder is found from this file's own path (__FILE__), so the text checks run from perf/scripts/unit-test.ps1 as well.
+// Without an argument, the test locates the source folder using __FILE__.
 
 #include <algorithm>
 #include <cmath>
@@ -467,7 +467,7 @@ int main(int argc, char** argv) {
     Check(cases == 28 && worst < 0.05f, "a bare surface at 3 to 25 m and slopes 0 to 4: no probe hits its own surface (worst " + std::to_string(worst) + ")");
   }
 
-  // ---- CITY-RT M2 R3a: the chrome's reflection of the city (the arithmetic of shaderpack/variants/car_chrome_city.cpp) ---------------------------------------------------
+  // ---- Chrome reflection of the city (shaderpack/variants/car_chrome_city.cpp) ----
   {
     const float wx[3] = {0.0f, 1.0f, 0.0f}, wy[3] = {0.0f, 1.0f, 0.0f};  // the whole footprint on the middle texel
     const auto tap = [](float distance, float alpha, float r, float g, float b) {
@@ -592,7 +592,7 @@ int main(int argc, char** argv) {
             "the chrome variant reads the texel by the header's rule (red under -0.5 is another car's chrome, the sky weight is -red - 1)");
       Check(Has(variant_h, "0x2D8CA0430FF88ED7ull") && Has(variant_h, "kCarChromeVariantVersion = 3"),
             "the chrome variant's identity is the header's kChromePs, and its version is 3");
-      // CITY-RT M2 R3a: the city stage's text holds the rules' arithmetic
+      // the city stage's text holds the rules' arithmetic
       const std::string city_variant = ReadFile(src + "/shaderpack/variants/car_chrome_city.cpp");
       const std::string city_variant_h = ReadFile(src + "/shaderpack/variants/car_chrome_city.h");
       if (city_variant.empty() || city_variant_h.empty()) {

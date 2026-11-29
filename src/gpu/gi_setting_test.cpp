@@ -1,11 +1,11 @@
-// Check of the ray traced bounce light's setting and its integration (gi_setting.h, gi_integration.h / .cpp): CITY-RT M3 package G4. A program of its own: it needs no renderer, no game files and no GPU, and
+// Check of the ray traced bounce light's setting and its integration (gi_setting.h, gi_integration.h / .cpp). A program of its own: it needs no renderer, no game files and no GPU, and
 // exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_setting_test (src/gpu/CMakeLists.txt), or by hand
 //     clang++ -std=c++23 -O1 -I src/gpu src/gpu/gi_setting_test.cpp
 //   run: larecomp_gi_setting_test [-v] [<src/gpu dir>]   (without the path the sources are found from this file's own place; -v prints every check with its numbers)
 //
-// It checks: what each word of mcla_gpu_rt_gi comes to on every graphics class and ray tracing tier (the owner's rule: AUTO is ON where the card traces quickly and the screen-space bounce light is the source
+// It checks: what each word of mcla_gpu_rt_gi comes to on every graphics class and ray tracing tier (AUTO is ON where the card traces quickly and the screen-space bounce light is the source
 // everywhere else; a hand-set level runs the layout of gi_frame.h LayoutFor and is never overridden except by the gate), the gate that greys the row and the words it says (and that they fit the page), AUTO's
 // label, the launcher's line, the two enums' glue, the "(REPLACED)" hint's rule, the strength row's rule, the debug feedback; and then the TEXT of the wiring: the frame's order in scene.cpp (the field's frame
 // starts before the apply's, its trigger work comes before the occlusion's), the integration's order inside the trigger, the renderer's start and end, the pause row, the three settings files and the CMake lines.
@@ -55,7 +55,7 @@ std::string Name(gc::GpuClass c, gc::RtTier t, const std::string& word, bool bui
 }
 
 // ---------------------------------------------------------------------------
-// the cells: the owner's rule, written out (not computed from the code under test)
+// the cells: written out (not computed from the code under test)
 // ---------------------------------------------------------------------------
 // Expected level and layout for a word on a (class, tier) with the update built. `auto` is high only where the rung is strong (High class, strong tier); a hand-set word is the player's own where the field may run at
 // all (a rung above none).

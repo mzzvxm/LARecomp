@@ -43,7 +43,7 @@ uint64_t AlignUp(uint64_t value, uint64_t alignment) { return (value + alignment
 
 }  // namespace
 
-// GI-BOUNCE-RT: what the emitters keep from frame to frame (the motion of each light by its id), what the bounce light asked for, and the last list for the log.
+// ray-traced bounce light: what the emitters keep from frame to frame (the motion of each light by its id), what the bounce light asked for, and the last list for the log.
 struct RtWorldFrame::EmitterState {
   bool wanted = false;
   bool bounce_wanted = false;
@@ -170,7 +170,7 @@ uint64_t RtWorldFrame::HeldBytes() const {
 }
 
 namespace {
-// The four debug switches of the groups (perf/GI-BOUNCE.md), read where they are used: live.
+// The four debug switches of the groups, read where they are used: live.
 uint32_t EmitterGroupsNow() {
   namespace st = larecomp::settings;
   rt_emitters::Switches s;
@@ -545,7 +545,7 @@ bool RtWorldFrame::OnTrigger(uint32_t slot_index) {
   rt_world::BuildLampFrame(li, &lamp_frame_);
   in.lamps = &lamp_frame_;
   if (emitters_ != nullptr && in.camera_known) {
-    BuildEmitters(&in, camera);  // GI-BOUNCE-RT: after the lamps (their words end where the emitters' begin), before the rows that say where
+    BuildEmitters(&in, camera);  // ray-traced bounce light: after the lamps (their words end where the emitters' begin), before the rows that say where
   }
 
   // the words, into the slot's buffers

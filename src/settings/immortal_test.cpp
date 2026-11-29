@@ -1,14 +1,14 @@
 // A check that needs no game: the never-destroyed state of settings/immortal.h. Build:
 // cmake --build <build dir> --target larecomp_immortal_test, then run it; exit 0 = passed.
 //
-// The case of 2026-11-21 (run neon1-ab-vk-g2): the exe's settings table was a function-local `static State s`, destroyed by the exe's static
+// A function-local static State s in the executable's settings table would be destroyed by the executable's static
 // destruction while a guest thread the SDK left running (TerminateTitle never force-kills a straggler) still called larecomp::settings::Find
-// through a hook: an access violation 2 ms after "Process exiting normally", reading a hash bucket through the destroyed table's null
+// through a hook and could access the destroyed table.
 // bucket vector. The order is reproduced here in a child process (the exit has to be real): the child makes a table in miniature (a
 // mutex, a name map, a flag its destructor sets BEFORE the map goes, the way ~unordered_map empties the bucket vector), starts a straggler
 // thread that looks a name up in a loop, and returns from main. The destructor then keeps the main thread inside the exit for up to two
-// seconds, as the real exe's static destruction does (74 ms in that log), and the straggler either meets the destroyed table, which ends
-// the process with status 77, or never does and the process ends with 0.
+// seconds. The test records whether the straggler accessed the destroyed table and
+// exits with status 77 in that case or zero otherwise.
 //   plain      a function-local static table: the straggler meets it (the control: the test sees the bug's order happen)
 //   immortal   the same table behind Immortal: its destructor never runs, the straggler never meets a destroyed table
 // The table says "destroyed" through a flag instead of really reading freed memory, so the control is a clean status, not an access violation.

@@ -115,8 +115,8 @@ void EndSubmit() {
     if (!active_frame || !session || active_frame != &session->submit.frame) return;
     Lane& lane = session->submit;
     session->phases = {};
-    // CHECK: confirm the first world pass, grcDevice::EndFrame and Swap have
-    // the same guest owner in roam, race and pause. Ignore incomplete brackets.
+    //
+    //
     if (lane.end_frame) {
         Finish(lane, Section::kSubmit, "submit", lane.end_frame);
     } else {

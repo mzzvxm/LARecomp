@@ -83,7 +83,7 @@ inline float ExpBiasGain(int32_t exp_bias) {
 
 // The inverse: what a colour in the paint's units (the shaders' output) is multiplied by to be in the history's, the target's own units. The ray traced reflection's image
 // is in the history's units (the paint multiplies it by ExpBiasGain), so a colour the pass makes up itself from a paint constant (another car's paint, the grey of a car
-// placed from memory: shader output units) must be multiplied by this first (RT-MODEL-CARS-4: it was not, and every such colour came out 16 times too dark at the game's
+// placed from memory: shader output units) must be multiplied by this first (it was not, and every such colour came out 16 times too dark at the game's
 // bias of 4, so a neighbour reflected as a dark silhouette instead of in its paint).
 inline float ExpBiasUnits(int32_t exp_bias) {
   return std::ldexp(1.0f, std::clamp<int32_t>(exp_bias, -24, 24));
@@ -126,7 +126,7 @@ constexpr uint32_t HistoryEdge(uint32_t render_edge, uint32_t divisor) {
 // made at the same trigger: the paint variant (version 5) reads it in place of the march where it has data. Without the bit the
 // variant does version 4's march and nothing else.
 inline constexpr uint32_t kRtImageFlag = 1u;
-// c[3] bit 1 (version 8, RT-HIT-SHADING-4): the paint adds the clear coat's layer over the reflection of another car (car_rt_hit_rules.h CoatLayerAmount; mcla_gpu_car_rt_coat_layer).
+// c[3] bit 1 (version 8): the paint adds the clear coat's layer over the reflection of another car (car_rt_hit_rules.h CoatLayerAmount; mcla_gpu_car_rt_coat_layer).
 inline constexpr uint32_t kCoatLayerFlag = 2u;
 // c[3] bit 2 (version 10, RT-PARKED-PAINT): the draw is a PARKED car's (a traffic paint draw with no vehicle stencil ID: car_rt_parked_paint_rules.h): the history holds its pixels with the NEGATED
 // distance (the history pass's marks), so the variant's self-test and its read of the ray traced image take the distance as abs(a) for this draw. Without the bit a negative alpha is no vehicle.

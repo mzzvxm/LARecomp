@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- a car's own model data: the walk from a vehicle down to its geometries (the rules that need no renderer)
 // ===========================================================================
-// perf/RT-MODEL-SURVEY.md (agent RT-MODEL-SURVEY, 2026-11-19). The ray traced car scene is built from the DRAWS the game makes, so a car the camera has
+// The ray-traced car scene is built from the draws the game makes, so a car the camera has
 // not drawn is not in it. Every car part is a RAGE drawable whose vertex and index buffers sit in guest memory (the mod loader, mc_engine/modloader/rsc5.cpp,
 // parses the same bytes on disk), so the scene can be built from the car's own model data. This header is the PARSING of that data, as pure functions
 // over a memory reader, so that car_model_walk_rules_test.cpp feeds it made-up bytes. The reading of real guest memory (the adapter, the hook, the log and

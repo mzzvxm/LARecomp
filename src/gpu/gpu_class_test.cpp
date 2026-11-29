@@ -4,9 +4,9 @@
 //   cmake --build <build dir> --target larecomp_gpu_class_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_gpu_class_test
 //
-// The expected values are written out here again on purpose: the table of GFX-UPGRADES-DESIGN.md
-// section 9 is the other side of the check, so a cell changed in gpu_class.h alone fails it, and
-// changing a cell on purpose means changing it here too.
+// The expected values are written out independently so a cell changed in gpu_class.h alone fails the test.
+// When a default changes intentionally, update its test expectation as well.
+//
 
 #include <cstddef>
 #include <cstdint>
@@ -112,7 +112,7 @@ void CheckLabels() {
   CheckEq(Upper("a1-z"), "A1-Z", "Upper keeps what is not a letter");
 }
 
-// The stored word is the shown word: nothing in the graphics settings is called low (owner, 2026-11-14). The ambient occlusion, the
+// The stored word is the shown word: nothing in the graphics settings is called low. The ambient occlusion, the
 // contact shadows, the bounce light and the screen-space reflections are off / high / ultra (the light shadows have three levels: the loop below), the car self-reflections off / on; every cell of the table is one of the
 // words its setting allows, and no cell and no label of an `auto` says low.
 void CheckWords() {
@@ -262,7 +262,7 @@ void CheckCityLod() {
 }
 
 // The numeric `auto` settings (kScales: the city LOD, the traffic LOD, the traffic range, the pedestrian and parked car densities):
-// the cell of each class written out again (owner, 2026-11-20: as high as each class affords; the old defaults were one value for every
+// the cell of each class written out again (as high as each class affords; the old defaults were one value for every
 // card), `auto` while the class is not known is the Low cell, the player's own value is kept in every state (the traffic range is held to
 // 100 to 600), and what is `auto`: 0 and below for the settings with no 0, below 0 for the two densities (0 is "none" there).
 void CheckScales() {
@@ -492,7 +492,7 @@ void CheckSpeedTable() {
   CheckAdapter(Named(nv, "nvidia geforce gtx 1060 6gb", 6144), kM, kByName);     // lower case
   CheckAdapter(Named(nv, "NVIDIA GeForce GTX 1070", 8192), kM, kByName);
   CheckAdapter(Named(nv, "NVIDIA GeForce GTX 1070 Ti", 8192), kM, kByName);
-  // The GTX 1080 and 1080 Ti are Mid too (the owner, 2026-11-14): Pascal does worse than its paper speed on the
+  // The GTX 1080 and 1080 Ti are Mid too: Pascal does worse than its paper speed on the
   // compute-heavy effects. The cut-off is 1099, the end of the GTX 10 series.
   CheckAdapter(Named(nv, "NVIDIA GeForce GTX 1080", 8192), kM, kByName, "by name: GTX 1080 -> mid");
   CheckAdapter(Named(nv, "NVIDIA GeForce GTX 1080 Ti", 11264), kM, kByName, "by name: GTX 1080 -> mid");

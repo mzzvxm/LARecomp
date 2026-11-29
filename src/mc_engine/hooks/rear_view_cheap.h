@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// The rear view mirror's cheap options: the rules (perf/MIRRORS-SURVEY.md section 4, B to E)
+// Rules for the rear-view mirror's cost controls.
 // ===========================================================================
 // rear_view.cpp holds the hooks; what each one decides is here, as pure functions on plain numbers, so a test needs no game (rear_view_cheap_test.cpp).
 // Every option is a debug setting that is off by default (rearview_far, rearview_fov_scale, rearview_lod_distance, rearview_cars_max, rearview_cars_lod,

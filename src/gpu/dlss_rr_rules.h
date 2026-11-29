@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- DLSS Ray Reconstruction: the pure rules (perf/DLSS-RR.md)
+// MCLA GPU renderer -- DLSS Ray Reconstruction: the pure rules
 // ===========================================================================
 // What needs no Streamline, no Plume, no log and no state, in one header so that a program of its own checks it (dlss_rr_rules_test.cpp, target
 // larecomp_dlss_rr_rules_test). temporal_dlss.cpp turns these answers into Streamline calls; nothing here includes a Streamline or a Plume header, and the
@@ -12,16 +12,16 @@
 //                          primary motion standing in; and why a frame's set is refused (missing, wrong size, wrong format).
 //   MakeOptions            the options of a viewport (DLSSDOptions' content) and the camera matrices RR's hit distance path needs.
 //   SelectDenoiser         DENOISER AUTO / RR / OURS and the debug switch against what the PC and the frame have: RR or our own denoisers, and why.
-//   Consumers              (RR-5) the effects that hand RR their raw noisy radiance (SSR, the car ray traced reflections, the city's ray traced reflections, ray traced bounce light): which have a raw mode
+//   Consumers the effects that hand RR their raw noisy radiance (SSR, the car ray traced reflections, the city's ray traced reflections, ray traced bounce light): which have a raw mode
 //                          built, which of them AUTO trusts RR with (the A/B said RR is better than ours there), and what "a consumer is on" means for AUTO and for the row's own RR value.
 //   FrameGate              why a frame cannot be given to RR even when it is the plan (no G-buffer planes: pause world, garage, map, cutscene): that frame is SR's.
 //   JitterPhases           RR wants at least 32 positions in the jitter sequence (SR's 8 x ratio^2 is not enough).
 //   WantRrPlugin           whether Streamline is started with the RR plugin (plugins cannot be added after slInit).
-//   ChooseDispatch         (RR-3) which context a frame's dispatch goes to: RR when the plan says RR, its context exists and this frame has its guides; else Super Resolution,
+//   ChooseDispatch which context a frame's dispatch goes to: RR when the plan says RR, its context exists and this frame has its guides; else Super Resolution,
 //                          whose context is kept beside RR (a missing guide is an SR frame, never "DLSS off for the session").
-//   ContextKeeper          (RR-3) how long the RR context is kept after the plan stops wanting it (a quick switch back finds it).
-//   ContextNeedBytes       (RR-3) the video memory the RR context asks for, the check before it is made (NVIDIA's table, or what the first context measured).
-//   FailureBook            (RR-3) what a failed or refused RR evaluation means: a refusal is an SR frame, three errors in a row drop RR for the session (never DLSS).
+//   ContextKeeper how long the RR context is kept after the plan stops wanting it (a quick switch back finds it).
+//   ContextNeedBytes the video memory the RR context asks for, the check before it is made (NVIDIA's table, or what the first context measured).
+//   FailureBook what a failed or refused RR evaluation means: a refusal is an SR frame, three errors in a row drop RR for the session (never DLSS).
 //
 // The rules the numbers come from: Streamline 2.14.16 docs/ProgrammingGuideDLSS_RR.md, the DLSS-RR Integration Guide (August 2026) chapter 3, and NVIDIA's RR
 // integration checklist in the same package (plugins/streamline-agent-skills/skills/integrate-dlss-rr).
@@ -472,7 +472,7 @@ inline uint32_t RuntimePhaseCount(uint32_t from_runtime, double ratio, bool rr_m
 
 // --- who does the denoising ------------------------------------------------------------------------------------------------------------------------------
 
-// The denoiser setting the rules take (perf/DLSS-RR.md section 5): the EFFECTIVE word of denoiser_setting.h Effective. The player's row (DLSS RAY RECONSTRUCTION / AMD FSR RAY REGENERATION on the pause menu's DISPLAY page) is
+// The denoiser setting the rules take: the EFFECTIVE word of denoiser_setting.h Effective. The player's row (DLSS RAY RECONSTRUCTION / AMD FSR RAY REGENERATION on the pause menu's DISPLAY page) is
 // ON = kRr, OFF = kOurs; kAuto is only the debug chooser's (mcla_gpu_denoiser = auto: RR where an effect RR is known to clean better is on).
 enum class Denoiser : uint8_t { kAuto, kRr, kOurs };
 
@@ -486,7 +486,7 @@ constexpr bool NameLooksLikeRtx(std::string_view name) {
 }
 // The debug cvar mcla_gpu_dlss_rr (restart): auto (the default; the row DENOISER decides), off = nothing of RR exists (the plugin is not asked for, whatever the row says), probe = the plugin loads and
 // its support and sizes are logged but no frame uses it, on = RR is chosen as the row's RR value would choose it AND the row's consumer rule is lifted (RR on a frame with nothing to denoise: the A/B runs).
-// The numbers are the order the switch had before RR-5 (off, probe, on); the new default is last.
+// Off, Probe and On retain their original numeric values. Auto is the default and is listed last.
 enum class DebugSwitch : uint8_t { kOff, kProbe, kOn, kRow };
 
 inline bool ParseDenoiser(std::string_view text, Denoiser* out) {
@@ -513,8 +513,8 @@ struct Facts {
   bool files_ok = false;             // no known problem with sl.dlss_d.dll and nvngx_dlssd.dll (next to the exe, the plugin signed): false only where a check ran and said no
   bool streamline_running = false;   // slInit and the device are done (a start still going on is not "not supported")
   bool supported = false;            // slIsFeatureSupported(kFeatureDLSS_RR) said yes for this adapter
-  bool failed = false;               // (RR-3) RR was dropped for this session: its feature could not be made, or its evaluation failed FailureBook::kMaxErrors times in a row
-  // (RR-5, after the others so that the first five can still be written as a list) The plugin: Streamline was started WITH it in this session (plugins cannot be added later), and where it was not, whether
+  bool failed = false;               // RR was dropped for this session: its feature could not be made, or its evaluation failed FailureBook::kMaxErrors times in a row
+  // (after the others so that the first five can still be written as a list) The plugin: Streamline was started WITH it in this session (plugins cannot be added later), and where it was not, whether
   // it is only because of the row (OURS) or the switch: an RTX card, the files fine, a build with it, an effect with a raw mode. A start with another row would load it: a restart.
   bool asked = false;
   bool loadable = false;
@@ -526,9 +526,9 @@ struct PlanInputs {
   Facts facts;
   bool upscaler_is_dlss = false;     // RR includes the upscale: only where DLSS is the upscaler
   bool consumers_active = false;     // AUTO's: some effect that RR cleans better than ours (SSR, city RT reflections, RTGI ...: the A/B said so, see Consumers below) is on
-  bool consumers_any = false;        // (RR-5) the row's RR value's: some effect that has a raw mode built is on (a superset of the one above: the rules treat `active` as implying it)
-  bool guides_ready = false;         // the frame's guide images exist and were handed over (TemporalSystem::NoteRrGuides, RR-3; the pass that makes them is RR-2's rr_guides.h)
-  bool room_ok = true;               // (RR-3) video memory has room for the RR context (ContextNeedBytes); true where it is not asked (the context exists, or the sizes are not known yet)
+  bool consumers_any = false;        // the row's RR value's: some effect that has a raw mode built is on (a superset of the one above: the rules treat `active` as implying it)
+  bool guides_ready = false;         // The frame has guide images from rr_guides.h and TemporalSystem::NoteRrGuides has received them.
+  bool room_ok = true;               // video memory has room for the RR context (ContextNeedBytes); true where it is not asked (the context exists, or the sizes are not known yet)
   bool uses_default = false;         // no explicit player or debug choice
   bool rtx_adapter = false;
   bool rt_consumer_on = false;
@@ -546,9 +546,9 @@ enum class Why : uint8_t {
   kProbeOnly,           // mcla_gpu_dlss_rr is probe
   kNoConsumer,          // AUTO and nothing that wants RR is on
   kGuidesNotReady,
-  kRrFailed,            // (RR-3) RR failed in this session and stays off until the game is started again; Super Resolution goes on
-  kNoRoom,              // (RR-3) video memory has no room for the RR context; Super Resolution goes on, the context is asked again after a wait
-  kNotLoaded,           // (RR-5) Streamline was started without the RR plugin (the row said OURS then): it can load only at the next start
+  kRrFailed,            // RR failed in this session and stays off until the game is started again; Super Resolution goes on
+  kNoRoom,              // video memory has no room for the RR context; Super Resolution goes on, the context is asked again after a wait
+  kNotLoaded,           // Streamline was started without the RR plugin (the row said OURS then): it can load only at the next start
   kNeedsRtx,
   kNoRtConsumer,
 };
@@ -579,25 +579,25 @@ struct Plan {
   Why why = Why::kSwitchOff;
 };
 
-// --- the consumers (RR-5) -------------------------------------------------------------------------------------------------------------------------------
+// --- the consumers -------------------------------------------------------------------------------------------------------------------------------
 
-// The effects that make noisy radiance RR can clean. An effect is a CONSUMER when it has a raw mode (RR-4: it hands RR its 1 spp radiance and the hit distance, and skips its own filter while the plan is
+// The effects that make noisy radiance RR can clean. An effect is a CONSUMER when it has a raw mode (it hands RR its 1 spp radiance and the hit distance, and skips its own filter while the plan is
 // RR); two flags each, both measured and decided per effect, never by the row:
 //   raw_mode_built   the raw mode exists. Until it does, the effect is not a consumer (it keeps its own denoiser whatever the row says) and its "on" does not count.
-//   auto_uses_rr     AUTO trusts RR with it: the A/B pictures and the cost said RR beats ours there (perf/DLSS-RR.md section 3: "keep ours where RR is not better"). The row's own RR value takes every
-//                    consumer with a raw mode; AUTO only these.
-// So AUTO is "RR where it is known to be better", the RR value is "RR wherever it can run", and OURS is "never". RR-4's packages flip these two tables' cells as each raw mode lands and each A/B is
-// read; the test compares them with the table's own words. TODAY (CITY-RT G6): raw_mode_built is true for all four effects (the screen-space reflections, RR-4a; the cars' ray traced
-// reflections, RR-4b; the city's ray traced reflections, the hybrid's fallback, CITY-RT R6: its one ray a pixel goes to RR as it is, in the same raw frame as the picture's own reflections, and RtDenoise is
-// skipped; the bounce light's per-pixel pass, CITY-RT G6: its 1 spp diffuse radiance and hit distance go to RR as they are, RtDenoise skipped); auto_uses_rr is false for ALL of them until the RR-6 A/B has been
-// read (AUTO stays ours, the row's own RR value takes the four). The effects say they are on through denoiser::NoteConsumer (ssr.cpp: kSsr and kCityRtReflections, car_selfrefl.cpp, gi_apply.cpp: kRtGi);
-// the plugin is asked for at every RTX start whose row is not OURS (D3D12, or Vulkan with DLSS saved).
+//   auto_uses_rr admits an effect to automatic Ray Reconstruction.
+//   Explicit Ray Reconstruction accepts every effect with a built raw mode.
+// Auto uses RR only for admitted effects. The explicit RR choice accepts any effect with a raw mode. Ours uses the built-in denoiser.
+// Screen-space reflections, ray-traced car and city reflections, and per-pixel bounce lighting have raw modes.
+// The city fallback hands its single ray per pixel to Ray Reconstruction in the same raw frame as screen-space reflections.
+// The per-pixel bounce pass sends its single-sample diffuse radiance and hit distance directly to Ray Reconstruction.
+// The effects report their state through denoiser::NoteConsumer (ssr.cpp for kSsr and kCityRtReflections, car_selfrefl.cpp, and gi_apply.cpp for kRtGi).
+// The game requests the plugin on GeForce RTX when the setting allows RR (D3D12, or Vulkan with DLSS saved).
 enum class Consumer : uint8_t {
   kSsr,                 // the screen-space reflections (REFLECTIONS ON SURFACES): stochastic, additive radiance with a hit distance (the first real candidate)
   kCarRtReflections,    // the car's ray traced self-reflections and the chrome of other cars (car_rt_refl.h): an A/B, expected no gain
   kCityRtReflections,   // the city's ray traced reflections (track 8; today the screen-space reflections' ray traced fallback, ssr_rt.h): designed noisy, RR's reason to exist here
   kRtGi,                // ray traced bounce light (RT BOUNCE LIGHT): the per-pixel detail pass of the probe field (ULTRA on a strong card; the field alone is smooth): designed noisy, 1 ray a pixel
-  kRtLights,            // ray traced light visibility (RT-LIGHTS-D1, rt_lights.h): one ray a light and pixel into the deferred light pass; the visibility is multiplied into a light (or taken away from a lamp the game lights)
+  kRtLights,            // ray traced light visibility (rt_lights.h): one ray a light and pixel into the deferred light pass; the visibility is multiplied into a light (or taken away from a lamp the game lights)
   kRtAo,
   kCount,
 };
@@ -613,7 +613,7 @@ inline constexpr ConsumerTable kConsumers = {{
     {"ray traced car reflections", true, false},
     {"ray traced city reflections", true, false},
     {"ray traced bounce light", true, false},
-    {"ray traced light visibility", true, false},   // RT-LIGHTS-D1 part 2: the hook exists (RtLights::SetRawMode); AUTO does not trust RR with it until the D4 A/B (C11: a stochastic visibility under a lamp's subtraction)
+    {"ray traced light visibility", true, false},   // RtLights::SetRawMode supports explicit Ray Reconstruction. Auto mode excludes this consumer.
     {"ray traced ambient occlusion", true, false},
 }};
 constexpr const ConsumerInfo& InfoOf(Consumer c) { return kConsumers[size_t(c)]; }
@@ -730,10 +730,10 @@ inline Gate FrameGate(const FrameFacts& f) {
   return Gate::kOpen;
 }
 
-// --- RR-3: which context a frame goes to, how long RR's context is kept, what it costs, what a failure means -------------------------------------------------
+// --- Dispatch context, lifetime, cost and failure handling ---
 
 // Two contexts live side by side while RR is wanted: the Super Resolution one the upscaler always has (the pause world, the garage, the map, a cutscene, the first frames and every
-// frame whose guides are missing use it) and the RR one (perf/DLSS-RR.md section 4). A dispatch goes to exactly one of them.
+// frame whose guides are missing use it) and the RR one. A dispatch goes to exactly one of them.
 enum class Dispatch : uint8_t { kSuperResolution, kRayReconstruction };
 enum class DispatchWhy : uint8_t {
   kRr,                 // RR runs this frame
@@ -873,7 +873,7 @@ class FailureBook {
   bool dropped_ = false;
 };
 
-// The debug lever mcla_gpu_dlss_rr_test (RR-3): the frames Ray Reconstruction cannot take, made on purpose, so that a run can see Super Resolution take them and the switch back need no
+// The debug lever mcla_gpu_dlss_rr_test: the frames Ray Reconstruction cannot take, made on purpose, so that a run can see Super Resolution take them and the switch back need no
 // rebuild. 1: the guide images are withheld from the dispatch for kTestPhaseFrames frames in every 2 x kTestPhaseFrames (the frame has no guides); 2: in the same frames the dispatch carries
 // no diffuse albedo, so the rules refuse it and the backend gives the frame to Super Resolution in the same call; 3: Ray Reconstruction's evaluation fails FailureBook::kMaxErrors frames in
 // a row, once (it is dropped for the session). Only while Ray Reconstruction is the plan.
@@ -884,16 +884,16 @@ inline constexpr uint64_t kTestPhaseFrames = 30;
 constexpr bool TestPhaseActive(uint64_t frame) { return (frame / kTestPhaseFrames) % 2 == 1; }
 inline constexpr uint32_t kTestErrorFrames = FailureBook::kMaxErrors;
 
-// --- RR-4: the effects' raw modes ------------------------------------------------------------------------------------------------------------------------
+// --- Raw modes for each effect ---
 
 // Ray Reconstruction is the denoiser of what its frame holds noisy. While it takes the frame, an effect whose result is noisy by design hands it that result RAW: the current frame's own samples in
 // the colour, no filter of its own on the way (its temporal accumulation, its a-trous: RR cleans the picture, and filtering twice is blur), and, in the guide pass's hit distance input
-// (rr_guides.h Inputs::hit), how far the reflection it traced went from the surface, which is what RR moves the reflection's history by. The first two effects (RR-4a, RR-4b):
+// (rr_guides.h Inputs::hit), how far the reflection it traced went from the surface, which is what RR moves the reflection's history by. The first two effects:
 //   kSsr      screen-space reflections: the trace's one ray a pixel straight into the colour, the accumulation skipped, the distance of the ray's hit written
 //   kCarRefl  the ray traced reflection of the player's car (and the cars beside it): the trace's image is read raw by the paint (the a-trous passes skipped), the distance of the cone's hits written
-//   kRtLights the ray traced light visibility (RT-LIGHTS-D1 part 2, rt_lights.h): its 1 spp visibility is read by the deferred light pass as it is (RtDenoise's stages skipped, no history written) and goes
-//             into the picture Ray Reconstruction denoises; it has no hit distance to give the guide pass (a visibility has none: G6-4), so the guide pass changes not at all
-//   kRtGi     the bounce light's per-pixel pass (CITY-RT G6, gi_pixel.h): its 1 spp diffuse radiance is mixed into the field's irradiance at the weight 1 where it traced (RtDenoise's temporal and spatial stages
+//   kRtLights The deferred light pass reads the ray-traced one-sample visibility signal directly (rt_lights.h). RtDenoise is skipped and no history is written. The signal goes
+//            into the picture Ray Reconstruction denoises. Visibility has no hit distance and leaves the guide pass unchanged.
+//   kRtGi     the bounce light's per-pixel pass (gi_pixel.h): its 1 spp diffuse radiance is mixed into the field's irradiance at the weight 1 where it traced (RtDenoise's temporal and spatial stages
 //             skipped), and the distance of its ray goes to the guide pass as the LAST choice of the hit distance (where no reflection wrote one; mcla_gpu_dlss_rr_rt_gi 2 leaves it out)
 // Each has its own debug switch (the A/B: mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl, mcla_gpu_dlss_rr_rt_gi: 1 is raw while RR takes the frame, 0 keeps the effect's own filter even then), and with the plan
 // not RR (Super Resolution, FSR, no upscaler, the row's OURS) nothing here is true, so the effect runs as it always did, the same passes with the same shaders.
@@ -902,8 +902,8 @@ inline constexpr uint32_t kTestErrorFrames = FailureBook::kMaxErrors;
 // is the play view (the pause, garage and map worlds carry no guides: a Super Resolution frame, whose noise nothing cleans). A frame that turns out to be Super Resolution's although these held
 // (the guide pass's pipeline was still being made, an evaluation failed and the backend gave it to SR in the same call) shows the raw noise for that frame: rare, counted by the census.
 //
-// The effects are CONSUMERS of the DENOISER row (RR-5, merged here): rr::kConsumers has raw_mode_built true for kSsr (RR-4a) and kCarRtReflections (RR-4b), auto_uses_rr false for both until the RR-6 A/B says
-// Ray Reconstruction beats ours there. Once a frame, from the render thread, each says whether it runs: mcla::gpu::denoiser::NoteConsumer(rr::Consumer::kSsr, level_ != ssr::Level::kOff) in
+// The DENOISER row tracks these effects as consumers. rr::kConsumers records raw-mode support separately from Auto admission.
+// On the render thread, mcla::gpu::denoiser::NoteConsumer(rr::Consumer::kSsr, level_ != ssr::Level::kOff) runs once per frame in
 // ScreenReflections::BeginFrame (ssr.cpp), NoteConsumer(rr::Consumer::kCarRtReflections, rt_ && rt_->active()) in CarSelfRefl::BeginFrame right after rt_->BeginFrame (car_selfrefl.cpp) and
 // NoteConsumer(rr::Consumer::kRtGi, pixel_pass_wanted_) in GiApply::BeginFrame (gi_apply.cpp: the frame's layout has the per-pixel pass, the pass is made). `on` means the
 // effect runs this frame whatever the plan is (the effects' raw modes are what the plan then turns on), so there is no circle: the consumer is on first, the plan follows, RawModes() follows the plan.
@@ -981,7 +981,7 @@ struct RawModes {
   RawWhy ssr = RawWhy::kPlanOurs;
   RawWhy car_refl = RawWhy::kPlanOurs;
   RawWhy rt_gi = RawWhy::kPlanOurs;
-  RawWhy rt_lights = RawWhy::kPlanOurs;   // RT-LIGHTS-D1 part 2: the ray traced light visibility (mcla_gpu_dlss_rr_rt_lights is its switch)
+  RawWhy rt_lights = RawWhy::kPlanOurs;   // mcla_gpu_dlss_rr_rt_lights controls raw ray-traced light visibility.
   RawWhy rt_ao = RawWhy::kPlanOurs;       // the world's ray traced ambient occlusion (mcla_gpu_dlss_rr_rt_ao is its switch)
   constexpr bool Ssr() const { return ssr == RawWhy::kRaw; }
   constexpr bool CarRefl() const { return car_refl == RawWhy::kRaw; }
@@ -998,7 +998,7 @@ constexpr RawModes RawModesOf(const RawFrame& f, bool switch_ssr, bool switch_ca
 // The debug switches' value: 0 keeps the effect's filter, anything else (the default 1) is raw while RR takes the frame.
 constexpr bool RawSwitchOn(int value) { return value != 0; }
 // The bounce light's switch (mcla_gpu_dlss_rr_rt_gi, 0 to 2) has a third value for the A/B of the hit distance guide: 0 ours (RtDenoise even while RR takes the frame), 1 raw with the ray's hit distance handed to the
-// guide pass (the default: the brief of CITY-RT G6), 2 raw WITHOUT it (the DLSS-RR guide's own advice for a diffuse term: "specular hit distance" is for the specular; a surface is its own for the rest).
+// guide pass by default. With 2, the pass runs raw without supplying a hit distance.
 constexpr bool BounceHitWanted(int value) { return value != 2; }
 
 // What a raw effect writes for a pixel: the guide pass's hit distance is 0 where the surface itself is the reflection (nothing traced), the ray's length where one hit, and kRawMissDistance where
@@ -1019,7 +1019,7 @@ inline constexpr std::array<const char*, 1> kSignedFiles = {"sl.dlss_d.dll"};
 
 // Whether Streamline is started with the RR plugin (slInit's featuresToLoad: plugins cannot be added later, like frame generation's). The row decides what the player wants (anything but OURS), the
 // debug switch can force it (probe and on load it whatever the row says: a test of RR itself; off never), and there must be something to use it: an effect with a raw mode (kConsumers: the
-// screen-space reflections, the cars' and the city's ray traced reflections and the bounce light's per-pixel pass have one: RR-INT, CITY-RT R6, CITY-RT G6), so a start with the row on AUTO or DLSS RR loads it on a PC that can. The rest is what the PC can do.
+// screen-space reflections, ray-traced car and city reflections and per-pixel bounce lighting have raw modes), so a start with the row on AUTO or DLSS RR loads it on a supported PC. The remaining checks test hardware and SDK support.
 struct PluginInputs {
   DebugSwitch debug = DebugSwitch::kRow;
   Denoiser setting = Denoiser::kAuto;  // the row at the start

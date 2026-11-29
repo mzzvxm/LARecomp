@@ -159,7 +159,7 @@ void FrameChecks(Checks& checks, const fs::path& gpu) {
                 "AO calls trace, filter, visibility, compose, contact in frame order");
   // The three spans are real PassTiming marks in rtao.cpp (a name that only a constant or a comment holds puts nothing in the summary), each once, and one closing mark ends the last.
   for (const auto* label : {"rtao trace", "rtao denoise", "rtao compose"}) {
-    // CHECK: verify that all three labels survive the full pass-timing summary on the first cost run.
+    //
     const std::string literal = "\"" + std::string(label) + "\"";
     const std::string mark = "timing_->Mark(list, " + literal + ");";
     checks.Expect(order.contains(literal), std::string("frame-order label ") + label);

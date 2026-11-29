@@ -638,7 +638,7 @@ int AutoLanguageIndex() {
 // pt is the empty eleventh block of every shipped .strtbl. It has text only when a
 // mod ships string tables that fill it: modloader/<mod>/files/ui/mc4stringtable*.strtbl
 // (the mod loader packs them into xarchive_mods.rpf, which is mounted last and wins).
-// perf/scripts/make_pt_test_mod.py writes such a mod from the disc's files.
+//
 //
 // A .strtbl is little endian: u32 n (11), u32 offset[n] (absolute file offsets, 0 = no
 // block), u32 512, a key-name table only tools read (u32 count, then per name a u32
@@ -852,7 +852,7 @@ uint32_t CreateUIMenuState(const char* name) {
 // is the ONLINE choice (SYSTEM LINK, below), which system_link.cpp applies
 // itself, and the RENDERER choice of the hidden DEBUG menu (below). The GRAPHICS API
 // row, which was held here too (a restart-only cvar changes its live value with
-// SetFlagByName), is not in the pause menu any more (SETTINGS-REVIEW.md, SX-G5):
+// SetFlagByName) has no pause-menu row:
 // the launcher's Graphics API row sets it. The render scale (mcla_gpu_resolution_scale,
 // mcla_gpu_fsr_preset) and the upscaler modes (mcla_gpu_fsr31_mode, _fsr4_mode,
 // _dlss_mode) were never held: the renderer makes its targets again at the new
@@ -1502,7 +1502,7 @@ const char* const kPostAaVals[] = {"off", "fxaa", "smaa"};
 const char* const kPostAaNames[] = {"OFF", "FXAA", "SMAA"};
 #endif
 
-// CHECK: verify the AA rows and the Xenia MSAA restart prompt during the Display tour.
+//
 const ItemDef kVideoItems[] = {
     // The window mode and output resolution are live. Gamescope sets the size on Linux, where RESOLUTION is grey.
     Str("PM_RxDisplayMode", "fullscreen", "DISPLAY MODE: ", nullptr, nullptr, 0),
@@ -1813,7 +1813,7 @@ const ItemDef* LowLatencyMenuRows(int& count) {
 
 // DISPLAY's rows from the renderer (MenuDef::extra), after its own output rows (kVideoItems), in this order: the vendor's latency reducer (above; none where the GPU has none), then the upscaler's
 // rows and frame generation's (frame_generation_menu.h UpscalingPageRows: UPSCALING, its mode row, SHARPNESS, the denoiser row where this PC has one, FRAME GENERATION, its multiplier and its FPS
-// LIMIT), 8 at most. The owner folded the old UPSCALING page into DISPLAY (2026-11-23); the page's relayout hook is the upscaling rows' (UpscalingMenuRelayout), the one source of what a PC lists. The combined table is
+// LIMIT), 8 at most. UpscalingMenuRelayout is the relayout hook for the DISPLAY page and determines which rows a PC lists. The combined table is
 // made once per combination of the two and kept: the menu holds pointers into it.
 const ItemDef* DisplayPageRows(int& count) {
     int latency_count = 0;
@@ -2029,7 +2029,7 @@ const ItemDef kUiItems[] = {
 // The SETTINGS tab holds a few pages of rows (RECOMP SETTINGS, CONTROLLER) and a handful of hubs,
 // each a list of Submenu rows. The hubs' children are ordinary menus below; a menu some row opens gets
 // no button of its own (MenuIsNested).
-// GRAPHICS (see "The graphics pages" above): five pages and, on the NATIVE renderer, the PRESET row after DISPLAY; REFLECTIONS on the NATIVE renderer only. (UPSCALING was the second one: its rows are DISPLAY's now, owner 2026-11-23.)
+// GRAPHICS has five pages. The native renderer adds PRESET after DISPLAY and exposes REFLECTIONS. Upscaling settings are on DISPLAY.
 // A hub row whose page has no row for the running renderer is not listed (the Submenu row carries the page's renderer mask). Width: "LIGHTING AND SHADOWS" (20), no values.
 const ItemDef kGfxHubItems[] = {
     Submenu("PM_RxSubVideo",  "DISPLAY",     "RxVideoMenu"),
@@ -2192,8 +2192,8 @@ const ItemDef& MenuRawAt(const MenuDef& md, int i) {
     return tail[at];
 }
 
-// CHECK: verify the 41-column DISPLAY page, guest relabel, grey-row input,
-// restart prompts and probe-driven relayout on D3D12, Vulkan and Xenia.
+//
+//
 namespace expr = larecomp::uiexpr;
 
 const expr::RuleBook& PauseRules() {
@@ -2649,9 +2649,9 @@ const MenuDef kMenus[] = {
     // The hidden DEBUG menu (debug_menu_pages.cpp): a hub button before QUIT and a set of pages filtered by renderer.
     // All of it is MenuDef::debug_only: with the menu locked these have no rows, no button and no log
     // line, and the SETTINGS tab is what it was. The rows are the cvars of the DEBUG verdict of
-    // SETTINGS-REVIEW.md, session only (a debug cvar's change is never saved, config_save.cpp).
-    // CHECK: with --debug_menu the SETTINGS tab has eight buttons and the panel holds them (the CONTROLLER
-    // note above counted seven); every page up to 14 rows scrolls like the 12 and 14 row ones do.
+    // session only (a debug cvar's change is never saved, config_save.cpp).
+    //
+    //
     {"PM_RxDbgTab", "DEBUG", "Developer settings. They are not saved.",
      "RxDbgMenu",
      nullptr, 0, mcla_menu::DebugHubRows, false, nullptr, true},
@@ -3985,7 +3985,7 @@ void PauseMenuRestartGame() {
     ui->PostTask([ui] {
         MclaWaitForSaves();
         if (!mcla::RelaunchGame()) {
-            // CHECK: verify the dialog and retry in the native Windows and Linux restart rehearsal.
+            //
             ui->ShowMessage(rex::MessageType::kError, "LARecomp",
                             "Could not restart the game. Your session is still running. "
                             "Choose Restart Game to try again.");
@@ -3995,7 +3995,7 @@ void PauseMenuRestartGame() {
     });
 }
 
-// The graphics settings whose stored words changed (owner, 2026-11-14: the stored word is the shown word, nothing is called low):
+// The graphics settings whose stored words changed (the stored word is the shown word, nothing is called low):
 // the ambient occlusion, the contact shadows and the bounce light are off / high / ultra, the car self-reflections off / on. No
 // older value is read as a new one. A larecomp.toml from before still says "low" (or "high" for the self-reflections): the SDK
 // refuses a toml value outside the setting's list when it reads the file (cvar.cpp ValidateConstraints, "not in allowed values"),
@@ -5822,7 +5822,7 @@ void HdrTestPatternTick() {
 // The HDR menu's level rows (PAPER WHITE, PEAK BRIGHTNESS, HIGHLIGHTS, TEST PATTERN) are enabled while the swap chain IS HDR10
 // (HdrOutputActive), not while the setting says HDR. A step on the HDR row changes the setting at once, but the render thread switches
 // the swap chain a few frames later, after the rows were drawn: they showed the state before the step ("(HDR OFF)" with HDR just
-// turned on, live values with it just turned off) until the next input (Mz, 2026-11-08). Watched here once per UI update: when the
+// turned on, live values with it just turned off) until the next input. Watched here once per UI update: when the
 // output flips while the HDR menu is open, its rows are synced and the list drawn again, the way a row is after A.
 void HdrOutputWatchTick() {
 #if defined(LARECOMP_HAS_GPU)

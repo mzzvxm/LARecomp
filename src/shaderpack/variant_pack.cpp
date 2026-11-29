@@ -278,7 +278,7 @@ class VariantStepImpl final : public VariantStep {
   // *entries; *note is a few words for the summary line (the compiles, the shaders left out or failed); `solo` gets one
   // record per shader that was made, for the composition pass. A shader whose text the edits do not fit (the transform says
   // !ok, not skip) has no variant and costs the stage nothing else (variant_shader_fate.h): one warning each, and *failed
-  // gets its stamp text. The same for a shader whose edited text does not compile (GB-H2-DXC: variant_stage_shaders.h). The stage fails only when none of its shaders could be made, or for a cancel or a
+  // gets its stamp text. The same for a shader whose edited text does not compile (local light replay-DXC: variant_stage_shaders.h). The stage fails only when none of its shaders could be made, or for a cancel or a
   // compiler that cannot be used at all.
   bool BuildVariant(const VariantStepInput& input, DxcWorker& worker, const VariantDef& def, uint32_t formats,
                     std::vector<PackEntry>* entries, std::vector<SoloShader>* solo, std::string* note, std::string* failed_stamp, std::string* error) const {
@@ -670,7 +670,7 @@ class VariantStepImpl final : public VariantStep {
 
     // 2b. The G-buffer's material table, beside the variant pack, from the same containers (gbuffer_material_pack.h). Best effort: without it every draw takes the default
     // material word, so a failure here is a warning, not the step's.
-    // CHECK: the step was not run on the game's files in this package (the file's writer was run on a made-up container set, the tables against the translated HLSL).
+    //
     const MaterialTableResult material = WriteGBufferMaterialTable(*input.containers, input.out_dir);
     if (material.written) {
       SHADERPACK_LOG_INFO("G-buffer material table: {}", material.message);
@@ -726,7 +726,7 @@ std::vector<VariantDef> BuiltInVariants(std::vector<std::string>* left_out) {
   variants.push_back(MakeGlowSoftVariant());
   variants.push_back(MakeCarSelfReflVariant());
   variants.push_back(MakeCarChromeVariant());
-  variants.push_back(MakeCarChromeCityVariant());  // CITY-RT M2 R3a: a stage on the chrome's (feature 13), drawn only while the city is in the reflections
+  variants.push_back(MakeCarChromeCityVariant());  // a stage on the chrome's (feature 13), drawn only while the city is in the reflections
   variants.push_back(MakeLuminanceScaleVariant());
   variants.push_back(MakeRoadMirrorBlurVariant());
   variants.push_back(MakeGlowNeutralVariant());

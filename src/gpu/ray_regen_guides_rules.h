@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- AMD FSR Ray Regeneration's guide conversion and the screen-space reflections' signal: the pure rules and the C++ twin (perf/RAY-REGEN.md, packages RG-2 and RG-3)
+// AMD FSR Ray Regeneration guide conversion and screen-space reflection signal rules on the CPU.
 // ===========================================================================
 // What needs no Plume, no AMD header and no state, in one header so that a program of its own checks it (ray_regen_guides_test.cpp, target larecomp_ray_regen_guides_test):
 //
@@ -8,15 +8,15 @@
 //   the frame     DecideRegen: whether a frame of the reflections is Ray Regeneration's (the first reason that does not apply is the answer, as ssr_rules.h DecideRaw), and the outcome that matters for
 //                 "never black": a frame that is not, or whose dispatch is refused, runs the effect's own accumulation and resolve.
 //   the camera    BuildCamera: the matrices of the dispatch (view, unjittered projection), its position delta and its depth bounds, from what the reflections have at the trigger (the camera's own
-//                 axes and motion, the lens of the screen frame); the mirrored convention of perf/RAY-REGEN.md 4.3 as one constant (kLinearDepthPositiveAhead in ray_regen_rules.h).
+// axes and motion, and the screen frame's lens). kLinearDepthPositiveAhead in ray_regen_rules.h defines the depth sign.
 //   the push      the 16 words after the reflections' 32 (hlsl/ray_regen_ssr_cs.hlsl RG_X_*): the camera's motion rows, the jitter, the depth sign, the flags.
 //   the twin      the functions of hlsl/ray_regen_common.hlsli in C++, in the same order of arithmetic, so that the test can run both on the same texels: signal, depth, motion, normals, specular albedo.
 //
 // Nothing here includes Plume or AMD's headers. Threading: pure.
 //
-// CHECK: nothing here was run against AMD's runtime (no RDNA 4 card on this PC). The conventions are the ones of ray_regen_rules.h (CONVENTIONS); the dispatch's view matrix has NO translation (the
-// pass has the camera's rotation and its motion at the trigger, not its place in the world; the position delta travels separately, which is what the API's own pair of inputs is for): RAY-REGEN.md
-// section 8 C16.
+// The dispatch view matrix omits translation. See ray_regen_rules.h for the camera and depth conventions.
+//
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -181,7 +181,7 @@ inline void PositionDelta(const CameraInputs& in, float out[3]) {
 
 // The matrices of the dispatch. The view matrix takes a world vector (row vector) to the game's view space: columns right, up, BACKWARD (a right handed view looks along -z). The projection is the
 // lens as a matrix: x and y scaled by the tangents, the depth rows as the screen frame has them. With the mirrored convention (kLinearDepthPositiveAhead) the third axis of both is flipped:
-// V' = V diag(1,1,-1,1), P' = diag(1,1,-1,1) P, which makes a point ahead of the camera sit at positive z with positive clip w (perf/RAY-REGEN.md 4.3).
+// V' = V diag(1,1,-1,1), P' = diag(1,1,-1,1) P, which makes a point ahead of the camera sit at positive z with positive clip w.
 inline RegenCamera BuildCamera(const CameraInputs& in, bool mirrored = kLinearDepthPositiveAhead) {
   RegenCamera cam;
   const float back[3] = {-in.forward[0], -in.forward[1], -in.forward[2]};

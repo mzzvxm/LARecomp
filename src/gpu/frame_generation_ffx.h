@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- AMD's FSR 3.1 frame generation, through the FidelityFX API
 // ===========================================================================
-// The context and the three calls of frame generation in manual mode (F4-DESIGN.md 8.2): no swap
+// The context and the three calls of frame generation in manual mode: no swap
 // chain wrapper, no callbacks; the renderer records the generation into its own list and presents
 // the generated image itself (frame_generation.h). Compiled only with the FidelityFX SDK's frame
 // generation header (CMake: LARECOMP_FFX_HAS_FRAMEGENERATION); otherwise MakeFfxFrameGeneration()

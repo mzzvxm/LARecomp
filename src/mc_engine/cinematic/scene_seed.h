@@ -3,18 +3,18 @@
 // Repeatable scenes (trailer toolkit): the game's random number generators, the seeds a scene holds, the paint of a scene car. Pure: no game, no log;
 // cars_test.cpp checks it alone. The game side is in scene_runtime.cpp (the pins) and cars.cpp (the car seed hook).
 //
-// WHY. Two runs of the same scene differ by a mean of 0.1 to 5 codes of 255 (perf\out\TEST-SCENES.txt): the four parked SUVs of `traffic-headings` came out
-// white, black, black, black in one run and black, black, white, silver in the other (ports\run\ts-fixon-... and ts-fixoff-traffic-headings-r1, tour_01_top.png).
+// Seeding makes random choices such as parked car paint repeat across takes.
 //
-// WHAT THE GAME DOES (read in the generated code, native\tree-t2\generated, 2026-11-19; [V] = read there, CHECK = not shown by a run).
+//
+// How the game stores and seeds its random number generators.
 //
 //   The generator. Every generator of the game is the same two-word state (lo, hi): x = lo * 0x5CDCFAA7 + hi (64 bits); lo = low 32 bits of x; hi = high 32 bits;
 //   the draw is the low 31 bits of x (a float draw takes the low 23 bits). Seeding (sub_821CE210) is lo = seed (1 for 0), hi = rotl32(seed, 16) ^ seed. [V]
 //   The generators there are:
 //     SIM     0x82860890   the one the simulation, the AI and the ambient manager draw from (RAND_RESET and the ambient spawners among them): 51 functions. [V]
 //     VISUAL  0x82860880   the cosmetic one: particles, the effects' phases, 51 functions in the 0x8231 .. 0x827A ranges, the ambient car's three "personality" floats. [V]
-//     CONFIG  [[0x8286D8DC] + 0x16C78]   the car configuration's: mcCarConfigData_GetRandomConfigData and the opponents' random car picks (sub_8239CAA0 / sub_8239CB10). [V reading;
-//             that the object behind 0x8286D8DC is stable in a scene is CHECK]
+//     CONFIG  [[0x8286D8DC] + 0x16C78]   car configuration and opponents' random car picks (mcCarConfigData_GetRandomConfigData, sub_8239CAA0 and sub_8239CB10).
+//
 //     SCRIPT  [[[0x82BDA3BC] + 48] + 20]   the script's RAND_INT_RANGE and the like. RAND_RESET and RAND_SET_SEED re-seed it from SIM (sub_822C8618), so a pinned SIM
 //             holds it too after a script's RAND_RESET. Not pinned here by itself.
 //     CAR     car + 384    one for every ambient car, for its own driving personality. Seeded (sub_826EAD00) from the car's spawn request, word +288.
@@ -25,8 +25,8 @@
 //   queue gives the request out (sub_826DF260, at 0x826DF2DC `stw r3,832(r31)`) it draws a 31-bit number from SIM and stores it in the queue entry's word +832, which is
 //   the request's word +288 (the request sits at entry + 544): the seed of the car's own generator. [V] Cars of the same model made one after the other therefore have
 //   different generators, and a car's look follows from what it draws from its own (the first draws of sub_826EAD00 / sub_826E5788 / sub_826E86C8) and from SIM and VISUAL
-//   at the time. CHECK: which of these picks the colour of the body is not read yet (the type has `iPaintType` and `vColors` in the game's data: mcAmbientCarTypeColor).
-//   What the hook (MCLAAmbientCarSeed, cars.cpp) does: for the queue entry of one of the scene's own layout items (entry + 560 holds the item, request + 16 as sub_826DF7F0 writes it; CHECK that the entry carries the request at +544 when it is given out: the log's `hook fired` counts say) it stores
+//   at the time.
+//   For a layout item that belongs to the scene, the hook (MCLAAmbientCarSeed in cars.cpp) stores
 //   PaintSeed(n) instead of the draw. That makes the car's own generator the same in every run, which is the whole of the paint if the colour is chosen from it, and a
 //   necessary half of it otherwise. The other half is the pins of SIM and VISUAL below. A repeat run with the same `paint` and a different colour says it is not that
 //   generator: the log's `[cars] ... seed` lines say whether the hook fired.

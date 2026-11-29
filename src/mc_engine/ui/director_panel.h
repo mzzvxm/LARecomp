@@ -4,7 +4,7 @@
 
 namespace mcla::ui {
 
-// The Director panel (feature-parity/DIRECTOR-DESIGN.md section 3): the HUMAN side of the trailer toolkit's command layer. A thin ImGui layer over the Director's snapshot and
+// The Director panel: the HUMAN side of the trailer toolkit's command layer. A thin ImGui layer over the Director's snapshot and
 // commands: a timeline with the scene's keys to drag (ease per key by right click), camera keys by framing with the free camera, rigs with sliders, cars to spawn at the
 // crosshair and to place, routes to record by driving or to drop as waypoints and edit, the routes and the camera's path drawn in the world, a button for the take. EVERY ACTION IS A
 // COMMAND of the command layer and so a line of the scene file (the text stays the single source of truth); the panel keeps no second model of the scene.

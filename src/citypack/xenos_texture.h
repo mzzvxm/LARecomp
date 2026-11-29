@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp city pack -- Xbox 360 (Xenos) texture storage: the fetch constant, the layout, the untiling
 // ===========================================================================
-// What the city's textures are stored as, read from the player's own files (CITY-RT M2 package H2) and checked on all of them: every texture of the city is a 2D texture, tiled,
+// What the city's textures are stored as, read from the player's own files and checked on all of them: every texture of the city is a 2D texture, tiled,
 // 8in16 swapped, DXT1 (18) or DXT4/5 (20); its fetch constant is the six dwords the game's grcTexture keeps at D3DBaseTexture + 0x1C (the resource holds them as the console does, the
 // addresses being pointers into the resource itself: 0x5xxxxxxx virtual, 0x6xxxxxxx physical, here `base_address` and `mip_address` with the low 12 bits cleared).
 //

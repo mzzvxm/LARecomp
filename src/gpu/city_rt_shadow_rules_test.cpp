@@ -148,7 +148,7 @@ void TestNumbers() {
   CHECK(kStatHistogram + kHistogramBins <= kStatWords);
 }
 
-// CITY-RT M1c: the exact alpha of the cut-outs (hlsl/city_hit_alpha.hlsli, city_hit_alpha_rules.h)
+// the exact alpha of the cut-outs (hlsl/city_hit_alpha.hlsli, city_hit_alpha_rules.h)
 void TestExactAlpha() {
   CHECK(ParseAlphaMode("exact") == AlphaMode::kExact && static_cast<uint32_t>(AlphaMode::kExact) == 3 && static_cast<uint32_t>(AlphaMode::kStochastic) == 2);
   CHECK(static_cast<uint32_t>(AlphaMode::kExact) < 4);  // the mode is two bits of the push's flags
@@ -539,7 +539,7 @@ void TestShaderNumbers(const std::string& dir) {
   same("kStatHi", kStatHi);
   same("kStatHistogram", kStatHistogram);
   same("kHistogramBins", kHistogramBins);
-  // CITY-RT M1c
+  //
   same("kFlagAlphaRefShift", kFlagAlphaRefShift);
   same("kFlagAlphaStats", kFlagAlphaStats);
   same("kStatAlphaCandidates", kStatAlphaCandidates);

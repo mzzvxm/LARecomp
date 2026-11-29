@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the exposure of a shaded hit, measured against the game's own picture (CITY-RT M2 package H4; shared by the car hit shading and the city hit library)
+// MCLA GPU renderer -- the exposure of a shaded hit, measured against the game's own picture (shared by the car hit shading and the city hit library)
 // ===========================================================================
 // WHY. A hit that is shaded from its material (the car's paint, the city's wall) is lit by a model: the sun's colour, the ambient, the albedo. The game's own lit result is not that model
-// (vertex lighting, baked occlusion, the exposure and the way the light was tuned), and the model is out by one to three stops where it is dark (RT-HIT-SHADING-3's census). But wherever a
+// (vertex lighting, baked occlusion, exposure and light calibration), and the shading may differ by several stops in dark areas. Wherever a
 // hit also lands on a pixel the camera SEES, the game's picture holds the true colour of that very surface in that very light: the pass shades the hit by the model as well and adds the two
 // luminances' logs to counters. The host reads the counters back, turns the mean difference into a gain on the model, smooths it, and the hits the picture does not show are shaded
 // with it. The same counters are the census of the pass. This header is the host's half of it: the fixed point log the counters sum, the mean difference in stops, the smoothed gain,
@@ -51,7 +51,7 @@ struct Params {
 };
 inline constexpr Params kCarParams = {0.02f, 48, -3.0f, 3.0f, 0.5f};
 inline constexpr Params kCityParams = {0.02f, 48, -1.0f, 1.5849625f, 0.5f};  // x0.5 .. x3
-// The glowing class (lamp lenses, neon, signs, lit windows: the G-buffer's emissive, class 13) has a range of its own (CITY-RT M2 R7). Its model is a lens' colour times an authored scale, and
+// The glowing class (lamp lenses, neon, signs, lit windows: the G-buffer's emissive, class 13) has a range of its own. Its model is a lens' colour times an authored scale, and
 // the HDR value a lens really shows (the game's neon and lamp glass shaders output colour x an intensity of several, a street lamp's lens a few tens) can be far from a guessed scale: a
 // model that needs x0.5 to x3 is mis-exposed, one that needs x64 never had the scale (the picture is the truth about a lens). The samples are few (a lamp head is small), so a window
 // needs fewer of them (min_samples), and the range reaches 1/4 .. x64.

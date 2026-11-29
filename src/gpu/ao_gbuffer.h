@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the occlusion's use of the G-buffer's normal plane: the rules and the C++ twin of hlsl/ao_gbuffer_normal.hlsli (GB-E)
+// MCLA GPU renderer -- the occlusion's use of the G-buffer's normal plane: the rules and the C++ twin of hlsl/ao_gbuffer_normal.hlsli
 // ===========================================================================
-// perf/GBUFFER-SURVEY.md 4 and 7.2 (GB-E): the first consumers of the G-buffer. The ambient occlusion (ao.cpp, hlsl/ao_*), the bounce light and the contact shadows work in
+// Ambient occlusion (ao.cpp, hlsl/ao_*), bounce light and contact shadows work in
 // view space and took the surface's normal from the depth's neighbours (hlsl/ao_common.hlsli AoNormalFromImage) in each of their passes. Where a pixel has a normal in RT1
 // (gbuffer_types.h: the WORLD normal, octahedral, 0 = no data) they read that: the edges are the surface's own (a depth edge no longer bends the normal across it), and a pass
 // loads one texel in place of four depth samples and the cross product. Everywhere else, and when the G-buffer is off for a frame, the depth's way is exactly what it was.
@@ -302,8 +302,8 @@ constexpr Why Decide(const FrameFacts& f) {
   if (!f.frame_has_normal) return Why::kNoNormalPlane;
   // The plane has the main colour target's size, not the picture's: the guest's target is 1280 x 736 and the picture (the resolve's rectangle) 1280 x 720 in its top left corner, so the plane is 1920 x 1104
   // at 1.5x where the picture is 1920 x 1080. A pixel of the picture is the plane's texel at the same place, whatever the plane's height. What is checked: the plane's width is the depth target's (a render
-  // scale change in flight leaves the plane at the old scale, and the scale shows in the width) and the plane covers the picture. (GB-AB-1 2026-11-20: this compared the plane with the PICTURE, which is never
-  // equal, so no frame ever took the plane.)
+  // scale change in flight leaves the plane at the old scale, and the scale shows in the width) and the plane covers the picture. Comparing with the whole picture failed because it is never
+  // equal, so no frame ever took the plane.
   if (f.plane_width != f.target_width || f.render_width > f.plane_width || f.render_height > f.plane_height) return Why::kSizeDiffers;
   if (f.camera == Camera::kNone) return Why::kNoCamera;
   if (f.camera == Camera::kStale) return Why::kCameraStale;

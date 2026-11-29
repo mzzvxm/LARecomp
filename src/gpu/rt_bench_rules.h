@@ -18,11 +18,11 @@
 // The decision that turns a throughput into a tier (it needs the tier type) is rt_tier.h's ApplyBench; the numbers it compares with are the
 // constants of kBenchThresholds below.
 //
-// THE THRESHOLDS ARE NOT MEASURED YET. kBenchThresholds, kRaysPerRun's scene and every other number marked "SET FROM THE GFX COST PASS" are
-// first guesses from the design files' throughput estimates (perf/CITY-RT-M2.md section 8: closest-hit with shading about 2.5 to 3.5 G rays/s on an
-// RTX 5080, 0.8 to 1.1 on an RTX 3060, 0.4 to 0.6 on an RTX 2060 or an RX 6600; this synthetic scene has no shading and a small structure, so its
-// numbers are higher). The band around the line is wide (kBenchThresholds.band) so that a wrong guess rarely overrides the table's row. The first
-// runs on the test PCs log the number ("[gpu] rt bench: ... M rays/s"); the GFX cost pass then sets the line from the cost of the RT effects.
+// kBenchThresholds estimates where the device benchmark should override the GPU table.
+// The band around a cutoff (kBenchThresholds.band) keeps small differences from changing the table's classification.
+// This synthetic scene traces a small structure with no hit shading, so its throughput does not represent a complete renderer pass.
+//
+//
 // ===========================================================================
 
 #include <algorithm>

@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp shader pack builder -- variant "shadow_filter": the sun shadow collector's soft lookup
 // ===========================================================================
-// The sun's shadows are drawn in two steps (feature-parity/GFX-UPGRADES-DESIGN.md 3.1): the cascades fill a
+// The sun's shadows are drawn in two steps: the cascades fill a
 // 1280x1280 depth atlas, and the collector (phase 0x1000) draws every receiver into a screen sized mask with
 // its material's PS_ShadowBlend / PS_ShadowBlendAlpha: 159 pixel shaders in the game's RPF. Most of them are
 // the same lookup with other register numbers. It picks the cascade (4 minus the number of cascade boxes that
@@ -18,10 +18,10 @@
 //     on a Vogel disk (golden angle spiral, sqrt radius) of the game's own radius round the game's own centre,
 //     turned by interleaved gradient noise of the HOST pixel position plus the R2 shift of the frame number
 //     ONLY WHILE A TEMPORAL UPSCALER RUNS (mode bit 4; the upscaler's history averages the noise out). Without
-//     one (plain MSAA, the default) a per pixel turn is a grain on every edge that nothing averages: the owner's
-//     "dithering artifacts on the world's shadows" (2026-11-19), a spectral line of the noise at (0.44, 0.31)
-//     cycles a pixel in the pictures and about 17 percent of high frequency energy in the penumbra (a simulated 16 tap
-//     binary lookup over a straight edge), so every pixel then takes the same disk, turned by a fixed angle.
+// one (plain MSAA, the default), a per-pixel turn leaves grain along shadow edges. The former noise lattice produced a spectral peak
+// at (0.44, 0.31) cycles per pixel. In a simulation of a 16-tap binary lookup on a straight edge, about
+// 17 percent of penumbra energy was at high frequencies.
+// Each pixel therefore uses the same fixed disk angle when no temporal upscaler runs.
 //     The taps are compared with the game's `>=` and weighted by a smooth disk weight (1 - r^2 / 2). The edge is
 //     as wide as the game's (10 to 90 percent: 1.36 radii for the game's four taps, 1.36 for this disk at gain 1.05).
 //   - the centre and the radius are not recomputed: the game's four tap coordinates are copied just before

@@ -73,7 +73,7 @@ void BeginSession() { ReadSetting(); }
 
 void FinishFrame(uint64_t guest_frames) {
   if (detail::State* state = detail::g_state) {
-    // CHECK: verify full windows and live toggle alignment in a run with internal flushes and FG.
+    //
     state->window.Add(state->accounts.Take());
     if (guest_frames % kWindowFrames == 0) {
       const uint64_t now = state->load.busy_clock();

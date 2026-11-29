@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared screen-space products: the owner (SS-0: adopt what the AO makes, add the Hi-Z; SS-1: the colour captures, the history; SS-2: the AO's depth chain, normals and colour chain)
+// MCLA GPU renderer -- shared depth, normals, colour captures and camera history
 // ===========================================================================
-// perf/LIGHT-UNIFY.md section 5. The frozen interface is screen_frame.h (ScreenFrame, Product, Consumer, Wants); the pure rules are screen_rules.h and screen_history.h; this class is the owner.
+// The frozen interface is screen_frame.h (ScreenFrame, Product, Consumer, Wants); the pure rules are screen_rules.h and screen_history.h; this class is the owner.
 //
-// SS-0 is the ADOPT step: "ScreenShared publishes what the AO already makes (it hands out depth_[], normal_, colour_[] slots; ao.cpp still builds them) and adds the new hiz_min
-// pass + debug view". So nothing the AO draws changes:
+// ScreenShared publishes depth, normals and colour produced by ambient occlusion and builds the Hi-Z:
+//
 //   - at the end of its depth chain (the place where it already says which image is the frame's linear depth, FrameLinearDepth) the AO hands over the images it made this frame
 //     (Adopted) and ScreenShared publishes them as the frame (Frame(): slots, sizes, the camera, a generation);
 //   - hiz_min is MADE HERE, one pass a level, only while a consumer (or the debug view) wants it: a min chain of the linear depth (hlsl/screen_hiz_ps.hlsl);
@@ -13,13 +13,13 @@
 //     occlusion and the contact shadows are off (AmbientOcclusion::wants_draws, OnResolve): so the High class without SSR pays nothing, an SSR without the AO pays the depth
 //     pass at the traced size and the Hi-Z;
 //   - the debug view (mcla_gpu_screen_view, mcla_gpu_screen_view_level) draws a product over the main view's colour at the trigger, as the G-buffer's view does.
-// With no consumer and no view nothing is recorded: the frame's pictures and passes are the ones of main (the A/B in RUN PLAN).
+// With no consumer or debug view, ScreenShared records no work.
 //
-// SS-1 is the MOVE step for the colour captures and the history:
+// Colour captures and history:
 //   - colour_pre (the bounce light's colour chain, capped): the IMAGES are the owner's (EnsureColourPre / ColourPre / ReleaseColourPre: their lifetime, their memory, their publication) and
 //     the call that records the chain is the owner's (CapturePre, the colour_pre step of frame_order.h's table). The pass itself, its pipelines and its constants (AoPush: the cap and the source share are
-//     the AO's frame constants) stay in ao.cpp, which records it inside CapturePre: the same commands in the same place, so the picture and the pass timings are the ones of SS-0. SS-2 moved the
-//     pass.
+// the AO's frame constants) stay in ao.cpp, which records the pass inside CapturePre.
+//
 //   - colour_post: a new capture, CapturePost (the colour_post step of frame_order.h's table): the main colour averaged over its host samples into RGBA16F, uncapped, after the AO's apply, with a mip chain while the reflections
 //     want it. Made ONLY while a consumer wants it (a Want of colour_post by anything but the car history in its automatic mode, or the debug view): the car self-reflection's history reads it
 //     when the frame has it (below) and does not make it for itself, so the effects that run today cost what they cost.
@@ -27,7 +27,7 @@
 //     every consumer: OnMainDraw / OnAnchor / OnPresent take the frame's camera from the game's anchor and answer Previous / Before / Current / LensAgrees (the car self-reflection's own
 //     bookkeeping moved here). The camera's exposure bias and its previous view-projection are filled from it.
 //   - the car self-reflection's history pass reads colour_post instead of the multisampled colour target where the frame has it at the picture's size (car_selfrefl.h, the source setting);
-//     the capture's arithmetic is the pass's own, so the history image is the same bytes (a unit check says the two shaders' maths agree, the run plan's A/B says the pictures do).
+//     the capture uses the same arithmetic as the pass, so the history image contains the same bytes.
 //
 // WHO ASKS. A consumer calls Want(consumer, products) when its setting changes (sticky; 0 withdraws); the plan is made at BeginFrame, so a want is read at the next frame
 // boundary, as the G-buffer's. The AO declares its own (lin_depth, plus normal and colour_pre where it makes them) for the census line; they never start a frame of their own.
@@ -35,23 +35,23 @@
 //
 // THE ORDER (scene.cpp OnResolve): BeginFrame at the frame's start, before the AO's; OnMainDraw for each draw of the main view, OnAnchor at the game's motion blur draw (before the effects'
 // own), OnComposite, OnPresent at the frame's end; at the trigger (frame_order.h is the order, and the test holds it to scene.cpp and ao.cpp): CapturePre inside the AO's frame after its depth chain and normals, Publish at the END of the AO's frame (after its
-// apply), CapturePost after the AO, the light pass, the sun shafts and the volumetric light and before the reflections and the car history, DrawView after the effects of the trigger, with the G-buffer's view. SS-2 moved the AO's depth, normal and colour passes here (RecordDepth, RecordNormals, RecordColourPre: ao.cpp calls them at the places it recorded them from).
+// apply), CapturePost after AO, the light pass, shafts and volumetrics and before reflections and car history, and DrawView after the trigger's effects. AO calls RecordDepth, RecordNormals and RecordColourPre in the same pass order.
 //
-// SS-2 is the EXTRACT step (screen_extract.h): the AO's depth chain (level 0 from the guest's depth, the two coarser levels, the full size depth of the contact shadows), the normal image (GB-E)
+// Shared extraction (screen_extract.h) records the AO depth chain, full-size contact depth, and normal image
 // and the bounce light's colour chain are recorded HERE, once a frame, into images this class owns; the AO (visibility, denoise, history, contact march, apply), the bounce light, the contact
 // shadows, SSR and the car passes read them. The passes are the same shaders into images of the same sizes, formats and names, recorded in the same order at the same place of the AO's frame
 // with the same push block, so the pictures are the same bits; the AO's old recording stays behind mcla_gpu_screen_extract (false: the AO records the passes itself into the same images) for an A/B.
 // The AO still decides the frame's SIZES (ao_size.h, its plan) and which frame runs; it hands them over as a screen::extract::Frame. The images are kept and given back by size as the AO did
 // (the owner's lifetime now: HeldBytes, Shutdown), and the owner's pipelines are made in the background the first frame a pass is wanted (ChainReady): a frame never waits for a compile.
 //
-// SS-3 is the FUSED Hi-Z (screen_extract.h "the fused Hi-Z"): while the Hi-Z is wanted (the reflections), the depth chain's own passes write its first levels beside their images in the same draw (a
-// second render target): the depth pass writes level 0 (the depth with its marks off), the two coarser levels write the Hi-Z's levels 1 and 2, and RecordDepth then records the levels above
+// Fused Hi-Z (screen_extract.h): when reflections need the Hi-Z, the depth chain writes its first levels into
+// a second render target. The depth pass writes level 0 (depth with its marks off), the two coarser levels write levels 1 and 2, and RecordDepth records the remaining levels
 // (the Hi-Z's own pass, mode 1) right behind them, so that the frame's Hi-Z is whole when Publish runs and Publish records nothing for it. The images are the separate passes' to the bit
 // (hlsl/screen_hiz.hlsli, screen_hiz_fuse_test.cpp); mcla_gpu_screen_hiz_fused false (read at BeginFrame, live), the fused pipelines not made yet, an image that cannot be made or an extraction
-// that is the AO's own (mcla_gpu_screen_extract false) give the separate passes at Publish, as SS-0 made them. A frame never waits for a compile: the fused pipelines are listed with the host
+// that is the AO's own (mcla_gpu_screen_extract false) give the separate passes at Publish. A frame never waits for a compile. The fused pipelines are listed with the host
 // precache the first frame they are wanted and the frames go without them until they are made.
 //
-// RUN PLAN (the main session; this agent ran nothing): see the commit message of SS-1 and the CHECK lines in screen_shared.cpp.
+//
 //
 // Threading: render thread only, except Initialize / Shutdown (lifecycle thread, GPU idle).
 // ===========================================================================
@@ -85,7 +85,7 @@ class PassTiming;
 
 class ScreenShared {
  public:
-  // What the AO's frame tells the owner when it publishes the frame (the images are the owner's since SS-2: which of them this frame made, and the facts of the frame).
+  // The AO publishes the products this frame built and the camera and view facts needed to use them.
   struct Adopted {
     bool levels = false;           // the coarser depth levels were made this frame (the occlusion, the census's probe)
     bool depth_full = false;       // the full size depth was (the contact shadows keep the picture's size beside a half size trace)
@@ -113,8 +113,8 @@ class ScreenShared {
   void Want(screen::Consumer consumer, uint32_t products) { wants_.Set(consumer, products); }
   // The effects that read the camera history (Cameras()) say so, sticky and read at once: the owner keeps the frames' cameras while any does (or any product is wanted).
   void WantCamera(screen::Consumer consumer, bool on);
-  // True while the owner keeps the camera history: the Scene calls OnMainDraw and OnAnchor only then. An effect that asked (WantCamera), or a consumer outside the AO's family (which reads the owner's
-  // camera and needs the trigger's rule: the frame's plan), or the debug view; the AO's own family keeps its cameras itself until SS-2.
+  // The Scene calls OnMainDraw and OnAnchor while an effect has requested camera history or a consumer outside AO needs the screen frame.
+  // AO keeps its own camera history.
   bool tracking() const { return camera_users_ != 0 || plan_.external != 0; }
 
   // The Scene opened a frame's first list: reads the settings and the wants, makes the frame's plan and empties the frame.
@@ -126,7 +126,7 @@ class ScreenShared {
   // True while a debug view is asked for (mcla_gpu_screen_view).
   bool view_active() const { return plan_.view != screen::View::kOff; }
 
-  // --- what the frame's draws tell (SS-1: the camera history) -------------------------------------------------------------------------------
+  // --- what the frame's draws tell (the camera history) -------------------------------------------------------------------------------
   // A prepared draw of the main view (temporal_identities.h MatchMainView): which kind of view the frame is (the play view's, or the pause/map world's 4 samples), and the exponent bias of the
   // main colour target the draw wrote (RB_COLOR_INFO color_exp_bias: 4 in the game; taken from the draws that write the main colour only). Only while tracking().
   void OnMainDraw(const temporal::MainMatch& match, int32_t exp_bias);
@@ -159,23 +159,23 @@ class ScreenShared {
   // Step 5 of the order, the OLD path (mcla_gpu_screen_extract false): the chain is recorded now, by `record` (the AO's own pass body, which writes the images ColourPre hands out); the owner
   // counts it made this frame, so that Publish lists colour_pre. Called only while the bounce light runs (its want of colour_pre).
   void CapturePre(const std::function<void()>& record);
-  // The same step recorded HERE (SS-2): the colour target's mean over its samples (cleaned and capped), then two coarser levels, from the AO's frame block `base` (screen_extract.h
+  // The same step recorded HERE: the colour target's mean over its samples (cleaned and capped), then two coarser levels, from the AO's frame block `base` (screen_extract.h
   // ColourLevel0Push / ColourMipPush). The colour target is left in the shader-read layout (the apply pass moves it back). Needs the colour pipelines (ChainReady) and the images (EnsureColourPre).
   void RecordColourPre(plume::RenderCommandList* list, const screen::extract::Frame& frame, const AoPush& base, EdramTargets::Target& colour, const screen::extract::ColourRecipe& recipe);
 
-  // --- the depth chain and the normal image (SS-2): the images the owner keeps and the passes it records ------------------------------------------------------------
+  // --- the depth chain and the normal image: the images the owner keeps and the passes it records ------------------------------------------------------------
   // Whether the extraction's passes are recorded here this frame (mcla_gpu_screen_extract, read at BeginFrame) or by the AO's old recording into the same images.
   bool extract_on() const { return extract_ && wide_layout_ != nullptr; }
-  // Whether the Hi-Z's first levels are written by the depth chain's passes when the frame makes both (mcla_gpu_screen_hiz_fused, read at BeginFrame; SS-3). The Hi-Z levels this frame's RecordDepth wrote
+  // Whether the Hi-Z's first levels are written by the depth chain's passes when the frame makes both (mcla_gpu_screen_hiz_fused, read at BeginFrame). The Hi-Z levels this frame's RecordDepth wrote
   // (all of them: the levels above the fused ones too), 0 when it wrote none (Publish makes the chain the separate way).
   bool hiz_fused() const { return hiz_fused_; }
   uint32_t hiz_made_in_depth() const { return hiz_made_; }
   // The pipelines of `kinds` (screen::extract::Bit): listed with the host precache the first time they are asked for (the pass of a first frame is made in the background and the AO goes
   // without until it is: a frame never waits for a compile), and true when every one of them is made. False for good when one could not be made (logged once).
   bool ChainReady(uint32_t kinds);
-  // At the start, after Initialize and BEFORE HostPrecache::Start (SS-PRECACHE): lists the pipelines of `kinds` with the boot precache, so that a cold start makes them with the rest of the boot list and
-  // the first frame that wants them does not have the effects held off until they are made (the AO's own table had them there before SS-2; ChainReady is the late list, for what the start did not
-  // choose). The same pipelines, the same keys: ChainReady and ChainPipeline find them listed. Returns how many were added; a kind with no shader, already listed or failed is skipped.
+  // At the start, after Initialize and BEFORE HostPrecache::Start: lists the pipelines of `kinds` with the boot precache, so that a cold start makes them with the rest of the boot list and
+  // reduces the chance that the first frame needs an unbuilt pipeline. ChainReady lists kinds that startup did not
+  // choose, using the same pipeline keys. Returns the number added, skipping kinds with no shader, already listed or failed.
   uint32_t ListChainAtStart(uint32_t kinds);
   // The depth chain's images for the frame: level 0, the coarser levels while `frame.levels` (else they go back), the full size depth while `frame.full` (else it goes back). False when one could
   // not be made (logged by the pass layer). The sizes are the AO's (ao_size.h).
@@ -212,7 +212,7 @@ class ScreenShared {
   // True while a capture is planned and not made yet this frame (the Scene calls CapturePost only then).
   bool capture_wanted() const { return !post_done_ && (plan_.make & screen::ProductBit(screen::kColourPost)) != 0; }
 
-  // --- the lights' share of the bounce light's radiance (GI-BOUNCE-SS: ssgi_lights.h, screen_lights.cpp, perf/GI-BOUNCE.md) ------------------------------------------------------------------
+  // --- the lights' share of the bounce light's radiance (ssgi_lights.h, screen_lights.cpp) ------------------------------------------------------------------
   // The AO says, once a frame in which its bounce light runs with the lights' share (Plan::GiPlan::lights), that the colour before and after the deferred light pass is wanted. Per frame, not sticky: the
   // images go back after a couple of seconds without it.
   void WantLights(bool on) { lights_wanted_ = on; }
@@ -233,7 +233,7 @@ class ScreenShared {
     uint32_t pre_slot = screen::kNoSlot;
   };
   LightHistory LightHistoryFor(bool pause, uint32_t width, uint32_t height, bool ao_history) const;
-  // BEFORE the lights of the pair (GI-BOUNCE-JOIN: the light pass calls it itself, between its draws of the lights outside the pair and the pair's: local_lights.cpp OnResolve; with no light outside it is
+  // BEFORE the lights of the pair (the light pass calls it itself, between its draws of the lights outside the pair and the pair's: local_lights.cpp OnResolve; with no light outside it is
   // just ahead of the pass as it was): the main colour averaged over its host samples into the "before" image, at the traced size. True when recorded (the caller's list state is gone). Once a frame; only in
   // a frame whose AO ran the bounce light (the colour chain was recorded) or, for a residual pair, published its screen frame, and wanted the lights.
   bool CaptureLightsBefore(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list);
@@ -255,7 +255,7 @@ class ScreenShared {
 
   // The video memory the images this class holds now (the depth chain, the normals, the colour chain, the Hi-Z, the colour captures, the history).
   uint64_t HeldBytes() const;
-  // The part of it that is the AO's frame's inputs (the depth chain, its full size depth and history, the normal images): what the AO's own count held before SS-2 (its log line adds it back).
+  // The count for AO inputs covers the depth chain, full-size depth and history, and normals. The AO log includes those bytes.
   uint64_t ChainBytes() const;
 
  private:
@@ -299,12 +299,12 @@ class ScreenShared {
   uint32_t RecordHiz(plume::RenderCommandList* list, const HostImage& depth0, uint32_t slots[screen::kHizMaxLevels]);
   void ReleaseHiz();
   // The Hi-Z's images for a level 0 of width x height (one a level, kept while the size is; a different size remakes them and bumps the generation); the number of levels in `levels`. False when one could
-  // not be made (logged once). RecordHiz's and the fused recording's (SS-3).
+  // not be made (logged once). RecordHiz's and the fused recording's.
   bool EnsureHizImages(uint32_t width, uint32_t height, uint32_t* levels);
   // The Hi-Z's own pass for the levels from `from` to `levels - 1` (mode 1: the min of 2x2 of the level below, in order; from 0 also makes level 0, mode 0, from `depth0`). The caller has the images.
   void RecordHizPasses(plume::RenderCommandList* list, const HostImage* depth0, uint32_t from, uint32_t levels, plume::RenderPipeline* pipeline);
   void LogHiz(uint32_t levels, uint32_t width, uint32_t height);
-  // --- the fused Hi-Z (SS-3, screen_extract.cpp) -----------------------------------------------------------------------------------------------
+  // --- the fused Hi-Z (screen_extract.cpp) -----------------------------------------------------------------------------------------------
   // A pass of two render targets (the depth chain's image and the Hi-Z's level of its size) with the 128 byte layout, as DrawWide; false when its framebuffer could not be made (nothing is recorded then).
   bool DrawWideMrt(plume::RenderCommandList* list, HostImage& first, HostImage& second, const plume::RenderPipeline* pipeline, const AoPush& push);
   plume::RenderFramebuffer* MrtFramebufferFor(const HostImage& first, const HostImage& second);
@@ -346,7 +346,7 @@ class ScreenShared {
   bool packed_colour_supported_ = false;
   std::vector<ViewPipeline> view_pipelines_;
 
-  // The extraction (SS-2): the pass layout (128 bytes of push constants, both stages), the shaders and pipelines of screen::extract::Kind, and the images it keeps
+  // The extraction: the pass layout (128 bytes of push constants, both stages), the shaders and pipelines of screen::extract::Kind, and the images it keeps
   Device* device_ = nullptr;
   BindlessHeap* heap_ = nullptr;
   bool extract_ = true;              // mcla_gpu_screen_extract, read at BeginFrame
@@ -370,7 +370,7 @@ class ScreenShared {
   uint64_t hiz_generation_ = 0;      // bumped when the Hi-Z's images are made again
   uint32_t hiz_logged_size_[2] = {};
   bool hiz_images_failed_logged_ = false;
-  // SS-3: the fused Hi-Z. The setting (read at BeginFrame), the levels this frame's depth passes wrote (0: none), and the two-target framebuffers kept by the serials of the images they name.
+  // The fused Hi-Z. The setting (read at BeginFrame), the levels this frame's depth passes wrote (0: none), and the two-target framebuffers kept by the serials of the images they name.
   bool hiz_fused_ = true;
   uint32_t hiz_made_ = 0;
   struct MrtFramebuffer {

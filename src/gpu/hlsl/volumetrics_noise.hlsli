@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the fog volume's sample jitter (volumetrics_inject_cs.hlsl; NOISE-AUDIT, perf\NOISE-AUDIT.md).
+// MCLA GPU renderer -- the fog volume's sample jitter (volumetrics_inject_cs.hlsl).
 //
 // A voxel's sample is moved inside the voxel by the frame's offsets (the host's Halton terms in base 2, 3 and 5, the same for every voxel: 16 frames cover the voxel evenly) plus an offset of the
 // voxel's own. The first version's own offset was interleaved gradient noise of the voxel's cell, MOVED by 5.588 cells along the diagonal every frame: a lattice that slid across the volume, so

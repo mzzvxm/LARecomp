@@ -1,17 +1,17 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the G-buffer: THE FROZEN INTERFACE (package IF of perf/GBUFFER-SURVEY.md 7.2)
+// MCLA GPU renderer -- the G-buffer interface.
 // ===========================================================================
-// The hybrid path (perf/GBUFFER-SURVEY.md section 0): the game's forward lighting stays, and its lit pixel shaders, drawn as a shader
+// The hybrid path: the game's forward lighting stays, and its lit pixel shaders, drawn as a shader
 // variant, also write a thin G-buffer into sidecar render targets of the main view, in the SAME draw as the game's colour (no second draw,
 // no render pass switch). Every other draw of the main view has those outputs masked (write mask 0). The consumers (ambient occlusion,
 // the bounce light, the deferred lights, reflections, decals) read the sidecar images at the mid-scene depth copy, where the AO runs.
 //
-// THIS FILE, hlsl/gbuffer_common.hlsli, gbuffer_rules.h (the C++ twin of the .hlsli) and the constants block below are the interface the
-// packages GB-A (core), GB-B (variant framework), GB-C and GB-D (the transforms), GB-E (the AO consumer), GB-F (materials), GB-G (cars),
-// GB-H (lights) and GB-I (reflections) are written against. They are frozen: a package that needs another field or value says so in its
-// report, it does not edit them. New CLASS values and new MODE / FLAG bits may be appended (never renumbered); the layouts, the formats and
-// the encodings never change without every package agreeing.
+// This file, hlsl/gbuffer_common.hlsli and its CPU counterpart gbuffer_rules.h form the shared interface.
+// The G-buffer core, shader variants, ambient occlusion, material, vehicle, lighting and reflection paths use it.
+// Adding a plane requires coordinated changes to its writers and readers.
+//
+// Keep the encodings consistent across CPU and shader code.
 //
 // The planes (the survey's section 3.1), all in the camera's scene units, all host images owned by the renderer's GBuffer class (not EDRAM
 // identities: no tile map, no aliasing detector), at the size and sample count of the main view's colour target:
@@ -21,7 +21,7 @@
 //   RT2  albedo    R8G8B8A8_UNORM rgb = sqrt(albedo) (gamma 2: dark albedo keeps its steps), a = the lit weight (255: lit by the forward
 //                                 lights, 0: emissive or unlit; the deferred lights add nothing where it is 0). Cleared to 0. The night stage multiplies the draw's weight
 //                                 by the shader's own baked occlusion where the game multiplies its lights by it (the vertex alpha iColor1.w: shaderpack/variants/
-//                                 gbuffer_night_albedo.h, GB-H2-COVER), so the weight is "the share of the forward lights that reach the pixel": 0 still means no light.
+//                                 gbuffer_night_albedo.h). A weight of 0 means no deferred light.
 //   RT3  material  R8G8B8A8_UNORM r = smoothness, g = five class bits and three flags, b = metalness, a = reserved. Cleared to 0.
 //
 // Phase 1 has RT1 only; RT2 and RT3 are in the interface so the encodings are settled once.
@@ -132,7 +132,7 @@ inline constexpr uint32_t kModeDerivativeNormal = 1u << 4;  // the shader has no
 
 // The block a G-buffer variant reads after the 608 bytes of SharedConstants (constants.h kGBufferConstantsOffset): three 16-byte rows, c38 to c40 of the
 // block, 48 bytes. It is uploaded by the draws that take a G-buffer variant, SharedConstants followed by this (Scene::FillVariantBlock). When
-// another variant's block is in the same shader (the composition of GB-B) the block moves to where the composer puts it: the variants' HLSL reads it
+// another variant's block is in the same shader (the composition) the block moves to where the composer puts it: the variants' HLSL reads it
 // through GB_CONSTANTS_* names the transform defines, never through a hard coded offset.
 //
 //   row 0   uint4  mode, material, frame, reserved
@@ -176,7 +176,7 @@ enum class View : uint8_t {
   kLitWeight = 6,    // RT2.a as grey
   kMissing = 7,      // the picture of what no family covers yet: green where RT1 holds a normal, RED where the main depth holds geometry and RT1 does not (a shader with no
                      // variant, a mirror, a masked draw), black where there is neither (the sky); the survey's R2 "missing pixels" view
-  kMetal = 8,        // white where the screen consumers see a metal (the class chrome or metal, or the metal flag of perf/PBR.md 1.4 that the material table's metalness byte sets), black elsewhere
+  kMetal = 8,        // White where the material class is chrome or metal or the metalness flag is set. Black elsewhere.
   kRoughness = 9,    // 1 - RT3.r, the perceptual roughness the light model shades with, as a grey: white chalk, black mirror (view 3 is the same plane's smoothness)
   kCount = 10,
 };

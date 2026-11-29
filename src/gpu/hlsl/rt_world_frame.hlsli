@@ -74,7 +74,7 @@
 #define RT_WORLD_LOOKUP_CELLS 25u
 #define RT_WORLD_LOOKUP_MAX_CELLS 2.0 // the radius is clamped to this many cell sides
 #define RT_WORLD_LAMP_ROWS 3u
-#define RT_WORLD_EMITTER_ROWS 4u    // GI-BOUNCE-RT: an emitter is a GpuLight (rt_emitters_rules.h)
+#define RT_WORLD_EMITTER_ROWS 4u    // ray-traced bounce light: an emitter is a GpuLight (rt_emitters_rules.h)
 #define RT_WORLD_MAX_EMITTERS 32u
 
 #ifndef RT_WORLD_NO_RESOURCES
@@ -128,7 +128,7 @@ struct RtWorld
     float fill;         // the fill lights' night factor 0..1: what neon, signs and lit windows glow by
     uint liveShining;   // the game's live lamp list's lamps that shine now
     uint evidence;      // RT_WORLD_EVIDENCE_*
-    uint emitterCount;  // GI-BOUNCE-RT (row 44): the emitters uploaded (the cars' lamps: gRtLamps rows emitterBase + 4 i ..)
+    uint emitterCount;  // ray-traced bounce light (row 44): the emitters uploaded (the cars' lamps: gRtLamps rows emitterBase + 4 i ..)
     uint emitterBase;   // the row of gRtLamps the first emitter is at
     uint emitterStatic; // the first this many are static (the probe field reads only these)
     uint emitterGroups; // the groups' mask
@@ -227,7 +227,7 @@ float RtWorldClassGain(uint cls)
     return asfloat(k == 0u ? r.x : (k == 1u ? r.y : (k == 2u ? r.z : r.w)));
 }
 
-// What a glowing material of this kind glows by (CITY-RT R7; the library's CITY_HIT_GLOW_FACTOR(kind)): a lamp lens by the street lamps' schedule, a traffic signal always, everything else (neon, signs, lit
+// What a glowing material of this kind glows by (the library's CITY_HIT_GLOW_FACTOR(kind)): a lamp lens by the street lamps' schedule, a traffic signal always, everything else (neon, signs, lit
 // windows, interiors) by the fill lights' night factor. Row 47 only: one load.
 float RtWorldGlowFactor(uint kind)
 {

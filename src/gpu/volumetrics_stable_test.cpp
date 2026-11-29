@@ -282,7 +282,7 @@ struct Plane {
 
 struct Setup {
   bool slice_lamps = false;       // the lamp's term averaged over the slice (the lamps take no z jitter)
-  bool centred_lamps = false;     // ... and sampled at the voxel's centre in x and y, not at the frame's jittered place (VOL-STABLE-2)
+  bool centred_lamps = false;     // ... and sampled at the voxel's centre in x and y, not at the frame's jittered place
   bool stable_history = false;    // the time constant and the smoothed move
   float fps = 60.0f;
   float speed = 25.0f;            // m/s along the axis
@@ -620,7 +620,7 @@ void CheckDrive() {
   Check(pulse_slice < 0.6 * pulse_first, "and its pulse over 12 frames");
   Check(hf_history144 < 0.9 * hf_first144, "a time constant alone makes the jitter smaller at 144 FPS (more frames are averaged in the same time)");
   Check(hf_full144 < 0.2 * hf_first144, "all of the fixes together are at least five times steadier than the first version at 144 FPS");
-  // VOL-STABLE-2: the lamps at the voxel's centre take the jitter's noise away and change nothing else (the error against the exact integral and the pulse stay)
+  // Volumetric stability: the lamps at the voxel's centre take the jitter's noise away and change nothing else (the error against the exact integral and the pulse stay)
   Check(hf_centred <= 0.7 * hf_full, "the lamps at the voxel's centre make the frame to frame jitter of the pole's pixel at most 0.7 of the jittered sample's at 60 FPS (" + std::to_string(hf_centred) + " against " + std::to_string(hf_full) + ")");
   Check(hf_centred144 < 0.7 * hf_full144, "and at 144 FPS");
   Check(rms_centred < 1.05 * rms_full + 1e-3, "the error against the exact integral does not grow");
@@ -628,7 +628,7 @@ void CheckDrive() {
 }
 
 
-// --- the headlights (VOL-STABLE-2): the stratified taps of a shadow's edge, a moving light against the history ------------------------------------------
+// --- the headlights: the stratified taps of a shadow's edge, a moving light against the history ------------------------------------------
 
 // A shadow's edge inside a slice: the map says lit before the depth `edge` and dark after it. The slice's true light is the share of it that is lit.
 void CheckStratifiedTaps() {
@@ -703,8 +703,8 @@ VolLamp CarLight(float x, float y, float z) {
   return l;
 }
 
-// The second pass's rule (VOL-STABLE-2), kept here for the comparison: the history's weight fell where the headlights' unshadowed term changed between the volume the history
-// holds and this one. It took the trail away and the smoothing with it; volumetrics_stable.h 4b says what replaced it.
+// For comparison, model the older filter that reduced the history weight when the unshadowed headlight term changed between the volume the history
+// holds and the current volume. It reduced both the trail and the smoothing. The current filter adjusts the history's stored beam instead.
 constexpr float kRuleTolerance = 0.08f;
 float RuleChange(const VolLamp* now, uint32_t n_now, const VolLamp* before, uint32_t n_before, const float p[3], const float ray[3], float g) {
   float a[3] = {0.0f, 0.0f, 0.0f};

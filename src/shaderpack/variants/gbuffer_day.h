@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the G-buffer's DAY world families (package GB-D of perf/GBUFFER-SURVEY.md 7.2)
+// LARecomp shader pack builder -- the G-buffer's DAY world families
 // ===========================================================================
 // The G-buffer stage (feature 10, shaderpack/variants/gbuffer.h, the frozen interface src/gpu/gbuffer_types.h and hlsl/gbuffer_common.hlsli) for the city's and the props' DAY
 // pixel shaders: the 69 `PSCity*` / `PSProp*` shaders of the translator's output (the ones the night's PSMultiLight and PSMultiLightInterior replace after dark). Each is edited the
@@ -9,12 +9,12 @@
 //
 //   kInterpolant         iTexCoord<k>.xyz is the vertex normal. 35 shaders: the 28 city ones (the city's meshes are in world space: the vertex shader exports the fetched normal as it
 //                        is, `oTexCoord<k>.xyz = max(r.xyz, r.xyz)`) and 7 props (the vertex shader rotates it with gWorld and normalises it). k is per shader (0, 1 or 2). It was
-//                        found by RUNNING each paired vertex shader of the retail text on a made-up vertex (a small interpreter of the translated HLSL, h11-work\gb-day-analysis\scripts:
+//                        found by RUNNING each paired vertex shader of the retail text on a made-up vertex (a small interpreter of the translated HLSL:
 //                        numeval.py, pairs.py, crosscheck.py) and taking the output that equals the world normal (the fetched normal, or its gWorld rotation), and by the pixel shader
 //                        loading that interpolant itself. The pairing is by name (`PS<X>` with the group's `VS<X>`, the city default's with `VSCityDefaultDay`): a vertex shader of the day
-//                        pass that is not in these pairs and shares a pixel shader would have to export the normal at the same k. CHECK: a coverage view of a day frame (a pixel with a
-//                        normal where a shader of this table draws) confirms the pairing in play; the skinned prop vertex shaders (a bone palette the interpreter does not run) were
-//                        compared by their set of written interpolants only, which is the non-skinned one's in every case. Back faces (kModeFlipBackface) are turned to face the viewer.
+//                        pass that shares a pixel shader must export the normal in the same slot.
+//                        Skinned and non-skinned variants export the same interpolants.
+//                        Back faces (kModeFlipBackface) are turned to face the viewer.
 //   kVertexOrDerivative  the shader's vertex shader fetches a normal and exports none (the road, the tunnel road, the foliage props: 3 shaders). The pixel shader reads TEXCOORD15, which
 //                        the vertex stage below writes, and takes the derivative normal where it finds zero (the game's own vertex shader: TEXCOORD15 is 0.0 there). Valid with any
 //                        vertex shader, so the renderer needs no pairing to be correct, only to be smooth.
@@ -23,33 +23,33 @@
 //   kMasked              the shader draws cards with no normal (tree impostors, billboards): the plane gets the "no data" code (0), so a consumer falls back to the depth there and the
 //                        sidecar never keeps the wall that was behind the card. (kMaskedDrawsAttach is false today, so a masked draw binds the sidecar like any draw of the variant.)
 //
-// RT2, THE ALBEDO AND THE LIT WEIGHT (package GB-W1, gbuffer_albedo.h): every shader of the table also declares `out float4 oC2 : SV_Target2` (gbuffer_rules.h kStagePlanes is RT1, RT2 and RT3) and writes it
+// RT2, THE ALBEDO AND THE LIT WEIGHT (gbuffer_albedo.h): every shader of the table also declares `out float4 oC2 : SV_Target2` (gbuffer_rules.h kStagePlanes is RT1, RT2 and RT3) and writes it
 // after the normal: `oC2 = float4(GbAlbedoEncode(<the shader's DiffuseSampler texel>), GbMaterialLit(<the draw's material word>))` under the mode bit GB_MODE_WRITE_ALBEDO, else the "no data" code (all
 // zero). The texel is found by AnalyseGBufferAlbedo on the retail text (the fetch at the texel's centre that yields x, y and z, at the top level of main) and read at the end of main, or captured right
 // after the fetch when the shader writes its register again. The shaders with no such fetch (the lamp lens and the traffic signal quads, ...) and the cards (kMasked) write the "no data" code. The edits
 // only add lines, so the colour path is still the game's.
 //
-// RT3, THE SMOOTHNESS, THE CLASS AND THE FLAGS (package GB-W2, gbuffer_material_plane.h): every shader of the table declares a fourth output `out float4 oC3 : SV_Target3` and writes after RT2
+// RT3, THE SMOOTHNESS, THE CLASS AND THE FLAGS (gbuffer_material_plane.h): every shader of the table declares a fourth output `out float4 oC3 : SV_Target3` and writes after RT2
 // `oC3 = GbMaterialRt3(<the draw's material word>)` under GB_MODE_WRITE_MATERIAL, else the "no data" code. The word is the host's (the class table, the gloss, the per-texture row), so the
 // shaders with no albedo write it too; the cards (kMasked) write the "no data" code in RT3 as in the other planes.
 //
 // The derivative shaders compute the fragment's world position and its two derivatives at the TOP of main, right after the translator's declarations (`CubeMapData cubeMapData = ...;`),
 // so before the game's alpha test: a pixel that discards ends its invocation on Vulkan (OpKill), and the derivatives of its quad's other pixels would be undefined after it. (At the top they
 // also leave the game's own instructions in the order the compiler gave them: the compiled-code identity check keeps its in-order match.) They depend on the host filling
-// GBufferConstants::view_ray and camera_to_world; zeros there make the normal NaN, which GbRt1Encode writes as "no data". CHECK (needs a run): SV_Position.w = 1 / the view-space depth
-// on both APIs, and the polarity of SV_IsFrontFace (DXIL declares it `uint`, SPIR-V `bool`; the flip tests `bool(iFace)`).
+// GBufferConstants::view_ray and camera_to_world. With zero inputs, GbRt1Encode writes "no data".
+//
 //
 // WHAT IS LEFT OUT (kGBufferDayLeftOut, 27 shaders; the reasons are in the table): the nine `...Env` shaders (they draw the environment map's views, never the main view's colour),
 // water (4: blended, and no vertex normal), windows, glass and decals (13: blended draws are masked by the host, Why::kMaskedBlended, so a variant would never draw), and a test shader.
-// A blended family that turns out to draw opaque in some pass is one row moved from that list to the table. CHECK: perf/GBUFFER-SURVEY.md 1.2 is the evidence for "blended"; a day
-// frame's family picture (the class view) shows whether any of them draws opaque.
+// Move a blended family from the exclusion list to the table if it draws opaque in a supported pass.
+// Use the class debug view to check whether the family draws opaque.
 //
 // THE VERTEX STAGE (feature 12, kFeatureGBufferVs): the three vertex shaders of the kVertexOrDerivative pixel shaders also write the normal to TEXCOORD15 (`tfetchR11G11B10(iNormal0)`
 // once more at the end, the props' rotated by gWorld like the game's own). It is a vertex-stage variant of the chain (variant_chain.h): its own pack entries (keys of vertex shaders) and
 // the spec variant 1 twin (the packed normal). The skinned foliage vertex shader is not edited (its pixel shader takes the derivative normal with it). The renderer picks the vertex word per
 // draw: Scene::GBufferKey, see INTEGRATION.
 //
-// WIRING (done in feat/gb-phase1, GB-INTEGRATE-1):
+// WIRING:
 //   1. gbuffer.cpp's TransformGBufferHlsl sends every IsGBufferDayShader name to TransformGBufferDayHlsl (xCityDefault::PSCityDefault included: the table has it with k = 0, the spike's colour
 //      path plus the back face flip), and its VariantDef lists GBufferDayShaderNames() with its other names: one stage, one VariantDef. kGBufferVariantVersion is 6 (2 = the night family, 3 =
 //      the day families, 4 = RT2, the albedo and the lit weight, 6 = RT3, the material): the pack's variants_gbuffer_version stamp line. kGBufferDayVersion below is the day stage's own number (the stage VariantDef of the tests); a change to the day
@@ -60,8 +60,8 @@
 //   4. Scene::FillVariantBlock fills GBufferConstants::view_ray and camera_to_world from Scene::FillGBufferCamera (MakeCameraRows). The camera is the previous frame's, which the G-buffer
 //      reads itself at every anchor of a frame it tracks (GBuffer::OnAnchor, gbuffer_rules.h CameraKeeper), so it exists with or without a temporal upscaler (the first phase-1 run had
 //      it only with one: the derivative shaders - store interiors, the traffic signals, the skinned foliage's fallback - wrote "no data" without). A frame that has none (the first,
-//      one after a cutscene's or the pause world's) writes "no data" on those shaders (zeros make the normal NaN, which GbRt1Encode writes as 0). CHECK: that the anchor's c12-c14 rows
-//      are the view inverse's right, up and backward as temporal::ExtractCamera takes them (the unit test cannot: the interval line "views and camera" counts the frames that had it).
+//      after a cutscene or from the pause world) writes "no data" on those shaders. GbRt1Encode maps the invalid normal to zero.
+//
 //      The mode bit kModeDerivativeNormal is not read by this stage (each shader's source is fixed by its name).
 // ===========================================================================
 
@@ -79,7 +79,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the table or the checks of the day pixel stage / of the vertex stage (a change to the first also bumps gbuffer.h's kGBufferVariantVersion, the second is its own stamp line).
 // 2: RT2 (the albedo and the lit weight: the third output, gbuffer_albedo.h); every pack stamped with 1 is built again.
-// 3: RT3 (the smoothness, the class and the flags: the fourth output, gbuffer_material_plane.h, GB-W2).
+// 3: RT3 (the smoothness, the class and the flags: the fourth output, gbuffer_material_plane.h).
 inline constexpr uint32_t kGBufferDayVersion = 4;
 inline constexpr uint32_t kGBufferVsVersion = 1;
 

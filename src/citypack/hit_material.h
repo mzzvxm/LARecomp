@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the materials of the hit data (CITY-RT M2, package H1)
+// LARecomp city pack -- the materials of the hit data
 // ===========================================================================
 // A sector's shader group has one instance of an effect for each material; the hit data makes ONE GLOBAL TABLE of them (material 0 is the default surface), so that a run of
 // any sector names its material by one number. A material is (shader, texture, parameters): the same wall texture under two presets is two materials, two sectors that use one
@@ -10,22 +10,22 @@
 //   word        the G-buffer's material word + the metal byte (city_hit_format.h): the CLASS and the SSR flag from the group's row (kGroupRows: "x" + the group's name), the smoothness
 //               from SpecularExponent through the same formula and the same bank (the day city shaders are lit per vertex: the vertex shader's exponent, c73 ...; the others by their
 //               PSMultiLight's: GlossBank, GlossSmoothness), the class default where there is no exponent, the lit weight from the class (0 for what glows), kWordFlagAlphaCovered
-//               for the alpha tested ones (the pack's class), the metal byte of the group's family (PBR-2: kFamilyRows, else the class's DefaultMetal; a texture row may change it)
+//               for the alpha tested ones (the pack's class), the metal byte of the group's family (kFamilyRows, else the class's DefaultMetal; a texture row may change it)
 //   texture     the DIFFUSE texture's file name: DiffuseSampler, or DiffuseSamplerA (the terrain and the grass have no DiffuseSampler); resolved, seen from the dictionary of the sector
 //               the shader is in, to a picture (an index in the texture table) and the guest KEY of the dictionary entry it came from, by the HitTextureSource (below), which package
 //               H2's texture set implements (texture_set.h; hit_texture_adapter.h joins them). The key is per ENTRY (the same picture sits in several sectors' dictionaries under
 //               different guest keys), so two sectors that use one shader instance with one texture name can have two materials: the key is part of a material's identity.
 //   tint        the flat colour of the materials that have one: DiffuseColor (CityGrimeMetalTint ...), TintColor, WindowTintColor, and for a glowing tint NightColor, else DayColor;
 //               (1, 1, 1) otherwise
-//   emissive    for the glowing class only: NeonIntensity, NightIntensity (CityNeonTint, CityStoreSign), 1 where it has neither; and for a material a GB-F2 row made glow (class=emissive, or a lit
+// emissive: use NeonIntensity or NightIntensity for glowing presets, or 1 if neither exists. A per-texture row can also mark a material emissive (class=emissive or a lit
 //               weight under 1: "lights itself": the lit windows of a night) 1 x (1 - the lit weight), the row's way of saying which textures are lit at night (R7)
 //   glow kind   what a glowing material's glow follows (city_hit_format.h kGlow*): a street lamp's lens the street lamps' schedule, a traffic signal always, everything else the night curve
 //   average     tint x the diffuse texture's mean colour where the texture resolved, tint x 0.5 where it has a texture that did not resolve, the tint alone where it has none; a road's
 //               diffuse (GroupGreyInRed: CityRoad, CityTunnelRoad) is (grey, specular mask, nothing), so its average is tint x the mean RED as a grey (RT-GREEN-BAND: the mean of all three
 //               channels made a green or orange road, and the hit shading's lime band along the lower half of the ray traced car paint)
 //
-// The per-texture rows of GB-F2 (gbuffer_materials.h: class=, rough=, metal=, ssr=, lit= by `hash:<XXH3-64 of the base level>`) are applied by the same ApplyTextureRow the raster side
-// uses, when the builder is given the table files: by the texture's key, which the texture source gives. The records written WITHOUT rows are the F1 words; the runtime may apply the rows
+// The raster and hit paths share ApplyTextureRow. A row in gbuffer_materials.h is keyed by the base level's XXH3-64 hash and can set class, roughness, metalness, SSR and lit weight.
+// Without table rows, the pack stores the material defaults. The runtime can apply updated rows
 // itself when the files change (the key is in the record).
 // ===========================================================================
 
@@ -73,7 +73,7 @@ struct MaterialFacts {
 // What the glow of a shader group follows (lowercase compare of the group's name: "CityLampGlassTint" a lens, "PropTrafficSignal" always, any other neon, sign or interior the night curve).
 uint32_t GlowKindOfGroup(std::string_view group);
 
-// The glow a GB-F2 row leaves a material with, given its word AFTER the row and the glow it had (R7): a glowing class keeps its scale (1 where it had none), a lit weight under 1 on any other class
+// The glow left after applying a per-texture material row: a glowing class keeps its scale (1 if it had none), and a lit weight under 1 on any other class
 // gives (1 - lit) at least, anything else does not glow. `kind` is kept for a material that glowed already and is the night curve for the ones the row made glow.
 struct RowGlow {
   float emissive = 0.0f;
@@ -109,7 +109,7 @@ inline constexpr uint32_t kHitDictionaryLod = 1;
 constexpr uint32_t HitDictionaryOfSector(uint32_t sector_index) { return 2u + sector_index; }
 
 // What a texture name is in one dictionary: the picture (an index in the source's table) and the guest key of the entry the name resolved to (the XXH3-64 of the base level's storage:
-// the number GB-F2's rows and the texture dumps name a texture by). kNoTexture: no dictionary has the name.
+// the key used in the per-texture material table and texture dumps). kNoTexture means no dictionary has the name.
 struct TextureEntry {
   uint32_t picture = kNoTexture;
   uint64_t key = 0;
@@ -155,11 +155,11 @@ struct FinalizeStats {
   uint32_t names_resolved = 0;       // ... some material's name resolved (in the dictionary of the sector it is used in)
   uint32_t materials_textured = 0;   // materials that have a texture name
   uint32_t materials_unresolved = 0; // ... whose texture did not resolve (the average stands)
-  uint32_t rows_applied = 0;         // materials a GB-F2 row changed
+  uint32_t rows_applied = 0;         // materials a texture material table row changed
   uint32_t rows_glow_on = 0;         // ... that a row made glow (class emissive, or a lit weight under 1): the lit windows
   uint32_t rows_glow_off = 0;        // ... whose glow a row took away
   std::vector<std::string> unresolved_names;  // the first few
-  // PBR-2: (the entry key = the XXH3-64 content hash, the diffuse file's stem) of every textured material whose texture resolved, in material order, for the census tool's name list (the retail
+  // Material table: (the entry key = the XXH3-64 content hash, the diffuse file's stem) of every textured material whose texture resolved, in material order, for the census tool's name list (the retail
   // game's console builds strip the runtime names of the city's textures, but the city's shader instances name them: gbuffer_materials/census_merge.py --names). Repeats are not removed here.
   std::vector<std::pair<uint64_t, std::string>> texture_keys;
 };
@@ -169,7 +169,7 @@ struct FinalizeStats {
 bool FinalizeMaterials(const MaterialSet& set, const HitTextureSource* textures, const mcla::gpu::gbuffer::TextureTable* rows, std::vector<HitMaterial>* materials, std::vector<HitTexture>* table,
                        FinalizeStats* stats, std::string* error);
 
-// The text of the GB-F2 table files (the hit builder's `texture_rows`), read in order into one table; `hash` is a hash of the files' bytes (0: none), for the stamp. Missing files are
+// The per-texture material files (HitBuildRequest::texture_rows) are read in order into one table. The stamp uses a hash of their bytes, or 0 if there are none. Missing files are
 // skipped, bad rows are counted in `bad_rows`.
 bool LoadTextureRows(const std::vector<std::filesystem::path>& files, mcla::gpu::gbuffer::TextureTable* table, uint64_t* hash, size_t* bad_rows);
 

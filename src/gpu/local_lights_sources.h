@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- what feeds the deferred local light pass besides the frame's own lights: the police light bars, the other cars' lamps and the mods' lamps (perf/LIGHT-UNIFY.md 11.2,
-// package GB-H3; the sources are LU-7's: car_lights.h, mod_light_source.h)
+// MCLA GPU renderer -- police, other vehicle and mod light inputs for the deferred pass
+// Vehicle and mod lamp data come from car_lights.h and mod_light_source.h.
 // ===========================================================================
-// local_lights_rules.h (GB-H1) takes the frame's surface lights and the lamp A/B's lamps. The game itself lights NOTHING of what is here, so the pass is the only light these ever give:
+// local_lights_rules.h takes the frame's surface lights and the lamp A/B's lamps. The game itself lights NOTHING of what is here, so the pass is the only light these ever give:
 //
 //   police       the light bars. A car's police lamps (kinds 7, 8, 9: car_lights.h Lamp::on and ::level are the game's own state of the lamp, the guest's `table x value` of the last 50 ms,
 //                so the flash pattern is the game's: a lamp that is off in this frame adds no light, one that fades fades) make ONE light per car and kind at the middle of that kind's
@@ -11,11 +11,11 @@
 //                probe read a Police1 pair 0.1 to 0.55 m from the headlights of the player's car and of every traffic car, on at 1.0 to 1.8 all night, which cannot be a light bar (kPoliceNearHeadlamp 0.8 m).
 //   head lamps   the headlights of the cars the forward headlight stage does not light (the rig lights four cars at most, and not at all with HEADLIGHTS off): one spot light a car, the rig's
 //                beam (38 / 12 degrees, 2 degrees down, the headlight law) at a shorter reach and half the strength: "small local lights". A car is covered, and not made here, when one of
-//                the frame's own headlights sits at its lamps (kCoverMetres). GB-H2 retires the forward stage; this is the part of its job that the forward stage never did.
+// the frame's own headlights sits at its lamps (kCoverMetres). This fallback supplies the lamps the headlight rig leaves out.
 //   rear lamps   the brake and tail lamps (one red light at the middle of the lit ones), each lit side of the turn signals (orange), the reverse lamps (white). Small and short: a red wash on the
 //                road behind a braking car and on the car that follows it.
 //   mod lamps    the lamps of a mod's lights.bin that the game's grid is NOT lighting this frame (mod_light_source.h BuiltSets): the sets the camera is not over. They are outside the mod's
-//                rectangle, where the shaders read the city's grid or none at all, so before this they were dark whatever the camera saw (LIGHT-UNIFY C14). The set the camera is over is the
+//                rectangle, where the shaders read the city's grid or none at all, so before this they were dark whatever the camera saw. The set the camera is over is the
 //                grid's own (the pass adds nothing: the lamp would count twice); in the lamp A/B's pass mode that grid is built with its lamps off and the pass takes them through the A/B's own
 //                path (HandedOverLamps), in its control mode nothing takes any lamp.
 //
@@ -24,12 +24,12 @@
 // its plateau, the lamp picker's own: Score), after the lights that cannot be seen (no pixel of the picture is inside their reach) were left out, so that a car behind the camera takes none of
 // the budget. Priority when the 32 are short: the frame's lights, the handed over ones, police, mods, neon, head lamps, rear lamps.
 //
-//   neon         (GB-NEON, retuned by GB-NEON-TUNE) a car's underglow: the game's own colour as a HUE and a strength and its pulse (neon_light.h reads them from the car's light object after the
+// neon: the car's underglow hue, strength and pulse (neon_light.h reads them from the light object after the
 //                game's update: the 30 Hz hold, the day and night constants and the fade are in it), as a few omni lights along the tube under the car, a short reach (5 / 5.5 / 6 m by tier, a smooth window
 //                to exactly 0 there: the kNeon law), lighting the ground, the kerbs, the walls and the other cars near it. The game's own underglow light is NOT taken away (CHECK N2 in neon_light.h:
 //                it lights the road under the car, and the pass adds the spill beyond it). The budget is cars x points of light_budget.h's NeonRow (the nearest neon cars, each a whole tube).
 //                THE NEON'S DATA (colour, strength, reach, law) is in the section "Neon" below and in the Light that MakeNeonLight returns: anything else that wants the underglow as a light (the bounce
-//                light, GI-BOUNCE.md) reads it there: GatherNeonLights is the one list, NeonReachOf the one radius.
+//                light) reads it there: GatherNeonLights is the one list, NeonReachOf the one radius.
 
 // THE LOOK is all [I]: the intensities, colours and reaches below are values to set by eye with the first run (CHECK LS1..LS5 in local_lights.h); the cars' own part is multiplied by
 // mcla_gpu_local_lights_car_gain (debug) so that a run can tune it without a build. Every number is one line here.
@@ -69,16 +69,16 @@ namespace lb = ::mcla::gpu::light_budget;
 // the tier and its budgets
 // ---------------------------------------------------------------------------
 
-// The light shadows' level words (the pause menu's LIGHT SHADOWS: off | medium | high | ultra) as the pass's three tiers: `off` and `medium` the smallest (the pass is a debug feature and
-// has no setting of its own: Q3 of LIGHT-UNIFY says LIGHT SHADOWS covers headlights and lamps).
+// The pass maps LIGHT SHADOWS to its budget tier: off and medium use the smallest budget, high and ultra their named budgets.
+// LIGHT SHADOWS covers headlights and street lamps.
 enum class Tier : uint8_t { kMedium = 0, kHigh = 1, kUltra = 2 };
 inline constexpr Tier TierOfWord(std::string_view word) { return word == "ultra" ? Tier::kUltra : (word == "high" ? Tier::kHigh : Tier::kMedium); }
 inline constexpr const char* TierName(Tier t) { return t == Tier::kUltra ? "ultra" : (t == Tier::kHigh ? "high" : "medium"); }
 
-// The most lights of each class a tier lets the pass draw (before the pass's 32). `frame` (GB-H2) is the frame's own surface lights: the headlights of the cars the rig lights, which are the only
+// The most lights of each class a tier lets the pass draw (before the pass's 32). `frame` is the frame's own surface lights: the headlights of the cars the rig lights, which are the only
 // ones that can have a shadow (the replay's views are for them) and the dearest per pixel (a 16 tap lookup where the taps disagree): the rig's four at every tier (light_budget.h
 // kMaxHeadlights; the number of cars that have views is the level's, 2 / 2 / 3, and is the replay's, not the pass's). The classes below it are cheaper per light (no lookup).
-// GB-NEON: `neon` is the lights of the cars' underglow, light_budget.h's NeonRow (the nearest `neon_cars` cars with `neon_points` lights along each tube, never half a car).
+// `neon` is the lights of the cars' underglow, light_budget.h's NeonRow (the nearest `neon_cars` cars with `neon_points` lights along each tube, never half a car).
 struct ClassBudget {
   uint32_t police = 0;
   uint32_t head = 0;
@@ -157,7 +157,7 @@ inline constexpr float HeadReach(Tier t) { return t == Tier::kUltra ? 42.0f : (t
 // A car whose headlights the frame already has (a frame light of the headlight law this near to the middle of its lit head lamps) is covered by the forward stage.
 inline constexpr float kCoverMetres = 3.0f;
 
-// Neon (GB-NEON, retuned by GB-NEON-TUNE; the numbers and what they mean are in perf/GB-NEON-TUNE.md). THE NEON'S DATA, in one place:
+// Inputs to the neon light source:
 //
 //   colour   the game's colour (neon_light.h: ExtNeonColor x ExtNeonIntensity x pulse x fade) is the GLOW SHADER's HDR multiplier, not a light intensity: (30.17, 0.0176, 0.0100) for a red neon at a
 //            pulse of 0.8 at night, (37.72, 0.0219, 0.0125) at the pulse's peak (the profile's colour x intensity is 188.7 on red, the night fade 0.2; by day the peak is 23.6): a multiplier, so it passes the
@@ -171,7 +171,7 @@ inline constexpr float kCoverMetres = 3.0f;
 // mcla_gpu_neon_light_tuned (debug, on) turns the whole retune off for the A/B (the old look: the colour as the game made it, a plateau and a hard cut at 6 / 7 / 8 m: the legacy constants below).
 inline constexpr float NeonReach(Tier t) { return t == Tier::kUltra ? 6.0f : (t == Tier::kHigh ? 5.5f : 5.0f); }
 inline constexpr float kNeonFullColour = 32.0f;   // the game's colour magnitude that is a full strength neon (the console's colour target holds 31.875 a channel at most); the red neon passes it from a pulse of 0.85 at night (37.7 at the peak), so the top of its night pulse is flat at full strength: the approved look (VERIFY-1122 V22, neon_light_test RealColourChecks)
-inline constexpr float kNeonIntensity = 5.0f;     // the whole tube's radiant intensity at full strength and gain 1, in the street lamps' units (perf/GB-NEON-TUNE.md: 2.3 at 1 m, 0.4 at 3 m on a wall)
+inline constexpr float kNeonIntensity = 5.0f;     // the whole tube's radiant intensity at full strength and gain 1, in the street lamps' units (2.3 at 1 m, 0.4 at 3 m on a wall)
 inline constexpr float kNeonNearSq = 0.64f;       // the near radius squared (0.8 m: the volume's least lamp near radius): the pool is nearly flat inside it and the law has no spike under the tube
 // A neon whose game colour (its brightest channel) is below this adds nothing a picture could show (the dark half of a pulse at night: 0.1 / 32 x 5 = 0.016 of a street lamp's plateau at 1 m): it takes
 // no budget and no G-buffer. (The game's units: the brightest channel of the colour as read, before the hue and the strength.)
@@ -182,7 +182,7 @@ inline constexpr float kNeonReachScaleMax = 2.0f;
 // A neon car farther from the camera than this is not lit (its light's reach is a few metres: the picture around it is far away and small, and the pass's draw is a scissored one a light).
 inline constexpr float kNeonSeenMetres = 40.0f;
 
-// The look before GB-NEON-TUNE (mcla_gpu_neon_light_tuned off, the A/B of the pictures): the game's colour as it is (each channel bounded by 32), the plateau law (the plateau a share of the reach
+// With mcla_gpu_neon_light_tuned off, the untuned path uses the game's colour with each channel bounded by 32 and the plateau law (the plateau a share of the reach
 // squared, the tube's strength shared by its points) and a hard cut at 6 / 7 / 8 m.
 inline constexpr float kLegacyNeonCutShare = 0.06f;
 inline constexpr float kLegacyNeonTubeGain = 1.0f;
@@ -297,7 +297,7 @@ struct Candidates {
   std::vector<Light> head;
   std::vector<Light> rear;
   std::vector<Light> mod;
-  std::vector<Light> neon;  // GB-NEON: whole cars' tubes, the nearest car first (the budget takes whole cars)
+  std::vector<Light> neon;  // Whole cars' tubes, the nearest car first (the budget takes whole cars)
   void Clear() {
     police.clear();
     head.clear();
@@ -487,7 +487,7 @@ inline void GatherCarLights(const CarSourceInputs& in, Candidates* out) {
 }
 
 // ---------------------------------------------------------------------------
-// the cars' underglow (GB-NEON)
+// the cars' underglow
 // ---------------------------------------------------------------------------
 
 // The neon light i of n along a car's tube, at `pos`: the game's colour as hue x strength x kNeonIntensity x the gain, shared by the tube's n points, the kNeon law with the near radius, out to the
@@ -535,7 +535,7 @@ struct NeonSourceInputs {
   Tier tier = Tier::kMedium;
   float gain = 1.0f;                               // mcla_gpu_neon_light_gain
   float reach_scale = 1.0f;                        // mcla_gpu_neon_light_reach (debug: the reach's scale; 1 is the tier's)
-  bool tuned = true;                               // mcla_gpu_neon_light_tuned (debug: false is the look before GB-NEON-TUNE)
+  bool tuned = true;                               // mcla_gpu_neon_light_tuned (debug). False selects the original plateau falloff.
   float camera[3] = {0.0f, 0.0f, 0.0f};
   // Whether a light can be seen: some pixel of the picture is inside its reach (the pass's ScissorOfLight is not empty). Empty: every light can. The budget takes the nearest cars whose tube has
   // a light that can be seen, so a car behind the camera takes none of it (the header's rule for every class: a car behind the camera takes none of the budget).
@@ -619,7 +619,7 @@ inline void GatherNeonLights(const NeonSourceInputs& in, std::vector<Light>* out
 
 // Whether the gather would light at least one car with these inputs: some car with its neon on and bright, placed, within kNeonSeenMetres, one of whose lights can be seen (`in.can_be_seen`,
 // or any light when it is empty). It IS the gather's rule (the tier's car budget is at least one car), so the planes the light pass asks for are made exactly when it will have a neon light to
-// draw: the G-buffer's planes cost about 0.22 ms at 1080p on D3D12 and a lit car 100 m away, or behind the camera, has nothing in the picture to use them for (NEONALL-REVIEW M2).
+// draw. A lit car too far away or behind the camera cannot use the G-buffer planes if none of its light reaches the picture.
 inline bool AnyNeonLightSeen(const NeonSourceInputs& in) {
   std::vector<Light> lights;
   NeonReport report;

@@ -42,7 +42,7 @@ namespace mcla::gpu::car_rt_rules {
 // limits
 // ---------------------------------------------------------------------------
 
-// Instances of the top level and rows of the table: the player's car is about 195 rigid draws (perf/CAR-RT-SPIKE.md section 10).
+// Instances of the top level and rows of the table: the player's car is about 195 rigid draws.
 inline constexpr uint32_t kMaxInstances = 3072;
 // A mesh beyond these is not built (one draw of a car has a few thousand triangles).
 inline constexpr uint32_t kMaxMeshVertices = 1u << 20;
@@ -616,7 +616,7 @@ inline CheckSummary DecodeCheckStats(const uint32_t words[kStatsWords]) {
 
 
 // ---------------------------------------------------------------------------
-// the probe: the paint as the shader reads it (RT-MODEL-CARS-4)
+// the probe: the paint as the shader reads it
 // ---------------------------------------------------------------------------
 // The first check showed the neighbour beside the door as a dark silhouette in no colour. The CPU wrote the paint into the table (car_rt_instances_rules.h CarPaintRow), the shader
 // reads it with CarRtLoadCar (hlsl/car_rt_common.hlsli): this proves the second half. The check pass's thread (0, 0) copies the first kProbeCars cars' two rows, as the shader's

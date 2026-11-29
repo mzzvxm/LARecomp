@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the sun shafts' ray-start noise (shafts_blur_ps.hlsl; NOISE-AUDIT, perf\NOISE-AUDIT.md).
+// MCLA GPU renderer -- the sun shafts' ray-start noise (shafts_blur_ps.hlsl).
 //
 // The start of every ray is shifted by a fraction of one step so that the steps do not show as bands. The first version's shift was interleaved gradient noise of the texel's position, a lattice:
 // on the half size image it shows as diagonal lines (a period of about ten texels, twenty pixels of the picture) in the streaks wherever the sky's brightness changes along the ray, and no frame

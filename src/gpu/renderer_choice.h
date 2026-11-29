@@ -39,7 +39,7 @@ constexpr RendererChoice RendererChoiceOf(std::string_view gpu_driver) {
 // ---------------------------------------------------------------------------
 // The way back to the XENIA renderer (the hidden fallback)
 // ---------------------------------------------------------------------------
-// The XENIA renderer stays in the program as a fallback for a PC where the native renderer will not run (owner, 2026-11-19). It is
+// The XENIA renderer stays in the program as a fallback for a PC where the native renderer will not run. It is
 // not offered anywhere a player looks: the debug menu's RENDERER row (RENDERING page) and, when the native renderer cannot start, the
 // box that says so (renderer_fallback.h) call it "the compatibility renderer". Both only write gpu.driver into larecomp.toml, which
 // applies at the next start (gpu.driver is startup-only). What the row lists, in this order:

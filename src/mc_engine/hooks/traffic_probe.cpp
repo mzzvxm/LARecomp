@@ -1,4 +1,4 @@
-// DEBUG ONLY: the traffic probe (TRAFFIC-PROBE, perf\TRAFFIC-SCRIPT.md section 5.4 step 1). It READS the game's ambient (traffic), police and
+// DEBUG ONLY: the traffic probe. It READS the game's ambient (traffic), police and
 // opponent state and logs it, and, from a second cvar of its own, makes ONE call that asks the game to place an ambient car. Both are off
 // by default and never saved (.debug_only()).
 //
@@ -21,8 +21,8 @@
 //   next to the traffic and pedestrian spawners; it needs the enable byte 0x8282A7CA and a byte at mgr+0x642C7): it takes a layout item whose +76 is 0 and +80 is negative (not
 //   bound to a car yet), finds the type by the item's NAME in the manager's type list (sub_826D5390) and calls sub_82687A60, which builds a spawn ticket (sub_826DF430) and
 //   binds it to the item (+76, +80) [V]. With +128 = 0 the car has no authored path, so the expectation is a PARKED car at the placement ([I]); the trigger path
-//   (Trigger_AddEventAmbient, sub_82687F58) is what drives a layout car along a path. Whether a runtime-added item is found by the parked spawner's pick (it walks the layout
-//   the zone's cell lists name) is CHECK: the follow-up of a spawn says (does an ambient appear, in which class, does it move, does it go).
+//   Trigger_AddEventAmbient (sub_82687F58) drives a layout car along a path.
+//
 //   AmbientMgr_SetTrafficEnable(false) (sub_826D67F0) stores 0 in 0x8282A7C8 and sends the despawn message 0x60 (sub_826D56F0 now, or queued when [mgr+0x64259] is set), so it
 //   gates new traffic spawns (sub_826F6920 and its candidate test sub_826EE018 return at once when it is 0) and removes the ambients the message names [V]; the traffic spawner picks a rail
 //   of the railnet (survey), and was not seen to read the layout.

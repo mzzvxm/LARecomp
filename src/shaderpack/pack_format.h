@@ -159,14 +159,14 @@ inline constexpr uint32_t kFeatureCarChrome = 7;
 // console's 720p bitmaps are magnified: Catmull-Rom colour and a steeper alpha edge (16 bytes of constants; shaderpack/variants/ui_sharp.h). It has
 // the alpha test twin: compiled with the shader's ALPHA_TEST spec constants (the main pack's spec variant 1) the word's bit 0 is set (it declares SV_Coverage).
 inline constexpr uint32_t kFeatureUiSharp = 8;
-// The cars' headlights as spot lights in the city's lit pixel shaders (feat/headlights, shaderpack/variants/headlight.h when that file is in the tree; 1072 bytes of
+// The cars' headlights as spot lights in the city's lit pixel shaders (shaderpack/variants/headlight.h when that file is in the tree; 1072 bytes of
 // constants, the alpha test twin). Its old id (version 2 of the pack) was 12 and 13. It composes with the G-buffer's stage on the PSMultiLight shaders: the headlight's edits
 // come first (the lower index), the G-buffer's after them (variant_chain.h, "THE ORDER").
 inline constexpr uint32_t kFeatureHeadlight = 9;
-// The G-buffer's normal plane: the lit pixel shaders of the city also write the sidecar's render target (feat/gbuffer-spike, shaderpack/variants/gbuffer.h when that file is in
+// The G-buffer's normal plane: the lit pixel shaders of the city also write the sidecar's render target (shaderpack/variants/gbuffer.h when that file is in
 // the tree; 48 bytes of constants, the alpha test twin). Its old id was 14 and 15. Composes with the headlight's stage.
 inline constexpr uint32_t kFeatureGBuffer = 10;
-// RESERVED, nothing builds it yet: the lamps' shadows (the PSMultiLight shaders' colour fetch of a street lamp's shadow map; the spike is test/lamp-bspike). It will compose with the headlight's and the
+// Reserved for street lamp shadow variants of the PSMultiLight shaders. The slot is intended to compose with the headlight and
 // G-buffer's stages, so its row in variant_chain.h kFeatures (and its partners' bits in theirs) come with its variant; the index is taken now so that no other change uses it.
 inline constexpr uint32_t kFeatureLampShadow = 11;
 // The G-buffer's VERTEX stage (shaderpack/variants/gbuffer_day.h): the three vertex shaders of the day families that fetch a normal and export none (the road, the tunnel road,
@@ -174,7 +174,7 @@ inline constexpr uint32_t kFeatureLampShadow = 11;
 // there and take the derivative normal where it is not, so the pixel words never need this one: the renderer only has to pair the two (Scene::GBufferKey). No constants of its
 // own; it has the spec variant 1 twin (the vertex shader's R11G11B10_NORMAL).
 inline constexpr uint32_t kFeatureGBufferVs = 12;
-// The chrome's reflection of the CITY (CITY-RT M2 R3a, shaderpack/variants/car_chrome_city.h): a second stage on xChrome::PS_Chrome that applies after the chrome's own (feature 7) and
+// The chrome's reflection of the CITY (shaderpack/variants/car_chrome_city.h): a second stage on xChrome::PS_Chrome that applies after the chrome's own (feature 7) and
 // reads the colour of the ray traced image (the city, the cars beside the player) where the chrome variant reads its weight alone. It has no constants of its own (it reads the chrome's
 // block) and composes with the chrome's stage and the G-buffer's; the chrome's own words are not touched, so a frame that does not want it draws the chrome of every version before it.
 inline constexpr uint32_t kFeatureCarChromeCity = 13;

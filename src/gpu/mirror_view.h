@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared rear view (perf/MIRROR-VIEW.md, package MV1: the host side)
+// MCLA GPU renderer -- the shared rear view (the host side)
 // ===========================================================================
 // The game's rear view mirror is one more render phase of the frame (phase 0x1000000, hooks/rear_view.cpp): the city and the racers drawn from behind into a 229x44 rectangle of the MAIN target. With
 // mcla_gpu_mirror_view on, the host sends the draws of that phase, and its begin clear, into a small target of its own, scoped by two markers the guest puts in the command stream around the phase
@@ -12,13 +12,13 @@
 // THE PHASE (mirror_view_rules.h PhaseTracker): BeginPhase from the begin marker, Use at the first draw or clear (barriers, the begin clear of the colour), the draws and the guest's clear land in the
 // framebuffer through the Scene (scene.cpp RecordMirrorDraw, OnClear), EndPhase from the end marker: the colour to the readable layout, the resolve, the picture whole. A phase never outlives its frame.
 // THE READER (this package): the HUD stamp, one quad into the rectangle of the main colour at the first copy of the main colour after the end marker (a held frame sends an empty phase: the stamp is
-// drawn from the held picture). The second reader, the side mirrors' glass overlay (mirror_overlay.h, package MV4), takes the same picture (CurrentPicture, OverlayArmed). The two pipelines (the average of the
+// drawn from the held picture). The second reader, the side mirrors' glass overlay (mirror_overlay.h), takes the same picture (CurrentPicture, OverlayArmed). The two pipelines (the average of the
 // samples, the stamp) are the host precache's (host_precache.h kMirrorView).
 // LIFETIME: the images are made when a redirected phase needs them and given back after about 3 s without one; the production width is 768 pixels
 // The debug view can force a test size. The log accounts for held bytes.
 //
-// CHECK: nothing of this has run on a device (no build in the package): the first run says whether the pipelines of the phase's draws accept the framebuffer on D3D12 and on Vulkan, whether the
-// game's begin clear is seen (the census line counts the phases that had none), and what the stamp looks like.
+//
+//
 //
 // Threading: render thread only, after Initialize; Initialize and Shutdown on the lifecycle thread. NoteMirrorPhase is the guest's (gpu.h).
 // ===========================================================================
@@ -100,7 +100,7 @@ class MirrorView {
   // Said by the Scene when the first copy came and a stamp was not possible: the frame's stamp is given up.
   void DisarmStamp() { stamp_armed_ = false; }
 
-  // The side mirrors' glass overlay (mirror_overlay.h, package MV4) reads the same picture: whole, with the bindless slot of its single sample image and its age in milliseconds (0: drawn this frame; a held
+  // The side mirrors' glass overlay (mirror_overlay.h) reads the same picture: whole, with the bindless slot of its single sample image and its age in milliseconds (0: drawn this frame; a held
   // frame sends an empty phase and the picture of the last one stands). Armed, like the stamp, by the end marker of a phase and consumed by the first copy of the main colour after it; unlike the stamp
   // it does not care whether the HUD mirror is up.
   struct Picture {
@@ -197,7 +197,7 @@ class MirrorView {
   bool whole_ = false;           // a finished picture exists
   uint64_t picture_ms_ = 0;   // when the picture was finished
   bool stamp_armed_ = false;
-  bool overlay_armed_ = false;   // the end marker of this frame came with a whole picture and the overlay's copy has not (MV4)
+  bool overlay_armed_ = false;   // the end marker of this frame came with a whole picture and the overlay's copy has not
   mirror_view::Lifetime life_;
 
   Stats stats_;

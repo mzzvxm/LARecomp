@@ -1,4 +1,4 @@
-// Check of the one picker of the lights (light_pick.h) and the budget table (light_budget.h): LIGHT-UNIFY U3, package LU-3.
+// Checks the light selection rules (light_pick.h) and the budget table (light_budget.h).
 //
 // The unified picker is the legacy pick in seconds. This program holds that against the two old pickers it replaces, with the checks of the old suites ported to it (the keep bonus, the
 // player first, the budget, the fades, the coast) run straight on light_pick::Picker, and then replays the same inputs through BOTH modes:
@@ -82,14 +82,14 @@ void CheckBudget() {
             uint8_t(lb::Level::kOff) == uint8_t(vol::Level::kOff),
         "the budget's levels have the volume's numbers");
 
-  // The three level shape: the numbers of the design's table (LIGHT-UNIFY 3.4), through the budget and through the shadow rules that read it.
+  // The budget and its shadow consumers agree on the three quality levels.
   const lb::Table three(lb::kThreeLevels);
   const lb::Table two(lb::kTwoLevels);
   struct Row {
     lb::Level level;
     uint32_t cars, lamp_cars, views, tile;
   };
-  const Row expect[] = {{lb::Level::kMedium, 2, 0, 2, 768}, {lb::Level::kHigh, 2, 1, 3, 1024}, {lb::Level::kUltra, 3, 3, 6, 1280}};  // the tiles of HL-SHADOW-QUALITY (768 / 1024 / 1280)
+  const Row expect[] = {{lb::Level::kMedium, 2, 0, 2, 768}, {lb::Level::kHigh, 2, 1, 3, 1024}, {lb::Level::kUltra, 3, 3, 6, 1280}};  // Shadow tile sizes are 768, 1024 and 1280 pixels.
   for (const Row& e : expect) {
     const lb::LightBudget b = lb::BudgetFor(true, e.level, 0, lb::Level::kHigh, three);
     Check(b.shadow_cars == e.cars && b.shadow_lamp_cars == e.lamp_cars && b.shadow_views == e.views && b.shadow_tile == e.tile,

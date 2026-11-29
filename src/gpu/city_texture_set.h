@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city's texture set on the GPU (CITY-RT M2 package H2, finished for the cut-out shadows of M1c)
+// The city's GPU texture set supplies cut-out shadows and other texture consumers.
 // ===========================================================================
 // The textures a ray's hit on the city shows (src/citypack/texture_set.h: every picture of the city's dictionaries, 138 MB on disk as zstd frames and 232 MB of blocks at full detail, built from
 // the player's own game files) made resident as the streaming ring asks, and published to the hit shading as rows of the texture table:
@@ -29,15 +29,15 @@
 // resident: the renderer's video memory budget lists it (VideoMemoryBudget::AddHolder: the response to a shortage cannot release it by itself, the class's budget and the pressure rule lower
 // what is asked instead). A creation the device refuses gives the texture back and tries again later (ResidencyConfig::retry_frames).
 //
-// CHECK (nothing here was built or run; each is a line of the first run):
-//   1. (closed in part) the PlacedFootprint arguments for BC levels smaller than one block: they are the ones the game's own cache gives (textures.cpp Upload), which Plume's D3D12 backend rounds
-//      to the block and its Vulkan backend takes as the buffer row length; city_texture_rules_test.cpp checks them against that arithmetic for every level of a spread of sizes. Still a line
-//      of the first run on each backend: no validation message from the copies of a 2 x 2 and 1 x 1 level;
-//   2. the real video memory of the set against HeldBytes(): the census line says the accounted MiB, the memory line the adapter's use; D3D12MA's small alignment rule is "conservative" (4 KiB
-//      for a base level of 64 KiB or less), the guess here;
-//   3. the cost of the views in the bindless heap (kBindlessTextureCount 32768, the game's own textures take about 1,000 to 3,000): the census says the slots in use against the heap;
-//   4. a hitch from the creation of a few dozen textures in one frame at the first ring: the uploads are limited by bytes and by count (city_texture_rules.h BudgetFor, 8 or 16 a frame);
-//   5. the cost of the zstd unpack on the worker (the set measured 0.1 s for the whole load at CITY-HIT-SIZE; read "[city tex]" read_ms in the census).
+//
+//
+//
+//
+//
+//
+//
+//
+//
 //
 // Threading: everything but the worker's file reads is the render thread's.
 // ===========================================================================

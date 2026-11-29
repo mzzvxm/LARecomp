@@ -15,7 +15,7 @@
 //
 // LOCAL CHECK WITH THE GAME (one game at a time; the part this unit test cannot do):
 //   1. larecomp_relay_server on 127.0.0.1 (--bind), a master and a Rate My Ride server on 127.0.0.1 too.
-//   2. Game A, online on that relay (--mcla_online_enable=true --mcla_online_server=127.0.0.1:<port>), save mzlate, free roam.
+//   2. Game A, online on that relay (--mcla_online_enable=true --mcla_online_server=127.0.0.1:<port>), in free roam on a test save.
 //   3. Press Start (the pause menu), SYSTEM LINK, SERVER BROWSER, Cruise on this server. The log shows, in order:
 //        [browser] join asked for: pause screen 1, paused flag 1, pause movie 1, activity free roam, session up 0
 //        [browser] join <label> ...

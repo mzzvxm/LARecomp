@@ -1,5 +1,5 @@
-// Check of the noise of a city hit's sun ray and lamp choice in the car reflections (hlsl/city_refl_noise.hlsli, city_refl.hlsli CityReflHit, city_refl_rules.h's flag, city_refl.cpp; NOISE-AUDIT,
-// perf\NOISE-AUDIT.md). A program of its own: no renderer, no ReXGlue, no GPU.
+// Tests the noise for city-hit sun rays and lamp selection in car reflections (hlsl/city_refl_noise.hlsli, CityReflHit and the host flag).
+// The standalone test needs no renderer, ReXGlue or GPU.
 //
 //   cmake --build <dir> --target larecomp_city_refl_noise_test, then run src/gpu/larecomp_city_refl_noise_test [<src/gpu dir>] [--print] (a few seconds).
 //

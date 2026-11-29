@@ -1,9 +1,9 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The Director's world commands (package C, DIR-ATLAS; DIRECTOR-DESIGN.md 4.2, feature-parity/DIRECTOR-ATLAS-NOTES.md): `atlas.dump` and the `query.*` commands.
+// The Director's world commands: atlas.dump and the query.* commands.
 //
 //   atlas.dump        reads the city's lamps, the traffic rail network, the garages and the car table out of guest memory and writes the atlas files
-//                     (lights.json, rails.json, garages.json, cars.json, meta.json) into <root>\atlas\<hash>\; ports\scripts\atlas.py reads them
+// (lights.json, rails.json, garages.json, cars.json, meta.json) into <root>/atlas/<hash>/ by default.
 //   query.lights      the lamps near a point            query.road      the lanes under a point (the street's name, the way it runs)
 //   query.route       a route along the roads           query.ground    the ground height (the physics probe, valid where the world is streamed)
 //   query.pick        what lies under a point of the picture   query.visible   where a subject is in the picture, and whether something is in the way
@@ -19,7 +19,7 @@
 //                          (atlas_core.h ReadRuntimeLights) unpacks each record with the game's own unpacker sub_822F1B08 (a guest call, exact), the way the lamp pass's AddLight
 //                          does every frame. The old set path (ReadCityLights) stays as the fallback for a read made during the load.
 //   *0x8286D8E4            mcAmbientMgr; the traffic mcRailnetAmbient is at +0x641C0 (409,920), its +8 the mcRailnetData (the resource's root object)
-//                          [CHECK C1: the live arrays are the file's]
+//
 //   0x828CD0A8             the car table (cars.cpp)
 //   0x828DA464 / 0x82574418  the physics level and its segment probe (map_warp.cpp: the teleport snap's)
 //

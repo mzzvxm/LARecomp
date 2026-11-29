@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city hit data's probe (CITY-RT M2 package H3)
+// MCLA GPU renderer -- the city hit data's probe
 // ===========================================================================
 // mcla_gpu_city_hit_probe (debug): once a frame, after the top level and the hit data's descriptors are written (CarRtScene), a compute pass (hlsl/city_hit_probe_cs.hlsl) reads the pool, the
 // sector table, the material table and the texture table THROUGH THE DESCRIPTOR SET, the way the hit shading will, and writes a sampled checksum of every valid slot's block, the row's flags and

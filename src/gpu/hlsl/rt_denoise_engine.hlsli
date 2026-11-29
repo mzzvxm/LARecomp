@@ -21,7 +21,7 @@
 //   float4   RtDnHistoryAt(float2 uv)   the history's colour (rgb) and length (a), bilinear
 // and RT_DN_PROFILE (RT_DN_PROFILE_SPECULAR or _DIFFUSE). The result is written to u0 of space 5, an RGBA16F image: the spatial pass's keeps the signal's alpha, the temporal pass's alpha is the
 // history's new length.
-// RT_DN_OUT_UNORM8 (RT-LIGHTS-D1 part 2, hlsl/rt_denoise_unorm8.hlsli): the result is an RGBA8_UNORM image holding a signal in 0..1 (a visibility) and the length in the alpha as n / 32; the temporal
+// RT_DN_OUT_UNORM8 (hlsl/rt_denoise_unorm8.hlsli): RGBA8_UNORM stores visibility in 0..1 and history length in alpha as n / 32. The temporal
 // pass rounds the blended average at random (the consumer's float3 RtDnDither3(int2 p): three numbers in [0, 1) that change every frame) so that the 8 bit average neither stalls nor drifts, and the
 // consumer decodes the history's length (RtDnHistoryAt). A pixel with no usable guides (not signal) keeps the signal's own value, which the trace made 1 (lit), instead of black: black is a visibility
 // of 0, and the light pass reads every pixel it lights. Without the macro nothing here changes.

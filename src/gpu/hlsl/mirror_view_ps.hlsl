@@ -1,10 +1,10 @@
-// MCLA GPU renderer -- the shared rear view's two passes (mirror_view.h, perf/MIRROR-VIEW.md).
+// MCLA GPU renderer -- the shared rear view's two passes (mirror_view.h).
 //
 // One source, two shaders (the CMake lines pick one with MIRROR_RESOLVE):
 //   MIRROR_RESOLVE=1  the average of the host samples of the multisampled view, written whole into the single sample image the readers sample. Each sample is cleaned of NaN and infinity
 //                     first (nan_guard.hlsli: one stray sample of the game's own mirror draws would spread through the average and then through the bloom of the post chain).
 //   MIRROR_RESOLVE=0  the HUD stamp: the picture drawn into a rectangle of the main colour by a viewport and a scissor the size of that rectangle, a bilinear fetch of the part of the picture
-//                     the crop names (the whole of it for the HUD mirror at the game's own field of view; the centred part when the view is wider than the stamp, package MV4).
+//                     the crop names (the whole of it for the HUD mirror at the game's own field of view; the centred part when the view is wider than the stamp).
 // The picture is in the units of the main colour: the view has its format and its exponent bias, so the stamp is a straight copy (no conversion).
 
 #include "host_pass_common.hlsli"

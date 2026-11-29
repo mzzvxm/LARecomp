@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced visibility of the top K lights: the host (RT-LIGHTS-D1 part 1; perf/RT-DIRECT-SURVEY.md sections 4 O1 + O2, 5, 10; perf/RT-LIGHTS-D1.md)
+// MCLA GPU renderer -- host interface for ray-traced visibility of the top K lights.
 // ===========================================================================
 // rt_lights_rules.h is the specification (read its first page: what the pass is, the composition and its identity, the top K, the channels), hlsl/rt_lights_trace_cs.hlsl the trace, hlsl/rt_mask_read.hlsli
 // and hlsl/local_light_ps.hlsl the reader. This file is the Plume side, modelled on the probe field's per-pixel pass (gi_pixel.h) and on RtDenoise's second consumer (rt_denoise.h): the compute layout
@@ -26,23 +26,23 @@
 // MEMORY (part 2, C15: rt_lights_rules.h "the memory"). The pass is traced at the MASK's size (the occlusion's traced size over a step of 1, or 2 where that size is taller than 720 lines:
 // mcla_gpu_rt_lights_scale), every image is 8 bit (the signal and RtDenoise's four a group RGBA8, the depth guides R16F, the normal and the share one RGBA8 snorm, no hit image): 28 bytes a mask texel
 // for K 3, 13.8 MiB at 1080p and at 4K and 24.6 MiB at 1440p, against part 1's 118.7 / 118.7 / 52.7 MiB. The light pass reads the mask back by a depth guided bilinear. vram_budget.h's AddHolder
-// asks HeldBytes(); the census line says it. CHECK (C15): the numbers on a device (the `[rt lights] the pass's images` line), the 8 bit history's look (the stall rule: Nudge8), the upsample's look at 4K.
+// asks HeldBytes() for the memory total, which the census also reports.
 //
-// RAW MODE (part 2, the Ray Reconstruction hook, perf/DLSS-RR.md; dlss_rr_rules.h RawModes().RtLights()). SetRawMode(true) before Plan, in a frame DLSS Ray Reconstruction takes and
+// RAW MODE (dlss_rr_rules.h RawModes::RtLights). Call SetRawMode(true) before Plan when DLSS Ray Reconstruction takes the frame and
 // mcla_gpu_dlss_rr_rt_lights is not 0: the trace runs as always, RtDenoise's two stages do NOT (RR is the denoiser: its input is the picture the light pass draws with the 1 spp visibility in it), the
 // light pass reads the unfiltered signal (the mask table's slots are the signal images', kMaskFlagRrRaw), no history is written (the next frame that is not raw starts it again: RtDenoise's history
-// is the last filtered result) and the guide pass gets no hit distance from it (a visibility has none: NVIDIA's advice for a diffuse term, G6-4). auto_uses_rr stays false until the D4 A/B (C11).
+// is the last filtered result) and the guide pass receives no hit distance from this visibility signal. Automatic Ray Reconstruction does not select this consumer.
 //
-// CHECK (nothing here was run: no build, no game; each is a line of the first runs; perf/RT-LIGHTS-D1.md has them with the chain):
-//   D1-1  the trace layout's three sets and the push block at space 3, and the pass set's eight views (D3D12 counts them: descriptor_count_test reads it); the debug layer and Vulkan validation clean
-//   D1-2  typed storage image STORES of RGBA16F, R32F and RG16F on both APIs (no typed loads here), the barriers: the signals and the guides to GENERAL for the trace, RtDenoise's reads to the read state of
-//         both stages, the guides to the read state of both stages after the denoisers (the pixel stage reads the results, the compute stage the guides next frame)
-//   D1-3  the light pass reads the result images and the occlusion's linear depth image through the heap's set 0 in the pixel stage: their layout after RecordDenoise (RtDenoise's final pass states both
-//         stages), the linear depth image's layout as the screen products publish it
-//   D1-4  the history: a group whose channels changed owner starts again (Plan keeps the mask of groups until RecordDenoise consumes it); a camera cut (rt_lights_rules.h CameraCut) starts all of them
-//   D1-5  the cost (the labels 'rt lights' and 'rt lights denoise' in the pass timing) against the survey's 0.3 to 0.6 ms at 1080 and 0.4 to 0.8 at 4K on the 5080 (the gate's number is <= +0.6 / +0.8)
-//   D1-6  the lamps the pass is handed for their rays: the nearest K of the game's list by what they add to the view, a lamp the atlas picked is not handed twice; with the list's hook not in the build
-//         (a toolkit scene) there are no lamps and the headlights alone get rays
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 //
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 // ===========================================================================
@@ -111,8 +111,8 @@ class RtLights {
   // `ultra`: the largest LIGHT SHADOWS level (K 6 where the setting says the level's).
   void BeginFrame(bool pass_runs, bool ultra, bool garage);
   bool wanted() const { return wanted_; }
-  // RT-LIGHTS-D1 part 2: Ray Reconstruction takes this frame and the effect's switch is on (TemporalSystem::RawModes().RtLights()), asked once a frame before Plan: the filter is skipped, the light pass reads the
-  // 1 spp signal. False (the default, and every frame RR does not take) is the pass as it was.
+  // The caller sets this before Plan while Ray Reconstruction takes the frame and the effect's raw switch is on (RawModes().RtLights()). The light pass skips the filter and reads the
+  // 1-sample-per-pixel signal. The built-in filter handles the other frames.
   void SetRawMode(bool raw) { raw_requested_ = raw; }
   bool raw_frame() const { return raw_frame_; }
 

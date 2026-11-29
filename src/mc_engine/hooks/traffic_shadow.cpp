@@ -208,7 +208,7 @@ ts::Limits CurrentLimits(ts::Mode mode) {
 bool DecideAndPublish(State& s, ts::Mode mode, const ts::Limits& limits, uint32_t id, uint32_t phase, float distance) {
     std::lock_guard<std::mutex> guard(s.lock);
     if (s.mode != mode) ResetState(s, mode);  // a new setting starts from a clean census
-    // CHECK: compare cutoffs and caster counts with the switch flipped in Near and All.
+    //
     const bool cast = s.selector.Decide(id, phase, distance, limits,
                                        [] { return larecomp::settings::mcla_fix_guest_shadow_work.Get(); });
     const ts::FrameStats& f = s.selector.last();
@@ -313,8 +313,8 @@ bool MissesCascade(const uint8_t* base, uint32_t phase, float distance, float le
         if (addresses.Valid() && addresses.viewport == ReadGuestU32(base, ts::kCurrentViewportGlobal)) {
             cached.far_scale = ReadGuestF32(base, manager + kFarSlice);
             ts::AtlasMatrixUV matrix{};
-            // CHECK: confirm the tile matrix and current viewport at both item hooks,
-            // then inspect near-edge and low-sun shadows with the reach switch flipped.
+            //
+            //
             for (uint32_t row = 0; row < 4; ++row) {
                 for (uint32_t col = 0; col < 2; ++col) {
                     matrix[row][col] = ReadGuestF32(base, addresses.tile + kAtlasMatrix + 16u * row + 4u * col);

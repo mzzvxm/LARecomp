@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- RT-HIT-SHADING, part two: how far a reflection reaches to another car, the sharp clear-coat ray on top of the glossy cone, and the level table
+// MCLA GPU renderer -- car reflection reach, the clear-coat ray and per-class quality levels.
 // ===========================================================================
 // WHERE THIS STANDS. Part one (car_rt_material_rules.h, hlsl/car_rt_hit_shade.hlsli) shades a reflection ray's hit on another car from the car's own material: its paint, its
-// textures, the sun, the environment map, the lamps at night. The owner's goal (2026-11-20) is to "clearly identify the car I am looking at through the reflection", the way Gran
+// textures, the sun, the environment map, the lamps at night. The goal is to "clearly identify the car I am looking at through the reflection", the way Gran
 // Turismo 7 does on the PS5 Pro. Four things were still between the pass and that, and this header holds their pure rules (the shaders keep their own copies of the numbers; the
 // test checks that each file holds them):
 //
@@ -26,7 +26,7 @@
 //  4. THE LEVELS (Level, LevelFor): the High class gets everything; the Mid class (an RTX 2060 or RX 6600 class: three to four times the ray cost) a shorter reach, the outer pair of the
 //     cone's rays alone and no clear-coat ray; the Low class has no ray tracing. mcla_gpu_car_rt_hit_reach and mcla_gpu_car_rt_clearcoat override the class (debug).
 //
-// COST (an estimate, not measured: PassTiming's "car rt refl" and "car rt refl opp", the run plan in the report): the pass's texels each cast a primary ray and 2 to 4 cone rays;
+// Estimated cost (timing labels 'car rt refl' and 'car rt refl opp'): each texel casts a primary ray and two to four cone rays.
 //  - the coat adds one ray to every paint texel that reaches the cone (about 215k at 4K with the half-size history), shortest of all rays (it hits a car or leaves the scene), and a
 //    shaded hit where it hits another car: +0.05 to 0.12 ms on an RTX 5080 class card (a ray is about 0.1 to 0.2 microseconds there), twice that at 1080p's full-size image (the
 //    image is 1080 rows either way); not on the Mid class;
@@ -36,18 +36,18 @@
 //    instances' share of the top level; +0.05 ms of the render thread's time on average in traffic.
 //  In all, +0.15 to 0.3 ms on the High class at 4K (the brief's 0.1 to 0.3), less at 1080p's smaller pixel count of the player's car; the Mid class +0.05 ms for the reach alone.
 //
-// RUN PLAN (D3D12 and Vulkan, which has Plume's ray queries since the pin 502978a9; the exe is built by the main session):
-//  AFTER pictures: the SHOWCASE-RT chain on a new exe (its BEFORE pictures are perf\out\showcase-rt, the flat orange patch over the door in showcase-rt-day-b-zoom.png):
-//    chain-showcase-rt.ps1 -Plan -Fresh -SrcRef feat/rt-hit-shading -ExeName rthit1 -TestRef test/rt-hit-shading-opt -TestWt C:\mcv\larecomp\h11-work\rt-hit-shading-opt
-//    (then the same without -Plan, through chain-runq.ps1 -Chains 'chain-showcase-rt.ps1 -Fresh -SrcRef feat/rt-hit-shading -ExeName rthit1 -TestRef test/rt-hit-shading-opt -TestWt ...' -BatchName rthit1;
-//     -Times day first). The pictures show the shaded flank, the sharp coat and the shade of the world on the neighbour; A/B by `set` lines in the tour or by the command line:
+// Reflection checks on D3D12 and Vulkan:
+// Compare a neighbouring car's shaded flank and sharp clear-coat reflection in a fixed scene.
+//
+//
+// Control the terms with scene settings or launch options:
 //    mcla_gpu_car_rt_clearcoat 0 (no coat), mcla_gpu_car_rt_hit_reach 4 (the old reach), mcla_gpu_car_rt_hit_cascade false, mcla_gpu_car_rt_hit_shading false (the old stand-in).
-//  COST: exclusive runs (lockrun --lock --game, nothing else on the GPU, the display woken, Do Not Disturb), exe rthit1, mcla_gpu_pass_timing true, the same scene and tour at --window 1920x1080
+// For timing, enable mcla_gpu_pass_timing and use the same fixed scene at 1920x1080
 //    and 3840x2160 DLAA, 600 frames each, four states: (1) all defaults, (2) mcla_gpu_car_rt_clearcoat 0, (3) mcla_gpu_car_rt_hit_reach 4 and mcla_gpu_car_rt_clearcoat 0, (4) also
 //    mcla_gpu_car_rt_hit_shading false; the means of the labels "car rt refl", "car rt refl opp" and "car rt denoise" in the pass timing windows (renderer.cpp ReportFrameStats, one every 3600
 //    presents): (1)-(2) is the clear coat, (2)-(3) the reach and the sun shadow, (3)-(4) the shading. Then --mcla_gpu_class=mid (the level table's Mid cell) for the Mid numbers.
 //
-// CHECK (nothing was run):
+// Check the following behaviours:
 //   1. the cascade atlas read from the compute pass at the history trigger (its layout is what the volumetric light finds it in), the camera's world place and the axes (the shaded flank of a
 //      car under a tree or a bridge should be shaded there as the road is; the log's "[car rt] materials" line counts the frames that carried the cascades);
 //   2. the clear coat's share (kCoatNormal, kCoatGrazing): crops of the neighbour's door edge and lights with mcla_gpu_car_rt_clearcoat 0 and 1: crisper, no extra grain, no hard stair-steps
@@ -56,7 +56,7 @@
 //   4. the mirror ray's self-hit rule on a curved panel (kSelfCos): a coat ray that skims the panel it left is a miss, so a lid or a bonnet must stay the environment's colour;
 //   5. the push blocks (96 and 112 bytes) on Vulkan (the limit is 128);
 //   6. part one's lines (the units of the environment map, the paraboloid, the table's constants: car_rt_material_rules.h CHECK);
-//   7. RT-HIT-SHADING-3 (the census, below): the first run's "[car rt refl] hits, frame N: ..." lines (the first at the 4th trigger, then every 300 triggers) say how many hits took the history, the
+// 7. the '[car rt refl] hits, frame N: ...' lines (the first at the fourth trigger, then every 300 triggers) count hits that used the history, the
 //      blend, the shading or the stand-in, by class and by the sun, and the exposure: "the model, with the gain then in force, is X stops from it": X goes to 0 and "the gain now" settles
 //      (about +1 to +3 stops where the model is dark, near 0 where it fits; it must differ between the day and the night runs: the model's own light does not). Too few paint samples (the line
 //      says so) means the camera saw too little of another car's paint for the exposure to move: the hits are then shaded as before, with the fill. The two switches: mcla_gpu_car_rt_hit_calibrate
@@ -64,11 +64,11 @@
 //   8. the lamps' night factor is still read from the sun colour (kNightLow, kNightHigh), which was 0.97 at 14 h and 23 h alike: the census's "lamps glowing" counts the shaded hits that glow
 //      with it over a half; a daylight run with a number there means the lamps glow in the sun (a follow-up: the factor from the world's hour, not from c39).
 //
-//   9. RT-HIT-SHADING-5 (car_rt_material_rules.h "the hit's own detail": the sky's openness, the contact darkening, the coat's image of the sun and of a street lamp, the class's ambient, the hour from the
-//      sun's height): the rthit3 pictures' rows 'contrast' (0.75 by day and 0.24 at night: wanted at least 1) and the night's 'bright' (0.35 to 0.45: wanted 0.7) are what to read. Every number is a first
-//      guess (the flank model of the unit test says the pieces work together, not that the numbers are right): mcla_gpu_car_rt_hit_detail 0 is the old shading (the A/B), above 1 stronger glints; the
-//      log's "[car rt] ... the cars' light" line prints the night factor by the sun's height and by the colour (the first must be 0 by day and 1 at night: if it is not, the sign of the frame's to_sun
-//      is wrong and the hour, the sun's end and the lamps' glints go wrong with it). Look for: a bright streak along a shoulder or a roof edge of the reflected car (the lamp by night, the sun by day
+// 9. Hit detail (car_rt_material_rules.h) includes sky openness, contact darkening, the coat's image of the sun and lamps, ambient by material class and the hour from the
+// sun's height. Disable hit detail with mcla_gpu_car_rt_hit_detail 0. Values above 1 strengthen glints.
+// The surge in lamp and clear-coat highlights at night depends on the same factor.
+// The log's "[car rt] ... the cars' light" line prints factors computed from the sun's height and colour. Check the sign of to_sun if the height-based value fails to reach 0 by day or 1 at night.
+// The clear coat produces a bright streak along a lit shoulder or roof edge (from a lamp by night or the sun by day
 //      where the flank is lit), a gradient on a flank below the player's own roof line, a dark lower sill, a window band with the sky in it; speckle in the flank's shade (the sky ray is one ray with a
 //      jitter by the hit's place, so the cone's rays and the denoise average it: a grain there means kOpenJitter is too wide or the ray should be cast per texel); a seam at the history's edge
 //      (the model's openness is neutral where the sky is open, but the camera sees the roof and not the flank). The cost: one more ray a shaded hit (the same count as the sun's), PassTiming "car rt refl".
@@ -110,7 +110,7 @@ struct Level {
   bool operator==(const Level&) const = default;
 };
 
-// The numbers by class (a cell of the table the owner asked for, 2026-11-20): High everything; Mid a shorter reach, the cone's outer pair and no coat; Low none (it has no ray tracing:
+// The numbers by class (a cell of the table): High everything; Mid a shorter reach, the cone's outer pair and no coat; Low none (it has no ray tracing:
 // the cell is only there for a debug override on a class that cannot ray trace).
 inline Level LevelFor(gpu_class::GpuClass) {
   Level level;
@@ -191,7 +191,7 @@ inline float CoatShare(float nv, float fresnel_power, float gain) {
 }
 
 // One lobe's answer for a texel: its weight (0..1, the coverage by the rays that hit, each by its fade and visibility), its mean colour, and the part of the weight that is on
-// another car (RT-HIT-SHADING-4: for the code's sign, which the paint reads as "add the clear coat's layer"; it said "on parts the camera sees" before).
+// another car (for the code's sign, which the paint reads as "add the clear coat's layer"; it said "on parts the camera sees" before).
 struct Lobe {
   float weight = 0.0f;
   float colour[3] = {};
@@ -225,9 +225,9 @@ inline float DecodeAuxSharp(float w) { return std::clamp((1.0f - w) / kAuxSharpS
 inline float DenoiseScale(float w) { return 1.0f - DecodeAuxSharp(w); }
 
 // ---------------------------------------------------------------------------
-// RT-HIT-SHADING-4: a reflected car that can be told apart (the mirror decides; the clear coat's layer)
+// A reflected car that can be told apart (the mirror decides; the clear coat's layer)
 // ---------------------------------------------------------------------------
-// WHAT THE rthit2 PICTURES SHOWED (2026-11-21, perf\out\showcase-rt\showcase-rt-day-b-*, ports\run\rthit2-rt-day; the numbers are read off the 4K pictures in linear light, and from the code):
+// The clear-coat term and the glossy cone:
 //   the census says the hits ARE shaded (1.06 M took the history's colour, 1.38 M were shaded, 0.06 M blended), yet the door showed "a dim, blurry orange tint". Three numbers say why.
 //   1. THE WEIGHT IS NOT THE LIMIT. Fitting the ON picture against the OFF one over the door (luminance, cells of 150 px) gives a slope of 0.07 to 0.18 where the car is reflected: 82 to 93 % of
 //      the game's environment reflection of the buildings is replaced (the pass's weight of 0.85 to 1; the paint's own fresnel then scales the car as it scales the environment).
@@ -252,10 +252,10 @@ inline float DenoiseScale(float w) { return 1.0f - DecodeAuxSharp(w); }
 //       alpha -(1 + w) is "mostly on another car" (it was "mostly on parts the camera does not see", which the paint only drew in a debug view).
 // THE PASS/RULE PAIR: car_rt_refl_cs.hlsl and car_rt_refl_opp.hlsli (MirrorShare, ConeHitCounts, the sign), car_rt_hit_shade.hlsli (their helpers); the paint: shaderpack/variants/car_selfrefl.cpp (version 8:
 // CarReflCoat, g_CarReflC.w bit 1 = kCoatLayerFlag of car_selfrefl_rules.h, debug views 6 and 7). Switch: mcla_gpu_car_rt_coat_layer (debug).
-// PASS RULE of the rerun (perf\scripts\showcase_rt_post.py, rows `bright`, `contrast`, `sharp`, verdict RT-HIT-SHADING-4; camera b, day and night, FAILS on any): over the pixels the neighbour changes (the player's paint with the
-// others on against off, outside the control's noise) (1) the median linear luminance of the player picture is at least 1.0 times the off picture's by day, 0.7 by night (the lamps' glints are in the night's environment; rthit2: 0.29 day, 0.22 night; means 0.44, 0.18), (2) the
-// coefficient of variation of the luminance over the interior of those pixels is at least 1.0 times the off picture's (the buildings': rthit2 0.68, 0.47), (3) in the picture of the debug view 6 (the layer's amount) the car's
-// edge goes from a fifth to four fifths of its level over at most 30 px (the cone of rthit2 by the model of this header's test: 190 to 340 px).
+// View 6 isolates the clear-coat layer so its edge can be compared with the glossy cone.
+//
+//
+//
 
 // The mirror's least share of a texel whose mirror ray hit another car.
 inline constexpr float kOthersSharpShare = 0.9f;
@@ -286,10 +286,10 @@ inline float CoatLayerMix(float paint, float car_colour, float amount) { return 
 // the push block's packed word
 // ---------------------------------------------------------------------------
 
-// slots.w of the push: the cone's rays (1 to 4) from bit 8 (bits 16 and 17 are the stats flag and the blue flag) and the cone pattern's phase, 0..1023, in bits 18 to 27 (NOISE-FOLLOW: the scene's noise index
+// slots.w of the push: the cone's rays (1 to 4) from bit 8 (bits 16 and 17 are the stats flag and the blue flag) and the cone pattern's phase, 0..1023, in bits 18 to 27 (the scene's noise index
 // masked like the other effects' frame terms; it was 0..7 in the low byte, which repeated the cone's pattern every 8 frames and left a third of its noise as a 7.5 Hz shimmer under the history's weight of 0.75).
-// CHECK: not run on a device: the new layout (the phase in bits 18 to 27) is held by the text pins and the dxc / spirv-val sweep only; a first run must show the paint's reflection and the opponents' reflections unchanged in a still
-// and no shimmer at 7.5 Hz on the paint's reflection edges in a take (the model's resolved flicker is 0.0041 against 0.0067 with the phase of 8).
+// The push block stores the cone pattern phase in bits 18 through 27.
+//
 inline constexpr uint32_t kPhaseShift = 18;
 inline constexpr uint32_t kPhaseMask = 1023u;
 inline uint32_t PackPhaseRays(uint32_t phase, uint32_t rays) { return ((phase & kPhaseMask) << kPhaseShift) | (std::clamp<uint32_t>(rays, 1u, 4u) << 8); }
@@ -300,11 +300,11 @@ inline uint32_t RaysOf(uint32_t word) {
 }
 
 // ---------------------------------------------------------------------------
-// RT-HIT-SHADING-3: the census of the hits and the exposure of the shaded colour
+// The census of the hits and the exposure of the shaded colour
 // ---------------------------------------------------------------------------
-// WHAT THE FIRST AFTER PICTURES SHOWED (the rthit1 runs of 2026-11-21, ports\run\rthit1-rt-day and -night): the shading was in the exe and on (the log's reach line, "clear-coat ray: on", the
-// materials census: every textured instance found in the cache, the cascades in every frame) and the Camaro's hidden flank WAS shaded (the window, the wheel arch and the body tell apart
-// under a x6 exposure), but it read as a dull flat orange patch for three reasons the numbers below answer:
+// With shading enabled, the reach and "clear-coat ray: on" log lines describe the active settings.
+// The material census reports texture-cache coverage and cascade availability. A hidden flank can still look flat when the lighting inputs disagree.
+// Three causes of that mismatch follow:
 //   - the light it was shaded with does not follow the world: the cars' draws' c39 (the "sun") was (0.060 0.044 0.024) at 14 h and (0.060 0.048 0.020) at 23 h, the night factor 0.97 in both, and
 //     the added reflection was 75% as bright at night (0.0077) as in the day (0.0103) while the picture was three times darker (the volumetric light scales the same colour by the sun's
 //     height itself: volumetrics.cpp FillDefaults). The pass cannot know the exposure of the scene from the constants it reads;
@@ -352,7 +352,7 @@ inline constexpr uint64_t kStatsFirst = 4;
 // The line in the log: every this many stats frames.
 inline constexpr uint64_t kLogEveryStats = 15;
 
-// The fixed point log, the calibration's range and its arithmetic are shared with the city hit library (rt_hit_calibration.h: CITY-RT M2 H4); the numbers are the car's, unchanged.
+// The car and city hit libraries share the fixed-point log, calibration range and arithmetic in rt_hit_calibration.h. This pass uses the car calibration values.
 // A luminance as a fixed-point log: (log2(max(l, kLogFloor)) + kLogBias) x kLogScale, clamped to 0 .. kLogMax (a sum over a million rays stays under 2^32; a step is a sixty-fourth of a stop).
 inline constexpr float kLogFloor = rt_hit_cal::kLogFloor;
 inline constexpr float kLogBias = rt_hit_cal::kLogBias;

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections: THE HOST (CITY-RT package R4 of perf/CITY-RT-M2.md)
+// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections: THE HOST
 // ===========================================================================
 // The design, the cells and the numbers are ssr_rt_rules.h (read its first page); the shaders are hlsl/ssr_rt_common.hlsli, ssr_rt_select_cs.hlsl and ssr_rt_trace_cs.hlsl, and the trace pass that writes the
 // confidence target is hlsl/ssr_trace_ps.hlsl compiled with SSR_RT 1. This class owns the fallback's compute side: the pipeline layout (the SSR host pass layout, then the output set and the car scene's
@@ -17,9 +17,9 @@
 // THE IDENTITY. On a card that does not trace rays, with REFLECTIONS ON SURFACES off or with mcla_gpu_ssr_rt off, none of this exists: BeginFrame says off, ScreenReflections makes no confidence image and no
 // storage flags, draws the plain trace pass and records nothing here; the effect is what it was before the fallback.
 //
-// CHECK (nothing here ran on a device; ssr_rt_rules_test.cpp holds the rules and the shader texts, the shaders compile for DXIL and SPIR-V and validate): the output set's three views on D3D12 (the same
-// counting as the city shadow pass's), a typed UAV load of RGBA16F on D3D12 (the trace image is read and written by the trace pass: TypedUAVLoadAdditionalFormats), the compute layout's seven sets on
-// Vulkan (maxBoundDescriptorSets >= 8 on every desktop driver), the cost.
+// The trace pass reads and writes the RGBA16F trace image, which needs a typed UAV load on D3D12.
+// The compute layout uses seven descriptor sets on Vulkan.
+//
 //
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 // ===========================================================================

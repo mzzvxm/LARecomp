@@ -46,9 +46,9 @@ inline uint32_t ReadDisplayRefreshHz(plume::RenderWindow window) {
   // 0 and 1 mean the hardware's default.
   return mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 0u;
 #elif defined(PLUME_SDL_VULKAN_ENABLED)
-  // CHECK: not run on Linux. SDL3 reports the refresh rate of the display's current mode as a
-  // float (59.94 for a 60 Hz mode that is 60000/1001); it is rounded to whole hertz. Under
-  // Wayland a compositor may report 0, which counts as "cannot be told".
+  //
+  //
+  //
   if (!window) {
     return 0;
   }

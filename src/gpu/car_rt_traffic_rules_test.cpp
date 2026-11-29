@@ -1,4 +1,4 @@
-// Check of the traffic cars' ray traced reflection (car_rt_traffic_rules.h, RT-TRAFFIC-REFL): the traffic paint's identity and the paint bit of its instances, which boxes are a traffic car's, the
+// Check of the traffic cars' ray traced reflection (car_rt_traffic_rules.h): the traffic paint's identity and the paint bit of its instances, which boxes are a traffic car's, the
 // class levels and the debug override, the plan (the opponents first and untouched, the traffic a share of the budget, the first traffic car always, none too far or too small, the rays by
 // the total) on explicit scenes and on random ones against the opponents' own plan, the cost estimate, and that the variant, the host and the settings hold the header's numbers.
 // A program of its own: it needs no renderer, no ReXGlue and no game files, and exits 0 when every check holds.
@@ -375,7 +375,7 @@ int main(int argc, char** argv) {
     Check(sw.found && sw.debug_only && sw.live && sw.default_text == "-1" && sw.has_range && sw.range_lo == -1.0 && sw.range_hi == 100.0, "the switch is a live, debug-only integer, -1 by default, from -1 to 100");
   }
 
-  // ---- RT-NEXT-DAY: the stencil census of the traffic paint -----------------------------------------------------------------------
+  // ---- the stencil census of the traffic paint -----------------------------------------------------------------------
   {
     const std::string none = ci::NoStencilNote(0, 0), all = ci::NoStencilNote(7, 0), nothing = ci::NoStencilNote(0, 9), some = ci::NoStencilNote(3, 5);
     Check(none.find("no traffic car's paint reached") != std::string::npos && all.find("every traffic car carried") != std::string::npos, "the census note says when nothing was drawn and when every car had an ID");

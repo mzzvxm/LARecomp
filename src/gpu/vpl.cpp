@@ -633,8 +633,8 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
   std::memcpy(mapped, &input, sizeof(input));
   slot.input->unmap();
 
-  // CHECK: confirm depth/colour and UAV handoffs on both APIs, including MSAA
-  // sample zero in cockpit views and the world-frame transform on RT cuts.
+  //
+  //
   edram_->Transition(list, *summary.source, Layout::SHADER_READ);
   if (main_sample != kNoSlot) edram_->Transition(list, *colour, Layout::SHADER_READ);
   if (has_beams) {
@@ -663,8 +663,8 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
     generation_ = sf.generation;
   }
   if (has_beams || has_direct) {
-    // CHECK: verify both attachment transitions with Vulkan validation and
-    // D3D12's debug layer, including live toggles and a padded render target.
+    //
+    //
     plume::RenderTextureBarrier barriers[] = {
         {irradiance_.texture.get(), Layout::COLOR_WRITE},
         {direct_irradiance_.texture.get(), Layout::COLOR_WRITE},

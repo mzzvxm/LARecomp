@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_ao_blue_noise_test        (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_ao_blue_noise_test [<src/gpu dir>] [--print]
 //
-// What the owner saw (2026-11-21): thin diagonal lines on the night road and on the kerbs, static, and with the occlusion off in the same picture they were gone from
+// Observed: thin diagonal lines on the night road and on the kerbs, static, and with the occlusion off in the same picture they were gone from
 // the road. The occlusion's sampling noise was interleaved gradient noise, a LATTICE (a few sharp spatial frequencies), so the error that the 3x3 blur and the average
 // over 12 frames leave is a diagonal lattice too. This runs the C++ twin of the occlusion's main pass (ao_halo.h Visibility) over a wall seen from a road, through the
 // blur and the history of the real passes (ao_stable.h HistoryWeight, 12 frames), with the first version's noise, the lattice of 13 frames with interleaved gradient

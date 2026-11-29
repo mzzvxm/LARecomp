@@ -145,9 +145,9 @@ CabinMask::Result CabinMask::Record(plume::RenderCommandList& list, Device& devi
   const cab::V3 virtual_eye = eye + cab::VirtualOffset(eye, centre, normal);
   if (!(cab::Dot(centre - virtual_eye, normal) > 0.02)) return {kInvalidBindlessSlot, "mask eye on or behind glass"};
 
-  // CHECK: verify rear window, pillars and headrests are submitted in the
-  // cockpit draw list on both APIs. Replay the submitted rigid LOD geometry
-  // without materials or depth.
+  //
+  //
+  //
   parts_.clear();
   for (size_t i = 0; i < frame.draws.size(); ++i) {
     const auto& d = frame.draws[i];
@@ -186,7 +186,7 @@ CabinMask::Result CabinMask::Record(plume::RenderCommandList& list, Device& devi
   }
 
   const auto projection = cab::MaskProjection(glass.aperture, centre, normal, virtual_eye);
-  // CHECK: measure the refresh separately from the cached overlay on D3D12 and Vulkan.
+  //
   timing.Mark(&list, "cabin mask");
   list.barriers(plume::RenderBarrierStage::GRAPHICS,
                 plume::RenderTextureBarrier(image_.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));

@@ -1,6 +1,6 @@
 # The rules of the G-buffer's per-texture material table: THE FILE TO EDIT.
 # python -I author_materials.py --census census.tsv --rules material_rules.txt --out mcla_gbuffer_texture_materials.txt
-# (the grammar and every condition and field are described at the top of author_materials.py; the table's own format at the top of src/gpu/gbuffer_materials.h; the whole pipeline in perf/PBR.md section 2)
+# See author_materials.py for the rule grammar and src/gpu/gbuffer_materials.h for the table format.
 #
 # One rule per line:   <id>: <conditions> => <fields> [conf=high|medium|low]
 # A keyword that is also a piece of other words ("rim" in "trim", "tire" in "entire", "iron" in "environment") is written w:rim, a whole word: the name split at every character that is not a
@@ -9,7 +9,7 @@
 # A texture that matches no rule, or that the rules would leave as its shader family already has it, gets no row: it keeps the family's material (the class table of the shader groups, the family
 # table (gbuffer_material.h kFamilyRows: tyres, rims, rotors, the painted caliper ...), and the game's own specular exponent where the shader has one).
 #
-# CONFIDENCE (PBR-2). A rule says how far its evidence is to be trusted. high: a word that means one thing ("chrome", "windshield", "tyre") or a list of hashes a person reviewed. medium (the default):
+# CONFIDENCE. A rule says how far its evidence is to be trusted. high: a word that means one thing ("chrome", "windshield", "tyre") or a list of hashes a person reviewed. medium (the default):
 # a keyword that is nearly always what it says ("glass", "metal", "concrete"). low: a keyword that is often something else ("light", "paint", "water", "line") or a number of the game's own gloss
 # constants with no word to back it. A row's confidence is the lowest of the rules that gave it a field; a row below the tool's --min-confidence (medium) is NOT written to the table but listed in
 # <table>.review.tsv, for a person to decide with the texture in front of them (the contact sheet of the busiest textures per family). Low confidence rows are listed, never guessed.
@@ -20,9 +20,9 @@
 # prints it; so do the texture dumps, `unnamed__<hash>.dds`), and gets its rule from the REVIEW: look at the busiest textures of each family on a contact sheet, and list the hashes of the
 # ones that are metal, wet asphalt, glass ... in a rule with `hash=` (examples at the end).
 #
-# CHECK: every keyword and number below is a first guess from naming habits and from the survey (perf/GBUFFER-SURVEY.md 5), not a measurement: the census and the pictures decide.
-# rough is the PERCEPTUAL roughness (1 chalk .. 0 mirror); metal is the word's metalness byte (the ray traced consumers read it; the screen ones read the class and the metal flag a byte of 0.5 or more sets:
-# perf/PBR.md 1.4 and 2.3); a metal surface also gets class=metal or class=chrome (F0 = albedo for every consumer that reads the class), a dielectric a class that is not one, and a class without
+# Check low-confidence rules against the texture census and a visual inspection.
+# rough is perceptual roughness (1 chalk .. 0 mirror). Ray-traced consumers read the metalness byte. Screen-space consumers read the class and a metal flag set at 0.5 or higher.
+# Use class=metal or class=chrome for a metal surface and another class for a dielectric. Without
 # metal= takes that class's metalness (gbuffer_material.h DefaultMetal).
 
 # --- glass: the family says glass for window shaders; this is for glass textures drawn with a plain wall or prop shader
@@ -61,7 +61,7 @@ water-names:     name~water,w:pond,ocean  class=world,road,terrain,sidewalk  => 
 # --- what lights itself
 emissive-names:  name~neon,emissive,bulb,lampon,lamp_on  => class=emissive conf=medium
 lamp-lenses:     name~headlight,taillight,tail_light,w:lens  vehicle  => class=glass rough=0.05 conf=low
-# Lit windows of a night (CITY-RT R7): the ray traced city hit data (the reflections' and the bounce light's hits) makes a material glow where a row says its texture lights itself: class=emissive, or
+# Lit windows of a night: the ray traced city hit data (the reflections' and the bounce light's hits) makes a material glow where a row says its texture lights itself: class=emissive, or
 # a lit weight under 1 (the glow is 1 - lit, by the fill lights' night curve; a lamp lens and a traffic signal are known from their shader groups). Use it for the textures that are lit windows or lit
 # signs themselves: on the raster side lit=0 also tells the deferred local lights (headlights, lamps) to add nothing to those pixels, so a facade that only has windows painted on it is left out.
 # Which window textures are lit comes from the census and the pictures, by hash (the first line is a template and matches nothing):

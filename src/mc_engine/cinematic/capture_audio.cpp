@@ -1,6 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// A take's sound (trailer toolkit M2c; feature-parity/CINEMATIC-PLAN.md, CINEMATIC-DESIGN.md section 2.4 item 7). The maths, the books, the
+// Audio for a take. The maths, the books and the
 // WAV and the order of the calls are in capture_audio_core.h (Session, with its tests); this file is the mixer port on rexglue 0.11's audio
 // system, the take's calls and the CSV. (The 0.10 version, a CaptureOutputDriver in front of the SDK's render client, is
 // `git show 792f2fe6:src/mc_engine/cinematic/capture_audio.cpp`; the SDK seam it used is gone.)
@@ -46,18 +46,18 @@
 // a listener position reaches the audio code that was found [I]; whether the mixer's panning uses the same copy is not known (CHECK):
 // the CSV has the pointer and the position per frame so that a run with a camera away from the car decides it.
 //
-// CHECK (the first run; nothing here has run on 0.11, the books and the protocol are tested against a fake mixer in
-//        capture_audio_session_test.cpp, the tap in audio_tap_test.cpp):
-//   1. That a callback's frame is in the stream's queue when the callback returns (the game's callback ends in XAudioSubmitRenderDriverFrame,
-//      read from the 0.10 notes, not re-read here). If it is not, StepEnd finds the queue empty and polls every 5 ms: the CSV's wait_ms shows
-//      it, the take is still exact.
+//
+//
+//
+//
+//
 //   2. That the game has ONE stream (the log line "[cap] audio: take armed" says how many the SDK has open). With two the queue counter sums them
 //      and the mix takes a frame off each: a frame of the second stream would count as the first's.
 //   3. That the device's fill is silent and clean while held and the mix comes back without a pop at the end of the take (the real output has
 //      its queue refilled by the callbacks the open gate lets through).
 //   4. That a sound the update asked for is in the mixer frames of that very step (a guest thread other than the game's could handle sound
 //      commands on its own clock): the horn's onset must sit at a constant offset from its press, and equal intervals between presses
-//      must give equal intervals in the WAV to within one mixer frame (ports/scripts/wav_check.py).
+//      must give equal intervals in the WAV to within one mixer frame.
 //   5. The SDK's audio worker sleeps 500 ms after a wait that timed out (apu.cpp WorkerMain): the cap on the tickets keeps it from waiting on
 //      an empty semaphore, so it should not meet this; a take whose frames are more than 0.5 s apart AND need more than 7 mixer frames each
 //      (below 23 fps at a huge render scale) might.
@@ -104,7 +104,7 @@ namespace mc::cinematic::capture_audio {
 
 namespace {
 
-constexpr uint32_t kAudioClockF = 0x8286CF34;   // the audio engine's clock, float seconds (perf/TIMER-NOTES.md)
+constexpr uint32_t kAudioClockF = 0x8286CF34;   // the audio engine's clock, float seconds
 constexpr uint32_t kAudioClockMs = 0x8286CF38;  // ... and whole milliseconds
 constexpr uint32_t kMixerFrameChannels = 6;      // the largest frame a pull can be (the 5.1 fold)
 

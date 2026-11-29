@@ -180,7 +180,7 @@ const ImagePair kImages[] = {
     {"gi_field_weights_cs.hlsl", "g_weight", "r8", "gi_field.cpp", "kWeightFormat", true, "R8_UNORM"},
     {"gi_update_blend_cs.hlsl", "g_irradiance", "rgba16f", "gi_field.cpp", "kIrradianceFormat", true, "R16G16B16A16_FLOAT"},
     {"gi_update_blend_cs.hlsl", "g_moments", "rg16f", "gi_field.cpp", "kMomentsFormat", true, "R16G16_FLOAT"},
-    // INTEGRATION (feat/rt-lights-d1 on the city line): the ray traced light visibility's images, the normal one in the SNORM format the typed store of the D3D12 table needs
+    // The ray-traced light visibility images include a normal image in the SNORM format the D3D12 typed store requires
     {"rt_lights_trace_cs.hlsl", "g_signal0", "rgba8", "rt_lights.cpp", "rt lights signal", false, "R8G8B8A8_UNORM"},
     {"rt_lights_trace_cs.hlsl", "g_depth", "r16f", "rt_lights.cpp", "rt lights depth 0", false, "R16_FLOAT"},
     {"rt_lights_trace_cs.hlsl", "g_normal", "rgba8snorm", "rt_lights.cpp", "rt lights normal and share", false, "R8G8B8A8_SNORM"},

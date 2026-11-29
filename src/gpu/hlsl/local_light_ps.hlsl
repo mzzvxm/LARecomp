@@ -1,10 +1,10 @@
-// MCLA GPU renderer -- the deferred local light pass (local_lights.h, perf/LIGHT-UNIFY.md 6.2, package GB-H1).
+// MCLA GPU renderer -- the deferred local light pass (local_lights.h).
 //
 // Drawn once per light into the main view's colour target at the render size, scissored to the light's reach, in a pipeline whose blend is ADD (ONE, ONE) on the colour and writes no alpha:
 // the pixel adds  albedo x lit weight x LightTerm(light, surface)  (hlsl/local_light.hlsli LpPixelLight) for every pixel the G-buffer holds a normal and an albedo for. The pass runs at the
 // mid-scene depth copy after the ambient occlusion's apply (scene.cpp OnResolve), so the occlusion does not darken the light and the bounce light does not see it.
 //
-// GB-NEON-COST: a draw may carry up to LP_MAX_DRAW_LIGHTS consecutive lights (push.info.y: a car's neon tube, whose lights share one car, the scissor and the pixels: local_lights_rules.h
+// A draw may carry up to LP_MAX_DRAW_LIGHTS consecutive lights (push.info.y: a car's neon tube, whose lights share one car, the scissor and the pixels: local_lights_rules.h
 // PlanDraws): the pixel reads the planes and the depth once and adds the lights' terms (a light that adds nothing is left out of the sum, as its own draw would have been discarded), and the
 // depth and the reach come FIRST: a pixel whose world position no light of the draw reaches (the sky, the far houses: most of a picture a close light's scissor covers) is discarded before the
 // three planes are read (push.info.w bit LP_PUSH_LATE_REACH puts the old order back, the A/B). The laws are 0 at and beyond the range, so the picture does not change: local_lights_test.cpp.
@@ -14,31 +14,31 @@
 //   the position   the main depth plane (the stored depth, 1 near, 0 far) and the camera in the buffer's header: view distance by the projection's rows (as the AO's apply), then the world
 //                  position by the camera's axes. The camera is the frame's own where the vertex constants hold it, else the last frame's (local_lights.cpp).
 //   the light      the GpuLight rows of the draw's lights (push.info.x the first, info.y how many) in the buffer (g_lights): hlsl/light_laws.hlsli decodes them and holds the three laws.
-//   the shadow     (GB-H2) a light with views of the shadow atlas (its ShadowRef: GpuLight packed1) is multiplied by the ONE lookup's visibility (hlsl/light_shadow_lookup.hlsli, the lit shaders'
-//                  lookup: LSL_MODE_SURFACE, the 4 x 4 footprint read at the receiver's own plane with a contact hardening kernel: HL-SHADOW-QUALITY): the frame's view table follows the lights in
+// Atlas shadows: a light with atlas views multiplies its contribution by the visibility from light_shadow_lookup.hlsli. Its ShadowRef is in GpuLight packed1.
+// LSL_MODE_SURFACE samples a 4 x 4 footprint on the receiver plane with a contact-hardening kernel. The frame's view table follows the lights in
 //                  the buffer (LP_SHADOW_OFFSET), the atlas is a bindless depth plane read as one float (set 0), the views of a light are averaged, the layers of a view multiplied, the share
 //                  blended by the light's weight. Read only for a pixel the light reaches, after the term is known to be over 0. The plane's slope needs the surface's GEOMETRIC normal, which the
 //                  lookup takes from the depth plane's pixel quad (LpShadowNormal, the way the lit shaders take it from the derivatives of the world position): the G-buffer's normal is the
 //                  shading one (normal-mapped) and would tilt the plane the wrong way at a grazing angle.
 //
-//   the ray traced visibility (RT-LIGHTS-D1, hlsl/rt_mask_read.hlsli): a light with the flag LL_FLAG_RT_VISIBILITY (and the table in the buffer: LP_FLAG_RT_MASK) reads its channel of the filtered images the ray
+//   the ray traced visibility (hlsl/rt_mask_read.hlsli): a light with the flag LL_FLAG_RT_VISIBILITY (and the table in the buffer: LP_FLAG_RT_MASK) reads its channel of the filtered images the ray
 //                  pass wrote just before (at the mask's size: the occlusion's traced size over the table's step; a depth guided bilinear unless the mask is the picture's size) and multiplies it with the atlas's visibility (the product: two partial caster sets);
 //                  a light the game lights is only ever TAKEN AWAY from (-term x (1 - V)), so with V = 1 the pixel is the game's. A lamp with a channel and no atlas views is looked at too.
 //                  The table's view flag draws the visibility as a picture instead (mcla_gpu_rt_lights_view).
 //
-//   the street lamps (LAMP-SHADOWS-4, hlsl/lamp_shadow_lookup.hlsli): a light whose source is the street lamp names its entries in the COMBINED entry space (8 + the row of the lamps' table, which follows
+//   the street lamps (hlsl/lamp_shadow_lookup.hlsli): a light whose source is the street lamp names its entries in the COMBINED entry space (8 + the row of the lamps' table, which follows
 //                  the headlights' in the buffer: LP_LAMP_*); the same one lookup runs over it with the edge fade, and a lamp the game lights has its shadowed share taken away (a negative colour: the blend is
 //                  ADD), a lamp the pass owns is multiplied by the visibility. LP_OFF_DEBUG draws the shadow's own picture instead (mcla_gpu_lamp_shadows_view).
 //
 // The pixel shader runs once per pixel whatever the host's MSAA level: the planes and the depth are read at the host sample that is the guest's sample 0 and the result is added to every
 // sample of the pixel (a one pixel fringe at silhouettes, as the AO's apply). LL_PASS_MS 1 reads Texture2DMS planes (host_pass_common.hlsli space 1), 0 plain textures (space 0).
 //
-// GB-NEON-BLEED: a neon light (LL_SOURCE_NEON: the underglow, no shadow views) on a VEHICLE pixel (RT3's vehicle flag) is multiplied by hlsl/local_light.hlsli LpContactVisibility: 5 reads of the
+// A neon light (LL_SOURCE_NEON: the underglow, no shadow views) on a VEHICLE pixel (RT3's vehicle flag) is multiplied by hlsl/local_light.hlsli LpContactVisibility: 5 reads of the
 // main depth along the first 0.8 m of the pixel's way to the light (a vent's inner wall, a bumper lip, the cabin and the wheel's dish face the light through the car's own panel: N.L cannot tell).
 // It runs inside LpOneLight, for each light of a draw, AFTER the law's term is known to be over 0 and BEFORE the shadow's lookup: a pixel no light of the draw reaches was discarded by the reach test
-// before the planes (GB-NEON-COST above), and a light that adds nothing at a pixel is never asked, so the 5 reads are spent only on a vehicle pixel a neon light really lights.
+// before the G-buffer reads. An unlit pixel skips the reads, so the donor search runs only where a neon light reaches a vehicle pixel.
 //
-// GB-NEON-CONTACT: the contact term has an A/B (push.info.w bit LP_PUSH_NO_CONTACT: mcla_gpu_neon_contact off) and a cap on its cost: a tube of three or four lights is one draw, and marching for each
+// The contact term has an A/B (push.info.w bit LP_PUSH_NO_CONTACT: mcla_gpu_neon_contact off) and a cap on its cost: a tube of three or four lights is one draw, and marching for each
 // light was up to 20 depth reads a vehicle pixel. A pixel now marches for the two strongest lights of the draw only and each other light takes the visibility of the marched one nearest to it along
 // the tube (LpCappedLights, hlsl/local_light.hlsli LpContactDonors): up to 10 reads. Draws of one or two lights are as before; LP_PUSH_FULL_CONTACT (the cost A/B) takes the cap off.
 //
@@ -81,7 +81,7 @@ ByteAddressBuffer g_lights : register(t0, space4);
 static uint LpAtlasW = 0u;
 static uint LpAtlasH = 0u;
 static uint LpAtlasLayers = 0u;
-static uint LpLampLayersLo = 0u;  // LAMP-SHADOWS-4: the layers of the lamps' table's entries 0..15 and 16..31
+static uint LpLampLayersLo = 0u;  // Street lamp shadows: the layers of the lamps' table's entries 0..15 and 16..31
 static uint LpLampLayersHi = 0u;
 static uint LpKernelWord = 0u;
 
@@ -126,7 +126,7 @@ float4 LoadPlane(uint slot, int2 p) {
 }
 
 // The stored depth of the main view's depth plane at the pixel (px, py), at the guest's sample 0 (0 outside the plane: Load returns zeros there, like the sky): the seam of hlsl/local_light.hlsli
-// LpContactVisibility (GB-NEON-BLEED: it keeps its index inside the target), and the one read of a pixel's depth for the reach test (LpWorldAt) and the shadow normal's quad (LpShadowNormal).
+// LpContactVisibility (it keeps its index inside the target), and the one read of a pixel's depth for the reach test (LpWorldAt) and the shadow normal's quad (LpShadowNormal).
 float LpStoredDepth(int px, int py) {
 #if LL_PASS_MS
   return g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r;
@@ -183,7 +183,7 @@ uint LslAtlasHeight(uint slot) {
 }
 LslView LslLoadView(uint entry) {
   uint at = uint(LP_SHADOW_VIEWS_OFFSET) + entry * uint(LP_SHADOW_VIEW_BYTES);
-  if (entry >= uint(LSL_LAMP_ENTRY_BASE)) {  // the combined entry space: the street lamps' table follows the headlights' (LAMP-SHADOWS-4)
+  if (entry >= uint(LSL_LAMP_ENTRY_BASE)) {  // the combined entry space: the street lamps' table follows the headlights'
     at = uint(LP_LAMP_VIEWS_OFFSET) + (entry - uint(LSL_LAMP_ENTRY_BASE)) * uint(LP_SHADOW_VIEW_BYTES);
   }
   LslView v;
@@ -273,13 +273,13 @@ uint LpReachMask(uint first, uint count, float3 world) {
   return mask;
 }
 
-// A light's shadows at a pixel, and what is left of its term: for a light with views of the atlas, `add` times the one lookup's visibility (HL-SHADOW-QUALITY: at the surface's geometric normal, taken from the
-// depth plane's pixel quad at p); then (RT-LIGHTS-D1) a light with a ray traced channel is multiplied by that visibility too, the product of the two partial ones, and a street lamp's (LAMP-SHADOWS-4) goes
+// A light's shadows at a pixel, and what is left of its term: for a light with views of the atlas, `add` times the one lookup's visibility (at the surface's geometric normal, taken from the
+// depth plane's pixel quad at p); then a light with a ray traced channel is multiplied by that visibility too, the product of the two partial ones, and a street lamp's goes
 // through the lamps' table. A light the GAME lights (a street lamp: its grid has added the term) is only ever TAKEN AWAY from: the colour is negative (the blend is ADD) and is the shadowed share. The
 // w is 1 when the light adds anything and 0 when it does not (it is not in the sum: its own draw would have discarded the pixel); a debug picture (the rays' or the lamps' visibility) is returned with w = 1.
 // The table's header says which bindless depth plane the views are in.
 float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, float3 normal, float3 add) {
-  // The ray traced visibility of this light (RT-LIGHTS-D1): its channel of the filtered images at this pixel; 1 for a light with none.
+  // The ray traced visibility of this light: its channel of the filtered images at this pixel; 1 for a light with none.
   const bool rt_ref = (flags & uint(LP_FLAG_RT_MASK)) != 0u && (l.flags & uint(LL_FLAG_RT_VISIBILITY)) != 0u;
   float rt_vis = 1.0f;
   if (rt_ref) {
@@ -297,7 +297,7 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
   }
 
-  // A STREET LAMP's light with views of the lamps' table (LAMP-SHADOWS-4): the one lookup plus the edge fade over the lamps' table, then, for a lamp the game lights (its grid already added the term)
+  // A STREET LAMP's light with views of the lamps' table: the one lookup plus the edge fade over the lamps' table, then, for a lamp the game lights (its grid already added the term)
   // the shadowed share is TAKEN AWAY (the blend is ADD: the pixel's colour is negative), for a lamp the pass owns the light is multiplied by the visibility. The pixel is read only after the term
   // is known to be over 0, as the headlights'. A game lamp with no table has nothing to take away.
   if (l.source == uint(LL_SOURCE_LAMP) && ((l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u) || rt_ref)) {
@@ -324,7 +324,7 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
         const uint2 lamp_layers = g_lights.Load2(LP_LAMP_OFF_LAYERS);
         LpLampLayersLo = lamp_layers.x;
         LpLampLayersHi = lamp_layers.y;
-        LpKernelWord = 0u;  // HSQ-PCSS: the kernel settings are the headlights' (the table header's word); a street lamp keeps the default lookup, whichever light came before it in this pixel's loop
+        LpKernelWord = 0u;  // The kernel settings are the headlights' (the table header's word); a street lamp keeps the default lookup, whichever light came before it in this pixel's loop
         const float3 lamp_normal = LpShadowNormal(g, p, world, normal);  // the geometric normal of the depth plane's quad, as the headlights' (the plane lookup needs it)
         lamp_vis = LslLampLit(l.shadow_kind, l.first_view, l.view_count, l.shadow_weight, l.pos.x, l.pos.y, l.pos.z, world.x, world.y, world.z, lamp_normal.x, lamp_normal.y, lamp_normal.z, lamp_head.y, uint(LSL_MODE_SURFACE));
         const uint debug = g_lights.Load(LP_OFF_DEBUG);
@@ -371,7 +371,7 @@ float4 LpShadowed(LlLight l, LpGlobals g, uint flags, int2 p, float3 world, floa
   return float4(add, 1.0f);
 }
 
-// What one light adds at a pixel p: the term, then (GB-NEON-BLEED) for a neon light on a pixel that takes the contact term (`contact`: a vehicle pixel, the term on) the contact term, then the shadows'
+// What one light adds at a pixel p: the term, then for a neon light on a pixel that takes the contact term (`contact`: a vehicle pixel, the term on) the contact term, then the shadows'
 // visibility (LpShadowed: the atlas, the ray traced channel, a street lamp's table). The w is 1 when the light adds anything (a light that does not is not in the sum: its own draw would have discarded the
 // pixel); the colour is negative for a street lamp the game lights (its shadowed share taken away).
 float4 LpOneLight(uint index, LpGlobals g, uint flags, int2 p, bool contact, float3 world, float3 normal, float3 albedo, float lit, LpMaterial mat) {
@@ -380,7 +380,7 @@ float4 LpOneLight(uint index, LpGlobals g, uint flags, int2 p, bool contact, flo
   if (!any(add > 0.0f)) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
   }
-  // GB-NEON-BLEED: a neon light on a vehicle pixel is shut out by the car's own panels (local_light.hlsli LpContactVisibility): the vent, the lip and the cabin it faces through the body get nothing.
+  // A neon light on a vehicle pixel is shut out by the car's own panels (local_light.hlsli LpContactVisibility): the vent, the lip and the cabin it faces through the body get nothing.
   if (LpTakesContact(l, contact)) {
     add *= LpContactVisibility(g, world, normal, l.pos);
     if (!any(add > 0.0f)) {
@@ -390,7 +390,7 @@ float4 LpOneLight(uint index, LpGlobals g, uint flags, int2 p, bool contact, flo
   return LpShadowed(l, g, flags, p, world, normal, add);
 }
 
-// GB-NEON-CONTACT: the lights of a draw of three or four (a car's neon tube) at a pixel that takes the contact term, with the term's reads capped: every light's term first, then the depth is marched
+// The lights of a draw of three or four (a car's neon tube) at a pixel that takes the contact term, with the term's reads capped: every light's term first, then the depth is marched
 // for the two strongest lights only and each other light takes the visibility of the marched one nearest to it along the tube (local_light.hlsli LpContactDonors: up to 10 depth reads a pixel where
 // the lights marching for themselves made up to 20). Then, light by light as LpOneLight does: the term times the visibility (a light that is shut out is not in the sum), the shadow. The tube's lights
 // are neon lights, which have no views of the atlas; the shadow step is kept so that the function is right for any light of a draw. Never called with a draw of one or two lights (those march for
@@ -452,7 +452,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint count = clamp(g_push.info.y, 1u, uint(LP_MAX_DRAW_LIGHTS));
   const LpGlobals g = LpLoadGlobals();
 
-  // The position and the reach first (GB-NEON-COST): the depth is one read, and a pixel no light of the draw reaches takes nothing whatever the planes hold (the laws are 0 at and beyond the
+  // The position and the reach first: the depth is one read, and a pixel no light of the draw reaches takes nothing whatever the planes hold (the laws are 0 at and beyond the
   // range), so the three planes are left unread for it. LP_PUSH_LATE_REACH is the old order: planes, then the position, the reach only inside the laws.
   const bool reach_first = (g_push.info.w & uint(LP_PUSH_LATE_REACH)) == 0u;
   uint reach_mask = (1u << count) - 1u;
@@ -462,8 +462,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (!LpWorldAtDepth(g, p, far_depth, world)) {
       LP_EMPTY;
     }
-    // CHECK: compare neon draw timing in chase view when only part of a tube
-    // reaches the receiver. Each surviving light keeps its original order.
+    //
+    //
     if (count > 1u && (g_push.info.w & LP_PUSH_REACH_MASK) != 0u) {
       reach_mask = LpReachMask(first, count, world);
     } else if (!LpAnyReaches(first, count, world)) {
@@ -484,7 +484,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     LP_EMPTY;
   }
   const uint flags = g_lights.Load(LP_OFF_COUNT + 4);
-  bool vehicle = false;  // GB-NEON-BLEED: RT3's vehicle flag (a frame without RT3 says no)
+  bool vehicle = false;  // RT3's vehicle flag (a frame without RT3 says no)
   // PBR level 1: what the surface is made of (RT3's smoothness, class and metal flag; a frame without RT3 gets a world surface of the default smoothness), and whether the model is on (LP_PUSH_NO_PBR)
   LpMaterial mat = LpMakeMaterial(LP_DEFAULT_SMOOTHNESS, uint(LP_CLASS_DEFAULT), false, (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
   if ((flags & LP_FLAG_MATERIAL) != 0u && g_push.slots.w != 0xFFFFFFFFu) {
@@ -504,7 +504,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     }
   }
 
-  // The lights: each adds its term (and its shadow), the sum goes to the colour. No light adds anything: the pixel is discarded. GB-NEON-CONTACT: a vehicle pixel takes the contact term unless
+  // Each light adds its shadowed term to the total. Discard the pixel if the total is zero. A vehicle pixel takes the contact term unless
   // LP_PUSH_NO_CONTACT (mcla_gpu_neon_contact off) says no, and with three or four lights in the draw (a tube) it marches for the strongest two only unless LP_PUSH_FULL_CONTACT says every light does.
   const float3 normal = GbRt1Decode(rt1);
   const float3 albedo = GbAlbedoDecode(rt2.xyz);

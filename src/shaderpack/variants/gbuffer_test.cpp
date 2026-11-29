@@ -1,7 +1,7 @@
 // Check of the G-buffer variant's text transform (gbuffer.h). A program of its own: it needs no renderer, no ReXGlue, no compiler and no game files, and exits 0
 // when every check holds. Every shader of the variant goes to the night stage (gbuffer_night.h, xCityDefault::PSMultiLight among them: checked here byte for byte against the game's text, the
 // stage's insertions taken out again) or the day stage (gbuffer_day.h, which has xCityDefault::PSCityDefault): this test checks the dispatch and that the definition lists them all, the stages' own
-// tests (gbuffer_night_test.cpp, gbuffer_day_test.cpp) check their texts. It also holds the anchor of RT2's albedo (gbuffer_albedo.h, package GB-W1), which both stages share.
+// tests (gbuffer_night_test.cpp, gbuffer_day_test.cpp) check their texts. It also holds the anchor of RT2's albedo (gbuffer_albedo.h), which both stages share.
 //
 //   cmake --build <build dir> --target larecomp_gbuffer_variant_test     (src/shaderpack/CMakeLists.txt)
 //   <build dir>/src/shaderpack/larecomp_gbuffer_variant_test [<src/gpu/hlsl/gbuffer_common.hlsli> [<folder of translated HLSL> [<folder for the results>]]]
@@ -66,8 +66,8 @@ std::string ReadFile(const std::filesystem::path& path) {
 }
 
 // Takes the night stage's insertions out again (the second, third and fourth outputs, the three constants rows, the helper, the captures, the writes of the sidecar) and gives back what is left: it
-// must be the game's text, byte for byte, with the line ends of the transform (LF). Whatever the game computes its colour with is then untouched by the variant, so a colour that differs
-// with the G-buffer on is not the shader text's doing (the spike's pictures of 2026-11-19 differed in the sky, which is on the game's own clock: perf\out\GBUFFER-SPIKE.txt, S1).
+// must match the game's text byte for byte, with LF line endings. The variant leaves the game's original colour calculation intact.
+// When comparing captures with and without the G-buffer, the sky can still differ because it follows the game's own clock.
 // `night` is the stage's analysis of the game's text: what it reads the normal from and where the albedo is.
 std::string WithoutVariant(std::string text, std::string helper, const sp::NightAnalysis& night) {
   std::string missing;
@@ -300,7 +300,7 @@ void CheckVariantDef() {
   const sp::VariantDef crlf = sp::MakeGBufferVariantFromText(helper_crlf);
   Check(crlf.input_xxh3 == def.input_xxh3, "the fingerprint does not depend on the line ends");
   // The two shaders are in no other variant of this branch: not named by one (bloom, environment map, glow, car paint, chrome, luminance, UI sharpening) and not
-  // under the suffixes of the two that find theirs by name (the shadow collectors, the UI). The headlight's variant (feat/headlights) finds every ...__PSMultiLight by
+  // under the suffixes of the two that find theirs by name (the shadow collectors, the UI). The headlight's variant finds every ...__PSMultiLight by
   // suffix and does edit xCityDefault::PSMultiLight: the chain composes the two (variant_chain.h: the table lists each in the other's row; the golden test composes the
   // real pair when a tree has both).
   {

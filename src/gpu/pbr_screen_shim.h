@@ -1,4 +1,4 @@
-// What the unit tests of the screen passes add to their own shim of the HLSL vector types so that hlsl/pbr_brdf.hlsli (the shared model's contract, PBR-1's) compiles as C++ beside them (PBR level 1C).
+// The screen-space lighting tests use these vector helpers to compile hlsl/pbr_brdf.hlsli as C++.
 // NOT a runtime file: only the tests include it.
 //
 // The tests that compile the screen passes' .hlsli files (ssr_test, ssr_rt_rules_test, rt_denoise_test, rr_guides_test, pbr_screen_test) each have a small shim of float2 / float3 in `namespace hlsl_shim`, with the

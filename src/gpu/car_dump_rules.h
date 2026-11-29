@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the car dump prototype: the rules that need no renderer
 // ===========================================================================
-// perf/CAR-RT-SPIKE.md section 7. The prototype (car_dump.h) takes the triangles of the cars the game draws in one frame from guest
+// The prototype (car_dump.h) takes the triangles of the cars the game draws in one frame from guest
 // memory and checks them against the car self-reflection history image. This header holds what needs no renderer, as pure
 // functions on plain numbers, so that car_dump_rules_test.cpp builds on its own:
 //
@@ -119,7 +119,7 @@ inline CarMatrices DecodeCarMatrices(const uint8_t* vs_bank) {
 // ---------------------------------------------------------------------------
 // the recipe: how a draw's vertices reach the world, by what its vertex shader READS
 // ---------------------------------------------------------------------------
-// The car vertex shaders are not alike (perf/CAR-RT-SPIKE.md section 9): the rigid parts read the bone palette gCarMtxBuffer through the
+// The car vertex shaders are not alike: the rigid parts read the bone palette gCarMtxBuffer through the
 // address register a0 (the bone chosen per draw by gBoneIndex.x = c204.x), the tyres and the wheel blur proxies read no palette at all
 // (gWorld alone), and the character shaders (the driver) blend up to four palette bones per vertex. Using the palette on a shader that
 // does not read it puts its triangles up to hundreds of metres away (c204 and the palette hold what an earlier draw left there).
@@ -539,7 +539,7 @@ inline RecipeChoice ChooseRecipe(const ConstantReads& reads, bool blend_indices,
 // ---------------------------------------------------------------------------
 
 // The wheel blur proxies: per wheel one stencil-only draw (78 triangles, 80 vertices, a stride of 12) of the player's car with a
-// stencil ID of its own (feature-parity/GHOSTING-DESIGN.md 9.2: "stencil-only proxies ... shader pair VS 8B2189251306AF48 / PS
+// stencil ID of its own ("stencil-only proxies ... shader pair VS 8B2189251306AF48 / PS
 // 7D4887A7CB75AF65"). They are markers for the wheels' motion blur, not geometry, and are not part of the car.
 inline constexpr uint64_t kWheelProxyVs = 0x8B2189251306AF48ull;  // xTestRimBlur VS_drawCheap
 inline constexpr uint64_t kWheelProxyPs = 0x7D4887A7CB75AF65ull;
@@ -1046,11 +1046,11 @@ struct FitCount {
 // ---------------------------------------------------------------------------
 // which stencil ID is the player's car
 // ---------------------------------------------------------------------------
-// IDs are handed out per frame in drawing order (a car has no stable ID, feature-parity/GHOSTING-DESIGN.md 9.2), and the wheel proxies take
+// IDs are handed out per frame in drawing order (a car has no stable ID), and the wheel proxies take
 // IDs of their own, so "the ID with the most draws" is only a guess. What the frame knows of each ID (IdSummary) is judged here:
 //   1. the ID the settings ask for, when it has any draw that is not a wheel proxy;
 //   2. the ID whose gWorld is nearest to the player's vehicle in the game's own memory (the global dword_8288DCF8, the vehicle the local
-//      player drives; vehicle + 0x14 the entity, entity + 0x90 its world matrix, perf/CAR-RT-SPIKE.md section 2 and
+// player drives; vehicle + 0x14 holds the entity and entity + 0x90 holds its world matrix.
 //      mc_engine/squash_stretch.cpp), when that is within kPlayerMatchMetres (the render thread reads the guest's state a frame or a few
 //      after the draws: a car at 25 m/s moves 0.4 m a frame);
 //   3. else the ID with a paint draw that is nearest the camera (the player's car is the one the camera follows), or with the most paint

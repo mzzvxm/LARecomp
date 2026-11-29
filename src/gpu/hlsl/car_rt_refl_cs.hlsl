@@ -10,7 +10,7 @@
 //   alpha 0               no data (not the player's car, or no vehicle): the paint marches the history as before
 //   alpha 1               the player's car, nothing of the car in the reflection's reach: the environment stays
 //   alpha 1 + w           the reflection hits parts of the player's own car (or the opponent's own), rgb their colour (the history's where the camera sees them); w the weight, the share of the cone's rays
-//   alpha -(1 + w)        the reflection mostly hits ANOTHER CAR (RT-HIT-SHADING-4: the sign was "parts the camera does not see" before; the paint adds the clear coat's layer for it)
+//   alpha -(1 + w)        the reflection mostly hits ANOTHER CAR (the sign was "parts the camera does not see" before; the paint adds the clear coat's layer for it)
 //
 // THE PRIMARY RAY goes from the camera through the texel's render pixel with the direction (ndc.x tanX, ndc.y tanY, 1), so a distance
 // along it is the view distance t that the history holds. It looks only in a window around the history's distance (the tolerance of
@@ -40,14 +40,14 @@
 // paint colour makes a hidden hit a miss: the environment stays there. A car placed from memory or built from its own model data (the camera does not draw it:
 // its record's radius is negative, car_rt_memory_rules.h) has no colour in the history at all and takes its paint, or a fixed grey, instead.
 //
-// A HIT ON ANOTHER CAR the history does not show in full is SHADED from the car's own material (RT-HIT-SHADING: car_rt_hit_shade.hlsli, car_rt_material_rules.h): the paint's colour
+// A HIT ON ANOTHER CAR the history does not show in full is SHADED from the car's own material (car_rt_hit_shade.hlsli, car_rt_material_rules.h): the paint's colour
 // by its gradient and the livery over it, the diffuse texture at the mip level of the cone's footprint, the sun's light (N.L, one visibility ray) and the ambient the cars' own draws
 // saw, the game's environment map at the reflected direction by the fresnel, the lamps' glow at night. It replaces the stand-in above (the colour the camera sees of that car, in
 // shade) wherever the instance has a material and mcla_gpu_car_rt_hit_shading is on; the history's colour is still the answer where the camera sees the part, and the two blend by
 // the share of the hit the history shows. In the opponents' variant a hit on the PLAYER's car is shaded the same way (its draws have materials too). A part with no material (class 0: a
 // shader the table does not know) keeps the stand-in.
 //
-// RT-HIT-SHADING PART TWO (car_rt_hit_rules.h has the design, the numbers and the cost): (1) a hit on another car is weighed by the OTHER CARS' reach (the push's coat.y, 18 m on the High
+// The hit shading rules are in car_rt_hit_rules.h. (1) A hit on another car is weighted by the other-car reach (the push's coat.y, 18 m on the High
 // class: the ray is cast as far as the longer of the two reaches, a hit on the player's own parts keeps coat.x, 4 m); (2) a CLEAR-COAT ray, one ray along the exact mirror direction (no
 // cone, no filter), is cast beside the cone and added to it by a share that follows the paint's fresnel (CarCoatShare: coat.w is the level's gain, 0 no ray): the texel is the glossy cone
 // by (1 - share) and the mirror by share, each with its own coverage (CarCoatMix); the aux image's w says how much of the weight is the mirror's, for the denoise to leave it alone;
@@ -64,15 +64,15 @@
 // instance of the primary ray's hit / 255, z N.V of the surface, w 1 (1 - 0.49 the share of the weight the clear coat's mirror ray makes, car_rt_hit_rules.h EncodeAuxSharp); all 0 where the
 // texel has no data.
 //
-// THE CITY (CITY-RT M2 R1 and R2, city_refl_rules.h, hlsl/city_refl.hlsli): where the push's reflection parts have CAR_RT_MASK_CITY (0x80) a reflection ray is traced against the cars AND the city (one top
-// level: the scene service's); a ray whose closest hit is a city triangle shows what the city hit library makes of it (the picture's colour where the hit is seen, the model's where it is not: ResolveHit),
+// With CAR_RT_MASK_CITY (0x80) enabled, reflection rays test both vehicle and city instances in one top
+// level. A ray that first hits city geometry uses ResolveHit for the screen colour when visible and material shading otherwise,
 // by the fade of its distance over the city's reach, and counts as a hit whose colour is known in full (visible 1). The image's codes are unchanged: no variant of the paint changes. With the host's
-// clear-coat flag the hit counts as another car's for the mirror's rule and the paint's coat layer (the owner's goal: the city CLEARLY identifiable in the paint), else the soft cone alone.
-// LAMPS (REFL-LAMPS, hlsl/city_refl.hlsli): the same city hit is lit by the world frame's lamp grid (t10 and t11 of the car set above: no binding of this file's is new) and its glow follows the world's lamp
+// clear-coat flag the hit counts as another car's for the mirror's rule and the paint's coat layer (the city CLEARLY identifiable in the paint), else the soft cone alone.
+// LAMPS (hlsl/city_refl.hlsli): the same city hit is lit by the world frame's lamp grid (t10 and t11 of the car set above: no binding of this file's is new) and its glow follows the world's lamp
 // schedule, so a night street reflects lit lamps, signs and windows: in the player's pass, the opponents' variant and the glass variant alike (one CityReflHit), and in the chrome through the image.
 // `#define CITY_REFL_NO_LAMPS` compiles the file as it was before.
 //
-// THE PLAYER'S GLASS (CITY-RT M2 R3b, hlsl/car_rt_refl_glass.hlsli, car_glass_rules.h): the glass variant of this file (CAR_RT_REFL_GLASS) has an entry point of its own that finds the pane at a pixel
+// THE PLAYER'S GLASS (hlsl/car_rt_refl_glass.hlsli, car_glass_rules.h): the glass variant of this file (CAR_RT_REFL_GLASS) has an entry point of its own that finds the pane at a pixel
 // with a primary ray against the player's glass alone, nearer than the picture's depth, casts one mirror ray through TraceRay and writes the reflection times the glass's Fresnel for an additive pass.
 //
 // Shader Model 6.5, inline ray queries (DXR tier 1.1). The layout (car_rt_refl.cpp): set 0 the bindless Texture2D<float4> set (space 0:
@@ -96,7 +96,7 @@ RWTexture2D<float4> g_output : register(u0, space1);
 [[vk::image_format("rgba8")]]
 #endif
 RWTexture2D<float4> g_aux : register(u1, space1);
-// The census's counters (car_rt_hit_rules.h census::, RT-HIT-SHADING-3): 32 words, counted only in a stats frame (the push's slots.w bit 16); the host zeroes them before such a frame and
+// The census's counters (car_rt_hit_rules.h census::): 32 words, counted only in a stats frame (the push's slots.w bit 16); the host zeroes them before such a frame and
 // reads them back after it.
 RWByteAddressBuffer g_stats : register(u2, space1);
 #ifdef __spirv__
@@ -147,7 +147,7 @@ ConstantBuffer<CarRtReflPush> g_push : register(b0, space4);
 #endif
 
 #include "car_rt_hit_shade.hlsli"
-// CITY-RT M2 R1 and R2: the city in the reflections (hlsl/city_refl.hlsli: set 3, the city hit library, CityReflHit).
+// City reflections use set 3 and CityReflHit in hlsl/city_refl.hlsli.
 #include "city_refl.hlsli"
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -490,7 +490,7 @@ uint ConePhase(uint word)
     return (word >> 18u) & 1023u;
 }
 
-// RT-HIT-SHADING-5: the height in metres of a hit over the ground of its car (the contact darkening, car_rt_material_rules.h ContactMultiplier). The car's record (hlsl/car_rt_common.hlsli CarRtCar:
+// The height in metres of a hit over the ground of its car (the contact darkening, car_rt_material_rules.h ContactMultiplier). The car's record (hlsl/car_rt_common.hlsli CarRtCar:
 // the body centre in view space, which is the mean of the car's draws' origins raised kCarCentreRise; the origins are on the road) is the one the instance names (another car's), or, in the
 // opponents' variant, the player's own (the push's opp.z). -1: the car has no record or no centre is known.
 float CarHitHeight(CarRtInstance hitInstance, bool hitsOther, float3 hit)
@@ -527,7 +527,7 @@ float CarHitHeight(CarRtInstance hitInstance, bool hitsOther, float3 hit)
 // parts' coat.x, another car's coat.y). False: a miss (nothing of the car in reach, a hit beyond the weight's fade, or the panel the ray left). True: `fade`
 // the fade of its distance, `visible` how much of its hit the history shows (0..1), `seen` the colour the history shows there, `hitDistance`
 // the distance along the ray (for the aux image). `other` is set for a hit on another car, and `hidden` is then the colour of the part the history
-// does not show (the car's, darkened); for a hit on the player's own car the pass makes it from the pixel's own surface. `car` (RT-HIT-SHADING-4) is set for a hit on a VEHICLE OTHER THAN THE
+// does not show (the car's, darkened); for a hit on the player's own car the pass makes it from the pixel's own surface. `car` is set for a hit on a VEHICLE OTHER THAN THE
 // ONE THE PIXEL IS ON: in the player's pass another car (hitsOther); in the opponents' variant the player's car and the other opponents, not the opponent's own other parts (which `other` also
 // holds there). It decides the code's sign (the paint adds the clear coat's layer for it) and the mirror's rule (car_rt_hit_rules.h MirrorShare, ConeHitCounts).
 bool TraceRay(Texture2D<float4> history, float3 origin, float3 direction, float reach, float coneTan, uint originInstance, uint originPrimitive,
@@ -540,7 +540,7 @@ bool TraceRay(Texture2D<float4> history, float3 origin, float3 direction, float 
     other = false;
     hidden = float3(0.0, 0.0, 0.0);
     car = false;
-    // The closest hit. With the city's bit in the parts (CITY-RT M2: the host's rows say on) the ray goes through the library's trace: the cars' parts and the city's triangles in one query, the
+    // The closest hit. With the city's bit in the parts (the host's rows say on) the ray goes through the library's trace: the cars' parts and the city's triangles in one query, the
     // cut-outs' exact alpha in its candidate loop; a city hit is resolved here and is the ray's answer. Without it the cars' query as it always was.
     float distance;
     uint instance;
@@ -823,9 +823,9 @@ float4 ChromeTexel(float3 hitPoint, float3 viewDirection, float3 normal, float n
 // one texel
 // ---------------------------------------------------------------------------------------------------------------------
 
-// EV-9: an independently dithered clear-coat choice competes with the cone
+// An independently dithered clear-coat choice competes with the cone
 // for the same ray. The original simultaneous mirror-hit override needs two
-// rays at the same texel. CHECK: compare sharp edges on a car beside the player.
+// rays at the same texel.
 bool TracePaintSample(Texture2D<float4> history, uint2 texel, float3 origin, float3 mirror, float3 normal, float nv,
                       uint instance, uint primitive, out float fade, out float visible, out float3 seen,
                       out float distance, out bool other, out float3 hidden, out bool car)
@@ -1022,7 +1022,7 @@ float4 TraceTexel(Texture2D<float4> history, uint2 texel, float4 own, out float4
     {
         return float4(0.0, 0.0, 0.0, 1.0);  // nothing of the car in the reflection: the environment stays
     }
-    // RT-HIT-SHADING-4: the mirror decides for another car. A cone ray that hit another car where the mirror ray did not (one was cast) is dropped; the mirror's share is at least kOthersSharpShare
+    // The mirror decides for another car. A cone ray that hit another car where the mirror ray did not (one was cast) is dropped; the mirror's share is at least kOthersSharpShare
     // where it did hit one (MirrorShare). A level with no mirror ray keeps the cone alone.
     const bool mirrorOnCar = coatHit && coatCar;
     [unroll]
@@ -1089,7 +1089,7 @@ float4 TraceTexel(Texture2D<float4> history, uint2 texel, float4 own, out float4
     guide.z = distanceSum / max(hitCount, 1.0);
     aux.x = EncodeHitDistance(guide.z, reach);
     aux.w = 1.0 - kAuxSharpScale * sharp;  // the denoise leaves the mirror's part of the texel alone (car_rt_hit_rules.h EncodeAuxSharp)
-    return float4(colour, mixedCar >= 0.5 * weight ? -(1.0 + min(weight, 1.0)) : 1.0 + min(weight, 1.0));  // the sign: mostly on another car (RT-HIT-SHADING-4)
+    return float4(colour, mixedCar >= 0.5 * weight ? -(1.0 + min(weight, 1.0)) : 1.0 + min(weight, 1.0));  // the sign: mostly on another car
 }
 
 #ifdef CAR_RT_REFL_OPPONENTS

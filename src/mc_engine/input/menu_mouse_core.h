@@ -1,7 +1,7 @@
 #pragma once
 //
 // The mouse in the game's menus: the pure part (menu_mouse.cpp is the glue), written so that larecomp_menu_mouse_test
-// (menu_mouse_test.cpp) can check every rule without the game. KBM-DESIGN.md, phase P6.
+// (menu_mouse_test.cpp) can check every rule without the game.
 //
 // What the game's menus are: Flash movies on a 1280 x 720 stage, laid out for 16:9 and put in the middle 16:9 block of the picture's frame
 // (mc/frame: the `hud` rectangle; a wider or taller picture squeezes the UI into it). They take no mouse at all: the UI's ioMapper has pad
@@ -393,12 +393,12 @@ inline Verdict JudgeUiMenu(int rows, int highlight, int cap) {
 inline bool ListIsLater(uint32_t list_seq, uint32_t ui_menu_seq) { return list_seq >= ui_menu_seq; }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// The pause card (round 3: the numbers below are measured in the pictures of the run kbmp6-kbm-menu-mouse, 2026-11-19)
+// The pause card
 // ---------------------------------------------------------------------------------------------------------------------------------
 //
 // The pause movie is not drawn onto the screen: the game draws it into a texture and shows that on a card in its own 3D scene (the script's `menu_group` / `screen_mesh`: ui_smooth.cpp), seen
-// through the menu camera. So there is no scaling that takes a slot's place in the movie to a place on the screen, and the display state's factors (what rounds 1 and 2 read, and
-// what changes with every movie drawn: 1.0, 0.4, 0.2, 0.356 were all logged for this one) are the texture's, not the card's. Measured in the pictures: the card is turned away a little, so
+// through the menu camera. Movie coordinates therefore do not scale directly to screen coordinates. The display state's scale factors
+// vary with the movie and describe the texture, not the card. The card is turned away slightly, so
 // its right side is farther: rows converge toward the right (a row 25 stage pixels apart at x 250 is 22.8 apart at x 444) and tilt (the top row falls to the right, the bottom one rises,
 // the row in between stays level). Everything fits ONE projection (Y = a + b X + (c + d X) v, 0.2 stage pixels rms, 0.5 at worst over 8 rows of 4 pages: the pause page, the
 // SETTINGS tab, the GRAPHICS list and the UPSCALING page) when v is the slot's WORLD y in the movie minus the world y of `prompt_bg` (the prompt bar; the card hangs from its bottom
@@ -492,13 +492,13 @@ inline Layout ModelLayout(int first_row, int shown, ModelPage page) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// The garage card (round 5: measured in run 4's pictures, 2880 x 1620 = stage x 2.25; tools in h11-work\kbm-p6-5)
+// The garage card (a 2880 x 1620 capture measures 2.25 times the stage dimensions)
 // ---------------------------------------------------------------------------------------------------------------------------------
 //
 // The garage's first menu (GARAGE: MANAGE VEHICLES, CUSTOMIZE VEHICLE, VEHICLE SHOWROOM, EXIT GARAGE) and its pop-ups (EXIT: YES / NO) are drawn on the same kind of card as the pause menu:
 // a quad in the game's 3D menu scene, at the right of the screen, turned a little (the rows' separators rise to the right by 0.040 stage pixels per pixel at the top and by 0.010 at the bottom,
-// and the rows are 21.7 apart at the card's left edge and 23.5 at its right). The movie's clips give nothing to read here (the garage's menu clip has no `slotN` children that show: run 4's
-// dump had only the icon lists, the level meters and the cursor), so the rows are placed by the picture alone: a separator pair (two thin lines 2.4 stage pixels apart) lies between every two
+// and the rows are 21.7 apart at the card's left edge and 23.5 at its right). The garage menu clip has no visible slotN children for the rows,
+// so the layout places them from the picture. A separator pair (two thin lines 2.4 stage pixels apart) lies between every two
 // rows, and the row's band is the space between the centres of two pairs. 520 measurements (5 separators x 52 columns x 2 resting places of the card) fit one projection,
 //     Y = a + b X + (c + d X) s,   s = the separator's number (0 = above the first row), X = stage x,
 // with rms 0.06 stage pixels (the lines were tracked to 0.1 pixel of the 2880-wide picture), worst 0.17. It is written in the pause card's form (CardMap, v = 35 s) so the same inversion

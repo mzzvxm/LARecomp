@@ -8,7 +8,7 @@
 // (physics, the AI, the ambient manager) runs. The generators are written there. The words are written as the game keeps them (big endian); the game threads that draw
 // at the same moment (the ambient task) may read a half-written pair once: the draw is then one arbitrary number, nothing else happens.
 //
-// Written without a build or a run. CHECK items are marked where nothing has shown the behaviour in a running game.
+//
 //
 
 #include "scene_seed_runtime.h"

@@ -1,5 +1,5 @@
 // Check of the shared rear view's rules (mirror_view_rules.h): the reflection, the lookup into the view, the parallax error, what the view has to cover, its size and memory, the redirect of a
-// viewport and the HUD's crop. A program of its own: it needs no game and no ReXGlue, and exits 0 when every check holds. `--table` also prints the tables perf/MIRROR-VIEW.md quotes.
+// viewport and HUD crop. The test needs no game or ReXGlue and exits 0 on success. Use --table to print the results.
 //
 //   cmake --build <build dir> --target larecomp_mirror_view_rules_test      (src/gpu/CMakeLists.txt, next to larecomp_mirror_draws_test)
 //
@@ -35,9 +35,9 @@ constexpr double kPi = 3.14159265358979323846;
 double Deg(double rad) { return rad * 180.0 / kPi; }
 double Rad(double deg) { return deg * kPi / 180.0; }
 
-// The ASSUMED geometry of a cockpit camera in the R34 (perf/MIRROR-VIEW.md section 5.2; car coordinates x forward, y left, z up, metres): the eye of a left hand drive car's driver, the two
-// mirror glasses 1.8 m apart (the dump's pair: MIRROR-RT's separation window is 1.2 to 2.9 m) a little ahead of the eye and a little below it, vertical, facing back and towards the
-// driver at the dump's toe-in (normals (0.91, 0.41) and (0.93, 0.37) in the horizontal plane). CHECK: the cockpit camera's real eye point and the glass's real height.
+// The ASSUMED geometry of a cockpit camera in the R34 (car coordinates x forward, y left, z up, metres): the eye of a left hand drive car's driver, the two
+// mirror glass centres in this fixture are 1.8 m apart, slightly ahead of and below the eye, facing back and towards the
+// driver with toe-in (horizontal normal components 0.91, 0.41 and 0.93, 0.37).
 struct Glass {
   V3 centre;
   V3 normal;
@@ -212,7 +212,7 @@ void TestCrop() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// JOIN2: the side mirrors' wider field, the plan that follows it, the HUD's crop of it, and the request that carries it (perf/MIRROR-VIEW.md section 14)
+// The side mirrors' wider field, its view plan, the HUD crop, and the request that carries it.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 constexpr double kRetailHfov = 100.0;  // the design's guess of the HUD mirror's retail field across (CHECK 11): 100 across the 229x44 stamp is 26 up
@@ -410,7 +410,7 @@ void TestPlanForPhase() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// MV1: the host view's rules (the markers, the phase, the route of a draw, the view's size for the rectangle, its life, the maps into it)
+// The host view's rules (the markers, the phase, the route of a draw, the view's size for the rectangle, its life, the maps into it)
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 BeginFacts GoodBegin() {
@@ -443,8 +443,8 @@ void TestMarkers() {
   Check((kMarkerBegin & 0xFF000000u) == 0x7F000000u && (kMarkerEnd & 0xFF000000u) == 0x7F000000u && kMarkerBegin > 0x7F00000Au && kMarkerEnd != kMarkerBegin, "on the side channel, clear of the UI messages");
 }
 
-// The host's per frame request to the guest (RequestFor): redirect only with the switch on and the view not blocked, the side mirrors' need only with the redirect, the cadence the SIDE MIRRORS level's (MV6)
-// and only with the redirect, no field until MV4 asks for one.
+// The host's per frame request to the guest (RequestFor): redirect only with the switch on and the view not blocked, the side mirrors' need only with the redirect, the cadence the SIDE MIRRORS level's
+// The field is selected only when a reader needs it and the redirect is active.
 
 void TestPhase() {
   PhaseTracker t;

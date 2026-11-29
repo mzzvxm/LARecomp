@@ -6,7 +6,7 @@
 // the 2x2 texels below it; the weights favour the farthest of the four, as XeGTAO's filter does: a
 // level that leaned to the nearest depth would grow every occluder's silhouette into halos (ao_mip.hlsli).
 //
-// AO_HIZ (SS-3, screen_shared.h): the same pass also writes the Hi-Z's level of the same size into a second target (SV_Target1, R32_FLOAT): the nearest of the four texels of the Hi-Z's level below, with
+// AO_HIZ (screen_shared.h): the same pass also writes the Hi-Z's level of the same size into a second target (SV_Target1, R32_FLOAT): the nearest of the four texels of the Hi-Z's level below, with
 // the depth's marks off (screen_hiz.hlsli ScreenHizMin4Stripped). The four texels of level 1 are the four this pass reads (level 0 of the depth chain, marks on: the strip is the Hi-Z's own level 0
 // pass); those of level 2 are the Hi-Z's level 1 (push slots.w; the depth chain's level 1 is a mean and cannot stand for them). slots.w equal to slots.z says "the same image": the four loads
 // are shared. The coarser depth level is exactly what it was: the same function on the same four texels.

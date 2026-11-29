@@ -20,7 +20,7 @@
 // edge: a ramp grows by at most a fifth. The strength is multiplied by what the texel's clear-coat share leaves (car_rt_hit_rules.h DenoiseScale): the cone's grain is taken out,
 // the mirror ray's sharp reflection is not blurred. Everything here is car_rt_refl_rules.h's DenoiseTexel in HLSL (and car_rt_hit_rules.h for that scale); change one, change the other.
 //
-// THE THIRD PASS (the push's pass 2; NOISE-RESOLVE, noise_resolve.h, mcla_gpu_noise_resolve_no_upscaler). With no temporal upscaler the cone's turn changes every frame (the pattern is the blue tile stepped by the
+// THE THIRD PASS (the push's pass 2, noise_resolve.h, mcla_gpu_noise_resolve_no_upscaler). With no temporal upscaler the cone's turn changes every frame (the pattern is the blue tile stepped by the
 // frame) and nothing averaged it but the two passes above, whose residual is under 1% of the weight. The third pass averages the finished image F (the passes' result, input slot y) with the last
 // frame's result S (the bindless slot in image.w, written by this same pass a frame ago, in the same texel: no reprojection) and writes the next S, which the paint reads. It is texel for texel, so it
 // holds only where the car's picture stands where it stood; the rest is the clamp's: the history's weight, hidden share and premultiplied colour are each clamped to the range of F's 3 x 3 neighbourhood
@@ -64,7 +64,7 @@ ConstantBuffer<CarRtDenoisePush> g_push : register(b0, space2);
 static const float kMinCode = 0.5;
 static const float kAuxSharpScale = 0.49;
 static const float kMinWeight = 1.0 / 512.0;
-// NOISE-RESOLVE, pass 2: the margin the history may lie outside the neighbourhood's range, in weight and, of the premultiplied colour, as a share of the range's top (noise_resolve.h kConeClampMargin), and how far the history may differ from the finished image (in the same units) before it is dropped: it is blended in full under kStaleFrom, not at all from kStaleTo
+// pass 2: the margin the history may lie outside the neighbourhood's range, in weight and, of the premultiplied colour, as a share of the range's top (noise_resolve.h kConeClampMargin), and how far the history may differ from the finished image (in the same units) before it is dropped: it is blended in full under kStaleFrom, not at all from kStaleTo
 // (noise_resolve.h kConeStaleFrom, kConeStaleTo): the noise left after the two passes is a few hundredths of the weight, a reflection that moved is a ramp's change over the move, a tenth and more
 static const float kTemporalMargin = 0.05;
 static const float kStaleFrom = 0.02;
