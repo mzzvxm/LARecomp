@@ -242,6 +242,11 @@ void RegisterCars() {
             if (!GoodId(id)) return r.Fail(ErrorCode::kBadArgs, "car.spawn: 'id' is letters, digits, _ and - (at most 32)");
             const bool has_model = req.args.Get("model").is_string(), has_profile = req.args.Get("profile").is_number();
             if (has_model == has_profile) return r.Fail(ErrorCode::kBadArgs, "car.spawn: give exactly one of 'model' and 'profile'");
+            const bool hold = req.args.BoolOr("hold", false);
+            const Json* pitch = req.args.Find("pitch");
+            const Json* roll = req.args.Find("roll");
+            if (id == "player" && (hold || pitch || roll)) return r.Fail(ErrorCode::kBadArgs, "car.spawn: hold is for spawned scene cars");
+            if (!hold && (pitch || roll)) return r.Fail(ErrorCode::kBadArgs, "car.spawn: pitch and roll need 'hold'");
             const double t = req.args.NumberOr("t", SceneTime());
             if (!(t >= 0.0)) return r.Fail(ErrorCode::kBadArgs, "car.spawn: 't' must be 0 or more");
             std::string text = "at " + FormatSceneTime(t) + " car " + id;
@@ -271,6 +276,9 @@ void RegisterCars() {
                     text += " heading " + hw;
                 }
                 if (const Json* p = req.args.Find("paint"); p && p->is_number()) text += " paint " + std::to_string(p->AsInt());
+                if (hold) text += " hold";
+                if (pitch) text += " pitch " + Num(pitch->AsNumber());
+                if (roll) text += " roll " + Num(roll->AsNumber());
             }
             const EditOutcome o = internal::InsertSceneLine(text, By(req));
             if (!o.ok) return r.Fail(o.code, o.message, o.details);
@@ -292,6 +300,8 @@ void RegisterCars() {
                    {Arg("id", ArgType::kString, true, "the scene's name for the car; \"player\" with profile"), Arg("model", ArgType::kString, false, "a vehicle name"),
                     Arg("profile", ArgType::kInt, false, "a garage slot, from 0"), Arg("at", ArgType::kAny, false, "[x, y, z] or a spot word"),
                     Arg("heading", ArgType::kAny, false, "degrees, or a spot word"), Arg("paint", ArgType::kInt, false, "0 to 9999: the same look every run"),
+                    Arg("hold", ArgType::kBool, false, "keep the car at its spawn pose"), Arg("pitch", ArgType::kNumber, false, "nose up in degrees, with hold"),
+                    Arg("roll", ArgType::kNumber, false, "right side down in degrees, with hold"),
                     Arg("t", ArgType::kNumber, false, "default the scene's time now")},
                    "{line, lines, text, rev, hash}", true));
 

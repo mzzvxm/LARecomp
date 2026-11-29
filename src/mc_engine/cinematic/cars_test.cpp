@@ -811,6 +811,123 @@ int64_t ReadyCar(Director& dir, FakeGame& game, const std::string& id, double x,
     return t;
 }
 
+void TestHeldCar() {
+    Director dir;
+    FakeGame game;
+    dir.BeginScene();
+    CarCommand spawn, release, hold;
+    std::string why;
+    Check(ParseCarCommand({"a", "spawn", "vp_aud_r8_08", "at", "1,2,3", "roll", "0"}, &spawn, &why) == CarParse::kError && why == "pitch and roll need 'hold'",
+          "spawn rejects tilt without hold");
+    Check(ParseCarCommand({"a", "spawn", "vp_aud_r8_08", "at", "123.25,16.4,-5.5", "heading", "58", "hold", "pitch", "2", "roll", "-3"},
+                          &spawn, &why) == CarParse::kOk && spawn.hold && spawn.pitch == 2 && spawn.roll == -3,
+          "spawn parses a held pose with pitch and roll");
+    Check(ParseCarCommand({"a", "hold"}, &hold, &why) == CarParse::kOk && hold.verb == CarVerb::kHold, "parse a hold key");
+    Check(ParseCarCommand({"a", "release"}, &release, &why) == CarParse::kOk && release.verb == CarVerb::kRelease, "parse a release key");
+    dir.Apply(spawn);
+    bool held_before_activation = false;
+    bool held_on_activation = false;
+    for (int64_t now = 0; now <= 9000; now += 16) {
+        const Director::Next next = dir.Poll(now, 0);
+        if (next.call.native == Native::kNone) continue;
+        dir.Report(game.Run(next.call, now));
+        if (next.call.native != Native::kAddOpponent && next.call.native != Native::kActivate) continue;
+        std::vector<Director::TeleportDue> placements;
+        dir.PollTeleports(0.0, &placements);
+        const bool hold_due = placements.size() == 1 && placements.front().hold && placements.front().hold->pitch == 2 &&
+                              !dir.PlacementOf("a", 0.0).spawn_complete;
+        if (next.call.native == Native::kAddOpponent) held_before_activation = hold_due && !placements.front().hold_activated;
+        else held_on_activation = hold_due && placements.front().hold_activated;
+    }
+    Check(held_before_activation, "the full pose is due while the car is streaming into the world");
+    Check(held_on_activation, "a held spawn places its full pose as soon as the car is activated");
+    FeedPose(dir, "a", 1, 2, 3, 4, 1);
+    Check(!dir.CarsSettled(7.0), "a readable spawn does not satisfy take readiness before hold placement");
+    uint64_t update = 0;
+    for (const double clock : {7.0, 7.0, 7.1}) {
+        std::vector<Director::TeleportDue> due;
+        dir.PollTeleports(clock, &due);
+        const CarHoldPose* pose = due.size() == 1 && due[0].hold ? &*due[0].hold : nullptr;
+        Check(pose && pose->position[0] == 123.25 && pose->position[1] == 16.4 && pose->position[2] == -5.5 && pose->heading == 58 &&
+                  pose->pitch == 2 && pose->roll == -3,
+              "each update places the authored hold pose, including when the clock repeats");
+        const bool skip = dir.ReportHoldPlacement("a", clock, ++update, true);
+        Check(!skip && !dir.CarsSettled(clock), "a placement with no suspension sample cannot skip physics or open the take");
+    }
+    CarSuspension suspension{{0.31, 0.31, 0.34, 0.34}, 12, 4};
+    const CarSuspension partial{{0.31, 0.31, std::nullopt, std::nullopt}, 12, 4};
+    bool skipped_with_missing_wheels = false;
+    for (int i = 0; i < 16; ++i) skipped_with_missing_wheels |= dir.ReportHoldPlacement("a", 7.1, ++update, true, partial);
+    Check(!skipped_with_missing_wheels && !dir.CarsSettled(7.1), "a partial wheel sample cannot finalize the hold");
+    for (int i = 0; i < 11; ++i) dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    suspension.contacts = 15;
+    Check(!dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension) && !dir.CarsSettled(7.1),
+          "new wheel contacts restart suspension settlement");
+    for (int i = 0; i < 10; ++i) dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    suspension.wheel_y[0] = 0.3103;
+    Check(!dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension) && !dir.CarsSettled(7.1),
+          "a moving wheel restarts suspension settlement even with unchanged contacts");
+    for (int i = 0; i < 10; ++i) dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    const bool finalized = dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    const uint64_t final_update = update;
+    Check(finalized && dir.CarsSettled(7.1) && dir.PlacementOf("a", 7.1).hold_final_update == final_update,
+          "a stable suspension opens the take and reports the update it became final");
+    Check(!dir.CarsSettled(7.2), "a hold placement from a previous time does not satisfy take readiness");
+    dir.RequirePlacements();
+    Check(!dir.CarsSettled(7.1), "a take seek requires placement even at the same clock");
+    const bool still_final = dir.ReportHoldPlacement("a", 7.1, ++update, true);
+    Check(still_final && dir.CarsSettled(7.1) && dir.PlacementOf("a", 7.1).hold_final_update == final_update,
+          "a take seek at the same pose confirms placement without thawing the suspension");
+    dir.ReportHoldPlacement("a", 7.1, ++update, false);
+    Check(!dir.CarsSettled(7.1) && !dir.PlacementOf("a", 7.1).hold_final_update, "a failed placement invalidates frozen suspension readiness");
+    suspension.contacts = 0;
+    dir.ReportHoldPlacement("a", 7.1, ++update, true);
+    for (int i = 0; i < 11; ++i) dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    const bool airborne_final = dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    Check(airborne_final && dir.CarsSettled(7.1), "a stable suspension can finalize without road contact");
+    update += 2;
+    Check(!dir.ReportHoldPlacement("a", 7.1, update, true, suspension) && !dir.CarsSettled(7.1),
+          "an intervening update without a hold placement requires settling the suspension again");
+    const TakeCarWait::Clock::time_point start;
+    TakeCarWait wait;
+    wait.Reset(start, dir.placement_progress());
+    dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    Check(!wait.Expired(start + std::chrono::seconds(30), dir.placement_progress()) &&
+              wait.Expired(start + std::chrono::seconds(60), dir.placement_progress()),
+          "settling suspension extends the take wait, and the wait still times out when samples stop");
+    for (int i = 0; i < 7000; ++i) {
+        suspension.contacts = (i % 2 == 0) ? 12u : 15u;
+        dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    }
+    const uint64_t stalled_progress = dir.placement_progress();
+    suspension.contacts = 12;
+    dir.ReportHoldPlacement("a", 7.1, ++update, true, suspension);
+    Check(dir.placement_progress() == stalled_progress && !dir.CarsSettled(7.1), "oscillating suspension stops extending the take wait");
+    const CarHoldPose* target = dir.PlacementOf("a", 7.1).hold;
+    Check(target && target->position[1] == 16.4, "take diagnostics can read the authored hold target");
+    if (target) {
+        float matrix[16];
+        MatrixAtHoldPose(*target, matrix);
+        CarPose pose;
+        Check(PoseFromMatrix(matrix, &pose) && std::fabs(pose.heading - 58) < 1e-5 && pose.forward[1] > 0.034 &&
+                  pose.right[1] > 0.052 && matrix[15] == 1,
+              "the full matrix keeps the heading and applies nose-up pitch and right-side-up roll");
+    }
+    std::vector<Director::TeleportDue> due;
+    const Route route = RouteOf("0,0,10,10\n50,0,10,12\n");
+    const bool path_started = dir.Apply(PathCmd("a", "hold-route"), 8.0, &route).ok;
+    dir.PollTeleports(8.0, &due);
+    Check(path_started && due.size() == 1 && !due[0].hold && !dir.PlacementOf("a", 8.0).hold, "starting a path ends the hold");
+    const bool hold_started = dir.Apply(hold).ok;
+    due.clear();
+    dir.PollTeleports(8.1, &due);
+    Check(hold_started && due.size() == 1 && due[0].hold && due[0].hold->position[1] == 16.4, "a hold key takes the car back to its spawn pose");
+    const bool released = dir.Apply(release).ok;
+    due.clear();
+    dir.PollTeleports(8.2, &due);
+    Check(released && due.empty() && !dir.PlacementOf("a", 8.2).hold && dir.CarsSettled(8.2), "release ends placement and clears the hold target");
+}
+
 void TestTakeCarReadiness() {
     // Both polling schedules see a readable entity before the spawner completes its final teleport and verification.
     for (const int64_t step : {16, 97}) {
@@ -861,7 +978,7 @@ void TestTakeCarReadiness() {
     Check(path_started && waits_for_route && waits_for_report && due.size() == 1 && dir.CarsSettled(2.0) && !dir.CarsSettled(3.0),
           "a due route waits for a successful teleport at the current clock");
 
-    dir.RequireRoutePlacements();
+    dir.RequirePlacements();
     const bool waits_after_seek = !dir.CarsSettled(2.0);
     due.clear();
     dir.PollTeleports(2.0, &due);
@@ -873,7 +990,7 @@ void TestTakeCarReadiness() {
     dir.PollTeleports(100.0, &due);
     if (!due.empty()) dir.ReportTeleport(due.front().car, true);
     const bool ended = due.size() == 1 && due.front().teleport.last && dir.CarsSettled(100.0);
-    dir.RequireRoutePlacements();
+    dir.RequirePlacements();
     const bool waits_for_terminal = !dir.CarsSettled(101.0);
     due.clear();
     dir.PollTeleports(101.0, &due);
@@ -1962,7 +2079,7 @@ void TestPaintVerbs() {
     CheckError("p1 ambient vp_x at 1,2,3 paint 1 colour 2", "ambient: a second 'paint'");
     CheckError("p1 spawn profile 2 at 1,2,3 paint 1", "keeps the paint the owner gave it");
     CheckError("p1 spawn garage:2 at 1,2,3 paint 1", "keeps the paint the owner gave it");
-    CheckError("p1 spawn vp_x at 1,2,3 sparkle", "unknown option 'sparkle' (at, near, heading, paint)");
+    CheckError("p1 spawn vp_x at 1,2,3 sparkle", "unknown option 'sparkle' (at, near, heading, paint, hold, pitch, roll)");
 }
 
 void TestSeeds() {
@@ -2812,6 +2929,7 @@ int main() {
     TestEndMidSpawn();
     TestOneCallAnUpdate();
     TestPlayerDress();
+    TestHeldCar();
     TestTakeCarReadiness();
     TestTakeCarWaitProgress();
     TestPathKinematic();

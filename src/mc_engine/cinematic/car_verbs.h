@@ -65,7 +65,7 @@
 
 namespace mc::cinematic {
 
-enum class CarVerb : uint8_t { kSpawn, kDelete, kProfile, kPath, kStop, kAmbient, kPlace };
+enum class CarVerb : uint8_t { kSpawn, kDelete, kProfile, kPath, kStop, kAmbient, kPlace, kHold, kRelease };
 enum class PathMode : uint8_t { kKinematic, kBrain };
 enum class CarSource : uint8_t { kModel, kGarage };  // spawn: a vehicle name, or a garage slot
 
@@ -78,6 +78,9 @@ struct CarCommand {
     double position[3] = {0.0, 0.0, 0.0};
     double heading = 0.0;  // degrees in [0, 360): the camera's yaw convention (`relative`: the offset from the other car's heading)
     bool has_heading = false;
+    bool hold = false;  // spawn at a fixed world pose
+    double pitch = 0.0;
+    double roll = 0.0;
     // spawn, ambient: `near <car> <right>,<up>,<forward>`: the place is in the frame of the car `anchor` (an id, or "player"), worked out when the line runs
     // (ResolveRelative in car_spawn.h); `heading` is then the offset from that car's heading. `position` is not used until the Director has resolved it.
     // (Named `relative`, not `near`: windows.h defines `near` as an empty macro.)
@@ -216,7 +219,7 @@ inline std::string Num(double v) {
     return buf;
 }
 
-constexpr const char* kSpawnUsage = "car <id> spawn <model|profile N> (at <x,y,z> | near <car> <right,up,forward>) [heading <deg>] [paint <n>]";
+constexpr const char* kSpawnUsage = "car <id> spawn <model|profile N> (at <x,y,z> | near <car> <right,up,forward>) [heading <deg>] [paint <n>] [hold [pitch <deg>] [roll <deg>]]";
 constexpr const char* kAmbientUsage = "car <id> ambient <model> (at <x,y,z> | near <car> <right,up,forward>) [heading <deg>] [paint <n>]";
 constexpr const char* kPlaceUsage = "car player at <x,y,z> [heading <deg>]";
 constexpr double kMaxNearOffset = 1000.0;  // metres: a car "near" another is within a kilometre (an ambient car must be within one of the player)
@@ -307,6 +310,8 @@ inline CarParse ParseSpawn(const std::vector<std::string>& w, CarCommand* out, s
         out->model = what;
     }
     bool have_at = false;
+    bool have_pitch = false;
+    bool have_roll = false;
     while (i < w.size()) {
         const std::string key = Lower(w[i]);
         if (key == "at") {
@@ -339,6 +344,20 @@ inline CarParse ParseSpawn(const std::vector<std::string>& w, CarCommand* out, s
             out->heading = NormalizeDegrees(h);
             out->has_heading = true;
             i += 2;
+        } else if (!ambient && key == "hold") {
+            if (out->hold) return Fail(error, "spawn: a second 'hold'");
+            out->hold = true;
+            ++i;
+        } else if (!ambient && (key == "pitch" || key == "roll")) {
+            bool& seen = key == "pitch" ? have_pitch : have_roll;
+            double& angle = key == "pitch" ? out->pitch : out->roll;
+            if (seen) return Fail(error, "spawn: a second '" + key + "'");
+            const double limit = key == "pitch" ? 89.0 : 180.0;
+            if (i + 1 >= w.size() || !ParseNumber(w[i + 1], &angle) || std::fabs(angle) > limit) {
+                return Fail(error, key + (key == "pitch" ? " needs degrees from -89 to 89" : " needs degrees from -180 to 180"));
+            }
+            seen = true;
+            i += 2;
         } else if (key == "paint" || key == "colour" || key == "color") {
             if (out->has_paint) return Fail(error, std::string(verb) + ": a second 'paint'");
             if (out->source == CarSource::kGarage) {
@@ -350,13 +369,15 @@ inline CarParse ParseSpawn(const std::vector<std::string>& w, CarCommand* out, s
             out->has_paint = true;
             i += 2;
         } else {
-            return Fail(error, std::string(verb) + ": unknown option '" + w[i] + "' (at, near, heading, paint)");
+            return Fail(error, std::string(verb) + ": unknown option '" + w[i] + (ambient ? "' (at, near, heading, paint)" : "' (at, near, heading, paint, hold, pitch, roll)"));
         }
     }
     if (have_at && out->relative) {
         return Fail(error, std::string(verb) + ": `at` (a place in the world) and `near` (a place in a car's frame) do not go together: give one of them");
     }
     if (!have_at && !out->relative) return Fail(error, std::string(verb) + " needs a place: " + usage);
+    if (out->hold && out->relative) return Fail(error, "spawn hold needs an absolute position with 'at'");
+    if (!out->hold && (have_pitch || have_roll)) return Fail(error, "pitch and roll need 'hold'");
     return CarParse::kOk;
 }
 
@@ -501,6 +522,12 @@ inline CarParse ParseCarCommand(const std::vector<std::string>& w, CarCommand* o
         out->verb = CarVerb::kStop;
         return CarParse::kOk;
     }
+    if (verb == "hold" || verb == "release") {
+        if (player) return Fail(error, "car " + verb + " is for spawned scene cars");
+        if (w.size() != 2) return Fail(error, "car <id> " + verb + " takes nothing after it");
+        out->verb = verb == "hold" ? CarVerb::kHold : CarVerb::kRelease;
+        return CarParse::kOk;
+    }
     return CarParse::kOtherVerb;
 }
 
@@ -514,6 +541,10 @@ inline std::string DescribeCarCommand(const CarCommand& c) {
             return c.id + " profile " + std::to_string(c.slot);
         case CarVerb::kStop:
             return c.id + " stop";
+        case CarVerb::kHold:
+            return c.id + " hold";
+        case CarVerb::kRelease:
+            return c.id + " release";
         case CarVerb::kPath:
             return c.id + " path " + c.route + " at " + DescribeSpeed(c.speed) + " (" + (c.mode == PathMode::kBrain ? "brain" : "kinematic") + ")";
         case CarVerb::kPlace:
@@ -532,6 +563,7 @@ inline std::string DescribeCarCommand(const CarCommand& c) {
         out += " at (" + Num(c.position[0]) + ", " + Num(c.position[1]) + ", " + Num(c.position[2]) + ") heading " + Num(c.heading);
     }
     if (c.has_paint) out += " paint " + std::to_string(c.paint) + (c.paint_default ? " (the default)" : "");
+    if (c.hold) out += " hold pitch " + Num(c.pitch) + " roll " + Num(c.roll);
     return out;
 }
 
