@@ -135,6 +135,8 @@ The file is written atomically, the Director recognises its own write (no reload
 | `camera.key.add` [file] | `{t?:now, ease?, cut?:false, rig?}` -> `{line, lines, text}`. Inserts `cam <t> pos ... yaw ... pitch ... roll ... fov ...` from the camera as it is now (plus a `cut <t>` line when `cut`); `rig` is a rig's words instead of a pose (`"chase car:p1 dist 6"`). |
 | `camera.key.list` | `{}` -> `{keys:[{line, t, kind:"cam"\|"cut", text}]}` |
 
+The player car uses its cockpit parts when a scene or free camera is inside its cabin and its exterior parts when the camera is outside. The gameplay camera keeps its selected rig.
+
 ### cars
 | Command | Args -> result |
 |---|---|
