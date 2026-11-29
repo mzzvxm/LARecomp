@@ -9,6 +9,7 @@
 //       src/mc_engine/cinematic/car_spawn.cpp src/mc_engine/cinematic/ambient_car.cpp src/mc_engine/cinematic/path_follow.cpp -o cars_test.exe
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "capture_mode.h"
 #include "car_registry.h"
 #include "car_spawn.h"
 #include "car_verbs.h"
@@ -807,6 +809,155 @@ int64_t ReadyCar(Director& dir, FakeGame& game, const std::string& id, double x,
     const int64_t t = Drive(dir, game, 0, 9000);
     FeedPose(dir, id, x, y, z, heading, 1);
     return t;
+}
+
+void TestTakeCarReadiness() {
+    // Both polling schedules see a readable entity before the spawner completes its final teleport and verification.
+    for (const int64_t step : {16, 97}) {
+        Director dir;
+        FakeGame game;
+        game.stream_delay_ms = step == 16 ? 400 : 1300;
+        dir.BeginScene();
+        dir.Apply(Spawn("t1", "vp_lam_murcielago_06"));
+        bool read_before_teleport = false;
+        bool waited_for_placement = true;
+        int64_t verified_at = -1;
+        int64_t ready_at = -1;
+        for (int64_t now = 0; now <= 9000; now += step) {
+            for (const Director::Reader& r : dir.PoseReaders()) {
+                FeedPose(dir, r.id, 900.0, 17.5, -850.0, 270.0, static_cast<uint64_t>(now));
+            }
+            const Director::Next next = dir.Poll(now, 0);
+            if (next.call.native != Native::kNone) dir.Report(game.Run(next.call, now));
+            if (next.call.native == Native::kGetPosition) verified_at = now;
+
+            std::string why;
+            const bool ready = dir.CarsSettled(0.0, &why);
+            const CarEntry* car = dir.registry().Find("t1");
+            if (car && car->have_pose && game.N("Racer_Teleport") == 0) {
+                read_before_teleport = true;
+                waited_for_placement &= !ready && why == "car t1 has not had its final placement";
+            }
+            if (ready) {
+                ready_at = now;
+                break;
+            }
+        }
+        Check(read_before_teleport && waited_for_placement && verified_at >= 0 && ready_at == verified_at && game.N("Racer_Teleport") == 1,
+              "take waits from a readable entity through final spawn placement and becomes ready after verification (poll " + std::to_string(step) + " ms)");
+    }
+
+    const Route route = RouteOf("800,-850,10\n900,-850,10\n");
+    Director dir;
+    FakeGame game;
+    ReadyCar(dir, game, "t1", 900.0, 17.5, -850.0, 270.0);
+    const bool path_started = dir.Apply(PathCmd("t1", "take-route"), 2.0, &route).ok;
+    std::string why;
+    const bool waits_for_route = !dir.CarsSettled(2.0, &why) && why.find("car t1 has not had its route placement") != std::string::npos;
+    std::vector<Director::TeleportDue> due;
+    dir.PollTeleports(2.0, &due);
+    const bool waits_for_report = !dir.CarsSettled(2.0);
+    if (!due.empty()) dir.ReportTeleport(due.front().car, true);
+    Check(path_started && waits_for_route && waits_for_report && due.size() == 1 && dir.CarsSettled(2.0) && !dir.CarsSettled(3.0),
+          "a due route waits for a successful teleport at the current clock");
+
+    dir.RequireRoutePlacements();
+    const bool waits_after_seek = !dir.CarsSettled(2.0);
+    due.clear();
+    dir.PollTeleports(2.0, &due);
+    if (!due.empty()) dir.ReportTeleport(due.front().car, true);
+    Check(waits_after_seek && due.size() == 1 && dir.CarsSettled(2.0) && dir.PlacementOf("t1", 2.0).route_placement,
+          "a seek that preserves world time requires a fresh route placement");
+
+    due.clear();
+    dir.PollTeleports(100.0, &due);
+    if (!due.empty()) dir.ReportTeleport(due.front().car, true);
+    const bool ended = due.size() == 1 && due.front().teleport.last && dir.CarsSettled(100.0);
+    dir.RequireRoutePlacements();
+    const bool waits_for_terminal = !dir.CarsSettled(101.0);
+    due.clear();
+    dir.PollTeleports(101.0, &due);
+    if (!due.empty()) dir.ReportTeleport(due.front().car, true);
+    Check(ended && waits_for_terminal && due.size() == 1 && due.front().teleport.last && dir.CarsSettled(101.0),
+          "a route that ended receives its terminal placement at the take seek");
+
+    dir.Apply(PathCmd("t1", "take-route"), 2.0, &route);
+    due.clear();
+    dir.PollTeleports(2.0, &due);
+    if (!due.empty()) dir.ReportTeleport(due.front().car, false);
+    Check(due.size() == 1 && !dir.CarsSettled(2.0), "a refused route teleport leaves the car unready");
+
+    const bool waits_before_delete = !dir.CarsSettled(2.0);
+    dir.Apply(Delete("t1"));
+    Check(waits_before_delete && dir.CarsSettled(2.0),
+          "deleting an unready car leaves a scene with only the unreadable player ready");
+
+    Director brain;
+    FakeGame brain_game;
+    brain.BeginScene();
+    brain.Apply(Spawn("brain", "vp_lam_murcielago_06"));
+    const bool brain_path = brain.Apply(PathCmd("brain", "take-route", PathMode::kBrain), 0.0, &route).ok;
+    const bool waits_for_brain_spawn = !brain.CarsSettled(0.0, &why) && why == "car brain has not had its final placement";
+    // Stop the fake game at verification, before it can issue any of the brain's native calls.
+    for (int64_t now = 0; now <= 9000 && brain.spawned() == 0; now += 16) {
+        const Director::Next next = brain.Poll(now, 0);
+        if (next.call.native != Native::kNone) brain.Report(brain_game.Run(next.call, now));
+    }
+    const bool waits_for_brain_pose = !brain.CarsSettled(0.0, &why) && why == "car brain is not ready (its pose is not readable yet)";
+    FeedPose(brain, "brain", 900.0, 17.5, -850.0, 270.0, 1);
+    const PathDrive* brain_drive = brain.PathOf("brain");
+    Check(brain_path && waits_for_brain_spawn && brain.spawned() == 1 && waits_for_brain_pose &&
+              brain_drive && !brain_drive->BrainStarted() && brain.CarsSettled(0.0),
+          "a brain-mode car is ready for a take after spawn verification and a readable pose, before the brain starts");
+
+    for (const PathMode mode : {PathMode::kKinematic, PathMode::kBrain}) {
+        Director failed;
+        FakeGame bad_game;
+        failed.BeginScene();
+        failed.Apply(Spawn("bad", "unknown-model"));
+        failed.Apply(PathCmd("bad", "take-route", mode), 0.0, &route);
+        Drive(failed, bad_game, 0, 1000);
+        const bool reports_failure = !failed.CarsSettled(0.0, &why) && why.find("car bad failed to spawn") != std::string::npos;
+        const auto deleted = failed.Apply(Delete("bad"));
+        Check(reports_failure && !deleted.ok && deleted.message.find("does not exist") != std::string::npos && failed.CarsSettled(0.0),
+              std::string(mode == PathMode::kBrain ? "brain" : "kinematic") +
+                  " spawn failure blocks by name until a delete, which still reports the missing car");
+    }
+}
+
+void TestTakeCarWaitProgress() {
+    Director dir;
+    FakeGame game;
+    dir.BeginScene();
+    constexpr int kCars = 10;
+    for (int i = 0; i < kCars; ++i) dir.Apply(Spawn("t" + std::to_string(i), "vp_lam_murcielago_06", 900.0 + i * 5.0));
+
+    const TakeCarWait::Clock::time_point start;
+    TakeCarWait wait;
+    wait.Reset(start, dir.spawned());
+    int64_t ready_at = -1;
+    // With one native per 500 ms update, these spawns take more than 30 seconds in total.
+    for (int64_t now = 0; now <= 120000; now += 500) {
+        if (wait.Expired(start + std::chrono::milliseconds(now), dir.spawned())) break;
+        if (dir.CarsSettled(0.0)) {
+            ready_at = now;
+            break;
+        }
+        for (const Director::Reader& r : dir.PoseReaders()) {
+            FeedPose(dir, r.id, 900.0, 17.5, -850.0, 270.0, static_cast<uint64_t>(now));
+        }
+        const Director::Next next = dir.Poll(now, 0);
+        if (next.call.native != Native::kNone) dir.Report(game.Run(next.call, now));
+    }
+    Check(ready_at > 30000 && dir.spawned() == kCars, "a take with ten progressing spawns becomes ready after more than 30 seconds");
+
+    dir.Apply(Spawn("stuck", "vp_lam_murcielago_06"));
+    const auto last_progress = start + std::chrono::milliseconds(ready_at);
+    std::string why;
+    Check(ready_at > 0 && !wait.Expired(last_progress + std::chrono::milliseconds(29999), dir.spawned()) &&
+              wait.Expired(last_progress + std::chrono::seconds(30), dir.spawned()) &&
+              !dir.CarsSettled(0.0, &why) && why == "car stuck has not had its final placement",
+          "30 seconds without a spawn completion times out with the blocking car named");
 }
 
 struct KinematicRun {
@@ -2661,6 +2812,8 @@ int main() {
     TestEndMidSpawn();
     TestOneCallAnUpdate();
     TestPlayerDress();
+    TestTakeCarReadiness();
+    TestTakeCarWaitProgress();
     TestPathKinematic();
     TestPathStalePose();
     TestPathBrain();
