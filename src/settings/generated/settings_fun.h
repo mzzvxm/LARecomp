@@ -34,13 +34,14 @@ class FunSettings final : public rex::SettingOwner {
 
 };
 
-inline FunSettings& g_fun = larecomp::Leak<FunSettings>();
+inline larecomp::StaticImmortal<FunSettings> g_fun_storage;
+inline constexpr FunSettings& g_fun = g_fun_storage.value;
 
-inline auto& squash_amplitude = g_fun.squash_amplitude;
-inline auto& squash_hz = g_fun.squash_hz;
-inline auto& squash_pivot = g_fun.squash_pivot;
-inline auto& squash_stretch = g_fun.squash_stretch;
-inline auto& squash_traffic = g_fun.squash_traffic;
-inline auto& squash_up_axis = g_fun.squash_up_axis;
+constinit inline auto& squash_amplitude = g_fun.squash_amplitude;
+constinit inline auto& squash_hz = g_fun.squash_hz;
+constinit inline auto& squash_pivot = g_fun.squash_pivot;
+constinit inline auto& squash_stretch = g_fun.squash_stretch;
+constinit inline auto& squash_traffic = g_fun.squash_traffic;
+constinit inline auto& squash_up_axis = g_fun.squash_up_axis;
 
 }  // namespace larecomp::settings

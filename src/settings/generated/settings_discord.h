@@ -28,12 +28,13 @@ class DiscordSettings final : public rex::SettingOwner {
 
 };
 
-inline DiscordSettings& g_discord = larecomp::Leak<DiscordSettings>();
+inline larecomp::StaticImmortal<DiscordSettings> g_discord_storage;
+inline constexpr DiscordSettings& g_discord = g_discord_storage.value;
 
-inline auto& larecomp_discord_activity = g_discord.larecomp_discord_activity;
-inline auto& larecomp_discord_large_image = g_discord.larecomp_discord_large_image;
-inline auto& larecomp_discord_rpc = g_discord.larecomp_discord_rpc;
-inline auto& larecomp_discord_rpc_language = g_discord.larecomp_discord_rpc_language;
-inline auto& larecomp_discord_rpc_log_state = g_discord.larecomp_discord_rpc_log_state;
+constinit inline auto& larecomp_discord_activity = g_discord.larecomp_discord_activity;
+constinit inline auto& larecomp_discord_large_image = g_discord.larecomp_discord_large_image;
+constinit inline auto& larecomp_discord_rpc = g_discord.larecomp_discord_rpc;
+constinit inline auto& larecomp_discord_rpc_language = g_discord.larecomp_discord_rpc_language;
+constinit inline auto& larecomp_discord_rpc_log_state = g_discord.larecomp_discord_rpc_log_state;
 
 }  // namespace larecomp::settings

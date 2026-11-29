@@ -20,8 +20,9 @@ class GraphicsSettings final : public rex::SettingOwner {
 
 };
 
-inline GraphicsSettings& g_graphics = larecomp::Leak<GraphicsSettings>();
+inline larecomp::StaticImmortal<GraphicsSettings> g_graphics_storage;
+inline constexpr GraphicsSettings& g_graphics = g_graphics_storage.value;
 
-inline auto& larecomp_texture_folder = g_graphics.larecomp_texture_folder;
+constinit inline auto& larecomp_texture_folder = g_graphics.larecomp_texture_folder;
 
 }  // namespace larecomp::settings

@@ -38,6 +38,19 @@ T& Leak(Args&&... args) {
   return *new T(std::forward<Args>(args)...);  // never deleted
 }
 
+// For static objects whose members need references with constant initialization.
+// The address of value is available before its constructor runs. Read the object
+// only after construction. The destructor leaves the active union member alive.
+template <typename T>
+union StaticImmortal {
+  T value;
+
+  StaticImmortal() : value() {}
+  StaticImmortal(const StaticImmortal&) = delete;
+  StaticImmortal& operator=(const StaticImmortal&) = delete;
+  ~StaticImmortal() {}
+};
+
 template <typename T>
 class Immortal {
  public:

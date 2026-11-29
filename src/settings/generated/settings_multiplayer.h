@@ -71,22 +71,23 @@ class MultiplayerSettings final : public rex::SettingOwner {
 
 };
 
-inline MultiplayerSettings& g_multiplayer = larecomp::Leak<MultiplayerSettings>();
+inline larecomp::StaticImmortal<MultiplayerSettings> g_multiplayer_storage;
+inline constexpr MultiplayerSettings& g_multiplayer = g_multiplayer_storage.value;
 
-inline auto& join_server = g_multiplayer.join_server;
-inline auto& leaderboards_diag = g_multiplayer.leaderboards_diag;
-inline auto& leaderboards_enabled = g_multiplayer.leaderboards_enabled;
-inline auto& online_diag = g_multiplayer.online_diag;
-inline auto& online_ignore_content_check = g_multiplayer.online_ignore_content_check;
-inline auto& online_master_server = g_multiplayer.online_master_server;
-inline auto& online_race_prop_guard = g_multiplayer.online_race_prop_guard;
-inline auto& online_race_prop_watch = g_multiplayer.online_race_prop_watch;
-inline auto& rmr_diag = g_multiplayer.rmr_diag;
-inline auto& rmr_enabled = g_multiplayer.rmr_enabled;
-inline auto& rmr_server = g_multiplayer.rmr_server;
-inline auto& server_browser_pending = g_multiplayer.server_browser_pending;
-inline auto& server_browser_servers = g_multiplayer.server_browser_servers;
-inline auto& server_browser_show_icons = g_multiplayer.server_browser_show_icons;
-inline auto& online_car_guard_notice = g_multiplayer.online_car_guard_notice;
+constinit inline auto& join_server = g_multiplayer.join_server;
+constinit inline auto& leaderboards_diag = g_multiplayer.leaderboards_diag;
+constinit inline auto& leaderboards_enabled = g_multiplayer.leaderboards_enabled;
+constinit inline auto& online_diag = g_multiplayer.online_diag;
+constinit inline auto& online_ignore_content_check = g_multiplayer.online_ignore_content_check;
+constinit inline auto& online_master_server = g_multiplayer.online_master_server;
+constinit inline auto& online_race_prop_guard = g_multiplayer.online_race_prop_guard;
+constinit inline auto& online_race_prop_watch = g_multiplayer.online_race_prop_watch;
+constinit inline auto& rmr_diag = g_multiplayer.rmr_diag;
+constinit inline auto& rmr_enabled = g_multiplayer.rmr_enabled;
+constinit inline auto& rmr_server = g_multiplayer.rmr_server;
+constinit inline auto& server_browser_pending = g_multiplayer.server_browser_pending;
+constinit inline auto& server_browser_servers = g_multiplayer.server_browser_servers;
+constinit inline auto& server_browser_show_icons = g_multiplayer.server_browser_show_icons;
+constinit inline auto& online_car_guard_notice = g_multiplayer.online_car_guard_notice;
 
 }  // namespace larecomp::settings

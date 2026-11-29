@@ -49,7 +49,7 @@ namespace larecomp::settings {
 
 // Every generated owner, for RegisterAll.
 inline std::span<rex::SettingOwner* const> GeneratedOwners() {
-  static rex::SettingOwner* const owners[] = {
+  static constexpr rex::SettingOwner* owners[] = {
       &g_audio,
       &g_camera,
       &g_carbon,

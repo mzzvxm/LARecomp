@@ -90,29 +90,30 @@ class HUDSettings final : public rex::SettingOwner {
 
 };
 
-inline HUDSettings& g_hud = larecomp::Leak<HUDSettings>();
+inline larecomp::StaticImmortal<HUDSettings> g_hud_storage;
+inline constexpr HUDSettings& g_hud = g_hud_storage.value;
 
-inline auto& rearview = g_hud.rearview;
-inline auto& rearview_cars = g_hud.rearview_cars;
-inline auto& rearview_cars_lod = g_hud.rearview_cars_lod;
-inline auto& rearview_cars_max = g_hud.rearview_cars_max;
-inline auto& rearview_diag = g_hud.rearview_diag;
-inline auto& rearview_every = g_hud.rearview_every;
-inline auto& rearview_far = g_hud.rearview_far;
-inline auto& rearview_interior = g_hud.rearview_interior;
-inline auto& rearview_hide_with_interior = g_hud.rearview_hide_with_interior;
-inline auto& rearview_fov_scale = g_hud.rearview_fov_scale;
-inline auto& rearview_frame = g_hud.rearview_frame;
-inline auto& rearview_lod_distance = g_hud.rearview_lod_distance;
-inline auto& rearview_refresh_hz = g_hud.rearview_refresh_hz;
-inline auto& rearview_position = g_hud.rearview_position;
-inline auto& rearview_shift_x = g_hud.rearview_shift_x;
-inline auto& rearview_shift_y = g_hud.rearview_shift_y;
-inline auto& rearview_traffic = g_hud.rearview_traffic;
-inline auto& rearview_window_dx = g_hud.rearview_window_dx;
-inline auto& rearview_window_dy = g_hud.rearview_window_dy;
-inline auto& rearview_window_h = g_hud.rearview_window_h;
-inline auto& rearview_window_w = g_hud.rearview_window_w;
-inline auto& speed_units = g_hud.speed_units;
+constinit inline auto& rearview = g_hud.rearview;
+constinit inline auto& rearview_cars = g_hud.rearview_cars;
+constinit inline auto& rearview_cars_lod = g_hud.rearview_cars_lod;
+constinit inline auto& rearview_cars_max = g_hud.rearview_cars_max;
+constinit inline auto& rearview_diag = g_hud.rearview_diag;
+constinit inline auto& rearview_every = g_hud.rearview_every;
+constinit inline auto& rearview_far = g_hud.rearview_far;
+constinit inline auto& rearview_interior = g_hud.rearview_interior;
+constinit inline auto& rearview_hide_with_interior = g_hud.rearview_hide_with_interior;
+constinit inline auto& rearview_fov_scale = g_hud.rearview_fov_scale;
+constinit inline auto& rearview_frame = g_hud.rearview_frame;
+constinit inline auto& rearview_lod_distance = g_hud.rearview_lod_distance;
+constinit inline auto& rearview_refresh_hz = g_hud.rearview_refresh_hz;
+constinit inline auto& rearview_position = g_hud.rearview_position;
+constinit inline auto& rearview_shift_x = g_hud.rearview_shift_x;
+constinit inline auto& rearview_shift_y = g_hud.rearview_shift_y;
+constinit inline auto& rearview_traffic = g_hud.rearview_traffic;
+constinit inline auto& rearview_window_dx = g_hud.rearview_window_dx;
+constinit inline auto& rearview_window_dy = g_hud.rearview_window_dy;
+constinit inline auto& rearview_window_h = g_hud.rearview_window_h;
+constinit inline auto& rearview_window_w = g_hud.rearview_window_w;
+constinit inline auto& speed_units = g_hud.speed_units;
 
 }  // namespace larecomp::settings

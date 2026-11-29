@@ -20,8 +20,9 @@ class VideoSettings final : public rex::SettingOwner {
 
 };
 
-inline VideoSettings& g_video = larecomp::Leak<VideoSettings>();
+inline larecomp::StaticImmortal<VideoSettings> g_video_storage;
+inline constexpr VideoSettings& g_video = g_video_storage.value;
 
-inline auto& display_gamma = g_video.display_gamma;
+constinit inline auto& display_gamma = g_video.display_gamma;
 
 }  // namespace larecomp::settings
