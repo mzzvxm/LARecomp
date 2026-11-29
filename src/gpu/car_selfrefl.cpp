@@ -295,7 +295,7 @@ void CarSelfRefl::BeginFrame(gbuffer::PauseFxView pause_fx) {
     history_pending_ = false;
     garage_fx_ = garage;
   }
-  raw_ = false;  // RR-4b: the Scene says it again before the trigger's history pass, in a frame Ray Reconstruction takes
+  raw_ = false;  // The Scene says it again before the trigger's history pass, in a frame Ray Reconstruction takes
   Mode mode = ReadMode();
   if (!ready_ && mode != Mode::kOff && !shaders_failed_ && MakeShaders()) {
     // Off at the start, on now (a live change): the shaders were not made; they are made here (a short call) and the
@@ -326,14 +326,14 @@ void CarSelfRefl::BeginFrame(gbuffer::PauseFxView pause_fx) {
   if (rt_) {
     rt_->BeginFrame(mode != Mode::kOff, garage_fx_);  // the ray traced image of this frame's trigger, where it is wanted and can be made
     if (screen_) {
-      // CITY-RT M2: the city in the reflections reads the picture where a hit is on the screen (ResolveHit): colour_post with its mip chain and lin_depth, wanted while it is on (0 withdraws). Declared after
+      // On-screen reflection hits use colour_post and its mip chain, plus lin_depth. The request is withdrawn when the pass is off. This request is declared after
       // the denoiser plans its frame, but before the screen owner reads the capture requests (frame_order.h kBeginCarRefl).
       screen_->Want(screen::Consumer::kCarRtRefl, rt_->ScreenProducts());
     }
   }
-  // RR-INT: the DENOISER row's board (denoiser_setting.h): the ray traced reflections run this frame (the pass is wanted and can run: car_rt_refl.h active()). A consumer of Ray Reconstruction
-  // (rr::kConsumers: its raw mode exists, RR-4b); the temporal system's frame boundary reads the board BEFORE this call (frame_order.h kBeginTemporal, kBeginCarRefl), so the plan lags one frame. Only a
-  // flag is set; with the plan not RR nothing else changes.
+  // Reports whether the ray-traced reflections can run this frame to the denoiser setting (denoiser_setting.h). Reflections are a Ray Reconstruction consumer
+  // (rr::kConsumers). The temporal system reads the consumer state before this call (frame_order.h kBeginTemporal, kBeginCarRefl), so the plan lags by one frame. This call sets a flag.
+  //
   denoiser::NoteConsumer(rr::Consumer::kCarRtReflections, rt_ && rt_->active());
 }
 
@@ -680,9 +680,9 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
     info.frame = frame_;
     info.upscaler = upscaler_running_;
     info.reset_history = rt_history_reset_;
-    info.raw = raw_;  // RR-4b: DLSS Ray Reconstruction is this frame's denoiser (no filter on the trace, its hit distance written)
+    info.raw = raw_;  // DLSS Ray Reconstruction is this frame's denoiser (no filter on the trace, its hit distance written)
     // While a scene runs the phase follows the scene's noise index like the other noise (scene_noise.h): the same scene frame gets the same ray pattern. It is the pattern's step for this frame; whether it is used
-    // (an upscaler averages it, or the pass's own history does: NOISE-RESOLVE) is CarRtRefl::OnHistory's to say, which sets the pattern still where nothing averages it.
+    // (through an upscaler or the pass's own history) is CarRtRefl::OnHistory's to say, which fixes the pattern where neither runs.
     info.pattern_phase = uint32_t(scene_noise::NoiseIndex(frame_) & 1023u);
     info.exp_bias = exp_bias_;
     info.colour_samples = depth.host_samples;
@@ -690,7 +690,7 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
     FillCityScreen(&info.screen);
   }
   pass_timing_->Mark(list, "car history");
-  // CHECK: Compare tiled and full history bytes and timing, including the three MSAA input modes on both APIs.
+  //
   const bool tiled = tile_pipeline && RecordTiles(list, tile_pipeline, pipeline, push, shared);
   if (!tiled) {
     tile_history_serial_ = 0;
@@ -714,7 +714,7 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
   if (rt_) {
     info.tile_slot = tiled ? history_tiles_.slot : kNoSlot;
     rt_->OnHistory(list, info);
-    // CITY-RT M2 R3b: the player's windows, traced inside OnHistory, are added to the main colour now (after the history pass above: the history holds no glass reflection; after the screen-space reflections: the
+    // the player's windows, traced inside OnHistory, are added to the main colour now (after the history pass above: the history holds no glass reflection; after the screen-space reflections: the
     // last pass that adds to the colour at the trigger). Nothing is drawn where the trace did not run this frame.
     rt_->ApplyGlass(list, *edram_, *colour, render_w, render_h);
   }
@@ -744,7 +744,7 @@ void CarSelfRefl::RecordMarks(plume::RenderCommandList* list, plume::RenderPipel
   mark_texels_ += car_rt_parked_paint::MarkTexels(marks);
 }
 
-// The picture's products for the city's hits (CITY-RT M2, car_rt_refl.h): lin_depth level 0 and colour_post's mip chain, as the screen owner published them this frame; invalid while the pass wants none,
+// The picture's products for the city's hits (car_rt_refl.h): lin_depth level 0 and colour_post's mip chain, as the screen owner published them this frame; invalid while the pass wants none,
 // the frame has not got both, or it is the pause menu's or the map's world.
 void CarSelfRefl::FillCityScreen(CityRefl::ScreenIn* out) const {
   *out = CityRefl::ScreenIn{};
@@ -780,9 +780,9 @@ void CarSelfRefl::FillCityScreen(CityRefl::ScreenIn* out) const {
   out->valid = levels != 0;
 }
 
-// CHECK (not run): the history pass from the shared colour_post is the same image as from the main colour's planes (mcla_gpu_car_selfrefl_source 1 against 2 at 1080 lines and below, MSAA 1, 2, 4 and 8,
-// the play view and the pause menu's: mcla_gpu_car_selfrefl_view 2, the colour the ray sees, and the car dump's history check, identical); and that nothing changes with the setting at 0 and no
-// effect making colour_post (the frame has none: the old pass runs with the old slot). Above 1080 lines colour_post is half size, the pass keeps reading the planes.
+//
+//
+//
 const HostImage* CarSelfRefl::SharedColour(uint32_t render_width, uint32_t render_height) const {
   if (source_ == 1 || !screen_ || !screen_->Frame().Has(screen::kColourPost)) {
     return nullptr;

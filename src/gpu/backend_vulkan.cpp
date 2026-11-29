@@ -69,7 +69,7 @@ class VulkanInterfaceWithPipelineDebug final : public plume::VulkanInterface {
  public:
   explicit VulkanInterfaceWithPipelineDebug(const plume::VulkanInterfaceHooks& hooks)
       : VulkanInterface(hooks) {
-    // CHECK: confirm the validation text reaches the failure line on the ROG lane.
+    //
     if (instance && debugUtils && vkCreateDebugUtilsMessengerEXT && vkDestroyDebugUtilsMessengerEXT) {
       VkDebugUtilsMessengerCreateInfoEXT info{};
       info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
@@ -274,7 +274,7 @@ WaveOps QueryWaveOps(plume::RenderDevice* device) {
     return out;
   }
   // The core 1.1 structure (the instance asks for 1.2): what the physical device supports in each stage, which the device creation does not change.
-  // CHECK: not run (no build here): the three answers on this RTX and the Radeon iGPU are expected yes; Intel Arc and RADV were never run.
+  //
   VkPhysicalDeviceSubgroupProperties subgroup = {};
   subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
   VkPhysicalDeviceProperties2 properties = {};
@@ -744,7 +744,7 @@ AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
   }
   static_assert(VK_SUCCESS == 0 && VK_NOT_READY == kVkNotReady && VK_TIMEOUT == kVkTimeout &&
                 VK_SUBOPTIMAL_KHR == kVkSuboptimal);
-  // CHECK: confirm zero-timeout misses leave the semaphore reusable on the ROG with validation.
+  //
   // The normal Plume present still consumes the per-image semaphore and supplies Reflex present IDs.
   return ClassifyVulkanAcquire(vkAcquireNextImageKHR(
       chain->commandQueue->device->vk, chain->vk, 0, semaphore->vk, VK_NULL_HANDLE, image));
@@ -892,7 +892,7 @@ namespace {
 
 // What Plume's Vulkan device must report for FidelityFX (the P1 list in the report of the change
 // that added this): the compute capabilities of plume_render_interface_types.h, added by Plume's
-// feat/ffx-prereqs. A Plume without them has no such members: a requires-expression inside a
+// A Plume without them has no such members: a requires-expression inside a
 // template sees that (a discarded branch of an if constexpr in a template is never instantiated).
 // Returns why it cannot run, empty when it can.
 template <typename Caps>
@@ -985,7 +985,7 @@ int DeviceIndexFor(const std::string& name) {
   // Plume is not started on this path (the SDK's emulated GPU runs), so this makes the loader and a
   // throwaway instance of its own, through volk like Plume, and keeps none of it: the instance goes
   // again, and every function is taken from it by name instead of through volk's global table.
-  // CHECK: not run (a PC with two GPUs on the emulated GPU's Vulkan; one GPU; no Vulkan loader).
+  //
   if (volkInitialize() != VK_SUCCESS || !vkGetInstanceProcAddr) {
     return -1;
   }

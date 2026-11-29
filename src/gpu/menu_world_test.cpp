@@ -34,8 +34,8 @@ Lens Camera(double near_plane, double forward_y) {
   return lens;
 }
 
-// The cameras of the recorded runs (ports/run/gc3-pausemap, ao5-pause-high, cen-pause): the pause menu's and the
-// map's, near plane and the y of the looking direction.
+// The fixtures capture pause-menu and map cameras. The test distinguishes them using the
+// near plane and the vertical component of the viewing direction.
 void RecordedCameras() {
   Check(!TopDown(Camera(0.2, -0.070)), "the pause camera at the car (near 0.2, looking -0.070) is not the map");
   Check(!TopDown(Camera(5.0, -0.004)), "the pause camera of the other spot (near 5, looking -0.004) is not the map");

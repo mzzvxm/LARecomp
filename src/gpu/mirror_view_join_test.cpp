@@ -1,11 +1,11 @@
-// Check of the JOIN of the shared rear view's three halves (perf/MIRROR-VIEW.md section 12): MV1 the host view (mirror_view_rules.h), MV2 the guest (hooks/rear_view_shared.h) and MV3 the glass finder's
+// Tests the shared rear view across the host (mirror_view_rules.h), guest hooks (hooks/rear_view_shared.h) and the glass finder's
 // flag (mirror_glass_need.h), through the one link header (mirror_view_link.h). The halves have tests of their own (mirror_view_rules_test, rear_view_shared_test, mirror_glass_rules_test); this one
 // pins what only the join decides:
 //   1. ONE SWITCH: mcla_gpu_mirror_view drives both halves. With it off the guest sends no marker, asks for nothing, skips nothing and answers every hook as the game did; with it on, markers
 //      and the host's phase tracker stay balanced however the switch flips in the middle of a frame.
-//   2. THE REQUEST, once a frame: the host publishes redirect (and the side mirrors' need, MV3's flag with its hold) every frame; the guest's side-only phase and its skip of the camera step's clear
+// 2. The host publishes the viewport redirect and held side-mirror visibility once a frame. The guest's side-only phase and its skip of the camera step's clear
 //      exist only while the request says redirect; the stamp follows the guest's one stamp flag.
-//   3. THE RACERS join the side mirrors' view (the main session's decision of 2026-11-22, MIRROR-VIEW.md 11.5).
+//   3. The racers join the side mirrors' view.
 //   4. THE FILES: one link header, no second definition, one publisher of the request, one switch (the setting the guest read before, rearview_shared_view, is gone), the wiring lines.
 //   5. JOIN2 (section 14): where the ray traced side mirrors win the request carries no need and no field (no side-only phase nobody reads); the side mirrors' wider field makes the round trip
 //      host request -> guest camera -> CameraFacts -> host plan -> the stamp's crop, and the HUD mirror alone is bit for bit what it was.
@@ -175,7 +175,7 @@ struct Notes {
 // One whole frame. `flip_to` >= 0 changes the setting after the guest has scheduled the phase.
 Frame RunFrame(Host& host, Notes& notes, rs::MarkerTracker& tracker, const World& w, bool glass_need, int flip_to = -1, const HostFacts& hf = HostFacts{}) {
   Frame out;
-  // host: the render thread's frame start. The side mirrors' need is MV3's flag, read through the real atomic.
+  // The render thread reads the side-mirror visibility flag through the shared atomic at frame start.
   mg::PublishNeed(mg::NeedState{glass_need, uint8_t(glass_need ? 1 : 0), uint16_t(glass_need ? 240 : 0)});
   host.BeginFrame(w.view_at_frame, w.blocked, mg::SideNeed(), hf);
 
@@ -384,7 +384,7 @@ void TestFlipsInTheMiddle() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. the request, once a frame, and MV3's flag with its hold
+// 2. Frame request and side-mirror visibility hold.
 // ---------------------------------------------------------------------------
 
 void TestQueuedHudEligibility() {
@@ -424,7 +424,7 @@ void TestRequestEveryFrame() {
   mv::WithdrawRequest();
   Check(mv::CurrentRequest() == mv::Request{}, "the renderer's shutdown withdraws it");
 
-  // MV3's flag with its hold: a mirror in view for 3 frames raises the guest's need at once, and it falls 20 frames after the last frame that had one.
+  // A visible mirror raises the guest request immediately. The request drops 20 frames after the last visible mirror.
   ResetLink();
   mg::NeedHold hold;
   Host h2;
@@ -439,7 +439,7 @@ void TestRequestEveryFrame() {
     }
   }
   Check(need_frames == 3 + int(mg::kNeedHoldFrames) && last_need_frame == 2 + int(mg::kNeedHoldFrames), "the request's need follows MV3's flag: 3 frames and the 20 frame hold, then gone");
-  // MV3 off (the finder's setting off): its flag is withdrawn and the request carries no need
+  // off (the finder's setting off): its flag is withdrawn and the request carries no need
   ResetLink();
   mg::PublishNeed(mg::NeedState{true, 1, 200});
   mg::WithdrawNeed();
@@ -489,7 +489,7 @@ void TestSideOnlyEndToEnd() {
 // ---------------------------------------------------------------------------
 
 void TestRacersJoin() {
-  // Decided 2026-11-22 (MIRROR-VIEW.md 11.5): the racers join the side mirrors' view: a side mirror that never shows the car alongside is not a mirror.
+  // Racers must be included when the side mirror view is active.
   const rs::Mode side_only{true, false, true};
   const rs::Mode both{true, true, true};
   const rs::Mode hud_only{true, true, false};
@@ -679,7 +679,7 @@ void TestFieldRoundTrip() {
 // 3b. MV-J2: the guest runs ahead of the render thread; a phase's size, its stamp's crop and the overlay's lookup follow the field of ITS camera
 // ---------------------------------------------------------------------------
 
-// The old rule (MIRROR-VIEW.md 15.1: PlanForView / FieldApplied, removed with MV-J2), kept here as a model of what the tag replaced: the host's request of this host frame against the guest's LATEST
+// The old PlanForView and FieldApplied model compared the current host frame's request to the latest guest
 // camera facts. Where the two disagreed the plan fell back to the rectangle's. The test counts how often that was wrong for a guest `lag` frames ahead.
 mv::Plan OldPlanForView(mv::Class c, double rect_w, double rect_h, const mv::Request& req, const mv::CameraFacts& cam) {
   const bool applied = req.has_field() && cam.valid() && std::fabs(double(req.hfov_deg) - double(cam.used_hfov_deg)) <= 0.05 && std::fabs(double(req.vfov_deg) - double(cam.used_vfov_deg)) <= 0.05;

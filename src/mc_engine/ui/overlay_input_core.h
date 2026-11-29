@@ -1,6 +1,6 @@
 #pragma once
 //
-// The pure parts of how LARecomp's ImGui overlays follow the input state (KBM-DESIGN.md phase P7), tested by
+// The pure parts of how LARecomp's ImGui overlays follow the input state, tested by
 // input_state_test.cpp without a game:
 //
 //   CloseKeyWord      the word on a dialog's CLOSE prompt for the glyph family the player is using now
@@ -19,7 +19,7 @@ namespace mcla::ui {
 
 // The key or button that closes a browser dialog, for the glyphs the player is using right now
 // (larecomp::input::ActiveGlyphFamily(): the last device used, or the button_prompts setting). Switch, Steam Deck and
-// generic pads draw as Xbox in v1 (the owner's decision), so they say B. A word the overlay font can draw: the footer
+// generic pads draw as Xbox in v1, so they say B. A word the overlay font can draw: the footer
 // badge is a circle for one letter and a pill for a longer word.
 inline const char* CloseKeyWord(larecomp::input::GlyphFamily family) {
   switch (family) {

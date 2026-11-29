@@ -567,7 +567,7 @@ void TestSink() {
     Check(ParseSinkKind("raw", &k) && k == SinkKind::kRaw, "raw");
     Check(!ParseSinkKind("mp4", &k) && k == SinkKind::kNone, "anything else is refused and means none");
     CheckEq(SinkKindName(SinkKind::kFfmpeg), "ffmpeg", "its name");
-    // the command E7's take ran (perf/out/CIN-E7.txt)
+    // Replay the captured command sequence.
     CheckEq(FfmpegCommandLine("C:\\ffmpeg\\ffmpeg.exe", 3840, 2160, true, 60.0, "-c:v ffv1 -level 3 -g 1 -slices 24 -pix_fmt bgr0",
                               "C:\\take\\take.mkv"),
             "\"C:\\ffmpeg\\ffmpeg.exe\" -y -hide_banner -loglevel warning -f rawvideo -pixel_format bgra -video_size 3840x2160 "

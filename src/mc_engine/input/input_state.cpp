@@ -9,7 +9,7 @@
 // next poll. The list has no handle per pad, so one is made from vendor, product, name and the pad's place among
 // equal ones (PadId); the keyboard and mouse pad and the idle pad are not listed, so there is no "synthetic" count.
 //
-// Log lines (info level), read by perf\scripts\kbm\kbm_p2_report.py:
+// The input state machine emits these messages at info level:
 //   [input] state machine ready: ...                      once, when the window listener is attached
 //   [input] devices: N controller(s) [...]; S synthetic; ... when the SDK's list (or the watcher's Sony flag) changed. S is 0 on 0.11: the list leaves the
 //                                                         idle pad (user 0 is always connected, at rest, never the active device) and the keyboard and mouse pad out

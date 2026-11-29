@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the parameters of a shader instance (CITY-RT M2, package H1)
+// LARecomp city pack -- the parameters of a shader instance
 // ===========================================================================
 // A sector's shader group holds one INSTANCE of an effect for each material (CityBumpSpec / CityBumpSpec_Cloth): the effect's parameters with the values this material gives
 // them. The hit data needs three kinds of them: the DIFFUSE TEXTURE (a texture's file name: the instance names its texture, the dictionaries hold them by hash), the TINT and the
@@ -21,8 +21,8 @@
 //
 // The parameters are found BY NAME HASH, never by position: the order is the effect's declaration order and differs between presets of one group.
 //
-// CHECK (C9 of perf/CITY-RT-M2.md, settled: the parameter's hash names it, so the order of the fetch slots does not matter): hw_ss_07 and the census of all 439 sectors read 54,843
-// instances with 151,779 texture and 260,267 float parameters; every texture parameter is a pointer to an object with a name or is null.
+// A texture parameter is either null or points to a named texture object.
+//
 // ===========================================================================
 
 #include <cstdint>

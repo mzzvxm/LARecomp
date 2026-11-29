@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- zstd on disk (CITY-HIT-SIZE, after CITY-RT M2 packages H1 and H2)
+// Compression for the LARecomp city pack.
 // ===========================================================================
 // WHY. The city hit pack (hit_builder.h: 174 MB) and the city texture file (texture_set.h: 244 MB at full detail) were 419 MB together, over the owner's 200 to 300 MB. Both are
 // game-derived files built on the player's PC and read back piece by piece (a sector's blob, a texture's chain), so each piece is compressed ON ITS OWN with zstd, a frame per piece:

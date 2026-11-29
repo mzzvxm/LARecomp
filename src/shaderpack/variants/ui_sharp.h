@@ -3,7 +3,7 @@
 // LARecomp shader pack builder -- variant "ui_sharp": the UI's textured pixel shaders, sharper where the console's bitmaps are magnified
 // ===========================================================================
 // The HUD and the menus are Flash movies the game draws with RAGE's immediate mode: inline vertices through the xrage_im shaders, a bitmap
-// (a button, an icon, a panel, a glyph) in one 2D fetch, the result times the vertex colour (src/gpu/ui_sharp.h, perf/UI-SHARP.md). The 3D
+// (a button, an icon, a panel, a glyph) in one 2D fetch, the result times the vertex colour (src/gpu/ui_sharp.h). The 3D
 // pieces of the UI (the in-world icons, the arrow, the Sidekick phone, the pause card) are drawn with the "ui" category's shaders (xUnlit*,
 // xGloss*: a diffuse bitmap, sometimes with the scene's depth beside it).
 // The bitmaps are made for 1280x720. At a render scale of 1.5 (1080p) or 3 (4K) the game's bilinear fetch spreads each texel's edge over
@@ -28,19 +28,19 @@
 //
 // Two words (the feature kFeatureUiSharp, with the table row's spec_twin; ids 10 and 11 in version 2 of the pack): the text compiled for spec variant 0 (no alpha test) and
 // the same text compiled with the shader's own spec mask (the alpha test and alpha to coverage, SV_Coverage), for the UI draws that have one on:
-// the round 1 run never took the variant for any draw, and a UI draw with the alpha test on (key spec variant 1) was the first suspect.
+//
 //
 // The edits (anchors that must match, or the variant is not built for the shader):
 //   1. the SPIR-V declaration of g_InvResolutionScale gets `g_UiSharp` (float4 at byte 608: x colour mix, y edge gain, z minimum
 //      magnification, w the bitmap slots) after it; 2. so does its DXIL twin (packoffset(c38)); the same two edits as the HDR scene's variant
 //      makes for g_HdrScene;
-//   3. each call of tfetch2D( on a colour bitmap (the definition not counted: exactly one `float4 tfetch2D(uint resourceDescriptorIndex`) ->
-//      tfetch2DUiSharp(<slot>u, ; the slot is read from the shader's own `#define <sampler>_Texture2DDescriptorIndex ... SharedConstants + 4 x slot`;
+//   3. Replace each colour bitmap call to tfetch2D with tfetch2DUiSharp. The function definition is not a call site.
+//      The resource slot comes from the shader's own sampler descriptor index definition (SharedConstants + 4 x slot).
 //   4. the helper, before `void main(`.
 // A shader with no such call is skipped (no error): the draws of it have nothing to sharpen.
 //
-// WHICH SHADERS (round 2, from the census of perf/out/UISHARP.txt, every pixel shader the UI phase drew; the runtime identities were mapped to the
-// game's names with the pack builder's own key, FNV-1a 64 of the normalised microcode):
+// The table identifies UI pixel shaders by the pack builder's key,
+// the 64-bit FNV-1a hash of normalized microcode:
 //   5CA2EECD341441FF xrage_im__PS_Textured                          the Flash player's bitmaps and text (188 K reads in 12 windows); identity verified earlier
 //   805FD1A239E5E5D2 xUnlitRuntimeAlpha__PS_TexturedAlternateDepth   the in-world icons (gas stations...: 128x128 DXT5 with mips) and plain quads (1.06 M reads),
 //                                                                     with the scene's depth (point filtered, 1280x720) as a second fetch that is not touched
@@ -54,9 +54,9 @@
 // plus xrage_im's PS, PS_Blit and PS_BlitTransparent (the census never saw them; they are the same family and cost nothing when not drawn). They
 // are taken by NAME (a name the game does not have is not an error); the retail identities are in kUiSharpRetail below, for the tests and the logs.
 //
-// CHECK: the census (perf/out/UISHARP.txt) saw only these seven in the tour's screens (free roam, the phone, the pause menu, SETTINGS, the map). The garage,
-// the race HUD, the photo mode and the shops may draw others of the ui category (xLit*, xMetal*, xRadialGradient, xArrow, xRearView, xAlphaModulate...): the
-// census of those screens names them and they go into kUiSharpSuffixes, with a new kUiSharpVariantVersion.
+//
+//
+//
 //
 // Runtime: src/gpu/scene.cpp (UiSharpDraw) chooses it per draw (the word of the feature kFeatureUiSharp, with the spec bit set where the key was spec variant 1) for draws in the
 // UI phase while mcla_ui_sharp is above 0; nothing else does.

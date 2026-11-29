@@ -609,8 +609,8 @@ void TestJudging() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Round 3: the pause card. Every number below was measured in the pictures of the run kbmp6-kbm-menu-mouse (2880 x 1620, so stage = pixels / 2.25) and the dumps of its log (slot world y,
-// prompt_bg world y). A measured point is the centre of the highlight bar of a row at a given x (a column of the picture).
+// The pause-card dimensions come from a 2880 x 1620 capture (stage coordinates are pixels divided by 2.25) and recorded world y coordinates for slots and
+// prompt_bg. Each measured point is the centre of a row's highlight bar at a given x.
 
 struct Meas {
     const char* what;

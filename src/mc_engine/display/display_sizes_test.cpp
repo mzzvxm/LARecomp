@@ -3,9 +3,9 @@
 // driver says of real displays (the lists are written out, not read from the PC the test runs on), and
 // of the wrong answers it gives: Windows lists by the mode the display is in, so a look made while the
 // game has the display switched to 1280x720 lacks the sizes above it, the display's own among them
-// (the owner's 4K display and Mz's 1080p one, 2026-11-13: no 3840x2160 and no 1920x1080 in FULLSCREEN).
-// The second half checks which size FULLSCREEN is asked to switch to and the sequences around it (Mz,
-// 2026-11-16: DISPLAY MODE to FULLSCREEN put the 1080p display in 1280x720), with a fake display that lists
+// (the fixture covers both native 3840x2160 and 1920x1080 resolutions).
+// The second half checks the chosen fullscreen size and the order of mode changes, including a switch to
+// 1280x720 on a 1080p display. The fake display lists resolutions
 // by the mode it is in, and NVIDIA DSR / AMD VSR style lists with sizes above the monitor's own.
 //
 //   cmake --build <build dir> --target larecomp_display_sizes_test     (CMakeLists.txt)
@@ -473,7 +473,7 @@ void CheckRefreshRates() {
 
 // ── The choice FULLSCREEN makes, and the sequences around it (fix/fullscreen-native-res-2) ─────
 
-// Mz, 2026-11-16, a 1080p monitor: BORDERLESS showed "RESOLUTION (1920X1080)"; DISPLAY MODE to FULLSCREEN
+// a 1080p monitor: BORDERLESS showed "RESOLUTION (1920X1080)"; DISPLAY MODE to FULLSCREEN
 // then showed 1280X720 (and the picture was 1280x720): the display was switched to the size of
 // `resolution`, which he had only ever used for the window. FULLSCREEN has a setting of its own now
 // (fullscreen_resolution, empty by default: the display's own size), and these are the rules it runs on.

@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director's engine room (DIRECTOR-DESIGN.md section 2.1): the registry of commands, the queue they arrive in, the dispatch with its argument
+// The Director's engine room: the registry of commands, the queue they arrive in, the dispatch with its argument
 // check, the deferred replies, `batch`, `help`, the event fan-out, the log of recent commands, and the wire's line forms. Pure: no game, no sockets,
 // no log, a clock that tests can replace, so larecomp_director_test drives all of it on its own. director.h is the public face; this header is what
 // director_runtime.cpp (the game side), line_server.cpp (the sockets) and the tests use.

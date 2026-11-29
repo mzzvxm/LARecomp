@@ -1,11 +1,11 @@
-// Check of the city reflections' setting and its pause row (city_refl_setting.h, pause_selfrefl_row.h RayTracedRuns): CITY-RT M2 package R8. A program of its own: it needs no renderer, no game files and no
+// Check of the city reflections' setting and its pause row (city_refl_setting.h, pause_selfrefl_row.h RayTracedRuns). A program of its own: it needs no renderer, no game files and no
 // GPU, and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_city_refl_setting_test (src/gpu/CMakeLists.txt), or by hand
 //     clang++ -std=c++23 -O1 -I src -I src/gpu src/gpu/city_refl_setting_test.cpp src/gpu/city_refl_setting.cpp
 //   run: larecomp_city_refl_setting_test [-v] [<src/gpu dir>]   (without the path the sources are found from this file's own place; -v prints every check)
 //
-// It checks, against a model written out here (not computed from the code under test): what each word of mcla_gpu_rt_reflections comes to on every graphics class and ray tracing tier (the owner's rule: AUTO is
+// It checks, against a model written out here (not computed from the code under test): what each word of mcla_gpu_rt_reflections comes to on every graphics class and ray tracing tier (AUTO is
 // HIGH where the card traces quickly, OFF on every other; a hand-set level runs wherever the card can trace and is never overridden except by the gate), the gate's order and what each state says and allows, that
 // every state fits the REFLECTIONS page (41 characters of label and value), how the state of the city's files becomes a word on the row, that the row follows the ray traced CAR SELF-REFLECTIONS row for every
 // pair of its settings, AUTO's label and the launcher's line; and then the TEXT of the wiring: the row's place and constructor in pause_menu.cpp, the setting in the three settings files (live, not debug-only),
@@ -55,7 +55,7 @@ std::string Name(gc::GpuClass c, gc::RtTier t, const std::string& word) {
 }
 
 // ---------------------------------------------------------------------------
-// the model: the owner's rule, written out
+// the model: written out
 // ---------------------------------------------------------------------------
 
 // The rung: no ray tracing for the Low class or a card that does not trace; a Mid class is at most weak; High is the card's own tier.
@@ -110,7 +110,7 @@ void CellChecks() {
   }
   Check(combos == 3 * 3 * 9 * 2 * 4, "every class, tier, word, car state and data state was looked at");
 
-  // the owner's rule in plain sentences
+  // in plain sentences
   Check(crs::Decide(gc::GpuClass::kHigh, gc::RtTier::kStrong, "auto", true, crs::Data::kReady).level == cm::Level::kOff, "legacy Auto leaves city reflections off on a strong card");
   Check(crs::Decide(gc::GpuClass::kHigh, gc::RtTier::kWeak, "auto", true, crs::Data::kReady).level == cm::Level::kOff, "AUTO on a weak card runs nothing");
   Check(crs::Decide(gc::GpuClass::kHigh, gc::RtTier::kNone, "auto", true, crs::Data::kReady).level == cm::Level::kOff, "AUTO without ray tracing runs nothing");

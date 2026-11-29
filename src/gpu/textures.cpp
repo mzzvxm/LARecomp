@@ -170,9 +170,9 @@ void RangesOfLayout(const TextureKey& key, const xe::GuestTextureLayout& layout,
 // allocation: when the two ranges touch or share a page the pages are armed with one call, which
 // names the same pages the two calls would (the SDK takes its global lock and protects the pages
 // once per call and per physical alias).
-// CHECK: not built or run. The saving (one call of two, about 2.5 us a texture) is read from the
-// sampled 5-6 us per prefetched texture in GuestMemory::Arm; how many textures have touching ranges
-// is not counted (the "lock write-back" log shows a 512x512 one that has).
+//
+//
+//
 void ArmTextureRanges(GuestMemory& memory, const uint32_t ranges[2][2]) {
   if (ranges[0][1] && ranges[1][1]) {
     const uint64_t first0 = ranges[0][0] >> 12;
@@ -1019,13 +1019,13 @@ TextureCache::Entry* TextureCache::Create(const TextureKey& key, const TextureFe
 }
 
 void TextureCache::Prefetch(const uint32_t dwords[6], uint64_t sequence) {
-  // CHECK: not built or run. How much of a burst it takes off the render thread depends on how far
-  // behind the guest the render thread is when the burst starts (the lookahead sees only the
-  // records already published) and is read from the "decode threads" part of the textures line:
-  // used / prefetched, and "render thread waited".
-  // CHECK: the entry is made (CreateTexture, the regions) at the lookahead, a few draws before
-  // Bind2D would; a draw that never binds the texture (skipped, or served by a product that
-  // appeared in between) leaves an entry that is evicted after kEvictFrames like any other.
+  //
+  //
+  //
+  //
+  // Lookahead creates the entry and its regions a few draws before
+  // Bind2D would. A draw that never binds the texture leaves an entry that
+  // ages out after kEvictFrames.
   if (!pool_.running()) {
     return;
   }

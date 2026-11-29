@@ -429,7 +429,7 @@ const HostImage* RtDenoise::RecordV2(const Frame& in) {
     return nullptr;
   }
 
-  // CHECK: verify both UAV transitions and the consumer's final read on D3D12 and Vulkan.
+  //
   ReadBarriers(in.list, in);
   const uint32_t previous = history_current_;
   const uint32_t current = previous ^ 1u;

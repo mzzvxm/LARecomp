@@ -2,8 +2,8 @@
 // ===========================================================================
 // MCLA GPU renderer -- the temporal system's passes: the depth and the motion vectors it keeps
 // ===========================================================================
-// feature-parity/F4-DESIGN.md 2.4 and 6.1, as the census of the real game corrected them
-// (feature-parity/CENSUS-FINDINGS.md section 3 and Round 2). TemporalSystem (temporal.h) finds the
+//
+// TemporalSystem (temporal.h) finds the
 // anchor draw and calls Record() for it, before the anchor's own draw is recorded, with the list
 // outside any render pass. With an upscaler, one full-screen draw writes depth and motion as two
 // attachments and shares the depth load (hlsl/temporal_mv_ps.hlsl).
@@ -12,8 +12,8 @@
 //            size, 1 near / 0 far as the guest stores it, jittered like the scene.
 //   motion   RG16_FLOAT, render size, previous minus current position of what each pixel shows, in
 //            render pixels, +y down, this frame's jitter taken out. The camera's motion, from this
-//            renderer's OWN view-projection history (c69 is not the previous camera: census R2.2 and
-//            GHOSTING-DESIGN.md 9.3), for every pixel; a pixel that shows a vehicle (the stencil ID
+//            renderer's own view-projection history: c69 is not the previous camera matrix.
+//            Pixels showing vehicles (identified by the stencil ID
 //            the game's draws write) takes the vehicle's own: the camera's and the game's
 //            per-vehicle matrix in one 4x4, from the table of vehicle_motion.h, drawn into a small
 //            image first (RecordVehicleTable). What moves by itself without an ID (pedestrians,
@@ -152,7 +152,7 @@ class TemporalMotion {
   static constexpr uint32_t kMotionPushBytes = sizeof(MotionPush);
   static constexpr uint32_t kNoTable = 0xFFFFFFFFu;
   // A vehicle's vector is taken only when it is within this share of the frame's short side of the
-  // camera's: a car placed or teleported in the frame holds garbage (GHOSTING-DESIGN.md 3.1, 9.3).
+  // camera's: a car placed or teleported in the frame holds garbage.
   static constexpr float kGuardShare = 0.25f;
 
   struct TablePush {  // hlsl/temporal_vehicle_table_ps.hlsl: one row of the vehicle table

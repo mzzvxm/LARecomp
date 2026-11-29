@@ -1,40 +1,40 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the G-buffer's CAR, TRAFFIC and CHARACTER families (package GB-G1 of perf/LIGHT-UNIFY.md 11.2; the decision: perf/GB-G0.md)
+// The shader pack builder's G-buffer variants for cars, traffic and characters.
 // ===========================================================================
 // One more family of the G-buffer variant (feature kFeatureGBuffer, shaderpack/variants/gbuffer.h: one stage, one VariantDef, one pack stamp line): gbuffer.cpp's TransformGBufferHlsl sends
 // every IsGBufferCarShader name here, as it sends the night's to gbuffer_night.cpp and the day's to gbuffer_day.cpp, and its VariantDef lists GBufferCarShaderNames().
 //
-// WHERE EACH PLANE OF A CAR PIXEL COMES FROM (the evidence is in perf/GB-G0.md; every number there is from the retail translation in shaderpack/baseline/hlsl-rpf):
+// Sources of the G-buffer planes for car pixels:
 //   NORMAL (RT1). The game's own vertex shader of a car, a traffic car and a character already exports the vertex's WORLD normal, unit length, as one of the interpolants (TEXCOORD1, 2 or 0
-//   by family: the car matrix and gWorld have rotated it) and the pixel shader declares it: the same `kInterpolant` source GB-D's day stage uses for the city. Of the 92 lit pixel shaders 65
-//   take it from there (42 cars, 5 traffic, 18 characters), 8 have no exported normal (6 cars, 1 traffic: the face's normal from the derivatives of the fragment's world point,
-//   GbFaceNormal, GB-D's text; and the day pedestrian, which has the vertex stage's from GB-G2 on, with the derivative one as its fallback: see below) and 19 are left out with a reason
+// by family: the car matrix and gWorld have rotated it) and the pixel shader declares it. The day stage uses the same kInterpolant source. Of the 92 lit pixel shaders, 65
+// take it from there (42 cars, 5 traffic and 18 characters). Eight have no exported normal. Six car shaders and one traffic shader use the face normal from the fragment position derivatives,
+// GbFaceNormal, and the day pedestrian shader uses the vertex normal with a derivative fallback. The remaining 19 are excluded with a reason
 //   (kGBufferCarLeftOut). A draw that is two sided (the host sets GB_MODE_FLIP_BACKFACE) turns the normal of a back face to
 //   the viewer, as the day stage does. So the survey's vertex shader variant (oTexCoord15) is NOT needed for the cars, and the CarFrame normal pass is dominated (no hooks in car_frame).
-//   ALBEDO (RT2.rgb), by shader (GBufferCarAlbedo): the diffuse texel (51: GB-W1's fetch anchor, gbuffer_albedo.h, with the sampler and the gradient fetch the car shaders also use) times the
+// ALBEDO (RT2.rgb), by shader (GBufferCarAlbedo): the diffuse texel (51 shaders, captured through gbuffer_albedo.h with the original sampler and gradients) times the
 //   colour constants the game multiplies into it (`baseColor`, `tintColor`, `MetalColor` ...: 22 rows; each is a per channel multiplier of the game's colour, checked on the retail text
 //   with a numeric run); the PAINT (4 shaders: the register the game keeps the clear coat's colour in, after its vinyl layer; the anchors are statements of the retail text found once and
-//   checked numerically, h11-work/gb-g1-notes/paint_final.py: the register equals lerp(lerp(DL3, DL2, f), vertex gradient colour, DL2.w) mixed with the vinyl texel); a colour constant
-//   alone (2: the carbon fibre); the traffic paint's colour from the vertex stage (1, GB-G2) and a black one (1: the traffic's black matte); and none (14: chrome, lamp lenses, glass, black, metal with
+//   checked numerically: the register equals lerp(lerp(DL3, DL2, f), vertex gradient colour, DL2.w) mixed with the vinyl texel); a colour constant
+//   alone (2: the carbon fibre); the traffic paint's colour from the vertex stage and a black one (1: the traffic's black matte); and none (14: chrome, lamp lenses, glass, black, metal with
 //   no diffuse, the traffic's ambient-only body: RT2 is "no data" there, the consumer takes the class).
-//   LIT WEIGHT (RT2.a) and MATERIAL (RT3): THE DRAW'S WORD (g_GBufferMode.y, GB-F1: gpu/gbuffer_material.h: the class table by the shader's group name, the flags, the gloss), as the night and
+//   LIT WEIGHT (RT2.a) and MATERIAL (RT3): THE DRAW'S WORD (g_GBufferMode.y: gpu/gbuffer_material.h: the class table by the shader's group name, the flags, the gloss), as the night and
 //   day stages take it: the shader writes what the host says, no table is kept here a second time (the unit test compares the word the host will send with the classes this stage was
 //   designed for: paint, chrome, glass, light, tyre, interior). One refinement lives in the shader: the 11 shaders of the xBumpSpec family have a constant of their own named
 //   `smoothness` (PS c104 or c105: the game's own material parameter), which replaces the word's smoothness byte (kBumpSpec). `metallic` has no plane. RT3 is written when the core carries
-//   it (kGBufferCarsPlanes below: gbuffer_rules.h kStagePlanes; RT1, RT2 and RT3 since GB-W2 is merged).
+// it (kGBufferCarsPlanes follows gbuffer_rules.h kStagePlanes and covers RT1, RT2 and RT3).
 //
 // WHAT THE STAGE EDITS (each anchor must be found the number of times said or the variant is not built: the HLSL is not the one it was written for):
 //   1. the outputs: `, out float2 oC1 : SV_Target1` (+ `oC2 : SV_Target2` float4 and `oC3 : SV_Target3` float4 as the planes say), after `out float4 oC0 : SV_Target0`
 //   2. the 48 byte block of GBufferConstants (DeclareConstants), the helper (gbuffer_common.hlsli) before main
-//   3. a captured copy where a value must outlive its register: the diffuse texel (GB-W1's capture) or the paint (one line after the game's vinyl statement: `float3 gbAlbedo = r3.xyz;`)
-//   4. for the shaders with no exported normal: the fragment's world point and its derivatives at the top of main (GB-D's text)
+// 3. Capture values that must outlive their registers: the diffuse texel (gbuffer_albedo.h) or paint (float3 gbAlbedo = r3.xyz; after the game's vinyl statement).
+// 4. For shaders without an exported normal, use the same position derivatives at the start of main as the day stage.
 //   5. the write after the game's `oC0 = applyBlendPremult(oC0);` (so after the alpha test's discard): the normal, the albedo and the lit weight, the material
 // The colour path is untouched: the test takes the insertions out again and compares with the retail text byte for byte, at 1, 2 and 3 planes.
 //
-// GB-G2 (package of perf/LIGHT-UNIFY.md 11.2: the traffic and the pedestrians): two things the game's own vertex shaders do not export and the pixel shader cannot compute, both given by a VERTEX stage row of
-// the G-buffer's vertex stage (feature kFeatureGBufferVs, TEXCOORD15, gbuffer_day.h's stage: GBufferCarVsShaders below; the renderer's pairing, Scene::GBufferKey, is by the vertex shader's own word, so no
-// renderer change):
+// Traffic and pedestrian pixel shaders need values they cannot compute from the original vertex outputs. The G-buffer vertex variant adds them through
+// TEXCOORD15 (feature kFeatureGBufferVs, gbuffer_day.h). Scene::GBufferKey pairs the variant by the vertex shader's key:
+//
 //   - the traffic car's PAINT COLOUR (xAmbientCarPaint::PSAmbientCarPaint). The pixel shader has no colour constant of the paint's: its vertex shader mixes the per car palette (siColor0 to siColor2) by the
 //     vertex colour's masks, `screen(screen(c.x * si0, c.y * si1), c.z * si2)`, then screen blends that with the vertex lighting into the interpolant TEXCOORD3 the pixel shader multiplies in, so TEXCOORD3 is
 //     the LIT colour and no interpolant is the paint. The vertex stage writes the unlit mix (the register after the statement that completes it) with w = 1; the pixel stage writes it as the albedo only where
@@ -47,8 +47,8 @@
 // car_chrome (xChrome::PS_Chrome): the car variant's edits first (ascending feature index), then these insertions on the text it leaves; its 112 byte block comes first, the G-buffer's
 // 48 bytes after it (byte 720). The two are the only car shaders another stage edits (the night's xAmbientVehicle::PSMultiLight and xPed::PSMultiLight are the night stage's).
 //
-// CHECK (nothing here has run): that the outputs bind on every back end (4 colour targets + depth, MSAA, SV_Coverage: gbuffer_rules.h kStagePlanes); the normal at four headings of the car
-// (C1: that `N.C` is the world normal on the player's car); `smoothness` as a perceptual smoothness (C5); the tyres' derivative normal (C11); the cost (C8).
+//
+//
 // ===========================================================================
 
 #include <cstddef>
@@ -65,16 +65,16 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the table, the edits or the checks of the car stage (a change also bumps gbuffer.h's kGBufferVariantVersion, the pixel stage's stamp line).
-// 1 was the GB-G0 spike's prototype, which never was in a pack. 2: the stage in the pack: the albedo of 51 + 4 + 2 shaders, the back face flip, the draw's word, the xBumpSpec smoothness.
-// 3 (GB-G2): the traffic paint's albedo from the vertex stage (kVertex), the traffic black matte's black albedo (kBlack), the pedestrian's normal from the vertex stage (kVertexOrDerivative).
+// 2 is the first pack version: albedo from 51 + 4 + 2 shaders, back-face flip, draw material word and xBumpSpec smoothness.
+// 3: the traffic paint's albedo from the vertex stage (kVertex), the traffic black matte's black albedo (kBlack), the pedestrian's normal from the vertex stage (kVertexOrDerivative).
 inline constexpr uint32_t kGBufferCarsVersion = 4;
 // The car stage's rows of the G-buffer's vertex stage (GBufferCarVsShaders). The vertex stage's definition (MakeGBufferVsVariantAll) has the version kGBufferVsVersion + this, so a bump of either rebuilds its
 // pack entries.
 inline constexpr uint32_t kGBufferCarsVsVersion = 1;
 
 // How many planes the stage declares (1: the normal, 2: + the albedo and the lit weight, 3: + the material): the core's, so that the car stage declares exactly what every pipeline
-// that carries the sidecar has (gbuffer_rules.h: a draw that carries it carries ALL the stage's planes). The night and the day stages declare RT1, RT2 and RT3 in their own text (GB-W2, which raised
-// kStagePlanes in the same commit); this stage follows by itself.
+// that carries the sidecar has (gbuffer_rules.h): every stage declares RT1, RT2 and RT3.
+//
 inline constexpr uint32_t kGBufferCarsPlanes = mcla::gpu::gbuffer::PlaneCount(mcla::gpu::gbuffer::kStagePlanes);
 
 enum class GBufferCarNormal : uint8_t {
@@ -116,7 +116,7 @@ struct GBufferCarLeftOut {
   std::string_view reason;
 };
 
-// ---- the table: 73 shaders edited (65 with an exported normal, 7 with the derivative, 1 with the vertex stage's), the census of perf/GB-G0.md -------------------------------------------------------------
+// ---- The table covers 73 shaders: 65 export a normal, 7 use derivatives and 1 takes the normal from the vertex variant ----
 extern const GBufferCarShader kGBufferCarShaders[];
 extern const size_t kGBufferCarShaderCount;
 // ---- the shaders that are left out, with the reason --------------------------------------------------------------------------------------------------------------------
@@ -163,7 +163,7 @@ std::string GBufferCarsWriteText(const GBufferCarShader& row, const GBufferCarEd
 // A stage for the family, as a VariantDef of the G-buffer's feature (tests; gbuffer.cpp puts the names into its one definition).
 VariantDef MakeGBufferCarsStageFromText(std::string_view hlsli_text, uint32_t planes = kGBufferCarsPlanes);
 
-// ---- the car stage's rows of the G-buffer's vertex stage (GB-G2) -------------------------------------------------------------------------------------------------------------
+// ---- the car stage's rows of the G-buffer's vertex stage -------------------------------------------------------------------------------------------------------------
 // One vertex shader of the game, edited the way the day families' three are (gbuffer_day.h GBufferVsShader: a pack entry of feature kFeatureGBufferVs, the spec twin, paired per draw by the renderer):
 // after a statement of the game's at the top level of main, `oTexCoord15 = float4(<value>, <w>);` (nothing in the game reads TEXCOORD15; the game's vertex shader only sets it to zero at the top).
 struct GBufferCarVsShader {

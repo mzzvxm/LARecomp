@@ -1,4 +1,4 @@
-// Check of the other cars' lamps in a ray traced reflection (car_rt_lights_rules.h, LIGHT-UNIFY LU-8): the glow law of each lamp family, the flat lamp set made of the producer's cars,
+// Check of the other cars' lamps in a ray traced reflection (car_rt_lights_rules.h, shared light sources): the glow law of each lamp family, the flat lamp set made of the producer's cars,
 // the lens's glow from the lamps that stand in its mesh's box (any placement of the car: a property test over rigid motions), the lamps a front or a rear lens ignores, the record the
 // shader reads (the driven bit, the scale) and the reference shading's glow with it, the instance list's use of the lamps (AppendOthers: a lens of a walked car and of a drawn car, a
 // car with no lamps), the light points' consumers (the ray traced scene's source does not switch the manager's off), and that hlsl/car_rt_hit_shade.hlsli, the host and the settings hold
@@ -325,7 +325,7 @@ int main(int argc, char** argv) {
     Check(Near(driven[0], 0.5 * 0.6 * crm::kEmissiveGain) && undriven[0] < 1e-6, "a driven lens glows by albedo x scale x the glow's gain at any hour; an undriven one by day not at all");
   }
 
-  // ---- RT-NEXT-DAY: a lens no lamp drives glows by the hour, and the hour needs the sun ------------------------------------------
+  // ---- a lens no lamp drives glows by the hour, and the hour needs the sun ------------------------------------------
   {
     // the rule itself
     Check(crm::GlowNight(true, true, 0.0f) == 1.0f && crm::GlowNight(true, false, 0.97f) == 1.0f, "a driven lens is multiplied by 1, with a sun or without");

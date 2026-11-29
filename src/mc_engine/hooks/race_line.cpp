@@ -1,6 +1,6 @@
 // The AI racers' driving line ("UpdateRaceLine" job, pool "[RAGE] Race Line Task"): a rate cap, native
-// versions of its two hottest functions, and a debug recorder. perf\RACE-LINE.md has the profile and the
-// reading of the code; race_line_native.h says what the functions are.
+// versions of its two hottest functions and a debug recorder.
+// See race_line_native.h for the replaced functions.
 //
 // What runs, per AI vehicle and per frame (sub_822BE670, the AI brain): when the planner's control points
 // are not all laid out yet, sub_8216C7E0 copies a job descriptor into a slot of the job ring and the pool's
@@ -17,11 +17,11 @@
 //    nothing is queued and the brain's handle stays 0 (it joins nothing, as when no job ran). The skipped
 //    frames keep the previous result: the numbers of the samples (speed profile) are up to 1 / hz old, the
 //    samples themselves are never out of step with the ring, because a layout change always runs the job.
-//    The cap is a change in what the game computes, not an exact replacement: an A/B check is in RACE-LINE.md.
+// The cap changes how often the game computes the result.
 //    The cap counts the game's own time (race_line_cap.h CapClockNs): the steady clock, but under a fixed step (a take, or the dev setting
 //    mcla_fixed_step_fps alone) the updates run times the step, so a take at any rate (fixed step, lock-step with the readback) or a fixed-step
-//    run at any wall FPS gets 30 jobs per second of game time, not of wall time. perf\scripts\chain-raceline-ai.ps1 (the AI gate) runs the
-//    races as takes for that reason.
+//    run at any wall FPS gets 30 jobs per second of game time.
+//
 // 2. Native versions (race_line_native_mask, default 3, read at start): bit 0 the backward speed pass
 //    (sub_8216CBC0), bit 1 the forward pass (sub_8216CDD0). Bit for bit the recompiled functions' results
 //    (race_line_test.cpp); they need FMA3 and plain guest RAM, and otherwise the recompiled function runs.
@@ -30,7 +30,7 @@
 //    session and says where in the log (the same safety as lzx_native's).
 // 3. Debug (race_line_stats, race_line_record): one log line per 10 s with the jobs queued, skipped and run and the
 //    time they took; and a file of job inputs (race_line_record) for race_line_test.cpp's replay.
-// 4. Twins of the path functions (race_line_twin, default 0 = recompiled; perf\RACELINE-TWIN.md): sub_8216E408 (headings, curvature and speed limits of the path's
+// 4. Twins of the path functions (race_line_twin, default 0 = recompiled): sub_8216E408 (headings, curvature and speed limits of the path's
 //    samples) and sub_8216F900 (the samples from the control points) with their callees, generated into the build directory over a local register file.
 //    If the generated header is absent, the recompiled path functions run. Unlike the native speed passes in (2), the twins leave the context exactly
 //    as the recompiled function does (every register it names, the flush state of the host's MXCSR), so nothing about the
@@ -39,7 +39,7 @@
 //
 // What the overrides of 2 leave in the registers: the natives touch no register but f1 (the backward pass's result,
 // the forward pass's argument); the volatile registers keep the caller's values instead of the function's scratch
-// values (dead after a call by the ABI; the call sites were scanned in perf\RACE-LINE.md). A skipped queue call
+// values, which the ABI treats as dead after the call. A skipped queue call
 // returns r3 = 0, the value a full ring returns.
 
 #if !defined(REXGLUE_HAS_XEO3_TARGET)
@@ -114,8 +114,8 @@ void MaybeReport() {
                       secs, q, static_cast<double>(q) / secs, s, r, r ? static_cast<double>(ns) / static_cast<double>(r) / 1e6 : 0.0, static_cast<double>(mx) / 1e6,
                       static_cast<double>(ns) / 1e6 / secs, g_checked_report[0].load(), g_checked_report[1].load(), g_declined_report.load(), g_off_report[0].load() ? "backward" : "-",
                       g_off_report[1].load() ? "forward" : "-");
-    // Per AI racer (a planner is one racer's brain): the same window's queue calls it let through (q) and skipped (s). The AI gate (perf\scripts\chain-raceline-ai.ps1) reads
-    // how many racers have a planner and how their jobs spread.
+    // Per AI racer, report how many queue calls the cap let through (q) and skipped (s).
+    //
     const std::string planners = TakePlannerSummary();
     if (!planners.empty()) LARECOMP_APP_INFO("[RaceLine] planners (window {:.1f} s, guest address queued/skipped): {}", secs, planners);
     const std::string twins = TwinSummary();
@@ -343,7 +343,7 @@ void Verdict(Pass p, const uint8_t* base, uint32_t r5, const CheckBuffers& buf, 
 
 // race_line_twin (restart): 0 the recompiled functions (the default), 1 the host twins with the first race_line_check_calls calls of each also run recompiled and
 // compared, 2 every call run both ways and compared (the game keeps the recompiled result). The twins are race_line_twin.h: the recompiled instructions over a local
-// register file; perf\RACELINE-TWIN.md says what a first run must check.
+// register file.
 #if RL_HAS_TWIN
 enum Twin : uint32_t { kE408 = 0, kF900 = 1, kTwinCount = 2 };
 const char* const kTwinNames[kTwinCount] = {"path headings and limits (sub_8216E408)", "path samples (sub_8216F900)"};

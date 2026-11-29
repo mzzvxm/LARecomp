@@ -87,7 +87,7 @@ constexpr SlotTable kMenuCamSlots = MakeSlotTable();
 //
 // ALL also takes 0x10/0x200/0x800, which are live passes unrelated to shadows; it corrupts the
 // frame and is only useful for narrowing a phase down. (These lists were rows of the normal
-// PERFORMANCE pages until SX-G5.)
+// PERFORMANCE pages.)
 constexpr const char* kShadowBitVals[]  = {"0x61E0", "0x400", "0x65E0", "0x7DF0"};
 constexpr double kGiDaylightRecovery[] = {-1.0, 0.0, 0.03125, 0.0625, 0.125};
 constexpr const char* kShadowBitNames[] = {"STOCK", "BLEND ONLY", "STOCK+BLEND", "ALL (BREAKS)"};
@@ -96,7 +96,7 @@ constexpr double kBreakFpsVals[]        = {0.0, 5.0, 10.0, 15.0, 20.0, 30.0, 60.
 constexpr double kFixedStepVals[]       = {0.0, 24.0, 30.0, 60.0, 120.0, 240.0};
 constexpr double kCaptureFpsVals[]      = {0.0, 24.0, 30.0, 60.0, 120.0};
 
-// The cheap rear view mirror (perf/MIRRORS-SURVEY.md B to E; hooks/rear_view_cheap.h): all off by default. The distances are metres, 0 is off.
+// Rear-view mirror cost controls (hooks/rear_view_cheap.h). All default off. Distances are in metres, and zero disables a distance control.
 constexpr double kRearFarVals[]            = {0.0, 100.0, 150.0, 250.0, 400.0};
 constexpr double kRearFovVals[]            = {1.0, 0.8, 0.6, 0.5, 0.4, 0.3};
 constexpr double kRearCityVals[]           = {0.0, 40.0, 60.0, 100.0, 150.0, 250.0};
@@ -121,11 +121,11 @@ constexpr const char* kHdrViewNames[] = {"OFF", "UI ONLY", "SCENE ONLY", "UI COV
 // The test lamp (2) and the lamp A/B (mcla_gpu_local_lights_ab, read at start) stay cvars of the lamp tests.
 constexpr const char* kLocalLightSourceVals[]  = {"0", "1", "4", "8", "16", "32", "60"};
 constexpr const char* kLocalLightSourceNames[] = {"NONE", "FRAME LIGHTS", "POLICE BARS", "HEAD LAMPS", "REAR LAMPS", "MOD LAMPS", "CARS + MODS"};
-// Which of the two lights the cars' headlights (mcla_gpu_headlight_pass, gpu/headlight_pass_rules.h, GB-H2): the lit shaders' own variant (FORWARD), the deferred local light pass with the
+// Which of the two lights the cars' headlights (mcla_gpu_headlight_pass, gpu/headlight_pass_rules.h): the lit shaders' own variant (FORWARD), the deferred local light pass with the
 // atlas shadows (PASS), or both added together (BOTH: the difference pictures).
 constexpr const char* kHeadlightRouteVals[]  = {"forward", "pass", "both"};
 constexpr const char* kHeadlightRouteNames[] = {"FORWARD", "PASS", "BOTH"};
-// The neon light's multiplier (mcla_gpu_neon_light_gain, gpu/local_lights_sources.h): 1 is the tuned underglow (GB-NEON-TUNE), 0 puts the neon's light out, 0.5 / 2 / 4 are the softer and stronger
+// The neon light's multiplier (mcla_gpu_neon_light_gain, gpu/local_lights_sources.h): 1 is the tuned underglow, 0 puts the neon's light out, 0.5 / 2 / 4 are the softer and stronger
 // arms of the tuning pictures. Its reach's scale (mcla_gpu_neon_light_reach): 1 is the tier's reach (5 / 5.5 / 6 m), 0.8 and 1.3 are the pictures' softer and stronger arms.
 constexpr double kNeonGainVals[]          = {0.0, 0.5, 1.0, 2.0, 4.0};
 constexpr double kNeonReachVals[]         = {0.5, 0.8, 1.0, 1.3, 1.6, 2.0};
@@ -150,7 +150,7 @@ constexpr double kHudAlphaVals[]          = {1.0, 0.75, 0.5, 0.25, 0.0};
 // that is only read at start belongs to a launch argument, not a row here (a debug row is never saved,
 // so it could not be kept for the next start).
 
-// The hub, in the order of SETTINGS-REVIEW.md 5.3. The rows are Submenu rows: each opens its page.
+// Each submenu row opens its own debug page.
 const ItemDef kDebugHubItems[] = {
     Submenu("PM_RxDbgSubFixes", "FIXES",       "RxDbgFixesMenu"),
 #if defined(LARECOMP_HAS_GPU)
@@ -167,7 +167,7 @@ const ItemDef kDebugHubItems[] = {
 };
 
 // FIXES: each fix of the recomp's game code (timing, camera, menus, input) with the switch that turns it off, to see
-// whether it caused a bug (owner's answer 2026-11-13: kept as triage switches). The rows are the cvars as they are: the
+// whether it caused a bug (kept as triage switches). The rows are the cvars as they are: the
 // page makes no new switch. A page holds at most 24 rows (pause_menu.cpp kMaxRowsPerMenu: a page over it is refused whole
 // and does not open; tools/check_menu_rows.py fails on it), so the fixes of the Plume renderer's picture are the next
 // page's (PICTURE FIXES, kDebugPictureFixesItems) and a new fix switch goes to the one it belongs to. The reset row ends this page.
@@ -306,14 +306,14 @@ const ItemDef kDebugPictureFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgSsrSparkleResolve", "mcla_gpu_ssr_sparkle_resolve", "REFLECTION SPARKLE FIX: ")),
     NativeOnly(Bool("PM_RxDbgRtaoSpatialResolve", "mcla_gpu_rtao_spatial_resolve", "RT AO SPATIAL RESOLVE: ")),
     NativeOnly(Bool("PM_RxDbgCarRtPaintResolve", "mcla_gpu_car_selfrefl_rt_resolve", "RT PAINT RESOLVE: ")),
-    // The ray traced bounce light's emitters (GI-BOUNCE-RT, perf/GI-BOUNCE.md, live): one row for each group of lights that bounce besides the world's own (the light pass's classes): ON bounces it, OFF does not: the A/B of
-    // the pictures (a neon car by a wall at night, headlights in a tunnel, tail lamps on the road behind, a police bar).
+    // Each live row controls whether that group of local lights contributes to ray-traced bounce.
+    //
     NativeOnly(Bool("PM_RxDbgGiBounceHeadlights", "mcla_gpu_gi_bounce_headlights", "RT BOUNCE HEADLIGHTS: ")),
     NativeOnly(Bool("PM_RxDbgGiBounceNeon", "mcla_gpu_gi_bounce_neon", "RT BOUNCE NEON: ")),
     NativeOnly(Bool("PM_RxDbgGiBounceRear", "mcla_gpu_gi_bounce_rear", "RT BOUNCE REAR LAMPS: ")),
     NativeOnly(Bool("PM_RxDbgGiBounceOther", "mcla_gpu_gi_bounce_other", "RT BOUNCE OTHER: ")),
     // The ray traced bounce light's probes trace the city only, so a camera inside a roofed car (the cockpit) would light the cabin's own surfaces (the driver, the dash, the wheel, the seats) with the street's
-    // irradiance as if the car had no roof; with this on (the default) their share is cut to 30%, the glass's share, while the camera is in the car (gpu/gi_cabin_rules.h, INTERIOR-CAM-FIX). Off = the field's light as
+    // irradiance as if the car had no roof; with this on (the default) their share is cut to 30%, the glass's share, while the camera is in the car (gpu/gi_cabin_rules.h). Off = the field's light as
     // it was: the A/B of the cockpit pictures. Read at each frame, so live.
     NativeOnly(Bool("PM_RxDbgGiCabin", "mcla_gpu_gi_cabin", "CABIN BOUNCE SHIELD: ")),
     NativeOnly(Dbl("PM_RxDbgGiDaylight", "mcla_gpu_rt_gi_daylight_recovery", "RT BOUNCE DAYLIGHT RECOVERY: ",
@@ -322,8 +322,8 @@ const ItemDef kDebugPictureFixesItems[] = {
 #endif
 
 // PERFORMANCE: the switches that trade frame pacing, CPU time and picture for speed, and that have no row
-// in the normal menus (SX-G5; owner's answer 3: debug for now; a switch comes back after it is
-// measured as a safe win on weak hardware). Not here: TREE IMPOSTORS and SCREEN BLUR
+// in the normal menus. TREE IMPOSTORS and SCREEN BLUR
+//
 // (perf_no_impostors, perf_no_fullscreen_blur) are read once at start, so they are launch arguments,
 // not rows. CHEAP CAR SHADOW (perf_fast_vehicle_shadows) is here since the game was found to read its
 // switch at every car shadow draw (render_phases.cpp).
@@ -364,10 +364,10 @@ const ItemDef kDebugPerformanceItems[] = {
          kShadowBitVals, kShadowBitNames, Len(kShadowBitVals)),
     // Live: the game reads the switch each time it draws a car into a shadow pass (the daylight
     // cascades), and the dev-option node is kept equal to the cvar every frame. Nothing changes at night.
-    // CHECK: the car's shadow before and after a flip in daylight (chain-live3b.ps1).
+    //
     Bool("PM_RxDbgCarShadow",  "perf_fast_vehicle_shadows", "CHEAP CAR SHADOW: "),
     // The cvar is live; the prop parse it skips runs when a district loads.
-    // CHECK: whether that parse runs again after a district change or only at start-up (render_phases.cpp).
+    //
     Bool("PM_RxDbgNoTrees",    "perf_no_trees",          "FOLIAGE: ", true, " (ON RELOAD)"),
     Dbl ("PM_RxDbgBreakFps",   "breaking_frame_rate_limit", "BREAK FPS FLOOR: ",
          kBreakFpsVals, Len(kBreakFpsVals), "%g", "", "STOCK"),
@@ -395,32 +395,32 @@ const ItemDef kDebugRenderingItems[] = {
                    kAoFadeEndVals, Len(kAoFadeEndVals), "%g")),
     NativeOnly(Str("PM_RxDbgHdrView",    "mcla_gpu_hdr_layers_view", "HDR LAYERS VIEW: ",
                    kHdrViewVals, kHdrViewNames, Len(kHdrViewVals))),
-    // The deferred local light pass (gpu/local_lights.h, GB-H1 and GB-H3): one additive draw per light from the G-buffer's planes (the planes are made only while this is on:
-    // gbuffer_rules.h AutoPlanes). OFF by default, and a DEBUG row only: there is no LOCAL LIGHTS row for players (owner, 2026-11-21: the pass is a way to light the game's lamps and the
-    // cars' lights, not a setting). Both are live; with SOURCES at NONE the pass draws nothing (the lamp A/B's lamps apart).
-    // CHECK: the SOURCES row writes its words ("0", "4", ...) into an integer cvar as the other 0/1 rows do (frame_pacing); a value that is not one of the seven (a sum a command line set, 28)
-    // shows as the first word until the row is stepped.
+    // The deferred local light pass (gpu/local_lights.h) adds one draw per light using the G-buffer planes. The planes are requested while
+    // a consumer needs them (gbuffer_rules.h AutoPlanes). The local-light pass is off by default and exposed through the debug menu. It lights the game's lamps and the
+    // cars' lights. The settings apply live. With SOURCES at NONE the pass draws nothing.
+    // The SOURCES row writes the selected value as an integer.
+    //
     NativeOnly(Bool("PM_RxDbgLocalLights", "mcla_gpu_local_lights", "LOCAL LIGHT PASS: ")),
     NativeOnly(Str("PM_RxDbgLocalSrc",   "mcla_gpu_local_lights_sources", "LIGHT PASS SOURCES: ",
                    kLocalLightSourceVals, kLocalLightSourceNames, Len(kLocalLightSourceVals))),
-    // The headlights' A/B (GB-H2, live; the forward stage is deleted only after the owner has seen the pictures): FORWARD is the game as it is, PASS takes the lit shaders' headlight variant away and
+    // The headlight route applies live. FORWARD uses the forward variant. PASS disables that variant for draws the deferred pass covers and
     // lights the same cars' headlights in the deferred pass with their shadows (it also reaches what the variant leaves out: the cars' paint, the pedestrians, the interiors; the pass runs for it
     // whatever LOCAL LIGHT PASS says and needs HEADLIGHTS on), BOTH lights twice. The words are the cvar's, written as the other word rows do.
     NativeOnly(Str("PM_RxDbgHeadlightVia", "mcla_gpu_headlight_pass", "HEADLIGHTS VIA: ",
                    kHeadlightRouteVals, kHeadlightRouteNames, Len(kHeadlightRouteVals))),
     // The headlight route PASS keeps the lit shaders' forward headlight on the draws the deferred pass does not light: the neon, the store sign and the lamp glass (the pass skips them as emissive),
     // a draw with no planes, a draw that clears them; the draws the pass does light drop it, so a pixel is lit once. Off = the route's first version: those draws get no headlight. Read at each
-    // draw, so live; no effect in the routes FORWARD and BOTH. The A/B of GB-H2-FOLLOW (headlight_pass_rules.h). (Not on the FIXES page: that one is at the 24 row cap of a native page.)
+    // draw. This applies live in PASS. FORWARD and BOTH ignore the switch.
     NativeOnly(Bool("PM_RxDbgHeadlightKeep", "mcla_gpu_headlight_pass_keep_forward", "PASS FORWARD HEADLIGHT: ")),
-    // The neon underglow's light in the pass (GB-NEON, live): its multiplier, for the pictures that set its strength by eye against the game's own underglow light. The player's row is NEON LIGHT
+    // The neon underglow's light in the pass (live): its multiplier, for the pictures that set its strength by eye against the game's own underglow light. The player's row is NEON LIGHT
     // on GRAPHICS > LIGHTING AND SHADOWS; this one is a debug lever like the cars' gain of the light pass.
     NativeOnly(Dbl("PM_RxDbgNeonGain",   "mcla_gpu_neon_light_gain", "NEON LIGHT GAIN: ",
                    kNeonGainVals, Len(kNeonGainVals), "%g")),
-    // GB-NEON-TUNE (live): the neon light's reach scale, and the A/B of the retune itself (OFF is the look before it: the game's HDR colour as the light, the plateau law, a hard cut at 6 / 7 / 8 m).
+    // (live): the neon light's reach scale, and the A/B of the retune itself (OFF is the look before it: the game's HDR colour as the light, the plateau law, a hard cut at 6 / 7 / 8 m).
     NativeOnly(Dbl("PM_RxDbgNeonReach",  "mcla_gpu_neon_light_reach", "NEON LIGHT REACH: ",
                    kNeonReachVals, Len(kNeonReachVals), "%g")),
     NativeOnly(Bool("PM_RxDbgNeonTuned", "mcla_gpu_neon_light_tuned", "NEON LIGHT TUNED: ")),
-    // The neon's contact term (GB-NEON-BLEED, live): ON shuts a neon light out of the car's own panels (the other car's vents, lip and cabin), OFF is the law's N.L alone: the A/B of the pictures.
+    // The neon's contact term (live): ON shuts a neon light out of the car's own panels (the other car's vents, lip and cabin), OFF is the law's N.L alone: the A/B of the pictures.
     NativeOnly(Bool("PM_RxDbgNeonContact", "mcla_gpu_neon_contact", "NEON CONTACT: ")),
     // The glow of street lamps (halo and star): the game's one depth test at the glow's centre (GAME), or the
     // share of 24 tests on a small disc (SOFT: it fades at an edge instead of popping). The renderer reads the
@@ -440,7 +440,7 @@ const ItemDef kDebugRenderingItems[] = {
     NativeOnly(Bool("PM_RxDbgFsrView",   "mcla_gpu_fsr_debug_view", "FSR DEBUG VIEW: ")),
     NativeOnly(Bool("PM_RxDbgPostOut",   "mcla_gpu_upscaler_post_reads_output",
                     "POST CHAIN ON UPSCALED: ")),
-    // The rear view mirror's draws (the ones into its rectangle) stay out of the main view's per-draw effects (perf/MIRRORS-SURVEY.md A, gpu/mirror_draws.h). The
+    // The rear-view mirror draws stay out of the main view's per-draw effects (gpu/mirror_draws.h). The
     // scene line of the log counts them either way ("mirror: N draws/frame").
     NativeOnly(Bool("PM_RxDbgMirClass",  "mcla_gpu_mirror_class",  "MIRROR DRAW CLASS: ")),
     NativeOnly(Bool("PM_RxDbgMarkers",   "mcla_gpu_perf_markers",  "PERF MARKERS: ")),
@@ -478,7 +478,7 @@ const ItemDef kDebugCameraItems[] = {
     NativeOnly(Bool("PM_RxDbgRtaoCabinGuide", "mcla_gpu_rtao_cabin_guide", "COCKPIT RT AO GUIDE: ")),
     NativeOnly(Bool("PM_RxDbgGiCabinRig", "mcla_gpu_gi_cabin_rig", "RT GI SHIELD COCKPIT ONLY: ")),
 #endif
-    // The cheap rear view mirror (gameplay > camera > rear view must be on): each row is one option of perf/MIRRORS-SURVEY.md and changes nothing at its first value.
+    // Each rear-view mirror option requires Gameplay > Camera > Rear View. Its first value leaves the mirror unchanged.
     // Camera: the mirror's field of view scaled down and its far plane pulled in; the city's detail radius while the mirror draws; the racers' number and model level
     // (they need CARS IN REAR VIEW); every Nth frame (a held frame shows the main view in the rectangle until the host keeps the picture). The cost chain's "cheap" tier
     // has an arm for each. The host side (MIRROR DRAW CLASS) is on the RENDERING page.

@@ -10,7 +10,7 @@
 // The headlight shadow replay's pipeline key had four bytes of tail padding and was compared and hashed as
 // bytes: a night street listed 98 759 pipelines for the background builder on one run, 543 441 on another and
 // 230 on the next, and every draw waited for a pipeline that was never the one it was looking for
-// (HEADLIGHT-FIX-2, 2026-11-20; fixed on feat/headlights 5a04fe16 with a field-wise == and hash).
+// The key compares and hashes its fields individually.
 //
 // WHAT. The two compile-time checks below, put next to every struct that is hashed or compared as bytes
 // (pipelines.h PipelineKey, textures.h TextureKey, edram.h EdramKey and FramebufferKey), so a member added the

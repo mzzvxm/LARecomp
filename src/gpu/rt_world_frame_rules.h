@@ -31,14 +31,14 @@
 //   39  x 1 in a calibration frame (the shader sets CITY_HIT_P_CALIBRATE)   y calibration windows closed so far   z reserved   w the world kind (0 none, 1 play, 2 pause, 3 garage, 4 map)
 //   40..43  the class gains, 16 floats, class c in row 40 + c / 4 component c % 4 (rt_hit_calibration.h ClassGains::Table; 1 until a window has moved one; the glowing class' range is wider)
 //   44  x the EMITTERS uploaded (uint)   y the row of gRtLamps the first one is at (uint)   z how many of them are static (the first z: the probe field reads only these)   w the groups' mask (rt_emitters_rules.h)
-//       [GI-BOUNCE-RT]: the cars' lamps and the other lights of the light pass's classes, as GpuLight rows (four a light, WORLD space) after the lamps' rows of gRtLamps; 0 emitters: no row is read
+//       [ray-traced bounce light]: the cars' lamps and the other lights of the light pass's classes, as GpuLight rows (four a light, WORLD space) after the lamps' rows of gRtLamps; 0 emitters: no row is read
 //   45..46  reserved (zero)
 //   47  x the street lamps' schedule (float 0..1: what a lamp lens glows by, kGlowLens)   y the fill lights' night factor (float 0..1: what neon, signs and lit windows glow by, kGlowNight)
-//       z the game's live lamp list's lamps that shine now (uint)   w flags (kEvidence*: the live list was read as evidence of the lamps being on or off)    [CITY-RT R7]
+//       z the game's live lamp list's lamps that shine now (uint)   w flags (kEvidence*: the live list was read as evidence of the lamps being on or off)
 // The hit frame's flags (row 0 w: kFrameShade ...) say what of the light is valid; kWorldValid says the rows were filled this frame at all. A consumer reads kWorldValid first: clear, and
 // every other number is stale or zero (the slot's buffer is cleared when it is bound and not filled that frame).
 //
-// THE LAMPS (CITY-RT-M3 G2b's table, the game's laws; src/citypack/lamp_table.h says which list holds what). The frame's lamp set is the union of
+// The world-frame lamp set combines these lists (see src/citypack/lamp_table.h):
 //   * the STATIC table's lights within the budget's radius of the camera that shine at this hour: the pack's lights.xlm fill lights (15,174) and, when the owner of the table merged a live
 //     read into it (lamp_merge.h MergeLive), the street lamps (6,298) too;
 //   * the game's LIVE per-frame list (vol_lamp_list.h: the street lamps within 300 m of the eye, with the prop pass's own fade): used as it is, and, while it is fresh, it REPLACES the table's
@@ -56,7 +56,7 @@
 //   the list's reach that shine, times their mean fade; by day, in a storm, that alone), with no lamp in it while the static table has street lamps within the list's reach (a merged table:
 //   lamp_merge.h) they are OFF (the schedule's street part is 0), and with neither (no fresh list, or no street lamp near enough to say) the hour decides. The fill lights keep the night curve of
 //   the hour (the game's ShaderGlobals.w: CHECK against a stormy day). The street part and the fill part are separate numbers in row 47: a lamp lens glows by the street lamps' schedule, neon,
-//   signs and lit windows by the fill lights' (a traffic signal always glows). CHECK: at dusk a lens glows at the FRACTION of lamps that are on, where in the game each lamp is on or off.
+//   signs and lit windows by the fill lights' schedule. Traffic signals always glow. The street schedule uses a fraction, so a lens can be dimmed at dusk.
 //   THE GRID: 64 m cells over x and z (absolute: cell = floor(x / 64)), a WINDOW of at most 16 x 16 cells around the camera that holds the budget's radius; a lamp outside it is dropped. The
 //   shader finds the lamps near a point by the cells that cover [p - r, p + r]: at most 5 cells an axis, a cell's lamps contiguous. `r` defaults to 64 m: a lamp of 20 (a fill light) reaches 44.7 m
 //   where its term is 1 per cent, a street lamp of 70 reaches 84 m, of 100 reaches 100 m: a radius of 100 takes every lamp that matters at the cost of 16 cells instead of 9.
@@ -104,7 +104,7 @@ inline constexpr uint32_t kRowWindow = 37;
 inline constexpr uint32_t kRowCounts = 38;
 inline constexpr uint32_t kRowCalibration = 39;
 inline constexpr uint32_t kRowGains = 40;  // 40..43
-inline constexpr uint32_t kRowEmitters = 44;  // GI-BOUNCE-RT: the emitters' count, row, static count, groups
+inline constexpr uint32_t kRowEmitters = 44;  // ray-traced bounce light: the emitters' count, row, static count, groups
 inline constexpr uint32_t kRowSchedule = 47;  // R7: the street lamps' and the fill lights' schedules, the live evidence
 inline constexpr uint32_t kTotalRows = 48;
 inline constexpr uint32_t kRowBytes = 16;
@@ -139,7 +139,7 @@ inline constexpr float kMaxLookupCells = 2.0f;                      // the radiu
 inline constexpr uint32_t kCellRowsMax = kMaxWindowCells / 2;       // two cells a row
 inline constexpr uint32_t kLampRowsEach = 3;
 inline constexpr uint32_t kMaxLampsHard = 2048;                     // the buffer's room (the budgets stay below)
-inline constexpr uint32_t kEmitterRows = 4;                         // GI-BOUNCE-RT: a GpuLight (rt_emitters_rules.h kRowsEach)
+inline constexpr uint32_t kEmitterRows = 4;                         // ray-traced bounce light: a GpuLight (rt_emitters_rules.h kRowsEach)
 inline constexpr uint32_t kMaxEmitters = 32;                        // ... and the most of them (rt_emitters_rules.h kMaxEmitters; a test holds them equal)
 
 // the calibration's cadence: one frame in this many is a stats frame (rt_hit_calibration.h: the counters are atomics)
@@ -180,7 +180,7 @@ struct Schedule {
   float hour_street = 0.0f;  // the street part as the hour (or the hint) gave it, before the evidence
 };
 
-// What the game's live lamp list says about the street lamps (CITY-RT R7). The list is made by the prop pass, with the live on hours and the lamps' fade, so it knows the weather's effect on them.
+// What the game's live lamp list says about the street lamps. The list is made by the prop pass, with the live on hours and the lamps' fade, so it knows the weather's effect on them.
 inline constexpr uint32_t kEvidenceOn = 1;   // a fresh list had lamps that shine: the street lamps are on
 inline constexpr uint32_t kEvidenceOff = 2;  // a fresh list had none while the table has street lamps in its reach: they are off
 inline constexpr uint32_t kEvidenceMinTableStreets = 3;  // street lamps the table must have within the list's reach before an empty list says "off" (a list is empty where no lamp is near)
@@ -359,7 +359,7 @@ struct LampFrame {
   LampStats stats;
   std::vector<uint32_t> words;  // 4 per row
   std::vector<ProbeLamp> probe_lamps;  // selected lamps in world space for GI invalidation
-  // GI-BOUNCE-RT: the emitters appended after the lamps' rows (AppendEmitters): how many, the row the first is at, how many of them are static
+  // ray-traced bounce light: the emitters appended after the lamps' rows (AppendEmitters): how many, the row the first is at, how many of them are static
   uint32_t emitter_count = 0;
   uint32_t emitter_row_base = 0;
   uint32_t emitter_static = 0;
@@ -605,7 +605,7 @@ struct WorldInput {
   Schedule schedule;
   uint32_t live_shining = 0;                  // the game's live list's lamps that shine (LiveEvidence::shining)
   const LampFrame* lamps = nullptr;           // null: no lamp window (kWorldLamps clear)
-  // GI-BOUNCE-RT: the emitters (row 44); independent of the lamp window (a car's headlights shine by day, in a frame with no lamp)
+  // ray-traced bounce light: the emitters (row 44); independent of the lamp window (a car's headlights shine by day, in a frame with no lamp)
   uint32_t emitter_count = 0, emitter_row_base = 0, emitter_static = 0, emitter_groups = 0;
   float gains[kClasses] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 };
@@ -855,7 +855,7 @@ inline void LampRows(const uint32_t* lamp_words, uint32_t i, uint32_t rows[3][4]
   std::memcpy(rows, lamp_words + size_t(base + kLampRowsEach * i) * 4u, sizeof(uint32_t) * 12);
 }
 
-// The lamp light at a hit through the world frame's grid (CITY-RT R7; the twin of hlsl/city_hit_shade.hlsli CityHitLamps with CITY_HIT_LAMP_GRID): the lamps of the lookup around the VIEW space point
+// The lamp light at a hit through the world frame's grid (the twin of hlsl/city_hit_shade.hlsli CityHitLamps with CITY_HIT_LAMP_GRID): the lamps of the lookup around the VIEW space point
 // `position` (the world rows' lookup radius, kLampLookup where they give none) in the cursor's order as the library's lamps, the first kLampMax of them that reach the point examined (the walk passes at most
 // kLampWalkMax lamps), their light summed and capped in luminance;
 // with `shadow` one lamp is chosen by `noise` and `blocked` is its shadow ray (city_hit_shade::LampPickCapped).

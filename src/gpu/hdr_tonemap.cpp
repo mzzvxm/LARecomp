@@ -291,7 +291,7 @@ HdrToneMap::Action HdrToneMap::ClassifyToneMap(const DrawFacts& f) {
 
 void HdrToneMap::NoteAfter(const DrawFacts& f, bool reproducible) {
   // What the game draws between the tone map and the marker: one line per kind of pixel shader and
-  // blend, the first 16 (the census HDR-PLAN.md asks for, with what is done about each).
+  // blend. Log the first 16 draws and the selected action for each.
   const PipelineKey& key = *f.key;
   const uint64_t id = (f.ps ? f.ps->key : 0) ^ (uint64_t(key.blend[0]) * 0x9E3779B97F4A7C15ull) ^
                       uint64_t(reproducible);

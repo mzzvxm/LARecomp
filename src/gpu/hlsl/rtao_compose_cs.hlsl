@@ -117,7 +117,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   // A safe, judged receiver can still miss a blocker absent from the packed city
   // or beyond the short ray. In world mode keep raster contact on world receivers.
-  // CHECK: compare the tunnel's deck and support, and open-road silhouettes on both APIs.
+  //
   float term = RtAoCoverage(rt, coverage, screen, RtAoBlendScreen(g_push.flags, vehicle));
   if (g_push.view == 2u) {
     term = open;

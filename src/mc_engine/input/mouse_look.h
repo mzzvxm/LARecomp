@@ -1,6 +1,6 @@
 #pragma once
 //
-// Mouse look, the runtime half (KBM-DESIGN.md phase P5, INPUT-EVENTS-AUDIT.md item 7). The pure rules are in mouse_look_core.h (the gate, the delta sum, the look
+// Mouse look runtime. The pure rules are in mouse_look_core.h (the gate, the delta sum, the look
 // angles, the steering ramp) and are unit-tested; this file is the window side: relative mouse mode, the listener that sums the raw motion, and the facts the gate
 // is given.
 //

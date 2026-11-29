@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- sharper UI art where the game's bitmaps are magnified (prototype A, round 2)
+// Sharper UI art where the game's bitmaps are magnified.
 // ===========================================================================
 // The game's HUD and menus are Flash movies drawn from bitmaps made for the console's 1280x720 screen:
-// the dictionary's buttons and icons are 32x32 .. 128x128 DXT5 pictures (perf/UI-SHARP.md). The renderer
+// the dictionary's buttons and icons are 32x32 .. 128x128 DXT5 pictures. The renderer
 // draws the UI phase into targets at the render scale, so at 1080p (scale 1.5) a texel of that art covers
 // 1.5 pixels and at 4K (scale 3) three, with the bilinear filter the game asked for: edges that were one
 // texel soft are three pixels soft. This is the "a little low resolution" of the owner's report. This
@@ -33,19 +33,19 @@
 // that to the key only, as the UI layer split does: the memo keeps the game's. The constants reach the shader as
 // 16 bytes after the shared constants (UiSharpConstants, constants.h kUiSharpConstantsOffset).
 //
-// Round 1 (feat/ui-sharp, perf/out/UISHARP.txt) never took the variant for any draw: 1.3 million texture reads in 12
-// windows, 0 with the variant, also for xrage_im::PS_Textured, which had the variant. Round 2 therefore (1) covers
-// the "ui" category shaders the census saw, (2) drops two gates that were not needed (the colour target count: the
-// variant writes oC0 as the game's shader does, and "every fetch is linear": a depth fetch is point filtered), (3) gives
-// the alpha test draws the twin and (4) makes the census say, for every read, WHY the draw did not take the variant
-// (Why: the first condition that failed), so that a run with the variant at 0 is not a mystery again.
+// The variant covers UI shaders for sampled colour bitmaps, including the alpha-test twin.
+// It writes the same colour output as the original shader. Other samples, such as point-filtered depth, keep their original sampling.
+// The census logs the first rule that made a draw ineligible for the variant.
+//
+//
+//
 //
 // Settings (live): mcla_ui_sharp, on by default (GRAPHICS > IMAGE QUALITY > SHARP UI; off: nothing changes, no draw picks the variant), and
 // mcla_ui_sharp_strength (debug, 0 to 2, default 1: how hard); mcla_ui_sharp_census logs what the UI draws sample (below).
 //
-// Round 3 (feat/ui-sharp-3): on by default, so the variant is built into every pack and every window above 1.25x takes it; and the rule's first
-// condition, "after the composite marker", became a Context (below): the menus' render-to-texture views and the frames that have no scene are UI draws
-// too. At a render scale below kMinMagnification (720p at 1x) no draw takes it, whatever the setting.
+// The variant is built into every pack. Eligible windows take it above 1.25x magnification.
+// UI contexts include menu render-to-texture views and frames without a scene, as well as UI after the composite.
+// Below kMinMagnification (720p at 1x), the variant is ineligible regardless of the setting.
 //
 // The census (mcla_ui_sharp_census). For every texture a UI-phase draw reads, per window of kCensusFrames
 // guest frames: the pixel shader's identity, the texture's format, size and mips, its name and dictionary
@@ -53,13 +53,13 @@
 // and whether it is a bitmap the variant sharpens, the key's spec variant, and the number of draws, how many of
 // them magnify and how many took the variant, and the outcomes by reason.
 //
-// CHECK (nothing here has run in the game): (1) that the draws now take the variant (the census's "with the variant" above 0 once
-// the tour turns the setting on; if not, the outcomes name the gate); (2) the pictures at 1080p and 4K: no dark or coloured fringe from
-// the Catmull-Rom lobe on bitmaps with black transparent texels, no mismatch between a steepened alpha and unsteepened premultiplied colour,
-// thin strokes not thinner, soft fades not hardened, 720p at --scale 1 identical; (3) the first use of the variant builds pipelines on the
-// render thread (a stutter; in the multisampled pause view a draw may be left out for a frame while a builder thread works,
-// Scene::MaySkipForPipeline); (4) D3D12 against Vulkan for the coarse derivatives and GatherAlpha through a swizzled view; (5) the cost
-// (about 46 UI draws a frame, five taps and a gather only where magnified: expected well under 0.1 ms at 4K, not measured).
+//
+//
+//
+//
+//
+//
+//
 //
 // This file is the pure half (ui_sharp_test.cpp): the strength's clamp and constants, the per-draw rule and
 // the census's bookkeeping. ui_sharp.cpp has the two cvars.

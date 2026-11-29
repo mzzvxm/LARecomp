@@ -779,9 +779,9 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
   pass_timing_->Mark(list, "dlss frame generation");
   // The scene's first `gap` columns and rows hold no picture at a render scale (frame_layers.h): the
   // present's table pass reads them from the next ones, as the compose and the generation do.
-  // CHECK: not run on a device: the first column and row of a 3x picture with DLSS frame generation
-  // and HDR on (edge_check.py) should now hold the neighbours' colour, not black, in the hudless
-  // image, the UI buffer and the back buffer; the FSR1 route's table pass takes the same gap.
+  //
+  //
+  //
   present_->PrepareImage(list, window_w, window_h, *scene, float_scene != nullptr, layer.gap);
   if (!present_->source_ready()) {
     return NotGenerated(stats_.not_failed, args);

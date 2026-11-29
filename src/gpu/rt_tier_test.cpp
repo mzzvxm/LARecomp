@@ -390,7 +390,7 @@ void CheckDetection() {
   }
 }
 
-// The owner's example (2026-11-21): an RTX 3060 and an RTX 5080 are both High, and `auto` must differ between them.
+// The RTX 3060 and RTX 5080 have different ray-tracing tiers. The test checks the same legacy Auto defaults for both in the High class.
 void CheckOwnerExample() {
   const RtVerdict r3060 = ClassifyRt(Facts(kVendorNvidia, "NVIDIA GeForce RTX 3060", 0x2487));
   const RtVerdict r5080 = ClassifyRt(Facts(kVendorNvidia, "NVIDIA GeForce RTX 5080", 0x2C02));
@@ -610,7 +610,7 @@ const CellRow kCells[] = {
     {RtEffect::kCarRtAo, "mcla_gpu_ao_rt", "off", "off", "off"},
     // The city's sun shadows: high where the card traces (a weak card with the Mid budget).
     {RtEffect::kRtShadows, "mcla_gpu_rt_shadows", "off", "off", "off"},
-    // The city in the reflections: strong cards only (CITY-RT M2 R1: the look is a strong card's; a weak card runs it by hand).
+    // The city in the reflections: strong cards only (the look is a strong card's; a weak card runs it by hand).
     {RtEffect::kRtReflections, "mcla_gpu_rt_reflections", "off", "off", "off"},
     // The probe field's bounce light: strong cards only.
     {RtEffect::kRtGi, "mcla_gpu_rt_gi", "off", "off", "off"},
@@ -687,7 +687,7 @@ void CheckLauncher() {
     const std::string text(LauncherText(t));
     Check(!text.empty() && text.back() == '.', std::string("launcher sentence ends with a full stop: ") + T(t));
     sentences.insert(text);
-    // Nothing in the graphics settings is called Low (owner, 2026-11-14), and a sentence names no setting's cvar.
+    // Nothing in the graphics settings is called Low, and a sentence names no setting's cvar.
     Check(text.find("Low") == std::string::npos && text.find(" low ") == std::string::npos && text.find("mcla_") == std::string::npos,
           std::string("launcher sentence has no setting name: ") + T(t));
   }

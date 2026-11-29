@@ -1,5 +1,5 @@
 // Check of the two shader input readers (rpf_shaders, image_scan) against files
-// that were produced another way, for the main session and for CI on a machine
+// that were produced another way, including CI on a machine
 // that has the game. Not part of the game's own start-up.
 //
 // Reference folders (this PC):

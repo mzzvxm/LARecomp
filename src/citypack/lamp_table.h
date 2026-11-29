@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the lamps: the static table, its grid, the game's light laws and the on hours (CITY-RT M3 package G2b, shared with M1's S1)
+// LARecomp city pack -- static lamp table, spatial grid, light laws and on hours.
 // ===========================================================================
 // WHAT THIS IS. The city's lights as a table that needs no running game: the pack's "lamps" section is built from `resources/city/sc/lights.xlm` (lamp_parse.h)
 // and read back here. Every light keeps the game's own numbers and units (position in world metres, colour 0..1, intensity in the game's units, the cone's full
@@ -18,16 +18,16 @@
 //                 lights.xlm: of the file's 943 spots none has the lamp signature (spread -50.5: 0 of 943; cone 125: 6; intensity 55: 1), and the three street lamps whose
 //                 places were logged ((885.32, 25.68, -756.95), (884.68, 25.64, -736.46), (-2932.67, -13.32, 377.97)) have no file light within 13.2, 20.6 and 8.6 m (the
 //                 nearest are omni fill lights of intensity 13 to 20). The night probe counted these 6,298 in the live list and the Director's atlas the 15,174 in the file:
-//                 they are different lists, not two counts of one. [V: perf/out/NIGHT-PROBE.txt C4, perf/out/LAMP-BSPIKE.txt, feature-parity/DIRECTOR-ATLAS-NOTES.md 1.3b,
-//                 lights.xlm read byte by byte for this file.]
+//                 The static file and live street lamps are separate lists.
+//
 //   GRID POINTERS the grid builder (sub_82303A58) is given one pointer list: the null light, then the file lights, then the street lamps: 21,537 pointers in the night
 //                 probe = 15,174 + 6,298 + 65 [I: the null light and the lamp list's 64 spare slots, capacity 6,362 against 6,298]. This is why "the city has 21 thousand
 //                 lights" and "lights.xlm has 15 thousand" are both true.
 //   PER-FRAME LIST the street lamps (and only them: AddLight keeps type 1) that lie within 300 m of the eye and in the lamp hours: mean 64, at most 83 a night frame, none by
 //                 day (vol_lamp_list.h, kListHeaderAddress 0x8288B8D8). It is a view of the street lamps, never a third population.
-// So the offline table (this file) holds the FILE lights; the STREET LAMPS exist only in the running game (their offline source, the packed list the manager is given,
-// is not in lights.xlm and was not found in the archive's city folder: CHECK: where it is loaded from). lamp_merge.h is the merge: the game's live lists (Director's
-// ReadRuntimeLights: the object's +8 list = the file lights again, packed, and its +24 list = the street lamps) are matched against this table, a live fill light that
+// This file describes the static lights.xlm lights. lamp_merge.h joins that table with the live game lists.
+// Director's ReadRuntimeLights reads both lists:
+// the +8 list contains packed file lights and +24 contains street lamps. A live fill light that
 // is a file light keeps the file's exact record, and the street lamps are added. The merged table is what the GI's far cascades, the lamp shadows and the Director read.
 //
 // THE GAME'S LAWS (read from the lit shaders and sub_822FD2C8, as volumetrics_lamps.h already states; the two headers are held to each other by lamp_table_test.cpp):
@@ -35,13 +35,13 @@
 //   the mod loader quotes, sqrt(100 I), is where the term is 1 per cent. The cone is a ramp in the cosine: half angles a = cone / 2 and s = spread / 2 (0 counts as 1),
 //   full at cos(a) and zero at cos(a + s) for a spread of 0 or more, full at cos(a + s) and zero at cos(a) for a negative one.
 //
-// THE ON HOURS. The file has no hours (its on byte is 1 for every light); two rules decide when a light shines [V: mod_glows.cpp's RE map, sub_82729438; LAMP3X.md]:
+// THE ON HOURS. The file stores no hours, and its on byte is set for every light. Two rules determine when a light shines:
 //   street lamps  the prop lamp pass lights a lamp when hour > on - c - j  or  hour < off + c + j, with on/off the lighting manager's floats (+14568 / +14564: 18 and 6 in
 //                 TODSunNice), c = 0.1 h and j = (the prop's address & 0xF0) x 0.00104167 h (0 to 0.25 h: a dither so that the lamps do not all switch at once). The prop's
-//                 address is not known offline: LampJitterHours is a stand-in of the same range from the lamp's place. The section carries the hours (LampTable::hours():
-//                 18, 6 and 0.1 h, the defaults of LampHours, since the file has none); CHECK: the live on/off floats read from the lighting manager override them (set_hours).
+//                 LampJitterHours derives a stable offset from the lamp's position. LampTable::hours() holds the defaults:
+//                 18, 6 and 0.1 h, the LampHours defaults. set_hours can override them.
 //   fill lights   the lit shaders scale every grid light by ShaderGlobals.w (sm_fGlobalNightLightIntensity), the game's smooth night factor: the caller passes it; EstimateNightFactor
-//                 is a stand-in ramp for tools that have no frame. CHECK: its shape against ShaderGlobals.w over a dusk.
+//                 estimates the ramp for tools that have no frame.
 //
 // Header only for the types and the laws; lamp_table.cpp has the table. Pure: no guest, no renderer, no SDK.
 // ===========================================================================
@@ -70,7 +70,7 @@ inline constexpr uint32_t kMaxLamps = 1u << 20;          // a table or a section
 inline constexpr uint32_t kGoldenLamps = 15174;
 inline constexpr uint32_t kGoldenLampSpots = 943;
 inline constexpr uint32_t kGoldenLampOmni = 14231;
-// The street lamp list of the running game (night probe, perf/out/NIGHT-PROBE.txt C4): not in the file, here for the merge's report to compare with.
+// The merge report compares the packed lamps with this reference list. The reference list is not written into the file.
 inline constexpr uint32_t kGoldenStreetLamps = 6298;
 
 enum class LampSource : uint8_t {

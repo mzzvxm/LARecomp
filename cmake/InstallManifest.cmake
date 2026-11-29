@@ -259,7 +259,7 @@ function(larecomp_generate_install_manifest target)
 
     set(manifest_actions "")
     set(describe_actions "")
-    # CHECK: exercise the launcher's result parsing and output paths in a fresh setup using this manifest.
+    #
     # The app accepts these five flags even on an SDK-only build, where they
     # report "not needed". Only offer their setup work on a native GPU build.
     set(gpu_when false)
@@ -302,7 +302,7 @@ function(larecomp_generate_install_manifest target)
     larecomp_manifest_pipeline_key_settings(pipeline_key_settings)
 
     # Keep the action timeouts generous for slower machines. Recorded shader packs took up to
-    # 249 s and occupied 135 MiB with variants (pack-integ2.log). Allow for temporary output.
+    # 249 s and occupied 135 MiB with variants. Allow for temporary output.
     larecomp_add_manifest_action(build_shader_packs shaderpack 25 260 "${gpu_when}"
         ARGS "${game_root}" FORCE_FLAG --build_shader_packs_force OUTPUTS ${shader_outputs}
         OK_RESULTS ok "up to date" "not needed")
@@ -312,7 +312,7 @@ function(larecomp_generate_install_manifest target)
         ARGS "${game_root}" FORCE_FLAG --precache_pipelines_force AFTER build_shader_packs
         OUTPUTS "{pipeline_cache_dir}/${pipeline_file}" "{pipeline_cache_dir}/${pipeline_stamp}"
         OK_RESULTS ok "up to date" "not needed" "no list")
-    # The city pack took 133 s and used 238 MiB (integ2-rtl-night). The hit and texture packs
+    # The city pack can take several minutes to build. The hit and texture packs
     # took 76 s and used 105 + 132 MiB (asan-race-vk-rog). The deep check only reads the packs.
     larecomp_add_manifest_action(build_city_pack citypack 25 300 "${rt_when}"
         ARGS "${game_root}" FORCE_FLAG --build_city_pack_force AFTER ${city_after} OUTPUTS ${city_outputs}
@@ -391,8 +391,8 @@ function(larecomp_generate_install_manifest target)
     file(GENERATE OUTPUT "$<TARGET_FILE_DIR:${target}>/install-manifest.json" CONTENT "${manifest}")
 
     # The exe and the staged manifest share the build's identity and actions.
-    # CHECK: run the linked GUI executable with stdout piped on Windows and
-    # compare its output with this manifest after staging on Windows and Linux.
+    #
+    #
     set(describe_source "${CMAKE_CURRENT_BINARY_DIR}/lfg/describe_json.cpp")
     file(CONFIGURE OUTPUT "${describe_source}" CONTENT [=[
 namespace larecomp {

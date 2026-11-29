@@ -2,8 +2,8 @@
 // ===========================================================================
 // MCLA GPU renderer -- car headlights as lights: the rules that need no renderer
 // ===========================================================================
-// perf/LOCAL-SHADOWS-SURVEY.md finding 1 and section 5.1 (option P0): in the original game a car's headlights light nothing (a glow, a corona
-// and an emissive lens). The renderer adds them as real spot lights to the lit shaders (the PSMultiLight family and the traffic body,
+// In the original game, a car's headlights show a glow, a corona
+// and an emissive lens. The renderer adds spotlights to the lit shaders (the PSMultiLight family and the traffic body,
 // shaderpack/variants/headlight.h). This header holds what needs no renderer, as pure functions on plain numbers, so that
 // headlight_rig_test.cpp builds on its own:
 //
@@ -19,10 +19,10 @@
 //
 // Matrices are row vectors as in car_dump_rules.h (world = (p, 1) * M): the car entity's world matrix has the rows right, up, BACK and
 // position (mc_engine/cinematic/car_registry.h): the car's forward is minus the third row. A car's DRAW does not carry that matrix in gWorld, though:
-// gWorld (c0-c3) is the car's root translation only (rotation = the identity) and the car's turn is in the bone palette (gCarMtxBuffer, c64 and up;
-// perf/CAR-RT-SPIKE.md: "the palette is world space minus the root translation"; the traffic cars' heading is in bone 0, 2026-11-19): a pose is made from a lens draw's BONE (PoseFromBone), its model space being the entity's
-// (+z = the car's back). Reading gWorld's rows made every car face -z, whatever way it was driving (the headlights run of 2026-11-20, the light landed
-// behind the player's car). This header includes nothing of the renderer.
+// gWorld (c0-c3) supplies only root translation. The bone palette (gCarMtxBuffer, c64 and up) supplies rotation.
+// The palette is world space minus the root translation. PoseFromBone uses the lens draw's bone, with the entity's model-space axes
+// (+z is the car's back). Reading only gWorld's rows would make every car face -z, regardless of its driving direction.
+// This header has no renderer dependency.
 // ===========================================================================
 
 #include <algorithm>
@@ -60,7 +60,7 @@ inline constexpr size_t kMaxLights = 4;
 // the grid lamps saturate at 1 inside their reach, and the night's ambient is about 0.1: a road under a street lamp shows about 60 to 80 of 255 where the
 // ambient alone shows 20 to 25, a ratio of 8 to 9 in light).
 //
-// CALIBRATION (2026-11-20, HEADLIGHT-FIX-2). The first look (peak 2.4, half distance 9 m) was a street lamp's level at 5 m and almost nothing beyond 15 m:
+// CALIBRATION. The first look (peak 2.4, half distance 9 m) was a street lamp's level at 5 m and almost nothing beyond 15 m:
 // on a flat road (lamp 0.75 m up, the axis 2 degrees down, the road's surface term 0.47 to 0.53) its term was 0.96 at 5 m, 0.50 at 10 m, 0.28 at 15 m, 0.16 at
 // 20 m, 0.06 at 30 m: below the ambient from 25 m on, so the beam was lost in the picture (2.8 % of a chase picture's pixels changed). An inverse square
 // fall-off is too steep for a game's fixed exposure with a road lit at a grazing angle; a real low beam is aimed so that the road keeps its light out to
@@ -213,10 +213,10 @@ inline float ShadowTap(float stored, float receiver_depth, float bias) { return 
 
 // THE FIRST VERSION'S SOFT LOOKUP, kept for the tests that hold the new one to it (light_shadow_filter_test.cpp runs both on the same scenes): the shader's HeadlightShadow is now
 // light_shadow_filter.h ViewLit (four gathers of the 4 x 4 footprint at the receiver's plane, a contact hardening kernel, a fade at the tile's border), because this box with its four
-// tap shortcut lost every shadow thinner than 3 texels (a post, a bollard, a sign: HL-SHADOW-QUALITY, 2026-11-21).
+// tap shortcut could miss shadows thinner than three texels, such as posts, bollards and signs.
 // (The shader's HeadlightShadow was this, src/shaderpack/variants/headlight.cpp kHlShadowKernel was this number.) The first version compared FOUR taps half a
-// texel from the receiver's place, each tap one texel of a point sampled map: five levels, and every edge of a shadow a staircase of texels, hard and grainy (the owner's
-// "hard-edged stripes", 2026-11-20). Now the answer is the share of a box `kShadowKernel` texels square, centred on the receiver's place in the map, whose texels are
+// texel from the receiver's place, each tap one texel of a point sampled map: five levels, with hard, grainy stair steps at shadow edges.
+// The current lookup takes the lit share of a box kShadowKernel texels square, centred on the receiver's place in the map. Each texel is
 // lit, each texel counted by the part of it the box covers (a texel the box covers by a third counts a third): the share changes smoothly as the receiver moves, and
 // a straight edge goes from shadow to light over `kShadowKernel` texels (about 15 cm at 27 m from the lamps with a 1024 tile, twice that on the 512 tile of `high`).
 // A box this wide covers 4 x 4 texels, 16 fetches; the four outer ones go first and when they agree (all lit or all dark: a point well inside a shadow or a lit
@@ -808,7 +808,7 @@ inline std::vector<PointLamp> LampsFromPoints(const std::vector<GuestPoint>& poi
 // ---------------------------------------------------------------------------
 // the tracker: keys, the pick of at most four, hysteresis, fades, one frame ahead
 // ---------------------------------------------------------------------------
-// LU-3: the pick (the score, the hysteresis, the fades and the coast's weight) is light_pick.h's: in the unified mode (the default, mcla_gpu_light_pick) EndFrame matches the cars to
+// The pick (the score, the hysteresis, the fades and the coast's weight) is light_pick.h's: in the unified mode (the default, mcla_gpu_light_pick) EndFrame matches the cars to
 // tracks, moves the unseen ones on and says who left through the edge (what only a source knows), hands the tracks to the picker as entries and writes its answer back; the fades and
 // ages are in scene-clock seconds. The legacy mode runs the code that was here (frame counts) unchanged: the A/B, and the reference light_pick_test.cpp replays the unified pick against.
 
@@ -850,7 +850,7 @@ struct TrackerTuning {
   float fade_in = 0.12f;            // a frame's fade step up
   float fade_out = 0.12f;           // ... and down
 
-  // HL-EDGE-FADE (owner 2026-11-20: traffic cars' headlights turn off near the frame's edge). With a view (EndFrame's third argument) a car is worth what its BEAM adds to
+  // headlight fade at the frame edge (traffic cars' headlights turn off near the frame's edge). With a view (EndFrame's third argument) a car is worth what its BEAM adds to
   // the picture, not where its lamp is, and a car the game stops drawing because it left the frame keeps its light while the beam is in the view.
   double beam_range = kRange;                  // m: the beam the reach is made for (the rig's setting)
   double beam_outer_degrees = kOuterDegrees;   // ... and its half angle

@@ -1,5 +1,5 @@
 // Check of the render thread's sync build lines (sync_build_log.h): the rate limit, the counts and the
-// wording that perf/scripts/stall_check.py reads. A program of its own: it needs no renderer, no ReXGlue
+// message formats. The test runs without the renderer or ReXGlue
 // and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_sync_build_log_test     (src/gpu/CMakeLists.txt)
@@ -170,7 +170,7 @@ void TestStencilWrites() {
   Check(StencilWrites(1u | (keep << 5) | (keep << 9) | (3u << 13), masks_word(0x01, keep)), "the front face's depth fail operation counts, whatever bits of the mask");
 }
 
-// The lines are read by perf/scripts/stall_check.py: the same patterns, copied (keep them in step with SYNC_BUILD, SYNC_WAIT and SYNC_SESSION there).
+// These regular expressions check the format of the sync-build, wait and session log messages.
 void TestStallCheckPatterns() {
   const std::regex build(R"(\[pipeline\] sync build #(\d+): guest frame (\d+), ([0-9.]+) ms, (\w+), vs ([0-9A-Fa-f]+)/([0-9A-Fa-f]+) ps ([0-9A-Fa-f]+)/([0-9A-Fa-f]+), )"
                          R"((\d+) colour target\(s\), (\d+)x, (stencil|no stencil), background build (allowed|refused))");

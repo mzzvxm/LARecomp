@@ -471,12 +471,12 @@ thread_local uint32_t t_open_piece = 0;
 // with a prompt bar, PROMPTMOVIE's `allprompts` is the one drawn straight onto the screen; PAUSEMOVIE's is
 // inside the pause menu's card, NAVSYSMOVIE's and POPUPMOVIE's belong to their own panels). It sits at the
 // screen's right edge on a wide picture (the bottom edge on a tall one), as far from it as on a 16:9 screen,
-// whatever hud_width is (the owner, 2026-11-12: centred, it looked out of place under the wide title view). Only until the game is
+// whatever hud_width is (centred, it looked out of place under the wide title view). Only until the game is
 // entered (NoteGameEntered: the player's control map is first built, after the title and the sign-in steps;
 // the driving HUD's movie is no sign of it, it is drawn hidden from the first title frame): later prompts of
 // the same movie belong to screens whose menus stay in the middle.
-// CHECK: that nothing but the prompt bar is drawn by PROMPTMOVIE before the game is entered (the sign-in and
-// profile steps included), and that after quitting to the title the bar staying in the middle is acceptable.
+//
+//
 
 std::atomic<bool> g_game_entered{false};
 std::atomic<bool> g_title_prompt_logged{false};

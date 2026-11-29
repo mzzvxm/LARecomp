@@ -19,7 +19,7 @@
 // six bits while the car is drawn. The occlusion's main pass uses the bit to keep a car's reach on the
 // road short (ao_main_ps.hlsl).
 //
-// With the G-buffer's normals on (slots2.w not 0; GB-E, ao_normal_ps.hlsl, ao_gbuffer_normal.hlsli) the two bits above the mark also say which of the block's four samples a
+// With the G-buffer's normals on (slots2.w not 0, ao_normal_ps.hlsl, ao_gbuffer_normal.hlsli) the two bits above the mark also say which of the block's four samples a
 // half size pixel stands for (0 top left, 1 top right, 2 bottom left, 3 bottom right: the sample whose depth and stencil the pixel took, the one nearest the block's mean),
 // so that the normal pass takes the G-buffer's texel of the same surface. Seven units in the last place of the depth at the most; with slots2.w 0 the depth is what it was.
 
@@ -123,7 +123,7 @@ float AoDepthTexel(float2 position_xy) {
   return asfloat(CabinMarkDepth(asuint(marked), g_push.slots.w, id));
 }
 
-// AO_HIZ0 (SS-3, screen_shared.h): the same pass also writes the Hi-Z's level 0 into a second target (SV_Target1, R32_FLOAT, the same size): the texel it writes with the marks off
+// AO_HIZ0 (screen_shared.h): the same pass also writes the Hi-Z's level 0 into a second target (SV_Target1, R32_FLOAT, the same size): the texel it writes with the marks off
 // (screen_hiz.hlsli ScreenHizStrip), which is what the Hi-Z's own level 0 pass made of this image. The first target is exactly what it was: the same function.
 #if AO_HIZ0
 struct DepthHizOut {

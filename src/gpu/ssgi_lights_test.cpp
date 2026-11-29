@@ -1,11 +1,11 @@
-// Check of the bounce light's lights' share (ssgi_lights.h, GI-BOUNCE-SS, perf/GI-BOUNCE.md): the C++ twin of the colour chain's reprojection of the last frame's light (hlsl/ao_color_ps.hlsl LightsHistory) and of
+// Check of the bounce light's lights' share (ssgi_lights.h): the C++ twin of the colour chain's reprojection of the last frame's light (hlsl/ao_color_ps.hlsl LightsHistory) and of
 // its energy rule (SsgiCarryLights), on synthetic scenes (a wall, the ground) the camera moves through; the rejection of a car, a disocclusion and what leaves the picture; the history's validity; the push block;
 // and, given the src/gpu folder, the text of the shaders, ao.cpp, scene.cpp, the owner's files and the settings. A program of its own: no renderer, no ReXGlue, no GPU; exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_ssgi_lights_test        (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_ssgi_lights_test [<src/gpu dir>]
 //
-// perf/scripts/gi_bounce_ss_mutations.py changes one statement of the header or the shader at a time and checks that this test notices.
+//
 
 #include <algorithm>
 #include <cmath>
@@ -366,7 +366,7 @@ void CheckCarry() {
 }
 
 // ---------------------------------------------------------------------------
-// the lights' own cap floor (GI-BOUNCE-SS-2): the night's room for the lights, the day to the bit
+// the lights' own cap floor: the night's room for the lights, the day to the bit
 // ---------------------------------------------------------------------------
 
 void CheckFloor() {
@@ -452,7 +452,7 @@ void CheckValidity() {
         "the capture after: only with the one before and a light pass that recorded (else nothing was added)");
   Check(sl::Wanted(true, true, true) && !sl::Wanted(false, true, true) && !sl::Wanted(true, false, true) && !sl::Wanted(true, true, false), "wanted where the bounce light runs, the switch is on and the owner extracts");
   Check((sl::kFlag & 0xFFFFu) == 0u && sl::kFlag == (1u << 23) && sl::kNormalShift == 16 && sl::kHostSamplesMask == 0xFFu, "the flag is bit 23, the normal's slot rides in the high half of slots.y");
-  // GI-BOUNCE-JOIN: the pair is of a partition of the lights; a chain uses a pair of its own kind only.
+  // The pair is of a partition of the lights; a chain uses a pair of its own kind only.
 }
 
 void CheckPush() {

@@ -14,7 +14,7 @@
 //   - which structure of a sector the top level holds (its hi detail once built, else its lod, never both) and the instance's mask and id
 //   - what a structure costs (an estimate, until the device says the real size)
 //
-// THE NUMBERS (perf/CITY-RT-SURVEY.md section 2): a sector is 50,000 triangles at the median, up to 262,000; the hi detail within 150 m is 0.28 to 0.5
+// THE NUMBERS: a sector is 50,000 triangles at the median, up to 262,000; the hi detail within 150 m is 0.28 to 0.5
 // million triangles, within 300 m 0.85 to 1.5 million, within 600 m 2.1 to 2.9 million; the whole far level of detail is 383,000 triangles. A structure is
 // 57 to 92 bytes a triangle (measured on the cars, PREFER_FAST_TRACE, no compaction), 96 here.
 //
@@ -102,7 +102,7 @@ struct Budget {
   uint32_t build_triangles = 0;     // triangles built into structures in one frame (a sector bigger than this is built alone)
   uint32_t loads_in_flight = 0;     // pack reads being decoded at once
   uint64_t upload_bytes = 0;        // bytes staged for the structures' builds in one frame
-  uint64_t pool_cap = 0;            // CITY-RT M2 H3: bytes of the hit data's pool (city_hit_pool_rules.h) the sectors may hold; 0 = no hit data, the pool is not counted
+  uint64_t pool_cap = 0;            // bytes of the hit data's pool (city_hit_pool_rules.h) the sectors may hold; 0 = no hit data, the pool is not counted
   float trade_margin = 0.0f;       // a new sector must be this much nearer to displace a resident one
   bool on() const { return hi_radius > 0.0f; }
 };
@@ -186,7 +186,7 @@ struct SectorInfo {
   float box_max[3] = {0, 0, 0};
   uint32_t hi_triangles = 0;     // 0: the sector has no hi mesh
   uint32_t lod_triangles = 0;    // 0: no lod mesh
-  uint64_t hi_pool = 0;          // CITY-RT M2 H3: the estimate of the sector detail's pool block (city_hit_pool_rules.h EstimateBlockBytes); counted only while the budget has a pool_cap
+  uint64_t hi_pool = 0;          // the estimate of the sector detail's pool block (city_hit_pool_rules.h EstimateBlockBytes); counted only while the budget has a pool_cap
   uint64_t lod_pool = 0;
   bool has_hi() const { return hi_triangles != 0; }
   bool has_lod() const { return lod_triangles != 0; }

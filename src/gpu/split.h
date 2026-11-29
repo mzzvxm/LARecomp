@@ -2,12 +2,12 @@
 // ===========================================================================
 // MCLA GPU renderer -- the before/after split: an effect on left of a position in the picture, off right of it
 // ===========================================================================
-// Trailer toolkit M5b (feature-parity/CINEMATIC-PLAN.md, Phase 4). A before/after clip of a per-pixel effect needs the
+// A before/after clip of a per-pixel effect needs the
 // same frame twice, with and without the effect. A second take cannot give it for a world that moves (a driven car
 // does not repeat), so the renderer can do it in one frame: the debug-only cvar mcla_gpu_split is a position from 0 to
 // 1 across the picture's width, and the effects that honour it (mcla_gpu_split_effects: ambient occlusion, the
 // present's dither, or both) are applied only left of it. Right of it the picture is what the game draws without the
-// effect. A scene moves it with the track `split <a>..<b> over <s>` (scene.h); a compositor (ports\scripts\scene_cut.py)
+// effect. A scene moves it with the track `split <a>..<b> over <s>` (scene.h); a compositor
 // adds the divider line and the labels.
 //
 // How an effect honours it, so that nothing is added to the effect's own shader:

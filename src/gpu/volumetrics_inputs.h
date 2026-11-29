@@ -18,7 +18,7 @@
 // SETTINGS (debug only): mcla_gpu_vol_inputs (1 the lamps, 2 the headlights: the default reads both) and mcla_gpu_vol_lamp_limit (at most this many lamps;
 // 0: the level's). mcla_gpu_vol_test (the core's test lights) turns the game's lamps (bit 1) and headlights (bit 2) off in favour of the test light of that kind.
 //
-// FROM THE LIGHT MANAGER'S FRAME (LIGHT-UNIFY U4b; mcla_gpu_light_frame bit 2, light_manager.h, light_project.h): the lamps, headlights and shadow views can instead come from the one frame
+// FROM THE LIGHT MANAGER'S FRAME (shared light sources; mcla_gpu_light_frame bit 2, light_manager.h, light_project.h): the lamps, headlights and shadow views can instead come from the one frame
 // of lights the LightManager makes (the lamps picked by the manager's own run of the same pick, volumetrics_lamp_pick.h), with the SAME BYTES. This producer's own code below is left as it
 // was: with the flip off it runs alone; with the flip on and the census on it runs beside the manager's (on the same list copy) and the two results are compared byte for byte every
 // frame (Check::kVolumeBytes); with the flip on and the census off only the manager's runs. Switching live starts the producer that was not running with a fresh pick.

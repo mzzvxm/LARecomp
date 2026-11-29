@@ -405,7 +405,7 @@ class EdramTargets {
   // cannot fail for want of memory except through the moment both sets are alive.
   bool SetMsaaLevel(uint32_t level, plume::RenderCommandList* list);
 
-  // --- the scene at its own scale (F4-DESIGN.md 4, render_scale.h ChooseSceneScale) ---
+  // --- the scene at its own scale (render_scale.h ChooseSceneScale) ---
   // While a temporal upscaler works on the 3D scene the scene's identities -- the main view's
   // colour and depth, 1x or 2x samples in play and 4x behind the pause menu and on the map
   // (temporal_identities.h) -- are made at SceneScale(): the images of the screen's scale over the

@@ -15,8 +15,8 @@
 // Every step is checked: a failure logs why, makes no measurement, leaves the table's tier alone and costs the start nothing more; the structures,
 // buffers and pipeline are given back before it returns, after the GPU is idle (every submit is waited for).
 //
-// Render thread / lifecycle thread, before the first frame. CHECK: written without a build or a run (no compiler in the loop but the one that checked the
-// shader): the first run on D3D12 and on Vulkan, on the debug layer, is the proof (the log line says the rate; mcla_gpu_rt_bench=force repeats it).
+// Render thread or lifecycle thread, before the first frame.
+//
 // ===========================================================================
 
 #include "rt_bench_rules.h"

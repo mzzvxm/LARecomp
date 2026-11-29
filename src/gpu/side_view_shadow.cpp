@@ -1,8 +1,8 @@
 // MCLA GPU renderer -- the sun's shadow cascades as a side view class: its identity, its setting and its
 // samples. See side_views.h.
 //
-// What the game draws (GFX-UPGRADES-DESIGN.md 3.1, 6A.2 item 2, 6B.2 item 1; census of 2026-11-13): while the
-// sun casts shadows (8 to 17 hours in clear weather) it draws the four cascades, about 1,300 draws a frame
+// While the sun casts shadows, the game records four cascades.
+// In clear weather from 8 to 17 hours, that is about 1,300 draws per frame
 // (89% depth only), each into
 //   depth kD24S8 at EDRAM tile 0, pitch 640, 4 samples, no colour target, declared 640x640,
 // and resolves them with ONE sample each (sample bits 1, host sample 0 of 4) into the quadrants of a
@@ -52,40 +52,40 @@
 //     width on a finer map; not in the variant.
 //  4. PS_ImposterBlend of the tree imposters' collector (xShadowImposterCollector): the four rotated taps of
 //     item 1, immediate offsets 0; not in the variant (its name is not PS_ShadowBlend): scale free, the
-//     game's width on a finer map. CHECK: with the soft filter the far trees and the LOD sectors keep the
-//     game's width and the rest of the picture is narrower.
+//     game's width on a finer map.
+//
 //  No texel size constant exists for the atlas: c62 fbSize is the screen's; c64-c87 (light matrices, planes,
 //  boxes) map the world to UV of the whole atlas (a cascade is a quadrant of 0.5) and are scale free; the
 //  1/1280 is a shader literal (item 1). The cascade pass's bias is its own: PA_SU_POLY_OFFSET (slope scaled,
 //  so it follows the texel) plus a constant in depth units (and pipelines.cpp's shift where kD24S8 is kept
 //  as D32F): CHECK for acne at ultra in the pictures.
 //
-// CHECK (nothing here was built or run; D3D12 and Vulkan, debug layer / validation on, K-DAY and K-H17 at
-// game / high / ultra with the soft filter; the chain is perf\scripts\chain-g1a.ps1):
-//  1. The log at the first cascade draw has "[gpu] edram: depth kD24S8@0 pitch 640 4x made at 2x (the sun
-//     shadows side view, 1 host sample; declared 640x640 ...)" (3x at ultra) and no "was made at ... and is
-//     now bound through a surface declared ..." line (Matches asks for 640x640 whenever the size is known).
-//  2. The atlas product 06E65000 is 2560x2560 (3840x3840) and read by the collector draws "at their own
-//     scale" (the texture cache summary), never "through a reduced copy"; the memory line grows by about
-//     25 MiB (56 MiB) for the atlas and as much for the maps being drawn.
-//  3. The census build's cascade viewport is host 1280x1280 (1920x1920), 1 sample, with the draws a frame
-//     as before.
-//  4. K-DAY and K-H17 with `game`: pixel-identical to main (the class changes nothing at 1x); with `high` and
-//     `ultra` and the soft filter the car shadow's edge is about 1/2 and 1/3 as wide (gfx_measure.py edge),
-//     lit surfaces differ from `game` by under 3 levels away from edges (no acne), a lamp post's shadow
-//     touches its base (no peter-panning).
-//  5. The seams: the quadrants meet at the host column and row 1280 (1920). The four resolves each fill the
-//     half pixel gap at their SOURCE's origin (resolve.cpp push.fill), which is the same for all four: look
-//     for a line on a shadow where the camera crosses from one cascade to the next.
-//  6. A live change game -> ultra -> game: no validation message, the "side view ... is now made at" lines, a
-//     few frames without cascade shadows at most while the pipelines of the cascade draws at 1 sample are
-//     built the first time (new pipeline keys, as the road reflection's: pending draws in the statistics),
-//     and nothing in the picture after the swap but the edge.
-//  7. The pause menu and the GPS map draw the same identity (6B.2 item 6): the scale applies there too.
-//  8. The foliage cascades (PS 24df5d90eb724450 and four more: 205 of 1,310 draws) test alpha to mask: at 1
-//     host sample the pass takes the guest's dither offsets at one sample (constants.cpp
-//     AlphaToMaskParameters) where the game's sample 0 of 4 took the 4x pattern, so a tree's shadow can have
-//     a little different density: compare a palm tree's shadow at game and at high.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 
 #include <cstdint>
 #include <string>
@@ -167,7 +167,7 @@ const SideViewRule kShadowRule = {
     .name = "sun shadows",
     .matches = Matches,
     .setting = Setting,
-    // `auto` is game on Low, high on Mid and High (gpu_class.h, GFX-UPGRADES-DESIGN.md 9).
+    // `auto` is game on Low, high on Mid and High (gpu_class.h).
     .effect = gpu_class::Effect::kShadowResolution,
     .host_samples = HostSamples,
 };

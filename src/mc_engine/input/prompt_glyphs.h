@@ -1,10 +1,10 @@
 #pragma once
 //
-// Button prompts that follow the device, live, on every screen (KBM-DESIGN.md phase P4). The pure part: which art goes into which glyph
+// Button prompts that follow the device, live, on every screen. The pure part: which art goes into which glyph
 // bitmap, for which glyph family and which context, and how the game's own PlayStation bitmaps are read back. No game memory, no
 // files and no cvar is touched here (keyboard_native.cpp does the painting); the unit test is prompt_glyphs_test.cpp.
 //
-// WHY PAINTING AND NOT THE `platform` FLAG (KBM-P0, E1): flipping the movies' platform flag does not change a prompt that is already on
+// WHY PAINTING AND NOT THE `platform` FLAG: flipping the movies' platform flag does not change a prompt that is already on
 // screen (the garage menu and a pop-up showed 0.00% change), but painting over the glyph bitmaps in the texture dictionary changes every
 // screen on the next frame (the texture cache is write-watched: LIVE, 0.36% of the band). So the flag is pinned to Xbox (0), every
 // movie draws the Xbox bitmaps, and what those bitmaps hold is the family's art:
@@ -42,7 +42,7 @@ constexpr int kSlotCount = 11;
 
 // What a slot's glyph sits on, as a luma (0..255): the prompt bars of the menus, the garage, the pop-ups and the map are dark; the Sidekick phone's bar is light grey. It is the surface the
 // original's marks are read against (prompt_art.h, the ink of the rule): the phone's bitmap is a light disc with a dark rim and a dark arrow that the movie draws darkened, so its marks are far
-// darker than the bar and what replaces it is line art in the bitmap's own ink colours and alpha; every other glyph is light on a dark bar and keeps its own tones. Measured on the first run's pictures (perf\out\KBM-P4\P4-phone.png: the bar around the phone's glyph is 147 - 160; the pause / garage / pop-up bars 10 - 30).
+// darker than the bar and the replacement keeps the glyph bitmap's ink colours and alpha. Other glyphs are light on a dark bar.
 constexpr double kDarkBackdrop = 24.0;
 constexpr double kPhoneBackdrop = 155.0;
 
@@ -201,13 +201,13 @@ inline Shape ShapeOf(ArtKind kind) { return kind == ArtKind::KeyCap ? Shape::Cap
 // Where the PlayStation art of a slot comes from. `bitmap` = the game's own PlayStation bitmap in the dictionary (null = not identified yet); `file` = the stem of the picture
 // shipped next to the key caps (Kenney's Input Prompts, CC0), used when the bitmap is not named or not in the dictionary. A 64x32 slot reads "<stem>_w.png" (the key caps' rule).
 //
-// WHAT THE GAME HAS AND WHAT IT DOES NOT (KBM-P4 run of 2026-11-15, the dictionary dump drawn on perf\out\KBM-P4\P4-glyphs.png): the game's own PlayStation art is the four faces only
+// The game supplies PlayStation art for the four face buttons only
 // (shared_24 cross, 13 circle, 15 square, 36 triangle, 32x32: the ones keyboard_native.cpp has always used for the PlayStation iconIDs 50..53). It has NO PlayStation shoulder, trigger,
 // Start or Back bitmap: the 3 unlisted 64x64 bitmaps (shared_8, 32, 34) and the 4 unlisted 64x32 ones (shared_5, 28, 54, 55) are other UI art (a grey ball, a grey tile, a race flag; a
 // play arrow, two grey buttons, a curved arrow: kUnrelatedBitmaps lists them for the sheet), and the 128x128 ones are the d-pad and the sticks. So the shoulders, Options and Create are
 // the shipped pictures in src\keycaps\ps_*.png, which is the right answer and not a stop-gap: L1 R1 L2 R2 are Kenney's Input Prompts (CC0) cut to the 64x64 slot; Options and Create
-// on the round 64x32 slots are a light disc cut out like the game's own Back / Start discs (shared_31 / 33: the same size, the same grey, the symbol is the window), made by
-// perf\scripts\kbm\make_ps_prompts.py from Kenney's PlayStation 5 "options" (the three bars) and "create" (the button with its rays) pictograms. The debug cvar prompts_ps_map can still
+// use light discs shaped like the game's Back and Start discs (shared_31 and shared_33), with pictograms
+// from Kenney's PlayStation 5 Input Prompts. The debug cvar prompts_ps_map can still
 // point a slot at a dictionary bitmap, to try one without a build.
 inline constexpr std::string_view kUnrelatedBitmaps[] = {"shared_5.dds", "shared_8.dds", "shared_28.dds", "shared_32.dds", "shared_34.dds", "shared_54.dds", "shared_55.dds"};
 struct PsSource {

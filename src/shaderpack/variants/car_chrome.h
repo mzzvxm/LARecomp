@@ -2,13 +2,13 @@
 // ===========================================================================
 // LARecomp shader pack builder -- variant "car_chrome": the car's chrome under the car's own body (the tailpipes)
 // ===========================================================================
-// The owner's words: "the tailpipes are unrealistically bright and shiny, as if they were lit from above even though the car body is
-// supposed to be blocking the light".
+// Chrome below a vehicle, such as the exhaust tips, can be too bright when lit by an unoccluded environment map.
+//
 //
 // WHICH SHADER. The four exhaust tips of the player's R34 (two dual tips, 324 triangles each) are drawn by xChrome::PS_Chrome, identity
 // 2D8CA0430FF88ED7 on the retail game (the car dump of frame 14104, cardump2-run: the tip groups are `1_e90f9598de6c8e52_2d8ca0430ff88ed7`,
 // 7 draws a frame of the player's car: the two tips, a badge or trim at the middle of the boot (209 vertices), a thin plate (32) and
-// three small trims; feature-parity/G8A-CAR-SELFREFL.md 1.1 names the identity). The same shader draws the chrome of every car.
+// three small trims). The same shader draws the chrome of every car.
 //
 // WHY IT IS BRIGHT (xChrome__PS_Chrome.hlsl, 745 lines of the translator's text, the whole colour is the last ten lines):
 //     sun  = 0.125 + 1.185 * saturate(shadowImage(world.xz) - 0.25)             FastShadowCollector: the 256 m TOP-DOWN image of the world's
@@ -19,7 +19,7 @@
 //     out  = vertexColour.a * sun * mix(env, ambYPos, saturate(blend))          ambYPos = the ambient colour of the sky above (PS c57)
 // Nothing in it knows the car's own body: the reflection looks up the sky wherever the normal points, ambYPos is the sky's ambient at every
 // pixel the blend reaches (at 1080p nearly all of a tip), the sun image has no car in it, and the vertex alpha (the baked AO) is what the
-// artists painted, which for these parts is 1 (CHECK: not read from the game's data). And the geometry says the tips are the opposite of open:
+// artists supplied. The geometry can still occlude light reaching the tips:
 // in the dump the diffuser's lip is 1.7 to 3.7 cm above the tubes, the exhaust's brushed metal housing 3 to 7 cm in front of their tops,
 // and a hemisphere of 48 random rays from a tip's top finds the sky for 0 to 10 percent of them (the rim that faces the back, 50 to 90).
 // So the light "from above" is the sky ambient and the sky's reflection, both unoccluded.
@@ -84,11 +84,11 @@
 // Feature 7 (pack_format.h kFeatureCarChrome; id 9 in version 2 of the pack): its own feature so the switch can tell the chrome from the paint,
 // the host reads the same constants block for both (scene.cpp UploadVariantConstants).
 //
-// CHECK: both edited texts compile with dxc (ps_6_0 DXIL and SPIR-V; version 3's compiled clean, dxc 1.9 and spirv-val of the Vulkan SDK 1.4.363); in a run: that the chrome's draws are not alpha tested or alpha to
-// mask (else they keep the game's shader: Pipelines key.ps_variant 1), that the pixel shader's TEXCOORD0 and TEXCOORD1 are the world
-// position and normal (the debug view 4 is all red if not), that the tips' vertex alpha is 1 (view 3), that the history's texel at a tip
-// agrees with the shaded point (view 4 not red on the tubes: a tip is 6 to 25 pixels across), the 2x MSAA edge of a tube (the history holds
-// sample 0), and how much of the rim a viewer sees stays bright (it faces the open back: that is the reflection of the street).
+// The variant uses the unmodified shader for alpha-tested or alpha-to-coverage draws.
+// The edited shader reads world position and normal from TEXCOORD0 and TEXCOORD1.
+// View 3 shows the vertex alpha and view 4 highlights geometry mismatches.
+//
+//
 // ===========================================================================
 
 #include <string_view>

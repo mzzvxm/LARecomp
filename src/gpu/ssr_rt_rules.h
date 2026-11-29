@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections: the host's pure rules (CITY-RT package R4 of perf/CITY-RT-M2.md section 6 and 8)
+// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections: the host's pure rules
 // ===========================================================================
 // ssr_rt.cpp asks here what the hybrid does in a frame (whether it runs, at which level and cell, how many rays it may spend, which receivers qualify), how the push block and the buffers are laid out
 // and what the census says; ssr_rt_rules_test.cpp checks it all and compiles hlsl/ssr_rt_common.hlsli ITSELF as C++ against the twins below. The numbers of the push block, the buffers and the
 // shaders' constants are the ones of hlsl/ssr_rt_common.hlsli (the test compares them).
 //
-// THE HYBRID (the design is perf/CITY-RT-M2.md R4; ssr.h has the effect's text). The screen-space reflections (ssr.h) see only what is in the picture. Where they fail -- the reflected thing is off the
+// HYBRID REFLECTIONS. The screen-space pass (ssr.h) can reflect only what the camera sees. Where it fails because the reflected input is off the
 // picture, behind a foreground object, or the ray points back at the camera (a shop window's mirror ray goes behind the camera) -- the pixel's reflection is the game's own (the road's planar view, the
 // environment map), which is blurred and does not show the street. The fallback traces THE SAME GGX ray into the city's structures (the scene service's top level, city_rt_scene.h) and shades the hit
 // with the city hit library (hlsl/city_hit_shade.hlsli ResolveHit), for the pixels the picture could not speak for, within a cap, and adds it to the trace image where the temporal and the apply

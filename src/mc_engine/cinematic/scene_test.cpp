@@ -801,7 +801,7 @@ void TestCapture() {
 
 // What a scene may set (CvarRefusal): the capture settings and every setting that names a program, a path, a server or arguments, or
 // makes the game write a file of its own are refused, by the parser as the line's error and by CvarRefusal for the runner. The same names
-// are checked by the selftest of ports\scripts\scene_check.py.
+// are also covered by the scene tool's self-test.
 void TestCvarRefusal() {
     const char* const refused[] = {
         // the capture settings (the program ffmpeg runs from, its arguments, the sink, the folder, the rest)

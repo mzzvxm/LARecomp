@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the denoiser setting and its pause row (perf/DLSS-RR.md section 5, package RR-5; the one on / off row: backlog DENOISER-TOGGLE, owner 2026-11-23)
+// The denoiser setting and its pause-menu row.
 // ===========================================================================
 // One row on GRAPHICS > DISPLAY, after SHARPNESS: the GPU maker's ray tracing denoiser, ON / OFF (mcla_gpu_vendor_denoiser, live, saved), the way other PC games list it: who cleans the grain out of the
 // noisy effects (the screen-space reflections, the ray traced reflections, the ray traced bounce light). It is shown only where this PC can run the maker's denoiser:
@@ -12,16 +12,16 @@
 // and the board where the effects say they are on.
 //
 // THE TWO SETTINGS. The player's row is mcla_gpu_vendor_denoiser (a bool: ON = the vendor's denoiser). The old chooser, mcla_gpu_denoiser (auto, rr, ours; "row" by default), is a DEBUG setting now: it is what
-// the A/B chains and the live tours set (perf/scripts/chain-rr.ps1, rr_full.py), and when it says auto, rr or ours it overrides the row (Effective). Everything that decides who denoises reads the EFFECTIVE
+// A debug override of auto, rr or ours takes precedence over the menu value (Effective). The planner uses the effective
 // word, an rr::Denoiser, from Setting(); so the plan, the plugin request and the row never disagree.
 //   OURS               our denoisers, always (the row OFF). Streamline's plugin is not asked for at the start, so nothing of RR costs memory or start time.
 //   RR (the row ON)    the vendor's denoiser wherever it can run: an RTX card Streamline says supports it, DLSS as the upscaler, and an effect on that has a raw mode (a CONSUMER: dlss_rr_rules.h kConsumers).
 //   AUTO (debug only)  Ray Reconstruction where an effect is on that RR is known to clean better than ours (kConsumers' auto_uses_rr: the A/B pictures say so); our denoisers everywhere else.
 // Without a saved preference, the toggle follows support. DLSS Ray Reconstruction also requires DLSS and an active ray traced consumer. The plugin is loaded when Streamline starts so a preset can turn on
 // that consumer live. AMD FSR Ray Regeneration's default follows the runtime's support verdict. Presets leave the toggle alone and select the effects the denoisers can use.
-// Four effects have a raw mode (RR-INT: the screen-space reflections, RR-4a, and the cars' ray traced reflections, RR-4b; CITY-RT R6: the city's ray traced reflections, the screen-space reflections' fallback;
-// CITY-RT G6: the bounce light's per-pixel pass; they say they are on through NoteConsumer). The row ON takes a frame while one is on. Streamline is started with the plugin wherever the row is not OFF (and the PC
-// can: an RTX card, D3D12 or Vulkan with DLSS saved). A switch of the row is live (the next frame): RR's context is made in the background beside Super Resolution's (RR-3), and the frames in between are
+// Four effects have a raw mode: screen-space reflections, car ray-traced reflections, the city ray-traced fallback for screen-space reflections
+// and the per-pixel bounce light pass (gi_apply.cpp). Each reports whether it is on through NoteConsumer.
+// The menu switch applies on the next frame. RR prepares its context beside Super Resolution, which renders the frames in between.
 // Super Resolution's. The one thing that is not live is the plugin itself: Streamline loads it at its start (a start with the row OFF leaves it out), so turning the row ON in such a game says " (RESTART)" and the
 // usual "Restart now?" prompt follows.
 //
@@ -40,7 +40,7 @@
 //
 // Header only, includes nothing of Plume, Streamline or ReXGlue. THREADING: pure functions; the declarations at the end are in denoiser_setting.cpp.
 //
-// CHECK: nothing here was run in the game. The shown words are the owner's to confirm on screen: the whole names while the row is quiet, the short ones before a reason.
+// The menu uses the full name while the row is quiet and a shorter name before a reason.
 // ===========================================================================
 
 #include <cstdint>
@@ -189,7 +189,7 @@ inline Gate GateOf(const MenuInputs& m, const rr::ConsumerTable& table = rr::kCo
   if (m.dlss_chosen && m.dlss_waits_for_restart) return m.setting == rr::Denoiser::kOurs ? Gate::kRuns : Gate::kRestart;
   if (!m.dlss_chosen) return Gate::kNeedsDlss;
   if (m.dlss_needs_setup) return Gate::kSetup;
-  // While no effect has a raw mode (a table with every raw_mode_built false: the shipped one before RR-INT) there is nothing RR could clean and the plugin is not asked for: nothing is "not available", nothing is needed.
+  // With no effects providing a raw mode, the game does not request the plugin.
   if (m.debug == rr::DebugSwitch::kRow && !rr::AnyRawModeBuilt(table)) return Gate::kNotNeeded;
   rr::PlanInputs in;
   in.setting = rr::Denoiser::kRr;
@@ -217,7 +217,7 @@ inline Gate GateOf(const MenuInputs& m, const rr::ConsumerTable& table = rr::kCo
 }
 
 // ---------------------------------------------------------------------------
-// the launcher's and the wiki's text (the main session copies it; the launcher is in its own, private repository)
+// the launcher and wiki can use the same setting text.
 // ---------------------------------------------------------------------------
 
 // NVIDIA's tooltip for the feature (RTX UI Developer Guidelines, "UI Tooltip or Setting Description"), word for word.
@@ -253,7 +253,7 @@ std::optional<bool> PlayerPreference();
 Preference ReadPreference();
 rr::Denoiser Setting();
 bool RtxAdapter();
-// The effects that are on and have a raw mode say it here, once a frame, from the render thread (RR-4's packages): `on` is whether the effect runs this frame.
+// An effect with a raw mode reports once per frame from the render thread. on indicates whether the effect runs in that frame.
 void NoteConsumer(rr::Consumer consumer, bool on);
 uint32_t ConsumersOn();
 

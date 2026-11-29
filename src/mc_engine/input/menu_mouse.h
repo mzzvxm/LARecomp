@@ -1,6 +1,6 @@
 #pragma once
 //
-// The mouse in the game's menus (KBM-DESIGN.md, phase P6): hover moves the highlight to the row under the pointer, a left click is the menu's ACCEPT on that row (on a settings row's
+// The mouse in the game's menus: hover moves the highlight to the row under the pointer, a left click is the menu's ACCEPT on that row (on a settings row's
 // `<` or `>` side, LEFT or RIGHT: it steps the value), the right button and the back button are BACK, the wheel moves the highlight up and down. The pointer is shown while a menu is
 // up and the mouse is the device in use (input_state.h). One setting, `menu_mouse` (MOUSE IN MENUS, on by default, live).
 //

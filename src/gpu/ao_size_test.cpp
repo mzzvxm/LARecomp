@@ -297,7 +297,7 @@ void CheckHalfDepth() {
 
 void CheckMemory() {
   const double mib = 1024.0 * 1024.0;
-  // The measured state (WEAKGPU.txt, COMPAT-AUDIT.md): AO ultra alone, full size, 3840x2160 = 131.5 MiB; at half size 32.9 MiB.
+  // AO at ultra uses 131.5 MiB at 3840x2160 in this fixture, or 32.9 MiB at half size.
   {
     const as::Frame f = FrameOf(kConfigs[0], 3840, 2160);
     as::Frame legacy = f;

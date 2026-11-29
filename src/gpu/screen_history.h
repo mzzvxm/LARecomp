@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared screen products: the camera history, the one place the frames' cameras are kept (SS-1, pure, no GPU)
+// MCLA GPU renderer -- the shared screen products: the camera history, the one place the frames' cameras are kept (pure, no GPU)
 // ===========================================================================
-// perf/LIGHT-UNIFY.md section 5.2 `history` and `camera`. Each frame's camera exists only at the game's motion blur draw (the anchor), which comes AFTER the mid-scene depth copy where every
+// The shared camera record holds the camera and history. The game's motion blur draw (the anchor) supplies the current camera after the mid-scene depth copy where every
 // screen pass runs, so a pass at the trigger of frame N works with the camera of frame N-1 (its lens, its view-projection) and learns frame N's own at the anchor. What a consumer asks of the
-// history is always one of four things, and this class answers them (they were CarSelfRefl's own bookkeeping, previous_, have_previous_, previous_frame_, previous_pause_, lens_used_ and the
-// lens test of its OnAnchor, until SS-1 moved them here; the AO keeps its own cut logic until SS-2):
+// history is answered by the shared camera record.
+// The history tests use the anchor's lens. AO keeps its own cut logic.
 //
 //   Previous(frame, pause)   the camera of the frame before `frame` when it was of the same kind of view (the play view's, or the pause menu's / garage's / map's 4x view, whose lenses differ by
 //                            25 to 54 degrees: never mixed): the lens the passes at the trigger of `frame` linearise the depth with. Null: none (the frame before had no usable anchor, was of the

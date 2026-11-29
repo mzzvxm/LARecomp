@@ -1,7 +1,7 @@
 // A check that needs no game: the names the game-running marker uses (game_marker_core.h). Build:
 // cmake --build <build dir> --target larecomp_game_marker_test, then run it; exit 0 = passed.
 // The OS side (the mutex, the flock) is not in here: it needs a second process, see the launcher's
-// LARecomp.Launcher.Core.Tests (GameMarkerTests) and perf\scripts\game-marker-check.ps1.
+// LARecomp.Launcher.Core.Tests (GameMarkerTests).
 //
 // The expected values are the same ones the launcher's tests hold (Os\GameMarkerName.cs): the two
 // sides must agree byte for byte, so a change here that does not change them there is a bug.

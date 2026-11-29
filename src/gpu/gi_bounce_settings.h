@@ -1,5 +1,5 @@
 #pragma once
-// GI-BOUNCE-JOIN (gi_bounce_carrier.h, perf/GI-BOUNCE.md section JOIN): the four group switches as the group mask, read where they are used (live), for the screen-space half (ao.cpp PlanGi, scene.cpp's light pass).
+// The screen-space paths in ao.cpp (PlanGi) and scene.cpp (the light pass) read all four group switches live as a bit mask.
 // The ray traced half reads the same four settings in rt_world_frame.cpp (EmitterGroupsNow); gi_bounce_carrier_test.cpp holds that the two read the same ones.
 
 #include "gi_bounce_carrier.h"

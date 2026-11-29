@@ -1,4 +1,4 @@
-// Check of the shared physically based light model (PBR level 1, perf/PBR.md section 1): hlsl/pbr_brdf.hlsli compiled as C++ and held to its twin (pbr_brdf_rules.h) on random surfaces and
+// Check of the shared physically based light model: hlsl/pbr_brdf.hlsli compiled as C++ and held to its twin (pbr_brdf_rules.h) on random surfaces and
 // directions, the twin held to the laws of physics (the white furnace: the energy a surface gives back never exceeds what came in and a white metal gives all of it back; reciprocity; the
 // roughness limits and the GGX normalisation; a metal against a dielectric; the Smith visibility's anchor), the roughness the G-buffer's byte means (from the game's Blinn-Phong power, the
 // pixel shaders' exponent counted twice), the spherical light's energy normalisation and its agreement with a sampled disc, and the calibration against the first model (a Lambert surface
@@ -168,7 +168,7 @@ void RoughnessChecks() {
     const float r = pb::RoughnessFromSmoothness(s);
     if (r > pb::kMinRoughness + 1e-4f) CheckNear(r * r, gb::AlphaOfSmoothness(s), 1e-6, Num("alpha_ggx = r^2 is the G-buffer's AlphaOfSmoothness (power %.1f)", n));
   }
-  // anchors (perf/PBR.md 1.2)
+  // BRDF reference values
   CheckNear(pb::RoughnessFromSmoothness(gb::SmoothnessOfPower(10.0f)), 0.639, 0.002, "n 10 -> r 0.64");
   CheckNear(pb::RoughnessFromSmoothness(gb::SmoothnessOfPower(100.0f)), 0.374, 0.002, "n 100 -> r 0.37");
   CheckNear(pb::RoughnessFromSmoothness(gb::SmoothnessOfPower(1000.0f)), 0.212, 0.002, "n 1000 -> r 0.21");
@@ -691,7 +691,7 @@ void TextChecks(const std::string& gpu_dir) {
     Check(false, "hlsl/pbr_brdf.hlsli is readable from " + gpu_dir);
     return;
   }
-  // the first version's signatures (feat/pbr-base) are fixed: PBR-1B and PBR-1C were written against them
+  // The headers share function signatures so the CPU and shader implementations can be compared.
   const char* signatures[] = {
       "PbrSurface PbrMakeSurface(float3 n, float3 albedo, float roughness, float metalness, float f0_dielectric)",
       "float PbrRoughnessFromSmoothness(float smoothness)",

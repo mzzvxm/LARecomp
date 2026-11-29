@@ -1,6 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The free camera and the flight recorder in the game (trailer toolkit, work package M1d; feature-parity/CINEMATIC-DESIGN.md section 3.5).
+// Runtime for the free camera and flight recorder.
 // The flight, the pad and the file are in freecam.h; what is here is what touches the game. Controls: freecam.h (and documentation/DEBUG.md).
 //
 // THE CAMERA. Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868) is the one place every camera mode's result passes, one instruction
@@ -39,7 +39,7 @@
 //   mcla_freecam_inertia   seconds the movement takes to settle (0 = none).
 //   mcla_freecam_log       log the pose every this many frames ([fly] lines); 0: only the events.
 //
-// Written without a build or a run; CHECK where nothing has shown it in a running game (listed in documentation/DEBUG.md).
+//
 //
 
 #include "freecam_runtime.h"

@@ -18,7 +18,7 @@
 //   alpha 1                 the player's car, traced, and none of the cone's rays hits a part of it: the environment stays.
 //   alpha 1 + w, w in (0,1] the cone hits parts of the car the camera sees; w is the share of the cone (the rays' weights over their number),
 //                           rgb the mean of the parts' colours in the history.
-//   alpha -(1 + w)          the hits are mostly on ANOTHER CAR (RT-HIT-SHADING-4: the sign was "the parts the camera does not see" before; the paint never used that for a
+//   alpha -(1 + w)          the hits are mostly on ANOTHER CAR (the sign was "the parts the camera does not see" before; the paint never used that for a
 //                           colour, only for a debug view, so the sign now carries what the paint needs to know: whether to add the clear coat's layer, below);
 //                           rgb is the colour (the history's where the camera sees the part, the pass's shading where it does not: the fallback rule below).
 // A value rounds to half precision (steps of 1/1024 up to 2), which the weight does not mind.
@@ -132,7 +132,7 @@ static_assert((kPrimaryTraceParts & kPartOthers) == 0 && (kPartOtherChrome & kPa
 // ---------------------------------------------------------------------------------------------------------------------
 // The image's codes
 // ---------------------------------------------------------------------------------------------------------------------
-// kOtherCar: the hits are mostly on another car (the alpha's sign, see the header: the paint adds the clear coat's layer for them). Before RT-HIT-SHADING-4 this kind (kHidden) said "mostly on parts the camera does not see".
+// kOtherCar means the hits are mostly on another car. The sign of alpha selects the clear-coat layer for those hits.
 enum class Kind : uint8_t { kNoData, kMiss, kHit, kOtherCar };
 
 struct Texel {
@@ -356,7 +356,7 @@ inline float ConeRotationLegacy(uint32_t texel_x, uint32_t texel_y, uint32_t pha
   return sum - std::floor(sum);
 }
 // The angle the texel's pattern is turned by, in turns: the blue noise tile at the texel's coordinates (blue_noise.h: no spatial frequency stands out) plus a golden step per phase, the same for every
-// texel (0 where nothing averages it: the pattern then stands still on the screen, a fixed blue grain the denoise takes the rest out of; 0 .. 1023 by the frame where a temporal upscaler runs, or the denoise's own history does (NOISE-RESOLVE), which averages the
+// texel (0 where nothing averages it: the pattern then stands still on the screen, a fixed blue grain the denoise takes the rest out; 0 .. 1023 by the frame where a temporal upscaler runs, or the denoise's own history does, which averages the
 // pattern out; the golden step per frame leaves no gap over 0.15 of the circle in any 8 frames, and the phase counts to 1023 so the pattern repeats only every 1024 frames: a period of 8 left a third of the noise as a 7.5 Hz shimmer under the history).
 inline float ConeRotation(uint32_t texel_x, uint32_t texel_y, uint32_t phase) {
   static const blue_noise::Tile tile = blue_noise::MakeTile();
@@ -442,7 +442,7 @@ inline void SurfaceMean(const SurfaceTap taps[9], float t, float tolerance, floa
 // taps hold too little (its centre is off the picture, or another car hides it) has no colour: kOtherCarMinShare of the weights; its hidden
 // hits are then a miss, so the paint shows the environment there as it did before the other cars were in the scene. A centre outside the picture is
 // moved in to kOtherCarEdge of it, so that a car at the edge is sampled where its visible part is.
-// WHERE THE HISTORY SHOWS NOTHING OF A CAR THE GAME DRAWS (RT-MODEL-CARS-3): the game draws a car beside the player whenever the sphere round it reaches the view's
+// WHERE THE HISTORY SHOWS NOTHING OF A CAR THE GAME DRAWS: the game draws a car beside the player whenever the sphere round it reaches the view's
 // frustum, so a neighbour 2 to 4 m from the player's door is drawn (its draws are in the scene, its +116 flag says visible) while the camera, standing in the gap beside the
 // door and looking at it, sees none of that car: its centre is behind the camera. The history has nothing of it and, with no colour, its hidden hits were a miss: the door
 // showed no neighbour (the first model-data check's flank pictures). Such a car takes its PAINT where its record has one (the model walk read it from the game's customisation
@@ -451,8 +451,8 @@ inline void SurfaceMean(const SurfaceTap taps[9], float t, float tolerance, floa
 // the lights DL0 to DL6, the ambient, the exposure) hold no base colour, it comes from textures; and the traffic's materials are other shaders with
 // other constants. What the camera sees of a car is the one thing every car has, it needs nothing from the guest, and it costs nine loads for a hit
 // that is not fully visible.
-// CHECK: the choice is the first guess: the picture with a car alongside shows whether the colour is the car's (view 5 orange = a hidden hit; the
-// reflection in the paint should be the car's own colour darkened) and whether the depth window takes the road or the player's own car.
+//
+//
 inline constexpr float kOtherCarSpread = 0.5f;      // radii of the car between the taps
 inline constexpr float kOtherCarDepth = 1.2f;       // radii: the depth window around the centre's distance (full weight within half of it)
 inline constexpr float kOtherCarMaxStep = 24.0f;    // texels between the taps, at most (a car near the camera is wide in the picture)
@@ -473,7 +473,7 @@ struct OtherCarColour {
   float rgb[3] = {};   // their mean colour (0 where none matches), in the history's units
   bool known() const { return share >= kOtherCarMinShare; }
 };
-// The colour of a car placed from memory (a record with a negative radius): known in full, a fixed grey. UNITS (RT-MODEL-CARS-4): the paint (the record's second row) and the
+// The colour of a car placed from memory (a record with a negative radius): known in full, a fixed grey. UNITS: the paint (the record's second row) and the
 // grey are colours of the paint's units (a shader's output: a lit surface of albedo 1 is about kPaintLit of it), the image the pass writes is in the HISTORY's (the target's
 // own: the shader's output times 2^exp_bias, 16 at the game's bias of 4; the paint reads the image times 2^-bias), so both are multiplied by `units`
 // (car_selfrefl_rules.h ExpBiasUnits). Without it every such colour was 16 times too dark: the neighbour beside the door was a dark silhouette, not in its paint.
@@ -578,7 +578,7 @@ struct Reflection {
 };
 // The image's value of a texel: the rays' shares added up. `rays` is how many rays the texel counts (kConeRays; 1 for a gloss of 0): a ray that was not
 // cast (the early out) or that found nothing counts as a miss. The weight is the sum of the shares over `rays`, the colour their
-// weighted mean, the kind the majority of the weight's being on another car (RT-HIT-SHADING-4: it was the visibility; the shader's `car` sums).
+// weighted mean, the kind the majority of the weight's being on another car (it was the visibility; the shader's `car` sums).
 inline Reflection CombineRays(const RayShare shares[], int count, float rays) {
   Reflection out;
   float weight = 0.0f;
@@ -639,7 +639,7 @@ inline Reflection CombineRays(const RayShare shares[], int count, float rays) {
 // cannot see that, and a cut, a pause view, a garage orbit and the vehicle's own motion having no valid matrix some frames would each need
 // its own. With an upscaler the upscaler is the temporal filter (the pattern turns by the frame). A ghost is worse than grain; this does not
 // ghost, and holds nothing from the frame before.
-// NOISE-RESOLVE (2026-11-22) REVISITED THIS for the frames without an upscaler (AGENT-RULE-NOISE: the pattern must change every frame and something must resolve it): the pattern now turns by the frame there too, and
+// When the reflection's own history can resolve the noise, the cone pattern advances each frame even without an upscaler, and
 // a third pass of the denoise (noise_resolve.h "the car reflection cone's history") averages the finished image with the last frame's, texel for texel, with the history clamped to the 3 x 3 neighbourhood of the
 // finished image: a clamp does see a penumbra that moved (it compares values, not depths), and it bounds the ghost to the neighbourhood's own range, about a texel of the ramp. mcla_gpu_noise_resolve_no_upscaler off
 // gives the pattern that stands still back.
@@ -681,7 +681,7 @@ inline float DecodeHitDistance(float code, float reach) { return code * code * r
 inline float EncodeInstance(uint32_t instance) { return float(std::min<uint32_t>(instance, 255u)) / 255.0f; }
 inline int InstanceOfCode(float code) { return int(std::floor(code * 255.0f + 0.5f)); }
 
-// RR-4b, THE RAW MODE (dlss_rr_rules.h RawModes; mcla_gpu_dlss_rr_car_refl is the A/B): in a frame DLSS Ray Reconstruction takes it is the denoiser, so the filter above does not run (the paint
+// When DLSS Ray Reconstruction denoises the frame, the built-in filter above is skipped (the paint
 // reads the trace's raw image: the cone's grain goes to Ray Reconstruction with the rest of the picture's noise) and a pass (hlsl/car_rt_refl_hit_cs.hlsl) writes how far each reflection went into
 // an R16_FLOAT image of the picture's size, which the guide pass reads as the hit distance (rr_guides.h Inputs::hit[1]).
 inline int DenoisePassesFor(bool raw, int setting, float tan_half) { return raw ? 0 : DenoisePassCount(setting, tan_half); }

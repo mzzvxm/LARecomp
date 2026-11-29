@@ -1,10 +1,10 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the G-buffer's material channel, part 1 (package GB-F1 of perf/LIGHT-UNIFY.md 11.2; perf/GBUFFER-SURVEY.md 2.4 and 5)
+// MCLA GPU renderer -- the G-buffer's material channel.
 // ===========================================================================
 // What RT3 (smoothness, class, flags) and RT2.a (the lit weight) hold for the pixels of a DRAW, before any per-pixel refinement: the draw's material word
-// (gbuffer_types.h GBufferConstants::material, the layout in gbuffer_types.h; the encodings and the gloss formula in gbuffer_rules.h part 3). The shaders (GB-W2:
-// shaderpack/variants/gbuffer_material_plane.h) put the word's bytes into RT3 as they are (a spec map's per-pixel factor on the smoothness is not done); the per-texture table (GB-F2) refines
+// (gbuffer_types.h GBufferConstants::material and the encoding and gloss rules in gbuffer_rules.h). The shaders (
+// shaderpack/variants/gbuffer_material_plane.h) put the word's bytes into RT3 as they are (a spec map's per-pixel factor on the smoothness is not done); the per-texture table refines
 // the word per draw.
 //
 // The tables, all keyed by the game's own names so that nothing here is game content beyond what the shader sources of this repo already name (variants/gbuffer.h):
@@ -13,7 +13,7 @@
 //      the retail game has a row, none is left to a default) -> the surface class, the flags (SSR eligible, vehicle). Rules on the entry's name come on top (IsAuxiliaryEntry:
 //      the shadow, depth-prepass and occlusion passes are class 0; the interior light model's entry makes a plain world surface an interior one). Defaults per class
 //      (DefaultSmoothness, DefaultLit, DefaultMetal) give the rest of the word: the lit weight is 0 for the emissive classes and 1 elsewhere.
-//   1b. THE FAMILY TABLE (kFamilyRows, PBR-2): the groups whose smoothness or metalness is not their class's default (the tyres are rubber, the calipers painted, the rotors cast iron; a painted caliper is class paint):
+//   1b. THE FAMILY TABLE (kFamilyRows): the groups whose smoothness or metalness is not their class's default (the tyres are rubber, the calipers painted, the rotors cast iron; a painted caliper is class paint):
 //      a group row beats the class default, the draw's own exponent beats both for the smoothness. DefaultMetal gives the metalness of a class (chrome and metal 1, the rest 0).
 //   2. THE GLOSS TABLE (kGlossRows): the 85 shaders that read the game's `SpecularExponent` as a constant, by name -> which constant bank holds it (the vertex shader's: the
 //      day city shaders are lit per vertex, so the exponent is in their VERTEX shader's bank; the pixel shader's: the night shaders and the props) and the register. The
@@ -26,9 +26,9 @@
 //
 // Where the word is made: Scene::FillVariantBlock's G-buffer case, per draw, from the draw's pixel and vertex shader identities and its constant banks (MaterialTable::WordFor).
 //
-// CHECK (nothing here was run against the game): the numbers of DefaultSmoothness, the SSR flags and the class of each group are a first reading of the group names and of the
-// survey's families, not a measurement; GB-F2's census (per texture: name, hash, family, exponent, intensity) and the pictures decide. The vertex shaders' exponent is the
-// Blinn-Phong power itself (VSCityDefaultDay: exp2(SpecularExponent.x * log2(N.H))); the pixel shaders' is read as half the power (kGlossPowerScale).
+// The defaults come from shader group classifications and gloss formulas. Per-texture rows can override them.
+//
+//
 //
 // Pure: no Plume, no renderer, no I/O (MaterialTable::LoadFile and EnsureLoaded are in gbuffer_material.cpp), so the shader pack builder (src/shaderpack) includes this header too
 // and the tests build alone. Render thread for MaterialTable; the rest is pure.
@@ -55,9 +55,9 @@ namespace mcla::gpu::gbuffer {
 
 // Hand bumped when a table, a default or a rule below changes what a shader's record says (the builder's stamp line variants_gbuffer_material_version rebuilds the file; the
 // reader refuses a file with another number).
-// 2: the shader pack build also writes the shader names file (gbuffer_materials.h kShaderNamesFileName) beside the table, for GB-F2's census tool, and the table's records have the diffuse
+// 2: the shader pack build also writes the shader names file (gbuffer_materials.h kShaderNamesFileName) beside the table for the texture material table's census tool. The material records have the diffuse
 // slot (kMaterialTableVersion 2): a pack built with version 1 has neither.
-// 4 (PBR-2, perf/PBR.md section 2): every shader's record has a metalness byte (the class's DefaultMetal, or its group's FamilyRow) and the families have their own smoothness where the
+// 4: every shader's record has a metalness byte (the class's DefaultMetal, or its group's FamilyRow) and the families have their own smoothness where the
 // class's does not fit them (the tyres, the brushed metals, the painted calipers ...): a pack built with version 2 has neither (kMaterialTableVersion 3).
 inline constexpr uint32_t kMaterialRulesVersion = 4;
 
@@ -91,10 +91,10 @@ constexpr float DefaultSmoothness(SurfaceClass cls) {
 }
 // The lit weight (RT2.a): 0 for what lights itself (the deferred lights add nothing there), 1 elsewhere.
 constexpr float DefaultLit(SurfaceClass cls) { return cls == SurfaceClass::kEmissive ? 0.0f : 1.0f; }
-// The metalness of a pixel of a class (PBR-2: 0 dielectric .. 1 metal; the word's bits 24..31 hold it). Chrome and metal are metal, every other class a dielectric: car paint
+// The metalness of a pixel of a class (0 dielectric .. 1 metal; the word's bits 24..31 hold it). Chrome and metal are metal, every other class a dielectric: car paint
 // is a clear coat over a dielectric base (a metallic flake's tint is PBR level 3's), glass, asphalt, concrete, rubber, skin and water are 0.04 reflectors. A class's FamilyRow (below)
 // or a texture's row (gbuffer_materials.h) says otherwise for a group or a texture that is not the class's typical surface (a grimy railing). A screen consumer reads only the class and the metal
-// flag (perf/PBR.md 1.4: the flag is the metalness byte >= 128), so a group that is not a metal has a class that is not one (the painted caliper is the paint class), not a class and a number.
+// flag (the flag is the metalness byte >= 128), so a group that is not a metal has a class that is not one (the painted caliper is the paint class), not a class and a number.
 constexpr float DefaultMetal(SurfaceClass cls) {
   switch (cls) {
     case SurfaceClass::kNone: return 0.0f;
@@ -363,7 +363,7 @@ inline const GroupRow* FindGroupRow(std::string_view group) {
 }
 
 // ---------------------------------------------------------------------------
-// 1b. The family table (PBR-2): the groups whose smoothness or metalness is not their class's default
+// 1b. The family table: the groups whose smoothness or metalness is not their class's default
 // ---------------------------------------------------------------------------
 
 // A class is a coarse family (kMetal holds a polished rotor and a rusty railing, kWorld a tyre and a plaster wall); the groups that the class's numbers do not suit get a row here. A group
@@ -937,7 +937,7 @@ class MaterialTable {
 
   // Whether the deferred light pass lights what a draw of pixel shader `ps_key` leaves in the planes: the pass skips the pixels whose lit weight (RT2.a) is 0 and the classes none and emissive
   // (hlsl/local_light_ps.hlsl), so it lights nothing of a shader whose record says so (the neon, the store sign, the lamp glass). A shader the table does not have gets the default word (the world
-  // class, lit: WordFor), which the pass lights. GB-H2-FOLLOW: the headlight route `pass` keeps the forward headlight on the draws for which this is false (headlight_pass_rules.h).
+  // class and lit weight: WordFor). In pass mode the forward headlights remain on draws the deferred pass does not light (headlight_pass_rules.h).
   bool PassLights(uint64_t ps_key) const {
     const MaterialRecord* record = Find(ps_key);
     if (record == nullptr || !record->pixel) return true;

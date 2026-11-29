@@ -1,6 +1,6 @@
 // Check of the volumetric light's light inputs: the game's lamp record and the table the guest hook fills (vol_lamp_list.h), the game's lamp law, its units in the
 // volume and the calibration against the lit road (volumetrics_lamps.h), the pick with its hysteresis and fades, the headlights' units and the shadow atlas's
-// state (volumetrics_headlights.h, with the real headers of feat/headlights when they are in the tree and their field-for-field mirrors when not), the
+// state (volumetrics_headlights.h), the
 // tile-clamped shadow lookup's twin (volumetrics_rules.h ShadowShare), and, given the src/gpu folder, that the hook, its config entry and the shader's offsets
 // say what the headers say. A program of its own: no renderer, no ReXGlue, no GPU; it exits 0 when every check holds.
 //
@@ -27,7 +27,7 @@
 #include "volumetrics_rules.h"
 #include "volumetrics_types.h"
 
-// The rig's and the replay's own headers when the tree has them (feat/headlights), else mirrors with the same fields.
+// The rig's and the replay's own headers when the tree has them, else mirrors with the same fields.
 #if __has_include("headlight_types.h") && __has_include("local_shadow_types.h")
 #include "headlight_types.h"
 #include "local_shadow_types.h"
@@ -750,7 +750,7 @@ void CheckHeadlights() {
   bad.width = 0;
   FillShadows(&frame, bad, &in);
   Check(in.shadow_view_count == 0, "a zero size, no shadow");
-  // HL-PER-LAMP: a car's light has a view for each headlamp (two views name one light): the light reads both, the share is the mean of the two.
+  // per-headlamp shadows: a car's light has a view for each headlamp (two views name one light): the light reads both, the share is the mean of the two.
   {
     VolInputs lamps_in;
     TestHeadlightSet one_car;

@@ -1,10 +1,10 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the screen-space bounce light carries the LIGHTS (GI-BOUNCE-SS, perf/GI-BOUNCE.md): the rules and the C++ twin of the shader's reprojection (pure maths)
+// MCLA GPU renderer -- the screen-space bounce light carries the LIGHTS: the rules and the C++ twin of the shader's reprojection (pure maths)
 // ===========================================================================
-// WHAT THE OWNER ASKED (2026-11-22): neon, headlights, street lamps, tail lights, decorative lights, anything the game lights with, should BOUNCE (a wall next to a neon car picks up its colour; a garage's
-// wall lit by the headlights lights the floor and the car's side). The bounce light's source of radiance is the colour chain (colour_pre: the main colour at the AO's trigger, BEFORE the deferred light pass
-// of the same frame (kLocalLights: neon, headlights, street lamps), so it never saw them; the game's own forward-lit lights (tail light lenses, lit signs, the forward headlight) were in it already).
+// Local lighting adds colour to nearby surfaces: a neon car can tint a wall, and headlights can light a garage wall that then illuminates
+// the floor and the side of the car. The bounce light's colour chain (colour_pre) captures the main colour before the deferred light pass
+// in the same frame, so it needs a separate source for that pass's contributions. Forward lighting is already present.
 //
 // THE DESIGN IN ONE PICTURE. The light pass of frame N-1 added light L(N-1) = (the colour after it) - (the colour before it) to the main colour. Frame N's colour chain takes, in each texel, the colour it has
 // always taken (cleaned, capped, source-marked) PLUS what the lights of frame N-1 lit at the place the texel was, found by reprojecting the texel into frame N-1 (the AO's own camera motion into the last frame,
@@ -28,7 +28,7 @@
 // part of the lights' luma that fits under the room the capped colour leaves, soft-clipped to it (SoftClip: linear to half the room, then bending to it), hue kept. Nothing above the cap, so the apply's ceiling and
 // its gain limit see what they have always seen; a source of light (the texel's own source share) takes none of the lights' share (it is the lamp, not the wall).
 //
-// THE LIGHTS' OWN CAP FLOOR (GI-BOUNCE-SS-2, mcla_gpu_ssgi_lights_floor). At night the cap is the floor 0.5 (kCapFloor: 0.38 of a white wall in full sun, whose luma is ambient 0.3 + sun 1.0 = 1.3 in these units), so
+// THE LIGHTS' OWN CAP FLOOR (mcla_gpu_ssgi_lights_floor). At night the cap is the floor 0.5 (kCapFloor: 0.38 of a white wall in full sun, whose luma is ambient 0.3 + sun 1.0 = 1.3 in these units), so
 // a neon pool or a headlight's wall, whose light is as bright as such a wall or brighter, was cut to 0.5 minus what the texel already held: the lights' share was crushed exactly where it is the only light. The
 // lights' share is now held under max(cap, kFloorDefault): a second, separate floor for the lights alone (the colour chain's own cap, the source start and the apply's ceiling keep kCapFloor: nothing but
 // the lights' room changes). 1.3 is one white wall in full sun: a lamp's pool may bounce as brightly as the sun-lit wall of the day, not more (the cap's own reason, ssgi_light.h), and it is under the least

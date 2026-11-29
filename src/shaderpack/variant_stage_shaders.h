@@ -6,10 +6,10 @@
 // compiler (variants/gbuffer_night_test.cpp): the real hooks are TranslateContainer, CompileChecked (dxc, variant_pack.cpp) and the log.
 //
 // What becomes of each shader is its own (variant_shader_fate.h):
-//   - the stage's edits do not fit its text        -> no variant for it (a warning), the others go on                  (GB-H2-FOLLOW, the review's S5)
+// - If the stage edits do not apply to the shader text, skip that variant, warn and continue.
 //   - its edited text does not compile (or breaks the blob contract the runtime relies on)
-//                                                 -> no variant for it, the same warning with dxc's first error line;   (GB-H2-DXC)
-//                                                    the others go on. A shader with an alpha test twin has both or neither: a twin that does not compile
+// - If DXC rejects it, skip that variant and include the compiler's first error line in the warning.
+// The other variants can proceed. A shader with an alpha-test twin keeps both or neither. If the twin fails to compile,
 //                                                    takes the variant 0 entry of the same shader with it, so the pack never has half a shader.
 //   - the compile could not be tried or must not go on (a cancel; no usable compiler: dxil.dll or dxcompiler missing, an unsigned DXIL, a blob that is not DXIL / SPIR-V)
 //                                                 -> the stage stops, as before: that is the build, not one shader. The step still succeeds without this stage (variant_pack.cpp).
@@ -184,7 +184,7 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
       continue;
     }
     if (fate == ShaderFate::kFailed) {
-      // The edits do not fit THIS text: the shader keeps the game's own shader for this stage and the others still get theirs (variant_shader_fate.h; GB-H2-FOLLOW, the review's S5).
+      // If the edit cannot apply to this shader, it keeps the game's shader for this stage. Other variants still build (variant_shader_fate.h).
       hooks.warn(FailedShaderLine(def.name, source->name, key_hex, variant.error));
       sink.Step(source->name);
       continue;
@@ -197,7 +197,7 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
     // The blobs: spec variant 0 (no alpha test, the formats of the main pack, the same dxc arguments as every other shader of the pack, dxc.h) and, for a stage with an alpha test twin
     // (the row's spec_twin) and a shader with a spec mask, the same text compiled with the shader's own mask, for the draws that have the alpha test or alpha to coverage on (a pixel shader), or
     // the packed normal (a vertex shader). A shader with no spec mask has no spec variant 1 in the main pack either, so it has no twin. Both are compiled before anything of the shader is kept:
-    // a shader whose text does not compile in either has no variant at all (GB-H2-DXC), never half of one.
+    // a shader whose text does not compile in either has no variant at all (local light replay-DXC), never half of one.
     const bool want_twin = row.spec_twin && translated.spec_mask != 0;
     const StageBlobs* zero = nullptr;
     const StageBlobs* twin = nullptr;
@@ -211,7 +211,7 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
       return false;
     }
     if (verdict == CompileVerdict::kFailed) {
-      // The edited text of THIS shader does not compile: it keeps the game's own shader, one warning with dxc's first error line, and the stage goes on (GB-H2-DXC).
+      // The edited text of THIS shader does not compile: it keeps the game's own shader, one warning with dxc's first error line, and the stage goes on (local light replay-DXC).
       const std::string why = "its edited text did not compile: " + FirstErrorLine(compile_error);
       made.fates.CompileFailed(source->name, key_hex, why);
       hooks.warn(FailedShaderLine(def.name, source->name, key_hex, why));

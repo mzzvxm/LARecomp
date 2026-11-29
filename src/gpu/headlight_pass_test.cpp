@@ -1,4 +1,4 @@
-// Check of the forward headlight stage against the deferred local light pass (headlight_pass_rules.h; perf/LIGHT-UNIFY.md 6.3 and 11.2, package GB-H2): the switch's words and what each route does, the
+// Tests of the forward headlight and deferred local light routes (headlight_pass_rules.h) cover the setting values, route selection and the
 // retail census of the forward stage, the picture-identity rule on made-up pictures (equal, a little off, far off, noisy, too few pixels, coverage), the retirement gate, and the PIXEL IDENTITY: on
 // random lights, surfaces and shadow maps the pass's light (local_lights_rules.h PixelLightShadowed: the one law and the one lookup) equals the forward stage's (headlight_rig_rules.h LampScale,
 // and light_shadow_filter.h ViewLit, the mean of a light's views: the CPU twins of the variant's text; the shadow's receiver is the surface's unit normal in both) to the last bits of a float, for the
@@ -96,7 +96,7 @@ void RouteChecks() {
     Check(hp::ParseRoute(hp::RouteName(r)) == r, std::string("the name of ") + hp::RouteName(r) + " parses back to it");
   }
   Check(hp::ForwardStageOn(R::kForward) && !hp::ForwardStageOn(R::kPass) && hp::ForwardStageOn(R::kBoth), "the forward stage is off only in the route `pass`, and there only with the A/B switch off");
-  // GB-H2-FOLLOW: with mcla_gpu_headlight_pass_keep_forward on, `pass` still asks for the variant (the Scene drops it per draw); the other routes do not care
+  // With mcla_gpu_headlight_pass_keep_forward on, pass mode requests the variant and Scene can drop it per draw. Other modes ignore the flag.
   Check(hp::ForwardStageOn(R::kPass, true) && !hp::ForwardStageOn(R::kPass, false) && hp::ForwardStageOn(R::kForward, true) && hp::ForwardStageOn(R::kForward, false) &&
             hp::ForwardStageOn(R::kBoth, true) && hp::ForwardStageOn(R::kBoth, false),
         "the A/B switch (keep the forward stage in `pass`) changes the route pass only");
@@ -134,7 +134,7 @@ std::vector<float> Field(Lcg& rng, size_t n, float base) {
 }
 
 // ---------------------------------------------------------------------------
-// the draws in route `pass`: every pixel is lit once (GB-H2-FOLLOW)
+// Each pixel receives headlights through one path in pass mode.
 // ---------------------------------------------------------------------------
 
 void DrawChecks() {
@@ -271,7 +271,7 @@ void IdentityChecks() {
   }
 }
 
-// GB-H2-REST: the screen-space occlusion's share of the identity (headlight_pass_rules.h ClassifyIdentity). The forward stage's headlight is darkened by the occlusion's apply and the pass's is not, so with
+// Local light replay-REST: the screen-space occlusion's share of the identity (headlight_pass_rules.h ClassifyIdentity). The forward stage's headlight is darkened by the occlusion's apply and the pass's is not, so with
 // the occlusion on the pass is brighter by its factor and never darker; with it off the rule stands as it is.
 void AoShareChecks() {
   Lcg rng;
@@ -284,7 +284,7 @@ void AoShareChecks() {
   };
   using C = hp::IdentityClass;
   const hp::IdentityVerdict same = scaled(1.0f);
-  const hp::IdentityVerdict ao14 = scaled(1.14f);   // the integ3 chase picture: 14 per cent brighter, every pixel 14 per cent (the same share is 0)
+  const hp::IdentityVerdict ao14 = scaled(1.14f);   // Uniformly 14 percent brighter, with zero matching-pixel share.
   const hp::IdentityVerdict ao08 = scaled(1.08f);
   const hp::IdentityVerdict dark = scaled(0.90f);
   const hp::IdentityVerdict two = scaled(2.2f);
@@ -423,7 +423,7 @@ Scene MakeScene(uint32_t cars, uint32_t lamp_cars, Lcg& rng) {
         std::memset(&v, 0, sizeof(v));
         const float u0 = (views % 4) * 0.25f, v0 = (views / 4) * 0.5f;
         // a perspective view looking along +z from the origin (w = z, the unit axis in row 3, A times it in row 2: near plane 5, far plane 50, so a point's depth is A (1 - 5 / z)): the plane lookup
-        // reads the view the way the replay makes it (HL-SHADOW-QUALITY)
+        // reads the view the way the replay makes it
         constexpr float kA = 50.0f / 45.0f;
         v.world_to_shadow[0] = 0.125f / 0.7f; v.world_to_shadow[2] = u0 + 0.125f;
         v.world_to_shadow[5] = 0.25f / 0.7f; v.world_to_shadow[6] = v0 + 0.25f;
@@ -647,7 +647,7 @@ void SourceChecks(const std::string& src) {
         "mcla_gpu_light_pick and mcla_gpu_light_pick_record are read through LiveText by the rig, the view replay and the manager (review F3)");
   Check(Has(text_h, "#include \"live_text.h\"") && Has(text_h, "static LiveText text(\"mcla_gpu_headlight_pass\");") && Has(text_h, "static LiveText text(\"mcla_gpu_light_pick\");") && Has(text_h, "static LiveText text(\"mcla_gpu_light_pick_record\");"),
         "light_text.h holds one LiveText for each of the three settings");
-  // GB-H2-FOLLOW: the Scene drops the stage per draw, in the G-buffer's key, through the rule
+  // Scene drops the stage per draw in the G-buffer key using the rule
   {
     const std::string scene_cpp = ReadFile(gpu + "scene.cpp");
     Check(Has(scene_cpp, "headlight_rig::CurrentRoute() == hp::Route::kPass && chain::HasFeature(d.key.ps_variant, larecomp::shaderpack::kFeatureHeadlight)") && Has(scene_cpp, "hp::DropsForwardStage(hp::Route::kPass, cover)"),
@@ -678,7 +678,7 @@ void SourceChecks(const std::string& src) {
   // the setting, in the three generated files, live and debug only, default forward
   Check(Has(settings, "std::string, mcla_gpu_headlight_pass, \"forward\",") && Has(settings, "inline auto& mcla_gpu_headlight_pass = g_gpu.mcla_gpu_headlight_pass;"), "settings_gpu.h defines the route and its alias");
   Check(Has(manifest, "\"mcla_gpu_headlight_pass\": {") && Has(meta, "{\"mcla_gpu_headlight_pass\", \"MCLA/GPU\"},"), "manifest.json and settings_meta.inc list it");
-  // the A/B switch of GB-H2-FOLLOW: a bool, on by default, debug only, live, listed in the three files, and a row on the debug menu's rendering page
+  // The live, debug-only Boolean defaults to true and is exposed on the debug rendering page.
   Check(Has(settings, "bool, mcla_gpu_headlight_pass_keep_forward, true,") && Has(settings, "inline auto& mcla_gpu_headlight_pass_keep_forward = g_gpu.mcla_gpu_headlight_pass_keep_forward;"), "settings_gpu.h defines the keep-forward switch (default on) and its alias");
   Check(Has(manifest, "\"mcla_gpu_headlight_pass_keep_forward\": {") && Has(meta, "{\"mcla_gpu_headlight_pass_keep_forward\", \"MCLA/GPU\"},"), "manifest.json and settings_meta.inc list the keep-forward switch");
   {

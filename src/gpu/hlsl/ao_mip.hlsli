@@ -1,6 +1,6 @@
 // MCLA GPU renderer -- ambient occlusion, pass 1b's arithmetic (ao_mip_ps.hlsl): the weighted mean of four texels of the linear depth chain's level below.
 //
-// A header of its own since SS-3 so that the fused pass (ao_mip_ps.hlsl compiled with AO_HIZ: the coarser depth level and the Hi-Z's level beside it, one draw) and the old one call one function,
+// The fused pass (ao_mip_ps.hlsl with AO_HIZ) and the separate pass call the same function,
 // and so that src/gpu/screen_hiz_fuse_test.cpp compiles it as C++ and holds the fused pass to the old one. The includer defines kAoSky (ao_common.hlsli).
 //
 // The weights favour the farthest of the four, as XeGTAO's filter does: a level that leaned to the nearest depth would grow every occluder's silhouette into halos. `range`: samples nearer than the

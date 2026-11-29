@@ -265,7 +265,7 @@ void OnGuestLock(uint32_t resource, uint32_t level, uint32_t address, uint32_t s
 // render thread. `tag` is the record's second word: 0 except for the rear view mirror's begin marker, which carries the phase's field (mirror_view_link.h PhaseField).
 void OnGuestSceneComposited(uint32_t bucket, uint32_t tag = 0);
 
-// --- the shared rear view (mirror_view.h, perf/MIRROR-VIEW.md) -----------------
+// --- the shared rear view (mirror_view.h) -----------------
 
 // The guest's two hooks around the rear view mirror's render phase (0x1000000): `begin` at the phase's
 // begin (the entry of sub_82308178, Patch_RearViewDiag), `!begin` after its end callback (0x822E6908,
@@ -475,7 +475,7 @@ bool MsaaKeptUnderUpscaler();
 // CAR SELF-REFLECTIONS row lists RAY TRACED only where this is true. Any thread.
 bool CarRtReflAvailable();
 
-// --- the city pack and the ray traced city shadows (CITY-RT M1) -------------------------------------
+// --- the city pack and the ray traced city shadows -------------------------------------
 // The ray traced sun shadows read the city pack (the city's geometry, built from the player's own game files: city_pack_state.h says how it comes to be there). The app tells the
 // renderer how the pack stands; the renderer never reads the game files or the stamp. UI thread, before Startup (LarecompApp::SetupPresentation, with the shader pack gate); the
 // hooks are called on the render thread.
@@ -498,8 +498,8 @@ std::filesystem::path CityPackFolder();
 // row is grey with "(NO RT)" where this is false, and its AUTO says OFF there. Any thread.
 bool CityRtShadowsAvailable();
 
-// --- the ray traced bounce light (gi_setting.h, CITY-RT M3 G4) ---------------------------------------
-// True once the probe field's update (package G2) is built into this renderer: until then the RT BOUNCE LIGHT row is grey with "(NOT READY)", its AUTO says OFF and the field is never made.
+// --- the ray traced bounce light (gi_setting.h) ---------------------------------------
+// True once the probe field's update is built into this renderer: until then the RT BOUNCE LIGHT row is grey with "(NOT READY)", its AUTO says OFF and the field is never made.
 // Any thread.
 bool RtGiUpdateBuilt();
 // True while the probe field stands in the picture and the screen-space bounce light is not built (the field's fade is 1): the pause menu's BOUNCE LIGHT row says "(REPLACED)". Set once a frame

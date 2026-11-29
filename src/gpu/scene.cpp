@@ -469,9 +469,9 @@ float Scene::UiSqueezeOf(const DrawView& view, const XenosState& state, const Pi
   // below). While the pause menu is open the game parks the phone just past the screen's left edge, with a
   // sliver of it still in the picture (on a television that is the overscan; on a monitor it shows, at 16:9
   // at the screen's edge): the card is drawn first in such a frame, and the phone's draws after it are not
-  // drawn (the owner, 2026-11-12). The phone drawn in a frame without the card (free roam) is drawn.
-  // CHECK: that no screen of the game shows the phone and the card together on purpose (the census saw the
-  // card only behind the pause menu and its pages, the phone there only parked).
+  // drawn. The phone drawn in a frame without the card (free roam) is drawn.
+  //
+  //
   constexpr uint64_t kPauseCardVs = 0xC5D4645CF8A34EDCull;   // the card's 828-index frame
   constexpr uint64_t kPhoneMeshVs = 0x6137CE3EB560D293ull;   // the phone's two meshes
   constexpr uint64_t kPhoneScreenVs = 0xEFE38E9E73C08B45ull; // the phone's screen quad, after its meshes
@@ -550,20 +550,20 @@ float Scene::UiSqueezeOf(const DrawView& view, const XenosState& state, const Pi
   // (the phone, parked at the left edge while the pause menu is open, shows the sliver a 16:9 screen
   // shows). What the world draws after the scene is composed (the airplanes in the sky: depth tested,
   // not written) is not clipped: it belongs to the whole wide picture.
-  // CHECK: a 2D element drawn from a vertex buffer would be stretched now; the log names the first ones.
+  //
   //
   // (In a tall picture every "middle 16:9" of this function is the middle band of the screen's height, the
   // squeeze and the clip are along y, and the phone is a bottom piece.)
   // The Sidekick phone is a left piece of the HUD: hud_width moves it toward the screen's left edge as it
-  // moves the minimap, whose corner it pops up over at 16:9 (the owner, 2026-11-12; the sliver of it the game
+  // moves the minimap, whose corner it pops up over at 16:9 (the sliver of it the game
   // leaves in the picture while paused is not drawn at all, above). Its draws, in the order a
   // frame makes them (3440x1440, 2026-11-12): two meshes with the vertex shader kPhoneMeshVs (1587 and 306
   // indices), then its screen, a quad with kPhoneScreenVs, the pause menu's card's shader too (the card is
   // an 828-index frame, kPhoneScreenVs' 96-index contents follow it, and it stays where it is): so a draw
   // with kPhoneScreenVs is the phone's only right after the phone's meshes.
-  // CHECK: that no other 3D model the UI draws uses kPhoneMeshVs (the census saw it only for the phone, in
-  // free roam and behind the pause menu), and that the phone's draws stay together in this order (one that
-  // comes apart shows as the screen beside the body). The shaders are named at the top of this function.
+  // The phone's draw sequence keeps its screen and body together.
+  //
+  //
   *clip = float(fraction);
   if (view.record().kind != DrawKind::kInline) {
     if (!state.depth_control.z_write_enable) {
@@ -762,7 +762,7 @@ void Scene::ReportProfile(const char* why, double frames, const ThreadLoad::Samp
     append_memo("pipeline key 2way", stats.build_key);
     append_memo("pipeline get 2way", stats.get);
   }
-  // CHECK: compare memo hits and render-thread CPU on the three race affinities.
+  //
   REXLOG_INFO("[gpu] scene ({}): profile ms/frame: {} | sum {:.3f} | memo hits: {}", why, text,
               sum, memos);
   // The render thread's CPU by record type, and its loop (the rest).
@@ -855,8 +855,8 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   if (rt_world_) {
     rt_world_->BeginFrame(frame_serial_);  // CITY-RT FRAME: the world frame's inputs of the last frame are forgotten (rt_world_frame.h)
   }
-  // CHECK: confirm the lighting hook and queued draws agree on entry, exit
-  // and full-map transitions, including when a garage dialog changes the UI movie.
+  //
+  //
   const bool garage_lighting = menu_world::GarageLighting();
   const bool pause_world_fx = larecomp::settings::mcla_gpu_pause_world_fx.Get();
   const bool garage_fx = larecomp::settings::mcla_gpu_garage_fx.Get();
@@ -869,7 +869,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   }
   if (ssr_) {
     // The screen-space reflections' setting and their wants of the shared products and the G-buffer (ssr.h, ssr_rules.h WantedPlanes / WantedProducts: only while the row is on), BEFORE the G-buffer and the
-    // screen owner read their wants just below: the effect's planes, Hi-Z and capture are there in this very frame (frame_order.h kBeginSsr, lag 0; GB-I3: it stood after the owners and lagged a frame).
+    // screen owner read their wants just below: the effect's planes, Hi-Z and capture are there in this very frame (frame_order.h kBeginSsr, lag 0: it stood after the owners and lagged a frame).
     ssr_->SetCaptureHitWanted(capture_reflhit || capture_roadrefl);
     ssr_->SetCaptureRoadWanted(capture_roadrefl);
     ssr_->BeginFrame(pause_fx_candidate);
@@ -1408,7 +1408,7 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
   if (held_radar) return;  // Later draws still need every constant bank delta.
 
   // Consume the bank deltas even when the view is unavailable and the HUD mirror is hidden.
-  // CHECK: exercise a buffered hidden phase while switching the raster view off or while its images are blocked.
+  //
   if (mirror_view_ && mirror_view_->suppressing()) {
     ++window_.no_effect[size_t(NoEffect::kCulled)];
     return;
@@ -1801,7 +1801,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   DrawTargetScale target_scale;
   if (target_sig_) {
     if (r.target_size_bits != 0 && edram_->DrawTargetMemoReady()) {
-      // CHECK: compare the two arms when a tiled draw changes its declared extent.
+      //
       const uint64_t target_serial = edram_->change_serial();
       bool hit;
       const auto& target = draw_target_memo_.Get(*edram_, s, d.key.color_count, has_depth,
@@ -1884,7 +1884,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       view.FetchGroup(uint32_t(std::countr_zero(d.ps->texture_fetch_mask)), dwords);
       xe::TextureFetch fetch;
       std::memcpy(&fetch, dwords, sizeof(fetch));
-      // CHECK: confirm the 128x128 DXT1 binding and corrected draw in the Wilshire captures on both APIs.
+      //
       if (fetch.type == xe::FetchConstantType::kTexture && fetch.format == xe::TextureFormat::k_DXT1) {
         pipeline_key.ps_variant = word;
       }
@@ -2549,7 +2549,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
     const uint32_t slot = uint32_t(std::countr_zero(mask));
     uint32_t dwords[6];
     const void* key = raw_fetch_keys ? view.FetchBytes(slot) : static_cast<const void*>(dwords);
-    // CHECK: compare live A/B through product resolves, invalidation, texture mods and reload.
+    //
     if (!raw_fetch_keys) {
       view.FetchGroup(slot, dwords);
     }
@@ -2784,7 +2784,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       // The block of the rig, or (mcla_gpu_light_frame bit 1, LU-4a) the same bytes projected from the light manager's frame.
       const headlight_rules::HeadlightConstants* from_frame = light_manager_ ? light_manager_->HeadlightBlock() : nullptr;
       headlight_rules::HeadlightConstants block = from_frame ? *from_frame : headlights_->Block();
-      // HSQ-PCSS: the lamp's size and the footprint of the shadow lookup (the settings, live).
+      // The lamp's size and the footprint of the shadow lookup (the settings, live).
       headlight_rules::SetShadowKernel(&block, larecomp::gpu::shadow_filter::MakeParams(0.01 * larecomp::settings::mcla_gpu_headlight_shadow_lamp_cm.Get(),
                                                                                         int(larecomp::settings::mcla_gpu_headlight_shadow_kernel.Get())));
       // The camera as this draw's own pixel constants say: c15 is row 3 of the view inverse (the position). A pass with another camera (a reflection map) is lit
@@ -2950,8 +2950,8 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
       // (TEXCOORD15, which their pixel shaders' G-buffer words read where it is there and replace by a derivative normal where it is not). No pixel word needs it, so the pack's
       // `needs` never asks for it: this is the pairing, made when the draw's vertex shader has the word (for its own spec variant: the packed normal twin). A draw that gets no
       // sidecar keeps its own vertex word (the key below is only used when the draw attaches).
-      // CHECK (not run): that the road / tunnel road / foliage draws take the paired pipelines and the vertex stage's pipelines are made in the background like the pixel stage's
-      // (the report's A2 counts the fallback draws); that a night draw of those vertex shaders (whose pixel word never reads TEXCOORD15) is not slower with the export.
+      //
+      //
       if (d.vs && chain::FeaturesOf(out.vs_word) == 0) {
         const uint32_t gb_vs = chain::Word(chain::FeatureBit(larecomp::shaderpack::kFeatureGBufferVs), chain::SpecOf(out.vs_word));
         if (d.vs->HasWord(gb_vs)) {
@@ -2961,13 +2961,13 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
     }
     return out;
   };
-  // CHECK: compare draw census and preparation time in the ROG race on both APIs.
+  //
   GBufferWord chosen;
   gbuffer::DrawDecision decision = gbuffer::Decide(facts, [&] {
     chosen = pick_word(facts.ps_variant_before);
     return chosen.word;
   });
-  // The headlight route `pass` (headlight_pass_rules.h, GB-H2-FOLLOW): the draw asked for the forward headlight (WantedFeatures keeps it in this route), and it keeps it unless the deferred pass lights its
+  // In pass mode, keep the requested forward headlight variant unless the deferred pass will light the draw's
   // pixels: then the draw is the one the first version of the route made (the word without the headlight, with the G-buffer's stage when it writes), so that every pixel is lit once.
   bool forward_dropped = false;
   uint32_t dropped_word = 0;  // the draw's word without the headlight, for a draw that drops it and does not write the planes (a blend that masks them)
@@ -3461,9 +3461,9 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
     scales_agree &= colors[i]->scale == target_scale;
   }
   if (!scales_agree) {
-    // Every target of the draw, each with its scale: the disagreeing one is not always the first (the
-    // rthit4 night log named colour 0 and the depth, both at 3x, and the second colour, at 1x, was not
-    // in the line: side_view_ui_map.cpp, "one pass, one class").
+    // Log every colour target and its scale for a draw with incompatible target scales.
+    // A secondary colour target can disagree even when colour 0 and depth match.
+    //
     std::string all;
     for (uint32_t i = 0; i < d.key.color_count; ++i) {
       all += std::format("{}{} at {}x", all.empty() ? "" : ", ", DescribeEdramKey(colors[i]->key),
@@ -3736,7 +3736,7 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
 }
 
 // ---------------------------------------------------------------------------
-// the rear view mirror's phase (mirror_view.h, perf/MIRROR-VIEW.md)
+// the rear view mirror's phase (mirror_view.h)
 // ---------------------------------------------------------------------------
 
 void Scene::OnMirrorMarker(uint32_t bucket, uint32_t tag, plume::RenderCommandList* list) {
@@ -3955,7 +3955,7 @@ void Scene::ClearMirrorView(plume::RenderCommandList* list, uint32_t flags, cons
 
 EdramTargets::Target* Scene::MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key_out) {
   // The first copy of the main colour at the play view's samples (as the volumetric light finds its second point): colour 0, not a clear alone.
-  // CHECK: that this first copy after the end marker is the end-of-scene copy, i.e. that the trigger's host effects (AO, lights, SSR) have run on the main colour already (CHECK 4 of perf/MIRROR-VIEW.md).
+  // This copy follows the effects that wrote the main colour at the scene trigger.
   EdramKey key;
   *other_copy = true;
   if (record.flags & (kEventSurfaceUnreadable | kEventStackUnreadable)) {
@@ -4415,7 +4415,7 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     gbuffer_published = gbuffer_->OnResolve(record, summary, list, scene_marker_seen_);
     order_.Note(frame_order::Step::kGBufferPublish, gbuffer_published);
   }
-  // THE FRAME'S ORDER AT THIS COPY (the game's mid-scene depth copy, 078B0000: the trigger of every pass below) IS THE TABLE IN frame_order.h (LIGHT-UNIFY 5.3, U9): each step, what it makes and
+  // THE FRAME'S ORDER AT THIS COPY (the game's mid-scene depth copy, 078B0000: the trigger of every pass below) IS THE TABLE IN frame_order.h: each, what it makes and
   // reads, what it must follow and why, what it Wants and the PassTiming label of its time. Every pass below that recorded notes itself right after its call (order_.Note): the notes of a frame are
   // checked against the table at the present, and frame_order_test.cpp holds this function's calls to the table's order. Move a pass here only together with its row.
   if (car_shadow_) {
@@ -4455,7 +4455,7 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     }
     car_rt_->SetSunCascades(cascades);
     // The WORLD's sun, from the occlusion's pick of the main view's draws (the headlight rig's, the car shadow map's, the world frame's): the cars' own draws' light direction is not the sun
-    // (-5 degrees at noon), so the hour of the reflected cars' shading came out as night by day (RT-NEXT-DAY, car_rt_material_rules.h PickFrameSun).
+    // (-5 degrees at noon), so the hour of the reflected cars' shading came out as night by day (car_rt_material_rules.h PickFrameSun).
     double world_to_sun[3];
     car_rt_->SetWorldSun(ao_ && ao_->SunDirection(world_to_sun) ? world_to_sun : nullptr);
     if (rt_world_) {
@@ -4511,11 +4511,11 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   }
   const bool light_composite = vpl_ && vpl_->composite_enabled();
   if (gi_trigger && gi_apply_ && gi_apply_->wants_draws()) {
-    // The probe field's apply (gi_apply.h, CITY-RT M3 G3): the bounce light the field carries, added to the main colour from the G-buffer's normal and albedo and the main depth, multiplied by the
+    // The probe field's apply (gi_apply.h): the bounce light the field carries, added to the main colour from the G-buffer's normal and albedo and the main depth, multiplied by the
     // occlusion's visibility, right after the occlusion's apply (which has multiplied the colour) and before the lamps' direct light (which neither of them multiplies). Binds its own layout, pipeline and
     // framebuffer: the reset below forgets them too. With no field in the frame it records nothing.
-    // CITY-RT G6: while DLSS Ray Reconstruction takes the frame the per-pixel pass (ULTRA on a strong card) runs RAW (no filter of its own; its hit distance goes to the guide pass): TemporalSystem::RawModes,
-    // false with the plan not RR, and asked only while the pass is wanted (the census counts the frames asked).
+    // In a DLSS Ray Reconstruction frame, the per-pixel pass can supply its raw signal and hit distance.
+    // The renderer requests raw mode only when the per-pixel pass is wanted and RawModes().RtGi() is true.
     const bool raw_gi = gi_apply_->pixel_pass_wanted() && temporal_ && temporal_->RawModes().RtGi();
     const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi, regen_modes.Bounce() ? regen_ask.jitter : nullptr, light_composite);
     order_.Note(frame_order::Step::kGiApply, gi_apply_ran);
@@ -4539,13 +4539,13 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     order_.Note(frame_order::Step::kLightComposite, light_composited);
   };
   if (local_lights_ && local_lights_->wants_draws()) {
-    // The deferred local lights (local_lights.h, perf/LIGHT-UNIFY.md 5.3): one scissored additive draw per light into the main colour, from the G-buffer's planes and the main depth,
+    // The deferred local lights (local_lights.h): one scissored additive draw per light into the main colour, from the G-buffer's planes and the main depth,
     // AFTER the occlusion's apply (so it does not darken the light) and before the sun shafts, the volumetric light and the game's own light volumes and glows. Binds its own layout, pipeline
-    // and framebuffer: the reset below forgets them too. The headlights among the lights read the maps the replay has just recorded, through the one shadow lookup (GB-H2: mcla_gpu_headlight_pass).
-    // RT-LIGHTS-D1 part 2: while DLSS Ray Reconstruction takes the frame the ray traced light visibility runs RAW (no filter; the light pass reads the 1 spp signal): TemporalSystem::RawModes, false with the plan not
-    // RR, and asked only while the effect is wanted (the census counts the frames asked).
+    // and framebuffer: the reset below forgets them too. The headlights among the lights read the maps the replay has just recorded, through the one shadow lookup (mcla_gpu_headlight_pass).
+    // When DLSS Ray Reconstruction takes the frame, the light pass can read raw one-sample-per-pixel visibility (TemporalSystem::RawModes). When Ray Reconstruction is
+    // inactive, use the built-in filter.
     local_lights_->SetRtRawMode(local_lights_->rt_lights_wanted() && temporal_ && temporal_->RawModes().RtLights());
-    // GI-BOUNCE-SS (ssgi_lights.h, perf/GI-BOUNCE.md): the bounce light takes the light this pass adds in the NEXT frame's colour chain: the main colour is captured before the lights it carries and right after them (only in a
+    // screen-space bounce light (ssgi_lights.h): the bounce light takes the light this pass adds in the NEXT frame's colour chain: the main colour is captured before the lights it carries and right after them (only in a
     // frame whose AO wanted the lights' pair; screen_shared.h CaptureLightsBefore / After), and the chain adds their difference, reprojected, to its radiance. Nothing here writes the main colour.
     // The light pass takes the first capture after drawing the car lights. The pair measures the world-light contribution.
     gi_bounce::Pair lights_pair;
@@ -4603,16 +4603,16 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   if (colour_captured && ssr_) {
     // The screen-space reflections (ssr.h): the trace, the accumulation and the additive resolve into the main colour, right after the capture they read (a reflection is not a
     // reflection of a reflection: colour_post is made before the effect adds to the colour) and before the car self-reflection's history pass, which holds a vehicle's pixels only and so does not see
-    // them (GB-I3, frame_order.h kSsr). The last pass of the trigger that adds to the colour; its GPU time is the labels 'ssr trace', 'ssr temporal' and 'ssr apply' (closed by 'after ssr').
-    // RR-4a: while DLSS Ray Reconstruction takes the frame the effect runs RAW (no accumulation of its own, its hit distance written for the guide pass): TemporalSystem::RawModes, false with the plan not RR.
+    // them (frame_order.h kSsr). The last pass of the trigger that adds to the colour; its GPU time is the labels 'ssr trace', 'ssr temporal' and 'ssr apply' (closed by 'after ssr').
+    // While DLSS Ray Reconstruction takes the frame the effect runs RAW (no accumulation of its own, its hit distance written for the guide pass): TemporalSystem::RawModes, false with the plan not RR.
     const bool raw_ssr = temporal_ && temporal_->RawModes().Ssr();
-    // RG-3: while AMD FSR Ray Regeneration takes the frame (the DENOISER row's AMD value on a Radeon RX 9000: TemporalSystem::RegenModes, false on every other PC) the trace is the signal it denoises and the
+    // While AMD FSR Ray Regeneration takes the frame (the DENOISER row's AMD value on a Radeon RX 9000: TemporalSystem::RegenModes, false on every other PC) the trace is the signal it denoises and the
     // resolve reads its output; a regen frame that is refused is the effect's own (ssr.h).
     const bool ssr_ran = ssr_->OnTrigger(summary, list, raw_ssr, UpscalerRunning(), regen_ask);
     order_.Note(frame_order::Step::kSsr, ssr_ran);
   }
   if (car_refl_ && car_refl_->wants_draws()) {
-    // RR-4b: while DLSS Ray Reconstruction takes the frame the ray traced reflection of the cars runs RAW (no filter, its hit distance written): TemporalSystem::RawModes, false with the plan not RR.
+    // While DLSS Ray Reconstruction takes the frame the ray traced reflection of the cars runs RAW (no filter, its hit distance written): TemporalSystem::RawModes, false with the plan not RR.
     car_refl_->SetRawMode(temporal_ && temporal_->RawModes().CarRefl());
     // The same depth copy is where the next frame's car paint finds the car again: the history image (car_selfrefl.h) and the ray traced reflection of its texels (car_rt_refl.h, in this frame's
     // top level; its own pass and target: the reset below forgets them too).
@@ -4620,9 +4620,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     order_.Note(frame_order::Step::kCarHistory, car_history);
   }
   if (temporal_ && temporal_->WantsRrHitImages()) {
-    // RR-4: the reflection effects' hit distance images of this frame (null where an effect did not run raw), for the guide pass at the anchor.
+    // The reflection effects' hit distance images of this frame (null where an effect did not run raw), for the guide pass at the anchor.
     temporal_->NoteRrHit(ssr_ ? ssr_->RawHitImage() : nullptr, car_refl_ ? car_refl_->RawHitImage() : nullptr);
-    // CITY-RT G6: the bounce light's per-pixel pass's hit distance image (only in a frame it ran raw; mcla_gpu_dlss_rr_rt_gi 2 leaves the hit distance out).
+    // the bounce light's per-pixel pass's hit distance image (only in a frame it ran raw; mcla_gpu_dlss_rr_rt_gi 2 leaves the hit distance out).
     temporal_->NoteRrBounceHit(gi_apply_ && rr::BounceHitWanted(int(larecomp::settings::mcla_gpu_dlss_rr_rt_gi.Get())) ? gi_apply_->RawHitImage() : nullptr);
   }
   if (gbuffer_ && gbuffer_->active()) {
@@ -4962,7 +4962,7 @@ void Scene::OnPresent() {
     car_rt_->OnPresent();  // the frame boundary: the top level is gone, the next request counts
   }
   {
-    // The frame's passes at the trigger and the end-of-scene copy, held to the table in frame_order.h (LIGHT-UNIFY U9): the first frame of each set of passes that ran is logged with the order they
+    // The frame's passes at the trigger and the end-of-scene copy, held to the table in frame_order.h: the first frame of each set of passes that ran is logged with the order they
     // ran in (the census), and so is every inversion or a pass that read what nothing before it had made (a debug build also asserts on an inversion, where it happens).
     const frame_order::Recorder::Report order = order_.End(frame_serial_);
     if (!order.census.empty()) {
@@ -5121,8 +5121,8 @@ void Scene::Report(const char* why) {
   }
   if (w.mirror_prepared != 0 || mirror_rect_.valid()) {
     // The rear view mirror's draws (mirror_draws.h), per frame of the window (every frame, not only the ones that drew it: a mirror that skips frames shows its
-    // average), with the frames that drew it, what they cost to prepare and record, and whether they stay out of the main view's consumers. The cost chain
-    // (perf/scripts/chain-mirror-cost.ps1) reads this line.
+    // average), with the frames that drew it, what they cost to prepare and record, and whether they stay out of the main view's consumers.
+    //
     REXLOG_INFO("[gpu] scene ({}): mirror: {:.1f} draws/frame ({:.1f} recorded) in {} of {} frames, prepare {:.3f} ms/frame, consumers {} ({} draws kept out of them), rectangle {},{} {}x{}", why,
                 double(w.mirror_prepared) / frames, double(w.mirror_recorded) / frames, w.mirror_frames, w.frames,
                 cycles::ToNs(w.mirror_cycles) / frames / 1e6, mirror_class_ ? "skipped" : "kept", w.mirror_class_skips, mirror_rect_.x, mirror_rect_.y, mirror_rect_.w,

@@ -248,7 +248,7 @@ inline float NightFactor(float elevation_deg) { return 1.0f - SmoothStep(-4.0f, 
 // The wetness (VS c43.x, 0.095 dry, 1.17 in rain) as 0..1: the sun shafts' rain gate (shafts.cpp kWetStart / kWetEnd).
 inline float WetFactor(float wetness) { return SmoothStep(0.2f, 0.7f, wetness); }
 // ---------------------------------------------------------------------------
-// the look: the numbers by weather and by hour (VOL-LOOK-TUNE; perf/VOLUMETRICS-TUNING/TUNING.md says why each one is what it is)
+// Lighting parameters by weather and hour.
 // ---------------------------------------------------------------------------
 // The first look (VOL-ON-MAIN's run vol2) had ONE set of numbers for every weather: a clear night showed a grey veil over the sky, rain a white ball around the
 // oncoming headlights, and the foggy night the clear night's density (the old fog test needed an opacity of 0.7, the game's foggy NIGHT is 0.56). The cause is the
@@ -520,9 +520,9 @@ inline void MakeGpuConstants(const GridDesc& g, const VolInputs& in, const VolCa
   out->history[0] = use_history ? history.far_m : far_m;
   out->history[1] = use_history ? LogRatio(g.near_m, history.far_m) : ratio;
   out->history[2] = use_history ? std::clamp(history.weight, 0.0f, 0.98f) : 0.0f;
-  // The frame's offset inside the voxel: the Halton terms of the frame's number (the shader adds the voxel's own blue noise). NOISE-FOLLOW: the number counts to 1024 like the other effects' frame terms (`& 1023`);
+  // The frame's offset inside the voxel: the Halton terms of the frame's number (the shader adds the voxel's own blue noise). the number counts to 1024 like the other effects' frame terms (`& 1023`);
   // it was `frame % 16`, which repeated the offsets every 16 frames and left a quarter of their amplitude as a 3.75 Hz shimmer under a history of 0.9 (any 16 frames in a row still leave no gap over 0.16 of the voxel in any of the three terms: 0.15 before).
-  // CHECK: not run on a device: the beams and the sun shadow's edges in a take should show no 3.75 Hz shimmer now.
+  //
   out->jitter[0] = Halton((frame & 1023u) + 1u, 2);
   out->jitter[1] = Halton((frame & 1023u) + 1u, 3);
   out->jitter[2] = Halton((frame & 1023u) + 1u, 5);
@@ -560,7 +560,7 @@ inline void MakeGpuConstants(const GridDesc& g, const VolInputs& in, const VolCa
   for (uint32_t i = 0; i < in.shadow_view_count && i < kMaxShadowViews; ++i) {
     out->shadow_views[i] = in.shadow_views[i];
   }
-  // the history's headlights (VOL-STABLE-2): only where the history is read
+  // the history's headlights: only where the history is read
   if (use_history) {
     const uint32_t before = std::min({history.headlight_count, g.headlights, kMaxHeadlights});
     out->prev_counts[0] = before;

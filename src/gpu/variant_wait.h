@@ -12,7 +12,7 @@
 // rule refused every one of them, and the light stack's new variants of those draws were all made on the render thread:
 //   * the HEADLIGHT variant (word bit 1024, the alpha test twin 1025) on the first night, the first time a car's lamp is lit: 41 to 52
 //     pipelines in one frame (3.1 s on D3D12, 5 to 7 s on Vulkan with the driver's cache cold: the freeze watchdog's
-//     `frame stalled 5s at phase 0x20000000` in the night runs of the stack's executables, neon off too; main's night run r5c-high-night-d3d12 made 41 here);
+//     watchdog can report an apparent stall while the render thread waits on these compiles);
 //   * the G-buffer's variants (the pixel word 2048 / 3072, the vertex word 8192, and the game's own shader with the sidecar's planes as extra
 //     colour targets) the first frames the G-buffer is on: 211 to 276 pipelines (5 to 17.6 s).
 // Neither of them leaves anything out of the picture: the game's own pipeline of the same draw (the same shaders without the extra) is the

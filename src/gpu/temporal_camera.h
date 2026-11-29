@@ -3,8 +3,8 @@
 // MCLA GPU renderer -- the camera of a frame, read from the anchor's constants
 // ===========================================================================
 // The game's motion blur draw (the anchor, temporal_identities.h) is the one place on the GPU side
-// where the frame's camera exists (F4-DESIGN.md 2.2). Its pixel shader constants, as the census
-// of the real game read them (feature-parity/CENSUS-FINDINGS.md 1.2), row vectors (v' = v M):
+// where the frame's camera exists. Its pixel shader constants, as the census
+// of the real game read them, row vectors (v' = v M):
 //
 //   c4-c7    view                          c12-c15  view inverse (c12 right, c13 up, c14 BACKWARD,
 //   c8-c11   view-projection, unjittered            c15 position: the camera looks along -c14)
@@ -23,7 +23,7 @@
 
 namespace mcla::gpu::temporal {
 
-// The camera cut rule (F4-DESIGN.md 2.5, the fork's, made speed- and scale-aware): the camera jumped,
+// The camera cut rule (the fork's, made speed- and scale-aware): the camera jumped,
 // turned too far, or changed its lens too fast, each time judged against what the camera was doing
 // in the steps before and against how much of the picture a step is worth.
 //
@@ -53,9 +53,9 @@ namespace mcla::gpu::temporal {
 // units) is one step nothing predicted. The step of a cut widens nothing (CutMotion::Accept): a
 // second, different cut right after it is judged as if the camera had stood still.
 //
-// What was measured (ports/run: the drive's camera traces cam-*/cam.csv and cm2-*/camera.csv, the
-// lens and cut lines of um-race-dlss-before, um-hint-fsr, t1-on-race): the drive's largest step
-// away from the previous one, outside the teleport, is 2.9 m (a frame-time hitch); the camera that
+// Example camera movement and field-of-view changes:
+// During a drive, the largest change in the camera's step outside a teleport, relative to the previous one,
+// was 2.9 m during a frame-time hitch. The camera that
 // settles after the teleport takes steps of 4.7 m, 3.0 m, 1.8 m; a cutscene's shot changes move
 // 9 to 14 m with 47 to 173 degrees of turn; the pause camera opens with a 9% and 6% lens step and
 // the camera leaves a race with 10, 9, 7 and 6% steps; at the end of the opening fly-in a 65 ms

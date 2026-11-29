@@ -370,7 +370,7 @@ void CheckJitter() {
   Check(Near(float(RatioOf(Mode::kQuality)), 1.5151f, 1e-3f) && Near(float(RatioOf(Mode::kBalanced)), 1.7241f, 1e-3f), "Quality 0.66 and Balanced 0.58");
   Check(Near(LinearRoughnessOfSmoothness(0.0f), 1.0f) && Near(LinearRoughnessOfSmoothness(1.0f), 0.0f) && Near(LinearRoughnessOfSmoothness(0.63f), 0.37f), "linear roughness is 1 - smoothness");
   Check(LinearRoughnessOfSmoothness(-1.0f) == 1.0f && LinearRoughnessOfSmoothness(2.0f) == 0.0f, "clamped");
-  // RR-3: what the temporal system hands the sequence's length (RuntimePhaseCount into upscaler_math.h JitterPhases): at least 32 for every mode while RR may run, whatever the runtime's own
+  // What the temporal system hands the sequence's length (RuntimePhaseCount into upscaler_math.h JitterPhases): at least 32 for every mode while RR may run, whatever the runtime's own
   // count is (DLSS has none: 0; FFX's is 8 x ratio^2), Super Resolution's own count untouched otherwise, and never over the cap.
   for (uint32_t m = 0; m < uint32_t(Mode::kCount); ++m) {
     const double ratio = RatioOf(Mode(m));
@@ -454,7 +454,7 @@ void CheckSelection() {
   in.consumers_any = false;
   p = SelectDenoiser(in);
   Check(!p.use_rr && p.why == Why::kProbeOnly, "probe needs no consumer: it only asks and logs");
-  // RR-5: the consumers. AUTO needs an effect AUTO trusts RR with; the row's RR value any effect with a raw mode; the debug switch's "on" none.
+  // The consumers. AUTO needs an effect AUTO trusts RR with; the row's RR value any effect with a raw mode; the debug switch's "on" none.
   in = ReadyInputs();
   in.consumers_active = false;
   p = SelectDenoiser(in);
@@ -497,7 +497,7 @@ void CheckSelection() {
   in.setting = Denoiser::kRr;
   p = SelectDenoiser(in);
   Check(!p.use_rr && p.why == Why::kGuidesNotReady, "RR asked for, no guides: ours");
-  // RR-5: the plugin must have been asked for at Streamline's start. A start with the row on OURS leaves it out: where a start with another row would have loaded it, the answer is a restart.
+  // The plugin must have been asked for at Streamline's start. A start with the row on OURS leaves it out: where a start with another row would have loaded it, the answer is a restart.
   in = ReadyInputs();
   in.facts.asked = false;
   in.facts.loadable = true;
@@ -525,7 +525,7 @@ void CheckSelection() {
   in.setting = Denoiser::kOurs;
   p = SelectDenoiser(in);
   Check(p.why == Why::kSettingOurs, "OURS is named before the missing plugin");
-  // RR-3: a session that dropped RR stays on Super Resolution whatever else is true; no room in video memory says so before it says the guides are missing.
+  // A session that dropped RR stays on Super Resolution whatever else is true; no room in video memory says so before it says the guides are missing.
   in = ReadyInputs();
   in.facts.failed = true;
   p = SelectDenoiser(in);
@@ -757,7 +757,7 @@ void CheckPluginAndParsers() {
   Check(!WantRrPlugin(p), "Vulkan with DLSS not saved: Streamline is not even started");
   p.dlss_saved_at_start = true;
   Check(WantRrPlugin(p), "Vulkan with DLSS saved at the start");
-  // RR-5: the row decides what a start loads where the switch is on auto: not OURS, and only where an effect has a raw mode (RR-INT: the shipped table has two, so a start on AUTO loads it on an RTX card).
+  // The row decides what a start loads where the switch is on auto: not OURS, and only where an effect has a raw mode (the shipped table has two, so a start on AUTO loads it on an RTX card).
   PluginInputs row;
   row.build_has_rr = true;
   row.files_ok = true;
@@ -804,13 +804,13 @@ void CheckPluginAndParsers() {
   Check(std::string(DenoiserName(Denoiser::kRr)) == "rr" && std::string(DebugSwitchName(DebugSwitch::kProbe)) == "probe" && std::string(DebugSwitchName(DebugSwitch::kRow)) == "auto" &&
             std::string(DebugSwitchName(DebugSwitch::kOff)) == "off" && std::string(DebugSwitchName(DebugSwitch::kOn)) == "on",
         "names round trip");
-  // The numbers of the first three words are the ones the switch had before RR-5 (the test loops of other files count 0..2); the new default is last.
+  // The first three values retain their original numbers because other tests iterate over 0 through 2. Auto is last.
   Check(int(DebugSwitch::kOff) == 0 && int(DebugSwitch::kProbe) == 1 && int(DebugSwitch::kOn) == 2 && int(DebugSwitch::kRow) == 3, "the switch's numbers");
 }
 
-// RR-5 + RR-INT: the consumers. The shipped table: the screen-space reflections (RR-4a) and the cars' ray traced reflections (RR-4b) have a raw mode, and so has the city's ray traced reflections (the screen-space reflections' fallback, CITY-RT R6) and the bounce light's per-pixel pass (CITY-RT G6);
-// NO effect is trusted to AUTO yet (auto_uses_rr waits for the RR-6 A/B), so AUTO is OURS wherever, and the row's RR value takes a frame while any of the four is on. These checks hold the rules for
-// whichever cells are flipped (written against a made-up table below) and say what the shipped table is.
+// The shipped table supports raw mode for screen-space reflections, ray-traced car and city reflections, and per-pixel bounce lighting.
+// When Auto admits no consumers, it uses the built-in denoiser. Explicit RR takes eligible frames while an effect with a raw mode is active.
+// The checks also use a synthetic table to exercise both admission states.
 void CheckConsumers() {
   Check(kConsumerCount == 6 && kAllConsumers == 0x3Fu, "six consumers, preserving the original five bits");
   Check(AnyRawModeBuilt(), "the shipped table has raw modes");
@@ -857,7 +857,7 @@ void CheckConsumers() {
   Check(subset, "AUTO's consumers are always consumers (the plan's `active` implies `any`)");
   Check(empty_ok, "a table with no raw mode has no consumer");
 
-  // RR-INT: the plan the way TemporalSystem::UpdateDenoiserPlan makes it from the board of the effects that are on (denoiser::NoteConsumer): the shipped table, a PC that could run RR, DLSS as the upscaler.
+  // The plan the way TemporalSystem::UpdateDenoiserPlan makes it from the board of the effects that are on (denoiser::NoteConsumer): the shipped table, a PC that could run RR, DLSS as the upscaler.
   const auto plan_from_board = [](Denoiser setting, uint32_t on, const ConsumerTable& table) {
     PlanInputs in = ReadyInputs();
     in.setting = setting;
@@ -899,7 +899,7 @@ void CheckConsumers() {
     }
   }
   Check(whole, "the shipped table: RR exactly where the row says DLSS RR and any consumer is on (3 settings x 64 sets)");
-  // With AUTO's cell flipped for SSR (what RR-6's A/B may do) AUTO is RR exactly while SSR is on; the cars' reflections, built and not trusted, never bring it.
+  // When only SSR is admitted to Auto, Auto selects RR while SSR is on. Raw-mode support alone does not admit car reflections.
   ConsumerTable flipped = kConsumers;
   flipped[size_t(Consumer::kSsr)].auto_uses_rr = true;
   bool flip_ok = true;
@@ -924,7 +924,7 @@ void CheckConsumers() {
   Check(SelectDenoiser(pc).use_rr, "the debug switch's on lifts the consumer rule (the A/B and cost runs)");
 }
 
-// --- RR-3 -------------------------------------------------------------------------------------------------------------------------------------------------
+// Ray Reconstruction dispatch selection
 
 void CheckDispatch() {
   // The whole table: 2^4 inputs. RR for exactly the one combination; every other one is a Super Resolution frame with the first reason that applies.
@@ -1192,7 +1192,7 @@ void CheckLiveSwitch() {
   Check(y.requests == 1 && y.log.back().kind == Dispatch::kRayReconstruction, "room again: the context is made and RR runs");
 }
 
-// RR-4: the effects' raw modes. The table over every frame and both switches, against a second statement of the rule (the conjunction, and the order of the reasons).
+// The effects' raw modes. The table over every frame and both switches, against a second statement of the rule (the conjunction, and the order of the reasons).
 void CheckRawModes() {
   int raw_count = 0;
   bool identity_when_plan_not_rr = true;
@@ -1244,13 +1244,13 @@ void CheckRawModes() {
     const RawModes none = RawModesOf(ok, false, false);
     Check(both.Ssr() && both.CarRefl() && one.Ssr() && !one.CarRefl() && one.car_refl == RawWhy::kSwitchOff && !none.Ssr() && !none.CarRefl(), "one switch at a time: each effect has its own, and 0 keeps its own filter while RR takes the frame");
     Check(both == RawModesOf(ok, true, true) && !(both == one), "the modes compare");
-    // CITY-RT G6: the bounce light's per-pixel pass has its own switch (the fourth argument, on by default): the other two are unchanged by it, and a default call is raw for it
+    // the bounce light's per-pixel pass has its own switch (the fourth argument, on by default): the other two are unchanged by it, and a default call is raw for it
     const RawModes gi_only = RawModesOf(ok, false, false, true);
     const RawModes gi_off = RawModesOf(ok, true, true, false);
     Check(both.RtGi() && gi_only.RtGi() && !gi_only.Ssr() && !gi_only.CarRefl() && !gi_off.RtGi() && gi_off.rt_gi == RawWhy::kSwitchOff && gi_off.Ssr() && gi_off.CarRefl() && none.RtGi(),
           "CITY-RT G6: the bounce light's pass has its own switch: on it is raw beside the others (and by default), off it keeps its own filter while the other two stay raw");
     Check(!(gi_only == gi_off) && RawModesOf(ok, true, true, true) == both, "the bounce light's switch is part of the modes' comparison");
-    // RT-LIGHTS-D1 part 2: the light visibility has its own switch (the fifth argument, on by default): the others are unchanged by it, and a default call is raw for it
+    // The fifth switch controls ray-traced light visibility independently. The default call enables raw mode for it.
     const RawModes lights_only = RawModesOf(ok, false, false, false, true);
     const RawModes lights_off = RawModesOf(ok, true, true, true, false);
     Check(both.RtLights() && lights_only.RtLights() && !lights_only.Ssr() && !lights_only.CarRefl() && !lights_only.RtGi() && !lights_off.RtLights() && lights_off.rt_lights == RawWhy::kSwitchOff && lights_off.Ssr() &&
@@ -1267,7 +1267,7 @@ void CheckRawModes() {
     Check(RawModesOf(pause, true, true).ssr == RawWhy::kNoRrFrame && RawModesOf(plain, true, true).car_refl == RawWhy::kNoRrFrame, "the pause, garage and map worlds and an unarmed frame are not raw (a Super Resolution frame has nobody to clean the noise)");
   }
   Check(RawSwitchOn(1) && RawSwitchOn(2) && !RawSwitchOn(0), "the debug switches: 0 off, anything else on (the default is 1)");
-  // CITY-RT G6: the bounce light's switch has a third value: 2 is raw without the hit distance
+  // the bounce light's switch has a third value: 2 is raw without the hit distance
   Check(BounceHitWanted(1) && !BounceHitWanted(2) && BounceHitWanted(0) && RawSwitchOn(2), "CITY-RT G6: the bounce light's switch: 1 raw with the hit distance (the default), 2 raw without it (and still raw), 0 ours");
   Check(int(RawEffect::kCount) == 5 && std::string(RawEffectName(RawEffect::kRtGi)) == "the bounce light's per-pixel pass" && std::string(RawEffectName(RawEffect::kRtLights)) == "the ray traced light visibility",
         "five raw effects, preserving the original effect indices");

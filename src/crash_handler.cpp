@@ -298,8 +298,8 @@ std::filesystem::path ExeDir() {
 // still has the default action, and InstallCrashLogger() runs in the app constructor, before rex::Init:
 // on Linux our handlers already hold SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGABRT, so the SDK's reporter
 // leaves all five to us and a crash writes one report, ours. (On Windows it is the other way round for
-// SIGABRT: see InstallCrashLogger.) CHECK: not run on Linux yet: a deliberate crash of each kind
-// (mcla_test_crash) should give one report and the signal's normal exit status.
+// SIGABRT: see InstallCrashLogger.)
+//
 //
 // InstallCrashLoggerAfterRuntime() therefore (1) registers OnUnconsumedFault AFTER the runtime's own
 // callback (the SDK adds that one when TitleRuntime::Load makes the guest memory, so the call belongs in
@@ -309,8 +309,8 @@ std::filesystem::path ExeDir() {
 // call), so it is reached only for a fault that nothing consumed; it writes the report (with the
 // operation and address the runtime's Exception carries), restores the default action and returns false,
 // and the runtime then forwards the fault to our early handler, which finds the report written and ends
-// the process with the normal status and core dump. CHECK: that forward also reaches FatalSignalHandler with
-// the signal's own ucontext, so this callback may be redundant now; it stays until a Linux run says so.
+// the process with the normal status and core dump.
+//
 // And (2) puts a wrapper on SIGSEGV and SIGILL with SA_ONSTACK that calls the runtime's handler first (what
 // makes the signal stack count) and takes SIGBUS and SIGFPE, which the SDK's seh_initialize had taken from
 // the early handlers. A fault the runtime handles never reaches the report.

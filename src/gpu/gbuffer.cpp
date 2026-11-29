@@ -364,7 +364,7 @@ bool GBuffer::EnsureImages(uint32_t width, uint32_t height, uint32_t samples) {
   ++generation_;
   needs_clear_ = true;
   held_bytes_ = gbuffer::SidecarBytes(want, width, height, samples);
-  // The shape of the spike's line for the normal plane alone (perf/scripts/gbuffer_spike_report.py reads it), a list of the planes for more.
+  // The log shows a single normal plane or lists all requested planes.
   const std::string what = want == gbuffer::PlaneBit(gbuffer::kPlaneNormal)
                                ? std::format("the normal plane {}x{} R16G16_UNORM", width, height)
                                : std::format("planes {} {}x{}", PlaneNames(want), width, height);
@@ -681,7 +681,7 @@ const HostImage* GBuffer::DrawCaptureReflectionFallback(plume::RenderCommandList
   const auto [width, height] = CaptureGrid(frame_, depth);
   if (!pipeline || !passes_->EnsureImage(image, width, height, format, "native reflection source IDs")) return nullptr;
   const uint32_t push[] = {frame_.slot[gbuffer::kPlaneMaterial], frame_.sample0, uint32_t(planar)};
-  // CHECK: verify the native material grid and road-view freshness on both APIs.
+  //
   passes_->DrawInto(list, image, pipeline.get(), push, sizeof(push));
   return &image;
 }
@@ -694,7 +694,7 @@ void GBuffer::LogInterval() {
   const double frames = double(std::max<uint64_t>(active_frames_, 1));
   const auto n = [&](gbuffer::Why why) { return double(counts_[size_t(why)]) / frames; };
   using gbuffer::Why;
-  // The first two lines keep the spike's shapes (perf/scripts/gbuffer_spike_report.py reads them); what the core added is in the third.
+  // The first two lines retain the existing log format. The third line reports the shared G-buffer state.
   REXLOG_INFO("{} {} frames with the G-buffer on, {} published: draws a frame: writes {:.1f}, masked {:.1f} (blended {:.1f}, no variant {:.1f}, other variant {:.1f}, no colour {:.1f}), "
               "not carried: not the main view {:.1f}, pause view {:.1f}, window closed {:.1f}; clears {} ({} partial, {} before any clear, {} after the trigger); "
               "sidecar {:.1f} MiB",

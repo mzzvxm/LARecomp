@@ -1,9 +1,9 @@
-// MCLA GPU renderer -- AMD FSR Ray Regeneration's guide conversion: the pure functions (ray_regen_ssr_cs.hlsl uses them; ray_regen_guides.h, perf/RAY-REGEN.md, package RG-2).
+// MCLA GPU renderer -- AMD FSR Ray Regeneration's guide conversion: the pure functions (ray_regen_ssr_cs.hlsl uses them; ray_regen_guides.h).
 //
 // Ray Regeneration reads its own formats, not ours (denoising.md 2.5, 5.2 to 5.5; ffx_denoiser.h ffxDispatchDescDenoiser):
 //
 //   linear depth     R32F  the SIGNED view-space z of the game's own camera: the view looks along -z, so a surface ahead is NEGATIVE (the sign is a push value, so that the mirrored convention that the
-//                    RAY-REGEN.md fallback describes is one number in ray_regen_guides_rules.h); a texel with nothing to denoise is given a depth far outside the bounds of the dispatch, which is how
+//                     fallback can set its view-space convention using the constant in ray_regen_guides_rules.h); a texel with nothing to denoise is given a depth far outside the bounds of the dispatch, which is how
 //                    AMD's passthrough is asked for (linearDepthBounds: outside = the output is the input)
 //   motion vectors   RGBA16F  rg = PreviousUV - CurrentUV (jitter taken out, +y down), b = the signed linear depth delta PreviousLinearDepth - CurrentLinearDepth
 //   normals          RGBA16F  rg the octahedral world normal (AMD's map: the G-buffer's own), b the LINEAR roughness, a the material type as a fraction of 3 (0: the default, every texel for now)

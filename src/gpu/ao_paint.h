@@ -7,7 +7,7 @@
 // renderer, no ReXGlue and no GPU); the shader repeats the rule and its constants (marked "ao_paint.h" in its comments: change them
 // here first) and the check compares them.
 //
-// What the owner saw (2026-11-17, 3840x2160, the sun low at 17.7 h, a black Nissan Skyline R34 with a rear wing on two uprights):
+// Observed with 3840x2160, the sun low at 17.7 h, a black Nissan Skyline R34 with a rear wing on two uprights:
 // with every effect on, the wing's uprights and the boot lid under the wing went almost black; with the occlusion off they showed the
 // body colour again, and with everything off they were clearly tan.
 //

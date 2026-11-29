@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- car headlights as lights: the rig that finds them, picks four and hands them to the lit shaders
 // ===========================================================================
-// perf/LOCAL-SHADOWS-SURVEY.md finding 1 and section 5.1 (option P0). In the original game a car's headlights light nothing: a glow, a corona and an
+// In the original game, a car's headlights show a glow, a corona and an
 // emissive lens. This adds them as spot lights to the city's lit pixel shaders (the PSMultiLight family and the traffic cars' body: the shader variant
 // shaderpack/variants/headlight.h), for the player's car, the nearest opponents and the nearest traffic cars, at night.
 //
@@ -34,7 +34,7 @@
 // draws with (one frame of latency: a car's lamps are drawn before the world, but not every world draw is after every lamp), moved one frame ahead by the
 // track's own velocity.
 //
-// THE FRAME'S EDGE (HL-EDGE-FADE, owner 2026-11-20: "as traffic cars get near the edge of the frame, their headlights seem to turn off, or at least get much weaker"). The game draws a car
+// The game draws a car
 // only while its bounds are in the view, so the rig knows a car only then, and the first version dropped a car's light within 8 frames of the game's last draw of it, and ranked a car whose
 // LAMP was off the screen at 0.35: a car at the edge of the frame lit the road in the picture and was treated as if it lit nothing. Now (light_influence.h; headlight_rig_rules.h Tracker,
 // given the frame's frustum) a car's importance is how much of its BEAM is in the view (the beam's cross sections along its axis, weighted by the light's strength there), a car's light fades
@@ -60,7 +60,7 @@
 // THE SHADOW HOOK (src/gpu/local_shadow_types.h): a producer sets the frame's views and the atlas they are in (SetLocalShadows); the variant's shaders
 // sample the atlas for the lights that have a valid view. None set: every light is lit and no atlas is read.
 //
-// THE LIGHT IS A CAR'S AND ITS LAMPS ARE TWO (HL-PER-LAMP, 2026-11-20). The light is one term for the pair of headlamps (the middle of them), and each Headlight says where
+// THE LIGHT IS A CAR'S AND ITS LAMPS ARE TWO. The light is one term for the pair of headlamps (the middle of them), and each Headlight says where
 // its two lamps are (`lamp_offset`: the vector from the light to the car's right lamp) for the shadow maps, which are made from each lamp: half the distance between the
 // lamps is read from the game's two Headlight points (their distance), else from the front lenses across the car, else it is headlight_rules::kDefaultHalfSpan (0.55 m).
 // A light has up to two shadow views (HeadlightConstants::shadow_of and shadow_of_b), and the shader's share of the light is the mean of the two.
@@ -98,14 +98,14 @@ class GuestMemory;
 namespace headlight_rig {
 
 // The pixel shaders of the lens draws, by identity on the retail game (the runtime's own: FNV-1a 64 of the microcode).
-// CHECK: the traffic lens' identity is from the survey's census (LOCAL-SHADOWS-SURVEY.md section 1.1); the player's is confirmed by perf/out/G8A.txt.
+//
 inline constexpr uint64_t kLensPs = 0xCC710F7164C151DEull;         // xCarLight::PS_Light: the player's and the racers' lamps
 inline constexpr uint64_t kTrafficLensPs = 0x25E3BB37714FA645ull;  // xAmbientCarLight::PSAmbientCarLight: the traffic's
 
 // The settings' words, as the render thread reads them. `auto` is the class's cell; a word that is no value counts as `auto`.
 enum class Mode : uint8_t { kOff, kOn };
 
-// Whether the lit shaders' headlight variant is to be asked for by a draw now: the rig published a light AND the headlight route keeps the forward stage (GB-H2: mcla_gpu_headlight_pass is
+// Whether the lit shaders' headlight variant is to be asked for by a draw now: the rig published a light AND the headlight route keeps the forward stage (mcla_gpu_headlight_pass is
 // not `pass`, or it is and mcla_gpu_headlight_pass_keep_forward is on: the Scene then drops the stage again for the draws the deferred pass lights, headlight_pass_rules.h; the route is read once a
 // frame, at the Scene's frame start: SampleRoute, and the switch in the rig's BeginFrame) (pipelines.cpp WantedFeatures). Any thread.
 bool VariantSelected();
@@ -264,7 +264,7 @@ class HeadlightRig {
   // The census.
   uint32_t lens_draws_ = 0, lens_player_ps_ = 0, lens_traffic_ps_ = 0, lens_no_pose_ = 0, lens_no_id_ = 0;
   uint32_t lens_no_bone_ = 0, lens_at_root_ = 0;  // left out: no bone palette in the draw (sprites), a centre at the car's root
-  // Why a lens's centre falls to the car's root (HL-EDGE-FADE census): meshes whose box could not be had by the reason (car_mesh::Problem; 0 = read but empty), and draws with no mesh to read.
+  // Counts why mesh bounds could not supply a lens centre (car_mesh::Problem; 0 means read but empty) and how often there was no mesh to read.
   uint32_t boxes_readable_ = 0;
   std::array<uint32_t, 9> boxes_unreadable_{};
   uint32_t lens_inline_ = 0, lens_no_element_ = 0, lens_no_stream_ = 0;

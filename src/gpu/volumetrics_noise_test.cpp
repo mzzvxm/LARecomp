@@ -1,9 +1,9 @@
-// Check of the fog volume's per-voxel sample offset (hlsl/volumetrics_noise.hlsli, volumetrics_inject_cs.hlsl, volumetrics.cpp's flag; NOISE-AUDIT, perf\NOISE-AUDIT.md). A program of its own: no renderer,
+// Check of the fog volume's per-voxel sample offset (hlsl/volumetrics_noise.hlsli, volumetrics_inject_cs.hlsl, volumetrics.cpp's flag). A program of its own: no renderer,
 // no ReXGlue, no GPU.
 //
 //   cmake --build <dir> --target larecomp_volumetrics_noise_test, then run src/gpu/larecomp_volumetrics_noise_test [<src/gpu dir>] [--print] (a few seconds).
 //
-// A voxel's sample is moved inside it by the frame's Halton offsets (the host's, 1024 frames: NOISE-FOLLOW, it was 16; the same for every voxel) plus an offset of the voxel's own. The first version's own offset was interleaved
+// The host's Halton offset cycles over 1024 frames and is shared by every voxel. Each voxel also adds its own offset. The previous per-voxel offset was interleaved
 // gradient noise of the cell moved 5.588 cells along the diagonal every frame: it slid across the volume. It compiles the .hlsli as C++ (hlsl_shim.h) and checks, with the shared measures of
 // noise_resolve_check.h, that the offset the pass adds up (frac(Halton + the voxel's noise)):
 //   is uniform, changes at every voxel every frame, leaves no gap over 0.25 in 16 frames and takes the same step at every voxel
@@ -67,7 +67,7 @@ double Edge(float u1, float u2) { return (u1 + 0.25f * (u2 - 0.5f)) > 0.5f ? 1.0
 void TestOffset() {
   const auto blue = [](int x, int y, uint32_t f) { return Offset(x, y, 3, f, true); };
   {
-    // NOISE-FOLLOW: the frame term's period (the host's: HostJitter drives the real function)
+    // The frame term's period (the host's: HostJitter drives the real function)
     const uint32_t period = nc::ShortestPeriod(blue);
     if (g_check.print) std::printf("  fog offsets: shortest period under 128 frames: %u\n", period);
     g_check(period == 0, nc::Num("the offsets repeat with no period under 128 frames (%u: a frame term that wraps every 16 frames leaves a quarter of its amplitude as a 3.75 Hz shimmer under the history of 0.9)", period));

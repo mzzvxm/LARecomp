@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the city as ray tracing acceleration structures (CITY-RT M1)
+// MCLA GPU renderer -- the city as ray tracing acceleration structures
 // ===========================================================================
 // The city pack (src/citypack, built from the player's own game files: 439 streamed sectors and the far level of detail, every position in world space) is kept
 // round the camera as bottom level structures, one for a sector's hi detail and one for its lod, and the top level the car scene builds every frame (car_rt_scene.h)
 // holds the nearest of each sector: the structures of the city and the cars are ONE top level in the frame's view space, so one ray query sees both. The pass that uses
-// them is city_rt_shadow.h (the sun's shadows); reflections and global illumination come after it (CITY-RT M2, M3).
+// them is city_rt_shadow.h (the sun's shadows); reflections and global illumination come after it.
 //
 // WHAT IT DOES, in the order of a frame:
 //   BeginFrame(level)      the setting's level, the class's budget (city_rt_rules.h); asks nothing of the device
@@ -22,7 +22,7 @@
 //                              city_rt::InstanceId(sector, detail)
 //   the pass               traces against the top level; SafeRange() says how far from the camera its answer holds (the structures are the game's own hi detail there)
 //
-// WITH HIT DATA (CITY-RT M2 H3, city_hit_scene.h): when the scene service says some consumer reads the city's hit data and the pool is made, a mesh is uploaded ONCE, as a block of the pool
+// WITH HIT DATA (city_hit_scene.h): when the scene service says some consumer reads the city's hit data and the pool is made, a mesh is uploaded ONCE, as a block of the pool
 // (indices, positions, run ids, the run table, the corners), the structure is built over those very bytes and the block stays; its sector table row becomes valid when the build is
 // recorded and is cleared when the structure is given back (the range later, when the GPU is done). The worker reads the hit blob beside the base mesh. Structures built before the
 // pool was made (or under another pool) have no blocks: they are given back and built again, once (CityHitScene::epoch). Without hit data nothing below changes.
@@ -99,7 +99,7 @@ class CityRtScene {
     probe_ = std::move(probe);
     request_build_ = std::move(request_build);
   }
-  // CITY-RT M2 H3: the hit data's pool (city_hit_scene.h), before the first frame. Null: no hit data, the structures are built as in M1.
+  // Set the hit data pool before the first frame. A null pool builds geometry without hit attributes.
   void SetHitScene(CityHitScene* hit) { hit_ = hit; }
 
   // Every frame, from the effect that wants the city's structures (the shadow pass's BeginFrame): `level` is the setting's, `radius_override` the debug radius (0 = the class's).
@@ -299,7 +299,7 @@ class CityRtScene {
   bool camera_known_ = false;
   std::vector<ChangedBox> changed_sectors_;
   uint32_t dropped_changes_ = 0;
-  uint64_t next_priority_frame_ = 0;  // the sectors' distances go to the hit data's texture set again at this frame (CITY-RT M1c)
+  uint64_t next_priority_frame_ = 0;  // the sectors' distances go to the hit data's texture set again at this frame
 
   // The pack and what is built of it.
   citypack::PackReader pack_;

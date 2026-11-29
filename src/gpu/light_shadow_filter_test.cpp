@@ -670,7 +670,7 @@ void CheckContactHardening() {
 
 // A view with a known matrix over an empty atlas, and a receiver in the middle of its tile facing the lamp.
 // ---------------------------------------------------------------------------
-// the penumbra against the distance from the blocker, and the light size (HSQ-PCSS, 2026-11-22)
+// the penumbra against the distance from the blocker, and the light size
 // ---------------------------------------------------------------------------
 
 // What the lookup's own formula says the 10 to 90 percent edge is, in metres, for a lamp of radius R (m), a blocker w_b metres from the lamp, a receiver L metres behind it, a view of this
@@ -1129,15 +1129,15 @@ void CheckAlphaToMask() {
 }
 
 // ---------------------------------------------------------------------------
-// the edge in motion (HL-SHADOW-QUALITY-3)
+// the edge in motion
 // ---------------------------------------------------------------------------
 
-// The owner (2026-11-21, watching 1080p and 4K night drives of the new exe beside the old one) saw "some really sharp shadows and some full of artifacts"; the 720p stills are clean. A map is a
+// At higher output resolutions, the same shadow-map texel spans more screen pixels. A map is a
 // grid of point samples: where a shadow's edge falls in it is quantised to a texel, so as the lamp creeps (an oncoming car at 0.5 m/s, a car's sway) the edge does not move smoothly, it HOPS a
 // texel at a time, and a texel is 1.3 to 3.8 cm at 10 to 20 m (the sizes above) = 2 to 8 pixels at 4K (a pixel is about 0.05 cm for every metre of distance) but under 1.5 pixels at 720p. The kernel
 // cannot hide that (the shadow's edge is a ramp of 0.8 to 2.4 texels). This is not a failure of the lookup: a number for the report. The edge of a wall's shadow on the road is found at every
 // frame (where the lit share crosses 0.5, scanned every half millimetre) while the lamp moves `step_m` a frame, against where the geometry puts it; what is left after the straight line of the
-// true motion is the jitter (metres). INFO only: no limit is set here; the pictures (chain-hl-shadow-quality.ps1 -Stage take) are what a person looks at.
+// The jitter measures actual motion in metres. This test reports the value without applying a limit.
 struct Crawl {
   double jitter_std = 0.0;   // m
   double jitter_max = 0.0;   // m

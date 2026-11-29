@@ -28,7 +28,7 @@
 
 namespace mcla::gpu::upscaler_math {
 
-// Phases of the sequence at ratio 1: 8 x ratio^2 (F4-DESIGN.md 3), and the most the renderer keeps.
+// Phases of the sequence at ratio 1: 8 x ratio^2, and the most the renderer keeps.
 inline constexpr uint32_t kPhasesAtRatio1 = 8;
 inline constexpr uint32_t kMaxPhases = 128;
 

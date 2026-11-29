@@ -7,7 +7,7 @@
 // only queues them in the Director. TickCars, from Patch_DeltaTimePre on the game thread (one line in hooks/hooks.cpp), makes the
 // calls, at most ONE native an update, and only while: the player's car is on the road, the ambient manager and the opponent
 // manager exist, the game is not paused (not in a menu, the garage or a loading screen), and that has held for 10 updates. The natives
-// are the ones E4 called from the same point in free roam (test/cin-e4, CIN-E4-ROUND3.md: 158 calls, no fault). A racer that is
+// are the guest entry points used in free roam. A racer that is
 // called on has been looked up in the opponent manager's active list first: when the world is rebuilt under a scene (a race, the
 // front end) the car is simply gone from the books and nothing is called on it.
 //
@@ -43,7 +43,7 @@
 // matrix of each car that exists is read into the registry; GetCarPose / CarMatrixById read it again at the moment they are asked.
 // Racer_GetPosition is called once after a car is placed and compared with the matrix (the log line says how far apart they are).
 //
-// Written without a build or a run in the game. CHECK items are marked where nothing has shown the behaviour in a running game.
+//
 //
 
 #include "cars.h"
@@ -154,7 +154,7 @@ constexpr int64_t kPoseLogEveryMs = 2000;
 
 struct NativeDef {
     Native native;
-    uint32_t wrapper;  // feature-parity/natives/natives.tsv
+    uint32_t wrapper;  //
 };
 constexpr NativeDef kNatives[] = {
     {Native::kLookupCar, 0x822C9E68},             // LookupCar

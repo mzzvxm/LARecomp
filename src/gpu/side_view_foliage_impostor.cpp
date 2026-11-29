@@ -22,7 +22,7 @@ bool Enabled() {
 // sub_8230DDD0 staggers the bakes by render-frame bits and checks the day/night
 // mode. Its view setup reads the game clock. Keep that scheduling and all four
 // samples, but bake the cards at their original size.
-// CHECK: compare moving foliage at noon, dusk and night on D3D12 and Vulkan.
+//
 // Confirm the three pitch-160 attachments move together on a live toggle and
 // their resolves remain readable while the guest refreshes cards in turn.
 const SideViewRule kFoliageImpostorRule = {

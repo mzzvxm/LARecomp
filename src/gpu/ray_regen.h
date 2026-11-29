@@ -1,12 +1,12 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- AMD FSR Ray Regeneration through the FidelityFX API (perf/RAY-REGEN.md, package RG-1)
+// MCLA GPU renderer -- AMD FSR Ray Regeneration through the FidelityFX API
 // ===========================================================================
 // The runtime half: opens AMD's loader and denoiser DLL on a Radeon RX 9000 on Direct3D 12 (never anywhere else: ray_regen_rules.h DeviceOk is asked before any file is touched), asks the runtime for
 // its providers, makes a trial context to learn that the card really takes it, publishes the answer (Facts) for the DENOISER row and the plan, makes the contexts the effects ask for on a worker thread,
 // and records a dispatch. Everything it decides is in ray_regen_rules.h; this file is the calls.
 //
-// WHO CALLS WHAT (RG-2, RG-3). The plan (ray_regen_plan.h, TemporalSystem::UpdateDenoiserPlan once a frame) decides whether Ray Regeneration takes the frame and asks for the context (Request) while it
+// WHO CALLS WHAT. The plan (ray_regen_plan.h, TemporalSystem::UpdateDenoiserPlan once a frame) decides whether Ray Regeneration takes the frame and asks for the context (Request) while it
 // does and for kContextHoldFrames after; the screen-space reflections' trigger (ssr.cpp, the first effect with a signal writer: ray_regen_rules.h kConsumers) asks Ready, records its guide and signal
 // pass (ray_regen_guides.h) and Dispatch, and composes the denoised image with its own resolve, or runs its own filter that frame when the dispatch was refused. Probe is made at the start only where
 // ProbeWanted says so (the row is not OURS, an effect has a signal writer, the debug cvar does not say off), and live by the plan when the row leaves OURS: it does nothing on any PC that is not an

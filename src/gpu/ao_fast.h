@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the occlusion's and the bounce light's cheaper shader maths (pure maths, no GPU)
 // ===========================================================================
-// R5 of perf/GFX-COST-AUDIT.md: the main pass (hlsl/ao_main_ps.hlsl), the blurs (hlsl/ao_common.hlsli AoBilateral and
+// The main pass (hlsl/ao_main_ps.hlsl), the bilateral blur (hlsl/ao_common.hlsli AoBilateral and
 // AoBilateral4, ao_denoise_ps, ao_temporal_ps) and the a-trous filter (ao_atrous_ps) do the same work for less. What is the same
 // work to a rounding error, and what is an approximation, is kept apart here, with a program that checks both
 // (ao_fast_test.cpp: it needs no renderer, no ReXGlue and no GPU; given the src/gpu folder it also checks that the shaders'

@@ -1,6 +1,6 @@
 #pragma once
 //
-// Host versions of the Race Line's two hottest functions (hooks/race_line.cpp, perf\RACE-LINE.md).
+// Host versions of the Race Line's two hottest functions (hooks/race_line.cpp).
 //
 // What the Race Line is (read from the recompiled code; INFERENCE for the names): the AI racers' driving
 // line. Each AI vehicle's brain (sub_822BE670, "the AI brain") keeps a planner (the object at +300) with a
@@ -12,7 +12,7 @@
 //     8216F900 (samples from the control points), 8216DD38, 8216E408 (headings and curvature),
 //     8216CBC0 (backward speed pass: what a sample can be braked to from the next one),
 //     8216CDD0 (forward pass: engine, drag and grip along the samples; adds up the time at +5032).
-// At 143 FPS two jobs of about 2.5 ms run every frame (perf\RACE-LINE.md has the profile).
+//
 //
 // This file holds a native version of the last two. They are scalar single-precision code with long
 // dependency chains (two reciprocal square roots per sample), run as recompiled code: every

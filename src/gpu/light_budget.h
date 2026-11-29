@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // MCLA GPU renderer -- the one budget table of the lights: what each level of the lighting settings lets the pickers choose
-// (perf/LIGHT-UNIFY.md section 3.4 and step U3, package LU-3)
+//
 // ===========================================================================
 // Three settings say how many lights there are to pick: HEADLIGHTS (off | on), LIGHT SHADOWS (off | medium | high | ultra: how many cars have shadow views and for how many of those every
 // headlamp has a view of its own) and VOLUMETRIC LIGHT (off | medium | high | ultra: how many street lamps and headlights the froxel grid reads). Until now each consumer held its own
@@ -9,7 +9,7 @@
 // consumers read them from here: local_shadow_rules.h's `kThreeLevels`, `kTwoLevels`, `MaxCars`, `LampCars` and `MaxViews` are this table, and the volume's grid keeps its own sizes (its
 // lamp and headlight counts are checked against the row below by light_pick_test.cpp).
 //
-// GB-NEON adds a fourth, NEON LIGHT (off | on): the cars' underglow in the deferred pass; its rows are NeonRow below and follow the LIGHT SHADOWS level.
+// this pass adds a fourth, NEON LIGHT (off | on): the cars' underglow in the deferred pass; its rows are NeonRow below and follow the LIGHT SHADOWS level.
 // Pure: plain numbers, no renderer, no guest. light_pick_test.cpp checks it.
 //
 //   Level            off | medium | high | ultra: the words of the two settings that have levels (the same four in both).
@@ -17,8 +17,8 @@
 //                    order) have a view for each lamp; the other cars have one view for the car.
 //   BudgetFor        everything a picker needs for a frame, from the three settings.
 //
-// The street lamps' shadows (LAMP-SHADOWS, feat/lamp-shadows, not landed) are RESERVED: `lamp_views` and `lamp_views_spare` are 0 here and the rows are where their numbers go when the
-// lamp picker moves into the manager (LU-5): 2 (+1) at medium, 4 (+1) at high, 8 (+2) at ultra, 512 texel tiles, as lamp_shadow_rules.h of that branch has them.
+// This budget leaves lamp_views and lamp_views_spare at zero. The street lamp provider budgets its own views.
+//
 // ===========================================================================
 
 #include <algorithm>
@@ -73,18 +73,18 @@ struct ShadowRow {
   uint32_t lamp_cars = 0;  // of those, how many (in the same order) have a view for each headlamp
 };
 
-// THE TWO LEVEL SHAPE (the first plan of 2026-11-20, kept for the tests and as a way back): both levels have a view for every lamp of every car they shadow. High: the player's car and the
-// nearest other car, 4 views of 512 (8 MiB); ultra: the player's car and the two nearest, 6 views of 1024 (48 MiB). (The first plan's sizes, kept as they were for the tests and as a way back:
-// the three level shape below has the bigger tiles of HL-SHADOW-QUALITY.)
+// The two-level policy allocates a view to each lamp of every shadowed car.
+// High gives four 512-pixel views to the player and nearest car. Ultra gives six 1024-pixel views to the player and two nearest cars.
+//
 inline constexpr ShadowRow kTwoLevels[] = {
     {Level::kHigh, "high", 512, 2, 2},
     {Level::kUltra, "ultra", 1024, 3, 3},
 };
-// THE THREE LEVEL SHAPE (IN USE since 2026-11-20: the cost runs of perf/out/HL-PER-LAMP.txt showed a view for each headlamp adds +0.05 to +0.15 ms of graphics card time and +0.04 to
-// +0.16 ms of render thread time on an RTX 5080, and a weaker PC pays several times that, so the lamps' views are for the higher levels only): medium is the first version's high (one
-// view for each of two cars, 2 views), high gives the player's car a view for each lamp and the nearest other car one view (3 views), ultra every shadowed car a view for each lamp
+// The levels differ in the number of cars that cast shadows and the number of shadow views.
+// Medium gives one shadow
+// view to each of two cars. High gives two views to the player's car and one to the nearest other car. Ultra gives a view to each lamp of each shadowed car
 // (6 views). Auto: Mid medium, High ultra, Low off (gpu_class.h).
-// THE SIZE OF A VIEW (HL-SHADOW-QUALITY, 2026-11-21: the owner saw the poles', signs' and kerbs' shadows "extremely dither-y and nowhere near as sharp as they should be" on 4K): the first
+// Tile size controls world-space shadow resolution. The first
 // version's 512 texels gave a texel of 3.5 cm at 10 m from the lamps and 7 cm at 20 m, so a bollard (10 cm) or a sign post was 1.4 to 3 texels wide. The tile is now chosen so that a texel
 // stays small in the world whatever the level (local_shadow_rules.h TexelMeters): medium 768 (1.9 cm at 10 m, 9 MiB), high 1024 (1.4 to 1.6 cm, 24 MiB), ultra 1280 (1.3 cm, 75 MiB).
 inline constexpr ShadowRow kThreeLevels[] = {
@@ -132,7 +132,7 @@ constexpr const VolumeRow* VolumeRowOf(Level level) {
   return nullptr;
 }
 
-// GB-NEON: a car's underglow in the deferred light pass (neon_light.h, local_lights_sources.h MakeNeonLights). NEON LIGHT (off | on) has one level; how much of it a frame lights follows the
+// A car's underglow in the deferred light pass (neon_light.h, local_lights_sources.h MakeNeonLights). NEON LIGHT (off | on) has one level; how much of it a frame lights follows the
 // LIGHT SHADOWS level the way the pass's other classes do (the three level shape: local_lights_sources.h BudgetOf says the same numbers, a test holds them equal): the nearest `cars` cars whose
 // neon is lit, each as `points` omni lights along its tube, so the class is cars x points lights (4 / 9 / 16) and never half a car. A level of `off` takes the smallest row.
 struct NeonRow {
@@ -164,14 +164,14 @@ struct LightBudget {
   uint32_t shadow_lamp_cars = 0;
   uint32_t shadow_views = 0;
   uint32_t shadow_tile = 0;
-  // the volume: the street lamps and headlights its grid reads (the volume still picks its own lamps: they move here with LU-5).
+  // Street lamps and headlights read by the volumetric light grid.
   uint32_t volume_lamps = 0;
   uint32_t volume_headlights = 0;
   // RESERVED for the street lamps' shadows (see the top): views wanted, the spare slots for a lamp whose shadow fades out, the tile's side. All 0 until the lamp picker is here.
   uint32_t lamp_views = 0;
   uint32_t lamp_views_spare = 0;
   uint32_t lamp_tile = 0;
-  // GB-NEON: the cars whose underglow lights the pass and the points of each tube (0 with NEON LIGHT off).
+  // The cars whose underglow lights the pass and the points of each tube (0 with NEON LIGHT off).
   uint32_t neon_cars = 0;
   uint32_t neon_points = 0;
 
@@ -209,7 +209,7 @@ constexpr uint32_t ShadowViews(Level level, int views_per_car, Table table) {
 }
 
 // The budget of a frame from the three settings: HEADLIGHTS (on or off), LIGHT SHADOWS (`shadows`, the level it resolved to; `views_per_car` the debug setting) and VOLUMETRIC LIGHT
-// (`volume`, the level it resolved to), with the table of the shape in use; and, GB-NEON, NEON LIGHT (`neon_on`: on or off, its rows follow `shadows`).
+// (volume, the resolved level). NEON LIGHT reports neon_on after shadows.
 constexpr LightBudget BudgetFor(bool headlights_on, Level shadows, int views_per_car, Level volume, Table table, bool neon_on = false) {
   LightBudget b;
   b.headlights = headlights_on ? kMaxHeadlights : 0u;

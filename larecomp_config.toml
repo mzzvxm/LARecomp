@@ -8,7 +8,7 @@ out_directory_path = "generated"
 # The dot products of the vector unit (vmsum3fp128, vmsum4fp128): "fast". On LAR-RXSDK (838940ca) fast is DPPS plus one
 # exponent test and gives the console's quiet NaN on overflow (rexglue issue 491), as the fork did. Upstream's fast is a
 # plain DPPS (infinity on overflow), and "exact" (bit-exact, about 60 to 80 instructions a site, 4,365 sites) cost 10 to
-# 13 percent of the frame rate in a race (perf\out\AB011.txt, AB011V.txt, 2026-11-18).
+# 13 percent of the frame rate in a race.
 # vexptefp (2^x, 16 sites): "exact", the console's result for about 0.5 ns more per vector than fast (upstream's
 # measurement: 4.90 to 5.05 ns exact, 4.40 fast, on x86-64-v2).
 # The other six [vector_math] keys stay at their defaults ("fast").
@@ -25523,7 +25523,7 @@ name = "Patch_RearViewCullBits"
 registers = ["r3"]
 after_instruction = false
 
-# The rear view mirror's cheap options (perf/MIRRORS-SURVEY.md section 4, B to E; hooks/rear_view.cpp, hooks/rear_view_cheap.h). Four hooks; every one is a
+# The rear-view mirror's cheaper options use hooks/rear_view.cpp and hooks/rear_view_cheap.h. Four hooks; every one is a
 # few compares while its debug setting is off.
 #
 # 0x82308120: the `bl sub_8217D460` in sub_82307F28, the mirror's camera step (run from the phase callback sub_82306500 at phase 0x10000's begin): f1 = the
@@ -25681,7 +25681,7 @@ after_instruction = false
 # (both ways in, the point read from its set and its position made by sub_8237A698, arrive at loc_8237AFB4 and run straight on; the instruction at
 # 0x8237AFB4 is `lvlx128 v53,r0,r17`, which writes no general register). r26 the light object ([r26] its owner), r31 the address of the set's pointer
 # (object + 16 + 4 * kind), r29 4 times the point's index, r30 the position's pointer when there is no owner, r17 / r20 the pointers of the two floats whose
-# product is the intensity. Reads only (the night probe, test/night-probe 3d3bb584, read the same registers): only the Headlight points (kind 3) are noted, only
+# product is the intensity. The hook reads the same registers as the draw and only records headlight points (kind 3); only
 # while the renderer's headlight rig wants them (mcla_gpu_headlights on), for gpu/headlight_points.h: their world position, a racer's direction (the car's back
 # axis) and the intensity, which is the lights' on state (2.0 at night, 0 by day). headlight_points.cpp.
 # NOT 0x8237AFB4, on purpose: a midasm hook is keyed by its address (the SDK keeps the last of two), and the test branch's MCLANightLightPoint is at 0x8237AFB4.
@@ -26227,11 +26227,11 @@ name = "Patch_PlatformPush"
 registers = ["r5"]
 jump_address_on_true = 0x821F8164
 
-# Live switching of the flag (the older way, prompts_live off; with it on the flag stays 0 and
-# keyboard_native.cpp paints the glyph bitmaps instead, because KBM-P0 E1 measured that a
-# movie already on screen does NOT follow a changed flag). The UI movies read `platform`
+# With prompts_live enabled, keyboard_native.cpp renders the prompt bitmaps without changing the movie's original flag.
+# With prompts_live disabled, the registry setting can affect movies only when they load.
+# The prompt movies initialize their local flag
 # once, on their own frame 1, and are never reloaded, so the registry value alone only
-# lands on a fresh boot. What their frame code evaluates every render is _global.platform
+# lands on a fresh boot. The movie's per-frame code reads _global.platform
 # itself, so writing that variable in a running movie was expected to flip the glyphs on
 # the spot.
 # sub_825EE970 is the AVM's action-buffer entry — it parks its argument in
@@ -27027,9 +27027,9 @@ registers = ["r31"]
 jump_address_on_true = 0x823794CC
 
 # 0x82574FF8, entry of sub_82574FF8(r3 = query, r4 = a node of the bound pool, r5 = mask): the query's box against the node's matrix and bound. The node's bound
-# pointer (+4) is read first; a node with none (dropped by another thread, or not filled yet) made the title read guest 0xC (vol3-race-vulkan, 2026-11-20, a race
-# load). True answers no (r3 = 0) and returns; the callers (sub_8256CF78, sub_8256CEC8's chain walk) go on to the next node. No setting: it fires only where the
-# title would have died. See hooks/vehicle.cpp and hooks/bound_node_guard.h.
+# pointer (+4) is read first. A node with no pointer can occur when another thread removes it or before it is filled.
+#
+# The guard skips a null bound pointer to prevent a crash. See hooks/vehicle.cpp and hooks/bound_node_guard.h.
 [[midasm_hook]]
 name = "MCLA_BoundNodeTest_82574FF8"
 address = 0x82574FF8
@@ -27178,11 +27178,11 @@ name = "Hook_PromptDropped"
 registers = []
 after_instruction = false
 
-# 0x82302814: one instruction into the cone drawer sub_82302810 (its first instruction, `mflr r12`, is where the night probe's MCLANightConeDraw sits on
-# test/night-probe: a midasm hook is keyed by its address and the SDK keeps the last of two, so this one is one instruction later and both run; the
-# instruction between them writes only r12 and nothing else branches here). The per-frame list of spot lamps (guest 0x8288B8D8: AddLight sub_823029D0 appends
+# 0x82302814: one instruction into the cone drawer sub_82302810. The first instruction is mflr r12.
+# The hook reads no registers and leaves the entry address free for a separate hook.
+# The per-frame list of spot lamps (guest 0x8288B8D8: AddLight sub_823029D0 appends
 # the lamps within 300 m of the eye, this drawer sorts the list, draws a cone mesh per record in rain only, and empties it) is COMPLETE here: mean 64 lamps,
-# at most 83, in a clear night (perf/out/NIGHT-PROBE.txt C3, C5). The hook copies it, once a frame and only while the volumetric light is on
+# at most 83, in a clear night. The hook copies it, once a frame and only while the volumetric light is on
 # (gpu/vol_lamp_list.h Wanted), into the table the renderer's lamp producer reads (src/gpu/volumetrics_inputs.h). Reads only: nothing is written into the guest.
 # vol_lamps.cpp. No register is read (the list is at a fixed address). A codegen run is needed for the hook to exist.
 [[midasm_hook]]

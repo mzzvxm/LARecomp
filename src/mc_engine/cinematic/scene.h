@@ -1,6 +1,6 @@
 #pragma once
 //
-// The scene file of the trailer toolkit (feature-parity/CINEMATIC-DESIGN.md section 7.1, work package M1a).
+// The trailer toolkit's scene file.
 //
 // A scene is a timeline in scene time (seconds): a text file of one statement a line that says what the world, the
 // settings and, later, the camera, the HUD and the cars do and when. This file is the pure half: the parser, the
@@ -217,15 +217,15 @@ int WeatherIndexFromName(std::string_view name);  // -1 when it is not one of th
 // error, the runner as its warning), and an empty string when it may; the runner still asks the cvar system whether the setting exists,
 // is live and takes the value. Not settable by a scene (names compared without regard to case):
 //   mcla_scene*          a scene does not arm another one
-//   mcla_director*       nor drive the Director (its command channel and the folder its commands may write to: DIRECTOR-DESIGN.md 2.2)
+// mcla_director*       nor drive the Director (its command channel and the folder its commands may write to)
 //   mcla_capture_*       every capture setting: the take's program (ffmpeg), its arguments, its sink and its folder. A take is started
 //                        with the scene's own `capture` key; where it goes is chosen on the command line
 //   a setting that names a program, a path, a server or arguments (a name ending in _path, _dir, _folder, _file, _root, _exe, _args,
 //                        _command, _csv ..., and a few others by name) or that makes the game write a file of its own (a name with
 //                        "dump" in it, or ending in _probe, _diag, _trace, _census, _telemetry ..., and a few others by name)
 // A new setting of that kind is refused by naming it so; one that does not follow the pattern goes into kRefusedCvars (scene.cpp).
-// The same rule is in ports\scripts\scene_check.py (the lint says it first); both are checked against the same names (scene_test.cpp,
-// scene_check.py selftest).
+// scene_test.cpp and tools/director/scene_check.py exercise the same names.
+//
 std::string CvarRefusal(std::string_view name);
 
 // The time scale of a scene as the engine timer is told it (the timer hook in scene_runtime.cpp replaces the scale the timer

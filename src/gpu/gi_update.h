@@ -1,40 +1,40 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe update (CITY-RT M3, package G2 of perf/CITY-RT-M3.md sections 3.1 to 3.3, 6, 7)
+// MCLA GPU renderer -- probe update (ray tracing and blending).
 // ===========================================================================
-// G1 made the field (gi_field.h) and gave it the seams; this is what fills it with light. gi_update_rules.h is the specification of everything that needs no device (the ray set, the classification, the
-// blend, the scheduler, the budgets, the census), hlsl/gi_update_common.hlsli its twin, hlsl/gi_update_trace_cs.hlsl and hlsl/gi_update_blend_cs.hlsl the passes. This file is the Plume side:
+// This pass fills the probe field allocated by gi_field.h. gi_update_rules.h defines the device-independent ray set, classification,
+// blending, scheduling, budgets and census. hlsl/gi_update_common.hlsli mirrors those rules, and gi_update_trace_cs.hlsl and gi_update_blend_cs.hlsl implement the passes. This header covers the Plume host:
 //
 //   WHEN      GiIntegration::OnResolve calls Record between GiField::RecordMaintenance and RecordFinish (gi_field.h THE FRAME, step 3), at the mid-scene depth copy, outside any render pass, in the list the top
 //             level of the frame was built in (CarRtScene::OnResolve and RtWorldFrame::OnTrigger have run: scene.cpp), and only where the hit data's pool stands (CityHitScene::ready(), a block committed): a
 //             hit with no data would be shaded black and the field would fade in as a field of zeros that has replaced the screen-space bounce light. GiIntegration::BeginFrame calls OnWant (before the field's own BeginFrame): the scene service
 //             is asked for the city's structures and its hit data at the setting's level, which is how the safe range the field needs exists at all.
-//   WHAT      a PLAN (dirty and stale probes plus a phased cohort; gi_update_rules.h Scheduler), made into chunks of the layout's probes a frame (the ray buffer's capacity: G1's
-//             update_reserve exactly; the warm-up after a cut is up to four chunks). For each chunk two compute dispatches: TRACE (one thread a ray: the closest hit in the city, shaded in the city hit
+// Scheduler (gi_update_rules.h) selects dirty, stale and staggered probes. Work is divided into chunks bounded by the layout's per-frame ray buffer
+// update_reserve. Warm-up after a cut allows up to four chunks. Each chunk uses two compute dispatches: TRACE (one thread a ray: the closest hit in the city, shaded in the city hit
 //             library's GI mode, one ray record each) and BLEND (one 10 x 10 group a probe: classification, integration, the blend with adaptive hysteresis, the tile, the state word). The field's three textures
 //             are sampled by the trace (the field one frame old is the hit's second bounce) and written as storage images by the blend: a transition between the two (GENERAL <-> SHADER_READ) for each chunk.
 //   CENSUS    the passes add to a counters buffer (never cleared); every kReadbackEveryFrames frames it is copied to a readback buffer and the difference is printed as the '[rt gi]' lines the chain's report
-//             reads (perf/city-rt-m3/scenes/README.md). The pass-timing labels are `rt gi trace` and `rt gi blend` (mcla_gpu_pass_timing).
+//             reads. The pass-timing labels are `rt gi trace` and `rt gi blend` (mcla_gpu_pass_timing).
 //
 // IDENTITY. Nothing is recorded, and the field's frame is published exactly as before, while any of these holds: the device or the layout could not be made (then SetUpdate is never given and the setting's row
 // says NOT READY), the field is not usable this frame (the world is not the play view's, or the safe range is 0), the frame has no top level or no world rows (the car scene's builder did not run, the
 // light is not known yet), the pipelines are still being made, or a resource could not be made. A frame that records nothing leaves every probe as it was.
 //
-// MEMORY. The ray buffer is the layout's rays a frame x 16 bytes (G1's update_reserve: 7.0 MiB at HIGH on a strong card), the probe list a uint a probe of four chunks (115 KiB a slot at HIGH), 512 bytes of rows
+// MEMORY. The layout's update_reserve gives the ray buffer size at 16 bytes per ray (7.0 MiB at HIGH on a strong card), the probe list a uint a probe of four chunks (115 KiB a slot at HIGH), 512 bytes of rows
 // a slot, 256 bytes of counters. HeldBytes() is what vram_budget.h's AddHolder asks.
 //
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread).
 //
-// CHECK (nothing here was run: no build, no game; each is a line of the first runs):
-//   G2-a  the first frame's order and barriers: the field's textures in GENERAL from RecordMaintenance, to SHADER_READ for the trace and back for the blend (Stage::COMPUTE: NON_PIXEL_SHADER_RESOURCE on D3D12), the
-//         counters', ray buffer's and state buffer's UAV barriers; the D3D12 debug layer and Vulkan validation clean
-//   G2-b  the layouts: the trace's four sets and the push block at space 4, the blend's one set and the push block at space 1, the pass set's seven views (D3D12 counts them), the descriptor set shared by the
-//         two layouts; the trace shader with the ray tracing set bound at set 3 (CAR_RT_SPACE 3: t10 and t11 the world frame's)
-//   G2-c  typed UAV loads of RGBA16F and RG16F in the blend (D3D12 TypedUAVLoadAdditionalFormats: every DX12 card of the strong tier has them; Vulkan reads with the format given to SPIR-V explicitly)
-//   G2-d  the units: the trace shades in the paint's units (params.units = 1), the field's, as gi_frame.h says; the apply's baseline and cap are in the same units (gi_apply.h G3h)
-//   G2-e  the shadow rays of the hit shading see the cars in the top level (the library's sun and lamp rays use every mask): a car's shadow enters the probes beside it
-//   G2-f  streaming marks nearby probes stale in the scheduler's set, while the field's dirty sets drive its fade (CityRtScene::DrainChanges).
-//   G2-h  the cost against M3 section 6 (trace 0.4 to 0.7 ms, blend 0.1 to 0.2 at HIGH on a 5080 at 4K): the first cost run decides every number marked COST PASS in gi_frame.h and gi_update_rules.h
+// The update traces against the current scene and then blends the results into the probe field.
+//
+//
+//
+//
+//
+//
+//
+//
+//
 // ===========================================================================
 
 #include <array>

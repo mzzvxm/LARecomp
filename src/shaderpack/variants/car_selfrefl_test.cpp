@@ -164,7 +164,7 @@ void RunOnFixture() {
             Contains(text, "1.0 - smoothstep(0.5 * tolerance, tolerance, abs(texelDistance - depth))"),
         "the lookup's rules are the ones of car_rt_refl_rules.h: the sign is a hit on another car (version 8), the texels of another surface are left out, half "
         "the matching texels must have data");
-  // Version 8 (RT-HIT-SHADING-4): the clear coat's layer (car_rt_hit_rules.h CoatLayerFresnel, CoatLayerAmount, CoatLayerMix, the same arithmetic) and the debug views 6 and 7.
+  // Version 8: the clear coat's layer (car_rt_hit_rules.h CoatLayerFresnel, CoatLayerAmount, CoatLayerMix, the same arithmetic) and the debug views 6 and 7.
   Check(Contains(text, "static const float kCarReflCoatF0 = 0.04;") && Contains(text, "static const float kCarReflCoatPower = 5.0;") && Contains(text, "static const float kCarReflCoatMax = 0.6;") &&
             Contains(text, "const float fresnel = min(kCarReflCoatF0 + (1.0 - kCarReflCoatF0) * pow(saturate(1.0 - hit.nv), kCarReflCoatPower), kCarReflCoatMax);") &&
             Contains(text, "return saturate(hit.coat) * fresnel;") && Contains(text, "return lerp(paint, hit.colour, CarReflCoatAmount(hit));"),

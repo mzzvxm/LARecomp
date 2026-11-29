@@ -1,4 +1,4 @@
-# Template for local, reviewed rows (PBR-2, perf/PBR.md section 2). Copy to <mods>/gbuffer_texture_materials.txt and edit that copy.
+# Template for local, reviewed rows. Copy to <mods>/gbuffer_texture_materials.txt and edit that copy.
 #
 # A local override replaces the matching generated row whole, so provide every field you want.
 # Keys: hash:<16 hex> (from your local census), dictionary/name, */name. Use the hash for an unnamed texture.

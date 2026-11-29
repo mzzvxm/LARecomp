@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced hit shading's physically based layer, in plain C++ (PBR level 1, task PBR-1B; the shader is hlsl/pbr_rt_hit.hlsli)
+// MCLA GPU renderer -- ray-hit shading's physically based layer, in plain C++ (shader: hlsl/pbr_rt_hit.hlsli)
 // ===========================================================================
 // Two things:
 //
-//   namespace contract   the CONTRACT's arithmetic (hlsl/pbr_brdf.hlsli): an alias of PBR-1's twin (src/gpu/pbr_brdf_rules.h, larecomp::gpu::pbr), so that the hit shading's twins
-//                        (city_hit_shade_rules.h, car_rt_material_rules.h) are written against the header that ships (the integration of feat/pbr-light dropped the copy this branch started with).
+// namespace contract aliases larecomp::gpu::pbr in src/gpu/pbr_brdf_rules.h. The city and car hit-shading implementations
+// use that header for the same arithmetic as the shader.
 //   the layer            what hlsl/pbr_rt_hit.hlsli adds: the game's light units meet the contract's radiance (a light of the game's colour is that times pi), the irradiance form for a sum
 //                        of lamps, the ambient and the reflection weights.
 //
@@ -21,7 +21,7 @@
 
 namespace mcla::gpu::pbr_rt {
 
-// The debug switch of the whole model (PBR-1's setting) and the parse of its text as the registry gives it (pbr_rt_hit_switch.h reads it): no such setting (empty: a build without PBR-1's branch) is ON, "0", "false",
+// The PBR switch is read through pbr_rt_hit_switch.h. An absent setting enables it. Values of "0", "false",
 // "off" and "no" (any case) are OFF, anything else is ON.
 inline constexpr const char* kSettingName = "mcla_gpu_pbr";
 inline bool SwitchOn(std::string_view text) {
@@ -31,8 +31,8 @@ inline bool SwitchOn(std::string_view text) {
   return !(lowered == "0" || lowered == "false" || lowered == "off" || lowered == "no");
 }
 
-// PBR-1's twin (src/gpu/pbr_brdf_rules.h, the C++ twin of hlsl/pbr_brdf.hlsli) is the contract: this file's own copy of the base header's arithmetic is gone (integration of feat/pbr-light), so the
-// hit shading's twins are written against the header that ships. Same names, same order; pbr_brdf_test.cpp holds the twin to the header's text and to the laws of physics.
+// Share the CPU BRDF math from pbr_brdf_rules.h. pbr_brdf_test.cpp checks it against the shader and the lighting equations.
+//
 namespace contract = larecomp::gpu::pbr;
 using V3 = contract::V3;
 using contract::Dot;

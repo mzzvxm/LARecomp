@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director's pure helpers (DIRECTOR-DESIGN.md sections 2.5, 3 and 4.2): the camera's view-projection and a point's projection (the panel's gizmos),
+// The Director's pure helpers: the camera's view-projection and a point's projection (the panel's gizmos),
 // the aim of a look-at, the world time a scene time stands for, the reduction of a recorded drive to a route, the lexical rule for the paths a command
 // may write, which scenes can be scrubbed exactly, and how a scene's keys read as timeline rows. No game, no sockets, no log: larecomp_director_test
 // builds it on its own (with scene.cpp, camera.cpp and path_follow.cpp).

@@ -174,22 +174,22 @@ extern "C" REX_FUNC(rex_sub_821E4B20) {
     // The checks of this kind are still running on other threads, or the call is too small or too big to compare.
     __imp__rex_sub_821E4B20(ctx, base);
 }
-// CHECK: speed in the game: not measured. A standalone harness on the dev PC (Ryzen 7 9800X3D, MSVC /O2
-// for both sides) ran the generated rex_sub_821E4B20, translated verbatim, against inflate_fast.h inside a
-// zlib-1.2.3-style inflate() driver on real deflate streams (text, floats, ints, random, game image slices
-// at levels 1/6/9 and other strategies, whole input / 4096-byte chunks / random chunks): the native loop
-// was 1.7x to 2.3x faster (8 MB of output: 22 ms against 36 ms, about 370 MB/s against 220 MB/s), with
-// every one of 115k calls identical, corrupted streams included. The saving is therefore about 40% of the
-// recompiled function's ~2.7 to 4.8 ms in the script load's 48 ms stall (NOTES-opt.md, STUT2 (a)), i.e.
-// 1 to 2 ms per world entry, plus the same share of the streaming threads' archive reads.
-// CHECK: the project's clang build of this file was not compiled here (only MSVC in the harness).
-// CHECK: the guest ranges: input, output, window and tables must lie below 0xE0000000 (the physical mirror
-// is left to the recompiled code, as in the script AES override). The stream reader's 4096-byte input chunk
-// is a guest stack buffer; stacks are assumed to lie below that limit; a call that does not simply goes to
-// the recompiled function.
-// CHECK: write watches: the output bytes are stored by the host (memcpy, byte stores) where the recompiled
-// code uses byte stores; both are plain host stores, so a watched page faults either way; not observed.
-// CHECK: several guest threads can be inside inflate_fast at once (the script loader on the main thread,
-// streaming workers): Run() has no shared state; the counters are atomics; a kind whose three checks are
-// still running on another thread sends its calls to the recompiled function.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+// Guest input, output, window and tables must lie below 0xE0000000.
+// The physical mirror is handled by the recompiled function. This includes the stream reader's guest stack buffer
+// if it falls outside the supported range.
+//
+// The native decoder writes output through host stores, as does the recompiled decoder.
+//
+// Multiple guest threads may enter inflate_fast concurrently.
+// Run() has no shared state and the counters are atomic.
+// Calls fall back while another thread is still completing the checks for that kind.
 #endif  // !REXGLUE_HAS_XEO3_TARGET

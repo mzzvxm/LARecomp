@@ -25,7 +25,7 @@ namespace {
 // above the limit). `testOn` is the round glow's `TexCoord0.z > 0` guard: with it off the sprite is not tested
 // at all (share 1), as in the game.
 //
-// THE SCREEN'S EDGE (HL-EDGE-FADE, version 2). The depth copy's sampler clamps, so a tap outside the screen reads the EDGE pixel
+// THE SCREEN'S EDGE (version 2). The depth copy's sampler clamps, so a tap outside the screen reads the EDGE pixel
 // of the copy, which is not what covers a lamp that is off the screen (a lamp 40 pixels beyond the edge is tested against the pixel at
 // the edge in its row: a pole, a wall or the car's own side there hides the whole glow, and a traffic car's headlight halo goes out
 // as the car reaches the edge of the frame). A tap that is outside the screen now counts the less the farther outside it is: its answer

@@ -1,8 +1,8 @@
-// MCLA GPU renderer -- the cars' ray traced reflections (car_rt_refl.h, RR-4b), the raw mode's extra pass: the hit distance guide of DLSS Ray Reconstruction.
+// MCLA GPU renderer -- the cars' ray traced reflections (car_rt_refl.h), the raw mode's extra pass: the hit distance guide of DLSS Ray Reconstruction.
 //
 // Recorded only in a frame Ray Reconstruction takes and the cars' reflections run RAW (car_rt_refl_rules.h RawHitDistance's frame: dlss_rr_rules.h RawModes): the trace's image is then read as
 // it is by the paint (the a-trous filter, which takes the cone's grain out, is skipped: Ray Reconstruction is the denoiser), and this pass tells Ray Reconstruction how far each reflection
-// went, which is what it moves the reflection's history by (perf/DLSS-RR.md, the specular hit distance guide). One thread is one pixel of the PICTURE (the guide pass reads the output
+// went, which is what it moves the reflection's history by (the specular hit distance guide). One thread is one pixel of the PICTURE (the guide pass reads the output
 // pixel for pixel; rr_guides.h Inputs::hit[1]); its texel of the trace's aux image is the pixel's coordinates over the divisor the history image has (1 or 2: car_selfrefl_rules.h).
 //
 //   0              a texel the trace found no car in (the aux's w is 0: not the player's body or another car's paint, the chrome of another car, nothing at all)

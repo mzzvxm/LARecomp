@@ -1,6 +1,6 @@
 #pragma once
 //
-// The free camera and the flight recorder of the trailer toolkit (work package M1d; feature-parity/CINEMATIC-DESIGN.md section 3.5).
+// The trailer toolkit's free camera and flight recorder.
 //
 // This file is the pure half, like camera.h: the pad as the game's input state holds it, the stick response, the flight (a camera
 // that a pad moves, with inertia, roll and zoom), the chords that start and stop a recording, the angles of a camera basis, and
@@ -21,7 +21,7 @@
 //   Y                     level the horizon and bring the field of view back to where it started
 //   Back + A              start or stop the recording        Back + X   home: the game's own camera view again (a cut)
 //   Back + Y              mark a cut in the recording (the converter writes a `cut` there)
-//   The Director's panel (DIRECTOR-DESIGN.md section 3; src/mc_engine/ui/director_panel_core.h turns each into a command):
+//   The Director's panel (src/mc_engine/ui/director_panel_core.h turns each into a command):
 //   Back + B              add a camera key here                     Back + RB / LB   go to the next / previous camera key
 //   Back + Start          play or pause the scene (Start itself stays the game's pause menu, and never reaches the game while Back is held)
 //   Back + D-pad right    one frame on (the fixed step)             Back + D-pad up  render the take
@@ -48,7 +48,7 @@
 //            (camera.h); the free camera, the scene's camera and scene_cam.py all use that one basis, so a recorded pose replays exactly
 //   flags    bit 0: a cut: this sample starts a new shot (the flight jumped to it: home; or the pilot marked one: Back + Y)
 //
-// ports\scripts\scene_cam.py reads it: smooths it, reduces it to keys within an error bound and writes a scene's `cam` track.
+// The offline camera converter smooths the recording, reduces it to keys within an error bound, and writes a scene's cam track.
 //
 
 #include <cstddef>

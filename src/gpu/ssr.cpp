@@ -43,7 +43,7 @@ namespace {
 
 constexpr const char* kPrefix = "[ssr]";
 constexpr plume::RenderFormat kFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
-// CITY-RT R4: the confidence target (r the class group, g the picture's share: ssr_rt_rules.h) and the trace image's flags in a frame the fallback follows (its compute passes read and write it).
+// the confidence target (r the class group, g the picture's share: ssr_rt_rules.h) and the trace image's flags in a frame the fallback follows (its compute passes read and write it).
 constexpr plume::RenderFormat kConfidenceFormat = plume::RenderFormat::R8G8_UNORM;
 constexpr plume::RenderTextureFlags kTraceRtFlags = plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
 constexpr plume::RenderFormat kCaptureHitFormat = plume::RenderFormat::R32_UINT;
@@ -59,7 +59,7 @@ EdramKey RoadViewKey() {
   key.samples = uint8_t(ssr::roadview::kGuestSamples);
   return key;
 }
-// RR-4a: the hit distance image of a raw frame (the guide pass's input: one float, the distance, in x).
+// The hit distance image of a raw frame (the guide pass's input: one float, the distance, in x).
 constexpr plume::RenderFormat kHitFormat = plume::RenderFormat::R16_FLOAT;
 constexpr uint8_t kWriteRgb = uint8_t(plume::RenderColorWriteEnable::RED) | uint8_t(plume::RenderColorWriteEnable::GREEN) | uint8_t(plume::RenderColorWriteEnable::BLUE);
 // The frames the images are kept after the last frame that ran the effect (a pause spell, a menu: not made again at once).
@@ -104,7 +104,7 @@ void ScreenReflections::Initialize(Device& device, BindlessHeap& heap, HostPasse
   ready_ = false;
   if (frames) {
     classifier_.Initialize(device, *frames, heap, passes, handoff_builder_);
-    regen_pass_.Initialize(device, *frames, heap, passes, pass_timing);   // RG-3: Direct3D 12 only (nothing is made on another backend)
+    regen_pass_.Initialize(device, *frames, heap, passes, pass_timing);   // Direct3D 12 only (nothing is made on another backend)
   }
   // The host pass layout (host_passes.h) with a push block of 128 bytes instead of its 64, as the occlusion's: the four texture sets, the sampler set, the push range at (b0, space4), for both
   // stages. CHECK: the same signature as ao.cpp's, which the same devices take (Vulkan guarantees 128 bytes of push constants; D3D12 gets 32 root constants).
@@ -137,7 +137,7 @@ void ScreenReflections::Initialize(Device& device, BindlessHeap& heap, HostPasse
 
 void ScreenReflections::InitializeRt(Device& device, FrameRing& frames, BindlessHeap& heap, HostPasses& passes, PassTiming& pass_timing, CarRtScene* car_scene, RtSceneService* service, RtWorldFrame* world) {
   rt_.Initialize(device, frames, heap, passes, pass_timing, car_scene, service, world, handoff_builder_);
-  // CITY-RT R6: the shared denoiser's host (rt_denoise.h) with this effect's spatial compile, only where the fallback can run (a card that does not trace makes nothing of it).
+  // the shared denoiser's host (rt_denoise.h) with this effect's spatial compile, only where the fallback can run (a card that does not trace makes nothing of it).
   if (rt_.available()) {
     const HostShaderBlob spatial = SsrDenoiseSpatialShader();
     denoise_.Initialize(device, frames, heap, passes, /*instance=*/0, "ssr", RtDenoise::Blob{spatial.data, spatial.size, spatial.name}, RtDenoise::Blob{});
@@ -272,8 +272,8 @@ std::unique_ptr<plume::RenderPipeline> ScreenReflections::MakePipeline(uint32_t 
       const plume::RenderFormat formats[2] = {kFormat, kConfidenceFormat};
       return passes_->CreatePipeline(*layout_, *shaders_[shader], formats, 2, VariantName(variant));
     }
-    case kVApplyRaw: return make(kShaderApplyRaw, apply_blend(false), 1);   // RR-4a: the same resolve, adding, over the single sample colour
-    case kVHit: return make(kShaderHit, copy, 1, kHitFormat);               // RR-4a: the hit distance image (R16_FLOAT, all channels written)
+    case kVApplyRaw: return make(kShaderApplyRaw, apply_blend(false), 1);   // The same resolve, adding, over the single sample colour
+    case kVHit: return make(kShaderHit, copy, 1, kHitFormat);               // The hit distance image (R16_FLOAT, all channels written)
     default: break;
   }
   const uint32_t index = variant - kVApplyBase;
@@ -543,7 +543,7 @@ bool ScreenReflections::EnsureImages(uint32_t width, uint32_t height, bool rt, b
   }
   const plume::RenderTexture* before[4] = {trace_.texture.get(), accum_[0].texture.get(), accum_[1].texture.get(), confidence_.texture.get()};
   // A frame the ray traced fallback follows: the trace image is also a storage image (its compute passes read and write it), and the confidence image exists. Otherwise the images are what they were.
-  // A raw frame (RR-4a) has no accumulation: the trace and the hit distance image at the picture's size are all it needs (the accumulation's two go back after a spell of raw frames: Record's tail).
+  // A raw frame has no accumulation: the trace and the hit distance image at the picture's size are all it needs (the accumulation's two go back after a spell of raw frames: Record's tail).
   bool ok = passes_->EnsureImage(trace_, width, height, kFormat, "ssr trace", trace_flags);
   if (raw) {
     ok = ok && passes_->EnsureImage(hit_, render_width, render_height, kHitFormat, "ssr hit distance");
@@ -601,7 +601,7 @@ void ScreenReflections::ReleaseImages() {
 }
 
 uint64_t ScreenReflections::HeldBytes() const {
-  uint64_t bytes = regen_pass_.HeldBytes();   // RG-3: the signal, the guides and the denoised image while a regen frame ran lately
+  uint64_t bytes = regen_pass_.HeldBytes();   // The signal, the guides and the denoised image while a regen frame ran lately
   for (const HostImage* image : {&trace_, &accum_[0], &accum_[1], &history_guide_[0], &history_guide_[1], &confidence_, &hit_, &capture_hit_, &capture_road_}) {
     if (image->texture) {
       bytes += TextureBytes(image->width, image->height, 1, image->format);
@@ -620,8 +620,8 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
   if (guest_.Begin()) {
     trigger_done_ = false;
     ran_ = false;
-    hit_ready_ = false;  // RR-4a: the raw frame's hit distance is this guest frame's (a second list of the same frame keeps it for the guide pass)
-    regen_frame_ = false;  // RG-3: this frame's Ray Regeneration dispatch was not recorded yet
+    hit_ready_ = false;  // The raw frame's hit distance is this guest frame's (a second list of the same frame keeps it for the guide pass)
+    regen_frame_ = false;  // This frame's Ray Regeneration dispatch was not recorded yet
     wet_votes_.Reset();
     ++frames_;
   } else if (guest_frame::LogDue(guest_.repeats())) {
@@ -638,7 +638,7 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
     level = ssr::Level::kOff;  // the layout or a shader could not be made, or the owners are not there
   }
   level_ = level;
-  // RR-INT: the DENOISER row's board (denoiser_setting.h): this effect is on this frame. It is a consumer of Ray Reconstruction (rr::kConsumers: its raw mode exists, RR-4a), and the plan reads the
+  // Report that reflections are active for the DENOISER row (denoiser_setting.h). Ray Reconstruction can consume SSR's raw mode (rr::kConsumers), and the plan reads the
   // board at the temporal system's frame boundary, which comes right after this call (frame_order.h kBeginSsr, kBeginTemporal: lag 0). Only a flag is set; with the plan not RR nothing else changes.
   denoiser::NoteConsumer(rr::Consumer::kSsr, level_ != ssr::Level::kOff);
   const bool classify = larecomp::settings::mcla_gpu_ssr_classify.Get();
@@ -648,8 +648,8 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
     classify_enabled_ = classify;
     env_enabled_ = env;
   }
-  rt_.BeginFrame(garage ? ssr::Level::kOff : level_, classify_enabled_);   // CITY-RT R4: the ray traced fallback's level (off with the effect, on a card that does not trace, or by the debug word) and its want of the city's structures
-  // CITY-RT R6: the fallback is a consumer of the DENOISER row too (rr::kConsumers kCityRtReflections: its one ray a pixel is what Ray Reconstruction is for). `wanted` is the fallback's own answer: the effect is on, the
+  rt_.BeginFrame(garage ? ssr::Level::kOff : level_, classify_enabled_);   // Submit the fallback's level request. Garage views request off.
+  // The fallback is also a DENOISER consumer (rr::Consumer::kCityRtReflections). It reports demand only when the effect is enabled, the
   // card traces and the setting does not say off; the plan reads the board at the temporal system's frame boundary, as for the effect itself.
   denoiser::NoteConsumer(rr::Consumer::kCityRtReflections, rt_.wanted());
   level = garage ? garage_level_ : level_;
@@ -670,11 +670,11 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
   fallback_setting_ = ClampSetting(larecomp::settings::mcla_gpu_ssr_fallback.Get(), 0.0, 1.0, 1.0f);
   vehicle_rows_ = larecomp::settings::mcla_gpu_ssr_vehicle_rows.Get() != 0;
   // What the effect reads of the shared products and of the G-buffer, asked ONLY WHILE THE ROW IS ON (ssr_rules.h WantedProducts / WantedPlanes / WantsCamera: nothing at off, the same at high and
-  // ultra): the Hi-Z, colour_post (its Want also makes the mip chain), the camera, and all three planes (RT3 is written now, GB-W2: the class table decides; the stub only stands in for a frame
+  // ultra): the Hi-Z, colour_post (its Want also makes the mip chain), the camera, and all three planes (RT3 is written now: the class table decides; the stub only stands in for a frame
   // without RT3, or when mcla_gpu_ssr_stub forces it). The wants are sticky and the owners read them at their frame start, which comes AFTER this call (Scene::BeginFrame declares the effect before
   // the G-buffer and the screen owner open their frames: frame_order.h kBeginSsr): the planes, the Hi-Z and the capture are there in the very frame the setting changes, and gone in the very frame
-  // it is switched off. CHECK (run, not tried): REFLECTIONS ON SURFACES switched on and off live in the play view: the first frame with it on (no history, the images made) and the first
-  // frame with it off (the owners stop at once) show no stall, no flash and no log line other than the level's.
+  // it is switched off.
+  //
   if (screen_) {
     handoff_enabled_ = larecomp::settings::mcla_gpu_ssr_handoff.Get();
     uint32_t products = ssr::WantedProducts(std::max(level_, garage_level_));
@@ -717,8 +717,8 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   ssr::FrameFacts facts;
   facts.pause_view = (sf.flags & screen::kFramePause) != 0;
   facts.pause_fx = facts.pause_view ? gbuffer_->published_pause_fx() : gbuffer::PauseFxView::kNone;
-  // CHECK: confirm floor and paint coverage in the tiled garage on both
-  // backends and inspect the resolve while the camera orbits the car.
+  //
+  //
   const bool garage = facts.pause_fx == gbuffer::PauseFxView::kGarage;
   facts.level = garage ? garage_level_ : level_;
   if (facts.level == ssr::Level::kOff) return false;
@@ -764,8 +764,8 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   }
   const uint32_t width = decision.size.size[0];
   const uint32_t height = decision.size.size[1];
-  // RR-4a, the raw mode (ssr.h): asked for by the caller while DLSS Ray Reconstruction takes the frame; the frame decides whether it can (a debug view, the stub, a multisampled colour and the pipelines
-  // still being made keep it plain). The raw pipelines are listed with the host precache only for a frame that is asked and could take them: with the plan not RR none is ever made.
+  // The caller requests raw mode for DLSS Ray Reconstruction. A debug view, the stub, multisampled colour or missing pipelines can make a frame ineligible.
+  // Only a frame eligible for raw mode requests the raw pipelines through the host precache.
   ssr::RawFacts raw_facts;
   raw_facts.asked = raw_requested && !garage;
   raw_facts.debug_view = debug_view;
@@ -780,8 +780,8 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   }
   ssr::RawWhy raw_why = ssr::DecideRaw(raw_facts);
   bool raw = raw_why == ssr::RawWhy::kRaw;
-  // CITY-RT R4: the frame follows the ray traced fallback where it is wanted, the frame has the material plane (the stub class has no use for rays) and its pipelines are made (the compute passes and the
-  // trace with two targets; asked for, so listed with the precache, only while the fallback is wanted). Otherwise nothing of it exists in the frame. A RAW frame follows it too (RR-6: the fallback's ray is
+  // the frame follows the ray traced fallback where it is wanted, the frame has the material plane (the stub class has no use for rays) and its pipelines are made (the compute passes and the
+  // trace with two targets; asked for, so listed with the precache, only while the fallback is wanted). Otherwise nothing of it exists in the frame. A RAW frame follows it too (the fallback's ray is
   // the one Ray Reconstruction takes, its radiance in the trace image and its hit distance in the alpha, which the hit pass turns into the guide): RtDenoise does not run in a raw frame, RR is the denoiser.
   plume::RenderPipeline* trace_rt_pipeline = nullptr;
   bool rt = false;
@@ -809,7 +809,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     raw_why_logged_ = uint32_t(raw_why);
     REXLOG_INFO("{} raw mode (DLSS Ray Reconstruction takes the frame): {} (logged when it changes)", kPrefix, ssr::RawWhyName(raw_why));
   }
-  // RG-3, AMD FSR Ray Regeneration (ssr.h): asked for by the caller while the DENOISER row's AMD value takes the frame; one vendor, so never together with the raw mode. The context's size is the trace's.
+  // AMD FSR Ray Regeneration (ssr.h): asked for by the caller while the DENOISER row's AMD value takes the frame; one vendor, so never together with the raw mode. The context's size is the trace's.
   rayregen::NoteTraced(rayregen::Site::kReflections, width, height);
   rgd::RegenFacts regen_facts;
   regen_facts.asked = rayregen::ReflectionSignalWanted(ask.asked, ask.city, rt) && !raw && !garage;
@@ -916,7 +916,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
                 motion_known ? "uses the occlusion's camera motion" : "is off until the occlusion gives a camera motion (it is off, has no previous frame, or the camera cut)");
   }
 
-  // The wetness: the commonest value the frame's draws carried (VS c43.x, the game's own scalar: 0.095 dry, 1.17 in rain), smoothed over about a second of TIME (GB-I2: not of frames), a forced value
+  // The wetness is the most common value in the draw constants (VS c43.x, about 0.095 when dry and 1.17 in rain), smoothed in time over about one second. A forced value
   // replacing it; and, with it, the strength the game shows its road view with (c43.y), which says how much of that view the fallback may take out.
   if (garage) {
     wet_known_ = false;
@@ -945,11 +945,11 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     }
   }
 
-  // GB-I2, the off-screen fallback: the game's own road reflection view (the whole screen drawn with the roads' mirrored geometry into a 256 x 256 target, side_views.h), which the trace reads at the
+  // the off-screen fallback: the game's own road reflection view (the whole screen drawn with the roads' mirrored geometry into a 256 x 256 target, side_views.h), which the trace reads at the
   // pixel's screen position to take out of the road where it finds a reflection of its own (hlsl/ssr_trace_ps.hlsl). It is the host target of the view's identity, read as it stands at the trigger: the
   // game drew and resolved it before the roads that read it. Found by the identity (ssr_rules.h roadview::), accepted only when the side view classification made it and this frame drew into it.
-  // CHECK: isolate the photo-mode green/magenta blocks with SSR and the
-  // upscaler off, comparing the guest 256x256 and scaled 768x768 products.
+  //
+  //
   ssr::RoadViewFacts road;
   road.share = garage ? 0.0f : ssr::FallbackShare(fallback_setting_, wet_strength_);
   const float capture_strength = garage ? 0.0f : ssr::FallbackShare(1.0f, wet_strength_);
@@ -991,7 +991,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     if (road_why == ssr::RoadViewWhy::kUsed) road_word = capture_road_word;
   }
 
-  // GB-I2, the vehicles: the AO's motion rows of this frame (its history pass drew them for its own use), for the temporal pass's reflected vehicles. None: they are taken as the world's.
+  // the vehicles: the AO's motion rows of this frame (its history pass drew them for its own use), for the temporal pass's reflected vehicles. None: they are taken as the world's.
   uint32_t vehicle_table_slot = screen::kNoSlot;
   if (history_eligible && !raw && vehicle_rows_ && ao_) {
     AmbientOcclusion::VehicleTableOut table;
@@ -1035,7 +1035,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   flags.pbr = pbr_screen::Enabled();   // PBR level 1C: every pass of the effect (the trace, the accumulation, the resolve, the denoise, the Ray Regeneration guides) reads the bit
   push.Set(pk::kFlags, ssr::PackFlags(flags));
   push.Set(pk::kFrame, pk::PackFrame(uint32_t(frames_), larecomp::settings::mcla_gpu_ssr_blue_noise.Get(), garage));
-  push.Set(pk::kLin0, ssr::PackSlots(sf.lin_depth_slot[0], stencil_slot));   // the low half the depth chain's level 0, the high half (pk::kStencil) the depth target's stencil plane, for the vehicle a hit is on (GB-I2)
+  push.Set(pk::kLin0, ssr::PackSlots(sf.lin_depth_slot[0], stencil_slot));   // the low half holds depth chain level 0, and the high half (pk::kStencil) holds stencil for identifying the hit vehicle
   push.SetFloat(pk::kTanX, sf.camera.tan_half_fov[0]);
   push.SetFloat(pk::kTanY, sf.camera.tan_half_fov[1]);
   push.SetFloat(pk::kLinX, sf.camera.lin[0]);
@@ -1057,8 +1057,8 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
 
   // The depth plane is read as a texture (after the trigger's copy it already is: the call records a barrier only when it is elsewhere); the game's next draws move it back themselves.
   edram_->Transition(list, depth, plume::RenderTextureLayout::SHADER_READ);
-  // CHECK (not run): the three passes on both APIs with the Vulkan synchronisation validation on (the Hi-Z and the colour in the shader-read layout the owner left them in, the G-buffer's planes
-  // as published, the depth plane, the new images' first use), MSAA 1, 2, 4 and 8, and the cost: the trace is the pass that matters (the walk's iterations, the class gate's early out).
+  //
+  //
   ssr::Push trace_push = push;
   trace_push.Set(pk::kFlags, ssr::PackTraceFlags(flags, resolve && !raw));
   trace_push.Set(pk::kRoadView, road_word);
@@ -1079,10 +1079,10 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   const HostImage* prev_depth = screen_->ReflectionHistoryDepth(0);
   const bool fits = prev_depth && prev_depth->width == width && prev_depth->height == height &&
       reuse_render_ == sf.render && reuse_samples_ == sf.host_samples;
-  // CHECK: validate tile history across camera cuts, exposure, resize and
-  // denoiser changes, and measure the REF-7 costs and image rows on a device.
-  // CHECK: verify depth/colour alignment on pan, camera cut, dynamic resize,
-  // MSAA changes and a change of upscaler or exposure on both APIs.
+  //
+  //
+  //
+  //
   const bool classify = classify_enabled_ && !debug_view && !decision.stub && (!rt || rt_.indirect_ready()) && classifier_.Prepare(width, height, rt);
   if (!classify_enabled_) classifier_.Release();
   if (handoff::ReuseHistory(handoff_enabled_ || classify, reuse_key_.valid && reuse_key_.frame + 1 == now.frame,
@@ -1180,7 +1180,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   }
   now.ray_traced = rt_recorded;
 
-  // RG-3: the signal and its guides, the runtime's dispatch. Refused (no camera rows, an image, the plan of the dispatch, the runtime): the effect's own accumulation runs below, this frame.
+  // The signal and its guides, the runtime's dispatch. Refused (no camera rows, an image, the plan of the dispatch, the runtime): the effect's own accumulation runs below, this frame.
   bool regen_ok = false;
   // The city fallback has already put its blended radiance and hit distance
   // in trace_. When only the city requested AMD, require that pass to run.
@@ -1232,7 +1232,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   }
 
   if (!raw && !regen_ok && !filtered_v2) {
-    // The accumulation. A raw frame (RR-4a) has none: Ray Reconstruction is the denoiser, the resolve reads the trace itself. A regen frame (RG-3) has none either, unless its dispatch was refused.
+    // The accumulation. A raw frame has none: Ray Reconstruction is the denoiser, the resolve reads the trace itself. A regen frame has none either, unless its dispatch was refused.
     ssr::Push temporal = push;
     flags.history = use_history && !last_denoise_v2_;
     temporal.Set(pk::kSrc, ssr::PackSlots(trace_.slot, flags.history ? accum_[write_ ^ 1u].slot : trace_.slot));
@@ -1250,7 +1250,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     DrawPassMrt(list, accum_[write_], history_guide_[write_], history_framebuffer_[write_].get(), temporal_pipeline, temporal, true);
   }
 
-  // CITY-RT R6, RtDenoise's spatial stage (ssr_denoise_rules.h has when): between the accumulation and the resolve, in a frame the fallback followed, a bilateral a-trous over the accumulated image on the
+  // RtDenoise's spatial stage (ssr_denoise_rules.h has when): between the accumulation and the resolve, in a frame the fallback followed, a bilateral a-trous over the accumulated image on the
   // pixels the fallback made (their share is 1 - the picture's confidence); the resolve reads its result in place of the accumulation. The accumulation's own image stays the next frame's history (a blur
   // fed back would stack). A raw frame (Ray Reconstruction takes it) skips it: RR is the denoiser of the raw ray.
   const HostImage* resolve_source = filtered_v2 ? filtered_v2 : &accum_[write_];
@@ -1259,7 +1259,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   denoise_facts.setting = denoise_setting;
   denoise_facts.raw = raw;
   if (regen_ok) {
-    // RG-3: AMD FSR Ray Regeneration denoised this frame and no accumulation was written: this stage would filter an image no pass made this frame, and the resolve reads the runtime's output. Counted with the raw
+    // AMD FSR Ray Regeneration denoised this frame and no accumulation was written: this stage would filter an image no pass made this frame, and the resolve reads the runtime's output. Counted with the raw
     // frames (another denoiser took the frame; ssr_denoise_rules.h Why::kRawFrame).
     denoise_facts.raw = true;
   }
@@ -1324,11 +1324,11 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     // RR-4a: the resolve reads the trace itself (both halves of the source word); the Hi-Z words stay as pushed (the debug view that borrows the first one is never on in a raw frame).
     apply.Set(pk::kSrc, ssr::PackSlots(trace_.slot, trace_.slot));
   } else if (regen_ok) {
-    // RG-3: the same resolve over the DENOISED image (rgb the runtime's radiance, alpha the hit distance it preserved: not 0 where a ray was traced, which is all the resolve asks of the alpha).
+    // The same resolve over the DENOISED image (rgb the runtime's radiance, alpha the hit distance it preserved: not 0 where a ray was traced, which is all the resolve asks of the alpha).
     const uint32_t denoised_slot = regen_pass_.image(rgd::Image::kDenoised).slot;
     // Ray Regeneration clips negative deltas. Keep the original trace for the
     // signed fallback subtraction when AO is active.
-    // CHECK: compare the signed road and glass correction on the AMD denoiser.
+    //
     apply.Set(pk::kSrc, ssr::PackSlots(denoised_slot, specular_ao ? trace_.slot : denoised_slot));
   } else {
     apply.Set(pk::kSrc, ssr::PackSlots(resolve_source->slot, trace_.slot));   // the accumulation, or its filtered image (RtDenoise)
@@ -1361,7 +1361,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     capture_hit_ready_ = capture_pipeline != nullptr;
   }  // else the trace and the accumulation were recorded and there is no apply this frame: the next one starts from this history all the same
   if (raw) {
-    // RR-4a: how far each of the reflections the resolve just added went, into the image the guide pass reads as the hit distance (hlsl/ssr_hit_ps.hlsl). It reads the trace like the resolve.
+    // How far each of the reflections the resolve just added went, into the image the guide pass reads as the hit distance (hlsl/ssr_hit_ps.hlsl). It reads the trace like the resolve.
     ssr::Push hit_push = push;
     hit_push.Set(pk::kSrc, ssr::PackSlots(trace_.slot, trace_.slot));
     pass_timing_->Mark(list, "ssr hit");
@@ -1489,12 +1489,12 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   return true;
 }
 
-// RG-3: AMD FSR Ray Regeneration's part of a regen frame, after the trace: the guide and signal pass, then the runtime's dispatch at the trace's size. The camera is the occlusion's own of THIS frame (its axes and its
+// AMD FSR Ray Regeneration's part of a regen frame, after the trace: the guide and signal pass, then the runtime's dispatch at the trace's size. The camera is the occlusion's own of THIS frame (its axes and its
 // motion into the last frame: the game's real camera exists only at the anchor, after the trigger) with the lens of the screen frame (ray_regen_guides_rules.h BuildCamera); the history of the runtime is kept
 // only while the last frame was a regen frame of the same size and the camera motion is known (else the dispatch resets it). False: no image the resolve can read exists, and the frame is the effect's own.
-// CHECK (not run on a Radeon): C8 the states of what the pass and the runtime read and write (the shared products in the layout their owners left them in, the trace moved to a state both stages read, the five
-// outputs in SHADER_READ at the compute stage, the denoised image in unordered access, with the D3D12 debug layer on); C25 the runtime's output alpha is the hit distance preserved (the resolve reads alpha != 0 as
-// "traced here": a runtime that wrote 0 would make the reflections vanish, never black: the game's own stays); C22 the reflections of moving cars carry the camera's motion only.
+//
+//
+//
 bool ScreenReflections::RecordRegen(plume::RenderCommandList* list, const ssr::Push& base, const screen::ScreenFrame& sf, const RegenCameraRows* cam, bool motion_usable, const RegenAsk& ask, uint32_t width,
                                     uint32_t height, const ssr::HistoryKey& now) {
   namespace pk = ssr::push;

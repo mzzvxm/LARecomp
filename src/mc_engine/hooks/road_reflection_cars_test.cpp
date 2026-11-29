@@ -1,5 +1,5 @@
-// DEBUG ONLY, a probe the owner flips live in F4: can the game's own code draw the cars into the wet-road
-// reflection? (GFX-UPGRADES-DESIGN.md section 13, research G5b-R; the test patch of 13.6 as a live switch.)
+// Debug probe for drawing vehicles into the game's wet-road reflection.
+//
 //
 // mcla_gpu_road_reflection_cars_test: 0 = off (the default; nothing here changes anything then), 1 = the
 // player's car, 2 = the player's car and the other vehicles (traffic). Never saved (.debug_only()).

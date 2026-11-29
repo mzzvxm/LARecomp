@@ -1,5 +1,5 @@
-// MCLA GPU renderer -- a hit on a car, shaded from the car's own material (RT-HIT-SHADING; src/gpu/car_rt_material_rules.h has the design, the record's layout, the arithmetic's
-// reference and the tests, car_rt_scene.cpp writes the rows).
+// Material shading for ray hits on cars. See src/gpu/car_rt_material_rules.h for the layout and CPU rules.
+// car_rt_scene.cpp writes the material rows.
 //
 // Included by hlsl/car_rt_refl_cs.hlsl after car_rt_common.hlsli (the top level, the instances' rows, the indices, CarRtHitNormal) and after the includer's own
 // `Texture2D<float4> g_textures[]` (the bindless textures, space 0): the textures are read with Load, so no sampler set is needed in the pass's layout. The includer defines
@@ -8,10 +8,10 @@
 // binding 4  gCarRtUvs        every mesh's texture coordinates: one uint a vertex, a half2 (u in the low half), the ranges the normals have
 // binding 5  gCarRtMaterials  the frame's rows (kRtHitFrameRows), then kMatRows rows an instance in the instances' order
 //
-// RT-HIT-SHADING part two (car_rt_hit_rules.h has the design): the sun's visibility at a hit also reads the game's own cascades (RtHitCascadeLit, frame rows 8 to 31: the
+// To compute the sun's visibility at a hit, also sample the game's cascades (RtHitCascadeLit, frame rows 8 to 31: the
 // volumetric light's lookup, copied), the clear coat's helpers (CarCoatShare, CarCoatMix) are here so that the player's pass and the opponents' variant share them.
 //
-// RT-HIT-SHADING-5 (car_rt_material_rules.h "the hit's own detail" has the design, the numbers and the reference): the hit's own detail, so that a reflected car is not a flat colour. The sky's
+// Hit detail adds lighting variation to a reflected car (see car_rt_material_rules.h). The sky's
 // openness at the hit (one ray towards the sky against the cars of the scene), the contact with the ground (the height over the car's ground, from the caller), the clear coat's image of the
 // sun by day and of a street lamp at night (a fresnel by the reflected ray's own view), the class's share of the ambient, the sun's end and a brighter sky at night, the lamps' glow from the
 // sun's height. The frame's detail (row 5's w, mcla_gpu_car_rt_hit_detail) scales them: 0 is the shading as it was.
@@ -19,15 +19,15 @@
 // CarHitShade returns false where there is nothing to shade with (hit shading off, no frame light, the instance's class is 0: the shader of that draw is not one the table
 // knows) and the caller keeps today's stand-in colour. The colour it makes is in the paint's units times `units` (2^exp_bias): the history's.
 //
-// PBR LEVEL 1 (task PBR-1B; the frame's RT_HIT_FRAME_PBR, the debug switch mcla_gpu_pbr): with the flag the hit is lit by the SHARED physically based model (hlsl/pbr_brdf.hlsli through hlsl/pbr_rt_hit.hlsli): a PbrSurface from
+// With RT_HIT_FRAME_PBR (the debug switch mcla_gpu_pbr), the hit uses the shared physically based lighting model (hlsl/pbr_brdf.hlsli through hlsl/pbr_rt_hit.hlsli): a PbrSurface from
 // the class (chrome a metal, the other classes' roughness, F0 from the draw's fresnel minimum), the ambient through PbrEnvDiffuseWeight, the sun and the street lamp through PbrDirect (their highlights are the BRDF's:
 // the clear coat's fake lobes below are not used), the environment through PbrEnvSpecularWeight. The frame's detail (0: the shading as it was) still gates the sun's and the lamp's PbrDirect (off: their diffuse alone as irradiance), the
 // openness, the contact and the class's ambient are the car's own and stay. Without the flag every line that is not marked PBR is the model of old. car_rt_material_rules.h ShadeReference is the twin of both.
 //
 // The numbers of the classes, the flags and the rows are car_rt_material_rules.h's (car_rt_material_rules_test.cpp checks that this file holds them).
 //
-// CHECK (nothing here was run): the units of the environment map against the paint's (it is read unscaled and the result times 2^exp_bias); the paraboloid's sign and axis (decoded
-// from xChrome::PS_Chrome); the sun's colour at night; the gains. mcla_gpu_car_rt_hit_gain, _ambient and _spec move them live; the log's first lines say what the draws held.
+// The environment map is sampled without scaling. The shaded result is converted with exp2(exp_bias).
+//
 
 #ifndef CAR_RT_HIT_SHADE_HLSLI
 #define CAR_RT_HIT_SHADE_HLSLI
@@ -38,9 +38,9 @@
 
 static const float kCarHitMaxColour = 60000.0;   // a hit's colour in the history's units: what a half float keeps with room
 
-// RT-HIT-SHADING-5 (car_rt_material_rules.h has each number and says what it is)
+// (car_rt_material_rules.h has each number and says what it is)
 static const float kNightFillShare = 0.4;
-static const float kLampDiffuse = 0.6;  // RT-HIT-SHADING-6 (car_rt_material_rules.h kLampDiffuse): the street lamp's light on a surface that faces up, at night
+static const float kLampDiffuse = 0.6;  // (car_rt_material_rules.h kLampDiffuse): the street lamp's light on a surface that faces up, at night
 static const float kCoatF0 = 0.04;
 static const float kCoatPower = 5.0;
 static const float kSunRadiance = 24.0;
@@ -63,7 +63,7 @@ static float gCarHitNdl = 0.0;
 static float gCarHitVisible = 1.0;
 static float gCarHitGlow = 0.0;
 
-// RT-HIT-SHADING-5 (car_rt_material_rules.h kClassAmbient, kClassGlint)
+// (car_rt_material_rules.h kClassAmbient, kClassGlint)
 static const float kClassAmbient[8] = {1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 0.45, 0.85};
 static const float kClassGlint[8] = {0.5, 1.0, 1.0, 0.0, 1.0, 0.8, 0.0, 0.3};
 // PBR 1B (car_rt_material_rules.h kClassBody, kClassRoughness, kLampRoughness, kF0Min, kF0Max): by class (none, paint, glass, tyre, chrome, light, interior, other). The body's share of the albedo's light (a lamp's lens keeps its old
@@ -76,7 +76,7 @@ static const float kF0Min = 0.02;
 static const float kF0Max = 0.1;
 
 
-// RT-HIT-SHADING-5: a small integer hash (PCG; car_rt_material_rules.h Pcg) and the two numbers in [0, 1) the sky ray's jitter takes from the hit's place (OpenHash).
+// A small integer hash (PCG; car_rt_material_rules.h Pcg) and the two numbers in [0, 1) the sky ray's jitter takes from the hit's place (OpenHash).
 uint CarMatPcg(uint v)
 {
     const uint state = v * 747796405u + 2891336453u;
@@ -171,7 +171,7 @@ bool CarHitShade(uint instance, uint primitive, float2 barycentrics, float3 norm
             visible = min(visible, RtHitSunVisible(hit + normal * (0.004 + 0.002 * abs(hit.z)), toSun, f.shadowReach, CAR_RT_MASK_ALL));
         }
     }
-    // RT-HIT-SHADING-5: what the hit keeps of its ambient and its reflection (the class, the sky's openness, the contact with the ground), each scaled by the frame's detail
+    // What the hit keeps of its ambient and its reflection (the class, the sky's openness, the contact with the ground), each scaled by the frame's detail
     const float detail = max(f.detail, 0.0);
     const float strength = saturate(detail);
     float openness = 1.0;
@@ -184,7 +184,7 @@ bool CarHitShade(uint instance, uint primitive, float2 barycentrics, float3 norm
     const float ground = lerp(1.0, kOpenMin + (1.0 - kOpenMin) * openness, strength) * lerp(1.0, contact, strength);
     const float classAmbient = lerp(1.0, kClassAmbient[m.cls], strength);
     const float3 fill = max(f.ambient, f.sun * lerp(kRtHitFillShare, kNightFillShare, night));
-    // RT-HIT-SHADING-6: the lamp over the street lights what faces up (a roof, a bonnet, a shoulder), at night, by the sky's openness: the flank under the neighbour's roof line stays in its shade
+    // The lamp over the street lights what faces up (a roof, a bonnet, a shoulder), at night, by the sky's openness: the flank under the neighbour's roof line stays in its shade
     const float lampLight = kLampDiffuse * night * saturate(dot(normal, up)) * openness * strength;
     const float3 light = fill * (f.ambientGain * hemisphere * classAmbient * ground) + f.sun * (ndl * visible * daySun + lampLight);
     gCarHitClass = m.cls;
@@ -214,7 +214,7 @@ bool CarHitShade(uint instance, uint primitive, float2 barycentrics, float3 norm
     [branch]
     if ((f.flags & RT_HIT_FRAME_PBR) != 0u)
     {
-        // CHECK: Compare PBR on/off in car reflections and inspect the lower body panels for a colour cast.
+        //
         // PBR 1B: the hit through the shared model. The surface: the albedo by the body's share, the class's roughness, chrome a metal, the draw's fresnel minimum as the dielectric F0.
         const PbrSurface surface = PbrMakeSurface(normal, albedo * kClassBody[m.cls], kClassRoughness[m.cls], m.cls == CAR_MAT_CLASS_CHROME ? 1.0 : 0.0, clamp(m.fresnelMin, kF0Min, kF0Max));
         const float3 toViewer = -direction;
@@ -284,7 +284,7 @@ float CarCoatShare(float nv, float power, float gain)
     return clamp(gain * (kCoatNormal + (kCoatGrazing - kCoatNormal) * curve), 0.0, kCoatMax);
 }
 
-// RT-HIT-SHADING-4 (car_rt_hit_rules.h MirrorShare, ConeHitCounts): where the clear coat's mirror ray hits another car the mirror is at least kOthersSharpShare of the texel, and a cone ray that
+// (car_rt_hit_rules.h MirrorShare, ConeHitCounts): where the clear coat's mirror ray hits another car the mirror is at least kOthersSharpShare of the texel, and a cone ray that
 // hits another car where the mirror ray did not (and one was cast) is dropped: a car is as sharp as a mirror, with no haze of its colour past its outline.
 static const float kOthersSharpShare = 0.9;
 

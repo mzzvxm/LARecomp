@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- the laws of a light in HLSL: THE TWIN of src/gpu/light_laws.h and light_frame.h's GpuLight (perf/LIGHT-UNIFY.md 2.2, 2.3, package U1).
+// MCLA GPU renderer -- the laws of a light in HLSL: THE TWIN of src/gpu/light_laws.h and light_frame.h's GpuLight.
 //
-// For every pass that reads the frame's lights from the GpuLight buffer (the deferred light pass GB-H1, a shadow or volume consumer that wants the same numbers): the decoding of a
+// For every pass that reads the frame's lights from the GpuLight buffer (the deferred light pass, a shadow or volume consumer that wants the same numbers): the decoding of a
 // GpuLight row into a light, and the four laws (kHeadlight, kGameLamp, kOmni, kNeon) as one function, LlLightScale. src/gpu/light_frame_test.cpp compiles THIS FILE as C++ (through a
 // small shim of the HLSL vector types, the way gbuffer_rules_test.cpp does gbuffer_common.hlsli), checks every LL_ define against light_frame.h / light_laws.h and every function against
 // its C++ twin on random lights and surfaces, so the two cannot drift. That is why the text keeps to a subset both languages read: scalar and vector arithmetic, .x .y .z .w, no
@@ -9,8 +9,8 @@
 // THE BUFFER (GpuLightBuffer): a 16 byte header (uint count, frame, generation, reserved) then kMaxLights rows of 64 bytes (LL_BUFFER_HEADER_BYTES, LL_LIGHT_BYTES), the lights in SLOT
 // order (the frame's `order[role]` lists are on the CPU: a pass that wants the best K takes the slots from there, or reads them all and tests the role bit). A row past `count` is
 // zero: a light of no range. The rows are read as a StructuredBuffer<LlGpuLight> bound from `GpuLightHandles::lights_offset + LL_BUFFER_HEADER_BYTES` (element i is the light of
-// slot i), the header's `count` through a ByteAddressBuffer at `lights_offset` (a pass that loops over all LL_MAX_LIGHTS rows does not need it). CHECK in LU-2: that the bindless
-// view of the host's upload ring accepts a first element 16 bytes in (else the manager writes the header into a second small buffer).
+// slot i). A ByteAddressBuffer reads count at lights_offset. Passes that loop over LL_MAX_LIGHTS do not need count.
+//
 //
 // THE TEXT must not use the names of the game's registers (r0..r31, c0..c255, p0, ps, a0, aL): every name here starts with Ll or LL_.
 
@@ -201,7 +201,7 @@ float LlGameLampScale(LlLight l, float3 sp, float3 sn, float visibility) {
   return distance_term * cone * n_dot_l * visibility;
 }
 
-// kNeon (GB-NEON-TUNE): colour x w^2 / (d^2 + near^2) x wrap(N.L), w = saturate(1 - (d / range)^4), law_a = near^2: light_laws.h NeonScale. 0 at and beyond the range, with a zero slope there.
+// kNeon: colour x w^2 / (d^2 + near^2) x wrap(N.L), w = saturate(1 - (d / range)^4), law_a = near^2: light_laws.h NeonScale. 0 at and beyond the range, with a zero slope there.
 float LlNeonScale(LlLight l, float3 sp, float3 sn, float visibility) {
   float3 to_light = l.pos - sp;
   float dist2 = dot(to_light, to_light);

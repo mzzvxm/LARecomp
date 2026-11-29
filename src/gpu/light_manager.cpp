@@ -48,7 +48,7 @@ larecomp::gpu::ShadowAtlasInfo AtlasOf(const LocalShadowAtlas& a) {
   info.sampler = kSamplerPointClamp;
   info.width = a.width;
   info.height = a.height;
-  info.tile_small = a.tile;  // CHECK: one tile size today; LU-5's atlas has two classes (small and large) and fills both
+  info.tile_small = a.tile;  // the current single tile size
   return info;
 }
 
@@ -166,7 +166,7 @@ void LightManager::BeginLights(uint64_t frame, uint32_t upload_slot) {
   every_ = every;
   const bool cars = every > 0 || wanted_;  // the cars' light points are for the census and for a consumer of the cars' lamps (the light pass); the flips do not need them
   if (cars != cars_on_) {
-    cars_.SetEnabled(cars);  // the hook now notes every kind of every car's light points (LU-7); polled at the present
+    cars_.SetEnabled(cars);  // the hook now notes every kind of every car's light points; polled at the present
     cars_on_ = cars;
   }
   upload_slot_ = upload_slot;  // the latest list's: the upload is made at the present, into the slot that is being recorded
@@ -206,7 +206,7 @@ void LightManager::BeginFrame(uint64_t frame, uint32_t upload_slot) {
       });
   const larecomp::gpu::ShadowAtlasInfo carried_atlas = carry_.has() ? carry_.atlas() : larecomp::gpu::ShadowAtlasInfo{};
   if (Serving(light_project::kFlipAtlas) && atlas_ != nullptr) {
-    // LU-5: the atlas's published form (the last trigger's views, each with its light's id) read for this frame's lights by id; the carry's key remap is what it is compared with.
+    // Match the atlas's last published views to this frame's lights by ID and compare them with the remapped carry.
     std::array<uint64_t, lm::kRigLights> ids{};
     const uint32_t id_count = collector_.RigIds(ids.data());
     const larecomp::gpu::ShadowFrame adopted = shadow_atlas::RebindByIds(atlas_->published().frame, ids.data(), id_count);
@@ -222,7 +222,7 @@ void LightManager::BeginFrame(uint64_t frame, uint32_t upload_slot) {
   CheckBlocks(lm::Check::kBlockBefore);
 }
 
-// The headlight block the rig made against the frame (the rows, the reach box, the views by content: LU-2) and against the projection of the frame byte for byte (LU-4a); only while the
+// The rig's headlight block (rows, reach box and views) is matched against the frame contents, and the projection bytes must also agree. This applies only while the
 // census is on (the legacy producer's block is not made for a flipped block otherwise).
 void LightManager::CheckBlocks(lm::Check kind) {
   if (!Checking()) {
@@ -271,7 +271,7 @@ void LightManager::OnResolve(bool shadow_recorded) {
   const bool have = Carry::Published(frame, atlas);
   const larecomp::gpu::ShadowAtlasInfo made_atlas = have ? atlas : larecomp::gpu::ShadowAtlasInfo{};
   if (Serving(light_project::kFlipAtlas) && atlas_ != nullptr) {
-    // LU-5: this frame's maps as the atlas published them (the trigger's own, not moved: the replay's lights are this frame's).
+    // This frame's maps as the atlas published them (the trigger's own, not moved: the replay's lights are this frame's).
     const larecomp::gpu::ShadowFrame& adopted = atlas_->published().frame;
     if (Checking()) {
       check_.Note(lm::Check::kShadowFrame, shadow_atlas::DiffShadowFrames(collector_.ShadowsFromLocal(have ? &frame : nullptr, made_atlas), adopted));
@@ -437,9 +437,9 @@ void LightManager::OnPresent() {
   }
 }
 
-// The cars' light points of this frame (LU-7's CarLightsSource::Poll, which car_lights.h says the manager calls once a frame): the points the hook noted within the last 100 ms, made into
-// cars. Counted for the census; the police point lights are what MakePointLights hands the picker (LU-3), made here only to be counted. Nothing goes into the LightFrame: a consumer of the
-// cars (the deferred local light pass, GB-H3) reads them through Cars(), and ranks them by the reference it gave (SetCarReference).
+// CarLightsSource::Poll assembles car light records from the points the hook noted within the last 100 ms. The manager polls once a frame.
+// The census counts police point lights from MakePointLights. The car light records stay outside the LightFrame; a consumer such as
+// the deferred pass reads them through Cars and ranks them about the position supplied to SetCarReference.
 void LightManager::PollCars() {
   const larecomp::gpu::car_lights::CarLightsFrame& frame = cars_.Poll(car_frames_, have_car_reference_ ? car_reference_ : nullptr);
   cars_now_ = frame.count;
@@ -500,7 +500,7 @@ void LightManager::Census() {
               f.role_count[uint32_t(larecomp::gpu::LightRole::kShadow)], sizeof(larecomp::gpu::GpuLightBuffer), uploads_,
               upload_failed_ != 0 ? std::format(", {} failed", upload_failed_) : std::string(), last_upload_offset_, double(window_.cpu_ns) / frames * 1.0e-3,
               double(window_.cpu_max_ns) * 1.0e-3, check_text);
-  // The cars' lights (LU-7, passive): what the last frame's points made, and the first few cars' own lines (FormatCensus: per kind the points seen, how many are on, the largest intensity).
+  // The cars' lights (passive): what the last frame's points made, and the first few cars' own lines (FormatCensus: per kind the points seen, how many are on, the largest intensity).
   const larecomp::gpu::car_lights::CarLightsFrame& cars = cars_.Frame();
   REXLOG_INFO("{} car lights (LU-7, passive; the cars' frames are derived from their lamps: the renderer's own are not passed yet): {} cars in the last frame ({} points in, {} cars seen, {} dropped, "
               "{} joined to a renderer frame), {} lamps on, {} police point lights (what MakePointLights hands the picker); in the window at most {} cars, {} lamps on, {} police point lights, "
@@ -510,14 +510,14 @@ void LightManager::Census() {
   for (uint32_t i = 0; i < cars.count && i < kCensusCars; ++i) {
     REXLOG_INFO("{}", larecomp::gpu::car_lights::FormatCensus(cars.cars[i]));
   }
-  // The one picker (LU-3, light_pick.h): the mode the rig and the replay pick in, the budget the consumers noted, and what the pickers hold now.
+  // The one picker (light_pick.h): the mode the rig and the replay pick in, the budget the consumers noted, and what the pickers hold now.
   const light_budget::LightBudget& b = pickers_.budget;
   REXLOG_INFO("{} picker (LU-3, mcla_gpu_light_pick = {}): budget: {} headlights, {} cars with shadow views ({} with a view for each lamp, at most {} views of {}x{}), the volume's grid reads {} lamps and "
               "{} headlights, street lamp shadow views {} (+{} spare: reserved); the headlight picker holds {} lights ({} with a place), the shadow picker {} cars",
               kPrefix, light_pick::ModeName(light_pick::ParseMode(light_text::LightPick().Get())), b.headlights, b.shadow_cars,
               b.shadow_lamp_cars, b.shadow_views, b.shadow_tile, b.shadow_tile, b.volume_lamps, b.volume_headlights, b.lamp_views, b.lamp_views_spare, pickers_.headlights.state_count(),
               pickers_.headlights.held_count(), pickers_.shadow_cars.held_count());
-  // The flips (LU-4): which consumers read the frame, how much they took from it, and how the byte compares of the projections came out (the checks' own counts are in the self-check
+  // The flips: which consumers read the frame, how much they took from it, and how the byte compares of the projections came out (the checks' own counts are in the self-check
   // text above: block bytes, volume bytes, shadow lights).
   const auto flip_name = [&](uint32_t bit) { return (flips_ & bit) != 0 ? "the frame" : "its own producer"; };
   REXLOG_INFO("{} flips (LU-4, mcla_gpu_light_frame = {}): the headlight block reads {} ({} projections made, {} lit draws took one), the volume reads {} ({} fills from it, its lamp pick "

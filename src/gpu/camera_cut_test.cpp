@@ -6,9 +6,9 @@
 //
 // The sequences are of two kinds, and each says which:
 //   RECORDED  numbers copied out of the game's own logs: the drive's camera trace (the pacing trace's
-//             cam_x..cam_bz columns, ports/run/cm2-base-60 and cam-125), the lens lines of the
-//             opening fly-in and the cut lines of the pause camera, the cutscene and the race exit
-//             (ports/run/um-race-dlss-before). Where the log has only the frames that changed
+// camera position and basis columns), the lens lines of the
+// opening fly-in and the cut lines of the pause camera, the cutscene and the race exit.
+// Where the log records only changed frames,
 //             (the fly-in's lens lines skip frames) the rows are used as consecutive frames, which
 //             makes each step larger than it was: a harder test.
 //   MADE UP   sequences the logs do not have (the garage turntable, the map, a camera that updates
@@ -16,9 +16,9 @@
 // The earlier rule is written out again below (OldTestCut) so each check can say what it did
 // differently; it is the rule of the main branch before this one.
 //
-// With camera trace csv files as arguments (columns frame, cam_x, cam_y, cam_z and optionally
-// cam_bx, cam_by, cam_bz: the pacing trace of ports/run/cm2-* and cam-*) the program also prints,
-// for each file, how many cuts the old and the new rule find in it and the first few of the new.
+// A trace CSV argument contains frame, cam_x, cam_y, cam_z and optionally
+// cam_bx, cam_by and cam_bz. The program prints
+// the old and new cut counts for each file and the first few cuts found by the new rule.
 
 #include <algorithm>
 #include <array>
@@ -176,8 +176,8 @@ void Report(const char* name, const Outcome& o) {
 
 // ----------------------------------------------------------------------------- RECORDED sequences
 
-// RECORDED: the drive's camera around the placement of the car (ports/run/cm2-base-60/camera.csv,
-// frames 1726-1757): position and the camera's third row (the back). Five frames at rest, then the
+// Camera placement test, frames 1726 to 1757.
+// The fixture records position and the camera's back vector. The camera rests for five frames, then the
 // car is placed 1,600 m away (the map warp) and the camera settles: steps of 4.6, 3.0, 1.8 m.
 struct DriveRow {
   double x, y, z, bx, by, bz;
@@ -218,9 +218,9 @@ constexpr DriveRow kDriveTeleport[] = {
 };
 constexpr size_t kPlacement = 5;  // the row of frame 1731
 
-// RECORDED: the same drive's camera 20 frames around a frame-time hitch (ports/run/cam-125/cam.csv,
-// frames 8880-8899, the 153 ms step at frame 8889: the camera's step is 2.9 m off the one before).
-// The orientation is not in that file: it looks along the last row of the placement table.
+// Camera positions for frames 8880 to 8899 around a frame-time hitch.
+// Frame 8889 took 153 ms. Its position step differs from the previous step by 2.9 m.
+// The test takes the camera orientation from the final row of the placement fixture.
 constexpr V3 kHitch[] = {
     {1018.199, 30.935, -1216.262}, {1018.406, 30.901, -1215.837}, {1018.616, 30.865, -1215.405},
     {1018.811, 30.835, -1215.003}, {1019.009, 30.802, -1214.592}, {1019.211, 30.768, -1214.172},
@@ -231,8 +231,8 @@ constexpr V3 kHitch[] = {
     {1022.691, 30.260, -1206.756}, {1022.881, 30.241, -1206.332},
 };
 
-// RECORDED: the end of the opening fly-in at 30 frames a second (ports/run/cm2-base-30/camera.csv,
-// frames 706-722): the camera drops straight down towards the car at about 2 to 3 m per ms. A 73 ms
+// End of the opening fly-in at 30 frames per second, frames 706 to 722.
+// The camera drops towards the car at about 2 to 3 m per ms. A 73 ms
 // stall at frame 713 makes the step of frame 714 (140 m after 73) twice the one before, and the steps
 // after it follow the lengths of the frames that came with it (14, 33, 52 m, then 48, 43, 40).
 constexpr DriveRow kFlyInStall[] = {
@@ -255,7 +255,7 @@ constexpr DriveRow kFlyInStall[] = {
     {831.3177, 232.0371, -830.0038, 0.04208, 0.99628, -0.07523},
 };
 
-// RECORDED: the same place at 60 frames a second (ports/run/cm2-base-60/camera.csv, frames 1298-1311):
+// RECORDED: the same place at 60 frames a second (frames 1298-1311):
 // a 64 ms stall before frame 1305 and the step of frame 1306 is 129 m after 36 (3.6 times), then 15, 27,
 // 28, 28, 27 m.
 constexpr DriveRow kFlyInStall60[] = {
@@ -275,7 +275,7 @@ constexpr DriveRow kFlyInStall60[] = {
     {839.2387, 442.5850, -844.6035, 0.01919, 0.99927, -0.03315},
 };
 
-// RECORDED: the opening fly-in's lens lines (ports/run/um-race-dlss-before/larecomp.log, frames
+// RECORDED: the opening fly-in's lens lines (frames
 // 1865-1907 of "[gpu] temporal: lens in frame"): the camera rises from 9 to 1,313 m, tipping from
 // level to straight down, the field of view narrowing from 41 to 31 degrees, near plane 0.5 and, at
 // the last two rows, 201 and 313. The log has only the frames whose lens moved by 1%, so the rows
@@ -563,7 +563,7 @@ void CheckGarageTurntable() {
 
 void CheckMap() {
   // MADE UP at the scale the logs give for the map: the camera at 8,996 m looking down, field of
-  // view 25 degrees, near plane 7,995 (PAUSE-VIEW-DESIGN.md: the map's near plane is about 7,995).
+  // view 25 degrees, near plane 7,995 (the map's near plane is about 7,995).
   // A pan that starts from rest and grows to 300 m a frame, a zoom (the camera drops 8,996 to
   // 3,000 m in steps up to 150 m), then a map warp.
   const auto camera = [](double x, double y, double z) {

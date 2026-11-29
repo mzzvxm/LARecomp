@@ -1,4 +1,4 @@
-// Check of the sun shafts' ray-start noise (hlsl/shafts_noise.hlsli, shafts_blur_ps.hlsl, shafts.cpp's flag; NOISE-AUDIT, perf\NOISE-AUDIT.md). A program of its own: no renderer, no ReXGlue, no GPU.
+// Check of the sun shafts' ray-start noise (hlsl/shafts_noise.hlsli, shafts_blur_ps.hlsl, shafts.cpp's flag). A program of its own: no renderer, no ReXGlue, no GPU.
 //
 //   cmake --build <dir> --target larecomp_shafts_noise_test, then run src/gpu/larecomp_shafts_noise_test [<src/gpu dir>] [--print] (a few seconds).
 //
@@ -8,7 +8,7 @@
 //   with an upscaler (shift = the frame, 0 to 1023): uniform, changes at every texel every frame, no gap over 0.25 in 16 frames, one step for every texel (nothing slides), and the error of a brightness
 //   that is linear in the start (a sky edge along the ray) after the upscaler's average over frames has no lattice where the first version's had one
 //   without one (shift 0): the fixed blue pattern is the tile itself, and after the 3 x 3 blur (the bilinear read of the add pass is of that order) it keeps a thousandth of the first version's low
-//   frequency energy (the first version's lattice is the pattern the owner saw as thin diagonal lines)
+//   frequency energy. The former pattern appeared as thin diagonal lines.
 //   the sources: the shader includes the noise file and carries no gradient noise, the flag is slots.z bit 0 and the host sets it from mcla_gpu_noise_blue
 
 #include <cstdint>

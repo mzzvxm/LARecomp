@@ -1,10 +1,10 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared screen products' EXTRACTION: the rules of the depth chain, the normal image and the colour chain (SS-2, perf/LIGHT-UNIFY.md section 5.5)
+// MCLA GPU renderer -- the shared screen products' EXTRACTION: the rules of the depth chain, the normal image and the colour chain
 // ===========================================================================
-// SS-0 published what the AO makes, SS-1 moved the colour captures; SS-2 moves the passes themselves: the linear depth chain (level 0 from the guest's depth, the two coarser levels, the
-// full size depth the contact shadows keep beside a half size trace), the normal image (GB-E, hlsl/ao_normal_ps.hlsl) and the bounce light's colour chain (hlsl/ao_color_ps.hlsl) are recorded
-// by ScreenShared (screen_shared.h, screen_extract.cpp) into images it owns, once a frame, and AO, bounce light, contact shadows, SSR and the car passes read them. ao.cpp keeps the visibility,
+// Shared extraction records the linear depth chain (the guest depth at level 0 and its two coarser levels), the
+// full-size contact depth, the normal image (hlsl/ao_normal_ps.hlsl) and the bounce light's colour chain (hlsl/ao_color_ps.hlsl). These images are owned
+// by ScreenShared (screen_shared.h, screen_extract.cpp), which records them once per frame for AO, bounce light, contact shadows, SSR and the car passes. ao.cpp keeps the visibility,
 // the denoise, the history, the contact march and the apply.
 //
 // WHAT STAYS THE SAME, to the bit. The passes are the same shaders (hlsl/ao_depth_ps.hlsl ... ao_color_ps.hlsl, host_shaders.h AmbientOcclusionPixelShader's passes 0, 1, 2, 11, 12, 13, 27, 28),
@@ -13,7 +13,7 @@
 // them to a verbatim copy of the old statements and holds that copy to ao.cpp's text, over a grid of frames (sizes, half and full, MSAA samples, the normal plane on and off, the contact shadows
 // at full size).
 //
-// SS-3 (FUSED Hi-Z, see "the fused Hi-Z" below): while the shared screen frame makes the Hi-Z (the reflections want it), the depth passes write its first levels beside their own images in the same draw (a
+// (FUSED Hi-Z, see "the fused Hi-Z" below): while the shared screen frame makes the Hi-Z (the reflections want it), the depth passes write its first levels beside their own images in the same draw (a
 // second render target), so that the Hi-Z's own passes for them are not recorded: level 0 with the depth pass, levels 1 and 2 with the two coarser depth levels. The images are the ones the separate passes
 // make, to the bit (hlsl/screen_hiz.hlsli, screen_hiz_fuse_test.cpp); mcla_gpu_screen_hiz_fused false records the separate passes (the A/B).
 //
@@ -53,7 +53,7 @@ struct Frame {
 // --- the depth chain -------------------------------------------------------------------------------------------------------------------------
 
 // Level 0 (hlsl/ao_depth_ps.hlsl): the traced size from the picture's size, reading the depth target (slots.x its sample slot, slots.y the host sample: the AO's frame block already has them) and
-// its stencil plane (slots.z, the vehicles' IDs); `source_bits` is slots2.w, which says that the pass also records which sample of each 2x2 block it took (GB-E's half size normals).
+// its stencil plane (slots.z, the vehicles' IDs); `source_bits` is slots2.w, which says that the pass also records which sample of each 2x2 block it took (the pass's half size normals).
 inline AoPush DepthPush(const AoPush& base, const Frame& f, uint32_t stencil_slot, bool source_bits) {
   AoPush push = base;
   push.sizes[0] = float(f.traced[0]);
@@ -94,7 +94,7 @@ inline AoPush DepthFullPush(const AoPush& base, const Frame& f, uint32_t stencil
   return push;
 }
 
-// --- the fused Hi-Z (SS-3) --------------------------------------------------------------------------------------------------------------------
+// --- the fused Hi-Z --------------------------------------------------------------------------------------------------------------------
 
 // The Hi-Z's levels 0, 1 and 2 are written by the depth chain's own passes (kDepthHiz / kDepthMsHiz for level 0, kMipHiz for levels 1 and 2) when the frame makes the Hi-Z and the pipelines are
 // there; the levels above them by the Hi-Z's own pass (screen_shared.cpp RecordHiz's mode 1), one a level, as before. Three because those are the levels whose size is a depth level's: one draw has
@@ -184,7 +184,7 @@ struct ColourRecipe {
   bool match_depth = false;
   uint32_t matched_depth_slot = 0;
   bool quarter = false;
-  // GI-BOUNCE-SS (ssgi_lights.h, hlsl/ao_color_ps.hlsl LightsHistory): the last frame's light, added to the level 0 texels. Off unless the frame has a usable light history; then the push block carries what the pass
+  // screen-space bounce light (ssgi_lights.h, hlsl/ao_color_ps.hlsl LightsHistory): the last frame's light, added to the level 0 texels. Off unless the frame has a usable light history; then the push block carries what the pass
   // reprojects with and the flag, and nothing else of the block changes.
   struct Lights {
     bool on = false;
@@ -227,7 +227,7 @@ inline AoPush ColourLevel0Push(const AoPush& base, const Frame& f, const ColourR
     push.slots2[1] = c.matched_depth_slot;
   }
   if (c.lights.on) {
-    // GI-BOUNCE-SS: the fields the lights' share reads (the pass reads none of them otherwise: ssgi_lights.h kFlag, hlsl/ao_color_ps.hlsl).
+    // screen-space bounce light: the fields the lights' share reads (the pass reads none of them otherwise: ssgi_lights.h kFlag, hlsl/ao_color_ps.hlsl).
     push.slots2[2] |= ssgi_lights::kFlag;
     push.slots[1] = (c.host_samples & ssgi_lights::kHostSamplesMask) | (c.lights.normal_slot << ssgi_lights::kNormalShift);
     push.slots[2] = c.lights.post_slot;
@@ -279,7 +279,7 @@ enum class Kind : uint32_t {
   kColour,       // pass 11: the colour chain's level 0 from a plain colour target, RGBA16F
   kColourMs,     // pass 12: from a multisampled one
   kColourMip,    // pass 13: a coarser level of the colour chain
-  // The FUSED passes (SS-3): the depth chain's passes with the Hi-Z's level of the same size written beside their image (two render targets, a pipeline of two formats). Not passes of the AO's table:
+  // The FUSED passes: the depth chain's passes with the Hi-Z's level of the same size written beside their image (two render targets, a pipeline of two formats). Not passes of the AO's table:
   // their shaders are host_shaders.h ScreenFusedDepthPixelShader's (FusedPassOf).
   kDepthHiz,     // kDepth + the Hi-Z's level 0 (R32_FLOAT, the depth's marks off)
   kDepthMsHiz,   // kDepthMs + the same
@@ -334,9 +334,9 @@ constexpr uint32_t KindsFor(bool depth, bool levels, bool normals, bool colour, 
   return kinds;
 }
 
-// The pipelines the START's choices use (SS-PRECACHE), listed with the boot precache: what the AO's own table listed for them before SS-2 moved the passes here (ao.cpp VariantsFor, the old path's
-// list). The depth pass for both sample counts (the host's MSAA level changes while the game runs, msaa_level.h: a switch finds the other made), the coarser level pass, and, where the bounce light
-// is on at the start, the colour chain's three. The fused ones (SS-3) and the normal passes are not here: they were never in that list (a frame goes without a pipeline that is not made yet, and
+// The startup settings select which pipelines are listed with the precache. The AO's separate path uses ao.cpp VariantsFor.
+// The startup list includes depth pipelines for both sample counts, the coarser depth pass and, where the bounce light
+// is on at the start, the colour chain's three. The fused ones and the normal passes are not here: they were never in that list (a frame goes without a pipeline that is not made yet, and
 // ChainReady lists them the first frame that wants them).
 constexpr uint32_t StartKinds(bool depth, bool mip, bool colour) {
   uint32_t kinds = 0;
@@ -382,7 +382,7 @@ constexpr Pass ColourMip(uint32_t w, uint32_t h, const char* what) { return {wha
 // The Hi-Z chain (screen_shared.cpp RecordHiz): level 0 is the depth with its marks cleared (one read a texel), each level above the min of four of the one below.
 constexpr Pass HizLevel(uint32_t w, uint32_t h, bool level0, const char* what) { return {what, Texels(w, h) * kBytesR32, Texels(w, h) * (level0 ? 1ull : 4ull) * kBytesR32}; }
 
-// THE FUSED passes (SS-3): the depth pass and the coarser levels with the Hi-Z's level written beside their image. What a fused pass moves is the sum of the two passes it replaces less what they shared:
+// THE FUSED passes: the depth pass and the coarser levels with the Hi-Z's level written beside their image. What a fused pass moves is the sum of the two passes it replaces less what they shared:
 // the depth chain's reads are the same, the Hi-Z's own reads of its level below are gone where that level is the depth chain's level 0 (level 1: the four texels the mean reads) or the pass's own output
 // (level 0: the texel written), and what it writes is both images.
 constexpr Pass DepthLevel0Hiz(uint32_t traced_w, uint32_t traced_h, bool half) {
@@ -402,7 +402,7 @@ constexpr Pass DepthMipHiz(uint32_t w, uint32_t h, uint32_t below_bytes, bool hi
 }
 
 // The passes the owner records for the Hi-Z of one frame whose depth chain has the traced size w x h (`levels`: the coarser depth levels are made), into `out` (room for kHizMaxLevels + 2); the count.
-// `fused` false: the separate passes (one a level, the first copying the depth chain's level 0 with its marks off, as SS-0 made them) and the depth chain's own passes as they were; true: the fused ones.
+// With fused false, each level has its own pass and level 0 copies depth with its marks off. With fused true, the merged passes run.
 // The depth chain's own passes are listed too, so that both arrangements are the whole of what the depth and the Hi-Z cost together.
 inline uint32_t DepthAndHizPasses(uint32_t w, uint32_t h, bool half, bool levels, bool hiz, bool fused, Pass* out) {
   uint32_t n = 0;

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the probe field owner's reset pass (gi_field.h, package G1 of perf/CITY-RT-M3.md).
+// MCLA GPU renderer -- the probe field owner's reset pass (gi_field.h).
 //
 // A window of a cascade moved with the camera: the coordinates that entered it are stored in the slots of the coordinates that left it (toroidal addressing, gi_frame.h), so the
 // slot holds another probe's light. This clears them, ONE probe a thread group (10 x 10 threads: the probe's tile, border included):

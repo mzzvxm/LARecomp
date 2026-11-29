@@ -1,14 +1,14 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// What the Director's PANEL needs of the game beyond the commands every client has (DIRECTOR-DESIGN.md section 3; src/mc_engine/ui/director_panel.cpp):
+// What the Director's PANEL needs of the game beyond the commands every client has (src/mc_engine/ui/director_panel.cpp):
 //
 //   path.set           writes a whole route file again: `routes/<name>.route` gets the points the panel edited (a waypoint moved, deleted, a speed changed, the route
 //                      smoothed). path.waypoint only appends and car.path.record.stop writes a recording once, so a route that is edited needs this. The same rules as the
 //                      other route writers: a relative name with no blanks, under the scene's routes folder, written atomically.
 //   the camera's path  a snapshot contributor: the scene's camera track evaluated over the scene's length, one sample every 0.25 s or so, for the panel to draw in the world
 //                      (Snapshot::cam_path). The cars a rig follows are taken where they are NOW (a chase camera over a car that drives is drawn behind the car's place at
-//                      this moment: exact for a parked car, a tripod, a `pos` key and an orbit round a parked car; CHECK: a path of a moving car's rig is only its shape
-//                      at the car's present place).
+//                      this moment, so a moving rig path shows its shape at the car's present position).
+//
 //
 // Both are inert unless the Director is on (the commands need it; the contributor runs from its snapshot).
 //

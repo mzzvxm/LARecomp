@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_volumetrics_level_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_volumetrics_level_test
 //
-// The expected values are written out here again on purpose (VOLUMETRICS-SURVEY.md section 4.1): Low off, Mid medium, High high, ultra a deliberate pick,
+// The expected values are written out here again on purpose: Low off, Mid medium, High high, ultra a deliberate pick,
 // nothing called low.
 
 #include <cstdint>

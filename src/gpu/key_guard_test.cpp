@@ -5,7 +5,7 @@
 //   <build dir>/src/gpu/larecomp_key_guard_test [<src/gpu dir>]
 // or by hand: clang++ -std=c++23 -I src/gpu src/gpu/key_guard_test.cpp -o key_guard_test
 //
-// The bug it covers (HEADLIGHT-FIX-2, 2026-11-20): the headlight shadow replay's pipeline key had four bytes of tail padding and was
+// The bug it covers: the headlight shadow replay's pipeline key had four bytes of tail padding and was
 // hashed and compared as raw bytes, so whatever the stack held there made the same draw a new key: 98 759 to 543 441 pipelines in a
 // minute of a night street on some runs, 230 on others. The structs of the renderer's own caches (PipelineKey, TextureKey, EdramKey,
 // FramebufferKey) were audited for the same fault the same day: none has it, and each now says so with a static_assert that fails the
@@ -274,7 +274,7 @@ constexpr Way kWays[] = {
     {"bytes of &", R"(reinterpret_cast<const (uint8_t|uint64_t|uint32_t|char|void)\s*\*>\(\s*(&|this\b))"},
 };
 
-// What was audited on 2026-11-20 (HEADLIGHT-FIX-2's finding applied to origin/main 5acdc2b0).
+// Regression inputs for field-wise key equality and hashing.
 struct Audited {
   const char* file;
   const char* way;

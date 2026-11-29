@@ -1,6 +1,6 @@
 #pragma once
 //
-// A small JSON value for the Director's wire format (DIRECTOR-DESIGN.md section 2.3; documentation/DIRECTOR-PROTOCOL.md). Pure: no game, no
+// A small JSON value for the Director's wire format (documentation/DIRECTOR-PROTOCOL.md). Pure: no game, no
 // log, no third-party library, so the protocol's tests build it on their own.
 //
 // The wire is JSON lines: one object per line, UTF-8, at most kMaxLineBytes. This is the whole JSON the Director needs: null, bool, number

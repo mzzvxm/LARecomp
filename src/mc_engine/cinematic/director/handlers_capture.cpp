@@ -96,7 +96,7 @@ bool CaptureSettled(uint64_t since, uint64_t frames, SessionSettle& settle, bool
 }
 
 void StartTakePass(TakeJob& j) {
-    // CHECK: Compare the first and last rows of each rendered plate against the same scene's timeline take.
+    //
     if (!j.presets.empty()) {
         const auto preset = j.presets[j.pass];
         const std::string suffix = "-" + std::string(gfx::Id(preset));

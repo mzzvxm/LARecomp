@@ -6,7 +6,7 @@
 // GPU register window by hand (AddVirtualMappedRange), started its own XHostThread for the vblank and called the guest's
 // interrupt callback through the function dispatcher. The Plume renderer owned the window's swap chain.
 //
-// What 0.11 offers for the same job, and what this file does with it (the spike, UPSTREAM-0.11-PLAN.md D3):
+// How the driver uses the ReXGlue 0.11 graphics interface:
 //
 //   * TitleApp requires the Xenos graphics family. gpu.driver names the driver within the family; DriverModules
 //     compiled into the program are found by name (rex::GetDriverModules skips the DLL of a name a code module

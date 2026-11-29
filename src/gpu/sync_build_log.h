@@ -13,7 +13,7 @@
 // Until now only the window totals said so ("[gpu] scene (interval): ... pipelines N total (+K created,
 // F failed, X ms; ... made here ...)"), with no word of WHICH pipelines. This file is the line each of
 // those makes, kept apart from the renderer so that the wording and the rate limit have a test that
-// needs no GPU (sync_build_log_test.cpp), and so that perf/scripts/stall_check.py has one format to read:
+// needs no GPU (sync_build_log_test.cpp). Each message kind uses a stable format:
 //
 //   [pipeline] sync build #12: guest frame 3456, 41.2 ms, new, vs 0123456789ABCDEF/0 ps FEDCBA9876543210/2A, 4 colour target(s), 2x, stencil, background build refused
 //   [pipeline] sync wait #3: guest frame 3460, 8.7 ms, list build, vs ... ps ...

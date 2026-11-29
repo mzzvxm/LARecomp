@@ -116,7 +116,7 @@ constexpr bool CarrierWins(uint32_t open, uint32_t rays, float car_visibility) {
 //   opaque      always a blocker: a fence shadows as a wall
 //   stochastic  a blocker with probability kAlphaCoverage, chosen by a hash of the pixel, the triangle and the frame: a fence's shadow is a half tone that the filter and
 //               the upscaler average (what the structures did without hit data: a true cut-out is somewhere between, and the cost is nothing)
-//   exact       (CITY-RT M1c, the default) the candidate's own alpha: its texture coordinates from the hit data's corner streams, its texture's alpha (hlsl/city_hit_alpha.hlsli,
+//   exact       (the default) the candidate's own alpha: its texture coordinates from the hit data's corner streams, its texture's alpha (hlsl/city_hit_alpha.hlsli,
 //               city_hit_alpha_rules.h) against the reference (kDefaultAlphaReference, mcla_gpu_city_rt_alpha_ref). Where the alpha cannot be read (the hit data is not there, the
 //               texture is not resident yet) the candidate follows the stochastic rule: AcceptCandidate. The shadow pass asks the scene service for the hit data and the cut-out
 //               textures (rt_scene_rules.h Needs::textures) only in this mode.

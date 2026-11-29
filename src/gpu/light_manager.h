@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // MCLA GPU renderer -- the LightManager, PASSIVE: one LightFrame a frame from today's producers, and a check that it says what the consumers use
-// (perf/LIGHT-UNIFY.md section 3 and 7.1 step U2, package LU-2)
+//
 // ===========================================================================
 // WHAT IT DOES. Each guest frame it collects, into the one record light_frame.h freezes (Light, LightFrame), the lights that exist today: the headlight rig's set (CurrentHeadlights():
 // ids from the car, slot-stable, a velocity from the scene clock), the shadow replay's maps as the rig keeps them (the last trigger's moved to this frame's set, then this frame's), and
@@ -12,24 +12,24 @@
 //   - the volume's inputs (VolumetricsInputs::Fill, at its end): the street lamps through ToVolLamp (bit for bit but for the picker's weight), the headlights in the volume's units,
 //     the shadow views each reads and the atlas;
 //   - its own invariants: unique ids, a light that lived keeps its slot, the rankings, the GPU twin's round trip, the id formulas.
-// CAR LIGHTS (LIGHT-UNIFY U7, wired in the groundwork branch): while the manager runs it also switches the hook's every-kind notes on (car_lights.h CarLightsSource::SetEnabled: the
-// game's light points of all 19 kinds of every car in sight) and polls them once a frame at the present (Poll), as car_lights.h says the manager must; the census line adds a second
+// CAR LIGHTS: while the manager runs, CarLightsSource::SetEnabled enables capture of the
+// game's light points for all 19 kinds. Poll reads them once per frame at present. The census adds a
 // line `[lights] car lights ...` (the cars, their lamps on, the police point lights MakePointLights would hand the picker) and up to kCensusCars `[car-lights]` lines (FormatCensus). The
 // cars' frames are NOT passed yet (no frame of the renderer's own cars: `car_frames_` stays empty, so every car's frame is derived from its lamps), and nothing of it goes into the
-// LightFrame, so the self-checks and the GPU buffer are what they were: LU-3 puts the point lights and the per car bits in. Off (the setting 0): SetEnabled(false), the hook costs one
+// LightFrame, so the self-checks and GPU buffer use the same records. The hook fills in point lights and per-car bits. With the setting off, SetEnabled(false) leaves the hook at one
 // relaxed load.
 // It is PASSIVE UNLESS A FLIP IS ON (mcla_gpu_light_frame, below; default off): NO CONSUMER READS IT otherwise. The lit shaders' block, the volume's lamps and headlights and the replay's maps are made and read exactly as before; the manager only looks (its
 // calls take const references, the one non-const call is HeadlightRig::Block(), which rebuilds the block lazily if the replay's maps changed since: the same rebuild the first lit draw
-// would do, and the camera in the block is overwritten per draw). The COLLECTING does not pick: the lamps in the frame are the ones the volume's picker gave. The picking of the other two roles IS here since LU-3 (light_pick.h): the manager holds the picker of the
-// rig's four headlights and of the cars that get shadow views, and the one budget (Pickers(), always, with or without the census); the street lamps' pick (the volume's LampPicker, the lamp
-// shadows') is reserved to move in with LU-4 / LU-5.
+// would do, and the camera in the block is overwritten per draw). Collecting preserves the volume's lamp selection. The manager picks the other two roles through light_pick.h and holds the picker of the
+// rig's four headlights and the cars that get shadow views. Pickers() applies the same budget regardless of whether the census runs.
 //
-// THE FLIPS (LIGHT-UNIFY U4, package LU-4; mcla_gpu_light_frame, debug only, a bit mask, default 0). The consumers can read the frame instead of their own producers, one at a time, with
+//
+// THE FLIPS (shared light sources, mcla_gpu_light_frame, debug only, a bit mask, default 0). The consumers can read the frame instead of their own producers, one at a time, with
 // the SAME BYTES (light_project.h: each consumer's builder run over the frame's data, and the checks that compare the two byte for byte):
 //   bit 1  4a  the lit shaders' headlight block (HeadlightBlock(): Scene::FillVariantBlock reads it instead of HeadlightRig::Block())
 //   bit 2  4b  the volumetric light's lamps, headlights and shadow views (VolumetricsInputs::Fill)
 //   bit 4  4c  the lights the headlight shadow replay picks cars and makes views from (LocalShadow::PickViews)
-//   bit 8  U5  the shadow views: the replay records into the one shadow atlas (shadow_atlas.h) and the frame's views are the atlas's published form read BY LIGHT ID (shadow_atlas_rules.h
+//   bit 8    the shadow views: the replay records into the one shadow atlas (shadow_atlas.h) and the frame's views are the atlas's published form read BY LIGHT ID (shadow_atlas_rules.h
 //              RebindByIds), not the rig's carry moved by the car's key; with the census on both frames are made and compared field by field (Check::kShadowFrame)
 // A flipped consumer asks Serving(bit) first and uses its own producer when it is false (the manager off, the frame not opened yet): nothing breaks if the manager is late. With the census
 // ON the legacy producers' data is made too and compared with the projection every frame (Check::kBlockBytes, kVolumeBytes, kShadowLights; the census line counts them): that is the
@@ -42,7 +42,7 @@
 //
 // THREADING. Render thread only. Initialize and Shutdown on the lifecycle thread.
 //
-// WHERE IT IS CALLED (scene.cpp, volumetrics_inputs.cpp and the three flipped consumers; LU-4 added the first row and the Serving / projection calls):
+// Call sites in scene.cpp, volumetrics_inputs.cpp and the light frame consumers:
 //   Scene::BeginFrame           BEFORE the replay's BeginFrame                    -> BeginLights  the settings; the frame's lights (the rig's set of this frame)
 //   Scene::BeginFrame           after the rig's and the replay's BeginFrame       -> BeginFrame   the last trigger's maps; the block checks at the start
 //   Scene::OnResolve            after the replay's OnResolve                      -> OnResolve    the trigger (this frame's maps); the block checks after it
@@ -51,27 +51,27 @@
 //   Scene::FillVariantBlock     per lit draw, flipped                             -> HeadlightBlock   the headlight block of the frame
 //   LocalShadow::PickViews      once a frame, flipped                             -> ShadowLights     the lights the replay picks cars and makes views from
 //
-// THE RUN PLAN (for the main session; nothing was run: CHECK all of it). No shader pack change (no variant text moved), no codegen: a normal build of this branch. Unit first:
-// larecomp_light_manager_test (7701 checks on main's headers, 7707 on feat/hl-combined's, where the block is 1072 B and a light has two views) and larecomp_light_frame_test.
-// Then one game at a time, class high on the RTX 5080 (volumetric light, headlights and light shadows on: the defaults), a 1080p window, display awake, no toast over the game, the
-// toolkit scenes local-lights-open-night, local-lights-night and local-lights-rain (ports/scripts/scenes), D3D12 and then Vulkan:
-//   1. `--mcla_gpu_lights_census=300 --mcla_gpu_vol_census=300 --mcla_gpu_headlight_log=true` (the two producers' own lines beside ours). Each log has `[lights]` lines. EXPECT in every
-//      line: `self-check: N checks, 0 differed (... frame K/0)` for every kind that has checks (block at start, block after trigger, volume lamps, volume headlights, volume views,
-//      frame); `headlights` = the rig's count in its own `[headlights]` line (`{n} lights`), `lamps` = the `[volumetrics] inputs` line's `picked + fading`, `0 without one` (a
-//      nonzero count is the core's test lamp or a lamp fading out whose record is gone), `0 differ from their record`, `slots a frame ... 0.0x added, 0.0x gone` in a steady drive,
-//      and `manager CPU` under 20 us a frame (the gate is 0.02 ms; the model says 8 us).
-//   2. NO PICTURE CHANGE. (a) The scene with the setting at 0 against at 300, at the scene's fixed step (every toolkit scene is deterministic): the producers' own lines
-//      (`[volumetrics] inputs, frame N:` and the rig's `[headlights] frame N:`, timestamps cut) are identical, and the pictures differ by no more than the control run of the same
-//      scene (off against off2: the noise floor was 0.26 % on the three-view sheet). (b) The unit test holds that collecting and checking change no byte of the rig's set and
+// larecomp_light_manager_test and larecomp_light_frame_test cover shared light records and projections.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+// The unit tests verify that collecting and checking data leaves the producer data unchanged, including the rig's set and
 //      block, the volume's inputs, the lamp list or the replay's maps (every producer's data is compared before and after).
-//   3. A live switch in a run: `mcla_gpu_lights_census` 0 -> 300 -> 0: the `[lights] on` and `[lights] off` lines, no stall.
-//   4. A level change of VOLUMETRIC LIGHT and of LIGHT SHADOWS in the same drive: `generation` in the line changes and the check stays at 0 differences. A difference in the one frame
-//      of a setting change is the replay giving its maps up at its own BeginFrame: read the line before and after it.
-// CHECK (nothing here could be run): (i) the block at start is read with HeadlightRig::Block(), which rebuilds lazily when the replay's maps changed since the last build: the first
-// lit draw would have done the same, and the block's camera (the only thing the two moments could make differ) is overwritten by every draw whose c15 is a number; (ii) the
-// replay's trigger is found by `OnResolve` returning true or by what it publishes changing (a second trigger in one frame, or maps given up outside a trigger, would show as a
-// difference); (iii) the volume's Fill is taken to be after the trigger (the manager's frame has this frame's maps by then); (iv) velocity is the step between two guest frames over
-// the scene clock, and nothing checks it (LU-3 gives the picker's own); (v) the wiki's debug page wants a line for `mcla_gpu_lights_census` (main session).
+//
+//
+//
+// HeadlightRig::Block rebuilds lazily when replay maps change. When the manager reads it at frame start before the first
+// lit draw, that draw still writes its own camera if c15 is valid. The
+// manager detects the trigger either when OnResolve returns true or when the published replay frame changes.
+// Volumetrics reads the current replay maps after the trigger. Velocity is the step between guest frames divided by the elapsed
+// the scene clock.
 // ===========================================================================
 
 #include <chrono>
@@ -107,7 +107,7 @@ class LightManager {
   // The producers it looks at and the ring it uploads to. Pointers: they must outlive it (the Renderer's members). Never fails the renderer.
   void Initialize(UploadRing& upload, HeadlightRig& rig, LocalShadow& shadow);
   void Shutdown();
-  // LU-5 (mcla_gpu_light_frame bit 8): the one shadow atlas whose published form the frame's shadow views are read from when that flip is on. Null (the default): the carry's. Render thread.
+  // (mcla_gpu_light_frame bit 8): the one shadow atlas whose published form the frame's shadow views are read from when that flip is on. Null (the default): the carry's. Render thread.
   void SetShadowAtlas(ShadowAtlas* atlas) { atlas_ = atlas; }
 
   // The Scene opened a frame's first list, BEFORE the shadow replay's BeginFrame (LU-4c: the replay picks its cars from the frame's lights): reads the settings (the census, the flips);
@@ -149,8 +149,8 @@ class LightManager {
     want_pass_ = wanted;
     wanted_ = want_pass_ || want_rt_ || want_bounce_;
   }
-  // GI-BOUNCE-RT (rt_emitters_rules.h): the ray traced bounce light's emitters read the same frame (the headlights) and the cars' lamps. A flag of its own, so that the light pass's Want(false) of a frame in which its
-  // pass is off does not take the manager away from the ray traced bounce light (the two are separate consumers and set their flags at different places). Sticky, read at the next BeginLights.
+  // Ray-traced bounce light reads emitters from the light frame and the cars' lamps (rt_emitters_rules.h). A separate flag keeps emitter collection active when the
+  // local light pass is disabled. The request stays set until the caller changes it and is read at the next BeginLights.
   void WantRt(bool wanted) {
     want_rt_ = wanted;
     wanted_ = want_pass_ || want_rt_ || want_bounce_;
@@ -161,7 +161,7 @@ class LightManager {
   }
   // Whether the manager is running (the census, a flip or a consumer was on at the last BeginLights): the volume asks before it hands its inputs over.
   bool active() const { return active_; }
-  // LU-4: whether the consumer of this flip (light_project.h kFlip*) is to read the frame now: the flip is set, the manager runs and the frame is open. False otherwise: the consumer
+  // Whether the consumer of this flip (light_project.h kFlip*) is to read the frame now: the flip is set, the manager runs and the frame is open. False otherwise: the consumer
   // uses its own producer.
   bool Serving(uint32_t flip) const { return active_ && begun_ && (flips_ & flip) != 0; }
   // Whether the legacy producers' data is made too and compared with the frame's projection (the census is on): the proof run.
@@ -171,7 +171,7 @@ class LightManager {
   const headlight_rules::HeadlightConstants* HeadlightBlock();
   // The frame as it is now. Valid on the render thread between BeginFrame and OnPresent (the frame is complete once the volume has filled).
   const larecomp::gpu::LightFrame& Frame() const { return collector_.frame(); }
-  // The cars' lamps as the last present's poll made them (car_lights.h; GB-H3's police, head and rear lamps read them): up to eight cars, the player's first and then the nearest to the reference,
+  // The cars' lamps from the last present's poll (car_lights.h), including police, head and rear lamps, are exposed as up to eight cars, the player's first and then the nearest to the reference,
   // one frame old when the pass reads them at the trigger. Empty while the manager is not running.
   const larecomp::gpu::car_lights::CarLightsFrame& Cars() const { return cars_.Frame(); }
   // The world point the cars are ranked by (the camera): a consumer of Cars() gives its own at its trigger and the poll at the present that follows uses it; without one the cars are ranked by
@@ -183,7 +183,7 @@ class LightManager {
     have_car_reference_ = true;
   }
 
-  // THE ONE PICKER (LIGHT-UNIFY U3, light_pick.h): the picker of each role and the budget, held here whether or not the census runs. The headlight rig's Tracker picks its four lights with
+  // THE ONE PICKER (shared light sources, light_pick.h): the picker of each role and the budget, held here whether or not the census runs. The headlight rig's Tracker picks its four lights with
   // `headlights`, the shadow replay's ViewPicker picks the cars that get views with `shadow_cars` (mcla_gpu_light_pick = legacy runs their own first code instead); the two consumers
   // note the levels they resolved to into `budget` once a frame. Render thread.
   light_pick::LightPicker& Pickers() { return pickers_; }
@@ -195,7 +195,7 @@ class LightManager {
     uint32_t max_headlights = 0, max_lamps = 0;
     uint64_t kept = 0, added = 0, gone = 0;
     uint64_t cpu_ns = 0, cpu_max_ns = 0;
-    uint32_t max_cars = 0, max_car_lamps_on = 0, max_point_lights = 0;  // the cars' lights (LU-7), the most of the window
+    uint32_t max_cars = 0, max_car_lamps_on = 0, max_point_lights = 0;  // the cars' lights, the most of the window
     uint64_t car_frames = 0;                                           // frames of the window in which the table gave any car
   };
   void RefreshCarry();
@@ -207,7 +207,7 @@ class LightManager {
   UploadRing* upload_ = nullptr;
   HeadlightRig* rig_ = nullptr;
   LocalShadow* shadow_ = nullptr;
-  ShadowAtlas* atlas_ = nullptr;   // LU-5: where the shadow views come from with bit 8
+  ShadowAtlas* atlas_ = nullptr;   // Where the shadow views come from with bit 8
   uint64_t atlas_adopted_ = 0;     // frames whose shadow views were read from it
 
   light_pick::LightPicker pickers_;  // the one picker and budget (always: the rig and the replay pick with it whether or not the census runs)
@@ -237,7 +237,7 @@ class LightManager {
   bool volume_garage_ = false;
   uint64_t list_seq_ = 0;
 
-  // the cars' lights (LU-7): the source polls the hook's table once a frame; `car_frames_` is the renderer's cars (none yet); `point_lights_` the scratch of the police point lights the lamps make
+  // The source polls the hook's table once a frame. car_frames_ holds renderer vehicle data and point_lights_ holds temporary police-light records.
   larecomp::gpu::car_lights::CarLightsSource cars_;
   std::vector<larecomp::gpu::car_lights::FrameIn> car_frames_;
   double car_reference_[3] = {0.0, 0.0, 0.0};  // SetCarReference

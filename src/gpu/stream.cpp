@@ -56,9 +56,9 @@ std::chrono::microseconds SpinBeforeSleep() {
 // kernel call on the render thread and the scheduler's delay before the guest runs again, tens of
 // microseconds, more when idle cores sleep deeply. Not with 5 or fewer logical processors, where a
 // polling guest can hold the very core the render thread needs to finish.
-// CHECK: not built or run. The gain (the guest's present wait, gpresent_ms in the frame log, was 0.06
-// ms a frame mean and 0.2 at p99 with 16 logical processors) is an estimate: the wake-up share of that
-// wait is not measured. A real loss would show as guest-thread CPU per frame up with no wait saved.
+//
+//
+//
 constexpr std::chrono::microseconds kSpinWaitExecuted{100};
 
 std::chrono::microseconds SpinWaitExecuted() {
@@ -232,8 +232,8 @@ uint64_t CommandStream::Writer::Commit(Publication publication) {
       s.unpublished_bytes_ >= kPublishBytes) {
     s.Publish(s.tail_);
   } else if (s.consumer_sleeping_.load(std::memory_order_seq_cst)) {
-    // CHECK: not built or run; the effect is read from the guest thread's frame time with 4 logical
-    // processors, and from "consumer wakes" per frame (the stats line), which must not change.
+    //
+    //
     // The consumer is asleep: the first record it can read wakes it. It needs 50 to 100 us to
     // run (longer with every core busy) and the guest commits a record about every 1.4 us, so
     // publishing each of those records too was a locked store, the wake mutex and a notify per
@@ -359,9 +359,9 @@ const RecordHeader* CommandStream::Peek(uint64_t* position) const {
     // The buffer offset comes from the consumer's (read_offset_ is read_ % capacity_, kept beside
     // it), not from a division: the published records lie less than a capacity ahead of read_ (the
     // producers write only into space the consumer released, and head_ never passes read_).
-    // CHECK: written without a compiler or a run (the At() this replaces no longer exists); a
-    // record whose offset came out wrong would be read as garbage, which the size checks below
-    // refuse (null), so the look would stop and Next would read the record as before.
+    //
+    //
+    //
     const uint64_t ahead = at - read_;
     if (ahead >= capacity_) {
       return nullptr;

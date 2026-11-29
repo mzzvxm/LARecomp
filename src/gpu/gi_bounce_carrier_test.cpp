@@ -1,11 +1,11 @@
-// Check of the rule that joins the two halves of the lights that bounce (gi_bounce_carrier.h, GI-BOUNCE-JOIN, perf/GI-BOUNCE.md section JOIN): WHO CARRIES A LIGHT'S BOUNCE at every ray tracing tier, with every
+// Checks which path carries each light's bounce (gi_bounce_carrier.h) at every ray tracing tier, with every
 // switch, for every kind of light, so that each light bounces exactly once (no gap, no double count); the partition of the light pass's draws; the plan of the colour chain (lights-only where the probe field
 // stands); and, given the src/gpu folder, the text of the places that wire it. A program of its own: no renderer, no ReXGlue, no GPU; exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_gi_bounce_carrier_test        (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_gi_bounce_carrier_test [<src/gpu dir>]
 //
-// perf/scripts/gi_bounce_join_mutations.py changes one statement at a time and checks that this test notices.
+//
 
 #include <algorithm>
 #include <array>

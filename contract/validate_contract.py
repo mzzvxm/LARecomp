@@ -1773,7 +1773,7 @@ def cmake_target_declarations(commands, cache, host, targets):
     def read(name):
         # The separate XEO3 branch is opt-in. On the public setup route the flag starts
         # unset unless the preset or recipe supplies it. Other unmodeled inputs are unknown.
-        # // CHECK: Confirm the certified setup and Repair configure caches keep XEO3 disabled.
+        # //
         default = _CMAKE_UNSET if name == 'REXGLUE_ENABLE_XEO3_TARGET' else None
         return normal.get(name, cache.get(name, default))
 

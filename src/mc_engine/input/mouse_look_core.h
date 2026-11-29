@@ -1,5 +1,5 @@
 #pragma once
-// The pure parts of mouse look and keyboard steering (KBM-DESIGN.md phase P5): no SDK, no window, no guest memory, so
+// The pure parts of mouse look and keyboard steering: no SDK, no window, no guest memory, so
 // larecomp_mouse_look_test (mouse_look_test.cpp) can run them without the game. The runtime half is mouse_look.cpp (relative mouse mode,
 // the window listener, the gate's facts), camera_look.cpp (what the look does to the camera) and keyboard_native.cpp (the steering ramp's feed).
 //

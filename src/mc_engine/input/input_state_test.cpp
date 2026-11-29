@@ -1,12 +1,12 @@
-// A check that needs no game: the active-device state machine (input_state_core.h) with a fake clock, the rules
-// of KBM-DESIGN.md 2.2 / 2.3: what counts as activity (pad, keys, mouse), the hysteresis (jitter, drift, held
-// sticks, key repeats, key-ups, trigger noise), the cross rules (a recent controller blocks mouse motion, the
-// anti-flap time), hot-plug (start, removal, arrival), mixed input, the glyph setting and the generation counter;
-// and (KBM P7) what the ImGui overlays use: the pad an overlay reads itself, the CLOSE word per glyph family
+// Standalone tests for the active-device state machine (input_state_core.h) with a fake clock. The inputs include
+// pads, keys and the mouse, with hysteresis for jitter, drift and held sticks.
+// The test covers key repeats, key-ups, trigger noise, controller suppression of mouse motion, the
+// anti-flap interval, hot-plug, mixed input, glyph selection and the generation counter.
+// It also covers the ImGui overlay's own pad, its close prompt per glyph family,
 // (ui/overlay_input_core.h) and the controller toast's roster of connects and disconnects.
 // Build: cmake --build <build dir> --target larecomp_input_state_test, then run it; exit 0 = passed. The glue
 // (the window listener, the SDK's device list, the XamInputGetState wrapper) is not in here: it needs the game,
-// see perf\scripts\chain-kbm-p2.ps1.
+//
 
 #include <cstdint>
 #include <cstdio>

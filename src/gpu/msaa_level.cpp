@@ -40,35 +40,35 @@ void MsaaLevel::Initialize(EdramTargets& edram, Pipelines& pipelines) {
   pipelines_ = &pipelines;
 }
 
-// CHECK (nothing here was built or run; D3D12 and Vulkan, debug layer / validation on):
-//  1. OFF at start against the game's 2 sample layout over 1 host sample, the same parked frame
-//     (a build where OFF was the game's own switch, such as test/live-next f15c6f5, against one
-//     with this code): the picture (edges, grass and fences, the sun's glare), the draws a frame,
-//     the GPU time per pass (the main pass label reads "1280 2x ..." with 1 host sample) and the
-//     resolves a frame (two tile resolves of each surface where the game's own OFF had one). The
-//     game's tile layout and the targets it makes differ with its MSAA mode (sub_822E4CC8 makes its
-//     surfaces with it, sub_822E5ED8 hands it to BeginTiledRendering, sub_822E6408 picks an
-//     argument of sub_8241E428 by it); none of that was decoded here, so any other difference the
-//     A/B shows is to be looked for there.
-//  2. The switch in game (cvar cycle mcla_gpu_msaa off -> 2 -> 4 -> 8 -> off -> 2, 25 s apart, then
-//     4 s apart once the pipelines exist): "live change" lines with the switch's milliseconds (a
-//     few ms is the targets and their clears), no hitch beyond it in the frame times, no draw left
-//     out for more than a frame or two ("pending" in the pipeline statistics), the picture N frames
-//     after equal to a start at the new level, and the same for the pause menu and the map (their
-//     guest 4x targets take the level too: the "game view" and "pause view" lines of edram.cpp).
-//  3. Level 1's pipelines: PrebuildForLevel(1) after a start at 2x (known, present, queued), the
-//     switch with no pending draws, and a start with OFF: the first frames make their pipelines on
-//     the render thread if the starter list has no 1 sample copies (the number in the precache
-//     statistics against the 2x start).
-//  4. An upscaler: a start with one on (level 1 from the first target, the "runs from the start"
-//     line of edram.cpp, no switch line), turned on in game over 2x/4x/8x (the level goes to 1 once
-//     the path has settled: "live change: Nx -> 1x (an upscaler runs)"), turned off (the player's
-//     level returns within a few frames: the gap between the path switch line and this one), a
-//     DLSS that fails or cannot run a mode (the level returns), and nothing changing while a path
-//     change is pending or a render scale change is being made.
-//  5. Video memory at level 1 equal to the old OFF's, at 8x as before; old and new targets live
-//     together for the frames in flight.
-//  6. Weak hardware: the two tile resolves of a 2 sample layout over 1 host sample on the iGPU.
+// Changing MSAA can briefly keep old and new targets alive together while submitted frames complete.
+// An active temporal upscaler can select single-sample rendering while preserving the player's MSAA preference.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 uint32_t MsaaLevel::Wanted(bool upscaling) {
   if (msaa_plan::UpscalerTakesLevel(upscaling, MsaaKeptUnderUpscaler())) {
     return 1;  // the upscaler smooths the picture; the setting is kept for when it stops

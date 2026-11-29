@@ -140,7 +140,7 @@ void CityRefl::BeginFrame(bool pass_active, bool one_ray) {
   cell_ = cell;
   cell_.coat_layer = cell.coat_layer && larecomp::settings::mcla_gpu_city_refl_coat.Get();
   pass_active_ = true;
-  // CITY-RT M2 R3: the chrome's city stage and the glass pass, each by the level's served classes and its own debug switch (city_refl_rules.h Serves).
+  // the chrome's city stage and the glass pass, each by the level's served classes and its own debug switch (city_refl_rules.h Serves).
   glass_wanted_ = cr::Serves(cell_.level, cr::kClassGlass) && larecomp::settings::mcla_gpu_city_refl_glass.Get();
   g_chrome_wanted.store(cr::Serves(cell_.level, cr::kClassChrome) && larecomp::settings::mcla_gpu_city_refl_chrome.Get(), std::memory_order_relaxed);
   if (!wanted_logged_) {
@@ -244,9 +244,9 @@ CityRefl::Frame CityRefl::Prepare(uint32_t frame_slot, const ScreenIn& screen, u
   in.sun_tan = cr::kSunTan;
   in.wet = 0.0f;
   in.view = std::clamp<int32_t>(int32_t(larecomp::settings::mcla_gpu_city_refl_view.Get()), 0, 2);
-  // REFL-LAMPS: the lamp term of a city hit (the world frame's lamp grid and glow schedule; the shader also needs the frame's world rows to be valid). No binding of its own: t10 and t11 are in the car scene's set.
+  // The lamp term of a city hit (the world frame's lamp grid and glow schedule; the shader also needs the frame's world rows to be valid). No binding of its own: t10 and t11 are in the car scene's set.
   in.lamps = on && larecomp::settings::mcla_gpu_city_refl_lamps.Get();
-  // CITY-M2-OPEN: the world frame's light on a city hit (the sun's direction, colour, ambient, sky, environment map of the main view's draws; not the cars' draws' own): the shader also needs the world rows to be
+  // The world frame's light on a city hit (the sun's direction, colour, ambient, sky, environment map of the main view's draws; not the cars' draws' own): the shader also needs the world rows to be
   // valid and to hold a light, else it takes the cars' frame as it did.
   in.world_light = on && larecomp::settings::mcla_gpu_city_refl_world_light.Get();
   const bool calibrating = larecomp::settings::mcla_gpu_car_rt_hit_calibrate.Get();
@@ -346,9 +346,9 @@ void CityRefl::ProcessStats(uint64_t frame, uint64_t generation) {
     last_log_frame_ = frame;
     REXLOG_INFO("{}", cr::CensusText(frame, last_level_, last_reach_, window_));
     REXLOG_INFO("{}", cr::GainText(frame, gains_, window_.samples));
-    REXLOG_INFO("{}", cr::LightCensusText(frame, window_));  // the shaded hits' light (CITY-M2-OPEN): sun reached / blocked / facing away, behind the camera, the world's light taken
+    REXLOG_INFO("{}", cr::LightCensusText(frame, window_));  // the shaded hits' light: sun reached / blocked / facing away, behind the camera, the world's light taken
     if (window_.lamp_words[0] != 0) {
-      REXLOG_INFO("{}", cr::LampCensusText(frame, window_));  // the lamp term's counters (REFL-LAMPS), only while a hit was lit through the world frame's grid in the window
+      REXLOG_INFO("{}", cr::LampCensusText(frame, window_));  // the lamp term's counters, only while a hit was lit through the world frame's grid in the window
     }
     window_ = cr::Totals{};
   }

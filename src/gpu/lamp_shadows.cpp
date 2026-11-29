@@ -129,8 +129,8 @@ bool LampShadows::Poll(bool wanted, uint64_t frame, bool garage) {
   bool stale = false;
   bool list_in_garage = false;
   if (vol_lamps::Global().Latest(&list_, &list_seq_, &stale, kListMaxAge, vol_lamps::Table::Clock::now(), &list_in_garage)) {
-    // CHECK: verify that indoor fixture records reach the cone list during
-    // MANAGE VEHICLES and that its copy is tagged before the GPU records replay.
+    //
+    //
     if (list_in_garage != garage) list_.clear();
     lamps_.clear();
     lamps_.reserve(list_.size());

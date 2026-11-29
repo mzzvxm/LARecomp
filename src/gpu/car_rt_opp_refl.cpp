@@ -190,7 +190,7 @@ bool CarRtOppRefl::Record(const Frame& f) {
   if (!view.valid || !view.set || !f.city || !f.city->set) {
     return false;
   }
-  // The traffic cars' paint (RT-TRAFFIC-REFL) is paint to find where the class rule is on; with it off a frame with only traffic paint has nothing to do.
+  // The pass includes traffic paint when its class rule enables it. A traffic-only frame has no work otherwise.
   // The class is the ray tracing tier's (rt_tier.h: a weak card of the High class is Mid, none is Low), as the pass's own budget below and the structures' counts are: the GPU class would give a
   // weak card the traffic share of a strong one.
   Push push = {};
@@ -204,7 +204,7 @@ bool CarRtOppRefl::Record(const Frame& f) {
     ++window_.no_paint;  // no other car's paint in the list: nothing to find (cars not drawn this frame, no other car, traffic paint with the traffic off)
     return false;
   }
-  // CITY-RT M2 R2: with the city in the reflections the budget is the smaller of the class's and the level's cell's (city_refl_rules.h OppBudget), and a texel casts at most the cell's rays (OppRays).
+  // with the city in the reflections the budget is the smaller of the class's and the level's cell's (city_refl_rules.h OppBudget), and a texel casts at most the cell's rays (OppRays).
   const city_refl::Cell& cell = f.city->cell;
   const uint64_t budget = city_refl::OppBudget(
       opp::TexelBudget(budget_class, int(larecomp::settings::mcla_gpu_car_rt_cars.Get()), int(larecomp::settings::mcla_gpu_car_rt_opp_refl_texels.Get())), f.city->on ? cell : city_refl::Cell{});

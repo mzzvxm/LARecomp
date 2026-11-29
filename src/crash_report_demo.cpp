@@ -2,7 +2,7 @@
 // without the game, the SDK or a GPU. Linux only; it needs nothing but the compiler:
 //
 //   clang++ -std=c++20 -O1 -g -I src src/crash_report_demo.cpp -o crash_report_demo -pthread
-//   ./crash_report_demo MODE [log file]        (ports/scripts/linux/crash-test.sh runs every mode)
+// ./crash_report_demo MODE [log file]
 //
 // The "log" is a buffered stdio file, like the game's log sink: the line written just before the
 // crash must be in the file BEFORE the crash report (the report asks the helper thread to flush it).

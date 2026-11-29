@@ -9,9 +9,9 @@
 //   cmake --build <build dir> --target larecomp_side_view_scales_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_side_view_scales_test
 //
-// The expected values are written out here again on purpose: the `auto` cells of GFX-UPGRADES-DESIGN.md section 9 are the other side of
-// the check (gpu_class_test.cpp holds the whole table; the three rows of the side views are repeated here because the scales come
-// from them), so a change of a cell or of a rule in the headers alone fails here.
+// The side-view tests define expected Auto scales independently of the implementation tables.
+// Changing a class default or a scale rule in the headers requires updating the corresponding expectation.
+//
 
 #include <cstdint>
 #include <cstdio>

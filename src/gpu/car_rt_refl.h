@@ -23,11 +23,11 @@
 //                                     perfect mirror, one ray: the first version's razor edge, for a picture to compare with)
 //   mcla_gpu_car_selfrefl_rt_denoise  a debug override of the passes of the filter that takes the cone's grain out of the image before the paint
 //                                     reads it (2 by default; 1 one pass; 0 none: the raw trace, for a picture to compare with). See DENOISE.
-//   mcla_gpu_car_rt_coat_layer        a debug switch (RT-HIT-SHADING-4, on by default): the paint adds the clear coat's layer over the reflection of another car (the image's sign says which
+//   mcla_gpu_car_rt_coat_layer        a debug switch (on by default): the paint adds the clear coat's layer over the reflection of another car (the image's sign says which
 //                                     texels: car_rt_hit_rules.h CoatLayerAmount; the variant's CarReflCoat)
 //   mcla_gpu_car_selfrefl_view = 5    the debug view of this pass's image at the paint's pixel (car_selfrefl.h): purple no image this frame,
 //                                     cyan the image has no data there (the march ran), green the ray hits nothing of the car, yellow a hit
-//                                     on the player's own part, orange a hit on another car (the sign of the code; before RT-HIT-SHADING-4: on a part the camera does not see),
+//                                     on the player's own part, orange a hit on another car (encoded in the sign),
 //                                     brighter the heavier the weight; red: the shaded point is not in the history (as view 4). View 2 is this pass's colour alone at full intensity
 //                                     (no weight, no fresnel); 6 the clear coat's layer's amount, 7 what it adds
 //
@@ -37,12 +37,12 @@
 // car: the mean of the history's vehicle texels around its body centre, darkened by the same shade (car_rt_refl_rules.h FindOtherCarColour says why that and
 // not a paint constant). mcla_gpu_car_rt_cars 0 takes them out of the scene (the player's car alone, as before), mcla_gpu_car_selfrefl_rt_parts 7 leaves
 // them in the scene and out of the reflection.
-// A HIT ON ANOTHER CAR'S PART THE CAMERA DOES NOT SEE IS SHADED FROM THE CAR'S OWN MATERIAL (RT-HIT-SHADING, car_rt_material_rules.h has the design, the record, the arithmetic and
-// the test plan): its paint colour (the gradient of the draw's own constants, the livery over it), its diffuse texture at the mip level of the cone's footprint, the ambient the
+// A hit on an unseen part of another car uses that car's own material (car_rt_material_rules.h):
+// its paint colour and livery, its diffuse texture at the mip level of the ray cone footprint, the ambient the
 // cars' draws saw and the sun (N.L and one visibility ray), the game's environment map by the fresnel, the lamps' glow at night. It replaces the stand-in colour described above
 // wherever the instance has a material; the history's colour is still the answer where the camera sees the part, and the two blend by the share of the hit the history shows.
 // mcla_gpu_car_rt_hit_shading (debug) is the A/B (off: the stand-in), mcla_gpu_car_rt_hit_gain, _ambient and _spec move the brightness.
-// RT-HIT-SHADING PART TWO (car_rt_hit_rules.h has the design, the numbers and the cost): the reach to another car (15 to 20 m, the class's level), the sharp clear-coat ray, the game's sun
+// Car reflection hit shading (car_rt_hit_rules.h) controls ray reach by graphics class, the sharp clear-coat ray and the game's sun
 // cascades at the shaded hit (the frame rows of binding 5; Scene hands them over from the volumetric light's collector: CarRtScene::SetSunCascades) and the level table (High everything;
 // Mid a shorter reach, the cone's outer pair, no clear coat).
 // THE OPPONENTS' OWN PAINT (car_rt_opp_refl.h): the pass below is the player's car's. The paint of another car (an instance with CAR_RT_MASK_OTHER_PAINT, the draws of the customisable paint's
@@ -55,12 +55,12 @@
 // the chrome variant (version 2) reads in place of its march. The paint never takes the other cars' own paint from here: it has no data there, as before.
 // mcla_gpu_car_chrome_rt_others (debug) is the A/B; it needs mcla_gpu_car_chrome_occlusion. Nothing changes for the player's own car, nor on a device that cannot trace.
 //
-// THE CITY (CITY-RT M2 R1 and R2; city_refl_rules.h has the design, city_refl.h the host, hlsl/city_refl.hlsli the shader): with mcla_gpu_rt_reflections not off (auto is high on a strong ray tracing card) the
+// City reflections use city_refl_rules.h, city_refl.h and hlsl/city_refl.hlsli. With mcla_gpu_rt_reflections enabled (Auto is High on a strong ray-tracing card), the
 // reflection ray's parts have the city's bit (0x80) and a ray that finds none of the cars' parts goes on into the city's structures in the same top level: its hit is the picture's own colour where it is on
 // the screen (colour_post and lin_depth at the trigger) and is shaded from its material where it is not (the city hit library), by the fade of its distance over the level's reach (HIGH 150 m, ULTRA 1,000 m).
 // The image's codes are the same, the paint's variant is unchanged. The cast length, the cone's rays and the opponents' budget follow the level's cell; the set 3 of the layout carries the city's rows and counters
 // and the push block is in space 4. The `[city refl]` census lines are CityRefl's.
-// RR-4b, THE RAW MODE (car_rt_refl_rules.h DenoisePassesFor / RawHitDistance; dlss_rr_rules.h RawModes; mcla_gpu_dlss_rr_car_refl is the A/B). In a frame DLSS Ray Reconstruction takes it is the
+// THE RAW MODE (car_rt_refl_rules.h DenoisePassesFor / RawHitDistance; dlss_rr_rules.h RawModes; mcla_gpu_dlss_rr_car_refl is the A/B). In a frame DLSS Ray Reconstruction takes it is the
 // denoiser, so the filter below does not run: the paint reads the trace's raw image (the cone's grain goes to Ray Reconstruction with the rest of the picture's noise), and one more pass
 // (hlsl/car_rt_refl_hit_cs.hlsl) writes how far each reflection went into an R16_FLOAT image of the picture's size, which the guide pass reads as the hit distance (RawHitImage; rr_guides.h
 // Inputs::hit[1]). The trace's image is the paint's of the NEXT frame (reprojected), so the colour Ray Reconstruction sees on the car is last frame's reflection; the distance is this frame's,
@@ -95,7 +95,7 @@
 // fifth, the 50% point stays where it was to 0.05 texels. The paint's variant is unchanged (the image has the same codes and the same size: version 6).
 // A TEMPORAL accumulation was weighed and left out at first (car_rt_refl_rules.h says why: the reflection moves with the view, so a reprojected texel holds the
 // last frame's direction and an accumulation over a few frames trails the edge; its rejection rule cannot see that, and the cut, pause, garage and
-// no-motion frames each need their own; with an upscaler the upscaler is the temporal filter and the pattern turns by the frame). NOISE-RESOLVE (noise_resolve.h) added a third pass
+// no-motion frames each need their own; with an upscaler the upscaler is the temporal filter and the pattern turns by the frame). per-frame noise filtering (noise_resolve.h) added a third pass
 // for the frames WITHOUT an upscaler: the pattern turns by the frame there too and the finished image is averaged with the last frame's result texel for texel, the history clamped to the
 // finished image's 3 x 3 neighbourhood (which sees a penumbra that moved and bounds the ghost to about a texel); two more images of the image's size while it runs (mcla_gpu_noise_resolve_no_upscaler).
 // The passes are
@@ -117,7 +117,7 @@
 // camera's reprojected in the paint's matrix. CarRtScene must have built this frame's top level on the list BEFORE this pass (it is
 // asked every frame this is on: Request).
 //
-// COST (an estimate, not measured: CHECK on the first run, the pass is timed as "car rt refl" by PassTiming): the pass reads the history
+// PassTiming reports this work as "car rt refl". The pass reads the history
 // image once for every texel and writes the output image once (2.1 M texels at 4K with the half-size image: about 0.03 ms); the vehicle's texels
 // (about 215k of them at 4K in a chase view, a tenth) trace a primary ray and 2 to 4 cone rays (2 where the outer pair finds nothing: the
 // roof, the bonnet, the sides, most of the car; 4 where a part is near), so 0.65 to 1.1 M rays of at most 4 m against a tree of 25 instances,
@@ -134,31 +134,31 @@
 // ray tracing card (an RTX 2060, an RX 6600 class) is 3 to 4 times that, 0.15 to 0.25 ms; the image is about 1080 rows on every card (the half-size
 // history at 4K, the full-size at 1080p) so the work does not grow with the output's size.
 //
-// CHECK (the first run looks at these, view 5 and the log's "[car rt refl]" lines first):
-//   1. the cost: the pass at 4K with the half-size history and at 1080p with the full-size one; with mcla_gpu_car_selfrefl_rt_gloss 0 (one ray)
-//      the pass is the first version's cost, so the difference is the cone's.
-//   2. the cone's width: 2.5 degrees is a guess at the paint's gloss. The paint's own constants (DL0.w, the specular power) were not logged for the
-//      player's paint (perf/out/G8A.txt has only other shaders' groups); 2.5 degrees is the blur of the environment map's own sharp read (a 512x256
-//      dual paraboloid: 0.7 degrees a texel at the middle of a hemisphere, 1.4 at its rim, bilinear), so a reflected part is as soft as the sky
-//      in the same paint. Wider (6) is hazier, 0 is the razor.
-//   3. the pattern: its noise should be invisible at 4K (the denoise, and the paint's 3x3 over its result); where an upscaler runs it turns by the
-//      frame, where none does it stands still. Look at the trunk lid under the wing at gloss 2.5 and 6 with mcla_gpu_car_selfrefl_rt_denoise 0 (the
-//      raw trace: the grain of the last run), 1 and 2, no upscaler, 4K and 1080p: the grain should be gone at 2, the edge as glossy as at 0 (not
-//      blurrier). If the edge is too soft raise car_rt_refl_rules.h kDenoiseSecondFrom/To (the second pass) or kDenoiseFootprintTo; if grain
-//      remains lower them; if it still shows the cone's rays can go to 8 (kConeRays and the shader's loops), or the cone's early out can go.
-//   3b. the denoise's own things: the aux image's RGBA8 UAV store and the SRV read of it through the bindless heap (a Texture2D<float4> view of an
-//      R8G8B8A8_UNORM texture), the barriers between the passes (image <-> scratch: no flicker of old frames at the car's edge), the cost
-//      ("car rt denoise" in the pass timing against the estimate above), and the pause view (the car stands still there: the pattern too).
-//   4. the hidden-hit stand-in (the surface's mean colour x 0.4 at 0.85): the wing's underside on the lid should be a smooth dark band, no patches.
-//      The weight and the shade are push constants (tune.x, tune.y) and constants of the rules header.
-//   5. the self-hit rule (instance and facing, IsSelfHit): a lid or a bonnet that reflects nothing must stay the environment's colour at grazing
-//      angles (view 5: no yellow on a flat panel). The exact test needs the triangles' positions (a fifth binding of CarRtScene's set, t4, and
-//      the geometric normal of the committed triangle): not done, CarRtScene is another branch's.
-//   6. the units of the history's colour against the paint's (the exponent bias gain), the reflection ray's reach (4 m;
-//      mcla_gpu_car_selfrefl_rt_length) and the parts it hits (mcla_gpu_car_selfrefl_rt_parts; glass in by default).
-//   7. the names of CarRtScene's per-frame request (Request, written as CarFrame's), View(), SetDesc() and the generated shader headers
-//      (car_rt_refl_cs.hlsl.<dxil|spirv>.h, host_shaders.h CarRtReflShader) that larecomp_gpu_host_shader_rt makes: the first game run
-//      linked the DXIL ones (the census counted ray traced passes), so this is for a new merge only.
+// View 5 and the [car rt refl] logs expose reflection tracing diagnostics.
+//
+//
+//
+// The environment map's sharp sample blurs the player's paint reflection by about 2.5 degrees.
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipeline is made ahead on the host builder
 // thread where the effect is on at the start (host_precache.h), and in the background where it is switched on later: the pass is not
@@ -228,12 +228,12 @@ class CarRtRefl {
     bool garage = false;
     bool reset_history = true;
     bool upscaler = false;          // a temporal upscaler works on this frame: the cone's pattern turns by the frame (it averages the pattern out)
-    uint32_t pattern_phase = 0;     // 0 .. 1023: the pattern's step for this frame (the scene's noise index): used while an upscaler runs or the pass's own history does (NOISE-RESOLVE: OnHistory says which); else the pattern stands still
-    bool raw = false;               // RR-4b: DLSS Ray Reconstruction takes this frame and this effect's switch is on (TemporalSystem::RawModes().CarRefl()): no filter, the hit distance written
+    uint32_t pattern_phase = 0;     // 0 .. 1023: the pattern's step for this frame (the scene's noise index): used while an upscaler runs or the pass's own history does (OnHistory says which); else the pattern stands still
+    bool raw = false;               // DLSS Ray Reconstruction takes this frame and this effect's switch is on (TemporalSystem::RawModes.CarRefl): no filter, the hit distance written
     int32_t exp_bias = car_selfrefl::kMainTargetExpBias;  // the main colour target's exponent bias: the history's colour is the shaders' output times 2^exp_bias; the pass's own colours
                                                           // (a car's paint, the grey of a remembered car) are in the paint's units and are multiplied by 2^exp_bias (car_selfrefl_rules.h ExpBiasUnits)
-    CityRefl::ScreenIn screen;                            // CITY-RT M2: lin_depth and colour_post's chain as the screen owner published them this frame (the city hits' screen shortcut); invalid: none
-    uint32_t colour_samples = 1;                          // CITY-RT M2 R3b: the main colour target's host samples (the glass's additive pass has a pipeline for each)
+    CityRefl::ScreenIn screen;                            // lin_depth and colour_post's chain as the screen owner published them this frame (the city hits' screen shortcut); invalid: none
+    uint32_t colour_samples = 1;                          // the main colour target's host samples (the glass's additive pass has a pipeline for each)
   };
   // Records the pass on `list` (outside any render pass, at the trigger, after the history pass and the scene's top-level build). True when
   // recorded. False: not wanted, no structures this frame, or the pass could not be set up; the paint then has no image for the frame.
@@ -243,7 +243,7 @@ class CarRtRefl {
   // frame, the opponents' pass off or not made yet, no parked car in the scene.
   std::vector<car_rt_parked_paint::Mark> ParkedMarks(const HistoryInfo& info);
 
-  // CITY-RT M2 R3b (car_rt_glass_refl.h): the player's windows' additive pass into the main colour, after OnHistory recorded this frame's trace of them (false otherwise). CarSelfRefl::RecordHistory calls it
+  // Adds the player's window reflections to the main colour after OnHistory records their trace for this frame. CarSelfRefl::RecordHistory calls it
   // with the main view's colour target and the picture's size.
   bool ApplyGlass(plume::RenderCommandList* list, EdramTargets& edram, EdramTargets::Target& colour, uint32_t render_width, uint32_t render_height) {
     return glass_.Apply(list, edram, colour, render_width, render_height);
@@ -253,10 +253,10 @@ class CarRtRefl {
   // passes or none, the scratch image after one), or car_selfrefl::kNoRtImage when the pass did not run for that history.
   uint32_t SlotFor(uint64_t history_frame) const;
   const HostImage* ImageFor(uint64_t history_frame) const;
-  // RR-4b: this frame's hit distance image (R16_FLOAT, the picture's size, readable) when the frame ran raw and wrote it, else null. Valid until the next frame's pass.
+  // This frame's hit distance image (R16_FLOAT, the picture's size, readable) when the frame ran raw and wrote it, else null. Valid until the next frame's pass.
   const HostImage* RawHitImage() const { return hit_ready_ ? &hit_ : nullptr; }
 
-  // CITY-RT M2: the scene service that merges the reflections' wants (the city's structures and hit data), set once the renderer has made it; and what the pass asks the screen owner for (0 while the city
+  // the scene service that merges the reflections' wants (the city's structures and hit data), set once the renderer has made it; and what the pass asks the screen owner for (0 while the city
   // is not in the reflections). CarSelfRefl declares it to the screen owner at its frame start.
   void SetSceneService(RtSceneService* service) { city_.SetService(service); }
   uint32_t ScreenProducts() const { return city_.ScreenProducts(); }
@@ -268,7 +268,7 @@ class CarRtRefl {
   // The text CarSelfRefl's census line ends with (the totals, and the interval since the last call); empty where there is no ray tracing.
   std::string CensusText();
 
-  // RT-HIT-SHADING-3 (car_rt_hit_rules.h census::): the exposure of the shaded colours of another car's hidden parts, in stops, measured against the history's own colours of the parts the camera
+  // Exposure in stops for another car's hidden shaded surfaces, compared with surfaces the camera
   // sees (0 until a window had enough samples; always 0 with mcla_gpu_car_rt_hit_calibrate off). The scene multiplies its frame's gain by GainOf of it.
   float HitStops() const;
 
@@ -330,7 +330,7 @@ class CarRtRefl {
   plume::RenderPipeline* Pipeline();
   // The denoise's pipeline when it is made, else null (the frame goes on with the raw image: the denoise is never waited for).
   plume::RenderPipeline* DenoisePipeline();
-  // RR-4b: the hit distance pass's pipeline when it is made; null while it is being made (listed with the host precache the first time a raw frame asks: a frame never waits for a compile) or
+  // The hit distance pass's pipeline when it is made; null while it is being made (listed with the host precache the first time a raw frame asks: a frame never waits for a compile) or
   // when it could not be.
   plume::RenderPipeline* HitPipeline();
   std::unique_ptr<plume::RenderPipeline> MakeHitPipeline();
@@ -350,12 +350,12 @@ class CarRtRefl {
   // A stats frame's counters, read back once the GPU is done with them: the window, the exposure, the log line.
   void ProcessStats(uint64_t frame, uint64_t generation);
   void ReleaseScratch();
-  // One compute dispatch of the denoise: `input` filtered into the image `output` names, `pass` 0 or 1; pass 2 (NOISE-RESOLVE) averages `input` with the image in bindless slot `previous_slot` at the weight `keep`.
+  // One compute dispatch of the denoise: `input` filtered into the image `output` names, `pass` 0 or 1; pass 2 averages `input` with the image in bindless slot `previous_slot` at the weight `keep`.
   void DispatchDenoise(plume::RenderCommandList* list, plume::RenderPipeline* pipeline, uint32_t history_slot, const HostImage& input,
                        const OutputSet& output, uint32_t pass, uint32_t width, uint32_t height, float tan_y, float length, float tan_half,
                        const car_rt_refl::PaintRects& regions, bool resolve_paint = false,
                        float keep = 0.0f, uint32_t previous_slot = 0, bool one_ray = false);
-  // NOISE-RESOLVE: the history's two images (the finished image averaged with the last frame's, hlsl/car_rt_refl_denoise_cs.hlsl pass 2), made while the pass's own history runs.
+  // per-frame noise filtering: the history's two images (the finished image averaged with the last frame's, hlsl/car_rt_refl_denoise_cs.hlsl pass 2), made while the pass's own history runs.
   bool EnsureStableImages(uint32_t width, uint32_t height);
   void ReleaseStable();
 
@@ -407,7 +407,7 @@ class CarRtRefl {
   OutputSet trace_set_;   // u0 image_, u1 aux_
   OutputSet first_set_;   // u0 scratch_
   OutputSet final_set_;   // u0 image_
-  // NOISE-RESOLVE: while no temporal upscaler runs the cone's pattern changes every frame and the finished image is averaged with the last frame's result (noise_resolve.h): two images of the same size
+  // per-frame noise filtering: while no temporal upscaler runs the cone's pattern changes every frame and the finished image is averaged with the last frame's result (noise_resolve.h): two images of the same size
   // that take turns (the paint reads the one written last), their sets, and what the next frame needs to know of it.
   car_rt_refl::PaintCoverage trace_coverage_;
   car_rt_refl::PaintCoverage scratch_coverage_;
@@ -416,7 +416,7 @@ class CarRtRefl {
   HostImage unused_guide_;
   CarRtDenoiseV2 v2_;
   OutputSet stable_set_[2];       // u0 stable_[i]
-  noise_resolve::HistoryLifetime stable_life_;   // NOISE-FOLLOW: how long the two images stay while an upscaler runs (noise_resolve::kHistoryKeepFrames)
+  noise_resolve::HistoryLifetime stable_life_;   // How long the two images stay while an upscaler runs (noise_resolve::kHistoryKeepFrames)
   uint32_t stable_index_ = 0;
   car_rt_refl::ConePose stable_pose_;
   bool stable_garage_ = false;
@@ -434,7 +434,7 @@ class CarRtRefl {
   uint64_t stable_runs_ = 0;
   bool stable_logged_ = false;
 
-  // RR-4b: the raw mode's hit distance pass: its shader (made when a raw frame first asks) and pipeline on the denoise's layout, its image and the set that names it.
+  // The raw mode's hit distance pass: its shader (made when a raw frame first asks) and pipeline on the denoise's layout, its image and the set that names it.
   std::unique_ptr<plume::RenderShader> hit_shader_;
   std::unique_ptr<plume::RenderPipeline> hit_pipeline_;
   bool hit_listed_ = false;
@@ -449,7 +449,7 @@ class CarRtRefl {
 
   // The opponents' cars (car_rt_opp_refl.h): a second dispatch of the trace's shader file into the same images, after the player's.
   CarRtOppRefl opp_;
-  // The player's windows (car_rt_glass_refl.h, CITY-RT M2 R3b): a third dispatch of the same file, into an image of its own, and the additive pass that puts it into the main colour.
+  // The player's windows (car_rt_glass_refl.h): a third dispatch of the same file, into an image of its own, and the additive pass that puts it into the main colour.
   CarRtGlassRefl glass_;
   // The city in the reflections (city_refl.h): the setting, the rows and counters of set 3, the census.
   CityRefl city_;

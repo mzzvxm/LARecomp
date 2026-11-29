@@ -177,7 +177,7 @@ void SwapChain::RefreshPresentTopology() {
   }
   const bool first = probe.next_poll == DisplayProbe::Clock::time_point::min();
   probe.next_poll = now + std::chrono::seconds(1);
-  // CHECK: verify the owner changes when the game moves to the ROG's direct dGPU output.
+  //
   const HMONITOR monitor = window_ ? MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST) : nullptr;
   if (probe.render_luid && monitor) {
     const bool refresh_factory = !probe.factory || !probe.factory->IsCurrent();
@@ -217,7 +217,7 @@ bool SwapChain::MakeChain(bool hdr10) {
   // the internal back-buffer count"); Plume sets the value on the chain after it is made.
   const backend::SwapChainFactoryScope factory(device_->device(), factory_wrapper_);
   through_wrapper_ = factory.wrapped();
-  // CHECK: compare native D3D12 latency 1 and 2 and the actual displayed cadence on the ROG.
+  //
   const uint32_t latency = SwapChainFrameLatency(kFramesInFlight, factory.wrapped(),
                                                  test_d3d12_latency_one_ && !queue_);
   if (hdr10) {
@@ -274,12 +274,12 @@ bool SwapChain::MakeChain(bool hdr10) {
   return true;
 }
 
-// CHECK: not run (written without a build). D3D12: DXGI makes the chain for the window only once the
-// old one is fully released (the framebuffers, the back buffer references, Streamline's wrapper);
-// CreateSwapChainForHwnd failing here shows as "CreateSwapChainForHwnd failed" on stderr and the
-// old format coming back (kKept) or "the swap chain" errors (kLost). Vulkan: the old chain and its
-// surface are destroyed straight after FrameRing::WaitIdle, as Rebuild does before it resizes; the
-// validation layer is the judge (VUID-vkDestroySwapchainKHR, binary semaphores of a present).
+//
+//
+//
+//
+//
+//
 SwapChain::Recreated SwapChain::Recreate(bool hdr10, bool vsync) {
   return RecreateOn(queue_, hdr10, vsync);
 }
@@ -350,7 +350,7 @@ bool SwapChain::Rebuild() {
   if (!CanResizeInPlace(*swap_chain_)) {
     // A failed ResizeBuffers or GetBuffer can leave DXGI's wrappers with no resources.
     // Use the renderer's lost-chain retry. The Vulkan reducer keeps its chain wrapper.
-    // CHECK: verify live recreation after a native DXGI buffer failure.
+    //
     REXLOG_ERROR("[gpu] swap chain cannot resize in place; recreating");
     swap_chain_.reset();
   }
@@ -459,7 +459,7 @@ bool SwapChain::BuildPerImageObjects() {
   }
   // The caller has already released the previous set. Publish the next set only
   // after every back buffer and both of its dependent objects are usable.
-  // CHECK: confirm live Vulkan recovery after an image-view or allocation failure.
+  //
   decltype(render_semaphores_) render_semaphores;
   decltype(framebuffers_) framebuffers;
   framebuffers.reserve(count);

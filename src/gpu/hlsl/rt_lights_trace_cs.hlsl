@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced visibility of the top K lights: the trace (rt_lights.h, rt_lights_rules.h; perf/RT-DIRECT-SURVEY.md section 4 O1; RT-LIGHTS-D1 part 1).
+// Ray-traced visibility for the top K lights (rt_lights.h, rt_lights_rules.h).
 //
 // One thread is one texel of the MASK: the traced pixel (id x step) of the occlusion's TRACED size (its linear depth image, R32F, the vehicle mark in its lowest mantissa bit; step 1, or 2 where that
 // size is taller than 720 lines: rt_lights_rules.h "the memory"). For every light of the frame's top K (the rows: a 64 byte header and up to nine 64 byte lights) that can light the pixel (inside its
@@ -9,7 +9,7 @@
 //   the guides          the denoiser's (hlsl/rt_denoise_plain_consumer.hlsli, RT_DN_VIS): the depth along the view axis (R16F, 0 where not signal), the view space normal facing the camera with the
 //                       share in its alpha, 1 where some light of the frame reaches the pixel (RGBA8 snorm); no hit image: a visibility has no hit distance.
 // THE IDENTITY. With mcla_gpu_rt_lights_check 1 (kFlagCheckVisible) the rays are still traced and every visibility is written as 1; with 2 (kFlagCheckBlocked) as 0 where the light reaches the pixel.
-// THE NOISE (AGENT-RULE-NOISE): the shared per-frame blue noise at RtvSampleIndex(frame, light, slot): nothing is a fixed lattice. The first versions' gradient noise is the debug comparison (kFlagBlue off).
+// THE NOISE: the shared per-frame blue noise at RtvSampleIndex(frame, light, slot): nothing is a fixed lattice. The first versions' gradient noise is the debug comparison (kFlagBlue off).
 //
 // Layout (rt_lights.cpp): set 0 (space0) the bindless Texture2D<float4>[] (the linear depth image by its slot), set 1 (space1) this pass's own: t0 the rows, u1 u2 u3 the signal images, u4 the depth guide,
 // u5 the normal and share guide, u6 the counters; set 2 (space2) the ray tracing set (the car scene's t0..t3, the world frame's t10 and t11: CAR_RT_SPACE 2); the push block at (b0, space3).

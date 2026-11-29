@@ -6,11 +6,11 @@
 # logs a load error at every Vulkan start; for frame generation sl.dlss_g.dll with its network
 # nvngx_dlssg.dll, and the two plugins DLSS-G requires, sl.reflex.dll and sl.pcl.dll: Reflex and the
 # PC latency markers through Streamline; for Ray Reconstruction sl.dlss_d.dll with its network nvngx_dlssd.dll and
-# the header sl_dlss_d.h: perf/DLSS-RR.md). Nothing from NVIDIA is committed to this
+# the header sl_dlss_d.h). Nothing from NVIDIA is committed to this
 # repository: everything is fetched once into the build
 # folder from NVIDIA's release (one zip, the same as `streamline-sdk-v2.14.16.zip` on
 # github.com/NVIDIA-RTX/Streamline/releases), and every file that is used is checked against its SHA-256.
-# F4-DESIGN.md section 15 (the NVIDIA RTX SDKs licence allows redistributing the binaries; fetching them
+# (the NVIDIA RTX SDKs licence allows redistributing the binaries; fetching them
 # on the builder's PC keeps this repository, and anyone who builds it, out of the flow-down terms).
 #
 # Sets LARECOMP_STREAMLINE_DIR to the fetched copy (a folder with include/ and bin/x64/).

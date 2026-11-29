@@ -14,7 +14,7 @@
 #include "light_manager.h"
 #include "light_project.h"
 
-// feat/headlights (the rig's set and the shadow replay) is not on every branch this is built on: its headers are the test.
+// Headlight input adapters are available when headlight_types.h is present.
 #if __has_include("headlight_types.h")
 #include "headlight_types.h"
 #define MCLA_VOL_HAS_HEADLIGHTS 1

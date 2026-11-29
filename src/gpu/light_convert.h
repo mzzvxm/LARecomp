@@ -1,16 +1,16 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- conversions between today's light shapes and the one Light (perf/LIGHT-UNIFY.md 7.1 step U1)
+// MCLA GPU renderer -- conversions between today's light shapes and the one Light
 // ===========================================================================
 // FROM the producers that exist today INTO a Light:
-//   LightFromHeadlight   the headlight rig's `Headlight` (headlight_types.h; a template, so this header needs no rig include: any type with those members converts,
-//                        and `lamp_offset` where the type has it, as on feat/hl-per-lamp)
+//   LightFromHeadlight   converts a templated Headlight record (headlight_types.h).
+//                        It reads lamp_offset when the record supplies it.
 //   LightFromGameLamp    a record of the game's per-frame lamp list (vol_lamp_list.h GameLamp), in the game's units, as the volume's MakeVolLamp reads it
 //   LightFromModLight    a record of a mod's lights.bin (mod_lights.cpp), the same lamp under the mod's own id
 //   MakeOmniLight        a police point, a neon light: an omni light of a plateau and a range
 //   LightFromVolLamp     the volume's own VolLamp (the reverse of ToVolLamp, for self-checks)
 //   ShadowFrameFromLocal the shadow replay's LocalShadowFrame (local_shadow_types.h), its views grouped by light as a light's entries have to be
-// FROM a Light INTO a consumer's shape (the projections of LU-4: they must equal what the consumer makes today):
+// The projections below convert a Light into the representations used by its consumers.
 //   ToVolLamp            the volume's lamp: THE SAME four rows (VolLamp is a 64 byte twin of GpuLight's data), its colour in the volume's units and the weight folded in
 //   ToVolShadowView      the volume's VolShadowView of a LocalShadowView (the same 96 bytes, field for field)
 // and the CarLights of a vehicle's light points (NoteCarPoint).
@@ -34,7 +34,7 @@ namespace larecomp::gpu {
 // into a Light
 // ---------------------------------------------------------------------------
 
-// The headlight rig's `Headlight` (headlight_types.h: pos, dir, cos_outer, cos_inner, range, color, car_key, is_player; and lamp_offset on feat/hl-per-lamp) as a Light: a spot of
+// Convert a Headlight record, including lamp_offset if present, to a spot
 // law kHeadlight with the rig's D, source kHeadlight, the car's pair id, every role, no shadow. `color` is already times the strength, the fade and the night factor.
 template <class HeadlightT>
 inline Light LightFromHeadlight(const HeadlightT& h) {
@@ -145,7 +145,7 @@ inline Light MakeOmniLight(LightSource source, const float pos[3], const float c
 // ---------------------------------------------------------------------------
 
 // A Light as the volume's lamp (volumetrics_types.h VolLamp: pos, range, dir, cos_outer, colour, cos_inner, shadow_view, pad[0] = the near radius squared and, on
-// feat/hl-per-lamp, shadow_view_b). The colour is the Light's in the volume's units (light_laws.h VolumeUnits: a headlight's kPeak x D^2) times `units` (a multiplier: 1 is the
+// shadow_view_b). The colour is the Light's in the volume's units (light_laws.h VolumeUnits: a headlight's kPeak x D^2) times `units` (a multiplier: 1 is the
 // calibrated one) and times the volume's own weight (`vol_weight`, applied last as the lamp picker does). The shadow views are the entries of the ShadowFrame the Light names:
 // the first, and the second when it has two (a car's two headlamps, or a lamp's static and live layers). A VolLampT that is not a VolLamp but has those members works too.
 template <class VolLampT>
@@ -314,7 +314,7 @@ inline void BindShadowRefs(LightFrame* frame) {
 // ---------------------------------------------------------------------------
 
 // The kinds of a vehicle's light point the night probe has read (headlight_points.h: 0 Brakelight, 1 Taillight, 3 Headlight, 4 HiBeam; 2 and 5 are not named; 6 is a turn
-// signal, whose side the probe did not read). // CHECK: the turn signals' sides and the police kinds (survey C4) before LU-7 sets kCarLightTurn* and kCarLightPolice*.
+// signal, whose side is not inferred here).
 inline constexpr uint32_t kPointKindBrake = 0, kPointKindTail = 1, kPointKindHeadlight = 3, kPointKindHiBeam = 4;
 inline constexpr float kPointOffIntensity = 0.05f;  // at and below it a point is off (headlight_points.h kOffIntensity)
 inline constexpr float kPointFullIntensity = 2.0f;  // what a point reads when it is on (headlight_points.h kFullIntensity)

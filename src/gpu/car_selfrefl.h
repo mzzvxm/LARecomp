@@ -3,7 +3,7 @@
 // MCLA GPU renderer -- car self-reflections (package G8b/G8c): a graphics setting, live, with an `auto`
 // ===========================================================================
 // The player's car paint (xCarPaintCustomizable::PS_CarPaint) reflects the world through two environment reads and nothing of
-// the car itself: no wing in the trunk lid, no mirror in the door (feature-parity/G8A-CAR-SELFREFL.md). This is the host
+// the car itself: no wing in the trunk lid, no mirror in the door. This is the host
 // half of the paint variant of shaderpack/variants/car_selfrefl.h: the variant marches a short ray along the reflected
 // view vector through an image of the PREVIOUS frame (the car is drawn before the world, so it cannot see the current
 // frame's depth), and this keeps that image and the numbers that take a point of this frame into it.
@@ -12,8 +12,8 @@
 //                                SELF-REFLECTIONS row on REFLECTIONS, shared with mcla_gpu_car_selfrefl_rt, live, saved): on darkens the reflection where the
 //                                ray passes just behind a part of the car (the specular occlusion) and reflects the car's own
 //                                colour there. `auto` is the class's cell (gpu_class.h): off on Low, on on Mid and High.
-//                                The setting has one level (the older low, the occlusion alone, cost the same as the full effect:
-//                                perf/out/FXCOST-B6.txt, owner decision 2026-11-14), and a word that is no value counts as `auto`.
+//                                The setting has one enabled level. An unrecognized word counts as auto.
+//
 //                                host_plan.h has the rule that the precache and the draws share.
 //   mcla_gpu_car_selfrefl_test   a debug-only override: 0 follows the setting (the default), 1 forces the occlusion-only mode
 //                                (no setting reaches it any more), 2 forces the full effect, whatever the setting says (the G8b chain's runs
@@ -24,7 +24,7 @@
 //                                part of the march's, brighter the heavier; green no hit; the other colours in the variant's text), 5 the ray
 //                                traced image at the paint's pixel (car_rt_refl.h: purple no image, cyan no data there, green no
 //                                hit, yellow a hit on the player's own part, orange on another car), 6 the clear coat's layer's
-//                                amount (written 64 times the target's unit so that a script can read it, RT-HIT-SHADING-6: it shows as about itself),
+//                                amount (written 64 times the target's unit so that a script can read it: it shows as about itself),
 //                                7 what it adds (version 8 of the variant; 2 is the ray traced reflection alone at full intensity)
 //   mcla_gpu_car_selfrefl_rt     auto | off: ray traced reflections of the car in its own paint where the device can (car_rt_refl.h);
 //                                the march of this file is the fallback and the other devices' version
@@ -51,11 +51,11 @@
 // shaders' output times 2^exp_bias), all 0 elsewhere (hlsl/car_history_ps.hlsl). That image is what the NEXT frame's paint
 // draws read, as points: it is the only copy of the frame's
 // colour there is at that time (the game's own end-of-scene colour copy, 07FE0, is not alive at the car's first draw: the
-// census of G8A found it in 0 of 600 frames, its depth copy in 600 of 600). The image exists only while the setting is
+// census counted no colour copies and 600 depth copies in 600 frames). The image exists only while the setting is
 // on (it is given back after 2 s without it).
 //
 // THE NUMBERS: the history's own camera (the view-projection of the frame it was made in, read from the game's motion blur
-// draw, the anchor, which comes after the trigger: since SS-1 the shared screen products read it, screen_shared.h Cameras(), and keep
+// draw, the anchor, comes after the trigger. The shared screen products read it (screen_shared.h Cameras) and keep
 // the previous frame's with its lens test; this class asks) and the vehicle's own motion (vehicle_motion.h: the game's
 // c(69 + 4 ID) times the inverse of c69, taken at the last anchor and repeated for this frame as the ambient occlusion
 // does) make the one matrix a draw of the paint is given (CarSelfReflConstants::m): this frame's world position to the
@@ -100,28 +100,28 @@
 // builder thread where the setting is on at the start, and in the background where it is switched on later (HostPrecache::
 // AddLive): the effect is not drawn until they are made (a frame never waits for a compile), as the sun shafts' are.
 //
-// COST (the final measurement, perf/out/FXCOST-B6.txt, RTX 5080, 3840x2160, K-DAY): +0.107 ms for the occlusion alone and +0.095 ms
-// for the full effect (both drew about 8400 paint draws per 600 frames), against the effect off, so the setting has one level. The first
-// prototype's runs (G8B, perf/out/G8B.txt) were +0.17 ms and +0.26 ms; the numbers below are from that prototype:
+// The occlusion-only and full effects have similar measured costs, so the setting has one enabled level.
+//
+//
 // the history pass is one full-screen pass reading the 2x multisampled colour, depth and stencil planes, the ray is 12 steps of
-// one RGBA16F load each on the car's pixels (about 7% of the picture in the K shots, 15% close behind it), the image 8 bytes a
+// one RGBA16F load for each step on each car pixel. The image uses 8 bytes per
 // pixel (66 MB at 3x, 16 MB at 1080p). All of it only while the setting is on.
 //
-// CHECK: the pictures and the log say:
+// Inputs and diagnostic views:
 //   1. units: the history colour times 2^-exp_bias (the main target's bias is 4, gInvColorExpBias.x = 1/16) is taken to be the
 //      paint's own units, the ones its environment reads are in. If the reflected car is too dark or bright against the
 //      paint, mcla_gpu_car_selfrefl_gain moves it and view 2 shows the colour alone.
-//   2. the paint's interpolants iTexCoord1, iTexCoord2 and iTexCoord6 are the world position, the world normal and the view
-//      vector towards the camera (read from xCarPaintCustomizable__VS_CarPaint.hlsl, not seen at run time): view 4 is
-//      all red if they are not, and view 3 shows the baked AO.
-//   3. the game's c8-c11 as a world to clip matrix whose w is the distance AoLinearDepth gives (the rules test checks the
-//      arithmetic on a projection of that shape, not on the game's).
-//   4. the paint draws have no alpha test or alpha to coverage (the census of G8A: variant 0, a2m 0, and the G8B cost runs drew
-//      14 paint draws a frame through the variant), else they keep the game's shader; and the stencil ID of the draw
-//      (4 ID + {0, 1}) is the ID the history's stencil holds for the same car.
-//   5. the garage and the pause menu: that the paint there is the same shader (439B...), that the history of a 4x frame is whole
-//      at the first resolve, that the camera's anchor is there (the log's `world:` line names the world and the effect), and that
-//      the picture is steady under an orbiting camera (a still car, motion taken as none).
+//   The paint shader's interpolants iTexCoord1, iTexCoord2 and iTexCoord6 carry world position, world normal and the view
+//   vector towards the camera. View 4 highlights geometry mismatches in red, and
+//   view 3 shows baked AO.
+//   The projection uses the game's c8-c11 rows. The rules test exercises a projection of the same shape.
+//
+// 4. The paint draws have neither alpha test nor alpha to coverage.
+//
+//
+//
+//
+//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipelines are made ahead on the host
 // builder thread (host_precache.h).
@@ -155,7 +155,7 @@ namespace mcla::gpu {
 class CarDump;
 class CarRtRefl;
 class PassTiming;
-class ScreenShared;  // screen_shared.h: the camera history and the colour_post capture this class reads (SS-1)
+class ScreenShared;  // screen_shared.h: the camera history and the colour_post capture this class reads
 
 class CarSelfRefl {
  public:
@@ -188,7 +188,7 @@ class CarSelfRefl {
   // The ray traced half (car_rt_refl.h): where its pass is wanted and can run it makes an image at the history trigger, right after the
   // history, that the paint variant (version 5) reads in place of the march. Null: the march everywhere.
   void SetCarRtRefl(CarRtRefl* rt) { rt_ = rt; }
-  // The shared screen products (screen_shared.h, SS-1): the frames' cameras (the previous frame's lens and camera for the history, whether this frame's lens agrees) and the colour_post capture
+  // The shared screen products (screen_shared.h): the frames' cameras (the previous frame's lens and camera for the history, whether this frame's lens agrees) and the colour_post capture
   // the history pass reads where the frame has it. Not owned; null: no camera, so no history. Render thread, before the first frame; the renderer's Shutdown stops this class first.
   void SetScreenShared(ScreenShared* screen) { screen_ = screen; }
   // True when the effect was on at the start and its pipelines were listed with the host precache (Initialize): what CarRtRefl asks to
@@ -199,10 +199,10 @@ class CarSelfRefl {
 
   // The Scene opened a frame's first list: reads the settings.
   void BeginFrame(gbuffer::PauseFxView pause_fx);
-  // RR-4b: DLSS Ray Reconstruction takes this frame and the ray traced reflection's switch is on (TemporalSystem::RawModes().CarRefl()): the ray traced pass (car_rt_refl.h) then runs RAW (no filter,
-  // its hit distance written). Set by the Scene before the trigger's history pass, every frame; forgotten at the frame's start (false with the plan not RR).
+  // When TemporalSystem::RawModes enables car reflections for Ray Reconstruction, the ray-traced pass (car_rt_refl.h) skips its own filter and
+  // writes hit distance. Scene sets the mode before the trigger's history pass. The mode clears at frame start.
   void SetRawMode(bool raw) { raw_ = raw; }
-  // RR-4b: the ray traced pass's hit distance image of this frame (R16_FLOAT, the picture's size, readable) when it ran raw, else null (car_rt_refl.h RawHitImage).
+  // The ray traced pass's hit distance image of this frame (R16_FLOAT, the picture's size, readable) when it ran raw, else null (car_rt_refl.h RawHitImage).
   const HostImage* RawHitImage() const;
   const HostImage* CaptureRtSignal() const;
   // True while the draw hooks have anything to do.
@@ -225,7 +225,7 @@ class CarSelfRefl {
 
   // The 112 bytes a draw of the paint variant reads (Scene::FillVariantBlock): the game's paint (mode 0) when
   // there is no history for this frame. `upscaler_running` only turns the ray traced pass's cone pattern by the frame (the march has no noise, since version 3).
-  // `ps_identity` is the draw's pixel shader (the census of the traffic paint's draws with and without a vehicle stencil ID, RT-NEXT-DAY).
+  // `ps_identity` is the draw's pixel shader (the census of the traffic paint's draws with and without a vehicle stencil ID).
   void FillConstants(const XenosState& state, bool upscaler_running, uint64_t ps_identity, car_selfrefl::CarSelfReflConstants* out);
 
   // The world of the frame that is ending (menu_world.h), by the frame's own camera, and the level in force ("off", "on", or
@@ -254,7 +254,7 @@ class CarSelfRefl {
   bool IsTrigger(const ResolveRecord& record, const ResolveCache::Summary& summary) const;
   // The shared colour_post when this frame's history pass may read it (the source setting allows, the frame has it, and it is the picture's size: pixel for pixel the pass's own colour); else null.
   const HostImage* SharedColour(uint32_t render_width, uint32_t render_height) const;
-  // CITY-RT M2: the picture's products for the city's hits in the reflection pass's history info (car_rt_refl.h): lin_depth level 0 and colour_post's chain; invalid where the pass wants none or the frame has none.
+  // the picture's products for the city's hits in the reflection pass's history info (car_rt_refl.h): lin_depth level 0 and colour_post's chain; invalid where the pass wants none or the frame has none.
   void FillCityScreen(CityRefl::ScreenIn* out) const;
   EdramTargets::Target* ColourTarget(const EdramKey& key, plume::RenderCommandList* list);
   bool RecordHistory(const ResolveCache::Summary& summary, plume::RenderCommandList* list);
@@ -318,7 +318,7 @@ class CarSelfRefl {
   CarDump* dump_ = nullptr;
   CarRtRefl* rt_ = nullptr;
   bool upscaler_running_ = false;  // FillConstants' flag of the frame's last paint draw (its draws come before the trigger)
-  bool raw_ = false;               // RR-4b: SetRawMode
+  bool raw_ = false;               // SetRawMode selects the unfiltered output for the active vendor denoiser.
   bool ready_ = false;            // the shaders exist
   bool shaders_failed_ = false;   // they could not be made: not tried again
   bool listed_ = false;           // the pipelines were listed at the start (or in the background after it)
@@ -367,7 +367,7 @@ class CarSelfRefl {
   uint64_t mark_texels_ = 0;
   uint32_t marks_most_ = 0;
   bool parked_logged_ = false;
-  uint64_t traffic_with_id_ = 0;  // RT-NEXT-DAY: draws of the TRAFFIC paint (car_rt_instances_rules.h kTrafficPaintPs) that reached the ID test, with a vehicle stencil ID ...
+  uint64_t traffic_with_id_ = 0;  // Draws of the TRAFFIC paint (car_rt_instances_rules.h kTrafficPaintPs) that reached the ID test, with a vehicle stencil ID...
   uint64_t traffic_no_id_ = 0;    // ... and without one: a parked car carries none, and the history image, the ray traced scene's draw path and this variant are all keyed on it
   uint64_t paint_motion_ = 0;
   uint64_t paint_pause_ = 0;  // paint draws with a history in the pause view's worlds (the car taken as still)

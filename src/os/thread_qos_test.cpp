@@ -6,7 +6,7 @@
 //   Or by hand:  clang++ -std=c++23 -I src src/os/thread_qos_test.cpp src/os/thread_qos.cpp
 //
 // What it can not say: whether HighQoS changes where a hybrid CPU puts a thread (that is a laptop
-// measurement, perf/HYBRID-QOS.md section 5). The live part changes this test process's own
+// measurement). The live part changes this test process's own
 // throttling state, nothing else.
 
 #include "os/thread_qos.h"

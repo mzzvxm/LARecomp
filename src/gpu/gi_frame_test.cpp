@@ -1,4 +1,4 @@
-// Check of the probe field's frame interface (gi_frame.h and hlsl/gi_common.hlsli): CITY-RT M3 package G0. A program of its own: it needs no renderer, no game files and no GPU, and
+// Check of the probe field's frame interface (gi_frame.h and hlsl/gi_common.hlsli). A program of its own: it needs no renderer, no game files and no GPU, and
 // exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_frame_test (src/gpu/CMakeLists.txt), or by hand
@@ -552,7 +552,7 @@ struct TestField {
   }
   using EFn = std::function<gi::Rgba(const gi::Vec3& dir, const gi::Coord& coord, uint32_t cascade)>;
   using MFn = std::function<gi::Vec2(const gi::Vec3& dir, const gi::Coord& coord, uint32_t cascade)>;
-  // Writes one probe: its 10 x 10 tile in both atlases (the border copies its source texel's value, as G2's blend will) and its weight.
+  // Writes both 10 x 10 probe atlas tiles and their weight. The border copies its source texel, as it does in the blend shader.
   void WriteProbe(uint32_t cascade, const gi::Coord& coord, const EFn& e, const MFn& m, float weight) {
     const gi::CascadeFrame& k = frame.cascades[cascade];
     const gi::Slot slot = gi::SlotOf(coord, k.dims);
@@ -964,7 +964,7 @@ void BaselineChecks() {
     worst_net = std::max(worst_net, double(net.x));
   }
   // The residue is the 8 x 8 map's bilinear error on (1 - N.y) / 2 (3.7% of the range at worst, 1.0% on average, scratch oct_error.cpp) and the 2,048 rays' noise: C6's "mean excess under
-  // 3% of the pixel's colour" holds on average; the worst texel-resolution residue is what G3 may want a small dead band for (G0d).
+  // 3% of the pixel's colour" holds on average. Individual texels can differ more.
   Check(worst < 0.05 * peak && sum_abs / samples < 0.02 * peak && sum_net / samples < 0.015 * peak,
         Num("an open ground gains almost nothing: against the analytic baseline the field is off by %.2f%% on average and %.2f%% at worst of the ground's radiance; the net gain %.2f%% on average and %.2f%% at worst",
             100.0 * sum_abs / samples / peak, 100.0 * worst / peak, 100.0 * sum_net / samples / peak, 100.0 * worst_net / peak));

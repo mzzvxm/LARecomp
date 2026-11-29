@@ -1,4 +1,4 @@
-// Check of the city texture set's rules (city_texture_rules.h, citypack/texture_residency.h as the loader drives them): CITY-RT M2 package H2 finished for M1c. A program of its own: no
+// Tests for the city texture loader and residency rules (city_texture_rules.h, citypack/texture_residency.h). This standalone test needs no
 // renderer, no game files, no GPU; exit 0 = passed.
 //
 //   build: cmake --build <dir> --target larecomp_city_texture_rules_test, then run src/gpu/larecomp_city_texture_rules_test

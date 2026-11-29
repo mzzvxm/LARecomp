@@ -1,4 +1,4 @@
-// Check of the player's car windows reflecting the city (car_glass_rules.h, CITY-RT M2 R3b): the Fresnel, the primary ray's reach, the colour a pane adds, how a hit becomes a colour, the dispatch's
+// Check of the player's car windows reflecting the city (car_glass_rules.h): the Fresnel, the primary ray's reach, the colour a pane adds, how a hit becomes a colour, the dispatch's
 // rectangle, the decision of a frame, the apply pass's arithmetic (its twin of hlsl/car_glass_apply_ps.hlsl: taps kept inside the rectangle, the mean over the panes, the fade-in of the coverage) and,
 // given the src folder, that the shaders, the host, the CMake files and the settings hold the header's numbers and are wired as the design says.
 // A program of its own: it needs no renderer, no ReXGlue and no game files, and exits 0 when every check holds.

@@ -44,7 +44,7 @@ class CarRtInstances {
   bool WheelsOn() const;
   // How near the mean of a drawn car's draws must be to a vehicle of the game's list to be that vehicle (mcla_gpu_car_rt_cars_match; 0: the rules' default).
   double MatchMetres() const;
-  // LU-8: the game's lamps of this frame (car_rt_lights_rules.h), for the lens instances' glow in the next Build; null (the default): none, every lens keeps the night factor's guess. The
+  // The game's lamps of this frame (car_rt_lights_rules.h), for the lens instances' glow in the next Build; null (the default): none, every lens keeps the night factor's guess. The
   // set must live until the Build is done (the scene owns it).
   void SetLamps(const car_rt_lights::LampSet* lamps) { lamps_ = lamps; }
 

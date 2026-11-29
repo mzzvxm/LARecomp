@@ -1,6 +1,6 @@
 #pragma once
 //
-// LarecompApp on rexglue 0.11: a rex::app::TitleApp (UPSTREAM-0.11-PLAN.md 8.2, the app-model spike).
+// LarecompApp is a rex::app::TitleApp on ReXGlue 0.11.
 //
 // 0.10 ReXApp hook                                    -> 0.11
 //   OnPreSetup(RuntimeConfig&) (flags, gpu_plugin,     -> OnConfigure(SettingsRegistry&): SetDefault() calls (title layer: a

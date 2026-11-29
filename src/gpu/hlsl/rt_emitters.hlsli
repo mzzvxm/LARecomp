@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the EMITTERS of the ray traced bounce light, the shader side (GI-BOUNCE-RT; the list, the groups and the layout are src/gpu/rt_emitters_rules.h, the use is the city hit library's
+// MCLA GPU renderer -- the EMITTERS of the ray traced bounce light, the shader side (the list, the groups and the layout are src/gpu/rt_emitters_rules.h, the use is the city hit library's
 // CityHitEmitters in hlsl/city_hit_shade.hlsli).
 //
 // What it gives a pass that shades a city hit (the probe field's rays, the per-pixel pass, the reflections' city hits): the two functions the library's emitter hooks call, over the world frame's emitter

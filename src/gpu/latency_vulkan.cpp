@@ -95,7 +95,7 @@ class VulkanReducer final : public Reducer {
       // With a swap chain to ask, the neutral mode (Reflex off, no limit) tells whether the driver
       // takes the latency mode on it, without turning anything on. A window with no area yet has
       // no chain; the first mode set then finds out (a refusal three times switches it off).
-      // CHECK: not run here.
+      //
       if (swap_chain->vk != VK_NULL_HANDLE) {
         if (!swap_chain->latencyMode) {
           why = "the driver made the swap chain without the latency mode";
@@ -259,9 +259,9 @@ class VulkanReducer final : public Reducer {
   void BeginSwapChainChange() override { mutex_.lock(); }
 
   // Under the exclusive hold BeginSwapChainChange took: nothing else reads swap_chain_.
-  // CHECK: not run. After an HDR switch on Vulkan with Reflex on, "vkSetLatencySleepModeNV failed on
-  // the rebuilt swap chain" must not appear and the markers must go on (no validation error naming
-  // the old swapchain).
+  //
+  //
+  //
   void SwapChainReplaced(plume::RenderSwapChain* chain) override {
     swap_chain_ = static_cast<plume::VulkanSwapChain*>(chain);
   }

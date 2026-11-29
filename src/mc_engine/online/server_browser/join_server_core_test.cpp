@@ -2,7 +2,7 @@
 // (join_server_core.h). Build:
 //   cmake --build <build dir> --target larecomp_join_server_test, then run it; exit 0 = passed.
 //
-// LOCAL TRIO CHECK of the join itself (main session, one game at a time; needs the relay, a hoster and the save mzlate):
+// For a manual join test, use a local relay and a hosted room.
 //   larecomp.exe --join_server=127.0.0.1:31000,room:Hoster
 //   1. The log has, in order: [join_server] ... waiting for the city; ... state=connecting; [browser] join Hoster @ ...;
 //      [browser] goto(LAN) ...; [browser] the game is joining the picked room; [join_server] DONE.

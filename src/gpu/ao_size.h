@@ -14,7 +14,7 @@
 // up to 30 pixels), so it follows the same rule.
 //
 // THE TWO SIZES. Before, one flag (Plan::low) made every image of the frame half size, and the contact shadows pinned it to the picture's
-// size whenever they were on `ultra` (the owner asked for sharp contact shadows: their march reads the full size depth). Now the
+// size whenever they were on `ultra` (sharp contact shadows: their march reads the full size depth). Now the
 // occlusion's and the bounce light's images (the trace) can be half size while the contact shadows keep exactly the size they had: the
 // depth pass then also writes a full size linear depth for the contact march and the apply's contact filter (the `contact_full` choice).
 //

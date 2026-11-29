@@ -1,5 +1,5 @@
-// Check of DLSS Ray Reconstruction's guide pass (rr_guides_rules.h, hlsl/rr_guides_common.hlsli, hlsl/rr_guides_cs.hlsl, hlsl/rr_guides_view_cs.hlsl, rr_guides.h / rr_guides.cpp, perf/DLSS-RR.md, package
-// RR-2). A program of its own: it needs no renderer, no ReXGlue, no Streamline and no GPU, and exits 0 when every check holds.
+// Tests DLSS Ray Reconstruction guide rules, shaders and wiring (rr_guides_rules.h, rr_guides.h, and their shader counterparts).
+// This standalone program needs no renderer, ReXGlue, Streamline or GPU. It exits 0 when every check passes.
 //
 //   cmake --build <build dir> --target larecomp_rr_guides_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_rr_guides_test [<src/gpu dir>]     (the folder defaults to the one this file is in)
@@ -434,7 +434,7 @@ void DecodeChecks() {
       Check(pbr_same, "PBR 1C: a random surface pixel through the model: the shader's text and the twin agree (trial " + std::to_string(trial) + ")");
       if (!pbr_same) break;
       // against the first version: the same normal; a dielectric's diffuse albedo is the same, a pure metal's is the floor (RT3's metal flag or the chrome class), the metal class (0.85) keeps 15 per cent of it; an emissive
-      // surface reflects nothing; the specular albedo of a dielectric is the contract's split sum, which differs from NVIDIA's EnvBRDFApprox2 by 0.1 at most on average over the cases here (perf\PBR.md 1C)
+      // surface reflects nothing. Across these cases, the dielectric split sum differs from NVIDIA's EnvBRDFApprox2 by at most 0.1 on average.
       const float metalness = mcla::gpu::pbr_screen::Metalness(cls, mflag);
       const bool is_emissive = cls == uint32_t(gb::SurfaceClass::kEmissive);
       bool relation = Near3(pa.normal, a.normal, tol) && pa.hit == a.hit;
@@ -748,13 +748,13 @@ void RestChecks() {
   Check(hs::RrHitDistance(false, -3.0f) == 0.0f && hs::RrHitDistance(false, nan) == 0.0f && hs::RrHitDistance(false, inf) == 0.0f && hs::RrHitDistance(false, 65504.0f) == 0.0f &&
             rg::HitDistance(false, nan) == 0.0f && rg::HitDistance(false, inf) == 0.0f,
         "a negative, NaN, infinite or sky-sized writer's value is not a distance on a surface: 0");
-  // RR-4: two writers (the screen-space reflections' image and the cars' ray traced one) for a pixel: the larger, a NaN is the other's, none is 0, and the sky stays the sky's
+  // Two writers (the screen-space reflections' image and the cars' ray traced one) for a pixel: the larger, a NaN is the other's, none is 0, and the sky stays the sky's
   Check(rg::CombineHitSources(0.0f, 0.0f) == 0.0f && rg::CombineHitSources(3.0f, 0.0f) == 3.0f && rg::CombineHitSources(0.0f, 2.5f) == 2.5f && rg::CombineHitSources(3.0f, 2.5f) == 3.0f &&
             rg::CombineHitSources(nan, 2.5f) == 2.5f && rg::CombineHitSources(3.0f, nan) == 3.0f,
         "RR-4: two hit distance writers for a pixel: the larger wins, a NaN is the other's, neither is 0");
   Check(rg::HitDistance(false, rg::CombineHitSources(4096.0f, 0.0f)) == 4096.0f && rg::HitDistance(true, rg::CombineHitSources(4096.0f, 1.5f)) == 65504.0f && rg::HitDistance(false, rg::CombineHitSources(nan, nan)) == 0.0f,
         "a writer's miss distance (4096) is a distance on a surface, the sky is the sky's whatever the writers say, two bad values are the surface's 0");
-  // CITY-RT G6: the bounce light's ray length is the LAST choice of the hit distance: a reflection's positive distance keeps the pixel, else the bounce light's stands (0 keeps the surface's, a NaN is not a distance)
+  // the bounce light's ray length is the LAST choice of the hit distance: a reflection's positive distance keeps the pixel, else the bounce light's stands (0 keeps the surface's, a NaN is not a distance)
   {
     const float sources[] = {0.0f, 1.5f, 4096.0f, -2.0f, nan};
     const float bounces[] = {0.0f, 0.7f, 11.9f, 4096.0f, nan, -1.0f};
@@ -882,7 +882,7 @@ void RulesChecks(const std::string& gpu) {
       }
     }
     Check(ok && cases == 4 * 3 * 256 && wanted_cases > 0 && wanted_cases < cases, "the guide pass is wanted exactly when Ray Reconstruction would run if its guides were there (the whole table of the rules' inputs), and for a view while an upscaler runs");
-    // RR-3: the pass and the RR context are wanted by the same two reasons (dlss_rr_rules.h ContextWanted), and a dropped RR or a card with no room wants neither
+    // The pass and the RR context are wanted by the same two reasons (dlss_rr_rules.h ContextWanted), and a dropped RR or a card with no room wants neither
     {
       bool same = true;
       for (int w = 0; w <= int(rr::Why::kNotLoaded); ++w) {

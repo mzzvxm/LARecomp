@@ -238,7 +238,7 @@ const char* TitlePuddleCapture::Save(plume::RenderCommandList& list, const Resol
                                        "title puddles target readback");
   if (!buffer) return "could not allocate readback buffer";
   const auto work = frames_->TrackWork();
-  // CHECK: confirm the copy and restore barriers on D3D12 and Vulkan.
+  //
   if (layout != Layout::COPY_SOURCE) {
     list.barriers(plume::RenderBarrierStage::COPY, plume::RenderTextureBarrier(product->texture.get(), Layout::COPY_SOURCE));
   }

@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the probe field's owner (CITY-RT M3, package G1)
+// MCLA GPU renderer -- the probe field's owner
 // ===========================================================================
-// perf/CITY-RT-M3.md is the design; gi_frame.h (package G0) is the frozen interface; gi_field_rules.h is what this owner decides with no device (memory, the order of loss, the windows'
+// gi_frame.h defines the field interface. gi_field_rules.h defines the device-independent memory, eviction and cascade policies (the windows'
 // toroidal moves, the dirty sets, cuts, the fade, the state word and the weight rule) and gi_field_rules_test.cpp checks it. This file is the Plume side:
 //
 //   MAKES          the three textures of the field in the layout gi_frame.h fixes, one of each for every cascade (the irradiance atlas RGBA16F, the moments atlas RG16F, the weight map
@@ -14,14 +14,14 @@
 //   PUBLISHES      the GiFrame (gi_frame.h) every reader takes and the 20 rows (GpuGiFrame) the shaders read, once the weights are made
 //   DRAWS          the debug views (the probes as spheres over the picture: by validity, with the irradiance they hold, with their sky visibility)
 //
-// THE FRAME. The integration (G4) calls these in this order, all on the render thread, `frame_slot` the FrameRing's slot being recorded:
+// THE FRAME. The integration calls these in this order, all on the render thread, `frame_slot` the FrameRing's slot being recorded:
 //   1. BeginFrame(inputs)        the frame's start, CPU only: the setting's layout, the fit, the textures (made here, between frames), the windows' move, the dirty sets, the fade. After it
 //                                running() says whether a field exists this frame, and move() what the move exposed.
 //   2. RecordMaintenance(list)   outside any render pass, at the trigger (the mid-scene depth copy where the AO runs), BEFORE the update: uploads the frame's rows, moves the textures to
 //                                the storage layout and clears the exposed probes (hlsl/gi_field_reset_cs.hlsl). Afterwards update_ready() is true.
-//   3.                           THE PROBE UPDATE (G2): traces and blends. It reads update_frame() and the cascades' dirty sets (scheduler()), writes the three textures' probe tiles (border
+// 3. Probe update: trace and blend. The pass reads update_frame and the cascade dirty sets and writes the three textures' probe tiles (border
 //                                included) and the probes' state words (state_buffer(): updates, inside, new), and calls scheduler().TakeDirty / NoteTraced for what it schedules. The
-//                                textures and the state buffer are in the GENERAL layout (UAV) and have had a barrier; G2 puts a UAV barrier after its writes (RecordFinish adds the
+//                                textures and the state buffer are in the GENERAL layout (UAV) and have had a barrier. The update pass puts a UAV barrier after its writes (RecordFinish adds the
 //                                one that matters before the weights pass, so a barrier after the last pass is also enough).
 //   4. RecordFinish(list)        the weights pass (hlsl/gi_field_weights_cs.hlsl: the one writer of the weight map), the textures to SHADER_READ, and the frame is published: frame() is
 //                                valid until the frame's end.
@@ -30,18 +30,18 @@
 //
 // THE MEMORY. The field's own resources are HeldBytes() (the integration lists them with VideoMemoryBudget::AddHolder: the OS counts them in the use it reports and the caches' trim cannot
 // give them back). Before it makes anything the owner asks the room test (vram_room.h HasRoom: the use plus what the cell would add stays under the share the caches start releasing at)
-// for the cell's TOTAL (what G2 and G3 / G5 are estimated to add is counted: gi_field_rules.h Memory), and steps down by the order of loss until a step fits; a step that did not fit
+// using the total estimate in gi_field_rules.h, including update and apply allocations. The layout steps down until it fits. A step that did not fit
 // waits (vram_room::RefusalBook) before it is asked again, and a smaller field is made bigger when the wait is over. A creation that fails is a refusal of its step too.
 //
-// WHO WRITES WHAT: the reset pass writes a cleared probe's tile, weight and state; G2 writes the probe tiles and the state words of the probes it traces; the weights pass writes the weight
+// The reset pass writes a cleared probe's tile, weight and state. The update pass writes the probe tiles and state words of the probes it traces. The weights pass writes the weight
 // map from the state words. The tile's 1 texel border is the update's (gi_frame.h OctBorderSource: the reset clears it to 0).
 //
 // THREADING: render thread only; Initialize and Shutdown on the lifecycle thread. The compute pipelines are made on the host builder thread (host_precache.h) when the setting at the start
 // uses them; a field switched on later makes them in the background and starts from the frame they are done.
 //
-// CHECK (not run on a device here): the typed storage image stores of RGBA16F, RG16F and R8_UNORM on both APIs (M3's C7; on Vulkan the formats are given to SPIR-V explicitly, which
-// needs shaderStorageImageExtendedFormats), and the 5120 x 960 and 5120 x 1280 atlases; the buffer barriers between the passes; the view pass's layout (the bindless sets and one set of
-// its own, with a push block of 96 bytes).
+// The maintenance and weights passes write typed storage images. The Vulkan shaders declare their image formats explicitly in SPIR-V.
+//
+//
 // ===========================================================================
 
 #include <array>
@@ -89,7 +89,7 @@ class GiField {
     double time_s = 0.0;                 // the scene clock (the fade's and the retry's seconds)
     float safe_range_m = 0.0f;           // M1's SafeRange from the camera: 0 = no structures stand (no field)
     float strength = 1.0f;               // the BOUNCE LIGHT level's strength (ssgi_level.h)
-    float bounce_weight = gi::kBounceWeightDefault;  // the probes' own feedback (G2's: published for the readers)
+    float bounce_weight = gi::kBounceWeightDefault;  // probe feedback weight, published with the frame for readers
     float sun_rgb[3] = {0, 0, 0};        // the frame's colours the baseline needs (the car hit's frame rows: c39 with its exposure, c26 up, c57 down)
     float sun_sin_elevation = 0.0f;
     float ambient_up_rgb[3] = {0, 0, 0};
@@ -116,7 +116,7 @@ class GiField {
   // What a reader takes: valid from RecordFinish to the frame's end (BeginFrame empties it: valid 0). The rows are the shaders' (gi_frame.h MakeGpuFrame of it).
   const gi::GiFrame& frame() const { return published_frame_; }
   const gi::GpuGiFrame& gpu_frame() const { return gpu_frame_; }
-  // What the update (G2) takes between RecordMaintenance and RecordFinish: the same table with the products marked present.
+  // What the update takes between RecordMaintenance and RecordFinish: the same table with the products marked present.
   const gi::GiFrame& update_frame() const { return update_frame_; }
   // The CPU's dirty sets and the cascades' windows: the scheduler's (TakeDirty, NoteTraced, MarkWorldBox, RequestCut).
   gi_field::FieldState& scheduler() { return state_; }
@@ -125,7 +125,7 @@ class GiField {
   // Changes whenever the textures are made again (a new layout, a size, the memory): what was cached from them is dropped.
   uint32_t generation() const { return generation_; }
 
-  // The textures and the buffer G2 writes. Null/empty while there is no field. The images are HostImages (the texture, its view, its bindless slot, its layout as this owner left it).
+  // The textures and state buffer written by the probe update. These are empty without a field. Each HostImage carries a texture, view, bindless slot and current layout.
   const HostImage& irradiance() const { return irradiance_; }
   const HostImage& moments() const { return moments_; }
   const HostImage& weight() const { return weight_; }

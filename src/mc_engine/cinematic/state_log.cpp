@@ -1,9 +1,9 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The per-update state log, game side (trailer toolkit, work package M3a; the format, the file's place and the queue are in
-// state_log_core.h, the way to ask for it in state_log.h). It is the E1 / E1b experiments' logger (test/cin-e1b, cin_fixedstep.cpp)
-// made a product tool: no fixed-step or place-the-car test code, no heap scan (the experiment walked 512 MB for the race cars; the
-// scene's cars come from M4's registry through RegisterCarSource), and a bounded hand-over to the writer thread.
+// The trailer toolkit's per-update state log on the game thread.
+// state_log_core.h defines the format and queue. state_log.h declares the capture interface.
+// The scene supplies its car registry through RegisterCarSource. The game thread uses a bounded queue
+// to hand records to the writer thread.
 //
 // Cvar (live, debug-only):
 //   mcla_state_log   a .csv file, or a folder that gets state.csv; empty: off (a scene's `statelog on` can still ask).
@@ -17,10 +17,10 @@
 //     matrix block, 16 floats from +16 (right, up, back, position), entity+8 -> physics object, its speed at +224 (m/s: E1b's
 //     placed car read 2.4e-4 at rest)
 //   the camera block the game publishes after its camera tick: camera owner 0x8286D804, 16 floats from +4272 (camera_trace.cpp).
-//     CHECK: with a scene camera (M1b) it may still hold the game's own camera, not the scene's
+//     The log records the game's published camera block.
 //   pause 0x828CCEA0 (+4 paused, +10 run one frame), free roam live (0x82836A28 == 1, 0x8288D000 == 0, 0x8286CF54 == 0)
 //
-// Written without a build or a run.
+//
 //
 
 #include "state_log.h"

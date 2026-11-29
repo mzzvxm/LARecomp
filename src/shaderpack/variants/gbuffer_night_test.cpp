@@ -12,14 +12,14 @@
 //     names oC0: the colour is the game's. Alone, and composed with the headlight's stage (the chain's order: the headlight first), where the text left after the headlight is what is compared
 //   - the normal's source agrees where more than one anchor is there (the sun term's interpolant is the lamp sum's, the normalisation's: the shader is analysed again with its sun term hidden)
 //   - the composed text has both blocks (608 and 1680) once and the same normal
-//   - RT2 (GB-W1, gbuffer_albedo.h): every edited shader declares the third output once; the albedo write is there exactly where the shader has a DiffuseSampler texel at its centre (read at the end
+//   - RT2 (gbuffer_albedo.h): every edited shader declares the third output once; the albedo write is there exactly where the shader has a DiffuseSampler texel at its centre (read at the end
 //     of main, or captured right after the fetch where a later statement writes the register), the "no data" write everywhere
-//   - THE ALBEDO RECIPES (gbuffer_night_albedo.h, GB-H2-COVER): the 11 shaders with no DiffuseSampler texel that the forward headlight stage lights have their anchor found once and write RT2; and
+//    - Albedo recipes in gbuffer_night_albedo.h: 11 shaders lit by the forward headlights have no DiffuseSampler texel. The test checks that each anchor appears once and RT2 is written.
 //     THE COVER RULE: every shader the headlight variant edits has the night stage's normal AND an albedo, except the eight named in kGBufferNightHeadlightExempt (the seven emissive ones, tints, plain neon, store sign and lamp glass, which the light
 //     pass never lights, and the tangent space decal): a shader that drops out of the G-buffer while the forward stage still lights it fails here, so the deferred headlights cannot lose a surface unseen
 //   - xCityDefault::PSMultiLight is the stage's like every other shader of the family (gbuffer.cpp's dispatch; the spike's own edits of it are gone)
 // and pins the census' numbers. A third argument is a folder that receives the edited texts (`<name>.gb.hlsl`, and `<name>.hlgb.hlsl` composed with the headlight) for the compile with dxc
-// (perf/scripts/gbuffer_night_compile.py: DXIL and SPIR-V, the spec constants 0 and 2).
+// (DXIL and SPIR-V, the spec constants 0 and 2).
 
 #include <algorithm>
 #include <cctype>
@@ -358,7 +358,7 @@ void CheckTransform() {
   }
 }
 
-// RT2 in the night stage's text (GB-W1): the albedo is read at the end of main, or captured right after the fetch; both captures (the normal's and the albedo's) at once; none where the
+// RT2 in the night stage's text: the albedo is read at the end of main, or captured right after the fetch; both captures (the normal's and the albedo's) at once; none where the
 // shader has no texel. Only lines are added in every case. (The anchor's own rules are in gbuffer_test.cpp.)
 void CheckAlbedoTransform() {
   const sp::VariantShader shader = Night("xTest__PSMultiLight");
@@ -573,7 +573,7 @@ void CheckAlbedoRecipes() {
     Check(v.ok && Count(v.hlsl, "float3 gbAlbedo") == 0 && Count(v.hlsl, "oC2 = float4(GbAlbedoEncode(float3(1.0f, 1.0f, 1.0f)), GbMaterialLit(g_GBufferMode.y));") == 1,
           "a recipe of constants writes the expression itself: " + v.error);
   }
-  // GB-H2-REVIEW: the road's planar reflection mix (kGBufferNightMixRows): the lit weight keeps `1 - w` of itself where the game's colour is lerped to the reflection by w
+  // For planar reflections (kGBufferNightMixRows), the material keeps 1 - w of its lit weight when the final colour mixes in the reflection with weight w.
   {
     bool sorted = true, family = true, with_occlusion = true, with_albedo = true, not_exempt = true;
     for (size_t i = 0; i < sp::kGBufferNightMixRowCount; ++i) {
@@ -650,7 +650,7 @@ void CheckIdentityCheck() {
   Check(!AdditiveError(text, removed).empty(), "the identity check sees a line of the game's that is gone");
 }
 
-// ---- one shader whose text does not fit, or does not compile, costs that shader its variant and nothing else (GB-H2-FOLLOW, the review's S5, and GB-H2-DXC; variant_shader_fate.h, variant_stage_shaders.h) --------
+// ---- An edit or compile failure affects only the corresponding shader (variant_shader_fate.h, variant_stage_shaders.h) ----
 
 // A progress sink that only records.
 class RecordingSink final : public sp::ProgressSink {
@@ -931,7 +931,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
   std::vector<std::string> no_albedo_names;
   std::map<std::string, std::string> albedo_lanes;
   std::vector<std::string> left_names;
-  std::map<int, int> by_class;  // RT3's class (GB-F1's table) of the edited shaders: the census of what the material plane says
+  std::map<int, int> by_class;  // RT3 classes written by the edited shaders.
   int unclassed = 0;
   for (const Shader_* file : family) {
     const std::string text = ReadFile(file->path);
@@ -950,7 +950,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
     }
     ++edited;
     {
-      // RT3 (GB-W2) writes the draw's word, whose class comes from the table of GB-F1 by the shader's name: a shader of the stage that the table calls "none" (or does not know) would write class 0,
+      // RT3 writes the draw material word. The shader group determines the class. A missing or none class would write class 0,
       // which a consumer reads as "nothing written here" over a pixel that has a normal. Every shader of the stage has a class.
       const mcla::gpu::gbuffer::ShaderMaterial material = mcla::gpu::gbuffer::MaterialOfShaderName(file->stem);
       ++by_class[int(material.cls)];
@@ -962,7 +962,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
     (a.interpolant ? interpolants : captured)++;
     with_occlusion += !a.occlusion.empty() && a.albedo.found;
     if (a.albedo.found && a.recipe) {
-      ++with_recipe;  // GB-H2-COVER: the shader has no texel of the shape; its recipe gives the colour
+      ++with_recipe;  // This shader lacks a diffuse texel of the expected shape. Its recipe supplies the colour.
       recipe_captured += a.albedo.captured;
     } else if (a.albedo.found) {
       ++with_diffuse;
@@ -1051,7 +1051,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
     for (const auto& [cls, n] : by_class) std::printf(" %d:%d", cls, n);
     std::printf("\n");
   }
-  // THE COVER RULE (GB-H2-COVER). Every shader the forward headlight variant edits is a writer of the G-buffer -- the night stage's normal AND an albedo -- except the shaders of
+  // Each shader edited by the forward headlight variant must write a normal and albedo, except the shaders in
   // kGBufferNightHeadlightExempt, which are held to their reasons. The deferred light pass lights only what the planes hold (RT2 = 0 is skipped), so a shader that drops out while the forward stage
   // still lights it leaves the headlights of the pass darker than the forward ones there (the road, the terrain, the grass, the tints and the traffic body did, until the recipes): it fails here.
   {
@@ -1079,7 +1079,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
         }
       } else if (a.found && a.albedo.found) {
         (a.recipe ? covered_recipe : covered_texel)++;
-        // GB-H2-REVIEW: an albedo is not enough: the lit weight of the shader's class is RT2.a, and the pass skips a pixel whose weight is 0 (every emissive class)
+        // RT2.a holds the shader class's lit weight. The deferred pass skips pixels with a zero weight, including emissive materials.
         const mcla::gpu::gbuffer::ShaderMaterial material = mcla::gpu::gbuffer::MaterialOfShaderName(file->stem);
         if (!(material.lit > 0.0f)) dark.push_back(file->stem + " (class " + std::to_string(int(material.cls)) + ")");
       } else {
@@ -1111,11 +1111,11 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
         "xCityTunnelTile__PSMultiLight", "xCityTunnelTile__PSMultiLightInterior", "xPropFoliage__PSMultiLight", "xPropFoliageTrunk__PSMultiLight",
         "xPropFoliageTrunk__PSMultiLightInterior", "xglass_break__PSMultiLight", "xmc4_rmptfx_model__PSMultiLight"};
     Check(std::set<std::string>(left_names.begin(), left_names.end()) == want_left, "the shaders left out are the ones the census names");
-    // RT2 (GB-W1): 71 of the 100 edited shaders have a DiffuseSampler texel at its centre that yields x, y and z at the top level of main (51 of them capture it, the shader writes the register again);
+    // RT2: 71 of the 100 edited shaders have a DiffuseSampler texel at its centre that yields x, y and z at the top level of main (51 of them capture it, the shader writes the register again);
     // the 29 that have none are the ones with no diffuse (the traffic car body, the glass, the neon and lamp lens tints), another diffuse (the road and the tunnel road fetch it as two lanes: a
-    // luminance and something, the grass and the terrain splat three layers A, B, C by a channel map), or a tint of their own (the grime and the bump spec tints) -- GB-W1 follow ups
+    // luminance and a second value; grass and terrain blend three layers using a channel map), or a tint of their own (the grime and the bump spec tints).
     Check(with_diffuse == 71 && albedo_captured == 51, "the retail RT2 census: 71 shaders have the albedo from a texel (51 captured) (got " + std::to_string(with_diffuse) + " and " + std::to_string(albedo_captured) + ")");
-    // GB-H2-COVER: the occlusion rows: every row is a shader of the retail family, edited, with an albedo (a row on a shader that writes no albedo would be dead), and the text has its write once
+    // Each occlusion row belongs to a translated shader with an albedo and has exactly one output write.
     {
       Check(with_occlusion == int(sp::kGBufferNightOcclusionRowCount), "the retail census: all " + std::to_string(sp::kGBufferNightOcclusionRowCount) + " occlusion rows are edited shaders with an albedo (got " + std::to_string(with_occlusion) + ")");
       for (const sp::NightOcclusionRow& row : sp::kGBufferNightOcclusionRows) {
@@ -1129,7 +1129,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
         Check(Count(text, std::string(sp::kNightOcclusionDeclaration)) == 1, std::string(row.name) + ": the shader declares iColor1 once");
       }
     }
-    // GB-H2-COVER: the recipes (gbuffer_night_albedo.h) are exactly the shaders of the table, each found with its anchor; the ones with a statement capture, the ones of constants do not (counted from the table itself)
+    // Every recipe in gbuffer_night_albedo.h matches a shader and its anchor. Statement recipes capture a register. Constant recipes do not.
     {
       int want_captured = 0;
       for (const sp::NightAlbedoRow& row : sp::kGBufferNightAlbedoRows) want_captured += row.site != sp::NightAlbedoSite::kGlobal;
@@ -1154,7 +1154,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
         }
       }
     }
-    // GB-H2-REVIEW: the mix rows (gbuffer_night_albedo.h kGBufferNightMixRows) fit the retail text: the anchor once at the top level of main, and no later statement writes the weight's register
+    // Each mix row (gbuffer_night_albedo.h kGBufferNightMixRows) matches the translated shader: the anchor appears once at the top level of main and no later statement writes the weight register
     {
       int fitted = 0;
       for (const sp::NightMixRow& row : sp::kGBufferNightMixRows) {

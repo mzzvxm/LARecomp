@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the occlusion's normal image (ao.h, GB-E): the unit view-space normal of every pixel of the traced image, once a frame.
+// MCLA GPU renderer -- the occlusion's normal image (ao.h): the unit view-space normal of every pixel of the traced image, once a frame.
 //
 // The ambient occlusion, the bounce light and the contact shadows took each pixel's normal from the depth's neighbours in every one of their passes (ao_common.hlsli
 // AoNormalFromImage: four loads, four view positions, a cross product, a square root, ten times a frame). The G-buffer (gbuffer_types.h) holds the surface's own WORLD normal in RT1

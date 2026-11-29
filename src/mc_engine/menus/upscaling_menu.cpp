@@ -242,13 +242,13 @@ List SharpnessList(bool fsr1) {
 
 // ── The UPSCALING row ──────────────────────────────────────────────────────────────────────────
 
-// ONE on / off row for the graphics card maker's denoiser (owner 2026-11-23; gpu/denoiser_setting.h has every rule and the words): "DLSS RAY RECONSTRUCTION" on a GeForce RTX card (ON is NVIDIA's DLSS
+// ONE on / off row for the graphics card maker's denoiser (gpu/denoiser_setting.h has every rule and the words): "DLSS RAY RECONSTRUCTION" on a GeForce RTX card (ON is NVIDIA's DLSS
 // Ray Reconstruction, which does the upscale too; OFF is ours), "AMD FSR RAY REGENERATION" on a Radeon RX 9000 series card on Windows 11 (ON is AMD's FSR Ray Regeneration, which works with any upscaler; OFF is
 // ours). Any other card has no row and uses ours. A saved mcla_gpu_vendor_denoiser takes precedence over the hardware default. The old three-way chooser, mcla_gpu_denoiser, overrides it for debug runs.
 // The row is grey, with its reason after its label (NVIDIA's guidelines: disable it where the driver cannot run it, where DLSS Super Resolution is not on and where there is no ray traced content): " (N/A)",
 // " (NEEDS DLSS)", " (SETUP)", " (FAILED)", " (NOT NEEDED)" on an RTX card; on a Radeon " (D3D12 ONLY)" on Vulkan (AMD ships no Vulkan provider), " (N/A)", " (SETUP)", " (FAILED)", " (NOT NEEDED)". It says
 // " (RESTART)" while the row is ON in a game whose Streamline was started without the plugin (the "Restart now?" prompt reads the word) and " (APPLYING)" while the denoiser's context is being made. It is grey
-// (NOT NEEDED) while no effect that has a raw mode is on (RR-INT: the screen-space reflections, the cars' ray traced reflections): nothing is shown as unavailable that a restart or a setting would bring.
+// (NOT NEEDED) while no effect that has a raw mode is on (the screen-space reflections, the cars' ray traced reflections): nothing is shown as unavailable that a restart or a setting would bring.
 // Width: DISPLAY counts its widest label plus its widest value over every row (pause_menu.cpp "Page width"), 41 at most, and its widest value is 17, so no label is over 24: the row says its whole name while
 // it says nothing ("DLSS RAY RECONSTRUCTION" 23, "AMD FSR RAY REGENERATION" 24) and its short name in front of a reason ("DLSS RR (NEEDS DLSS)" 20, "RAY REGEN (D3D12 ONLY)" 22).
 

@@ -1,4 +1,4 @@
-// Check of the frame's order (frame_order.h: the table of every pass that makes or reads the shared screen and light data, LIGHT-UNIFY U9, package LU-9). A program of its own: it needs no
+// Checks the order of the passes in frame_order.h that make or read shared screen and light data. This standalone test needs no
 // renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_frame_order_test     (src/gpu/CMakeLists.txt)
@@ -12,10 +12,10 @@
 //                every maker removed, every want dropped, and each is found.
 //   THE RECORDER the full frame passes; frames with passes missing (4000 random subsets of the noted steps, against an independent model) give no order finding and exactly the reads the model says were
 //                made by nobody; an inversion, a second trigger, a step that is not a noted call, a composite before the trigger are each found; a finding is reported once; the census names a new set of passes once.
-//   GB-I3        the reflections' place: their wants are declared at the frame's start before the owners read them (lag 0) and are the rules' (ssr_rules.h: nothing while off, the Hi-Z, colour_post and
+//   the reflections' place: their wants are declared at the frame's start before the owners read them (lag 0) and are the rules' (ssr_rules.h: nothing while off, the Hi-Z, colour_post and
 //                the three planes at high and ultra); the pass timing labels of the SSR row and the light pass (own labels, the closing mark) exist in their files in the pass's order; the cost arms
 //                (off / high / ultra) are the setting's levels and name the labels a cost run sums; a frame of the off arm and one of the high arm have different census lines.
-//   RR-2         the guide pass's place: the anchor phase after the end of the scene and before the present, the pass after the trigger's publish of the planes, its debug view after it, their calls in
+//   the guide pass's place: the anchor phase after the end of the scene and before the present, the pass after the trigger's publish of the planes, its debug view after it, their calls in
 //                temporal.cpp in the table's order (the pass before the backend's Upscale call, the view after it), the temporal system's frame boundary between the G-buffer's read of its wants and the screen
 //                owner's (the want lags one frame), the pass's wants are the planes' consumer table's (gbuffer_rules.h kRayReconstruction), its labels exist, the guides are made by one step.
 //   THE SOURCES  given the src/gpu folder: every call of the table stands in scene.cpp (or ao.cpp for the AO's own steps) in the table's order, phase by phase; every noted step has its `order_.Note` line right after its
@@ -122,11 +122,11 @@ void CheckTableItself() {
     Check(names.insert(r.name).second, std::string("the name '") + r.name + "' is only used once");
     Check(calls.insert(std::string(r.file) + "|" + r.call).second, std::string("the call '") + r.call + "' is only listed once");
     Check((r.kind == Kind::kNoted || r.kind == Kind::kInner) == (r.phase == Phase::kTrigger || r.phase == Phase::kEndOfScene) || r.kind == Kind::kScanned, std::string(r.name) + ": only trigger and end-of-scene steps are noted");
-    // the inner steps are the AO's, in ao.cpp, and (RT-LIGHTS-D1) the ray traced visibility's inside the light pass, in local_lights.cpp
+    // the inner steps are the AO's, in ao.cpp, and the ray traced visibility's inside the light pass, in local_lights.cpp
     if (r.kind == Kind::kInner) Check((r.umbrella == Step::kAo && std::strcmp(r.file, "ao.cpp") == 0) || (r.step == Step::kRtLights && r.umbrella == Step::kLocalLights && std::strcmp(r.file, "local_lights.cpp") == 0),
                                       std::string(r.name) + ": the inner steps are the AO's, in ao.cpp (and the light pass's ray traced visibility, in local_lights.cpp)");
     if (r.kind == Kind::kNoted) Check(std::strcmp(r.file, "scene.cpp") == 0, std::string(r.name) + ": a noted call stands in scene.cpp");
-    // RR-2: the anchor's steps are the temporal system's, in temporal.cpp, and held by the source checks alone
+    // The anchor's steps are the temporal system's, in temporal.cpp, and held by the source checks alone
     if (r.phase == Phase::kAnchor) Check(std::strcmp(r.file, "temporal.cpp") == 0 && r.kind == Kind::kScanned, std::string(r.name) + ": an anchor step stands in temporal.cpp and is a scanned one");
   }
   Check(phase_count[size_t(Phase::kBegin)] == 10 && phase_count[size_t(Phase::kDraws)] == 3 && phase_count[size_t(Phase::kTrigger)] == 35 && phase_count[size_t(Phase::kEndOfScene)] == 3 &&
@@ -150,7 +150,7 @@ void CheckTableItself() {
   Check(fo::RowOf(Step::kColourPost).makes == (fo::data::kColourPost | fo::data::kHistory), "the capture makes colour_post and the history");
 }
 
-// What the design (LIGHT-UNIFY 5.3) and the code's comments say must come before what. A failure here means the table, or the order it records, changed.
+// Check producer and consumer order against the recorded frame sequence.
 void CheckPinnedOrder() {
   // the trigger
   const Step trigger[] = {Step::kGBufferPublish, Step::kCarSunMap, Step::kCarStructures, Step::kShadowReplay, Step::kLightMaps, Step::kGiField, Step::kAo, Step::kGiApply, Step::kLightsBefore, Step::kLocalLights, Step::kLightsAfter, Step::kShafts,
@@ -171,7 +171,7 @@ void CheckPinnedOrder() {
             Before(Step::kLightComposite, Step::kLightsBefore),
         "the composite consumes this frame's irradiance and field before the screen-bounce capture");
   Check(Before(Step::kAoApply, Step::kLocalLights), "the deferred lights are added AFTER the apply (nothing darkens them)");
-  // GI-BOUNCE-SS: the bounce light takes the lights' share from the LAST frame: the two captures stand at the sides of the light pass, after everything that adds to the colour before it, and the pair is read by the NEXT
+  // screen-space bounce light: the bounce light takes the lights' share from the LAST frame: the two captures stand at the sides of the light pass, after everything that adds to the colour before it, and the pair is read by the NEXT
   // frame's colour chain (a read of the last frame: no order inside this one)
   Check(Before(Step::kColourPre, Step::kLightsBefore) && Before(Step::kAoApply, Step::kLightsBefore) && Before(Step::kGiApply, Step::kLightsBefore) && Before(Step::kLightsBefore, Step::kLocalLights) &&
             Before(Step::kLocalLights, Step::kLightsAfter) && Before(Step::kRtLights, Step::kLightsAfter) && Before(Step::kLightsAfter, Step::kShafts) && Before(Step::kLightsAfter, Step::kColourPost),
@@ -183,7 +183,7 @@ void CheckPinnedOrder() {
   Check(fo::RowOf(Step::kLightsBefore).kind == Kind::kNoted && fo::RowOf(Step::kLightsAfter).kind == Kind::kNoted && fo::RowOf(Step::kLightsBefore).wants_screen == 0 && fo::RowOf(Step::kLightsAfter).wants_screen == 0 &&
             !fo::RowOf(Step::kLightsBefore).wants_lights,
         "the captures are noted calls that want no screen product (they read the main colour, which is always there)");
-  // the probe field (CITY-RT M3 G4): published before the AO plans, applied after the AO's apply and before the lamps' light, and everything that adds to the colour stays before the capture
+  // the probe field: published before the AO plans, applied after the AO's apply and before the lamps' light, and everything that adds to the colour stays before the capture
   Check(Before(Step::kGiField, Step::kAo) && Before(Step::kCarStructures, Step::kGiField), "the probe field's frame is made after the city's structures and BEFORE the AO plans (the AO asks the field's share)");
   Check(Before(Step::kAoApply, Step::kGiApply) && Before(Step::kScreenPublish, Step::kGiApply) && Before(Step::kGiField, Step::kGiApply) && Before(Step::kGBufferPublish, Step::kGiApply),
         "the field's apply comes after the occlusion's apply, the screen publish (lin_depth), the field's frame and the G-buffer's planes");
@@ -216,7 +216,7 @@ void CheckPinnedOrder() {
         "the probe field starts its frame, then its apply declares (it reads whether the field runs), both before the G-buffer and the screen owner read (and before the AO asks the plan)");
   Check(Before(Step::kBeginLocalLights, Step::kBeginSsr) && Before(Step::kBeginSsr, Step::kBeginGBuffer) && Before(Step::kBeginSsr, Step::kBeginScreen) && Before(Step::kBeginSsr, Step::kBeginAo),
         "GB-I3: the reflections declare right after the light pass and before the G-buffer and the screen owner read (and before the AO asks the plan)");
-  // the reflections' place at the trigger (GB-I3): the last pass that adds to the colour, right after the capture it reads
+  // the reflections' place at the trigger: the last pass that adds to the colour, right after the capture it reads
   {
     const size_t capture = PosOf(Step::kColourPost);
     const size_t ssr = PosOf(Step::kSsr);
@@ -234,7 +234,7 @@ void CheckPinnedOrder() {
     Check(car_after_ssr, "the car history is kept after SSR and the dependency says why it does not see SSR (vehicle pixels only)");
   }
   Check(Before(Step::kBeginLights, Step::kDrawSidecar), "the frame's lights are made before the draws");
-  // RR-2: the guide pass uses the planes declared before the G-buffer's frame boundary.
+  // The guide pass uses the planes declared before the G-buffer's frame boundary.
   Check(Before(Step::kBeginTemporal, Step::kBeginScreen) && Before(Step::kBeginAo, Step::kBeginGBuffer), "RR-2: the G-buffer samples AO and the temporal system after they publish their wants");
   Check(Before(Step::kAtmosphereComposite, Step::kRrGuides) && Before(Step::kGBufferPublish, Step::kRrGuides) && Before(Step::kRrGuides, Step::kPresentWorld) &&
             fo::RowOf(Step::kRrGuides).phase == Phase::kAnchor && PosOf(Step::kUpscale) == PosOf(Step::kRrGuides) + 1 && PosOf(Step::kRrGuidesView) == PosOf(Step::kUpscale) + 1 &&
@@ -273,7 +273,7 @@ void CheckWants() {
     Check(gi.wants_screen == fo::data::kLinDepth && !gi.wants_lights, "the field's apply wants lin_depth and not the light manager");
     Check(fo::rules::WantLag(Step::kBeginGiApply, fo::want::kPlanes) == 0 && fo::rules::WantLag(Step::kBeginGiApply, fo::want::kScreen) == 0, "the field's apply's wants are read in the frame they are made (lag 0)");
   }
-  // GB-I3: the reflections' row is the rules' wants at high and ultra, and the rules ask for nothing at off
+  // The reflection row requests the products required at High and Ultra. Off requests nothing.
   Check(ssr.wants_screen == mcla::gpu::ssr::kWantedProducts && ssr.wants_screen == mcla::gpu::ssr::WantedProducts(mcla::gpu::ssr::Level::kHigh) && ssr.wants_screen == mcla::gpu::ssr::WantedProducts(mcla::gpu::ssr::Level::kUltra),
         "the reflections' row wants the products ssr_rules.h asks for at high and at ultra");
   Check(ssr.wants_planes == mcla::gpu::ssr::WantedPlanes(mcla::gpu::ssr::Level::kHigh) && ssr.wants_planes == mcla::gpu::ssr::WantedPlanes(mcla::gpu::ssr::Level::kUltra),
@@ -311,7 +311,7 @@ void CheckWants() {
   Check(fo::rules::WantLag(Step::kBeginSsr, kPlanes) == 0 && fo::rules::WantLag(Step::kBeginSsr, kScreen) == 0,
         "GB-I3: the reflections' wants are read in the frame they are made (lag 0: the planes, the Hi-Z and the capture are there in the frame the setting changes; it was 1 while the call stood after the owners')");
   Check(fo::rules::WantLag(Step::kBeginAo, kPlanes) == 0 && fo::rules::WantLag(Step::kBeginAo, kScreen) == 1, "the AO declares its planes for the current frame");
-  // RR-2: the guide pass requests planes before the G-buffer plans the frame.
+  // The guide pass requests planes before the G-buffer plans the frame.
   Check(fo::RowOf(Step::kRrGuides).wants_planes == gb::ConsumerPlanes(gb::Consumer::kRayReconstruction) && gb::ConsumerPlanes(gb::Consumer::kRayReconstruction) == gb::kAllPlanes &&
             fo::RowOf(Step::kRrGuides).wants_screen == 0 && !fo::RowOf(Step::kRrGuides).wants_lights,
         "RR-2: the guide pass wants the three planes (gbuffer_rules.h kRayReconstruction) and no screen product");
@@ -521,7 +521,7 @@ void CheckRecorder() {
     Check(rec.finding_count() == 0, "the shafts alone can composite at the colour copy");
     rec.End(4);
   }
-  // GB-I3: the arms of the cost run in the census: the off arm's frame has no capture and no reflections, the high arm's has both after the light pass
+  // Off requests neither reflection nor colour capture. High requests both after the light pass.
   {
     fo::Recorder rec(true);
     for (Step s : {Step::kGBufferPublish, Step::kAo, Step::kLocalLights, Step::kCarHistory}) rec.Note(s);
@@ -747,7 +747,7 @@ void CheckSources(const std::string& gpu) {
           "RR-2: temporal.cpp's RecordUpscale calls the guide pass before the backend's Upscale and the debug view after it");
     Check(Has(temporal, "rr_pass_->BeginFrame(rr_guides::PassWanted(rr_plan_, RrGuides::ViewSetting(), effective_ != Upscaler::kOff));") && Has(text_of("scene.cpp"), "temporal_->BeginFrame(slot, list)"),
           "RR-2: the frame boundary tells the guide pass whether it is wanted, from the plan, the view setting and whether an upscaler runs");
-    // RR-3: the hand-over and the choice. The guide pass's images go to NoteRrGuides inside RecordRrGuides; the dispatch is chosen after the pass and before the backend is called; the census notes it
+    // The hand-over and the choice. The guide pass's images go to NoteRrGuides inside RecordRrGuides; the dispatch is chosen after the pass and before the backend is called; the census notes it
     // after; the Ray Reconstruction context follows the Super Resolution request at the frame boundary, and the current slot's request is never Ray Reconstruction's.
     {
       const size_t choose = At(temporal, "ChooseRrDispatch();", record);
@@ -818,7 +818,7 @@ void CheckSources(const std::string& gpu) {
     if (r.label[0] == '\0') continue;
     Check(r.label_file[0] != '\0' && Has(text_of(r.label_file), std::string("\"") + r.label + "\""), std::string(r.name) + ": the PassTiming label \"" + r.label + "\" is in " + r.label_file);
   }
-  // GB-I3: the other marks of a pass and its closing mark exist in the file, after the pass's first label, in the table's order; the closing mark is the last
+  // The other marks of a pass and its closing mark exist in the file, after the pass's first label, in the table's order; the closing mark is the last
   for (const Row& r : Rows()) {
     if (r.more_labels[0] == nullptr && r.closing_label[0] == '\0') continue;
     const std::string& text = text_of(r.label_file);

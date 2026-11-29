@@ -1,4 +1,4 @@
-// Check of the chrome's city stage (car_chrome_city.h, CITY-RT M2 R3a). A program of its own: it needs no renderer, no ReXGlue, no compiler and no game files, and exits 0 when every check holds.
+// Check of the chrome's city stage (car_chrome_city.h). A program of its own: it needs no renderer, no ReXGlue, no compiler and no game files, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_car_chrome_city_test     (src/shaderpack/CMakeLists.txt)
 //   <build dir>/src/shaderpack/larecomp_car_chrome_city_test [<folder of translated HLSL> [<folder for the result>]]

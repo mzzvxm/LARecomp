@@ -9,13 +9,13 @@
 // Windows shows SDR on an HDR desktop, placed at paper white in nits, rolled
 // off towards the peak, and written as PQ. The game's own display gamma table
 // is applied first, as in SDR, so DISPLAY GAMMA means the same. The picture is
-// the SDR one placed at paper white: stage 2 (frame_layers.h) keeps the UI as a layer of its own and
-// stage 3 (hdr_tonemap.h) puts the scene's lights above paper white (HDR-PLAN.md).
+// the SDR image placed at paper white. Frame layering (frame_layers.h) keeps the UI separate, and
+// tone mapping (hdr_tonemap.h) puts the scene's lights above paper white.
 //
 // The setting (mcla_gpu_hdr: off / auto / on) is live: the renderer asks at the end of every guest
 // frame (SwitchWanted) and, when the output the setting and the display ask for is not the one the
 // swap chain has, makes the swap chain again in the other format at that frame boundary
-// (Renderer::SwitchHdr; HDR-PLAN.md). auto follows Windows' HDR switch for the display the window is
+// (Renderer::SwitchHdr). auto follows Windows' HDR switch for the display the window is
 // on, also while the game runs and when the window moves to another display; on tries even when
 // Windows says it is off. If the swap chain cannot be made HDR10 (no HDR10 colour space on the
 // output, or a Vulkan surface without HDR10_ST2084) the SDR one stays, with one log line saying why,

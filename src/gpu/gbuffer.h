@@ -1,15 +1,15 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the G-buffer's core: the sidecar images, the frame window, the attach decisions' counts, the debug views (GB-A)
+// MCLA GPU renderer -- the G-buffer's core: the sidecar images, the frame window, the attach decisions' counts, the debug views
 // ===========================================================================
-// perf/GBUFFER-SURVEY.md, the hybrid path: the main view's lit draws also write a thin G-buffer into sidecar render targets, in the same draw as the
+// the hybrid path: the main view's lit draws also write a thin G-buffer into sidecar render targets, in the same draw as the
 // game's colour. This class owns the sidecar IMAGES and decides nothing about a draw by itself: the Scene asks gbuffer_rules.h for each prepared draw
 // (Scene::GBufferKey -> gbuffer::Decide), widens the pipeline's colour targets by the planes for the draws that carry them, and calls the hooks below.
 //
 // THE PLANES (gbuffer_types.h): RT1 the octahedral world normal (R16G16_UNORM), RT2 the albedo and the lit weight (R8G8B8A8_UNORM), RT3 the smoothness and the
-// class (R8G8_UNORM). The pixel stage of the pack declares as many outputs as gbuffer::kStagePlanes says (all three: the families' transforms, GB-C and GB-D, write RT1,
-// GB-W1's RT2 and GB-W2's RT3); the images, the framebuffers, the clears, the key's slots and the debug views handle all three the same way, so the day a family
-// writes RT3 it is a change of that one constant and of the stage. A frame carries ALL the stage's planes on every draw that carries the sidecar, and publishes as
+// class (R8G8_UNORM). The pixel stage declares the outputs selected by gbuffer::kStagePlanes. Shader family variants write RT1,
+// RT2 and RT3 when all three planes are enabled.
+// A sidecar draw binds every plane declared by its stage. The frame publishes as
 // valid the ones the setting and the consumers asked for.
 //
 // THE SIDECAR. Host images (HostPasses::EnsureImage) at the size and sample count of the main view's colour target (render scale and the host's MSAA level
@@ -25,23 +25,23 @@
 // wrote there: the one inexactness, which the "missing pixels" view (mcla_gpu_gbuffer_view 7) shows for the shaders that have no variant (their draws are counted by
 // identity in the log either way).
 //
-// CHECK (not run): the clear and mask blend states on Vulkan (auto = all there) and on D3D12 with Plume's fix; the cutscene gate (no hook calls NoteCutsceneCamera yet); the rear view mirror's window; the memory cap.
+//
 //
 // THE FRAME (gbuffer_rules.h Window):
 //   - the guest's clear of the main colour is mirrored: the planes are cleared to 0 ("no data") with the same rectangle, at the target's scale. A day frame has two (the
 //     guest clears again after the sun shadow collector, which draws into the same target), both mirrored; the collector's shaders have no variant, so with the
-//     non writers carried they clear and then the guest's clear clears again. A main view colour draw that comes before any clear (CHECK: none known) clears the whole
+//     non-writers attached, they clear before the guest's clear. A main-view colour draw before any clear clears the whole
 //     sidecar first.
 //   - the mid-scene depth copy of the main depth (the AO's trigger) closes the window: later draws of the main view carry no sidecar, the images go to SHADER_READ and the
 //     frame is published (frame()), where a consumer reads it. The debug view is drawn there.
 //   - the 4x views behind the pause menu and the map, a cutscene's frames, and every other target (the cascades, the reflection views, the UI) never carry it.
 //
 // WHO ASKS. The setting mcla_gpu_gbuffer is the debug switch (off | normals | full); `auto`, the default, is what the effects that are on ask for through Want(): the
-// sidecar is made only while a consumer wants a plane (the ambient occlusion, GB-E, will), so with none no image exists and no draw changes. Wants are read at each frame
+// sidecar is made only while a consumer wants a plane (the ambient occlusion, will), so with none no image exists and no draw changes. Wants are read at each frame
 // boundary (live; one frame late the first time).
 //
 // The debug views (mcla_gpu_gbuffer_view 0..9, hlsl/gbuffer_view_ps.hlsl): the normal, the albedo, the smoothness, the class (a colour per family once RT3 is written),
-// the coverage, the lit weight, "missing" (the pixels where the depth holds geometry and the planes hold no data), and, since PBR-2, the metals (8) and the roughness (9).
+// the coverage, the lit weight, "missing" (the pixels where the depth holds geometry and the planes hold no data), and, the metals (8) and the roughness (9).
 //
 // Logs (info, "[gbuffer]"): the first frame with the sidecar and every time it is made again (size, samples, planes, bytes), the policy (what the non writers do), the window's
 // clears (the first few frames: how many, how many partial: survey C6), and a line every 600 frames with the draws by outcome and the pixel shaders that wrote it or that

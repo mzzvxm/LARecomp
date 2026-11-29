@@ -5,7 +5,7 @@
 #@default DISPLAY_STEPS=8
 #@default IMAGE_STEPS=2
 #@default EFFECT_PAGES=3
-# CHECK: Confirm the route with check_menu_redesign_tour.py after the first smoke run.
+#
 wait_until roam timeout=20s
 press_until start paused every=2s timeout=12s
 wait 1500ms

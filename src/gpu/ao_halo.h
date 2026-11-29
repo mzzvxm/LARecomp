@@ -10,7 +10,7 @@
 // the check runs over synthetic scenes. The shader repeats the rules and the constants (marked
 // "ao_halo.h" in its comments: change them here first) and the check compares them.
 //
-// What the owner and Mz saw (2026-11-13, chase camera, dusk): with the occlusion on, the road beside and
+// Observed with chase camera, dusk: with the occlusion on, the road beside and
 // behind a car is darker than the car's footprint, a halo. Two things in the first version, both
 // measured with the twin on a car-sized box on a road seen from 7 m behind and 2 m up, 3 slices and
 // 3 steps, the look "default" (radius 3 m, power 3.6), 64 frames averaged (the occlusion's own

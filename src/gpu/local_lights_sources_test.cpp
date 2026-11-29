@@ -1,4 +1,4 @@
-// Check of what feeds the deferred local light pass besides the frame's own lights (local_lights_sources.h; perf/LIGHT-UNIFY.md 11.2, package GB-H3): the tier and the budget table, the police
+// Check of what feeds the deferred local light pass besides the frame's own lights (local_lights_sources.h): the tier and the budget table, the police
 // light bars (the game's own flash, the colours, the kind 8 that is not a siren), the cars' rear lamps (brake and tail as one light, each turn side, reverse), the head lamps of the cars the
 // forward stage does not light (the rig's beam, smaller; covered by a frame light or not), the mods' lamps the game's grid is not lighting (the three lamp A/B modes), the selection (the classes'
 // caps, the priority, the pass's 32), the picker's score, and the pixel term of such a light (held to the one laws). THE NIGHT PROBE'S RECORDED POINTS (the player, a racer with its lights on and

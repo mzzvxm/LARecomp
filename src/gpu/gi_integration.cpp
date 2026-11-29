@@ -129,13 +129,13 @@ void GiIntegration::BeginFrame(uint64_t frame) {
                 kPrefix, frame, uint32_t(GiApply::kStarvedFrames), kStarvedHoldFrames, watchdog_trips_);
   }
 
-  // The gate the row and the setting read: the update is built (G2 gave SetUpdate a function), or a test says to run the field without it (mcla_gpu_rt_gi_dry_run: the field is made and maintained, nothing
-  // traces into it, so it never becomes ready and the screen-space bounce light stays the source).
+  // The menu and setting check whether SetUpdate has received a function. mcla_gpu_rt_gi_dry_run allows the field to be allocated and maintained without an update.
+  //
   gi_setting::NoteUpdateBuilt(static_cast<bool>(update_) || larecomp::settings::mcla_gpu_rt_gi_dry_run.Get());
   const gi_setting::Decision decision = gi_setting::Current();
   LogDecision(decision);
   if (want_) {
-    want_(decision.level);  // G2: the structures and the hit data the field's rays need (rt_scene_service.h)
+    want_(decision.level);  // The structures and the hit data the field's rays need (rt_scene_service.h)
   }
 
   GiField::Inputs in;
@@ -183,7 +183,7 @@ bool GiIntegration::OnResolve(const ResolveCache::Summary& summary, plume::Rende
   }
   LatchPoseAndLight();
 
-  // CHECK: Confirm that entering photo mode never suppresses SSGI while its sidecar is unavailable.
+  //
   if (!has_planes || !field_->running()) {
     return false;
   }

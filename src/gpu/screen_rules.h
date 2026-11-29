@@ -17,8 +17,8 @@ namespace mcla::gpu::screen {
 
 // --- what the owner makes itself ----------------------------------------------------------------------------------------------------------
 
-// The products ScreenShared makes itself: the Hi-Z (SS-0), colour_post and its history (SS-1). The others are the AO's passes, adopted: the depth chain, the normal and the full size depth
-// are published when the AO's frame has them, colour_pre's images belong to the owner and its pass is recorded for it by the AO (ScreenShared::CapturePre); SS-2 moves the passes.
+// The products ScreenShared makes itself: the Hi-Z, colour_post and its history. The others are the AO's passes, adopted: the depth chain, the normal and the full size depth
+// are published when the AO frame has them. The AO records the owner's colour_pre capture through ScreenShared::CapturePre.
 inline constexpr uint32_t kMadeHere = (1u << kHizMin) | (1u << kColourPost) | (1u << kHistory);
 
 // The consumers whose own passes make lin_depth, normal and colour_pre today (ao.cpp): a frame that runs for them runs the depth chain anyway.
@@ -107,7 +107,7 @@ inline constexpr uint32_t kColourPostHalfAboveLines = 1080;
 constexpr uint32_t ColourPostEdge(uint32_t render_edge, bool half) { return half ? (render_edge + 1) / 2 : render_edge; }
 constexpr bool ColourPostIsHalf(uint32_t render_height) { return render_height > kColourPostHalfAboveLines; }
 
-// The mip chain a rough reflection reads (GB-I's: levels above 0 are made only while the reflections consumer wants colour_post): up to this many halvings, while the smaller side has one left.
+// For rough reflections, build levels above zero only on demand. These are halved up to this limit and while the smaller dimension is greater than one.
 inline constexpr uint32_t kColourPostMipHalvings = 4;
 constexpr uint32_t ColourPostLevelCount(uint32_t width, uint32_t height, bool mips) {
   if (!mips) {
@@ -129,7 +129,7 @@ constexpr uint64_t ColourPostBytes(uint32_t width, uint32_t height, uint32_t lev
   }
   return total;
 }
-// Whether the colour_post chain is made with its mips: while the reflections consumer wants colour_post, or the ray traced reflections of the car paint (CITY-RT M2: a hit on the city is read at the mip of
+// Whether the colour_post chain is made with its mips: while the reflections consumer wants colour_post, or the ray traced reflections of the car paint (a hit on the city is read at the mip of
 // its footprint) do (nothing else reads a level above 0), or the debug view shows a level above 0.
 constexpr bool ColourPostWithMips(const Wants& wants, View view, uint32_t view_level) {
   return (wants.Of(Consumer::kReflections) & (1u << kColourPost)) != 0 || (wants.Of(Consumer::kCarRtRefl) & (1u << kColourPost)) != 0 || (view == View::kColourPost && view_level > 0);
@@ -197,7 +197,7 @@ struct FrameInputs {
   uint32_t colour_post[kColourPostMaxLevels] = {kNoSlot, kNoSlot, kNoSlot, kNoSlot, kNoSlot, kNoSlot, kNoSlot, kNoSlot};
   uint32_t colour_post_size[2] = {0, 0};    // level 0's size (not in the frozen frame: the image's own width and height say it; the generation counts on it)
   uint32_t history_colour = kNoSlot;        // the last frame's colour_post level 0, only when it is usable (HistoryUsable)
-  uint32_t history_depth = kNoSlot;         // the last frame's lin_depth level 0: SS-2
+  uint32_t history_depth = kNoSlot;         // the last frame's lin_depth level 0:
   uint64_t colour_generation = 0;           // ScreenShared's: bumped when the colour_post / history images are made again
   ScreenCamera camera;
 };

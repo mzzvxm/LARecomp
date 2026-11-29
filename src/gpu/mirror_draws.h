@@ -3,20 +3,20 @@
 // MCLA GPU renderer -- the rear view mirror's draws as a class of their own
 // ===========================================================================
 // The HUD's rear view mirror (mc_engine/hooks/rear_view.cpp) is one more render phase of the frame: the game draws the city, and with CARS IN REAR VIEW the
-// racers, into a small rectangle of the MAIN scene target with another camera (perf/MIRRORS-SURVEY.md section 2). To the renderer those draws look like the
+// racers, into a small rectangle of the MAIN scene target with another camera. To the renderer those draws look like the
 // main view's: same colour and depth identities, same shaders. What tells them apart is their viewport, which is exactly the rectangle the settings put there
 // (rearview_position, rearview_shift_*, rearview_window_*): TickRearView publishes it here every frame the mirror is up, in guest pixels (1280x720 units), and
 // the Scene compares each prepared draw's host viewport with it.
 //
 // What the class is for:
-//   - COUNTING (always, once a rectangle is published): the interval line of the scene gets "mirror: N draws/frame", the number the cost chain
-//     (perf/scripts/chain-mirror-cost.ps1) reads to see what a cheaper mirror saves;
+//    - COUNTING (once a rectangle is published): the scene's interval log prints "mirror: N draws/frame".
+//
 //   - SKIPPING (mcla_gpu_mirror_class, a debug switch, off): a mirror draw does not feed the per-main-draw consumers (ambient occlusion, sun shafts,
 //     volumetric light, car reflections, the car dump and frame, the headlights, the local light shadows). They keep "the first or last main draw's camera
 //     constants" and a draw of a second camera would reach them as if it were the main view's. The draw itself is still recorded and drawn.
 //
-// CHECK: that the mirror's draws arrive with exactly this viewport (the game builds the camera's viewport from the same four numbers); a run with the mirror up says it: the
-// "mirror: N draws/frame" line of the log is above zero.
+// The "mirror: N draws/frame" log reports how many draws matched the viewport.
+//
 //
 // The rule is pure integer arithmetic on the numbers the renderer already has, so it has a test that needs no renderer (mirror_draws_test.cpp). Threading:
 // Publish and Withdraw on the guest thread (once a frame), Current on the render thread; one relaxed atomic.

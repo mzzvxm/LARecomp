@@ -164,7 +164,7 @@ void CheckTable() {
     Check(!c.boxed(), "AUTO on a 21:9 window has no bars");
     const Layout d = LayoutOf(Choice::kAuto, 3440, 1440);
     Check(!d.boxed(), "AUTO on a 3440x1440 window has no bars");
-    // A taller window: AUTO has no bars at any shape (the owner's decision of 2026-11-13).
+    // A taller window: AUTO fills the viewport without bars.
     for (const auto& size : {std::pair<uint32_t, uint32_t>{1920, 1200}, {1280, 800}, {1440, 1080}, {1280, 1024},
                              {1500, 1000}, {1080, 1920}, {900, 1600}}) {
       const Layout t = LayoutOf(Choice::kAuto, size.first, size.second);

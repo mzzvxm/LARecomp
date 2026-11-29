@@ -1,11 +1,11 @@
-// Check of the screen passes' side of the shared physically based model (pbr_screen_rules.h, hlsl/pbr_screen_common.hlsli, pbr_screen_shim.h, pbr_screen_switch.h; PBR level 1C, perf/PBR.md). A program of its own: it needs no
+// Tests for the shared lighting model in screen-space passes (pbr_screen_rules.h, hlsl/pbr_screen_common.hlsli and pbr_screen_switch.h). This standalone test needs no
 // renderer, no ReXGlue and no GPU, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_pbr_screen_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_pbr_screen_test [<src/gpu dir>]     (the folder defaults to the one this file is in)
 //
 // It checks:
-//   THE CONTRACT'S NAMES  the functions of hlsl/pbr_brdf.hlsli that the screen passes call are there with the signatures they call them by (PBR-1's header is compiled as C++ below: a change that breaks a call fails here).
+// Compiling hlsl/pbr_brdf.hlsli as C++ below checks that the function signatures match the screen passes' calls.
 //   THE DECODE            hlsl/pbr_screen_common.hlsli AND the contract compiled AS C++ (the shim of the HLSL vector types below, with pbr_screen_shim.h's operators) against the twin in pbr_screen_rules.h on random
 //                         pixels: every class, the metal flag, every smoothness, every angle.
 //   THE DEFINITIONS       a metal's weight is its albedo's split sum and tints; RT3's metal flag makes any class a metal; a dielectric's weight is grey; an emissive pixel reflects nothing; a pure metal takes no diffuse
@@ -279,7 +279,7 @@ void TestSwitch(const std::string& dir) {
   } else {
     Check(false, "pbr_screen_switch.h is readable");
   }
-  // PBR-1's setting is the one the accessor reads
+  // The accessor reads the same setting as the shared lighting model.
   std::string manifest;
   if (Slurp(dir + "/../settings/generated/manifest.json", &manifest)) {
     Check(Has(manifest, "\"mcla_gpu_pbr\""), "the setting mcla_gpu_pbr exists in the settings manifest (PBR-1's: the accessor reads it by name)");

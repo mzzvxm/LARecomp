@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- ray traced VISIBILITY of the top K lights: the rules (perf/RT-DIRECT-SURVEY.md sections 4 O1 + O2, 5 and 10 D1; RT-LIGHTS-D1 part 1)
+// Rules for tracing visibility of the top K local lights.
 // ===========================================================================
 // WHAT IT IS. The deferred light pass (local_lights.h) multiplies a light's term by the visibility the shadow atlas gives it (a raster replay of the main view's draws). This adds the second
 // provider the light frame's `ShadowKind::kRtMask` reserved a place for: ONE ray from every pixel to every light of the top K, against the top level (the city's structures and the cars), traced
@@ -90,7 +90,7 @@ constexpr uint32_t GroupBit(uint32_t channel) { return 1u << ImageOf(channel); }
 static_assert(kMaxLights == 9 && ImageOf(8) == 2 && ComponentOf(8) == 2 && ChannelOf(2, 2) == 8 && ImagesFor(1) == 1 && ImagesFor(3) == 1 && ImagesFor(4) == 2 && ImagesFor(9) == 3);
 
 // ---------------------------------------------------------------------------
-// the memory (RT-LIGHTS-D1 part 2, C15: part 1 held 118.7 MiB at a traced 1080 lines for K 3)
+// Memory use of the visibility pass
 // ---------------------------------------------------------------------------
 // WHAT PART 1 HELD (a traced texel, K 3 = one group): the signal RGBA16F 8, RtDenoise's four images RGBA16F 32, the guides: two R32F depths 8, the view normal RGBA16F 8, the hit and share RG16F 4 =
 // 60 bytes. WHAT THIS HOLDS: the signal RGBA8 4 (a light's visibility in 8 bits: 1 / 255 steps), RtDenoise's four images RGBA8 16 (rgb the accumulated visibility, a its history's length as
@@ -482,7 +482,7 @@ static_assert(kRowsAlloc >= kRowsBytes && kRowsBytes == 640);
 inline constexpr uint32_t kMaskFlagValid = 1u << 0;        // the images are this frame's: a light's channel is to be read
 inline constexpr uint32_t kMaskFlagRawView = 1u << 1;      // the debug view shows the raw images (mcla_gpu_rt_lights_view 2)
 inline constexpr uint32_t kMaskFlagView = 1u << 2;         // the light pass draws the visibility as a picture instead of the light (mcla_gpu_rt_lights_view 1 or 2)
-inline constexpr uint32_t kMaskFlagRrRaw = 1u << 3;        // RT-LIGHTS-D1 part 2: Ray Reconstruction takes the frame: the slots are the unfiltered signal's (the shader reads them as any other: the flag is for the census and the tests)
+inline constexpr uint32_t kMaskFlagRrRaw = 1u << 3;        // The slots hold unfiltered visibility. The census and tests read this flag.
 
 struct alignas(16) GpuRtMaskTable {
   uint32_t images, flags, width, height;     // the mask images' count, the flags, their size in texels (the MASK's: the traced size over `step`)

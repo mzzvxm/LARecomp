@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the per-pixel detail pass's maths (CITY-RT M3 package G5; src/gpu/gi_pixel_rules.h is the specification and THE TWIN of every function here).
+// Per-pixel detail pass math, shared with src/gpu/gi_pixel_rules.h.
 //
 // Included by hlsl/gi_pixel_trace_cs.hlsl (the ray and its radiance) and by hlsl/gi_apply_ps.hlsl (the mix of the denoised term with the field's). src/gpu/gi_pixel_test.cpp compiles THIS FILE as C++ (through
 // hlsl_cpp_shim.h) and compares each function with the twin on random inputs, and every #define with the header's number: that is why the text keeps to the subset both languages read: scalar and vector

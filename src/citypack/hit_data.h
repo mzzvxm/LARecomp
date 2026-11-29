@@ -34,7 +34,7 @@ struct HitDataRequest {
   // As HitBuildRequest::base: source_rpf, mods_rpf, out_dir (the CITY PACK's folder: the hit data goes there too), lzx, threads, worker_start (also the texture set's workers), force,
   // census_only (everything is read and counted, nothing is written), app_version. drop_mask and positions are ignored: the city pack's header decides.
   BuildRequest base;
-  // GB-F2 per-texture table files (hit_builder.h HitBuildRequest::texture_rows).
+  // Per-texture material tables (hit_builder.h HitBuildRequest::texture_rows).
   std::vector<std::filesystem::path> texture_rows;
   HitRules rules;
   // zstd level of the hit file's corner streams and the texture file's chains (city_zstd.h; 0 = stored as they are).

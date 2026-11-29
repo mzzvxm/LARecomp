@@ -1,9 +1,9 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- THE FRAME'S ORDER: one table of every pass that makes or reads the shared screen and light data (LIGHT-UNIFY U9, package LU-9)
+// MCLA GPU renderer -- THE FRAME'S ORDER: one table of every pass that makes or reads the shared screen and light data
 // ===========================================================================
-// perf/LIGHT-UNIFY.md section 5.3 asked for the trigger order "as a table in frame_order.h so a test can read it", replacing the comment block that stood in Scene::OnResolve. This is that
-// table (kRows below). It says, for each pass, in the order the renderer runs them:
+// kRows records the trigger order for source checks and describes each pass
+// in the order it runs:
 //   WHEN      the phase: the frame's start (the wants are declared and read), the draws, the trigger (the game's mid-scene depth copy, 078B0000: every effect that works from the finished
 //             opaque picture), the end-of-scene copy (the volumetric light's and the sun shafts' composites), the anchor (the game's motion blur draw: the upscaler and what feeds it), the present;
 //   WHAT      the call that runs it (the text as it stands in scene.cpp, or, for a step inside the AO's frame, in ao.cpp) and the PassTiming label of its GPU time;
@@ -14,30 +14,30 @@
 //             AFTER the capture (a reflection is not a reflection of a reflection) ...;
 //   WANTS     what the effect asks for while it is on: the G-buffer's planes, the shared screen products, the light manager; and the frame's start, where they are declared and read.
 //
-// THE FRAME, as scene.cpp runs it (LU-9 recorded the order the code had; GB-I3 moved one call: the reflections' wants are declared at the frame's start, lag 0, see kBeginSsr; the city ray tracing
-// integration (CITY-RT-INT) added the probe field's four steps, which CITY-RT M3 G4 wired into the frame before this table stood):
+// Frame order in scene.cpp. SSR declares its inputs at the start of the same frame (kBeginSsr).
+// The probe field's steps are included in this order.
 //   start      local lights declare | SSR declares | probe field starts its frame | probe field's apply declares | G-buffer reads its wants | screen products read theirs | AO declares |
 //              car reflection declares | light manager opens the frame's lights
 //   draws      the main view's draws write the sidecar (the G-buffer's window) | the lit draws' forward headlight (lights of this frame, the maps of the LAST frame)
 //   trigger    G-buffer publish | car sun map | car ray tracing structures | headlight shadow replay | light manager takes this frame's maps | PROBE FIELD'S FRAME (maintenance, update, weights:
 //              published BEFORE the AO plans, which asks whether the screen-space bounce light may be skipped) |
 //              THE AO'S FRAME: depth chain, normals, colour_pre capture, ray traced occlusion, visibility, contact march, APPLY, screen publish (lin_depth, normal, colour_pre, Hi-Z) |
-//              probe field's apply (additive, after the AO's apply) | colour before the light pass (GI-BOUNCE-SS) | deferred local lights (additive, after both) | colour after the light pass (GI-BOUNCE-SS: the pair
+//              probe field's apply (additive, after the AO's apply) | colour before the light pass | deferred local lights (additive, after both) | colour after the light pass (the pair
 //              is the NEXT frame's colour chain's history of the lights) | sun shafts | volumetric light (lamp cull, fused inject and integrate) | car ray tracing check |
 //              colour_post capture (after the apply and the lights) | SSR (additive, after the capture: the last pass that adds to the colour here but one) | car history + ray traced reflections (+ the
-//              player's windows' additive reflection of the city, CITY-RT M2 R3b: the very last add) | debug views
+//              player's windows' additive reflection of the city: the very last add) | debug views
 //   end of scene   the atmosphere composite (volume and shafts share a blend when both are ready)
-//   anchor     (RR-2) the game's post chain starts at its motion blur draw, where the temporal system runs the upscaler: the Ray Reconstruction guide pass makes the five guide images from the planes
+//   anchor the game's post chain starts at its motion blur draw, where the temporal system runs the upscaler: the Ray Reconstruction guide pass makes the five guide images from the planes
 //              (only while it is wanted), then the upscaler, then the guide debug view over its output
 //   present    world classification | screen products trade their capture with the history | light manager checks and uploads | the rig makes the next frame's lights
-// WHERE THE REFLECTIONS STAND (GB-I3): after the capture they read (a reflection is not a reflection of a reflection) and after the light pass (they show the lights), before the car history (which holds
+// WHERE THE REFLECTIONS STAND: after the capture they read (a reflection is not a reflection of a reflection) and after the light pass (they show the lights), before the car history (which holds
 // a vehicle's pixels only; SSR adds nothing to a vehicle's pixel) and the debug views. Their wants of the planes and the screen products are declared first thing in the frame (lag 0). Their GPU time is
 // the labels of the SSR row ('ssr trace', 'ssr temporal', 'ssr apply', closed by 'after ssr') and, while they are the products' only consumer, the owner's 'screen hiz' and 'screen colour post'
 // (namespace cost below: the arms a cost run sets, and which labels are the effect's own).
-// Where it differs from LIGHT-UNIFY 5.3's picture: the AO's frame still CALLS the screen owner for the depth chain, the normals and the colour chain (SS-2 moved the passes and their images into the owner,
+// The AO's frame calls ScreenShared for the depth chain, normals and colour chain,
 // ScreenShared::RecordDepth / RecordNormals / RecordColourPre, screen_extract.cpp; the AO decides the frame's sizes and which frame runs, so the owner records them from inside its frame, at the
-// places the AO recorded them from; mcla_gpu_screen_extract false is the old recording by the AO into the same images); the screen frame, the Hi-Z
-// included, is published at the END of the AO's frame, after its apply, from ScreenShared::Publish (SS-3: while the Hi-Z is wanted, the depth step's draws also write its first levels and the owner records
+// same points. With mcla_gpu_screen_extract false, AO records them into the same images. The screen frame, with Hi-Z
+// included, is published at the END of the AO's frame, after its apply, from ScreenShared::Publish (while the Hi-Z is wanted, the depth step's draws also write its first levels and the owner records
 // the rest right behind them, so the Hi-Z images are made at the depth step and only published here; mcla_gpu_screen_hiz_fused false records the Hi-Z's own passes here); the sun shafts and the volume's inject / integrate record BEFORE the capture and SSR (the
 // design listed them after SSR; they add nothing to the colour at the trigger, their composites are at the end-of-scene copy, so the order between them is free of data and the table keeps the code's).
 //
@@ -49,9 +49,9 @@
 //      want), holds scene.cpp, ao.cpp and the consumers' sources to the table (the calls stand in the table's order, each noted pass has its Note line, the labels exist, the Want calls exist), runs the
 //      recorder over the full frame, over frames with passes missing and over frames with every kind of mistake, and moves every pass of the table before what it depends on to check the table says so.
 //
-// RR-2 added the anchor phase and its two steps (the guide pass and its debug view, both in temporal.cpp: TemporalSystem::RecordUpscale calls them) and the temporal system's frame boundary at the
+// At the anchor, TemporalSystem::RecordUpscale records the guide pass and its debug view. Its frame boundary is at the
 // frame's start, where the guide pass declares its wants of the planes (kBeginTemporal, before the G-buffer reads them). They are kScanned rows: only the
-// source checks hold them (the Scene's recorder notes the trigger and the end of the scene). RR-3 added the upscale itself as a row between the guide pass and its view (kUpscale: it reads
+// source checks track them through Scene's trigger and end-of-scene recorder. Upscaling runs between the guide pass and its debug view (kUpscale reads
 // data::kRrGuides where they are there; Ray Reconstruction's dispatch or Super Resolution's, TemporalSystem::ChooseRrDispatch).
 //
 // HOW TO ADD A PASS: add its Step in the place it must run, its Row (reads, makes, deps, wants), the `order_.Note` line after its call in scene.cpp, and, if it makes something new, a data:: bit. The test
@@ -93,9 +93,9 @@ inline constexpr uint32_t kCarStructures = 1u << 10; // the car ray tracing stru
 inline constexpr uint32_t kLights = 1u << 11;        // the frame's lights: the light manager's LightFrame and the rig's set (light_manager.h, headlight_rig.h)
 inline constexpr uint32_t kShadowAtlas = 1u << 12;   // the shadow replay's maps recorded THIS frame in the atlas (local_shadow.h, shadow_atlas.h)
 inline constexpr uint32_t kLightMaps = 1u << 13;     // the light manager's frame holds this frame's maps (its shadow views)
-inline constexpr uint32_t kAoDepth = 1u << 14;       // the depth chain's images of the AO's frame (made by the screen owner for it since SS-2: what lin_depth publishes)
-inline constexpr uint32_t kAoNormal = 1u << 15;      // the normal image of the AO's frame (the owner's since SS-2)
-inline constexpr uint32_t kColourChain = 1u << 16;   // the bounce light's colour chain (what colour_pre publishes; the owner's since SS-2)
+inline constexpr uint32_t kAoDepth = 1u << 14;       // the depth chain's images of the AO's frame (made by the screen owner for it : what lin_depth publishes)
+inline constexpr uint32_t kAoNormal = 1u << 15;      // the normal image of the AO's frame
+inline constexpr uint32_t kColourChain = 1u << 16;   // the bounce light's colour chain (what colour_pre publishes; the owner's)
 inline constexpr uint32_t kRtOcclusion = 1u << 17;   // the car ray traced occlusion / sun term image (car_rt_ao.h)
 inline constexpr uint32_t kAoTerm = 1u << 18;        // the occlusion's / the bounce light's accumulated result, read by the apply
 inline constexpr uint32_t kContactTerm = 1u << 19;   // the contact shadows' visibility, read by the apply
@@ -104,12 +104,12 @@ inline constexpr uint32_t kShafts = 1u << 21;        // the sun shafts' light im
 inline constexpr uint32_t kCarHistory = 1u << 22;    // the car self-reflection's history image and the ray traced reflection of its texels: read by the NEXT frame's car paint draws
 inline constexpr uint32_t kProbeField = 1u << 23;    // the probe field's published frame (gi_field.h RecordFinish): the apply reads it, and the AO asks it whether the screen-space bounce light may be skipped
 inline constexpr uint32_t kRrGuides = 1u << 24;      // DLSS Ray Reconstruction's five guide images at the render size, made at the anchor by the guide pass (rr_guides.h), only while it is wanted
-inline constexpr uint32_t kRrHitSsr = 1u << 25;      // RR-4a: the screen-space reflections' hit distance image (R16_FLOAT, the picture's size), written at the trigger in a frame DLSS Ray Reconstruction takes (raw mode), read by the guide pass
-inline constexpr uint32_t kRrHitCar = 1u << 26;      // RR-4b: the cars' ray traced reflections' hit distance image (R16_FLOAT, the picture's size), written with the ray traced pass in a frame DLSS Ray Reconstruction takes, read by the guide pass
-inline constexpr uint32_t kRrHitGi = 1u << 27;       // CITY-RT G6: the bounce light's per-pixel pass's hit distance image (RG16F at the pass's own size), written at the trigger in a frame DLSS Ray Reconstruction takes (raw mode), read by the guide pass as the last choice
-inline constexpr uint32_t kLightsBefore = 1u << 28;  // GI-BOUNCE-SS: the main colour before the deferred light pass (after the occlusion's apply and the probe field's apply), averaged over its host samples at the AO's traced size
-inline constexpr uint32_t kLightHistory = 1u << 29;  // GI-BOUNCE-SS: the pair (the colour before and after the light pass) a frame leaves for the NEXT frame's colour chain: their difference is the light the pass added, reprojected into that frame
-inline constexpr uint32_t kMirrorView = 1u << 30;    // MIRROR-VIEW MV1: the rear view mirror's picture (mirror_view.h): the phase's draws drawn into the view's image, the colour averaged into the picture the HUD stamp reads
+inline constexpr uint32_t kRrHitSsr = 1u << 25;      // The screen-space reflections' hit distance image (R16_FLOAT, the picture's size), written at the trigger in a frame DLSS Ray Reconstruction takes (raw mode), read by the guide pass
+inline constexpr uint32_t kRrHitCar = 1u << 26;      // The cars' ray traced reflections' hit distance image (R16_FLOAT, the picture's size), written with the ray traced pass in a frame DLSS Ray Reconstruction takes, read by the guide pass
+inline constexpr uint32_t kRrHitGi = 1u << 27;       // the bounce light's per-pixel pass's hit distance image (RG16F at the pass's own size), written at the trigger in a frame DLSS Ray Reconstruction takes (raw mode), read by the guide pass as the last choice
+inline constexpr uint32_t kLightsBefore = 1u << 28;  // screen-space bounce light: the main colour before the deferred light pass (after the occlusion's apply and the probe field's apply), averaged over its host samples at the AO's traced size
+inline constexpr uint32_t kLightHistory = 1u << 29;  // screen-space bounce light: the pair (the colour before and after the light pass) a frame leaves for the NEXT frame's colour chain: their difference is the light the pass added, reprojected into that frame
+inline constexpr uint32_t kMirrorView = 1u << 30;    // the rear view mirror's picture (mirror_view.h): the phase's draws drawn into the view's image, the colour averaged into the picture the HUD stamp reads
 inline constexpr uint32_t kRtAoSignal = 1u << 31;  // the trace's open share and guides, read by the filter and compose
 inline constexpr uint32_t kAll = 0xFFFFFFFFu;
 // The next consumer of the table widens the data bits and Row::reads/makes to uint64_t.
@@ -223,7 +223,7 @@ enum class Step : uint8_t {
   kLightComposite,
   kLightsBefore,
   kLocalLights,
-  kRtLights,    // inside the light pass: the ray traced visibility of the top K lights, traced and filtered before the pass's draws (RT-LIGHTS-D1)
+  kRtLights,    // inside the light pass: the ray traced visibility of the top K lights, traced and filtered before the pass's draws
   kLightsAfter,
   kShafts,
   kVolume,
@@ -572,10 +572,10 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
 constexpr const Row& RowOf(Step step) { return kRows[size_t(step)]; }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
-// THE COST ARMS of the reflections (GB-I3): what a cost run sets and where its GPU time is
+// SSR pass timing labels and settings.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
-// A cost run (the chains' arms: perf/scripts chain-gb-phase2b.ps1 'ssr-high', 'ssr-ultra', the frame's baseline) sets mcla_gpu_ssr to one of the words below and reads the GPU time of the labels. `auto` (the
-// default) is the GPU class's cell, off everywhere until the owner has seen the pictures, so it is no arm: a run names the level. What each arm must show, in the pass timing and in the order census:
+// For GPU timing, compare the SSR pass labels at the same view and render size.
+//
 //   off     none of the SSR labels, no capture (no 'screen colour post', no 'screen hiz': nothing else asks for them at the defaults), no G-buffer planes (the sidecar needs a consumer), no held images:
 //           the effect costs nothing, which is what the defaults' cost runs (P9) check
 //   high    the SSR row's labels (its own time: 'ssr trace' + 'ssr rt' (only where the ray traced fallback follows) + 'ssr temporal' + 'ssr denoise' (only where RtDenoise follows it) + 'ssr apply'), plus the products that exist only for it: 'screen hiz' and 'screen colour post', plus the sidecar's cost in the

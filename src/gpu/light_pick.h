@@ -1,11 +1,11 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the one picker of the lights: which lights count, in what order, with what weight (perf/LIGHT-UNIFY.md section 3.3 and step U3, package LU-3)
+// MCLA GPU renderer -- the one picker of the lights: which lights count, in what order, with what weight
 // ===========================================================================
 // WHAT IT IS. Two places pick lights for the picture today and a third and fourth are on their branches: the headlight rig's Tracker (four lights for the lit shaders), local_shadow_rules.h's
-// ViewPicker (the cars that get shadow views), the volume's LampPicker (volumetrics_lamps.h) and the lamp shadows' Picker (feat/lamp-shadows). They rank by the same idea (a light is worth
+// ViewPicker (the cars that get shadow views), the volume's LampPicker (volumetrics_lamps.h) and the lamp shadows' Picker. They rank by the same idea (a light is worth
 // what it adds to the picture, nearer is more, a light that holds a place counts more than it is so that two equal ones do not trade) and differ in the numbers and the clock. This header
-// is the rule written once, from the HL-EDGE-FADE rules (light_influence.h: how much of a beam is in the view, a distance fade, a car that left through the edge keeps its light while
+// is shared with the headlight influence rules (light_influence.h: how much of a beam is in the view, a distance fade, a car that left through the edge keeps its light while
 // its beam is in the view), in SCENE-CLOCK SECONDS (a fade is the same time at 30, 60 and 144 FPS; the rig counted guest frames):
 //
 //   importance   1 / (1 + (distance / half_distance)^2)  x  the influence (a view: ReachWeight(reach), 0.35 with no reach, 1 in the view; no view: 0.35 for a light off the screen)
@@ -100,7 +100,7 @@ inline constexpr Tuning ShadowCarTuning() {
 }
 
 // RESERVED: the street lamps' numbers as volumetrics_lamps.h and the lamp shadows have them (kKeepBonus 1.3, kFadeSeconds 0.35, spare slots 1/6 and 1/4), to be the lamps' row when
-// the lamp pickers move here (LU-4, LU-5). Their importance is not this header's formula (a lamp's is light / (d^2 + I)): only the constants are held, light_pick_test.cpp checks them.
+// The lamp pickers use light / (d^2 + I) as their score. This header holds their budget constants, checked by light_pick_test.cpp.
 inline constexpr double kLampKeepBonus = 1.3;
 inline constexpr double kLampFadeSeconds = 0.35;
 

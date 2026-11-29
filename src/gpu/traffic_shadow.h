@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA -- traffic and AI cars in the sun's shadow cascades (the TRAFFIC SHADOWS setting)
 // ===========================================================================
-// Owner, 2026-11-13: everything under a TRAFFIC car should be as dark as it is under the player's car.
+// everything under a TRAFFIC car should be as dark as it is under the player's car.
 //
 // Why it is not [guest code, read from the recompiled functions; CHECK in a run]: Vehicle::Draw (0x82360518,
 // the draw of every vehicle: world, garage, reflection) draws a vehicle into the four sun shadow cascades
@@ -53,7 +53,7 @@
 // sees are candidates (the game's own visibility word +116, which sub_8235FA90 tests anyway: a car it
 // would not draw must not take a place), so the cars behind the camera never use up the count.
 //
-// What it costs [I, to be measured: chain-trafficcascade.ps1]: a selected car draws in each cascade it
+// A selected car is drawn again in each cascade it
 // can reach at the forced LOD (a body and four wheels at the low model, tens of draws, not the 210 of the
 // player's car at full detail), with the guest's own CPU cost of a car draw on the render thread and the
 // host's draw capture. ExtraDraws() is the rule of thumb the log line prints.

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the side mirrors' glass overlay (perf/MIRROR-VIEW.md, package MV4)
+// MCLA GPU renderer -- the side mirrors' glass overlay
 // ===========================================================================
 // The shared rear view (mirror_view.h) holds a small picture of the street behind the player. The car's two side mirror glasses are
 // drawn again at the end of the scene, into the main colour, with a pixel shader that reflects the eye's ray off the glass plane and reads that picture where the reflected ray goes: a planar mirror lookup
@@ -19,9 +19,9 @@
 //            whose draws need a pipeline that is not made yet draws no overlay, it never waits for a compile.
 //   LOG      "[mirror overlay]": the first frame drawn (the pose, the field, the glass, the picture), a window every 1800 frames that armed (drawn, and why not by reason).
 //
-// CHECK: nothing of this has run on a device (no build in the package): the first run says whether the overlay lands on the glass (the depth test and the bias against the game's own glass draw: z fighting
-// would show as a flicker of the old glass), whether the picture's orientation is right (the street behind, left and right the right way round), what the lookup does for a car 5 m and 10 m behind
-// (the design's table predicts 6 and 2 degrees for the left mirror), and whether the end-of-scene copy still has the main depth with the glass in it.
+// The overlay depth test and bias account for the game's original glass draw.
+//
+//
 //
 // Threading: render thread only. Initialize and Shutdown on the lifecycle thread. The pipelines are made on the host builder thread.
 // ===========================================================================

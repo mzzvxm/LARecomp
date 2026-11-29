@@ -7,7 +7,7 @@
 // Windows: CM_Register_Notification for the HID device interface class (cfgmgr32, Windows 8+). It
 // needs no window and no message loop, so it cannot take WM_INPUT or WM_DEVICECHANGE from SDL (the
 // SDK's SDL registers for both; a second RegisterRawInputDevices from this process would replace
-// its registration, KBM-DESIGN.md 3.1). The OS hands each arrival and removal to a thread-pool
+// its registration). The OS hands each arrival and removal to a thread-pool
 // callback with the interface's symbolic link, which already names the vendor and product
 // (VID_054C&PID_0CE6), so nothing is queried. One list of the present interfaces is taken at
 // start, on a thread of its own, after the registration so that nothing falls between the two.
@@ -23,7 +23,7 @@
 // reads them on a thread of its own after Generation() moved, or gets a call on every change
 // through AddChangeListener (keep that cheap: set a flag, notify a condition variable).
 //
-// For the active-device work (KBM-DESIGN.md phase P2, feat/input-state): build on this, do not add
+// For the active-device work: build on this, do not add
 // a second notification. SonyPadPresent() is the seed for button_prompts = auto until a device has
 // been used; Generation() / AddChangeListener() say "a pad came or went" (the active device falls
 // back when its pad is gone); the SDK's own device list stays the source for WHICH pad is in use.

@@ -1,11 +1,11 @@
-// Check of the sun shadow filter's disk turn (src/shaderpack/variants/shadow_filter.cpp ShadowFilterNoise and its blue noise table, shadow_filter.h's mode bit and constants; NOISE-AUDIT,
-// perf\NOISE-AUDIT.md). A program of its own: no renderer, no ReXGlue, no GPU, no game files.
+// Tests the shadow filter's disk rotation and blue-noise inputs (src/shaderpack/variants/shadow_filter.cpp and shadow_filter.h).
+// This standalone program needs no renderer, ReXGlue, GPU or game files.
 //
 //   cmake --build <dir> --target larecomp_shadow_filter_noise_test, then run src/gpu/larecomp_shadow_filter_noise_test [<src/gpu dir>] [--print] (a few seconds).
 //
 // While a temporal upscaler runs, the shadow lookup's Vogel disk is turned per host pixel (mode bit 4) so that the upscaler's history averages the sampling grain of a penumbra. The turn was
-// interleaved gradient noise plus the R2 shift of the frame, a lattice: the spectral line of the noise at (0.44, 0.31) cycles a pixel that the owner's "dithering artifacts" of 2026-11-19 showed, which the
-// history leaves as a diagonal pattern in a penumbra. With mode bit 5 the turn is the blue noise tile at the pixel plus a step along the R2 sequence by the frame, the same for every pixel (the table is
+// interleaved gradient noise plus the frame's R2 shift. Its spectral peak at (0.44, 0.31) cycles per pixel leaves diagonal lines in the penumbra
+// after temporal accumulation. With mode bit 5 the turn uses the blue-noise tile at the pixel plus the same R2 step for every pixel each frame (the table is
 // the one of hlsl/blue_noise.hlsli, its words read here from the variant's own text and compared with the generator's). It checks, with the shared measures of noise_resolve_check.h and a C++ twin of the
 // helper written from the variant's text:
 //   the table is the blue noise tile's; the turn is uniform, changes at every pixel every frame, leaves no gap over 0.25 in 16 frames, takes one step at every pixel (nothing slides)

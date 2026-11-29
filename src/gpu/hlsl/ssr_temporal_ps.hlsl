@@ -236,7 +236,7 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
             const float validity = coverage * receiver_weight;
             const bool upscaler = (options & SSR_TEMPORAL_UPSCALER) != 0u;
             const bool sparkle = (options & SSR_TEMPORAL_SPARKLE_RESOLVE) != 0u;
-            // CHECK: compare wet-road dolly highlights and moving taillight trails in game.
+            //
             const float keep = SsrValidatedClipKeep(support, validity, upscaler, sparkle);
             const float3 kept = float3(SsrKeepSigned(history.x, clipped.x, keep), SsrKeepSigned(history.y, clipped.y, keep),
                                        SsrKeepSigned(history.z, clipped.z, keep));

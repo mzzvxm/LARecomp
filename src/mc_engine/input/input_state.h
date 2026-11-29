@@ -1,7 +1,7 @@
 #pragma once
 //
 // Which input device the player is using: a controller, or the keyboard and mouse. The one answer the
-// rest of the exe codes against (KBM-DESIGN.md, phase P2). Last input wins, with hysteresis; hot-plug
+// rest of the exe codes against. Last input wins, with hysteresis; hot-plug
 // comes from events; nothing here polls.
 //
 // This header is the stable part. Phases P3 (the native keyboard), P4 (live button prompts), P5 (mouse
@@ -13,7 +13,7 @@
 //   ActiveGlyphFamily()  the button glyphs the prompts should show now: the controller's family while a
 //                        controller is in use, Keyboard while the keyboard and mouse are, with the
 //                        button_prompts setting (xbox, playstation, keyboard) as an override of both.
-//                        Switch, Steam Deck and generic controllers give Xbox (v1, owner decision).
+//                        Switch, Steam Deck and generic controllers give Xbox (v1).
 //   PromptStrip()        additive: the strip of the game's own art the movies' `platform` flag picks,
 //                        Xbox or PlayStation, never Keyboard. It follows the last controller used (or the
 //                        forced setting) and does NOT flip when the keyboard takes over, so the key caps
@@ -34,7 +34,7 @@
 // stand-in answers again, so the keyboard and a returning pad work as usual. Nothing happens when the keyboard
 // and mouse are the active device, at the title, in menus or loads, or when the pad that left was not in use.
 //
-// The rules (thresholds in input_state_core.h, KBM-DESIGN.md 2.2): a pad button going down, a trigger
+// The rules (thresholds in input_state_core.h): a pad button going down, a trigger
 // rising past 30, a stick crossing its dead zone or moving by more than 2000 counts; a key going down
 // (not a repeat, not key-up, not a lone Shift / Ctrl / Alt / Win, a lock key, Pause, Print Screen, or one
 // of F1-F12 that no kb_* binding names), a mouse button going down and a wheel notch count at once; the
@@ -53,7 +53,7 @@ enum class InputDevice : uint8_t { Pad = 0, KeyboardMouse = 1 };
 
 enum class GlyphFamily : uint8_t { Xbox = 0, PlayStation = 1, Keyboard = 2 };
 
-// What the host's settings say about a key (KBM-DESIGN.md 2.2), asked when a key goes down (keyboard_native.h RoleOfKey):
+// What the host's settings say about a key, asked when a key goes down (keyboard_native.h RoleOfKey):
 //   Plain        no setting names it;
 //   Bound        one of the kb_ui_* / kb_drive_* bindings names it: F1-F12 count as keyboard activity only then;
 //   ExtraButton  a host key of an extra_button_* setting: the pad software of a pad with back paddles sends it and the game takes it from the keyboard feed as the pad

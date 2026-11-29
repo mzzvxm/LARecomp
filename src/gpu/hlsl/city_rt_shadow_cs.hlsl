@@ -22,11 +22,11 @@
 // The rays hit the city and the cars' body, tyres and other cars (the push's mask), so the player's car shadows the road here too.
 //
 // ALPHA TESTED triangles (the pack's second geometry of a sector) come up as candidates: the push's AlphaMode says whether they block (city_rt_shadow_rules.h). In the EXACT mode (the
-// default, CITY-RT M1c) a candidate of the city decodes its own UV from the hit data's corner streams (t6..t9 of the ray tracing set, hlsl/city_hit_common.hlsli) and reads the alpha of its
+// default) a candidate of the city decodes its own UV from the hit data's corner streams (t6..t9 of the ray tracing set, hlsl/city_hit_common.hlsli) and reads the alpha of its
 // material's diffuse texture, resident through the bindless set (hlsl/city_hit_alpha.hlsli): the ray is blocked where the alpha reaches the reference (bits 12-19 of the flags), and goes
 // through the holes. Where that cannot be read (no hit data, the texture is not resident yet) the candidate follows the stochastic rule: today's behaviour.
 //
-// THE CHECK (kFlagCheck, mcla_gpu_city_rt_check): instead of the sun rays, one primary ray from the view-space origin through every city pixel of the depth image (not a vehicle,
+// The diagnostic mode (kFlagCheck, mcla_gpu_city_rt_check) traces one ray from the view-space origin through each city pixel (excluding vehicles,
 // not the sky) against the city's instances alone; its hit's distance is compared with the pixel's (the structures' geometry, the camera and the matrices are right when the
 // two agree to a centimetre: the same proof the car check makes). The counters are in the stats buffer (city_rt_shadow_rules.h kStat*: pixels, hits, within 1 and 5 percent,
 // misses, hits on the lod and on the hi detail, and a histogram of the relative error); with kFlagView the picture's g shows it (1 within 1 percent, 0.5 within 5, 0 else).
@@ -425,7 +425,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    // CHECK: Compare cockpit and chase against the raster car map for self-intersection at panel and glass edges.
+    //
     if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w)
     {
         const float3 p = ViewPos(float2(id.xy) + 0.5, float2(size), t);

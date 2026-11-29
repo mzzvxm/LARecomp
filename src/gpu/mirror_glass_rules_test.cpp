@@ -1,4 +1,4 @@
-// Check of the side mirrors' glass finder for cards without ray tracing (mirror_glass_rules.h, mirror_glass_need.h; perf/MIRROR-VIEW.md MV3): the gate of the draws worth reading, the measure of a mesh
+// Check of the side mirrors' glass finder for cards without ray tracing (mirror_glass_rules.h, mirror_glass_need.h): the gate of the draws worth reading, the measure of a mesh
 // (the same numbers the ray traced finder gets), the cache by mesh_key (one read a mesh, the retry of an unreadable one, the sweep, the cap, the budget of a frame's reads), the pair chosen among
 // synthetic cars (a car with mirrors, with none, with one, with its two glasses made from one mesh and a mirrored matrix, drawn three times as the pause view does, in any pose of the car and in
 // either z convention), the cameras that hide the mirrors (ahead of them, away from them, too far to matter), the need rule and its hold, the published flag, and that the setting, the listener and
@@ -1086,7 +1086,7 @@ void TestFiles(const std::string& src) {
   Check(Has(renderer, "mirror_glass_.Initialize(car_frame_)") && Has(renderer, "scene_.SetMirrorGlass(&mirror_glass_)"), "the renderer makes the listener and gives it to the scene");
 }
 
-// `--table`: what the finder says of the R34-like car for the cameras of the tests (perf/MIRROR-VIEW.md quotes it).
+// Use --table to print the glass finder results for the fixture cameras.
 void PrintTable() {
   Car car = MakeR34();
   struct Row {

@@ -7,7 +7,7 @@
 //   Or by hand:  clang++ -std=c++23 -I src src/os/shutdown_signals_test.cpp src/os/shutdown_signals.cpp -pthread
 //
 // What it cannot say: that Steam's own SIGTERM and a terminal's Ctrl+C reach a running game (needs the game: the Linux boot check sends the
-// signal with `timeout --signal=TERM`; see perf\scripts\linux-catchup\lxc-boot.sh), and that the handler is async-signal-safe (read from
+// signal with `timeout --signal=TERM`), and that the handler is async-signal-safe (read from
 // the code: a clock read, one write, the previous action).
 
 #include "os/shutdown_signals.h"

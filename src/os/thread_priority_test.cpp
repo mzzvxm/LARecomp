@@ -4,9 +4,9 @@
 //   cmake --build <dir> --target larecomp_thread_priority_test, then run it (exit 0 = passed).
 //   Or by hand:  clang++ -std=c++23 -I src src/os/thread_priority_test.cpp src/os/thread_priority.cpp -pthread
 //
-// What it can not say: that the numbers are good for a frame (that is a Steam Deck measurement,
-// perf/LX-PRIO.md), and what a privileged process gets (it only checks that a raise that is
-// allowed is applied, and that one that is refused changes nothing and is logged once).
+// The test checks successful changes and refusals, and confirms that an allowed priority change
+// is applied while a refusal leaves the priority alone and is
+// logged once. It does not measure frame time.
 
 #include "os/thread_priority.h"
 

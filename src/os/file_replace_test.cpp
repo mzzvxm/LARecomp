@@ -4,7 +4,7 @@
 //
 // The case of 2026-11-22 (integ-ab-vk-off2): two runs of a test batch built the city hit data at the same time into one cache. Both wrote "<name>.tmp", one
 // moved the other's file away, and the second one's rename failed: "the texture file could not be moved into place", the city effects stayed off that session. The
-// pipeline caches, the shader packs and their stamps, the Direct3D 12 library and the mod loader's template cache had the same pattern (CACHE-WRITE-RACE-2).
+// pipeline caches, the shader packs and their stamps, the Direct3D 12 library and the mod loader's template cache had the same pattern.
 //
 // What it proves:
 //   * THE NAMES: the temporary names are unique per call and per thread (a hundred calls on eight threads give 800 names), in the target's own folder, and

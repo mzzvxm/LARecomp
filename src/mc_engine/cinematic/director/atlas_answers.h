@@ -1,7 +1,7 @@
 #pragma once
 //
-// The atlas's answers as the Director's JSON (package C, DIR-ATLAS): the `query.*` results built from a World and an Index (atlas_core.h), with the same
-// shapes ports\scripts\atlas.py answers offline. Pure over the standard library and director.h's Json and Snapshot types, so atlas_answers_test builds it
+// JSON results for the Director's query.* commands, built from the World and Index defined in atlas_core.h.
+// These helpers use the standard library and director.h's Json and Snapshot types. atlas_answers_test builds them
 // without the game. handlers_world.cpp is the game-side glue that registers the commands and reads the live world.
 //
 // Present only once the command layer (package A, director.h) is in the tree: without it this header and its .cpp are empty (the same rule cars.cpp

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- the stamp (section 3.1 of shaderpack/PIPELINE-PLAN.md)
+// LARecomp shader pack builder -- stamp format and validation
 // ===========================================================================
 // mcla_shaders.stamp is a small key=value text file next to the packs, written LAST, after the
 // packs were moved into place. A pack is used only while every line still matches what is true

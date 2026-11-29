@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- DLSS Ray Reconstruction's guide pass (rr_guides.h, perf/DLSS-RR.md, package RR-2).
+// MCLA GPU renderer -- DLSS Ray Reconstruction's guide pass (rr_guides.h).
 //
 // One compute pass at the anchor (the game's motion blur draw, where the upscaler runs): one thread is one pixel of the render-size images. It reads the G-buffer's three planes
 // (gbuffer_types.h, at the host sample that is the guest's sample 0 when the planes are multisampled), the kept depth (R32_FLOAT, 1 near / 0 far) and the upscaler's two masks, and writes the
@@ -7,8 +7,8 @@
 //   u0  diffuse albedo      RGBA16F, alpha 1
 //   u1  specular albedo     RGBA16F, alpha 1
 //   u2  normal + roughness  RGBA16F: the world normal, the linear roughness in alpha
-//   u3  hit distance        R16F: 0 on a surface, 65504 in the sky, a writer's distance where one is given (RR-4's reflections: the screen-space reflections' image and the cars' ray traced one; the larger wins;
-//                           CITY-RT G6: where neither wrote one, the bounce light's per-pixel pass's ray length, from its own image at its own size)
+// u3: R16F hit distance. Zero on a surface, 65504 in the sky. When screen-space and car reflection writers both supply a hit distance, use the larger value;
+// where neither wrote one, use the per-pixel bounce pass's ray length from its own image.
 //   u4  responsivity        R16F: the larger of the reactive and the transparency masks
 //
 // A pixel whose stored depth is 0 is the sky (the defaults of the integration guide). A surface pixel whose RT1 holds no normal (a shader with no G-buffer variant, a mirror) gets the normal of the
@@ -125,13 +125,13 @@ void main(uint3 id : SV_DispatchThreadID)
     }
     if (g_push.slots2.w != kNone)
     {
-        // RR-4: a second writer (the cars' ray traced reflections beside the screen-space ones): where both hold a distance the larger stays (the two never trace the same pixel: a vehicle's pixel takes
+        // A second writer (the cars' ray traced reflections beside the screen-space ones): where both hold a distance the larger stays (the two never trace the same pixel: a vehicle's pixel takes
         // none of the screen-space effect). The max keeps the other one where a source is NaN (NgMax: decided by the bits, for Vulkan's FMax leaves which one open).
         source = NgMax(source, g_textures[g_push.slots2.w].Load(int3(p, 0)).x);
     }
     if (g_push.info.w != kNone && !(source > 0.0f))
     {
-        // CITY-RT G6: the last choice: the bounce light's per-pixel pass's ray length (its image is the occlusion's traced size over a divisor: the texel under this pixel is the pixel scaled by the sizes).
+        // The last choice is the per-pixel bounce pass's ray length. Map the pixel into that image by the ratio of its size to the guide size.
         uint hitWidth;
         uint hitHeight;
         g_textures[g_push.info.w].GetDimensions(hitWidth, hitHeight);

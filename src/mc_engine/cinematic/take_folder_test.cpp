@@ -9,8 +9,8 @@
 //   clang++ -std=c++23 src/mc_engine/cinematic/take_folder_test.cpp src/mc_engine/cinematic/take_folder.cpp src/mc_engine/cinematic/capture_core.cpp
 //           -o take_folder_test.exe
 //
-// With a file name it also writes a take.json of a finished take there, so that ports/scripts/scene_run.py's reader can be checked against what the
-// game's writer makes (the check chain does: `scene_run.py check-json <sample.json>`).
+// With a file name, the test also writes a finished take.json so readers can check against the
+// format used by the game's writer.
 //
 // The part that matters is TestPipeline: the game thread's frame gate, a render thread that reads frames back and a writer far slower than both, all
 // real threads on the real ring, with the take's own books (TakeBook, Judge). The ring never holds more than its slots, the game never runs more than

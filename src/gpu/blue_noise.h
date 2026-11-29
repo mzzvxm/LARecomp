@@ -7,7 +7,7 @@
 // noise (Jimenez 2014, frac(52.98 * frac(0.0671 x + 0.0058 y))). It is a LATTICE: a linear phase of the pixel's position, so its spectrum is
 // a few sharp peaks, not a spread. The error of the effect is then a diagonal lattice too (hlsl/ao_common.hlsli had its period at 9.8
 // pixels), a blur of a few pixels does not touch a peak at a period of ten, and the average over frames does not either when the camera moves
-// or a pixel has no history: the owner saw it as thin diagonal lines on the road and on the kerbs (static) and, in the reflections, as stripes
+// or a pixel has no history: it appeared as thin diagonal lines on the road and on the kerbs (static) and, in the reflections, as stripes
 // that crawl (the reflection's noise slid across the picture by 5.6 pixels a frame).
 //
 // A BLUE NOISE tile has no peak and no energy at the low spatial frequencies: neighbouring pixels get far apart numbers, so the error of

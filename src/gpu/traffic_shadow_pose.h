@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA -- the turn of a traffic car's sun shadow (the TRAFFIC SHADOWS setting): the rules, pure
 // ===========================================================================
-// Owner, 2026-11-19: "as the traffic car turns, the shadow follows the car positionally, but doesn't update in any other
+// Updating a traffic shadow's root position alone does not update its orientation when a car turns.
 // way".
 //
 // WHY [guest, read from the recompiled code and the shader sources 2026-11-19; the run is CHECK]. A traffic car (an item of

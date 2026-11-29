@@ -635,7 +635,7 @@ void Volumetrics::OnPreparedDraw(const ConstantBanks::Banks& banks, uint32_t ps_
     return;
   }
   // A draw of the sun shadow collector (the pack's soft lookup variant exists only for these shaders). The first of the frame is read; its registers
-  // are the same in every draw of a frame (GFX-UPGRADES-DESIGN.md 6B.2 item 1).
+  // are the same in every draw of a frame.
   if (collector_.valid && collector_.frame == frame_) {
     ++collector_.draws;
     return;
@@ -755,7 +755,7 @@ void Volumetrics::OnAnchor(const ConstantBanks::Banks& banks) {
   } else {
     vs_pose_trusted_ = false;
   }
-  // The camera of the frame before the previous one, for the volume that has to guess this frame's camera (VOL-STABLE-2: volumetrics_stable.h ExtrapolateCamera).
+  // The camera of the frame before the previous one, for the volume that has to guess this frame's camera (volumetrics_stable.h ExtrapolateCamera).
   have_older_ = same_kind && !menu_cut;
   if (have_older_) {
     cam_older_ = CameraOf(previous_);
@@ -1072,7 +1072,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   outcome_ = Outcome::kNoLight;
   Light light;
   if (garage) {
-    // CHECK: confirm the garage lamp list reaches the parked-car view.
+    //
     // The indoor medium is lit by the garage's local lights. The TOD key
     // light is for shading surfaces and must not scatter as an outdoor sun.
     light.to_sun[1] = 1.0f;
@@ -1324,8 +1324,8 @@ bool Volumetrics::RecordVolume(plume::RenderCommandList* list, uint32_t frame_sl
   list->setComputeDescriptorSet(heap_->sampler_set(), 1);
   list->setComputeDescriptorSet(cb_set_[frame_slot].get(), 2);
   if (amortize_) {
-    // CHECK: confirm storage-buffer and image barriers under the D3D12 debug
-    // layer and Vulkan validation, including a live A/B switch and a resize.
+    //
+    //
     pass_timing_->Mark(list, "vol cull");
     list->barriers(Stage::COMPUTE, plume::RenderBufferBarrier(lamp_tiles_.get(), plume::RenderBufferAccess::WRITE));
     transition(Stage::COMPUTE, {{&write, Layout::GENERAL}, {&accum_, Layout::GENERAL}});
@@ -1485,7 +1485,7 @@ bool Volumetrics::RecordComposite(plume::RenderCommandList* list, const Pending&
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after vol apply");
   if (capture_wanted_) {
-    // CHECK: compare this plane with debug view 1 on both APIs, including MSAA depth edges.
+    //
     const unsigned ms = depth->host_samples > 1;
     auto& capture_pipeline = capture_pipelines_[ms];
     if (!capture_pipeline && apply_shaders_[ms]) {
@@ -1615,7 +1615,7 @@ void Volumetrics::Census() {
                           "g sun {:.2f} lamp {:.2f} head {:.2f}, dimming {:.2f}, cap {:.1f}",
                           look_weights_.clear, look_weights_.fog, look_weights_.rain, look_weights_.night, look_weights_.low, look_weights_.day, look_.sigma, look_.lamp_strength,
                           look_.head_strength, look_.sun_strength, look_.g_sun, look_.g_lamp, look_.g_head, look_.extinction, look_.cap));
-  // VOL-STABLE: which rules ran (mcla_gpu_vol_stable), the history's weight of the last volume and the camera's smoothed move, the debug view
+  // Which rules ran (mcla_gpu_vol_stable), the history's weight of the last volume and the camera's smoothed move, the debug view
   REXLOG_INFO("{} frame {}: steady rules {}, history weight {:.3f} (camera move {:.3f}), camera moved on from the last two frames' in {} of {} volumes, debug view {}", kPrefix, frame_,
               stable_ ? "on" : "off (the first version)", last_weight_, motion_, extrapolated_camera_, volumes_, view_);
 }

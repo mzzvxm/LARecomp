@@ -1,8 +1,8 @@
-// Check of the city in the car paint's reflections (city_refl_rules.h, CITY-RT M2 R1 and R2): the mask, the level a setting comes to on every class and tier (against rt_tier.h's own table), the cells by level and
+// Tests of city reflections on car paint (city_refl_rules.h) cover masks, resolved settings for each class and ray-tracing tier, and budget cells by level and
 // budget class, the opponents' budget, the weight of a hit by its distance (against car_rt_hit_rules.h's HitFade), the footprint, the lamp schedule (against the headlight rig's night curve), the constants
-// rows the shader reads, the counters and the census lines (against the report's own parser, perf/scripts/city_rt_m2_report.py); and, given the src folder, that hlsl/city_refl.hlsli, hlsl/car_rt_refl_cs.hlsl, the
+// rows the shader reads, the counters and the census text. Given the source folder, the test also checks that hlsl/city_refl.hlsli, hlsl/car_rt_refl_cs.hlsl, the
 // opponents' variant, the host and the settings files hold the header's numbers.
-// REFL-LAMPS: the lamp flag in the rows and the library's flags, the lamp term's decision and glow factor (LampTermFor, LampFlags, GlowFactorFor), the lamp census words and line, and the shader, host and setting text.
+// The lamp flag in the rows and the library's flags, the lamp term's decision and glow factor (LampTermFor, LampFlags, GlowFactorFor), the lamp census words and line, and the shader, host and setting text.
 // A program of its own: it needs no renderer, no ReXGlue and no game files, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_city_refl_rules_test, then run src/gpu/larecomp_city_refl_rules_test [<src dir>]
@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
     }
   }
   Check(combos == 3 * 3 * 7, "every class, tier and text was looked at");
-  // the owner's goal is a strong card's look: strong -> high, weak and none -> off (the brief of R1)
+  // Auto resolves to high on strong ray-tracing hardware and off on weak or unsupported hardware.
   Check(cr::LevelFor(GpuClass::kHigh, RtTier::kStrong, "auto") == cm::Level::kOff, "legacy Auto is off on a strong High card");
   Check(cr::LevelFor(GpuClass::kHigh, RtTier::kWeak, "auto") == cm::Level::kOff && cr::LevelFor(GpuClass::kHigh, RtTier::kNone, "auto") == cm::Level::kOff, "auto on a weak card or none is off");
   Check(cr::LevelFor(GpuClass::kMid, RtTier::kStrong, "auto") == cm::Level::kOff, "auto on a Mid class is off (its rung is at most weak)");
@@ -308,7 +308,7 @@ int main(int argc, char** argv) {
       gains_ok = gains_ok && g == (c == cr::kClassEmissive ? std::clamp(in.gains[c], cr::kEmissiveMinGain, cr::kEmissiveMaxGain) : std::clamp(in.gains[c], cr::kMinGain, cr::kMaxGain));
     }
     Check(gains_ok, "the 16 class gains in rows 8 to 11, clamped to 0.5 .. 3 (the glowing class: 0.25 .. 64)");
-    // CITY-M2-OPEN: the rows' range of each class is the calibration's own (so a gain the calibration moved is not cut by the rows)
+    // The rows' range of each class is the calibration's own (so a gain the calibration moved is not cut by the rows)
     {
       namespace cal = mcla::gpu::rt_hit_cal;
       const auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-4f * std::max(1.0f, std::fabs(b)); };
@@ -353,7 +353,7 @@ int main(int argc, char** argv) {
     cr::MakeRows(in, rows);
     Check((rows[cr::kRowControl][0] & (cr::kFlagStats | cr::kFlagCoat)) == 0 && (rows[cr::kRowControl][3] & cr::kPCalibrate) == 0, "no stats and no coat flag when the frame has none");
     Check(cr::ParamFlags(false, false) == (cr::kPSunRay | cr::kPEmissive) && cr::kPCalibrate == 32 && cr::kPScreen == 64 && cr::kPSunRay == 1 && cr::kPEmissive == 16, "the library's flags (hlsl CITY_HIT_P_*)");
-    // REFL-LAMPS: the lamp flag: the host's switch in the control flags and the library's lamp flag in the params, only together, never in an off frame; the flags of old are unchanged without it
+    // The lamp flag: the host's switch in the control flags and the library's lamp flag in the params, only together, never in an off frame; the flags of old are unchanged without it
     Check(cr::kFlagLamps == 16 && cr::kFlagLamps != cr::kFlagOn && cr::kFlagLamps != cr::kFlagScreen && cr::kFlagLamps != cr::kFlagStats && cr::kFlagLamps != cr::kFlagCoat, "the lamp flag is a control flag of its own (16)");
     Check(cr::ParamFlags(false, false, true) == (cr::kPSunRay | cr::kPEmissive | cr::kPLamps) && cr::kPLamps == 4 && cr::ParamFlags(true, true, true) == (cr::kPSunRay | cr::kPEmissive | cr::kPLamps | cr::kPScreen | cr::kPCalibrate) &&
               cr::ParamFlags(true, false) == (cr::kPSunRay | cr::kPEmissive | cr::kPScreen) && cr::ParamFlags(false, true) == (cr::kPSunRay | cr::kPEmissive | cr::kPCalibrate) && (cr::ParamFlags(true, true, true) & cr::kPLampShadow) == 0,
@@ -367,7 +367,7 @@ int main(int argc, char** argv) {
     in.lamps = false;
     cr::MakeRows(in, rows);
     Check((rows[cr::kRowControl][0] & cr::kFlagLamps) == 0 && (rows[cr::kRowControl][3] & cr::kPLamps) == 0, "no lamp flag in either word when the setting is off (the rows of old)");
-    // CITY-M2-OPEN: the world light's flag is a control flag of its own (32), set only on request, never in an off frame, and touches no other word
+    // The world light's flag is a control flag of its own (32), set only on request, never in an off frame, and touches no other word
     {
       in.lamps = false;
       in.world_light = false;
@@ -399,7 +399,7 @@ int main(int argc, char** argv) {
       in.world_light = false;
       in.lamps = true;
     }
-    // CITY-M2-OPEN: whose light a city hit is shaded with (WorldLightFor, the twin of the shader's frame choice): the world's only with the switch, valid world rows and a light in the world's frame
+    // Whose light a city hit is shaded with (WorldLightFor, the twin of the shader's frame choice): the world's only with the switch, valid world rows and a light in the world's frame
     {
       const uint32_t valid = cr::kWorldValidFlag, shade = cr::kFrameShadeFlag | cr::kFrameSunFlag;
       Check(cr::WorldLightFor(true, valid, shade) && cr::WorldLightFor(true, valid | 4u | 8u, shade | 2u | 4u | 16u), "the world's light is taken with the switch on, valid world rows and a light and a sun direction in the world's frame");
@@ -420,7 +420,7 @@ int main(int argc, char** argv) {
     Check(lamps_all_zero, "an off frame is all zero even with the lamp switch on");
   }
 
-  // ---- the lamp term's decision and glow (REFL-LAMPS) -------------------------------------------------------------------------------------------------
+  // ---- the lamp term's decision and glow -------------------------------------------------------------------------------------------------
   {
     const float kSun = 0.37f, kWorld = 0.82f;
     // the switch on and the rows valid: the world's lamp factor, the lamp flag kept, the glow by the world's schedule
@@ -481,7 +481,7 @@ int main(int argc, char** argv) {
     t.Add(words);
     Check(t.frames == 2 && t.texels == 2000 && t.rays == 8000 && t.city == 5000 && t.car == 600 && t.miss == 2400 && t.screen == 3000 && t.shaded == 1800 && t.lamps == 80 && t.samples == 300, "the window sums the stats frames");
     Check(t.city + t.car + t.miss == t.rays, "city + car + miss = rays (the README's identity)");
-    // REFL-LAMPS: the lamp term's eight counters follow the census, inside the buffer, and sum over a window
+    // The lamp term's eight counters follow the census, inside the buffer, and sum over a window
     Check(cr::kStatLampCensus == 64 && cr::kStatLampCensus == cr::kStatFlat + 1 && cr::kLampCensusWords == 8 && cr::kStatsWords == cr::kStatLampCensus + cr::kLampCensusWords && cr::kStatsWords == 72 &&
               cr::kStatsBytes == 288 && cr::kStatsBytes % 16 == 0,
           "the lamp term's counters are the eight words after the census and the light's counters: 64 to 71, the buffer 288 bytes (a multiple of 16)");
@@ -509,7 +509,7 @@ int main(int argc, char** argv) {
       cr::Totals empty;
       Check(Has(cr::LampCensusText(0, empty), "lookups 0, lamps examined 0.0, lit 0.0 a lookup"), "an empty window prints zeros (no division by zero)");
     }
-    // CITY-M2-OPEN: the shaded hits' light: five counters after the census, summed over a window, one line of their own (a prefix the report's census and gain patterns do not take)
+    // The shaded hits' light: five counters after the census, summed over a window, one line of their own (a prefix the report's census and gain patterns do not take)
     {
       uint32_t light_words[cr::kStatsWords] = {};
       light_words[cr::kStatSunLit] = 600;
@@ -536,7 +536,7 @@ int main(int argc, char** argv) {
       Check(Has(cr::LightCensusText(0, empty), "shaded hits 0, sun lit 0.0%, sun blocked 0.0%, facing away 0.0%, behind the camera 0.0%, world light 0.0%, far LOD 0.0% of the hits, flat colour 0.0%"), "an empty window prints zeros (no division by zero)");
       Check(cr::kStatSunLit == cr::kCalWords + 9 && cr::kStatWorldFrame == cr::kCalWords + 13 && cr::kStatFlat == cr::kCalWords + 15 && cr::kStatSunLit > cr::kStatNoData && cr::kStatWorldFrame < cr::kStatLampCensus, "the light's counters sit between the census and the lamp term's");
     }
-    // the lines, through the report's own regular expressions (perf/scripts/city_rt_m2_report.py CENSUS_RE, GAIN_RE, PAIR_RE)
+    // The tests parse the lines with CENSUS_RE, GAIN_RE and PAIR_RE.
     const std::string census = cr::CensusText(1200, cm::Level::kHigh, 150.0f, t);
     const std::regex census_re("\\[city refl\\] frame (\\d+): (.*)$");
     const std::regex pair_re("^([a-z][a-z ]*?) ([-+]?\\d+(?:\\.\\d+)?)(?: ?(?:m|%|MiB|px))?$");
@@ -636,7 +636,7 @@ int main(int argc, char** argv) {
       Check(Has(hlsli, "(size + (1u << level) - 1u) >> level"), "hlsl/city_refl.hlsli: a mip's size is LevelSize");
       Check(Has(hlsli, "r.screen >= 0.5 ? kCityStatScreen : kCityStatShaded"), "hlsl/city_refl.hlsli: a hit counts as the picture's at a weight of a half");
       Check(Has(hlsli, "r.cls == kCityClassEmissive"), "hlsl/city_refl.hlsli: lamps are the emissive class");
-      // REFL-LAMPS: the world frame's lamp term in CityReflHit, and what leaves it out
+      // The world frame's lamp term in CityReflHit, and what leaves it out
       {
         const size_t world_at = hlsli.find("#define RT_WORLD_SPACE CAR_RT_SPACE");
         const size_t include_at = hlsli.find("#include \"rt_world_frame.hlsli\"");
@@ -652,7 +652,7 @@ int main(int argc, char** argv) {
                   Has(hlsli, "lampFactor = asfloat(status.w);") && Has(hlsli, "lampFactor = CityReflLampSchedule(f);") && Has(hlsli, "p.flags = p.flags & ~CITY_HIT_P_LAMPS;") && Has(hlsli, "p.lampFactor = lampFactor;") &&
                   Has(hlsli, "gCityGlowWorld = lampsWorld;"),
               "hlsl/city_refl.hlsli: the world's lamp factor and grid where the switch is on and the rows valid (one load of the status row), else the sun's schedule and no lamp flag (LampTermFor, LampFlags)");
-        // CITY-M2-OPEN: the frame choice (WorldLightFor) and the light's counters; the pass's own frame rows (the cars') are the fallback
+        // The frame choice (WorldLightFor) and the light's counters; the pass's own frame rows (the cars') are the fallback
         Check(Has(hlsli, "RtHitFrame f = RtHitLoadFrame();") && Has(hlsli, "(c.flags & kCityFlagWorldLight) != 0u && (gRtWorld[RT_WORLD_ROW_STATUS].y & RT_WORLD_VALID) != 0u") && Has(hlsli, "const RtHitFrame w = RtWorldHitFrame();") &&
                   Has(hlsli, "if ((w.flags & (RT_HIT_FRAME_SHADE | RT_HIT_FRAME_SUN)) == (RT_HIT_FRAME_SHADE | RT_HIT_FRAME_SUN))") && Has(hlsli, "f = w;") && Has(hlsli, "worldFrame = true;"),
               "hlsl/city_refl.hlsli: the world's hit frame where the switch is on, the world rows are valid and the frame holds a light and a sun direction (one load of the status row), else the cars' frame");
@@ -695,12 +695,12 @@ int main(int argc, char** argv) {
                 Has(opp_host_h, "kPushSpace = CityRefl::kPushSpace"),
             "car_rt_opp_refl: the city's set, the cell's budget and rays, the push space");
       Check(Has(host, "set_builder_.addByteAddressBuffer(0);") && Has(host, "set_builder_.addReadWriteByteAddressBuffer(1);") && Has(host, "CreateDescriptorSet(set_builder_, 2, 0, \"city refl set\")"), "city_refl.cpp: the set's two views, t0 and u1");
-      // REFL-LAMPS: the host's switch and the census line; no set grew (the counters are words of u1's buffer, the world frame is in the car scene's set)
+      // The host's switch and the census line; no set grew (the counters are words of u1's buffer, the world frame is in the car scene's set)
       Check(Has(host, "in.lamps = on && larecomp::settings::mcla_gpu_city_refl_lamps.Get();") && Has(host, "cr::LampCensusText(frame, window_)") && Has(host, "window_.lamp_words[0] != 0") &&
                 Has(host, "DefaultBuffer(cr::kStatsBytes,") && Has(host, "s.set->setBuffer(1, stats_.get(), cr::kStatsBytes);"),
             "city_refl.cpp: the lamp switch is the setting's, the lamp term's line is logged, the counters stay in u1's buffer (no view added)");
       Check(Has(host_h, "mcla_gpu_city_refl_lamps") && Has(host_h, "t10 and t11 are in the car scene's 12 view set"), "city_refl.h names the setting and says where t10 and t11 are");
-      // CITY-M2-OPEN: the world light's switch and the light line
+      // The world light's switch and the light line
       Check(Has(host, "in.world_light = on && larecomp::settings::mcla_gpu_city_refl_world_light.Get();") && Has(host, "cr::LightCensusText(frame, window_)"), "city_refl.cpp: the world light's switch is the setting's and the light line is logged");
       Check(Has(host_h, "mcla_gpu_city_refl_world_light"), "city_refl.h names the world light's setting");
       Check(Has(host, "rt_scene::Consumer::kCityReflections") && Has(host, "cr::WantsFor(cell)") && Has(host, "screen::ProductBit(screen::kColourPost) | screen::ProductBit(screen::kLinDepth)"), "city_refl.cpp: the wants");
@@ -722,7 +722,7 @@ int main(int argc, char** argv) {
         Check(Has(manifest, "\"" + n + "\": {") && Has(meta, "{\"" + n + "\", \"MCLA/GPU\"},"), "the manifest and the meta list " + n);
       }
       {
-        // REFL-LAMPS: the lamp term's switch is a debug-only bool, true by default (no player-visible off switch: the owner's rule)
+        // The lamp term is controlled by a debug-only boolean that defaults to true.
         const size_t lamps_at = settings.find("bool, mcla_gpu_city_refl_lamps, true, ");
         const size_t lamps_next = lamps_at == std::string::npos ? std::string::npos : settings.find("\n  REX_SET" "TING(", lamps_at);
         const std::string lamps_def = lamps_at == std::string::npos ? "" : settings.substr(lamps_at, lamps_next == std::string::npos ? std::string::npos : lamps_next - lamps_at);
@@ -732,7 +732,7 @@ int main(int argc, char** argv) {
         Check(!entry.empty() && Has(entry, "\"type\": \"bool\"") && Has(entry, "\"default\": \"true\"") && Has(entry, "rex::kDebugOnly"), "the manifest has mcla_gpu_city_refl_lamps as a debug-only bool, true");
       }
       {
-        // CITY-M2-OPEN: the world light's switch is a debug-only bool, true by default (the fix is on; an A/B switch on the hidden debug menu only)
+        // The world light's switch is a debug-only bool, true by default (the fix is on; an A/B switch on the hidden debug menu only)
         const size_t world_at = settings.find("bool, mcla_gpu_city_refl_world_light, true, ");
         const size_t world_next = world_at == std::string::npos ? std::string::npos : settings.find("\n  REX_SET" "TING(", world_at);
         const std::string world_def = world_at == std::string::npos ? "" : settings.substr(world_at, world_next == std::string::npos ? std::string::npos : world_next - world_at);

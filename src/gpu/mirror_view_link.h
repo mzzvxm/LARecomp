@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the shared rear view: THE header the guest's hooks and the host both use (perf/MIRROR-VIEW.md, sections 10.1, 11.2 and 12)
+// MCLA GPU renderer -- the shared rear view: THE header the guest's hooks and the host both use
 // ===========================================================================
 // Only <algorithm>, <atomic>, <cmath> and <cstdint>, so a hook in src/mc_engine may include it (`#include "gpu/mirror_view_link.h"`, as rear_view.cpp includes gpu/mirror_draws.h) without any renderer
 // header. Everything that travels between the two halves is here, defined once, in one namespace (mcla::gpu::mirror_view); the hooks' rules (hooks/rear_view_shared.h) and the host's
@@ -23,7 +23,7 @@
 //
 // HOST -> GUEST (the render thread, once a frame, from MirrorView::BeginFrame and nowhere else: the one publisher, so a block is never half of two frames):
 //   PublishRequest(Request): whether the host redirects the phase at all this frame (`redirect`: without it the guest changes nothing the game would not do alone), whether the car's side mirrors need the
-//   view (`side_need`: MV3's mirror_glass::SideNeed(), the glass pair found and wide enough on the picture), the field and the cadence the view wants. WithdrawRequest() (all zero) when the renderer shuts
+// view (side_need comes from mirror_glass::SideNeed after the glass pair is found and large enough), the field and the desired cadence. WithdrawRequest (all zero) when the renderer shuts
 //   down: a request nobody withdrew would keep the guest's last state. With the switch off BeginFrame publishes redirect = false (mirror_view_rules.h RequestFor); the guest half also reads the switch
 //   itself, so the two never disagree for more than a frame.
 //
@@ -82,7 +82,7 @@ inline constexpr uint32_t kMaxEvery = 8;  // the cadence's range (the setting re
 struct Request {
   bool redirect = false;    // the host redirects the mirror's phase into its own view this frame (the switch is on, the shaders made, the images not blocked). FALSE unless the host says so: with it false the
                             // guest runs no phase for the side mirrors (it would draw an unframed mirror into the main picture) and leaves the game's own camera-step clear alone
-  bool side_need = false;   // the car's side mirrors need the view this frame (MV3's need rule: the glass pair found, wide enough on the picture, held 20 frames); counts only with `redirect`
+  bool side_need = false;   // the car's side mirrors need this view. The visibility rule holds a found, sufficiently wide glass pair for 20 frames. This field is read only with redirect
   uint8_t side_mask = 0;     // active glass readers, used to refresh immediately as a reader appears
   uint32_t every = 1;       // the view is redrawn every Nth frame (the class's cadence); 1 = every frame
   float hfov_deg = 0.0f;    // the field of view the view is drawn with, across and up (0 = none asked for: the guest keeps the game's own)

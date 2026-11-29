@@ -1,4 +1,4 @@
-// Check of the probe field owner's rules (gi_field_rules.h and hlsl/gi_field_common.hlsli): CITY-RT M3 package G1. A program of its own: it needs no renderer, no game files and no GPU,
+// Check of the probe field's rules (gi_field_rules.h and hlsl/gi_field_common.hlsli). This test needs no renderer, game files or GPU,
 // and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_field_rules_test (src/gpu/CMakeLists.txt), or by hand
@@ -117,12 +117,12 @@ void TestMemory() {
   Check(lean.Field() == 4935680ull && extended.Field() == 78970880ull, Num("the lean field is %.0f bytes and the extended one %.0f", double(lean.Field()), double(extended.Field())));
   Check(standard.irradiance + standard.moments == 3ull * 19660800ull, "the standard atlases are the design's 3 x 19.66 MB");
   Check(standard.state == 196608 && lean.state == 16384 && extended.state == 262144, "the state buffer is 4 bytes a probe");
-  // against the design's totals (M3 section 6): the estimates add what G2 and G3 will allocate and stay inside the cell's cost.vram_mib
+  // The estimated memory includes probe updates and apply allocations and stays within the cell's cost.vram_mib.
   for (const gi::Layout layout : {gi::Layout::kLean, gi::Layout::kStandard, gi::Layout::kExtended}) {
     const gi::Budget& b = gi::BudgetOf(layout);
     const gf::Memory m = gf::MemoryOf(b, layout == gi::Layout::kExtended);
     const uint64_t design = uint64_t(b.cost.vram_mib) * gf::kMiB;
-    // CHECK: Run the memory checks in the Linux test binary.
+    //
     Check(m.Total() <= design && m.Total() + 8 * gf::kMiB > design,
           std::string(gi::LayoutName(layout)) + Num(": the total %.1f MiB is within 8 MiB under the design's %.0f", double(m.Total()) / double(gf::kMiB), double(b.cost.vram_mib)));
     Check(m.Field() < design, std::string(gi::LayoutName(layout)) + ": what the owner allocates is under the design's total");

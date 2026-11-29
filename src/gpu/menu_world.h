@@ -22,7 +22,7 @@
 //
 // All three menu worlds are therefore ONE guest identity, "the pause view" of the host (edram.cpp
 // NoteMainViews, temporal.cpp View::kPause), and everything the player set reaches them the same way: the
-// host gives the three 4x targets the player's MSAA level as host samples (PAUSE-VIEW-DESIGN.md step 1;
+// host gives the three 4x targets the player's MSAA level as host samples (
 // the log says "the pause view ... is drawn with N samples on the host"), the scene's render scale and the
 // temporal upscaler (EdramTargets::IsSceneKey, temporal.cpp), and the HDR layer of the pause UI target
 // (frame_layers.cpp). The world behind the menu is LIVE, not frozen: the game draws it again every frame

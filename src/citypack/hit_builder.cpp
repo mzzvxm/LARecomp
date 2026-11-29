@@ -32,7 +32,7 @@ double SecondsSince(Clock::time_point t) { return std::chrono::duration<double>(
 constexpr const char* kBodySuffix = ".body";
 constexpr uint32_t kAnyOpaque = 0xFFFFFFFFu;  // HitMesh::Finish: the opaque count is not compared (the lod's record has none)
 
-// PBR-2, the census's name list (a debug switch: LARECOMP_CITY_TEXTURE_NAMES=1 in the environment of the hit build): the retail game's console builds strip the runtime names of the city's
+// the census's name list (a debug switch: LARECOMP_CITY_TEXTURE_NAMES=1 in the environment of the hit build): the retail game's console builds strip the runtime names of the city's
 // textures, but the city's shader instances name their diffuse files, and the builder knows each one's content hash (HitMaterial::key). One line per (hash, name), sorted, tab separated, with a
 // header line, beside the hit file: tools/gbuffer_materials/census_merge.py --names reads it, so that the census can classify the city's textures by name. Built on the machine that has the
 // game's files, never committed. Best effort: the build does not fail when the list cannot be written.
@@ -99,7 +99,7 @@ struct HitMesh {
 
   // Adds a source geometry the way the pack's builder does (the same class, the same drop, the same weld), and its corners to the collector.
   void Take(const SourceGeometry& g, uint32_t drop_mask) {
-    static const ShaderNames& kNoNames = larecomp::Leak<const ShaderNames>();   // never destroyed (EXIT-HARD)
+    static const ShaderNames& kNoNames = larecomp::Leak<const ShaderNames>();   // never destroyed
     const ShaderNames& names = g.shader ? *g.shader : kNoNames;
     const MaterialClass cls = ClassifyShader(names.group, names.preset);
     if ((drop_mask & ClassBit(cls)) != 0) return;
@@ -261,7 +261,7 @@ Stamp MakeHitStamp(const HitStampInputs& in) {
   stamp.Set("corner_stream_version", uint64_t(kIndexedCornersVersion));
   stamp.Set("rules", in.rules);
   stamp.Set("material_rules_version", uint64_t(gb::kMaterialRulesVersion));
-  stamp.SetHex("compiled_rows", gb::kCompiledRowsStamp);  // PBR-2: the compiled-in texture rows (gpu/gbuffer_texture_rows.inc) change the words the hit data holds
+  stamp.SetHex("compiled_rows", gb::kCompiledRowsStamp);  // Material table: the compiled-in texture rows (gpu/gbuffer_texture_rows.inc) change the words the hit data holds
   stamp.SetHex("base_pack_hash", in.base_pack_hash);
   stamp.Set("base_pack_size", in.base_pack_size);
   stamp.Set("source_size", in.base_inputs.source.exists ? in.base_inputs.source.size : 0);

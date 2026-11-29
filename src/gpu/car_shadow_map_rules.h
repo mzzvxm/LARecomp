@@ -48,7 +48,7 @@ namespace mcla::gpu::car_shadow_map {
 // the setting
 // ---------------------------------------------------------------------------
 
-// mcla_gpu_car_shadow_map: auto, off, high or ultra. No level is called low (owner, 2026-11-14): two sizes are high and ultra.
+// mcla_gpu_car_shadow_map: auto, off, high or ultra. No level is called low: two sizes are high and ultra.
 enum class Level : uint8_t { kOff, kHigh, kUltra };
 
 inline constexpr uint32_t kSizeHigh = 1024;
@@ -188,7 +188,7 @@ constexpr const char* WhyName(Why why) {
 // The game draws the player's car into its four sun cascades at a forced low level of detail (Vehicle::Draw, the byte +594:
 // traffic_shadow.h). Its shadow is then a blob that is bigger and rounder than the car, filtered by the game's four taps, and it
 // lies under the car's own crisp shadow from this map: the edge of the blob pokes out round the crisp one with the game's grain
-// (the owner, 2026-11-19: "we're also drawing the game's dither-prone shadow as well"). Where the map covers the car's shadow
+// Where the map covers the car's shadow,
 // the cascades must not cast it. The map covers all of it: the map is a view along the sun, the car is inside the square, so every
 // ground point in its shadow has its place in the square whatever the sun's height, and a point beyond the far plane under a
 // texel that holds the car is shadowed (car_shadow_map.h). What the map shades is the sun's share through the contact shadows' apply

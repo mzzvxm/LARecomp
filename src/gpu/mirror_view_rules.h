@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- one shared low resolution rear view: the rules that need no renderer (MIRROR-VIEW)
+// MCLA GPU renderer -- one shared low resolution rear view: the rules that need no renderer
 // ===========================================================================
-// perf/MIRROR-VIEW.md is the design. In one picture: the game's rear view mirror phase (0x1000000, hooks/rear_view.cpp) already draws the city and the racers behind the player from the MAIN camera's
+// The game's rear-view mirror phase (0x1000000, hooks/rear_view.cpp) draws the city and racers behind the player from the main camera's
 // eye, turned half a circle (sub_82307F28 negates the camera's right and forward rows). Instead of stamping that picture into a 229x44 rectangle of the main target, the host sends its draws
 // into a small target of its own, and two kinds of reader use the finished image:
 //   - the HUD mirror: one quad into the rectangle, as the stamp was (the same picture, a clean place for it in the frame);
@@ -16,7 +16,7 @@
 // a mirror image is a lookup by the reflected direction).
 // THE PARALLAX. The glass is a small way ahead of and beside the eye (about 0.8 to 1.4 m), so the ray a mirror pixel sends back leaves from the glass, not from the eye. A rig at the eye sees a
 // point X = P + t r (P on the glass, r the reflected direction, t the distance beyond the glass) along X - E, not along r. UvForMirrorPixel looks up the direction (P - E_view) + t0 r: exact for
-// things t0 metres away (kAssumedDistance), off by ParallaxError for the rest. A later step can read t from the view's own depth instead of assuming it (the design's package MV5).
+// objects t0 metres away (kAssumedDistance), with error given by ParallaxError at other distances. The depth-aware path uses the view's depth instead.
 // ===========================================================================
 
 #include <algorithm>
@@ -86,7 +86,7 @@ inline Uv ProjectDirection(const Rig& rig, V3 dir) {
 // Whether the coordinates are inside the picture (a lookup outside it is clamped by the sampler: the edge's colour).
 inline bool Inside(const Uv& uv) { return uv.ok && uv.u >= 0.0 && uv.u <= 1.0 && uv.v >= 0.0 && uv.v <= 1.0; }
 
-inline constexpr double kAssumedDistance = 20.0;  // metres beyond the glass at which the lookup is exact (CHECK: the look, MIRROR-VIEW.md section 5)
+inline constexpr double kAssumedDistance = 20.0;  // distance beyond the glass at which the fixed-distance lookup is exact
 
 // The picture's coordinates for one pixel of a side mirror: `eye` the eye now, `glass` the point of the glass the pixel is on, `n` its unit normal (facing the eye). The reflected ray leaves the
 // glass; the rig is at rig.eye, which is the eye of the frame the view was drawn in (equal to `eye` for a view drawn this frame, a little behind it for a held one).
@@ -192,7 +192,7 @@ inline Plan PlanView(Class c, double side_hfov_deg, double side_vfov_deg, double
   return p;
 }
 
-// WHAT THE SIDE MIRRORS NEED (perf/MIRROR-VIEW.md 14.2): the field, across and up, centred on straight back, that holds the lookups of BOTH glasses from a cockpit eye (ExtentOf on the design's assumed
+// The mirrors need a field around straight back that contains both glass lookups from the cockpit eye (ExtentOf on the assumed
 // geometry: the left glass looks 3.5 degrees right of straight back and 10.9 down, the right one 22.9 right and 6.3 down; half angles 29.3 across and 16.9 up, so 58.6 x 33.8 degrees, rounded up).
 // PlanView adds kSideMargin to each side: 69 x 44 degrees for the side mirrors alone. The game's own HUD field (about 100 x 26: CHECK 11) reaches only 13 degrees below straight back: too little for
 // the left glass's 10.9 down plus half its own height. mirror_view_rules_test.cpp holds these two numbers to the extent the assumed geometry gives (a change of the geometry fails it).
@@ -216,8 +216,8 @@ inline Plan PlanForField(Class c, double hfov_deg, double vfov_deg) {
   return p;
 }
 
-// The memory the view holds: the multisampled colour and depth it is drawn into, and the single sample colour the readers sample (and, for the depth aware lookup of package MV5, a single sample
-// depth). Bytes a pixel are the host's formats' (CHECK: the main colour's host format).
+// The view holds multisampled colour and depth targets, a single-sample colour image for readers, and single-sample depth for depth-aware lookup.
+// Bytes per pixel are set by the host formats.
 inline uint64_t HeldBytes(const Plan& p, uint32_t samples, uint32_t colour_bytes, uint32_t depth_bytes, bool resolved_depth) {
   if (!p.valid()) {
     return 0;
@@ -292,7 +292,7 @@ inline Crop HudCrop(const Plan& view, double hud_hfov_deg, double stamp_aspect) 
 }
 
 // ===========================================================================
-// MV1: the HOST VIEW (perf/MIRROR-VIEW.md sections 2.1, 2.2, 2.5 and 9): what the renderer decides about the draws between the guest's two markers, the view's size for the HUD's rectangle, how long
+// The HOST VIEW: what the renderer decides about the draws between the guest's two markers, the view's size for the HUD's rectangle, how long
 // the view lives and the maps of a draw's viewport and scissor into it. All pure: mirror_view.h and scene.cpp only ask these functions and do what they answer.
 // ===========================================================================
 
@@ -312,13 +312,13 @@ struct RequestFacts {
   double side_hfov_deg = 0.0;
   double side_vfov_deg = 0.0;
   uint8_t side_mask = 0;
-  bool side_need = false;  // MV3's flag: the glass pair found and wide enough on the picture (mirror_glass::SideNeed())
+  bool side_need = false;  // mirror_glass::SideNeed reports a visible glass pair wide enough to need the shared view.
   // JOIN2:
   bool hud_stamp = true;          // the HUD mirror's stamp is drawn from this view (the guest's flag, StampWanted(): the HUD mirror on and its form visible; true is its default)
   Class cls = Class::kHigh;       // the card's class: the view's pixels per degree and width cap
   double retail_hfov_deg = 0.0;   // the field the HUD mirror shows across without any request (CameraFacts::retail_hfov_deg); 0 = no camera built yet
   double stamp_aspect = 0.0;      // the HUD rectangle's width over height (mirror_draws::Current()); 0 = no rectangle
-  // MV6:
+  //
 };
 
 // The field the guest builds the view's camera with for the side mirrors (what Request::hfov_deg / vfov_deg carry), or none (0, 0): the guest keeps the game's own.
@@ -460,7 +460,7 @@ inline Route RouteDraw(PhaseState state, const DrawFacts& f, const ViewFormats& 
 // ---------------------------------------------------------------------------
 
 // The game's mirror camera takes its aspect from the rectangle (sub_82307F28: the ints at pass+8 and +12), and the draws' viewport is that rectangle, so the picture in the view has the rectangle's aspect:
-// the width is the class's (MaxWidth: 384, 512, 768) and the height follows, to an even number. The field of view stays the game's (the owner kept it for the HUD mirror); package MV2 sets field and aspect
+// the width is capped by class (MaxWidth: 384, 512, 768) and the height follows the rectangle's aspect, rounded to an even number. The HUD uses the game's field of view. The guest sets field and aspect
 // for the side mirrors and PlanView's table takes over there. hfov_deg and vfov_deg stay 0: not known.
 inline Plan PlanForRect(Class c, double rect_w, double rect_h) {
   Plan p;
@@ -477,7 +477,7 @@ inline Plan PlanForRect(Class c, double rect_w, double rect_h) {
 // The size of the view for the phase that begins now, by the field its OWN camera was built with (MV-J2, the begin marker's tag: mirror_view_link.h PhaseField): the requested field where the guest applied
 // it (the side mirrors' wider view), else the rectangle's aspect at the game's own field (the HUD mirror as it always was). The tag is what the guest's camera of THIS phase used, so the plan and the
 // phase's draws always agree on the aspect: the old rule compared the host's request with the guest's LATEST camera build and fell back to the rectangle's plan when the two disagreed, which a guest
-// running one to three frames ahead of the render thread made happen at every change of the field (a vertically stretched picture for a frame or two, MIRROR-VIEW.md 15.3 J2).
+// can stretch the picture briefly when the field changes.
 inline Plan PlanForPhase(Class c, double rect_w, double rect_h, const PhaseField& field) {
   if (field.requested && field.known()) {
     return PlanForField(c, double(field.hfov_deg), double(field.vfov_deg));
@@ -485,7 +485,7 @@ inline Plan PlanForPhase(Class c, double rect_w, double rect_h, const PhaseField
   return PlanForRect(c, rect_w, rect_h);
 }
 
-// `auto` per class (MIRROR-VIEW.md 2.7): Low keeps the game's own mirrors until the numbers are in. The debug switch of MV1 forces the view on, whatever the class says.
+// Auto selects the policy for each graphics class. A debug override can force the shared view.
 inline constexpr bool AutoWanted(Class c) { return c != Class::kLow; }
 
 // ---------------------------------------------------------------------------

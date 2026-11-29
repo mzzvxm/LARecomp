@@ -69,7 +69,7 @@ hr::Surface WallFacingLamp(float distance, float lateral = 0.0f, float height = 
 // the term
 // ---------------------------------------------------------------------------
 
-// The calibration of the look (headlight_rig_rules.h, HEADLIGHT-FIX-2): the road's term ahead of a low beam, in the game's light units where a street lamp is 1 and the
+// The calibration of the look (headlight_rig_rules.h): the road's term ahead of a low beam, in the game's light units where a street lamp is 1 and the
 // night's ambient about 0.1. The first look (peak 2.4, half distance 9 m) gave 0.96 / 0.50 / 0.28 / 0.16 / 0.06 at 5 / 10 / 15 / 20 / 30 m: lost beyond 15 m.
 void CheckCalibration() {
   hr::Lamp lamp = BeamAlongX();
@@ -666,7 +666,7 @@ void CheckTracker() {
 }
 
 // ---------------------------------------------------------------------------
-// the view's frustum, a beam's reach into it, and the tracker's rules at the frame's edge (HL-EDGE-FADE)
+// the view's frustum, a beam's reach into it, and the tracker's rules at the frame's edge
 // ---------------------------------------------------------------------------
 
 namespace li = mcla::gpu::light_influence;
@@ -1372,7 +1372,7 @@ void CheckBlock() {
   hr::Lamp many[6];
   for (auto& lamp : many) lamp = a;
   CheckNear(hr::MakeConstants(many, 6, camera, nullptr, 0, 0).header[0], 4.0, 0.0, "at most four lights");
-  // HSQ-PCSS: the shadow lookup's two settings ride in the block's header (y = the lamp's radius in metres, z = the gathers a side; 0 in both: the shader's own defaults)
+  // The shadow lookup's two settings ride in the block's header (y = the lamp's radius in metres, z = the gathers a side; 0 in both: the shader's own defaults)
   {
     namespace sf = larecomp::gpu::shadow_filter;
     hr::HeadlightConstants block = hr::MakeConstants(lamps, 2, camera, nullptr, 7, 8);
@@ -1612,7 +1612,7 @@ void CheckFacing() {
 }
 
 // ---------------------------------------------------------------------------
-// the game's own light points (the night probe's numbers: perf/out/NIGHT-PROBE.txt C12)
+// the game's own light points
 // ---------------------------------------------------------------------------
 
 hr::GuestPoint ProbePoint(const double root[3], double dx, double dy, double dz, float intensity, bool player, uint32_t vehicle, uint32_t index) {
@@ -1871,7 +1871,7 @@ void CheckLampViewsRemap() {
   }
 }
 
-// The levels of LIGHT SHADOWS (owner, 2026-11-20): high shadows two cars, ultra three, of the four the rig lights, each with a view for each lamp: up to six views, and the
+// The levels of LIGHT SHADOWS: high shadows two cars, ultra three, of the four the rig lights, each with a view for each lamp: up to six views, and the
 // block holds eight. A car the rig lights but that has no view is lit without a shadow.
 void CheckThreeShadowViews() {
   Check(hr::kMaxLights >= 3 && sizeof(hr::HeadlightConstants::shadow) / sizeof(larecomp::gpu::LocalShadowView) >= 6,
@@ -2017,7 +2017,7 @@ int main() {
   Check(!stamps.Matches({7, 12}), "an index write invalidates the lens box");
   Check(!hr::LensBoxStamps{0, 11}.Matches({0, 11}), "an untracked vertex range cannot reuse a lens box");
   Check(!hr::LensBoxStamps{7, 0}.Matches({7, 0}), "an untracked index range cannot reuse a lens box");
-  // LU-3: every check that goes through a Tracker runs twice, once with the unified picker (light_pick.h, the default) and once with the legacy code of the old tracker (mcla_gpu_light_pick =
+  // Every check that goes through a Tracker runs twice, once with the unified picker (light_pick.h, the default) and once with the legacy code of the old tracker (mcla_gpu_light_pick =
   // legacy): the same suite, the same numbers, through both.
   for (const mcla::gpu::light_pick::PickMode mode : {mcla::gpu::light_pick::PickMode::kUnified, mcla::gpu::light_pick::PickMode::kLegacy}) {
     mcla::gpu::light_pick::DefaultMode() = mode;

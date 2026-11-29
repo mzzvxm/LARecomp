@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced city sun shadows' disc noise (city_rt_shadow_cs.hlsl; NOISE-AUDIT, perf\NOISE-AUDIT.md).
+// MCLA GPU renderer -- the ray traced city sun shadows' disc noise (city_rt_shadow_cs.hlsl).
 //
 // Each pixel's sun rays are spread over the sun's disc by two numbers (the stratum's radius and the angle). They were interleaved gradient noise of the pixel plus the R2 shift of the frame, a lattice,
 // and a fixed one while no temporal upscaler averages the frames (the host sends 0 then): the contact march's 3 x 3 filter was all that took the pattern out of the picture of the city's shadows.

@@ -1,10 +1,10 @@
-// MCLA GPU renderer -- the shadow lookup in HLSL: THE TWIN of src/gpu/light_shadow_lookup.h (perf/LIGHT-UNIFY.md 4.2 "one lookup source", package LU-5).
+// HLSL shadow lookup, shared with the CPU rules in src/gpu/light_shadow_lookup.h.
 //
-// For a pass that reads a light's shadow from the atlas by the light's ShadowRef (GpuLight packed1: shadow kind, first view, view count; shadow_weight): the deferred light pass GB-H1/H2 and
-// any later reader. It is NOT included by the lit shaders' headlight variant or by the volume's inject, which keep their own copies of the lookup (a text change moves the variant pack; the
-// volume's shader is compiled): shadow_atlas_test.cpp holds the volume's copy to the same C++ reference this file is held to, and light_shadow_filter_test.cpp / headlight_test.cpp hold the
-// variant's helper (HeadlightShadow) to light_shadow_filter.h, which is the reference's surface mode: so that when a run has shown the pictures equal they can include this file in place of
-// the copy and nothing changes (CHECK: the main session decides when).
+// Reads a light's ShadowRef (GpuLight packed1: shadow kind, first view, view count) and shadow_weight. The deferred light pass uses this lookup. The
+// headlight variant and volumetric inject use their own copies. Changing a variant also changes the shader pack. The
+// shadow_atlas_test.cpp compares the volume's copy with the C++ reference. light_shadow_filter_test.cpp and headlight_test.cpp compare the
+// variant's helper (HeadlightShadow) to light_shadow_filter.h, the reference's surface mode.
+//
 //
 // THE SEAMS. The file DECLARES these five (below, after LslView) and the including shader DEFINES them, anywhere after the include (the file reads the atlas and the view table through them, so
 // that it does not depend on how the pass binds them):
@@ -17,9 +17,9 @@
 // the operators + - and * by a scalar, .x .y .z and .w, no swizzles of more than one component, dot / cross / length / abs / sqrt / saturate / floor / min / max / lerp only, no file-scope
 // constants of the static kind (every number is a #define).
 //
-// THE MODES. LSL_MODE_SURFACE is the lit shaders' lookup (HL-SHADOW-QUALITY, 2026-11-21: the 4 x 4 footprint of texels read at the receiver's own plane, from the surface's unit normal; a
-// kernel of 1 to 3 texels by contact hardening; a fade over the last 5 percent of the tile; no screen position and no noise in it), LSL_MODE_AIR the volume's (bilinear inside the tile, a depth
-// in (0, 1)). A deferred pass on surfaces takes LSL_MODE_SURFACE and gives it the surface's normal: the GEOMETRIC one (the depth plane's quad, local_light_ps.hlsl LpShadowNormal), because a
+// LSL_MODE_SURFACE uses the lit shaders' lookup: a 4 x 4 footprint sampled on the receiver's plane using the surface's unit normal, with a
+// kernel of 1 to 3 texels by contact hardening and a fade over the last 5 percent of the tile. LSL_MODE_AIR uses the volume's bilinear compare inside the tile, with depth
+// in (0, 1). A deferred pass on surfaces uses LSL_MODE_SURFACE with the geometric normal (the depth plane's quad, local_light_ps.hlsl LpShadowNormal), because a
 // normal-mapped normal would put the plane's slope wrong at the grazing angles the headlights see the road at. The footprint is sixteen LslTexel reads where the lit shaders take four
 // gathers (the pass binds no sampler): the same texels, the same numbers.
 //
@@ -78,7 +78,7 @@ uint LslAtlasWidth(uint slot);
 uint LslAtlasHeight(uint slot);
 LslView LslLoadView(uint entry);
 uint LslLayerOf(uint entry);
-// The two numbers of the surface lookup that the settings set (HSQ-PCSS), as one word of the table's header (light_shadow_filter.h PackParams): bits 0-3 the gathers a side (2: the 4 x 4
+// The two numbers of the surface lookup that the settings set, as one word of the table's header (light_shadow_filter.h PackParams): bits 0-3 the gathers a side (2: the 4 x 4
 // texel footprint, 3: 6 x 6, 4: 8 x 8), bits 8-23 the lamp's radius in millimetres; 0 is the default (2 gathers, LSL_LAMP_RADIUS).
 uint LslKernelWord();
 
@@ -99,7 +99,7 @@ int LslQuadRow(int k) {
   return k < 2 ? 1 : 0;
 }
 
-// THE WIDE FOOTPRINT of the surface lookup (HSQ-PCSS): G x G gathers' worth of texels, 2 G a side, read one by one; the same arithmetic as the 4 x 4 case for any G (light_shadow_filter.h
+// THE WIDE FOOTPRINT of the surface lookup: G x G gathers' worth of texels, 2 G a side, read one by one; the same arithmetic as the 4 x 4 case for any G (light_shadow_filter.h
 // ViewLit is the reference): the receiver's plane at each texel, the blockers averaged over the whole footprint, the lamp's penumbra through them as a kernel half width held to
 // [LSL_PCF_MIN_RADIUS, G - 0.5], the box's weights by the part of each texel it covers. `zr` is the receiver's depth less its bias, `(cx, cy)` its place in texels. Its own function: the
 // arrays below are indexed by the loops' variables, which the default 4 x 4 path (unrolled, in registers) never has to pay for.

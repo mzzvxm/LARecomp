@@ -8,7 +8,7 @@
 //   high     128 x 72 x 48, 32 lamps, 4 headlights, history
 //   ultra    160 x 90 x 64, 48 lamps, 4 headlights, history
 //   auto     the default: the class's cell (gpu_class.h kEffects): OFF on Low (an integrated GPU), MEDIUM on Mid, HIGH on High
-// Nothing is called low (the owner's rule of 2026-11-14): three real levels are medium / high / ultra. A text that is none of the words
+// The three levels are medium, high and ultra. A text that is none of the words
 // (a hand edited file) counts as `auto`.
 //
 // Pure inline functions; this header includes nothing of Plume or ReXGlue (volumetrics_level_test.cpp builds on its own).

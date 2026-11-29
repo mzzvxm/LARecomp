@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director panel's logic, the pure half (DIRECTOR-DESIGN.md section 3). EVERY ACTION OF THE PANEL IS A COMMAND of the command layer (director.h): what a button, a drag or a
+// The Director panel's logic, the pure half. EVERY ACTION OF THE PANEL IS A COMMAND of the command layer (director.h): what a button, a drag or a
 // key means is built here as a `Cmd` (a name and JSON arguments, the wire's own), the panel posts it, the game thread runs it, and the scene file (the single source of truth)
 // is changed through `scene.edit` / `camera.key.add` / `car.spawn` ... and nothing else. The panel keeps no second model of the scene: it holds the last snapshot, a copy of the
 // scene's text (to give an edit the `expect` of the line it changes) and a few things of its own that are not the scene (the view of the timeline, a route being edited).

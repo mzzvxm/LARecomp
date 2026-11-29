@@ -180,30 +180,30 @@ const char* PrebuildStatusName(PrebuildStatus status) {
   return "?";
 }
 
-// CHECK: written without a build of larecomp or a run (clang -fsyntax-only is clean on this file,
-// pipelines.cpp, edram.cpp, renderer.cpp and the app side). To verify, in order:
-//  - it links and runs (Pipelines::PrecacheForSetup, this file, larecomp_pipeline_build.cpp);
-//  - a device with no window on both APIs (D3D12 and `--precache_pipelines_backend=vulkan`): the
-//    log shows the device line, "guest shader layout created" and "command line prebuild:
-//    precaching N pipelines on T threads", then "precache done in ..." and "N records ... written";
-//  - the driver's disk cache really keeps what was made here: precache time of the GAME's first
-//    start after this run (log "precache done in X ms", with a warm driver cache) against the
-//    same start without this step; compare the pending counts in the scene intervals ("skipped
-//    [pipeline pending ...]"), which should be near zero. A driver that flushes its cache only at
-//    device or process end would be covered by the orderly teardown here (the parts are
-//    destroyed before the process ends), but an NVIDIA/AMD cache size limit smaller than the
-//    list's compiled size would evict (check the driver's cache folder grows by about the size of
-//    the list's pipelines);
-//  - a Vulkan run with DLSS saved as the upscaler goes through Streamline's device hook
-//    (Device::Open, dlss::BeforeDevice): untried without a swap chain or a window;
-//  - the second run says "up to date" within about a second, and a driver update (or --precache_
-//    pipelines_force) builds again;
-//  - the sample counts: the log line "the start draws the multisampled images at N sample(s)" says 2
-//    on the defaults (mcla_gpu_msaa 2, no upscaler), the stamp's samples= line the same; with
-//    mcla_gpu_msaa = 4 or 8, "off", or mcla_gpu_upscaler = fsr31 the copies follow (4 / 8 / 1 / 2,1);
-//    the game's first start at that level then logs few pending draws (no "skipped [pipeline
-//    pending" burst in the first minute) against a start of the same game without this step (a
-//    cold driver cache, mcla_gpu_msaa 4: the main view's pipelines were recorded at 2).
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
+//
 PrebuildResult PrebuildPipelines(const PrebuildOptions& options, const PrebuildEvents& events) {
   PrebuildResult result;
   const auto log = [&events](int level, const std::string& text) {

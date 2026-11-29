@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- how much a light has to do with the picture: the view's frustum and a spot light's reach into it
 // ===========================================================================
-// HL-EDGE-FADE (owner, 2026-11-20): "as traffic cars get near the edge of the frame, their headlights seem to turn off, or at least get much weaker". The two places that
+// A headlight can still illuminate visible road when its lamp leaves the frame. The two places that
 // pick cars for a light (the rig's Tracker: four lights; the shadow replay's ViewPicker: a few views) ranked a car by where its LAMP was on the screen and gave a car whose lamp
 // was off it 0.35 of the score: a car at the edge of the frame lit the road ahead of it, in the picture, and was ranked as if it lit nothing. And the rig only knows a car while
 // the game draws it (the game culls a car whose bounds leave the view), so the light of a car that left the frame was dropped within 8 frames although its beam still lit the

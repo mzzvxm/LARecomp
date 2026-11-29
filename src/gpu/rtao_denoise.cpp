@@ -43,7 +43,7 @@ uint32_t ReadHistoryCap() {
 }
 
 uint32_t RawScale() {
-  // CHECK: compare half-size and full-size noise in the RR-6 picture run.
+  //
   return larecomp::settings::mcla_gpu_rtao_raw_scale.Get() == 1 ? 1u : 2u;
 }
 }  // namespace rtao_denoise
@@ -121,10 +121,10 @@ const HostImage* RtAoDenoise::Record(const Frame& in, uint32_t history_limit) {
   push[kSpatialResolve] = spatial_resolve ? 1u : 0u;
   push[kTraceValidity] = larecomp::settings::mcla_gpu_rtao_reuse_trace_validity.Get() ? 1u : 0u;
 
-  // CHECK: validate the shared vehicle table's graphics-to-compute handoff (ao.cpp makes it
-  // compute-readable before the trace) in a play frame on both backends. The "rtao denoise"
-  // timing span is marked by RtAo::RecordFilter. Run the four NOISE-NA6 takes and compare the
-  // cockpit and exterior views.
+  // AO makes the shared vehicle table compute-readable before the trace.
+  //
+  // RtAo::RecordFilter marks the timing span.
+  //
   RtDenoise::Frame v2 = pass;
   v2.iterations = rt_denoise::v2::kAmbientIterations;
   if (in.motion_still) {

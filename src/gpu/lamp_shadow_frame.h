@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the street lamps' shadow views of a frame, as the deferred light pass reads them (perf/LAMP-SHADOWS-2.md, package LAMP-SHADOWS-4)
+// MCLA GPU renderer -- the street lamps' shadow views of a frame, as the deferred light pass reads them
 // ===========================================================================
 // Plain data (no renderer, no guest, no SDK): the lamp provider (lamp_shadows.h) fills it, local_lights_rules.h writes it into the pass's buffer, hlsl/local_light_ps.hlsl reads it and
 // light_shadow_lookup.h's ONE lookup is run over it. It is NOT part of the frozen LightFrame's ShadowFrame (that holds 8 entries for the cars' headlamps; a lamp's pair of layers takes

@@ -19,14 +19,14 @@
 //   history     the previous frame's volume at the voxel's world position (the previous camera's grid), trilinear, blended in by the weight
 //               the host gives (0: never read). The voxel's sample is jittered inside the voxel by the frame's offsets so that the history
 //               averages the noise.
-//   slice lamps VOL-STABLE: a street lamp's pool (1 / (d^2 + near^2), near^2 = 0.618 x the game's intensity: 6 to 8 m) is narrower than a slice past about
+// Slice averaging: a street lamp's pool (1 / (d^2 + near^2), near^2 = 0.618 x the game's intensity: 6 to 8 m) is narrower than a slice past about
 //               40 m, so ONE sample of it per voxel pulsed as the camera moved a slice and turned into noise under the jitter. With the flag (the push's
 //               slots.w bit 0) a lamp's term is the exact AVERAGE of the kernel over the slice along the voxel's ray (an arc tangent), in up to three pieces where
 //               a piece would be wider than the pool, the cone, the window and the phase function taken at each piece's point nearest the lamp, and the lamp
 //               takes no jitter in depth (LampSlice; volumetrics_stable.h LampSliceFactor is the twin). The headlights and the sun keep their one jittered sample.
-//   steady heads  VOL-STABLE-2 (the push's slots.w bit 1): a headlight that reads a shadow view takes kHeadlightShadowTaps taps of it along the voxel's slice, one in each part of
+// Headlight shadows (slots.w bit 1): use kHeadlightShadowTaps samples of the shadow view across the voxel's slice, one in each part of
 //               it with the frame's one offset, and averages them (an edge of a shadow inside a slice was one random tap, lit or dark by the jitter); and the history's beam is
-//               taken to the light's place (VOL-HL-STEADY): the history holds the headlights' old beam (colour x the term of the light's OLD place x its visibility), so its
+//                reprojected to the light's place. The history holds the old beam (colour times the light's term at its old position times visibility), so its
 //               headlight part is scaled by the ratio of the term now to the term then at the voxel's centre (the constants carry both sets of lights: kO_prev_headlights) and the
 //               history keeps its weight: the beam follows a moving light with no trail and the history still averages the noise (the second pass lowered the weight where the term
 //               changed instead, which took the trail and the smoothing away). Where the beam is new at the voxel (the term then is under a quarter of the term now) the history
@@ -220,7 +220,7 @@ float HeadlightLit(float3 p, int view_index) {
   return lerp(lerp(s00, s10, fr.x), lerp(s01, s11, fr.x), fr.y);
 }
 
-// A car's light has a view for each of its two headlamps (HL-PER-LAMP; local_shadow_rules.h PlanViews): its share of the beam at `p` is the mean of the two lamps' (a pole
+// A car's light has a view for each of its two headlamps (local_shadow_rules.h PlanViews): its share of the beam at `p` is the mean of the two lamps' (a pole
 // both lamps light has two shadows, each half as dark where one is blocked); a light with one view (a car's, not its lamps') takes that; none, lit.
 float HeadlightLit2(float3 p, int view_a, int view_b) {
   if (view_b < 0) {
@@ -421,8 +421,8 @@ float4 InjectVolume(uint3 id, uint4 grid, float4 depth, float4 jitter, float3 sl
 
 #ifdef VOL_FUSED
   float4 old;
-  // CHECK: verify disocclusions and pan stability at the cockpit's near field,
-  // and the moving headlight trail against the VOL-STABLE reference.
+  //
+  //
   const bool history_ok = tile.w == 0u && (g_push.slots.z & 1u) != 0u &&
                           ReadVolHistory(pc, grid, depth.x, history.y, old);
   // Shadow visibility can change even when the shadowed light's geometry

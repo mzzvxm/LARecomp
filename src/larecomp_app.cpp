@@ -672,7 +672,7 @@ rex::Result<void> LarecompApp::OnInit() {
   settings_config_path_ = rex::GetPathSettings().config_file.Get();
   NoteCrashLogFile();  // Linux: the crash reports append to the SDK's log file by name (the second half of the logger is in OnTitleLaunch)
   // What the fast exit (exit_fast.h) runs before it ends the process: writers whose destructor used to finish their file. Everything else that
-  // writes (the settings file, the career save, the log) is finished by the orderly shutdown before this point; EXIT-HARD.md lists each.
+  // writes, including the settings file, career save and log, finish during orderly shutdown before this point.
   larecomp::exitfast::AddFlush("state log", &mc::cinematic::statelog::CloseForExit);
   larecomp::exitfast::AddFlush("free camera recording", &mc::cinematic::FreecamStopForExit);
   larecomp::exitfast::AddFlush("trailer take's WAV", &mc::cinematic::capture_audio::CloseForExit);  // a take cut by the close: the real sizes into its header
@@ -698,7 +698,7 @@ rex::Result<void> LarecompApp::OnInit() {
     return rex::Ok();
   }
 
-  // CHECK: verify the effective affinity and startup log from the command line at 6 and 8 LP.
+  //
   const auto cpu_limit = larecomp::settings::cpu_limit_lp.Get();
 #if defined(__linux__)
   if (cpu_limit != 0) {
@@ -716,7 +716,7 @@ rex::Result<void> LarecompApp::OnInit() {
 #endif
 
 #if defined(_WIN32)
-  // CHECK: confirm the ROG's startup log on AC and on battery.
+  //
   SYSTEM_POWER_STATUS power{};
   const char* ac_line = "unknown";
   if (GetSystemPowerStatus(&power)) {
@@ -756,7 +756,7 @@ rex::Result<void> LarecompApp::OnInit() {
 
   mc::EnableHighResTimer();
   larecomp::os::SetLogCallback([](const std::string& line) { LARECOMP_APP_INFO("{}", line); });
-  // Thread QoS (debug cvar thread_qos, perf/HYBRID-QOS.md): after the timer call, which it leaves alone. A level of 0 and every OS without the call log one line and do nothing.
+  // Thread QoS (debug cvar thread_qos): after the timer call, which it leaves alone. A level of 0 and every OS without the call log one line and do nothing.
   for (const std::string& line : larecomp::os::StartQos(ls::thread_qos.Get())) LARECOMP_APP_INFO("{}", line);
   larecomp::uievents::AddFocusHandler(&OnFocusForThreadQos);
   MCLA_StartInputProbe();

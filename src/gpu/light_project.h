@@ -1,10 +1,10 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the consumers' shapes as PROJECTIONS of the LightFrame (perf/LIGHT-UNIFY.md 6.1 and 7.1 step U4, package LU-4)
+// MCLA GPU renderer -- the consumers' shapes as PROJECTIONS of the LightFrame
 // ===========================================================================
 // The three consumers that read lights today each read their own producer: the lit shaders' headlight block reads the headlight rig (HeadlightRig::Block()), the volumetric light reads
-// the rig's set, the replay's frame and its own lamp picker (VolumetricsInputs), and the shadow replay reads the rig's set (LocalShadow::PickViews). LU-4 moves each to the one frame
-// the LightManager makes (light_frame.h), one consumer at a time, with NO change to what the consumer receives: its constants, inputs and lights are BYTE FOR BYTE what they were.
+// the rig's set, the replay's frame and its own lamp picker (VolumetricsInputs), and the shadow replay reads the rig's set (LocalShadow::PickViews). The shared inputs come from one frame
+// the LightManager builds (light_frame.h). Each projection preserves the consumer's expected layout and values.
 // That is what this file is: each function takes a LightFrame and returns exactly the bytes the consumer's own producer made from the same lights, by running the consumer's own
 // builder over the frame's data (headlight_rules::MakeConstants, the conversions of light_convert.h, local_shadow::MakeLight) instead of a second copy of its arithmetic. What can go
 // wrong is only the DATA (a light that is not the rig's, a view in another order), and that is what the checks below look for and light_project_test.cpp holds to recorded frames.
@@ -55,10 +55,10 @@ namespace ls = ::mcla::gpu::local_shadow;
 inline constexpr uint32_t kFlipHeadlightBlock = 1u << 0;  // 4a: the lit shaders' headlight block
 inline constexpr uint32_t kFlipVolume = 1u << 1;          // 4b: the volumetric light's lamps, headlights and shadow views
 inline constexpr uint32_t kFlipShadowLights = 1u << 2;    // 4c: the lights the headlight shadow replay picks cars and makes views from
-inline constexpr uint32_t kFlipAll = kFlipHeadlightBlock | kFlipVolume | kFlipShadowLights;  // the three consumers of LU-4 (the default of the setting when the runs have shown their bytes equal)
-// LU-5: the shadow views themselves. The headlight replay records into the one shadow atlas (shadow_atlas.h: its texture, layout, clear, THE ONE barrier for the pixel and compute readers, the
+inline constexpr uint32_t kFlipAll = kFlipHeadlightBlock | kFlipVolume | kFlipShadowLights;  // Copy data for the three consumers when their corresponding frame flags are enabled.
+// The shadow views themselves. The headlight replay records into the one shadow atlas (shadow_atlas.h: its texture, layout, clear, THE ONE barrier for the pixel and compute readers, the
 // memory fitted to the budget) and the manager takes the frame's shadow views from the atlas's published form BY LIGHT ID (shadow_atlas_rules.h RebindByIds) instead of the key remap of the
-// rig's carry; with the census on, the two frames are compared field by field every frame (Check::kShadowFrame). Not part of kFlipAll: it has its own proof run (RUNPLAN-lu-5.txt).
+// rig's carry. With the census enabled, Check::kShadowFrame compares both frames field by field. This check is separate from kFlipAll.
 inline constexpr uint32_t kFlipAtlas = 1u << 3;
 inline constexpr uint32_t kFlipMask = kFlipAll | kFlipAtlas;  // every bit the setting knows
 

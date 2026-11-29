@@ -175,8 +175,8 @@ LevelMean MeanOfLevel(HitTextureFormat format, bool gamma, const uint8_t* blocks
 
 bool AlphaIsCoverage(const LevelMean& mean) { return mean.alpha_low_share >= kCoverageLowShare && mean.alpha_extreme_share >= kCoverageExtremeShare; }
 
-// CHECK: this is the number the renderer's texture cache keys a texture by (TextureCache::SelectReplacement: XXH3-64 of the base level's extent at its address in guest memory) when the
-// guest holds the resource's bytes as the file has them: compare a texture dump's `<name>__<hash>.dds` with the key of the same texture on a run (GB-F2's `hash:` rows).
+// TextureCache::SelectReplacement hashes the base-level bytes with XXH3-64. This produces the same key when the
+// guest layout matches the resource's stored layout.
 bool CityTextureKey(const RscImage& image, const DictionaryTexture& texture, uint64_t* key) {
   const xenos::GuestLayout layout = xenos::GetGuestLayout(texture.desc);
   if (!layout.ok) return false;

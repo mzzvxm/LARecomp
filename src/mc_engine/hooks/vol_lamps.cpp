@@ -3,14 +3,14 @@
 //
 // The prop lamp pass (sub_82729438 -> AddLight sub_823029D0) appends every spot lamp within 300 m of the eye to a list at 0x8288B8D8, and the cone drawer
 // (sub_82302810) sorts it, draws a cone mesh for each record (in rain only) and empties it. The list is complete at the drawer's entry and gone after
-// it (perf/out/NIGHT-PROBE.txt C3 and C5: mean 64 lamps and at most 83 in a clear night, 451 empty frames of 15600 by day and in menus). This hook runs
+// it. This hook runs
 // at the drawer's entry and copies the whole list into gpu/vol_lamp_list.h's table, once a frame, while the volumetric light is on; the render thread
 // takes the newest copy at its trigger. Reads only, nothing is written into the guest, no file is written.
 //
-// The hook sits at 0x82302814, one instruction after the entry, on purpose: a midasm hook is keyed by its address (the SDK keeps the last of two), and the
-// night probe's MCLANightConeDraw (test/night-probe, a test branch that is never merged to main) is at 0x82302810. This is the only hook in the cone
-// drawer on main. The instruction at 0x82302810 is `mflr r12`, which writes only r12; the hook reads no register (the list is at a fixed address) and
-// nothing else branches to 0x82302814, so both hooks run when the probe is merged over this.
+// The hook sits at 0x82302814, one instruction past entry. This leaves the entry address free for an independent probe because
+// the SDK keys a mid-assembly hook by its address.
+// The instruction at 0x82302810 is mflr r12. The hook reads the list at a fixed address and needs no register values.
+//
 //
 // A record is 128 bytes (vol_lamp_list.h): +0 the distance to the eye, +16 the game's unpacked 96-byte light (position, colour, direction, intensity,
 // cone angle, cone spread, type, on), +112 AddLight's scale. The header at 0x8288B8D8 is {u32 array pointer, u16 count, u16 capacity}. The array is read

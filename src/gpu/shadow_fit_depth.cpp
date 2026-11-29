@@ -140,7 +140,7 @@ void ShadowFitDepth::Record(Device& device, FrameRing& frames, HostPasses& passe
   push.finish = 1;
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch(1, 1, 1);
-  // CHECK: verify the depth view and the UAV/copy/readback barriers on both APIs.
+  //
   list->barriers(Stage::COPY, plume::RenderBufferBarrier(slot.output.get(), plume::RenderBufferAccess::READ));
   list->copyBufferRegion(plume::RenderBufferReference(slot.readback.get(), 0),
                          plume::RenderBufferReference(slot.output.get(), 0), kResultBytes);

@@ -30,9 +30,9 @@
 //   kHdrVariant    the HDR scene's second draw (Scene::PrepareHdrDraw): the frame's float scene lacked it.
 //   kUpscalerMask  the upscalers' mask draw (Scene::PrepareUpscalerMask): the frame's mask lacked it.
 //   kHostPass      the renderer's own pipelines made on a worker when a setting is switched on (the
-//                  anti-aliasing and FSR1 passes, perf/boot-lazy-pipelines' BackgroundBuild): the frames
-//                  until the build ended were drawn without the effect. Nothing of that is in this branch;
-//                  the kind is here so that branch's two "pipelines ready?" functions can count their wait.
+//                   anti-aliasing and FSR1 passes use BackgroundBuild).
+//                   Frames can run without the effect while its pipeline is being built.
+//
 // What never left a draw out, and so is not changed: the textures (a decode started ahead is waited for,
 // or taken over and done in place by the draw that needs it: TextureCache::Upload) and the renderer's
 // own resolve / decode / ambient occlusion pipelines made ahead (HostPrecache::Acquire waits for a build

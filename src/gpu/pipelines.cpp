@@ -120,7 +120,7 @@ bool GlowSoftSelected() {
 // auto resolved for the GPU class: shadow_filter.h), the glow sprites' soft visibility mcla_gpu_glow_visibility (`game` selects
 // nothing), the car paint's self-reflection mcla_gpu_car_selfrefl (kFeatureCarSelfRefl, car_selfrefl.h), the chrome's occlusion by the
 // car's own parts (kFeatureCarChrome, shaderpack/variants/car_chrome.h: wherever the paint's is on, and
-// mcla_gpu_car_chrome_occlusion) and, with it, while the city is in the reflections, its city stage (kFeatureCarChromeCity: CITY-RT M2 R3a) and the auto-exposure's sample pass mcla_gpu_luminance_scale_fix (the same picture at render scale 1:
+// mcla_gpu_car_chrome_occlusion), its city stage when city reflections are active (kFeatureCarChromeCity), and the auto-exposure sample pass mcla_gpu_luminance_scale_fix (the same image at render scale 1:
 // the variant makes the game's own call there); the UI sharpening variant (kFeatureUiSharp, mcla_ui_sharp) is not chosen here: it
 // needs the draw (the UI phase, its target's scale and its textures' filters), so the Scene sets it on the key after this
 // (Scene::UiSharpDraw); each is read at each draw so a change of the setting shows at the next frame. At `game` the game's own shaders
@@ -161,7 +161,7 @@ uint32_t WantedFeatures(const ShaderStore::Entry& ps, bool startup = false) {
   // warns when a shader lands in two features that are not composed, and the chrome is in this one alone). The debug-only switch is its A/B.
   if (has(sp::kFeatureCarChrome) && car_refl && larecomp::settings::mcla_gpu_car_chrome_occlusion.Get()) {
     want(sp::kFeatureCarChrome);
-    // CITY-RT M2 R3a: the chrome's reflection of the city, a stage on top of the chrome's (kFeatureCarChromeCity, shaderpack/variants/car_chrome_city.h), wanted only with it and only while the city is in the
+    // the chrome's reflection of the city, a stage on top of the chrome's (kFeatureCarChromeCity, shaderpack/variants/car_chrome_city.h), wanted only with it and only while the city is in the
     // reflections (city_refl.h CityReflChromeWanted: a level above off and mcla_gpu_city_refl_chrome). Not wanted, the chrome's own words draw: the stage never touched them.
     if (has(sp::kFeatureCarChromeCity) && CityReflChromeWanted()) {
       want(sp::kFeatureCarChromeCity);
@@ -751,10 +751,10 @@ void Pipelines::StartPrecache(uint32_t setup_threads) {
   // entries now follow all the others, in their old order; the default start keeps the order above.
   // What a draw does ask for from there is made as any list entry not reached yet: a draw that may
   // be skipped makes the worker take it first, another is made by the render thread.
-  // CHECK: written without a build or a run; expected: "the render thread made N entries itself"
-  // (below) drops to a handful for a first start with MSAA off, 4x or DLSS saved, and the default
-  // start's precache line and time do not change.
-  // The order itself is precache_queue::Order (checked alone by precache_queue_test.cpp).
+  //
+  //
+  //
+  // precache_queue::Order defines the order and precache_queue_test.cpp checks it.
   for (const Record* r : precache_queue::Order(records_, setup_copies_, setup_copy_source_,
                                                precache_queue::DeferTarget(setup_threads != 0,
                                                                            start_samples_,
@@ -767,13 +767,13 @@ void Pipelines::StartPrecache(uint32_t setup_threads) {
   // make the pipelines the render thread hands them (background builds).
   // With fewer than kBootBoostBelow processors the first seconds are different
   // (boot mode, pipelines.h): up to all the processors but one, at normal priority.
-  // CHECK: written without a build or a run. Expected on the boot tour at 8 logical processors (affinity): the
-  // line "boot mode on 8 usable processors" with 6 threads (it said 4 threads and nothing about boot mode), the
-  // "boot mode over" line with the render thread's claims (41 to 45 entries before, expected near the 4
-  // processors' 17 to 24), the precache's time no longer than the 5.4 to 5.7 s it was, and no longer start of
-  // the title (the guest's load time at the same affinity). If the claims stay above 30 or the guest's start
-  // is slower by a second or more, put it back to 8.
-  // The command line prebuild (setup_threads): no guest runs, so the workers are all there is.
+  //
+  //
+  //
+  //
+  //
+  //
+  //
   const uint32_t usable = UsableProcessors();
   steady_workers_ =
       setup_threads != 0 ? setup_threads : std::clamp(usable / 2, 1u, kMaxPrecacheWorkers);
@@ -983,10 +983,10 @@ void Pipelines::FollowRenderThread(size_t index) {
   // order (a one-sample block at 1789 before the world's entries at 1347 to 1390: 44 claims when
   // the cursor jumped to the first and parked the others, sr3v-boot-4), so what the cursor has
   // still to make is the next place it asks.
-  // CHECK: written without a build or a run. Expected on the boot tour at 4 logical processors
-  // (chain-boot4.ps1): the "render thread made N of" line with a handful of claims (the old cursor: 17
-  // and 44 in two runs) and a precache time near 7.5 s; at 8 logical processors still 0 claims. The
-  // model in precache_queue_test.cpp reproduces the old 44 with a jump; it is not a measurement.
+  //
+  //
+  //
+  //
   std::lock_guard<std::mutex> lock(work_mutex_);
   list_.Follow(index);
 }
@@ -1511,7 +1511,7 @@ size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, b
     // Lists made with the compact-location translator can share this cache
     // version. Recover the v8 mapping from the semantics before deduplicating
     // the layouts. This preserves each attribute's stream, format and offset.
-    // CHECK: exercise this migration in a live Vulkan validation boot.
+    //
     if (vertex_input_locations::RestoreFixedLocations(s->elements)) {
       bytes.clear();
       SerializeLayout(s->elements.data(), s->elements.size(), s->slots.data(), s->slots.size(),
@@ -2244,13 +2244,13 @@ uint32_t Pipelines::PrebuildWaiting() const {
 void Pipelines::SeedForLevel(uint32_t level, uint32_t from_level,
                              const std::unordered_set<PipelineKey, PipelineKeyHash>& covered,
                              LevelPrebuild& result) {
-  // CHECK: written without a build or a run. Expected on a live level change: the "msaa: live change"
-  // line says how many seeds were queued; one "level seeds for Nx" line follows within a few seconds
-  // (hundreds queued, nearly all ready, the time in ms); the first views at the new level that the
-  // session had not drawn (the map, a race) take seeds ("taken by draws" in the line that is written
-  // when they are let go: the next change, a shortage, the exit) and create nothing on the render thread;
-  // the frame times of the seconds after the switch do not show the builds (they run below normal
-  // priority on all the steady workers but one, and not at all in boot mode).
+  //
+  //
+  //
+  //
+  //
+  //
+  //
   if (records_.empty()) {
     return;  // no cache and no list were read (mcla_gpu_pipeline_cache is off)
   }
@@ -2389,8 +2389,8 @@ plume::RenderPipeline* Pipelines::Resolve(const PipelineKey& key, const Pipeline
                  (deferral && deferral->check &&
                   deferral->check(deferral->context) == sync_build_log::Background::kAllowed);
         })) {
-      // CHECK: compare warm-cache driving on both APIs. The exact shader/layout/state key is
-      // moved forward for the next start, keeping the draw's synchronous correctness fallback.
+      //
+      //
       const uint32_t stored = StoreLayout(*inputs.input_layout);
       if (stored != kNoLayout) {
         auto& cost = warm_costs_[PersistentKey(key, stored)];

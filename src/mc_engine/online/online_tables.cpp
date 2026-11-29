@@ -58,7 +58,7 @@ enum class Phase { kNotStarted, kWaiting, kWritten, kDone };
 Phase g_phase = Phase::kNotStarted;
 Clock::time_point g_start;
 Clock::time_point g_next;
-std::string& g_last_text = larecomp::Leak<std::string>();  // what this run wrote (or found already there); never destroyed (EXIT-HARD: a guest thread can still run at the exit)
+std::string& g_last_text = larecomp::Leak<std::string>();  // what this run wrote (or found already there); never destroyed (a guest thread can still run at the exit)
 
 std::string Utf8(const std::filesystem::path& p) {
   const auto u = p.u8string();

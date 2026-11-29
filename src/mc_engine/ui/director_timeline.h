@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director panel's timeline: the pure half (DIRECTOR-DESIGN.md section 3, "Timeline"). The scene file's keys (the snapshot's events) become LANES and MARKERS; a time
+// Timeline layout for the Director panel. The scene's event keys become lanes and markers; a time
 // axis maps seconds to pixels with zoom and pan; a hit test finds the marker under the pointer; a drag moves, or with Alt duplicates, a key and snaps to a clean time grid, to
 // the other keys, to the playhead and to the ends. What a drag or a click MEANS for the file (a `move` op, an insert, an `ease` word) is built in director_panel_core.h;
 // the ImGui drawing is in director_panel.cpp. No ImGui, no game, no log: director_panel_test.cpp builds it on its own.

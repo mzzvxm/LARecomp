@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the compiled-in texture rows (PBR level 2, package PBR-2; perf/PBR.md section 2)
+// MCLA GPU renderer -- the compiled-in texture rows
 // ===========================================================================
 // The per-texture table of gbuffer_materials.h reads the player's local text files at runtime. The compiled layer uses the same row format and ships empty. A texture without a row uses
 // the shader family's material (gbuffer_material.h: class, family defaults and the draw's own exponent).

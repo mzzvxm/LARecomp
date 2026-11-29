@@ -73,14 +73,14 @@ struct Limits {
   bool On() const { return cars != 0 && radius > 0.0; }
 };
 
-// The numbers by class. A car at full detail is about 195 rigid draws and 90,000 triangles (perf/CAR-RT-SPIKE.md), which is 8 to 10 MiB of
+// The numbers by class. A car at full detail is about 195 rigid draws and 90,000 triangles, which is 8 to 10 MiB of
 // structures and buffers and about 1 ms of the render thread's time on the frame it appears (the fingerprints of its meshes and the read
 // of their triangles): the weaker the class the fewer cars and the slower a new car is taken in (a few frames, the car appears in parts).
 //   Low   none: a graphics card of that class has no ray tracing worth the name (the self-reflection's own cell for it is `off`).
 //   Mid   2 cars within 14 m, no part under 15 triangles, 30,000 triangles and 384 KiB of fingerprints a frame for a new car (3 to 4 frames).
 //   High  4 cars within 20 m, every part, 60,000 triangles and 768 KiB a frame (about 2 frames).
 // The radius is the reflection's reach to another car (car_rt_hit_rules.h Level::others_reach: High 18 m, Mid 12 m) and a car's half length: a car whose near end the reflection
-// reaches is in the scene (RT-HIT-SHADING part two; it was 14 m and 10 m for a 4 m reach).
+// reaches is in the scene.
 inline Limits ClassLimits(gpu_class::GpuClass) {
   Limits limits;
   limits.cars = 4;
@@ -209,8 +209,8 @@ inline constexpr uint32_t kIdSpace = CarSelector::kSlots + kRememberedIds;
 // The identity of xChrome::PS_Chrome on the retail game (the runtime's own: FNV-1a 64 of the microcode; shaderpack/variants/car_chrome.h kChrome has the
 // same number and car_chrome_rt_rules_test.cpp checks that it does): the pixel shader of the tailpipes, the badges and the chrome trim of EVERY car.
 inline constexpr uint64_t kChromePs = 0x2D8CA0430FF88ED7ull;
-// The identity of xAmbientCarPaint::PSAmbientCarPaint (the runtime's own, perf/out/night-probe-ids.txt; shaderpack/variants/car_selfrefl.h kTrafficPaint has the same number and
-// car_rt_traffic_rules_test.cpp checks that it does): the cheap paint of the traffic and the parked cars (RT-TRAFFIC-REFL).
+// The identity of xAmbientCarPaint::PSAmbientCarPaint (the runtime's own; shaderpack/variants/car_selfrefl.h kTrafficPaint has the same number and
+// car_rt_traffic_rules_test.cpp checks that it does): the cheap paint of the traffic and the parked cars.
 inline constexpr uint64_t kTrafficPaintPs = 0x9A6BE351ED46662Dull;
 
 // Whose paint a draw is: the customisable paint of the player, the racers and the dressed cars (car_dump::kCarPaintPs), or the traffic's own (kTrafficPaintPs). Both carry kMaskOtherPaint in
@@ -220,10 +220,10 @@ inline PaintKind PaintKindOf(uint64_t ps_identity) {
   return ps_identity == car_dump::kCarPaintPs ? PaintKind::kCustom : (ps_identity == kTrafficPaintPs ? PaintKind::kTraffic : PaintKind::kNone);
 }
 
-// What a census of the traffic paint's draws says about the vehicle stencil ID (RT-NEXT-DAY). The history image of the car reflections holds only the pixels whose stencil byte says a vehicle (ID 1
+// What a census of the traffic paint's draws says about the vehicle stencil ID. The history image of the car reflections holds only the pixels whose stencil byte says a vehicle (ID 1
 // to 23, hlsl/car_history_ps.hlsl), the ray traced scene's draw path takes only draws that write such an ID (car_frame.cpp OnMainDraw), and the paint variant's constants are the game's without one
 // (car_selfrefl.cpp FillConstants). A MOVING traffic car carries an ID; a PARKED one (and the toolkit's `car <id> ambient`, a layout car that "stands still where it is put") carries none, so its paint is
-// not reflected and it is no instance with a paint bit: RT-NEXT's traffic scene, which spawns a layout car, found 0 traffic paint instances. The words of the log's census.
+// not reflected and has no paint bit. The census reports the number of matching instances.
 inline std::string NoStencilNote(uint64_t with_id, uint64_t without_id) {
   if (with_id == 0 && without_id == 0) {
     return "no traffic car's paint reached the test yet";
@@ -241,7 +241,7 @@ inline std::string NoStencilNote(uint64_t with_id, uint64_t without_id) {
 // check's rays hit); a draw of the chrome's shader also has kMaskOtherChrome, so that the reflection pass's primary ray can find another car's chrome at a
 // pixel and the chrome's occlusion be traced for it (car_chrome_rt_rules.h), and a draw of the paint's shader has kMaskOtherPaint, so that the opponents' reflection
 // pass finds the pixels the paint variant reads (car_rt_opp_refl.h). The player's own chrome is a body part (kMaskBody) as before. A draw of the TRAFFIC paint's shader has kMaskOtherPaint too
-// (RT-TRAFFIC-REFL: the paint variant's second shader, shaderpack/variants/car_selfrefl.h version 7): the pass finds a traffic car's paint at a pixel as it finds an opponent's, and the class
+// (the paint variant's second shader, shaderpack/variants/car_selfrefl.h version 7): the pass finds a traffic car's paint at a pixel as it finds an opponent's, and the class
 // rule (car_rt_traffic_rules.h) says whether it traces it.
 inline uint32_t OtherMask(uint64_t ps_identity) {
   return rr::kMaskOthers | (ps_identity == kChromePs ? rr::kMaskOtherChrome : 0u) | (PaintKindOf(ps_identity) != PaintKind::kNone ? rr::kMaskOtherPaint : 0u);
@@ -528,7 +528,7 @@ struct ListStats {
   uint32_t walked_cars = 0;           // ... of `cars` (and of the remembered ones): built from the car's own model data (car_model_rt_rules.h)
   uint32_t walked_instances = 0;
   uint32_t painted_cars = 0;          // cars whose record carries a paint colour
-  // LU-8 (car_rt_lights_rules.h): the lens instances of other cars (class light, emissive) and what the game's lamps said of them: a lamp that is on in the lens (glowing), lamps in it that are all
+  // car_rt_lights_rules.h defines how other cars' lamp state drives their emissive lens instances. An active lamp makes the lens glow. If all its lamps are
   // off (dark), no lamp in it (the night factor's guess stays). All 0 where the frame had no lamps.
   uint32_t lens_glowing = 0;
   uint32_t lens_dark = 0;
@@ -577,7 +577,7 @@ struct List {
   // PLAYER's own car's record (a CarRow and a CarPaintRow, as another car's) in `rows`, after the boxes' rows: what a reflection from another car's paint that hits the
   // player's car shows where the history has no colour of it. 0: no such record this frame (CarRtOppRefl asks for it only with paint instances in the list).
   uint32_t other_paint_instances = 0;
-  uint32_t traffic_paint_instances = 0;  // ... of them the traffic paint's (RT-TRAFFIC-REFL); the rest are the customisable paint's
+  uint32_t traffic_paint_instances = 0;  // of them the traffic paint's; the rest are the customisable paint's
   uint32_t player_row = 0;
   ListStats stats;
   void Clear() {
@@ -635,7 +635,7 @@ inline std::vector<uint32_t> PlanCars(const std::vector<OtherCar>& cars, uint32_
 // Appends the other cars to `list` (which already holds the player's instances): the nearest whole cars within `budget_instances`, each of their
 // draws whose mesh `find(mesh_key, &ref)` knows, in the draws' order, placed in the frame's view space with the mask OtherMask(draw.ps) (kMaskOthers, and kMaskOtherChrome for a draw of the chrome's shader); then a row for
 // every car listed. `max_total` is the top level's own cap on instances (the player's and these). The instance of a car's draw keeps the car's row in
-// its `draw` field. `lamps` (LU-8, car_rt_lights_rules.h; null: none): the game's lamps of the frame, so that a LENS of another car (class light, emissive) glows by the lamps that stand in
+// its `draw` field. `lamps` (car_rt_lights_rules.h; null: none): the game's lamps of the frame, so that a LENS of another car (class light, emissive) glows by the lamps that stand in
 // it instead of the night factor's guess.
 template <typename Find>
 inline void AppendOthers(List* list, const std::vector<OtherDraw>& draws, const std::vector<OtherCar>& cars, const temporal::Mat4& view,

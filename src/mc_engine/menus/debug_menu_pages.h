@@ -1,6 +1,6 @@
 #pragma once
 //
-// The pages of the hidden DEBUG menu (SETTINGS-REVIEW.md 5.2 and 5.3).
+// The pages of the hidden DEBUG menu.
 //
 // pause_menu.cpp lists them in kMenus as MenuDef::debug_only menus: a DEBUG hub on the SETTINGS tab
 // (a button only while DebugMenuUnlocked(), debug_menu.h) whose rows open eight pages (seven while the XENIA renderer runs: PICTURE FIXES is
@@ -17,7 +17,7 @@
 // page's own row function), with a key that starts with PM_RxDbg and a cvar tagged .debug_only().
 //
 // The one exception is the RENDERER row (RENDERING page): the way to the XENIA renderer, which stays in the
-// program as a hidden fallback (owner, 2026-11-19; gpu/renderer_fallback.h). Its setting is the SDK's gpu.driver,
+// program as a hidden fallback (gpu/renderer_fallback.h). Its setting is the SDK's gpu.driver,
 // which is startup-only and not LARecomp's to tag, so the row HOLDS the choice (pause_menu.cpp kDeferredCvars)
 // instead of applying it: the next settings save writes it to larecomp.toml and leaving the menu offers RESTART
 // NOW. It is the only debug row that is kept. check_settings_exposure.py does not see it (a dotted name is not

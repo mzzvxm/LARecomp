@@ -32,7 +32,7 @@
 // more than a source starts at when the cap is high. The apply pass (ao_apply_ps.hlsl, AO_GI) gives such a
 // pixel no bounce, as it has no albedo to estimate.
 //
-// THE LIGHTS' SHARE (GI-BOUNCE-SS, flags bit 23, pass 0 only; ssgi_lights.h has the reasons and the C++ twin, perf/GI-BOUNCE.md the design). This chain is made at the trigger BEFORE the deferred light pass of the
+// The lights' share uses bit 23 on pass 0 (see ssgi_lights.h). The chain is made at the trigger before the deferred light pass of the
 // same frame (neon, headlights, street lamps), so it never held their light. With the flag the texel also takes what that pass added in the LAST frame at the place the texel was: the host captured the colour
 // before and after the light pass (screen_shared.h CaptureLightsBefore / After, RGBA16F at this image's size, the MSAA samples averaged) and this pass reprojects the texel into the last frame with the AO's own
 // camera motion and the depth history (the tests of ao_temporal_ps.hlsl: the tangent plane, the depth within 8%, a vehicle or a sky texel of the history rejected, the confidence smoothstep), takes the

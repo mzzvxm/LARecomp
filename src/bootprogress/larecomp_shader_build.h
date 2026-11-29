@@ -1,7 +1,7 @@
 #pragma once
 
 // LARecomp builds its shader packs on the player's PC, from the player's own game files
-// (src/shaderpack, shaderpack/PIPELINE-PLAN.md). This is the app's side of it: where it runs,
+// (see src/shaderpack for the builder). This header covers where the app runs it,
 // what the player sees, and what happens when it goes wrong.
 //
 //   OnInit             ConfigurePackFolder       the packs follow a cache folder the player named (before the

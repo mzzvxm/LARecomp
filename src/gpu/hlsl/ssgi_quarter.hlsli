@@ -1,6 +1,6 @@
 #ifndef SSGI_QUARTER_HLSLI
 #define SSGI_QUARTER_HLSLI
-// LT-8 quarter trace. Geometry is centred on the four inner samples of a
+// Quarter-resolution trace. Geometry is centred on the four inner samples of a
 // 4x4 block. Keep the picked sample and its vehicle ID in the guide's low bits.
 static const uint kSsgiQuarterFlag = 1u << 30;
 static const uint kSsgiQuarterApply = 1u << 14;

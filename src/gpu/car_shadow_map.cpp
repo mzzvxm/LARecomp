@@ -677,7 +677,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     }
     reuse = rules::SamePart(saved_parts_[i], items_[i].key, extent, fit);
   }
-  // CHECK: compare wing and wheel edges on both APIs after a straight drive, turn, pause and photo cut.
+  //
   if (reuse) {
     fit = rules::AttachFit(saved_fit_, pose);
   }

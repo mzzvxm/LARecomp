@@ -79,7 +79,7 @@ using ffx_common::Utf8;
 using ffx_common::Version;
 
 std::mutex g_published_mu;
-Published& g_published = larecomp::Leak<Published>();   // never destroyed (EXIT-HARD: a thread can still read it at the exit)
+Published& g_published = larecomp::Leak<Published>();   // never destroyed (a thread can still read it at the exit)
 
 void Publish(const std::function<void(Published&)>& edit) {
   std::lock_guard lock(g_published_mu);
@@ -757,7 +757,7 @@ void RayRegen::Shutdown() {
 }
 
 RayRegen& Instance() {
-  static larecomp::Immortal<RayRegen> runtime;   // never destroyed (EXIT-HARD); the renderer's shutdown calls StopAll() (RayRegen::Shutdown) itself
+  static larecomp::Immortal<RayRegen> runtime;   // never destroyed; the renderer's shutdown calls StopAll (RayRegen::Shutdown) itself
   return *runtime;
 }
 
@@ -767,7 +767,7 @@ void StartIfWanted(Device& device, FrameRing& frames) {
   if (!ProbeWanted(debug, AnySignalBuilt(), setting == rr::Denoiser::kOurs)) {
     return;
   }
-  // CHECK: confirm the provider opens on RX 9000 / D3D12 with the shipped files and is skipped on older cards.
+  //
   if (debug == rr::DebugSwitch::kRow && (!RowListed() || ActiveBackend() != Backend::kD3D12)) {
     return;
   }

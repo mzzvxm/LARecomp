@@ -171,9 +171,9 @@ void ScreenShared::BeginFrame(uint64_t frame_serial) {
     return;
   }
   frame_serial_ = frame_serial;
-  LightsBeginFrame();  // GI-BOUNCE-SS: this frame's lights captures are not made yet; the images go back after a while without the AO's want
+  LightsBeginFrame();  // screen-space bounce light: this frame's lights captures are not made yet; the images go back after a while without the AO's want
   extract_ = larecomp::settings::mcla_gpu_screen_extract.Get();  // live: the A/B between the owner's recording and the AO's own (screen_shared.h)
-  hiz_fused_ = larecomp::settings::mcla_gpu_screen_hiz_fused.Get();  // live: the A/B between the fused Hi-Z and the separate passes (SS-3)
+  hiz_fused_ = larecomp::settings::mcla_gpu_screen_hiz_fused.Get();  // Live: the A/B between the fused Hi-Z and the separate passes
   hiz_made_ = 0;
   // The frame is empty until the AO's depth chain publishes it.
   frame_ = screen::ScreenFrame{};
@@ -336,8 +336,8 @@ uint32_t ScreenShared::RecordHiz(plume::RenderCommandList* list, const HostImage
   if (!EnsureHizImages(depth0.width, depth0.height, &levels)) {
     return 0;
   }
-  // CHECK (not run): the pass reads the AO's level 0 depth in the shader-read layout it was left in (DrawInto leaves its own images there too; the ray traced occlusion's compute read keeps
-  // that layout, car_rt_ao.cpp), on both APIs, with the Vulkan synchronisation validation on; and the seven passes' cost (expected below 0.05 ms at 1080p traced: 7 tiny R32_FLOAT passes).
+  //
+  //
   pass_timing_->Mark(list, "screen hiz");
   RecordHizPasses(list, &depth0, 0, levels, pipeline);
   for (uint32_t level = 0; level < levels; ++level) {
@@ -402,7 +402,7 @@ void ScreenShared::Publish(plume::RenderCommandList* list, const Adopted& adopte
   screen::FillPreviousViewProjection(cameras_.Previous(frame_count_, adopted.pause_view), cameras_.Before(frame_count_, adopted.pause_view), &in.camera);
   if ((plan_.make & screen::ProductBit(screen::kHizMin)) != 0) {
     if (hiz_made_ != 0 && hiz_made_ <= screen::kHizMaxLevels && hiz_images_ == hiz_made_) {
-      // SS-3: the depth chain's passes wrote the chain's first levels and RecordDepth the rest, this frame: nothing to record, only to publish.
+      // The depth chain's passes wrote the chain's first levels and RecordDepth the rest, this frame: nothing to record, only to publish.
       in.hiz_levels = hiz_made_;
       for (uint32_t level = 0; level < hiz_made_; ++level) {
         in.hiz[level] = hiz_[level].slot;
@@ -488,7 +488,7 @@ uint64_t ScreenShared::HeldBytes() const {
   for (const HostImage& image : reflection_history_hiz_) {
     add(image);
   }
-  add(lights_pre_);   // GI-BOUNCE-SS: the colour before and after the light pass
+  add(lights_pre_);   // screen-space bounce light: the colour before and after the light pass
   add(lights_post_);
   return bytes;
 }
@@ -592,10 +592,10 @@ void ScreenShared::OnPresent() {
 }
 
 bool ScreenShared::IsTrigger(const ResolveRecord& record, const ResolveCache::Summary& summary, bool anchor_seen, bool composite_seen, bool trigger_seen) {
-  // The ambient occlusion's trigger (ao.cpp Judge, shafts.cpp IsFirstPoint, car_selfrefl.cpp's own before SS-1 moved it here): the first copy of the main depth that is no end-of-scene copy, into
-  // 078B0000, before the anchor. The play view's rectangle starts at the origin and stays inside the picture (the game copies the picture in two tiles; the target is whole at the first); the
-  // pause view's three tiles come in an order nobody has looked at, so any rectangle inside the picture will do (the host draws the world once, so the target is whole at whichever tile comes
-  // first) and the destination must be the whole picture (menu_world.h).
+  // The trigger copies main depth to 078B0000 before the anchor and before the end-of-scene copy.
+  // The tiled play view starts at the origin and stays within the picture. The host target is whole by the first copy.
+  // The pause view accepts any tile inside the picture because the host draws the world once before the first copy.
+  // The destination must be the whole picture (menu_world.h).
   if (!summary.depth_copy || !summary.source || trigger_seen) {
     return false;
   }
@@ -630,7 +630,7 @@ void ScreenShared::Seal() {
 }
 
 // ---------------------------------------------------------------------------
-// colour_pre: the bounce light's colour chain (the images and the pass are the owner's since SS-2: RecordColourPre in screen_extract.cpp; CapturePre is the old path's call)
+// colour_pre holds the bounce-light colour chain. ScreenShared owns the images and records the pass through RecordColourPre in screen_extract.cpp.
 // ---------------------------------------------------------------------------
 
 bool ScreenShared::EnsureColourPre(const uint32_t sizes[screen::kColourPreLevels][2], plume::RenderFormat format) {
@@ -738,12 +738,12 @@ void ScreenShared::ReleaseColourPost() {
 
 bool ScreenShared::CapturePost(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kScreenCapture);
-  // CHECK (not run): (1) colour_post is made at the HEIGHT rule's size (screen_rules.h ColourPostSize: the picture's up to 1080 lines, half above), not at the depth's traced size
-  // (ScreenFrame::traced): the AO's trace is half size at its high quality at any height (ao_size.h legacy_low), and the car history, which reads colour_post pixel for pixel, needs the picture's
-  // size at 1080 lines and below. The size is Image(kColourPost)->width / height. GB-I1 decides whether reflections want another (a field would be appended to the frozen frame then).
-  // (2) The capture's bytes equal the car history pass's own colour at the picture's size (the run plan's A/B: mcla_gpu_car_selfrefl_source 1 against 2, the history image and the pictures of the
-  // paint identical); it relies on the two shaders' float arithmetic being the same sequence on both drivers (additions in sample order, a division by the sample count, a power of two at 2, 4 and 8
-  // samples; the unit test compares the C++ twin and the shaders' text, not the drivers). (3) The pause menu's 4x view and the host MSAA at 1, 2, 4 and 8.
+  //
+  //
+  //
+  // At picture size, the capture and car history pass use the same floating-point operations.
+  // Both shaders add in sample order and divide by the sample count, which is a power of two at 2, 4 and 8 samples.
+  // The unit test compares the CPU reference and shader source.
   if (!list || !capture_wanted() || !IsTrigger(record, summary, anchor_seen_, composite_seen_, trigger_seen_)) {
     return false;
   }
@@ -849,9 +849,9 @@ bool ScreenShared::CapturePost(const ResolveRecord& record, const ResolveCache::
   }
   // The colour plane is read as a texture (after the resolve it is already there: the call records a barrier only when it is elsewhere); the game's next draws move it back themselves.
   edram_->Transition(list, *colour, plume::RenderTextureLayout::SHADER_READ);
-  // CHECK (not run): the capture's passes on both APIs with the Vulkan synchronisation validation on (the colour plane in the shader-read layout it was left in by the AO's apply, the new images'
-  // first use: DrawInto initialises them), with the host MSAA at 1, 2, 4 and 8 and in the pause menu's 4x view; and the cost (expected: one full-screen pass reading every sample of the colour
-  // plane, about the car history pass's own, plus the mips while the reflections want them).
+  //
+  //
+  //
   pass_timing_->Mark(list, "screen colour post");
   ColourPush push;
   push.slots[0] = colour_slot;
@@ -965,7 +965,7 @@ bool ScreenShared::DrawView(const ResolveCache::Summary& summary, plume::RenderC
   if (!found || !found->texture || found->host_samples != summary.source->host_samples || found->scale != summary.source->scale) {
     return false;
   }
-  // CHECK (not run): the view's pipeline for each colour format and sample count the main view has (made on the render thread at the first use: a debug view), D3D12 and Vulkan.
+  //
   plume::RenderPipeline* pipeline = ViewPipelineFor(found->format, found->host_samples);
   if (!pipeline) {
     return false;

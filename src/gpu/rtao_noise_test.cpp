@@ -37,7 +37,7 @@ int main() {
         if (f != 0) check(noise.x != first.x && noise.y != first.y, "noise varies with frame");
       }
       for (int count : corner) check(count >= 2 && count <= 6, "16 frames cover the four corners");
-      // The noise guard's C2 (noise_vary_test.cpp in perf/scripts): the 16 values of a pixel are a low discrepancy set, 0.35 at most, in every lane
+      // The 16 values of a pixel form a low-discrepancy set, at most 0.35 in every lane
       // and both channels. A lane in the low bits (frame x 8 + lane) steps 0.039 a frame and scores 0.41 here.
       for (unsigned ray : {0u, 1u, 2u, 3u}) {
         std::array<float, 16> u{}, v{};

@@ -79,7 +79,7 @@ void WaitForRestartedGame() {
   const auto result = restart::WaitForHandoff({argv, static_cast<size_t>(argc)}, 30'000);
   LocalFree(argv);
 
-  // CHECK: verify Windows startup and parent exit ordering via native Restart Game.
+  //
   switch (result.status) {
     case HandoffStatus::Ready:
       return;
@@ -162,7 +162,7 @@ bool RelaunchGame() {
   startup.StartupInfo.cb = sizeof(startup);
   startup.lpAttributeList = list;
   PROCESS_INFORMATION process{};
-  // CHECK: verify native update failure and retry in the disposable Windows restart rehearsal.
+  //
   const bool started =
       UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self, sizeof(self),
                                 nullptr, nullptr) &&
@@ -310,7 +310,7 @@ bool RelaunchGame() {
     return false;
   }
 
-  // CHECK: exercise posix_spawn with the native ELF and the game's own AppImage runtime.
+  //
   const auto spawned =
       handoff::SpawnReplacement(exe, *args, self->identity, [](const char* path, char* const* argv) {
         pid_t child = 0;

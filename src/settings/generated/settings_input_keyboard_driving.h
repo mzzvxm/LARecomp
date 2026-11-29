@@ -1,6 +1,6 @@
 #pragma once
-// Written by merge-tools/wpl/cvar_convert.py from LARecomp's REXCVAR_DEFINE_* lines. From here on it is
-// plain source: edit it like any other header. All owners share the scope "larecomp" and the members keep
+// LARecomp settings declared through REX_SETTING.
+// All setting owners share the scope "larecomp". Members retain
 // the names players know, so `larecomp.<name>` is the full name and `<name>` stays an alias (RegisterAll).
 
 #include <string>
@@ -61,7 +61,7 @@ class InputKeyboardDrivingSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, kb_drive_talk, "T", "Driving: talk");
 
-  // The defaults of the road (KBM-DESIGN.md 2.7, phase P5): WASD and the arrows steer, accelerate and brake; Space is the handbrake; Ctrl is the weight transfer (Caps Lock was a
+  // The defaults of the road: WASD and the arrows steer, accelerate and brake; Space is the handbrake; Ctrl is the weight transfer (Caps Lock was a
   // lock key that toggles the host's state); Shift, X or the left mouse button is nitro; the right mouse button looks back (the mouse itself looks around: mouse_look.h). None of
   // these is also a menu key that matters on the road: the menu's keys (kb_ui_*) live in the UI mapper, which the road's mapper never sees, and Start (Enter, Esc) is live only while
   // no menu is open. Q and E are the gears here and the tabs (LB, RB) in a menu; Tab is the map's and the GPS's Back button, never a driving key.

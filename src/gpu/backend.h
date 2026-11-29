@@ -214,8 +214,8 @@ std::string RequirementProblem(plume::RenderDevice* device);
 // needs and nothing else logs (D3D12: the highest shader model, the resource binding tier, wave
 // operations, 16-bit shader operations, rasterizer ordered views, typed UAV loads of more formats;
 // Vulkan: shaderInt64, buffer device address, the descriptor indexing features the bindless sets use,
-// the bound set limit, BC textures). The questions of perf/COMPAT-AUDIT.md section 9 are answered by it
-// from a player's log. Empty when the device cannot say.
+// the bound set limit and BC texture support).
+// These facts help explain adapter decisions in logs. The fields are empty when the device cannot report them.
 std::string DescribeCapabilities(plume::RenderDevice* device);
 
 // The adapter to ask Plume for when the user named none (mcla_gpu_adapter empty). D3D12: the
@@ -402,11 +402,11 @@ void InvalidateAfterExternalWork(plume::RenderCommandList* list);
 // Plume's first barrier on it starts from UNDEFINED, not from the PRESENT_SRC_KHR it left it in.
 // NVIDIA Streamline's frame generation hands the app its own fake swap chain images and leaves them
 // in GENERAL after its use, and a barrier that says PRESENT_SRC_KHR over that is a validation error
-// (VUID-vkCmdDraw-None-09600 "expects PRESENT_SRC_KHR, current GENERAL" in run next6-vk-dlssg). Only
+// (the Vulkan layout diagnostic is VUID-vkCmdDraw-None-09600). Only
 // for a frame that draws the whole image (the present pass clears and covers all of it). Nothing on
 // D3D12, whose back buffers Streamline gives back in the present state.
-// CHECK: no such message in the validation layer's output over a DLSS frame generation run on
-// Vulkan (the ones about Streamline's own images, "nv.sl.dlss_g.*", are its own).
+//
+//
 void ForgetImageContents(plume::RenderTexture* texture);
 
 // Whether this device can run a compute temporal upscaler (FidelityFX), checked without loading it.

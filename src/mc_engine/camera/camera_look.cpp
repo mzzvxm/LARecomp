@@ -1397,7 +1397,7 @@ constexpr double kLookDelayVals[] = {0.0, 0.15, 0.35, 0.6, 1.0, 2.0};
 // How fast it eases back once it starts, in units of 1/second.
 constexpr double kLookRateVals[] = {1.0, 2.0, 4.0, 8.0, 16.0};
 
-// The mouse look rows (KBM-DESIGN.md phase P5): on / off (on by default, but only while the keyboard and mouse are what you last used), sensitivity, the two inversions, the
+// The mouse look rows: on / off (on by default, but only while the keyboard and mouse are what you last used), sensitivity, the two inversions, the
 // recentre timing. They are live: the cvars are hot-reload and the look reads them every camera tick.
 constexpr mcla_menu::ItemDef kCameraLookRows[] = {
     mcla_menu::Bool("PM_RxFreeLook",   "cam_freelook",              "MOUSE LOOK: "),

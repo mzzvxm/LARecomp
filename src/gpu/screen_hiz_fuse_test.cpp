@@ -1,4 +1,4 @@
-// Check of the FUSED Hi-Z (screen_extract.h "the fused Hi-Z", hlsl/screen_hiz.hlsli, hlsl/ao_mip.hlsli, SS-3): while the reflections want the Hi-Z, the depth chain's own passes write its first
+// Check of the FUSED Hi-Z (screen_extract.h "the fused Hi-Z", hlsl/screen_hiz.hlsli, hlsl/ao_mip.hlsli): while the reflections want the Hi-Z, the depth chain's own passes write its first
 // levels beside their images in the same draw (two render targets), and the images must be the separate passes' to the bit. A program of its own: it needs no renderer, no ReXGlue and no GPU, and
 // exits 0 when every check holds.
 //
@@ -18,7 +18,7 @@
 //      with the Hi-Z records with the separate passes and with the fused ones.
 //   3. THE SOURCES (given the src/gpu folder): the fused shaders are the old shaders compiled with a define (one function writes the first target for both, so the depth chain's images cannot differ),
 //      the CMake and host_shaders.h registration, the recording's order and fallbacks in screen_extract.cpp, Publish's use of what the depth step made, the setting.
-//   dxc DXIL / SPIR-V compilation and spirv-val of the three fused shaders and the two plain ones are the chain's unit stage (chain-ss-2.ps1).
+//   dxc DXIL / SPIR-V compilation and spirv-val of the three fused shaders and the two plain ones are the chain's unit stage.
 
 #include <algorithm>
 #include <array>
@@ -233,7 +233,7 @@ Image MakeRawLevel0(uint32_t w, uint32_t h, Rng& rng) {
 }
 
 // ---------------------------------------------------------------------------
-// the OLD WAY: the AO's coarser level passes (ao_mip_ps.hlsl as it was before SS-3, the statements copied verbatim) and the Hi-Z's own passes (hlsl/screen_hiz_ps.hlsl)
+// the OLD WAY: the AO's coarser level passes (ao_mip_ps.hlsl as it was before, the statements copied verbatim) and the Hi-Z's own passes (hlsl/screen_hiz_ps.hlsl)
 // ---------------------------------------------------------------------------
 // The body of ao_mip_ps.hlsl's main as it stood at 244ddd76 (the line of `range` is the pass's own; `lens.z * lens.w` is the push block's):
 float OldMipTexel(const Image& below, int32_t px, int32_t py, float lens_zw) {

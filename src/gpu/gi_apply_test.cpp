@@ -1,4 +1,4 @@
-// Check of the probe field's apply (gi_apply_rules.h and hlsl/gi_apply_common.hlsli, hlsl/gi_apply_ps.hlsl): CITY-RT M3 package G3. A program of its own: it needs no renderer, no game files and no GPU,
+// Check of the probe field's apply (gi_apply_rules.h and hlsl/gi_apply_common.hlsli, hlsl/gi_apply_ps.hlsl). A program of its own: it needs no renderer, no game files and no GPU,
 // and exits 0 when every check holds.
 //
 //   build: cmake --build <dir> --target larecomp_gi_apply_test (src/gpu/CMakeLists.txt), or by hand

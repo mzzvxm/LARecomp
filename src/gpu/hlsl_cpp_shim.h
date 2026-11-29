@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- TEST SUPPORT: the HLSL types and intrinsics the hit shading's .hlsli files use, in C++ (CITY-RT M2 package H4)
+// MCLA GPU renderer -- TEST SUPPORT: the HLSL types and intrinsics the hit shading's .hlsli files use, in C++
 // ===========================================================================
 // hlsl/rt_hit_frame.hlsli, hlsl/rt_hit_sample.hlsli, hlsl/city_hit_common.hlsli and hlsl/city_hit_shade.hlsli are written in the subset of HLSL that C++ reads too, so that a test can compile
 // THE SHADER'S OWN TEXT as C++ and check it against the twin: what the test runs is what the GPU runs (up to the compiler: the numbers, the order of the operations and the branches are the

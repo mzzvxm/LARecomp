@@ -1,4 +1,4 @@
-// Check of the emitters of the ray traced bounce light (GI-BOUNCE-RT; src/gpu/rt_emitters_rules.h and hlsl/rt_emitters.hlsli). A program of its own: no renderer, no game files, no GPU.
+// Check of the emitters of the ray traced bounce light (src/gpu/rt_emitters_rules.h and hlsl/rt_emitters.hlsli). A program of its own: no renderer, no game files, no GPU.
 //
 //   clang++ -std=c++23 -I src -I src/gpu src/gpu/rt_emitters_rules_test.cpp -o rt_emitters_rules_test        (no citypack sources: nothing here reads the pack)
 //   rt_emitters_rules_test [<src dir>]          (without the folder the shader text checks are skipped)

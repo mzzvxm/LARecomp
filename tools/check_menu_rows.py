@@ -34,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Pages whose `extra` function builds its rows at run time, so no table can be counted: the most rows the page can show (the number in the source's
 # own comment, which a change to the page has to update with it). UpscalingPageRows: the upscaler's rows (UPSCALING, its mode row, SHARPNESS, the denoiser row) and
 # frame generation's (three), "7 at most" (frame_generation_menu.h). DisplayPageRows: DISPLAY's rows after its own table (kVideoItems): the vendor's latency row and
-# those seven, "8 at most" (pause_menu.cpp; the owner folded the UPSCALING page into DISPLAY, 2026-11-23). (UpscalingPageRows said 6 until then, one short.)
+# those seven, "8 at most" (pause_menu.cpp).
 RUNTIME_EXTRA = {"UpscalingPageRows": 7, "DisplayPageRows": 8}
 
 # The builds a page is listed in: (name, LARECOMP_HAS_GPU defined, the renderer mask of the run). A build without GPU code runs the XENIA renderer only.

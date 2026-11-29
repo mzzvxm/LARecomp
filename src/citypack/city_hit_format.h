@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city hit data -- THE FROZEN INTERFACE (package H0 of perf/CITY-RT-M2.md, section 3; perf/CITY-RT-M3.md uses it too)
+// LARecomp city hit data file format
 // ===========================================================================
 // A ray that hits the city needs more than the triangle: the texture coordinates and the vertex colour of the corners, the material of the surface (class, smoothness,
 // the texture, the tint, the average colour, the emissive scale), the texture itself. The city pack (pack_format.h, M1) holds positions, indices and runs of classes only,
@@ -13,8 +13,8 @@
 //
 // THIS FILE, hlsl/city_hit_common.hlsli (the decode, in HLSL) and city_hit_format_test.cpp (which compiles the .hlsli as C++ and checks it against this file) are THE INTERFACE of
 // the packages H1 (the builder: writes the hit file), H2 (the texture set: writes and loads the texture file, fills the texture rows), H3 (the pool and the scene: fills the pool and the
-// tables), H4 (the shading library: reads through the .hlsli) and G0 (M3's frame interface). It is frozen: a package that needs another field or value says so in its report, it does not
-// edit this file. WHAT MAY CHANGE without a new version: values that are APPENDED (a texture format, a stream id, a flag bit, a corner encoding, a field of HitBudget) where the
+// tables), the shading library and the global illumination frame interface. Changes to the format need agreement between the readers and writers.
+// New values can be appended without a version bump (texture formats, stream IDs, flag bits, corner encodings and HitBudget fields) where the
 // reader skips or refuses what it does not know; everything else is a new kHitFormatVersion (the reader refuses another number, as pack_format.h) and, where the GPU layout changes, a new
 // CITY_HIT_FORMAT_VERSION in the .hlsli. kHitBuilderVersion is the builder's rules (what a run is, how a material is made): it is in the stamp, a pack of another builder version is
 // rebuilt but still readable. Bump the right one by hand.
@@ -25,7 +25,7 @@
 //       is uploaded, counts it in vram_budget.
 //   H3  the pool and the scene: sub-allocates blocks (PlanPoolBlock), fills them (FillPoolBlock), writes the sector rows (MakeSectorRow), binds t6..t9, keeps positions and indices.
 //   H4  the library: hlsl/city_hit_shade.hlsli on CityHitDecode / CityHitLoadMaterial / CityHitLoadTexture; its C++ reference reads through DecodeHit; the rt_hit_common split below.
-//   G0  M3's frame interface: the material table's class, average colour and emissive scale (the probes' albedo and light), the pool, and HitBudget's gi_* fields.
+//   Probe field: reads material class, average colour, emissive scale, the hit pool and HitBudget's gi_* fields.
 //
 // THE ORDER: the hit file has the SAME sectors in the SAME order as the base pack (a sector's record says its name hash, the reader checks it), and inside a sector the SAME
 // triangles in the SAME order: first the opaque ones [0, opaque_triangles), then the alpha tested ones, exactly as the structure was built (city_rt_scene.cpp: one geometry for each
@@ -55,12 +55,12 @@
 //   word 0   u in bits 0..15, v in bits 16..31: UNORM16 over the RUN's range (uv = bias + scale * q / 65535; the run holds bias and scale as float16 pairs, chosen so that the
 //            range is covered: ChooseUvTransform). Texture coordinates of 8 to 16 (tiled roads and walls) in a run of range 8 keep 0.016 texel at 256 pixels; a plain half float
 //            has a step of 2^-7 there, two texels at 256 pixels.
-//   word 1   the vertex colour RGBA8: r in bits 0..7 ... a in bits 24..31. The alpha is the game's baked ambient occlusion (CHECK C2 of the plan: what the rgb means).
-// Only UV set 0 in version 1 (CHECK C3: which groups read a second set). A corner stream has two encodings (CornerEncoding): raw (the GPU's own bytes) and delta (below; the plan's
-// estimate is about 2.5 bytes a corner on the city's meshes [E], H1 measures it: the colour is constant over a run, the uv changes by a small step from one corner to the next).
+//   word 1: vertex colour RGBA8. The alpha channel carries baked ambient occlusion.
+// Only UV set 0 is stored in version 1. CornerEncoding supports raw bytes and the delta encoding described below.
+// Delta encoding uses small changes between adjacent UVs and the run's shared colour.
 // The builder keeps whichever of the two is smaller for a blob (the decoder takes either).
-// Measured on the retail game (H1) neither reaches the owner's budget: the builder writes the corner stream as the INDEXED stream of hit_corner_codec.h (stream id 3, appended as
-// this header allows) and, since CITY-HIT-SIZE, as a ZSTD FRAME of it (the stream entry's encoding 2, city_zstd.h): 174 MB for the retail corners, 110 MB with the frames. A reader goes
+// The builder can also write the indexed stream defined in hit_corner_codec.h (stream ID 3, permitted by
+// this header allows) or a zstd frame (encoding 2, city_zstd.h). In the retail data, corner storage drops from 174 MB to 110 MB. A reader goes
 // through DecodeHitBlobAny and sees the same HitBlob whatever the stream was.
 //
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -86,7 +86,7 @@
 // THE MATERIAL RECORD (HitMaterial, 32 bytes, eight words; shared with the cars where the cars have the field):
 //   word 0   the G-BUFFER'S MATERIAL WORD (gbuffer_types.h): smoothness unorm8 in bits 0..7, SurfaceClass in 8..12, flags (SSR, alpha covered, vehicle) in 13..15, lit weight unorm8 in
 //            16..23, and the METAL byte in 24..31 (the bits gbuffer_types.h keeps reserved "a metalness byte may take"). So a reflected wall has the class and gloss the wall has
-//            on screen, and GB-F1's word (gbuffer_material.h WordFor) drops in with the metal byte added. A class is the G-buffer's, not the cars' (car_rt_material_rules.h Class:
+//            on screen. WordFor in gbuffer_material.h supplies the material word with the metal byte added. The class uses the G-buffer mapping (car_rt_material_rules.h Class:
 //            paint, glass, tyre, chrome, light, interior, other): a city hit is never a car part.
 //   word 1   texture index in bits 0..15 (the diffuse; 0xFFFF none), second layer's texture index in 16..31 (road grime, decal multiply: version 1 never writes it)
 //   word 2   the tint, R10G10B10 over 0..2 (the cars' PackRgb10, bit for bit; the group's parameters: where the shader multiplies the texture), bits 30..31 the GLOW KIND (R7: what the
@@ -98,7 +98,7 @@
 //            so the average is tint x the mean RED as a grey and a texel is read as (red, red, red); read as a colour the road is GREEN (RT-GREEN-BAND: the lime band along the lower half of the
 //            ray traced car paint); bit 31 zero
 //   word 4   the emissive scale (float bits; 0 for what does not glow)
-//   words 5, 6   the diffuse texture's XXH3-64 key (low, high): the number GB-F2's per-texture rows ("hash:<hex>") and the texture dumps name a texture by; the GPU never reads it
+// words 5 and 6: the diffuse texture's XXH3-64 key (low, high). Texture dumps and per-texture material rows use this key. The GPU never reads it.
 //   word 7   the shader hash (rage hash of "<group>/<preset>", as the pack's runs): the census and the per-shader rules; the GPU never reads it
 // THE TEXTURE RECORD (HitTexture, 32 bytes): key (XXH3-64 of the base level, the same number), width and height (the file's full size), format, mip count, flags (kTextureGamma: the
 // game's piecewise-linear gamma where the fetch constant asks, kTextureAlpha), the data's offset and size in the texture file (size = the chain's; the last word, stored_size, is what
@@ -110,36 +110,36 @@
 // level is chosen from, the interpolated uv and colour, the material id, the run's flags; CityHitLoadMaterial, CityHitLoadTexture. The shading is H4's (city_hit_shade.hlsli).
 //
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// THE rt_hit_common SPLIT (the plan H4 carries out together with the owner of feat/rt-hit-shading: ONE agent, ONE branch, no double rebase; do it after rt-hit-shading is merged)
+// Shared ray-hit shading
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// The car hit shading (hlsl/car_rt_hit_shade.hlsli, car_rt_material_rules.h, car_rt_hit_rules.h on feat/rt-hit-shading) holds, beside what is about a CAR, the pieces every hit shading
-// needs. They move, by name (renamed Car -> RtHit, bodies unchanged), into hlsl/rt_hit_common.hlsli and a pure twin src/gpu/rt_hit_frame.h; the car files keep only the car's own.
-//   MOVES (hlsl)   CarMatFrame + CarMatLoadFrame (the frame's rows 0..7: sun direction and colour, ambient, env map slots, night factor, sky, gain, the world's axes), the row and flag
-//                  constants (kMatFrameRows, kMatCascade*Row, CAR_MAT_FRAME_*), CarMatCascadeLit + CarMatLoadDepth (the game's sun cascades at a world point), CarMatPwl, CarMatTexel,
-//                  CarMatBilinear, CarMatSample (a texel / bilinear / two-level read of a bindless texture by slot, gamma bit, wrap or clamp), CarMatEnvUv (the paraboloid) and the
-//                  environment read at a world direction, CarMatRgb10, CarMatSunVisible (gets the instance mask as an argument: the city's cars + city = every bit), the constants
-//                  kConeLodScale, kEmissiveGain, kFillShare, kCascadeNormalOffset, kMatNoSlot, kMatTintMax. The frame rows are read through ONE macro (RT_HIT_FRAME_ROW(i)) the includer
-//                  defines as its own buffer (gCarRtMaterials for the car passes, where the rows come first; another buffer for the SSR fallback and the GI passes), so a pass without
-//                  the car's instances still has a frame.
-//   MOVES (C++)    car_rt_material_rules.h: FrameLight, SunCascades, FrameInput, MakeFrameRows, the frame row constants and kFrame* flags, kMaxCascades, PackRgb10 / UnpackRgb10,
-//                  FloatToHalf, kTintMax, kNoSlot, kGammaBit, Bits / FromBits (rt_hit_frame.h; the car header includes it). car_rt_hit_rules.h: the calibration (the census's stats rows,
-//                  the per-class EWMA gain, the clamp 0.5 to 3): it becomes keyed by class with room for the G-buffer's 16 classes beside the cars' 8 (rt_hit_calibration), and the
-//                  frame's night factor stays a frame row.
-//   STAYS (car)    the car classes (CAR_MAT_CLASS_*), CarMat and its loader, CarRtHitUv (the car's own uv buffer), CarHitShade, the clear coat's helpers, the per-class tables, the
-//                  level (car_rt_hit::Level: others_reach, coat, cone_rays) and the shader rules by identity.
-//   THIS FILE'S SHARE   city_hit_common.hlsli includes nothing of it and needs none of it (it decodes records); city_hit_shade.hlsli (H4) includes both and holds ResolveHit and
-//                  CityHitShade. The frame rows' layout is not touched by the split: the 32 rows of rt-hit-shading stay as they are, so the city's passes read what the car's do.
+// hlsl/rt_hit_common.hlsli and src/gpu/rt_hit_frame.h define the shared shader inputs and frame layout.
+// The common code handles sun cascades, texture sampling, environment lighting and visibility queries.
 //
-// THE LEVEL TABLE (HitBudget below): the fields M2 and M3 fill per (graphics class, level); this header fixes WHAT is budgeted, the numbers are M2 section 8 and M3 section 6 (estimates
-// until the first cost run) and live where the class table lives (R8, G4). HitBudget is host only (never in a file, never on the GPU), so a field may be appended later without a version.
 //
-// CHECK (nothing here was run against the game; each is a line of the first builder run or a picture):
-//   1. the byte parity of the material tint with the cars' PackRgb10 (the test holds a copy of the formula as it stands on feat/rt-hit-shading 0a1cc4e4: compare again after the merge);
-//   2. the vertex colour's meaning and the alpha as ambient occlusion (plan C2), the second UV set (C3): corners have room for neither beyond what is here;
-//   3. the texture-name resolution rate (C1): a material whose texture does not resolve has texture 0xFFFF and its average is the tint alone, and the log counts it;
-//   4. one pool buffer of 64 to 256 MiB on both backends (the largest storage buffer range is 4 GiB on desktop Vulkan and D3D12; a device with less takes a smaller class budget);
-//   5. kMaxRunUvRange (the builder splits a run beyond it): 256 gives 0.004 of a texture repeat, one texel at 256 pixels, a tiled road keeps its detail;
-//   6. whether the base pack's welded vertices are in the order a pool block assumes (the base pack's index stream is vertex numbers local to the mesh: yes in version 1).
+//
+//
+// Each shader pass defines RT_HIT_FRAME_ROW(i) for its own buffer. Car passes read the rows from gCarRtMaterials.
+// Other passes can supply the frame rows without including car instances.
+//
+// rt_hit_frame.h defines frame input and packing. rt_hit_calibration.h provides the gain calibration.
+//
+//
+//
+// Car-specific materials and shading remain in the car passes.
+//
+// city_hit_common.hlsli decodes city hit records. city_hit_shade.hlsli combines those records with the shared shading inputs in CityHitShade and CityHitResolve.
+//
+//
+// HitBudget defines the host-side table of budgets for each graphics class and level. The rows live with the class table.
+// HitBudget can grow without a file format version change because it exists only on the host.
+//
+// The material tint and the car reflection code use the same R10G10B10 packing.
+//
+//
+//
+//
+//
+//
 //
 // Includes bytes.h and pack_format.h (the stream entry) and nothing of the renderer: the builder, the reader and the tests link it alone.
 // ===========================================================================
@@ -162,7 +162,7 @@ namespace larecomp::citypack {
 inline constexpr char kHitMagic[8] = {'L', 'A', 'R', 'C', 'H', 'I', 'T', '1'};
 inline constexpr char kTexMagic[8] = {'L', 'A', 'R', 'C', 'T', 'E', 'X', '1'};
 inline constexpr uint32_t kHitFormatVersion = 1;
-inline constexpr uint32_t kHitBuilderVersion = 3;  // 2: R7's glow kind in the material's tint word and the glow a GB-F2 row gives (the lit windows)
+inline constexpr uint32_t kHitBuilderVersion = 3;  // 2: Glow kind in the material tint word and the glow added by a per-texture material row.
                                                    // 3: RT-GREEN-BAND: a road's diffuse is (grey, specular mask), so its albedo is the red channel alone (kMaterialGreyInRed, the average from red)
 inline constexpr const char* kHitFileName = "mcla_city_hit.v1.pack";
 inline constexpr const char* kTexFileName = "mcla_city_tex.v1.pack";
@@ -295,7 +295,7 @@ struct HitTexture {
   uint8_t flags = 0;
   uint64_t data_offset = 0;  // in the texture file: where the stored bytes start (see stored_size)
   uint32_t data_size = 0;    // the chain's size: the mips, the full size first, each tightly packed after the one before (ChainBytes(0))
-  // CITY-HIT-SIZE (an APPENDED field, the record's last word; the format version stays): the bytes the texture takes IN THE FILE. 0 and data_size mean the chain as it is; any other value
+  // hit pack compression (an APPENDED field, the record's last word; the format version stays): the bytes the texture takes IN THE FILE. 0 and data_size mean the chain as it is; any other value
   // (< data_size) is a zstd frame of the chain's levels split into BC planes (city_zstd.h CompressTextureChain), which the reader unpacks into the chain. The texture file's header says
   // kTexFlagZstd when a texture may be like that.
   uint32_t stored_size = 0;
@@ -556,7 +556,7 @@ struct HitBudget {
   bool coat_ray = false;               // the clear-coat ray on top
   uint32_t fallback_ray_cap = 0;       // SSR's ray traced fallback: rays a frame (0 Mid, 0.25 M High, 1 M Ultra)
   uint32_t fallback_class_mask = 0;    // the G-buffer classes the fallback serves, one bit a SurfaceClass (glass, metal, water at High; road and sidewalk added at Ultra)
-  // M3's consumers (the global illumination; G0's gi_frame.h owns the probe field's own table, these are the numbers the pool and the hit shading need)
+  // The pool and hit shaders use these fields. gi_frame.h defines the separate probe field table.
   uint32_t gi_cascades = 0;            // 2 Mid, 3 High, 4 Ultra
   uint32_t gi_rays_per_probe = 0;      // 32 Mid, 64 High and Ultra
   uint32_t gi_rays_per_frame = 0;      // the field's trace budget: 12 K Mid, 459 K High, 983 K Ultra

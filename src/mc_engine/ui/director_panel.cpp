@@ -1875,7 +1875,7 @@ void DirectorKeyPressed() {
 }  // namespace
 
 rex::ui::OverlayConfig DirectorPresetOverlayConfig() {
-    // CHECK: Exercise the SDK's Ctrl+F1 chord and rebinding in a developer build.
+    //
     return {"mcla_director_preset", rex::KeyChord{rex::VirtualKey::kF1, rex::KeyModifiers::kCtrl}, &MakeHotkey<&mc::cinematic::SceneRequestPresetCycle>};
 }
 

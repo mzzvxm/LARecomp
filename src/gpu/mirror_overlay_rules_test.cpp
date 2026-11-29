@@ -1,4 +1,4 @@
-// Check of the side mirrors' glass overlay (mirror_overlay_rules.h, hlsl/mirror_overlay.hlsli; perf/MIRROR-VIEW.md MV4): the frame's decision and the hand-off with the ray traced side mirrors, the camera and
+// Check of the side mirrors' glass overlay (mirror_overlay_rules.h, hlsl/mirror_overlay.hlsli): the frame's decision and the hand-off with the ray traced side mirrors, the camera and
 // the pose of the view, the quaternion, the depth test of the glass draw, the pipeline variants, the 128 byte push block, THE SHADER'S OWN TEXT (the .hlsli compiled as C++ through hlsl_cpp_shim.h) held
 // against the design's planar lookup (mirror_view_rules.h UvForMirrorPixel) in double precision for a picture drawn this frame and for a held one, in a world 2.7 km from its origin, and the vertex
 // stage's clip position against the game's own chain (world view projection, the viewport transform, the jitter); and that the shaders, the setting, the scene's calls, the precache, the pass timing
@@ -161,7 +161,7 @@ struct World {
   ProjSpec proj;
 };
 
-// The design's assumed cockpit (MIRROR-VIEW.md 2.3): eye (0, 0.35, 0) in the car's frame, glasses at (0.55, +-0.90, -0.15), normals tilted towards the driver and back. The car is turned 37 degrees and
+// The cockpit fixture puts the eye at (0, 0.35, 0), the glass at (0.55, +-0.90, -0.15), and tilts the normals towards the driver and back. The car is turned 37 degrees and
 // 2.7 km from the world's origin.
 World MakeWorld(double cam_yaw = 0.0, double cam_pitch = 0.0, ProjSpec proj = ProjSpec{}) {
   World w;

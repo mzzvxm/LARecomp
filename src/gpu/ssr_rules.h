@@ -2,7 +2,7 @@
 
 #include "reflection_handoff_rules.h"
 // ===========================================================================
-// MCLA GPU renderer -- screen-space reflections: the host's pure rules (no GPU), packages GB-I1 and GB-I2 of perf/LIGHT-UNIFY.md 11.2
+// CPU rules for screen-space reflections.
 // ===========================================================================
 // ssr.cpp asks here what a frame does (whether the reflections run and why not), how big the images are and what they cost, which numbers the passes get, what the road's wetness is,
 // how the push block is filled; ssr_test.cpp checks it all and compiles hlsl/ssr_common.hlsli and hlsl/ssr_trace.hlsli as C++ against analytic scenes. The numbers of the push block and
@@ -73,7 +73,7 @@ inline constexpr uint32_t kMaxRays = 2;          // the push keeps rays - 1 in O
 inline constexpr uint32_t kMaxIterations = 255;   // the push's 8 bits
 
 // ---------------------------------------------------------------------------
-// what the effect asks of the shared owners (GB-I3): only while it is on
+// what the effect asks of the shared owners: only while it is on
 // ---------------------------------------------------------------------------
 // ScreenReflections::BeginFrame passes these to ScreenShared::Want / WantCamera and GBuffer::Want(kReflections) every frame (the wants are sticky: a level that goes back to off withdraws them at the
 // next frame start). While the effect is OFF (the row REFLECTIONS ON SURFACES at OFF, or `auto` on a class whose cell is off: the default everywhere), nothing is asked: no Hi-Z, no colour_post, no planes
@@ -148,10 +148,10 @@ constexpr uint32_t ColourLevelsUsed(uint32_t colour_levels) { return colour_leve
 // the wetness
 // ---------------------------------------------------------------------------
 
-// The road's wetness as the game says it: VS c43.x (gReflectionParams.x), 0.095 dry, 1.17 in rain (ao.cpp, census 6A.2). The wet number of the passes is 0 up to kWetDry and 1 from
-// kWetDry + kWetSpan (the AO's contact gate has the same two). GB-I2 (CHECK C5, "a wetness / rain scalar the host can read"): that constant IS the game's own scalar, the one its road shaders
-// multiply their puddle mask and reflection by (census 6A.2 item 4: x the wetness, y the reflection's strength, z the plane's height, every draw of the city's materials carries all of them, the
-// weather's one-hot weights 0x827E1B30 only say which weather it is). The passes use x for the smoothness a road takes (SsrWetSmooth) and y for how much of the road view the game
+// The road wetness is VS c43.x (gReflectionParams.x), about 0.095 when dry and 1.17 in rain. The passes map wetness to zero through kWetDry and one from
+// kWetDry + kWetSpan. The road shaders use the same wetness value to scale
+// their puddle mask and reflections. The y and z components hold reflection strength and plane height. City material draws carry these values and the
+// weather weights identify the weather. The passes use x for road smoothness (SsrWetSmooth) and y for how much of the road view the game
 // shows (kDefaultGameStrength: 0.095 dry, 1.19 in rain).
 inline constexpr float kWetDry = 0.2f;
 inline constexpr float kWetSpan = 0.5f;
@@ -197,7 +197,7 @@ class WetVotes {
   std::array<float, kBins> strength_sum_{};
   uint32_t draws_ = 0;
 };
-// The smoothing is in SECONDS (GB-I1's was a share a frame: the ramp was 0.3 s at 144 FPS and 1.5 s at 30): the start of rain is a ramp of about a second whatever the frame rate. `dt` is the time since the
+// Wetness is smoothed in seconds so that the response is independent of frame rate. dt is the time since the
 // last frame that ran the effect (clamped: a pause spell or a hitch is a step of a quarter of a second at most, a frame the history was lost in starts from the new value: ssr.cpp).
 inline constexpr float kWetTauSeconds = 0.4f;
 inline constexpr float kWetMaxDt = 0.25f;
@@ -206,9 +206,9 @@ inline float SmoothWetDt(float previous, float target, float dt_seconds) {
   return previous + (target - previous) * (1.0f - std::exp(-dt / kWetTauSeconds));
 }
 
-// The share of the game's road reflection view the effect takes out of the road where a ray finds a reflection (hlsl/ssr_trace_ps.hlsl): the setting (mcla_gpu_ssr_fallback, 0 adds the reflection on top of
-// the game's, as GB-I1 did) times the strength the game itself shows the view with (VS c43.y saturated: it shows 0.095 of it on a dry road and 1.19 in rain, so the dry road, where nothing is traced
-// anyway, loses next to nothing). Never more than the game shows.
+// Where a ray finds a reflection, remove a share of the game's road reflection (hlsl/ssr_trace_ps.hlsl).
+// The share is mcla_gpu_ssr_fallback times the game's strength (saturated VS c43.y). At zero, the traced reflection is added over the game's.
+// The removal never exceeds the game's own reflection strength.
 inline float FallbackShare(float setting, float game_strength) {
   const float a = std::isfinite(setting) ? std::clamp(setting, 0.0f, 1.0f) : 0.0f;
   const float b = std::isfinite(game_strength) ? std::clamp(game_strength, 0.0f, 1.0f) : 0.0f;
@@ -396,7 +396,7 @@ inline constexpr uint32_t kPrevTanY = kMaxDist;
 inline constexpr uint32_t kHistoryWeight = kFrame;
 inline constexpr uint32_t kMotion = 20;
 inline constexpr uint32_t kHistoryGuide = kCol01;
-// GB-I2: the words of the new parts, each a word the pass does not read for its first meaning. The trace: the road view (slot, host samples - 1, side: PackRoadView) in the source word and the share of it taken
+// The words of the new parts, each a word the pass does not read for its first meaning. The trace: the road view (slot, host samples - 1, side: PackRoadView) in the source word and the share of it taken
 // out (a float) in the strength word; the stencil plane's slot in the high half of the lin depth word. The temporal pass: the AO's vehicle table in the low half of the planes' word. The apply (its
 // debug view of the road view): the road view in the Hi-Z's first word, which it does not read.
 inline constexpr uint32_t kRoadView = kSrc;
@@ -535,14 +535,14 @@ enum class View : uint8_t {
   kGate = 2,       // the class gate: green (a pixel the effect reflects), red (its class keeps its own reflection), blue (stub pixel), black (no data), brighter with the share
   kTrace = 3,      // the raw trace at the SSR size, before the history (premultiplied radiance)
   kHit = 4,        // the trace's alpha: hit distance in blue to white (a log scale), orange where the hit is a vehicle's, red for a miss, black where nothing was traced
-  kRoadView = 5,   // GB-I2: the game's road reflection view as the trace reads it, over the whole picture (black: no view in the frame)
-  kDiff = 6,       // GB-I2: the term's sign: green what the effect adds, red what it takes out of the game's own reflection
+  kRoadView = 5,   // The game's road reflection view as the trace reads it, over the whole picture (black: no view in the frame)
+  kDiff = 6,       // The term's sign: green what the effect adds, red what it takes out of the game's own reflection
   kCount = 7,
 };
 inline View ViewFromSetting(int value) { return value > 0 && value < int(View::kCount) ? View(value) : View::kOff; }
 
 // ---------------------------------------------------------------------------
-// GB-I2: the game's road reflection view (the off-screen fallback)
+// The game's road reflection view (the off-screen fallback)
 // ---------------------------------------------------------------------------
 
 // The identity of the view's colour target (side_view_reflection.cpp, which says the same numbers and is read by the test): the whole screen drawn with the roads' mirrored geometry, colour
@@ -559,7 +559,7 @@ inline constexpr uint32_t kMaxSamples = 8;    // three bits, samples - 1
 // Why the trace takes the road view into account or not (the log says it when it changes).
 enum class RoadViewWhy : uint8_t {
   kUsed,           // the trace reads it
-  kOff,            // mcla_gpu_ssr_fallback is 0 (the reflection is added on top of the game's, as GB-I1 did)
+  kOff,            // mcla_gpu_ssr_fallback is 0 (the reflection is added on top of the game's).
   kNoTarget,       // the view's colour target does not exist (yet): the game has not drawn it
   kNotClassified,  // the target is not the road reflection class's (another use of the identity)
   kNotDrawn,       // not drawn in this frame: its picture is another frame's
@@ -613,7 +613,7 @@ constexpr float VehicleHistoryScale(bool vehicle_hit, bool has_row) {
 }
 
 // ---------------------------------------------------------------------------
-// RR-4a: the raw mode (DLSS Ray Reconstruction takes the frame; perf/DLSS-RR.md, dlss_rr_rules.h RawModes)
+// The raw mode (DLSS Ray Reconstruction takes the frame, dlss_rr_rules.h RawModes)
 // ---------------------------------------------------------------------------
 // While Ray Reconstruction takes the frame it is the denoiser, so the reflections hand it their noise as it is: the trace's one ray a pixel (two at ultra) goes into the colour at once (a
 // resolve that reads the TRACE: hlsl/ssr_apply_ps.hlsl compiled with SSR_RAW), the accumulation over frames does not run (no history is read or kept: the clip, the virtual image's reprojection and

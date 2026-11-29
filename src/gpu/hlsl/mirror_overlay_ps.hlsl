@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the side mirrors' glass overlay, the pixel stage (mirror_overlay.h, perf/MIRROR-VIEW.md package MV4).
+// MCLA GPU renderer -- the side mirrors' glass overlay, the pixel stage (mirror_overlay.h).
 //
 // For each pixel of the redrawn glass: the eye's ray to the point is reflected about the glass's normal and the shared rear view is read where the reflected ray goes (mirror_overlay.hlsli
 // MirrorOverlayUv: the planar mirror lookup, exact for what is the assumed distance beyond the glass). The colour is the picture's, in the main colour's units (the view has the main colour's format

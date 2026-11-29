@@ -1,13 +1,13 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The Director on the game thread (DIRECTOR-DESIGN.md section 2): the tick that runs the queued commands, the scene document (the text, its revision, undo), the
+// The Director on the game thread: the tick that runs the queued commands, the scene document (the text, its revision, undo), the
 // observer the scene runner tells about loads and keys, the snapshot the panel reads, the listener for agents, the camera as the hook sees it, and the few commands
 // that belong to no group (log.tail, ui.open, ui.select, quit).
 //
 // Everything is inert unless the debug setting mcla_director is on: Tick reads the setting and returns. Switching it on starts the listener (127.0.0.1, a random
 // port, a token written to mcla_director_info), installs the runner's observer, the ready gate and the in-place reload; switching it off puts everything back.
 //
-// Written without a build or a run in the game; CHECK marks what rests on reading the code only (documentation/DIRECTOR-PROTOCOL.md, the CHECK list of the commit).
+//
 //
 
 #include <rex/app/app.h>
@@ -74,7 +74,7 @@ constexpr uint32_t kSlotRow2 = 0x80;
 constexpr uint32_t kSlotPos = 0x90;
 constexpr uint32_t kPauseStatePtr = 0x828CCEA0;
 constexpr uint32_t kModeMenu = 6;
-constexpr uint32_t kCityDoneStreaming = 0x822C89D8;  // City_DoneStreaming (feature-parity/natives/natives.tsv)
+constexpr uint32_t kCityDoneStreaming = 0x822C89D8;  // City_DoneStreaming
 
 uint32_t R32(const uint8_t* base, uint32_t ea) {
     return (uint32_t(base[ea + 0]) << 24) | (uint32_t(base[ea + 1]) << 16) | (uint32_t(base[ea + 2]) << 8) | uint32_t(base[ea + 3]);

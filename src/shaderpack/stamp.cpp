@@ -1,4 +1,4 @@
-// LARecomp shader pack builder -- the stamp (see stamp.h and shaderpack/PIPELINE-PLAN.md 3.1).
+// LARecomp shader pack stamp implementation. The format is documented in stamp.h.
 
 #include "shaderpack/stamp.h"
 

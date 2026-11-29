@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the noise of a city hit's sun ray and lamp choice in the car reflections (city_refl.hlsli CityReflHit; NOISE-AUDIT, perf\NOISE-AUDIT.md).
+// MCLA GPU renderer -- the noise of a city hit's sun ray and lamp choice in the car reflections (city_refl.hlsli CityReflHit).
 //
 // A city hit seen in a car's chrome is shaded with one sun ray over the sun's disc and one lamp picked by weight; the two numbers of the disc and the lamp's number come from the texel being traced, the
 // frame and the hit's place in the texel's cone. The first version took interleaved gradient noise of the texel (a lattice) plus the R2 shift of the frame plus a SALT hashed from the ray's direction (to

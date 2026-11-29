@@ -2,11 +2,11 @@
 // ===========================================================================
 // MCLA GPU renderer -- what the temporal system recognises by identity
 // ===========================================================================
-// One table for the shader pairs and EDRAM targets that the temporal groundwork (F4-DESIGN.md 2.1,
-// section 3) and the HDR work name. Every value was read from LARecomp itself, in a census of the
-// real game (feature-parity/CENSUS-FINDINGS.md, 34,301 frames, day, dusk, night, a race, the pause
-// menu, scene scale 3): the shader identities are LARecomp's own (FNV-1a 64 of the normalised
-// microcode, native_gfx/shader_identity.h), not the fork's hash.
+// Shader pairs and EDRAM targets used by the temporal upscaler and HDR passes.
+// The shader identities use LARecomp's
+// normalization and FNV-1a hash of the shader microcode
+// (native_gfx/shader_identity.h).
+//
 //
 // A different game build or a changed shader pack gives other values: nothing here fails loudly,
 // the frame is simply not temporal (temporal.h says how each case shows in the log). The game's

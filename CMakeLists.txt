@@ -120,7 +120,7 @@ set(LARECOMP_SOURCES
     # Thread priorities for every OS (os/thread_priority.h). The shader pack library and its tool
     # expect this file from whoever links them.
     src/os/thread_priority.cpp
-    # Thread QoS: the process and the critical threads are marked as the foreground work on Windows (os/thread_qos.h, perf/HYBRID-QOS.md).
+    # Thread QoS: the process and the critical threads are marked as the foreground work on Windows (os/thread_qos.h).
     src/os/thread_qos.cpp
     # The launcher's AppImage variables are removed from the game's environment at start (os/appimage_env.h).
     src/os/appimage_env.cpp
@@ -271,7 +271,7 @@ set(LARECOMP_SOURCES
     # The scene's `split` track on the renderer's before/after split (trailer toolkit M5b).
     src/mc_engine/cinematic/split_runtime.cpp
 
-    # The Director (feature-parity/DIRECTOR-DESIGN.md; documentation/DIRECTOR-PROTOCOL.md): one command layer under the panel, the scene file and an agent's requests.
+    # The Director (documentation/DIRECTOR-PROTOCOL.md) shares one command layer between the panel, scene files and remote clients.
     # Inert unless the debug setting mcla_director is on. The pure files (json, command, line_server, scene_edit, director_math, png_writer) have larecomp_director_test
     # and larecomp_scene_edit_test; director_runtime and the handlers_* files are the game side. Package C's world queries (handlers_world.cpp) are added below.
     src/mc_engine/cinematic/director/json.cpp
@@ -484,7 +484,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/ui/settings.cpp
     src/mc_engine/ui/achievements.cpp
     src/mc_engine/ui/kerning.cpp
-    # The Director panel (feature-parity/DIRECTOR-DESIGN.md section 3): the ImGui dialog and its pure parts (the timeline, the world gizmos, the panel's logic; larecomp_director_panel_test).
+    # The Director panel: the ImGui dialog and its pure parts (the timeline, the world gizmos, the panel's logic; larecomp_director_panel_test).
     src/mc_engine/ui/director_panel.cpp
     src/mc_engine/ui/director_timeline.cpp
     src/mc_engine/ui/director_gizmos.cpp
@@ -571,7 +571,7 @@ add_executable(larecomp_rear_view_cheap_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/rear_view_cheap_test.cpp)
 target_include_directories(larecomp_rear_view_cheap_test PRIVATE src/mc_engine/hooks)
 # The guest half of the shared rear view (src/mc_engine/hooks/rear_view_shared.h and src/gpu/mirror_view_link.h, the one link header: the three states of the mirror's phase, the markers' state machine, the mirror camera's
-# field and aspect, the cadence, the side mirrors' need rule and the packing of the link's blocks; perf/MIRROR-VIEW.md, package MV2) has a check that needs no game:
+# field and aspect, the cadence, the side mirrors' need rule and the packing of the link's blocks) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_rear_view_shared_test, then run <build dir>/larecomp_rear_view_shared_test (exit 0 = passed).
 add_executable(larecomp_rear_view_shared_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/rear_view_shared_test.cpp)
@@ -1464,7 +1464,7 @@ else()
             endif()
             unset(_larecomp_sl_fg_ok)
         endif()
-        # DLSS Ray Reconstruction (src/gpu/dlss_rr_rules.h, perf/DLSS-RR.md) needs the header of its plugin and the plugin with its network. An unpacked SDK folder
+        # DLSS Ray Reconstruction (src/gpu/dlss_rr_rules.h) needs the header of its plugin and the plugin with its network. An unpacked SDK folder
         # without them builds DLSS without RR (the fetched files above carry them).
         set(LARECOMP_STREAMLINE_HAS_RR OFF)
         if(LARECOMP_STREAMLINE_KIT)
@@ -1511,7 +1511,7 @@ else()
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LarecompFileReplace.cmake")
     target_link_libraries(larecomp PRIVATE larecomp_file_replace)
 
-    # The city pack (src/citypack): the city's geometry for ray tracing (CITY-RT M1), built from the player's own game files and read by the
+    # The city pack (src/citypack): the city's geometry for ray tracing, built from the player's own game files and read by the
     # renderer's streamer. tools/citypack_tool is its command line, built on request:  cmake --build <dir> --target larecomp_citypack_tool
     add_subdirectory(src/citypack)
     add_subdirectory(tools/citypack_tool EXCLUDE_FROM_ALL)

@@ -1373,7 +1373,7 @@ def cmd_launch(a):
         cmd.append(f"--mcla_capture_ffmpeg={sr.find_ffmpeg(a.ffmpeg)}")
     root.mkdir(parents=True, exist_ok=True)
     log = root / "launch.log"
-    # CHECK: confirm launch and the game's connection file with a local game build.
+    #
     with log.open("ab") as output:
         proc = subprocess.Popen(cmd, cwd=exe.parent, stdin=subprocess.DEVNULL,
                                 stdout=output, stderr=subprocess.STDOUT,
@@ -1585,7 +1585,7 @@ def cmd_query(a):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------- lamps
-# `lamps <pos> [<radius>]` (RT-LIGHTS-D0 2026-11-22; the helper of the lamp shadows' and the RT lights' gates): the street lamps (and, with --src all, the fill lights) of the atlas near a place, with the ids the live
+# lamps <pos> [<radius>] returns street lamps near a position (and fill lights with --src all). The IDs correspond to the live
 # lights list uses, and, with --cam/--look, which of them a camera sees and how many lamps light each pixel of the ground in view by the law of the heat pass (src\gpu\rt_lights_heat_rules.h, city_hit_shade_rules.h,
 # citypack\lamp_table.h): the 4 a pixel cap is reached where a pixel has 4 or more lamps. OFFLINE only: the atlas knows lamps, not buildings; a pixel the view shows is judged by the GROUND PLANE (no walls, no
 # occlusion: the game's own grid applies no shadow either, so the count is the game's, not the picture's).
@@ -2246,7 +2246,7 @@ def cmd_render(a):
         ch.call("scene.load", {"path": str(staged)}, timeout=200.0, wait="settled", timeout_s=180.0)
         ch.call("events.set", {"only": ["take.done"]})
         args = {"fps": fps, "sink": a.sink, "name": name, "from": t_from, "to": t_to}
-        # CHECK: confirm the take.done event and files from a live one-second take.
+        #
         res = ch.call("take.render", args, timeout=60.0)
         take_name = res.get("name", name)
 
@@ -2615,7 +2615,7 @@ def selftest_tool():
             sys.stdout = old
         j = json.loads(buf.getvalue())
         check(code == 0 and j["result"]["in_radius"] == 2 and j["source"] == f"atlas {atlas_id(at)}" and j["args"]["near"] == [2.0, 3.0], "query: lights near a point, offline, in the game's own answer shape", str(j)[:140])
-        # ---- lamps: the law of the heat pass, the camera, the ground census and the command (RT-LIGHTS-D0, D0-SCENES-2)
+        # ---- lamps: the law of the heat pass, the camera, the ground census and the command
         cc = lamp_cone_cosines(125.0, -50.0)
         check(cc is not None and close(cc[0], math.cos(math.radians(62.5)), 1e-9) and close(cc[1], math.cos(math.radians(37.5)), 1e-9) and lamp_cone_cosines(360.0, 0.0) is None,
               "lamps: a street lamp's cone (125 degrees, spread -50) is full to 37.5 and gone at 62.5 degrees from its axis; 360 degrees has no cone", str(cc))

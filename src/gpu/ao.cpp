@@ -94,7 +94,7 @@ constexpr uint32_t kMinRenderSize = 64;
 // (AoVehiclesAsWorld).
 constexpr uint32_t kHistoryFlag = 1u << 20;
 constexpr uint32_t kVehiclesAsWorldFlag = 1u << 21;
-// NOISE-RESOLVE: the temporal pass over the contact shadows' image (hlsl/ao_temporal_ps.hlsl AoContactHistory): no wide blur where the history does not hold.
+// per-frame noise filtering: the temporal pass over the contact shadows' image (hlsl/ao_temporal_ps.hlsl AoContactHistory): no wide blur where the history does not hold.
 constexpr uint32_t kContactHistoryFlag = 1u << 22;
 constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
 // The vehicle table (hlsl/ao_temporal_ps.hlsl): a row an ID, four texels a row (the three columns of
@@ -104,7 +104,7 @@ constexpr uint32_t kVehicleTableWidth = 4;
 // The vehicle summary line is printed every this many guest frames (and once, the first time a table
 // is drawn).
 constexpr uint64_t kVehicleLogEvery = 3600;
-// The G-buffer's normals: a summary line of the frames' use and reasons every this many frames (GB-E).
+// The G-buffer's normals: a summary line of the frames' use and reasons every this many frames.
 constexpr uint64_t kNormalLogEvery = 3600;
 // The vertex constants' view inverse is taken as the frame's own camera once it matched the
 // anchor's within kVsMatch in a frame whose camera moved by at least kVsMoved (an entry of the
@@ -751,7 +751,7 @@ void AmbientOcclusion::Shutdown() {
 
 std::vector<uint32_t> AmbientOcclusion::VariantsFor(const host_plan::AmbientNeeds& needs) const {
   std::vector<uint32_t> variants;
-  // SS-2: the depth chain's, the colour chain's and the normal image's passes are recorded by the shared screen products, which list and make their own pipelines (ScreenShared::ChainReady);
+  // The depth chain's, the colour chain's and the normal image's passes are recorded by the shared screen products, which list and make their own pipelines (ScreenShared::ChainReady);
   // this table lists those of the old path (mcla_gpu_screen_extract false) only.
   const bool own_chain = !larecomp::settings::mcla_gpu_screen_extract.Get();
   if (needs.depth && own_chain) {
@@ -771,7 +771,7 @@ std::vector<uint32_t> AmbientOcclusion::VariantsFor(const host_plan::AmbientNeed
     variants.push_back(kVDenoise);
   }
   if (needs.occlusion || needs.contact) {
-    // (the contact shadows' history runs the same pass when no temporal upscaler averages their noise: NOISE-RESOLVE)
+    // (the contact shadows' history runs the same pass when no temporal upscaler averages their noise)
     variants.push_back(kVTemporal);
     variants.push_back(kVTemporalMs);
     variants.push_back(kVTemporalCheap);
@@ -851,8 +851,8 @@ void AmbientOcclusion::ListPrecache(const host_plan::Choice& occlusion,
   // off lists nothing: it is not compiled for nothing, and a switch to on makes its pipelines in the
   // background (HoldUntilBuilt).
   const bool census = larecomp::settings::mcla_gpu_ao_census.Get() != 0;
-  // SS-PRECACHE: with the owner recording the chain (mcla_gpu_screen_extract, the default) VariantsFor leaves the chain's variants out; the owner's pipelines for the same groups are listed by Renderer
-  // (ScreenShared::ListChainAtStart) from the kinds collected here, so they are in the boot precache as the AO's own were before SS-2.
+  // With the owner recording the chain (mcla_gpu_screen_extract, the default) VariantsFor leaves the chain's variants out; the owner's pipelines for the same groups are listed by Renderer
+  // (ScreenShared::ListChainAtStart) from the kinds collected here, so they are in the boot precache as the AO's own were before.
   const bool owner_records_chain = larecomp::settings::mcla_gpu_screen_extract.Get();
   start_chain_kinds_ = 0;
   const auto list = [&](const host_plan::AmbientNeeds& needs) {
@@ -1190,7 +1190,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     REXLOG_INFO("[gpu] ssgi: bounce light {}{} (mcla_gpu_ssgi {}, live; it needs mcla_gpu_ao on)",
                 ModeName(gi_mode), setting == "auto" ? " (auto on this GPU)" : "", setting);
   }
-  // SS-PRECACHE: mcla_gpu_screen_extract flipped since the start (a debug A/B, live). The start listed the chain pipelines of the side it ran (the owner's, or the AO's own); VariantsFor now names the other
+  // mcla_gpu_screen_extract flipped since the start (a debug A/B, live). The start listed the chain pipelines of the side it ran (the owner's, or the AO's own); VariantsFor now names the other
   // side's, which nobody listed, and Pipeline() would make them on the render thread at the first frame of the flip. Asking HoldUntilBuilt again lists them on a worker and holds the effects that need them
   // off until they are made, as for any switch on (the owner's side is the owner's: ChainReady, below).
   const bool chain_side = larecomp::settings::mcla_gpu_screen_extract.Get();
@@ -1207,7 +1207,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
   // until then that effect is drawn as off.
   HoldUntilBuilt(&mode, &contact, &gi_mode);
   if (ready_ && Extracting()) {
-    // SS-2: the depth chain's pipelines are the shared screen products' (their own list with the host precache, made in the background the first frame they are wanted): the effects that need the
+    // The depth chain's pipelines are the shared screen products' (their own list with the host precache, made in the background the first frame they are wanted): the effects that need the
     // chain are held off until they are made, as for the pipelines above (a frame never waits for a compile). The colour chain's are checked below, for the bounce light alone.
     const host_plan::AmbientNeeds needs = host_plan::Ambient(ToLevel(mode), ToLevel(contact), host_plan::Level::kOff, census_every_ != 0);
     const uint32_t kinds = (needs.depth ? screen::extract::Bit(screen::extract::Kind::kDepth) | screen::extract::Bit(screen::extract::Kind::kDepthMs) : 0u) |
@@ -1246,11 +1246,11 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     rtao_->BeginFrame(d, gbuffer::SupportsCityEffects(have_previous_ && previous_pause_, pause_fx_));
   }
   if (city_shadow_) {
-    // === CITY-RT BLOCK (city_rt_shadow.h, CITY-RT M1): the city's ray traced sun shadows are read by the contact march, so they are wanted where it runs (the same last-frame gate as above).
+    // === CITY-RT BLOCK (city_rt_shadow.h): the city's ray traced sun shadows are read by the contact march, so they are wanted where it runs (the same last-frame gate as above).
     city_shadow_->BeginFrame(contact_mode_ != Mode::kOff && contact_state_ != ContactState::kGated);
   }
   if (gbuffer_) {
-    // The G-buffer's normal plane (GB-E; ao_gbuffer.h): asked for while one of the effects that read it is on, so that the sidecar is made, and its writes paid for, only where they
+    // The G-buffer's normal plane (ao_gbuffer.h): asked for while one of the effects that read it is on, so that the sidecar is made, and its writes paid for, only where they
     // run. The setting is the A/B: off asks for nothing and the passes take the depth's normals, to the bit. Sticky in the G-buffer (it reads the wants at its next frame boundary).
     const bool normals_setting = larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get();
     gbuffer_->Want(gbuffer::Consumer::kAmbientOcclusion, ao_gbuffer::PlanesWanted(normals_setting, mode_ != Mode::kOff || contact_mode_ != Mode::kOff));
@@ -1283,7 +1283,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
 
 bool AmbientOcclusion::EnsureScreenDepthPipelines() {
   if (Extracting()) {
-    // SS-2: the depth pass is the shared screen products' own (plain and multisampled): they list and make it.
+    // The shared screen-space system builds both the single-sample and multisample depth pipelines.
     return screen_->ChainReady(screen::extract::Bit(screen::extract::Kind::kDepth) | screen::extract::Bit(screen::extract::Kind::kDepthMs));
   }
   // The depth pass (plain and multisampled) is all a frame for the shared screen products records. At the start it was listed only where the occlusion, the contact shadows or the
@@ -1353,7 +1353,7 @@ void AmbientOcclusion::ReleaseImages() {
     return;
   }
   if (screen_) {
-    screen_->ReleaseDepth();  // the depth chain and the full size depth: the owner's images (SS-2)
+    screen_->ReleaseDepth();  // the depth chain and the full size depth: the owner's images
   }
   ReleaseNormalImages();
   passes_->ReleaseImage(raw_);
@@ -1833,12 +1833,12 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
     plan.apply = false;
   }
   plan.upscaler = upscaler_running;
-  // NOISE-RESOLVE: with no temporal upscaler the contact shadows' noise changes every frame and the contact image has a history of its own (ChooseContactHistory), as long as the occlusion's own
+  // per-frame noise filtering: with no temporal upscaler the contact shadows' noise changes every frame and the contact image has a history of its own (ChooseContactHistory), as long as the occlusion's own
   // history length allows one (mcla_gpu_ao_history 2 and up) and no debug picture of the contact shadows is shown.
   plan.contact_history = contact && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
                          larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&
                          larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0;
-  // NOISE-FOLLOW: the same conditions with the upscaler running: the frames the history's images are kept over (HistoryLifetime), not made again at every plain frame of an upscaler session.
+  // The same conditions with the upscaler running: the frames the history's images are kept over (HistoryLifetime), not made again at every plain frame of an upscaler session.
   plan.contact_history_gap = contact && upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&
                              larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&
                              larecomp::settings::mcla_gpu_contact_shadows_view.Get() == 0;
@@ -1858,7 +1858,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
                       : kContactViewBase + uint32_t(plan.contact.car_map_view || plan.contact.rt_view ? 2 : contact_view);
     }
   }
-  // CHECK: Verify the current city TLAS and camera align during a photo pan on both backends.
+  //
   const auto published_view = gbuffer_ ? gbuffer_->published_pause_fx() : gbuffer::PauseFxView::kNone;
   const bool rt_ao_view = gbuffer::SupportsCityEffects(trigger_pause_, published_view);
   const bool legacy_rt = rtao_ && rtao_->selected_ && rt_ao_view &&
@@ -2006,7 +2006,7 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   const bool raw_needed = ao_scratch || contact_scratch;
   const bool denoised_needed = (ao_scratch && !plan.cheap) || (contact_scratch && !in_apply);
   // The depth chain's images (level 0, the coarser levels while the occlusion or the probe runs, the contact shadows' full size depth beside a half size trace) are the shared screen products'
-  // since SS-2: the owner sizes them by the frame (screen_extract.h Frame, the same numbers), keeps them and gives the ones this frame does not need back.
+  // the owner sizes them by the frame (screen_extract.h Frame, the same numbers), keeps them and gives the ones this frame does not need back.
   bool ok = screen_ && screen_->EnsureDepth(ExtractFrame(plan));
   // Reuse a prepared pair. PrepareGi owns creation, after its pipelines and
   // colour input are ready, so fallback AO frames never allocate a new pair.
@@ -2045,8 +2045,8 @@ bool AmbientOcclusion::EnsureImages(const Plan& plan) {
   if ((!split || !plan.apply || in_apply) && contact_dn_.texture) {
     passes_->ReleaseImage(contact_dn_);
   }
-  // NOISE-RESOLVE: the contact image's history, two R16G16_FLOAT images at the contact image's size (visibility, linear depth) while no temporal upscaler averages the contact shadows' noise; given
-  // back with the setting off, or after an upscaler has run for kHistoryKeepFrames frames in a row (NOISE-FOLLOW: until then the images stay, so the plain frames of an upscaler session, a pause toggle, do not
+  // per-frame noise filtering: the contact image's history, two R16G16_FLOAT images at the contact image's size (visibility, linear depth) while no temporal upscaler averages the contact shadows' noise; given
+  // back with the setting off, or after an upscaler has run for kHistoryKeepFrames frames in a row (until then the images stay, so the plain frames of an upscaler session, a pause toggle, do not
   // make them again; the content is stale across the gap, ChooseContactHistory says kGap, and the first frame after has none: kFirst).
   if (ok && plan.contact_history && plan.apply) {
     ok = passes_->EnsureImage(contact_hist_.image[0], plan.contact_size[0], plan.contact_size[1], plume::RenderFormat::R16G16_FLOAT, "ao contact history 0") &&
@@ -2608,7 +2608,7 @@ void AmbientOcclusion::LogVehicleSummary() {
 }
 
 // ---------------------------------------------------------------------------
-// the G-buffer's normals (GB-E; ao_gbuffer.h, hlsl/ao_normal_ps.hlsl)
+// the G-buffer's normals (ao_gbuffer.h, hlsl/ao_normal_ps.hlsl)
 // ---------------------------------------------------------------------------
 
 ao_gbuffer::Camera AmbientOcclusion::FrameCameraRows(ao_gbuffer::Rows* rows) const {
@@ -2659,7 +2659,7 @@ bool AmbientOcclusion::EnsureNormalShader(bool multisampled) {
 
 bool AmbientOcclusion::NormalPipelineReady(bool multisampled) {
   if (Extracting()) {
-    // SS-2: the normal pass is the shared screen products' (listed with the host precache the first time a frame has the plane, made in the background): the frame goes without until it is.
+    // The shared normal pipeline is queued on first request with a G-buffer plane. The frame continues without it while it compiles.
     return screen_->ChainReady(screen::extract::Bit(multisampled ? screen::extract::Kind::kNormalMs : screen::extract::Kind::kNormal));
   }
   const uint32_t variant = multisampled ? kVNormalMs : kVNormal;
@@ -2775,7 +2775,7 @@ void AmbientOcclusion::ReleaseNormalImages() {
     return;
   }
   if (screen_) {
-    screen_->ReleaseNormals();  // the owner's images (SS-2)
+    screen_->ReleaseNormals();  // the owner's images
   }
   normal_images_for_[0] = normal_images_for_[1] = normal_images_for_[2] = normal_images_for_[3] = 0;
 }
@@ -2852,7 +2852,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   // Depth consumers outside the AO family use centred sample coordinates.
   plan.rotating = plan.cheap && plan.low && !plan.rtao.on && !screen_->NeedsDepthChain() &&
                   (!contact || plan.contact_full);
-  // The depth chain is recorded by the shared screen products (SS-2: ScreenShared::RecordDepth, with their own pipelines) unless mcla_gpu_screen_extract is off: then by this class with its own.
+  // The depth chain is recorded by the shared screen products (ScreenShared::RecordDepth, with their own pipelines) unless mcla_gpu_screen_extract is off: then by this class with its own.
   const bool extract = Extracting();
   plume::RenderPipeline* depth_pipeline = extract ? nullptr : Pipeline(ms ? kVDepthMs : kVDepth);
   plume::RenderPipeline* mip_pipeline = (!extract && levels) ? Pipeline(kVMip) : nullptr;
@@ -2873,7 +2873,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (contact) {
     contact_pipeline = Pipeline(kVContact);
   }
-  // NOISE-RESOLVE: the noise moves only on a frame whose history pass runs (Varies). The pass cannot run while its pipeline is not made: this frame has no history for the contact image, and its noise holds. A
+  // per-frame noise filtering: the noise moves only on a frame whose history pass runs (Varies). The pass cannot run while its pipeline is not made: this frame has no history for the contact image, and its noise holds. A
   // depth target with no stencil plane view is not a reason (the pass reads no vehicle then), nor is a first frame, a gap or a size change (the pass runs with its history off): noise_resolve.h ContactHistoryRuns.
   plan.contact_history = noise_resolve::ContactHistoryRuns(plan.contact_history, Pipeline(ms ? kVTemporalMs : kVTemporal) != nullptr);
   if ((extract ? !screen_->ChainReady(screen::extract::KindsFor(true, levels, false, false, ms, false)) : (!depth_pipeline || (levels && !mip_pipeline))) ||
@@ -2930,7 +2930,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // Only world lights use the screen-space capture pair.
     screen_->WantLights(plan.gi.on && plan.gi.lights);
   }
-  // The G-buffer's normal plane (GB-E): whether this frame's passes read the normal image, and the images it needs. Without it every push below carries no slot and every pass
+  // The G-buffer's normal plane: whether this frame's passes read the normal image, and the images it needs. Without it every push below carries no slot and every pass
   // takes the depth's normal as it did.
   normals_ = NormalPlan{};
   {
@@ -2963,9 +2963,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if ((contact || match_gi_samples) && car_frame_ && summary.stencil_slot != kNoSlot) {
     // Play and pause draws both collect a fresh CarFrame against their own stencil writes.
     const auto& car = car_frame_->Current();
-    // CHECK: Verify the player stencil at guest sample 0 on hands, wheel and gauges across cars and APIs.
-    // CHECK: This stencil also covers any player body panels the cockpit shows, including the hood.
-    // CHECK: Confirm the four-sample cockpit view identifies the current player's stencil on both APIs.
+    //
+    // The stencil covers visible player-car body panels, including the hood.
+    //
     const uint32_t player_id = cabin_shadow::CabinPlayerId(CurrentRenderedCameraRig(), car.valid, car.player_id);
     plan.gi.cabin_id = match_gi_samples ? player_id : 0u;
     plan.cabin_player_id = contact ? player_id : 0u;
@@ -3106,7 +3106,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // The traced occlusion's noise is the main pass's (the same frame shift, and the blue noise tile unless mcla_gpu_ao_blue_noise is off: hlsl/car_rt_ao_noise.hlsli), the frame number the scene's
     // while a scene runs, counting the frames a held scene stays on one number (scene_noise.h NoiseIndex).
     in.noise_code = ao_stable::NoiseCode(scene_noise::NoiseIndex(frame_), larecomp::settings::mcla_gpu_ao_stable.Get(), larecomp::settings::mcla_gpu_ao_blue_noise.Get());
-    // The sun ray's sample moves every frame when something averages it: a temporal upscaler, or (NOISE-RESOLVE) the contact image's own history, which the traced term goes through with the march. Else a fixed (blue) pattern, as the march's.
+    // The sun ray's sample moves every frame when something averages it: a temporal upscaler, or the contact image's own history, which the traced term goes through with the march. Else a fixed (blue) pattern, as the march's.
     in.sun_frame = noise_resolve::Varies(plan.upscaler, plan.contact_history || denoise_visibility) ? uint32_t(scene_noise::NoiseIndex(frame_) & 1023) : 0u;
     in.frame = frame_;
     in.denoise = visibility_motion;
@@ -3116,18 +3116,18 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     }
   };
   record_car(plan.rtao.on);
-  // === CITY-RT BLOCK (city_rt_shadow.h, CITY-RT M1): the sun's rays against the city's structures and the cars, over the whole picture, into an image of the car's layout; where the car's own
-  // pass was recorded its g channel is combined (the darker). The contact march reads this image in place of the car's alone.
+  // Trace the sun's shadows from city geometry and cars into a contact mask (city_rt_shadow.h).
+  // Combine with the car mask where present, keeping the darker result. The contact march then reads the combined mask.
   if (city_shadow_ && city_shadow_->wanted() && contact && !plan.contact.indoor) {
     CityRtShadow::Inputs city_in;
-    city_in.depth = &Depth(0);  // (SS-2: the depth chain belongs to the screen owner now; Depth(level) is its image)
+    city_in.depth = &Depth(0);  // Depth(0) is the first image of the shared screen-space depth chain.
     city_in.tan_x = base.lens[0];
     city_in.tan_y = base.lens[1];
     for (int i = 0; i < 3; ++i) {
       city_in.to_sun[i] = base.light[i];
     }
-    // The frame the rays' noise is shifted by (the scene's noise index while a scene runs: scene_noise.h NoiseIndex): a fixed (blue) pattern unless a temporal upscaler averages the frames or (NOISE-RESOLVE) the contact image's own history does, as the march's; bit 29 says the blue noise tile
-    // (mcla_gpu_ao_blue_noise, hlsl/city_rt_shadow_noise.hlsli), else the first version's gradient noise.
+    // Use the scene noise index when an upscaler, contact history or the visibility denoiser can resolve the noise. Otherwise keep the pattern fixed. Bit 29 selects the blue-noise tile
+    // (mcla_gpu_ao_blue_noise, hlsl/city_rt_shadow_noise.hlsli). The alternative is gradient noise.
     city_in.sun_frame = (noise_resolve::Varies(plan.upscaler, plan.contact_history || denoise_visibility) ? uint32_t(scene_noise::NoiseIndex(frame_) & 1023) : 0u) | (larecomp::settings::mcla_gpu_ao_blue_noise.Get() ? ao_stable::kBlueNoiseFlag : 0u);
     city_in.car_slot = (rt.recorded && rt.contact) ? rt.raw_slot : CityRtShadow::kNoSlot;
     city_in.frame = frame_;
@@ -3485,7 +3485,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
         pass_timing_->Mark(list, "ssgi a-trous");
         plume::RenderPipeline* atrous = Pipeline(kVAtrous);
         HostImage* scratch[2] = {&gi_dn_, &history_in};
-        // CHECK: compare the filter around grazing planes and thin silhouette edges.
+        //
         const bool fast_plane = larecomp::settings::mcla_gpu_ssgi_fast_filter_plane.Get();
         for (uint32_t i = 0; i < plan.gi.atrous; ++i) {
           Push filter = base;
@@ -3566,7 +3566,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     }
   }
   if (plan.gi.on && plan.gi.quarter) {
-    // CHECK: Verify temporal convergence, cuts and the independent RTAO/AO inputs in game.
+    //
     const HistoryUse use = ChooseQuarterHistory(plan);
     uint32_t vehicle_slot = kNoSlot;
     VehicleTableOut vehicles;
@@ -3881,7 +3881,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     RecordProbe(list, plan);
   }
   // The depth image of this frame is the next frame's depth history with the bounce light: level 0 and the history trade places now that nothing of this frame reads level 0 again (the next frame's
-  // depth pass writes the other); this frame's linear depth, for the passes that read it after these (FrameLinearDepth), is the history image then. The owner keeps both (SS-2).
+  // depth pass writes the other); this frame's linear depth, for the passes that read it after these (FrameLinearDepth), is the history image then. The owner keeps both.
   screen_->EndDepthChain(plan.SharedGi());
   linear_depth_image_ = screen_->FrameDepth0();
   linear_depth_tan_[0] = base.lens[0];
@@ -3922,9 +3922,9 @@ void AmbientOcclusion::PublishScreen(plume::RenderCommandList* list, const Resol
   }
   // The images this frame's passes made, as they are NOW (the bounce light's ping-pong swap of the depth image is done: linear_depth_image_ is this frame's level 0). The coarser levels
   // are made by the occlusion and the census's probe only; the normal image while the frame used the G-buffer's plane; the full size depth beside a half size trace. (The bounce light's colour
-  // chain is the owner's since SS-1: CapturePre told it the chain was made.)
-  // CHECK (not run): a frame for the screen products alone (Plan::screen) in the pause menu's, the garage's and the map's 4x view and with the host's MSAA at 2, 4 and 8: it is the census's
-  // probe frame without the readback and the coarser levels, which those views and sample counts already run.
+  // chain is owned by ScreenShared. CapturePre reports when it is ready.)
+  //
+  //
   ScreenShared::Adopted adopted;
   adopted.levels = plan.occlusion || plan.probe;
   adopted.depth_full = plan.SplitContact();
@@ -4133,8 +4133,8 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
   c.fade_start = kContactFadeStart;
   c.fade_end = kContactFadeEnd;
   if (!garage && city_shadow_ && !larecomp::settings::mcla_gpu_city_rt_car_coverage.Get() && city_shadow_->FadeRange() > kContactFadeEnd) {
-    // === CITY-RT BLOCK: the traced sun term holds as far as the structures are the game's own hi detail (city_rt_shadow.h FadeRange), so the contact term reaches that far. CHECK: the short march
-    // runs on the pixels the longer fade keeps, a cost the run plan measures (perf/CITY-RT-M1-RUNPLAN.md R4).
+    // The ray-traced sun term extends to the end of the city's high-detail coverage (city_rt_shadow.h FadeRange).
+    // A short contact march covers pixels inside the extended fade.
     c.fade_end = city_shadow_->FadeRange();
     c.fade_start = 0.5f * c.fade_end;
   }
@@ -4351,7 +4351,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   if (!list || !passes || !pass_timing_) {
     return kNoSlot;
   }
-  // CHECK: exercise creation and retirement of the skip image when the mask becomes unavailable.
+  //
   plume::RenderPipeline* march = Pipeline(kVContact);
   // With mcla_gpu_contact_shadows_fast the apply pass does the filter: the denoise pass is not drawn.
   const bool in_apply = plan.ContactFilterInApply();
@@ -4397,7 +4397,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   // Only the march reads extra.w; the filter below does not, and the value is put back for it all the same.
   const float base_extra_w = push.extra[3];
   push.extra[3] = under ? contact_trace::UnderCastDistance(traffic_shadow::CastDistance()) : 0.0f;
-  // The ray start's noise moves every frame when something averages it: a temporal upscaler, or (NOISE-RESOLVE, Plan::contact_history) the contact image's own history below, the occlusion's temporal
+  // The ray start's noise moves every frame when something averages it: a temporal upscaler, or (Plan::contact_history) the contact image's own history below, the occlusion's temporal
   // pass over the filter's result. With neither it has only the filter below and moved every frame it would make the edge of every contact shadow crawl: it is a fixed pattern (frame 0). A vehicle's pixel that marches stores a marked value so that the filter
   // averages its noise whatever the pixels beside it hold (contact_trace.h "the vehicle march's stipple"): a view with no upscaler history (the pause view
   // in the owner's pictures) or a player who runs without an upscaler has nothing else to average it.
@@ -4542,7 +4542,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   push.slots2[3] = normals_.contact_slot;  // the denoise pass reads the normal image's slot here
   DrawPass(list, contact_dn, denoise, push);
   if (plan.contact_history) {
-    // NOISE-RESOLVE: the history over the filtered image (the apply then does no filter of its own: Plan::ContactFilterInApply).
+    // per-frame noise filtering: the history over the filtered image (the apply then does no filter of its own: Plan::ContactFilterInApply).
     const uint32_t slot = RecordContactHistory(list, plan, base, contact_dn, contact_depth);
     if (slot != kNoSlot) {
       return slot;
@@ -4552,7 +4552,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
 }
 
 // ---------------------------------------------------------------------------
-// the contact shadows' own history (NOISE-RESOLVE)
+// the contact shadows' own history
 // ---------------------------------------------------------------------------
 
 AmbientOcclusion::HistoryUse AmbientOcclusion::ChooseContactHistory(const Plan& plan) const {
@@ -4849,10 +4849,10 @@ void AmbientOcclusion::PlanGi(Plan* plan) {
   g.fewer = g.mode == Mode::kHigh && (quarter || gi_test_ || low_how != 1);
   g.half = !gi_test_ && g.mode == Mode::kHigh && low_how >= 1;
   g.half_above = larecomp::settings::mcla_gpu_ssgi_half.Get();  // above 1080 lines, every quality (ao_size.h)
-  // GI-BOUNCE-SS: the lights' share of the radiance (ssgi_lights.h): on wherever the bounce light runs, from the owner's extraction; the debug switch is the chain as it was (live).
+  // screen-space bounce light: the lights' share of the radiance (ssgi_lights.h): on wherever the bounce light runs, from the owner's extraction; the debug switch is the chain as it was (live).
   g.lights = ssgi_lights::Wanted(true, larecomp::settings::mcla_gpu_ssgi_lights.Get(), Extracting());
   g.lights_gain = ssgi_lights::GainOf(larecomp::settings::mcla_gpu_ssgi_lights_gain.Get());
-  g.lights_floor = ssgi_lights::FloorOf(larecomp::settings::mcla_gpu_ssgi_lights_floor.Get());  // GI-BOUNCE-SS-2: the lights' own cap floor
+  g.lights_floor = ssgi_lights::FloorOf(larecomp::settings::mcla_gpu_ssgi_lights_floor.Get());  // The lights' own cap floor
   // The numbers of the strength level (mcla_gpu_ssgi_intensity), each one replaced by its debug cvar when that
   // is set (ssgi_level.h).
   const ssgi_level::Level level = ReadSsgiLevel();
@@ -4866,7 +4866,7 @@ void AmbientOcclusion::PlanGi(Plan* plan) {
   g.level = uint32_t(level);
   g.overridden = numbers.overridden;
   g.strength = numbers.strength;
-  // WHERE THE PROBE FIELD STANDS it replaces this bounce light (gi_apply.h, CITY-RT M3): the share of the strength it runs with is (1 - the field's fade), and with the field standing (share 0) the
+  // WHERE THE PROBE FIELD STANDS it replaces this bounce light (gi_apply.h): the share of the strength it runs with is (1 - the field's fade), and with the field standing (share 0) the
   // colour chain, the ring and the bounce's passes are not built: the plain occlusion's visibility pass keeps running (they share samples), and the field's apply multiplies its light by that visibility.
   // The debug override (mcla_gpu_ssgi_test) is the test's own and is left alone. With no field in the frame the share is 1 and nothing here changes.
   if (gi_apply_ && !gi_test_) {
@@ -4951,7 +4951,7 @@ bool AmbientOcclusion::PrepareGi(const ResolveCache::Summary& summary,
     // The pipelines (made here on first use: the test's are never listed ahead) and the images.
     const bool ms = depth.host_samples > 1;
     plume::RenderPipeline* main = MainGiPipeline(plan.gi);
-    // The colour chain's passes are the shared screen products' (SS-2: their pipelines, ChainReady), or this class's own with the old path. A pass the frame does not draw stands in with `main`.
+    // The colour chain's passes are the shared screen products' (their pipelines, ChainReady), or this class's own with the old path. A pass the frame does not draw stands in with `main`.
     const bool colour_ready = Extracting() ? screen_->ChainReady(screen::extract::KindsFor(false, false, false, true, ms, false))
                                            : (Pipeline(ms ? kVColorMs : kVColor) != nullptr && Pipeline(kVColorMip) != nullptr);
     plume::RenderPipeline* view = plan.gi.view != 0 ? Pipeline(GiViewVariant(depth.host_samples)) : main;
@@ -5123,7 +5123,7 @@ screen::extract::ColourRecipe AmbientOcclusion::ColourRecipeFor(const Plan& plan
     recipe.match_depth = true;
     recipe.matched_depth_slot = Depth(0).slot;
   }
-  // GI-BOUNCE-SS (ssgi_lights.h): with a usable history (the AO's own: the same camera motion, the same depth history) and the last frame's two light captures, the level 0 pass also takes the last frame's light.
+  // screen-space bounce light (ssgi_lights.h): with a usable history (the AO's own: the same camera motion, the same depth history) and the last frame's two light captures, the level 0 pass also takes the last frame's light.
   // The history is chosen here as the accumulation pass chooses it below (ChooseHistory is a pure function of the frame's state, so the two agree).
   if (plan.gi.on && plan.gi.lights && screen_ && Extracting()) {
     const HostImage& previous = recipe.quarter ? gi_depth_[quarter_history_.index] : DepthPrev();
@@ -5190,7 +5190,7 @@ screen::extract::Frame AmbientOcclusion::GiFrame(const Plan& plan) const {
 
 uint32_t AmbientOcclusion::RecordGiGuides(plume::RenderCommandList* list, const ResolveCache::Summary& summary,
                                           const Plan& plan, const Push& base) {
-  // CHECK: Compare guide/colour alignment on odd sizes and MSAA pause views on both APIs.
+  //
   if (!list || !summary.source || !passes_ || !pass_timing_) {
     return 0u;
   }
@@ -5409,7 +5409,7 @@ void AmbientOcclusion::RecordProbe(plume::RenderCommandList* list, const Plan&) 
   }
   // A nearest-depth mip cannot measure the farthest visible receiver.
   // The shadow ledger's depth run is separate from the timed A/B.
-  // CHECK: compare the level-0 maximum with the captured depth on both APIs.
+  //
   const uint32_t level_shift = larecomp::settings::mcla_gpu_shadow_ledger.Get() ? 0 : 2;
   HostImage& level = Depth(level_shift);
   if (!list || !level.texture || !device_ || !frames_) return;

@@ -172,7 +172,7 @@ static std::atomic<int> g_platform_applied{-1};
 
 // The value of the movies' platform flag: 1 = PlayStation, 0 = Xbox. With prompts_live (the default) it is always 0: every movie draws the Xbox button bitmaps and
 // keyboard_native.cpp paints the glyph family in use into them (PlayStation, key caps, or the originals), because a flag change does not reach a prompt that is
-// already on screen and a painted bitmap does (KBM-P0 E1). That also keeps the boot legal screen on its normal text page for a PlayStation pad. With prompts_live off
+// already on screen and a painted bitmap does. That also keeps the boot legal screen on its normal text page for a PlayStation pad. With prompts_live off
 // it is the older rule, the active-device state machine's strip (input_state.h): the strip of the controller used last, which does NOT flip when the keyboard and mouse
 // take over. An atomic read either way: cheap enough for the AVM hook below, which asks on every action buffer.
 static int WantedPlatformValue() {

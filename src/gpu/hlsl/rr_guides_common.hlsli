@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- DLSS Ray Reconstruction's guide images (rr_guides.h, perf/DLSS-RR.md, package RR-2): the pure functions the guide pass and the debug view share.
+// MCLA GPU renderer -- DLSS Ray Reconstruction's guide images (rr_guides.h): the pure functions the guide pass and the debug view share.
 //
 // The pass (rr_guides_cs.hlsl) turns the G-buffer's three planes (gbuffer_types.h: RT1 the octahedral world normal, RT2 sqrt(albedo) and the lit weight, RT3 the smoothness and
 // the class), the kept depth and the upscaler's masks into the five images Ray Reconstruction reads next to the colour, the depth and the motion vectors (dlss_rr_rules.h):
@@ -8,11 +8,11 @@
 //                       alpha (RT3 cleared to 0 is smoothness 0: roughness 1, a chalk, which is what a surface with no material is); (0, 0, 0, 0) in the sky
 //   specular albedo     the average reflectance of the surface seen from here: NVIDIA's EnvBRDFApprox2 (the integration guide's 4.2.1) of F0, alpha = roughness^2 and N.V. F0 is
 //                       the class table: a dielectric 0.04, a metal or chrome its albedo (0.6 where the frame has none), an emissive surface 0 (nothing reflects off a lamp)
-//   PBR LEVEL 1C (perf\PBR.md; the pass's switch, RR_FLAG_PBR in the push's forward.w, mcla_gpu_pbr): RrSurfacePixelPbr makes the three material guides through the shared model instead: the diffuse albedo is the base
+// When RR_FLAG_PBR is set (forward.w, mcla_gpu_pbr), RrSurfacePixelPbr makes the three material guides through the shared model. The diffuse albedo is the base
 //                       colour times (1 - metalness) (a metal is the floor), the specular albedo the contract's split sum F0 * A + B (PbrScreenReflectionWeight: F0 the dielectric's or the metal's albedo, water 0.02,
 //                       an emissive surface 0), the roughness the contract's PBR roughness; the normal is the same. The text above is the first version's (RrSurfacePixel), which the switch off keeps.
 //   hit distance        0 on every surface (the reflection is taken to be at the surface: no virtual parallax, the primary motion is the reflection's), 65504 in the sky; a writer's
-//                       distance (a bindless image of the reflection effects, RR-4) wins where it holds a positive value
+//                       distance (a bindless image of the reflection effects) wins where it holds a positive value
 //   responsivity        the larger of the upscaler's reactive mask and its transparency mask, 0..1: where the new frame is to be followed faster
 //
 // "The sky" is a stored depth of 0 (the guest's depth is 1 near and 0 far): nothing to denoise there. Every function below is pure; src/gpu/rr_guides_test.cpp compiles THIS FILE as C++ (through a
@@ -252,7 +252,7 @@ float RrHitDistance(bool sky, float source) {
   return (source > 0.0f && source < kRrSkyHitDistance) ? source : 0.0f;
 }
 
-// CITY-RT G6: the bounce light's per-pixel pass hands over its ray's length as the LAST choice of the hit distance: where no reflection wrote a positive distance (`source`), the bounce light's `bounce`
+// The per-pixel bounce pass supplies its ray length as the last choice for hit distance. Where no reflection wrote a positive distance (source), use the bounce light's distance
 // stands (0 where its pass traced nothing, so the pixel stays the surface's). The reflections' distances are the specular's own and keep the pixel; the bounce light's image is the pass's own size (the
 // occlusion's traced size over a divisor), so its texel under a render pixel is the pixel scaled by the two sizes, one axis at a time, clamped into the image.
 float RrWithBounce(float source, float bounce) {

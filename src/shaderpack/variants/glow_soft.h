@@ -9,8 +9,8 @@
 // mid-scene depth copy (the shader's DepthMapSampler), whether the sprite draws at all: the scene at that
 // one texel nearer than the glow, and the whole sprite is left out (it writes zeros). A glow whose centre
 // sits on an edge, a palm trunk or a pole, pops fully on and off as the wind or the camera moves it by a
-// fraction of a pixel (feature-parity/LAMP3X.md: the K-NIGHT street lamp beside a palm, dim in 2 of 5 runs
-// at 3x and in two dusk pictures at 1x).
+// fraction of a pixel.
+//
 //
 // The variant replaces the one tap by a share. GlowVisibleShare() takes 24 depth taps on a disc of radius
 // 2.5 pixels of the game's 1280x720 screen round the projected centre (a Vogel spiral: a golden angle
@@ -26,15 +26,15 @@
 // is left out as the game does; only the edge is different: the fade takes about two pixels of the glow's
 // travel (from half of the disc hidden to all of it), in place of a step.
 //
-// No snap to the guest pixel (LAMP3X.md 7a proposed one for scale parity). The disc is sized in guest pixels,
-// so at a render scale of S it covers the same part of the picture and holds S times as many depth texels; a
-// tap is a point fetch of the finer copy, and the share is an area estimate that is the same on average at every
+// Taps use the depth texels at the current render scale without snapping to guest pixels. The disc is sized in guest pixels,
+// so it covers the same part of the picture at render scale S, with S times as many depth texels across.
+// Each tap is a point fetch from the finer depth copy. On average, the visible area estimate is the same at every
 // scale. Moving each tap to the centre of its guest pixel would give back the console's 720p quantisation: the
 // share would only change when an edge crossed a guest pixel centre, then by a whole column of taps (about a
-// fifth of the disc), where the finer copy lets it follow a sway of 0.3 px in steps of single taps. It would
-// buy exact parity with 1x, which nothing measured asks for: LAMP3X.md finds no scale effect (2 of 5 dim runs at
-// 3x against 0 of 6 at 1x and 1.5x, p = 0.18) and the single tap, the only thing that depended on the scale
-// of the copy, is gone. At 1x the two are the same, a point fetch takes the texel the position is in.
+// fifth of the disc). The finer copy lets the filter follow a sway of 0.3 px in steps of single taps.
+// The measurements did not establish a scale effect (2 dim cases out of 5 at 3x and 0 out of 6 at 1x and 1.5x, p = 0.18).
+// The multi-tap filter replaces the scale-sensitive single depth sample.
+// At 1x, both tap placements select the same depth texel.
 //
 // Cost: the shader takes the 8 outer taps first (the last 8 of the spiral, round the rim in all directions) and
 // stops when all 8 agree, which is every glow that is not near an edge (the rim all clear, or all hidden); the
@@ -60,7 +60,7 @@
 //                  oC0.xyz = saturate(r1.zyx * r2.xyz) times the share
 //   both:          the helper, before `void main(`
 //
-// THE SCREEN'S EDGE (version 2, HL-EDGE-FADE: the owner saw a traffic car's headlights go weak as the car neared the edge of the frame). The depth copy's
+// SCREEN EDGES. The depth copy's
 // sampler clamps, so a tap outside the screen reads the edge pixel, which has nothing to do with a lamp that is off the screen: the lamp was tested
 // against whatever stands at the edge in its row. A tap outside the screen now counts the less the farther outside it is: its answer goes to "visible"
 // over kGlowSoftEdgeFade (16) guest pixels, so a glow whose centre is 16 + 2.5 pixels or more beyond the edge is shown in full, and one that crosses the edge

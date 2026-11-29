@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- the blue noise tile stepped along the R2 sequence: the one per-frame noise the stochastic passes share (NOISE-AUDIT, perf\NOISE-AUDIT.md).
+// Per-frame blue-noise tile and its shared offsets for stochastic passes.
 //
-// THE RULE (AGENTS.md AGENT-RULE-NOISE): a stochastic effect's noise changes EVERY frame and a filter whose kernel covers it resolves it; it is never a fixed per-pixel lattice or a pattern that
+// THE RULE: a stochastic effect's noise changes EVERY frame and a filter whose kernel covers it resolves it; it is never a fixed per-pixel lattice or a pattern that
 // slides with the camera. Interleaved gradient noise (frac(52.98 * frac(0.0671 x + 0.0058 y)), a linear phase of the pixel's position) is a lattice, whatever is added to it: a few sharp spatial
 // frequencies that a blur of a few pixels and an average over frames leave as thin diagonal lines, and moved by a number of pixels a frame it slides across the picture.
 //

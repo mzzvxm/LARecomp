@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- the probe field owner's weights pass (gi_field.h, package G1 of perf/CITY-RT-M3.md).
+// MCLA GPU renderer -- the probe field owner's weights pass (gi_field.h).
 //
-// The weight map (R8_UNORM, one texel a probe: gi_frame.h) has ONE writer, this pass: once a frame, after the probe update (G2) has written the probes' state words and before any
+// The weight map (R8_UNORM, one texel a probe: gi_frame.h) has ONE writer, this pass: once a frame, after the probe update has written the probes' state words and before any
 // reader looks the field up, every probe's weight is made from its state word and its place (gi_field_rules.h ProbeWeight):
 //   0   inside geometry (the state's inside bit), never traced (no update since the reset), or farther from the camera than the safe range (M1's SafeRange: the structures are not
 //       all built beyond it; a safe range of 0 is no field)

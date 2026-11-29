@@ -992,8 +992,8 @@ void UpdateCameraJump(uint8_t* b, const larecomp::kbm::KeySnapshot& snap) {
 }
 
 // ── glyphs ──────────────────────────────────────────────────────────────
-// Live button prompts (KBM-DESIGN.md P4; the pure part, with the reasons, is prompt_glyphs.h). Every movie draws its buttons from the Xbox bitmaps of shared_latin.xtd: the
-// movies' platform flag is pinned to Xbox (hooks/ui.cpp, prompts_live), because a flag change does not reach a prompt that is already on screen (KBM-P0 E1) and a write into
+// Live button prompts (the pure part, with the reasons, is prompt_glyphs.h). Every movie draws its buttons from the Xbox bitmaps of shared_latin.xtd: the
+// movies' platform flag is pinned to Xbox (hooks/ui.cpp, prompts_live), because a flag change does not reach a prompt that is already on screen and a write into
 // these bitmaps does (the texture cache is write-watched: the next draw uploads them again). What the bitmaps hold is the glyph family's art: the originals (Xbox), the PlayStation
 // set, or key caps (the menu's keys while a menu is open, the driving keys on the road).
 //
@@ -1092,7 +1092,7 @@ bool ReadCapBytes(const std::string& key, uint32_t width, uint32_t height,
     return true;
 #else
     // No resources in a Linux executable: CMake copies src/keycaps next to it as keycaps/.
-    // CHECK: not run on Linux (the key prompts of the keyboard; a missing folder gives the blank cap).
+    //
     const std::filesystem::path path =
         rex::platform::GetExecutableFolder() / "keycaps" / (stem + ".png");
     if (!bytes) return std::filesystem::exists(path);
@@ -1278,8 +1278,8 @@ std::vector<uint8_t> ReadBlocks(const uint8_t* b, uint32_t base, uint32_t w, uin
     return blocks;
 }
 
-// Writes every small DXT5 texture of the dictionary as raw RGBA (<name>_<w>x<h>.rgba) with an index.txt, to identify the bitmaps nobody has named yet (the PlayStation shoulders: the
-// chain's sheet, perf\scripts\kbm\kbm_p4_sheet.py, draws them). The cvar prompts_glyph_dump names the folder; it is read once, when the dictionary is first scanned.
+// Write the dictionary's small DXT5 textures as raw RGBA (<name>_<w>x<h>.rgba) with an index.txt for identifying bitmaps.
+// The prompts_glyph_dump setting names the output folder and is read when the dictionary is first scanned.
 void DumpDictionary(const uint8_t* b, const std::string& dir) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -1383,7 +1383,7 @@ larecomp::prompts::Bitmap SourceBitmap(const larecomp::prompts::Art& art, uint32
     return cap;
 }
 
-// One line per surface built (once, with the art): the numbers of the fitting rule's check (prompt_art.h CheckFit), read back by perf\scripts\kbm\kbm_p4_report.py:
+// Each new surface logs the results of the prompt_art.h CheckFit comparison:
 // the replacement's ink box against the original's, both lumas, the replacement's ink colour and alpha against the original's dark band colour and alpha, both mean contrasts against what the
 // glyph sits on, and the verdict.
 void LogFit(const std::string& tex_name, const larecomp::prompts::Art& art, const GlyphTexture& t, const larecomp::prompts::Bitmap& fitted) {
@@ -1639,7 +1639,7 @@ void PollPrompts(uint8_t* b) {
     // (MenuScreenUp / PhoneScreenUp) and must not depend on the glyph art being found.
     const larecomp::prompts::UiSignals ui = UiSignalsOf(b);
     const GuestMenuView menu = ReadGuestMenuView(b);
-    // CHECK: Verify pause dialogs, photo capture and return to the full map with queued draws on both APIs.
+    //
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
     g_screen_menu.store(larecomp::prompts::ContextFor(g_game_entered, ui) == larecomp::prompts::Context::Menu, std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);

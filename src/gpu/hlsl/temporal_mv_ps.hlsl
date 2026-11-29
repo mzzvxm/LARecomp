@@ -1,7 +1,7 @@
 // MCLA GPU renderer -- the temporal system's motion vectors (temporal_mv.h).
 //
 // One pixel of the vector image = where the scene point seen here was one frame ago, minus where it is
-// now, in render pixels, +y down, with this frame's jitter taken out (F4-DESIGN.md 2.4):
+// now, in render pixels, +y down, with this frame's jitter taken out:
 //
 //   pos     = pixel + 0.5 - jitter                                (render pixels)
 //   clip    = (2 pos.x / w - 1, 1 - 2 pos.y / h, 1 - depth, 1)    (the stored depth is 1 near, 0 far)
@@ -13,7 +13,7 @@
 // guest pixels, through this renderer's own view-projection history, the same for every pixel; only
 // its columns x, y and w are used, so only those travel (col_x, col_y, col_w, one float4 each).
 //
-// A pixel that shows a vehicle takes its own M instead (feature-parity/GHOSTING-DESIGN.md 3 and 9.5): the
+// A pixel that shows a vehicle takes its own M instead: the
 // game's stencil ID of the pixel (temporal_common.hlsli: the byte >> 2 the main view's draws write, 0 the
 // world) picks a row of the vehicle table, one 4 x 24 RGBA32F image (vehicle_motion.h): texels 0, 1 and 2
 // are that vehicle's columns x, y and w (the camera's motion and the vehicle's own, one 4x4 made on the

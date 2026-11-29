@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp shader pack builder -- variant "luminance_scale": the auto-exposure's sample at a render scale
 // ===========================================================================
-// The game's auto-exposure is a chain of small passes (feature-parity/GFX-UPGRADES-DESIGN.md 6B.2 item 4):
+// The game's auto-exposure uses a chain of small passes.
 //
 //   P6  xrage_postfx::PSSampleAverageLuminance   128x128   reads the post chain's 320x180 image
 //   P7-P9  xrage_postfx::PSReSampleAverageLuminance(Exp)   64x64 .. 1x1   4 x 4 averages of the 128x128 result
@@ -51,8 +51,8 @@
 //
 // The edits (anchors that must match, or the variant is not built):
 //
-//   1. the nine calls  tfetch2D(ToneMapSampler_Texture2DDescriptorIndex, ToneMapSampler_SamplerDescriptorIndex,
-//                       r0.xy, float2(  ->  LuminanceTap(...        (exactly nine; offsets whole numbers -1..1)
+//   1. Replace each of the nine tfetch2D calls using the ToneMapSampler descriptors with LuminanceTap.
+//      The expected offsets are whole numbers from -1 through 1.
 //   2. the helper, before `void main(`
 //
 // Runtime: src/gpu/pipelines.cpp selects it per draw (the feature kFeatureLuminanceScale) while the setting

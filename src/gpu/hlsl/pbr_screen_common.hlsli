@@ -1,6 +1,6 @@
-// MCLA GPU renderer -- the screen passes' side of the shared physically based model (PBR level 1C, perf\PBR.md "1C screen passes and guides").
+// Shared physically based lighting functions for screen-space effects.
 //
-// The contract is hlsl/pbr_brdf.hlsli (PBR-1 owns it). This file is what the screen passes add to it, and nothing else: the screen-space reflections' resolve and trace, the probe field's apply, the screen-space
+// These helpers build on hlsl/pbr_brdf.hlsli for screen passes, including screen-space reflection resolve and trace, probe field apply, screen-space
 // bounce light's apply, and the guides of DLSS Ray Reconstruction and AMD FSR Ray Regeneration all read the same things off a G-buffer pixel (RT2's albedo, RT3's smoothness, class and metal flag) and
 // turn them into the contract's PbrSurface here (PbrSurfaceOfGbuffer: the roughness, the metalness and the reflectance of the class are the contract's), so a reflection's weight, a bounce light's diffuse
 // share and a denoiser's albedo guides agree with each other and with the local lights.

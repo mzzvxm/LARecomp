@@ -1,13 +1,13 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the corner attributes of a mesh and its runs (CITY-RT M2, package H1)
+// LARecomp city pack -- the corner attributes of a mesh and its runs
 // ===========================================================================
 // The pack's mesh (mesh_builder.h) welds the source vertices by position, so a triangle's corner has no attributes of its own there. The hit data keeps them PER TRIANGLE CORNER
 // (city_hit_format.h): the texture coordinates of UV set 0 and the vertex colour, read from the source vertices of exactly the triangles the weld kept, in the mesh's own order (the
 // opaque triangles first, then the alpha tested ones). HitCollector is told, geometry by geometry, which source triangles the MeshBuilder kept (its `kept_triangles`), reads their
 // corners, and at the end makes the HitBlob: the corner words (uv as unorm16 over the run's range, the colour as RGBA8) and the RUNS (triangles of one material with one UV range).
 //
-// THE SOURCE VERTEX (settled from the retail game's 14 vertex declarations and the translated vertex shaders; perf/CITY-RT-M2.md CHECK C2 and C3, section 3):
+// Source vertex layout, from the game's vertex declarations and translated vertex shaders.
 //   * the declaration (SourceGeometry::fvf, ::fvf_sizes) is a rage FVF: bit 0 position, bit 3 normal, bit 4 COLOR0, bit 5 COLOR1, bits 6..13 TEXCOORD0..7, bit 14 tangent;
 //     a 64 bit table of channel formats says what each channel is (4 bits a channel: 6 = float3 at 12 bytes for the position, 1 = half2 for a texture coordinate, 9 = a 4 byte colour,
 //     a = a packed normal or tangent, 4 bytes). The city has 14 different declarations, strides 16 to 40; the channels sit in bit order, tightly packed, so the offset of a channel is
