@@ -80,10 +80,11 @@
 // again and gives those frames the same stand-in), those reads are given the previous frame's
 // upscaled picture instead
 // (StandInForPostChain): the same stand-in as after the anchor, set at the frame's first main view
-// draw, while the output image still holds the frame before. What they make is one frame late: the
-// bloom, the exposure and the motion blur's half-size layer. The scene colour the anchor's own
-// fetch and the tone map read is this frame's. A camera cut shows the view before it in the cut
-// frame's bloom.
+// draw, while the output image still holds the frame before. Bloom and exposure are one frame late.
+// After the upscale, the motion-blur draw gets its half-size scene colour from the current upscaled
+// image so the layer it makes follows the same camera pose as its full-size scene colour. This
+// draw reads the half-size image even with the game's motion-blur setting off. A camera cut can
+// still show the view before it in the cut frame's bloom.
 //
 // The game double-buffers the scene colour: it draws the scene into one of a pair of resolve
 // products (the same format, size and guest memory range apart) and alternates them every frame.
@@ -356,10 +357,13 @@ class TemporalSystem {
     bool backend_ready = false;          // its context exists for the sizes of the last frame
     bool upscaled = false;               // the output is made and the stand-in set for this frame
     uint32_t anchor_color_slot = 0;      // the bindless slot the anchor's colour fetch reads instead
+    bool anchor_half_scene = false;      // the anchor takes a half-size RGBA scene colour
+    bool anchor_half_scene_made = false; // its replacement has this frame's colour
     // The post chain before the anchor reads the previous frame's output (StandInForPostChain).
     bool post_checked = false;           // the frame's first main view draw decided
     bool post_on_previous = false;       // the stand-in is set for the post chain (until the anchor)
     bool post_counted = false;           // the reads it served are counted (CountPostStandIn)
+    bool post_read_previous = false;     // a pre-anchor fetch read the preceding scene colour
     uint32_t post_products = 0;          // scene colour products the stand-in covers
     uint64_t post_binds_at_set = 0;      // TextureCache::override_binds() when it was set
   };
@@ -802,6 +806,7 @@ class TemporalSystem {
   bool ready_reported_ = false;
   bool busy_reported_ = false;       // the backend's runtime is occupied (Busy), as last said
   HostImage output_;                 // the upscaler's output: R16G16B16A16_FLOAT, output size
+  HostImage half_scene_;             // the anchor's half-size copy of the current output
   uint32_t last_render_size_[2] = {};  // of the last accepted frame
   uint32_t last_output_size_[2] = {};  // ... and what the upscaler made of it
   // The mode the scene is drawn for (the path's), whatever the setting says now. Native AA when no

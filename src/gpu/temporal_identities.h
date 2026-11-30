@@ -27,6 +27,7 @@ namespace mcla::gpu::temporal {
 // tone map, also with MOTION BLUR and FULLSCREEN BLUR off (census 1.1, 2).
 inline constexpr uint64_t kAnchorVs = 0x95C121D46C9C1B5Full;
 inline constexpr uint64_t kAnchorPs = 0x0F681CC854B766D4ull;
+inline constexpr uint32_t kAnchorHalfSceneFetch = 3;
 
 // The tone map: one draw a frame, a rectangle list into the UI target, reading the scene colour
 // the anchor read. Not used by the temporal groundwork; the HDR work (B) reads the same pair.

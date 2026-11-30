@@ -297,7 +297,7 @@ std::string PassTiming::TakeSummary() {
     std::string memory;
     for (size_t i = kReportedLabels; i < order.size(); ++i) {
       const std::string& name = names_[order[i]];
-      if (name.starts_with("resolve memory") || name.starts_with("aa ") ||
+      if (name.starts_with("resolve memory") || name == "temporal half-size scene colour" || name.starts_with("aa ") ||
           name.starts_with("fsr1 ") || name.starts_with("ao ") || name.starts_with("ssgi ") || name.starts_with("vpl ") ||
           name.starts_with("sun cascade ") || name == "sun shadow collector" || name == "car shadow map" ||
           name.starts_with("car rt") || name.starts_with("mirror ") || name.starts_with("headlight shadow") || name.starts_with("rt gi") || name.starts_with("gi ") ||
