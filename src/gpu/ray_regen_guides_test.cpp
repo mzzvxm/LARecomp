@@ -716,7 +716,10 @@ void CheckWiring(const std::string& dir) {
   Check(Has(ssr_h, "const RegenAsk& regen = RegenAsk{}") && Has(ssr_h, "RayRegenRadiancePass regen_pass_;") && Has(ssr_h, "FrameRing* frames = nullptr"), "the header: the ask, the pass, the frames that retire its sets");
   // the scene, the temporal system, the renderer
   Check(Has(scene, "temporal_->RegenModes()") && Has(scene, "temporal_->FrameJitter(regen_ask.jitter);") && Has(scene, "ssr_->OnTrigger(summary, list, raw_ssr, UpscalerRunning(), regen_ask)"), "the scene asks the temporal system and hands the effect the ask");
-  Check(Has(temporal, "denoiser::Publish(snapshot);\n  // RG-3") && Has(temporal, "regen_.Update(regen_in);") && Has(temporal, "regen_in.dlss_plan = rr_plan_;") && Has(temporal, "rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());") &&
+  const size_t publish = temporal.find("denoiser::Publish(snapshot);");
+  const size_t regeneration = temporal.find("regen_.Update(regen_in);", publish);
+  const size_t frame_update_end = temporal.find("\n}", publish);
+  Check(publish < regeneration && regeneration < frame_update_end && Has(temporal, "regen_in.dlss_plan = rr_plan_;") && Has(temporal, "rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());") &&
             Has(temporal, "rayregen::StopAll();") && Has(temporal_h, "rayregen::Planner regen_;") && Has(temporal_h, "rayregen::SignalModes RegenModes();"),
         "the plan is made at the frame boundary beside DLSS RR's, the vendor is noted at the start, the runtime stops with the system");
   Check(Has(renderer, "ssr_.Initialize(device_, heap_, passes_, edram_, pass_timing_, &frames_);") && Has(renderer, "rayregen::Current().context_bytes != 0 ? \", AMD FSR Ray Regeneration's context \""),
