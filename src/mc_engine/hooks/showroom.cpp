@@ -85,6 +85,7 @@ constexpr uint32_t kScratchSize = 0x100;
 constexpr uint32_t kKey = 0x00, kValue = 0x10, kOut = 0x20;
 constexpr uint32_t kStrLength = 0x40, kStrVehicleId = 0x50, kStrPictures = 0x68, kStrMovie = 0x80;
 constexpr uint32_t kStrMenu = 0x90, kStrElements = 0x98, kStrProperty1 = 0xA8, kStrType = 0xB8;
+constexpr uint32_t kStrAnyMovie = 0xC0;  // ShowroomGrowMenuElements' movie name, 64 bytes
 
 bool Enabled() { return larecomp::settings::showroom_unlimited.Get(); }
 
@@ -255,7 +256,7 @@ int32_t GrowArray(PPCContext& ctx, uint8_t* b, uint32_t array, uint32_t want, Fi
         WriteGuestU32(b, at, element);
         WriteGuestU32(b, at + 8, element ? kTypeObject : kTypeUndefined);
         if (element) {
-            // What garage.xsf's InitData gives every element of the menu.
+            // What InitData (garage.xsf, pause.xsf) gives every element of the menu.
             SetNumberMember(ctx, b, element, g_scratch + kStrProperty1, 1);
             SetNumberMember(ctx, b, element, g_scratch + kStrType, 0);
         }
@@ -336,12 +337,15 @@ void GrowFlashArrays(PPCContext& ctx, uint8_t* b, uint32_t roster) {
 
 }  // namespace
 
-// Grows garage.xsf's `_global.menu.elements` to `want` elements, for the owned
-// vehicles' list past 70 rows (owned_cars_ui.cpp).
-int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* b, uint32_t want) {
+// Grows a movie's `_global.menu.elements` to `want` elements, for the owned
+// vehicles' lists (owned_cars_ui.cpp): garage.xsf makes 70, pause.xsf 88.
+int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* b, const char* movie_name,
+                                 uint32_t want) {
     if (!EnsureScratch(b)) return -1;
     const uint32_t s = g_scratch;
-    const uint32_t entry = Call(kFindMovieFn, ctx, b, {ReadGuestU32(b, kMovieTable), s + kStrMovie});
+    PutString(b, s + kStrAnyMovie, movie_name);
+    const uint32_t entry =
+        Call(kFindMovieFn, ctx, b, {ReadGuestU32(b, kMovieTable), s + kStrAnyMovie});
     if (!entry || !b[entry + 0x44]) return -1;
     const uint32_t movie = ReadGuestU32(b, entry + 0x38);
     if (!movie) return -1;
@@ -349,8 +353,9 @@ int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* b, uint32_t want) {
     Call(kSelectFn, ctx, b, {movie, 1});
     int32_t elements = -1;
     uint32_t slot = 0;
-    GlobalObject(ctx, b, movie, s + kStrVehicleId, &slot);
-    if (const uint32_t menu = GlobalObject(ctx, b, movie, s + kStrMenu))
+    // `menu`'s slot is the one for the restoring store below: every movie with
+    // this array has it, while `vehicle_ID` is garage.xsf's alone.
+    if (const uint32_t menu = GlobalObject(ctx, b, movie, s + kStrMenu, &slot))
         if (const uint32_t a = MemberObject(ctx, b, menu, s + kStrElements))
             elements = GrowArray(ctx, b, a, want, Fill::kNewElement, hash_length);
     // Same refused store as GrowFlashArrays: puts the AS context back.

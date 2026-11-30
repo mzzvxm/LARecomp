@@ -27,6 +27,12 @@
 // 70. Past 70 slots the elements are grown first (the showroom's grower), past
 // 120 the pool moves to a block of its own sized to the cap.
 //
+// The pause menu draws a row's texts from PAUSEMOVIE's `_global.menu.elements`,
+// which pause.xsf makes with 88 objects. sub_82220308 copies a row's texts only
+// while its index is below that array's count, so past the 88th row both read
+// "0" although the row is there and selects its vehicle. The array is grown
+// before net.ListOwnedVehicles fills the rows.
+//
 // Nothing here acts while the owned cars are not moved (owned_cars_limit 30).
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
@@ -46,12 +52,14 @@
 #include "owned_cars.h"
 
 REX_EXTERN(__imp__rex_sub_826A7170);  // mcGarage::ListOwnedVehicles
+REX_EXTERN(__imp__rex_sub_8228B018);  // net.ListOwnedVehicles (pause menu)
 
 namespace {
 
 constexpr uint32_t kNameEntry = 168;   // name 80 + class 80 + 8
 constexpr uint32_t kPoolEntries = 120; // garage+28 .. garage+20268
-constexpr uint32_t kFlashElements = 70;
+constexpr uint32_t kGarageElements = 70;  // menu.elements as garage.xsf makes it
+constexpr uint32_t kPauseElements = 88;   // and as pause.xsf does
 
 struct OwnedList {
     const char* src;     // the include's src, lower case, '/' for '\'
@@ -101,6 +109,20 @@ void EnsureNames(uint8_t* b, uint32_t rows) {
 }
 
 uint32_t g_logged_elements = UINT32_MAX;
+uint32_t g_logged_pause_elements = UINT32_MAX;
+
+void GrowElements(PPCContext& ctx, uint8_t* base, const char* movie, uint32_t rows,
+                  uint32_t& logged) {
+    const int32_t elements = ShowroomGrowMenuElements(ctx, base, movie, rows);
+    if (uint32_t(elements) == logged) return;
+    logged = uint32_t(elements);
+    if (elements < static_cast<int32_t>(rows))
+        LARECOMP_APP_WARN("[owned-cars-ui] {} menu.elements is {}, short of {} owned rows", movie,
+                          elements, rows);
+    else
+        LARECOMP_APP_INFO("[owned-cars-ui] {} menu.elements {} for {} owned rows", movie,
+                          elements, rows);
+}
 
 }  // namespace
 
@@ -130,20 +152,18 @@ void OwnedCarsUi_826A72E8(PPCRegister& r21) {
 
 extern "C" REX_FUNC(rex_sub_826A7170) {
     const uint32_t rows = Rows();
-    if (rows > kFlashElements) {
+    if (rows > kGarageElements) {
         EnsureNames(base, rows);
-        const int32_t elements = ShowroomGrowMenuElements(ctx, base, rows);
-        if (uint32_t(elements) != g_logged_elements) {
-            g_logged_elements = uint32_t(elements);
-            if (elements < static_cast<int32_t>(rows))
-                LARECOMP_APP_WARN("[owned-cars-ui] menu.elements is {}, short of {} owned rows",
-                                  elements, rows);
-            else
-                LARECOMP_APP_INFO("[owned-cars-ui] menu.elements {} for {} owned rows", elements,
-                                  rows);
-        }
+        GrowElements(ctx, base, "GARAGEMOVIE", rows, g_logged_elements);
     }
     __imp__rex_sub_826A7170(ctx, base);
+}
+
+extern "C" REX_FUNC(rex_sub_8228B018) {
+    const uint32_t rows = Rows();
+    if (rows > kPauseElements)
+        GrowElements(ctx, base, "PAUSEMOVIE", rows, g_logged_pause_elements);
+    __imp__rex_sub_8228B018(ctx, base);
 }
 
 #else  // REXGLUE_HAS_XEO3_TARGET
