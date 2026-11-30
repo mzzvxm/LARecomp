@@ -38,7 +38,7 @@ Under the hood there are 420 mid-asm hooks, more than 1,100 settings, and 24,928
 
 ### You need
 
-- ReXGlue SDK 0.11.0 from [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK), branch `LARecomp` (building the SDK also needs the Vulkan SDK)
+- ReXGlue SDK 0.12.0 from [LAR-RXSDK](https://github.com/mzzvxm/LAR-RXSDK), branch `LARecomp` (building the SDK also needs the Vulkan SDK)
 - CMake 3.25 or newer
 - Clang 20.1.8, from LLVM or Visual Studio. MSVC will not build this.
 - Ninja
