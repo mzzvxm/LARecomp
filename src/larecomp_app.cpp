@@ -521,6 +521,12 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // still wins, as it is a higher layer.
   def("ui.title", "LARecomp");
 
+  // The relay online play uses until the player picks another one: LARecomp's server, the host the default server list
+  // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
+  // on. Online itself stays off by default. A mcla_online.server in larecomp.toml, the environment or the command line wins.
+  // The SDK's own default is 127.0.0.1; the setting's owner may register later, and the value waits for it.
+  def("mcla_online.server", "26.24.254.19");
+
   // Texture cache limits from the adapter's VRAM (a flat 2560/4096 is the whole of a 4 GB card): half the VRAM for the
   // hard ceiling, three quarters of that for the soft one, floored at the SDK stock and capped at 2560/4096.
   const uint32_t vram_mb = DetectVideoMemoryMB();
