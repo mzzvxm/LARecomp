@@ -1411,8 +1411,10 @@ constexpr double kFovValues[] = {0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4,
 // World detail distances and densities are displayed in their own units.
 constexpr double kTrafficLodVals[] = {0.5, 1.0, 1.5, 2.0, 3.0, 5.0};
 // 40, 45 and 50 sit between the console's 30 and 60: steady on hardware that can't hold 60, and
-// even divisors of 120 Hz (40), 90 Hz (45) and 100 Hz (50) displays.
-constexpr double kFpsCapVals[] = {30.0, 40.0, 45.0, 50.0, 60.0, 120.0, 144.0, 0.0};
+// even divisors of 120 Hz (40), 90 Hz (45) and 100 Hz (50) displays. 75, 90, 100, 165 and 240 are
+// common display rates beside 60, 120 and 144.
+constexpr double kFpsCapVals[] = {30.0,  40.0,  45.0,  50.0,  60.0,  75.0, 90.0,
+                                  100.0, 120.0, 144.0, 165.0, 240.0, 0.0};
 
 // Performance. Traffic/ped/parked mirror the ranges the cvars declare; the
 // fragment-tune table brackets the two values the engine itself uses — 250 is
@@ -1528,7 +1530,8 @@ const ItemDef kVideoItems[] = {
          kDisplayGammaVals, kDisplayGammaNames, 2),
     // Grey with "(FRAME GEN)" while frame generation runs: the limiter then uses the row of its own
     // (frame_generation_menu.h) and counts rendered frames.
-    Dbl("PM_RxFpsCap", "fps_limit", "FPS LIMIT: ", kFpsCapVals, 8, "%.0f", "",
+    Dbl("PM_RxFpsCap", "fps_limit", "FPS LIMIT: ", kFpsCapVals,
+        int(sizeof(kFpsCapVals) / sizeof(kFpsCapVals[0])), "%.0f", "",
                      "UNCAPPED"),
 #if defined(LARECOMP_HAS_GPU)
     Str("PM_RxMsaa", "mcla_gpu_msaa", "MSAA: ", nullptr, nullptr, 0),
