@@ -9069,7 +9069,7 @@
  },
  "unlock_ride_height": {
   "type": "bool",
-  "default": "false",
+  "default": "true",
   "category": "MCLA/Patches",
   "help": "\"Allow the full stock ride-height table in the shop (down to rh_800 / -8).\"",
   "traits": [],
@@ -9078,7 +9078,7 @@
  },
  "unlock_wheel_fit": {
   "type": "bool",
-  "default": "false",
+  "default": "true",
   "category": "MCLA/Patches",
   "help": "\"Allow every stock rim size, tire profile, tire width and ride height regardless of the car's clearance metrics.\"",
   "traits": [],
