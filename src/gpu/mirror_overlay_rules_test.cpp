@@ -464,8 +464,49 @@ void TestVariants() {
   }
   std::sort(all.begin(), all.end());
   Check(std::adjacent_find(all.begin(), all.end()) == all.end(), "the sample count and the test tell variants apart");
+  const auto original = mo::RasterBias{-17, 1.25f, 0.5f};
+  const auto cabin = mo::ReplayBias(true, original);
+  Check(cabin.constant == -17 && cabin.slope == 1.25f && cabin.clamp == 0.5f, "the cabin replay keeps all three values of the original bias");
+  Check(!mo::ReplayBias(false, original).active() && !mo::ReplayBias(true, {}).active(), "side mirrors and draws without bias information keep the base pipeline");
+  Check(cabin.Key(1) != cabin.Key(2) && cabin.Key(1) != mo::RasterBias{-18, 1.25f, 0.5f}.Key(1) &&
+        cabin.Key(1) != mo::RasterBias{-17, 1.5f, 0.5f}.Key(1) && cabin.Key(1) != mo::RasterBias{-17, 1.25f, 0.75f}.Key(1),
+        "the vertex variant and each raster bias value distinguish pipelines");
+  Check(mo::RasterBias{17, -0.0f, 0.0f}.Key(1) == mo::RasterBias{17, 0.0f, -0.0f}.Key(1), "signed zero uses the same bias pipeline");
   Check(mo::ClampDistance(0.0) == mo::kMinDistance && mo::ClampDistance(1e9) == mo::kMaxDistance && mo::ClampDistance(std::nan("")) == mv::kAssumedDistance && mo::ClampDistance(20.0) == 20.0,
         "the assumed distance is held to its range, a NaN is the design's 20 m");
+}
+
+void TestBiasedVariants() {
+  using W = mo::Why;
+  mo::BiasedVariants variants;
+  constexpr uint32_t variant = 1;
+  for (int32_t n = 1; n <= int32_t(mo::kMaxBiasedVariants); ++n) {
+    const auto choice = variants.Select(variant, {n});
+    Check(choice.why == W::kDraw && (choice.id >> 30) == 1, "a biased pipeline fits its own key range");
+  }
+  Check(variants.Select(variant, {9}).why == W::kBiasLimit, "the ninth distinct bias skips the glass");
+  Check(variants.Select(variant, {1}).why == W::kDraw, "a previously admitted bias is usable at capacity");
+  const auto zero = variants.Select(variant, {});
+  Check(zero.id == variant && zero.why == W::kDraw, "the base pipeline stays usable at capacity");
+
+  constexpr mo::RasterBias bias{-17, 1.25f, 0.5f};
+  mo::BiasedVariants first, second;
+  const auto first_id = first.Select(variant, bias).id;
+  second.Select(variant, {7});
+  Check(first_id == 0x7a293000u && second.Select(variant, bias).id == first_id, "the bias key is stable across encounter order");
+  second.Select(variant, bias);
+  for (int32_t n = 1; n <= 6; ++n) second.Select(variant, {n});
+  Check(second.Select(variant, {8}).why == W::kBiasLimit, "a repeated bias consumes no additional slot");
+
+  // These two distinct tuples collide in the owner's 30-bit hash range.
+  constexpr mo::RasterBias a{1767, std::bit_cast<float>(1072231607u)};
+  constexpr mo::RasterBias b{20104, std::bit_cast<float>(1066177544u)};
+  mo::BiasedVariants colliding;
+  const auto original = colliding.Select(variant, a);
+  const auto collision = colliding.Select(variant, b);
+  Check(a.Key(variant) != b.Key(variant) && collision.id == original.id && collision.why == W::kBiasCollision,
+        "a hash collision skips the glass instead of borrowing another pipeline");
+  Check(colliding.Select(variant, a).why == W::kDraw, "the admitted bias survives a collision");
 }
 
 // ---------------------------------------------------------------------------
@@ -561,6 +602,20 @@ void TestSideNeed() {
   Check(mo::UpdateSideNeed(hold, right, true, w.view, w.view_projection) == right && hold.holding(), "a usable camera can request the view again");
   Check(mo::UpdateSideNeed(hold, found, true, w.view, w.view_projection) == right && hold.holding(), "a missing glass draw holds demand with a usable camera");
   Check(mo::UpdateSideNeed(hold, {}, true, w.view, unsupported) == mg::NeedState{} && !hold.holding(), "an unusable camera also ends demand when only the hold remains");
+
+  tp::Mat4 translated = tp::Identity();
+  translated.m[3][0] = 800.0;
+  auto rounded = tp::Mul(translated, ProjectionAo(w.proj));
+  rounded.m[3][0] += 0.00008;
+  const mg::NeedState cabin{true, 4, 115};
+  const mg::NeedState both{true, 6, 115};
+  Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == cabin,
+        "world-origin cancellation at float precision keeps the cabin reader");
+  Check(mo::UpdateSideNeed(hold, right, true, translated, rounded) == found,
+        "the side-only projection check is unchanged");
+  rounded.m[3][0] += 0.05;
+  Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == found,
+        "a real translation in the cabin projection still withdraws the request");
 }
 
 void TestPushValues() {
@@ -962,7 +1017,7 @@ void TestFiles(const std::string& src) {
 
   // the host: the pipeline, the layout, the draw
   Check(Has(host, "rules::Decide(facts)") && Has(host, "rules::MakePush("), "the host asks the rules for the decision and the push block");
-  Check(Has(host, "rules::DepthTestOf(d->depth_word)") && Has(host, "blend.blendEnabled = true;") && Has(host, "if (!precache.Ready(PrecacheKey(variant))) {"), "the host repeats the glass draw's own depth test and blends");
+  Check(Has(host, "rules::DepthTestOf(d->depth_word)") && Has(host, "blend.blendEnabled = true;"), "the host repeats the glass draw's own depth test and blends");
   Check(Has(host, "desc.depthWriteEnabled = false;") && Has(host, "desc.depthEnabled = true;") && Has(host, "GREATER_EQUAL : plume::RenderComparisonFunction::LESS_EQUAL") && Has(host, "desc.cullMode = plume::RenderCullMode::NONE;"),
         "the pipeline tests depth with the equal case, never writes it, culls nothing");
   Check(Has(host, "blend.srcBlend = plume::RenderBlend::SRC_ALPHA;") && Has(host, "blend.dstBlend = plume::RenderBlend::INV_SRC_ALPHA;") && Has(host, "blend.renderTargetWriteMask = kWriteRgb;") &&
@@ -1009,6 +1064,11 @@ void TestFiles(const std::string& src) {
         "the overlay is told of the frame's start and of a fresh picture's end marker (the camera it was drawn from and the field of that phase's camera: MV-J2)");
   Check(Has(scene, "frame.viewport = &d.viewport;") && Has(scene, "frame.depth_word = d.key.depth;") && Has(frame_h, "bool viewport_known = false;") && Has(frame_cpp, "out->viewport_known = true;"),
         "CarFrame keeps each player draw's viewport transform and depth word for the replay");
+  Check(Has(scene, "frame.depth_bias = d.bias.constant;") && Has(scene, "frame.depth_bias_slope = d.bias.slope;") &&
+            Has(frame_cpp, "out->depth_bias = d.depth_bias;") && Has(frame_cpp, "out->depth_bias_slope = d.depth_bias_slope;") && Has(frame_cpp, "out->depth_bias_clamp = d.depth_bias_clamp;") &&
+            Has(host, "desc.depthBias = bias.constant;") && Has(host, "desc.slopeScaledDepthBias = bias.slope;") && Has(host, "desc.depthBiasClamp = bias.clamp;") &&
+            Has(host, "rules::ReplayBias(cabin, {d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp})"),
+        "the cabin overlay uses the original draw's raster bias in the replay pipeline");
   Check(Has(scene, "depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);") && Has(scene, "depth_key.base_tiles = temporal::kMainDepthBase;"), "the overlay finds the main depth by its identity");
   Check(Has(scene_h, "void SetMirrorOverlay(MirrorOverlay* mirror_overlay)") && Has(renderer, "scene_.SetMirrorOverlay(&mirror_overlay_);") && Has(renderer, "mirror_overlay_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);") &&
             Has(renderer_h, "MirrorOverlay mirror_overlay_;"),
@@ -1045,6 +1105,7 @@ int main(int argc, char** argv) {
   TestQuaternion();
   TestDepthTest();
   TestVariants();
+  TestBiasedVariants();
   TestPushRefusals();
   TestSideNeed();
   TestPushValues();

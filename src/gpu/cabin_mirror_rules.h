@@ -102,6 +102,13 @@ inline bool PreferPatch(bool needed, double score, bool previous_needed, double 
   return needed != previous_needed ? needed : score > previous_score;
 }
 
+// The mesh defines the outline. Treat the cabin mirror as adjusted for
+// whoever is looking at it: the ray from the current eye through the centre
+// reflects straight back along the car, even from another seat.
+inline V3 AimNormal(V3 eye, V3 centre, V3 rear) {
+  return Normalize(Normalize(eye - centre) + Normalize(rear));
+}
+
 inline V3 VirtualOffset(V3 eye, V3 centre, V3 normal) { return normal * (2.0 * Dot(centre - eye, normal)); }
 
 // 8 mm precision, +/-4 m on each camera axis. Zero means the phase used its
@@ -126,16 +133,20 @@ inline bool IsBlocker(uint64_t ps, uint8_t cls, bool depth_write) {
          (depth_write || cls == cm::kClassInterior);
 }
 
-// The plane of the glass is w = 1. The near clip plane excludes surfaces
-// between the virtual eye and the glass, including the glass itself.
-inline temporal::Mat4 MaskProjection(const Aperture& a, V3 centre, V3 normal, V3 eye) {
+// Reflect the aperture axes along with the viewing rays. The reflected
+// aperture is at w = 1, and the near plane leaves out the mirror housing.
+inline temporal::Mat4 MaskProjection(const Aperture& a, V3 centre, V3 optical_normal, V3 eye) {
   temporal::Mat4 m{};
+  const V3 across = mirror_view::Reflect(a.across, optical_normal);
+  const V3 up = mirror_view::Reflect(a.up, optical_normal);
+  V3 normal = Normalize(Cross(across, up));
+  if (Dot(normal, optical_normal) < 0.0) normal = normal * -1.0;
   const double distance = Dot(centre - eye, normal);
   const double width = a.right - a.left, height = a.top - a.bottom;
   const V3 delta = centre - eye;
   const V3 w = normal * (1.0 / distance);
-  const V3 x = a.across * (2.0 / width) - w * ((a.left + a.right + 2.0 * Dot(delta, a.across)) / width);
-  const V3 y = a.up * (2.0 / height) - w * ((a.bottom + a.top + 2.0 * Dot(delta, a.up)) / height);
+  const V3 x = across * (2.0 / width) - w * ((a.left + a.right + 2.0 * Dot(delta, across)) / width);
+  const V3 y = up * (2.0 / height) - w * ((a.bottom + a.top + 2.0 * Dot(delta, up)) / height);
   const auto put = [&](int col, V3 axis, double constant) {
     m.m[0][col] = axis.x;
     m.m[1][col] = axis.y;

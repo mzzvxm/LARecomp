@@ -165,6 +165,9 @@ void MirrorOverlay::Shutdown() {
   pipelines_.clear();
   listed_.clear();
   failed_.clear();
+  biased_variants_ = {};
+  bias_limit_logged_ = false;
+  bias_collision_logged_ = false;
   to_list_.clear();
   vertex_shader_.reset();
   pixel_shader_.reset();
@@ -185,14 +188,17 @@ void MirrorOverlay::Shutdown() {
 
 uint64_t MirrorOverlay::PrecacheKey(uint32_t variant) { return HostPrecache::Key(HostPrecache::kMirrorOverlay, variant); }
 
-std::string MirrorOverlay::VariantName(uint32_t variant) const {
+std::string MirrorOverlay::VariantName(uint32_t variant, rules::RasterBias bias) const {
   const uint32_t vertex = rules::VertexOf(variant);
-  return std::format("mirror overlay ({} stride {}, {}, {} samples, {})", sm::VariantKind(vertex) == sm::PositionKind::kHalf4 ? "half4" : "float3", sm::VariantStride(vertex),
+  std::string name = std::format("mirror overlay ({} stride {}, {}, {} samples, {}", sm::VariantKind(vertex) == sm::PositionKind::kHalf4 ? "half4" : "float3", sm::VariantStride(vertex),
                      sm::VariantTopology(vertex) == uint32_t(plume::RenderPrimitiveTopology::TRIANGLE_STRIP) ? "strip" : "list", rules::SamplesOf(rules::SampleIndexOf(variant)),
                      rules::TestOf(variant) == rules::DepthTest::kGreaterEqual ? "greater or equal" : "less or equal");
+  if (bias.active()) name += std::format(", bias {}, slope {}, clamp {}", bias.constant, bias.slope, bias.clamp);
+  name += ')';
+  return name;
 }
 
-std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t variant) {
+std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t variant, rules::RasterBias bias) {
   if (!device_ || !ready_) {
     return nullptr;
   }
@@ -225,13 +231,16 @@ std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t vari
   desc.depthWriteEnabled = false;  // the glass has its depth already (the game drew it); the overlay never writes any
   desc.depthFunction = rules::TestOf(variant) == rules::DepthTest::kGreaterEqual ? plume::RenderComparisonFunction::GREATER_EQUAL : plume::RenderComparisonFunction::LESS_EQUAL;
   desc.depthClipEnabled = true;
+  desc.depthBias = bias.constant;
+  desc.slopeScaledDepthBias = bias.slope;
+  desc.depthBiasClamp = bias.clamp;
   // Both faces: the glass patch's winding says nothing here (the depth test decides what shows).
   desc.cullMode = plume::RenderCullMode::NONE;
   desc.fillMode = plume::RenderFillMode::SOLID;
   desc.renderTargetFormat[0] = kColourFormat;
   desc.renderTargetBlend[0] = blend;
   desc.renderTargetCount = 1;
-  const std::string name = VariantName(variant);
+  const std::string name = VariantName(variant, bias);
   return device_->CreateGraphicsPipeline(desc, name.c_str());
 }
 
@@ -270,40 +279,40 @@ void MirrorOverlay::FlushListing() {
   if (to_list_.empty()) {
     return;
   }
-  std::vector<HostPrecache::Item> fresh;
-  for (uint32_t variant : to_list_) {
-    fresh.push_back({PrecacheKey(variant), VariantName(variant), [this, variant] { return MakePipeline(variant); }});
-  }
+  auto fresh = std::move(to_list_);
   to_list_.clear();
   passes_->precache().AddLive("mirror overlay", std::move(fresh));
 }
 
-plume::RenderPipeline* MirrorOverlay::Pipeline(uint32_t variant, bool* pending) {
-  const auto found = pipelines_.find(variant);
+plume::RenderPipeline* MirrorOverlay::Pipeline(uint32_t id, uint32_t variant, rules::RasterBias bias, bool* pending) {
+  const auto found = pipelines_.find(id);
   if (found != pipelines_.end()) {
     return found->second.get();
   }
-  if (failed_.count(variant) != 0) {
+  if (failed_.count(id) != 0) {
     return nullptr;
   }
-  if (listed_.insert(variant).second) {
+  const uint64_t key = PrecacheKey(id);
+  const auto make = [this, variant, bias] { return MakePipeline(variant, bias); };
+  if (listed_.insert(id).second) {
     // Nobody listed it: the background builder makes it; no overlay until it is made.
-    to_list_.push_back(variant);
+    to_list_.push_back({key, VariantName(variant, bias), make});
     *pending = true;
     return nullptr;
   }
   HostPrecache& precache = passes_->precache();
-  if (!precache.Ready(PrecacheKey(variant))) {
+  if (!precache.Ready(key)) {
     *pending = true;
     return nullptr;
   }
-  std::unique_ptr<plume::RenderPipeline> made = precache.Acquire(PrecacheKey(variant), VariantName(variant), [this, variant] { return MakePipeline(variant); });
+  const std::string name = VariantName(variant, bias);
+  std::unique_ptr<plume::RenderPipeline> made = precache.Acquire(key, name, make);
   if (!made) {
-    failed_.insert(variant);
-    REXLOG_ERROR("{} the pipeline '{}' could not be made: no overlay for the glass that needs it", kPrefix, VariantName(variant));
+    failed_.insert(id);
+    REXLOG_ERROR("{} the pipeline '{}' could not be made: no overlay for the glass that needs it", kPrefix, name);
     return nullptr;
   }
-  return (pipelines_[variant] = std::move(made)).get();
+  return (pipelines_[id] = std::move(made)).get();
 }
 
 // ---------------------------------------------------------------------------
@@ -454,6 +463,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
   size_t count = 0;
   bool pending = false;
   rules::Why last = rules::Why::kGeometry;
+  rules::Why bias_skip = rules::Why::kDraw;
   const char* cabin_failure = nullptr;
   for (uint32_t k = 0; k < 3; ++k) {
     if ((facts.needed_mask & (1u << k)) == 0) {
@@ -485,8 +495,21 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
       last = rules::Why::kGeometry;
       continue;
     }
+    const auto bias = rules::ReplayBias(cabin, {d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp});
+    const uint32_t variant = rules::Variant(sm::VariantKey(kind, uint32_t(geo.topology), d->position_stride), sample_index, test);
+    const auto choice = biased_variants_.Select(variant, bias);
+    if (choice.why != rules::Why::kDraw) {
+      bias_skip = choice.why;
+      cabin_failure = nullptr;
+      bool& logged = bias_skip == rules::Why::kBiasLimit ? bias_limit_logged_ : bias_collision_logged_;
+      if (!logged) {
+        logged = true;
+        REXLOG_WARN("{} {}: skipping the cabin glass for '{}' (reported once)", kPrefix, rules::WhyName(bias_skip), VariantName(variant, bias));
+      }
+      continue;
+    }
     bool item_pending = false;
-    plume::RenderPipeline* pipeline = Pipeline(rules::Variant(sm::VariantKey(kind, uint32_t(geo.topology), d->position_stride), sample_index, test), &item_pending);
+    plume::RenderPipeline* pipeline = Pipeline(choice.id, variant, bias, &item_pending);
     pending |= item_pending;
     if (!pipeline) {
       if (cabin) cabin_failure = item_pending ? "overlay pipeline pending" : "overlay pipeline failed";
@@ -497,6 +520,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     push.model_to_world = d->model_to_world;
     push.view = in.frame->view;
     push.view_projection = in.frame->view_projection;
+    push.allow_translation_roundoff = cabin;
     for (int c = 0; c < 3; ++c) {
       push.ndc_scale[c] = d->viewport.ndc_scale[c];
       push.ndc_offset[c] = d->viewport.ndc_offset[c];
@@ -557,9 +581,11 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     REXLOG_INFO("{} a pipeline for the glass's vertex format is still being made in the background: no overlay until it is (reported once)", kPrefix);
   }
   if (count == 0) {
-    Count(last);
+    Count(bias_skip == rules::Why::kDraw ? last : bias_skip);
     return false;
   }
+  // Count a skipped cabin glass even when the frame can still draw a side mirror.
+  if (bias_skip != rules::Why::kDraw) ++why_[size_t(bias_skip)];
 
   // The pass: the main colour and the main depth bound together, the colour as it is blended over, the depth read (and never written: the pipeline).
   edram_->Transition(list, *colour, plume::RenderTextureLayout::COLOR_WRITE);
