@@ -703,7 +703,15 @@ class Finder {
       if (!(rank >= 0.0)) continue;
       float t[3][4];
       if (!rr::PackInstanceTransform(c.model_to_world, camera.view, camera.flip_z, t)) continue;
-      const cm::Candidate placed = cm::Place(0, t, c.stats);
+      temporal::Mat4 body_to_model;
+      if (!temporal::Inverse(to_body, &body_to_model)) continue;
+      const cab::V3 centre_model{c.stats.centroid[0], c.stats.centroid[1], c.stats.centroid[2]};
+      const auto aim = cab::AimNormal(cab::Point(eye, body_to_model), centre_model, cab::Vector({0, 0, 1}, body_to_model));
+      auto optical_patch = c.stats;
+      optical_patch.normal[0] = float(aim.x);
+      optical_patch.normal[1] = float(aim.y);
+      optical_patch.normal[2] = float(aim.z);
+      const cm::Candidate placed = cm::Place(0, t, optical_patch);
       Glass g;
       GrowViewBox(&g.box, t, c.has_box, c.box_min, c.box_max);
       g.rect = ReferenceRect(g.box, r.tan_x, r.tan_y);
@@ -728,8 +736,8 @@ class Finder {
       r.cabin_found = true;
       r.cabin_why = g.needed ? CabinWhy::kRequested : visible ? CabinWhy::kBadEye : CabinWhy::kOffPicture;
       r.aperture = c.aperture;
-      r.cabin_normal_model = {c.stats.normal[0], c.stats.normal[1], c.stats.normal[2]};
-      r.cabin_centre_model = {c.stats.centroid[0], c.stats.centroid[1], c.stats.centroid[2]};
+      r.cabin_normal_model = aim;
+      r.cabin_centre_model = centre_model;
       r.cabin_offset = g.needed ? offset : 0;
     }
     r.need.found |= r.cabin_found;

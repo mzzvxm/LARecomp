@@ -25,10 +25,14 @@
 // ===========================================================================
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
+#include "cabin_mirror_rules.h"
 #include "car_shadow_map_rules.h"
 #include "mirror_glass_need.h"
 #include "mirror_view_rules.h"
@@ -48,6 +52,21 @@ inline constexpr double kMaxDistance = 200.0;
 inline constexpr uint32_t kMaxStride = 4096;   // a vertex stride the overlay's pipeline key can hold (the car's are 12 to 36 bytes)
 
 inline double ClampDistance(double t0) { return std::isfinite(t0) ? std::clamp(t0, kMinDistance, kMaxDistance) : mv::kAssumedDistance; }
+
+struct RasterBias {
+  int32_t constant = 0;
+  float slope = 0.0f;
+  float clamp = 0.0f;
+
+  constexpr bool active() const { return constant != 0 || slope != 0.0f || clamp != 0.0f; }
+
+  constexpr std::array<uint32_t, 4> Key(uint32_t variant) const {
+    return {variant, uint32_t(constant), std::bit_cast<uint32_t>(slope == 0.0f ? 0.0f : slope),
+            std::bit_cast<uint32_t>(clamp == 0.0f ? 0.0f : clamp)};
+  }
+};
+
+constexpr RasterBias ReplayBias(bool cabin, RasterBias original) { return cabin ? original : RasterBias{}; }
 
 // ---------------------------------------------------------------------------
 // what the overlay does this frame
@@ -69,6 +88,8 @@ enum class Why : uint8_t {
   kTargets,       // the main colour or depth is not there at the copy
   kGeometry,      // the glass draw's host geometry is not usable
   kNotReady,      // a pipeline is still being made (never waited for)
+  kBiasLimit,     // the cabin's biased pipeline cache is full
+  kBiasCollision, // a different cabin bias already owns the same precache key
   kCount
 };
 
@@ -89,10 +110,55 @@ inline const char* WhyName(Why w) {
     case Why::kTargets: return "main targets missing";
     case Why::kGeometry: return "glass geometry unusable";
     case Why::kNotReady: return "pipeline not made yet";
+    case Why::kBiasLimit: return "biased pipeline limit reached";
+    case Why::kBiasCollision: return "biased pipeline key collision";
     case Why::kCount: break;
   }
   return "?";
 }
+
+// Keep the pipeline count bounded if the guest's glass bias changes between frames.
+inline constexpr size_t kMaxBiasedVariants = 8;
+
+constexpr uint32_t BiasedVariantId(const std::array<uint32_t, 4>& key) {
+  uint32_t hash = 2166136261u;
+  for (uint32_t word : key) {
+    for (int shift = 0; shift < 32; shift += 8) {
+      hash = (hash ^ ((word >> shift) & 0xffu)) * 16777619u;
+    }
+  }
+  // Base variants fit below bit 30. Cabin masks use bit 31 in the same cache.
+  return (1u << 30) | (hash & ((1u << 30) - 1));
+}
+
+class BiasedVariants {
+ public:
+  struct Choice {
+    uint32_t id;
+    Why why;
+  };
+
+  constexpr Choice Select(uint32_t variant, RasterBias bias) {
+    if (!bias.active()) return {variant, Why::kDraw};
+    const auto key = bias.Key(variant);
+    const uint32_t id = BiasedVariantId(key);
+    for (size_t i = 0; i < count_; ++i) {
+      const auto& entry = entries_[i];
+      if (entry.id == id) return {id, entry.key == key ? Why::kDraw : Why::kBiasCollision};
+    }
+    if (count_ == entries_.size()) return {id, Why::kBiasLimit};
+    entries_[count_++] = {id, key};
+    return {id, Why::kDraw};
+  }
+
+ private:
+  struct Entry {
+    uint32_t id;
+    std::array<uint32_t, 4> key;
+  };
+  std::array<Entry, kMaxBiasedVariants> entries_{};
+  size_t count_ = 0;
+};
 
 struct Facts {
   bool setting_on = false;       // mirror_setting::Current().overlay: the SIDE MIRRORS row's view runs, or mcla_gpu_mirror_overlay is on
@@ -313,6 +379,7 @@ struct PushInputs {
   ViewPose rig;                   // the camera and field the shared view was drawn with
   double distance = mv::kAssumedDistance;
   uint32_t picture_slot = 0;
+  bool allow_translation_roundoff = false;
 };
 
 enum class PushResult : uint8_t { kOk, kBadMatrix, kBadCamera, kProjection, kBadNormal, kBadPose };
@@ -357,11 +424,23 @@ inline bool ProjectionCoefficients(const PushInputs& in, double c[4][4]) {
   }
   // the coefficients the shader does not have must be zero: x' takes (x, z), y' (y, z), z' (z, 1) and w' = z
   const double tol = 1e-5 * std::max(1.0, worst);
-  const double zeros[] = {c[1][0], c[3][0], c[0][1], c[3][1], c[0][2], c[1][2], c[0][3], c[1][3], c[3][3]};
+  const double zeros[] = {c[1][0], c[0][1], c[0][2], c[1][2], c[0][3], c[1][3]};
   for (double z : zeros) {
     if (!(std::fabs(z) <= tol)) {
       return false;
     }
+  }
+  // Cancelling the world origin in the game's float matrices leaves a small
+  // translation in cabin shots far from the origin.
+  const tp::Mat4 clip = tp::Mul(in.view_projection, t);
+  for (int col : {0, 1, 3}) {
+    double translation_tol = tol;
+    if (in.allow_translation_roundoff) {
+      double magnitude = 0.0;
+      for (int i = 0; i < 4; ++i) magnitude += std::fabs(inverse.m[3][i] * clip.m[i][col]);
+      translation_tol += 2.0 * std::numeric_limits<float>::epsilon() * std::fabs(scale) * magnitude;
+    }
+    if (std::fabs(c[3][col]) > translation_tol) return false;
   }
   return std::fabs(c[0][0]) > 1e-12 && std::fabs(c[1][1]) > 1e-12;
 }
@@ -371,10 +450,18 @@ inline bool ProjectionCoefficients(const PushInputs& in, double c[4][4]) {
 inline mirror_glass::NeedState UpdateSideNeed(mirror_glass::NeedHold& hold, const mirror_glass::NeedState& need, bool camera_known,
                                              const tp::Mat4& view, const tp::Mat4& view_projection) {
   if (camera_known && (need.need() || hold.holding())) {
-    const PushInputs projection{.view = view, .view_projection = view_projection};
+    PushInputs projection{.view = view, .view_projection = view_projection};
     double coefficients[4][4];
     if (!ProjectionCoefficients(projection, coefficients)) {
       hold.Reset();
+      if (need.mask & cabin_mirror::kReader) {
+        projection.allow_translation_roundoff = true;
+        if (ProjectionCoefficients(projection, coefficients)) {
+          auto cabin = need;
+          cabin.mask = cabin_mirror::kReader;
+          return hold.Update(cabin);
+        }
+      }
       return {.found = need.found};
     }
   }
