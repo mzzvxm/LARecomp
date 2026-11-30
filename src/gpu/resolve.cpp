@@ -1100,6 +1100,28 @@ void ResolveCache::ReleaseReduced(Product& product) {
   product.reduced.clear();
 }
 
+// hlsl/reduce_ps.hlsl ReducePush.
+struct ReducePush {
+  uint32_t source;
+  uint32_t num;
+  uint32_t den;
+  uint32_t centre;
+};
+
+bool ResolveCache::DownsampleColorByTwo(plume::RenderCommandList* list, const HostImage& source,
+                                        HostImage& destination) {
+  plume::RenderPipeline* pipeline = ReducePipeline(source.format);
+  if (!pipeline || !passes_->EnsureImage(destination, source.width / 2, source.height / 2,
+                                         source.format, "temporal half-size scene colour")) {
+    return false;
+  }
+  const ReducePush push{source.slot, 2, 1, 0};
+  pass_timing_->Mark(list, "temporal half-size scene colour");
+  passes_->DrawInto(list, destination, pipeline, &push, sizeof(push));
+  pass_timing_->Mark(list, "after temporal half-size scene colour");
+  return true;
+}
+
 uint32_t ResolveCache::ReducedSlot(Product& product, Scale scale, uint32_t levels,
                                    uint16_t host_swizzle, plume::RenderCommandList* list,
                                    bool* recorded, std::string* why) {
@@ -1161,13 +1183,7 @@ uint32_t ResolveCache::ReducedSlot(Product& product, Scale scale, uint32_t level
       pass_timing_->Mark(list, std::format("resolve product reduced {}x -> {}x {}x{}", product.scale,
                                            scale, product.key.width, product.key.height));
     }
-    // hlsl/reduce_ps.hlsl ReducePush.
-    struct ReducePush {
-      uint32_t source;
-      uint32_t num;
-      uint32_t den;
-      uint32_t centre;
-    } push{source, product.scale.n, scale.n, product.depth_source ? 1u : 0u};
+    const ReducePush push{source, product.scale.n, scale.n, product.depth_source ? 1u : 0u};
     passes_->DrawInto(list, reduced->image, pipeline, &push, sizeof(push));
     reduced->made_from = product.writes;
     *recorded = true;

@@ -259,6 +259,7 @@ void TemporalSystem::Shutdown() {
   }
   stand_in_set_ = false;
   output_ = HostImage{};
+  half_scene_ = HostImage{};
   rr_pass_ = nullptr;  // the Renderer shuts it down itself
   rayregen::StopAll();
   if (ffx_) {
@@ -357,14 +358,14 @@ void TemporalSystem::CountPostStandIn() {
   const uint64_t served = textures_->override_binds() - fr.post_binds_at_set;
   window_.post_reads_served += served;
   if (served != 0) {
+    fr.post_read_previous = true;
     ++window_.post_on_previous;
     post_unserved_run_ = 0;
     if (!post_stand_in_reported_[size_t(fr.view)]) {
       post_stand_in_reported_[size_t(fr.view)] = true;
-      REXLOG_INFO("{} the game's post chain before the anchor (the half-size downsample the bloom, "
-                  "the exposure and the motion blur's half-size layer are made from) reads the "
-                  "previous frame's upscaled picture in the {}, so the jitter cannot reach them; "
-                  "they are one frame late. The scene is drawn at {}x{} for an output of {}x{}; "
+      REXLOG_INFO("{} the game's post chain before the anchor reads the previous frame's upscaled "
+                  "picture in the {}, so jitter cannot reach bloom or exposure. The scene is "
+                  "drawn at {}x{} for an output of {}x{}; "
                   "the game alternates {} scene colour products and the stand-in covers {} of them{}",
                   kPrefix, temporal::ViewName(fr.view), last_render_size_[0], last_render_size_[1],
                   last_output_size_[0], last_output_size_[1], kSceneColorProducts,
@@ -406,6 +407,9 @@ uint64_t TemporalSystem::HeldBytes() const {
   if (output_.texture) {
     bytes += TextureBytes(output_.width, output_.height, 1, output_.format);
   }
+  if (half_scene_.texture) {
+    bytes += TextureBytes(half_scene_.width, half_scene_.height, 1, half_scene_.format);
+  }
   if (ffx_) {
     bytes += ffx_->Status().context_bytes;
   }
@@ -423,6 +427,9 @@ void TemporalSystem::PatchAnchor(SharedConstants& shared) const {
   if (frame_.upscaled) {
     // The anchor's own colour fetch (slot 0) was bound before the upscale existed.
     shared.texture_2d[0] = frame_.anchor_color_slot;
+    if (frame_.anchor_half_scene_made) {
+      shared.texture_2d[temporal::kAnchorHalfSceneFetch] = half_scene_.slot;
+    }
   }
 }
 
@@ -1161,6 +1168,7 @@ void TemporalSystem::ReleaseUpscaler() {
   }
   if (passes_) {
     passes_->ReleaseImage(output_);
+    passes_->ReleaseImage(half_scene_);
   }
   if (request_made_) {
     REXLOG_INFO("{} the upscaler has been off for a while: its context and output are released",
@@ -1414,6 +1422,9 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
   // The debug view of a guide (mcla_gpu_dlss_rr_view) replaces what the upscaler made, before anything reads it.
   if (rr_pass_ && rr_pass_->viewing()) {
     rr_pass_->RecordView(list, output_);
+  }
+  if (fr.anchor_half_scene) {
+    fr.anchor_half_scene_made = resolve_->DownsampleColorByTwo(list, output_, half_scene_);
   }
 
   // Every fetch of the scene colour from here on reads the output.
@@ -2144,6 +2155,17 @@ bool TemporalSystem::OnAnchor(const DrawFacts& f, const SharedConstants& shared)
     fr.anchor_textures.table[i] = shared.texture_2d[i];
   }
   fr.anchor_textures.bound = true;
+  if (fr.post_read_previous && (f.ps->texture_fetch_mask & (1u << temporal::kAnchorHalfSceneFetch))) {
+    uint32_t dwords[6];
+    f.view->FetchGroup(temporal::kAnchorHalfSceneFetch, dwords);
+    const TextureFetch half = ReadTextureFetch(dwords);
+    const auto mapping = format::TextureHost(half.key.format);
+    fr.anchor_half_scene = half.is_texture &&
+        half.key.dimension == uint8_t(xe::DataDimension::k2DOrStacked) &&
+        half.key.depth == 1 && half.key.levels() == 1 && half.key.width * 2u == width &&
+        half.key.height * 2u == height && mapping.format == plume::RenderFormat::R16G16B16A16_FLOAT &&
+        !half.gamma && GuestToHostSwizzle(half.swizzle, mapping.host_swizzle) == format::kHostSwizzleRGBA;
+  }
 
   // The wall clock, or, during a capture take, the frames times the step (mc_engine/cinematic/capture_mode.h): a slow capture must not
   // look like a stall to the history rule below.
