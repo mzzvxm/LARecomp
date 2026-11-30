@@ -135,26 +135,26 @@ inline Request CurrentRequest() { return UnpackRequest(g_request.load(std::memor
 struct GuestFacts {
   bool phase_asked = false; // the guest asks for the mirror's phase this frame (the HUD mirror, the side mirrors, or both)
   bool side_only = false;   // ... for the side mirrors only: the HUD form is hidden, no stamp (SetStampWanted(false))
-  int32_t rig = -1;         // the game's camera rig (r24 of sub_822C0320, camera_look.cpp): -1 unknown, 1 the cockpit, 0 the bumper (CHECK 12)
+  bool player_cabin = false;  // the final camera is inside the player's cabin
   bool operator==(const GuestFacts&) const = default;
 };
 
 inline uint64_t Pack(const GuestFacts& g) {
   uint64_t v = (g.phase_asked ? 1u : 0u) | (g.side_only ? 2u : 0u);
-  v |= uint64_t(uint32_t(std::clamp<int32_t>(g.rig + 1, 0, 255))) << 8;
+  v |= g.player_cabin ? 4u : 0u;
   return v;
 }
 inline GuestFacts UnpackGuest(uint64_t v) {
   GuestFacts g;
   g.phase_asked = (v & 1u) != 0;
   g.side_only = (v & 2u) != 0;
-  g.rig = int32_t((v >> 8) & 0xFFu) - 1;
+  g.player_cabin = (v & 4u) != 0;
   return g;
 }
 
 inline std::atomic<uint64_t> g_guest{0};
 
-// The guest's frame tick (TickRearView), once a frame, in every state (the rig is a fact for the log even when no phase runs).
+// The guest's frame tick (TickRearView), once a frame, even when no phase runs.
 inline void PublishGuest(const GuestFacts& g) { g_guest.store(Pack(g), std::memory_order_relaxed); }
 // The host.
 inline GuestFacts CurrentGuest() { return UnpackGuest(g_guest.load(std::memory_order_relaxed)); }
