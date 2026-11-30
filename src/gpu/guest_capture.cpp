@@ -6,6 +6,7 @@
 // windows, offsets and event set here are this game's; no code was copied.
 
 #include "guest_capture.h"
+#include "car_body_decal_link.h"
 #include "hud_map_hold.h"
 
 #include <algorithm>
@@ -810,6 +811,9 @@ void GuestCapture::WriteDraw(const uint8_t* base, uint32_t device, const DrawCap
   r->ps_ucode_size = c.ps.size;
   r->vs_identity = c.vs.identity;
   r->ps_identity = c.ps.identity;
+  if (r->vs_identity == car_body_shadow::kDecalVs && r->ps_identity == car_body_shadow::kDecalPs) {
+    r->body_decal_key = car_body_shadow::guest_decal_key;
+  }
   r->decl_object = c.decl_object;
   r->vs_delta_count = uint16_t(c.vs_block_count);
   r->ps_delta_count = uint16_t(c.ps_block_count);

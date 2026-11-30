@@ -25677,6 +25677,19 @@ name = "Patch_AmbientDecalPose"
 registers = ["r4", "r31"]
 after_instruction = false
 
+# Tag the quad-AO draw with the queued shadow object in r20. Its shader pair
+# still determines which draw the renderer can replace.
+[[midasm_hook]]
+address = 0x822E7CBC
+name = "BeginCarBodyDecalDraw"
+registers = ["r20"]
+after_instruction = false
+
+[[midasm_hook]]
+address = 0x822E7CC0
+name = "EndCarBodyDecalDraw"
+after_instruction = false
+
 # 0x8237AFB8 (the instruction after loc_8237AFB4): one light point of a vehicle in the light submit sub_8237AC90, before the guest's intensity and cone tests
 # (both ways in, the point read from its set and its position made by sub_8237A698, arrive at loc_8237AFB4 and run straight on; the instruction at
 # 0x8237AFB4 is `lvlx128 v53,r0,r17`, which writes no general register). r26 the light object ([r26] its owner), r31 the address of the set's pointer

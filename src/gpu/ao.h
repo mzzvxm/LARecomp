@@ -411,6 +411,7 @@
 
 #include "ao_gbuffer.h"
 #include "ao_push.h"
+#include "car_body_shadow.h"
 #include "ao_size.h"
 #include "rtao_rules.h"
 #include "constants.h"
@@ -497,7 +498,7 @@ class AmbientOcclusion {
   // Makes the layout and the shaders and lists the pipelines with the host precache (before the
   // Renderer starts it). Never fails the renderer: without them there is no occlusion (logged).
   void Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, HostPasses& passes,
-                  EdramTargets& edram, PassTiming& pass_timing, ResolveCache& resolve);
+                  EdramTargets& edram, PassTiming& pass_timing, ResolveCache& resolve, UploadRing& upload);
   // GPU idle and the FrameRing drained, before HostPasses and the BindlessHeap shut down.
   void Shutdown();
 
@@ -515,8 +516,10 @@ class AmbientOcclusion {
   // the census).
   bool wants_draws() const {
     return mode_ != Mode::kOff || contact_mode_ != Mode::kOff || census_every_ != 0 ||
-           screen_wants_ || world_light_wanted_ || shadow_fit_wanted_;
+           screen_wants_ || world_light_wanted_ || shadow_fit_wanted_ || body_shadow_.active();
   }
+  bool ChecksCarBodyDecals() const { return body_shadow_.checks_decals(); }
+  bool SkipCarBodyDecal(uint32_t key) { return body_shadow_.SkipDecal(key); }
   // The ray tracing world frame (rt_world_frame.h) needs the frame's light and the road's wetness from the main view's draws whether or not any effect of this family is on: while it says so
   // the draw hooks collect them (and nothing else: the passes stay as the settings say). Render thread; read at the next draw.
   void SetWorldLightWanted(bool wanted) { world_light_wanted_ = wanted; }
@@ -890,6 +893,7 @@ class AmbientOcclusion {
     bool apply = true;             // the apply pass runs (false: the census's probe only, or a frame for the shared screen products)
     bool screen = false;           // a frame run for the shared screen products alone (the occlusion and the contact shadows are off; no apply, no coarser levels)
     bool occlusion = true;         // the occlusion's term is computed (the AO setting is not off)
+    bool body_shadow = false;
     bool low = false;              // the occlusion's and the bounce light's passes run at half the picture's size (the trace; a size, not a quality level)
     bool cheap = false;           // shared screen AO filter and rotating half-size grid
     bool rotating = false;
@@ -964,7 +968,7 @@ class AmbientOcclusion {
   // size (Plan::ContactFilterInApply) there is no filter pass: the result is raw_, and the apply
   // pass filters it (its flag bit 25). `mask_slot` is the game's sun shadow mask (FindMaskSlot, kNoSlot without it): the
   // march skips the pixels under it that the apply cannot use (the apply is given the same slot).
-  uint32_t RecordContact(plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot);
+  uint32_t RecordContact(plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot);
   // per-frame noise filtering: the contact image's own history (Plan::contact_history): the occlusion's temporal pass (hlsl/ao_temporal_ps.hlsl, flag kContactHistoryFlag: no wide blur where the history does
   // not hold) over `filtered` (the contact filter's result, plain visibilities), reprojected by the depth and the camera's motion into the last frame's result. Returns the slot of the result,
   // which the apply reads in place of the filter's image. The decision, which images and why a frame has no history are ChooseContactHistory's.
@@ -1372,6 +1376,8 @@ class AmbientOcclusion {
   // The GPU side.
   Device* device_ = nullptr;
   FrameRing* frames_ = nullptr;
+  UploadRing* upload_ = nullptr;
+  car_body_shadow::Pass body_shadow_;
   BindlessHeap* heap_ = nullptr;
   HostPasses* passes_ = nullptr;
   EdramTargets* edram_ = nullptr;

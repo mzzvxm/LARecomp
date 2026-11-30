@@ -34,10 +34,11 @@ bool HostPasses::Initialize(Device& device, FrameRing& frames, BindlessHeap& hea
   return true;
 }
 
-std::unique_ptr<plume::RenderPipelineLayout> HostPasses::CreateLayout(uint32_t push_bytes, const char* name) const {
+std::unique_ptr<plume::RenderPipelineLayout> HostPasses::CreateLayout(uint32_t push_bytes, const char* name,
+                                                                     bool vertex_input) const {
   if (!device_ || !heap_) return nullptr;
   plume::RenderPipelineLayoutBuilder builder;
-  builder.begin(/*isLocal=*/false, /*allowInputLayout=*/false);
+  builder.begin(/*isLocal=*/false, vertex_input);
   builder.addDescriptorSet(heap_->texture_set_builder());  // set 0: Texture2D<float4>[]   space0
   builder.addDescriptorSet(heap_->texture_set_builder());  // set 1: Texture2DMS<float4>[] space1
   builder.addDescriptorSet(heap_->texture_set_builder());  // set 2: Texture2D<uint4>[]    space2

@@ -260,7 +260,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
   }
   if (ok) {
     // The ambient occlusion lists its pipelines too (ao.h); it never fails the renderer.
-    ao_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, resolve_);
+    ao_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, resolve_, upload_);
     shafts_.Initialize(passes_, edram_, pass_timing_);  // the sun shafts too (shafts.h)
     volumetrics_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);  // and the volumetric light (volumetrics.h)
     volumetrics_.SetInputSource(&vol_inputs_);  // its street lamps and headlights are the producer's (volumetrics_inputs.h)

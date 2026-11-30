@@ -1906,7 +1906,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Car shadow map: your car casts a shadow of its real shape on itself and on the road beside it. The game's own sun shadows draw \"\n    \"the car in a rough low-detail form into maps whose texels are 1 to 25 cm, so the wing, the mirrors, the sills and the wheels \"\n    \"cast no shadow of their own; this draws the car again from the sun, at full detail, into a small map fitted to it (2048 by 2048 \"\n    \"on ultra, 1024 by 1024 on high), and the contact shadows read it. It only runs while the contact shadows \"\n    \"(mcla_gpu_contact_shadows) are on, in the game view, in daylight. off, high, ultra or legacy auto (Ultra). Costs a little \"\n    \"graphics card time (the car's triangles drawn once more, depth only) and 8 or 32 MiB of video memory. Live.\"",
+  "help": "\"Player car shadows: the body blocks sky and sunlight on the road, with a detailed sun shadow on the car and beside it when contact shadows are on. \"\n    \"High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
   ],
@@ -8832,7 +8832,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Traffic and the other AI cars cast into the sun's shadow map like the player's car, so the ground under them is dark (the game \"\n    \"only draws the player's car into it). off: the game's own picture. near: the nearest few cars within a short distance of the \"\n    \"camera. all: every car within a long distance (costs more graphics and processor time). Legacy auto uses Near. Daylight only \"\n    \"(the game has no sun shadow at night and in rain). Live: it applies to the next frame, to the cars already on the road.\"",
+  "help": "\"Traffic and opponents block sky and sunlight on the road. Near draws detailed sun shadows for the nearest few cars. \"\n    \"All draws detailed sun shadows for more cars over a longer distance. Off restores the original body shadows. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"near\", \"all\")"
   ],

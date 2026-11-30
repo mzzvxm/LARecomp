@@ -811,3 +811,19 @@ void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13
 void Patch_AmbientCascadeWorld(PPCRegister& r3, PPCRegister& r18, PPCRegister& r27) {}
 void Patch_AmbientDecalPose(PPCRegister& r4, PPCRegister& r31) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET
+
+#if defined(LARECOMP_HAS_GPU) && !defined(REXGLUE_HAS_XEO3_TARGET)
+#include "gpu/car_body_decal_link.h"
+
+void BeginCarBodyDecalDraw(PPCRegister& shadow) {
+    using namespace mcla::gpu::car_body_shadow;
+    if (capture_decal_keys.load(std::memory_order_relaxed)) guest_decal_key = shadow.u32;
+}
+
+void EndCarBodyDecalDraw() {
+    mcla::gpu::car_body_shadow::guest_decal_key = 0;
+}
+#else
+void BeginCarBodyDecalDraw(PPCRegister&) {}
+void EndCarBodyDecalDraw() {}
+#endif

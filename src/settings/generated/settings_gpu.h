@@ -538,12 +538,8 @@ class GPUSettings final : public rex::SettingOwner {
     "yellow: a hit on the player's own part, orange: on another car), 6 the clear coat's layer's amount (its fresnel by the share of the hit on another car, white is 1), "
     "7 what that layer adds (the other car's colour by the amount). 2 is the ray traced reflection alone at full intensity. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 7});
 
-  REX_SETTING(std::string, mcla_gpu_car_shadow_map, "auto", "Car shadow map: your car casts a shadow of its real shape on itself and on the road beside it. The game's own sun shadows draw "
-    "the car in a rough low-detail form into maps whose texels are 1 to 25 cm, so the wing, the mirrors, the sills and the wheels "
-    "cast no shadow of their own; this draws the car again from the sun, at full detail, into a small map fitted to it (2048 by 2048 "
-    "on ultra, 1024 by 1024 on high), and the contact shadows read it. It only runs while the contact shadows "
-    "(mcla_gpu_contact_shadows) are on, in the game view, in daylight. off, high, ultra or legacy auto (Ultra). Costs a little "
-    "graphics card time (the car's triangles drawn once more, depth only) and 8 or 32 MiB of video memory. Live.", rex::Allowed("auto", "off", "high", "ultra"));
+  REX_SETTING(std::string, mcla_gpu_car_shadow_map, "auto", "Player car shadows: the body blocks sky and sunlight on the road, with a detailed sun shadow on the car and beside it when contact shadows are on. "
+    "High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
   REX_SETTING(bool, mcla_gpu_car_shadow_map_owns, true, "Diagnostic: while the car shadow map is drawn and the contact shadows are at full strength "
     "(the sun 12 degrees up or more, a dry road), the game's sun shadow maps no longer draw the player's car, so its shadow on "
@@ -1943,10 +1939,8 @@ class GPUSettings final : public rex::SettingOwner {
                       "frames (0 = off) to mcla_gpu_trace_<frame>.txt next to the executable. "
                       "Decoded by tools/gpu/trace_analyze.py. A 6000-draw frame is tens of MB.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_traffic_shadows, "auto", "Traffic and the other AI cars cast into the sun's shadow map like the player's car, so the ground under them is dark (the game "
-    "only draws the player's car into it). off: the game's own picture. near: the nearest few cars within a short distance of the "
-    "camera. all: every car within a long distance (costs more graphics and processor time). Legacy auto uses Near. Daylight only "
-    "(the game has no sun shadow at night and in rain). Live: it applies to the next frame, to the cars already on the road.", rex::Allowed("auto", "off", "near", "all"));
+  REX_SETTING(std::string, mcla_gpu_traffic_shadows, "auto", "Traffic and opponents block sky and sunlight on the road. Near draws detailed sun shadows for the nearest few cars. "
+    "All draws detailed sun shadows for more cars over a longer distance. Off restores the original body shadows. Live.", rex::Allowed("auto", "off", "near", "all"));
 
   REX_SETTING(i32, mcla_gpu_traffic_shadows_cars, 0, "Diagnostic: the most cars that cast into the sun shadow map at once (the nearest ones). 0 is "
     "the setting's own (near 4, all 16); at most 24. Live.", rex::kDebugOnly, rex::Range{0, 24});
