@@ -1,16 +1,9 @@
 #pragma once
 //
-// What a crash does when nobody is there to read a message box: the test harness's switch (the pure half of it; the handlers are
-// in crash_handler.cpp and LarecompApp::GetCrashOptions).
+// A player can read the SDK's modal crash message. Windowless actions and processes started with
+// LARECOMP_NO_CRASH_DIALOG=1 skip it so unattended runs can finish.
 //
-// A crashed game writes its crash report to the log and then, for a player, shows a modal box ("<app> crashed. The log file has the
-// details.", rexglue's crash reporter, CrashReporterOptions::show_dialog) and stays alive until it is closed. A test run has nobody to close it
-// (2026-11-20 and 2026-11-21 two runs sat on the box until someone saw it, and every run queued behind them waited too).
-// LARECOMP_NO_CRASH_DIALOG=1 in the environment makes the crash skip the box and end the process right after the report is
-// written and the log is flushed. Players never set it: the box stays the default.
-//
-// Environment, not a setting: it has to be in force before the settings load (a crash during start-up included), the harness
-// sets it for every run, and a setting would need a place in the menus and the settings review for something no player wants.
+// The environment switch and action rules apply before the settings load, including during startup.
 
 #include <cstdlib>
 #include <string_view>
@@ -25,6 +18,18 @@ inline constexpr const char* kNoDialogEnv = "LARECOMP_NO_CRASH_DIALOG";
 // tells it from a crash that went on to Windows Error Reporting (the exception code itself, 0xC0000005 ...) and from the 3 that abort(),
 // std::terminate and a failed CRT check end with (those paths write the report and end the process without a box either way).
 inline constexpr unsigned kNoDialogExitCode = 0xC4A50001u;
+
+template <typename HasOption>
+constexpr bool HasWindowlessAction(HasOption has_option) {
+    constexpr std::string_view actions[] = {
+        "describe", "dump_settings_ui", "probe_machine", "build_shader_packs",
+        "precache_pipelines", "build_city_pack", "build_city_hit", "check_city_hit",
+    };
+    for (const auto action : actions) {
+        if (has_option(action)) return true;
+    }
+    return false;
+}
 
 inline bool EqualsNoCase(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;

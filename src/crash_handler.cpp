@@ -12,6 +12,14 @@
 #include <atomic>
 #include <filesystem>
 
+namespace {
+bool g_windowless = false;
+}
+
+bool CrashDialogSuppressed() {
+    return g_windowless || larecomp::crash::NoDialogFromEnvironment();
+}
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -33,6 +41,19 @@ namespace {
 
 std::mutex g_sym_mtx;  // dbghelp is single-threaded; serialize handler entry
 std::atomic<bool> g_no_dialog{false};
+
+// An action can fault before the SDK opens a log or the title installs its crash logger.
+LONG WINAPI EarlyWindowlessCrashHandler(EXCEPTION_POINTERS* ep) {
+    const auto& exception = *ep->ExceptionRecord;
+    std::fprintf(stderr, "LARecomp startup crash: exception 0x%08X at %p\n",
+                 static_cast<unsigned>(exception.ExceptionCode), exception.ExceptionAddress);
+    if (exception.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && exception.NumberParameters >= 2) {
+        std::fprintf(stderr, "Access violation at %p\n",
+                     reinterpret_cast<void*>(exception.ExceptionInformation[1]));
+    }
+    std::fflush(stderr);
+    larecomp::EndProcessNow(static_cast<int>(larecomp::crash::kNoDialogExitCode));
+}
 
 // Hands what the logger holds to every sink, so the file has the last lines. rexglue 0.11: the SDK's logger is the only
 // registry (spdlog is private to the SDK), and rex::log::Flush() is its call for a crash handler.
@@ -149,7 +170,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
     FlushLogs();
 
-    // The test harness's switch (crash_options.h): the SDK's reporter has written its report and skipped its box (LarecompApp::
+    // When dialogs are suppressed, the SDK's reporter has written its report and skipped its box (LarecompApp::
     // GetCrashOptions) and has called this filter last, so nothing is left to write. End the process here with a status of its
     // own instead of going on to Windows Error Reporting (its box, its minutes-long dump), so a test run sees the end at once.
     if (g_no_dialog.load()) {
@@ -229,7 +250,7 @@ void InstallCrashLogger() {
     static bool installed = false;
     if (installed) return;
     installed = true;
-    g_no_dialog.store(larecomp::crash::NoDialogFromEnvironment());
+    g_no_dialog.store(CrashDialogSuppressed());
 
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
     SymInitialize(GetCurrentProcess(), nullptr, TRUE);
@@ -580,5 +601,15 @@ std::filesystem::path ExeDir() {
 }
 
 #endif
+
+void ConfigureWindowlessCrashPolicy(bool windowless) {
+    g_windowless = windowless;
+#if defined(_WIN32)
+    if (windowless) {
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        SetUnhandledExceptionFilter(&EarlyWindowlessCrashHandler);
+    }
+#endif
+}
 
 #endif // REXGLUE_HAS_XEO3_TARGET

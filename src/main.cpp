@@ -6,6 +6,8 @@
 #include "larecomp_app.h"
 
 #include "bootprogress/city_pack_rules.h"
+#include "crash_handler.h"
+#include "crash_options.h"
 #include "settings/larecomp_settings.h"
 #include "settings_ui/action.h"
 
@@ -90,6 +92,8 @@ extern const char kDescribeJson[];  // Generated when CMake writes the install m
 
 // GX: catalog collection runs without creating the title app, its window or the game-running marker.
 static int ReXTitleEntry(const rex::CLIArgList& args) {
+    ConfigureWindowlessCrashPolicy(larecomp::crash::HasWindowlessAction(
+        [&args](std::string_view name) { return args.Has(name); }));
     if (args.Has("describe")) {
         //
         return std::fputs(larecomp::kDescribeJson, stdout) >= 0 && std::fflush(stdout) == 0 ? 0 : 1;
