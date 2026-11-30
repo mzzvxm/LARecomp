@@ -49,6 +49,8 @@ void AfterLoad(uint8_t* base, uint32_t parts_room);
 // true when the include was one of the owned-vehicle lists.
 bool OwnedCarsUi_RaiseIncludeCount(uint8_t* base, uint32_t src_addr, uint32_t count_addr);
 
-// showroom.cpp: grows garage.xsf's `_global.menu.elements` to `want` elements.
-// Returns the length afterwards, -1 when the movie or the array is not there.
-int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* base, uint32_t want);
+// showroom.cpp: grows `_global.menu.elements` of the loaded movie `movie_name`
+// (under 64 bytes with its null) to `want` elements. Returns the length
+// afterwards, -1 when the movie or the array is not there.
+int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* base, const char* movie_name,
+                                 uint32_t want);
