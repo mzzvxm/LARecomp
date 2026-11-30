@@ -28,7 +28,7 @@
 //              player's windows' additive reflection of the city: the very last add) | debug views
 //   end of scene   the atmosphere composite (volume and shafts share a blend when both are ready)
 //   anchor the game's post chain starts at its motion blur draw, where the temporal system runs the upscaler: the Ray Reconstruction guide pass makes the five guide images from the planes
-//              (only while it is wanted), then the upscaler, then the guide debug view over its output
+//              (only while it is wanted), then the upscaler, then the guide debug view over its output and the current half-size colour for the anchor
 //   present    world classification | screen products trade their capture with the history | light manager checks and uploads | the rig makes the next frame's lights
 // WHERE THE REFLECTIONS STAND: after the capture they read (a reflection is not a reflection of a reflection) and after the light pass (they show the lights), before the car history (which holds
 // a vehicle's pixels only; SSR adds nothing to a vehicle's pixel) and the debug views. Their wants of the planes and the screen products are declared first thing in the frame (lag 0). Their GPU time is
@@ -242,6 +242,7 @@ enum class Step : uint8_t {
   kRrGuides,
   kUpscale,
   kRrGuidesView,
+  kAnchorHalfScene,
   // the present (Scene::OnPresent)
   kPresentWorld,
   kPresentScreen,
@@ -558,6 +559,12 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .call = "rr_pass_->RecordView(list, output_)", .label_file = "rr_guides.cpp", .label = "rr guides view", .closing_label = "after rr guides view", .reads = data::kRrGuides,
      .deps = {{{Step::kRrGuides, "it draws what the guide pass made"}}},
      .note = "debug (mcla_gpu_dlss_rr_view): a compute pass over the upscaler's output image, right after the upscaler wrote it, before the stand-in for the post chain is set"},
+    {.step = Step::kAnchorHalfScene, .phase = Phase::kAnchor, .kind = Kind::kScanned, .name = "half-size scene colour for the motion-blur draw", .file = "temporal.cpp",
+     .call = "resolve_->DownsampleColorByTwo(list, output_, half_scene_)", .label_file = "resolve.cpp",
+     .label = "temporal half-size scene colour", .closing_label = "after temporal half-size scene colour",
+     .deps = {{{Step::kUpscale, "the half-size layer samples the current upscaled image"},
+               {Step::kRrGuidesView, "a guide debug view supplies the colour for both anchor fetches"}}},
+     .note = "When an earlier pass read the preceding image, the anchor's half-size scene fetch gets a reduction of the current output. Bloom and exposure keep the early reduction."},
     // ======================================================== the present (Scene::OnPresent) =======================================================
     {.step = Step::kPresentWorld, .phase = Phase::kPresent, .kind = Kind::kScanned, .name = "the frame's world is classified", .call = "NoteMenuWorld();  // before the effects forget the frame",
      .note = "before the effects forget the frame (the camera history asks it)"},

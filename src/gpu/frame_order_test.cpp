@@ -101,7 +101,7 @@ bool Before(Step a, Step b) { return PosOf(a) < PosOf(b); }
 void CheckTableItself() {
   const auto problems = Problems(Copy(), true);
   Check(problems.empty(), "the shipped table is consistent: " + Join(problems));
-  Check(Rows().size() == 58 && Rows().back().step == Step::kPresentRig, "58 steps, the present's rig last");
+  Check(Rows().size() == 59 && Rows().back().step == Step::kPresentRig, "59 steps, the present's rig last");
   Check(fo::RowOf(Step::kRtAoTrace).makes == fo::data::kRtAoSignal &&
         fo::RowOf(Step::kRtAoFilter).reads == fo::data::kRtAoSignal &&
         fo::RowOf(Step::kRtAoCompose).reads == (fo::data::kAoDepth | fo::data::kRtAoSignal) &&
@@ -130,9 +130,9 @@ void CheckTableItself() {
     if (r.phase == Phase::kAnchor) Check(std::strcmp(r.file, "temporal.cpp") == 0 && r.kind == Kind::kScanned, std::string(r.name) + ": an anchor step stands in temporal.cpp and is a scanned one");
   }
   Check(phase_count[size_t(Phase::kBegin)] == 10 && phase_count[size_t(Phase::kDraws)] == 3 && phase_count[size_t(Phase::kTrigger)] == 35 && phase_count[size_t(Phase::kEndOfScene)] == 3 &&
-            phase_count[size_t(Phase::kAnchor)] == 3 && phase_count[size_t(Phase::kPresent)] == 4,
-        "35 steps at the depth copy and three at the colour copy, including their atmosphere composites");
-  Check(noted == 22 && inner == 12 && scanned == 24, "22 noted calls, 11 steps inside the AO's frame and 1 inside the light pass, 24 held by the source checks alone (MIRROR-VIEW MV1 added two, MV4 one)");
+            phase_count[size_t(Phase::kAnchor)] == 4 && phase_count[size_t(Phase::kPresent)] == 4,
+        "35 steps at the depth copy, three at the colour copy and four at the anchor");
+  Check(noted == 22 && inner == 12 && scanned == 25, "22 noted calls, 12 inner steps and 25 held by the source checks alone");
   Check(fo::data::kRtAoSignal == (1u << 31) && std::string(fo::data::NameOf(fo::data::kRtAoSignal)) == "RTAO signal",
         "the RTAO signal owns the last data bit");
   // every data bit is made (the AO term by two steps: the visibility and the RTAO compose write the same term slot), nothing else by more than one
@@ -238,8 +238,9 @@ void CheckPinnedOrder() {
   Check(Before(Step::kBeginTemporal, Step::kBeginScreen) && Before(Step::kBeginAo, Step::kBeginGBuffer), "RR-2: the G-buffer samples AO and the temporal system after they publish their wants");
   Check(Before(Step::kAtmosphereComposite, Step::kRrGuides) && Before(Step::kGBufferPublish, Step::kRrGuides) && Before(Step::kRrGuides, Step::kPresentWorld) &&
             fo::RowOf(Step::kRrGuides).phase == Phase::kAnchor && PosOf(Step::kUpscale) == PosOf(Step::kRrGuides) + 1 && PosOf(Step::kRrGuidesView) == PosOf(Step::kUpscale) + 1 &&
-            PosOf(Step::kPresentWorld) == PosOf(Step::kRrGuidesView) + 1,
-        "RR-2/RR-3: the guide pass is at the anchor, after the end of the scene and the planes' publish, the upscale right after it, the debug view after that, the present next");
+            PosOf(Step::kAnchorHalfScene) == PosOf(Step::kRrGuidesView) + 1 &&
+            PosOf(Step::kPresentWorld) == PosOf(Step::kAnchorHalfScene) + 1,
+        "The guide pass, upscale, guide view and half-size scene colour run in sequence before present");
   Check(fo::RowOf(Step::kUpscale).phase == Phase::kAnchor && fo::RowOf(Step::kUpscale).kind == Kind::kScanned && std::strcmp(fo::RowOf(Step::kUpscale).file, "temporal.cpp") == 0 &&
             fo::RowOf(Step::kUpscale).soft_reads == fo::data::kRrGuides && fo::RowOf(Step::kUpscale).reads == 0 && fo::RowOf(Step::kUpscale).makes == 0 &&
             fo::RowOf(Step::kUpscale).deps[0].before == Step::kRrGuides,
@@ -640,7 +641,7 @@ std::string StepEnumName(Step step) {
   static const char* const kNames[] = {"kBeginLocalLights", "kBeginSsr", "kBeginGiField", "kBeginGiApply", "kBeginTemporal", "kBeginCarRefl", "kBeginScreen", "kBeginAo", "kBeginGBuffer", "kBeginLights", "kDrawSidecar", "kDrawHeadlight", "kDrawMirrorView",
                                        "kGBufferPublish", "kCarSunMap", "kCarStructures", "kShadowReplay", "kLightMaps", "kGiField", "kAo", "kAoDepth", "kAoNormals", "kColourPre", "kCarRtAo",
                                        "kRtAoTrace", "kRtAoFilter", "kAoVisibility", "kRtAoCompose", "kContact", "kAoApply", "kScreenPublish", "kGiApply", "kVirtualBounce", "kLightIrradiance", "kLightComposite", "kLightsBefore", "kLocalLights", "kRtLights", "kLightsAfter", "kShafts", "kVolume", "kAtmosphereMid", "kCarRtCheck", "kColourPost", "kSsr", "kCarHistory",
-                                       "kGBufferView", "kScreenView", "kAtmosphereComposite", "kMirrorStamp", "kMirrorGlass", "kRrGuides", "kUpscale", "kRrGuidesView", "kPresentWorld", "kPresentScreen", "kPresentLights", "kPresentRig"};
+                                       "kGBufferView", "kScreenView", "kAtmosphereComposite", "kMirrorStamp", "kMirrorGlass", "kRrGuides", "kUpscale", "kRrGuidesView", "kAnchorHalfScene", "kPresentWorld", "kPresentScreen", "kPresentLights", "kPresentRig"};
   static_assert(std::size(kNames) == N, "one name for each step");
   return kNames[size_t(step)];
 }

@@ -229,6 +229,9 @@ class ResolveCache {
   // kInvalidBindlessSlot and *why.
   uint32_t ReducedSlot(Product& product, Scale scale, uint32_t levels, uint16_t host_swizzle,
                        plume::RenderCommandList* list, bool* recorded, std::string* why);
+  // Downsample a readable colour image to half width and height. Outside a render pass.
+  bool DownsampleColorByTwo(plume::RenderCommandList* list, const HostImage& source,
+                            HostImage& destination);
   // An active product whose guest range shares a byte with [start, start +
   // length), or null (the reinterpretation report).
   const Product* FindOverlap(uint32_t start, uint32_t length);
