@@ -69,6 +69,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -373,7 +374,7 @@ class EdramTargets {
   // already were; false when a texture could not be made (video memory): nothing was changed and
   // the caller may try again later. UpdateSideViews is the caller of it while the game runs.
   bool SetSideScales(const SideScales& scales, plume::RenderCommandList* list) {
-    return Retarget(resolution_scale_, scene_scale_, msaa_level_, scales, list);
+    return Retarget({.side = scales}, list);
   }
 
   // --- the scales change while the game runs ---
@@ -781,8 +782,13 @@ class EdramTargets {
   uint32_t SamplesAfter(const Target& target, Scale scale, uint32_t level) const;
   // SetScales, SetMsaaLevel and SetSideScales: the targets that change scale or host samples are
   // made again in one step.
-  bool Retarget(Scale output, Scale scene, uint32_t msaa_level, const SideScales& side,
-                plume::RenderCommandList* list);
+  struct RetargetChanges {
+    std::optional<Scale> output;
+    std::optional<Scale> scene;
+    std::optional<uint32_t> level;
+    std::optional<SideScales> side;
+  };
+  bool Retarget(const RetargetChanges& changes, plume::RenderCommandList* list);
   // The side views' settings, once a frame at the boundary (BeginFrame): when what they ask for has
   // stood still for kSideSettle, the classes move (SetSideScales); one that cannot be made is asked
   // again after 3 s, 6 s ... up to 30 s while the previous scale goes on.
