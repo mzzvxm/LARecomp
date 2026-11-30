@@ -33,7 +33,8 @@ class PerformanceSettings final : public rex::SettingOwner {
 
   // Default to 60 FPS: with vsync=false for low input lag and fast pacing,
   // the precision frame limiter caps to 60 FPS out-of-the-box.
-  REX_SETTING(i32, fps_limit, 60, "Frame rate cap in FPS (0 = uncapped). The pause menu offers 30, 40, 45, 50, 60, 120 and 144. "
+  REX_SETTING(i32, fps_limit, 60, "Frame rate cap in FPS (0 = uncapped). The pause menu offers 30, 40, 45, 50, 60, 75, 90, 100, 120, "
+    "144, 165 and 240. "
     "While frame generation runs the cap counts the frames the game renders (twice as many are "
     "shown) and mcla_gpu_frame_generation_fps_limit is the cap instead.", rex::Range{0, 360});
 
