@@ -124,9 +124,9 @@ class PatchesSettings final : public rex::SettingOwner {
     "model+1088 (the tyre), 2 = +1344, 4 = +1600, 8 = +1856, 16 = +1920. "
     "31 moves all five; drop bits to find which block owns which part.", rex::kDebugOnly);
 
-  REX_SETTING(bool, unlock_ride_height, false, "Allow the full stock ride-height table in the shop (down to rh_800 / -8).");
+  REX_SETTING(bool, unlock_ride_height, true, "Allow the full stock ride-height table in the shop (down to rh_800 / -8).");
 
-  REX_SETTING(bool, unlock_wheel_fit, false, "Allow every stock rim size, tire profile, tire width and ride height regardless of the car's clearance metrics.");
+  REX_SETTING(bool, unlock_wheel_fit, true, "Allow every stock rim size, tire profile, tire width and ride height regardless of the car's clearance metrics.");
 
   REX_SETTING(bool, vehicle_records_relocate, true, "Keep the parts bought for each car model in a table sized to the roster, so the game "
     "takes more than 77 vehicles. Off = the game's own 77-slot table: past 77 vehicles it "
