@@ -667,9 +667,7 @@ Scale EdramTargets::ScaleAfter(const Target& target, Scale output, Scale scene,
 }
 
 bool EdramTargets::SetScales(Scale output, Scale scene, plume::RenderCommandList* list) {
-  DecideScene();  // may give the host MSAA level up for an upscaler that runs from the start
-  // The side view classes that follow the screen's scale (the HUD's small views) move with it, in the same step.
-  return Retarget(output, scene, msaa_level_, side_views::FollowOutput(side_scales_, output), list);
+  return Retarget({.output = output, .scene = scene}, list);
 }
 
 bool EdramTargets::SetMsaaLevel(uint32_t level, plume::RenderCommandList* list) {
@@ -684,11 +682,10 @@ bool EdramTargets::SetMsaaLevel(uint32_t level, plume::RenderCommandList* list) 
   // resolves (one host sample read for all of the guest's, resolve.cpp), the sun's glare (the
   // occlusion count is scaled by guest over host samples), alpha-to-mask (solid offsets at 1, dithered
   // above) and the pause view, in the frame of the switch and after it.
-  DecideScene();  // the scene's scale is the start's decision: kept as it is
-  return Retarget(resolution_scale_, scene_scale_, level, side_scales_, list);
+  return Retarget({.level = level}, list);
 }
 
-bool EdramTargets::Retarget(Scale output, Scale scene, uint32_t level, const SideScales& side,
+bool EdramTargets::Retarget(const RetargetChanges& changes,
                             plume::RenderCommandList* list) {
   // CHECK: the frame that remakes every image of the screen under the D3D12 debug layer and Vulkan
   // validation (new textures cleared before use, the retired ones behind the frames in flight, no
@@ -698,7 +695,15 @@ bool EdramTargets::Retarget(Scale output, Scale scene, uint32_t level, const Sid
   // nothing in the EDRAM from one frame to the next that the host's targets must hold (the targets
   // are cleared here); photo mode reads what an earlier frame left (memory project_native_gfx_photo_
   // capture): a render scale change just before it shows a cleared target until a frame is drawn.
-  DecideScene();  // the start's decision first: a change before the first use must not be undone by it
+  // Read the values a caller keeps only after the startup upscaler chooses its scale and MSAA.
+  DecideScene();
+  const Scale output = changes.output.value_or(resolution_scale_);
+  const Scale scene = changes.scene.value_or(scene_scale_);
+  const uint32_t level = changes.level.value_or(msaa_level_);
+  SideScales side = changes.side.value_or(side_scales_);
+  if (changes.output && !changes.side) {
+    side = side_views::FollowOutput(side, output);
+  }
   if (output == resolution_scale_ && scene == scene_scale_ && level == msaa_level_ &&
       side == side_scales_ && !side_dirty_) {
     return true;
@@ -903,8 +908,7 @@ void EdramTargets::UpdateSideViews(plume::RenderCommandList* list) {
   if (side_dirty_) {
     // A member fell back when it was made (Get) and the others stand at the old scale: they are
     // made again at the one in force, now, and the setting is asked again after that.
-    if (now >= side_stage_.retry_after &&
-        !Retarget(resolution_scale_, scene_scale_, msaa_level_, side_scales_, list)) {
+    if (now >= side_stage_.retry_after && !Retarget({}, list)) {
       side_stage_.retry_after = now + kSideRetry;
     }
     return;
@@ -925,7 +929,7 @@ void EdramTargets::UpdateSideViews(plume::RenderCommandList* list) {
     return;
   }
   const SideScales before = side_scales_;
-  if (!Retarget(resolution_scale_, scene_scale_, msaa_level_, wanted, list)) {
+  if (!SetSideScales(wanted, list)) {
     // Video memory most likely: the previous scales go on and the change is asked again after 3 s,
     // 6 s ... up to 30 s. Another value (a smaller one) is asked at once.
     side_stage_.retry_delay =
