@@ -705,6 +705,56 @@ void ScissorChecks() {
   Check(r == omni.range && c[2] == ahead[2], "an omni light's sphere is the ball of its range");
 }
 
+void CarLampScissorChecks() {
+  constexpr int width = 1280, height = 720;
+  constexpr float tan_x = 0.8f, tan_y = 0.45f;
+  const lp::PixelRect full{0, 0, width, height};
+  lp::Rows rows;
+  Light rear;
+  rear.car_key = 1;
+  rear.kind = LightKind::kSpot;
+  rear.law = LightLaw::kGameLamp;
+  rear.pos[2] = -2.0f;
+  rear.dir[1] = 0.0f;
+  rear.dir[2] = -1.0f;
+  rear.range = 10.0f;
+  rear.cos_outer = 0.0f;
+  rear.cos_inner = 0.12f;
+  auto clip = [&](const Light& lamp) { return lp::ClipCarLampScissor(lamp, rows, tan_x, tan_y, width, height, full); };
+  Check(clip(rear).Empty(), "a forward cabin view misses the rear lamp although inside its sphere");
+  rows.forward[2] = -1.0f;
+  Check(clip(rear).Area() == full.Area(), "a view out the rear window still sees the rear lamp");
+  rows.forward[2] = 1.0f;
+  rear.pos[0] = 2.0f;
+  rear.pos[2] = 0.0f;
+  rear.dir[0] = 1.0f;
+  rear.dir[2] = 0.0f;
+  const auto side = clip(rear);
+  Check(!side.Empty() && side.x0 > width / 2 && side.x1 == width, "a side lamp only covers pixels on its side");
+
+  Lcg rng;
+  for (int test = 0; test < 100; ++test) {
+    rng.Direction(rear.dir);
+    rear.pos[0] = rng.Range(-8.0f, 8.0f);
+    rear.pos[1] = rng.Range(-8.0f, 8.0f);
+    rear.pos[2] = rng.Range(-8.0f, 8.0f);
+    rear.cos_outer = test % 2 == 0 ? 0.0f : 0.788f;
+    rows.right[2] = test % 2 == 0 ? 0.01f : -0.01f;
+    const auto rect = clip(rear);
+    for (int point = 0; point < 300; ++point) {
+      const int x = int(rng.Range(0.0f, float(width)));
+      const int y = int(rng.Range(0.0f, float(height)));
+      float world[3];
+      lp::WorldPosition(rows, tan_x, tan_y, x + 0.5f, y + 0.5f, width, height, rng.Range(0.05f, 20.0f), world);
+      const float d[3] = {world[0] - rear.pos[0], world[1] - rear.pos[1], world[2] - rear.pos[2]};
+      const float distance = std::sqrt(ll::Dot3(d, d));
+      if (distance < rear.range && ll::Dot3(d, rear.dir) > distance * rear.cos_outer) {
+        Check(x >= rect.x0 && x < rect.x1 && y >= rect.y0 && y < rect.y1, "the cone scissor retains each reachable pixel");
+      }
+    }
+  }
+}
+
 void DepthBoundChecks() {
   lp::Rows rows;
   rows.right[2] = 0.1f;  // reconstruction is allowed a slightly skewed basis
@@ -3028,6 +3078,7 @@ int main(int argc, char** argv) {
   VoteChecks();
   SelectionChecks();
   ScissorChecks();
+  CarLampScissorChecks();
   DepthBoundChecks();
   BufferChecks();
   ShadowBufferChecks();
