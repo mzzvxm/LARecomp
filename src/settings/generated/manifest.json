@@ -7730,7 +7730,7 @@
   "type": "i32",
   "default": "60",
   "category": "MCLA/Performance",
-  "help": "\"Frame rate cap in FPS (0 = uncapped). The pause menu offers 30, 40, 45, 50, 60, 120 and 144. \"\n    \"While frame generation runs the cap counts the frames the game renders (twice as many are \"\n    \"shown) and mcla_gpu_frame_generation_fps_limit is the cap instead.\"",
+  "help": "\"Frame rate cap in FPS (0 = uncapped). The pause menu offers 30, 40, 45, 50, 60, 75, 90, 100, 120, \"\n    \"144, 165 and 240. \"\n    \"While frame generation runs the cap counts the frames the game renders (twice as many are \"\n    \"shown) and mcla_gpu_frame_generation_fps_limit is the cap instead.\"",
   "traits": [
    "rex::Range{0, 360}"
   ],
