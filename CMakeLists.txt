@@ -23,16 +23,16 @@ if(LARECOMP_ASAN)
     set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
 endif()
 
-# rexglue 0.11: the SDK is a package (find_package) or, for development, a source folder built with the project.
+# The SDK is a package (find_package) or, for development, a source folder built with the project.
 #   -DREXSDK_DIR=<LAR-RXSDK checkout>   add_subdirectory (builds the SDK here)
 #   -DCMAKE_PREFIX_PATH=<install>       an installed SDK (the launcher's prebuilt kit: tools/prebuilt-local)
 # REXGLUE_REQUIRED_GRAPHICS_BACKENDS is gone (D3D12 on Windows and Vulkan are always built); the Xenia GPU drivers are
 # modules the package stages next to the exe (rexgpu-xenos-d3d12, -vulkan, -null).
-# A project that still has generated/rexglue.cmake keeps working with a deprecation warning: delete the file.
+# Remove any include of the legacy generated/rexglue.cmake file before configuring.
 if(REXSDK_DIR)
     add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 else()
-    find_package(rexglue 0.11.0 REQUIRED CONFIG)
+    find_package(rexglue 0.12.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
 rexglue_project(larecomp OUTPUT_DIR generated)

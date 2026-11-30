@@ -4,10 +4,10 @@
   "min_reader": 1,
   "min_launcher": "1.0.0",
   "sdk": {
-    "commit": "82146560d3d914bace180b0dcf6cbcec723b55b3",
+    "commit": "9170e8f7d7e99c2ef8089416a4896b034c06de4f",
     "prebuilt": { "options": ["REXGLUE_ENABLE_TRACY=OFF"] }
   },
-  "toolchain": { "cmake": ">=3.25", "clang": ">=20", "ninja": ">=1.11", "cxx": 23, "sdk": "0.11" },
+  "toolchain": { "cmake": ">=3.25", "clang": ">=20", "ninja": ">=1.11", "cxx": 23, "sdk": "0.12" },
   "presets": { "windows": "win-amd64-release", "linux": "linux-amd64-release" },
   "codegen": {
     "tool": "rexglue",
