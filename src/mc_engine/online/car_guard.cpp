@@ -52,19 +52,22 @@
 //              factor (sub_82361988's tail). Only the constructor writes them,
 //              with 100; -1, -112 or 36 come from a save editor (negative grip =
 //              "sticky"/"spazz", low rear = drift).
-//   +0x830     the wheel block (named by sub_82394388), per axle. Only the values
-//              that index the game's float tables are bounded, to the tables'
-//              length: RideHeight 0..11 (0x820511F4, 12 entries), TireWidth 0..16
-//              (0x827E98B0, 17), RimSize 12..28 (flt_827E9A50[size - 12], 17),
-//              TireProfile 0..13 (0x8205110C, 14) -- sub_82392F08 turns them into
-//              the tire radius, and a RimSize of 1 reads the rim radius 11 floats
-//              before the table: the "brick" wheel. Camber0/1 are floats and only
-//              a NaN, an infinity or more than 45 degrees is put back. TireOffset
-//              is left alone: the stock traffic cars carry 7 and 8.
+//   +0x830     the wheel block (named by sub_82394388), per axle. RideHeight,
+//              TireWidth, RimSize and TireProfile index float tables (0x820511F4,
+//              0x827E98B0, flt_827E9A50[size - 12], 0x8205110C) that sub_82392F08
+//              turns into the tire radius. The garage sells RideHeight 0..11,
+//              TireWidth 0..16, RimSize 12..28 and TireProfile 0..13; older wheel
+//              mods use a known set of codes outside that, which reads past the
+//              tables into fixed data of the executable and lands on finite
+//              floats. Those codes are allowed too (kRideHeightCodes and the lists
+//              after it). Any other code is not: RimSize 1, say, reads the rim
+//              radius 11 floats before the table, the "brick" wheel. Camber0/1 are
+//              floats and only a NaN, an infinity or more than 45 degrees is put
+//              back. TireOffset is left alone: the stock traffic cars carry 7 and 8.
 //   +0x660     PaintType of the six paint layers, an index into the game's six
 //              paint kinds (Gloss .. Enamel, sub_82399618); the bitstream allows 7.
-// A value out of range is put back to the nearest one the game allows (the
-// grip factors to 100). Values in range are never touched.
+// A value out of range is put back to the nearest one the garage sells (the
+// grip factors to 100). Allowed values are never touched.
 //
 // Both checks run
 //   - inside mcCarConfig::Import, right after the bitstream read (0x82390984):
@@ -148,6 +151,29 @@ constexpr uint32_t kPaintLayers = 64 + 1568;
 constexpr uint32_t kPaintLayerSize = 48;
 constexpr uint32_t kPaintType = 32;
 constexpr uint32_t kPaintKinds = 6;
+
+// The wheel codes a car may carry, as inclusive ranges: what the garage sells
+// plus the hidden codes wheel mods use.
+struct CodeRange {
+  uint8_t lo, hi;
+};
+constexpr CodeRange kRideHeightCodes[] = {
+    {0x00, 0x0B},   // +3 .. -8, sold
+    {0x2A, 0x2B},   // +5, +4
+    {0x2F, 0x2F},   // tall hydraulics, -8
+    {0x32, 0x32}};  // tall hydraulics, stock
+constexpr CodeRange kTireWidthCodes[] = {
+    {0x00, 0x10},   // 195 .. 355, sold
+    {0x66, 0x66},   // 0, a disc
+    {0x67, 0x78}};  // 365 .. 535
+constexpr CodeRange kRimSizeCodes[] = {
+    {0x00, 0x00},   // tiny
+    {0x0A, 0x1C}};  // 10" .. 28" (12" up is sold)
+constexpr CodeRange kTireProfileCodes[] = {
+    {0x00, 0x0D},   // 20 .. 85, sold
+    {0x10, 0x10},   // tiny, drives on the rims
+    {0x6C, 0x6C},   // 90
+    {0x74, 0x74}};  // 100
 
 // sub_82398390's part states, by what they upgrade.
 constexpr const char* kPartLabel[13] = {
@@ -327,12 +353,16 @@ std::string Num(float f) {
   return buf;
 }
 
-void ClampByte(GuestMemory* mem, uint32_t addr, uint8_t lo, uint8_t hi, const char* label,
-               Report& r) {
+// A code in `codes` stays; any other goes to the nearest of lo..hi, what the
+// garage sells.
+template <size_t N>
+void FixWheelCode(GuestMemory* mem, uint32_t addr, const CodeRange (&codes)[N], uint8_t lo,
+                  uint8_t hi, const char* label, Report& r) {
   uint8_t* p = mem->TranslateVirtual<uint8_t*>(addr);
   const uint8_t v = *p;
-  const uint8_t fixed = v < lo ? lo : (v > hi ? hi : v);
-  if (fixed == v) return;
+  for (const CodeRange& c : codes)
+    if (v >= c.lo && v <= c.hi) return;
+  const uint8_t fixed = v < lo ? lo : hi;
   *p = fixed;
   r.Add(label, Num(int(v)), Num(int(fixed)));
 }
@@ -379,10 +409,10 @@ void ScrubTuning(GuestMemory* mem, uint32_t cfg, Report& r) {
   FixCamber(mem, w + 0, -2.5f, r);  // Camber0
   FixCamber(mem, w + 4, -1.0f, r);  // Camber1
   for (uint32_t axle = 0; axle < 2; ++axle) {
-    ClampByte(mem, w + 10 + axle, 0, 11, "ride height", r);
-    ClampByte(mem, w + 12 + axle, 0, 16, "tire width", r);
-    ClampByte(mem, w + 14 + axle, 12, 28, "rim size", r);
-    ClampByte(mem, w + 16 + axle, 0, 13, "tire profile", r);
+    FixWheelCode(mem, w + 10 + axle, kRideHeightCodes, 0, 11, "ride height", r);
+    FixWheelCode(mem, w + 12 + axle, kTireWidthCodes, 0, 16, "tire width", r);
+    FixWheelCode(mem, w + 14 + axle, kRimSizeCodes, 12, 28, "rim size", r);
+    FixWheelCode(mem, w + 16 + axle, kTireProfileCodes, 0, 13, "tire profile", r);
   }
 
   for (uint32_t k = 0; k < 6; ++k) {
