@@ -335,6 +335,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/gltf.cpp
     src/mc_engine/modloader/rsc5.cpp
     src/mc_engine/modloader/texture.cpp
+    src/mc_engine/modloader/content_merge.cpp
+    src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/modloader.cpp
 
     # Runtime features backed by per-mod sidecar data.
@@ -510,6 +512,13 @@ target_include_directories(larecomp_mod_path_rules_test PRIVATE src/mc_engine/mo
 add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/menus/string_table_rules_test.cpp)
 target_include_directories(larecomp_string_table_rules_test PRIVATE src/mc_engine/menus)
+# The merges of files that downloadable content and a mod both ship (src/mc_engine/modloader/content_merge.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_content_merge_test, then run <build dir>/larecomp_content_merge_test (exit 0 = passed).
+add_executable(larecomp_content_merge_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/content_merge_test.cpp
+    src/mc_engine/modloader/content_merge.cpp)
+target_include_directories(larecomp_content_merge_test PRIVATE src/mc_engine/modloader)
+target_compile_features(larecomp_content_merge_test PRIVATE cxx_std_23)
 # The guard of the game's bound-node test (src/mc_engine/hooks/bound_node_guard.h: which nodes it must not read) has a check that needs no game:
 #   cmake --build <build dir> --target larecomp_bound_node_guard_test, then run <build dir>/larecomp_bound_node_guard_test (exit 0 = passed).
 add_executable(larecomp_bound_node_guard_test EXCLUDE_FROM_ALL
