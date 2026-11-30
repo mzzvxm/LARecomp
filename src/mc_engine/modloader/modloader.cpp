@@ -39,6 +39,8 @@
 
 #include "../../larecomp_log.h"
 #include "os/file_replace.h"
+#include "content_merge.h"
+#include "dlc_content.h"
 #include "gltf.h"
 #include "objmesh.h"
 #include "picture_dict.h"
@@ -102,6 +104,9 @@ constexpr uint32_t kResourceTailSlack = 65536;
 constexpr uint32_t kCarPageShift = 8;
 
 bool g_mod_archive_ready = false;
+// How many names AppendModArchiveTo put at the end of the game's list: those are
+// the last devices of the list, which PromoteModArchives looks for.
+std::atomic<uint32_t> g_appended_archives{0};
 std::vector<std::string>& g_archives_to_mount = larecomp::Leak<std::vector<std::string>>();
 
 // The raw files that went into the mod archive: lowercased archive path -> the file on disk.
@@ -4765,6 +4770,60 @@ std::vector<std::string> RimCatalog(const Rpf3Reader& archive,
     return catalog;
 }
 
+// The mod's file laid over every content version of it, first to last. False,
+// with the reason logged, when it cannot be merged: the mod's own copy goes in.
+bool MergeWithContent(const Rpf3Reader* stock_archive, const std::string& mod_name,
+                      const std::string& archive_path, const std::filesystem::path& source,
+                      const std::vector<DlcContent::Version>& content,
+                      std::vector<uint8_t>& out) {
+    const merge::Kind kind = merge::KindOf(archive_path);
+    if (kind == merge::Kind::kNone) {
+        LARECOMP_APP_WARN("[mods] {}: {} is also in content '{}'; no merge for this kind of file, "
+                          "the mod's copy replaces it", mod_name, archive_path,
+                          content.back().package);
+        return false;
+    }
+
+    std::vector<uint8_t> stock;
+    bool have_stock = false;
+    Rpf3Entry entry;
+    if (stock_archive && stock_archive->Find(archive_path, entry))
+        have_stock = stock_archive->ReadPlainFile(entry, stock);
+
+    std::ifstream input(source, std::ios::binary);
+    const std::vector<uint8_t> mine{std::istreambuf_iterator<char>(input),
+                                    std::istreambuf_iterator<char>()};
+
+    const auto lay = [&](const std::vector<uint8_t>& under, const std::vector<uint8_t>& over,
+                         std::vector<uint8_t>& result, std::string& error) {
+        return kind == merge::Kind::kStringTable
+                   ? merge::MergeStringTable(have_stock ? &stock : nullptr, under, over, result,
+                                             error)
+                   : merge::MergeSampleList(under, over, result, error);
+    };
+
+    // Content over content first, then the mod over the result.
+    std::vector<uint8_t> below = content.front().data;
+    std::string error;
+    for (size_t i = 1; i < content.size(); ++i) {
+        std::vector<uint8_t> next;
+        if (!lay(below, content[i].data, next, error)) {
+            LARECOMP_APP_ERROR("[mods] {}: cannot merge content '{}': {}", archive_path,
+                               content[i].package, error);
+            return false;
+        }
+        below = std::move(next);
+    }
+    if (!lay(below, mine, out, error)) {
+        LARECOMP_APP_ERROR("[mods] {}: cannot merge {} with the content's copy: {}; the mod's copy "
+                           "replaces it", mod_name, archive_path, error);
+        return false;
+    }
+    LARECOMP_APP_INFO("[mods] {}: {} merged with {} content package(s) ({} bytes)", mod_name,
+                      archive_path, content.size(), out.size());
+    return true;
+}
+
 // sub_8238F9D0's name for a car's own rim.
 std::string StockRimName(const std::string& car) {
     if (car.find("DUB") != std::string::npos) return "whl_am_tis_tis07";
@@ -4820,9 +4879,67 @@ void AppendModArchiveTo(uint32_t buffer, size_t capacity) {
 
     std::memcpy(list + length, suffix.data(), suffix.size());
     list[length + suffix.size()] = 0;
+    g_appended_archives.store(
+        static_cast<uint32_t>(std::count(suffix.begin(), suffix.end(), ';')));
 
     LARECOMP_APP_INFO("[mods] archive list: {}",
                       reinterpret_cast<const char*>(list));
+}
+
+void PromoteModArchives(uint32_t manager) {
+    // sub_822C4630 keeps the list it mounted as `count` fiPackfile objects in a
+    // row, and fiDevice::GetDevice (sub_821CB488) keeps one table of mount
+    // points, each with its devices in the order they were mounted, searched
+    // from the last one back (sub_821CB9D8 builds it).
+    constexpr uint32_t kPackfileSize = 1144;
+    constexpr uint32_t kMountTable = 0x82860844;
+    constexpr uint32_t kMountCount = 0x82860848;
+    constexpr uint32_t kMountSize = 276;
+    constexpr uint32_t kMountNameRoom = 260;
+    constexpr uint32_t kMountDevices = 268;
+    constexpr uint32_t kMountDeviceCount = 272;
+    constexpr std::string_view kArchiveMount = "a:/archive/";
+
+    const uint32_t appended = g_appended_archives.load();
+    const uint8_t* object = GuestPointer(manager);
+    if (!appended || !object) return;
+    const uint32_t count = LoadBE32(object + 4);
+    const uint32_t packfiles = LoadBE32(object + 8);
+    if (!packfiles || appended > count || count > 64) return;
+    const uint32_t first = packfiles + (count - appended) * kPackfileSize;
+
+    const uint8_t* count_bytes = GuestPointer(kMountCount);
+    const uint8_t* table_bytes = GuestPointer(kMountTable);
+    if (!count_bytes || !table_bytes) return;
+    const uint32_t mounts = (static_cast<uint32_t>(count_bytes[0]) << 8) | count_bytes[1];
+    const uint32_t table = LoadBE32(table_bytes);
+    for (uint32_t i = 0; table && i < mounts && i < 256; ++i) {
+        const uint8_t* mount = GuestPointer(table + i * kMountSize);
+        if (!mount) return;
+        const char* name = reinterpret_cast<const char*>(mount);
+        if (!EqualsNoCase(std::string_view(name, strnlen(name, kMountNameRoom)), kArchiveMount))
+            continue;
+        const uint32_t devices = (static_cast<uint32_t>(mount[kMountDeviceCount]) << 8) |
+                                 mount[kMountDeviceCount + 1];
+        uint8_t* array = GuestPointer(LoadBE32(mount + kMountDevices));
+        if (!array || devices > 64) return;
+        // Ours go last, both groups keeping their own order.
+        std::vector<uint8_t> others, ours;
+        for (uint32_t n = 0; n < devices; ++n) {
+            const uint32_t device = LoadBE32(array + n * 4);
+            const bool is_ours = device >= first && device < first + appended * kPackfileSize &&
+                                 (device - first) % kPackfileSize == 0;
+            std::vector<uint8_t>& group = is_ours ? ours : others;
+            group.insert(group.end(), array + n * 4, array + n * 4 + 4);
+        }
+        const size_t moved = ours.size() / 4;
+        others.insert(others.end(), ours.begin(), ours.end());
+        if (std::equal(others.begin(), others.end(), array)) return;
+        std::memcpy(array, others.data(), others.size());
+        LARECOMP_APP_INFO("[mods] downloadable content was mounted after the mod archives; moved "
+                          "{} of {} archive(s) back to the end", moved, devices);
+        return;
+    }
 }
 
 void AliasDriverAnimName(uint32_t buffer, size_t capacity) {
@@ -5016,6 +5133,12 @@ void Init() {
     std::vector<std::string> taken_paths;
     // The file on disk behind each entry of taken_paths, for ModRawFile.
     std::vector<std::filesystem::path> taken_sources;
+    // The shipped archive again, for the merges below: `archive` above is only
+    // opened for mesh mods.
+    Rpf3Reader stock_archive;
+    const bool stock_open =
+        !InstalledDlc().empty() && stock_archive.Open(source_archive);
+
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
     for (const RawFile& file : raw_files) {
         boot::Step(file.archive_path);
@@ -5076,6 +5199,25 @@ void Init() {
                 LARECOMP_APP_INFO("[mods] {}: {} ({} bytes, rim byte {:#04x} resolved to "
                                   "catalog index {})",
                                   file.mod_name, file.archive_path, size, asked, rim);
+                continue;
+            }
+        }
+
+        // The mod archive ends up behind the downloadable content, so its copy
+        // of a file both ship is the one the game reads: a table or list has the
+        // content's additions merged in. The music's files come built on the
+        // content's already.
+        if (!is_resource_file && file.mod_name != "music") {
+            const std::vector<DlcContent::Version> content =
+                InstalledDlc().Versions(file.archive_path);
+            std::vector<uint8_t> merged;
+            if (!content.empty() &&
+                MergeWithContent(stock_open ? &stock_archive : nullptr, file.mod_name,
+                                 file.archive_path, file.source, content, merged)) {
+                const uint32_t merged_size = static_cast<uint32_t>(merged.size());
+                writer.Add(file.archive_path, std::move(merged), merged_size, 0);
+                taken_paths.push_back(std::move(key));
+                taken_sources.push_back(file.source);
                 continue;
             }
         }
