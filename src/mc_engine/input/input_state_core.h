@@ -649,8 +649,7 @@ enum class LossAnswer : uint8_t {
 
 class PadLossRule {
  public:
-  // A controller made counted input; `id` is the SDK's handle of the pad (never 0). 0 = not known (a harness pad,
-  // a wheel, a synthetic device): the pad remembered stays what it was.
+  // A controller made counted input. An id of 0 leaves the remembered controller alone.
   void NoteActivePad(uint64_t id) {
     if (id == 0) return;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -663,7 +662,7 @@ class PadLossRule {
     return active_pad_;
   }
 
-  // The SDK's list of controllers (synthetic devices left out) changed: `ids` are their handles. `device` is the
+  // The SDK's list of controllers (synthetic devices left out) changed. `device` is the
   // active device BEFORE the list is applied to the state machine (which moves it off a removed pad).
   LossVerdict OnList(const uint64_t* ids, size_t count, InputDevice device, bool driving, bool wheel, int64_t now) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -671,7 +670,7 @@ class PadLossRule {
     for (size_t i = 0; i < count; ++i) {
       if (ids[i] == active_pad_) return LossVerdict::None;
     }
-    active_pad_ = 0;  // gone for good: handles are never reused, a pad that comes back is a new one
+    active_pad_ = 0;
     return Decide(device, driving, wheel, now);
   }
 

@@ -2,11 +2,11 @@
 // events (keys, mouse, focus: a layer-0 listener, the pattern of cursor_hide.cpp and map_mouse.cpp), from the
 // pad state the game reads (an object on the stack of the XamInputGetState wrapper, wheel/wheel_fake.cpp) and
 // from the SDK's list of devices (rexglue 0.11: rex::hid::IInputDeviceList, <rex/hid/input_device_list.h>: DeviceGeneration()
-// says it changed, Devices() lists the pads with name, vendor, product, pad kind and the user each feeds; the pad of
-// user 0 is the one the player holds). Nothing here polls the OS: a pad that comes or goes is a change of the SDK's
+// says it changed, Devices() lists the pads with name, vendor, product, pad kind and the user each feeds).
+// GetPadInfo(0) reports the pad most recently used for player one. A pad that comes or goes is a change of the SDK's
 // counter (the drivers' own notifications), the Sony guess for the very first frames is the device watcher's
 // (device_watch.h, one CM_Register_Notification), and its change listener only marks the list for a fresh look at the
-// next poll. The list has no handle per pad, so one is made from vendor, product, name and the pad's place among
+// next poll. For the toast, a list entry is identified by vendor, product, name and its place among
 // equal ones (PadId); the keyboard and mouse pad and the idle pad are not listed, so there is no "synthetic" count.
 //
 // The input state machine emits these messages at info level:
@@ -185,8 +185,8 @@ bool VerboseOpen() {
 
 // ---- the SDK -------------------------------------------------------------------------------------------
 
-// The handle of a listed pad, for the rules that compare lists (a controller that left, the pad in the player's hands): 0.11's list has none, so it is
-// made from what the list says. Two pads that are alike in vendor, product and name get the place among them (the list is in connection order).
+// The toast compares physical device lists. The SDK gives each entry a model and name, so pads with
+// the same details are numbered in connection order.
 uint64_t PadId(const rex::hid::InputDeviceInfo& d, uint32_t nth_alike) {
   uint64_t h = 1469598103934665603ull;  // FNV-1a over the name
   for (const char c : d.name) h = (h ^ static_cast<uint8_t>(c)) * 1099511628211ull;
@@ -207,22 +207,20 @@ std::vector<uint64_t> PadIds(const std::vector<rex::hid::InputDeviceInfo>& list)
   return ids;
 }
 
-// The family of the pad of user 0, as the SDK knows it: 1 PlayStation, 0 any other pad (Xbox; Switch (kNintendo), Steam Deck and generic pads draw as Xbox,
-// v1), -1 when there is none. `id` (when given) gets that pad's handle, left alone when the answer is -1. Valid on the thread that polls the pad.
-// 0.10's ActiveDevice(0) was "the pad that made the last real input"; the list's user 0 is the pad the player holds (a second pad that joins user 0 under
-// hid.shared_pads is listed after it), which is the same pad in every case but the shared one.
-// CHECK: with hid.shared_pads on several pads feed user 0; the first listed one decides the glyphs here (0.10's ActiveDevice(0) was the one used last).
-int PadFamilyFromSdk(uint64_t* id = nullptr) {
-  rex::hid::IInputDeviceList* devices = larecomp::sdk::DeviceList();
-  if (!devices) return -1;
-  const std::vector<rex::hid::InputDeviceInfo> list = devices->Devices();
-  const std::vector<uint64_t> ids = PadIds(list);
-  for (size_t i = 0; i < list.size(); ++i) {
-    if (list[i].user != 0) continue;
-    if (id) *id = ids[i];
-    return list[i].pad_kind == rex::hid::PadKind::kPlayStation ? 1 : 0;
-  }
-  return -1;
+// GetPadInfo identifies the model in use. With two identical pads feeding player one,
+// treat the model as present until the last matching pad leaves.
+uint64_t PadModelId(uint16_t vendor, uint16_t product, rex::hid::PadKind kind) {
+  return (uint64_t(vendor) << 24) | (uint64_t(product) << 8) | (uint64_t(kind) + 1);
+}
+
+int ActivePadFamily(uint64_t& model) {
+  auto* input = larecomp::sdk::Input();
+  if (!input) return -1;
+  const auto pad = input->GetPadInfo(0);
+  if (!pad) return -1;
+  const auto kind = rex::hid::ClassifyPad(pad->vendor, pad->type);
+  model = PadModelId(pad->vendor, pad->product, kind);
+  return kind == rex::hid::PadKind::kPlayStation ? 1 : 0;
 }
 
 // The rule of the pause for a lost controller (input_state_core.h). Never destroyed, like the state machine.
@@ -258,17 +256,18 @@ void CheckDevices(rex::hid::IInputDeviceList* devices, int64_t now) {
   if (g_list_known.load(std::memory_order_acquire) && gen == g_list_gen.load(std::memory_order_relaxed) && !dirty) return;
   const std::vector<rex::hid::InputDeviceInfo> devs = devices->Devices();
   const std::vector<uint64_t> device_ids = PadIds(devs);
-  std::array<GlyphFamily, 16> pads{};
-  std::array<uint64_t, 16> ids{};
-  size_t count = 0;
+  std::vector<GlyphFamily> pads;
+  std::vector<uint64_t> models;
   std::string names;
-  std::vector<ControllerInfo> listed;  // the same controllers for Controllers() (the toast), not capped at 16
+  std::vector<ControllerInfo> listed;
+  pads.reserve(devs.size());
+  models.reserve(devs.size());
+  listed.reserve(devs.size());
   for (size_t i = 0; i < devs.size(); ++i) {
     const rex::hid::InputDeviceInfo& d = devs[i];
     listed.push_back({device_ids[i], d.name});
-    if (count >= pads.size()) continue;
-    ids[count] = device_ids[i];
-    pads[count++] = d.pad_kind == rex::hid::PadKind::kPlayStation ? GlyphFamily::PlayStation : GlyphFamily::Xbox;
+    if (d.user == 0) models.push_back(PadModelId(d.vendor_id, d.product_id, d.pad_kind));
+    pads.push_back(d.pad_kind == rex::hid::PadKind::kPlayStation ? GlyphFamily::PlayStation : GlyphFamily::Xbox);
     names += (names.empty() ? "" : ", ");
     names += d.name.empty() ? "?" : d.name;
   }
@@ -277,9 +276,9 @@ void CheckDevices(rex::hid::IInputDeviceList* devices, int64_t now) {
   // The pause for a lost controller is decided first: it needs the device as it was before the removal (the state machine moves it off
   // a removed pad). The list is applied to the state machine right after.
   const InputDevice device_before = Core().Get().device;
-  const LossVerdict loss = Loss().OnList(ids.data(), count, device_before, DrivingNow(), WheelNow(), now);
-  const Change ch = Core().OnDevices(pads.data(), count, now);
-  MC_INFO("[input] devices: {} controller(s){}{}; {} synthetic; SDK generation {}; the watcher says Sony pad {}", count, count ? ": " : "", names,
+  const LossVerdict loss = Loss().OnList(models.data(), models.size(), device_before, DrivingNow(), WheelNow(), now);
+  const Change ch = Core().OnDevices(pads.data(), pads.size(), now);
+  MC_INFO("[input] devices: {} controller(s){}{}; {} synthetic; SDK generation {}; the watcher says Sony pad {}", pads.size(), pads.empty() ? "" : ": ", names,
           0, gen, mcla::ui::PlayStationControllerPresent() ? "yes" : "no");
   LogLoss(loss);
   Apply(ch);
@@ -504,9 +503,9 @@ InputActivityScope::~InputActivityScope() {
   s.ly = static_cast<int16_t>(BigU16(p + 10));
   s.rx = static_cast<int16_t>(BigU16(p + 12));
   s.ry = static_cast<int16_t>(BigU16(p + 14));
-  uint64_t pad_id = 0;
-  const Change ch = Core().OnPadFrame(s, [&pad_id] { return PadFamilyFromSdk(&pad_id); }, now);
-  if (pad_id != 0) Loss().NoteActivePad(pad_id);  // the pad in the player's hands: what a later removal is compared with
+  uint64_t pad_model = 0;
+  const Change ch = Core().OnPadFrame(s, [&pad_model] { return ActivePadFamily(pad_model); }, now);
+  Loss().NoteActivePad(pad_model);
   if (ch.looked != Cause::None && VerboseOpen()) {
     MC_INFO("[input] ev pad {} buttons=0x{:04X} lt={} rt={} l=({},{}) r=({},{}) -> {}", CauseText(ch.looked), unsigned(s.buttons),
             unsigned(s.lt), unsigned(s.rt), int(s.lx), int(s.ly), int(s.rx), int(s.ry), ch.note);
