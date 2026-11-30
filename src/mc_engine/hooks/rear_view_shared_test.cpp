@@ -138,27 +138,18 @@ void TestRequestPacking() {
 }
 
 void TestGuestPacking() {
-  for (int mask = 0; mask < 4; ++mask) {
+  for (int mask = 0; mask < 8; ++mask) {
     vlink::GuestFacts g;
     g.phase_asked = (mask & 1) != 0;
     g.side_only = (mask & 2) != 0;
-    g.rig = 1;
+    g.player_cabin = (mask & 4) != 0;
     const vlink::GuestFacts back = vlink::UnpackGuest(vlink::Pack(g));
-    Check(back.phase_asked == g.phase_asked && back.side_only == g.side_only && back.rig == 1, "the two flags are independent: mask " + std::to_string(mask));
+    Check(back == g, "the three flags are independent: mask " + std::to_string(mask));
   }
-  for (int rig : {-1, 0, 1, 2, 3, 4, 6, 100, 254}) {
-    vlink::GuestFacts g;
-    g.rig = rig;
-    Check(vlink::UnpackGuest(vlink::Pack(g)).rig == rig, "rig " + std::to_string(rig) + " survives");
-  }
-  vlink::GuestFacts g;
-  g.rig = -50;
-  Check(vlink::UnpackGuest(vlink::Pack(g)).rig == -1, "a rig below -1 is unknown");
-  g.rig = 5000;
-  Check(vlink::UnpackGuest(vlink::Pack(g)).rig == 254, "a rig above the range is held at the top");
-  Check(vlink::UnpackGuest(0).rig == -1 && !vlink::UnpackGuest(0).phase_asked && !vlink::UnpackGuest(0).side_only, "all zero is: rig unknown, nothing up");
-  vlink::PublishGuest(vlink::GuestFacts{true, false, 1});
-  Check(vlink::CurrentGuest().phase_asked && !vlink::CurrentGuest().side_only && vlink::CurrentGuest().rig == 1, "Publish is read back by Current");
+  Check(vlink::UnpackGuest(0) == vlink::GuestFacts{}, "all zero means no cabin and no phase");
+  const vlink::GuestFacts g{true, false, true};
+  vlink::PublishGuest(g);
+  Check(vlink::CurrentGuest() == g, "Publish is read back by Current");
   vlink::PublishGuest(vlink::GuestFacts{});
 }
 

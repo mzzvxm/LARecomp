@@ -979,7 +979,9 @@ void TestFiles(const std::string& src) {
     const size_t at = rv.find("static shared::Mode CurrentMode() {");
     const size_t end = rv.find("\n}\n", at);
     const std::string body = at == std::string::npos ? std::string() : rv.substr(at, end - at);
-    Check(Has(body, "shared::EffectiveSideNeed(m.shared, vlink::CurrentRequest())") && !Has(rv, "mirror_glass::") && !Has(rv, "mirror_glass_need.h"), "the guest's need is the request's (MV3's flag is copied in by the host, the hooks do not include it)");
+    Check(Has(body, "const auto request = vlink::CurrentRequest();") && Has(body, "shared::EffectiveSideNeed(m.shared, request)") &&
+              !Has(rv, "mirror_glass::") && !Has(rv, "mirror_glass_need.h"),
+          "the guest gets the mirror need from the host request");
   }
   Check(Has(rv, "vlink::SetStampWanted(hud_stamp && !HideHudWithCabin());") && Has(rv, "vlink::SetStampWanted(true);"), "the request builder still reads the HUD stamp flag from TickRearView");
   Check(Has(host, "facts.hud_stamp = hud_stamp;") && Has(host, "phase_hud_stamp_ = hud_stamp;") &&

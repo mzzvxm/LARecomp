@@ -95,7 +95,7 @@
 //                    game's own field (the retail HUD mirror's), so the stamp can keep the retail look.
 //   three states     the HUD mirror on (as before), the phase run for the car's side mirrors with the HUD form hidden (the host's side_need: no frame, no stamp), off. The two visibility
 //                    hooks answer for the phase request, Patch_RearViewDrawAlpha keeps the frame hidden, TickRearView keeps the rectangle and the racers for the side-only case.
-//   the need rule's  TickRearView publishes the game's camera rig (camera_look.h CurrentCameraRig) with the other guest facts; the host decides the need (glass pair found, its size
+//   the need rule's  TickRearView publishes whether the camera is in the player's cabin with the other guest facts; the host decides the need (glass pair found, its size
 //   input            on the picture) and publishes it back.
 //   cadence          the shared view holds the last picture between timed refreshes.
 
@@ -124,6 +124,7 @@
 #include "gpu/mirror_draws.h"
 #include "gpu/mirror_view_link.h"
 #include "mc_engine/camera/camera_look.h"
+#include "mc_engine/camera/final_camera.h"
 #include "mc_engine/input/adaptive_triggers.h"
 #include "rear_view_cheap.h"
 #include "rear_view_shared.h"
@@ -353,7 +354,12 @@ static shared::Mode CurrentMode() {
     shared::Mode m;
     m.shared = SharedViewOn();
     m.hud = larecomp::settings::rearview.Get();
-    m.side_need = shared::EffectiveSideNeed(m.shared, vlink::CurrentRequest());
+    const auto request = vlink::CurrentRequest();
+    m.side_need = shared::EffectiveSideNeed(m.shared, request);
+    if (request.side_mask == cabin::kReader &&
+        mc::final_camera::CurrentPlayerCarView() == mc::final_camera::PlayerCarView::kExterior) {
+        m.side_need = false;
+    }
     return m;
 }
 
@@ -371,14 +377,14 @@ static bool g_frame_held = false;                     // this frame is a held on
 // The guest's frame tick writes, the HUD draw's hook reads: is the HUD form visible (the game's own bit, mirrored into the widget while the HUD mirror is on)?
 static std::atomic<bool> g_form_visible{true};
 
-static bool CabinRigActive() {
-    return CurrentCameraRig() == cabin::kCockpitRig && !larecomp::triggers::IsGamePaused() &&
-           larecomp::settings::rearview_interior.Get();
+static bool CabinCameraActive() {
+    return !larecomp::triggers::IsGamePaused() && mc::final_camera::PlayerCarCabin();
 }
 
 static uint32_t CabinEyeRequest() {
     const auto request = vlink::CurrentRequest();
-    return request.redirect && (request.side_mask & cabin::kReader) && CabinRigActive()
+    return request.redirect && (request.side_mask & cabin::kReader) &&
+               larecomp::settings::rearview_interior.Get() && CabinCameraActive()
                ? vlink::CabinOffset() : 0;
 }
 
@@ -436,11 +442,11 @@ void TickRearView() {
     auto* base = larecomp::guest::Membase();
     if (!base) return;
 
-    // The guest's facts for the host (gpu/mirror_view_link.h), published on every way out, the rig even when no phase runs. The stamp's flag goes through its own channel (SetStampWanted: the
+    // The guest's facts for the host (gpu/mirror_view_link.h), published on every way out, even when no phase runs. The stamp's flag goes through its own channel (SetStampWanted: the
     // host reads that one). With the guest half off the blocks are kept all zero (nothing is read from the host either) and the stamp's flag is back at its default.
     const shared::Mode mode = CurrentMode();
     vlink::GuestFacts facts;
-    if (mode.shared) facts.rig = larecomp::triggers::IsGamePaused() ? -1 : CurrentCameraRig();
+    if (mode.shared) facts.player_cabin = CabinCameraActive();
     const auto publish = [&](bool hud_stamp, bool phase) {
         if (!mode.shared) return;
         vlink::SetStampWanted(hud_stamp && !HideHudWithCabin());
