@@ -181,6 +181,7 @@ struct DrawRecord {
   uint8_t sun_cascade = 0;  // 1..4 when measuring a sun cascade draw
   uint8_t reserved0 = 0;
   uint32_t device_flags = 0;    // dword dev+10940, raw
+  uint32_t body_decal_key = 0;   // the queued object of a guest car body shadow
   uint32_t surfaces[guest::kSurfaceCount] = {};
   // The size of the image the draw's targets hold, as SizeBits (D3DSurface+
   // 0x24): inside a predicated tiling section the section's extent, otherwise

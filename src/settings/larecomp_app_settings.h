@@ -70,6 +70,11 @@ class AppSettings final : public rex::SettingOwner {
               "The picture stops and the game needs a restart. Live. Vulkan requires an external driver reset.",
               rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_gpu_skip_car_body_decal, false,
+              "Turn off both the game's body decal and the separate body shadows for measurement. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_use_game_car_body_decal, false,
+              "Draw the game's body decal instead of the separate body shadows for comparison. Live.", rex::kDebugOnly);
+
   REX_SETTING(std::string, render_wait_mode, "auto",
               "How the Plume render thread waits. auto (the default) and wait block until work or the present deadline. "
               "spin restores the previous polling behavior for A/B tests. Takes effect on the next wait.",
@@ -124,6 +129,8 @@ constinit inline auto& debug_menu = g_app.debug_menu;
 constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
 constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
+constinit inline auto& mcla_gpu_skip_car_body_decal = g_app.mcla_gpu_skip_car_body_decal;
+constinit inline auto& mcla_gpu_use_game_car_body_decal = g_app.mcla_gpu_use_game_car_body_decal;
 constinit inline auto& render_wait_mode = g_app.render_wait_mode;
 constinit inline auto& mcla_gpu_vk_present_pacing = g_app.mcla_gpu_vk_present_pacing;
 constinit inline auto& cpu_limit_lp = g_app.cpu_limit_lp;

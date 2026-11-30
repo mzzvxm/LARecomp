@@ -189,6 +189,7 @@
 // The constants below are contact_trace.h's: change them there first.
 
 #include "ao_common.hlsli"
+#include "car_body_shadow_common.hlsli"
 #include "cabin_shadow_rules.hlsli"
 #include "host_pass_samplers.hlsli"
 
@@ -328,6 +329,15 @@ float Under(uint depth_slot, float tc, float3 pc, float3 normal, float3 to_sun, 
   const float cast_distance = g_push.extra.w;
   if (!(strength > 0.0f) || dot(up, up) < 0.5f || AoIsVehicle(tc)) {
     return 0.0f;
+  }
+  if (g_push.shape.w > 0.0f) {
+    const uint box_slot = uint(g_push.shape.w) - 1u;
+    const float2 uv = float2(0.5f + 0.5f * pc.x / (pc.z * g_push.lens.x),
+                             0.5f - 0.5f * pc.y / (pc.z * g_push.lens.y));
+    const float sky_visibility = g_textures[box_slot].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;
+    // Below the chassis the box blocks most of the sky. A projected or feathered
+    // cast outside that region keeps the existing contact shadows.
+    if (sky_visibility < kBodyContactHandoff) return 0.0f;
   }
   const float upness = smoothstep(kUnderUpLow, kUnderUpHigh, dot(normal, up));
   if (!(upness > 0.0f)) {

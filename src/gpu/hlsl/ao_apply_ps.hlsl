@@ -131,6 +131,7 @@
 // that 1.0 reads below the tone map's white.
 
 #include "ao_common.hlsli"
+#include "car_body_shadow_common.hlsli"
 #include "ao_rate_rules.hlsli"
 #include "ssgi_quarter.hlsli"
 #include "cabin_shadow_rules.hlsli"
@@ -422,9 +423,16 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float tc = LinearAt(pixel, last);
   const bool ao_on = AoTermOn();
   const bool contact_on = ContactOn();
+  const uint box_code = asuint(g_push.extra.z);
+  const bool has_boxes = (box_code & 0x80000000u) != 0u;
+  float2 box = 1.0f;
+  if (has_boxes) {
+    box = g_textures[(box_code >> 16) & 0x7FFFu].Load(int3(pixel, 0)).rg;
+  }
+  const bool box_receiver = min(box.x, box.y) < 1.0f;
   const float fade_end = g_push.extra.y;
   const float reach = max((ao_on || GiQuarter()) ? fade_end : 0.0f, contact_on ? g_push.lens.w : 0.0f);
-  if (view == 0u && tc >= reach) {
+  if (view == 0u && tc >= reach && !box_receiver) {
     discard;
   }
 
@@ -451,7 +459,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const bool optimized = (g_push.slots2.z & (1u << 31)) != 0u;
   const bool thin = optimized && view == 0u;
   const float ao = ao_on ? VisibilityAt(g_push.slots.z, pixel, tc, ao_vehicle, thin, optimized && AoRotatingGrid()) : 1.0f;
-  if (thin && !contact_on && ao >= 0.999f) {
+  if (thin && !contact_on && ao >= 0.999f && !box_receiver) {
     discard;
   }
 #endif
@@ -488,7 +496,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float n_dot_l = saturate(dot(normal, g_push.light.xyz));
   const float sun = g_push.extra.x * n_dot_l;
   const float ambient_share = (ambient + sun) > 1e-6f ? ambient / (ambient + sun) : 1.0f;
-  const float share = lerp(ambient_share, 1.0f, saturate(g_push.extra.z));
+  const float direct_share = has_boxes ? float(box_code & 0xFFFFu) / 65535.0f : saturate(g_push.extra.z);
+  const float share = lerp(ambient_share, 1.0f, direct_share);
   const float fade = 1.0f - smoothstep(0.5f * fade_end, fade_end, tc);
   // The visibility the factor takes: ao itself on the world, the paint's on a vehicle (PaintVisibility).
   const float ao_seen = ao_on ? PaintVisibility(ao, ao_vehicle) : 1.0f;
@@ -501,6 +510,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float sun_share = 0.0f;
   float contact_factor = 1.0f;                       // the luma's (the debug view 8)
   float3 contact_factor3 = float3(1.0f, 1.0f, 1.0f); // the one the picture takes: the sun's share of each channel
+  float contact_loss = 0.0f;
   if (contact_on) {
     if (MaskOn()) {
       const float2 uv = (float2(pixel) + 0.5f) / size;
@@ -552,9 +562,37 @@ float4 main(float4 position : SV_Position) : SV_Target {
     }
     contact_factor = 1.0f - saturate(contact_weight * (1.0f - cs));
     const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used);
-    contact_factor3 = 1.0f - saturate((g_push.extra.w * contact_fade * (1.0f - cs)) * share_rgb);
+    contact_loss = g_push.extra.w * contact_fade * (1.0f - cs);
+    contact_factor3 = 1.0f - saturate(contact_loss * share_rgb);
   }
-  const float3 factor3 = NgNumberOr3(ao_factor * contact_factor3, 1.0f);   // the picture is multiplied by this: a NaN or an infinity is no change (decided by the bits, nan_guard.hlsli)
+  float3 factor3 = NgNumberOr3(ao_factor * contact_factor3, 1.0f);
+  if (box_receiver) {
+    if (!contact_on && MaskOn()) {
+      const float2 uv = (float2(pixel) + 0.5f) / size;
+      sun_vis_used = saturate(g_push.shape.x * g_textures[g_push.slots2.w & 0xFFFFu].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x);
+    }
+    // The guest color already includes its cascade. Its remaining sun and the box take the darker visibility once.
+    const float raster_sun = sun_vis_used * (1.0f - saturate(contact_loss));
+    const float3 share_rgb = SunShareRgb(ambient, g_push.extra.x, n_dot_l * sun_vis_used);
+    // Where the road is seen edge-on, the projected underside covers too few depth
+    // samples to apply the full shadowed-light weighting reliably.
+    const float facing = abs(dot(normal, normalize(pc)));
+    const float confidence = smoothstep(kBodySkyFacingStart, kBodySkyFacingFull, facing);
+    // In a raster shadow the sky accounts for more of the light that remains.
+    // Use that light to weight the independent body sky term. BodyLightFactor
+    // combines the direct shadows by taking their lower visibility once.
+    const float merged_sun = min(raster_sun, box.y);
+    const float sky_direct = sun * lerp(raster_sun, merged_sun, kBodyShadowedSkyWeight * raster_sun);
+    const float sky_light = ambient + sky_direct;
+    const float shadowed_share = sky_light > 1e-6f ? ambient / sky_light : 1.0f;
+    const float sky_weight = lerp(lerp(ambient_share, 1.0f, kBodySkyWeight),
+                                  lerp(shadowed_share, 1.0f, kBodySkyWeight), confidence);
+    const float box_sky = lerp(1.0f, max(kBodySkyFloor, box.x), kBodySkyStrength * sky_weight);
+    factor3 = NgNumberOr3(float3(
+        BodyLightFactor(factor3.x, box_sky, share_rgb.x, sun_vis_used, raster_sun, box.y),
+        BodyLightFactor(factor3.y, box_sky, share_rgb.y, sun_vis_used, raster_sun, box.y),
+        BodyLightFactor(factor3.z, box_sky, share_rgb.z, sun_vis_used, raster_sun, box.y)), 1.0f);
+  }
   const float factor = dot(factor3, kLuma);  // its luma: the ceiling's room and the debug views
 
 #if AO_GI

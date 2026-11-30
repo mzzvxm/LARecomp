@@ -86,6 +86,7 @@ enum class Section : uint8_t {
   kEndOfList,
   kDrawPrefetch,
   kAmbientOcclusion,
+  kCarBodyShadow,
   kScreenCapture,
   kReflections,
   kVolumetrics,
@@ -135,6 +136,7 @@ class Scope {
 // On the render thread. FinishFrame runs after the guest present and switches the setting for the
 // next guest frame. Publish one line per complete scene window. An idle present has no boundary.
 void BeginSession();
+void NoteCarBodyDraw();
 void FinishFrame(uint64_t guest_frames);
 void EndSession();
 

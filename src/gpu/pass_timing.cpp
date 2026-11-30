@@ -155,9 +155,15 @@ void PassTiming::Harvest(uint32_t slot) {
     }
   }
   for (size_t i = 0; i + 1 < labels.size(); ++i) {
-    label_ns_[labels[i]] += t[i + 1] - t[i];
+    const uint64_t elapsed = t[i + 1] - t[i];
+    label_ns_[labels[i]] += elapsed;
+    if (names_[labels[i]] == "car body shadows" && car_body_shadow_ns_.size() < 4096) {
+      car_body_shadow_ns_.push_back(elapsed);
+    }
   }
-  frame_ns_ += t[labels.size() - 1] - t[0];
+  const uint64_t elapsed = t[labels.size() - 1] - t[0];
+  frame_ns_ += elapsed;
+  if (frame_samples_ns_.size() < 4096) frame_samples_ns_.push_back(elapsed);
   ++frames_;
 }
 
@@ -320,6 +326,19 @@ std::string PassTiming::TakeSummary() {
   if (discarded_) {
     text += std::format(" | {} frames discarded", discarded_);
   }
+  const auto report_percentiles = [&text](std::string_view label, std::vector<uint64_t>& values) {
+    if (values.empty()) return;
+    const size_t count = values.size();
+    auto p95 = values.begin() + (count * 95 - 1) / 100;
+    std::nth_element(values.begin(), p95, values.end());
+    text += std::format(" | {} p95 {:.3f} ms ({} frames)", label, double(*p95) / 1e6, count);
+    auto p50 = values.begin() + (count * 50 - 1) / 100;
+    std::nth_element(values.begin(), p50, p95);
+    text += std::format(" | {} p50 {:.3f} ms ({} frames)", label, double(*p50) / 1e6, count);
+    values.clear();
+  };
+  report_percentiles("whole GPU frame", frame_samples_ns_);
+  report_percentiles("car body shadows", car_body_shadow_ns_);
   std::fill(label_ns_.begin(), label_ns_.end(), 0);
   frame_ns_ = frames_ = discarded_ = lost_marks_ = 0;
   max_marks_ = 0;

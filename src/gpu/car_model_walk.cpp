@@ -19,6 +19,7 @@
 #include <rex/memory/mapped_ptr.h>
 
 #include "car_dump_rules.h"
+#include "car_body_shadow.h"
 #include "car_mesh_read.h"
 #include "draw_decode.h"
 #include "draw_state.h"
@@ -196,6 +197,129 @@ class GuestReader {
   mutable std::array<uint32_t, kCachePages> tags_{};
   mutable std::array<uint8_t, kCachePages> readable_{};
 };
+
+namespace {
+
+uint32_t ReadObject(const GuestReader& mem, uint32_t address) {
+  uint32_t result = 0;
+  return mem.Word(address, &result) && Plausible(result) ? result : 0;
+}
+
+template <class Visit>
+void VisitVehicleItems(const GuestReader& mem, Visit visit) {
+  const uint32_t renderer = ReadObject(mem, kRendererGlobal);
+  const uint32_t client = renderer ? ReadObject(mem, renderer + kRendererClients + 4u * kVehicleClientSlot) : 0;
+  uint32_t type = client ? ReadObject(mem, client + kClientTypes) : 0;
+  uint32_t instances = 0;
+  for (uint32_t types = 0; type && types < kMaxTypes; ++types, type = ReadObject(mem, type + kTypeNext)) {
+    uint32_t item = ReadObject(mem, type + kTypeInstances);
+    for (; item && instances < kMaxInstances; ++instances, item = ReadObject(mem, item + kInstanceNext)) {
+      visit(item);
+    }
+  }
+}
+
+void AppendBody(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& pose,
+                const car_body_shadow::Vec3& eye, uint32_t decal_ptr, bool owned,
+                std::vector<car_body_shadow::Body>& bodies) {
+  using namespace car_body_shadow;
+  Vec3 origin = {float(pose.m[3][0]), float(pose.m[3][1]), float(pose.m[3][2])};
+  const Vec3 difference = {origin[0] - eye[0], origin[1] - eye[1], origin[2] - eye[2]};
+  if (Dot(difference, difference) > kDistance * kDistance || !bounds || !UsableCarMatrix(pose)) {
+    return;
+  }
+  uint32_t decal_key = 0;
+  if (!mem.Word(decal_ptr, &decal_key) || (decal_key && !Plausible(decal_key))) return;
+  const uint8_t* range = mem.Window(bounds + 16, 32);
+  if (!range) return;
+  Vec3 high, low;
+  LoadFloats(range, 3, high.data());
+  LoadFloats(range + 16, 3, low.data());
+  const float width = high[0] - low[0], length = high[2] - low[2];
+  if (!(width >= 0.35f && width <= 4.5f && length >= 0.9f && length <= 13.0f &&
+        high[1] > 0.35f && high[1] < 5.0f)) {
+    return;
+  }
+  // Vehicle bounds include the tyres and roof. The box fits the lower body
+  // using those dimensions. Fits to traced low coupes and tall SUVs lift the
+  // box on tall vehicles to account for more open sky near their axles.
+  constexpr float kTallBodyStartRatio = 0.74f, kTallBodyRamp = 0.18f;
+  constexpr float kFloorHeightShare = 0.14f, kBeltlineShare = 0.57f;
+  constexpr float kHighFloorStart = 1.60f, kHighFloorFull = 1.95f;
+  constexpr float kTallFloorAllowance = 0.14f, kTallFloorLimitAllowance = 0.22f;
+  constexpr float kHalfWidthShare = 0.46f, kTallHalfWidthAllowance = 0.024f;
+  constexpr float kHalfLengthShare = 0.45f;
+  const float tall_body = std::clamp((high[1] / width - kTallBodyStartRatio) / kTallBodyRamp, 0.0f, 1.0f);
+  const float high_floor = std::clamp((high[1] - kHighFloorStart) / (kHighFloorFull - kHighFloorStart), 0.0f, 1.0f);
+  Box box;
+  const float bottom = std::clamp(high[1] * (kFloorHeightShare + kTallFloorAllowance * high_floor),
+                                  0.11f, 0.31f + kTallFloorLimitAllowance * high_floor);
+  const float top = high[1] * kBeltlineShare;
+  const Vec3 center = {(low[0] + high[0]) * 0.5f, (bottom + top) * 0.5f, (low[2] + high[2]) * 0.5f};
+  box.center = origin;
+  box.half = {width * (kHalfWidthShare + kTallHalfWidthAllowance * tall_body), (top - bottom) * 0.5f,
+              length * kHalfLengthShare};
+  for (int r = 0; r < 3; ++r) {
+    Vec3 axis = {float(pose.m[r][0]), float(pose.m[r][1]), float(pose.m[r][2])};
+    const float size = std::sqrt(Dot(axis, axis));
+    for (int c = 0; c < 3; ++c) {
+      box.axis[r][c] = axis[c] / size;
+      box.center[c] += box.axis[r][c] * center[r];
+    }
+  }
+  bodies.push_back({box, decal_key, owned});
+}
+
+}  // namespace
+
+void ReadBodyShadows(const car_body_shadow::Settings& settings, const car_body_shadow::Vec3& eye,
+                     std::vector<car_body_shadow::Body>& bodies) {
+  GuestReader mem;
+  if (!mem.valid()) return;
+  const uint32_t player = ReadObject(mem, car_mesh::kPlayerVehicleGlobal);
+  const auto racer = [&](uint32_t vehicle, bool is_player) {
+    uint32_t vtable = 0, flags = 0;
+    if (!vehicle || !mem.Word(vehicle, &vtable) || vtable != kVehicleVtable ||
+        (!is_player && (!mem.Byte(vehicle + kVehicleGhost, &flags) || flags != 0))) {
+      return;
+    }
+    const uint32_t entity = ReadObject(mem, vehicle + kVehicleEntity);
+    temporal::Mat4 pose;
+    if (!entity || !ReadMatrix(mem, entity + kEntityRenderMatrix, &pose)) return;
+    // The same collision bounds the game's car draw looks up through its entity physics object.
+    const uint32_t physics = ReadObject(mem, entity + 8);
+    const uint32_t shape = physics ? ReadObject(mem, physics + 4) : 0;
+    const uint32_t type = shape ? ReadObject(mem, shape + 28) : 0;
+    const uint32_t entry = type ? ReadObject(mem, type + 4) : 0;
+    const uint32_t bounds = entry ? ReadObject(mem, entry + 12) : 0;
+    // The body quad stored on the racer is the one queued by its vehicle draw.
+    AppendBody(mem, bounds, pose, eye, vehicle + 560, is_player ? settings.player : settings.other, bodies);
+  };
+  racer(player, true);
+  if (!settings.other) return;
+  VisitVehicleItems(mem, [&](uint32_t vehicle) {
+    if (vehicle != player) racer(vehicle, false);
+  });
+  AmbientScan scan;
+  for (const uint32_t item : ListAmbientItems(mem, &scan)) {
+    double position[3];
+    if (!ReadAmbientPosition(mem, item, position)) continue;
+    const car_body_shadow::Vec3 delta = {float(position[0]) - eye[0], float(position[1]) - eye[1], float(position[2]) - eye[2]};
+    constexpr float scan_distance = car_body_shadow::kDistance + 4.0f;
+    if (car_body_shadow::Dot(delta, delta) > scan_distance * scan_distance) continue;
+    const AmbientItem car = ReadAmbientItem(mem, item);
+    if (!car.Eligible() || !Plausible(car.blocks)) continue;
+    const TrafficPoseData traffic_pose = ReadTrafficPose(mem, car, 0);
+    const temporal::Mat4& pose = traffic_pose.car_render_ok ? traffic_pose.car_render : car.matrix;
+    // The parked and moving traffic draw obtains the min and max from its shared model.
+    const uint32_t model_set = ReadObject(mem, car.blocks + 28);
+    const uint32_t model = model_set ? ReadObject(mem, model_set + 20) : 0;
+    const uint32_t drawable = model ? ReadObject(mem, model + 36) : 0;
+    const uint32_t bounds = drawable ? ReadObject(mem, drawable + 100) : 0;
+    // The ambient item supplies its blocks table when it queues the body quad.
+    AppendBody(mem, bounds, pose, eye, car.blocks + 228, true, bodies);
+  }
+}
 
 namespace {
 

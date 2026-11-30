@@ -101,7 +101,7 @@ bool Before(Step a, Step b) { return PosOf(a) < PosOf(b); }
 void CheckTableItself() {
   const auto problems = Problems(Copy(), true);
   Check(problems.empty(), "the shipped table is consistent: " + Join(problems));
-  Check(Rows().size() == 59 && Rows().back().step == Step::kPresentRig, "59 steps, the present's rig last");
+  Check(Rows().size() == 60 && Rows().back().step == Step::kPresentRig, "60 steps, the present's rig last");
   Check(fo::RowOf(Step::kRtAoTrace).makes == fo::data::kRtAoSignal &&
         fo::RowOf(Step::kRtAoFilter).reads == fo::data::kRtAoSignal &&
         fo::RowOf(Step::kRtAoCompose).reads == (fo::data::kAoDepth | fo::data::kRtAoSignal) &&
@@ -129,14 +129,14 @@ void CheckTableItself() {
     // The anchor's steps are the temporal system's, in temporal.cpp, and held by the source checks alone
     if (r.phase == Phase::kAnchor) Check(std::strcmp(r.file, "temporal.cpp") == 0 && r.kind == Kind::kScanned, std::string(r.name) + ": an anchor step stands in temporal.cpp and is a scanned one");
   }
-  Check(phase_count[size_t(Phase::kBegin)] == 10 && phase_count[size_t(Phase::kDraws)] == 3 && phase_count[size_t(Phase::kTrigger)] == 35 && phase_count[size_t(Phase::kEndOfScene)] == 3 &&
+  Check(phase_count[size_t(Phase::kBegin)] == 10 && phase_count[size_t(Phase::kDraws)] == 3 && phase_count[size_t(Phase::kTrigger)] == 36 && phase_count[size_t(Phase::kEndOfScene)] == 3 &&
             phase_count[size_t(Phase::kAnchor)] == 4 && phase_count[size_t(Phase::kPresent)] == 4,
-        "35 steps at the depth copy, three at the colour copy and four at the anchor");
-  Check(noted == 22 && inner == 12 && scanned == 25, "22 noted calls, 12 inner steps and 25 held by the source checks alone");
+        "36 steps at the depth copy, three at the colour copy and four at the anchor");
+  Check(noted == 22 && inner == 13 && scanned == 25, "22 noted calls, 12 steps inside the AO's frame and 1 inside the light pass, 25 held by the source checks alone");
   Check(fo::data::kRtAoSignal == (1u << 31) && std::string(fo::data::NameOf(fo::data::kRtAoSignal)) == "RTAO signal",
-        "the RTAO signal owns the last data bit");
+        "the RTAO signal retains its data bit");
   // every data bit is made (the AO term by two steps: the visibility and the RTAO compose write the same term slot), nothing else by more than one
-  for (uint32_t bit = 1; bit != 0; bit <<= 1) {
+  for (uint64_t bit = 1; bit <= fo::data::kAll; bit <<= 1) {
     int makers = 0;
     for (const Row& r : Rows()) makers += (r.makes & bit) != 0;
     const int expected = bit == fo::data::kAoTerm ? 2 : 1;
@@ -144,6 +144,10 @@ void CheckTableItself() {
                                    " makers, has " + std::to_string(makers));
     Check(std::strcmp(fo::data::NameOf(bit), "?") != 0, "every data bit has a name");
   }
+  Check(fo::RowOf(Step::kCarBodyShadows).makes == fo::data::kBodyVisibility &&
+        (fo::RowOf(Step::kContact).soft_reads & fo::data::kBodyVisibility) != 0 &&
+        (fo::RowOf(Step::kAoApply).soft_reads & fo::data::kBodyVisibility) != 0,
+        "the body visibility reaches contact and apply");
   // the screen products of the table are the frozen interface's
   Check(fo::kScreenData == sc::kAllProducts, "the screen data bits are screen_frame.h's seven products");
   Check(fo::RowOf(Step::kScreenPublish).makes == (fo::data::kLinDepth | fo::data::kLinDepthFull | fo::data::kNormal | fo::data::kColourPre | fo::data::kHizMin), "the AO's publish makes lin_depth, its full size, normal, colour_pre and the Hi-Z");
@@ -157,7 +161,7 @@ void CheckPinnedOrder() {
                           Step::kVolume, Step::kAtmosphereMid, Step::kCarRtCheck, Step::kColourPost, Step::kSsr, Step::kCarHistory, Step::kGBufferView, Step::kScreenView};
   for (size_t i = 1; i < std::size(trigger); ++i) Check(Before(trigger[i - 1], trigger[i]), std::string("at the trigger '") + fo::RowOf(trigger[i - 1]).name + "' comes before '" + fo::RowOf(trigger[i]).name + "'");
   // inside the AO's frame
-  const Step ao[] = {Step::kAo, Step::kAoDepth, Step::kAoNormals, Step::kColourPre, Step::kCarRtAo, Step::kRtAoTrace, Step::kRtAoFilter, Step::kAoVisibility, Step::kRtAoCompose, Step::kContact, Step::kAoApply, Step::kScreenPublish};
+  const Step ao[] = {Step::kAo, Step::kAoDepth, Step::kAoNormals, Step::kColourPre, Step::kCarRtAo, Step::kRtAoTrace, Step::kRtAoFilter, Step::kAoVisibility, Step::kRtAoCompose, Step::kCarBodyShadows, Step::kContact, Step::kAoApply, Step::kScreenPublish};
   for (size_t i = 1; i < std::size(ao); ++i) Check(Before(ao[i - 1], ao[i]), std::string("in the AO's frame '") + fo::RowOf(ao[i - 1]).name + "' comes before '" + fo::RowOf(ao[i]).name + "'");
   for (size_t i = 1; i < std::size(ao); ++i) {
     Check(fo::RowOf(ao[i]).kind == Kind::kInner && fo::RowOf(ao[i]).umbrella == Step::kAo, std::string(fo::RowOf(ao[i]).name) + " is inside the AO's call");
@@ -249,7 +253,7 @@ void CheckPinnedOrder() {
             (fo::RowOf(Step::kCarHistory).makes & fo::data::kRrHitCar) != 0,
         "RR-4: the reflections' hit distance image is made at the trigger by the effect (a soft read of the guide pass at the anchor: only the frames the effect ran raw have it)");
   Check(fo::RowOf(Step::kGiApply).makes == fo::data::kRrHitGi && Before(Step::kGiApply, Step::kRrGuides) && fo::data::kRrHitGi == (1u << 27) && fo::data::kLightsBefore == (1u << 28) && fo::data::kLightHistory == (1u << 29) &&
-            fo::data::kMirrorView == (1u << 30) && fo::data::kRtAoSignal == (1u << 31) && fo::data::kAll == 0xFFFFFFFFu &&
+            fo::data::kMirrorView == (1u << 30) && fo::data::kRtAoSignal == (1u << 31) &&
             std::strcmp(fo::data::NameOf(fo::data::kRrHitGi), "RR hit distance (bounce light)") == 0,
         "CITY-RT G6: the bounce light's per-pixel pass's hit distance image is made by the field's apply at the trigger (a soft read of the guide pass at the anchor: only the frames the pass ran raw have it)");
   Check(fo::RowOf(Step::kRrGuides).reads == fo::data::kPlanes && fo::RowOf(Step::kRrGuides).makes == fo::data::kRrGuides && fo::RowOf(Step::kRrGuidesView).reads == fo::data::kRrGuides &&
@@ -343,7 +347,7 @@ void CheckMoves() {
   for (size_t i = 0; i < N; ++i) {
     const Row& row = Rows()[i];
     size_t earliest = i;
-    const uint32_t reads = row.reads | row.soft_reads;
+    const uint64_t reads = row.reads | row.soft_reads;
     for (size_t j = 0; j < i; ++j) {
       if ((Rows()[j].makes & reads) != 0) earliest = std::min(earliest, j);
     }
@@ -436,12 +440,12 @@ std::vector<Step> NotedSteps() {
 
 struct Expected {
   Step step;
-  uint32_t bits;
+  uint64_t bits;
 };
 // The independent model of the hard reads a subset leaves unmade (a plain loop over the table, written without the recorder's code).
 std::vector<Expected> ModelReads(const std::set<Step>& ran) {
   std::vector<Expected> out;
-  uint32_t there = 0;
+  uint64_t there = 0;
   for (const Row& r : Rows()) {
     if (r.kind == Kind::kScanned) there |= r.makes;
   }
@@ -640,7 +644,7 @@ std::string StepEnumName(Step step) {
   // the enumerator as scene.cpp writes it: frame_order::Step::kX, found by the table's own name list
   static const char* const kNames[] = {"kBeginLocalLights", "kBeginSsr", "kBeginGiField", "kBeginGiApply", "kBeginTemporal", "kBeginCarRefl", "kBeginScreen", "kBeginAo", "kBeginGBuffer", "kBeginLights", "kDrawSidecar", "kDrawHeadlight", "kDrawMirrorView",
                                        "kGBufferPublish", "kCarSunMap", "kCarStructures", "kShadowReplay", "kLightMaps", "kGiField", "kAo", "kAoDepth", "kAoNormals", "kColourPre", "kCarRtAo",
-                                       "kRtAoTrace", "kRtAoFilter", "kAoVisibility", "kRtAoCompose", "kContact", "kAoApply", "kScreenPublish", "kGiApply", "kVirtualBounce", "kLightIrradiance", "kLightComposite", "kLightsBefore", "kLocalLights", "kRtLights", "kLightsAfter", "kShafts", "kVolume", "kAtmosphereMid", "kCarRtCheck", "kColourPost", "kSsr", "kCarHistory",
+                                       "kRtAoTrace", "kRtAoFilter", "kAoVisibility", "kRtAoCompose", "kCarBodyShadows", "kContact", "kAoApply", "kScreenPublish", "kGiApply", "kVirtualBounce", "kLightIrradiance", "kLightComposite", "kLightsBefore", "kLocalLights", "kRtLights", "kLightsAfter", "kShafts", "kVolume", "kAtmosphereMid", "kCarRtCheck", "kColourPost", "kSsr", "kCarHistory",
                                        "kGBufferView", "kScreenView", "kAtmosphereComposite", "kMirrorStamp", "kMirrorGlass", "kRrGuides", "kUpscale", "kRrGuidesView", "kAnchorHalfScene", "kPresentWorld", "kPresentScreen", "kPresentLights", "kPresentRig"};
   static_assert(std::size(kNames) == N, "one name for each step");
   return kNames[size_t(step)];
@@ -823,16 +827,20 @@ void CheckSources(const std::string& gpu) {
   for (const Row& r : Rows()) {
     if (r.more_labels[0] == nullptr && r.closing_label[0] == '\0') continue;
     const std::string& text = text_of(r.label_file);
-    size_t last = At(text, std::string("Mark(list, \"") + r.label + "\")");
+    const auto mark = [&](const char* label, size_t after = 0) {
+      const std::string suffix = std::string(", \"") + label + "\")";
+      return std::min(text.find("Mark(list" + suffix, after), text.find("Mark(&list" + suffix, after));
+    };
+    size_t last = mark(r.label);
     Check(last != std::string::npos, std::string(r.name) + ": the first label '" + r.label + "' is a Mark in " + r.label_file);
     for (const char* more : r.more_labels) {
       if (more == nullptr) continue;
-      const size_t at = text.find(std::string("Mark(list, \"") + more + "\")", last == std::string::npos ? 0 : last + 1);
+      const size_t at = mark(more, last == std::string::npos ? 0 : last + 1);
       Check(at != std::string::npos && at > last, std::string(r.name) + ": the mark '" + more + "' is in " + r.label_file + " after the one before it");
       last = at == std::string::npos ? last : at;
     }
     if (r.closing_label[0] != '\0') {
-      const size_t at = At(text, std::string("Mark(list, \"") + r.closing_label + "\")");
+      const size_t at = mark(r.closing_label);
       Check(at != std::string::npos && at > last, std::string(r.name) + ": the closing mark '" + r.closing_label + "' is in " + r.label_file + " after the pass's own marks");
       Check(Count(text, std::string("\"") + r.closing_label + "\"") == 1, std::string(r.name) + ": the closing mark '" + r.closing_label + "' is written once");
       bool also_own = std::strcmp(r.closing_label, r.label) == 0;
@@ -924,7 +932,7 @@ int main(int argc, char** argv) {
       const Row& r = Rows()[i];
       std::string makes;
       std::string reads;
-      for (uint32_t bit = 1; bit != 0; bit <<= 1) {
+      for (uint64_t bit = 1; bit <= fo::data::kAll; bit <<= 1) {
         if ((r.makes & bit) != 0) makes += std::string(makes.empty() ? "" : ", ") + fo::data::NameOf(bit);
         if (((r.reads | r.soft_reads) & bit) != 0) reads += std::string(reads.empty() ? "" : ", ") + fo::data::NameOf(bit) + ((r.reads & bit) ? "" : "?");
       }

@@ -111,9 +111,9 @@ inline constexpr uint32_t kLightsBefore = 1u << 28;  // screen-space bounce ligh
 inline constexpr uint32_t kLightHistory = 1u << 29;  // screen-space bounce light: the pair (the colour before and after the light pass) a frame leaves for the NEXT frame's colour chain: their difference is the light the pass added, reprojected into that frame
 inline constexpr uint32_t kMirrorView = 1u << 30;    // the rear view mirror's picture (mirror_view.h): the phase's draws drawn into the view's image, the colour averaged into the picture the HUD stamp reads
 inline constexpr uint32_t kRtAoSignal = 1u << 31;  // the trace's open share and guides, read by the filter and compose
-inline constexpr uint32_t kAll = 0xFFFFFFFFu;
-// The next consumer of the table widens the data bits and Row::reads/makes to uint64_t.
-constexpr const char* NameOf(uint32_t bit) {
+inline constexpr uint64_t kBodyVisibility = 1ull << 32;
+inline constexpr uint64_t kAll = (kBodyVisibility << 1) - 1;
+constexpr const char* NameOf(uint64_t bit) {
   switch (bit) {
     case kLinDepth: return "lin_depth";
     case kLinDepthFull: return "lin_depth_full";
@@ -147,6 +147,7 @@ constexpr const char* NameOf(uint32_t bit) {
     case kLightHistory: return "lights history";
     case kMirrorView: return "mirror view";
     case kRtAoSignal: return "RTAO signal";
+    case kBodyVisibility: return "car body sky and sun visibility";
     default: break;
   }
   return "?";
@@ -214,6 +215,7 @@ enum class Step : uint8_t {
   kRtAoFilter,
   kAoVisibility,
   kRtAoCompose,
+  kCarBodyShadows,
   kContact,
   kAoApply,
   kScreenPublish,
@@ -276,10 +278,10 @@ struct Row {
   const char* label = "";            // the PassTiming label of the pass (its GPU time runs to the next mark)
   std::array<const char*, 4> more_labels{};  // the pass's other marks, in the order it writes them (a pass of several draws: the SSR's trace, temporal and apply); the pass's own time is the sum
   const char* closing_label = "";    // the mark written after the pass so that the time of what is recorded next is not the pass's ("after local lights"): not part of its own time
-  uint32_t reads = 0;                // data:: bits that must exist when it runs (made by an earlier step that ran, or by the frame's start)
-  uint32_t soft_reads = 0;           // data:: bits it reads where they are there: they must come from an earlier step
-  uint32_t reads_previous = 0;       // data:: bits of the LAST frame it reads (no order inside the frame)
-  uint32_t makes = 0;                // data:: bits it produces
+  uint64_t reads = 0;                // data:: bits that must exist when it runs (made by an earlier step that ran, or by the frame's start)
+  uint64_t soft_reads = 0;           // data:: bits it reads where they are there: they must come from an earlier step
+  uint64_t reads_previous = 0;       // data:: bits of the LAST frame it reads (no order inside the frame)
+  uint64_t makes = 0;                // data:: bits it produces
   uint32_t wants_planes = 0;         // the G-buffer planes it asks for while it is on (gbuffer::PlaneBit)
   uint32_t wants_screen = 0;         // the screen products it asks for while it is on (data:: screen bits)
   bool wants_lights = false;         // it asks the light manager for the frame
@@ -397,12 +399,16 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
        .call = "rtao_slot = rtao_->RecordCompose(list, rtao_compose_in)", .label_file = "rtao.cpp", .label = "rtao compose", .reads = data::kAoDepth | data::kRtAoSignal,
        .soft_reads = data::kAoTerm | data::kAoNormal, .makes = data::kAoTerm,
        .deps = {{{Step::kAoVisibility, "the screen-space term (where it ran: fallback, cabin, bounce light) is whole before the compose takes it where RTAO has no answer"}}}},
+    {.step = Step::kCarBodyShadows, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "car body sky and sun visibility", .file = "ao.cpp",
+     .call = "body_shadow_slot = body_shadow_.Record(", .label_file = "car_body_shadow.cpp", .label = "car body shadows", .closing_label = "after car body shadows",
+     .soft_reads = data::kPlanes | data::kRtOcclusion, .makes = data::kBodyVisibility,
+     .note = "The contact march leaves the under-vehicle heuristic out where the body visibility covers the road. The apply combines the box and raster sun."},
     {.step = Step::kContact, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "contact shadows' march", .file = "ao.cpp",
-     .call = "contact_slot = RecordContact(list, plan, base, contact_mask);", .label_file = "ao.cpp", .label = "ao contact", .reads = data::kAoDepth,
-     .soft_reads = data::kAoNormal | data::kCarSunMap | data::kRtOcclusion, .makes = data::kContactTerm},
+     .call = "contact_slot = RecordContact(list, plan, base, contact_mask, body_shadow_slot);", .label_file = "ao.cpp", .label = "ao contact", .reads = data::kAoDepth,
+     .soft_reads = data::kAoNormal | data::kCarSunMap | data::kRtOcclusion | data::kBodyVisibility, .makes = data::kContactTerm},
     {.step = Step::kAoApply, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "apply onto the main colour (multiplies)", .file = "ao.cpp",
      .call = "applied = RecordApply(list, summary, plan, push);", .label_file = "ao.cpp", .label = "ao apply", .reads = data::kAoDepth,
-     .soft_reads = data::kAoTerm | data::kContactTerm | data::kAoNormal | data::kCarSunMap,
+     .soft_reads = data::kAoTerm | data::kContactTerm | data::kAoNormal | data::kCarSunMap | data::kBodyVisibility,
        .deps = {{{Step::kColourPre, "the bounce light's colour is captured BEFORE the apply multiplies the occlusion into it"},
                  {Step::kRtAoCompose, "the apply reads the term the compose wrote"}}},
      .note = "Quarter-size bounce is traced, accumulated and filtered after the optional RTAO compose, and is read separately by the apply"},
@@ -615,8 +621,8 @@ inline size_t PositionIn(const Row* rows, size_t n, Step step) {
 }
 
 // What a frame always has before the first trigger step: the data the rows outside the noted calls make (the frame's start, the draws, the present of the last frame).
-constexpr uint32_t AlwaysThere(const Row* rows, size_t n) {
-  uint32_t bits = 0;
+constexpr uint64_t AlwaysThere(const Row* rows, size_t n) {
+  uint64_t bits = 0;
   for (size_t i = 0; i < n; ++i) {
     if (rows[i].kind == Kind::kScanned) bits |= rows[i].makes;
   }
@@ -647,8 +653,8 @@ inline std::vector<std::string> Validate(const Row* rows, size_t n, bool identit
       say(i, "only an inner row has an umbrella");
     }
     // the data: every read has a maker earlier in the table (or is the frame's own: the rows outside the noted calls make it), previous-frame reads need a maker somewhere
-    const uint32_t reads = row.reads | row.soft_reads;
-    for (uint32_t bit = 1; bit != 0 && bit <= data::kAll; bit <<= 1) {
+    const uint64_t reads = row.reads | row.soft_reads;
+    for (uint64_t bit = 1; bit <= data::kAll; bit <<= 1) {
       if ((reads & bit) != 0) {
         bool earlier = false;
         for (size_t j = 0; j < i; ++j) earlier = earlier || (rows[j].makes & bit) != 0;
@@ -677,7 +683,7 @@ inline std::vector<std::string> Validate(const Row* rows, size_t n, bool identit
     }
   }
   // every want is made by somebody: the planes by the publish, the screen products by a step that makes them
-  uint32_t made = 0;
+  uint64_t made = 0;
   for (size_t i = 0; i < n; ++i) made |= rows[i].makes;
   bool planes_made = false;
   for (size_t i = 0; i < n; ++i) planes_made = planes_made || (rows[i].makes & data::kPlanes) != 0;
@@ -714,7 +720,7 @@ inline uint32_t WantLag(Step declarer, uint32_t kind) { return WantLag(kRows.dat
 }  // namespace rules
 
 // What a frame always has before its first noted step: the data the table's frame-start, draw and present rows make.
-inline constexpr uint32_t kAlwaysThere = rules::AlwaysThere(kRows.data(), kRows.size());
+inline constexpr uint64_t kAlwaysThere = rules::AlwaysThere(kRows.data(), kRows.size());
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // the run-time record: Scene notes each noted step that ran; the frame's notes are checked at the present
@@ -732,7 +738,7 @@ class Recorder {
     Problem problem = Problem::kNotNoted;
     Step step = Step::kNone;
     Step other = Step::kNone;  // kOutOfOrder: the later step already noted
-    uint32_t bits = 0;         // kReadMissing: the data
+    uint64_t bits = 0;         // kReadMissing: the data
   };
   struct Report {
     std::string census;    // the first frame of each set of steps that ran: "frame N: a > b > c" (empty otherwise)
@@ -764,12 +770,12 @@ class Recorder {
       assert(!assert_on_inversion_ && "frame_order: a pass ran before one the table says it must follow (see frame_order.h)");
     }
     // the hard reads of the step and of the steps inside its call, in order, against what is there
-    uint32_t there = made_;
+    uint64_t there = made_;
     const size_t first = size_t(step);
     for (size_t i = first; i < kStepCount; ++i) {
       const Row& row = kRows[i];
       if (i != first && !(row.kind == Kind::kInner && row.umbrella == step)) break;
-      const uint32_t missing = row.reads & ~there;
+      const uint64_t missing = row.reads & ~there;
       if (missing != 0) Find({Problem::kReadMissing, row.step, Step::kNone, missing});
       there |= row.makes;
     }
@@ -793,9 +799,9 @@ class Recorder {
     report.any_findings = finding_count_ != 0;
     for (size_t i = 0; i < finding_count_; ++i) {
       const Finding& f = findings_[i];
-      const uint32_t key = uint32_t(f.problem) | (uint32_t(f.step) << 4) | (uint32_t(f.other) << 12) | (f.bits << 20);
+      const uint64_t key = uint64_t(f.problem) | (uint64_t(f.step) << 4) | (uint64_t(f.other) << 12) | (f.bits << 20);
       bool reported = false;
-      for (uint32_t k : reported_) reported = reported || k == key;
+      for (uint64_t k : reported_) reported = reported || k == key;
       if (reported || reported_.size() >= kMaxReported) continue;
       reported_.push_back(key);
       if (!report.problems.empty()) report.problems += "; ";
@@ -831,7 +837,7 @@ class Recorder {
       case Problem::kOutOfOrder: return "'" + step + "' ran after '" + (size_t(f.other) < kStepCount ? RowOf(f.other).name : "?") + "', which the table puts after it";
       case Problem::kReadMissing: {
         std::string bits;
-        for (uint32_t bit = 1; bit != 0 && bit <= data::kAll; bit <<= 1) {
+        for (uint64_t bit = 1; bit <= data::kAll; bit <<= 1) {
           if ((f.bits & bit) != 0) bits += std::string(bits.empty() ? "" : ", ") + data::NameOf(bit);
         }
         return "'" + step + "' ran without " + bits + ", which no earlier step of the frame made";
@@ -857,13 +863,13 @@ class Recorder {
   bool assert_on_inversion_ = true;
   uint64_t ran_ = 0;
   Step last_ = Step::kNone;
-  uint32_t made_ = 0;
+  uint64_t made_ = 0;
   bool repeated_ = false;
   std::vector<Step> order_;
   std::array<Finding, kMaxFindings> findings_{};
   size_t finding_count_ = 0;
   std::vector<uint64_t> sets_;
-  std::vector<uint32_t> reported_;
+  std::vector<uint64_t> reported_;
   uint64_t frames_ = 0;
   uint64_t frames_with_findings_ = 0;
 };
