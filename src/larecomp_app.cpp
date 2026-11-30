@@ -48,7 +48,6 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "cpu_level.h"
 #include "crash_handler.h"
 #include "close_watchdog.h"
-#include "crash_options.h"
 #include "discord_rpc/discord_rpc.h"
 #include "exit_fast.h"
 #include "game_marker.h"
@@ -1479,12 +1478,11 @@ rex::platform::CrashReporterOptions LarecompApp::GetCrashOptions() {
   // CHECK (L3/L4): LARecomp's own crash handler (crash_handler.cpp: minidump, log of the last hook, Linux signal handlers)
   // and the SDK's reporter both want the process-wide filter; the SDK's is installed first, then InstallCrashLoggerAfterRuntime.
   rex::platform::CrashReporterOptions options = TitleApp::GetCrashOptions();
-  // The test harness's switch (crash_options.h): no "crashed" box, the process ends right after the report. Players never set it.
-  if (larecomp::crash::NoDialogFromEnvironment()) {
+  if (CrashDialogSuppressed()) {
     options.show_dialog = false;
     // Words for the start line: no "crash", "fail" or "error" (in any case), not even in a tag. The test checkers scan the log for those
     // words, case-insensitively, and read any line that holds one as a crash, so every run of a main-based build was marked INVALID.
-    LARECOMP_APP_INFO("[reports] the message box is off for this run (test switch): a report goes to the log and the game ends at once");
+    LARECOMP_APP_INFO("[reports] the message box is off for this run");
   }
   return options;
 }
