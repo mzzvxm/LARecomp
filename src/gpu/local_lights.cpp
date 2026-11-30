@@ -486,8 +486,11 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   const bool manager_on = manager_ != nullptr && manager_->active();
   const larecomp::gpu::LightFrame& frame = manager_on ? manager_->Frame() : EmptyFrame();
   candidates_.Clear();
+  const float tan_x = sf.camera.tan_half_fov[0];
+  const float tan_y = sf.camera.tan_half_fov[1];
   const auto unseen = [&](const larecomp::gpu::Light& l) {
-    return ll::ScissorOfLight(l, rows, sf.camera.tan_half_fov[0], sf.camera.tan_half_fov[1], gb.width, gb.height).Empty();
+    const auto rect = ll::ScissorOfLight(l, rows, tan_x, tan_y, gb.width, gb.height);
+    return ll::ClipCarLampScissor(l, rows, tan_x, tan_y, gb.width, gb.height, rect).Empty();
   };
   if ((sources_ & ll::kSourceNeon) != 0) {
     // The cars the hook saw in the last 100 ms, the nearest lit ones as whole tubes (the game's colour: pulse, fade and the 30 Hz hold are in it). A car whose tube is out of the picture (behind
@@ -566,7 +569,9 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   std::array<ll::PixelRect, ll::kMaxPassLights> rects;
   uint32_t visible = 0;
   for (uint32_t i = 0; i < selection.count; ++i) {
-    rects[i] = scissor_of_light(selection.lights[i], rows, sf.camera.tan_half_fov[0], sf.camera.tan_half_fov[1], gb.width, gb.height);
+    const auto& light = selection.lights[i];
+    const auto rect = scissor_of_light(light, rows, tan_x, tan_y, gb.width, gb.height);
+    rects[i] = ll::ClipCarLampScissor(light, rows, tan_x, tan_y, gb.width, gb.height, rect);
     visible += rects[i].Empty() ? 0u : 1u;
   }
   if (visible == 0) {
