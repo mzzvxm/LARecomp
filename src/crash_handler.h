@@ -3,6 +3,8 @@
 #include <filesystem>
 
 void InstallCrashLogger();
+void ConfigureWindowlessCrashPolicy(bool windowless);
+bool CrashDialogSuppressed();
 
 // Logs "Process exiting normally (exit/return from main)" and flushes the log, once. The C runtime's atexit calls it for a return from main; the
 // fast exit (exit_fast.h) calls it itself, because it ends the process before any atexit handler runs. Registered by InstallCrashLogger.

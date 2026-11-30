@@ -3,8 +3,10 @@
 // The handler's side (the box not shown, the process ended with kNoDialogExitCode) needs a crashing process: the test harness
 // runs it (the harness's own selftest), and a deliberate crash of a build with the variable set shows it.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <string_view>
 
 #include "crash_options.h"
@@ -67,6 +69,23 @@ void TestEnvironment() {
     CHECK(!NoDialogFromEnvironment());
 }
 
+void TestWindowlessActions() {
+    const auto windowless = [](std::initializer_list<std::string_view> options) {
+        return HasWindowlessAction([&](std::string_view name) {
+            return std::find(options.begin(), options.end(), name) != options.end();
+        });
+    };
+    for (const std::string_view action : {
+             "describe", "dump_settings_ui", "probe_machine", "build_shader_packs",
+             "precache_pipelines", "build_city_pack", "build_city_hit", "check_city_hit",
+         }) {
+        CHECK(windowless({action}));
+    }
+    CHECK(windowless({"config_file", "build_shader_packs", "precache_pipelines"}));
+    CHECK(!windowless({}));
+    CHECK(!windowless({"fullscreen", "check_city_hit_deep", "Probe_Machine", "build_city_pack_extra"}));
+}
+
 void TestConstants() {
     CHECK(std::string_view(kNoDialogEnv) == "LARECOMP_NO_CRASH_DIALOG");
     CHECK(kNoDialogExitCode == 0xC4A50001u);
@@ -78,6 +97,7 @@ void TestConstants() {
 int main() {
     TestValues();
     TestEnvironment();
+    TestWindowlessActions();
     TestConstants();
     std::printf("crash_options: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
