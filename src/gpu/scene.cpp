@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the replay of the guest's frames. See scene.h.
 
 #include "scene.h"
+#include "car_body_decal_link.h"
 
 #include <algorithm>
 #include <bit>
@@ -1469,6 +1470,23 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
       ++window_.no_effect[size_t(no_effect_reason)];
     } else if (skip != Skip::kCount) {
       CountSkip(skip, r, detail);
+    } else if (r.vs_identity == car_body_shadow::kDecalVs && r.ps_identity == car_body_shadow::kDecalPs &&
+               ao_ && ao_->ChecksCarBodyDecals() &&
+               !(mirror_view_ && mirror_view_->redirecting()) && d.key.color_count == 1 &&
+               !d.state.depth_control.z_write_enable &&
+               (!d.state.depth_control.stencil_enable || !StencilWrites(d.state)) &&
+               [&] {
+                 const EdramKey color = ColorEdramKey(d.state, 0);
+                 const EdramKey depth = DepthKey(d);
+                 const auto blend = UnpackBlend(d.key.blend[0]);
+                 constexpr uint8_t rgb = uint8_t(plume::RenderColorWriteEnable::RED) |
+                                         uint8_t(plume::RenderColorWriteEnable::GREEN) |
+                                         uint8_t(plume::RenderColorWriteEnable::BLUE);
+                 return temporal::MatchMainView(&color, &depth) && blend.blendEnabled &&
+                        blend.renderTargetWriteMask == rgb && blend.blendOp == plume::RenderBlendOperation::ADD &&
+                        blend.srcBlend == plume::RenderBlend::SRC_ALPHA && blend.dstBlend == plume::RenderBlend::INV_SRC_ALPHA;
+               }() && ao_->SkipCarBodyDecal(r.body_decal_key)) {
+      ++window_.no_effect[size_t(NoEffect::kCulled)];
     } else if (vol_ && vol_->SkipsLightCones() &&
                UpscalerMasks::KindOf(r.vs_identity, r.ps_identity) == UpscalerMasks::Kind::kLightVolume) {
       // The game's cone mesh under a lamp (xrage_spotlightfog): the volumetric light of this frame holds the same lamps, with depth and a medium

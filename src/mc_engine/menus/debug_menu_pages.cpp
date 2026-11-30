@@ -253,6 +253,8 @@ const ItemDef kDebugLightingFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgShadowStableFit", "mcla_gpu_shadow_stable_fit", "SUN CASCADE STABLE FIT: ")),
     NativeOnly(Bool("PM_RxDbgShadowProbe", "mcla_gpu_shadow_filter_early_out", "SUN SHADOW EARLY OUT: ")),
     NativeOnly(Bool("PM_RxDbgTrafficReach", "mcla_gpu_traffic_shadows_reach", "TRAFFIC SHADOW REACH: ")),
+    NativeOnly(Bool("PM_RxDbgSkipCarBodyDecal", "mcla_gpu_skip_car_body_decal", "SKIP CAR BODY DECAL: ")),
+    NativeOnly(Bool("PM_RxDbgGameCarBodyDecal", "mcla_gpu_use_game_car_body_decal", "GAME CAR BODY DECAL: ")),
     NativeOnly(Bool("PM_RxDbgAtmMerge", "mcla_gpu_atmosphere_merge", "MERGE ATMOSPHERE BLENDS: ")),
     NativeOnly(Bool("PM_RxDbgAtmViews", "mcla_gpu_atmosphere_menu_views", "MENU ATMOSPHERE: ")),
     NativeOnly(Bool("PM_RxDbgVolAmortize", "mcla_gpu_vol_amortize", "REUSE VOLUME SAMPLES: ")),

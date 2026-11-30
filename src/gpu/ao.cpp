@@ -125,6 +125,7 @@ constexpr uint32_t kApplyMaskFlag = 1u << 24;
 constexpr uint32_t kApplyContactFullFlag = 1u << 21;
 constexpr uint32_t kApplyHighSlotShift = 16;
 static_assert(kBindlessTextureCount <= (1u << kApplyHighSlotShift), "two bindless slots must fit one 32 bit word");
+static_assert(kBindlessTextureCount <= (1u << 15), "the body visibility slot shares its high bit with the enabled flag");
 static_assert(kBindlessTextureCount <= (1u << ao_gbuffer::kSlotShift), "the normal image's slot rides in the high half of a word whose low half is another slot or a small number");
 // The power the occlusion is raised to on a car's paint rides in the apply's flags, bits 17-20 (ao_paint.h; the denoise's radius is
 // there in the base push and the apply does not read it, so the code replaces it).
@@ -532,10 +533,11 @@ std::string AmbientOcclusion::VariantName(uint32_t variant) {
 
 void AmbientOcclusion::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap,
                                   HostPasses& passes, EdramTargets& edram,
-                                  PassTiming& pass_timing, ResolveCache& resolve) {
+                                  PassTiming& pass_timing, ResolveCache& resolve, UploadRing& upload) {
   resolve_ = &resolve;
   device_ = &device;
   frames_ = &frames;
+  upload_ = &upload;
   heap_ = &heap;
   passes_ = &passes;
   edram_ = &edram;
@@ -674,6 +676,7 @@ void AmbientOcclusion::Shutdown() {
   // The host builder's functions name this object's layout and shaders: stop it first.
   if (passes_) {
     passes_->precache().Stop();
+    body_shadow_.Shutdown(*passes_);
   }
   shadow_fit_depth_.Shutdown();
   if (rtao_) {
@@ -842,6 +845,7 @@ uint32_t AmbientOcclusion::ChainKindsFor(const host_plan::AmbientNeeds& needs) c
 void AmbientOcclusion::ListPrecache(const host_plan::Choice& occlusion,
                                     const host_plan::Choice& contact,
                                     const host_plan::Choice& bounce) {
+  body_shadow_.ListPrecache(*device_, *passes_);
   HostPrecache& precache = passes_->precache();
   const gpu_class::GpuClass cls = gpu_class::Current();
   // What the settings in force at the start use: the occlusion's own groups, what the contact
@@ -1115,6 +1119,7 @@ plume::RenderPipeline* AmbientOcclusion::Pipeline(uint32_t variant) {
 }
 
 void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
+  body_shadow_.BeginFrame();
   shadow_fit_wanted_ = cascade_fit::depth_wanted.load(std::memory_order_acquire);
   if (gbuffer::PauseFxCameraChanged(previous_pause_, pause_fx_, pause_fx)) {
     // AO and screen-space bounce share a history. Contact shadows can also
@@ -1253,7 +1258,10 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     // The G-buffer's normal plane (ao_gbuffer.h): asked for while one of the effects that read it is on, so that the sidecar is made, and its writes paid for, only where they
     // run. The setting is the A/B: off asks for nothing and the passes take the depth's normals, to the bit. Sticky in the G-buffer (it reads the wants at its next frame boundary).
     const bool normals_setting = larecomp::settings::mcla_gpu_ao_gbuffer_normals.Get();
-    gbuffer_->Want(gbuffer::Consumer::kAmbientOcclusion, ao_gbuffer::PlanesWanted(normals_setting, mode_ != Mode::kOff || contact_mode_ != Mode::kOff));
+    uint32_t surface_planes = ao_gbuffer::PlanesWanted(normals_setting, mode_ != Mode::kOff || contact_mode_ != Mode::kOff);
+    // The body pass uses the road class independently of reflections and screen AO.
+    if (body_shadow_.active()) surface_planes |= gbuffer::PlaneBit(gbuffer::kPlaneMaterial);
+    gbuffer_->Want(gbuffer::Consumer::kAmbientOcclusion, surface_planes);
     uint32_t bounce_planes = ao_gbuffer::BouncePlanesWanted(normals_setting, gi_active_);
     if (gi_active_ && pbr_screen::Enabled()) bounce_planes |= gbuffer::PlaneBit(gbuffer::kPlaneMaterial);
     gbuffer_->Want(gbuffer::Consumer::kBounceLight, bounce_planes);
@@ -1734,7 +1742,7 @@ bool AmbientOcclusion::IsLaterTile(const ResolveCache::Summary& summary) const {
 bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary,
                                  plume::RenderCommandList* list, bool upscaler_running) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kAmbientOcclusion);
-  if (contact_mode_ != Mode::kOff || gi_active_) {
+  if (contact_mode_ != Mode::kOff || gi_active_ || body_shadow_.active()) {
     NoteMaskResolve(record);  // the bounce light reads the sun's shadow mask too (the albedo estimate)
     NoteCarSunResolve(record);  // and takes a car's sun from the car sun image, as the contact shadows do
   }
@@ -1820,17 +1828,21 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
   Plan plan;
   plan.mode = mode_;
   plan.occlusion = mode_ != Mode::kOff;
+  // The AO comparison scissor can leave the old decal's footprint outside the
+  // light apply. Keep the guest shadow for that view.
+  plan.body_shadow = body_shadow_.active() && !split::PositionFor(split::kEffectAo) &&
+                     !menu_world::GarageFxRuns(trigger_world_, pause_fx_);
   PlanContact(&plan);
   const bool contact = plan.contact.mode != Mode::kOff;
   plan.probe = census_every_ != 0 && (probes_done_ < 3 || frame_ % census_every_ == 0);
   // The occlusion and the contact shadows are off but a consumer of the shared screen products (screen_shared.h) wants the depth chain: a frame of the depth pass alone, at the traced size.
-  plan.screen = screen_wants_ && !plan.occlusion && !contact;
+  plan.screen = screen_wants_ && !plan.occlusion && !contact && !plan.body_shadow;
   if (!plan.occlusion && !contact) {
-    if (!plan.probe && !plan.screen) {
+    if (!plan.probe && !plan.screen && !plan.body_shadow) {
       return false;
     }
     plan.mode = Mode::kHigh;  // the cheaper size is enough for a statistic (and for the Hi-Z)
-    plan.apply = false;
+    plan.apply = plan.body_shadow;
   }
   plan.upscaler = upscaler_running;
   // per-frame noise filtering: with no temporal upscaler the contact shadows' noise changes every frame and the contact image has a history of its own (ChooseContactHistory), as long as the occlusion's own
@@ -3582,6 +3594,31 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   }
   const bool screen_disabled = plan_rtao && rtao_->view_supported_ && rtao_->screen_ == rtao::Screen::kOff;
   const bool has_ao_term = plan.occlusion && (rtao_slot != kNoSlot || (screen_term && !screen_disabled));
+  uint32_t body_shadow_slot = kNoSlot;
+  if (plan.body_shadow && plan.view == 0u && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
+    float inverse[16];
+    if (TriggerViewInverse(inverse, nullptr)) {
+      temporal::Mat4 camera;
+      for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) camera.m[r][c] = inverse[r * 4 + c];
+      }
+      double sun[3]{};
+      if (have_light && base.extra[0] > 0.0f) SunDirection(sun);
+      uint32_t material = kNoSlot;
+      if (gbuffer_ && summary.source) {
+        const auto& frame = gbuffer_->frame();
+        // The attachment can have padded rows beyond the displayed viewport.
+        if (frame.Has(gbuffer::kPlaneMaterial) && frame.width >= plan.render[0] && frame.height >= plan.render[1] &&
+            frame.host_samples == summary.source->host_samples && frame.sample0 == summary.host_sample) {
+          material = frame.slot[gbuffer::kPlaneMaterial];
+        }
+      }
+      body_shadow_slot = body_shadow_.Record(*device_, *passes_, *upload_, *pass_timing_, *list, frames_->slot(),
+          base, camera, {float(sun[0]), float(sun[1]), float(sun[2])}, summary.stencil_slot, material,
+          rt.recorded && rt.contact ? rt.slot : kNoSlot, rtao_slot != kNoSlot ? rtao_->plan_.range : 0.0f,
+          plan.render[0], plan.render[1], ms);
+    }
+  }
   // The contact shadows: their march and its filter, into the two scratch images the occlusion has
   // finished with.
   uint32_t contact_slot = kNoSlot;
@@ -3590,7 +3627,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // The game's sun shadow mask is found first: with mcla_gpu_contact_shadows_fast the march leaves out the pixels
     // under it that the apply cannot use (RecordContact). The apply gets the very same slot.
     const uint32_t contact_mask = plan.contact.indoor ? kNoSlot : FindMaskSlot();
-    contact_slot = RecordContact(list, plan, base, contact_mask);
+    contact_slot = RecordContact(list, plan, base, contact_mask, body_shadow_slot);
     if (contact_slot != kNoSlot) {
       mask_slot = contact_mask;
     }
@@ -3598,6 +3635,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (mask_slot == kNoSlot && plan.gi.apply && !menu_world::GarageFxRuns(trigger_world_, pause_fx_)) {
     mask_slot = FindMaskSlot();  // the bounce light's albedo estimate takes the sun's shadow into account
   }
+  if (mask_slot == kNoSlot && body_shadow_slot != kNoSlot) mask_slot = FindMaskSlot();
   const bool contact_applied = contact_slot != kNoSlot;
   // The game's car sun image, for the apply's vehicle pixels (contact_trace.h "a car's own sun visibility"): the image's slot and the lookup that takes a
   // view-space point to its place in it. A frame without the image (night, rain, 6 h, 18 h), without a pose or with the setting at 0 leaves
@@ -3675,6 +3713,11 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     push.shape[3] = std::bit_cast<float>((contact_applied && plan.contact.light_chroma != 0u) ? plan.contact.light_chroma : contact_trace::kNeutralChroma);
     push.shape[0] = plan.contact.mask_gain;
     push.extra[3] = plan.contact.strength;
+    // The active apply packs the box visibility slot and the AO's direct-light share in one lane.
+    if (body_shadow_slot != kNoSlot && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
+      const uint32_t direct = uint32_t(std::clamp(push.extra[2], 0.0f, 1.0f) * 65535.0f + 0.5f);
+      push.extra[2] = std::bit_cast<float>(0x80000000u | (body_shadow_slot << 16) | direct);
+    }
     if (plan.cheap && rtao_slot == kNoSlot) {
       // CHECK: AO stream FLIP on moving poles, kerbs, tyres and cockpit trim.
       push.slots2[2] |= ao_rate::kThinApply | grid;
@@ -3726,6 +3769,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       push.shape[0] = plan.gi.view_gain * (v == 9 ? 1.0f / kGiViewScale : 1.0f);
     }
     applied = RecordApply(list, summary, plan, push);
+    body_shadow_.Applied(applied && body_shadow_slot != kNoSlot && plan.gi.view == 0u && plan.gi.apply_view == 0u);
     applied_this_frame_ = applied;
     // What the probe field's apply reads of this occlusion (FrameOcclusionNow): the image whose x channel is the denoised visibility (the bounce light's own when it ran, else the plain
     // occlusion's), at the traced size.
@@ -4346,7 +4390,7 @@ uint32_t AmbientOcclusion::RecordCarSunLookup(plume::RenderCommandList* list, co
 }
 
 uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const Plan& plan,
-                                         const Push& base, uint32_t mask_slot) {
+                                         const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot) {
   HostPasses* const passes = passes_;
   if (!list || !passes || !pass_timing_) {
     return kNoSlot;
@@ -4379,6 +4423,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   push.lens[3] = c.thickness;
   push.shape[0] = c.end_fade_start;
   push.shape[1] = float(c.steps);
+  push.shape[3] = body_shadow_slot == kNoSlot ? 0.0f : float(body_shadow_slot + 1u);
   push.extra[1] = c.fade_end;
   // The ground under a vehicle (contact_trace.h): the world's up in view space in lin.xyz and how strongly
   // it shadows in lin.w. The march does not read the depth rows that lin holds in the other passes (the
