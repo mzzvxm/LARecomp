@@ -145,6 +145,9 @@ inline constexpr Look kBrakeTailLook = {{1.0f, 0.05f, 0.03f}, 2.5f};
 inline constexpr Look kTurnLook = {{1.0f, 0.45f, 0.05f}, 2.0f};
 inline constexpr Look kReverseLook = {{1.0f, 0.95f, 0.85f}, 3.0f};
 inline constexpr float RearReach(Tier t) { return t == Tier::kUltra ? 16.0f : (t == Tier::kHigh ? 13.0f : 10.0f); }
+// Keep the existing pool on the emitting side, with a soft edge over the last few degrees at the side of the lens.
+inline constexpr float kCarLampOuterCos = 0.0f;
+inline constexpr float kCarLampInnerCos = 0.12f;
 
 // Head lamps: the rig's beam, smaller. CHECK LS3: the strength and the reach against the forward headlight (they must read as the same lamp, not a second kind).
 inline constexpr float kHeadConeOuterDeg = 38.0f;  // headlight_rig_rules.h kOuterDegrees
@@ -228,11 +231,13 @@ inline float Dist2(const float a[3], const float b[3]) {
 // The lit lamps of a group: the running sums of the positions (the light goes at their middle) and the strongest level.
 struct Group {
   float sum[3] = {0.0f, 0.0f, 0.0f};
+  float aim[3] = {0.0f, 0.0f, 0.0f};
   float level = 0.0f;
   uint32_t n = 0;
   void Add(const cars::Lamp& lamp) {
     for (int i = 0; i < 3; ++i) {
       sum[i] += lamp.world[i];
+      aim[i] += lamp.emit[i];
     }
     level = std::max(level, lamp.level);
     ++n;
@@ -248,7 +253,8 @@ inline uint32_t CarId(const cars::Car& car) { return car.vehicle != 0 ? car.vehi
 
 // The group codes of the lights a car makes (ids: PointId(car, kGroupBase | code)): a code per light, never a lamp's own (kind << 8 | index), which is under 0x1300.
 inline constexpr uint32_t kGroupBase = 0x10000u;
-inline constexpr uint32_t kGroupHead = 0x10, kGroupBrakeTail = 0x20, kGroupTurnL = 0x21, kGroupTurnR = 0x22, kGroupTurnC = 0x23, kGroupReverse = 0x24, kGroupPolice = 0x30;  // + the kind - 7
+inline constexpr uint32_t kGroupHead = 0x10, kGroupBrakeTail = 0x20, kGroupTurnL = 0x21, kGroupTurnR = 0x22, kGroupTurnC = 0x23, kGroupReverse = 0x24,
+                          kGroupTurnFrontL = 0x25, kGroupTurnFrontR = 0x26, kGroupTurnFrontC = 0x27, kGroupPolice = 0x30;  // + the kind - 7
 inline uint64_t GroupId(const cars::Car& car, uint32_t code) { return light_id::PointId(CarId(car), kGroupBase | code); }
 
 // One omni light of the cars' classes: colour x level x I (the game's lamp: plateau I, the distance law of the game's grid), out to `reach`, surface light only, the car's key and flag.
@@ -260,6 +266,23 @@ inline Light MakeCarOmni(const cars::Car& car, uint32_t code, const Group& g, co
   l.car_key = car.lights.car_key;
   l.flags = car.player ? kLightFlagPlayer : 0u;
   return l;
+}
+
+inline void AddCarLamp(const cars::Car& car, uint32_t code, const Group& group, const Look& look, float reach, float gain, bool front, std::vector<Light>* out) {
+  if (group.n == 0) return;
+  float aim[3];
+  for (int i = 0; i < 3; ++i) {
+    aim[i] = car.axes.source != cars::FrameSource::kNone ? float(car.axes.back[i]) * (front ? -1.0f : 1.0f) : group.aim[i];
+  }
+  const float length = std::sqrt(light_laws::Dot3(aim, aim));
+  if (!(length > 1.0e-3f)) return;  // A direction is required to place a surface light outside the body.
+  Light light = MakeCarOmni(car, code, group, look, reach, LightSource::kOther, gain);
+  for (int i = 0; i < 3; ++i) light.dir[i] = aim[i] / length;
+  light.kind = LightKind::kSpot;
+  light.law = LightLaw::kGameLamp;
+  light.cos_outer = kCarLampOuterCos;
+  light.cos_inner = kCarLampInnerCos;
+  out->push_back(light);
 }
 
 }  // namespace detail
@@ -352,9 +375,10 @@ inline void MakePoliceLights(const cars::Car& car, Tier tier, float gain, std::v
   }
 }
 
-// The rear lamps of one car: the brake and tail lamps together, each side of the turn signals, the reverse lamps.
+// Brake and tail lamps share one light. Signals at opposite ends have opposite aim and need separate lights.
 inline void MakeRearLights(const cars::Car& car, Tier tier, float gain, std::vector<Light>* out) {
-  detail::Group brake_tail, turn_left, turn_right, turn_centre, reverse;
+  detail::Group brake_tail, reverse;
+  std::array<detail::Group, 3> front_turn{}, rear_turn{};
   for (uint32_t i = 0; i < car.lamp_count; ++i) {
     const cars::Lamp& lamp = car.lamps[i];
     if (!lamp.on) {
@@ -363,45 +387,43 @@ inline void MakeRearLights(const cars::Car& car, Tier tier, float gain, std::vec
     switch (lamp.family) {
       case pts::Family::kBrake:
       case pts::Family::kTail: brake_tail.Add(lamp); break;
-      case pts::Family::kTurn: (lamp.side == cars::Side::kLeft ? turn_left : (lamp.side == cars::Side::kRight ? turn_right : turn_centre)).Add(lamp); break;
+      case pts::Family::kTurn: {
+        const bool front = lamp.kind == pts::kKindTurnFL || lamp.kind == pts::kKindTurnFR ||
+                           (lamp.kind == pts::kKindTurn && car.axes.source != cars::FrameSource::kNone && lamp.local[2] < 0.0f);
+        const size_t side = lamp.side == cars::Side::kLeft ? 0 : (lamp.side == cars::Side::kRight ? 1 : 2);
+        (front ? front_turn : rear_turn)[side].Add(lamp);
+        break;
+      }
       case pts::Family::kReverse: reverse.Add(lamp); break;
       default: break;
     }
   }
   const float reach = RearReach(tier);
-  const auto push = [&](uint32_t code, const detail::Group& g, const Look& look) {
-    if (g.n != 0) {
-      out->push_back(detail::MakeCarOmni(car, code, g, look, reach, LightSource::kOther, gain));
-    }
-  };
-  push(detail::kGroupBrakeTail, brake_tail, kBrakeTailLook);
-  push(detail::kGroupTurnL, turn_left, kTurnLook);
-  push(detail::kGroupTurnR, turn_right, kTurnLook);
-  push(detail::kGroupTurnC, turn_centre, kTurnLook);
-  push(detail::kGroupReverse, reverse, kReverseLook);
+  detail::AddCarLamp(car, detail::kGroupBrakeTail, brake_tail, kBrakeTailLook, reach, gain, false, out);
+  for (uint32_t side = 0; side < rear_turn.size(); ++side) {
+    detail::AddCarLamp(car, detail::kGroupTurnL + side, rear_turn[side], kTurnLook, reach, gain, false, out);
+    detail::AddCarLamp(car, detail::kGroupTurnFrontL + side, front_turn[side], kTurnLook, reach, gain, true, out);
+  }
+  detail::AddCarLamp(car, detail::kGroupReverse, reverse, kReverseLook, reach, gain, false, out);
 }
 
 // The middle of a car's lit head lamps and the way they shine (the mean of the lamps' own directions): false when none is lit or no direction is known (a car whose frame is not known).
 inline bool HeadLampAim(const cars::Car& car, float centre[3], float dir[3], float* level) {
   detail::Group g;
-  float sum_dir[3] = {0.0f, 0.0f, 0.0f};
   for (uint32_t i = 0; i < car.lamp_count; ++i) {
     const cars::Lamp& lamp = car.lamps[i];
     if (!lamp.on || (lamp.family != pts::Family::kHead && lamp.family != pts::Family::kHiBeam)) {
       continue;
     }
     g.Add(lamp);
-    for (int k = 0; k < 3; ++k) {
-      sum_dir[k] += lamp.emit[k];
-    }
   }
-  const float len = std::sqrt(sum_dir[0] * sum_dir[0] + sum_dir[1] * sum_dir[1] + sum_dir[2] * sum_dir[2]);
+  const float len = std::sqrt(light_laws::Dot3(g.aim, g.aim));
   if (g.n == 0 || !(len > 1.0e-3f)) {
     return false;
   }
   g.Centre(centre);
   for (int k = 0; k < 3; ++k) {
-    dir[k] = sum_dir[k] / len;
+    dir[k] = g.aim[k] / len;
   }
   *level = g.level;
   return true;

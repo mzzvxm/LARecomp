@@ -1029,6 +1029,67 @@ inline PixelRect SphereScissorOfLight(const Light& l, const Rows& rows, float ta
   return {x[0], y[0], x[1], y[1]};
 }
 
+// The sphere around a car lamp often contains the camera. Test the emitting cone itself before spending a draw on that sphere.
+inline PixelRect ClipCarLampScissor(const Light& light, const Rows& rows, float tan_x, float tan_y, uint32_t width, uint32_t height, PixelRect rect) {
+  if (rect.Empty() || light.car_key == 0 || light.kind != LightKind::kSpot ||
+      (light.law != LightLaw::kHeadlight && light.law != LightLaw::kGameLamp) ||
+      !(light.cos_outer >= 0.0f && light.cos_outer <= 1.0f && tan_x > 0.0f && tan_y > 0.0f)) return rect;
+
+  const auto dot = [](const auto& a, const auto& b) { return double(a[0]) * b[0] + double(a[1]) * b[1] + double(a[2]) * b[2]; };
+  const auto cross = [](const float (&a)[3], const float (&b)[3]) {
+    return std::array{double(a[1]) * b[2] - double(a[2]) * b[1], double(a[2]) * b[0] - double(a[0]) * b[2], double(a[0]) * b[1] - double(a[1]) * b[0]};
+  };
+  // Use the inverse basis of the shader's position reconstruction, including cameras whose axes are slightly skewed.
+  const auto right = cross(rows.up, rows.forward);
+  const auto up = cross(rows.forward, rows.right);
+  const auto forward = cross(rows.right, rows.up);
+  const double det = dot(forward, rows.forward);
+  const double dir_length = std::sqrt(dot(light.dir, light.dir));
+  if (!(std::abs(det) > 0.5 && std::abs(dir_length - 1.0) < 1.0e-4)) return rect;
+  const double cos_outer = std::clamp(double(light.cos_outer) / dir_length, 0.0, 1.0);
+  const double sin_outer = std::sqrt(1.0 - cos_outer * cos_outer);
+  const double relative[3] = {double(light.pos[0]) - rows.position[0], double(light.pos[1]) - rows.position[1], double(light.pos[2]) - rows.position[2]};
+  const auto outside = [&](const auto& axis, double slope, double sign) {
+    const double plane[3] = {(axis[0] - slope * forward[0]) * sign / det, (axis[1] - slope * forward[1]) * sign / det,
+                             (axis[2] - slope * forward[2]) * sign / det};
+    const double normal_sq = dot(plane, plane);
+    const double normal_length = std::sqrt(normal_sq);
+    const double axial = dot(plane, light.dir) / dir_length;
+    // The farthest point along the plane normal is the apex, the sphere, or the rim where the sphere meets the cone.
+    const double support = axial >= cos_outer * normal_length ? normal_length :
+                           std::max(0.0, axial * cos_outer + sin_outer * std::sqrt(std::max(0.0, normal_sq - axial * axial)));
+    return dot(relative, plane) + light.range * support < -0.05 * normal_length;
+  };
+  if (outside(forward, 0.0, 1.0) || outside(right, -tan_x, 1.0) || outside(right, tan_x, -1.0) ||
+      outside(up, -tan_y, 1.0) || outside(up, tan_y, -1.0)) return {};
+
+  // Move each edge only when the entire cone lies beyond the test plane. Keep the same pixel margin as the sphere scissor.
+  const auto trim = [&](const auto& axis, double tangent, int32_t extent, int32_t low, int32_t high, bool invert, bool upper) {
+    const double direction = invert ? -1.0 : 1.0;
+    const auto excludes = [&](int32_t pixel) {
+      return outside(axis, direction * (2.0 * pixel / extent - 1.0) * tangent, direction * (upper ? 1.0 : -1.0));
+    };
+    int32_t edge = upper ? high : low;
+    for (int i = 0; i < 5 && high - low > 1; ++i) {
+      const int32_t mid = low + (high - low) / 2;
+      if (excludes(mid)) {
+        edge = mid;
+        if (upper) high = mid;
+        else low = mid;
+      } else if (upper) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return edge + (upper ? kScissorMargin : -kScissorMargin);
+  };
+  return {std::max(rect.x0, trim(right, tan_x, int32_t(width), rect.x0, rect.x1, false, false)),
+          std::max(rect.y0, trim(up, tan_y, int32_t(height), rect.y0, rect.y1, true, false)),
+          std::min(rect.x1, trim(right, tan_x, int32_t(width), rect.x0, rect.x1, false, true)),
+          std::min(rect.y1, trim(up, tan_y, int32_t(height), rect.y0, rect.y1, true, true))};
+}
+
 // ---------------------------------------------------------------------------
 // the draws
 // ---------------------------------------------------------------------------

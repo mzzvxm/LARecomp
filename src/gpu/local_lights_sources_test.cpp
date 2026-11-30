@@ -29,6 +29,7 @@ namespace {
 
 using namespace larecomp::gpu;
 namespace lp = larecomp::gpu::local_lights;
+namespace ll = larecomp::gpu::light_laws;
 namespace pts = larecomp::gpu::light_points;
 namespace cl = larecomp::gpu::car_lights;
 namespace mls = larecomp::gpu::mod_light_source;
@@ -524,7 +525,8 @@ void RearChecks(const Probe& probe) {
   CheckNear(out[0].pos[2], 0.5 * (433.70 + 433.81), 1.0e-3, "... z");
   CheckNear(out[0].range, lp::RearReach(tier), 1.0e-6, "the tier's reach");
   CheckNear(out[0].law_a, bt.intensity, 1.0e-6, "the plateau is the look's");
-  Check(out[0].source == LightSource::kOther && out[0].law == LightLaw::kOmni && out[0].roles == kRoleMaskSurface, "an omni surface light");
+  Check(out[0].source == LightSource::kOther && out[0].kind == LightKind::kSpot && out[0].law == LightLaw::kGameLamp && out[0].roles == kRoleMaskSurface,
+        "an outward surface light");
   out.clear();
   lp::MakeRearLights(*probe.traffic[2], tier, 1.0f, &out);
   Check(out.size() == 1, "traffic car 3: brake and taillight together are one light");
@@ -587,16 +589,54 @@ void RearChecks(const Probe& probe) {
     lp::MakeRearLights(*probe.traffic[0], tier, 1.0f, &v);
     return v[0];
   }();
-  const float behind[3] = {brake.pos[0], brake.pos[1], brake.pos[2] + 2.0f};
-  const float facing[3] = {0.0f, 0.0f, -1.0f};
+  float behind[3], facing[3], far_behind[3];
+  for (int i = 0; i < 3; ++i) {
+    behind[i] = brake.pos[i] + 2.0f * brake.dir[i];
+    facing[i] = -brake.dir[i];
+    far_behind[i] = brake.pos[i] + (lp::RearReach(tier) + 1.0f) * brake.dir[i];
+  }
   const float one[3] = {1.0f, 1.0f, 1.0f};
   float px[3];
   lp::PixelLight(brake, lp::Units{}, behind, facing, one, 1.0f, px);
   CheckNear(px[0], brake.color[0] / 4.0, 1.0e-3, "a bumper 2 m behind a braking car takes colour over d^2 (past the plateau's radius, 1.6 m)");
   Check(px[0] > 5.0f * px[1], "a red wash");
-  const float far_behind[3] = {brake.pos[0], brake.pos[1], brake.pos[2] + lp::RearReach(tier) + 1.0f};
   lp::PixelLight(brake, lp::Units{}, far_behind, facing, one, 1.0f, px);
   Check(px[0] == 0.0f, "no light past the reach");
+}
+
+void CarLampDirectionChecks() {
+  CopState state;
+  state.brake = 1.0f;
+  state.turn_l = 1.0f;
+  cl::CarLightsFrame frame = BuildCars(CopPoints(0xC0000000u, 0.0f, 0.0f, state), kCamera);
+  auto& car = frame.cars[0];
+  auto& front = car.lamps[car.lamp_count++];
+  front.kind = pts::kKindTurnFL;
+  front.family = pts::Family::kTurn;
+  front.side = cl::Side::kLeft;
+  front.on = true;
+  front.level = 1.0f;
+  front.world[0] = -0.8f;
+  front.world[2] = -2.0f;
+  std::vector<Light> out;
+  lp::MakeRearLights(car, lp::Tier::kMedium, 1.0f, &out);
+  Check(out.size() == 3, "the brake light and the front and rear signals on one side have separate volumes");
+  if (out.size() != 3) return;
+  for (const Light& lamp : out) {
+    const bool at_front = lamp.pos[2] < 0.0f;
+    Check(at_front ? lamp.dir[2] < -0.99f : lamp.dir[2] > 0.99f, "the lamp faces away from the car");
+    ll::LightSurface receiver;
+    for (int i = 0; i < 3; ++i) {
+      receiver.position[i] = lamp.pos[i] + 2.0f * lamp.dir[i];
+      receiver.normal[i] = -lamp.dir[i];
+    }
+    CheckNear(ll::LightScale(lamp, receiver), 0.25f, 1.0e-5, "an exterior receiver keeps the original falloff");
+    for (int i = 0; i < 3; ++i) {
+      receiver.position[i] = lamp.pos[i] - 2.0f * lamp.dir[i];
+      receiver.normal[i] = lamp.dir[i];
+    }
+    Check(ll::LightScale(lamp, receiver) == 0.0f, "a receiver facing the lens from inside the car sees no lamp energy");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1171,6 +1211,7 @@ int main(int argc, char** argv) {
   ScoreChecks();
   PoliceChecks(probe);
   RearChecks(probe);
+  CarLampDirectionChecks();
   HeadChecks(probe);
   GatherCarChecks(probe);
   ModChecks();
