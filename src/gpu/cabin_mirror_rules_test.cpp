@@ -115,7 +115,14 @@ void Tests() {
   Check(result.cabin_found && !result.found && result.glass[2].draw == 13, "one patch works without a side pair");
   Check(result.need.mask == cab::kReader && result.need.widest >= 40, "visible cabin requests bit 2");
   Check(result.need.hfov_deg > 0 && result.need.vfov_deg > 0, "cabin alone fits the rear field");
-  Check(Near(cab::UnpackOffset(result.cabin_offset).z, 1.10, 0.0041), "guest rig is shifted by twice the eye distance");
+  const auto& cabin = result.glass[cab::kGlassIndex];
+  const cab::V3 view_centre{cabin.centre_view[0], cabin.centre_view[1], cabin.centre_view[2]};
+  const cab::V3 view_normal{cabin.normal_view[0], cabin.normal_view[1], cabin.normal_view[2]};
+  const auto reflected_centre = g::mirror_view::Reflect(cab::Normalize(view_centre), view_normal);
+  Check(Near(reflected_centre.x, 0) && Near(reflected_centre.y, 0) && Near(reflected_centre.z, -1),
+        "the centre of the cabin mirror looks straight behind the car");
+  Check(Near(cab::UnpackOffset(result.cabin_offset).z, view_centre.z + cab::Length(view_centre), 0.0041),
+        "the rear phase uses the eye reflected in the aimed mirror");
   Check(mg::Unpack(mg::Pack(result.need)) == result.need, "bit 2 survives the renderer to guest need word");
   mg::NeedHold hold;
   hold.Update(result.need);
@@ -179,6 +186,18 @@ void Tests() {
   Check(Near(clip(pillar, 0) / clip(pillar, 3), 0.30) && Near(clip(pillar, 1) / clip(pillar, 3), 0.80) && clip(pillar, 2) > 0,
         "part behind the glass masks the reflected ray");
   Check(clip(glass_point, 2) < 0 && clip({0, 0, 0.15}, 2) < 0, "glass and geometry in front of it are clipped");
+
+  const auto tilted = cab::Normalize({0.18, -0.12, -1});
+  const auto tilted_eye = eye + cab::VirtualOffset(eye, plane, tilted);
+  const auto tilted_mask = cab::MaskProjection(aperture, plane, tilted, tilted_eye);
+  const auto reflected_point = g::mirror_view::Reflect(glass_point, tilted);
+  const auto blocker = tilted_eye + (reflected_point - tilted_eye) * 3.0;
+  const auto mask_coord = [&](int c) {
+    return blocker.x * tilted_mask.m[0][c] + blocker.y * tilted_mask.m[1][c] +
+           blocker.z * tilted_mask.m[2][c] + tilted_mask.m[3][c];
+  };
+  Check(Near(mask_coord(0) / mask_coord(3), 0.30) && Near(mask_coord(1) / mask_coord(3), 0.80) && mask_coord(2) > 0,
+        "the authored aperture follows the same reflected direction as the aimed overlay");
   Check(!cab::IsBlocker(g::car_mirror::kSeeThroughShaders[1], g::car_mirror::kClassGlass, true), "window remains an opening");
   Check(cab::IsBlocker(1, g::car_mirror::kClassInterior, false), "interior trim can cover the view");
   Check(cab::IsBlocker(1, g::car_mirror::kClassPaint, true), "opaque painted pillars cover the view");

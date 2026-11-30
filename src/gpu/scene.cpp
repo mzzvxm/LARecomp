@@ -2353,6 +2353,9 @@ void Scene::NoteAmbientOcclusion(const ConstantBanks::Banks& banks, const Prepar
     frame.shared = &last_shared_;  // the draw's texture slots (the environment map's, for the ray traced cars' light): Prepare uploaded them for this draw
     frame.viewport = &d.viewport;  // where the draw landed (the glass overlay repeats it: mirror_overlay.h)
     frame.depth_word = d.key.depth;
+    frame.depth_bias = d.bias.constant;
+    frame.depth_bias_slope = d.bias.slope;
+    frame.depth_bias_clamp = 0.0f;  // the guest draw uses no clamp
     car_frame_->OnMainDraw(frame);
   }
   if (headlights_ && headlights_->wants_draws()) {

@@ -734,6 +734,9 @@ void CarFrame::FillDraw(const MainDraw& d, uint32_t order, uint32_t id, const Re
   if (d.viewport) {
     out->viewport = *d.viewport;
     out->depth_word = d.depth_word;
+    out->depth_bias = d.depth_bias;
+    out->depth_bias_slope = d.depth_bias_slope;
+    out->depth_bias_clamp = d.depth_bias_clamp;
     out->viewport_known = true;
   }
   if (others_on_ && !skinned) {

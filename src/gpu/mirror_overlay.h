@@ -19,10 +19,7 @@
 //            whose draws need a pipeline that is not made yet draws no overlay, it never waits for a compile.
 //   LOG      "[mirror overlay]": the first frame drawn (the pose, the field, the glass, the picture), a window every 1800 frames that armed (drawn, and why not by reason).
 //
-// The overlay depth test and bias account for the game's original glass draw.
-//
-//
-//
+// The cabin overlay repeats the polygon offset of the original glass draw.
 // Threading: render thread only. Initialize and Shutdown on the lifecycle thread. The pipelines are made on the host builder thread.
 // ===========================================================================
 
@@ -101,10 +98,9 @@ class MirrorOverlay {
   bool MakeShaders();
   void ListBase(bool at_start, const std::string& note);
   static uint64_t PrecacheKey(uint32_t variant);
-  std::string VariantName(uint32_t variant) const;
-  std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant);
-  // The pipeline of `variant` if it is made; else null with *pending set (it is listed or being made), or null (it failed).
-  plume::RenderPipeline* Pipeline(uint32_t variant, bool* pending);
+  std::string VariantName(uint32_t variant, mirror_overlay::RasterBias bias = {}) const;
+  std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant, mirror_overlay::RasterBias bias = {});
+  plume::RenderPipeline* Pipeline(uint32_t id, uint32_t variant, mirror_overlay::RasterBias bias, bool* pending);
   void FlushListing();
   void Count(mirror_overlay::Why why);
   void Census(bool force);
@@ -125,7 +121,8 @@ class MirrorOverlay {
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
   std::unordered_set<uint32_t> listed_;
   std::unordered_set<uint32_t> failed_;
-  std::vector<uint32_t> to_list_;
+  mirror_overlay::BiasedVariants biased_variants_;
+  std::vector<HostPrecache::Item> to_list_;
 
   // The settings of the frame.
   bool on_ = false;
@@ -146,6 +143,8 @@ class MirrorOverlay {
   bool first_logged_ = false;
   bool pending_logged_ = false;
   bool projection_logged_ = false;
+  bool bias_limit_logged_ = false;
+  bool bias_collision_logged_ = false;
 };
 
 }  // namespace mcla::gpu

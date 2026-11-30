@@ -117,6 +117,10 @@ struct Draw {
   // the scale and offset the vertex shader's epilogue applies) and its pipeline key's depth word (enable | write << 1 | the comparison function << 2, plume's values). viewport_known false: not recorded.
   ViewportInfo viewport;
   uint32_t depth_word = 0;
+  // The original draw's host polygon offset. Missing state leaves all three at zero.
+  int32_t depth_bias = 0;
+  float depth_bias_slope = 0.0f;
+  float depth_bias_clamp = 0.0f;
   bool viewport_known = false;
   // kSkinned only, for a host replay of the blend: the elements and the palette. May be empty (then a replay leaves the
   // driver out, or uses MeshReader's blended triangles).
@@ -229,6 +233,9 @@ class CarFrame {
     // The draw's viewport info and its pipeline key's depth word (Draw::viewport, Draw::depth_word). Null: not known.
     const ViewportInfo* viewport = nullptr;
     uint32_t depth_word = 0;
+    int32_t depth_bias = 0;
+    float depth_bias_slope = 0.0f;
+    float depth_bias_clamp = 0.0f;
   };
 
   CarFrame() = default;
