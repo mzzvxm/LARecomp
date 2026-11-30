@@ -97,6 +97,16 @@ bool g_roam_wait_logged = false;   // the "waiting for free roam" line was writt
 joinserver::QuietGate g_message_gate;  // a message box on screen holds the join back (join_server_core.h, QuietGate::Allows)
 bool g_message_wait_logged = false;    // the "a message box is on screen" line was written for this join
 PauseGate g_pause_gate;  // what the join does about an open pause menu (browser_join_core.h)
+// A join that failed after the goto into the net menu leaves the game on that page with nobody to go back: the goto never opened the
+// pause menu the way the player does, so its BACK and ESC reach nothing and the game stays in the pause world for good. Once the
+// game's error box is gone (when it shows one) the join does what PM_Continue does (sub_8265F428: goto HudPlayerList), back to free roam.
+bool g_left_free_roam = false;     // the goto into the net menu was made from free roam for this join
+bool g_recover_pending = false;    // a failed join is waiting to put the game back in free roam
+bool g_recover_wait_box = false;   // the failure is the game's own error box (the room is gone): the player closes it first
+int g_recover_tries = 0;
+int64_t g_recover_next_ms = 0;
+int64_t g_recover_deadline_ms = 0;
+joinserver::QuietGate g_recover_quiet;  // the error box on screen holds the recovery back
 PageWait g_page_wait;    // what the join waits for between the goto into the net menu and the search (browser_join_core.h)
 SearchVerify g_search_verify;  // whether the goto into the search was taken (browser_join_core.h)
 
@@ -291,6 +301,19 @@ bool ActivateState(uint32_t hsm, const char* name) {
 // The join ends: failed (`reason` is one of join_server_core.h's words, `text` what the strip shows) or idle (handed over to the
 // game, which joined or hosts). --join_server follows it through JoinServerNoteFinish.
 void Finish(JoinPhase phase, const char* why, std::string text) {
+    if (phase == JoinPhase::kFailed && g_left_free_roam) {
+        // The room-gone exit is the game's own failure path, which shows its error box a moment later: that one is the player's
+        // to close. Any other failure (the search never ran, nobody answered) has no box and the screen is the SEARCHING panel.
+        g_recover_wait_box = std::strcmp(why, reason::kRoomGone) == 0;
+        g_recover_pending = true;
+        g_recover_tries = 0;
+        g_recover_next_ms = NowMs() + (g_recover_wait_box ? 1000 : 300);
+        g_recover_deadline_ms = NowMs() + 120000;
+        g_recover_quiet = joinserver::QuietGate{};
+        LARECOMP_APP_INFO("[browser] the join failed on the net menu: the game goes back to free roam{}",
+                          g_recover_wait_box ? " once its error box is closed" : "");
+    }
+    g_left_free_roam = false;
     g_target_vip.store(0);
     g_phase = phase;
     g_start_step = 0;
@@ -367,6 +390,43 @@ bool ModalMessageUp() {
     return count != 0 && count <= 3;
 }
 
+// After a failed join that went in by goto: leave the net menu the way the pause menu's CONTINUE does (PM_Continue, sub_8265F428:
+// close form 71, goto HudPlayerList, clear the menu flag at 0x8286CF58). The pause screen was never opened here, so form 71 is only
+// closed when it is open. Guest thread, once per tick.
+void RecoverToFreeRoam() {
+    const int64_t now_ms = NowMs();
+    if (now_ms > g_recover_deadline_ms) {
+        LARECOMP_APP_WARN("[browser] the game did not get back to free roam after the failed join (the player has to leave the menu)");
+        g_recover_pending = false;
+        return;
+    }
+    if (g_recover_wait_box && !g_recover_quiet.Allows(ModalMessageUp(), now_ms)) return;
+    if (now_ms < g_recover_next_ms) return;
+    const uint32_t hsm = Hsm();
+    if (!hsm) return;
+    if (!InState(hsm, "LAN") && !InState(hsm, "Online")) {
+        LARECOMP_APP_INFO("[browser] the game is out of the net menu after the failed join");
+        g_recover_pending = false;
+        return;
+    }
+    if (g_recover_tries >= 4) {
+        LARECOMP_APP_WARN("[browser] the net menu is still up after {} tries to leave it; the player has to leave it", g_recover_tries);
+        g_recover_pending = false;
+        return;
+    }
+    ++g_recover_tries;
+    g_recover_next_ms = now_ms + 1500;
+    if (PauseMenuOpen()) {
+        const bool closed = PauseMenuClose();
+        LARECOMP_APP_INFO("[browser] leaving the net menu after the failed join: the pause menu's close (try {}{})", g_recover_tries,
+                          closed ? "" : "; the game's close is not available");
+        return;
+    }
+    LARECOMP_APP_INFO("[browser] leaving the net menu after the failed join: goto HudPlayerList (try {})", g_recover_tries);
+    GotoState(hsm, "HudPlayerList");
+    if (auto* mem = Mem()) GuestWrite8(mem, 0x8286CF58, 0);
+}
+
 // The words the game's own search start asks about, read behind readability checks (nothing is called, nothing written). A word that
 // cannot be read stops the walk and says which one in failed_at. Guest thread.
 joinserver::SearchFacts ReadSearchFacts() {
@@ -436,6 +496,8 @@ void TickServerBrowserJoin() {
     if (fresh) {
         g_target_vip.store(0);
         g_start_step = 0;
+        g_recover_pending = false;
+        g_left_free_roam = false;
         g_world_wait_logged = false;
         g_roam_wait_logged = false;
         g_message_gate = joinserver::QuietGate{};
@@ -463,6 +525,8 @@ void TickServerBrowserJoin() {
         g_phase_deadline = now + kOnlineWait;
         if (!SystemLinkOnlineConnected() && SystemLinkOnlinePending() <= 0) SystemLinkOnlineRequest(true);
     }
+
+    if (g_recover_pending && !fresh) RecoverToFreeRoam();
 
     switch (g_phase) {
     case JoinPhase::kGoingOnline:
@@ -589,6 +653,7 @@ void TickServerBrowserJoin() {
                 Finish(JoinPhase::kFailed, reason::kMenuUnavailable, "The game's online menu could not be opened");
                 break;
             }
+            g_left_free_roam = !in_target;  // the goto above was taken: a failure from here has to take the game back
             g_start_step = 1;
             break;
         }
