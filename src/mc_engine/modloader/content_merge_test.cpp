@@ -1,0 +1,157 @@
+// Check of content_merge.h, no game needed. With arguments it merges real files
+// instead: <kind: strtbl|samples> <stock or -> <under> <over> <out>.
+#include "content_merge.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <utility>
+
+namespace {
+
+using mc::modloader::merge::Bytes;
+
+int g_failures = 0;
+int g_checks = 0;
+
+void Check(bool ok, const char* what) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAILED: %s\n", what);
+    }
+}
+
+void Put32(Bytes& out, uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8) out.push_back(static_cast<uint8_t>(value >> shift));
+}
+
+// A table with two languages, the second one empty, and one key per entry.
+// An entry's text is one UTF-16 unit and the NUL.
+Bytes Table(const std::vector<std::pair<uint32_t, char>>& entries) {
+    Bytes keys;
+    for (const auto& [hash, text] : entries) {
+        const std::string key = "k" + std::to_string(hash);
+        Put32(keys, static_cast<uint32_t>(key.size()));
+        keys.insert(keys.end(), key.begin(), key.end());
+        keys.push_back(0);
+    }
+    Bytes block;
+    Put32(block, static_cast<uint32_t>(entries.size()));
+    for (const auto& [hash, text] : entries) {
+        Put32(block, hash);
+        block.insert(block.end(), {0, 0});
+        Put32(block, 1);
+        block.push_back('f');
+        Put32(block, 2);
+        block.insert(block.end(), {static_cast<uint8_t>(text), 0, 0, 0});
+        block.insert(block.end(), 10, 0);
+    }
+    Bytes out;
+    const uint32_t first = 4 + 8 + 8 + static_cast<uint32_t>(keys.size());
+    Put32(out, 2);
+    Put32(out, first);
+    Put32(out, first + static_cast<uint32_t>(block.size()));
+    Put32(out, 0x200);
+    Put32(out, static_cast<uint32_t>(entries.size()));
+    out.insert(out.end(), keys.begin(), keys.end());
+    out.insert(out.end(), block.begin(), block.end());
+    return out;
+}
+
+Bytes Text(const char* text) { return Bytes(text, text + std::strlen(text)); }
+
+bool ReadFile(const char* path, Bytes& out) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return false;
+    out.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    return true;
+}
+
+int MergeFiles(char** argv) {
+    namespace merge = mc::modloader::merge;
+    Bytes stock, under, over, out;
+    const bool have_stock = std::strcmp(argv[2], "-") != 0;
+    if ((have_stock && !ReadFile(argv[2], stock)) || !ReadFile(argv[3], under) ||
+        !ReadFile(argv[4], over)) {
+        std::printf("cannot read the inputs\n");
+        return 1;
+    }
+    std::string error;
+    const bool ok = std::strcmp(argv[1], "strtbl") == 0
+                        ? merge::MergeStringTable(have_stock ? &stock : nullptr, under, over, out,
+                                                  error)
+                        : merge::MergeSampleList(under, over, out, error);
+    if (!ok) {
+        std::printf("merge failed: %s\n", error.c_str());
+        return 1;
+    }
+    std::ofstream(argv[5], std::ios::binary)
+        .write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    namespace merge = mc::modloader::merge;
+    if (argc == 6) return MergeFiles(argv);
+
+    std::string error;
+    Bytes out;
+
+    // A table merged with itself comes back byte for byte.
+    const Bytes stock = Table({{1, 'a'}, {2, 'b'}, {3, 'c'}});
+    Check(merge::MergeStringTable(&stock, stock, stock, out, error) && out == stock,
+          "identity merge");
+
+    // Content changes key 1 and adds 4; the mod changes key 2 and adds 5.
+    const Bytes content = Table({{1, 'D'}, {2, 'b'}, {3, 'c'}, {4, 'd'}});
+    const Bytes mod = Table({{1, 'a'}, {2, 'M'}, {3, 'c'}, {5, 'e'}});
+    Bytes again;
+    Check(merge::MergeStringTable(&stock, content, mod, out, error), "three-way merge runs");
+    Check(merge::MergeStringTable(&out, out, out, again, error) && again == out,
+          "merged table parses");
+    const auto has = [&](uint32_t hash, char text) {
+        for (size_t i = 0; i + 21 <= out.size(); ++i) {
+            if (out[i] == hash && out[i + 1] == 0 && out[i + 2] == 0 && out[i + 3] == 0 &&
+                out[i + 6] == 1 && out[i + 10] == 'f' && out[i + 15] == static_cast<uint8_t>(text))
+                return true;
+        }
+        return false;
+    };
+    Check(has(1, 'D'), "content's change survives the mod repeating the shipped text");
+    Check(has(2, 'M'), "mod's change wins");
+    Check(has(4, 'd') && has(5, 'e'), "additions of both are kept");
+    Check(!has(1, 'a') && !has(2, 'b'), "no stale entry left");
+
+    // Without a shipped table the mod wins on shared keys.
+    Check(merge::MergeStringTable(nullptr, Table({{1, 'D'}, {2, 'q'}}), Table({{1, 'M'}}), out,
+                                  error) &&
+              has(1, 'M') && has(2, 'q'),
+          "two-way merge");
+
+    Check(!merge::MergeStringTable(nullptr, Text("junk"), stock, out, error), "junk is refused");
+    Bytes cut = stock;
+    cut.resize(cut.size() - 3);
+    Check(!merge::MergeStringTable(nullptr, cut, stock, out, error), "cut table is refused");
+
+    const Bytes one = Text("sample\n{\n name car_a\n mod 0\n speed 1\n}\n");
+    const Bytes two =
+        Text("sample\n{\n name car_b\n mod 0\n}\n\nsample\n{\n name CAR_A\n mod 0\n speed 2\n}\n");
+    Check(merge::MergeSampleList(one, two, out, error), "sample merge runs");
+    const std::string list(out.begin(), out.end());
+    Check(list.find("car_b") != std::string::npos && list.find("speed 2") != std::string::npos &&
+              list.find("speed 1") == std::string::npos,
+          "samples united, same car and mod replaced");
+    Check(!merge::MergeSampleList(one, Text("nonsense"), out, error), "bad list is refused");
+
+    Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
+    Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
+          "kind samples");
+    Check(merge::KindOf("tune/vehicle/vehicle0003.lst") == merge::Kind::kNone, "kind other");
+
+    std::printf("%d checks, %d failed\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}
