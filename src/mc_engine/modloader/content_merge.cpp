@@ -1,0 +1,241 @@
+#include "content_merge.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <map>
+#include <set>
+#include <sstream>
+
+namespace mc::modloader::merge {
+
+namespace {
+
+// .strtbl, little endian:
+//   u32 languages; u32 offset[languages] (absolute; a block that ends where it
+//   starts is empty); u32 unk; u32 keys; key[]: u32 len, len chars, NUL
+//   language block: u32 count; entry[]: u32 hash, u16 flags, u32 font length,
+//   font, u32 text units (with the NUL), units * 2 bytes, f32, f32, u8, u8
+constexpr uint32_t kMaxLanguages = 32;
+
+struct Entry {
+    uint32_t hash = 0;
+    Bytes raw;  // the whole record, hash included
+};
+
+struct Table {
+    uint32_t unk = 0;
+    std::vector<std::string> keys;
+    std::vector<std::vector<Entry>> languages;
+};
+
+class Cursor {
+ public:
+    Cursor(const Bytes& data, size_t at, size_t end) : data_(data), at_(at), end_(end) {}
+    bool Skip(size_t count) {
+        if (end_ - at_ < count) return false;
+        at_ += count;
+        return true;
+    }
+    bool U32(uint32_t& out) {
+        if (end_ - at_ < 4) return false;
+        out = static_cast<uint32_t>(data_[at_]) | (static_cast<uint32_t>(data_[at_ + 1]) << 8) |
+              (static_cast<uint32_t>(data_[at_ + 2]) << 16) |
+              (static_cast<uint32_t>(data_[at_ + 3]) << 24);
+        at_ += 4;
+        return true;
+    }
+    size_t at() const { return at_; }
+
+ private:
+    const Bytes& data_;
+    size_t at_;
+    size_t end_;
+};
+
+bool Parse(const Bytes& data, Table& table, std::string& error) {
+    const auto fail = [&](const char* why) {
+        error = why;
+        return false;
+    };
+    Cursor head(data, 0, data.size());
+    uint32_t languages = 0;
+    if (!head.U32(languages) || languages == 0 || languages > kMaxLanguages)
+        return fail("not a string table");
+    std::vector<uint32_t> offsets(languages);
+    for (uint32_t& offset : offsets)
+        if (!head.U32(offset)) return fail("cut inside the language offsets");
+    uint32_t keys = 0;
+    if (!head.U32(table.unk) || !head.U32(keys) || keys > data.size() / 5)
+        return fail("bad key count");
+    table.keys.reserve(keys);
+    for (uint32_t i = 0; i < keys; ++i) {
+        uint32_t length = 0;
+        if (!head.U32(length) || length >= data.size()) return fail("bad key length");
+        const size_t at = head.at();
+        if (!head.Skip(size_t{length} + 1)) return fail("cut inside a key");
+        table.keys.emplace_back(reinterpret_cast<const char*>(data.data() + at), length);
+    }
+    table.languages.assign(languages, {});
+    for (uint32_t i = 0; i < languages; ++i) {
+        const size_t begin = offsets[i];
+        const size_t end = i + 1 < languages ? offsets[i + 1] : data.size();
+        if (end <= begin) continue;
+        if (end > data.size()) return fail("language block past the end");
+        Cursor block(data, begin, end);
+        uint32_t count = 0;
+        if (!block.U32(count) || count > (end - begin) / 24) return fail("bad entry count");
+        table.languages[i].reserve(count);
+        for (uint32_t n = 0; n < count; ++n) {
+            const size_t at = block.at();
+            Entry entry;
+            uint32_t font = 0, units = 0;
+            if (!block.U32(entry.hash) || !block.Skip(2) || !block.U32(font) || !block.Skip(font) ||
+                !block.U32(units) || units > data.size() || !block.Skip(size_t{units} * 2 + 10))
+                return fail("cut inside an entry");
+            entry.raw.assign(data.begin() + at, data.begin() + block.at());
+            table.languages[i].push_back(std::move(entry));
+        }
+        if (block.at() != end) return fail("language block longer than its entries");
+    }
+    return true;
+}
+
+void Put32(Bytes& out, uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8) out.push_back(static_cast<uint8_t>(value >> shift));
+}
+
+Bytes Build(const Table& table) {
+    std::vector<Bytes> blocks;
+    for (const auto& language : table.languages) {
+        Bytes block;
+        if (!language.empty()) {
+            Put32(block, static_cast<uint32_t>(language.size()));
+            for (const Entry& entry : language)
+                block.insert(block.end(), entry.raw.begin(), entry.raw.end());
+        }
+        blocks.push_back(std::move(block));
+    }
+    Bytes keys;
+    for (const std::string& key : table.keys) {
+        Put32(keys, static_cast<uint32_t>(key.size()));
+        keys.insert(keys.end(), key.begin(), key.end());
+        keys.push_back(0);
+    }
+    const uint32_t languages = static_cast<uint32_t>(table.languages.size());
+    uint32_t cursor = 4 + 4 * languages + 8 + static_cast<uint32_t>(keys.size());
+    Bytes out;
+    Put32(out, languages);
+    for (const Bytes& block : blocks) {
+        Put32(out, cursor);
+        cursor += static_cast<uint32_t>(block.size());
+    }
+    Put32(out, table.unk);
+    Put32(out, static_cast<uint32_t>(table.keys.size()));
+    out.insert(out.end(), keys.begin(), keys.end());
+    for (const Bytes& block : blocks) out.insert(out.end(), block.begin(), block.end());
+    return out;
+}
+
+std::string Lower(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+struct Sample {
+    std::string id;    // name and mod
+    std::string text;  // "sample" to the closing brace
+};
+
+bool ParseSamples(const Bytes& data, std::vector<Sample>& out, std::string& error) {
+    const std::string text(data.begin(), data.end());
+    size_t at = 0;
+    while (true) {
+        const size_t begin = text.find_first_not_of(" \t\r\n", at);
+        if (begin == std::string::npos || text[begin] == '\0') return true;
+        const size_t open = text.find('{', begin);
+        const size_t close = open == std::string::npos ? open : text.find('}', open);
+        if (close == std::string::npos || text.compare(begin, 6, "sample") != 0) {
+            error = "not a list of sample blocks";
+            return false;
+        }
+        std::istringstream body(text.substr(open + 1, close - open - 1));
+        std::string word, name, mod;
+        while (body >> word) {
+            if (word == "name") body >> name;
+            else if (word == "mod") body >> mod;
+        }
+        if (name.empty()) {
+            error = "a sample with no name";
+            return false;
+        }
+        out.push_back(Sample{Lower(name) + ' ' + mod, text.substr(begin, close + 1 - begin)});
+        at = close + 1;
+    }
+}
+
+}  // namespace
+
+bool MergeStringTable(const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
+                      std::string& error) {
+    Table base, below, above;
+    if (stock && !Parse(*stock, base, error)) return false;
+    if (!Parse(under, below, error) || !Parse(over, above, error)) return false;
+    if (below.languages.size() != above.languages.size()) {
+        error = "the two tables have different language counts";
+        return false;
+    }
+
+    std::set<std::string> known;
+    for (const std::string& key : below.keys) known.insert(Lower(key));
+    for (const std::string& key : above.keys)
+        if (known.insert(Lower(key)).second) below.keys.push_back(key);
+
+    for (size_t i = 0; i < below.languages.size(); ++i) {
+        std::map<uint32_t, const Bytes*> shipped;
+        if (stock && i < base.languages.size())
+            for (const Entry& entry : base.languages[i]) shipped[entry.hash] = &entry.raw;
+        std::map<uint32_t, size_t> place;
+        for (size_t n = 0; n < below.languages[i].size(); ++n)
+            place[below.languages[i][n].hash] = n;
+        for (const Entry& entry : above.languages[i]) {
+            const auto found = place.find(entry.hash);
+            if (found == place.end()) {
+                place[entry.hash] = below.languages[i].size();
+                below.languages[i].push_back(entry);
+                continue;
+            }
+            const auto original = shipped.find(entry.hash);
+            if (original != shipped.end() && *original->second == entry.raw) continue;
+            below.languages[i][found->second] = entry;
+        }
+    }
+    out = Build(below);
+    return true;
+}
+
+bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error) {
+    std::vector<Sample> below, above;
+    if (!ParseSamples(under, below, error) || !ParseSamples(over, above, error)) return false;
+    for (Sample& sample : above) {
+        const auto same = std::find_if(below.begin(), below.end(),
+                                       [&](const Sample& s) { return s.id == sample.id; });
+        if (same != below.end()) *same = std::move(sample);
+        else below.push_back(std::move(sample));
+    }
+    std::string text;
+    for (const Sample& sample : below) text += sample.text + "\r\n";
+    out.assign(text.begin(), text.end());
+    return true;
+}
+
+Kind KindOf(const std::string& archive_path) {
+    const std::string path = Lower(archive_path);
+    if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;
+    if (path.starts_with("tune/vehicle/car_performance_sample") && path.ends_with(".lst"))
+        return Kind::kSampleList;
+    return Kind::kNone;
+}
+
+}  // namespace mc::modloader::merge

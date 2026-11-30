@@ -5,6 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <rex/ppc/context.h>
+#include <rex/ppc/recompiled_code.h>
+
 #include "hooks.h"
 #include "../modloader/modloader.h"
 
@@ -29,6 +32,15 @@ void Patch_ArchiveList(PPCRegister& r1) {
     constexpr size_t kListBufferSize = 512;       // copied with a 511-byte bound
     mc::modloader::AppendModArchiveTo(static_cast<uint32_t>(r1.u64) + kListBufferOffset,
                                       kListBufferSize);
+}
+
+// Mounts the downloadable content: from the end of sub_822C4630, after the list
+// above, and again from sub_822C4388 when content changes while the game runs.
+REX_EXTERN(__imp__rex_sub_822C3EF0);
+extern "C" REX_FUNC(rex_sub_822C3EF0) {
+    const uint32_t manager = ctx.r3.u32;
+    __imp__rex_sub_822C3EF0(ctx, base);
+    mc::modloader::PromoteModArchives(manager);
 }
 
 // Driver animations of a new car. The game files them under the car's name

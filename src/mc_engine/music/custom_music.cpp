@@ -11,6 +11,7 @@
 
 #include "../../larecomp_log.h"
 #include "mc_engine/core/boot_progress.h"
+#include "mc_engine/modloader/dlc_content.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/rpf3.h"
 #include "mc_engine/music/audio_dat.h"
@@ -210,6 +211,29 @@ bool LoadShippedDat(const fs::path& archive_path, AudioDat& game, AudioDat& soun
         if (!targets[i]->Parse(raw, error)) {
             LARECOMP_APP_ERROR("[music] {}: {}", path, error);
             return false;
+        }
+    }
+
+    // Downloadable content that replaces either file is what the game would be
+    // running without custom music, so the tracks are added to that copy; the
+    // mod archive then goes behind the content (PromoteModArchives).
+    for (int i = 0; i < 2; ++i) {
+        const std::string path = std::string("audio/x360/config/") + names[i];
+        const auto content = modloader::InstalledDlc().Versions(path);
+        if (content.empty()) continue;
+        AudioDat parsed;
+        std::string error;
+        if (!parsed.Parse(content.back().data, error)) {
+            LARECOMP_APP_ERROR("[music] content '{}': {}: {}; the shipped copy is used",
+                               content.back().package, path, error);
+            continue;
+        }
+        *targets[i] = std::move(parsed);
+        LARECOMP_APP_INFO("[music] {} is built on the copy of content '{}'", names[i],
+                          content.back().package);
+        if (content.size() > 1) {
+            LARECOMP_APP_WARN("[music] {} packages replace {}; as on the console only the last "
+                              "one counts", content.size(), path);
         }
     }
 
