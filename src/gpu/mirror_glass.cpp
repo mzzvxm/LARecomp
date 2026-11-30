@@ -10,6 +10,7 @@
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
 
+#include "mc_engine/camera/final_camera.h"
 #include "mirror_overlay_rules.h"
 #include "mirror_setting.h"
 
@@ -136,7 +137,9 @@ void MirrorGlass::Evaluate(const car_frame::Frame& frame) {
   evaluated_valid_ = frame.valid;
   result_ = mg::Result{};
   result_.guest_frame = frame_;
-  const bool cockpit = mirror_view::CurrentGuest().rig == cabin_mirror::kCockpitRig;
+  const auto view = mc::final_camera::CurrentPlayerCarView();
+  const bool cockpit = view == mc::final_camera::PlayerCarView::kGame ? mirror_view::CurrentGuest().player_cabin :
+                       view == mc::final_camera::PlayerCarView::kCabin;
   const bool cabin_enabled = cockpit && larecomp::settings::rearview_interior.Get();
   if (!active_ || !frame.valid || frame.draws.empty()) {
     result_.why = mg::Why::kNoCar;
@@ -218,7 +221,12 @@ void MirrorGlass::OnPresent() {
   // A camera the overlay cannot replay (the toolkit camera's projection) gets no side-only rear view: its raster pass would draw into the main
   // picture with nothing to compose it (the sky patch of the 11-24 front shots). No car frame: the old hold.
   const car_frame::Frame* frame = car_frame_ ? &car_frame_->Current() : nullptr;
-  const mg::NeedState published = frame ? mirror_overlay::UpdateSideNeed(hold_, r.need, frame->valid, frame->view, frame->view_projection) : hold_.Update(r.need);
+  const auto view = mc::final_camera::CurrentPlayerCarView();
+  mg::NeedState published = frame ? mirror_overlay::UpdateSideNeed(hold_, r.need, frame->valid, frame->view, frame->view_projection,
+                                                                 view == mc::final_camera::PlayerCarView::kCabin) : hold_.Update(r.need);
+  if (view == mc::final_camera::PlayerCarView::kExterior) {
+    published.mask &= ~cabin_mirror::kReader;
+  }
   const auto& cabin = r.glass[cabin_mirror::kGlassIndex];
   const bool requested = r.cabin_offset != 0 && (published.mask & cabin_mirror::kReader);
   if (cabin.mesh_key != cabin_key_ || r.cabin_why != cabin_why_ || requested != cabin_requested_) {

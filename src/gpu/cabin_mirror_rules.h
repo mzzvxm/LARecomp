@@ -16,7 +16,6 @@ namespace cm = car_mirror;
 
 inline constexpr uint8_t kReader = 1u << 2;
 inline constexpr uint32_t kGlassIndex = 2;
-inline constexpr int kCockpitRig = 1;
 inline constexpr uint32_t kMaskWidth = 256;
 inline constexpr uint32_t kMaskHeight = 64;
 
