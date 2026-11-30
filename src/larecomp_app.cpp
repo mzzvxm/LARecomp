@@ -37,6 +37,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include <rex/xam/achievement_manager.h>
 
 #include "settings/cli_rules.h"
+#include "settings/input_defaults.h"
 #include "settings/larecomp_settings.h"
 #include "gpu/mirror_setting.h"
 
@@ -555,11 +556,7 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   def("gpu.d3d12.submit_on_primary_buffer_end", ls::submit_on_primary_buffer_end.Get() ? "true" : "false");
   SetXeniaHostDefaults();
 
-  // The SDK's keyboard-and-mouse emulation is retired as a player path: the native keyboard (mc_engine/keyboard_native.cpp)
-  // is always on, and with both on a key would be a pad button AND a native key. CHECK: the layer a title default has
-  // against --hid.mnk_mode=true on the command line (the command line wins now; the old code forced it off).
-  def("hid.mnk_mode", "false");
-  def("hid.mnk_mouse", "false");
+  ls::ApplyInputDefaults(def);
   // hid.drivers stays at its default "sdl3" on every platform: the 0.10 default input_backend was "sdl" everywhere too
   // (names read from the SDK: src/hid/sdl3 registers "sdl3", src/hid/xinput registers "xinput"; ApplyPlayerConfig maps a
   // player's old input_backend line). A 'controller_toast_enable' default is gone: it was never defined (a silent FAIL in

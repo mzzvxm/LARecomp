@@ -767,6 +767,11 @@ target_include_directories(larecomp_watch_table_test PRIVATE src)
 target_link_libraries(larecomp_watch_table_test PRIVATE rex::base)
 rexglue_link_host_allocator(larecomp_watch_table_test)
 
+add_executable(larecomp_input_defaults_test EXCLUDE_FROM_ALL src/settings/input_defaults_test.cpp)
+target_include_directories(larecomp_input_defaults_test PRIVATE src)
+target_link_libraries(larecomp_input_defaults_test PRIVATE rex::base)
+rexglue_link_host_allocator(larecomp_input_defaults_test)
+
 # LARecomp's log categories (larecomp_app, larecomp_crash, mc) are added to the process logger before their first line (spdlog_console.h: AddLarecompLogCategories; the
 # 2026-11-22 runs ended with "log category larecomp_crash is not registered": the old call in OnConfigure never ran, the SDK's interface factory is not published yet there).
 # The check needs no game, but it links rex::base (rexbase.dll next to it or on the PATH) and the SDK's operator new and delete forwarders, and compiles spdlog_console.cpp:
