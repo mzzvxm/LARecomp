@@ -114,6 +114,7 @@ class HostPrecache {
     kRayRegenAo = 37,
     kMirrorView = 41,       // MirrorView: the average of the multisampled view (variant 0) and the HUD stamp per sample count of the main colour (1 to 4: 1, 2, 4, 8 samples) (mirror_view.h)
     kMirrorOverlay = 42,    // MirrorOverlay: the side mirrors' glass overlay, one pipeline per vertex format, sample count and depth test (mirror_overlay_rules.h Variant) (mirror_overlay.h)
+    kCarBodyShadows = 43,   // Car body visibility with single-sample or multisampled scene depth.
   };
   static constexpr uint64_t Key(Owner owner, uint32_t variant) {
     return (uint64_t(owner) << 32) | variant;

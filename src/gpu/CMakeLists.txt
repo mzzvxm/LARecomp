@@ -11,6 +11,7 @@
 add_library(larecomp_gpu OBJECT
     ab.cpp
     ao.cpp
+    car_body_shadow.cpp
     backend.cpp
     background_build.cpp
     buffer_heap.cpp
@@ -387,6 +388,7 @@ add_executable(larecomp_key_guard_test EXCLUDE_FROM_ALL key_guard_test.cpp)
 # ray's fade and steps, the filter weights, the cost model) likewise:
 #   cmake --build <dir> --target larecomp_contact_trace_test, then run src/gpu/larecomp_contact_trace_test [<src/gpu/hlsl dir>] (exit 0 = passed; given the shaders' folder it also compares their constants and texts with the header's, else it says it did not).
 add_executable(larecomp_contact_trace_test EXCLUDE_FROM_ALL contact_trace_test.cpp)
+add_executable(larecomp_car_body_shadow_test EXCLUDE_FROM_ALL car_body_shadow_test.cpp)
 add_executable(larecomp_cabin_shadow_test EXCLUDE_FROM_ALL cabin_shadow_test.cpp)
 add_executable(larecomp_interior_camera_test EXCLUDE_FROM_ALL interior_camera_test.cpp)
 # Which traffic cars cast into the sun's shadow cascades (traffic_shadow.h: the setting's words and its auto per class, the limits, the
@@ -1396,6 +1398,9 @@ larecomp_gpu_host_shader(ao_apply_ps ps_6_0 DEFINES AO_DEPTH_MS=0)
 larecomp_gpu_host_shader(ao_apply_ms_ps ps_6_0 SOURCE ao_apply_ps DEFINES AO_DEPTH_MS=1)
 # The contact shadows' ray march over the occlusion's linear depth (ao.h).
 larecomp_gpu_host_shader(ao_contact_ps ps_6_0)
+larecomp_gpu_host_shader(car_body_shadow_vs vs_6_0)
+larecomp_gpu_host_shader(car_body_shadow_ps ps_6_0 DEFINES AO_DEPTH_MS=0)
+larecomp_gpu_host_shader(car_body_shadow_ms_ps ps_6_0 SOURCE car_body_shadow_ps DEFINES AO_DEPTH_MS=1)
 # The screen-space global illumination's passes on the same images (ao.h, G7a): the visibility bitmask in
 # place of the GTAO horizons (a second compilation of the occlusion's main pass), the scene colour's chain
 # (level 0 from a plain or a multisampled colour plane, a coarser level) and the debug picture of it.

@@ -96,6 +96,7 @@ inline constexpr SectionInfo kSections[] = {
     {"list flush"},
     {"texture prefetch"},
     {"ambient occlusion"},
+    {"car body shadows"},
     {"screen capture"},
     {"screen reflections"},
     {"volumetric lighting"},
