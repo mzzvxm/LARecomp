@@ -448,9 +448,9 @@ inline bool ProjectionCoefficients(const PushInputs& in, double c[4][4]) {
 // A known camera that the overlay cannot replay has no use for a side-only rear view.
 // Keep the ordinary hold for gaps in camera or draw capture between usable frames.
 inline mirror_glass::NeedState UpdateSideNeed(mirror_glass::NeedHold& hold, const mirror_glass::NeedState& need, bool camera_known,
-                                             const tp::Mat4& view, const tp::Mat4& view_projection) {
+                                             const tp::Mat4& view, const tp::Mat4& view_projection, bool allow_translation_roundoff = false) {
   if (camera_known && (need.need() || hold.holding())) {
-    PushInputs projection{.view = view, .view_projection = view_projection};
+    PushInputs projection{.view = view, .view_projection = view_projection, .allow_translation_roundoff = allow_translation_roundoff};
     double coefficients[4][4];
     if (!ProjectionCoefficients(projection, coefficients)) {
       hold.Reset();

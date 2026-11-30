@@ -571,6 +571,11 @@ void TestPushRefusals() {
     shifted.m[3][0] = 0.05;  // an offset of x' that is not a w one
     in.view_projection = tp::Mul(w.view, shifted);
     Check(mo::MakePush(in, &out) == mo::PushResult::kProjection, "a constant offset in clip x is refused");
+    in.allow_translation_roundoff = true;
+    Check(mo::MakePush(in, &out) == mo::PushResult::kProjection, "a real clip offset is refused with roundoff enabled");
+    shifted.m[3][0] = 5e-5;
+    in.view_projection = tp::Mul(w.view, shifted);
+    Check(mo::MakePush(in, &out) == mo::PushResult::kOk, "a float translation residual is accepted for a scripted cabin camera");
     // an off-centre projection and a w' = -z one (a view space with z backward) are fine: the scale makes w' = z
     in = InputsFor(w, w.left, pose);
     ProjSpec off = w.proj;
