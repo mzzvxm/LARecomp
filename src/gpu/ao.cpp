@@ -26,6 +26,7 @@
 #include "ao_rate_rules.h"
 #include "car_frame.h"
 #include "hlsl/cabin_shadow_rules.hlsli"
+#include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "hlsl/interior_camera_rules.hlsli"
 #include "ao_stable.h"
@@ -64,6 +65,13 @@
 namespace mcla::gpu {
 
 namespace {
+
+bool ContactCabinView() {
+  using mc::final_camera::PlayerCarView;
+  const auto view = mc::final_camera::CurrentPlayerCarView();
+  return cabin_shadow::CabinContactView(view == PlayerCarView::kGame, view == PlayerCarView::kCabin,
+                                      CurrentRenderedCameraRig());
+}
 
 constexpr const char* kPrefix = "[ao census]";
 constexpr uint8_t kWriteRgb = uint8_t(plume::RenderColorWriteEnable::RED) |
@@ -1226,7 +1234,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
   mode_ = mode;
   contact_mode_ = contact;
   cabin_shadow_mode_ = cabin_shadow::CabinMode(larecomp::settings::mcla_gpu_cabin_sun_shadow.Get());
-  if (car_frame_ && contact_mode_ != Mode::kOff && cabin_shadow_mode_ != 0u && CurrentRenderedCameraRig() == 1) {
+  if (car_frame_ && contact_mode_ != Mode::kOff && cabin_shadow_mode_ != 0u && ContactCabinView()) {
     car_frame_->Request();  // CarFrame collects next frame, including on GPUs with both car shadow producers off.
   }
   gi_mode_ = gi_mode;
@@ -2978,14 +2986,13 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     //
     // The stencil covers visible player-car body panels, including the hood.
     //
-    const uint32_t player_id = cabin_shadow::CabinPlayerId(CurrentRenderedCameraRig(), car.valid, car.player_id);
-    plan.gi.cabin_id = match_gi_samples ? player_id : 0u;
-    plan.cabin_player_id = contact ? player_id : 0u;
+    plan.gi.cabin_id = match_gi_samples ? cabin_shadow::CabinPlayerId(CurrentRenderedCameraRig(), car.valid, car.player_id) : 0u;
+    plan.cabin_player_id = contact ? cabin_shadow::CabinContactPlayerId(ContactCabinView(), car.valid, car.player_id) : 0u;
     if (plan.cabin_player_id != 0u) {
       plan.cabin_shadow_mode = cabin_shadow_mode_;
     }
     if (plan.gi.cabin_id != 0u || cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode) != 0u) {
-      base.slots[3] = player_id;  // Depth resolve only, after which this lane goes back to zero.
+      base.slots[3] = car.player_id;  // Depth resolve only, after which this lane goes back to zero.
     }
   }
   if (normals_.on) {
@@ -3110,7 +3117,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     in.occlusion = car_rt_ao::OcclusionOn(plan.occlusion, rtao_runs, blend_car);
     in.compute_read = (rtao_runs && in.occlusion) || (contact && city_shadow_ && city_shadow_->wanted());
     in.contact = contact;
-    in.cabin_sun = plan.cabin_shadow_mode == cabin_shadow::kCabinRt;
+    in.cabin_sun = cabin_shadow::CabinTraceCarSun(plan.cabin_shadow_mode);
     in.ultra = plan.mode == Mode::kUltra;
     for (int i = 0; i < 3; ++i) {
       in.to_sun[i] = base.light[i];
@@ -3142,6 +3149,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     // (mcla_gpu_ao_blue_noise, hlsl/city_rt_shadow_noise.hlsli). The alternative is gradient noise.
     city_in.sun_frame = (noise_resolve::Varies(plan.upscaler, plan.contact_history || denoise_visibility) ? uint32_t(scene_noise::NoiseIndex(frame_) & 1023) : 0u) | (larecomp::settings::mcla_gpu_ao_blue_noise.Get() ? ao_stable::kBlueNoiseFlag : 0u);
     city_in.car_slot = (rt.recorded && rt.contact) ? rt.raw_slot : CityRtShadow::kNoSlot;
+    city_in.cabin_sun = plan.cabin_shadow_mode == cabin_shadow::kCabinOwnCar;
     city_in.frame = frame_;
     city_in.denoise = visibility_motion;
     const CityRtShadow::Result city = city_shadow_->Record(list, city_in);

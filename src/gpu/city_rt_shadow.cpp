@@ -24,6 +24,7 @@
 #include "gpu_class.h"
 #include "host_precache.h"
 #include "host_shaders.h"
+#include "hlsl/cabin_shadow_rules.hlsli"
 #include "live_text.h"
 #include "pass_timing.h"
 #include "rt_scene_service.h"
@@ -318,6 +319,9 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   push.slots[1] = in.depth->width;
   push.slots[2] = in.depth->height;
   push.slots[3] = rules::PackFlags(rays, alpha, have_car, alpha_reference, alpha_view) | (check ? rules::kFlagCheck : 0u) | (check_view ? rules::kFlagView : 0u);
+  if (in.cabin_sun) {
+    push.slots[3] |= cabin_shadow::kCabinCityRtFlag;
+  }
   const bool vehicle_receivers = larecomp::settings::mcla_gpu_city_rt_car_coverage.Get();
   if (vehicle_receivers) {
     push.slots[3] |= rules::kFlagVehicleReceivers;
@@ -390,7 +394,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     result.slot = image_.slot;
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
-  const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u);
+  const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u);
   if (!check && !alpha_view && RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
