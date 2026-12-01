@@ -46,6 +46,7 @@
 #include "picture_dict.h"
 #include "mc_engine/ui/mod_file_toast.h"
 #include "rim_names.h"
+#include "rim_shop.h"
 #include "rpf3.h"
 #include "rsc5.h"
 #include "texture.h"
@@ -4675,6 +4676,10 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
 
 constexpr size_t kCarConfigSize = 8176;
 constexpr size_t kCarConfigRim = 0x844;   // u8 index into the rim catalog
+// Past 254 the index continues in two spare bytes; see hooks/rim_index.cpp.
+constexpr size_t kCarConfigRimHigh = 0x842;
+constexpr size_t kCarConfigRimMark = 0x843;
+constexpr uint8_t kCarConfigRimMarked = 0xB1;
 constexpr size_t kCarConfigName = 0x1FAD; // char[32], the vehicle's name
 
 // A plain file out of the shipped archive. One stored compressed has bit 30 of
@@ -4770,6 +4775,137 @@ std::vector<std::string> RimCatalog(const Rpf3Reader& archive,
     return catalog;
 }
 
+namespace rim_shop = larecomp::rim_shop;
+
+// Writes the brands' art into the garage movie, where the shop draws it from.
+// The movie is rebuilt from the player's own copy, so a mod carries only its
+// picture. A mod that ships the whole movie under files/ keeps it as it is.
+void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_files,
+                     const std::vector<larecomp::rim_shop::Brand>& brands, Rpf3Writer& writer,
+                     std::vector<std::string>& taken_paths,
+                     std::vector<std::filesystem::path>& taken_sources) {
+    const char* path = larecomp::rim_shop::kShopMoviePath;
+    Rsc5Resource movie;
+    bool loaded = false;
+    size_t written = 0;
+    std::filesystem::path source;
+    for (const larecomp::rim_shop::Brand& brand : brands) {
+        if (brand.logo_texture.empty()) continue;
+        if (!loaded) {
+            for (const RawFile& file : raw_files) {
+                if (EqualsNoCase(file.archive_path, path)) {
+                    LARECOMP_APP_ERROR("[mods] rim shop: {} ships {}, no logo written into it",
+                                       file.mod_name, path);
+                    return;
+                }
+            }
+            std::string error;
+            if (!ExtractTemplate(archive, path, movie, error)) {
+                LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
+                return;
+            }
+            loaded = true;
+        }
+        std::ifstream input(brand.logo, std::ios::binary);
+        const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),
+                                         std::istreambuf_iterator<char>()};
+        Image picture;
+        int width = 0, height = 0;
+        picture.rgba = DecodeImageRGBA(bytes.data(), bytes.size(), width, height);
+        picture.width = static_cast<uint32_t>(width);
+        picture.height = static_cast<uint32_t>(height);
+        std::string error;
+        TextureStats stats;
+        if (!ReplaceMovieTexture(movie, brand.logo_texture, picture, error, &stats)) {
+            LARECOMP_APP_ERROR("[mods] rim shop: {}: logo of {}: {}", brand.mod_name, brand.id,
+                               error);
+            continue;
+        }
+        LARECOMP_APP_INFO("[mods] rim shop: {}: logo of {} written over {} ({}x{})",
+                          brand.mod_name, brand.id, brand.logo_texture, stats.width,
+                          stats.height);
+        source = brand.logo;
+        ++written;
+    }
+    if (written == 0) return;
+
+    std::vector<uint8_t> file;
+    uint32_t flag = 0;
+    std::string error;
+    if (!BuildRsc5File(movie, file, flag, error)) {
+        LARECOMP_APP_ERROR("[mods] rim shop: {}: {}", path, error);
+        return;
+    }
+    writer.Add(path, std::move(file), flag, movie.type);
+    taken_paths.emplace_back(path);
+    taken_sources.push_back(source);
+}
+
+// Writes the shop files with every mod's rim_shop.txt added; see rim_shop.h.
+void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archive,
+                const std::vector<RawFile>& raw_files, const std::vector<std::string>& catalog,
+                Rpf3Writer& writer, std::vector<std::string>& taken_paths,
+                std::vector<std::filesystem::path>& taken_sources) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> shops;
+    for (const auto& mod_dir : std::filesystem::directory_iterator(models_dir, ec)) {
+        if (ec) break;
+        if (!mod_dir.is_directory()) continue;
+        if (IsReservedModFolder(mod_dir.path().filename().string())) continue;
+        std::error_code file_ec;
+        const std::filesystem::path shop = mod_dir.path() / rim_shop::kShopFile;
+        if (std::filesystem::is_regular_file(shop, file_ec)) shops.push_back(shop);
+    }
+    if (shops.empty()) return;
+    // The directory order is the file system's; the tabs keep the mods' names'.
+    std::sort(shops.begin(), shops.end());
+
+    std::vector<rim_shop::Brand> brands;
+    std::vector<std::string> errors;
+    for (const std::filesystem::path& shop : shops)
+        rim_shop::Parse(shop, shop.parent_path().filename().string(), brands, errors);
+
+    const char* paths[2] = {rim_shop::kShopMenuPath, rim_shop::kShopTabsPath};
+    std::string texts[2];
+    std::filesystem::path sources[2];
+    for (int i = 0; i < 2; ++i) {
+        const RawFile* own = nullptr;
+        for (const RawFile& file : raw_files) {
+            if (EqualsNoCase(file.archive_path, paths[i])) {
+                own = &file;
+                break;
+            }
+        }
+        if (own) {
+            std::ifstream input(own->source, std::ios::binary);
+            texts[i].assign(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+            sources[i] = own->source;
+        } else if (!ReadArchiveText(archive, paths[i], texts[i])) {
+            LARECOMP_APP_ERROR("[mods] rim shop: cannot read {}", paths[i]);
+            return;
+        }
+    }
+
+    const size_t listed = rim_shop::Merge(brands, catalog, texts[0], texts[1], errors);
+    for (const std::string& error : errors) LARECOMP_APP_ERROR("[mods] rim shop: {}", error);
+    if (listed == 0) return;
+
+    for (int i = 0; i < 2; ++i) {
+        std::string key = paths[i];
+        std::transform(key.begin(), key.end(), key.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::vector<uint8_t> data(texts[i].begin(), texts[i].end());
+        const uint32_t size = static_cast<uint32_t>(data.size());
+        writer.Add(paths[i], std::move(data), size, 0);
+        taken_paths.push_back(std::move(key));
+        taken_sources.push_back(sources[i]);
+    }
+    LARECOMP_APP_INFO("[mods] rim shop: {} brand(s), {} wheel(s) added, longest list {}",
+                      brands.size(), listed, rim_shop::Rows());
+    AddRimShopLogos(archive, raw_files, brands, writer, taken_paths, taken_sources);
+}
+
 // The mod's file laid over every content version of it, first to last. False,
 // with the reason logged, when it cannot be merged: the mod's own copy goes in.
 bool MergeWithContent(const Rpf3Reader* stock_archive, const std::string& mod_name,
@@ -4838,7 +4974,9 @@ std::string StockRimName(const std::string& car) {
 // own or the rim is not in the catalog.
 int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string>& catalog) {
     if (config.size() != kCarConfigSize || catalog.empty()) return -1;
-    if (config[kCarConfigRim] < catalog.size()) return -1;
+    if (config[kCarConfigRimMark] == kCarConfigRimMarked) return -1;
+    const uint8_t asked = config[kCarConfigRim];
+    if (asked != 0xFF && asked < catalog.size()) return -1;
 
     const char* name = reinterpret_cast<const char*>(config.data() + kCarConfigName);
     const std::string car(name, strnlen(name, 32));
@@ -4847,7 +4985,11 @@ int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string
     const auto it = std::find(catalog.begin(), catalog.end(), StockRimName(car));
     if (it == catalog.end()) return -1;
     const size_t index = static_cast<size_t>(it - catalog.begin());
-    if (index >= 0xFF) return -1;  // a byte, and 0xFF is the "by name" mark
+    if (index >= 0xFF) {
+        if (index >= 0xFFFF) return -1;
+        config[kCarConfigRimHigh] = static_cast<uint8_t>(index >> 8);
+        config[kCarConfigRimMark] = kCarConfigRimMarked;
+    }
     config[kCarConfigRim] = static_cast<uint8_t>(index);
     return static_cast<int>(index);
 }
@@ -5138,6 +5280,14 @@ void Init() {
     Rpf3Reader stock_archive;
     const bool stock_open =
         !InstalledDlc().empty() && stock_archive.Open(source_archive);
+
+    // Wheel brands for the garage shop go in first, built over a mod's own copy
+    // of the two shop files when one ships them; the pass below then finds the
+    // paths taken.
+    if (!rim_catalog.empty()) {
+        AddRimShop(models_dir, archive, raw_files, rim_catalog, writer, taken_paths,
+                   taken_sources);
+    }
 
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
     for (const RawFile& file : raw_files) {

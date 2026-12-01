@@ -28684,3 +28684,52 @@ after_instruction = false
 address = 0x82130678
 name = "MCLA_DiscErrorBypass"
 return = true
+
+# Wheel catalog past 255 rims (hooks/rim_index.cpp): the reads of CarConfig+0x844
+# join it with the two spare bytes before it; the setter's callers truncate to a
+# byte with `clrlwi r4,rX,24`, which these undo.
+[[midasm_hook]]
+address = 0x823535AC
+name = "RimIndex_823535AC"
+registers = ["r11", "r29"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x82390784
+name = "RimIndex_82390784"
+registers = ["r10", "r31"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x8269A630
+name = "RimIndex_8269A630"
+registers = ["r10", "r3"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x826A4A98
+name = "RimIndex_826A4A98"
+registers = ["r9", "r31"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x826A7840
+name = "RimIndex_826A7840"
+registers = ["r31"]
+jump_address_on_true = 0x826A7844
+[[midasm_hook]]
+address = 0x8238FA80
+name = "RimSet_8238FA80"
+registers = ["r4", "r31"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x8269A64C
+name = "RimSet_8269A64C"
+registers = ["r4", "r11"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x8269AD14
+name = "RimSet_8269AD14"
+registers = ["r4", "r11"]
+after_instruction = true
+[[midasm_hook]]
+address = 0x8269E384
+name = "RimSet_8269E384"
+registers = ["r4", "r29"]
+after_instruction = true

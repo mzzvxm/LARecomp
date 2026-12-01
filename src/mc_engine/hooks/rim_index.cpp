@@ -1,0 +1,157 @@
+// Wheel catalog past 255 rims.
+//
+// The catalog (the "rims" sections of tune/vehicle/wheel_models*.list) has no
+// limit of its own: its arrays and the rim streaming tables are sized from the
+// count. The limit is the car's choice of rim, one byte at CarConfig+0x844, and
+// 0xFF there means "the car's own rim, by name" (sub_82390768 resolves it).
+//
+// The two bytes before it, +0x842 and +0x843, belong to no field: the field
+// table (sub_82394388) skips them, the constructor zeroes them and all 401
+// shipped configs hold zero. An index of 255 or more is kept there:
+//
+//   +0x842  high byte of the index
+//   +0x843  kMark when +0x842 is in use
+//   +0x844  low byte
+//
+// Without the mark the config reads exactly as the game wrote it, 0xFF by name
+// included, so an index under 255 is stored the vanilla way. The config keeps
+// its size, and the save holds it byte for byte.
+//
+// Every access to +0x844 goes through here: the five reads and the four calls
+// of the setter (each truncates to a byte first) are midasm hooks; the setter,
+// the config copy (which copies member by member and skips the two bytes) and
+// the bitstream import/export are wrapped.
+//
+// The bitstream (other players, Rate My Ride) carries three bytes from +0x844
+// and its layout stays: an extended rim goes out as 0xFF, so the receiver
+// shows the car's own rim instead of an unrelated one.
+
+#ifndef REXGLUE_HAS_XEO3_TARGET
+#include <rex/ppc/recompiled_code.h>
+#include <rex/ppc/context.h>
+
+#include <cstdint>
+
+#include "hooks_internal.h"
+#include "larecomp_guest.h"
+#include "owned_cars.h"
+#include "../modloader/rim_shop.h"
+
+REX_EXTERN(__imp__rex_sub_8269E340);  // mcGarage::InstallRimOnVehicle
+REX_EXTERN(__imp__rex_sub_823934E8);  // copy the customization block: (dst, src)
+REX_EXTERN(__imp__rex_sub_82395A50);  // customization from a bitstream: (block, stream)
+REX_EXTERN(__imp__rex_sub_823955C8);  // customization to a bitstream: (block, stream)
+
+namespace {
+
+// Offsets from the customization block, CarConfig+0x40.
+constexpr uint32_t kHigh = 0x802;
+constexpr uint32_t kMarkByte = 0x803;
+constexpr uint32_t kLow = 0x804;
+
+constexpr uint8_t kMark = 0xB1;
+constexpr uint8_t kByName = 0xFF;
+// Past any catalog, so the game's own "index >= count" test resolves by name.
+constexpr uint32_t kByNameIndex = 0xFFFF;
+
+uint32_t ReadIndex(uint8_t* base, uint32_t block) {
+    const uint8_t low = base[block + kLow];
+    if (base[block + kMarkByte] == kMark)
+        return (uint32_t(base[block + kHigh]) << 8) | low;
+    return low == kByName ? kByNameIndex : low;
+}
+
+void WriteIndex(uint8_t* base, uint32_t block, uint32_t index) {
+    const bool extended = index >= kByName && index < kByNameIndex;
+    base[block + kHigh] = extended ? uint8_t(index >> 8) : 0;
+    base[block + kMarkByte] = extended ? kMark : 0;
+    base[block + kLow] = index == kByNameIndex ? kByName : uint8_t(index);
+}
+
+constexpr uint32_t kBlockInConfig = 0x40;
+
+}  // namespace
+
+// ── Reads. Each runs after (or in place of) the game's lbz. ──
+
+// sub_82353568, rim streaming request: `lbz r11,0x844(r29)`, r29 = config.
+void RimIndex_823535AC(PPCRegister& r11, PPCRegister& r29) {
+    r11.u64 = ReadIndex(larecomp::guest::Membase(), r29.u32 + kBlockInConfig);
+}
+
+// sub_82390768, the range check: `lbz r10,0x844(r31)`, r31 = config.
+void RimIndex_82390784(PPCRegister& r10, PPCRegister& r31) {
+    r10.u64 = ReadIndex(larecomp::guest::Membase(), r31.u32 + kBlockInConfig);
+}
+
+// sub_8269A5F0, "is it already on the car": `lbz r10,0x844(r10)` overwrites its
+// own base; r3 already holds config+0x40.
+void RimIndex_8269A630(PPCRegister& r10, PPCRegister& r3) {
+    r10.u64 = ReadIndex(larecomp::guest::Membase(), r3.u32);
+}
+
+// sub_826A49F8, the menu's current value: `lbz r9,0x804(r31)`, r31 = block.
+void RimIndex_826A4A98(PPCRegister& r9, PPCRegister& r31) {
+    r9.u64 = ReadIndex(larecomp::guest::Membase(), r31.u32);
+}
+
+// sub_826A77D8, the rim list's cursor: `lbz r31,0x844(r31)` replaced whole.
+bool RimIndex_826A7840(PPCRegister& r31) {
+    r31.u64 = ReadIndex(larecomp::guest::Membase(), r31.u32 + kBlockInConfig);
+    return true;
+}
+
+// ── The setter's callers: put back the bits `clrlwi r4,rX,24` dropped. ──
+
+void RimSet_8238FA80(PPCRegister& r4, PPCRegister& r31) { r4.u64 = r31.u32; }
+void RimSet_8269A64C(PPCRegister& r4, PPCRegister& r11) { r4.u64 = r11.u32; }
+void RimSet_8269AD14(PPCRegister& r4, PPCRegister& r11) { r4.u64 = r11.u32; }
+void RimSet_8269E384(PPCRegister& r4, PPCRegister& r29) { r4.u64 = r29.u32; }
+
+// The setter: (block, index). It also raises the block's "wheel changed" bit.
+extern "C" REX_FUNC(rex_sub_82391E18) {
+    const uint32_t block = ctx.r3.u32;
+    WriteIndex(base, block, ctx.r4.u32 & 0xFFFF);
+    constexpr uint32_t kChanged = 2064;
+    WriteGuestU32(base, block + kChanged, ReadGuestU32(base, block + kChanged) | 4);
+}
+
+extern "C" REX_FUNC(rex_sub_823934E8) {
+    const uint32_t dst = ctx.r3.u32;
+    const uint32_t src = ctx.r4.u32;
+    __imp__rex_sub_823934E8(ctx, base);
+    base[dst + kHigh] = base[src + kHigh];
+    base[dst + kMarkByte] = base[src + kMarkByte];
+}
+
+// An imported car replaces the rim byte, so whatever the config held in the two
+// spare bytes belongs to its previous rim.
+extern "C" REX_FUNC(rex_sub_82395A50) {
+    const uint32_t block = ctx.r3.u32;
+    __imp__rex_sub_82395A50(ctx, base);
+    base[block + kHigh] = 0;
+    base[block + kMarkByte] = 0;
+}
+
+extern "C" REX_FUNC(rex_sub_823955C8) {
+    const uint32_t block = ctx.r3.u32;
+    const uint8_t low = base[block + kLow];
+    const bool extended = base[block + kMarkByte] == kMark;
+    if (extended) base[block + kLow] = kByName;
+    __imp__rex_sub_823955C8(ctx, base);
+    if (extended) base[block + kLow] = low;
+}
+// The garage movie draws a list from `_global.menu.elements`, 70 of them
+// (see showroom.cpp). A mod's wheel brand may be longer, and the shop calls
+// this for every wheel the cursor lands on, from the first one the list opens
+// on.
+extern "C" REX_FUNC(rex_sub_8269E340) {
+    __imp__rex_sub_8269E340(ctx, base);
+    constexpr uint32_t kMovieRows = 70;
+    const uint32_t rows = larecomp::rim_shop::Rows();
+    if (rows <= kMovieRows) return;
+    const uint64_t result = ctx.r3.u64;
+    ShowroomGrowMenuElements(ctx, base, "GARAGEMOVIE", rows);
+    ctx.r3.u64 = result;
+}
+#endif  // REXGLUE_HAS_XEO3_TARGET
