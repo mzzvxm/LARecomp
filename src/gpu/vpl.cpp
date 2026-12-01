@@ -285,6 +285,7 @@ void VirtualBounce::Gather(const float eye[3], float night, float field_share) {
     std::copy_n(eye, 3, in.camera);
     in.sources = ((groups & re::kGroupRear) ? ll::kSourceRearLamps : 0) |
                  ((groups & re::kGroupOther) ? ll::kSourcePolice : 0);
+    if (in.gain > 0.0f && (in.sources & ll::kSourceRearLamps) != 0) in.bodies = lights_->LampBodies();
     // The rig is the forward headlight producer. Only the debug light pass adds
     // the extra headlights that it does not cover.
     if (heads && st::mcla_gpu_local_lights.Get() &&
@@ -292,19 +293,8 @@ void VirtualBounce::Gather(const float eye[3], float night, float field_share) {
     ll::GatherCarLights(in, &candidates_);
     for (const auto& l : candidates_.head) beams_.push_back(l);
     for (auto& l : candidates_.rear) {
-      for (uint32_t i = 0; i < cars.count; ++i) {
-        const auto& c = cars.cars[i];
-        if (c.lights.car_key != l.car_key) continue;
-        l.dir[0] = float(c.axes.back[0]);
-        l.dir[1] = -0.22f;
-        l.dir[2] = float(c.axes.back[2]);
-        // Turn and reverse lamps use their own front/back placement.
-        if ((l.pos[0] - c.centre[0]) * c.axes.back[0] + (l.pos[2] - c.centre[2]) * c.axes.back[2] < 0.0) {
-          l.dir[0] = -l.dir[0];
-          l.dir[2] = -l.dir[2];
-        }
-        break;
-      }
+      // Tilt the outward beam towards the ground for the VPL footprint.
+      l.dir[1] -= 0.22f;
       beams_.push_back(l);
     }
     for (const auto& l : candidates_.police) beams_.push_back(l);

@@ -213,6 +213,7 @@ struct Emitter {
 struct BuildInputs {
   const lg::LightFrame* frame = nullptr;                    // the light manager's frame (the rig's headlights); null: none
   const cars::CarLightsFrame* cars = nullptr;                // the manager's last poll of the cars' light points; null: none
+  const car_lamp_body::Body* lamp_bodies = nullptr;           // the renderer pose and optional bounds for each car row
   const std::vector<nl::NeonCar>* neon = nullptr;           // the neon table's recent cars; null: none
   mls::BuiltSets built;                                      // the mods' built sets (mod lamps outside their grid)
   const mls::Set* active_mod = nullptr;                      // the set the camera is over (its grid lights it)
@@ -333,6 +334,7 @@ inline void Build(const BuildInputs& in, MotionTracker* tracker, BuildResult* ou
     if ((sources & ll::kSourceCars) != 0 && in.cars != nullptr) {
       ll::CarSourceInputs cars_in;
       cars_in.cars = in.cars;
+      cars_in.bodies = in.lamp_bodies;
       cars_in.frame = in.frame;
       cars_in.sources = sources & ll::kSourceCars;
       cars_in.tier = in.tier;

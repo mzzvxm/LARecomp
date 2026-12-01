@@ -512,11 +512,35 @@ void PoliceChecks(const Probe& probe) {
 // the rear lamps
 // ---------------------------------------------------------------------------
 
+namespace lamp_body = mcla::gpu::car_lamp_body;
+
+lamp_body::Body FixturePose(const cl::Car& car) {
+  // These fixtures come from checked lamp layouts. Supply their origin and
+  // axis as a render pose so the light rule does not infer it from a lamp row.
+  double rows[4][3] = {};
+  for (int i = 0; i < 3; ++i) {
+    rows[2][i] = car.axes.back[i];
+    rows[3][i] = car.axes.origin[i];
+  }
+  return lamp_body::FromPose(rows);
+}
+
+auto FixturePoses(const cl::CarLightsFrame& cars) {
+  std::array<lamp_body::Body, kMaxCars> poses{};
+  for (uint32_t i = 0; i < cars.count; ++i) poses[i] = FixturePose(cars.cars[i]);
+  return poses;
+}
+
+void RearLightsWithFixturePose(const cl::Car& car, lp::Tier tier, float gain, std::vector<Light>* out) {
+  const auto pose = FixturePose(car);
+  lp::MakeRearLights(car, tier, gain, out, &pose);
+}
+
 void RearChecks(const Probe& probe) {
   const lp::Tier tier = lp::Tier::kHigh;
   // the recorded traffic: car 1 brake 0.84 (two lamps), car 2 0.911, car 3 brake 0.902 and tail 0.902: one light each, at the middle of the lit lamps
   std::vector<Light> out;
-  lp::MakeRearLights(*probe.traffic[0], tier, 1.0f, &out);
+  RearLightsWithFixturePose(*probe.traffic[0], tier, 1.0f, &out);
   Check(out.size() == 1, "traffic car 1: its two brake lamps make one light (the turn signals read 0)");
   const lp::Look bt = lp::kBrakeTailLook;
   CheckNear(out[0].color[0], bt.rgb[0] * 0.84 * bt.intensity, 1.0e-4, "its colour is the brake look x the lamps' 0.84 level");
@@ -528,20 +552,20 @@ void RearChecks(const Probe& probe) {
   Check(out[0].source == LightSource::kOther && out[0].kind == LightKind::kSpot && out[0].law == LightLaw::kGameLamp && out[0].roles == kRoleMaskSurface,
         "an outward surface light");
   out.clear();
-  lp::MakeRearLights(*probe.traffic[2], tier, 1.0f, &out);
+  RearLightsWithFixturePose(*probe.traffic[2], tier, 1.0f, &out);
   Check(out.size() == 1, "traffic car 3: brake and taillight together are one light");
   CheckNear(out[0].pos[0], 0.25 * (-2968.01 - 2966.59 - 2968.02 - 2966.59), 2.0e-3, "at the middle of its four lit lamps");
   out.clear();
-  lp::MakeRearLights(*probe.player, tier, 1.0f, &out);
+  RearLightsWithFixturePose(*probe.player, tier, 1.0f, &out);
   Check(out.size() == 1, "the player's brake lamps read 0.075 (the glow): lit, one light");
   CheckNear(out[0].color[0], bt.rgb[0] * 0.075 * bt.intensity, 1.0e-4, "at the glow's level: dim");
   out.clear();
-  lp::MakeRearLights(*probe.racer_on, tier, 1.0f, &out);
+  RearLightsWithFixturePose(*probe.racer_on, tier, 1.0f, &out);
   Check(out.size() == 1, "the racer's two rear brake lamps make one light");
   CheckNear(out[0].color[0], bt.rgb[0] * 0.5 * bt.intensity, 1.0e-4,
             "the full-intensity points at the racer's headlamps do not raise the rear light's level");
   out.clear();
-  lp::MakeRearLights(*probe.racer_off, tier, 1.0f, &out);
+  RearLightsWithFixturePose(*probe.racer_off, tier, 1.0f, &out);
   Check(out.empty(), "a racer whose lights are off makes none");
 
   // turn signals, per side; reverse
@@ -550,7 +574,7 @@ void RearChecks(const Probe& probe) {
   s.turn_l = 1.0f;
   cl::CarLightsFrame f = BuildCars(CopPoints(0xC0000000u, 0.0f, 0.0f, s), kCamera);
   out.clear();
-  lp::MakeRearLights(f.cars[0], tier, 1.0f, &out);
+  RearLightsWithFixturePose(f.cars[0], tier, 1.0f, &out);
   Check(out.size() == 1, "the left turn signal alone: one light");
   CheckNear(out[0].color[0], lp::kTurnLook.rgb[0] * lp::kTurnLook.intensity, 1.0e-4, "orange: the turn look");
   Check(out[0].color[0] > out[0].color[1] && out[0].color[1] > 5.0f * out[0].color[2], "orange, not red");
@@ -558,18 +582,18 @@ void RearChecks(const Probe& probe) {
   s.turn_r = 1.0f;
   f = BuildCars(CopPoints(0xC0000000u, 0.0f, 0.0f, s), kCamera);
   out.clear();
-  lp::MakeRearLights(f.cars[0], tier, 1.0f, &out);
+  RearLightsWithFixturePose(f.cars[0], tier, 1.0f, &out);
   Check(out.size() == 2 && out[0].id != out[1].id && out[0].pos[0] * out[1].pos[0] < 0.0f, "the hazards: both sides, two lights on opposite sides with their own ids");
   s.turn_l = s.turn_r = 0.0f;
   s.reverse = 1.0f;
   f = BuildCars(CopPoints(0xC0000000u, 0.0f, 0.0f, s), kCamera);
   out.clear();
-  lp::MakeRearLights(f.cars[0], tier, 1.0f, &out);
+  RearLightsWithFixturePose(f.cars[0], tier, 1.0f, &out);
   Check(out.size() == 1 && out[0].color[0] > 0.9f * out[0].color[2] && out[0].color[2] > 0.7f * out[0].color[0], "the reverse lamp: one white light");
   s.brake = 0.9f;
   f = BuildCars(CopPoints(0xC0000000u, 0.0f, 0.0f, s), kCamera);
   out.clear();
-  lp::MakeRearLights(f.cars[0], tier, 1.0f, &out);
+  RearLightsWithFixturePose(f.cars[0], tier, 1.0f, &out);
   Check(out.size() == 2, "brake and reverse: two lights");
   std::set<uint64_t> ids;
   for (const Light& l : out) ids.insert(l.id);
@@ -581,13 +605,13 @@ void RearChecks(const Probe& probe) {
   cop.brake = 0.0f;
   f = BuildCars(CopPoints(0xC0000000u, 0.0f, 0.0f, cop), kCamera);
   out.clear();
-  lp::MakeRearLights(f.cars[0], tier, 1.0f, &out);
+  RearLightsWithFixturePose(f.cars[0], tier, 1.0f, &out);
   Check(out.empty(), "the light bar and the headlights are not rear lamps");
 
   // a rear light on the road behind the car: small, red, short: the pixel
   Light brake = [&] {
     std::vector<Light> v;
-    lp::MakeRearLights(*probe.traffic[0], tier, 1.0f, &v);
+    RearLightsWithFixturePose(*probe.traffic[0], tier, 1.0f, &v);
     return v[0];
   }();
   float behind[3], facing[3], far_behind[3];
@@ -620,7 +644,7 @@ void CarLampDirectionChecks() {
   front.world[0] = -0.8f;
   front.world[2] = -2.0f;
   std::vector<Light> out;
-  lp::MakeRearLights(car, lp::Tier::kMedium, 1.0f, &out);
+  RearLightsWithFixturePose(car, lp::Tier::kMedium, 1.0f, &out);
   Check(out.size() == 3, "the brake light and the front and rear signals on one side have separate volumes");
   if (out.size() != 3) return;
   for (const Light& lamp : out) {
@@ -688,6 +712,22 @@ void SplitBrakeEndChecks() {
   CheckNear(out[0].dir[2], 1.0f, 1e-5, "the body's rear faces back even when the lamp-derived frame disagrees");
   CheckNear(out[1].dir[2], -1.0f, 1e-5, "the front signal faces forward");
   CheckNear(out[1].pos[2], -2.21494f, 1e-5, "the front hemisphere starts outside the box");
+
+  const float invalid_high[3] = {0.86f, 0.80f, -3.0f};
+  const auto pose_only = body_rules::FromBox(pose, low, invalid_high);
+  Check(pose_only.HasPose() && pose_only.half_length == 0.0f, "rejected bounds preserve the render pose");
+  car.axes.source = cl::FrameSource::kNone;
+  out.clear();
+  lp::MakeRearLights(car, lp::Tier::kMedium, 1.0f, &out, &pose_only);
+  Check(out.size() == 2, "the pose alone keeps the rear brake and places the signal at the front");
+  if (out.size() == 2) {
+    CheckNear(out[0].color[0], 0.075f * lp::kBrakeTailLook.intensity, 1e-5, "without bounds front amber points do not enter the brake pool");
+    CheckNear(out[0].pos[2], 2.076235f, 1e-5, "without bounds the rear beam starts at the rear lenses");
+    CheckNear(out[1].dir[2], -1.f, 1e-5, "without bounds the front signal follows the render pose");
+  }
+  out.clear();
+  lp::MakeRearLights(car, lp::Tier::kMedium, 1.0f, &out, nullptr);
+  Check(out.empty(), "with neither pose nor bounds no unverified lamp is pooled");
 }
 
 // ---------------------------------------------------------------------------
@@ -834,6 +874,8 @@ void HeadChecks(const Probe& probe) {
 void GatherCarChecks(const Probe& probe) {
   lp::CarSourceInputs in;
   in.cars = &probe.cars;
+  const auto poses = FixturePoses(probe.cars);
+  in.bodies = poses.data();
   in.sources = lp::kSourceCars;
   in.tier = lp::Tier::kUltra;
   for (int i = 0; i < 3; ++i) in.camera[i] = float(probe.camera[i]);
@@ -897,6 +939,8 @@ void GatherCarChecks(const Probe& probe) {
   Check(f.count == 7, "seven cars with the police car");
   lp::CarSourceInputs ci;
   ci.cars = &f;
+  const auto chase_poses = FixturePoses(f);
+  ci.bodies = chase_poses.data();
   ci.sources = lp::kSourceCars;
   ci.tier = lp::Tier::kHigh;
   for (int i = 0; i < 3; ++i) ci.camera[i] = float(probe.camera[i]);
