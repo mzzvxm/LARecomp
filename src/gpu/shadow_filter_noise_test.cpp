@@ -133,7 +133,7 @@ void TestHost(const std::string& dir, const std::string& variant) {
               nc::Has(variant, "float(uint(frame) * 3242174889u) * (1.0 / 4294967296.0)") && nc::Has(variant, "float ShadowFilterNoise(float2 pixel, float frame, bool blue)"),
           "the variant's text turns the disk by the tile and R2 step with mode bit 5, by the first version's noise without it, and by nothing without bit 4");
   const std::string header = nc::ReadFile(dir + "/../shaderpack/variants/shadow_filter.h");
-  g_check(nc::Has(header, "kShadowFilterVariantVersion = 5;"), "version 5 rebuilds the pack for the PCSS probes");
+  g_check(nc::Has(header, "kShadowFilterVariantVersion = 6;"), "version 6 rebuilds the pack for the cascade guard");
 }
 
 }  // namespace
