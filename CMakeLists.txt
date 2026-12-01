@@ -340,6 +340,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/modloader.cpp
     src/mc_engine/modloader/rim_shop.cpp
+    src/mc_engine/modloader/build_cache.cpp
 
     # Runtime features backed by per-mod sidecar data.
     src/mc_engine/modloader/features/mod_data.cpp
@@ -2126,3 +2127,22 @@ function(larecomp_tests_include_src dir)
   endforeach()
 endfunction()
 larecomp_tests_include_src("${CMAKE_SOURCE_DIR}")
+
+# Built wheels, cars and characters are kept between boots
+# (modloader/build_cache.h), and what builds them is this folder: its signature is part of their key, so an edit here makes
+# the next start build them again and any other rebuild leaves them alone. An
+# edit, a new file or a removed one configures again.
+file(GLOB_RECURSE LARECOMP_MODLOADER_FILES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/modloader/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mc_engine/modloader/*.h")
+list(SORT LARECOMP_MODLOADER_FILES)
+set(larecomp_modloader_listing "")
+foreach(larecomp_file IN LISTS LARECOMP_MODLOADER_FILES)
+    file(SHA256 "${larecomp_file}" larecomp_file_hash)
+    file(RELATIVE_PATH larecomp_file_name "${CMAKE_CURRENT_SOURCE_DIR}" "${larecomp_file}")
+    string(APPEND larecomp_modloader_listing "${larecomp_file_name} ${larecomp_file_hash}\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${larecomp_file}")
+endforeach()
+string(SHA256 LARECOMP_MODLOADER_HASH "${larecomp_modloader_listing}")
+set_property(SOURCE src/mc_engine/modloader/modloader.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS "LARECOMP_MODLOADER_HASH=\"${LARECOMP_MODLOADER_HASH}\"")

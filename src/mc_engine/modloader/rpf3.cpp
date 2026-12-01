@@ -247,6 +247,9 @@ bool Rpf3Reader::ReadPlainFile(const Rpf3Entry& entry, std::vector<uint8_t>& out
 
 void Rpf3Writer::Add(std::string path, std::vector<uint8_t> data, uint32_t flag,
                      uint32_t resource_type) {
+    if (journal_) {
+        journal_->push_back({Rpf3Step::Kind::kAdd, path, data, flag, resource_type});
+    }
     files_.push_back(PendingFile{std::move(path), std::move(data), flag, resource_type, false, 0});
 }
 
@@ -263,6 +266,15 @@ bool SamePath(std::string_view a, std::string_view b) {
 }  // namespace
 
 bool Rpf3Writer::Read(std::string_view path, std::vector<uint8_t>& out) const {
+    const bool found = ReadEntry(path, out);
+    if (journal_) {
+        journal_->push_back({Rpf3Step::Kind::kRead, std::string(path),
+                             found ? out : std::vector<uint8_t>{}, 0, 0, 0, found});
+    }
+    return found;
+}
+
+bool Rpf3Writer::ReadEntry(std::string_view path, std::vector<uint8_t>& out) const {
     for (auto it = files_.rbegin(); it != files_.rend(); ++it) {
         if (it->hashed || !SamePath(it->path, path)) continue;
         if (!it->on_disk()) {
@@ -280,6 +292,9 @@ bool Rpf3Writer::Read(std::string_view path, std::vector<uint8_t>& out) const {
 bool Rpf3Writer::Replace(std::string_view path, std::vector<uint8_t> data, uint32_t flag) {
     for (auto it = files_.rbegin(); it != files_.rend(); ++it) {
         if (it->hashed || !SamePath(it->path, path)) continue;
+        if (journal_) {
+            journal_->push_back({Rpf3Step::Kind::kReplace, std::string(path), data, flag});
+        }
         it->data = std::move(data);
         it->flag = flag;
         it->source.clear();      // a file that was copied from disk is held in memory from now on
@@ -319,8 +334,29 @@ std::vector<std::string> Rpf3Writer::DropRepeats() {
 
 void Rpf3Writer::AddHashed(std::string path, uint32_t name_hash, std::vector<uint8_t> data,
                            uint32_t flag, uint32_t resource_type) {
+    if (journal_) {
+        journal_->push_back(
+            {Rpf3Step::Kind::kAddHashed, path, data, flag, resource_type, name_hash});
+    }
     files_.push_back(
         PendingFile{std::move(path), std::move(data), flag, resource_type, true, name_hash});
+}
+
+void Rpf3Writer::Apply(Rpf3Step step) {
+    switch (step.kind) {
+        case Rpf3Step::Kind::kAdd:
+            Add(std::move(step.path), std::move(step.data), step.flag, step.resource_type);
+            break;
+        case Rpf3Step::Kind::kAddHashed:
+            AddHashed(std::move(step.path), step.name_hash, std::move(step.data), step.flag,
+                      step.resource_type);
+            break;
+        case Rpf3Step::Kind::kReplace:
+            Replace(step.path, std::move(step.data), step.flag);
+            break;
+        case Rpf3Step::Kind::kRead:
+            break;
+    }
 }
 
 void Rpf3Writer::AddFromFile(std::string path, std::filesystem::path source, uint64_t size,
