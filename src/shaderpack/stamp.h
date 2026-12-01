@@ -41,7 +41,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the stamp's layout, and the builder's rules.
 inline constexpr uint32_t kStampFormat = 1;
-inline constexpr uint32_t kBuilderVersion = 2;  // 2: the wheel's material hookups are read by band
+inline constexpr uint32_t kBuilderVersion = 3;  // guard the stock sun shadow lookup outside its cascades
 
 // The names of the variant step's lines the builder itself writes and checks.
 inline constexpr const char* kStampVariantsFormats = "variants_formats";           // the formats the variant pack carries

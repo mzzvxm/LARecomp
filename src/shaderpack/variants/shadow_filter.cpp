@@ -444,9 +444,8 @@ VariantTransformResult Skipped(std::string_view why) {
   return result;
 }
 
-}  // namespace
-
-VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, std::string_view hlsl, const StageContext& ctx) {
+VariantTransformResult TransformLookup(const VariantShader& shader, std::string_view hlsl,
+                                       const StageContext* ctx) {
   std::string text = NormalizeNewlines(hlsl);
 
   // 0. What kind of lookup it has: none, its own, or the rotated cross these edits are for.
@@ -557,11 +556,24 @@ VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, st
     }
   }
 
+  // Four 4-register matrices start at c64. When none of the boxes contains a
+  // receiver, the collector uses a0 = 16. The resulting lookup reads other
+  // constants as a light matrix. Outside the atlas there is no sun shadow.
+  if (!ctx) {
+    const std::string guarded = std::format("{}{}.x = a0 >= 16 ? 1.0 : {}",
+                                            average_line.indent, average_dest.reg, average_needle);
+    text.replace(average_line.begin, average_line.end - average_line.begin, guarded);
+    VariantTransformResult result;
+    result.ok = true;
+    result.hlsl = std::move(text);
+    return result;
+  }
+
   // 4. The edits at offsets: the average becomes the helper's call, the taps and the depth are copied just
   // before the lines that overwrite or read them. In decreasing order of position.
   std::vector<Insertion> edits;
   {
-    std::string call = std::string(average_line.indent) + average_dest.reg + ".x = ShadowFilterSoft(" +
+    std::string call = std::string(average_line.indent) + average_dest.reg + ".x = a0 >= 16 ? 1.0 : ShadowFilterSoft(" +
                        "DepthTextureSampler0_Texture2DDescriptorIndex, DepthTextureSampler0_SamplerDescriptorIndex, "
                        "shadowTap1, shadowTap2, shadowTap3, shadowTap4, shadowDepth, iPos.xy, a0);";
     edits.push_back({average_line.begin, average_line.end - average_line.begin, std::move(call)});
@@ -597,7 +609,7 @@ VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, st
     return Failed(shader, std::move(error));
   }
   static constexpr ConstantMember kMembers[] = {{"float4", "g_ShadowFilter"}};
-  if (!DeclareConstants(text, ctx, "Shadow filter variant (src/gpu/shadow_filter.h ShadowFilterConstants): 16 bytes after the 608.", kMembers,
+  if (!DeclareConstants(text, *ctx, "Shadow filter variant (src/gpu/shadow_filter.h ShadowFilterConstants): 16 bytes after the 608.", kMembers,
                         &error)) {
     return Failed(shader, std::move(error));
   }
@@ -612,7 +624,7 @@ VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, st
     std::string_view needle;
     size_t want;
   } kChecks[] = {
-      {"float ShadowFilterSoft(", 1}, {" = ShadowFilterSoft(", 1},
+      {"float ShadowFilterSoft(", 1}, {"a0 >= 16 ? 1.0 : ShadowFilterSoft(", 1},
       {"float4 constants = g_ShadowFilter;", 1},
       {"\tshadowTap1 = ", 1},          {"\tshadowTap2 = ", 1},
       {"\tshadowTap3 = ", 1},          {"\tshadowTap4 = ", 1},
@@ -631,6 +643,17 @@ VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, st
   result.ok = true;
   result.hlsl = std::move(text);
   return result;
+}
+
+}  // namespace
+
+VariantTransformResult GuardGameShadowBounds(const VariantShader& shader, std::string_view hlsl) {
+  return TransformLookup(shader, hlsl, nullptr);
+}
+
+VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, std::string_view hlsl,
+                                                 const StageContext& ctx) {
+  return TransformLookup(shader, hlsl, &ctx);
 }
 
 VariantDef MakeShadowFilterVariant() {
