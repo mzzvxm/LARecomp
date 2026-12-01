@@ -90,7 +90,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line
 // variants_shadow_filter_version).
-inline constexpr uint32_t kShadowFilterVariantVersion = 5;  // PCSS early-out on mode bit 3
+inline constexpr uint32_t kShadowFilterVariantVersion = 6;  // receivers outside the four cascades are lit
 
 // The collector's pixel shaders, found by name (the entry points of the .updb path; the identities differ
 // per material and the pack records each one's own).
@@ -98,6 +98,9 @@ inline constexpr std::string_view kShadowBlendSuffix = "__PS_ShadowBlend";
 inline constexpr std::string_view kShadowBlendAlphaSuffix = "__PS_ShadowBlendAlpha";
 
 VariantDef MakeShadowFilterVariant();
+
+// Keep the game's four taps and fade. Give receivers outside all cascade boxes full visibility.
+VariantTransformResult GuardGameShadowBounds(const VariantShader& shader, std::string_view hlsl);
 
 // The text transform alone (pure; public for tests). `shader` is only used in messages. Returns `skip` for
 // a shader that reads no atlas or has a filter of its own, an error for a shader that reads the atlas in
