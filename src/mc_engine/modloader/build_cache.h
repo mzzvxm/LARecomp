@@ -17,12 +17,14 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "read_failures.h"
 #include "rpf3.h"
 
 namespace mc::modloader {
@@ -61,11 +63,17 @@ void SaveCachedBuild(const std::filesystem::path& file, uint64_t key, const Cach
 // One item of a build loop. Take() hands back what an earlier start built, when
 // it still stands. Otherwise Record() has the writer note what the build does,
 // and the object saves that when it goes out of scope, however the loop body is
-// left -- unless the build added nothing or Spoil() was called.
+// left -- unless the build added nothing, Spoil() was called or a read failed
+// while the item was being handled (read_failures.h). The last of these is also
+// handed to `report`, cached or not.
 class CachedStep {
  public:
-    CachedStep(Rpf3Writer& writer, std::filesystem::path file, uint64_t key, bool usable)
-        : writer_(writer), file_(std::move(file)), key_(key), usable_(usable) {}
+    using FailureReport = std::function<void(std::span<const std::string>)>;
+
+    CachedStep(Rpf3Writer& writer, std::filesystem::path file, uint64_t key, bool usable,
+               FailureReport report)
+        : writer_(writer), file_(std::move(file)), key_(key), usable_(usable),
+          report_(std::move(report)), failures_before_(ReadFailures().size()) {}
     ~CachedStep();
     CachedStep(const CachedStep&) = delete;
     CachedStep& operator=(const CachedStep&) = delete;
@@ -87,6 +95,8 @@ class CachedStep {
     uint64_t key_;
     bool usable_;
     bool spoiled_ = false;
+    FailureReport report_;
+    size_t failures_before_ = 0;
     const size_t* tally_ = nullptr;
     size_t tally_before_ = 0;
     CachedBuild build_;
