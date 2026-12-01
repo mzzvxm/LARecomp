@@ -230,6 +230,19 @@ bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::str
     return true;
 }
 
+bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
+    constexpr size_t kEnglish = 0, kPortuguese = 5;
+    error.clear();
+    Table table;
+    if (!Parse(in, table, error)) return false;
+    if (table.languages.size() <= kPortuguese || !table.languages[kPortuguese].empty() ||
+        table.languages[kEnglish].empty())
+        return false;
+    table.languages[kPortuguese] = table.languages[kEnglish];
+    out = Build(table);
+    return true;
+}
+
 Kind KindOf(const std::string& archive_path) {
     const std::string path = Lower(archive_path);
     if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;

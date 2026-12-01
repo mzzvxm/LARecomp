@@ -2,6 +2,7 @@
 // instead: <kind: strtbl|samples> <stock or -> <under> <over> <out>.
 #include "content_merge.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -146,6 +147,36 @@ int main(int argc, char** argv) {
               list.find("speed 1") == std::string::npos,
           "samples united, same car and mod replaced");
     Check(!merge::MergeSampleList(one, Text("nonsense"), out, error), "bad list is refused");
+
+    // Six languages with English alone: the layout FillEmptyPortuguese reads.
+    {
+        const Bytes two_languages = Table({{1, 'D'}});
+        const size_t head = 4 + 8 + 8;
+        const uint32_t grow = 4 * 4;
+        const auto at = [&](size_t offset) {
+            return static_cast<uint32_t>(two_languages[offset]) |
+                   (static_cast<uint32_t>(two_languages[offset + 1]) << 8);
+        };
+        Bytes six;
+        Put32(six, 6);
+        Put32(six, at(4) + grow);
+        for (int i = 1; i < 6; ++i) Put32(six, at(8) + grow);
+        six.insert(six.end(), two_languages.begin() + 12, two_languages.begin() + head);
+        six.insert(six.end(), two_languages.begin() + head, two_languages.end());
+        Bytes filled, again;
+        std::string why;
+        const bool ran = merge::FillEmptyPortuguese(six, filled, why);
+        const size_t block = two_languages.size() - at(4);
+        Check(ran && filled.size() == six.size() + block &&
+                  std::equal(filled.end() - block, filled.end(), six.end() - block),
+              "empty pt takes the English block");
+        Check(ran && !merge::FillEmptyPortuguese(filled, again, why) && why.empty(),
+              "a filled pt is left alone");
+        Check(!merge::FillEmptyPortuguese(two_languages, again, why) && why.empty(),
+              "no pt slot, nothing to fill");
+        Check(!merge::FillEmptyPortuguese(Text("junk"), again, why) && !why.empty(),
+              "junk is reported");
+    }
 
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
