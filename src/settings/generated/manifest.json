@@ -9846,6 +9846,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "model_mods_cache": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Mods",
+  "help": "\"Keep the wheels, cars and characters the mod loader builds, and take them from models/.cache/built at the next start while their inputs have not changed. Off builds every one of them at every start, as the loader did before the cache: slower, and what a mod author wants, since every message of a build is in the log again each time. Nothing already cached is read or written while it is off.\"",
+  "traits": [
+   "rex::kRequiresRestart",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "model_mods_diag": {
   "type": "bool",
   "default": "false",

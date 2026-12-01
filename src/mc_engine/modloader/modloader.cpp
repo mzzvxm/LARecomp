@@ -4195,7 +4195,8 @@ BuildCacheKey ModBuildKey(const Rpf3Reader& archive) {
 // The diagnostics are made by a build itself, so a start that asks for them, or
 // that tests the packing alone, builds everything.
 bool UseBuildCache(bool passthrough) {
-    return !passthrough && !larecomp::settings::model_mods_diag.Get();
+    return larecomp::settings::model_mods_cache.Get() && !passthrough &&
+           !larecomp::settings::model_mods_diag.Get();
 }
 
 // A .glb or .obj holds all of its geometry; a .gltf names other files that a
@@ -5918,6 +5919,10 @@ void Init() {
 
     if (!raw_files.empty()) boot::EndPhase();
 
+    if (!larecomp::settings::model_mods_cache.Get()) {
+        LARECOMP_APP_INFO("[mods] model_mods_cache is off: every wheel, car and character is "
+                          "built again");
+    }
     const bool passthrough = larecomp::settings::model_mods_passthrough.Get();
     if (passthrough) {
         LARECOMP_APP_INFO("[mods] passthrough is on: repacking the original geometry, "
