@@ -20,6 +20,10 @@ void ReportRefusedModFile(std::string mod, std::string archive_path, std::string
 // next start builds it again. Any thread, like the above.
 void ReportModReadFailure(std::string mod, std::string item, std::string problem);
 
+// And for a file that would have been refused and was loaded because
+// model_mods_load_refused is on. Any thread.
+void ReportForcedModFile(std::string mod, std::string archive_path, std::string problem);
+
 // Adds the dialog that shows the queue. A panel's time starts when it is first
 // drawn. UI thread; the UI system owns the dialog.
 void StartModFileToasts(rex::ui::IUISystem& ui);
