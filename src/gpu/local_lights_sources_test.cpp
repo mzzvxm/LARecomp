@@ -537,8 +537,9 @@ void RearChecks(const Probe& probe) {
   CheckNear(out[0].color[0], bt.rgb[0] * 0.075 * bt.intensity, 1.0e-4, "at the glow's level: dim");
   out.clear();
   lp::MakeRearLights(*probe.racer_on, tier, 1.0f, &out);
-  Check(out.size() == 1, "the racer's brake (0.5) and third brake (1.0) lamps are one light");
-  CheckNear(out[0].color[0], bt.rgb[0] * 1.0 * bt.intensity, 1.0e-4, "at the strongest lamp's level");
+  Check(out.size() == 1, "the racer's two rear brake lamps make one light");
+  CheckNear(out[0].color[0], bt.rgb[0] * 0.5 * bt.intensity, 1.0e-4,
+            "the full-intensity points at the racer's headlamps do not raise the rear light's level");
   out.clear();
   lp::MakeRearLights(*probe.racer_off, tier, 1.0f, &out);
   Check(out.empty(), "a racer whose lights are off makes none");
@@ -637,6 +638,56 @@ void CarLampDirectionChecks() {
     }
     Check(ll::LightScale(lamp, receiver) == 0.0f, "a receiver facing the lens from inside the car sees no lamp energy");
   }
+}
+
+void SplitBrakeEndChecks() {
+  namespace body_rules = mcla::gpu::car_lamp_body;
+  constexpr double pose[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}};
+  const float low[3] = {-0.86f, -0.80f, -2.20494f};
+  const float high[3] = {0.86f, 0.80f, 2.20494f};
+  const auto body = body_rules::FromBox(pose, low, high);
+  cl::Car car;
+  car.axes.source = cl::FrameSource::kDerived;
+  const auto add = [&](uint32_t kind, float x, float y, float z, float level) {
+    auto& lamp = car.lamps[car.lamp_count++];
+    lamp.kind = kind;
+    lamp.family = pts::FamilyOf(kind);
+    lamp.level = level;
+    lamp.on = true;
+    lamp.world[0] = lamp.local[0] = x;
+    lamp.world[1] = lamp.local[1] = y;
+    lamp.world[2] = lamp.local[2] = z;
+  };
+  // Measured stock Datsun positions, relative to the centre of its body bounds.
+  add(pts::kKindBrake, -0.52186f, 0.27906f, 2.07623f, 0.075f);
+  add(pts::kKindBrake, 0.52206f, 0.27882f, 2.07624f, 0.075f);
+  add(pts::kKindThirdBrake, -0.39486f, 0.11367f, -1.92590f, 1.0f);
+  add(pts::kKindThirdBrake, 0.39507f, 0.11349f, -1.92595f, 1.0f);
+  std::vector<Light> out;
+  lp::MakeRearLights(car, lp::Tier::kMedium, 1.0f, &out, &body);
+  Check(out.size() == 1, "the two rear points make one brake light");
+  if (out.size() != 1) return;
+  const Light& rear = out.front();
+  CheckNear(rear.color[0], 0.075f * lp::kBrakeTailLook.intensity, 1e-5, "front points leave the rear brake level alone");
+  CheckNear(rear.pos[2], 2.21494f, 1e-5, "the rear hemisphere starts outside the box");
+  ll::LightSurface receiver;
+  receiver.position[2] = 0.808f;
+  receiver.position[1] = 0.27894f;
+  receiver.normal[2] = -1;
+  Check(ll::LightScale(rear, receiver) == 0, "no rear light reaches the front passenger seat");
+  receiver.position[2] = 4.21494f;
+  CheckNear(ll::LightScale(rear, receiver), 0.25f, 1e-5, "an exterior wall still receives the rear beam");
+
+  add(pts::kKindTurnBL, -0.7f, 0.6f, -1.8f, 1.0f);
+  car.axes.back[0] = 1.0;
+  car.axes.back[2] = 0.0;
+  out.clear();
+  lp::MakeRearLights(car, lp::Tier::kMedium, 1.0f, &out, &body);
+  Check(out.size() == 2, "keep the front signal and rear brake, even when the signal kind names the other end");
+  if (out.size() != 2) return;
+  CheckNear(out[0].dir[2], 1.0f, 1e-5, "the body's rear faces back even when the lamp-derived frame disagrees");
+  CheckNear(out[1].dir[2], -1.0f, 1e-5, "the front signal faces forward");
+  CheckNear(out[1].pos[2], -2.21494f, 1e-5, "the front hemisphere starts outside the box");
 }
 
 // ---------------------------------------------------------------------------
@@ -1212,6 +1263,7 @@ int main(int argc, char** argv) {
   PoliceChecks(probe);
   RearChecks(probe);
   CarLampDirectionChecks();
+  SplitBrakeEndChecks();
   HeadChecks(probe);
   GatherCarChecks(probe);
   ModChecks();

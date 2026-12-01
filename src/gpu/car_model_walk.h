@@ -33,6 +33,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "car_lamp_body.h"
 #include "car_model_parts_rt_rules.h"
 #include "car_model_rt_rules.h"
 #include "car_model_traffic_rules.h"
@@ -41,6 +42,10 @@
 #include "car_model_wheel_rules.h"
 #include "car_rt_instances_rules.h"
 #include "temporal_math.h"
+
+namespace larecomp::gpu::car_lights {
+struct CarLightsFrame;
+}
 
 namespace mcla::gpu {
 
@@ -54,6 +59,7 @@ class GuestReader;  // car_model_walk.cpp: the bounds-checked reader of guest me
 // mcla_gpu_car_model_walk: 0 = off, N = walk and log every N-th guest frame.
 uint32_t Interval();
 bool ReadMainViewEye(std::array<double, 3>& eye);
+void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_lamp_body::Body* bodies);
 
 // ---------------------------------------------------------------------------
 // PRODUCTION (RT-MODEL-CARS phase 2): the cars of the ray traced scene from the cars' own model data
