@@ -125,6 +125,19 @@ class Rpf3Reader {
     std::vector<Rpf3Entry> entries_;
 };
 
+// One thing done to a writer, as its journal keeps it: an entry added or
+// replaced, or one looked up, with what was there.
+struct Rpf3Step {
+    enum class Kind : uint32_t { kAdd, kAddHashed, kReplace, kRead };
+    Kind kind = Kind::kAdd;
+    std::string path;
+    std::vector<uint8_t> data;  // for a read, what it found
+    uint32_t flag = 0;
+    uint32_t resource_type = 0;
+    uint32_t name_hash = 0;
+    bool found = false;  // reads only
+};
+
 // Builds a fresh archive from a set of resource files held in memory.
 class Rpf3Writer {
  public:
@@ -163,6 +176,12 @@ class Rpf3Writer {
     bool empty() const { return files_.empty(); }
     size_t size() const { return files_.size(); }
 
+    // While a journal is set, Add, AddHashed, Replace (when it replaces) and
+    // Read are noted in it, in order. Null stops. AddFromFile is not noted.
+    void SetJournal(std::vector<Rpf3Step>* journal) { journal_ = journal; }
+    // Does again what a journal noted. A read does nothing.
+    void Apply(Rpf3Step step);
+
     // The payload already added under `path` (compared without regard to case),
     // read from memory or from the file it will be copied from. Lets a later pass
     // amend a file an earlier one shipped -- a car's Parts.gtun from files/, which
@@ -178,6 +197,7 @@ class Rpf3Writer {
 
  private:
     uint64_t Fingerprint() const;
+    bool ReadEntry(std::string_view path, std::vector<uint8_t>& out) const;
 
     struct PendingFile {
         std::string path;
@@ -196,6 +216,7 @@ class Rpf3Writer {
     };
 
     std::vector<PendingFile> files_;
+    std::vector<Rpf3Step>* journal_ = nullptr;
 };
 
 }  // namespace mc::modloader
