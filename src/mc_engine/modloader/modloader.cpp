@@ -5801,11 +5801,17 @@ void Init() {
                                        file.mod_name, file.archive_path, problem.carried,
                                        problem.expected);
                 }
-                mcla::ui::ReportRefusedModFile(
-                    file.mod_name, file.archive_path,
-                    broken ? "Broken texture data: it would crash the game"
-                           : "Wrong texture name inside the file");
-                continue;
+                const char* problem_line = broken
+                                               ? "Broken texture data: it would crash the game"
+                                               : "Wrong texture name inside the file";
+                if (!larecomp::settings::model_mods_load_refused.Get()) {
+                    mcla::ui::ReportRefusedModFile(file.mod_name, file.archive_path, problem_line);
+                    continue;
+                }
+                LARECOMP_APP_WARN("[mods] WARNING: {}/files/{}: loaded anyway, "
+                                  "model_mods_load_refused is on",
+                                  file.mod_name, file.archive_path);
+                mcla::ui::ReportForcedModFile(file.mod_name, file.archive_path, problem_line);
             }
         }
 
@@ -5817,9 +5823,15 @@ void Init() {
             const MarkerFix fix = FixXCompressMarker(bytes, flag, marker, marker_error);
             if (fix == MarkerFix::kRefused) {
                 LARECOMP_APP_ERROR("[mods] {}/files/{}: compressed resource with XCompress "
-                                   "marker {:#010x} left out: {}",
+                                   "marker {:#010x} refused: {}",
                                    file.mod_name, file.archive_path, marker, marker_error);
-                return false;
+                if (!larecomp::settings::model_mods_load_refused.Get()) return false;
+                LARECOMP_APP_WARN("[mods] WARNING: {}/files/{}: loaded anyway, "
+                                  "model_mods_load_refused is on",
+                                  file.mod_name, file.archive_path);
+                mcla::ui::ReportForcedModFile(file.mod_name, file.archive_path,
+                                              "Compressed data the game stops on");
+                return true;
             }
             if (fix == MarkerFix::kRepaired) {
                 LARECOMP_APP_INFO("[mods] {}/files/{}: XCompress marker {:#010x} rewritten "
