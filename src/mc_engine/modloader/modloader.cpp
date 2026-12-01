@@ -4121,7 +4121,9 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
                         Rpf3Writer& writer) {
     size_t built = 0;
 
+    boot::BeginPhase("Cars", static_cast<int>(vehicles.size()));
     for (const VehicleMod& vehicle : vehicles) {
+        boot::Step(vehicle.car);
         std::error_code ec;
         std::filesystem::path source;
         for (const auto& file : std::filesystem::directory_iterator(vehicle.folder, ec)) {
@@ -4418,6 +4420,7 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
         LARECOMP_APP_INFO("[mods] {} -> {}: {} slot(s) replaced", vehicle.mod_name, vehicle.car,
                           slots);
     }
+    boot::EndPhase();
     return built;
 }
 
@@ -4463,7 +4466,11 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
     }
 
     size_t built = 0;
+    // Hundreds of wheels can take minutes the first time: without a line of
+    // their own the popup stands still on the last file and looks hung.
+    boot::BeginPhase("Wheels", static_cast<int>(build_list.size()));
     for (const ModEntry& mod : build_list) {
+        boot::Step(mod.asset);
         Mesh mesh;
         std::string error;
         if (!LoadMeshFile(mod.obj, mesh, error)) {
@@ -4706,6 +4713,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
                           mod.asset, stats.triangles, stats.submeshes,
                           stats.decimated ? ", decimated" : "", paint, shade);
     }
+    boot::EndPhase();
     return built;
 }
 
