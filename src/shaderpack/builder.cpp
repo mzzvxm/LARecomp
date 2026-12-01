@@ -155,6 +155,8 @@ struct JobOutput {
   std::string message;
   uint32_t spec_mask = 0;
   bool rounds_alpha = false;
+  bool guarded_shadow = false;
+  bool weighted_shadow = false;
   uint32_t compiled = 0;
   uint32_t reused = 0;
   std::array<std::vector<uint8_t>, kBlobSlots> blobs;
@@ -188,10 +190,16 @@ void RunJob(DxcWorker& dxc, size_t index, const JobContext& context, JobOutput& 
     return;
   }
   out.spec_mask = translated.spec_mask;
-  if (source.stage == ShaderStage::kPixel &&
-      (source.name.ends_with(kShadowBlendSuffix) || source.name.ends_with(kShadowBlendAlphaSuffix))) {
-    auto guarded = GuardGameShadowBounds({source.name, source.key}, translated.hlsl);
-    if (guarded.ok) translated.hlsl = std::move(guarded.hlsl);
+  auto guarded = GuardGameShadowBounds({source.name, source.key}, translated.hlsl);
+  if (!guarded.ok && !guarded.skip) {
+    fail(Status::kContractFailed, false, std::move(guarded.error));
+    return;
+  }
+  if (guarded.ok) {
+    out.guarded_shadow = true;
+    translated.hlsl = std::move(guarded.hlsl);
+  } else if (guarded.error == kShadowSkipOwnFilter) {
+    out.weighted_shadow = true;
   }
 
   // 2. The HLSL text and the control flow, against the contract.
@@ -674,15 +682,24 @@ BuildResult BuildShaderPacks(const BuildRequest& request) {
                     outcome.first_shader);
     }
     uint32_t rounding_sources = 0;
+    uint32_t guarded_shadows = 0;
+    uint32_t weighted_shadows = 0;
     for (const JobOutput& output : outputs) {
       result.blobs_compiled += output.compiled;
       result.blobs_reused += output.reused;
       if (output.rounds_alpha) ++rounding_sources;
+      if (output.guarded_shadow) ++guarded_shadows;
+      if (output.weighted_shadow) {
+        ++weighted_shadows;
+        SHADERPACK_LOG_INFO("addressed light matrix read left unguarded in weighted collector {}", output.label);
+      }
     }
     result.seconds_compile = SecondsSince(compile_start);
     SHADERPACK_LOG_INFO("compiled {} blobs, {} taken from the existing pack; {} sources round the alpha before "
                         "alpha to coverage",
                         result.blobs_compiled, result.blobs_reused, rounding_sources);
+    SHADERPACK_LOG_INFO("guarded {} sun shadow collector shaders and left {} weighted collectors unguarded",
+                        guarded_shadows, weighted_shadows);
 
     // ---- the pack, in key order
     const Clock::time_point write_start = Clock::now();

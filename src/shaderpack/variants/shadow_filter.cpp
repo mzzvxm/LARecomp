@@ -444,6 +444,59 @@ VariantTransformResult Skipped(std::string_view why) {
   return result;
 }
 
+bool ReadsAddressedLightMatrix(std::string_view text) {
+  constexpr std::string_view kMatrix = "gLightMatrixArr(";
+  for (size_t at = text.find(kMatrix); at != std::string_view::npos; at = text.find(kMatrix, at + kMatrix.size())) {
+    const size_t arg = at + kMatrix.size();
+    const size_t end = text.find(')', arg);
+    if (end == std::string_view::npos) return false;
+    const std::string_view index = text.substr(arg, end - arg);
+    if (index == "a0" || index.ends_with(" + a0")) return true;
+  }
+  return false;
+}
+
+// The collector advances by four registers per cascade. Address 16 is past
+// the four matrices, so give the receiver full visibility before its fade.
+VariantTransformResult GuardResult(std::string& text, const LineAt& line, std::string_view full_visibility,
+                                   std::string_view cast = {}) {
+  const size_t rhs = line.code.find(" = ") + 3;
+  const std::string_view original = line.code.substr(rhs, line.code.size() - rhs - 1);
+  const std::string test = cast.empty() ? std::string(original) : std::format("{}({})", cast, original);
+  const std::string guarded = std::format("{}{}a0 >= 16 ? {} : {};", line.indent, line.code.substr(0, rhs),
+                                          full_visibility, test);
+  text.replace(line.begin, line.end - line.begin, guarded);
+  VariantTransformResult result;
+  result.ok = true;
+  result.hlsl = std::move(text);
+  return result;
+}
+
+VariantTransformResult GuardFastLookup(const VariantShader& shader, std::string& text) {
+  // The two atlas reads share r0.zw, and their two visibility values share
+  // r0.xy until the existing fade. It uses the second result for visible colour.
+  const size_t first = text.find(kLookupPrefix);
+  const size_t second = text.find(kLookupPrefix, first + kLookupPrefix.size());
+  Tap a, b;
+  if (!ParseTap(LineOf(text, first), &a) || !ParseTap(LineOf(text, second), &b) ||
+      a.dest.reg != "r0" || a.dest.swizzle != "z" || a.coordinate.reg != "r0" || a.coordinate.swizzle != "zw" ||
+      b.dest.reg != "r0" || b.dest.swizzle != "w" || b.coordinate.reg != "r2" || b.coordinate.swizzle != "zw") {
+    return Failed(shader, "the two atlas taps do not match the fast collector");
+  }
+  constexpr std::string_view kCompare = "r0.xy = r0.zw >= r0.xy;";
+  constexpr std::string_view kFade = "r1.xy = r0.zz * r0.yx + r1.yy;";
+  const size_t address = text.find("a0 = (int)clamp(floor(r0.w + 0.5), -256.0, 255.0);");
+  const size_t compare = text.find(kCompare, b.line.end);
+  const size_t fade = text.find(kFade, compare);
+  const size_t fade_factor = text.find("ps = c255.w - r1.y;", compare);
+  if (address >= a.line.begin || compare == std::string::npos || CountOccurrences(text, kCompare) != 1 ||
+      LineOf(text, compare).code != kCompare || fade == std::string::npos || fade_factor >= fade) {
+    return Failed(shader, "the compare and fade do not match the fast collector");
+  }
+  const LineAt line = LineOf(text, compare);
+  return GuardResult(text, line, "float2(1.0, 1.0)", "float2");
+}
+
 VariantTransformResult TransformLookup(const VariantShader& shader, std::string_view hlsl,
                                        const StageContext* ctx) {
   std::string text = NormalizeNewlines(hlsl);
@@ -452,11 +505,12 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
   const size_t lookups = CountOccurrences(text, kLookupPrefix);
   if (lookups == 0) return Skipped(kShadowSkipNoLookup);
   if (text.find(kOwnFilterMarker) != std::string::npos) return Skipped(kShadowSkipOwnFilter);
-  if (lookups != 4) {
+  const bool fast = !ctx && lookups == 2;
+  if (lookups != 4 && !fast) {
     return Failed(shader, std::format("the atlas is read {} times (the rotated cross has 4 taps): the HLSL tree is "
                                       "not the one this transform was written for", lookups));
   }
-  if (CountOccurrences(text, kRadiiLine) != 1) {
+  if (!fast && CountOccurrences(text, kRadiiLine) != 1) {
     return Failed(shader, "the line of the tap radii (c255) is not there exactly once: the HLSL tree is not the one "
                           "this transform was written for");
   }
@@ -474,6 +528,7 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
                                         "for", needle));
     }
   }
+  if (fast) return GuardFastLookup(shader, text);
 
   // 1. The four taps: each on a line of its own, in the order of the cross (coordinates .xw, .yz of one
   // register, .xy, .zw of another), into the four components of one register.
@@ -538,10 +593,15 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
   const size_t average_at = compare_line.end + after_compare.find(average_needle);
   const LineAt average_line = LineOf(text, average_at);
   Operand average_dest;
+  // The impostor and the executable's lighting composite keep the average
+  // in .w. Their final fades take it from there with different coefficients.
+  const bool average_in_w = !ctx && average_line.code == "r0.w = dot(r0.wzxy, c253.yyyy);" &&
+      (text.find("oC0.xyzw = r0.yyyy * r0.wwww + r0.xxxx;", average_line.end) != std::string::npos ||
+       text.find("oC0.xyzw = r0.xxxx * r0.wwww + r1.yyyy;", average_line.end) != std::string::npos);
   {
     const size_t equals = average_line.code.find(" = ");
     if (equals == std::string_view::npos || !ParseOperand(average_line.code.substr(0, equals), &average_dest) ||
-        average_dest.swizzle != "x" || average_line.code.substr(equals + 3) != average_needle) {
+        average_dest.swizzle != (average_in_w ? "w" : "x") || average_line.code.substr(equals + 3) != average_needle) {
       return Failed(shader, "the average of the four taps is not `rE.x = dot(rA.wzxy, c253.yyyy);`: the HLSL tree is "
                             "not the one this transform was written for");
     }
@@ -556,18 +616,7 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
     }
   }
 
-  // Four 4-register matrices start at c64. When none of the boxes contains a
-  // receiver, the collector uses a0 = 16. The resulting lookup reads other
-  // constants as a light matrix. Outside the atlas there is no sun shadow.
-  if (!ctx) {
-    const std::string guarded = std::format("{}{}.x = a0 >= 16 ? 1.0 : {}",
-                                            average_line.indent, average_dest.reg, average_needle);
-    text.replace(average_line.begin, average_line.end - average_line.begin, guarded);
-    VariantTransformResult result;
-    result.ok = true;
-    result.hlsl = std::move(text);
-    return result;
-  }
+  if (!ctx) return GuardResult(text, average_line, "1.0");
 
   // 4. The edits at offsets: the average becomes the helper's call, the taps and the depth are copied just
   // before the lines that overwrite or read them. In decreasing order of position.
@@ -648,7 +697,12 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
 }  // namespace
 
 VariantTransformResult GuardGameShadowBounds(const VariantShader& shader, std::string_view hlsl) {
-  return TransformLookup(shader, hlsl, nullptr);
+  if (!ReadsAddressedLightMatrix(hlsl)) return Skipped("no addressed light matrix read");
+  auto result = TransformLookup(shader, hlsl, nullptr);
+  if (result.skip && result.error != kShadowSkipOwnFilter) {
+    return Failed(shader, "addressed light matrix read without a supported atlas lookup");
+  }
+  return result;
 }
 
 VariantTransformResult TransformShadowFilterHlsl(const VariantShader& shader, std::string_view hlsl,
