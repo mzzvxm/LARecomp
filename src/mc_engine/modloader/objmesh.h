@@ -16,6 +16,8 @@ struct MeshVertex {
     float px = 0.0f, py = 0.0f, pz = 0.0f;
     float nx = 0.0f, ny = 1.0f, nz = 0.0f;
     float u = 0.0f, v = 0.0f;
+    // A wheel's material zone, written over texcoord1.x when not negative.
+    int8_t zone = -1;
 };
 
 // Up to four influences per vertex, in the file's own joint numbering.
@@ -104,5 +106,13 @@ void TransformMesh(Mesh& mesh, float yaw, float pitch, float roll, float scale);
 // LOD has room for a few hundred vertices, and asking people to prepare a
 // separate decimated model for it is a worse answer than doing it here.
 bool SimplifyMeshToFit(Mesh& mesh, size_t max_vertices, size_t max_indices);
+
+// Gives every vertex of a wheel the zone the garage's materials and colours act
+// on, by its triangle's distance from the axle as a share of the wheel's radius:
+// from `lip` outwards is the LIP (2), within `hub` is SPOKE B (1), between them
+// SPOKE A (0). A vertex shared by two zones is doubled, so no triangle blends two
+// materials. The axle is the mesh's thinnest axis. For an unskinned mesh, after
+// anything that reads `parts` (the added vertices belong to none).
+void SplitRimZones(Mesh& mesh, float hub, float lip);
 
 }  // namespace mc::modloader
