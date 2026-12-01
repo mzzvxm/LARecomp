@@ -30,6 +30,7 @@
 #include "larecomp_log.h"
 #include "../../online/server_browser/browser_client.h"
 #include "mod_download.h"
+#include "mc_engine/core/restart.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
@@ -447,7 +448,10 @@ private:
             ImGui::TextColored(kAmber, "Mods changed: they load on the next start.");
             ImGui::SameLine();
             if (ImGui::Button("Restart now")) {
-                if (!br::RestartGame()) message_ = "Could not restart: close and open the game yourself.";
+                mcla::RequestGameRestart(*ui_, [this] {
+                    if (g_mod_dialog == this)
+                        message_ = "Could not restart: close and open the game yourself.";
+                });
             }
         }
         if (!message_.empty()) ImGui::TextDisabled("%s", message_.c_str());

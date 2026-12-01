@@ -3974,29 +3974,16 @@ void PauseMenuSavePendingSettings() {
     if (!g_settings_saved.exchange(true, std::memory_order_relaxed)) SaveSettingsNow();
 }
 
-// RESTART GAME: as the QUIT form's YES, but the game is started again before this one closes
-// (restart.h); the new one waits for this one to be gone before it reads the settings or the saves.
-// If it can't be started, the game keeps running rather than quit without it.
 void PauseMenuRestartGame() {
-    if (!g_settings_saved.exchange(true, std::memory_order_relaxed)) SaveSettingsNow();
     auto* ui = larecomp::sdk::UI();
-    if (!ui || !ui->HasWindow()) {
-        MC_WARN("[pause-menu] restart requested, but there is no window to close");
+    if (!ui) {
+        MC_WARN("[pause-menu] restart requested before the UI was available");
         return;
     }
-    MC_INFO("[pause-menu] restart requested");
-    // CHECK: rex::app::RequestRestart() starts the process again with the same arguments (the SDK's own relaunch); until it is shown to
-    // wait for this process before the new one reads the config (see the CHECK in LarecompApp's constructor), the game keeps its own.
-    ui->PostTask([ui] {
-        MclaWaitForSaves();
-        if (!mcla::RelaunchGame()) {
-            //
-            ui->ShowMessage(rex::MessageType::kError, "LARecomp",
-                            "Could not restart the game. Your session is still running. "
-                            "Choose Restart Game to try again.");
-            return;
-        }
-        rex::app::RequestShutdown(0);
+    mcla::RequestGameRestart(*ui, [ui] {
+        ui->ShowMessage(rex::MessageType::kError, "LARecomp",
+                        "Could not restart the game. Your session is still running. "
+                        "Choose Restart Game to try again.");
     });
 }
 
