@@ -174,6 +174,8 @@ class ModsSettings final : public rex::SettingOwner {
     "Expect the low LOD to be refused first, so the original driver reappears "
     "at a distance. On welds it in instead.", rex::kRequiresRestart, rex::kDebugOnly);
 
+  REX_SETTING(bool, model_mods_cache, true, "Keep the wheels, cars and characters the mod loader builds, and take them from models/.cache/built at the next start while their inputs have not changed. Off builds every one of them at every start, as the loader did before the cache: slower, and what a mod author wants, since every message of a build is in the log again each time. Nothing already cached is read or written while it is off.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, model_mods_diag, false, "Write a `.diag` folder beside the mods: one .txt per rebuilt asset "
     "holding the template's submesh table, both rigs with the joint-to-bone "
     "mapping, and how the mesh was dealt across the submeshes -- plus the mesh "
@@ -484,6 +486,7 @@ constinit inline auto& model_mods_car_scale = g_mods.model_mods_car_scale;
 constinit inline auto& model_mods_car_space_only = g_mods.model_mods_car_space_only;
 constinit inline auto& model_mods_car_textures = g_mods.model_mods_car_textures;
 constinit inline auto& model_mods_car_verbatim = g_mods.model_mods_car_verbatim;
+constinit inline auto& model_mods_cache = g_mods.model_mods_cache;
 constinit inline auto& model_mods_car_yaw = g_mods.model_mods_car_yaw;
 constinit inline auto& model_mods_decimate = g_mods.model_mods_decimate;
 constinit inline auto& model_mods_diag = g_mods.model_mods_diag;
