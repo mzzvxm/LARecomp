@@ -236,16 +236,16 @@ uint32_t AmbientBounds(const GuestReader& mem, uint32_t blocks) {
 }
 
 car_lamp_body::Body LampBodyOf(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& pose) {
-  if (!bounds || !UsableCarMatrix(pose)) return {};
-  const uint8_t* range = mem.Window(bounds + 16, 32);
-  if (!range) return {};
-  float low[3], high[3];
-  LoadFloats(range, 3, high);
-  LoadFloats(range + 16, 3, low);
+  if (!UsableCarMatrix(pose)) return {};
   double rows[4][3];
   for (int r = 0; r < 4; ++r)
     for (int c = 0; c < 3; ++c)
       rows[r][c] = pose.m[r][c];
+  const uint8_t* range = bounds ? mem.Window(bounds + 16, 32) : nullptr;
+  if (!range) return car_lamp_body::FromPose(rows);
+  float low[3], high[3];
+  LoadFloats(range, 3, high);
+  LoadFloats(range + 16, 3, low);
   return car_lamp_body::FromBox(rows, low, high);
 }
 
@@ -310,8 +310,7 @@ void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_
   uint32_t ownerless_count = 0;
   for (uint32_t i = 0; i < lamps.count; ++i) {
     const cl::Car& car = lamps.cars[i];
-    const auto lit = [&](cl::Family family) { return car.family_level[uint32_t(family)] > 0.0f; };
-    if (!lit(cl::Family::kBrake) && !lit(cl::Family::kTail) && !lit(cl::Family::kTurn) && !lit(cl::Family::kReverse)) continue;
+    if (!cl::HasLitRearLamp(car)) continue;
     if (!car.vehicle) {
       ownerless[ownerless_count++] = i;
       continue;
@@ -344,11 +343,12 @@ void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_
     }
     if (match == lamps.count || nearest >= best[match]) continue;
     const AmbientItem car = ReadAmbientItem(mem, item);
-    if (!car.Eligible() || !Plausible(car.blocks)) continue;
-    const TrafficPoseData traffic_pose = ReadTrafficPose(mem, car, 0);
+    if (!car.Eligible()) continue;
+    const bool have_blocks = Plausible(car.blocks);
+    const TrafficPoseData traffic_pose = have_blocks ? ReadTrafficPose(mem, car, 0) : TrafficPoseData{};
     const auto& pose = traffic_pose.car_render_ok ? traffic_pose.car_render : car.matrix;
-    const auto body = LampBodyOf(mem, AmbientBounds(mem, car.blocks), pose);
-    if (body.half_length > 0.0f) {
+    const auto body = LampBodyOf(mem, have_blocks ? AmbientBounds(mem, car.blocks) : 0, pose);
+    if (body.HasPose()) {
       bodies[match] = body;
       best[match] = nearest;
     }

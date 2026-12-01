@@ -11,6 +11,7 @@
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
 
+#include "car_model_walk.h"
 #include "descriptors.h"
 #include "headlight_rig.h"
 #include "light_text.h"
@@ -101,6 +102,7 @@ void LightManager::Reset() {
   list_.clear();
   list_seq_ = 0;
   cars_.SetEnabled(false);  // the hook notes nothing for the manager while it is not running (light_points.h Want)
+  lamp_bodies_read_ = false;
   cars_on_ = false;
   car_frames_.clear();
   have_car_reference_ = false;
@@ -167,6 +169,7 @@ void LightManager::BeginLights(uint64_t frame, uint32_t upload_slot) {
   const bool cars = every > 0 || wanted_;  // the cars' light points are for the census and for a consumer of the cars' lamps (the light pass); the flips do not need them
   if (cars != cars_on_) {
     cars_.SetEnabled(cars);  // the hook now notes every kind of every car's light points; polled at the present
+    lamp_bodies_read_ = false;
     cars_on_ = cars;
   }
   upload_slot_ = upload_slot;  // the latest list's: the upload is made at the present, into the slot that is being recorded
@@ -442,6 +445,7 @@ void LightManager::OnPresent() {
 // the deferred pass reads them through Cars and ranks them about the position supplied to SetCarReference.
 void LightManager::PollCars() {
   const larecomp::gpu::car_lights::CarLightsFrame& frame = cars_.Poll(car_frames_, have_car_reference_ ? car_reference_ : nullptr);
+  lamp_bodies_read_ = false;
   cars_now_ = frame.count;
   car_lamps_on_ = 0;
   point_lights_.clear();
@@ -453,6 +457,25 @@ void LightManager::PollCars() {
     larecomp::gpu::car_lights::MakePointLights(car, larecomp::gpu::car_lights::kFamiliesPolice, &point_lights_);
   }
   car_point_lights_ = uint32_t(point_lights_.size());
+}
+
+const car_lamp_body::Body* LightManager::LampBodies() {
+  if (!lamp_bodies_read_) {
+    lamp_bodies_.fill({});
+    car_model_walk::ReadLampBodies(Cars(), lamp_bodies_.data());
+    lamp_bodies_read_ = true;
+    const uint64_t frame = Frame().frame;
+    if (every_ > 0 && frame % uint64_t(every_) == 0) {
+      for (uint32_t i = 0; i < Cars().count; ++i) {
+        const auto& car = Cars().cars[i];
+        if (!larecomp::gpu::car_lights::HasLitRearLamp(car)) continue;
+        const auto& body = lamp_bodies_[i];
+        REXLOG_INFO("[car-lamp-body] frame {} {} vehicle {:#x} object {:#x}: {}", frame, car.player ? "player" : (car.owned ? "racer" : "traffic"),
+                    car.vehicle, car.object, body.half_length > 0.0f ? "pose and bounds" : (body.HasPose() ? "pose only" : "no pose"));
+      }
+    }
+  }
+  return lamp_bodies_.data();
 }
 
 void LightManager::Upload() {

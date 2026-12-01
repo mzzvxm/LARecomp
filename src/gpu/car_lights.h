@@ -114,6 +114,11 @@ struct CarLightsFrame {
   uint32_t frames_matched = 0;  // cars joined to a renderer frame
 };
 
+inline bool HasLitRearLamp(const Car& car) {
+  const auto lit = [&](Family family) { return car.family_level[uint32_t(family)] > 0.0f; };
+  return lit(Family::kBrake) || lit(Family::kTail) || lit(Family::kTurn) || lit(Family::kReverse);
+}
+
 // A car's key in LightFrame::cars when the points are all that is known: the top bit set (the rig's track keys are small counters), never 0. The manager replaces it with the rig's key for a
 // car the rig tracks.
 inline uint32_t PointCarKey(uint32_t id) { return 0x80000000u | (uint32_t(light_id::Mix64(id)) & 0x7FFFFFFFu) | 1u; }
