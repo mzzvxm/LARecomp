@@ -52,8 +52,8 @@ constexpr const char* kOffOnTextVals[] = {"off", "on"};
 constexpr const char* kRaceLineVals[]  = {"0", "30", "60"};
 constexpr const char* kRaceLineNames[] = {"EVERY FRAME", "30 A SECOND", "60 A SECOND"};
 
-constexpr const char* kCabinSunVals[] = {"0", "1", "2", "3", "4"};
-constexpr const char* kCabinSunNames[] = {"OFF", "CONTACT", "CAR MAP", "CAR RT", "FILL"};
+constexpr const char* kCabinSunVals[] = {"0", "1", "2", "3", "4", "5"};
+constexpr const char* kCabinSunNames[] = {"OFF", "CONTACT", "CAR MAP", "CAR RT", "FILL", "OWN CAR OFF"};
 
 constexpr const char* kRenderWaitVals[] = {"auto", "wait", "spin"};
 constexpr const char* kRenderWaitNames[] = {"AUTO", "WAIT", "SPIN"};

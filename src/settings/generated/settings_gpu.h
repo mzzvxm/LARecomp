@@ -630,7 +630,7 @@ class GPUSettings final : public rex::SettingOwner {
     "works at half that size). Costs graphics card time, ultra more than high. Also drawn behind the "
     "pause menu and on the map. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
-  REX_SETTING(i32, mcla_gpu_cabin_sun_shadow, 2, "Diagnostic: cockpit sun shadow. 0 keeps original visibility, 1 exempts the car from its own screen-space blockers, 2 exempts its shadow map, 3 exempts its RT sun ray from its own body and tyres, 4 restores part of the combined sun loss. Live.", rex::kDebugOnly);
+  REX_SETTING(i32, mcla_gpu_cabin_sun_shadow, 5, "Diagnostic: cockpit sun shadow. 0 keeps original visibility, 1 exempts the car from its own screen-space blockers, 2 exempts its shadow map, 3 exempts its car-only RT sun ray from its own body and tyres, 4 restores part of the combined sun loss, 5 exempts the car from its own contact shadow on all paths. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_contact_shadows_car_map_march, false, "Diagnostic: with the player's car's own sun shadow map in the frame (car_shadow_map.h), the short march that "
     "the car's own pixels (and any vehicle's) take also runs on the pixels the map covers, and the pixel gets the darker "
