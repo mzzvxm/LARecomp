@@ -32,10 +32,10 @@
 #include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
-#include "../../modloader/modsbrowser/mod_download.h"
 #include "identity_client.h"
 #include "identity_rename.h"
 #include "identity_store.h"
+#include "mc_engine/core/restart.h"
 #include "mc_engine/ui/imgui_theme.h"
 #include "mc_engine/ui/overlay_support.h"
 
@@ -213,6 +213,19 @@ protected:
     }
 
 private:
+    enum class RestartPage { kNone, kImportedBackup, kChangedNick };
+
+    void DrawRestartButton(const char* label, RestartPage page) {
+        if (ImGui::Button(label)) {
+            restart_failed_ = RestartPage::kNone;
+            mcla::RequestGameRestart(*ui_, [this, page] {
+                if (g_dialog == this) restart_failed_ = page;
+            });
+        }
+        if (restart_failed_ == page)
+            ImGui::TextColored(kBad, "Could not restart. Close and reopen the game.");
+    }
+
     // Opens once for each thing that needs the player: a code to write down,
     // someone claiming the nick, the nick being taken.
     void AutoOpen() {
@@ -260,7 +273,7 @@ private:
         if (id::RestartNeeded()) {
             ImGui::TextColored(kWarn, "A backup was imported: restart the game to use it.");
             ImGui::SameLine();
-            if (ImGui::Button("Restart now")) browser::RestartGame();
+            DrawRestartButton("Restart now##imported_backup", RestartPage::kImportedBackup);
         }
     }
 
@@ -347,7 +360,7 @@ private:
         ImGui::Text("Use another gamertag");
         if (nick_done_) {
             ImGui::TextColored(kGood, "Gamertag set to %s. Restart the game to use it.", nick_done_name_.c_str());
-            if (ImGui::Button("Restart now")) browser::RestartGame();
+            DrawRestartButton("Restart now##changed_nick", RestartPage::kChangedNick);
             return;
         }
         ImGui::SetNextItemWidth(FieldWidth("new gamertag (up to 15)"));
@@ -517,6 +530,7 @@ private:
     std::string nick_msg_;
     std::string nick_done_name_;
     bool nick_done_ = false;
+    RestartPage restart_failed_ = RestartPage::kNone;
     char pw1_[128] = {};
     char pw2_[128] = {};
     char path_[512] = {};

@@ -272,13 +272,14 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", kPPCImageConfig) {
   // listing processes. Before the restart wait on purpose: a restarted game holds it beside the old one, so the
   // launcher never sees a gap.
   larecomp::marker::Create();
-  // Started by RESTART GAME: wait for the old process to be gone before this one opens its log, reads the settings
-  // or touches the saves (restart.h). CHECK: rex::app::RequestRestart() can replace mcla::RelaunchGame (the SDK relaunches
-  // with the same arguments); does it wait for the old process before the new one reads the config? If so this goes.
-  mcla::WaitForRestartedGame();
+  // Wait for the previous game before opening the log, reading settings or touching saves and mods.
+  const bool restarted = mcla::WaitForRestartedGame();
   // CHECK (L3): LARecomp's own spdlog console/file sink (spdlog_console.cpp) is the SDK's rex::Logger now
   // (ILogger::AddSink, log.* settings); InitLarecompLogging has to become an AddSink in OnInit.
   InitLarecompLogging();
+  if (restarted) {
+    MC_INFO("[restart] waited for the previous game to exit");
+  }
   LARECOMP_APP_INFO("LA Recompiled - LARecomp Team");
   LARECOMP_APP_INFO("[cpu] built for {}; CPU: {}", larecomp::cpu::BuiltLevel(), larecomp::cpu::DescribeFeatures());
   LARECOMP_APP_INFO("[marker] {}", larecomp::marker::Describe());
