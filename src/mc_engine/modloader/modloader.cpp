@@ -4538,12 +4538,15 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         uint32_t textured_shader = 0;
         if (have_textures && TexturePackShader(textures, textured_shader)) {
             sampled = true;
-            if (larecomp::settings::model_mods_rim_keep_badge.Get())
-                offset.reserve_shader = static_cast<int32_t>(textured_shader);
-
             const int32_t mode = larecomp::settings::model_mods_rim_texture_mode.Get();
             whole_rim = mode < 0 ? ImageIsOpaque(atlas, atlas_cells, kAtlasCell) : mode != 0;
-            if (whole_rim) offset.force_shader = static_cast<int32_t>(textured_shader);
+            if (whole_rim) {
+                offset.force_shader = static_cast<int32_t>(textured_shader);
+            } else if (larecomp::settings::model_mods_rim_keep_badge.Get()) {
+                // The badge survives only when the picture is a badge: over the
+                // whole wheel, its quad would show the wheel's own skin on the hub.
+                offset.reserve_shader = static_cast<int32_t>(textured_shader);
+            }
         }
         offset.uniform_shade = !larecomp::settings::model_mods_rim_inherit_shade.Get();
         offset.shade_occlusion =
