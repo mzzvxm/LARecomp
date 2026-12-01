@@ -410,6 +410,17 @@
       "check": "-Wlifetime-safety-invalidation"
     },
     {
+      "id": "38c0bae19b3c934ccf2a66aa7a0255c15248b96893a9628a39828986eeba5c2d",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The standalone test exits from its main thread when a check fails. It has no other thread.",
+      "path": "src/gpu/car_body_shadow_test.cpp",
+      "lines": [
+        26
+      ],
+      "check": "concurrency-mt-unsafe"
+    },
+    {
       "id": "ef3ff492dc5dbb6db52646d89383adc86bd976675f4e5cb09387015c65b75692",
       "count": 1,
       "category": "false-positive",
@@ -3414,6 +3425,50 @@
       "check": "misc-redundant-expression"
     },
     {
+      "id": "76b962cf974bba1628c91b8c74f2a9e2975d0b6730872e5246d02306a6f9b01e",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function clears and fills its output vector. No caller passes text that views an element of that vector, and nothing borrowed from it is kept.",
+      "path": "src/mc_engine/menus/string_table_rules.h",
+      "lines": [
+        115
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "7c384d556a35c07748e8f5a5f7e4c9450071ca2cf1b8dd7a0ec90fc1d9ddc520",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function appends four bytes to its output. Nothing borrowed from the output lives across an append.",
+      "path": "src/mc_engine/modloader/content_merge.cpp",
+      "lines": [
+        104
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "c6d73031e665b0f95a64fa5616310fb511899d9f860994b6f4beed0c426c990b",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function appends values built from its own copy of the text. Nothing borrowed from the output is held.",
+      "path": "src/mc_engine/modloader/content_merge.cpp",
+      "lines": [
+        151
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "2a62a57f27009d9248997d1a41c34bbbf6504a661a0ca2e7d233dcc57dfa5f5f",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The test's helper appends four bytes to its output. Nothing borrowed from the output lives across an append.",
+      "path": "src/mc_engine/modloader/content_merge_test.cpp",
+      "lines": [
+        27
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
       "id": "1a1b92bdb995c1b883330c873a0e0d0af4c1b22092740ffbad5fc1a31e74a802",
       "count": 1,
       "category": "false-positive",
@@ -3498,6 +3553,17 @@
       "path": "src/mc_engine/modloader/modloader.cpp",
       "lines": [
         514
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "67f864cea6d618d16c8f84a44e8c386c9d6de373c7d4135c4e991d685fb3ed21",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The later operation uses the live container or obtains its data after the mutation. No iterator, element reference, or character view survives it.",
+      "path": "src/mc_engine/modloader/modloader.cpp",
+      "lines": [
+        5602
       ],
       "check": "-Wlifetime-safety-invalidation"
     },
