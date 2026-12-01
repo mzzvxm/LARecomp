@@ -5392,6 +5392,82 @@ bool ReplaceDictionaryTexture(Rsc5Resource& resource, const Image& image, std::s
     return true;
 }
 
+// swfFILE, the movie's root, holds the character table: pointer at +0x18, u16
+// count at +0x1C. The table has a fixed size and most of it is filler, so a
+// slot counts only when it reads as a character: 0 at +4, the type at +8 and
+// "pad" after it. A bitmap is type 4 and its grcTexture sits at +0x0C (0 when
+// the art lives in another file).
+bool ReplaceMovieTexture(Rsc5Resource& resource, const std::string& name, const Image& image,
+                         std::string& error, TextureStats* stats) {
+    constexpr uint32_t kTypeMovie = 27;
+    constexpr uint32_t kCharacters = 0x18;
+    constexpr uint32_t kCharacterCount = 0x1C;
+    constexpr uint8_t kBitmap = 4;
+    constexpr uint32_t kBitmapTexture = 0x0C;
+    if (image.empty() || resource.type != kTypeMovie) {
+        error = image.empty() ? "no image to write" : "not a Flash movie";
+        return false;
+    }
+
+    Rsc5View view(resource.data, resource.virtual_size);
+    uint32_t table = 0;
+    uint16_t count = 0;
+    if (!view.U32(kVirtualBase + kCharacters, table) ||
+        !view.U16(kVirtualBase + kCharacterCount, count)) {
+        error = "the movie has no character table";
+        return false;
+    }
+
+    std::vector<uint32_t> allocations;
+    TextureRef target;
+    bool found = false;
+    for (uint16_t i = 0; i < count; ++i) {
+        uint32_t character = 0, zero = 1, texture_address = 0;
+        uint8_t kind = 0, p = 0, a = 0, d = 0;
+        if (!view.U32(table + i * 4u, character) || !view.U32(character + 4, zero) || zero != 0 ||
+            !view.U8(character + 8, kind) || kind != kBitmap || !view.U8(character + 9, p) ||
+            !view.U8(character + 10, a) || !view.U8(character + 11, d) || p != 'p' || a != 'a' ||
+            d != 'd' || !view.U32(character + kBitmapTexture, texture_address) ||
+            texture_address == 0) {
+            continue;
+        }
+        TextureRef texture;
+        if (!ReadTexture(view, texture_address, texture)) continue;
+        if (texture.base) allocations.push_back(texture.base);
+        if (texture.mip) allocations.push_back(texture.mip);
+        const size_t slash = texture.name.find_last_of("/\\");
+        const std::string leaf =
+            slash == std::string::npos ? texture.name : texture.name.substr(slash + 1);
+        if (!found && leaf == name) {
+            target = texture;
+            found = true;
+        }
+    }
+    if (!found) {
+        error = "the movie has no bitmap named " + name;
+        return false;
+    }
+    if (!target.supported || target.base == 0) {
+        error = name + " is in a format this cannot write";
+        return false;
+    }
+    std::sort(allocations.begin(), allocations.end());
+    allocations.erase(std::unique(allocations.begin(), allocations.end()), allocations.end());
+
+    uint32_t levels = 0;
+    if (!WriteTextureInPlace(view, resource, allocations, target, image, levels)) {
+        error = "no room to write " + name + " in place";
+        return false;
+    }
+    if (stats) {
+        stats->name = target.name;
+        stats->width = target.width;
+        stats->height = target.height;
+        stats->levels = levels;
+    }
+    return true;
+}
+
 bool ShaderVertexStrides(const Rsc5Resource& resource, std::vector<uint32_t>& stride_of,
                          int32_t only_model) {
     stride_of.clear();

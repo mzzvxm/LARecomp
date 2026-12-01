@@ -860,6 +860,13 @@ bool ReplaceShaderDiffuse(Rsc5Resource& resource, uint32_t shader_index, const I
 bool ReplaceDictionaryTexture(Rsc5Resource& resource, const Image& image, std::string& error,
                               TextureStats* stats = nullptr);
 
+// A bitmap of a Flash movie (.xsf, resource type 27), found by its file name
+// without the extension ("garage_0948") and written over in place, at the size
+// and format it ships in. False, the resource untouched, when the movie has no
+// such bitmap or it cannot be written.
+bool ReplaceMovieTexture(Rsc5Resource& resource, const std::string& name, const Image& image,
+                         std::string& error, TextureStats* stats = nullptr);
+
 // Which shader index of the wheel's drawable samples the texture this pack
 // holds -- the pack's materials are in the same order as the drawable's shader
 // indices. Pass it as MeshOffset::force_shader so the replaced mesh is drawn

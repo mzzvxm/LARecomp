@@ -161,6 +161,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle.cpp
     src/mc_engine/hooks/vehicle_records.cpp
     src/mc_engine/hooks/showroom.cpp
+    src/mc_engine/hooks/rim_index.cpp
     src/mc_engine/hooks/player_limits.cpp
     src/mc_engine/hooks/owned_cars.cpp
     src/mc_engine/hooks/owned_cars_ui.cpp
@@ -338,6 +339,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/content_merge.cpp
     src/mc_engine/modloader/dlc_content.cpp
     src/mc_engine/modloader/modloader.cpp
+    src/mc_engine/modloader/rim_shop.cpp
 
     # Runtime features backed by per-mod sidecar data.
     src/mc_engine/modloader/features/mod_data.cpp
