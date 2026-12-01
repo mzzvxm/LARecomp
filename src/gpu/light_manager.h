@@ -74,11 +74,13 @@
 // the scene clock.
 // ===========================================================================
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include "car_lamp_body.h"
 #include "car_lights.h"
 #include "light_frame.h"
 #include "headlight_rig_rules.h"
@@ -174,6 +176,8 @@ class LightManager {
   // The cars' lamps from the last present's poll (car_lights.h), including police, head and rear lamps, are exposed as up to eight cars, the player's first and then the nearest to the reference,
   // one frame old when the pass reads them at the trigger. Empty while the manager is not running.
   const larecomp::gpu::car_lights::CarLightsFrame& Cars() const { return cars_.Frame(); }
+  // Poses for the same car rows, read once when the first rear-lamp consumer needs them.
+  const car_lamp_body::Body* LampBodies();
   // The world point the cars are ranked by (the camera): a consumer of Cars() gives its own at its trigger and the poll at the present that follows uses it; without one the cars are ranked by
   // their key and a police car can be one of those dropped past eight. Cleared with the manager.
   void SetCarReference(const double xyz[3]) {
@@ -239,6 +243,8 @@ class LightManager {
 
   // The source polls the hook's table once a frame. car_frames_ holds renderer vehicle data and point_lights_ holds temporary police-light records.
   larecomp::gpu::car_lights::CarLightsSource cars_;
+  std::array<car_lamp_body::Body, larecomp::gpu::kMaxCars> lamp_bodies_{};
+  bool lamp_bodies_read_ = false;
   std::vector<larecomp::gpu::car_lights::FrameIn> car_frames_;
   double car_reference_[3] = {0.0, 0.0, 0.0};  // SetCarReference
   bool have_car_reference_ = false;

@@ -393,12 +393,30 @@ re::BuildInputs BaseInputs(const lg::LightFrame* frame, const cl::CarLightsFrame
   return in;
 }
 
+auto FixturePoses(const cl::CarLightsFrame& cars) {
+  namespace body = mcla::gpu::car_lamp_body;
+  std::array<body::Body, lg::kMaxCars> out{};
+  for (uint32_t i = 0; i < cars.count; ++i) {
+    const auto& axes = cars.cars[i].axes;
+    double rows[4][3] = {};
+    for (int c = 0; c < 3; ++c) {
+      rows[2][c] = axes.back[c];
+      rows[3][c] = axes.origin[c];
+    }
+    out[i] = body::FromPose(rows);
+  }
+  return out;
+}
+
 void BuildChecks() {
   const double camera[3] = {0.0, 1.0, 10.0};
   const float head_pos[3] = {2.0f, 0.8f, 8.0f};
   const lg::LightFrame frame = FrameOf({RigHeadlight(head_pos, 11)});
   const cl::CarLightsFrame cars = CarsOf(CarPoints(7, -6.0f, 12.0f, true), camera);
   const std::vector<nl::NeonCar> neon = {NeonAt(21, 4.0f, 14.0f)};
+  const auto poses = FixturePoses(cars);
+  re::BuildInputs base = BaseInputs(&frame, &cars, &neon);
+  base.lamp_bodies = poses.data();
   nl::Tube tube;
   CHECK(nl::ResolveTube(neon[0], &tube) && tube.space != nl::Space::kNone);   // the test's neon car is one the pass would place
   CHECK(cars.count == 1);
@@ -413,7 +431,7 @@ void BuildChecks() {
   // brake lamps (rear), its roof bar (other), the neon tube (neon)
   re::BuildResult all;
   {
-    re::BuildInputs in = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs in = base;
     re::Build(in, nullptr, &all);
     CHECK(CountGroup(all, re::kGroupHeadlights) >= 2 && CountGroup(all, re::kGroupNeon) == 3 && CountGroup(all, re::kGroupRear) >= 1 && CountGroup(all, re::kGroupOther) >= 1);
     CHECK(all.list.size() <= re::kMaxEmitters && all.census.selected == all.list.size() && all.census.dropped_far == 0 && all.census.dropped_dark == 0);
@@ -426,7 +444,7 @@ void BuildChecks() {
   }
   // the switches: a group that is off is not in the list, the others are as they were
   for (const uint32_t off : {re::kGroupHeadlights, re::kGroupNeon, re::kGroupRear, re::kGroupOther}) {
-    re::BuildInputs in = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs in = base;
     in.groups = re::kGroupAll & ~off;
     re::BuildResult r;
     re::Build(in, nullptr, &r);
@@ -439,7 +457,7 @@ void BuildChecks() {
     if (off != re::kGroupHeadlights) CHECK(r.census.candidates < all.census.candidates);
   }
   {
-    re::BuildInputs in = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs in = base;
     in.groups = 0;
     re::BuildResult r;
     re::Build(in, nullptr, &r);
@@ -447,7 +465,7 @@ void BuildChecks() {
   }
   // the night factor: the game lamps' laws (neon, rear, police) are times it; the headlight law's colour is its own
   {
-    re::BuildInputs half = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs half = base;
     half.night = 0.5f;
     re::BuildResult r;
     re::Build(half, nullptr, &r);
@@ -456,7 +474,7 @@ void BuildChecks() {
       const float scale = r.list[i].light.law == lg::LightLaw::kHeadlight ? 1.0f : 0.5f;
       for (int k = 0; k < 3; ++k) CHECK(Near(r.list[i].light.color[k], all.list[i].light.color[k] * scale, 1e-6));
     }
-    re::BuildInputs day = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs day = base;
     day.night = 0.0f;
     re::BuildResult d;
     re::Build(day, nullptr, &d);
@@ -464,7 +482,7 @@ void BuildChecks() {
     CHECK(CountGroup(d, re::kGroupHeadlights) >= 1 && d.census.dropped_dark >= 5 && d.census.selected == d.list.size());        // the headlights' colour holds its own night factor; the others went BEFORE the budgets
     for (const re::Emitter& e : d.list) CHECK(e.light.law == lg::LightLaw::kHeadlight);
     // a night factor that is not a number counts as 0, above 1 as 1
-    re::BuildInputs bad = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs bad = base;
     bad.night = std::nanf("");
     re::BuildResult b;
     re::Build(bad, nullptr, &b);
@@ -475,14 +493,14 @@ void BuildChecks() {
   }
   // the gains: the pass's own (every light), the cars' look (the cars' lamps), the neon's
   {
-    re::BuildInputs g = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs g = base;
     g.gain = 0.5f;
     re::BuildResult r;
     re::Build(g, nullptr, &r);
     for (size_t i = 0; i < r.list.size(); ++i) {
       for (int k = 0; k < 3; ++k) CHECK(Near(r.list[i].light.color[k], all.list[i].light.color[k] * 0.5f, 1e-6));
     }
-    g = BaseInputs(&frame, &cars, &neon);
+    g = base;
     g.neon_gain = 2.0f;
     re::Build(g, nullptr, &r);
     uint32_t checked = 0;
@@ -492,7 +510,7 @@ void BuildChecks() {
       checked += r.list[i].group == re::kGroupNeon ? 1u : 0u;
     }
     CHECK(checked == 3);
-    g = BaseInputs(&frame, &cars, &neon);
+    g = base;
     g.car_gain = 0.0f;
     re::Build(g, nullptr, &r);
     CHECK(CountGroup(r, re::kGroupRear) == 0 && CountGroup(r, re::kGroupOther) == 0 && CountGroup(r, re::kGroupNeon) == 3 && CountGroup(r, re::kGroupHeadlights) == 1);
@@ -513,6 +531,8 @@ void BuildChecks() {
     points.insert(points.end(), near_car.begin(), near_car.end());
     const cl::CarLightsFrame many = CarsOf(points, camera);
     re::BuildInputs in = BaseInputs(&far_frame, &many, nullptr);
+    const auto many_poses = FixturePoses(many);
+    in.lamp_bodies = many_poses.data();
     re::BuildResult r;
     re::Build(in, nullptr, &r);
     CHECK(r.census.dropped_far >= 2 + 7 * 2);   // the far rig light, and each far car's head, rear and police lights
@@ -551,6 +571,8 @@ void BuildChecks() {
     for (uint32_t c = 0; c < 8; ++c) neons.push_back(NeonAt(70 + c, -8.0f + 3.0f * float(c), 16.0f));
     for (const ll::Tier tier : {ll::Tier::kMedium, ll::Tier::kHigh, ll::Tier::kUltra}) {
       re::BuildInputs in = BaseInputs(&frame, &crowd, &neons);
+      const auto crowd_poses = FixturePoses(crowd);
+      in.lamp_bodies = crowd_poses.data();
       in.tier = tier;
       re::BuildResult r;
       re::Build(in, nullptr, &r);
@@ -602,7 +624,7 @@ void BuildChecks() {
   }
   // deterministic: the same inputs give the same words; and the words are the GpuLight rows of the list
   {
-    re::BuildInputs in = BaseInputs(&frame, &cars, &neon);
+    re::BuildInputs in = base;
     re::BuildResult a, b;
     re::Build(in, nullptr, &a);
     re::Build(in, nullptr, &b);

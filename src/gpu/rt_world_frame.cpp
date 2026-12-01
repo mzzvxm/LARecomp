@@ -251,6 +251,9 @@ void RtWorldFrame::BuildEmitters(rt_world::WorldInput* in, const double camera[3
   bi.night = schedule_.fill;
   bi.gain = GainSetting(st::mcla_gpu_local_lights_gain.Get());
   bi.car_gain = GainSetting(st::mcla_gpu_local_lights_car_gain.Get());
+  if (bi.cars && bi.gain > 0.0f && bi.car_gain > 0.0f && (bi.groups & re::kGroupRear) != 0) {
+    bi.lamp_bodies = src_.lights->LampBodies();
+  }
   bi.neon_gain = GainSetting(st::mcla_gpu_neon_light_gain.Get());
   bi.now_s = mc::cinematic::SceneClockNowMs(frame_) * 1.0e-3;
   re::Build(bi, &e.motion, &e.result);
