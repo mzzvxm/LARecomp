@@ -556,6 +556,18 @@ struct MeshOffset {
     // wheel's texture. Ignored if it would claim every submesh there is.
     int32_t reserve_shader = -1;
 
+    // With reserve_shader: hand the reserved submesh the far end of the biggest
+    // other submesh's buffers, this much of each, before anything is written. A
+    // later pass on that shader then has room without the resource growing,
+    // which matters because a grown segment is split into other blocks and a
+    // buffer running past its block's end is read from another allocation.
+    uint32_t lend_vertices = 0;
+    uint32_t lend_indices = 0;
+
+    // Push every vertex this far along its normal once the mesh is fitted, so a
+    // second layer sits just outside the first instead of fighting it for depth.
+    float inflate = 0.0f;
+
     // How many rounds to spread each vertex's influences over its neighbours
     // before the mesh is reposed. 0 leaves the weights exactly as authored.
     //

@@ -2311,6 +2311,13 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
         FitMeshToBox(mesh, box_min, box_max);
         if (offset.align_axle) AlignMeshToAxle(mesh, box_min[0]);
     }
+    if (offset.inflate != 0.0f) {
+        for (auto& vertex : mesh.vertices) {
+            vertex.px += vertex.nx * offset.inflate;
+            vertex.py += vertex.ny * offset.inflate;
+            vertex.pz += vertex.nz * offset.inflate;
+        }
+    }
     if (diagnose) {
         float min[3], max[3];
         mesh.Bounds(min, max);
@@ -2558,6 +2565,63 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
     // The reservation is dropped rather than obeyed when it would claim the
     // whole drawable: twenty wheels ship as a single submesh, and on those
     // there is no separate badge to protect.
+    if (offset.reserve_shader >= 0 && offset.lend_vertices != 0) {
+        const uint32_t reserved = static_cast<uint32_t>(offset.reserve_shader);
+        GeometryRef* borrower = nullptr;
+        GeometryRef* lender = nullptr;
+        for (GeometryRef& reference : geometries) {
+            if (reference.shader == reserved) {
+                if (!borrower) borrower = &reference;
+            } else if (!lender || reference.vertex_count > lender->vertex_count) {
+                lender = &reference;
+            }
+        }
+        if (!borrower || !lender || borrower->layout.stride != lender->layout.stride) {
+            error = "no pair of submeshes with one vertex layout to share buffers between";
+            return false;
+        }
+        // Both starts land on a 32-byte step from the lender's own.
+        if (offset.lend_vertices > 0xFFFFu || offset.lend_vertices >= lender->vertex_count ||
+            offset.lend_indices >= lender->index_count) {
+            error = "the biggest submesh has no room to lend";
+            return false;
+        }
+        const uint32_t vertex_start = (lender->vertex_count - offset.lend_vertices) & ~7u;
+        const uint32_t index_start = (lender->index_count - offset.lend_indices) & ~15u;
+        uint32_t vertex_base = 0, index_base = 0, vertex_gpu = 0, index_gpu = 0;
+        if (!view.U32(lender->vertex_buffer + 24, vertex_base) || vertex_base == 0 ||
+            !view.U32(lender->index_buffer + 8, index_base) || index_base == 0 ||
+            !view.U32(borrower->vertex_buffer + 28, vertex_gpu) || vertex_gpu == 0 ||
+            !view.U32(borrower->index_buffer + 12, index_gpu) || index_gpu == 0) {
+            error = "cannot read the buffers to share";
+            return false;
+        }
+        const uint32_t vertex_address = vertex_base + vertex_start * lender->layout.stride;
+        const uint32_t index_address = index_base + index_start * 2;
+        bool ok = view.SetU32(borrower->vertex_buffer + 8, vertex_address) &&
+                  view.SetU32(borrower->vertex_buffer + 24, vertex_address) &&
+                  view.SetU32(borrower->index_buffer + 8, index_address) &&
+                  view.SetU32(vertex_gpu + kGpuHeaderAddressWord, vertex_address | 3u) &&
+                  view.SetU32(index_gpu + kGpuHeaderAddressWord, index_address);
+        ok = ok && view.SetU16(borrower->vertex_buffer + 4,
+                               static_cast<uint16_t>(offset.lend_vertices));
+        ok = ok && view.SetU32(borrower->index_buffer + 4, offset.lend_indices);
+        ok = ok && view.SetU16(borrower->address + 52,
+                               static_cast<uint16_t>(offset.lend_vertices));
+        ok = ok && view.SetU32(borrower->address + 44, offset.lend_indices);
+        ok = ok && view.SetU32(borrower->address + 48, offset.lend_indices / 3);
+        // The lender's counts are what the next pass over this resource takes
+        // for its room, so they stop where the loan starts.
+        ok = ok && view.SetU16(lender->address + 52, static_cast<uint16_t>(vertex_start));
+        ok = ok && view.SetU32(lender->address + 44, index_start);
+        if (!ok) {
+            error = "cannot repoint the borrowing submesh";
+            return false;
+        }
+        lender->vertex_count = vertex_start;
+        lender->index_count = index_start;
+    }
+
     if (offset.reserve_shader >= 0) {
         const uint32_t reserved = static_cast<uint32_t>(offset.reserve_shader);
         const bool anything_left =
@@ -3918,8 +3982,18 @@ bool RewriteDrawableGeometry(Rsc5Resource& resource, Mesh mesh, uint32_t bone,
                 }
             }
 
-            if (layout.has(kSemTexcoord1))
-                StoreBE32(out + layout.offset[kSemTexcoord1], shade_texcoord1[source]);
+            if (layout.has(kSemTexcoord1)) {
+                uint32_t word = shade_texcoord1[source];
+                // A zone the caller gave the vertex wins over the flooded band;
+                // x is the high half, and y stays the template's.
+                if (mesh.vertices[source].zone >= 0) {
+                    word = (static_cast<uint32_t>(
+                                FloatToHalf(static_cast<float>(mesh.vertices[source].zone)))
+                            << 16) |
+                           (word & 0xFFFFu);
+                }
+                StoreBE32(out + layout.offset[kSemTexcoord1], word);
+            }
 
             if (layout.has(kSemTangent)) {
                 const Vec3& tangent = tangents[source];
