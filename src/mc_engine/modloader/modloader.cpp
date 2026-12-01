@@ -46,6 +46,7 @@
 #include "gltf.h"
 #include "objmesh.h"
 #include "picture_dict.h"
+#include "read_failures.h"
 #include "mc_engine/ui/mod_file_toast.h"
 #include "rim_names.h"
 #include "rim_shop.h"
@@ -204,11 +205,15 @@ bool ExtractTemplate(const Rpf3Reader& archive, const std::string& archive_path,
     }
 
     size_t payload_offset = 0, payload_size = 0;
-    if (!ParseRsc5Header(raw, out, payload_offset, payload_size, error)) return false;
+    if (!ParseRsc5Header(raw, out, payload_offset, payload_size, error)) {
+        NoteReadFailure(archive_path);
+        return false;
+    }
 
     const size_t total = static_cast<size_t>(out.virtual_size) + out.physical_size;
     if (!LzxDecompress(raw.data() + payload_offset, payload_size, out.data, total)) {
         error = "LZX decompression failed";
+        NoteReadFailure(archive_path);
         return false;
     }
     return true;
@@ -659,6 +664,7 @@ size_t LoadSidecarTextures(const std::filesystem::path& folder, Mesh& mesh) {
         }
         by_stem[stem] = file.path();
     }
+    if (ec) NoteReadFailure(folder.string());
     if (by_stem.empty()) return 0;
 
     std::map<std::string, int> image_of;  // stem -> index into mesh.images
@@ -696,7 +702,8 @@ size_t LoadSidecarTextures(const std::filesystem::path& folder, Mesh& mesh) {
         std::ifstream stream(file->second, std::ios::binary);
         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(stream)),
                                    std::istreambuf_iterator<char>());
-        if (bytes.empty()) {
+        if (bytes.empty() || stream.bad()) {
+            NoteReadFailure(file->second.string());
             image_of[stem] = -1;
             continue;
         }
@@ -762,6 +769,8 @@ std::vector<PartMapping> ReadPartsFile(const std::filesystem::path& path, std::s
     std::vector<PartMapping> out;
     std::ifstream in(path);
     if (!in) {
+        std::error_code exists_error;
+        if (std::filesystem::exists(path, exists_error)) NoteReadFailure(path.string());
         error = "cannot open " + path.filename().string();
         return out;
     }
@@ -4210,6 +4219,23 @@ std::filesystem::path BuiltFile(const std::filesystem::path& cache_dir, const ch
     return cache_dir / kBuiltFolder / (std::string(kind) + "__" + mod_name + "__" + asset + ".bin");
 }
 
+// What happens when an item's build met a read that failed: a line in the log
+// for each file and one warning on screen.
+CachedStep::FailureReport ReadWarning(const std::string& mod_name, const std::string& item) {
+    return [mod_name, item](std::span<const std::string> failed) {
+        for (const std::string& what : failed) {
+            LARECOMP_APP_WARN("[mods] WARNING: {} -> {}: could not read {}", mod_name, item, what);
+        }
+        LARECOMP_APP_WARN("[mods] WARNING: {} -> {} may be missing or look wrong this time. It was "
+                          "not cached and is built again at the next start.",
+                          mod_name, item);
+        const std::u8string name = std::filesystem::path(failed.front()).filename().u8string();
+        mcla::ui::ReportModReadFailure(mod_name,
+                                       item + " (" + std::string(name.begin(), name.end()) + ")",
+                                       "Could not read a file while building:");
+    };
+}
+
 // Builds every car part replacement into `writer`, and reports how many landed.
 size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reader& archive,
                         const std::filesystem::path& cache_dir, bool passthrough,
@@ -4240,7 +4266,7 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
             cacheable = cacheable && key.AddFolder(vehicle.folder);
         }
         CachedStep step(writer, BuiltFile(cache_dir, "car", vehicle.mod_name, vehicle.car),
-                        key.value(), cacheable);
+                        key.value(), cacheable, ReadWarning(vehicle.mod_name, vehicle.car));
         CachedBuild cached;
         if (step.Take(cached)) {
             built += cached.count;
@@ -4623,7 +4649,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
             cacheable = AddModelFiles(mod.obj, key);
         }
         CachedStep step(writer, BuiltFile(cache_dir, "rim", mod.mod_name, mod.asset),
-                        key.value(), cacheable);
+                        key.value(), cacheable, ReadWarning(mod.mod_name, mod.asset));
         CachedBuild cached;
         if (step.Take(cached)) {
             built += cached.count;
@@ -5913,7 +5939,7 @@ void Init() {
             cacheable = AddModelFiles(mod.obj, key);
         }
         CachedStep step(writer, BuiltFile(cache_dir, "character", mod.mod_name, mod.asset),
-                        key.value(), cacheable);
+                        key.value(), cacheable, ReadWarning(mod.mod_name, mod.asset));
         CachedBuild cached;
         if (step.Take(cached)) {
             ++from_cache;

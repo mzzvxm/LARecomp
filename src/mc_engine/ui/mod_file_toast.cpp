@@ -36,6 +36,7 @@ struct RefusedFile {
   std::string mod;
   std::string file;
   std::string problem;
+  bool read_failure = false;  // built with a failed read, not refused
 };
 
 std::mutex g_mutex;
@@ -92,7 +93,8 @@ class ModFileToastDialog final : public PanelDialog {
       char id[32];
       std::snprintf(id, sizeof(id), "##mcla_mod_file_toast_%zu", i);
       height = 0.0f;
-      if (BeginPanel(id, "MOD FILE REFUSED", PanelIcon::kAlert,
+      if (BeginPanel(id, panel.read_failure ? "MOD LOAD WARNING" : "MOD FILE REFUSED",
+                     PanelIcon::kAlert,
                      ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                          ImGuiWindowFlags_AlwaysAutoResize,
@@ -117,6 +119,7 @@ class ModFileToastDialog final : public PanelDialog {
     std::vector<RefusedFile> files;
     bool started = false;
     Clock::time_point since;
+    bool read_failure = false;
   };
 
   static void DrawBody(const Panel& panel, float time_left) {
@@ -143,8 +146,12 @@ class ModFileToastDialog final : public PanelDialog {
       ImGui::Text("and %zu more", panel.files.size() - listed);
     }
     ImGui::TextDisabled(
-        "Not loaded. Details are in the log; how to fix it is in the LARecomp wiki "
-        "(Car Mods).");
+        panel.read_failure
+            ? "It may be missing or look wrong now. Nothing was cached for it: restart the "
+              "game to build it again. If this keeps coming back, check that no other program "
+              "is using the file. Details are in the log."
+            : "Not loaded. Details are in the log; how to fix it is in the LARecomp wiki "
+              "(Car Mods).");
     ImGui::PopTextWrapPos();
 
     // What is left of the time on screen.
@@ -164,10 +171,10 @@ class ModFileToastDialog final : public PanelDialog {
     }
     for (RefusedFile& file : files) {
       auto it = std::find_if(panels_.begin(), panels_.end(), [&file](const Panel& panel) {
-        return !panel.started && panel.mod == file.mod;
+        return !panel.started && panel.mod == file.mod && panel.read_failure == file.read_failure;
       });
       if (it == panels_.end()) {
-        panels_.push_back({file.mod, {}, false, {}});
+        panels_.push_back({file.mod, {}, false, {}, file.read_failure});
         it = std::prev(panels_.end());
       }
       it->files.push_back(std::move(file));
@@ -194,6 +201,14 @@ void ReportRefusedModFile(std::string mod, std::string archive_path, std::string
   {
     std::lock_guard lock(g_mutex);
     g_pending.push_back({std::move(mod), std::move(archive_path), std::move(problem)});
+  }
+  g_has_pending.store(true, std::memory_order_release);
+}
+
+void ReportModReadFailure(std::string mod, std::string item, std::string problem) {
+  {
+    std::lock_guard lock(g_mutex);
+    g_pending.push_back({std::move(mod), std::move(item), std::move(problem), true});
   }
   g_has_pending.store(true, std::memory_order_release);
 }
