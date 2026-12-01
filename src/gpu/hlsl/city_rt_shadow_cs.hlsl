@@ -37,6 +37,7 @@
 
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
+#include "cabin_shadow_rules.hlsli"
 #include "rt_ray_bounds.hlsli"
 
 #define CITY_RT_MASK_CITY 0x80  // city_rt_rules.h kMaskCity: the one bit of the instance mask the car scene does not use
@@ -208,7 +209,7 @@ bool AcceptCandidate(uint mode, bool known, float alpha, float reference, float 
 // One yes or no ray: does anything of the mask lie within t_max of origin along direction? A first hit ends the search. A candidate of an alpha tested geometry (the city's
 // second geometry of a structure) is a blocker by the push's AlphaMode (AcceptCandidate). `cone` is the width in metres of the pixel the ray started from; the width the alpha is read at
 // is that plus the sun disc's spread over the distance the ray travelled to the candidate. `path` collects what happened for the exact alpha's picture (kPath*).
-bool Blocked(float3 origin, float3 direction, float t_max, uint2 pixel, uint salt, float cone, inout uint path)
+bool Blocked(float3 origin, float3 direction, float t_max, uint ray_mask, uint2 pixel, uint salt, float cone, inout uint path)
 {
     RayDesc ray;
     ray.Origin = origin;
@@ -216,7 +217,7 @@ bool Blocked(float3 origin, float3 direction, float t_max, uint2 pixel, uint sal
     ray.TMin = 0.0;
     ray.TMax = t_max;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, g_push.noise.y, ray);
+    query.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, ray_mask, ray);
     const uint flags = g_push.slots.w;
     const uint mode = (flags >> 4) & 3u;
     const float reference = float((flags >> kFlagAlphaRefShift) & 255u) * (1.0 / 255.0);
@@ -268,7 +269,7 @@ bool Blocked(float3 origin, float3 direction, float t_max, uint2 pixel, uint sal
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
 }
 
-float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility)
+float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility, uint ray_mask)
 {
     const float4 open = float4(1.0, 1.0, 0.0, 1.0);
     const float3 to_sun = g_push.light.xyz;
@@ -309,7 +310,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
             direction = normalize(direction + (kMinAbove - above) * n);
         }
         const float reach = clip ? RtClippedLength(g_push.bounds_min.xyz, g_push.bounds_max.xyz, origin, direction, g_push.lens.z) : g_push.lens.z;
-        if (reach >= 0.0f && Blocked(origin, direction, reach, pixel, k, cone, path))
+        if (reach >= 0.0f && Blocked(origin, direction, reach, ray_mask, pixel, k, cone, path))
         {
             ++blocked;
         }
@@ -429,7 +430,8 @@ void main(uint3 id : SV_DispatchThreadID)
     if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w)
     {
         const float3 p = ViewPos(float2(id.xy) + 0.5, float2(size), t);
-        const float4 traced = TraceSun(id.xy, size, t, p, car_g);
+        const uint ray_mask = CabinCitySunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
+        const float4 traced = TraceSun(id.xy, size, t, p, car_g, ray_mask);
         result = float4(1.0, min(traced.y, car_g), traced.z, 1.0);
     }
     g_output[id.xy] = result;
