@@ -191,10 +191,18 @@ bool ReadArchiveFile(const modloader::Rpf3Reader& archive, const std::string& pa
     return true;
 }
 
+// The first mod that ships this path, which is the copy the modloader would pack.
+const ModFile* FindModFile(const std::vector<ModFile>& mod_files, const std::string& path) {
+    for (const ModFile& file : mod_files) {
+        if (Lower(file.archive_path) == path) return &file;
+    }
+    return nullptr;
+}
+
 // The .dat pair, plus the wave slot table the header budget lives in. A missing
 // waveslots.xml is not fatal: it only means tracks stay inside the stock budget.
-bool LoadShippedDat(const fs::path& archive_path, AudioDat& game, AudioDat& sounds,
-                    std::string& wave_slots) {
+bool LoadBaseDat(const fs::path& archive_path, const std::vector<ModFile>& mod_files,
+                 AudioDat& game, AudioDat& sounds, std::string& wave_slots) {
     modloader::Rpf3Reader archive;
     if (!archive.Open(archive_path)) {
         LARECOMP_APP_ERROR("[music] cannot open {}", PathUtf8(archive_path));
@@ -237,8 +245,31 @@ bool LoadShippedDat(const fs::path& archive_path, AudioDat& game, AudioDat& soun
         }
     }
 
+    // A mod that replaces either file wins over the content, and the tracks go
+    // on top of it: the rebuilt file takes the mod's place in the archive.
+    for (int i = 0; i < 2; ++i) {
+        const std::string path = std::string("audio/x360/config/") + names[i];
+        const ModFile* mod = FindModFile(mod_files, path);
+        if (!mod) continue;
+        std::vector<uint8_t> raw;
+        AudioDat parsed;
+        std::string error = "cannot read";
+        if (!ReadFile(mod->source, raw) || !parsed.Parse(raw, error)) {
+            LARECOMP_APP_ERROR("[music] mod '{}': {}: {}; its changes to this file are left out",
+                               mod->mod_name, path, error);
+            continue;
+        }
+        *targets[i] = std::move(parsed);
+        LARECOMP_APP_INFO("[music] {} is built on the copy of mod '{}'", names[i], mod->mod_name);
+    }
+
     std::vector<uint8_t> xml;
-    if (ReadArchiveFile(archive, kWaveSlots, xml)) {
+    const ModFile* mod_slots = FindModFile(mod_files, kWaveSlots);
+    if (mod_slots && ReadFile(mod_slots->source, xml)) {
+        LARECOMP_APP_INFO("[music] the slot table is built on the copy of mod '{}'",
+                          mod_slots->mod_name);
+        wave_slots.assign(xml.begin(), xml.end());
+    } else if (ReadArchiveFile(archive, kWaveSlots, xml)) {
         wave_slots.assign(xml.begin(), xml.end());
     }
     return true;
@@ -746,7 +777,8 @@ bool IsCustomCue(uint32_t cue_hash) {
     return std::find(g_cues.begin(), g_cues.end(), cue_hash) != g_cues.end();
 }
 
-std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_root) {
+std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_root,
+                                 const std::vector<ModFile>& mod_files) {
     g_titles.clear();
     g_claimed.clear();
     g_cues.clear();
@@ -758,12 +790,12 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
 
     AudioDat game, sounds;
     std::string wave_slots;
-    if (!LoadShippedDat(game_root / kSourceArchive, game, sounds, wave_slots)) {
+    if (!LoadBaseDat(game_root / kSourceArchive, mod_files, game, sounds, wave_slots)) {
         boot::EndPhase();
         return {};
     }
     if (game.IndexOf(kManager) < 0) {
-        LARECOMP_APP_ERROR("[music] the shipped game.dat has no {}", kManager);
+        LARECOMP_APP_ERROR("[music] the game.dat in use has no {}", kManager);
         boot::EndPhase();
         return {};
     }
@@ -847,6 +879,12 @@ std::vector<GeneratedFile> Build(const fs::path& exe_dir, const fs::path& game_r
         // Stepped here rather than at the end, so a track that is skipped still
         // moves the bar and still names itself in the popup.
         boot::Step(song.display.empty() ? song.bank : song.display);
+
+        // A mod's game.dat can already list it (one made with tools/addmusic.py).
+        if (game.IndexOf(song.name) >= 0) {
+            LARECOMP_APP_WARN("[music] {} is already in game.dat, not added again", song.name);
+            continue;
+        }
 
         // Room in the record first: a bank built for a song the manager cannot
         // list is several megabytes written for nothing.

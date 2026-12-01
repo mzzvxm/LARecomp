@@ -5239,7 +5239,30 @@ void Init() {
     // Native custom music builds its three files (the .dat pair and one bank per
     // track) into a cache folder and rides in as raw files, so it inherits the
     // dedup, the resource sniffing and the logging below for free.
-    for (music::GeneratedFile& generated : music::Build(exe_dir, game_root)) {
+    // A mod's own game.dat, sounds.dat or waveslots.xml is what the tracks are
+    // added to, so the rebuilt file takes the place of the mods' copies.
+    std::vector<music::ModFile> mod_files;
+    mod_files.reserve(raw_files.size());
+    for (const RawFile& file : raw_files)
+        mod_files.push_back(music::ModFile{file.archive_path, file.source, file.mod_name});
+
+    const auto lower = [](std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    for (music::GeneratedFile& generated : music::Build(exe_dir, game_root, mod_files)) {
+        const std::string key = lower(generated.archive_path);
+        size_t copies = 0;
+        std::erase_if(raw_files, [&](const RawFile& file) {
+            if (lower(file.archive_path) != key) return false;
+            // Only the first copy went into the rebuilt file.
+            if (copies++ > 0) {
+                LARECOMP_APP_ERROR("[mods] {}/files/{}: already shipped by another mod, skipped",
+                                   file.mod_name, file.archive_path);
+            }
+            return true;
+        });
         raw_files.push_back(RawFile{std::move(generated.archive_path),
                                     std::move(generated.source), "music"});
     }
