@@ -24,6 +24,11 @@ using Bytes = std::vector<uint8_t>;
 bool MergeStringTable(const Bytes* stock, const Bytes& under, const Bytes& over, Bytes& out,
                       std::string& error);
 
+// Copies the English block over an empty Portuguese one (language 5 over
+// language 0). True when `out` holds the changed table. False when there is
+// nothing to fill, with `error` empty, or when the table does not parse.
+bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error);
+
 // Union of two "sample { name X mod N ... }" lists: a sample of `over` replaces
 // the one of `under` with the same name and mod.
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error);
