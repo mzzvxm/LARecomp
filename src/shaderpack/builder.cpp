@@ -42,6 +42,7 @@
 #include "shaderpack/image_scan.h"
 #include "shaderpack/pack_writer.h"
 #include "shaderpack/rpf_shaders.h"
+#include "shaderpack/variants/shadow_filter.h"
 
 namespace larecomp::shaderpack {
 
@@ -187,6 +188,11 @@ void RunJob(DxcWorker& dxc, size_t index, const JobContext& context, JobOutput& 
     return;
   }
   out.spec_mask = translated.spec_mask;
+  if (source.stage == ShaderStage::kPixel &&
+      (source.name.ends_with(kShadowBlendSuffix) || source.name.ends_with(kShadowBlendAlphaSuffix))) {
+    auto guarded = GuardGameShadowBounds({source.name, source.key}, translated.hlsl);
+    if (guarded.ok) translated.hlsl = std::move(guarded.hlsl);
+  }
 
   // 2. The HLSL text and the control flow, against the contract.
   Problems problems;

@@ -269,7 +269,7 @@ void CheckEdited(const Shape& shape, const std::string& hlsl) {
             out.find('\n', depth_copy) + 1 == compare_at,
         what + "the depth is copied right before the compare, which is kept");
   // The average is the helper's call, into the average's register.
-  Check(Contains(out, std::string("\t\t") + shape.average + ".x = ShadowFilterSoft(DepthTextureSampler0_"
+  Check(Contains(out, std::string("\t\t") + shape.average + ".x = a0 >= 16 ? 1.0 : ShadowFilterSoft(DepthTextureSampler0_"
                       "Texture2DDescriptorIndex, DepthTextureSampler0_SamplerDescriptorIndex, shadowTap1, "
                       "shadowTap2, shadowTap3, shadowTap4, shadowDepth, iPos.xy, a0);\n"),
         what + "the average is the helper's call (with the game's a0)");
@@ -341,6 +341,15 @@ void CheckSkips(const std::string& hlsl, const std::string& what, std::string_vi
 void CheckFixtures() {
   for (const Shape* shape : {&kShapeA, &kShapeB, &kShapeFoliage}) {
     CheckEdited(*shape, Fixture(*shape));
+    const std::string fixture = Fixture(*shape);
+    const std::string original = std::string(shape->average) + ".x = dot(" +
+                                 shape->compared + ".wzxy, c253.yyyy);";
+    std::string expected = fixture;
+    expected.insert(expected.find(original) + std::string_view(shape->average).size() + 5,
+                    "a0 >= 16 ? 1.0 : ");
+    const auto guarded = sp::GuardGameShadowBounds(kShader, fixture);
+    Check(guarded.ok && guarded.hlsl == expected,
+          std::string("shape ") + shape->name + ": the stock filter changes only the out-of-bounds result");
     // The same text with Windows line ends gives the same edited text as with the others.
     Options crlf;
     crlf.crlf = true;
