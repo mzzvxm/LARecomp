@@ -395,4 +395,50 @@ void TransformMesh(Mesh& mesh, float yaw, float pitch, float roll, float scale) 
     }
 }
 
+void SplitRimZones(Mesh& mesh, float hub, float lip) {
+    if (mesh.vertices.empty() || mesh.skinned()) return;
+
+    float min[3], max[3];
+    mesh.Bounds(min, max);
+    int axle = 0;
+    for (int axis = 1; axis < 3; ++axis) {
+        if (max[axis] - min[axis] < max[axle] - min[axle]) axle = axis;
+    }
+    const int a = (axle + 1) % 3, b = (axle + 2) % 3;
+    const float centre_a = (min[a] + max[a]) * 0.5f, centre_b = (min[b] + max[b]) * 0.5f;
+    const auto radius = [&](const MeshVertex& vertex) {
+        const float position[3] = {vertex.px, vertex.py, vertex.pz};
+        return std::hypot(position[a] - centre_a, position[b] - centre_b);
+    };
+    float outer = 0.0f;
+    for (const MeshVertex& vertex : mesh.vertices) outer = std::max(outer, radius(vertex));
+    if (outer <= 0.0f) return;
+
+    std::map<std::pair<uint32_t, int>, uint32_t> doubled;
+    for (size_t first = 0; first + 2 < mesh.indices.size(); first += 3) {
+        float share = 0.0f;
+        for (size_t corner = 0; corner < 3; ++corner) {
+            share += radius(mesh.vertices[mesh.indices[first + corner]]);
+        }
+        share /= 3.0f * outer;
+        const int zone = share >= lip ? 2 : share <= hub ? 1 : 0;
+        for (size_t corner = 0; corner < 3; ++corner) {
+            const uint32_t index = mesh.indices[first + corner];
+            if (mesh.vertices[index].zone < 0) {
+                mesh.vertices[index].zone = static_cast<int8_t>(zone);
+            }
+            if (mesh.vertices[index].zone == zone) continue;
+            const auto added =
+                doubled.emplace(std::make_pair(index, zone),
+                                static_cast<uint32_t>(mesh.vertices.size()));
+            if (added.second) {
+                MeshVertex copy = mesh.vertices[index];
+                copy.zone = static_cast<int8_t>(zone);
+                mesh.vertices.push_back(copy);
+            }
+            mesh.indices[first + corner] = added.first->second;
+        }
+    }
+}
+
 }  // namespace mc::modloader

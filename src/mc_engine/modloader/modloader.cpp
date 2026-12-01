@@ -99,6 +99,11 @@ constexpr uint32_t kAtlasCell = 256;
 // for the two measurements that bracket it.
 constexpr uint32_t kResourceTailSlack = 65536;
 
+// A two layer wheel's zones, as shares of its radius: SPOKE B reaches this far
+// from the axle, and the LIP starts here.
+constexpr float kRimHubShare = 0.30f;
+constexpr float kRimLipShare = 0.84f;
+
 // Page class a rebuilt vehicle drawable is restated in: 256 << 8 = 65536, which
 // makes the blocks it is split into 4096 << 8 = 1 MB. See
 // MeshOffset::block_align for why a block has to be able to hold a whole buffer.
@@ -4569,6 +4574,29 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         offset.grow_probe = larecomp::settings::model_mods_grow_probe.Get();
         offset.grow_slack = larecomp::settings::model_mods_grow_slack.Get();
 
+        // <asset>.overlay beside the model asks for both at once. The material
+        // that takes the garage's materials samples no picture, and the one
+        // that samples a picture takes no material, so the wheel is drawn
+        // twice: the body on the first, then the same mesh again on the
+        // textured one, whose picture is clear wherever the metal should show.
+        const bool overlay =
+            sampled && std::filesystem::exists(mod.obj.parent_path() / (mod.asset + ".overlay"));
+        if (overlay) {
+            whole_rim = false;
+            offset.force_shader = -1;
+            offset.reserve_shader = static_cast<int32_t>(textured_shader);
+            // The garage's SPOKE A, SPOKE B and LIP: spokes, hub and outer
+            // ring. Before the sizes below, since it adds vertices.
+            SplitRimZones(mesh, kRimHubShare, kRimLipShare);
+            // The textured material draws only the badge, a quad's worth of
+            // room; the second pass borrows the body's.
+            offset.grow_buffers = false;
+            offset.lend_vertices = static_cast<uint32_t>(mesh.vertices.size());
+            offset.lend_indices = static_cast<uint32_t>(mesh.indices.size());
+        }
+        // The first pass takes the mesh by value, so this one is still whole.
+        const Mesh overlay_mesh = overlay ? mesh : Mesh{};
+
         RewriteStats stats;
         // Bone 0 explicitly: a wheel's skeleton is one bone, so there is nothing
         // to retarget onto, and asking for the automatic path would put a skinned
@@ -4579,6 +4607,28 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
             continue;
         }
         WriteDiagnostics(cache_dir, mod.mod_name, "rim_" + mod.asset, stats);
+
+        if (overlay && !passthrough) {
+            MeshOffset layer = offset;
+            layer.reserve_shader = -1;
+            layer.only_shader = static_cast<int32_t>(textured_shader);
+            layer.force_shader = static_cast<int32_t>(textured_shader);
+            layer.inflate = 0.0004f;
+            layer.lend_vertices = layer.lend_indices = 0;
+            RewriteStats layer_stats;
+            // A pass that fails may leave the resource half written; the wheel
+            // without its picture is worth more than no wheel at all.
+            const Rsc5Resource body_only = resource;
+            if (!RewriteDrawableGeometry(resource, overlay_mesh, 0, layer, error, &layer_stats)) {
+                LARECOMP_APP_ERROR("[mods] {}/rims/{}: no picture layer: {}", mod.mod_name,
+                                   mod.asset, error);
+                resource = body_only;
+            } else {
+                LARECOMP_APP_INFO("[mods] {}/rims/{}: picture layer of {} tris on material {}{}",
+                                  mod.mod_name, mod.asset, layer_stats.triangles, textured_shader,
+                                  layer_stats.decimated ? ", decimated" : "");
+            }
+        }
 
         std::string rim_pad_error;
         if (!passthrough && !PadResourceTail(resource, kResourceTailSlack, rim_pad_error)) {
@@ -4615,6 +4665,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
                             std::to_string(texture.levels) + " mip(s) replaced";
                     paint += !sampled
                                  ? ", but no material admits to sampling it -- it will not show"
+                             : overlay ? " as a layer over the rim's materials"
                              : whole_rim ? " across the whole rim (material " +
                                                std::to_string(textured_shader) + ")"
                                          : " on the hub cap";
