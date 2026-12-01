@@ -662,9 +662,11 @@ int AutoLanguageIndex() {
 // the keys it holds: vehicle and paint names in _0001-_0003, the TMS texts. The game
 // cannot be told per table, and _tms reads the index when it loads, so pt is available
 // only when EVERY ui/ table the disc has is shipped by a mod with text in its pt block,
-// and any other one a mod ships has one too. Otherwise this run uses auto. The downloaded
-// table is not required (no mod can supply it): with downloaded content installed, its
-// few texts would read their Japanese block under pt.
+// and any other one a mod ships has one too. The modloader fills the empty pt block of a
+// mod's _0004 to _0008 with the English text, and ModRawFile then names that copy.
+// Otherwise this run uses auto. The downloaded table is not required (no mod can supply
+// it): with downloaded content installed, its few texts would read their Japanese block
+// under pt.
 struct StringTableFile {
     const char* path;  // archive path
     bool on_disc;      // not shipped by a mod: the disc's file is read, and it has no pt text
