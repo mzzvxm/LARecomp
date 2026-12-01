@@ -4895,6 +4895,50 @@ void AddRimShopLogos(const Rpf3Reader& archive, const std::vector<RawFile>& raw_
     taken_sources.push_back(source);
 }
 
+// The tables only mods ship, ui/mc4stringtable_0004..0008, often leave the
+// Portuguese block empty, and one such table keeps pt from being offered. It
+// gets the English text, in a copy under the cache that `source` is changed to;
+// the mod's own file stays as it is. The shipped tables are left alone: pt is
+// offered only when a translation fills those. `key` is the lowercased path.
+void FillModTablePortuguese(const std::filesystem::path& cache_dir, const std::string& key,
+                            const std::string& mod_name, std::filesystem::path& source) {
+    constexpr std::string_view kPrefix = "ui/mc4stringtable_000";
+    constexpr std::string_view kSuffix = ".strtbl";
+    if (key.size() != kPrefix.size() + 1 + kSuffix.size() || !key.starts_with(kPrefix) ||
+        !key.ends_with(kSuffix) || key[kPrefix.size()] < '4' || key[kPrefix.size()] > '8')
+        return;
+
+    merge::Bytes table;
+    {
+        std::ifstream input(source, std::ios::binary);
+        if (!input) return;  // the caller reports it
+        table.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    merge::Bytes filled;
+    std::string error;
+    if (!merge::FillEmptyPortuguese(table, filled, error)) {
+        if (!error.empty())
+            LARECOMP_APP_WARN("[mods] {}/files/{}: {}", mod_name, key, error);
+        return;
+    }
+
+    const std::filesystem::path folder = cache_dir / "strtbl";
+    const std::filesystem::path copy = folder / std::filesystem::path(key).filename();
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    std::ofstream output(copy, std::ios::binary | std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(filled.data()),
+                 static_cast<std::streamsize>(filled.size()));
+    output.close();
+    if (!output) {
+        LARECOMP_APP_WARN("[mods] {}/files/{}: cannot write {}", mod_name, key, copy.string());
+        return;
+    }
+    source = copy;
+    LARECOMP_APP_INFO("[mods] {}: {} has no Portuguese text, the English text stands in",
+                      mod_name, key);
+}
+
 // Writes the shop files with every mod's rim_shop.txt added; see rim_shop.h.
 void AddRimShop(const std::filesystem::path& models_dir, const Rpf3Reader& archive,
                 const std::vector<RawFile>& raw_files, const std::vector<std::string>& catalog,
@@ -5367,7 +5411,8 @@ void Init() {
     }
 
     if (!raw_files.empty()) boot::BeginPhase("Files", static_cast<int>(raw_files.size()));
-    for (const RawFile& file : raw_files) {
+    for (const RawFile& raw_file : raw_files) {
+        RawFile file = raw_file;
         boot::Step(file.archive_path);
         std::string key = file.archive_path;
         std::transform(key.begin(), key.end(), key.begin(),
@@ -5377,6 +5422,9 @@ void Init() {
                                file.mod_name, file.archive_path);
             continue;
         }
+
+        // From here on the file may be the filled copy of a mod's table.
+        FillModTablePortuguese(cache_dir, key, file.mod_name, file.source);
 
         std::error_code read_ec;
         const auto size = std::filesystem::file_size(file.source, read_ec);
