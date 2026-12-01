@@ -15,6 +15,11 @@ namespace mcla::ui {
 // StartModFileToasts (the modloader runs during the boot build).
 void ReportRefusedModFile(std::string mod, std::string archive_path, std::string problem);
 
+// The same panel for the other thing that goes wrong with a mod: a file that
+// could not be read while `item` was being built. The item is not cached, so the
+// next start builds it again. Any thread, like the above.
+void ReportModReadFailure(std::string mod, std::string item, std::string problem);
+
 // Adds the dialog that shows the queue. A panel's time starts when it is first
 // drawn. UI thread; the UI system owns the dialog.
 void StartModFileToasts(rex::ui::IUISystem& ui);

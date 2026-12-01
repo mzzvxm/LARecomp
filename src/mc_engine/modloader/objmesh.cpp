@@ -1,4 +1,5 @@
 #include "objmesh.h"
+#include "read_failures.h"
 
 #include <algorithm>
 #include <array>
@@ -82,6 +83,7 @@ std::string RestOfLine(std::istringstream& stream) {
 bool LoadObj(const std::filesystem::path& path, Mesh& out, std::string& error) {
     std::ifstream in(path);
     if (!in) {
+        NoteReadFailure(path.string());
         error = "cannot open " + path.string();
         return false;
     }

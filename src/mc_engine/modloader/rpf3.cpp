@@ -1,4 +1,5 @@
 #include "rpf3.h"
+#include "read_failures.h"
 
 #include <algorithm>
 #include <cctype>
@@ -188,7 +189,10 @@ bool Rpf3Reader::ReadAt(uint64_t offset, size_t size, std::vector<uint8_t>& out)
 #else
     file = std::fopen(path_.string().c_str(), "rb");
 #endif
-    if (!file) return false;
+    if (!file) {
+        NoteReadFailure(path_.filename().string());
+        return false;
+    }
 
 #if defined(_WIN32)
     const int seek_ok = _fseeki64(file, static_cast<int64_t>(offset), SEEK_SET);
@@ -197,13 +201,17 @@ bool Rpf3Reader::ReadAt(uint64_t offset, size_t size, std::vector<uint8_t>& out)
 #endif
     if (seek_ok != 0) {
         std::fclose(file);
+        NoteReadFailure(path_.filename().string());
         return false;
     }
 
     out.resize(size);
     const bool ok = out.empty() || std::fread(out.data(), 1, out.size(), file) == out.size();
     std::fclose(file);
-    if (!ok) out.clear();
+    if (!ok) {
+        out.clear();
+        NoteReadFailure(path_.filename().string());
+    }
     return ok;
 }
 
@@ -282,9 +290,12 @@ bool Rpf3Writer::ReadEntry(std::string_view path, std::vector<uint8_t>& out) con
             return true;
         }
         std::ifstream in(it->source, std::ios::binary);
-        if (!in) return false;
-        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        return out.size() == it->source_size;
+        if (in) {
+            out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            if (out.size() == it->source_size) return true;
+        }
+        NoteReadFailure(it->source.string());
+        return false;
     }
     return false;
 }

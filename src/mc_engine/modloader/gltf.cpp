@@ -1,4 +1,5 @@
 #include "gltf.h"
+#include "read_failures.h"
 
 #include <algorithm>
 #include <cmath>
@@ -443,11 +444,14 @@ void InverseBindTranslation(const float m[16], float out[3]) {
 
 bool ReadFile(const std::filesystem::path& path, std::vector<uint8_t>& out) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return false;
-    const std::streamsize size = in.tellg();
-    in.seekg(0);
-    out.resize(static_cast<size_t>(size));
-    return in.read(reinterpret_cast<char*>(out.data()), size).good() || size == 0;
+    if (in) {
+        const std::streamsize size = in.tellg();
+        in.seekg(0);
+        out.resize(static_cast<size_t>(size));
+        if (in.read(reinterpret_cast<char*>(out.data()), size).good() || size == 0) return true;
+    }
+    NoteReadFailure(path.string());
+    return false;
 }
 
 }  // namespace

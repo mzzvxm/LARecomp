@@ -239,8 +239,13 @@ void CachedStep::Record(const size_t& tally) {
 }
 
 CachedStep::~CachedStep() {
+    if (tally_) writer_.SetJournal(nullptr);
+    const std::vector<std::string>& failures = ReadFailures();
+    if (failures.size() > failures_before_) {
+        if (report_) report_(std::span<const std::string>(failures).subspan(failures_before_));
+        return;
+    }
     if (!tally_) return;
-    writer_.SetJournal(nullptr);
     bool wrote = false;
     for (const Rpf3Step& step : build_.steps) wrote |= step.kind != Rpf3Step::Kind::kRead;
     if (spoiled_ || !wrote) return;
