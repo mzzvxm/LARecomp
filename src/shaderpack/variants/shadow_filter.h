@@ -99,7 +99,8 @@ inline constexpr std::string_view kShadowBlendAlphaSuffix = "__PS_ShadowBlendAlp
 
 VariantDef MakeShadowFilterVariant();
 
-// Keep the game's four taps and fade. Give receivers outside all cascade boxes full visibility.
+// Keep the game's taps and fade. Guard supported collectors. The weighted lookup
+// is reported as its own skip case, and other unrecognized addressed reads are errors.
 VariantTransformResult GuardGameShadowBounds(const VariantShader& shader, std::string_view hlsl);
 
 // The text transform alone (pure; public for tests). `shader` is only used in messages. Returns `skip` for
