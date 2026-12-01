@@ -242,6 +242,56 @@ std::string Fixture(const Shape& shape, const Options& options = Options()) {
 
 const sp::VariantShader kShader = {"fixture__PS_ShadowBlend", 1};
 
+void CheckAdditionalGameCollectors() {
+  // Both city LOD entry points use this two-tap shape, including their fade.
+  Options prefix_only;
+  prefix_only.no_lookup = true;
+  const std::string prefix = Fixture(kShapeA, prefix_only);
+  const size_t end = prefix.find("\tif (p0)");
+  const std::string fast = prefix.substr(0, end) +
+      "\ta0 = (int)clamp(floor(r0.w + 0.5), -256.0, 255.0);\n" + Fetch("r0.z", "r0.zw") + Fetch("r0.w", "r2.zw") +
+      "\t\tr0.xy = r0.zw >= r0.xy;\n\t\tps = c255.w - r1.y;\n\t\tr0.z = ps;\n"
+      "\t\tr1.xy = r0.zz * r0.yx + r1.yy;\n\toC0.xy = r1.yy;\n}\n";
+  const Shape imposter_shape = {"imposter", "r2", "r3", "r2", "r0", "r0", "r0"};
+  std::string imposter = Fixture(imposter_shape);
+  const std::string stock_average = "r0.x = dot(r0.wzxy, c253.yyyy);";
+  imposter.replace(imposter.find(stock_average), stock_average.size(), "r0.w = dot(r0.wzxy, c253.yyyy);");
+  imposter.replace(imposter.find("oC0.xyzw = max(r0.xxxw, r0.xxxw);"),
+                   std::string_view("oC0.xyzw = max(r0.xxxw, r0.xxxw);").size(),
+                   "oC0.xyzw = r0.yyyy * r0.wwww + r0.xxxx;");
+
+  const auto check = [](std::string_view name, const std::string& hlsl, std::string_view original,
+                        std::string_view guarded, std::string_view fade) {
+    std::string expected = hlsl;
+    expected.replace(expected.find(original), original.size(), guarded);
+    const auto result = sp::GuardGameShadowBounds({name, 0}, hlsl);
+    Check(result.ok && result.hlsl == expected, std::string(name) + ": only the unfaded visibility is guarded");
+    std::string unknown = hlsl;
+    unknown.erase(unknown.find(fade), fade.size());
+    const auto rejected = sp::GuardGameShadowBounds({name, 0}, unknown);
+    Check(!rejected.ok && !rejected.skip, std::string(name) + ": addressed lookup with an unknown shape is an error");
+  };
+  for (std::string_view name : {"xCityGroundLOD__PS_ShadowFastBlend", "xCityLOD__PS_ShadowFastBlend"}) {
+    check(name, fast, "r0.xy = r0.zw >= r0.xy;", "r0.xy = a0 >= 16 ? float2(1.0, 1.0) : float2(r0.zw >= r0.xy);",
+          "r1.xy = r0.zz * r0.yx + r1.yy;");
+  }
+  check("xShadowImposterCollector__PS_ImposterBlend", imposter, "r0.w = dot(r0.wzxy, c253.yyyy);",
+        "r0.w = a0 >= 16 ? 1.0 : dot(r0.wzxy, c253.yyyy);", "oC0.xyzw = r0.yyyy * r0.wwww + r0.xxxx;");
+  std::string composite = imposter;
+  constexpr std::string_view kImposterFade = "oC0.xyzw = r0.yyyy * r0.wwww + r0.xxxx;";
+  composite.replace(composite.find(kImposterFade), kImposterFade.size(), "oC0.xyzw = r0.xxxx * r0.wwww + r1.yyyy;");
+  check("xrage_blendshadows__PS_ShadowCompositeLighting", composite, "r0.w = dot(r0.wzxy, c253.yyyy);",
+        "r0.w = a0 >= 16 ? 1.0 : dot(r0.wzxy, c253.yyyy);", "oC0.xyzw = r0.xxxx * r0.wwww + r1.yyyy;");
+  Check(sp::GuardGameShadowBounds({"unnamed", 0}, fast).ok, "an addressed collector needs no particular name");
+  Check(sp::GuardGameShadowBounds(kShader, "#define gLightMatrixArr(INDEX) INDEX\n").skip,
+        "declaring the matrix accessor is not a read");
+  Options weighted_options;
+  weighted_options.own_filter = true;
+  const auto weighted = sp::GuardGameShadowBounds(kShader, Fixture(kShapeA, weighted_options));
+  Check(weighted.skip && weighted.error == sp::kShadowSkipOwnFilter,
+        "the builder can report an addressed weighted filter separately");
+}
+
 // The edits one shape must show, by what the text then holds.
 void CheckEdited(const Shape& shape, const std::string& hlsl) {
   const std::string what = std::string("shape ") + shape.name + ": ";
@@ -478,6 +528,7 @@ void CheckGameFiles(const std::filesystem::path& folder, const std::filesystem::
 
 int main(int argc, char** argv) {
   CheckFixtures();
+  CheckAdditionalGameCollectors();
   CheckEarlyOut();
   if (argc > 1) {
     CheckGameFiles(argv[1], argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::path());
