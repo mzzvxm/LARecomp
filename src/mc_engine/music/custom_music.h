@@ -45,10 +45,21 @@ struct GeneratedFile {
     std::filesystem::path source;        // where it was cached
 };
 
+// A file some mod ships under files/.
+struct ModFile {
+    std::string archive_path;
+    std::filesystem::path source;
+    std::string mod_name;
+};
+
 // Scans the music folders and rebuilds whatever changed. Returns the files the
 // mod archive should carry; empty when there is no music or nothing worked.
+// A mod's copy of game.dat, sounds.dat or waveslots.xml is what the tracks are
+// added to (the first in mod_files order), so each returned file has to replace
+// the mods' copies of the same path.
 std::vector<GeneratedFile> Build(const std::filesystem::path& exe_dir,
-                                 const std::filesystem::path& game_root);
+                                 const std::filesystem::path& game_root,
+                                 const std::vector<ModFile>& mod_files);
 
 // String-table key -> what the radio shows, valid after Build. A song entry's
 // name is a KEY, and a key the shipped table does not carry renders as "!!Key!!".
