@@ -32,11 +32,17 @@ constexpr size_t kMaxPanelsShown = 3;  // fewer when the window is too short for
 
 constexpr std::string_view kPicturePrefix = "resources/ui/textures/garage/dyntextures/";
 
+enum class Kind {
+  kRefused,      // left out
+  kReadFailure,  // built with a failed read, not cached
+  kForced,       // would have been refused; model_mods_load_refused
+};
+
 struct RefusedFile {
   std::string mod;
   std::string file;
   std::string problem;
-  bool read_failure = false;  // built with a failed read, not refused
+  Kind kind = Kind::kRefused;
 };
 
 std::mutex g_mutex;
@@ -93,7 +99,7 @@ class ModFileToastDialog final : public PanelDialog {
       char id[32];
       std::snprintf(id, sizeof(id), "##mcla_mod_file_toast_%zu", i);
       height = 0.0f;
-      if (BeginPanel(id, panel.read_failure ? "MOD LOAD WARNING" : "MOD FILE REFUSED",
+      if (BeginPanel(id, panel.kind == Kind::kRefused ? "MOD FILE REFUSED" : "MOD LOAD WARNING",
                      PanelIcon::kAlert,
                      ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
@@ -119,7 +125,7 @@ class ModFileToastDialog final : public PanelDialog {
     std::vector<RefusedFile> files;
     bool started = false;
     Clock::time_point since;
-    bool read_failure = false;
+    Kind kind = Kind::kRefused;
   };
 
   static void DrawBody(const Panel& panel, float time_left) {
@@ -146,7 +152,10 @@ class ModFileToastDialog final : public PanelDialog {
       ImGui::Text("and %zu more", panel.files.size() - listed);
     }
     ImGui::TextDisabled(
-        panel.read_failure
+        panel.kind == Kind::kForced
+            ? "Loaded anyway because model_mods_load_refused is on. The game may crash, hang "
+              "or show a black picture. Details are in the log."
+        : panel.kind == Kind::kReadFailure
             ? "It may be missing or look wrong now. Nothing was cached for it: restart the "
               "game to build it again. If this keeps coming back, check that no other program "
               "is using the file. Details are in the log."
@@ -171,10 +180,10 @@ class ModFileToastDialog final : public PanelDialog {
     }
     for (RefusedFile& file : files) {
       auto it = std::find_if(panels_.begin(), panels_.end(), [&file](const Panel& panel) {
-        return !panel.started && panel.mod == file.mod && panel.read_failure == file.read_failure;
+        return !panel.started && panel.mod == file.mod && panel.kind == file.kind;
       });
       if (it == panels_.end()) {
-        panels_.push_back({file.mod, {}, false, {}, file.read_failure});
+        panels_.push_back({file.mod, {}, false, {}, file.kind});
         it = std::prev(panels_.end());
       }
       it->files.push_back(std::move(file));
@@ -208,7 +217,15 @@ void ReportRefusedModFile(std::string mod, std::string archive_path, std::string
 void ReportModReadFailure(std::string mod, std::string item, std::string problem) {
   {
     std::lock_guard lock(g_mutex);
-    g_pending.push_back({std::move(mod), std::move(item), std::move(problem), true});
+    g_pending.push_back({std::move(mod), std::move(item), std::move(problem), Kind::kReadFailure});
+  }
+  g_has_pending.store(true, std::memory_order_release);
+}
+
+void ReportForcedModFile(std::string mod, std::string archive_path, std::string problem) {
+  {
+    std::lock_guard lock(g_mutex);
+    g_pending.push_back({std::move(mod), std::move(archive_path), std::move(problem), Kind::kForced});
   }
   g_has_pending.store(true, std::memory_order_release);
 }

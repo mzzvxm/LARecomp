@@ -176,6 +176,8 @@ class ModsSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, model_mods_cache, true, "Keep the wheels, cars and characters the mod loader builds, and take them from models/.cache/built at the next start while their inputs have not changed. Off builds every one of them at every start, as the loader did before the cache: slower, and what a mod author wants, since every message of a build is in the log again each time. Nothing already cached is read or written while it is off.", rex::kRequiresRestart, rex::kDebugOnly);
 
+  REX_SETTING(bool, model_mods_load_refused, false, "For mod authors. Load a file the mod loader would leave out because the game cannot take it: a broken picture dictionary, a picture with the wrong texture name inside, or a compressed resource with an XCompress marker that cannot be repaired. Expect a crash, a hang or a black picture; the point is to reproduce one. The log and a pop-up still name the file.", rex::kRequiresRestart, rex::kDebugOnly);
+
   REX_SETTING(bool, model_mods_diag, false, "Write a `.diag` folder beside the mods: one .txt per rebuilt asset "
     "holding the template's submesh table, both rigs with the joint-to-bone "
     "mapping, and how the mesh was dealt across the submeshes -- plus the mesh "
@@ -494,6 +496,7 @@ constinit inline auto& model_mods_glass_band = g_mods.model_mods_glass_band;
 constinit inline auto& model_mods_grow = g_mods.model_mods_grow;
 constinit inline auto& model_mods_grow_probe = g_mods.model_mods_grow_probe;
 constinit inline auto& model_mods_grow_slack = g_mods.model_mods_grow_slack;
+constinit inline auto& model_mods_load_refused = g_mods.model_mods_load_refused;
 constinit inline auto& model_mods_offset_x = g_mods.model_mods_offset_x;
 constinit inline auto& model_mods_offset_y = g_mods.model_mods_offset_y;
 constinit inline auto& model_mods_offset_z = g_mods.model_mods_offset_z;
