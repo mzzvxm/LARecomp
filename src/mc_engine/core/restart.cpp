@@ -6,9 +6,15 @@
 #include <cwchar>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include <rex/app/app.h>
+#include <rex/ui/ui_system.h>
+
 #include "logging.h"
+#include "save_protect.h"
+#include "mc_engine/menus/pause_menu.h"
 #include "os/appimage_env.h"
 
 #if defined(_WIN32)
@@ -33,6 +39,27 @@ extern char** environ;
 #endif
 
 namespace mcla {
+
+void RequestGameRestart(rex::ui::IUISystem& ui, std::function<void()> on_failure) {
+  ui.PostTask([&ui, on_failure = std::move(on_failure)] {
+    static bool restarting = false;  // UI thread only. A second request needs no second process.
+    if (restarting) return;
+    if (!ui.HasWindow()) {
+      MC_WARN("[restart] restart requested without a window");
+      on_failure();
+      return;
+    }
+    MC_INFO("[restart] restart requested");
+    PauseMenuSavePendingSettings();
+    MclaWaitForSaves();
+    if (!RelaunchGame()) {
+      on_failure();
+      return;
+    }
+    restarting = true;
+    rex::app::RequestShutdown(0);
+  });
+}
 
 #if defined(_WIN32)
 namespace {
@@ -68,7 +95,7 @@ std::wstring QuoteArgument(std::wstring_view arg) {
 
 }  // namespace
 
-void WaitForRestartedGame() {
+bool WaitForRestartedGame() {
   int argc = 0;
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (!argv) {
@@ -81,8 +108,10 @@ void WaitForRestartedGame() {
 
   //
   switch (result.status) {
-    case HandoffStatus::Ready:
-      return;
+    case HandoffStatus::NoHandoff:
+      return false;
+    case HandoffStatus::Exited:
+      return true;
     case HandoffStatus::MalformedToken:
       RejectRestart(L"The restart command has an invalid handoff token. "
                     L"Close any running game, then start the game normally.");
@@ -255,7 +284,7 @@ std::string OwnExecutable() {
 
 }  // namespace
 
-void WaitForRestartedGame() {
+bool WaitForRestartedGame() {
   const auto args = OwnArguments();
   if (!args) {
     RejectRestart("LARecomp: could not read the game's command line. "
@@ -265,10 +294,11 @@ void WaitForRestartedGame() {
       *args, ProbeProcess, std::chrono::steady_clock::now,
       [](std::chrono::steady_clock::duration delay) { std::this_thread::sleep_for(delay); });
   // CHECK: capture native Linux and AppImage argv and prior exit ordering through Restart Game.
-  if (result.CanStart()) {
-    return;
-  }
   switch (result.status) {
+    case handoff::HandoffStatus::NoHandoff:
+      return false;
+    case handoff::HandoffStatus::Exited:
+      return true;
     case handoff::HandoffStatus::MalformedToken:
       RejectRestart("LARecomp: the restart command has an invalid handoff token. "
                     "Close any running game, then start the game normally.\n");
@@ -284,9 +314,6 @@ void WaitForRestartedGame() {
     case handoff::HandoffStatus::CheckFailed:
       std::fprintf(stderr, "LARecomp: could not verify the previous game's process (error %d).\n",
                    result.error);
-      break;
-    case handoff::HandoffStatus::NoHandoff:
-    case handoff::HandoffStatus::Exited:
       break;
   }
   RejectRestart("LARecomp: close any running game, then start the game normally.\n");

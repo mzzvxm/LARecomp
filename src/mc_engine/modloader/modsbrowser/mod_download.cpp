@@ -29,7 +29,6 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <windows.h>
 using SocketHandle = SOCKET;
 constexpr SocketHandle kNoSocket = INVALID_SOCKET;
 static void CloseSocket(SocketHandle s) { closesocket(s); }
@@ -576,73 +575,6 @@ void ModDownload::Cancel() { state_->cancel.store(true); }
 ModDownload::Progress ModDownload::Get() const {
     std::lock_guard<std::mutex> lk(state_->mutex);
     return state_->progress;
-}
-
-bool RestartGame() {
-#ifdef _WIN32
-    wchar_t exe[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return false;
-    // The arguments this run got, without the program name.
-    std::wstring cmd = GetCommandLineW();
-    size_t i = 0;
-    if (!cmd.empty() && cmd[0] == L'"') {
-        i = cmd.find(L'"', 1);
-        i = i == std::wstring::npos ? cmd.size() : i + 1;
-    } else {
-        while (i < cmd.size() && cmd[i] != L' ' && cmd[i] != L'\t') ++i;
-    }
-    while (i < cmd.size() && (cmd[i] == L' ' || cmd[i] == L'\t')) ++i;
-    const std::wstring args = cmd.substr(i);
-    auto quote = [](const std::wstring& s) {
-        std::wstring o = L"'";
-        for (wchar_t c : s) {
-            if (c == L'\'') o += L'\'';
-            o += c;
-        }
-        return o + L"'";
-    };
-    const std::wstring dir = fs::path(exe).parent_path().wstring();
-    // A helper waits for this process to be gone (two games on one folder
-    // fight over the mod archive), then starts the new one.
-    std::wstring ps = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                      L" -ErrorAction SilentlyContinue; Start-Process -FilePath " + quote(exe) +
-                      L" -WorkingDirectory " + quote(dir);
-    if (!args.empty()) ps += L" -ArgumentList " + quote(args);
-    std::wstring line = L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + ps + L"\"";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(),
-                        &si, &pi)) {
-        LARECOMP_APP_WARN("[browser] could not start the restart helper ({})", GetLastError());
-        return false;
-    }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    // Close this game the normal way; it saves on its way out.
-    struct Ctx {
-        DWORD pid;
-        HWND hwnd;
-    } ctx{GetCurrentProcessId(), nullptr};
-    EnumWindows(
-        [](HWND h, LPARAM p) -> BOOL {
-            auto* c = reinterpret_cast<Ctx*>(p);
-            DWORD pid = 0;
-            GetWindowThreadProcessId(h, &pid);
-            if (pid == c->pid && IsWindowVisible(h) && !GetWindow(h, GW_OWNER)) {
-                c->hwnd = h;
-                return FALSE;
-            }
-            return TRUE;
-        },
-        reinterpret_cast<LPARAM>(&ctx));
-    if (ctx.hwnd) PostMessageW(ctx.hwnd, WM_CLOSE, 0, 0);
-    LARECOMP_APP_INFO("[browser] restarting the game");
-    return true;
-#else
-    return false;
-#endif
 }
 
 }  // namespace larecomp::browser

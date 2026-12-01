@@ -19,7 +19,8 @@ namespace mcla::restart {
 inline constexpr std::wstring_view kRestartFlag = L"--larecomp_restart_wait_handle=";
 
 enum class HandoffStatus {
-  Ready,
+  NoHandoff,
+  Exited,
   MalformedToken,
   DuplicateToken,
   TimedOut,
@@ -49,7 +50,7 @@ inline HandoffResult WaitForHandoff(std::span<const wchar_t* const> args, DWORD 
     token = arg;
   }
   if (token.empty()) {
-    return {HandoffStatus::Ready};
+    return {HandoffStatus::NoHandoff};
   }
 
   // RelaunchGame emits plain hexadecimal digits. Consume every digit without truncation.
@@ -82,7 +83,7 @@ inline HandoffResult WaitForHandoff(std::span<const wchar_t* const> args, DWORD 
   const DWORD error = waited == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
   CloseHandle(old_game);
   if (waited == WAIT_OBJECT_0) {
-    return {HandoffStatus::Ready};
+    return {HandoffStatus::Exited};
   }
   if (waited == WAIT_TIMEOUT) {
     return {HandoffStatus::TimedOut};
