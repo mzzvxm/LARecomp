@@ -18,13 +18,6 @@
 #include <rex/ui/ui_system.h>
 #define LARECOMP_BROWSER_HAS_ICON 1
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
-
 #include "larecomp_log.h"
 #include "profile/larecomp_profile_store.h"
 #include "../online_platform.h"
@@ -37,6 +30,7 @@
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "../../modloader/modsbrowser/mod_download.h"
 #include "../identity/identity_ui.h"
+#include "mc_engine/core/restart.h"
 #include "mc_engine/ui/overlay_support.h"
 #include "mc_engine/input/input_state.h"
 #include "mc_engine/ui/gamepad.h"
@@ -718,7 +712,7 @@ private:
                 SaveString("server_browser_pending", PendingText(next));
                 mods_download_.reset();
                 ImGui::CloseCurrentPopup();
-                if (!br::RestartGame()) LARECOMP_APP_WARN("[browser] restart failed; restart the game by hand");
+                RestartGame();
             } else if (ImGui::Button("Cancel download")) {
                 mods_download_->Cancel();
             }
@@ -826,7 +820,7 @@ private:
             SaveString("server_browser_pending", PendingText(switch_));
             LARECOMP_APP_INFO("[browser] switching to {} for {}; restarting", switch_.address, switch_.label);
             ImGui::CloseCurrentPopup();
-            if (!br::RestartGame()) QuitGame();
+            RestartGame();
         }
         ImGui::SameLine();
         if (ImGui::Button("Switch, restart later")) {
@@ -840,27 +834,12 @@ private:
         ImGui::EndPopup();
     }
 
-    static void QuitGame() {
-#ifdef _WIN32
-        // A normal close of our own window: the app saves and shuts down.
-        struct Ctx {
-            DWORD pid;
-            HWND hwnd;
-        } ctx{GetCurrentProcessId(), nullptr};
-        EnumWindows(
-            [](HWND h, LPARAM p) -> BOOL {
-                auto* c = reinterpret_cast<Ctx*>(p);
-                DWORD pid = 0;
-                GetWindowThreadProcessId(h, &pid);
-                if (pid == c->pid && IsWindowVisible(h) && !GetWindow(h, GW_OWNER)) {
-                    c->hwnd = h;
-                    return FALSE;
-                }
-                return TRUE;
-            },
-            reinterpret_cast<LPARAM>(&ctx));
-        if (ctx.hwnd) PostMessageA(ctx.hwnd, WM_CLOSE, 0, 0);
-#endif
+    void RestartGame() {
+        auto* ui = ui_;
+        mcla::RequestGameRestart(*ui, [ui] {
+            ui->ShowMessage(rex::MessageType::kError, "LARecomp",
+                            "Could not restart the game. Close and reopen it to use your changes.");
+        });
     }
 
     void DrawFooter() {

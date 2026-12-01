@@ -39,11 +39,11 @@ std::wstring Token(HANDLE handle) {
 }
 
 void CheckTokens() {
-  CHECK(TestHandoff({kExe}).status == HandoffStatus::Ready);
+  CHECK(TestHandoff({kExe}).status == HandoffStatus::NoHandoff);
   CHECK(TestHandoff({kExe, L"--user_data_root=C:\\Test Profile", L"--kernel.user_name=Test Driver",
                      L"--larecomp_restart_wait_handle_extra=1"})
-            .status == HandoffStatus::Ready);
-  CHECK(TestHandoff({L"--larecomp_restart_wait_handle=bad"}).status == HandoffStatus::Ready);
+            .status == HandoffStatus::NoHandoff);
+  CHECK(TestHandoff({L"--larecomp_restart_wait_handle=bad"}).status == HandoffStatus::NoHandoff);
   CHECK(TestHandoff({kExe, L"--larecomp_restart_wait_handle"}).status ==
         HandoffStatus::MalformedToken);
 
@@ -100,7 +100,7 @@ int main() {
   CheckTokens();
 
   // Events give deterministic signaled and unsignaled waits with a zero test timeout.
-  CheckWait(CreateEventW(nullptr, TRUE, TRUE, nullptr), HandoffStatus::Ready);
+  CheckWait(CreateEventW(nullptr, TRUE, TRUE, nullptr), HandoffStatus::Exited);
   CheckWait(CreateEventW(nullptr, TRUE, FALSE, nullptr), HandoffStatus::TimedOut);
 
   const HANDLE self = GetCurrentProcess();

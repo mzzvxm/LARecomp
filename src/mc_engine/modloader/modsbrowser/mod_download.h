@@ -2,8 +2,7 @@
 //
 // A server's mods (browser_protocol.h, ModManifest): which ones this game is
 // missing or has in another version, downloading them from the relay's HTTP
-// service into models/, and restarting the game so the mod loader picks them
-// up. Everything here blocks; call it from worker threads.
+// service into models/. Everything here blocks; call it from worker threads.
 //
 
 #include <atomic>
@@ -101,10 +100,6 @@ public:
 private:
     std::shared_ptr<State> state_;
 };
-
-// Starts the game again with the same command line once this process has
-// exited, then asks this one to close. False if the relaunch could not be set up.
-bool RestartGame();
 
 std::string FormatBytes(uint64_t bytes);
 
