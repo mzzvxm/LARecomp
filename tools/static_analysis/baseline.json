@@ -3436,6 +3436,17 @@
       "check": "-Wlifetime-safety-invalidation"
     },
     {
+      "id": "23c623ab985092b65b6c3efb8e98dc44c84828261935133e920f48fdcd2ab8c2",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function clears and resizes its output vector and reads into the data pointer it takes after the resize. Both callers pass a local vector. Nothing borrowed from the output is kept.",
+      "path": "src/mc_engine/modloader/build_cache.cpp",
+      "lines": [
+        30
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
       "id": "7c384d556a35c07748e8f5a5f7e4c9450071ca2cf1b8dd7a0ec90fc1d9ddc520",
       "count": 1,
       "category": "false-positive",
@@ -3557,6 +3568,28 @@
       "check": "-Wlifetime-safety-invalidation"
     },
     {
+      "id": "02b52e847b9f5e877b3860fa9128844462e33c200c41b20e12249c5a1ca29830",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function appends to the caller's list of taken paths. It holds no iterator or element reference into the list, and its caller holds none across the call.",
+      "path": "src/mc_engine/modloader/modloader.cpp",
+      "lines": [
+        5157
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "9539fbe9874497b11f29a79f55e93337f0b7a593c42454570b88ecf3bc2de145",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function appends to the caller's list of source files. It holds no iterator or element reference into the list, and its caller holds none across the call.",
+      "path": "src/mc_engine/modloader/modloader.cpp",
+      "lines": [
+        5158
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
       "id": "67f864cea6d618d16c8f84a44e8c386c9d6de373c7d4135c4e991d685fb3ed21",
       "count": 1,
       "category": "false-positive",
@@ -3619,6 +3652,17 @@
       "path": "src/mc_engine/modloader/rpf3.cpp",
       "lines": [
         264
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "736b350e556562f64d8475fb27452e3909e2826043790cfabf0036851233a036",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function assigns the entry's bytes to its output vector. Nothing borrowed from the output is kept, and the path it compares is text, not a view of the output.",
+      "path": "src/mc_engine/modloader/rpf3.cpp",
+      "lines": [
+        285
       ],
       "check": "-Wlifetime-safety-invalidation"
     },
