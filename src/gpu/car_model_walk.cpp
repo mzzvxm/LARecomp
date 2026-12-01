@@ -20,6 +20,7 @@
 
 #include "car_dump_rules.h"
 #include "car_body_shadow.h"
+#include "car_lights.h"
 #include "car_mesh_read.h"
 #include "draw_decode.h"
 #include "draw_state.h"
@@ -219,6 +220,35 @@ void VisitVehicleItems(const GuestReader& mem, Visit visit) {
   }
 }
 
+uint32_t RacerBounds(const GuestReader& mem, uint32_t entity) {
+  const uint32_t physics = ReadObject(mem, entity + 8);
+  const uint32_t shape = physics ? ReadObject(mem, physics + 4) : 0;
+  const uint32_t type = shape ? ReadObject(mem, shape + 28) : 0;
+  const uint32_t entry = type ? ReadObject(mem, type + 4) : 0;
+  return entry ? ReadObject(mem, entry + 12) : 0;
+}
+
+uint32_t AmbientBounds(const GuestReader& mem, uint32_t blocks) {
+  const uint32_t model_set = ReadObject(mem, blocks + 28);
+  const uint32_t model = model_set ? ReadObject(mem, model_set + 20) : 0;
+  const uint32_t drawable = model ? ReadObject(mem, model + 36) : 0;
+  return drawable ? ReadObject(mem, drawable + 100) : 0;
+}
+
+car_lamp_body::Body LampBodyOf(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& pose) {
+  if (!bounds || !UsableCarMatrix(pose)) return {};
+  const uint8_t* range = mem.Window(bounds + 16, 32);
+  if (!range) return {};
+  float low[3], high[3];
+  LoadFloats(range, 3, high);
+  LoadFloats(range + 16, 3, low);
+  double rows[4][3];
+  for (int r = 0; r < 4; ++r)
+    for (int c = 0; c < 3; ++c)
+      rows[r][c] = pose.m[r][c];
+  return car_lamp_body::FromBox(rows, low, high);
+}
+
 void AppendBody(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& pose,
                 const car_body_shadow::Vec3& eye, uint32_t decal_ptr, bool owned,
                 std::vector<car_body_shadow::Body>& bodies) {
@@ -272,6 +302,59 @@ void AppendBody(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& p
 
 }  // namespace
 
+void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_lamp_body::Body* bodies) {
+  namespace cl = larecomp::gpu::car_lights;
+  GuestReader mem;
+  if (!mem.valid()) return;
+  std::array<uint32_t, larecomp::gpu::kMaxCars> ownerless{};
+  uint32_t ownerless_count = 0;
+  for (uint32_t i = 0; i < lamps.count; ++i) {
+    const cl::Car& car = lamps.cars[i];
+    const auto lit = [&](cl::Family family) { return car.family_level[uint32_t(family)] > 0.0f; };
+    if (!lit(cl::Family::kBrake) && !lit(cl::Family::kTail) && !lit(cl::Family::kTurn) && !lit(cl::Family::kReverse)) continue;
+    if (!car.vehicle) {
+      ownerless[ownerless_count++] = i;
+      continue;
+    }
+    uint32_t vtable = 0;
+    if (!mem.Word(car.vehicle, &vtable) || vtable != kVehicleVtable) continue;
+    const uint32_t entity = ReadObject(mem, car.vehicle + kVehicleEntity);
+    temporal::Mat4 pose;
+    if (entity && ReadMatrix(mem, entity + kEntityRenderMatrix, &pose))
+      bodies[i] = LampBodyOf(mem, RacerBounds(mem, entity), pose);
+  }
+  if (!ownerless_count) return;
+  std::array<double, larecomp::gpu::kMaxCars> best;
+  best.fill(cl::kFrameMatchMetres * cl::kFrameMatchMetres);
+  AmbientScan scan;
+  for (const uint32_t item : ListAmbientItems(mem, &scan)) {
+    double position[3];
+    if (!ReadAmbientPosition(mem, item, position)) continue;
+    uint32_t match = lamps.count;
+    double nearest = cl::kFrameMatchMetres * cl::kFrameMatchMetres;
+    for (uint32_t k = 0; k < ownerless_count; ++k) {
+      const uint32_t i = ownerless[k];
+      const double* centre = lamps.cars[i].centre;
+      const double x = position[0] - centre[0], y = position[1] - centre[1], z = position[2] - centre[2];
+      const double distance = x * x + y * y + z * z;
+      if (distance < nearest) {
+        nearest = distance;
+        match = i;
+      }
+    }
+    if (match == lamps.count || nearest >= best[match]) continue;
+    const AmbientItem car = ReadAmbientItem(mem, item);
+    if (!car.Eligible() || !Plausible(car.blocks)) continue;
+    const TrafficPoseData traffic_pose = ReadTrafficPose(mem, car, 0);
+    const auto& pose = traffic_pose.car_render_ok ? traffic_pose.car_render : car.matrix;
+    const auto body = LampBodyOf(mem, AmbientBounds(mem, car.blocks), pose);
+    if (body.half_length > 0.0f) {
+      bodies[match] = body;
+      best[match] = nearest;
+    }
+  }
+}
+
 void ReadBodyShadows(const car_body_shadow::Settings& settings, const car_body_shadow::Vec3& eye,
                      std::vector<car_body_shadow::Body>& bodies) {
   GuestReader mem;
@@ -287,13 +370,8 @@ void ReadBodyShadows(const car_body_shadow::Settings& settings, const car_body_s
     temporal::Mat4 pose;
     if (!entity || !ReadMatrix(mem, entity + kEntityRenderMatrix, &pose)) return;
     // The same collision bounds the game's car draw looks up through its entity physics object.
-    const uint32_t physics = ReadObject(mem, entity + 8);
-    const uint32_t shape = physics ? ReadObject(mem, physics + 4) : 0;
-    const uint32_t type = shape ? ReadObject(mem, shape + 28) : 0;
-    const uint32_t entry = type ? ReadObject(mem, type + 4) : 0;
-    const uint32_t bounds = entry ? ReadObject(mem, entry + 12) : 0;
     // The body quad stored on the racer is the one queued by its vehicle draw.
-    AppendBody(mem, bounds, pose, eye, vehicle + 560, is_player ? settings.player : settings.other, bodies);
+    AppendBody(mem, RacerBounds(mem, entity), pose, eye, vehicle + 560, is_player ? settings.player : settings.other, bodies);
   };
   racer(player, true);
   if (!settings.other) return;
@@ -312,12 +390,8 @@ void ReadBodyShadows(const car_body_shadow::Settings& settings, const car_body_s
     const TrafficPoseData traffic_pose = ReadTrafficPose(mem, car, 0);
     const temporal::Mat4& pose = traffic_pose.car_render_ok ? traffic_pose.car_render : car.matrix;
     // The parked and moving traffic draw obtains the min and max from its shared model.
-    const uint32_t model_set = ReadObject(mem, car.blocks + 28);
-    const uint32_t model = model_set ? ReadObject(mem, model_set + 20) : 0;
-    const uint32_t drawable = model ? ReadObject(mem, model + 36) : 0;
-    const uint32_t bounds = drawable ? ReadObject(mem, drawable + 100) : 0;
     // The ambient item supplies its blocks table when it queues the body quad.
-    AppendBody(mem, bounds, pose, eye, car.blocks + 228, true, bodies);
+    AppendBody(mem, AmbientBounds(mem, car.blocks), pose, eye, car.blocks + 228, true, bodies);
   }
 }
 

@@ -46,6 +46,7 @@
 #include <string_view>
 #include <vector>
 
+#include "car_lamp_body.h"
 #include "car_lights.h"
 #include "light_budget.h"
 #include "light_convert.h"
@@ -268,16 +269,22 @@ inline Light MakeCarOmni(const cars::Car& car, uint32_t code, const Group& g, co
   return l;
 }
 
-inline void AddCarLamp(const cars::Car& car, uint32_t code, const Group& group, const Look& look, float reach, float gain, bool front, std::vector<Light>* out) {
+inline void AddCarLamp(const cars::Car& car, uint32_t code, const Group& group, const Look& look, float reach, float gain,
+                       bool front, const mcla::gpu::car_lamp_body::Body* body, std::vector<Light>* out) {
   if (group.n == 0) return;
-  float aim[3];
-  for (int i = 0; i < 3; ++i) {
-    aim[i] = car.axes.source != cars::FrameSource::kNone ? float(car.axes.back[i]) * (front ? -1.0f : 1.0f) : group.aim[i];
-  }
-  const float length = std::sqrt(light_laws::Dot3(aim, aim));
-  if (!(length > 1.0e-3f)) return;  // A direction is required to place a surface light outside the body.
   Light light = MakeCarOmni(car, code, group, look, reach, LightSource::kOther, gain);
-  for (int i = 0; i < 3; ++i) light.dir[i] = aim[i] / length;
+  if (body) {
+    mcla::gpu::car_lamp_body::PlaceOutside(*body, front, light.pos, light.dir);
+  } else {
+    float aim[3];
+    for (int i = 0; i < 3; ++i) {
+      aim[i] = car.axes.source != cars::FrameSource::kNone
+                   ? float(car.axes.back[i]) * (front ? -1.0f : 1.0f) : group.aim[i];
+    }
+    const float length = std::sqrt(light_laws::Dot3(aim, aim));
+    if (!(length > 1.0e-3f)) return;
+    for (int i = 0; i < 3; ++i) light.dir[i] = aim[i] / length;
+  }
   light.kind = LightKind::kSpot;
   light.law = LightLaw::kGameLamp;
   light.cos_outer = kCarLampOuterCos;
@@ -375,8 +382,11 @@ inline void MakePoliceLights(const cars::Car& car, Tier tier, float gain, std::v
   }
 }
 
-// Brake and tail lamps share one light. Signals at opposite ends have opposite aim and need separate lights.
-inline void MakeRearLights(const cars::Car& car, Tier tier, float gain, std::vector<Light>* out) {
+// Only points at the rear can contribute to the brake and tail pool. Front
+// amber locators can arrive with the third-brake kind.
+inline void MakeRearLights(const cars::Car& car, Tier tier, float gain, std::vector<Light>* out,
+                           const mcla::gpu::car_lamp_body::Body* body = nullptr) {
+  if (body && body->half_length <= 0.0f) body = nullptr;
   detail::Group brake_tail, reverse;
   std::array<detail::Group, 3> front_turn{}, rear_turn{};
   for (uint32_t i = 0; i < car.lamp_count; ++i) {
@@ -384,27 +394,33 @@ inline void MakeRearLights(const cars::Car& car, Tier tier, float gain, std::vec
     if (!lamp.on) {
       continue;
     }
+    const float longitudinal = body ? mcla::gpu::car_lamp_body::AlongBody(*body, lamp.world) : lamp.local[2];
+    const bool known_end = body || (car.axes.source != cars::FrameSource::kNone && longitudinal != 0.0f);
+    const bool front = known_end && longitudinal < 0.0f;
     switch (lamp.family) {
       case pts::Family::kBrake:
-      case pts::Family::kTail: brake_tail.Add(lamp); break;
+      case pts::Family::kTail:
+        if (!front) brake_tail.Add(lamp);
+        break;
       case pts::Family::kTurn: {
-        const bool front = lamp.kind == pts::kKindTurnFL || lamp.kind == pts::kKindTurnFR ||
-                           (lamp.kind == pts::kKindTurn && car.axes.source != cars::FrameSource::kNone && lamp.local[2] < 0.0f);
+        const bool front_turn_lamp = known_end ? front : lamp.kind == pts::kKindTurnFL || lamp.kind == pts::kKindTurnFR;
         const size_t side = lamp.side == cars::Side::kLeft ? 0 : (lamp.side == cars::Side::kRight ? 1 : 2);
-        (front ? front_turn : rear_turn)[side].Add(lamp);
+        (front_turn_lamp ? front_turn : rear_turn)[side].Add(lamp);
         break;
       }
-      case pts::Family::kReverse: reverse.Add(lamp); break;
+      case pts::Family::kReverse:
+        if (!front) reverse.Add(lamp);
+        break;
       default: break;
     }
   }
   const float reach = RearReach(tier);
-  detail::AddCarLamp(car, detail::kGroupBrakeTail, brake_tail, kBrakeTailLook, reach, gain, false, out);
+  detail::AddCarLamp(car, detail::kGroupBrakeTail, brake_tail, kBrakeTailLook, reach, gain, false, body, out);
   for (uint32_t side = 0; side < rear_turn.size(); ++side) {
-    detail::AddCarLamp(car, detail::kGroupTurnL + side, rear_turn[side], kTurnLook, reach, gain, false, out);
-    detail::AddCarLamp(car, detail::kGroupTurnFrontL + side, front_turn[side], kTurnLook, reach, gain, true, out);
+    detail::AddCarLamp(car, detail::kGroupTurnL + side, rear_turn[side], kTurnLook, reach, gain, false, body, out);
+    detail::AddCarLamp(car, detail::kGroupTurnFrontL + side, front_turn[side], kTurnLook, reach, gain, true, body, out);
   }
-  detail::AddCarLamp(car, detail::kGroupReverse, reverse, kReverseLook, reach, gain, false, out);
+  detail::AddCarLamp(car, detail::kGroupReverse, reverse, kReverseLook, reach, gain, false, body, out);
 }
 
 // The middle of a car's lit head lamps and the way they shine (the mean of the lamps' own directions): false when none is lit or no direction is known (a car whose frame is not known).
@@ -476,6 +492,7 @@ inline void MakeHeadLight(const cars::Car& car, const LightFrame& frame, Tier ti
 
 struct CarSourceInputs {
   const cars::CarLightsFrame* cars = nullptr;  // the manager's last poll (null: no cars)
+  const mcla::gpu::car_lamp_body::Body* bodies = nullptr;  // one per car for the rear lamp pass
   const LightFrame* frame = nullptr;           // the frame's lights, for the headlights the forward stage has (null: none)
   uint32_t sources = 0;                        // the mask: kSourcePolice, kSourceHeadLamps, kSourceRearLamps
   Tier tier = Tier::kMedium;
@@ -500,7 +517,7 @@ inline void GatherCarLights(const CarSourceInputs& in, Candidates* out) {
       MakeHeadLight(car, frame, in.tier, gain, &out->head);
     }
     if ((in.sources & kSourceRearLamps) != 0) {
-      MakeRearLights(car, in.tier, gain, &out->rear);
+      MakeRearLights(car, in.tier, gain, &out->rear, in.bodies ? &in.bodies[c] : nullptr);
     }
   }
   RankByScore(&out->police, in.camera);
