@@ -19,7 +19,6 @@
 #include <rex/logging/log_category.h>
 
 #include "ao.h"
-#include "car_model_walk.h"
 #include "descriptors.h"
 #include "device.h"
 #include "gbuffer.h"
@@ -526,10 +525,8 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     for (int i = 0; i < 3; ++i) {
       cars_in.camera[i] = rows.position[i];
     }
-    std::array<car_lamp_body::Body, larecomp::gpu::kMaxCars> bodies{};
     if ((sources_ & ll::kSourceRearLamps) != 0 && car_gain_ > 0.0f && gain_ > 0.0f) {
-      car_model_walk::ReadLampBodies(*cars_in.cars, bodies.data());
-      cars_in.bodies = bodies.data();
+      cars_in.bodies = manager_->LampBodies();
     }
     ll::GatherCarLights(cars_in, &candidates_);
     cars_seen_ += cars_in.cars->count;
