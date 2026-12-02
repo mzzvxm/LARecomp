@@ -396,6 +396,7 @@ inline constexpr uint32_t kPrevTanY = kMaxDist;
 inline constexpr uint32_t kHistoryWeight = kFrame;
 inline constexpr uint32_t kMotion = 20;
 inline constexpr uint32_t kHistoryGuide = kCol01;
+inline constexpr uint32_t kTemporalGarage = kCol23;  // garage material slot and stationary-camera flag
 // The words of the new parts, each a word the pass does not read for its first meaning. The trace: the road view (slot, host samples - 1, side: PackRoadView) in the source word and the share of it taken
 // out (a float) in the strength word; the stencil plane's slot in the high half of the lin depth word. The temporal pass: the AO's vehicle table in the low half of the planes' word. The apply (its
 // debug view of the road view): the road view in the Hi-Z's first word, which it does not read.

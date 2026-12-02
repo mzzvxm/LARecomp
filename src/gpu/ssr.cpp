@@ -1241,6 +1241,9 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     temporal.Set(pk::kVehTable, ssr::PackTemporalWord(vehicle_table_slot, resolve, upscaler_running,
                                                      larecomp::settings::mcla_gpu_ssr_sparkle_resolve.Get()));
     temporal.Set(pk::kHistoryGuide, flags.history ? history_guide_[write_ ^ 1u].slot : trace_.slot);
+    temporal.Set(pk::kTemporalGarage,
+                 ssr::PackSlots(garage && facts.has_rt3 ? gf.slot[gbuffer::kPlaneMaterial] : screen::kNoSlot,
+                                camera_still ? 1u : 0u));
     temporal.SetFloat(pk::kPrevTanX, last_tan_[0]);
     temporal.SetFloat(pk::kPrevTanY, last_tan_[1]);
     for (uint32_t i = 0; i < 12; ++i) {
