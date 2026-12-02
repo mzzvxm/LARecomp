@@ -106,6 +106,7 @@ float SsrHitThickness(float depth, float relative, float support) {
 #define SSR_TEMPORAL_FIRST_RESOLVE 1u   // bit 0 of the high half of SSR_W_VEH_TABLE: the first version's resolve (the trace's centre pixel alone, the clip takes the history to the box whole), for mcla_gpu_ssr_resolve false
 #define SSR_TEMPORAL_UPSCALER 2u        // bit 1: a temporal upscaler (FSR, DLSS) resolves this frame itself, so the clip has no floor by default
 #define SSR_TEMPORAL_SPARKLE_RESOLVE 4u // bit 2: retain positive history on slow reflections under temporal upscaling
+#define SSR_W_TEMPORAL_GARAGE 7         // temporal: garage material slot | stationary camera << 16
 #define SSR_W_STENCIL 11          // trace: the high 16 bits of SSR_W_LIN0: the depth target's stencil plane (0xFFFF none)
 #define SSR_W_ROAD_VIEW_APPLY 3   // apply: the same word as SSR_W_ROAD_VIEW, for the debug view that draws the road view (the apply reads no Hi-Z)
 

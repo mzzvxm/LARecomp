@@ -457,7 +457,8 @@ void TestPush() {
         "the flag bits and shifts are the .hlsli's (the PBR switch's too)");
   Check(p::kMotion == p::kRight && p::kPrevTanX == p::kNear && p::kPrevTanY == p::kMaxDist && p::kHistoryWeight == p::kFrame, "the temporal pass's overlay");
   Check(SSR_W_MOTION == int(p::kMotion) && SSR_W_PREV_TAN_X == int(p::kPrevTanX) && SSR_W_PREV_TAN_Y == int(p::kPrevTanY) &&
-            SSR_W_HISTORY_WEIGHT == int(p::kHistoryWeight) && SSR_W_HISTORY_GUIDE == int(p::kHistoryGuide) && SSR_TRACE_STABLE == p::kStableTrace,
+            SSR_W_HISTORY_WEIGHT == int(p::kHistoryWeight) && SSR_W_HISTORY_GUIDE == int(p::kHistoryGuide) &&
+            SSR_W_TEMPORAL_GARAGE == int(p::kTemporalGarage) && SSR_TRACE_STABLE == p::kStableTrace,
         "the shader names the same temporal overlay and trace flag");
   Check(p::kMotion + 12 == p::kWords, "the motion's twelve floats end the block");
   // words that the three passes need at once do not overlap: the camera rows (the apply, the trace) and the motion (the temporal) are different passes, the rest never share
@@ -2666,6 +2667,7 @@ void TestSources(const std::string& dir) {
       {"SSR_W_NEAR", "kNear"},          {"SSR_W_MAX_DIST", "kMaxDist"}, {"SSR_W_RIGHT", "kRight"}, {"SSR_W_UP", "kUp"},        {"SSR_W_STRENGTH", "kStrength"}, {"SSR_W_MIN_SMOOTH", "kMinSmooth"},
       {"SSR_W_STUB_SMOOTH", "kStubSmooth"}, {"SSR_W_WET", "kWet"},   {"SSR_W_THICK", "kThick"},   {"SSR_W_CAP", "kCap"},      {"SSR_W_MOTION", "kMotion"}, {"SSR_W_PREV_TAN_X", "kPrevTanX"},
       {"SSR_W_PREV_TAN_Y", "kPrevTanY"}, {"SSR_W_HISTORY_WEIGHT", "kHistoryWeight"}, {"SSR_W_HISTORY_GUIDE", "kHistoryGuide"},
+      {"SSR_W_TEMPORAL_GARAGE", "kTemporalGarage"},
       {"SSR_W_DENOISE_CONFIDENCE", "kDenoiseConfidence"},
       {"SSR_W_ROAD_VIEW", "kRoadView"}, {"SSR_W_FALLBACK", "kFallback"}, {"SSR_W_VEH_TABLE", "kVehTable"}, {"SSR_W_STENCIL", "kStencil"}, {"SSR_W_ROAD_VIEW_APPLY", "kRoadViewApply"}};
   bool defined = true, filled = true;
