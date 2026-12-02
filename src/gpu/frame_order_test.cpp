@@ -701,6 +701,11 @@ void CheckSources(const std::string& gpu) {
         ao_call(Step::kRtAoFilter) < ao_call(Step::kAoVisibility) &&
         ao_call(Step::kAoVisibility) < ao_call(Step::kRtAoCompose) &&
         ao_call(Step::kRtAoCompose) < ao_call(Step::kContact), "the RTAO calls bracket visibility before contact");
+  const size_t body = ao_call(Step::kCarBodyShadows);
+  const size_t body_gate = ao.rfind("if (plan.body_shadow &&", body);
+  Check(body != std::string::npos && body_gate != std::string::npos &&
+        Has(ao.substr(body_gate, body - body_gate), "rt.recorded && rt.contact && rt.slot != kNoSlot"),
+        "the body shadow can only record after this frame's traced car sun is available");
   const size_t gi_guides = ao.find("gi_normal_slot = RecordGiGuides(list, summary, plan, base);");
   const size_t gi_trace = ao.find("RecordQuarterGi(list, plan, base,");
   Check(gi_guides < ao_call(Step::kColourPre) &&

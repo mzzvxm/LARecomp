@@ -28,6 +28,32 @@ void Check(bool ok, const char* what) {
 
 int main() {
   using namespace hlsl_shim;
+  Check(!body::SelectSettings(true, true, false, false, false).Active(),
+        "both rows on keep the guest decal without a trace");
+  const auto player = body::SelectSettings(true, false, true, false, false);
+  const auto other = body::SelectSettings(false, true, true, false, false);
+  Check(player.player && !player.other && !other.player && other.other,
+        "each row owns only its class when tracing is available");
+  Check(!body::SelectSettings(false, false, true, false, false).Active() &&
+        !body::SelectSettings(true, true, true, false, true).Active(),
+        "disabled rows and the game-decal override keep the guest decal");
+  const auto skipped = body::SelectSettings(true, true, false, true, true);
+  Check(skipped.skip && !skipped.Active(), "the debug skip still overrides both kinds of shadow");
+
+  const body::TraceBounds caster{{-2, -1, 3}, {2, 1, 7}, true};
+  const body::TraceBounds subject{{-1, -0.5f, 4}, {1, 0.5f, 6}, true};
+  const body::TraceBounds neighbour{{2, -0.5f, 4}, {4, 0.5f, 6}, true};
+  const body::TraceBounds traces[] = {caster, neighbour};
+  Check(body::MatchTraceBounds(subject, traces) == 0 &&
+        body::MatchTraceBounds(subject, {}) == body::kNoTraceMatch,
+        "only a body inside the recorded trace can use the replacement");
+  const body::TraceBounds ambiguous[] = {caster, caster};
+  Check(body::MatchTraceBounds(subject, ambiguous) == body::kNoTraceMatch,
+        "an ambiguous traced caster keeps the game decal");
+  const body::TraceBounds partly_traced{{-1, -0.5f, 4}, {3, 0.5f, 6}, true};
+  Check(body::MatchTraceBounds(partly_traced, traces) == body::kNoTraceMatch,
+        "partial overlap does not assign another car's traced shadow");
+
   const float3 half = {0.9f, 0.3f, 2.0f};
   const float3 sun = {0.5f, 0.8660254f, 0.0f};
   const float move = sun.x / sun.y;
