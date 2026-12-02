@@ -1369,6 +1369,51 @@ static cpu_timing::Section SideViewTiming(const XenosState& state, uint32_t size
   }
 }
 
+static mc::frame::PictureVersion PictureVersionOf(const ResolveCache::Product* product) {
+  if (!product || product->coverage.empty() || !product->coverage[0].complete()) {
+    return {};
+  }
+  return {reinterpret_cast<uintptr_t>(product), product->writes, product->coverage[0].last_write_frame};
+}
+
+void Scene::NotePresentedPicture(const TextureFetch& front) {
+  mc::frame::PictureVersion version;
+  if (front.is_texture) {
+    resolve_->Sync();
+    version = PictureVersionOf(resolve_->Find(front.key, front.image_base_page));
+  }
+  last_picture_is_scene_ = mc::frame::IsScenePicture(last_frame_had_scene_, version,
+                                                    scene_picture_, copied_picture_);
+  scene_picture_ = last_picture_is_scene_ ? version : mc::frame::PictureVersion{};
+  copied_picture_ = {};
+  picture_copy_target_.reset();
+}
+
+void Scene::NotePictureDraw(const DrawView& view, const PreparedDraw& draw) {
+  // During a part load the game draws a fullscreen bitmap of the previous
+  // front buffer and resolves it into the other swap buffer. Follow that copy
+  // only while its input is the pictured scene's exact resolve version.
+  picture_copy_target_.reset();
+  const DrawRecord& record = view.record();
+  constexpr uint64_t kBitmapVs = 0xF8B6972A1D56B354ull;
+  constexpr uint64_t kBitmapPs = 0x5CA2EECD341441FFull;
+  const XenosState& state = draw.state;
+  if (record.kind != DrawKind::kInline || record.vs_identity != kBitmapVs ||
+      record.ps_identity != kBitmapPs || draw.key.color_count != 1 ||
+      (state.scissor_tl & 0x7FFF7FFFu) != 0 || (state.scissor_br & 0x7FFFu) < 1280 ||
+      ((state.scissor_br >> 16) & 0x7FFFu) < 720 || !draw.ps ||
+      !std::has_single_bit(draw.ps->texture_fetch_mask)) {
+    return;
+  }
+  uint32_t words[6];
+  view.FetchGroup(std::countr_zero(draw.ps->texture_fetch_mask), words);
+  const TextureFetch fetch = ReadTextureFetch(words);
+  if (fetch.is_texture && fetch.key.width == 1280 && fetch.key.height == 720 &&
+      PictureVersionOf(resolve_->Find(fetch.key, fetch.image_base_page)) == scene_picture_) {
+    picture_copy_target_ = ColorEdramKey(state, 0);
+  }
+}
+
 void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool held_radar) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kDraw);
   // The prepare statistic sums the time of every draw: one draw in seven is timed and counted seven times (render_cpu.h), not
@@ -1552,6 +1597,10 @@ void Scene::OnDraw(const uint8_t* payload, plume::RenderCommandList* list, bool 
         CountSkip(recorded, r, detail);
       } else {
         ++window_.recorded;
+        if (!scene_marker_seen_ && scene_picture_.valid() &&
+            (picture_copy_target_ || r.kind == DrawKind::kInline)) {
+          NotePictureDraw(view, d);
+        }
         if (mirror_draw) {
           ++window_.mirror_recorded;
         }
@@ -4064,6 +4113,7 @@ bool Scene::RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandL
 }
 
 void Scene::OnClear(const ClearRecord& record, plume::RenderCommandList* list) {
+  picture_copy_target_.reset();
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kClear);
   ++window_.clears;
   if (mirror_view_ && mirror_view_->suppressing()) {
@@ -4416,8 +4466,15 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
   const bool sample = list && title_puddle_capture_ && title_puddle_capture_->sampling();
   const ResolveCache::Summary summary = resolve_->Execute(record, list, float_scene,
                                                           visual_mask_ & vis::Bit(vis::kHdr),
-                                                          sample ? &capture : nullptr);
-  if (list && title_puddle_capture_ && capture.product) {
+                                                          sample || picture_copy_target_ ? &capture : nullptr);
+  if (picture_copy_target_ && capture.product && capture.source == *picture_copy_target_ &&
+      capture.level == 0 && capture.x0 == 0 && capture.y0 == 0 &&
+      capture.product->key.width == 1280 && capture.product->key.height == 720 &&
+      capture.x1 == 1280 && capture.y1 == 720) {
+    copied_picture_ = PictureVersionOf(capture.product);
+  }
+  picture_copy_target_.reset();
+  if (sample && capture.product) {
     title_puddle_capture_->RecordResolve(*list, record, capture);
   }
   if (summary.visual_scene) {

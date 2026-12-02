@@ -130,6 +130,7 @@ class PresentPass {
 
   // A guest present: the front buffer and the table it shows from now on.
   void OnGuestPresent(const PresentRecord& record);
+  TextureFetch GuestFront() const { return have_front_ ? ReadTextureFetch(front_dwords_) : TextureFetch{}; }
 
   // HDR10 only: the levels Draw puts in its constants, each frame before it.
   void SetHdrLevels(const HdrLevels& levels) { hdr_levels_ = levels; }

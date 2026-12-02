@@ -36,6 +36,22 @@
 
 namespace mc::frame {
 
+// A resolved image and the write that made its current contents. The address of
+// a reusable buffer alone says nothing about the picture it now holds.
+struct PictureVersion {
+  uintptr_t image = 0;
+  uint64_t writes = 0;
+  uint64_t write_frame = 0;
+
+  constexpr bool valid() const { return image != 0; }
+  constexpr bool operator==(const PictureVersion&) const = default;
+};
+
+constexpr bool IsScenePicture(bool composited, PictureVersion front, PictureVersion last_scene,
+                              PictureVersion scene_copy) {
+  return composited || (front.valid() && (front == last_scene || front == scene_copy));
+}
+
 inline constexpr double kAspect16x9 = 16.0 / 9.0;
 inline constexpr double kAspect16x10 = 16.0 / 10.0;
 inline constexpr double kAspect21x9 = 64.0 / 27.0;
