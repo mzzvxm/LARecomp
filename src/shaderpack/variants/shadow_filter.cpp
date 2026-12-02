@@ -372,21 +372,22 @@ bool ParseOperand(std::string_view text, Operand* out) {
 struct LineAt {
   size_t begin = 0;  // of the line, at its first tab
   size_t end = 0;    // at the '\n' after it (or the end of the text)
-  std::string_view indent;
-  std::string_view code;  // after the indentation, up to the line's end
+  size_t code_begin = 0;
+
+  std::string_view Indent(std::string_view text) const { return text.substr(begin, code_begin - begin); }
+  std::string_view Code(std::string_view text) const { return text.substr(code_begin, end - code_begin); }
 };
 
-LineAt LineOf(const std::string& text, size_t position) {
+LineAt LineOf(std::string_view text, size_t position) {
   LineAt line;
   const size_t newline_before = text.rfind('\n', position == 0 ? 0 : position - 1);
   line.begin = (newline_before == std::string::npos || position == 0) ? 0 : newline_before + 1;
   const size_t newline_after = text.find('\n', position);
   line.end = newline_after == std::string::npos ? text.size() : newline_after;
-  const std::string_view all = std::string_view(text).substr(line.begin, line.end - line.begin);
-  size_t blanks = 0;
-  while (blanks < all.size() && (all[blanks] == '\t' || all[blanks] == ' ')) ++blanks;
-  line.indent = all.substr(0, blanks);
-  line.code = all.substr(blanks);
+  line.code_begin = line.begin;
+  while (line.code_begin < line.end && (text[line.code_begin] == '\t' || text[line.code_begin] == ' ')) {
+    ++line.code_begin;
+  }
   return line;
 }
 
@@ -397,9 +398,9 @@ struct Tap {
   Operand coordinate;
 };
 
-bool ParseTap(const LineAt& line, Tap* tap) {
-  tap->line = line;
-  const std::string_view code = line.code;
+bool ParseTap(std::string_view text, size_t position, Tap* tap) {
+  tap->line = LineOf(text, position);
+  const std::string_view code = tap->line.Code(text);
   const size_t equals = code.find(" = ");
   if (equals == std::string_view::npos || !ParseOperand(code.substr(0, equals), &tap->dest)) return false;
   std::string_view rest = code.substr(equals + 3);
@@ -458,13 +459,16 @@ bool ReadsAddressedLightMatrix(std::string_view text) {
 
 // The collector advances by four registers per cascade. Address 16 is past
 // the four matrices, so give the receiver full visibility before its fade.
-VariantTransformResult GuardResult(std::string& text, const LineAt& line, std::string_view full_visibility,
-                                   std::string_view cast = {}) {
-  const size_t rhs = line.code.find(" = ") + 3;
-  const std::string_view original = line.code.substr(rhs, line.code.size() - rhs - 1);
-  const std::string test = cast.empty() ? std::string(original) : std::format("{}({})", cast, original);
-  const std::string guarded = std::format("{}{}a0 >= 16 ? {} : {};", line.indent, line.code.substr(0, rhs),
-                                          full_visibility, test);
+VariantTransformResult GuardResult(std::string text, const LineAt& line, std::string_view full_visibility,
+                                    std::string_view cast = {}) {
+  std::string guarded;
+  {
+    const std::string_view code = line.Code(text);
+    const size_t rhs = code.find(" = ") + 3;
+    const std::string_view original = code.substr(rhs, code.size() - rhs - 1);
+    const std::string test = cast.empty() ? std::string(original) : std::format("{}({})", cast, original);
+    guarded = std::format("{}{}a0 >= 16 ? {} : {};", line.Indent(text), code.substr(0, rhs), full_visibility, test);
+  }
   text.replace(line.begin, line.end - line.begin, guarded);
   VariantTransformResult result;
   result.ok = true;
@@ -472,13 +476,13 @@ VariantTransformResult GuardResult(std::string& text, const LineAt& line, std::s
   return result;
 }
 
-VariantTransformResult GuardFastLookup(const VariantShader& shader, std::string& text) {
+VariantTransformResult GuardFastLookup(const VariantShader& shader, std::string text) {
   // The two atlas reads share r0.zw, and their two visibility values share
   // r0.xy until the existing fade. It uses the second result for visible colour.
   const size_t first = text.find(kLookupPrefix);
   const size_t second = text.find(kLookupPrefix, first + kLookupPrefix.size());
   Tap a, b;
-  if (!ParseTap(LineOf(text, first), &a) || !ParseTap(LineOf(text, second), &b) ||
+  if (!ParseTap(text, first, &a) || !ParseTap(text, second, &b) ||
       a.dest.reg != "r0" || a.dest.swizzle != "z" || a.coordinate.reg != "r0" || a.coordinate.swizzle != "zw" ||
       b.dest.reg != "r0" || b.dest.swizzle != "w" || b.coordinate.reg != "r2" || b.coordinate.swizzle != "zw") {
     return Failed(shader, "the two atlas taps do not match the fast collector");
@@ -490,11 +494,11 @@ VariantTransformResult GuardFastLookup(const VariantShader& shader, std::string&
   const size_t fade = text.find(kFade, compare);
   const size_t fade_factor = text.find("ps = c255.w - r1.y;", compare);
   if (address >= a.line.begin || compare == std::string::npos || CountOccurrences(text, kCompare) != 1 ||
-      LineOf(text, compare).code != kCompare || fade == std::string::npos || fade_factor >= fade) {
+      LineOf(text, compare).Code(text) != kCompare || fade == std::string::npos || fade_factor >= fade) {
     return Failed(shader, "the compare and fade do not match the fast collector");
   }
   const LineAt line = LineOf(text, compare);
-  return GuardResult(text, line, "float2(1.0, 1.0)", "float2");
+  return GuardResult(std::move(text), line, "float2(1.0, 1.0)", "float2");
 }
 
 VariantTransformResult TransformLookup(const VariantShader& shader, std::string_view hlsl,
@@ -528,14 +532,14 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
                                         "for", needle));
     }
   }
-  if (fast) return GuardFastLookup(shader, text);
+  if (fast) return GuardFastLookup(shader, std::move(text));
 
   // 1. The four taps: each on a line of its own, in the order of the cross (coordinates .xw, .yz of one
   // register, .xy, .zw of another), into the four components of one register.
   std::vector<Tap> taps;
   for (size_t at = text.find(kLookupPrefix); at != std::string::npos; at = text.find(kLookupPrefix, at + 1)) {
     Tap tap;
-    if (!ParseTap(LineOf(text, at), &tap)) {
+    if (!ParseTap(text, at, &tap)) {
       return Failed(shader, "a fetch of the atlas is not `rN.c = tfetch2D(atlas, sampler, rM.ab, float2(0, 0)).x;`: "
                             "the HLSL tree is not the one this transform was written for");
     }
@@ -557,17 +561,16 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
   // rD.xxxx;`, and the average of its result with 0.25, once after that: `rE.x = dot(rA.wzxy, c253.yyyy);`.
   const std::string compare_needle = fetched + ".xyzw >= ";
   const size_t after_taps = taps[3].line.end;
-  const std::string_view tail = std::string_view(text).substr(after_taps);
-  if (CountOccurrences(tail, compare_needle) != 1) {
+  if (CountOccurrences(std::string_view(text).substr(after_taps), compare_needle) != 1) {
     return Failed(shader, std::format("`{}` is not there exactly once after the last tap: the HLSL tree is not the "
                                       "one this transform was written for", compare_needle));
   }
-  const size_t compare_at = after_taps + tail.find(compare_needle);
+  const size_t compare_at = text.find(compare_needle, after_taps);
   const LineAt compare_line = LineOf(text, compare_at);
   Operand compare_dest;
   std::string depth_reg;  // the register that holds the receiver's depth in .x
   {
-    const std::string_view code = compare_line.code;
+    const std::string_view code = compare_line.Code(text);
     const size_t equals = code.find(" = ");
     const size_t greater = code.find(" >= ");
     std::string_view depth_text;
@@ -585,23 +588,23 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
     depth_reg = probe.reg;
   }
   const std::string average_needle = "dot(" + compare_dest.reg + ".wzxy, c253.yyyy);";
-  const std::string_view after_compare = std::string_view(text).substr(compare_line.end);
-  if (CountOccurrences(after_compare, average_needle) != 1) {
+  if (CountOccurrences(std::string_view(text).substr(compare_line.end), average_needle) != 1) {
     return Failed(shader, std::format("`{}` is not there exactly once after the compare: the HLSL tree is not the "
                                       "one this transform was written for", average_needle));
   }
-  const size_t average_at = compare_line.end + after_compare.find(average_needle);
+  const size_t average_at = text.find(average_needle, compare_line.end);
   const LineAt average_line = LineOf(text, average_at);
   Operand average_dest;
   // The impostor and the executable's lighting composite keep the average
   // in .w. Their final fades take it from there with different coefficients.
-  const bool average_in_w = !ctx && average_line.code == "r0.w = dot(r0.wzxy, c253.yyyy);" &&
+  const bool average_in_w = !ctx && average_line.Code(text) == "r0.w = dot(r0.wzxy, c253.yyyy);" &&
       (text.find("oC0.xyzw = r0.yyyy * r0.wwww + r0.xxxx;", average_line.end) != std::string::npos ||
        text.find("oC0.xyzw = r0.xxxx * r0.wwww + r1.yyyy;", average_line.end) != std::string::npos);
   {
-    const size_t equals = average_line.code.find(" = ");
-    if (equals == std::string_view::npos || !ParseOperand(average_line.code.substr(0, equals), &average_dest) ||
-        average_dest.swizzle != (average_in_w ? "w" : "x") || average_line.code.substr(equals + 3) != average_needle) {
+    const std::string_view code = average_line.Code(text);
+    const size_t equals = code.find(" = ");
+    if (equals == std::string_view::npos || !ParseOperand(code.substr(0, equals), &average_dest) ||
+        average_dest.swizzle != (average_in_w ? "w" : "x") || code.substr(equals + 3) != average_needle) {
       return Failed(shader, "the average of the four taps is not `rE.x = dot(rA.wzxy, c253.yyyy);`: the HLSL tree is "
                             "not the one this transform was written for");
     }
@@ -610,27 +613,27 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
   // 3. c253.y must be the 0.25 the average is made with.
   {
     const size_t at = text.find("float4 c253 = asfloat(uint4(");
-    if (at == std::string::npos || SecondConstantWord(LineOf(text, at).code) != kQuarterConstant) {
+    if (at == std::string::npos || SecondConstantWord(LineOf(text, at).Code(text)) != kQuarterConstant) {
       return Failed(shader, "c253.y is not 0.25 (0x3E800000): the HLSL tree is not the one this transform was "
                             "written for");
     }
   }
 
-  if (!ctx) return GuardResult(text, average_line, "1.0");
+  if (!ctx) return GuardResult(std::move(text), average_line, "1.0");
 
   // 4. The edits at offsets: the average becomes the helper's call, the taps and the depth are copied just
   // before the lines that overwrite or read them. In decreasing order of position.
   std::vector<Insertion> edits;
   {
-    std::string call = std::string(average_line.indent) + average_dest.reg + ".x = a0 >= 16 ? 1.0 : ShadowFilterSoft(" +
+    std::string call = std::string(average_line.Indent(text)) + average_dest.reg + ".x = a0 >= 16 ? 1.0 : ShadowFilterSoft(" +
                        "DepthTextureSampler0_Texture2DDescriptorIndex, DepthTextureSampler0_SamplerDescriptorIndex, "
                        "shadowTap1, shadowTap2, shadowTap3, shadowTap4, shadowDepth, iPos.xy, a0);";
     edits.push_back({average_line.begin, average_line.end - average_line.begin, std::move(call)});
     edits.push_back({compare_line.begin, 0,
-                     std::string(compare_line.indent) + "shadowDepth = " + depth_reg + ".x;\n"});
+                     std::string(compare_line.Indent(text)) + "shadowDepth = " + depth_reg + ".x;\n"});
     for (size_t i = 0; i < 4; ++i) {
       edits.push_back({taps[i].line.begin, 0,
-                       std::format("{}shadowTap{} = {}.{};\n", taps[i].line.indent, i + 1, taps[i].coordinate.reg,
+                       std::format("{}shadowTap{} = {}.{};\n", taps[i].line.Indent(text), i + 1, taps[i].coordinate.reg,
                                    taps[i].coordinate.swizzle)});
     }
   }
