@@ -57,6 +57,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -92,10 +93,12 @@
 #include "upload.h"
 #include "upscaler_masks.h"
 #include "viewport.h"
+#include "mc_engine/display/frame_fit.h"
 
 namespace mcla::gpu {
 
 struct VisualSources;
+struct TextureFetch;
 namespace env_hold { struct Eye; }
 
 class AmbientOcclusion;
@@ -274,6 +277,8 @@ class Scene {
   // composite marker) came in it. False for a movie, a loading screen or a menu on a flat background,
   // which draw no scene. The present shows such a frame as it is (mc_engine/display/ultrawide.h).
   bool last_frame_had_scene() const { return last_frame_had_scene_; }
+  void NotePresentedPicture(const TextureFetch& front);
+  bool last_picture_is_scene() const { return last_picture_is_scene_; }
   // Final report (at renderer shutdown).
   void Finish();
 
@@ -523,6 +528,7 @@ class Scene {
   // it changed: the world, how it is drawn (the host's samples and scale, the upscaler, HDR) and the effects in
   // it. At the end of the frame, before the effects forget it.
   void NoteMenuWorld();
+  void NotePictureDraw(const DrawView& view, const PreparedDraw& draw);
   // Ultrawide (mc_engine/display/ultrawide.h): the UI the game draws after the scene is composed is made for
   // a 16:9 screen, and the present stretches the whole image over a wider window. The factor (below 1)
   // a draw's screen-space x is squeezed by around the screen's centre so that the stretch brings it
@@ -795,6 +801,10 @@ class Scene {
   // The composite marker came in the frame being recorded; OnPresent keeps it for the present.
   bool scene_marker_seen_ = false;
   bool last_frame_had_scene_ = false;
+  bool last_picture_is_scene_ = false;
+  mc::frame::PictureVersion scene_picture_;
+  mc::frame::PictureVersion copied_picture_;
+  std::optional<EdramKey> picture_copy_target_;
   // From the composite marker to the guest's present: what the frame draws is screen-space, the HUD
   // and the menus (UiSqueezeOf).
   bool ui_phase_ = false;

@@ -1090,6 +1090,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       scene_.OnPresent();
       census_.OnPresent();
       present_.OnGuestPresent(record);
+      scene_.NotePresentedPicture(mc::ultrawide::Active() ? present_.GuestFront() : TextureFetch{});
       // The guest waits for this record (kRecordSync); ReleaseGuest may let it go sooner.
       release_sequence_ = (header.flags & kRecordSync) != 0 ? header.sequence : 0;
       present_target_ = record.target_qpc;
@@ -1834,15 +1835,9 @@ void Renderer::UpdateHdr() {
 }
 
 void Renderer::UpdateDisplayAspect() {
-  // The guest frame's own 16:9 picture (a movie, a loading screen, a flat menu: no scene composed in
-  // it) is not stretched; one with a scene is, to the shape its cameras were built for.
-  // CHECK: that every frame that shows a 3D picture has the marker (title, garage, showroom, map,
-  // photo mode, the rear-view mirror inside play): one that has none is shown 16:9 with its picture
-  // still squeezed.
-  // At 16:9 nothing is asked: the fit is the front buffer's own, to the pixel. A taller picture (16:10, 4:3,
-  // a portrait window: Vert+, mc_engine/display/ultrawide.h) is asked for the same way as a wider one: the guest drew
-  // it stretched sideways into the 16:9 image and the present squeezes it into the frame.
-  present_.SetDisplayAspect(scene_.last_frame_had_scene() && mc::ultrawide::Active()
+  // Fit the presented picture to the shape its camera was built for. Flat
+  // pictures keep their source aspect inside the same outer frame.
+  present_.SetDisplayAspect(scene_.last_picture_is_scene() && mc::ultrawide::Active()
                                 ? mc::ultrawide::DisplayAspect()
                                 : 0.0);
   // The frame the picture lies in (the ASPECT RATIO setting, mc_engine/display/frame_fit.h): the window itself

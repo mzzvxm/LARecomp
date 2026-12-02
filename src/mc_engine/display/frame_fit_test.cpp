@@ -701,6 +701,21 @@ void CheckLiveSwitch() {
         "after a walk through every choice AUTO is AUTO again");
 }
 
+void CheckPresentedPicture() {
+  const PictureVersion scene{1, 17, 40};
+  const PictureVersion copied{2, 21, 41};
+  const PictureVersion copied_back{1, 18, 42};
+  Check(IsScenePicture(true, scene, {}, {}), "the first composed scene fills the frame");
+  Check(IsScenePicture(false, scene, scene, {}), "a repeated resolve stays a scene");
+  Check(IsScenePicture(false, copied, scene, copied), "a proven copy of the scene fills the frame");
+  Check(IsScenePicture(false, copied_back, copied, copied_back), "a second copy can return to the first buffer");
+  Check(!IsScenePicture(false, copied_back, scene, {}), "writing a new picture to the same buffer clears its fit");
+  Check(!IsScenePicture(false, {1, 17, 60}, scene, {}), "a recycled product with the same write count is new");
+  Check(!IsScenePicture(false, {2, 22, 42}, scene, copied), "a write after the copy replaces it");
+  Check(!IsScenePicture(false, {}, {}, {}), "a missing resolve provides no evidence of retention");
+  Check(IsScenePicture(true, scene, {}, {}), "a new scene after a flat picture fills the frame immediately");
+}
+
 }  // namespace
 
 int main() {
@@ -714,6 +729,7 @@ int main() {
   CheckPlacement();
   CheckPictureWidth();
   CheckLiveSwitch();
+  CheckPresentedPicture();
   if (g_failed != 0) {
     std::printf("%d of %d checks FAILED\n", g_failed, g_checks);
     return 1;
