@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -19,6 +20,50 @@ struct Box {
   std::array<Vec3, 3> axis;
   Vec3 half;
 };
+
+struct Settings {
+  bool player;
+  bool other;
+  bool skip;
+  constexpr bool Active() const { return (player || other) && !skip; }
+};
+
+constexpr Settings SelectSettings(bool player, bool other, bool trace_available,
+                                  bool skip_decal, bool use_game_decal) {
+  if (skip_decal) return {false, false, true};
+  if (!trace_available || use_game_decal) return {};
+  return {player, other, false};
+}
+
+struct TraceBounds {
+  Vec3 low;
+  Vec3 high;
+  bool valid;
+};
+
+inline constexpr size_t kNoTraceMatch = size_t(-1);
+
+// The trace only exposes bounds of the meshes it submitted. Require the
+// complete lower body to fit in one of those bounds. A second possible
+// caster makes the match ambiguous.
+inline size_t MatchTraceBounds(const TraceBounds& body, std::span<const TraceBounds> traces) {
+  if (!body.valid) return kNoTraceMatch;
+  size_t match = kNoTraceMatch;
+  for (size_t i = 0; i < traces.size(); ++i) {
+    const auto& trace = traces[i];
+    if (!trace.valid) continue;
+    const bool contains = [&] {
+      for (size_t axis = 0; axis < 3; ++axis) {
+        if (!(trace.low[axis] <= body.low[axis] && body.high[axis] <= trace.high[axis])) return false;
+      }
+      return true;
+    }();
+    if (!contains) continue;
+    if (match != kNoTraceMatch) return kNoTraceMatch;
+    match = i;
+  }
+  return match;
+}
 
 inline float Dot(const Vec3& a, const Vec3& b) {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
