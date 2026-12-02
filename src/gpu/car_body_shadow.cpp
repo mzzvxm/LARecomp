@@ -1,11 +1,14 @@
 #include "car_body_shadow.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <rex/logging/log_category.h>
 
 #include "car_body_decal_link.h"
+#include "car_rt_scene.h"
+#include "city_rt_rules.h"
 #include "cpu_timing.h"
 #include "device.h"
 #include "exit_fast.h"
@@ -31,6 +34,34 @@ void ReportHandoffs() {
               count[size_t(DecalHandoff::kApplied)], count[size_t(DecalHandoff::kStock)],
               count[size_t(DecalHandoff::kNoKey)], count[size_t(DecalHandoff::kNoBody)],
               count[size_t(DecalHandoff::kAmbiguous)], count[size_t(DecalHandoff::kNotSubmitted)]);
+}
+
+bool TraceSelected() {
+  const auto choice = city_rt::ParseChoice(larecomp::settings::mcla_gpu_rt_shadows.Get());
+  return city_rt::LevelForRung(gpu_class::Current(), gpu_class::CurrentRtTier(), choice) != city_rt::Level::kOff;
+}
+
+TraceBounds MeshBounds(const car_rt_instances::ViewBox& box) {
+  return {{box.min[0], box.min[1], box.min[2]},
+          {box.max[0], box.max[1], box.max[2]}, box.valid && box.complete};
+}
+
+TraceBounds InTraceView(const Box& box, const CarRtView& view) {
+  TraceBounds bounds{{}, {}, true};
+  for (int axis = 0; axis < 3; ++axis) {
+    const auto& camera = view.camera_view.m;
+    double center = camera[3][axis], radius = 0.0;
+    for (int world = 0; world < 3; ++world) center += box.center[world] * camera[world][axis];
+    for (int side = 0; side < 3; ++side) {
+      double projection = 0.0;
+      for (int world = 0; world < 3; ++world) projection += box.axis[side][world] * camera[world][axis];
+      radius += std::abs(projection) * box.half[side];
+    }
+    if (axis == 2 && view.camera_flip_z) center = -center;
+    bounds.low[axis] = float(center - radius);
+    bounds.high[axis] = float(center + radius);
+  }
+  return bounds;
 }
 
 struct Instance {
@@ -105,16 +136,15 @@ bool Project(const Box& box, const temporal::Mat4& camera, const AoPush& base, c
 
 }  // namespace
 
-Settings ReadSettings() {
+void Pass::BeginFrame(bool car_trace_available) {
   using namespace larecomp::settings;
-  if (mcla_gpu_skip_car_body_decal.Get()) return {false, false, true};
-  if (mcla_gpu_use_game_car_body_decal.Get()) return {};
-  return {mcla_gpu_car_shadow_map.Get() != "off", mcla_gpu_traffic_shadows.Get() != "off", false};
-}
-
-void Pass::BeginFrame() {
-  settings_ = ReadSettings();
-  capture_decal_keys.store(active(), std::memory_order_relaxed);
+  const bool player = mcla_gpu_car_shadow_map.Get() != "off";
+  const bool other = mcla_gpu_traffic_shadows.Get() != "off";
+  settings_ = SelectSettings(player, other, car_trace_available && TraceSelected(),
+                             mcla_gpu_skip_car_body_decal.Get(), mcla_gpu_use_game_car_body_decal.Get());
+  // Decal draws may be queued before the renderer sees the live setting.
+  // Keep their keys available while either row can take over on this device.
+  capture_decal_keys.store(car_trace_available && (player || other), std::memory_order_relaxed);
   if (active()) {
     [[maybe_unused]] static const bool registered = larecomp::exitfast::AddFlush("car body decal handoff", &ReportHandoffs);
   }
@@ -195,7 +225,11 @@ std::unique_ptr<plume::RenderPipeline> Pass::MakePipeline(Device& device, uint32
 }
 
 void Pass::ListPrecache(Device& device, HostPasses& passes) {
-  if (!ReadSettings().Active() || !PrepareShaders(passes)) return;
+  using namespace larecomp::settings;
+  const Settings settings = SelectSettings(mcla_gpu_car_shadow_map.Get() != "off",
+      mcla_gpu_traffic_shadows.Get() != "off", TraceSelected(),
+      mcla_gpu_skip_car_body_decal.Get(), mcla_gpu_use_game_car_body_decal.Get());
+  if (!settings.Active() || !PrepareShaders(passes)) return;
   for (uint32_t i = 0; i < 2; ++i) {
     passes.precache().Add(HostPrecache::Key(HostPrecache::kCarBodyShadows, i), "car body shadows",
                           [this, &device, i] { return MakePipeline(device, i); });
@@ -226,15 +260,30 @@ bool Pass::EnsurePipeline(Device& device, HostPasses& passes, bool multisampled)
 uint32_t Pass::Record(Device& device, HostPasses& passes, UploadRing& upload, PassTiming& timing,
                       plume::RenderCommandList& list, uint32_t frame_slot, const AoPush& base,
                       const temporal::Mat4& view_inverse, const Vec3& to_sun, uint32_t stencil, uint32_t material,
-                      uint32_t traced_car_sun, float traced_sky_range,
+                      const CarRtView& traced_cars, uint32_t traced_car_sun, float traced_sky_range,
                       uint32_t width, uint32_t height, bool multisampled) {
+  if (!active() || traced_car_sun == kNoSlot || !traced_cars.valid) return kNoSlot;
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kCarBodyShadow);
   const Vec3 eye = {float(view_inverse.m[3][0]), float(view_inverse.m[3][1]), float(view_inverse.m[3][2])};
   car_model_walk::ReadBodyShadows(settings_, eye, bodies_);
   if (bodies_.empty()) return kNoSlot;
   std::sort(bodies_.begin(), bodies_.end(), [](const Body& a, const Body& b) { return a.decal_key < b.decal_key; });
   coverage_.clear();
-  for (const Body& body : bodies_) coverage_.push_back({body.decal_key, body.owned});
+  constexpr size_t kMaxTraces = 1 + car_rt_instances::kMaxCars;
+  std::array<TraceBounds, kMaxTraces> traces{};
+  traces[0] = MeshBounds(traced_cars.player_box);
+  const size_t other_count = traced_cars.boxes ? std::min<size_t>(traced_cars.box_count, kMaxTraces - 1) : 0u;
+  for (size_t i = 0; i < other_count; ++i) traces[i + 1] = MeshBounds(traced_cars.boxes[i]);
+  const std::span<const TraceBounds> trace_boxes(traces.data(), 1 + other_count);
+  std::vector<size_t> matches;
+  matches.reserve(bodies_.size());
+  std::array<uint32_t, kMaxTraces> claims{};
+  for (const Body& body : bodies_) {
+    const size_t match = MatchTraceBounds(InTraceView(body.box, traced_cars), trace_boxes);
+    matches.push_back(match);
+    if (match != kNoTraceMatch) ++claims[match];
+    coverage_.push_back({body.decal_key, body.owned});
+  }
   const auto bytes = uint32_t(bodies_.size() * sizeof(Instance));
   const UploadSpan vertices = upload.Allocate(frame_slot, bytes, 16);
   if (!vertices) return kNoSlot;
@@ -242,8 +291,10 @@ uint32_t Pass::Record(Device& device, HostPasses& passes, UploadRing& upload, Pa
   for (size_t i = 0; i < bodies_.size(); ++i) {
     const Body& body = bodies_[i];
     const uint32_t key = body.decal_key;
-    if (key && ((i > 0 && coverage_[i - 1].key == key) ||
-                (i + 1 < coverage_.size() && coverage_[i + 1].key == key))) continue;
+    const size_t match = matches[i];
+    if (!key || match == kNoTraceMatch || claims[match] != 1u ||
+        (i > 0 && coverage_[i - 1].key == key) ||
+        (i + 1 < coverage_.size() && coverage_[i + 1].key == key)) continue;
     Instance instance{};
     if (body.owned && Project(body.box, view_inverse, base, to_sun, &instance)) {
       std::memcpy(vertices.cpu + count * sizeof(Instance), &instance, sizeof(instance));

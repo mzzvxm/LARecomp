@@ -1127,7 +1127,7 @@ plume::RenderPipeline* AmbientOcclusion::Pipeline(uint32_t variant) {
 }
 
 void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
-  body_shadow_.BeginFrame();
+  body_shadow_.BeginFrame(rt_ao_ && rt_ao_->available());
   shadow_fit_wanted_ = cascade_fit::depth_wanted.load(std::memory_order_acquire);
   if (gbuffer::PauseFxCameraChanged(previous_pause_, pause_fx_, pause_fx)) {
     // AO and screen-space bounce share a history. Contact shadows can also
@@ -3603,7 +3603,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   const bool screen_disabled = plan_rtao && rtao_->view_supported_ && rtao_->screen_ == rtao::Screen::kOff;
   const bool has_ao_term = plan.occlusion && (rtao_slot != kNoSlot || (screen_term && !screen_disabled));
   uint32_t body_shadow_slot = kNoSlot;
-  if (plan.body_shadow && plan.view == 0u && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
+  if (plan.body_shadow && rt.recorded && rt.contact && rt.slot != kNoSlot && rtao_scene_ &&
+      !plan.contact.indoor && plan.view == 0u && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
     float inverse[16];
     if (TriggerViewInverse(inverse, nullptr)) {
       temporal::Mat4 camera;
@@ -3623,7 +3624,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       }
       body_shadow_slot = body_shadow_.Record(*device_, *passes_, *upload_, *pass_timing_, *list, frames_->slot(),
           base, camera, {float(sun[0]), float(sun[1]), float(sun[2])}, summary.stencil_slot, material,
-          rt.recorded && rt.contact ? rt.slot : kNoSlot, rtao_slot != kNoSlot ? rtao_->plan_.range : 0.0f,
+          rtao_scene_->View(), rt.slot, rtao_slot != kNoSlot ? rtao_->plan_.range : 0.0f,
           plan.render[0], plan.render[1], ms);
     }
   }

@@ -14,6 +14,7 @@ namespace mcla::gpu {
 class Device;
 class PassTiming;
 class UploadRing;
+struct CarRtView;
 
 namespace car_body_shadow {
 
@@ -23,18 +24,9 @@ struct Body {
   bool owned;
 };
 
-struct Settings {
-  bool player;
-  bool other;
-  bool skip;
-  bool Active() const { return (player || other) && !skip; }
-};
-
-Settings ReadSettings();
-
 class Pass {
  public:
-  void BeginFrame();
+  void BeginFrame(bool car_trace_available);
   void ListPrecache(Device& device, HostPasses& passes);
   void Shutdown(HostPasses& passes);
   bool active() const { return settings_.Active(); }
@@ -43,7 +35,7 @@ class Pass {
   uint32_t Record(Device& device, HostPasses& passes, UploadRing& upload, PassTiming& timing,
                   plume::RenderCommandList& list, uint32_t frame_slot, const AoPush& base,
                   const temporal::Mat4& view_inverse, const Vec3& to_sun, uint32_t stencil, uint32_t material,
-                  uint32_t traced_car_sun, float traced_sky_range,
+                  const CarRtView& traced_cars, uint32_t traced_car_sun, float traced_sky_range,
                   uint32_t width, uint32_t height, bool multisampled);
   void Applied(bool applied) { applied_ = applied; }
 
