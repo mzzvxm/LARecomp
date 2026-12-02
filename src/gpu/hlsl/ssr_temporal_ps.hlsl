@@ -94,6 +94,80 @@ float SsrPreviousPlane(int2 p, float4 guide, float stored_z, float3 plane_point,
   return SsrPlaneWeight(sample_position, plane_point, plane_normal, footprint);
 }
 
+// The trace chooses the depth nearest the half-resolution block's Hi-Z.
+// Use the same receiver when reading its material, including under MSAA.
+float SsrGarageFloorRoughness(int2 pix, float z, uint material_slot) {
+  const int2 last = SsrRender() - 1;
+  const uint depth_slot = SsrLo(SsrW(SSR_W_DEPTH_RT1));
+  const bool ms = SsrFlag(SSR_FLAG_MS);
+  int2 receiver = pix * 2;
+  float nearest = kSsrSky;
+  [unroll] for (int i = 0; i < 4; ++i) {
+    const int2 p = min(pix * 2 + int2(i & 1, i >> 1), last);
+    const float depth = ms ? g_textures_ms[depth_slot].Load(p, SsrSample0()).r
+                           : g_textures[depth_slot].Load(int3(p, 0)).r;
+    const float distance = abs(SsrLinearDepth(depth, SsrF(SSR_W_LIN_X), SsrF(SSR_W_LIN_Y),
+                                              SsrF(SSR_W_LIN_Z), SsrF(SSR_W_LIN_W)) - z);
+    if (distance < nearest) {
+      receiver = p;
+      nearest = distance;
+    }
+  }
+  const float2 material = ms ? g_textures_ms[material_slot].Load(receiver, SsrSample0()).xy
+                             : g_textures[material_slot].Load(int3(receiver, 0)).xy;
+  return GbRt3Class(material) == uint(GB_CLASS_GARAGE_FLOOR)
+      ? SsrRoughness(GbRt3Smoothness(material), SsrPbr()) : -1.0f;
+}
+
+SsrHistoryOutput SsrAccumulateGarageFloor(int2 pix, int2 size, uint hz, uint trace_slot,
+                                          float2 lens, float3 receiver, float3 normal,
+                                          float footprint, float roughness, bool stationary) {
+  // The hits from a rough lobe sample different parts of the scene. Average
+  // their radiance over a footprint on the receiver, including misses.
+  const int stride = max(1, int(round((1.0f + 4.0f * roughness) * float(size.y) / 360.0f)));
+  float3 sum = 0.0f;
+  float weight = 0.0f;
+  [loop] for (int y = -2; y <= 2; ++y) {
+    [unroll] for (int x = -2; x <= 2; ++x) {
+      const int2 p = pix + int2(x, y) * stride;
+      if (any(p < 0) || any(p >= size)) {
+        continue;
+      }
+      const float4 tap = g_textures[trace_slot].Load(int3(p, 0));
+      if (tap.w == 0.0f) {
+        continue;
+      }
+      const float z = SsrHizAt(hz, p.x, p.y);
+      const float3 position = SsrViewPos(float(p.x) + 0.5f, float(p.y) + 0.5f, size.x, size.y, z, lens.x, lens.y);
+      const float kernel = float((3 - abs(x)) * (3 - abs(y)));
+      const float w = kernel * SsrPlaneWeight(position, receiver, normal, footprint);
+      sum += w * NgFinite3(tap.rgb);
+      weight += w;
+    }
+  }
+  float3 radiance = sum / max(weight, 1.0e-6f);
+  uint samples = 1u;
+  const uint floor_history = 26u;  // distinct from a finite hit or a distant direction
+  if (stationary && SsrFlag(SSR_FLAG_HISTORY)) {
+    const float4 previous = g_textures[SsrHi(SsrW(SSR_W_SRC))].Load(int3(pix, 0));
+    const float4 guide = g_textures[SsrW(SSR_W_HISTORY_GUIDE)].Load(int3(pix, 0));
+    const uint state = uint(guide.w);
+    if (SsrGuideSource(state) == floor_history &&
+        SsrPreviousPlane(pix, guide, previous.w, receiver, normal, float2(size), lens) > 0.0f) {
+      // A held view can accumulate on the receiver even if the next ray
+      // changes hit. A moving view immediately uses its current footprint.
+      const uint count = SsrGuideSamples(state);
+      const float keep = count < kSsrMaxHistorySamples ? float(count) / (float(count) + 1.0f) : 0.98f;
+      radiance = lerp(radiance, NgFinite3(previous.rgb), keep);
+      samples = min(count + 1u, kSsrMaxHistorySamples);
+    }
+  }
+  SsrHistoryOutput result;
+  result.colour = float4(NgFinite3(radiance), receiver.z);
+  result.guide = float4(SsrEncodePlaneNormal(normal), receiver.z, float(SsrGuideState(floor_history, 0u, samples)));
+  return result;
+}
+
 SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
   SsrHistoryOutput out_history = (SsrHistoryOutput)0;
   const int2 size = SsrSize();
@@ -112,6 +186,14 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
   const float3 receiver = SsrViewPos(float(pix.x) + 0.5f, float(pix.y) + 0.5f, float(size.x), float(size.y), z, lens.x, lens.y);
   const float3 normal = SsrDepthNormal(hz, pix.x, pix.y, size.x, size.y, z, receiver, lens.x, lens.y);
   const float footprint = 2.0f * max(lens.x / float(size.x), lens.y / float(size.y)) * z;
+  const uint garage = SsrW(SSR_W_TEMPORAL_GARAGE);
+  if (SsrHasSlot(SsrLo(garage))) {
+    const float roughness = SsrGarageFloorRoughness(pix, z, SsrLo(garage));
+    if (roughness >= 0.0f) {
+      return SsrAccumulateGarageFloor(pix, size, hz, trace_slot, lens, receiver, normal,
+                                      footprint, roughness, SsrHi(garage) != 0u);
+    }
+  }
   float3 sum = 0.0f;
   float3 sum2 = 0.0f;
   float3 lo = NgFinite3(current.rgb);
