@@ -3469,6 +3469,17 @@
       "check": "-Wlifetime-safety-invalidation"
     },
     {
+      "id": "67bc63d3c8e1af751c94fd07c44ae6e6728cdffec21e2af00896438b94b944fc",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function clears its error text and lets the parser fill it. It keeps no view of the text, and its callers pass a local string they read only after the call.",
+      "path": "src/mc_engine/modloader/content_merge.cpp",
+      "lines": [
+        233
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
       "id": "2a62a57f27009d9248997d1a41c34bbbf6504a661a0ca2e7d233dcc57dfa5f5f",
       "count": 1,
       "category": "false-positive",
@@ -3597,6 +3608,39 @@
       "path": "src/mc_engine/modloader/modloader.cpp",
       "lines": [
         5602
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "3d722a00f3d3e0e3b06397576292a1e1e801cb8dbe76f95b56970ef625d264e4",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The parser appends brands and takes the last element anew each time it writes to it. No element reference or iterator lives across an append, and its caller passes a local vector.",
+      "path": "src/mc_engine/modloader/rim_shop.cpp",
+      "lines": [
+        31
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "e1c6b4f507e77219d72315b068508e909232763ef54b018bb949a92a0217cbff",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The parser appends messages built from its own arguments. Nothing borrowed from the list is kept, and its caller passes a local vector.",
+      "path": "src/mc_engine/modloader/rim_shop.cpp",
+      "lines": [
+        31
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "552c52940e20e787975b58dd62cc2ce0339ee2be3c024d3ac5508c61ed5107e0",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The merge appends messages built from the brand list and the catalog, which are other containers. Nothing borrowed from the error list is kept.",
+      "path": "src/mc_engine/modloader/rim_shop.cpp",
+      "lines": [
+        67
       ],
       "check": "-Wlifetime-safety-invalidation"
     },
