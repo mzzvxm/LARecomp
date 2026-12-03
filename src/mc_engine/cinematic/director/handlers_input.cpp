@@ -3,20 +3,93 @@
 #include "director_internal.h"
 #include "mc_engine/input/synthetic_start.h"
 
+#include <limits>
+
 namespace mc::cinematic::director::internal {
+namespace {
+
+using larecomp::input::SyntheticPadState;
+
+constexpr int64_t kMaxHoldMs = 60000;
+
+constexpr struct {
+    std::string_view name;
+    uint16_t bit;
+} kButtons[] = {
+    {"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000},
+    {"dpad_up", 0x0001}, {"dpad_down", 0x0002}, {"dpad_left", 0x0004}, {"dpad_right", 0x0008},
+    {"start", larecomp::input::kXInputStart}, {"back", 0x0020},
+    {"left_thumb", 0x0040}, {"right_thumb", 0x0080},
+    {"left_shoulder", 0x0100}, {"right_shoulder", 0x0200}, {"guide", 0x0400},
+};
+
+template <typename T>
+bool ReadAxis(const Json& args, std::string_view name, std::optional<T>& axis) {
+    const Json* value = args.Find(name);
+    if (!value) return true;
+    const int64_t n = value->AsInt();
+    if (n < std::numeric_limits<T>::min() || n > std::numeric_limits<T>::max()) return false;
+    axis = static_cast<T>(n);
+    return true;
+}
+
+void HoldPad(const Responder& r, int64_t hold_ms, const SyntheticPadState& pad) {
+    const bool accepted = larecomp::input::Synthetic().TryRequest(larecomp::input::SyntheticNowMs(), hold_ms, pad);
+    Json result = Json::Object();
+    result.Set("accepted", accepted);
+    r.Done(std::move(result));
+}
+
+}  // namespace
 
 void RegisterInputCommands() {
-    static const bool registered = RegisterCommand(
+    static const bool start = RegisterCommand(
         "input.press_start",
         [](const Request&, const Responder& r) {
-            const bool accepted = !larecomp::input::Synthetic().Pending();
-            if (accepted) larecomp::input::PressPadStart();
-            Json result = Json::Object();
-            result.Set("accepted", accepted);
-            r.Done(std::move(result));
+            HoldPad(r, larecomp::input::SyntheticPad::kStartMs, {.buttons = larecomp::input::kXInputStart});
         },
         MakeSchema("input", "Press Start once on the title screen or open the game's pause menu in free roam", {}, "{accepted:bool}"));
-    (void)registered;
+    static const bool hold = RegisterCommand(
+        "input.hold",
+        [](const Request& req, const Responder& r) {
+            const int64_t hold_ms = req.args.IntOr("hold_ms", 0);
+            if (hold_ms < 1 || hold_ms > kMaxHoldMs) {
+                return r.Fail(ErrorCode::kBadArgs, "input.hold: hold_ms must be between 1 and 60000");
+            }
+            SyntheticPadState pad;
+            if (const Json* button = req.args.Find("button")) {
+                for (const auto& [name, bit] : kButtons) {
+                    if (name == button->AsString()) {
+                        pad.buttons = bit;
+                        break;
+                    }
+                }
+                if (!pad.buttons) return r.Fail(ErrorCode::kBadArgs, "input.hold: unknown button '" + button->AsString() + "'");
+            }
+            if (!ReadAxis(req.args, "lx", pad.lx) || !ReadAxis(req.args, "ly", pad.ly) ||
+                !ReadAxis(req.args, "rx", pad.rx) || !ReadAxis(req.args, "ry", pad.ry)) {
+                return r.Fail(ErrorCode::kBadArgs, "input.hold: stick axes must be between -32768 and 32767");
+            }
+            if (!ReadAxis(req.args, "lt", pad.lt) || !ReadAxis(req.args, "rt", pad.rt)) {
+                return r.Fail(ErrorCode::kBadArgs, "input.hold: triggers must be between 0 and 255");
+            }
+            if (!pad.buttons && !pad.lx && !pad.ly && !pad.rx && !pad.ry && !pad.lt && !pad.rt) {
+                return r.Fail(ErrorCode::kBadArgs, "input.hold: supply a button or at least one axis or trigger");
+            }
+            HoldPad(r, hold_ms, pad);
+        },
+        MakeSchema("input", "Hold controller input for the given time and at least six successful polls. Returns accepted=false until the previous hold releases.",
+                   {Arg("hold_ms", ArgType::kInt, true, "1 through 60000 milliseconds"),
+                    Arg("button", ArgType::kString, false, "a, b, x, y, dpad_up, dpad_down, dpad_left, dpad_right, start, back, left_thumb, right_thumb, left_shoulder, right_shoulder, guide"),
+                    Arg("lx", ArgType::kInt, false, "left stick X, -32768 through 32767"),
+                    Arg("ly", ArgType::kInt, false, "left stick Y, -32768 through 32767"),
+                    Arg("rx", ArgType::kInt, false, "right stick X, -32768 through 32767"),
+                    Arg("ry", ArgType::kInt, false, "right stick Y, -32768 through 32767"),
+                    Arg("lt", ArgType::kInt, false, "left trigger, 0 through 255"),
+                    Arg("rt", ArgType::kInt, false, "right trigger, 0 through 255")},
+                   "{accepted:bool}"));
+    (void)start;
+    (void)hold;
 }
 
 }  // namespace mc::cinematic::director::internal
