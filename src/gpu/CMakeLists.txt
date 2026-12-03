@@ -700,7 +700,27 @@ if(LARECOMP_NRD_TEST_ROOT)
   add_executable(larecomp_nrd_dispatch_test EXCLUDE_FROM_ALL nrd_dispatch.cpp nrd_dispatch_test.cpp)
   target_compile_features(larecomp_nrd_dispatch_test PRIVATE cxx_std_23)
   target_include_directories(larecomp_nrd_dispatch_test SYSTEM PRIVATE "${LARECOMP_NRD_TEST_ROOT}/Include")
+  target_include_directories(larecomp_nrd_dispatch_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(larecomp_nrd_dispatch_test PRIVATE plume "${_nrd_test_library}" ${CMAKE_DL_LIBS})
+  foreach(_nrd_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_nrd_dispatch_test PRIVATE LARECOMP_NRD_TEST_HAS_${_nrd_backend}=1)
+    if(_nrd_backend STREQUAL "VULKAN")
+      set(_nrd_suffix spv)
+      set(_nrd_shader_flags -spirv -fspv-target-env=vulkan1.2)
+    else()
+      set(_nrd_suffix dxil)
+      set(_nrd_shader_flags "")
+    endif()
+    set(_nrd_fixture "${CMAKE_CURRENT_SOURCE_DIR}/hlsl/nrd_dispatch_fixture_cs.hlsl")
+    set(_nrd_header "${CMAKE_CURRENT_BINARY_DIR}/nrd_dispatch_fixture_${_nrd_suffix}.h")
+    add_custom_command(OUTPUT "${_nrd_header}"
+        COMMAND "${CMAKE_COMMAND}" -E env ${LARECOMP_DXC_HOST_TOOL}
+                -T cs_6_0 -E main -WX ${_nrd_shader_flags}
+                -Fh "${_nrd_header}" -Vn "nrd_fixture_${_nrd_suffix}" "${_nrd_fixture}"
+        DEPENDS "${_nrd_fixture}"
+        VERBATIM)
+    target_sources(larecomp_nrd_dispatch_test PRIVATE "${_nrd_header}")
+  endforeach()
   if(WIN32)
     target_link_libraries(larecomp_nrd_dispatch_test PRIVATE d3d12 dxgi)
   endif()

@@ -1,6 +1,13 @@
 #include "nrd_dispatch.h"
 
+#include <plume_render_interface_builders.h>
 #include <plume_vulkan.h>
+#if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
+#include "nrd_dispatch_fixture_spv.h"
+#endif
+#if defined(LARECOMP_NRD_TEST_HAS_D3D12)
+#include "nrd_dispatch_fixture_dxil.h"
+#endif
 #if defined(_WIN32)
 #include <plume_d3d12.h>
 #endif
@@ -12,6 +19,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +41,9 @@ using Pixel = std::array<float, 4>;
 constexpr size_t kPixelCount = kWidth * kHeight;
 constexpr size_t kImageBytes = kPixelCount * sizeof(Pixel);
 static_assert(kWidth * sizeof(Pixel) % 256 == 0);
+constexpr NrdApi kNrd{nrd::GetLibraryDesc, nrd::CreateInstance, nrd::DestroyInstance, nrd::GetInstanceDesc,
+                     nrd::SetCommonSettings, nrd::SetDenoiserSettings, nrd::GetComputeDispatches};
+constexpr auto kStorage = RenderTextureFlag::STORAGE | RenderTextureFlag::UNORDERED_ACCESS;
 
 bool Fail(const char* message) {
   std::cerr << "FAIL " << message << '\n';
@@ -42,8 +53,12 @@ bool Fail(const char* message) {
 struct VulkanValidation {
   PFN_vkGetInstanceProcAddr loader = nullptr;
   PFN_vkCreateDevice create_device = nullptr;
+  PFN_vkCreateDescriptorPool create_descriptor_pool = nullptr;
+  PFN_vkDestroyDescriptorPool destroy_descriptor_pool = nullptr;
+  uint32_t descriptor_pools = 0;
   VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
   bool enabled = false;
+  bool need_timeline = false;
   VkPhysicalDeviceFeatures device_features{};
   std::atomic_uint messages{0};
 
@@ -111,14 +126,55 @@ struct VulkanValidation {
       current->create_device = reinterpret_cast<PFN_vkCreateDevice>(current->loader(instance, name));
       return reinterpret_cast<PFN_vkVoidFunction>(CreateDevice);
     }
+    if (instance && std::strcmp(name, "vkCreateDescriptorPool") == 0) {
+      current->create_descriptor_pool = reinterpret_cast<PFN_vkCreateDescriptorPool>(current->loader(instance, name));
+      return reinterpret_cast<PFN_vkVoidFunction>(CreateDescriptorPool);
+    }
+    if (instance && std::strcmp(name, "vkDestroyDescriptorPool") == 0) {
+      current->destroy_descriptor_pool = reinterpret_cast<PFN_vkDestroyDescriptorPool>(current->loader(instance, name));
+      return reinterpret_cast<PFN_vkVoidFunction>(DestroyDescriptorPool);
+    }
     return current->loader(instance, name);
+  }
+
+  static VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorPool(VkDevice device, const VkDescriptorPoolCreateInfo* info,
+                                                             const VkAllocationCallbacks* allocator,
+                                                             VkDescriptorPool* pool) {
+    const auto result = current->create_descriptor_pool(device, info, allocator, pool);
+    if (result == VK_SUCCESS) ++current->descriptor_pools;
+    return result;
+  }
+
+  static VKAPI_ATTR void VKAPI_CALL DestroyDescriptorPool(VkDevice device, VkDescriptorPool pool,
+                                                         const VkAllocationCallbacks* allocator) {
+    current->destroy_descriptor_pool(device, pool, allocator);
+    if (pool) --current->descriptor_pools;
   }
 
   static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo* info,
                                                      const VkAllocationCallbacks* allocator, VkDevice* device) {
     auto& self = *current;
     if (info->pEnabledFeatures) self.device_features = *info->pEnabledFeatures;
-    return self.create_device(physical, info, allocator, device);
+    if (!self.need_timeline) return self.create_device(physical, info, allocator, device);
+    for (auto* feature = static_cast<const VkBaseInStructure*>(info->pNext); feature; feature = feature->pNext) {
+      if (feature->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES) {
+        if (!reinterpret_cast<const VkPhysicalDeviceTimelineSemaphoreFeatures*>(feature)->timelineSemaphore) {
+          return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+        return self.create_device(physical, info, allocator, device);
+      }
+    }
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline{};
+    timeline.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
+    VkPhysicalDeviceFeatures2 supported{};
+    supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    supported.pNext = &timeline;
+    vkGetPhysicalDeviceFeatures2(physical, &supported);
+    if (!timeline.timelineSemaphore) return VK_ERROR_FEATURE_NOT_PRESENT;
+    auto enabled = *info;
+    timeline.pNext = const_cast<void*>(info->pNext);
+    enabled.pNext = &timeline;
+    return self.create_device(physical, &enabled, allocator, device);
   }
 
   std::unique_ptr<RenderInterface> Open() {
@@ -142,10 +198,20 @@ struct VulkanValidation {
 VulkanValidation* VulkanValidation::current = nullptr;
 
 #if defined(_WIN32)
-bool EnableD3D12Validation() {
+bool EnableD3D12Validation(bool gpu_based) {
   ID3D12Debug* debug = nullptr;
   if (FAILED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) return Fail("D3D12 debug layer unavailable");
   debug->EnableDebugLayer();
+  if (gpu_based) {
+    ID3D12Debug1* debug1 = nullptr;
+    if (FAILED(debug->QueryInterface(IID_PPV_ARGS(&debug1)))) {
+      debug->Release();
+      return Fail("D3D12 GPU-based validation unavailable");
+    }
+    debug1->SetEnableGPUBasedValidation(TRUE);
+    debug1->Release();
+    std::cout << "D3D12 GPU-based validation enabled before device creation\n";
+  }
   debug->Release();
   return true;
 }
@@ -197,19 +263,20 @@ struct Image {
   std::unique_ptr<RenderTexture> texture;
   std::unique_ptr<RenderTextureView> view;
 
-  bool Init(RenderDevice& device, RenderTextureFlags flags) {
-    texture = device.createTexture(RenderTextureDesc::Texture2D(kWidth, kHeight, 1, kFormat, flags));
-    if (texture) view = texture->createTextureView(RenderTextureViewDesc::Texture2D(kFormat));
+  bool Init(RenderDevice& device, RenderTextureFlags flags, uint16_t width = kWidth, uint16_t height = kHeight,
+            RenderFormat format = kFormat) {
+    texture = device.createTexture(RenderTextureDesc::Texture2D(width, height, 1, format, flags));
+    if (texture) view = texture->createTextureView(RenderTextureViewDesc::Texture2D(format));
     return bool(view);
   }
 
   NrdPlane Plane() const { return {texture.get(), view.get()}; }
 };
 
-bool WriteImage(const std::string& name, const Pixel* pixels) {
+bool WriteImage(const std::string& name, const Pixel* pixels, uint16_t width = kWidth, uint16_t height = kHeight) {
   std::ofstream image(name, std::ios::binary);
-  image << "P6\n" << kWidth << ' ' << kHeight << "\n255\n";
-  for (size_t i = 0; i < kPixelCount; ++i) {
+  image << "P6\n" << width << ' ' << height << "\n255\n";
+  for (size_t i = 0; i < size_t(width) * height; ++i) {
     for (size_t channel = 0; channel < 3; ++channel) {
       image.put(static_cast<char>(std::lround(std::clamp(pixels[i][channel], 0.0f, 1.0f) * 255.0f)));
     }
@@ -228,27 +295,25 @@ bool SaveShader(const nrd::PipelineDesc& pipeline, const nrd::ComputeShaderDesc&
   return bool(file);
 }
 
-nrd::CommonSettings CommonSettings() {
+nrd::CommonSettings CommonSettings(uint16_t width = kWidth, uint16_t height = kHeight) {
   nrd::CommonSettings common;
   // Column-major fixed LH projection with near 1 and far 100.
-  common.viewToClipMatrix[0] = 0.75f;
+  common.viewToClipMatrix[0] = float(height) / width;
   common.viewToClipMatrix[5] = 1.0f;
   common.viewToClipMatrix[10] = 100.0f / 99.0f;
   common.viewToClipMatrix[11] = 1.0f;
   common.viewToClipMatrix[14] = -100.0f / 99.0f;
   std::ranges::copy(common.viewToClipMatrix, common.viewToClipMatrixPrev);
   for (int i = 0; i < 16; i += 5) common.worldToViewMatrix[i] = common.worldToViewMatrixPrev[i] = 1.0f;
-  common.resourceSize[0] = common.resourceSizePrev[0] = common.rectSize[0] = common.rectSizePrev[0] = kWidth;
-  common.resourceSize[1] = common.resourceSizePrev[1] = common.rectSize[1] = common.rectSizePrev[1] = kHeight;
+  common.resourceSize[0] = common.resourceSizePrev[0] = common.rectSize[0] = common.rectSizePrev[0] = width;
+  common.resourceSize[1] = common.resourceSizePrev[1] = common.rectSize[1] = common.rectSizePrev[1] = height;
   common.timeDeltaBetweenFrames = 1000.0f / 60.0f;
   return common;
 }
 
 bool RunReference(RenderDevice& device, RenderShaderFormat format) {
-  constexpr NrdApi api{nrd::GetLibraryDesc, nrd::CreateInstance, nrd::DestroyInstance, nrd::GetInstanceDesc,
-                       nrd::SetCommonSettings, nrd::SetDenoiserSettings, nrd::GetComputeDispatches};
   shader_extension = format == RenderShaderFormat::DXIL ? "dxil" : "spv";
-  auto dispatch = NrdDispatch::CreateReference(device, format, api, {}, kWidth, kHeight, {}, &std::cout, SaveShader);
+  auto dispatch = NrdDispatch::CreateReference(device, format, kNrd, {}, kWidth, kHeight, {}, &std::cout, SaveShader);
   if (!dispatch) return Fail("create NRD dispatcher");
 
   Image input, output;
@@ -257,8 +322,7 @@ bool RunReference(RenderDevice& device, RenderShaderFormat format) {
   auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
   auto list = queue ? queue->createCommandList() : nullptr;
   auto fence = device.createCommandFence();
-  constexpr auto storage = RenderTextureFlag::STORAGE | RenderTextureFlag::UNORDERED_ACCESS;
-  if (!input.Init(device, RenderTextureFlag::NONE) || !output.Init(device, storage) ||
+  if (!input.Init(device, RenderTextureFlag::NONE) || !output.Init(device, kStorage) ||
       !upload || !readback || !queue || !list || !fence) {
     return Fail("allocate fixture resources");
   }
@@ -301,6 +365,7 @@ bool RunReference(RenderDevice& device, RenderShaderFormat format) {
     list->copyTextureRegion(output_copy, RenderTextureCopyLocation::Subresource(published));
     list->end();
     queue->executeCommandLists(list.get(), fence.get());
+    recorded->MarkSubmitted();
     queue->waitForCommandFence(fence.get());
 
     const auto* result = static_cast<const Pixel*>(readback->map());
@@ -325,39 +390,920 @@ bool RunReference(RenderDevice& device, RenderShaderFormat format) {
   return true;
 }
 
-bool RunVulkan(const char* adapter) {
+constexpr uint16_t kFilterWidth = 128;
+constexpr uint16_t kFilterHeight = 96;
+constexpr uint16_t kResizedWidth = 129;
+constexpr uint16_t kResizedHeight = 97;
+constexpr uint32_t kFilterFrames = 32;
+constexpr uint32_t kSeed = 0x45a7725du;
+constexpr float kDark = 0.30f;
+constexpr float kBright = 0.70f;
+constexpr float kNoise = 0.20f;
+constexpr float kMinimumStep = 0.8f;
+constexpr uint32_t kScoreStart = 24;
+
+struct FilterFormat {
+  const char* label;
+  VkFormat vulkan;
+#if defined(_WIN32)
+  DXGI_FORMAT d3d12;
+#endif
+};
+
+#if defined(_WIN32)
+#define FILTER_FORMAT(label, vk, dx) {label, vk, dx}
+#else
+#define FILTER_FORMAT(label, vk, dx) {label, vk}
+#endif
+constexpr FilterFormat kFilterFormats[] = {
+    FILTER_FORMAT("R8_UNORM", VK_FORMAT_R8_UNORM, DXGI_FORMAT_R8_UNORM),
+    FILTER_FORMAT("R8_UINT", VK_FORMAT_R8_UINT, DXGI_FORMAT_R8_UINT),
+    FILTER_FORMAT("R16_UINT", VK_FORMAT_R16_UINT, DXGI_FORMAT_R16_UINT),
+    FILTER_FORMAT("R16_FLOAT", VK_FORMAT_R16_SFLOAT, DXGI_FORMAT_R16_FLOAT),
+    FILTER_FORMAT("R32_FLOAT", VK_FORMAT_R32_SFLOAT, DXGI_FORMAT_R32_FLOAT),
+    FILTER_FORMAT("RGBA16_FLOAT", VK_FORMAT_R16G16B16A16_SFLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT),
+    FILTER_FORMAT("RGB10A2_UNORM", VK_FORMAT_A2B10G10R10_UNORM_PACK32, DXGI_FORMAT_R10G10B10A2_UNORM),
+};
+#undef FILTER_FORMAT
+
+bool CheckFilterFormats(RenderDevice& device, RenderShaderFormat format) {
+  for (const auto& entry : kFilterFormats) {
+#if defined(_WIN32)
+    if (format == RenderShaderFormat::DXIL) {
+      auto* native = static_cast<D3D12Device&>(device).d3d;
+      D3D12_FEATURE_DATA_FORMAT_SUPPORT support{entry.d3d12};
+      if (FAILED(native->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)))) return false;
+      constexpr auto features1 = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_LOAD |
+                                 D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
+      std::cout << "format " << entry.label << " D3D12 support1=" << support.Support1
+                << " support2=" << support.Support2 << '\n';
+      if ((support.Support1 & features1) != features1 || !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE)) {
+        return false;
+      }
+      continue;
+    }
+#endif
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(static_cast<VulkanDevice&>(device).physicalDevice, entry.vulkan, &properties);
+    constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT |
+                              VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    std::cout << "format " << entry.label << " Vulkan optimal=" << properties.optimalTilingFeatures << '\n';
+    if ((properties.optimalTilingFeatures & required) != required) return false;
+  }
+  return true;
+}
+
+NrdAllocationProbe AllocationProbe(RenderShaderFormat format) {
+#if defined(_WIN32)
+  if (format == RenderShaderFormat::DXIL) {
+    return {
+        [](const RenderTexture& texture) -> uint64_t {
+          const auto* allocation = static_cast<const D3D12Texture&>(texture).allocation;
+          return allocation ? allocation->GetSize() : 0;
+        },
+        [](const RenderBuffer& buffer) -> uint64_t {
+          const auto* allocation = static_cast<const D3D12Buffer&>(buffer).allocation;
+          return allocation ? allocation->GetSize() : 0;
+        },
+    };
+  }
+#endif
+  return {
+      [](const RenderTexture& texture) -> uint64_t { return static_cast<const VulkanTexture&>(texture).allocationInfo.size; },
+      [](const RenderBuffer& buffer) -> uint64_t { return static_cast<const VulkanBuffer&>(buffer).allocationInfo.size; },
+  };
+}
+
+uint32_t Align(uint32_t value, uint32_t alignment) {
+  return (value + alignment - 1) & ~(alignment - 1);
+}
+
+Pixel NoisySignal(uint32_t width, uint32_t x, uint32_t y, uint32_t frame, float dark = kDark) {
+  const uint32_t edge = width / 2;
+  const uint32_t start = x < edge ? 0 : edge;
+  const uint32_t end = x < edge ? edge : width;
+  const uint32_t local = x - start;
+  // Pair signs inside each patch so the noise has exactly zero patch mean on each frame.
+  uint32_t key = kSeed + (local / 2) * 0x7feb352du + y * 0x846ca68bu + frame * 0x9e3779b9u + start;
+  key ^= key >> 16;
+  key *= 0x21f0aaadu;
+  key ^= key >> 15;
+  const bool positive = ((key ^ local) & 1u) != 0;
+  const float noise = (local ^ 1u) >= end - start ? 0.0f : (positive ? kNoise : -kNoise);
+  // Achromatic radiance packs as (Y, 0, 0). A hit at half the NRD 4.18.1
+  // normalization distance packs as 0.5.
+  return {(x < edge ? dark : kBright) + noise, 0.0f, 0.0f, 0.5f};
+}
+
+Pixel LinearSignal(const Pixel& packed) {
+  const auto [y, co, cg, distance] = packed;
+  // G differs from the R/B midpoint by twice Cg. Co is half the R/B difference.
+  const float green = y + cg;
+  const float red_blue_midpoint = 2.0f * y - green;
+  return {std::max(0.0f, co + red_blue_midpoint), std::max(0.0f, green),
+          std::max(0.0f, red_blue_midpoint - co), distance};
+}
+
+struct Consumer {
+  RenderDescriptorSetBuilder bindings;
+  std::unique_ptr<RenderPipelineLayout> layout;
+  std::unique_ptr<RenderPipeline> pipeline;
+  uint32_t source = 0;
+  uint32_t destination = 0;
+
+  bool Init(RenderDevice& device, RenderShaderFormat format) {
+    bindings.begin();
+    source = bindings.addTexture(0);
+    destination = bindings.addReadWriteTexture(1);
+    bindings.end();
+    RenderPipelineLayoutBuilder builder;
+    builder.begin();
+    builder.addDescriptorSet(bindings);
+    builder.end();
+    layout = builder.create(&device);
+    const void* code = nullptr;
+    size_t size = 0;
+#if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
+    if (format == RenderShaderFormat::SPIRV) {
+      code = nrd_fixture_spv;
+      size = sizeof(nrd_fixture_spv);
+    }
+#endif
+#if defined(LARECOMP_NRD_TEST_HAS_D3D12)
+    if (format == RenderShaderFormat::DXIL) {
+      code = nrd_fixture_dxil;
+      size = sizeof(nrd_fixture_dxil);
+    }
+#endif
+    auto shader = code ? device.createShader(code, size, "main", format) : nullptr;
+    if (layout && shader) pipeline = device.createComputePipeline({layout.get(), shader.get(), 8, 8, 1});
+    return bool(pipeline);
+  }
+};
+
+struct FilterImages {
+  enum Plane { Motion, Normal, Depth, Raw, Output, Consumed };
+  static constexpr RenderFormat formats[] = {
+      kFormat, RenderFormat::R10G10B10A2_UNORM, RenderFormat::R32_FLOAT, kFormat, kFormat, kFormat};
+  std::array<Image, std::size(formats)> images;
+  std::unique_ptr<RenderBuffer> upload;
+  std::unique_ptr<RenderBuffer> readback;
+  std::unique_ptr<RenderDescriptorSet> consumer_set;
+  std::array<uint32_t, 4> offsets{};
+  std::array<uint32_t, std::size(formats)> pitches{};
+  uint16_t width;
+  uint16_t height;
+  NrdAllocationBytes guides{0, 0};
+  NrdAllocationBytes outputs{0, 0};
+  NrdAllocationBytes staging{0, 0};
+
+  FilterImages(uint16_t w, uint16_t h) : width(w), height(h) {}
+
+  bool Init(RenderDevice& device, const Consumer& consumer, NrdAllocationProbe probe) {
+    uint32_t upload_size = 0;
+    for (size_t i = 0; i < images.size(); ++i) {
+      const uint32_t pixel_bytes = RenderFormatSize(formats[i]);
+      const auto flags = i == Motion || i >= Output ? kStorage : RenderTextureFlag::NONE;
+      if (!images[i].Init(device, flags, width, height, formats[i])) return false;
+      auto& bytes = i >= Output ? outputs : guides;
+      bytes.logical += uint64_t(width) * height * pixel_bytes;
+      *bytes.allocated += probe.texture(*images[i].texture);
+      pitches[i] = Align(uint32_t(width) * pixel_bytes, 256);
+      if (i < offsets.size()) {
+        offsets[i] = Align(upload_size, 512);
+        upload_size = offsets[i] + pitches[i] * height;
+      }
+    }
+    const uint32_t read_size = pitches[Consumed] * height;
+    upload = device.createBuffer(RenderBufferDesc::UploadBuffer(upload_size));
+    readback = device.createBuffer(RenderBufferDesc::ReadbackBuffer(read_size));
+    consumer_set = consumer.bindings.create(&device);
+    if (!upload || !readback || !consumer_set) return false;
+    staging = {uint64_t(upload_size) + read_size, probe.buffer(*upload) + probe.buffer(*readback)};
+    return *guides.allocated && *outputs.allocated && *staging.allocated;
+  }
+
+  bool Fill(uint32_t frame, const Pixel& motion = {}, float dark = kDark) {
+    auto* bytes = static_cast<std::byte*>(upload->map());
+    if (!bytes) return false;
+    // NRD 4.18.1's linear-roughness encoding for (0, 0, -1), roughness 1 and material 0
+    // yields (0.5, 0.5, 0, 0). Quantize only the two nonzero channels.
+    constexpr uint32_t packed_normal = 512u | (512u << 10);
+    for (uint32_t y = 0; y < height; ++y) {
+      for (uint32_t x = 0; x < width; ++x) {
+        const float depth = x < width / 2 ? 6.0f : 16.0f;
+        const Pixel raw = NoisySignal(width, x, y, frame, dark);
+        std::memcpy(bytes + offsets[Motion] + y * pitches[Motion] + x * sizeof(motion), &motion, sizeof(motion));
+        std::memcpy(bytes + offsets[Normal] + y * pitches[Normal] + x * sizeof(packed_normal), &packed_normal, sizeof(packed_normal));
+        std::memcpy(bytes + offsets[Depth] + y * pitches[Depth] + x * sizeof(depth), &depth, sizeof(depth));
+        std::memcpy(bytes + offsets[Raw] + y * pitches[Raw] + x * sizeof(raw), &raw, sizeof(raw));
+      }
+    }
+    upload->unmap();
+    return true;
+  }
+
+  void Upload(RenderCommandList& list) const {
+    for (size_t i = 0; i < offsets.size(); ++i) {
+      const auto dst = RenderTextureCopyLocation::Subresource(images[i].texture.get());
+      const auto src = RenderTextureCopyLocation::PlacedFootprint(
+          upload.get(), formats[i], width, height, 1, pitches[i] / RenderFormatSize(formats[i]), offsets[i]);
+      list.barriers(RenderBarrierStage::COPY, RenderTextureBarrier(images[i].texture.get(), RenderTextureLayout::COPY_DEST));
+      list.copyTextureRegion(dst, src);
+    }
+  }
+
+  NrdDiffusePlanes Planes() const {
+    return {images[Motion].Plane(), images[Normal].Plane(), images[Depth].Plane(),
+            images[Raw].Plane(), images[Output].Plane()};
+  }
+
+  void Consume(RenderCommandList& list, const Consumer& consumer, NrdPlane source) {
+    const auto destination = images[Consumed].Plane();
+    const RenderTextureBarrier barriers[] = {
+        {source.texture, RenderTextureLayout::SHADER_READ}, {destination.texture, RenderTextureLayout::GENERAL}};
+    list.barriers(RenderBarrierStage::COMPUTE, barriers, 2);
+    consumer_set->setTexture(consumer.source, source.texture, RenderTextureLayout::SHADER_READ, source.view);
+    consumer_set->setTexture(consumer.destination, destination.texture, RenderTextureLayout::GENERAL, destination.view);
+    list.setComputePipelineLayout(consumer.layout.get());
+    list.setComputeDescriptorSet(consumer_set.get(), 0);
+    list.setPipeline(consumer.pipeline.get());
+    list.dispatch((width + 7) / 8, (height + 7) / 8, 1);
+
+    CopyBack(list, Consumed, *readback);
+  }
+
+  void CopyBack(RenderCommandList& list, Plane plane, RenderBuffer& buffer, uint32_t offset = 0) const {
+    auto* texture = images[plane].texture.get();
+    list.barriers(RenderBarrierStage::COPY, RenderBufferBarrier(&buffer, RenderBufferAccess::WRITE),
+                  RenderTextureBarrier(texture, RenderTextureLayout::COPY_SOURCE));
+    list.copyTextureRegion(RenderTextureCopyLocation::PlacedFootprint(
+                               &buffer, kFormat, width, height, 1, uint32_t(pitches[plane] / sizeof(Pixel)), offset),
+                           RenderTextureCopyLocation::Subresource(texture));
+  }
+
+  bool Read(std::vector<Pixel>& pixels, RenderBuffer& buffer, uint32_t offset = 0) const {
+    const auto* bytes = static_cast<const std::byte*>(buffer.map());
+    if (!bytes) return false;
+    pixels.resize(size_t(width) * height);
+    for (uint32_t y = 0; y < height; ++y) {
+      std::memcpy(pixels.data() + y * width, bytes + offset + y * pitches[Consumed], width * sizeof(Pixel));
+    }
+    buffer.unmap();
+    return true;
+  }
+};
+
+// Test-only GPU gate. It keeps the first submitted list and its successor
+// outstanding until the CPU has checked both fences and the retired owners.
+struct SubmissionGate {
+  VkDevice vk_device = VK_NULL_HANDLE;
+  VkSemaphore semaphore = VK_NULL_HANDLE;
+  VulkanQueue* vk_queue = nullptr;
+  std::unique_ptr<RenderCommandFence> d3d_gate;
+  bool open = false;
+
+  ~SubmissionGate() {
+    Release();
+    if (semaphore) {
+      std::scoped_lock lock(*vk_queue->mutex);
+      vkQueueWaitIdle(vk_queue->vk);
+      vkDestroySemaphore(vk_device, semaphore, nullptr);
+    }
+  }
+
+  bool Init(RenderDevice& device, RenderCommandQueue& queue, RenderShaderFormat format) {
+#if defined(_WIN32)
+    if (format == RenderShaderFormat::DXIL) {
+      d3d_gate = device.createCommandFence();
+      auto* native = d3d_gate ? static_cast<D3D12CommandFence&>(*d3d_gate).d3d : nullptr;
+      return native && SUCCEEDED(static_cast<D3D12CommandQueue&>(queue).d3d->Wait(native, 1));
+    }
+#endif
+    vk_device = static_cast<VulkanDevice&>(device).vk;
+    vk_queue = static_cast<VulkanCommandQueue&>(queue).queue;
+    VkSemaphoreTypeCreateInfo type{};
+    type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+    type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    info.pNext = &type;
+    if (vkCreateSemaphore(vk_device, &info, nullptr, &semaphore) != VK_SUCCESS) return false;
+    constexpr uint64_t value = 1;
+    VkTimelineSemaphoreSubmitInfo timeline{};
+    timeline.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+    timeline.waitSemaphoreValueCount = 1;
+    timeline.pWaitSemaphoreValues = &value;
+    constexpr VkPipelineStageFlags stages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.pNext = &timeline;
+    submit.waitSemaphoreCount = 1;
+    submit.pWaitSemaphores = &semaphore;
+    submit.pWaitDstStageMask = &stages;
+    std::scoped_lock lock(*vk_queue->mutex);
+    return vkQueueSubmit(vk_queue->vk, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS;
+  }
+
+  bool Release() {
+    if (open) return true;
+    open = true;
+#if defined(_WIN32)
+    if (d3d_gate) {
+      auto* native = static_cast<D3D12CommandFence&>(*d3d_gate).d3d;
+      return native && SUCCEEDED(native->Signal(1));
+    }
+#endif
+    if (!semaphore) return true;
+    VkSemaphoreSignalInfo signal{};
+    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+    signal.semaphore = semaphore;
+    signal.value = 1;
+    return vkSignalSemaphore(vk_device, &signal) == VK_SUCCESS;
+  }
+
+  bool Pending(const RenderCommandFence& fence) const {
+#if defined(_WIN32)
+    if (d3d_gate) {
+      const auto& native = static_cast<const D3D12CommandFence&>(fence);
+      return native.fenceValue > 0 && native.d3d->GetCompletedValue() < native.fenceValue;
+    }
+#endif
+    return vkGetFenceStatus(vk_device, static_cast<const VulkanCommandFence&>(fence).vk) == VK_NOT_READY;
+  }
+};
+
+struct FilterSlot {
+  RenderCommandQueue& queue;
+  std::unique_ptr<RenderCommandList> list;
+  std::unique_ptr<RenderCommandFence> fence;
+  std::shared_ptr<FilterImages> images;
+  std::weak_ptr<FilterImages> external;
+  std::unique_ptr<NrdDispatch::Frame> recorded;
+  uint32_t index = 0;
+  bool pending = false;
+
+  explicit FilterSlot(RenderCommandQueue& q) : queue(q) {}
+  ~FilterSlot() {
+    if (pending) queue.waitForCommandFence(fence.get());
+  }
+
+  bool Init(RenderDevice& device, const Consumer& consumer, NrdAllocationProbe probe, uint16_t w, uint16_t h) {
+    list = queue.createCommandList();
+    fence = device.createCommandFence();
+    images = std::make_shared<FilterImages>(w, h);
+    external = images;
+    return list && fence && images->Init(device, consumer, probe);
+  }
+
+  bool Submit(NrdDispatch& dispatch, const Consumer& consumer, uint32_t frame, bool reset, float dark = kDark) {
+    if (pending || !images || !images->Fill(frame, {}, dark)) return false;
+    index = frame;
+    list->begin();
+    images->Upload(*list);
+    auto common = CommonSettings(images->width, images->height);
+    common.frameIndex = frame;
+    common.accumulationMode = reset ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
+    const auto planes = images->Planes();
+    recorded = dispatch.RecordDiffuse(*list, common, planes, {images, true});
+    if (!recorded || recorded->output().texture != planes.output.texture) {
+      list->end();
+      return Fail("filter output publication");
+    }
+    // This pass rebinds the caller's layout, set and pipeline after NRD.
+    images->Consume(*list, consumer, recorded->output());
+    list->end();
+    queue.executeCommandLists(list.get(), fence.get());
+    recorded->MarkSubmitted();
+    pending = true;
+    return true;
+  }
+
+  bool Complete(std::vector<Pixel>& pixels, std::string_view label, bool verbose = false) {
+    if (!pending) return false;
+    queue.waitForCommandFence(fence.get());
+    pending = false;
+    auto retained = external.lock();
+    if (!retained || !retained->Read(pixels, *retained->readback)) return Fail("filter readback");
+    if (recorded) {
+      auto timing = recorded->ReadTiming();
+      if (!timing) return Fail("filter timestamps");
+      std::cout << label << " frame=" << index << " dispatches=" << recorded->dispatch_count()
+                << " storage-to-storage=" << recorded->same_layout_writes()
+                << " dispatch_ns=" << timing->total_nanoseconds << '\n';
+      if (verbose) {
+        for (const auto& pass : timing->passes) {
+          std::cout << "  " << pass.name << " ns=" << pass.nanoseconds << '\n';
+        }
+      }
+    }
+    recorded.reset();
+    return true;
+  }
+};
+
+void PrintBytes(std::string_view name, const NrdAllocationBytes& bytes) {
+  std::cout << ' ' << name << '=' << bytes.logical << '/' << bytes.allocated.value_or(0);
+}
+
+bool LogBytes(std::string_view label, const FilterSlot& slot) {
+  const auto images = slot.external.lock();
+  if (!images || !slot.recorded) return false;
+  const auto pools = slot.recorded->pool_bytes();
+  const auto uploads = slot.recorded->constant_upload_bytes();
+  std::cout << label << " bytes logical/allocated";
+  PrintBytes("permanent", pools.permanent);
+  PrintBytes("transient", pools.transient);
+  PrintBytes("constant-upload", uploads);
+  PrintBytes("guides-and-raw", images->guides);
+  PrintBytes("output-and-consumer", images->outputs);
+  PrintBytes("staging-and-readback", images->staging);
+  std::cout << '\n';
+  return pools.permanent.allocated.value_or(0) && pools.transient.allocated.value_or(0) && uploads.allocated.value_or(0);
+}
+
+uint64_t AllocatedBytes(const FilterSlot& slot) {
+  const auto images = slot.external.lock();
+  const auto pools = slot.recorded->pool_bytes();
+  return pools.permanent.allocated.value_or(0) + pools.transient.allocated.value_or(0) +
+         slot.recorded->constant_upload_bytes().allocated.value_or(0) + *images->guides.allocated +
+         *images->outputs.allocated + *images->staging.allocated;
+}
+
+bool Compare(std::string_view label, const std::vector<Pixel>& actual, const std::vector<Pixel>& expected,
+             float tolerance) {
+  if (actual.size() != expected.size()) return Fail("compare extent");
+  float max_error = 0;
+  size_t mismatches = 0;
+  for (size_t i = 0; i < actual.size(); ++i) {
+    bool match = true;
+    for (size_t channel = 0; channel < actual[i].size(); ++channel) {
+      const float error = std::abs(actual[i][channel] - expected[i][channel]);
+      match &= std::isfinite(error) && error <= tolerance;
+      if (std::isfinite(error)) max_error = std::max(max_error, error);
+    }
+    mismatches += !match;
+  }
+  std::cout << label << " pixels=" << actual.size() << " max_abs_error=" << max_error
+            << " tolerance=" << tolerance << " mismatches=" << mismatches << '\n';
+  return mismatches == 0;
+}
+
+std::vector<Pixel> RawPixels(uint32_t width, uint32_t height, uint32_t frame) {
+  std::vector<Pixel> result(size_t(width) * height);
+  for (uint32_t y = 0; y < height; ++y) {
+    for (uint32_t x = 0; x < width; ++x) result[y * width + x] = NoisySignal(width, x, y, frame);
+  }
+  return result;
+}
+
+struct PreparationCounts {
+  uint32_t allocations = 0;
+  uint32_t descriptors = 0;
+  bool operator==(const PreparationCounts&) const = default;
+};
+
+PreparationCounts CountPreparations(RenderDevice& device, RenderShaderFormat format) {
+#if defined(_WIN32)
+  if (format == RenderShaderFormat::DXIL) {
+    auto& native = static_cast<D3D12Device&>(device);
+    D3D12MA::TotalStatistics stats{};
+    native.allocator->CalculateStatistics(&stats);
+    return {stats.Total.Stats.AllocationCount,
+            native.viewHeapAllocator->heapSize - native.viewHeapAllocator->freeSize +
+                native.samplerHeapAllocator->heapSize - native.samplerHeapAllocator->freeSize};
+  }
+#endif
+  VmaTotalStatistics stats{};
+  vmaCalculateStatistics(static_cast<VulkanDevice&>(device).allocator, &stats);
+  return {stats.total.statistics.allocationCount, VulkanValidation::current->descriptor_pools};
+}
+
+struct FailPass {
+  RenderDevice& device;
+  RenderShaderFormat format;
+  PreparationCounts during;
+
+  static bool Allow(void* context, uint32_t pass_index) {
+    // NRD 4.18.1 schedules its clears of output and motion before this pass.
+    if (pass_index != 12) return true;
+    auto& self = *static_cast<FailPass*>(context);
+    self.during = CountPreparations(self.device, self.format);
+    std::cout << "injected failure inside PreparePass at pass " << pass_index + 1 << '\n';
+    return false;
+  }
+};
+
+bool CheckFailures(RenderDevice& device, RenderShaderFormat format, FilterSlot& slot, NrdDispatch& dispatch,
+                   const Consumer& consumer) {
+  constexpr Pixel motion_sentinel{0.0625f, -0.125f, 0.25f, 1.0f};
+  constexpr Pixel output_sentinel{0.125f, 0.25f, 0.375f, 0.5f};
+  auto& images = *slot.images;
+  const uint32_t pitch = images.pitches[FilterImages::Output];
+  const uint32_t slice = Align(pitch * images.height, 512);
+  auto upload = device.createBuffer(RenderBufferDesc::UploadBuffer(slice));
+  auto readback = device.createBuffer(RenderBufferDesc::ReadbackBuffer(2ull * slice));
+  auto* bytes = upload ? static_cast<std::byte*>(upload->map()) : nullptr;
+  if (!bytes || !readback) return Fail("allocate failure sentinel buffers");
+  for (uint32_t y = 0; y < images.height; ++y) {
+    for (uint32_t x = 0; x < images.width; ++x) {
+      std::memcpy(bytes + y * pitch + x * sizeof(Pixel), &output_sentinel, sizeof(Pixel));
+    }
+  }
+  upload->unmap();
+  const auto expected_raw = RawPixels(images.width, images.height, kFilterFrames);
+  const std::vector<Pixel> expected_output(expected_raw.size(), output_sentinel);
+  const std::vector<Pixel> expected_motion(expected_raw.size(), motion_sentinel);
+  std::vector<Pixel> pixels;
+  const char* labels[] = {"missing guide", "middle-pass preparation failure", "continue after failed reset"};
+  for (uint32_t attempt = 0; attempt < std::size(labels); ++attempt) {
+    if (!images.Fill(kFilterFrames, motion_sentinel)) return Fail("fill failure sentinels");
+    const auto before = CountPreparations(device, format);
+    FailPass injection{device, format};
+    NrdRecordOptions options{slot.images, true};
+    auto planes = images.Planes();
+    auto common = CommonSettings(images.width, images.height);
+    common.frameIndex = kFilterFrames;
+    common.accumulationMode = nrd::AccumulationMode::CONTINUE;
+    if (attempt == 0) planes.normal_roughness = {};
+    if (attempt == 1) {
+      common.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+      options.test_finish_pass = FailPass::Allow;
+      options.test_context = &injection;
+    }
+
+    auto& list = *slot.list;
+    list.begin();
+    images.Upload(list);
+    list.barriers(RenderBarrierStage::COPY, RenderTextureBarrier(planes.output.texture, RenderTextureLayout::COPY_DEST));
+    list.copyTextureRegion(RenderTextureCopyLocation::Subresource(planes.output.texture),
+                           RenderTextureCopyLocation::PlacedFootprint(
+                               upload.get(), kFormat, images.width, images.height, 1, pitch / sizeof(Pixel), 0));
+    const auto record = dispatch.RecordDiffuse(list, common, planes, options);
+    const auto after = CountPreparations(device, format);
+    const bool released = after == before &&
+        (attempt != 1 || (injection.during.allocations > before.allocations &&
+                          injection.during.descriptors > before.descriptors));
+    if (attempt == 1) {
+      std::cout << "preparation allocations " << before.allocations << " -> " << injection.during.allocations
+                << " -> " << after.allocations << ", descriptor "
+                << (format == RenderShaderFormat::DXIL ? "slots " : "pools ")
+                << before.descriptors << " -> " << injection.during.descriptors << " -> " << after.descriptors << '\n';
+    }
+    if (record || !released) {
+      list.end();
+      return Fail("failed frame published output or retained prepared resources");
+    }
+
+    images.CopyBack(list, FilterImages::Output, *readback);
+    images.CopyBack(list, FilterImages::Motion, *readback, slice);
+    images.Consume(list, consumer, planes.radiance_hit_distance);
+    list.end();
+    slot.queue.executeCommandLists(slot.list.get(), slot.fence.get());
+    slot.queue.waitForCommandFence(slot.fence.get());
+    const std::string label = labels[attempt];
+    std::cout << label << " returned no output\n";
+    if (!images.Read(pixels, *readback) || !Compare(label + " output sentinel", pixels, expected_output, 0.0f) ||
+        !images.Read(pixels, *readback, slice) || !Compare(label + " motion sentinel", pixels, expected_motion, 0.0f) ||
+        !images.Read(pixels, *images.readback) || !Compare(label + " input consumer", pixels, expected_raw, 0.0f)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+struct FilterScore {
+  std::array<double, 2> input_error{};
+  std::array<double, 2> output_error{};
+  std::array<double, 2> output_sum{};
+  uint64_t scored_per_patch = 0;
+
+  bool Add(std::vector<Pixel>& pixels, uint32_t frame) {
+    if (!std::ranges::all_of(pixels, [](const Pixel& pixel) {
+          return std::ranges::all_of(pixel, [](float value) { return std::isfinite(value); });
+        })) return Fail("nonfinite filter output");
+    if (frame < kScoreStart) return true;
+    for (uint32_t patch = 0; patch < 2; ++patch) {
+      const uint32_t left = patch == 0 ? 12 : 76;
+      const float expected = patch == 0 ? kDark : kBright;
+      for (uint32_t y = 12; y < 84; ++y) {
+        for (uint32_t x = left; x < left + 40; ++x) {
+          const auto raw = LinearSignal(NoisySignal(kFilterWidth, x, y, frame));
+          const auto filtered = LinearSignal(pixels[y * kFilterWidth + x]);
+          for (size_t c = 0; c < 3; ++c) {
+            input_error[patch] += std::abs(raw[c] - expected);
+            output_error[patch] += std::abs(filtered[c] - expected);
+            output_sum[patch] += filtered[c];
+          }
+        }
+      }
+    }
+    scored_per_patch += 72 * 40;
+    if (frame + 1 != kFilterFrames) return true;
+    auto raw = RawPixels(kFilterWidth, kFilterHeight, frame);
+    std::ranges::transform(raw, raw.begin(), LinearSignal);
+    std::ranges::transform(pixels, pixels.begin(), LinearSignal);
+    return WriteImage("filter-raw.ppm", raw.data(), kFilterWidth, kFilterHeight) &&
+           WriteImage("filter-denoised.ppm", pixels.data(), kFilterWidth, kFilterHeight);
+  }
+
+  bool Passed() const {
+    if (scored_per_patch != (kFilterFrames - kScoreStart) * 72 * 40) return false;
+    const double samples = 3.0 * scored_per_patch;
+    const double step = (output_sum[1] - output_sum[0]) / samples;
+    std::cout << "ROI x=[12,52),[76,116) y=[12,84) frames=[24,32) pixels-per-patch=" << scored_per_patch
+              << " input MAE=" << input_error[0] / samples << '/' << input_error[1] / samples
+              << " output MAE=" << output_error[0] / samples << '/' << output_error[1] / samples
+              << " retained step=" << step / (kBright - kDark) << " minimum=" << kMinimumStep << '\n';
+    return output_error[0] < input_error[0] && output_error[1] < input_error[1] &&
+           step >= kMinimumStep * (kBright - kDark);
+  }
+};
+
+std::unique_ptr<NrdDispatch> MakeFilter(RenderDevice& device, RenderShaderFormat format, uint16_t w, uint16_t h,
+                                        NrdAllocationProbe probe, std::shared_ptr<const void> module = {},
+                                        bool dump = false) {
+  return NrdDispatch::CreateDiffuse(device, format, kNrd, std::move(module), w, h, {}, probe, &std::cout,
+                                    dump ? SaveShader : nullptr);
+}
+
+bool FreshFrame(RenderDevice& device, RenderCommandQueue& queue, const Consumer& consumer,
+                RenderShaderFormat format, uint16_t w, uint16_t h, uint32_t frame, std::vector<Pixel>& result,
+                std::vector<Pixel>* continued = nullptr) {
+  const auto probe = AllocationProbe(format);
+  auto dispatch = MakeFilter(device, format, w, h, probe);
+  FilterSlot slot(queue);
+  return dispatch && slot.Init(device, consumer, probe, w, h) &&
+         slot.Submit(*dispatch, consumer, frame, true) && slot.Complete(result, "fresh instance", true) &&
+         (!continued || (slot.Submit(*dispatch, consumer, frame + 1, false) &&
+                         slot.Complete(*continued, "fresh instance continued", true)));
+}
+
+bool CheckDiscardedFrames(RenderDevice& device, RenderCommandQueue& queue, const Consumer& consumer,
+                           RenderShaderFormat format, NrdAllocationProbe probe) {
+  for (const bool drop_reset : {true, false}) {
+    auto dispatch = MakeFilter(device, format, kFilterWidth, kFilterHeight, probe);
+    FilterSlot slot(queue);
+    if (!dispatch || !slot.Init(device, consumer, probe, kFilterWidth, kFilterHeight)) {
+      return Fail("allocate discarded-frame fixture");
+    }
+    if (!drop_reset) {
+      std::vector<Pixel> submitted;
+      if (!slot.Submit(*dispatch, consumer, 0, true) || !slot.Complete(submitted, "before dropped CONTINUE")) {
+        return false;
+      }
+    }
+
+    auto dropped_list = queue.createCommandList();
+    if (!dropped_list) return Fail("allocate discarded list");
+    auto common = CommonSettings(kFilterWidth, kFilterHeight);
+    common.frameIndex = drop_reset ? 0 : 1;
+    common.accumulationMode = drop_reset ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
+    dropped_list->begin();
+    auto dropped = dispatch->RecordDiffuse(*dropped_list, common, slot.images->Planes(), {slot.images});
+    dropped_list->end();
+    if (!dropped || !dropped->output().texture) return Fail("record frame to discard");
+
+    ++common.frameIndex;
+    common.accumulationMode = nrd::AccumulationMode::CONTINUE;
+    slot.list->begin();
+    const auto before_drop = dispatch->RecordDiffuse(*slot.list, common, slot.images->Planes());
+    slot.list->end();
+    if (before_drop) return Fail("CONTINUE accepted while the prior frame awaits submission");
+    dropped_list.reset();
+    dropped.reset();
+
+    slot.list->begin();
+    const auto after_drop = dispatch->RecordDiffuse(*slot.list, common, slot.images->Planes());
+    common.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+    const auto reset_after_drop = dispatch->RecordDiffuse(*slot.list, common, slot.images->Planes());
+    slot.list->end();
+    if (after_drop || reset_after_drop) return Fail("recording accepted after a discarded frame");
+    std::cout << "dropped " << (drop_reset ? "CLEAR_AND_RESTART" : "CONTINUE")
+              << " refused next CONTINUE and same-instance reset\n";
+  }
+  return true;
+}
+
+struct HistoryReading {
+  double dark_luma = 0;
+  double bright_history = 0;
+};
+
+HistoryReading ReadHistory(const std::vector<Pixel>& pixels) {
+  HistoryReading result;
+  constexpr double scale = 1.0 / (72 * 40);
+  for (uint32_t y = 12; y < 84; ++y) {
+    for (uint32_t x = 12; x < 52; ++x) {
+      const auto& dark = pixels[y * kFilterWidth + x];
+      const auto& bright = pixels[y * kFilterWidth + x + 64];
+      result.dark_luma += dark[0] * scale;
+      result.bright_history += bright[3] * scale;
+    }
+  }
+  return result;
+}
+
+bool CheckHistoryResponse(RenderDevice& device, RenderCommandQueue& queue, const Consumer& consumer,
+                          RenderShaderFormat format, NrdAllocationProbe probe) {
+  // Report history length in the alpha channel for this probe only.
+  nrd::ReblurSettings settings;
+  settings.returnHistoryLengthInsteadOfOcclusion = true;
+  auto dispatch = NrdDispatch::CreateDiffuse(device, format, kNrd, {}, kFilterWidth, kFilterHeight,
+                                             settings, probe, &std::cout);
+  FilterSlot slot(queue);
+  if (!dispatch || !slot.Init(device, consumer, probe, kFilterWidth, kFilterHeight)) {
+    return Fail("allocate history-response fixture");
+  }
+  constexpr uint32_t change_frame = 12;
+  // Leave more than two 30-frame history windows after the lighting change.
+  constexpr uint32_t history_frames = 80;
+  constexpr float changed_dark = 0.45f;
+  constexpr double luma_tolerance = 0.02;
+  constexpr double minimum_history_gain = 2.0;
+  HistoryReading initial, before_change, converged;
+  std::vector<Pixel> pixels;
+  for (uint32_t frame = 0; frame < history_frames; ++frame) {
+    const float dark = frame < change_frame ? kDark : changed_dark;
+    if (!slot.Submit(*dispatch, consumer, frame, frame == 0, dark) ||
+        !slot.Complete(pixels, "history response")) return false;
+    if (frame == 0) initial = ReadHistory(pixels);
+    if (frame + 1 == change_frame) before_change = ReadHistory(pixels);
+    if (frame + 1 == history_frames) converged = ReadHistory(pixels);
+  }
+  if (!slot.Submit(*dispatch, consumer, history_frames, true, changed_dark) ||
+      !slot.Complete(pixels, "history response reset")) return false;
+  const auto reset = ReadHistory(pixels);
+  std::cout << "history response dark input " << kDark << " -> " << changed_dark << " at frame " << change_frame
+            << ", measured before=" << before_change.dark_luma << " converged=" << converged.dark_luma
+            << " at frame " << history_frames - 1 << " tolerance=" << luma_tolerance << '\n';
+  std::cout << "bright patch history length in frames: initial=" << initial.bright_history
+            << " before-change=" << before_change.bright_history << " late=" << converged.bright_history
+            << " after-clear=" << reset.bright_history << " minimum gain=" << minimum_history_gain << '\n';
+  return (std::abs(before_change.dark_luma - kDark) < luma_tolerance &&
+          std::abs(converged.dark_luma - changed_dark) < luma_tolerance &&
+          before_change.bright_history > initial.bright_history + minimum_history_gain &&
+          converged.bright_history > reset.bright_history + minimum_history_gain &&
+          std::abs(initial.bright_history - reset.bright_history) < 0.5) ||
+         Fail("filter history response and clear");
+}
+
+bool RunFilter(RenderDevice& device, RenderShaderFormat format, std::vector<Pixel>& resized_result) {
+  shader_extension = format == RenderShaderFormat::DXIL ? "dxil" : "spv";
+  const auto probe = AllocationProbe(format);
+  auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
+  Consumer consumer;
+  if (!queue || !consumer.Init(device, format)) return Fail("filter queue and following consumer");
+  if (!CheckDiscardedFrames(device, *queue, consumer, format, probe)) return false;
+
+  // The linked fixture uses a counted lease to observe the lifetime an owning
+  // module resolver would have. The import itself stays loaded by the process.
+  auto module = std::make_shared<int>(0);
+  const std::weak_ptr<int> old_module = module;
+  auto dispatch = MakeFilter(device, format, kFilterWidth, kFilterHeight, probe, module, true);
+  module.reset();
+  FilterSlot first(*queue), second(*queue);
+  if (!dispatch || !first.Init(device, consumer, probe, kFilterWidth, kFilterHeight) ||
+      !second.Init(device, consumer, probe, kFilterWidth, kFilterHeight)) return Fail("filter slots");
+  std::cout << "REBLUR_DIFFUSE frames=" << kFilterFrames << " seed=" << kSeed
+            << " dimensions=" << kFilterWidth << 'x' << kFilterHeight << " depth=6/16 radiance=" << kDark
+            << '/' << kBright << " noise amplitude=" << kNoise << " paired signed samples"
+            << " roughness=1 normal=(0,0,-1) normalized-hit-distance=0.5\n";
+  std::cout << "timestamps cover NRD pass barriers and dispatch. Fixture upload, consumer and readback are outside the interval.\n";
+  std::cout << "timestamps on the fixture adapter are quantized in roughly 1024 ns steps\n";
+  FilterScore score;
+  std::vector<Pixel> pixels;
+  std::array<std::vector<Pixel>, 2> gated;
+  auto harvest = [&](FilterSlot& slot) {
+    if (!slot.Complete(pixels, "filter", slot.index == 0 || slot.index == kFilterFrames - 1)) return false;
+    if (slot.index < gated.size()) gated[slot.index] = pixels;
+    return score.Add(pixels, slot.index);
+  };
+  {
+    SubmissionGate gate;
+    if (!gate.Init(device, *queue, format) ||
+        !first.Submit(*dispatch, consumer, 0, true) ||
+        !second.Submit(*dispatch, consumer, 1, false) ||
+        !gate.Pending(*first.fence) || !gate.Pending(*second.fence)) return Fail("two outstanding filter submissions");
+    std::cout << "two outstanding filter submissions with distinct slots and unsignaled GPU fences\n";
+    if (!first.recorded->same_layout_writes() || !LogBytes("first reset frame", first) ||
+        !gate.Release() || !harvest(first)) return Fail("first filter submission");
+    for (uint32_t frame = 2; frame < kFilterFrames; ++frame) {
+      auto& slot = frame % 2 ? second : first;
+      if ((slot.pending && !harvest(slot)) || !slot.Submit(*dispatch, consumer, frame, false)) {
+        return Fail("in-flight filter sequence");
+      }
+    }
+    if (!harvest(first) || !harvest(second) || !score.Passed()) return Fail("filter score");
+  }
+
+  std::vector<Pixel> fresh, fresh_next;
+  if (!FreshFrame(device, *queue, consumer, format, kFilterWidth, kFilterHeight, 0, fresh, &fresh_next) ||
+      !Compare("outstanding first frame versus serialized", gated[0], fresh, 1e-6f) ||
+      !Compare("outstanding second frame versus serialized", gated[1], fresh_next, 1e-6f)) return false;
+
+  if (!CheckFailures(device, format, first, *dispatch, consumer)) return false;
+
+  std::vector<Pixel> reset_result;
+  if (!first.Submit(*dispatch, consumer, kFilterFrames, true) || !first.Complete(reset_result, "retry reset", true) ||
+      !FreshFrame(device, *queue, consumer, format, kFilterWidth, kFilterHeight, kFilterFrames, fresh, &fresh_next) ||
+      !Compare("retry CLEAR_AND_RESTART versus fresh", reset_result, fresh, 1e-6f)) return false;
+
+  second.images.reset();
+  FilterSlot resized(*queue);
+  {
+    SubmissionGate gate;
+    if (!gate.Init(device, *queue, format) ||
+        !first.Submit(*dispatch, consumer, kFilterFrames + 1, false) ||
+        !gate.Pending(*first.fence)) return Fail("gate old frame for resize");
+    auto replacement = MakeFilter(device, format, kResizedWidth, kResizedHeight, probe);
+    if (!replacement || !resized.Init(device, consumer, probe, kResizedWidth, kResizedHeight) ||
+        !resized.Submit(*replacement, consumer, 0, true)) return Fail("resized filter submission");
+    dispatch.reset();
+    first.images.reset();
+    replacement.reset();
+    resized.images.reset();
+    if (old_module.expired() || first.external.expired() || resized.external.expired() ||
+        !gate.Pending(*first.fence) || !gate.Pending(*resized.fence)) return Fail("resize retired too early");
+    if (!LogBytes("resize old in flight", first) || !LogBytes("resize new in flight", resized)) return false;
+    std::cout << "resize " << kFilterWidth << 'x' << kFilterHeight << " -> " << kResizedWidth << 'x' << kResizedHeight
+              << " overlap allocated=" << AllocatedBytes(first) + AllocatedBytes(resized)
+              << " both plane owners and the old module lease remain live with both fences unsignaled\n";
+    if (!gate.Release() || !first.Complete(pixels, "old after resize", true) ||
+        !Compare("outstanding old frame across resize versus serialized", pixels, fresh_next, 1e-6f) ||
+        !old_module.expired() ||
+        !first.external.expired() || !resized.Complete(resized_result, "resize reset", true) ||
+        !resized.external.expired()) return Fail("retire resize frames at their fences");
+    std::cout << "old plane owner and module lease expired after old fence. New plane owner expired after new fence.\n";
+  }
+  return CheckHistoryResponse(device, *queue, consumer, format, probe);
+}
+
+bool CheckRecreatedFilter(RenderDevice& device, RenderShaderFormat format, const std::vector<Pixel>& resized) {
+  auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
+  Consumer consumer;
+  std::vector<Pixel> fresh;
+  return queue && consumer.Init(device, format) &&
+         FreshFrame(device, *queue, consumer, format, kResizedWidth, kResizedHeight, 0, fresh) &&
+         Compare("resize versus fresh instance on recreated device", resized, fresh, 1e-6f);
+}
+
+bool RunVulkan(const char* adapter, bool filter) {
   VulkanValidation validation;
+  validation.need_timeline = filter;
   auto render_interface = validation.Open();
   if (!render_interface) return Fail("open Vulkan with validation");
-  auto device = render_interface->createDevice(adapter);
-  if (device) std::cout << "adapter=" << device->getDescription().name << '\n';
-  const bool format_ok = device && CheckVulkanFormat(*device, validation.device_features);
-  const bool passed = format_ok && RunReference(*device, RenderShaderFormat::SPIRV);
-  device.reset();
+  constexpr auto format = RenderShaderFormat::SPIRV;
+  std::vector<Pixel> resized;
+  bool passed = true;
+  for (int cycle = 0; cycle < (filter ? 2 : 1) && passed; ++cycle) {
+    auto device = render_interface->createDevice(adapter);
+    if (device) std::cout << "adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
+    const bool format_ok = device && CheckVulkanFormat(*device, validation.device_features) &&
+                           (!filter || CheckFilterFormats(*device, format));
+    if (!format_ok) passed = Fail("Vulkan device or format support");
+    else if (!filter) passed = RunReference(*device, format);
+    else if (cycle == 0) passed = RunFilter(*device, format, resized);
+    else passed = CheckRecreatedFilter(*device, format, resized);
+    std::cout << "Vulkan device teardown begin cycle=" << cycle << '\n';
+    device.reset();
+    std::cout << "Vulkan device teardown end cycle=" << cycle << '\n';
+  }
   validation.Close(*render_interface);
   render_interface.reset();
   std::cout << "Vulkan validation warnings/errors=" << validation.messages.load() << '\n';
-  if (!format_ok) return Fail("Vulkan device or RGBA32_FLOAT support");
   return passed && validation.messages == 0;
 }
 
 #if defined(_WIN32)
-bool RunD3D12(const char* adapter) {
-  if (!EnableD3D12Validation()) return false;
+bool RunD3D12(const char* adapter, bool filter, bool gpu_based) {
+  if (!EnableD3D12Validation(gpu_based)) return false;
   auto render_interface = CreateD3D12Interface();
-  auto device = render_interface ? render_interface->createDevice(adapter) : nullptr;
-  if (!device) return Fail("open D3D12 device");
-  auto* native = static_cast<D3D12Device&>(*device).d3d;
-  ID3D12InfoQueue* info = nullptr;
-  if (FAILED(native->QueryInterface(IID_PPV_ARGS(&info)))) return Fail("D3D12 debug message queue unavailable");
-  std::cout << "D3D12 debug layer active; adapter=" << device->getDescription().name << '\n';
-  const bool format_ok = CheckD3D12Format(*device);
-  const bool passed = format_ok && RunReference(*device, RenderShaderFormat::DXIL);
-  device.reset();
-  const bool valid = CheckD3D12Messages(*info);
-  info->Release();
-  if (!format_ok) return Fail("D3D12 RGBA32_FLOAT support");
-  return passed && valid;
+  constexpr auto format = RenderShaderFormat::DXIL;
+  std::vector<Pixel> resized;
+  bool passed = true;
+  for (int cycle = 0; cycle < (filter ? 2 : 1) && passed; ++cycle) {
+    auto device = render_interface ? render_interface->createDevice(adapter) : nullptr;
+    if (!device) return Fail("open D3D12 device");
+    auto* native = static_cast<D3D12Device&>(*device).d3d;
+    ID3D12InfoQueue* info = nullptr;
+    if (FAILED(native->QueryInterface(IID_PPV_ARGS(&info)))) return Fail("D3D12 debug message queue unavailable");
+    std::cout << "D3D12 debug layer active; adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
+    if (!CheckD3D12Format(*device) || (filter && !CheckFilterFormats(*device, format))) {
+      passed = Fail("D3D12 format support");
+    } else if (!filter) passed = RunReference(*device, format);
+    else if (cycle == 0) passed = RunFilter(*device, format, resized);
+    else passed = CheckRecreatedFilter(*device, format, resized);
+    std::cout << "D3D12 Plume device teardown begin cycle=" << cycle << '\n';
+    device.reset();
+    std::cout << "D3D12 Plume device teardown end cycle=" << cycle << '\n';
+    std::cout << "D3D12 validation count covers Plume teardown up to the final debug-device release\n";
+    passed = CheckD3D12Messages(*info) && passed;
+    std::cout << "D3D12 debug device release begin cycle=" << cycle << '\n';
+    info->Release();
+    std::cout << "D3D12 debug device release end cycle=" << cycle << '\n';
+  }
+  return passed;
 }
 #endif
 
@@ -365,14 +1311,24 @@ bool RunD3D12(const char* adapter) {
 
 int main(int argc, char** argv) {
   std::cout << std::unitbuf;
-  if ((argc == 3 || argc == 4) && std::string_view(argv[2]) == "reference") {
+  if (argc >= 3 && argc <= 5) {
     const std::string_view backend = argv[1];
-    const char* adapter = argc == 4 ? argv[3] : "";
-    if (backend == "vulkan") return RunVulkan(adapter) ? 0 : 1;
-#if defined(_WIN32)
-    if (backend == "d3d12") return RunD3D12(adapter) ? 0 : 1;
+    const std::string_view fixture = argv[2];
+    const bool filter = fixture == "filter";
+    const char* adapter = argc >= 4 ? argv[3] : "";
+    const bool gpu_based = argc == 5 && std::string_view(argv[4]) == "--gpu-validation";
+    if (filter || fixture == "reference") {
+#if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
+      if (backend == "vulkan" && argc < 5) return RunVulkan(adapter, filter) ? 0 : 1;
 #endif
+#if defined(LARECOMP_NRD_TEST_HAS_D3D12)
+      if (backend == "d3d12" && (argc < 5 || (filter && gpu_based))) {
+        return RunD3D12(adapter, filter, gpu_based) ? 0 : 1;
+      }
+#endif
+    }
   }
-  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} reference [adapter]\n";
+  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter} [adapter]\n"
+               "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;
 }
