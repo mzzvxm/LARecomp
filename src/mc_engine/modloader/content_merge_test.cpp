@@ -178,6 +178,34 @@ int main(int argc, char** argv) {
               "junk is reported");
     }
 
+    {
+        const Bytes stock = Text("tires { tir_car { a b } tir_bike { c } } rims { r1 } brakes { }");
+        const Bytes first = Text("tires { } rims { m1 } brakes { }");
+        const Bytes second =
+            Text("tires { tir_car { a z } tir_car_stretch { } } rims { r1 m2 M1 } brakes { k }");
+        Bytes tail = Text("tires\n{\n}\nrims\n{\n\tt1\n}\n");
+        const std::vector<Bytes> catalog{stock, first, tail};
+        std::string why;
+        size_t added = 0;
+        const bool ran = merge::AppendWheelEntries(catalog, second, tail, added, why);
+        const std::string out(tail.begin(), tail.end());
+        Check(ran && added == 4, "wheel list: brand z, tire, rim m2, brake k");
+        Check(out ==
+                  "tires\r\n{\r\n\ttir_car\r\n\t{\r\n\t\tz\r\n\t}\r\n\ttir_car_stretch\r\n"
+                  "\t{\r\n\t}\r\n}\r\nrims\r\n{\r\n\tt1\r\n\tm2\r\n}\r\nbrakes\r\n{\r\n"
+                  "\tk\r\n}\r\n",
+              "wheel list: new names at the end, in the game's section order");
+        const Bytes before = tail;
+        Check(merge::AppendWheelEntries(catalog, second, tail, added, why) && added == 0 &&
+                  tail == before,
+              "wheel list: nothing is added twice");
+        Bytes empty;
+        Check(merge::AppendWheelEntries({}, first, empty, added, why) && added == 1,
+              "wheel list: an empty tail");
+        Check(!merge::AppendWheelEntries({}, Text("rims { x"), empty, added, why) && !why.empty(),
+              "wheel list: an open block is reported");
+    }
+
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
           "kind samples");
