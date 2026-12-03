@@ -4595,7 +4595,12 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // In a DLSS Ray Reconstruction frame, the per-pixel pass can supply its raw signal and hit distance.
     // The renderer requests raw mode only when the per-pixel pass is wanted and RawModes().RtGi() is true.
     const bool raw_gi = gi_apply_->pixel_pass_wanted() && temporal_ && temporal_->RawModes().RtGi();
-    const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi, regen_modes.Bounce() ? regen_ask.jitter : nullptr, light_composite);
+    const bool capture_inputs = mc::cinematic::DenoiserInputCaptureActive();
+    float capture_jitter[2];
+    if (capture_inputs && temporal_) temporal_->FrameJitter(capture_jitter);
+    const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi,
+        regen_modes.Bounce() ? regen_ask.jitter : nullptr, light_composite,
+        capture_inputs && temporal_ ? capture_jitter : nullptr);
     order_.Note(frame_order::Step::kGiApply, gi_apply_ran);
   }
   bool vpl_ran = false;
