@@ -4968,79 +4968,6 @@ bool ReadArchiveText(const Rpf3Reader& archive, std::string_view path, std::stri
     return true;
 }
 
-// The names in the "rims" block of a wheel list. The block is flat; a name
-// followed by its own braces would be a group (the tires block has tir_car and
-// tir_bike), and is skipped rather than counted.
-std::vector<std::string> RimSection(std::string_view text) {
-    std::vector<std::string> tokens;
-    for (size_t at = 0; at < text.size();) {
-        const char c = text[at];
-        if (c == '{' || c == '}') {
-            tokens.emplace_back(1, c);
-            ++at;
-        } else if (std::isspace(static_cast<unsigned char>(c))) {
-            ++at;
-        } else {
-            size_t end = at;
-            while (end < text.size() && text[end] != '{' && text[end] != '}' &&
-                   !std::isspace(static_cast<unsigned char>(text[end]))) {
-                ++end;
-            }
-            tokens.emplace_back(text.substr(at, end - at));
-            at = end;
-        }
-    }
-
-    std::vector<std::string> rims;
-    int depth = 0;
-    bool inside = false;
-    for (size_t i = 0; i < tokens.size(); ++i) {
-        const std::string& token = tokens[i];
-        if (token == "{") {
-            ++depth;
-        } else if (token == "}") {
-            if (--depth == 0 && inside) break;
-        } else if (depth == 0) {
-            inside = token == "rims" && i + 1 < tokens.size() && tokens[i + 1] == "{";
-        } else if (inside && depth == 1 && !(i + 1 < tokens.size() && tokens[i + 1] == "{")) {
-            rims.push_back(token);
-        }
-    }
-    return rims;
-}
-
-// The rim catalog as the game will build it from this archive: each list from
-// the mod that ships it (the first one, as the raw-file pass keeps), otherwise
-// from the shipped archive.
-std::vector<std::string> RimCatalog(const Rpf3Reader& archive,
-                                    const std::vector<RawFile>& raw_files) {
-    std::vector<std::string> catalog;
-    for (int list = 0; list < 8; ++list) {
-        const std::string path = list == 0 ? std::string("tune/vehicle/wheel_models.list")
-                                           : std::format("tune/vehicle/wheel_models{:04d}.list",
-                                                         list);
-        std::string text;
-        bool found = false;
-        for (const RawFile& file : raw_files) {
-            if (file.archive_path.size() != path.size() ||
-                !std::equal(path.begin(), path.end(), file.archive_path.begin(),
-                            [](char a, char b) {
-                                return std::tolower(static_cast<unsigned char>(a)) ==
-                                       std::tolower(static_cast<unsigned char>(b));
-                            })) {
-                continue;
-            }
-            std::ifstream input(file.source, std::ios::binary);
-            text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-            found = true;
-            break;
-        }
-        if (!found && !ReadArchiveText(archive, path, text)) continue;
-        for (std::string& rim : RimSection(text)) catalog.push_back(std::move(rim));
-    }
-    return catalog;
-}
-
 namespace rim_shop = larecomp::rim_shop;
 
 // Writes the brands' art into the garage movie, where the shop draws it from.
@@ -5407,6 +5334,230 @@ void CombineWheelLists(const std::filesystem::path& source_archive,
         raw_files.push_back(RawFile{path_of(kLists - 1), combined, "wheel lists"});
 }
 
+// ---------------------------------------------------------------------------
+// The rim catalog's order across mod changes.
+//
+// A car keeps its rim as a position in the catalog (CarConfig+0x844, see
+// hooks/rim_index.cpp), and the game numbers the rims as it reads the eight
+// lists, each name once. A mod taking an earlier list, or losing a list name to
+// another, used to move every rim after it, and saved cars changed wheels. The
+// order of the first run with mods is kept in models/rim_order.txt; a rim new
+// to it goes last. When the order the game would read differs from the one
+// kept, the first list ships with every rim in the kept order and the other
+// lists with an empty rims block, their tires and brakes as they were.
+//
+// A rim no longer installed keeps its place, so the rims after it keep theirs
+// and it comes back to it when reinstalled. In the middle of the catalog the
+// place is filled with a copy of the game's own placeholder wheel under the
+// missing name; at the end the catalog stops before it, and a car that wore it
+// gets its own rim back. Deleting the file renumbers from the lists as they
+// are, as before.
+
+constexpr const char* kRimOrderFile = "rim_order.txt";
+constexpr const char* kStandInRim = "whl_am_placeholder";
+
+struct RimPlan {
+    std::vector<std::string> catalog;    // the catalog as the game will build it
+    std::vector<std::string> stand_ins;  // names in it with no wheel installed
+};
+
+std::string RimResourcePath(const std::string& rim) {
+    return "resources/rims/" + rim + "/body_lod_0.xrsc";
+}
+
+std::vector<std::string> ReadRimOrder(const std::filesystem::path& file) {
+    std::vector<std::string> names;
+    std::ifstream input(file);
+    for (std::string line; std::getline(input, line);) {
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
+            line.pop_back();
+        if (line.empty() || line.front() == '#') continue;
+        names.push_back(std::move(line));
+    }
+    return names;
+}
+
+void WriteRimOrder(const std::filesystem::path& file, const std::vector<std::string>& names) {
+    if (ReadRimOrder(file) == names && std::filesystem::exists(file)) return;
+    std::string text =
+        "# The rim catalog's order, which saved cars depend on. New rims are added at the\n"
+        "# end; a removed one keeps its place. Deleting this file renumbers the rims and\n"
+        "# saved cars may change wheels.\n";
+    for (const std::string& name : names) text.append(name).append("\n");
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    if (!output.flush()) LARECOMP_APP_ERROR("[mods] rim order: cannot write {}", file.string());
+}
+
+// Writes `data` to `file` unless it already holds it. False when it cannot.
+bool WriteIfDifferent(const std::filesystem::path& file, const merge::Bytes& data) {
+    {
+        std::ifstream input(file, std::ios::binary);
+        if (input && merge::Bytes{std::istreambuf_iterator<char>(input),
+                                  std::istreambuf_iterator<char>()} == data)
+            return true;
+    }
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(data.data()),
+                 static_cast<std::streamsize>(data.size()));
+    return static_cast<bool>(output.flush());
+}
+
+// Runs after CombineWheelLists, on the lists that will ship. Returns the
+// catalog the game will build; empty when the lists cannot be read.
+RimPlan PlanRimCatalog(const std::filesystem::path& source_archive,
+                       const std::filesystem::path& models_dir,
+                       const std::filesystem::path& cache_dir, std::vector<RawFile>& raw_files) {
+    constexpr size_t kLists = 8;
+    const auto path_of = [](size_t list) {
+        return list == 0 ? std::string("tune/vehicle/wheel_models.list")
+                         : std::format("tune/vehicle/wheel_models{:04d}.list", list);
+    };
+
+    Rpf3Reader stock;
+    if (!stock.Open(source_archive)) {
+        LARECOMP_APP_ERROR("[mods] rim catalog: cannot open {}", source_archive.string());
+        return {};
+    }
+
+    // Each list as the game will get it: a mod's, else the content's, else the
+    // shipped one.
+    std::array<merge::Bytes, kLists> lists;
+    std::array<bool, kLists> present{};
+    std::array<ptrdiff_t, kLists> from_mod;
+    from_mod.fill(-1);
+    for (size_t list = 0; list < kLists; ++list) {
+        const std::string path = path_of(list);
+        for (size_t i = 0; i < raw_files.size(); ++i) {
+            if (!EqualsNoCase(raw_files[i].archive_path, path)) continue;
+            std::ifstream input(raw_files[i].source, std::ios::binary);
+            lists[list].assign(std::istreambuf_iterator<char>(input),
+                               std::istreambuf_iterator<char>());
+            from_mod[list] = static_cast<ptrdiff_t>(i);
+            present[list] = true;
+            break;
+        }
+        if (present[list]) continue;
+        std::vector<DlcContent::Version> content = InstalledDlc().Versions(path);
+        std::string text;
+        if (!content.empty()) {
+            lists[list] = std::move(content.back().data);
+            present[list] = true;
+        } else if (ReadArchiveText(stock, path, text)) {
+            lists[list].assign(text.begin(), text.end());
+            present[list] = true;
+        }
+    }
+
+    std::vector<std::string> installed;
+    {
+        std::set<std::string> seen;
+        for (size_t list = 0; list < kLists; ++list)
+            for (std::string& rim : merge::RimNames(lists[list]))
+                if (seen.insert(rim).second) installed.push_back(std::move(rim));
+    }
+    if (installed.empty()) return {};
+
+    const std::filesystem::path order_file = models_dir / kRimOrderFile;
+    const merge::RimOrder order = merge::KeepRimOrder(ReadRimOrder(order_file), installed);
+    WriteRimOrder(order_file, order.remembered);
+    if (order.catalog == installed) return RimPlan{installed, {}};
+
+    // Past 0xFFFE the index cannot be stored (hooks/rim_index.cpp).
+    if (!present[0] || order.catalog.size() >= 0xFFFF) {
+        LARECOMP_APP_ERROR("[mods] rim order: cannot be kept ({}), the rims are numbered as the "
+                           "lists come", present[0] ? "too many rims" : "no first list");
+        return RimPlan{installed, {}};
+    }
+
+    // Everything is written before anything changes, so a failure leaves the
+    // lists as they were.
+    const std::filesystem::path folder = cache_dir / "rim_order";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    std::vector<std::pair<size_t, std::filesystem::path>> rewritten;
+    for (size_t list = 0; list < kLists; ++list) {
+        if (!present[list]) continue;
+        if (list != 0 && merge::RimNames(lists[list]).empty()) continue;
+        merge::Bytes text;
+        std::string error;
+        if (!merge::ReplaceRims(lists[list], list == 0 ? order.catalog : std::vector<std::string>{},
+                                text, error)) {
+            LARECOMP_APP_ERROR("[mods] rim order: {}: {}; the rims are numbered as the lists come",
+                               path_of(list), error);
+            return RimPlan{installed, {}};
+        }
+        const std::filesystem::path file =
+            folder / std::filesystem::path(path_of(list)).filename();
+        if (!WriteIfDifferent(file, text)) {
+            LARECOMP_APP_ERROR("[mods] rim order: cannot write {}; the rims are numbered as the "
+                               "lists come", file.string());
+            return RimPlan{installed, {}};
+        }
+        rewritten.emplace_back(list, file);
+    }
+    for (const auto& [list, file] : rewritten) {
+        if (from_mod[list] >= 0) {
+            raw_files[static_cast<size_t>(from_mod[list])].source = file;
+        } else {
+            raw_files.push_back(RawFile{path_of(list), file, "rim order"});
+        }
+    }
+
+    RimPlan plan{order.catalog, {}};
+    for (const std::string& name : order.absent) {
+        const std::string resource = RimResourcePath(name);
+        Rpf3Entry entry;
+        const bool shipped =
+            stock.Find(resource, entry) || InstalledDlc().Has(resource) ||
+            std::any_of(raw_files.begin(), raw_files.end(), [&](const RawFile& file) {
+                return EqualsNoCase(file.archive_path, resource);
+            });
+        if (!shipped) plan.stand_ins.push_back(name);
+    }
+    size_t moved = 0;
+    for (size_t i = 0; i < installed.size(); ++i)
+        if (i >= order.catalog.size() || order.catalog[i] != installed[i]) ++moved;
+    LARECOMP_APP_INFO("[mods] rim order: kept from {} ({} rim(s), {} not where the lists put "
+                      "them, {} no longer installed, {} of those standing in as {})",
+                      order_file.string(), order.catalog.size(), moved, order.absent.size(),
+                      plan.stand_ins.size(), kStandInRim);
+    return plan;
+}
+
+// The game's placeholder wheel under each name in `names`: the place in the
+// catalog of a rim no longer installed. A wheel built this run under one of
+// the names is left alone.
+void AddRimStandIns(const std::vector<std::string>& names, const std::vector<ModEntry>& rim_mods,
+                    const std::filesystem::path& source_archive, Rpf3Writer& writer) {
+    if (names.empty()) return;
+    Rpf3Reader stock;
+    Rpf3Entry mesh_entry, paint_entry;
+    std::vector<uint8_t> mesh, paint;
+    const std::string paint_path =
+        std::string("resources/rims/") + kStandInRim + "/" + kStandInRim + ".xtp";
+    if (!stock.Open(source_archive) || !stock.Find(RimResourcePath(kStandInRim), mesh_entry) ||
+        !stock.ReadFile(mesh_entry, mesh) || !stock.Find(paint_path, paint_entry) ||
+        !stock.ReadFile(paint_entry, paint)) {
+        LARECOMP_APP_ERROR("[mods] rim order: cannot read {}, {} rim(s) no longer installed have "
+                           "no wheel", kStandInRim, names.size());
+        return;
+    }
+    size_t added = 0;
+    for (const std::string& name : names) {
+        const bool built = std::any_of(rim_mods.begin(), rim_mods.end(), [&](const ModEntry& mod) {
+            return EqualsNoCase(mod.asset, name);
+        });
+        if (built) continue;
+        writer.Add(RimResourcePath(name), mesh, mesh_entry.flag, mesh_entry.resource_type());
+        writer.Add("resources/rims/" + name + "/" + name + ".xtp", paint, paint_entry.flag,
+                   paint_entry.resource_type());
+        ++added;
+    }
+    LARECOMP_APP_INFO("[mods] rim order: {} placeholder wheel(s) for rims no longer installed",
+                      added);
+}
+
 }  // namespace
 
 void AppendModArchiveTo(uint32_t buffer, size_t capacity) {
@@ -5651,11 +5802,13 @@ void Init() {
     }
 
     CombineWheelLists(source_archive, models_dir / ".cache", raw_files);
+    const RimPlan rim_plan = PlanRimCatalog(source_archive, models_dir, models_dir / ".cache",
+                                            raw_files);
 
     // What a car config's rim byte indexes, from the same lists this archive
     // is about to ship. See ResolveConfigRim.
     const std::vector<std::string> rim_catalog =
-        has_meshes ? RimCatalog(archive, raw_files) : std::vector<std::string>{};
+        has_meshes ? rim_plan.catalog : std::vector<std::string>{};
     if (!rim_catalog.empty()) {
         LARECOMP_APP_INFO("[mods] rim catalog: {} rim(s)", rim_catalog.size());
     }
@@ -6223,6 +6376,7 @@ void Init() {
         BuildRimMods(rim_mods, archive, cache_dir, passthrough, writer);
     if (!car_mods.empty())
         BuildVehicleMods(car_mods, archive, cache_dir, passthrough, writer);
+    AddRimStandIns(rim_plan.stand_ins, rim_mods, source_archive, writer);
 
     // One path twice and Write refuses the whole archive, which is every mod
     // lost over a single file. The first entry is the one kept: raw files go in
