@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 
+#include "volumetrics_camera.h"
 #include "volumetrics_headlights.h"
 #include "volumetrics_rules.h"
 
@@ -65,6 +66,52 @@ void CheckSlices() {
   // The survey's numbers: 0.5 m to 160 m in 64 slices grow by 9.5 percent a slice.
   const GridDesc u = GridFor(Level::kUltra);
   CheckNear(std::exp(LogRatio(u.near_m, u.far_m) / float(u.nz)), 1.0945, 1e-3, "ultra's slice growth");
+}
+
+void CheckPauseCamera() {
+  namespace tp = mcla::gpu::temporal;
+  const auto make_bank = [](double eye, double width_scale) {
+    constexpr double near_m = 0.25;
+    constexpr double far_m = 1000;
+    tp::Mat4 projection;
+    projection.m[0][0] = width_scale;
+    projection.m[1][1] = 2.0;
+    projection.m[2][2] = -far_m / (far_m - near_m);
+    projection.m[2][3] = -1.0;
+    projection.m[3][2] = near_m * projection.m[2][2];
+    tp::Mat4 view = tp::Identity(), view_inverse = tp::Identity(), world = tp::Identity();
+    view.m[3][0] = -eye;
+    view_inverse.m[3][0] = eye;
+    world.m[3][0] = 725;
+    const tp::Mat4 world_view_projection = tp::Mul(tp::Mul(world, view), projection);
+    std::array<float, 64> bank{};
+    for (int i = 0; i < 16; ++i) {
+      bank[i] = float(world.m[i / 4][i % 4]);
+      bank[32 + i] = float(world_view_projection.m[i / 4][i % 4]);
+      bank[48 + i] = float(view_inverse.m[i / 4][i % 4]);
+    }
+    return bank;
+  };
+  const auto play_bank = make_bank(710.0, 1.5);
+  const auto pause_bank = make_bank(714.0, 0.75);
+  const auto play = ReadDrawCamera(play_bank);
+  const auto pause = ReadDrawCamera(pause_bank);
+  Check(play && pause, "the play and pause draws contain independent camera transforms");
+  if (play && pause) {
+    CheckNear(pause->volume.pos[0], 714.0, 1e-5, "the pause camera uses this draw's eye");
+    CheckNear(pause->volume.tan_x, 1.0 / 0.75, 1e-5, "the pause camera uses this draw's wider lens");
+    CheckNear(pause->near_plane, 0.25, 1e-5, "the near plane is decoded from the same projection");
+    Check(!SameDrawCamera(*play, *pause), "play and pause draws cannot corroborate each other");
+    Check(SameDrawCamera(*pause, *ReadDrawCamera(pause_bank)), "matching draws corroborate the pause camera");
+  }
+  auto unrelated = play_bank;
+  unrelated[32 + 3] = 4.0f;
+  Check(!ReadDrawCamera(unrelated), "the volume refuses a bank with a mismatched world-to-clip transform");
+  Check(ChooseCamera(true, true, true) == CameraPath::kPrevious, "a working legacy lens stays in use");
+  Check(ChooseCamera(false, true, pause.has_value()) == CameraPath::kDraw, "the pause opening uses the current geometry");
+  Check(ChooseCamera(false, true, play.has_value()) == CameraPath::kDraw, "the return to play uses the current geometry");
+  Check(ChooseCamera(false, true, false) == CameraPath::kNone, "a missing current lens cannot reuse an unrelated previous view");
+  Check(ChooseCamera(false, false, true) == CameraPath::kNone, "other view changes keep their existing gate");
 }
 
 void CheckAtlas() {
@@ -923,6 +970,7 @@ int main(int argc, char** argv) {
   CheckPhase();
   CheckLights();
   CheckCamera();
+  CheckPauseCamera();
   CheckShadows();
   CheckNoise();
   CheckDefaults();

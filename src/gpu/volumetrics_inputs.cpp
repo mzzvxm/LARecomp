@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <string>
 
 #include "settings/larecomp_settings.h"
@@ -43,11 +44,29 @@ constexpr float kGapSeconds = 0.5f;
 // Fills without a single list from the guest hook before the log says so (10 s at 60 FPS).
 constexpr uint64_t kHookWarnFills = 600;
 
+void RecordLampPick(const vol::VolFrameContext& frame, std::span<const vl::GameLamp> offered, const vol::PickResult& pick) {
+  std::string candidates, selected;
+  for (const auto& lamp : offered) {
+    const float score = vol::LampScore(lamp, frame.camera, frame.grid.near_m, frame.grid.far_m);
+    std::format_to(std::back_inserter(candidates), " {:016x}@({:.3f},{:.3f},{:.3f})/on={}/scale={:.4f}/score={:.6g}",
+                   vol::LampKey(lamp), lamp.pos[0], lamp.pos[1], lamp.pos[2], lamp.on != 0, lamp.scale, score);
+  }
+  for (uint32_t i = 0; i < pick.count; ++i) {
+    std::format_to(std::back_inserter(selected), " {:016x}/slot={}/{}={:.4f}",
+                   vol::LampKey(pick.records[i]), i, i < pick.wanted ? "picked" : "fading", pick.weights[i]);
+  }
+  REXLOG_INFO("{} lamp pick frame {}: offered {} [{} ]; selected {} [{} ]", kPrefix, frame.frame, offered.size(), candidates,
+              pick.count, selected);
+}
+
 }  // namespace
 
-void VolumetricsInputs::Fill(const vol::VolFrameContext& frame, vol::VolInputs* out) {
+void VolumetricsInputs::Fill(const vol::VolFrameContext& context, vol::VolInputs* out) {
   if (!out) return;
   ++fills_;
+  const int every = larecomp::settings::mcla_gpu_vol_census.Get();
+  auto frame = context;
+  if (every == 1) frame.record_lamps = RecordLampPick;
   const int inputs = larecomp::settings::mcla_gpu_vol_inputs.Get();
   const int test = larecomp::settings::mcla_gpu_vol_test.Get();
   // The core's test lights (mcla_gpu_vol_test) stand in for the game's lights of their kind while they are on.
@@ -73,7 +92,9 @@ void VolumetricsInputs::Fill(const vol::VolFrameContext& frame, vol::VolInputs* 
     vol::VolInputs legacy;  // the proof run: this producer's own result for the same entry, to compare the frame's with
     if (proof) {
       legacy = *out;
-      FillLegacy(frame, &legacy, lamps_on, heads_on, limit);
+      auto proof_frame = frame;
+      proof_frame.record_lamps = nullptr;  // record the picker that actually supplies this frame
+      FillLegacy(proof_frame, &legacy, lamps_on, heads_on, limit);
     }
     const std::vector<vl::GameLamp> empty;
     const auto* proof_list = list_garage_ == frame.garage ? &list_ : &empty;
@@ -87,7 +108,6 @@ void VolumetricsInputs::Fill(const vol::VolFrameContext& frame, vol::VolInputs* 
   if (light_manager_ != nullptr && light_manager_->active()) {
     light_manager_->NoteVolumeInputs(frame, *out, lamps_on, heads_on, lamps_before);  // the census looks at what the volume was given
   }
-  const int every = larecomp::settings::mcla_gpu_vol_census.Get();
   if (every > 0 && (fills_ <= 3 || frame.frame % uint64_t(every) == 0)) {
     Census(frame, *out, lamps_on, heads_on, from_frame);
   }
@@ -158,7 +178,9 @@ void VolumetricsInputs::FillLamps(const vol::VolFrameContext& frame, vol::VolInp
   params.far_m = frame.grid.far_m;
   params.reset = reset;
   const std::vector<vl::GameLamp> empty;
-  picker_.Update(list_garage_ == frame.garage ? list_ : empty, frame.camera, params, &picked_);
+  const auto& offered = list_garage_ == frame.garage ? list_ : empty;
+  picker_.Update(offered, frame.camera, params, &picked_);
+  if (frame.record_lamps) frame.record_lamps(frame, offered, picked_);
   uint32_t n = have;
   for (uint32_t i = 0; i < picked_.count && n < vol::kMaxLamps; ++i) {
     out->lamps[n++] = picked_.lamps[i];

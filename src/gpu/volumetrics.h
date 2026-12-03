@@ -26,7 +26,8 @@
 // mcla_gpu_vol_strength scales the volume's scattered light and reduces its dimming at levels below the default, live.
 //
 // GATING: needs a volume light source, a valid camera and a main depth plane.
-// Pause, photo and garage composite at their tiled depth copy with a steady lens.
+// Pause, photo and garage composite at their tiled depth copy. The moving pause
+// uses the camera of that depth view when the previous lens cannot serve it.
 // The full map is outside the volume views.
 //
 // RENDER SCALE, MSAA, UPSCALERS: the grid does not depend on the render size; the composite runs at the render size and is the only per pixel
@@ -55,6 +56,7 @@
 #include "shafts_anchor.h"
 #include "temporal_camera.h"
 #include "temporal_identities.h"
+#include "volumetrics_camera.h"
 #include "volumetrics_level.h"
 #include "volumetrics_rules.h"
 #include "volumetrics_strength.h"
@@ -259,6 +261,9 @@ class Volumetrics {
   void HoldUntilBuilt(Level* level);
   void EndFrame();
   void Census();
+  bool HasPreviousCamera(bool pause) const;
+  bool IsPauseTransition(bool pause) const;
+  void NoteDrawCamera(const temporal::MainMatch& match, const ConstantBanks::Banks& banks);
 
   // --- settings, read at the frame's start ---
   Level level_ = Level::kOff;
@@ -296,10 +301,18 @@ class Volumetrics {
   // The camera: the previous frame's, and whether the vertex constants have been shown to hold a frame's own view.
   temporal::Camera previous_;
   gbuffer::PauseFxView menu_view_ = gbuffer::PauseFxView::kNone;
+  gbuffer::PauseFxView previous_menu_view_ = gbuffer::PauseFxView::kNone;
   bool have_previous_ = false;
   bool previous_pause_ = false;
   uint64_t previous_frame_ = 0;
   bool vs_pose_trusted_ = false;
+  std::optional<volumetrics::DrawCamera> draw_camera_;
+  uint32_t draw_camera_samples_ = 0;
+  uint32_t draw_camera_reads_ = 0;
+  uint64_t draw_camera_bank_ = 0;
+  bool draw_camera_confirmed_ = false;
+  bool used_draw_camera_ = false;
+  bool history_from_draw_camera_ = false;
   // The anchor camera of the frame before previous_ (when that was the frame before it), so that a frame whose vertex pose is not trusted can move the previous camera on.
   volumetrics::VolCamera cam_older_;
   bool have_older_ = false;
