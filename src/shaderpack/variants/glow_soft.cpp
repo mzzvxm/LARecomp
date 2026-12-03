@@ -18,12 +18,27 @@ using namespace textedit;
 
 namespace {
 
-// The helper, before main. Two stages: the 8 outer taps of the spiral (the rim, in all directions) and, only
-// when they do not agree, the 16 inner ones. A tap is a point fetch of the depth copy at the disc's position
-// (the copy is S times the guest's 1280x720; the texel the position falls in), compared as the game does:
-// `strictCompare` is the star's (the limit above the scene's depth), the other the round glow's (the depth not
-// above the limit). `testOn` is the round glow's `TexCoord0.z > 0` guard: with it off the sprite is not tested
-// at all (share 1), as in the game.
+// Interpolate comparison results at the tap's position. Interpolating the depths would put a
+// fictitious surface between the foreground and background at an occluding edge.
+constexpr std::string_view kDepthCoverage = R"HLSL(
+float GlowDepthCoverage(Texture2D<float4> depthMap, SamplerState depthSampler, float2 size,
+                        float2 uv, float limit, bool strictCompare, bool decodeDepth)
+{
+    float2 texel = uv * size - 0.5;
+    float2 weight = frac(texel);
+    float4 depth = depthMap.GatherRed(depthSampler, (floor(texel) + 1.0) / size);
+    if (decodeDepth)
+    {
+        depth = float4(pwlGammaToLinearScalar(depth.x), pwlGammaToLinearScalar(depth.y),
+                       pwlGammaToLinearScalar(depth.z), pwlGammaToLinearScalar(depth.w));
+    }
+    float4 pass = strictCompare ? float4(limit > depth) : float4(!(depth > limit));
+    return lerp(lerp(pass.w, pass.z, weight.x), lerp(pass.x, pass.y, weight.x), weight.y);
+}
+)HLSL";
+
+// The trail and star use a disc of 24 taps. Test the outside eight first for fully clear and
+// fully hidden glows. The trail bypasses the test when the guest's depth guard is false.
 //
 // THE SCREEN'S EDGE (version 2). The depth copy's sampler clamps, so a tap outside the screen reads the EDGE pixel
 // of the copy, which is not what covers a lamp that is off the screen (a lamp 40 pixels beyond the edge is tested against the pixel at
@@ -48,10 +63,11 @@ static const float2 kGlowDisc[24] = {
     float2( 0.938032,  0.126211), float2(-0.794793,  0.552996), float2( 0.217183, -0.965401)
 };
 
-float GlowTapPasses(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 guestPixel, float limit, bool strictCompare)
+float GlowTapPasses(Texture2D<float4> depthMap, SamplerState depthSampler, float2 size,
+                    float2 guestPixel, float limit, bool strictCompare, bool decodeDepth)
 {
-    float depth = tfetch2DLod(resourceDescriptorIndex, samplerDescriptorIndex, guestPixel * float2(1.0 / 1280.0, 1.0 / 720.0), float2(0.0, 0.0), 0.0).x;
-    float passes = (strictCompare ? (limit > depth) : !(depth > limit)) ? 1.0 : 0.0;
+    float passes = GlowDepthCoverage(depthMap, depthSampler, size,
+        guestPixel * float2(1.0 / 1280.0, 1.0 / 720.0), limit, strictCompare, decodeDepth);
     float2 outside = max(max(-guestPixel, guestPixel - float2(1280.0, 720.0)), 0.0);
     return lerp(passes, 1.0, saturate(max(outside.x, outside.y) * (1.0 / 16.0)));
 }
@@ -63,22 +79,28 @@ float GlowVisibleShare(uint resourceDescriptorIndex, uint samplerDescriptorIndex
     {
         return 1.0;
     }
+    Texture2D<float4> depthMap = g_Texture2DDescriptorHeap[TFETCH_INDEX(resourceDescriptorIndex)];
+    SamplerState depthSampler = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    float2 size = float2(getTexture2DDimensions(depthMap));
+    bool decodeDepth = (resourceDescriptorIndex & TFETCH_GAMMA_BIT) != 0;
     float2 guestPixel = uv * float2(1280.0, 720.0);
     float passed = 0.0;
     [unroll]
     for (int i = 16; i < 24; ++i)
     {
-        passed += GlowTapPasses(resourceDescriptorIndex, samplerDescriptorIndex, guestPixel + kGlowDisc[i] * 2.5, limit, strictCompare);
+        passed += GlowTapPasses(depthMap, depthSampler, size, guestPixel + kGlowDisc[i] * 2.5,
+                               limit, strictCompare, decodeDepth);
     }
     [branch]
-    if (passed < 0.5 || passed > 7.5)
+    if (passed == 0.0 || passed == 8.0)
     {
-        return passed > 7.5 ? 1.0 : 0.0;
+        return passed * (1.0 / 8.0);
     }
     [unroll]
     for (int j = 0; j < 16; ++j)
     {
-        passed += GlowTapPasses(resourceDescriptorIndex, samplerDescriptorIndex, guestPixel + kGlowDisc[j] * 2.5, limit, strictCompare);
+        passed += GlowTapPasses(depthMap, depthSampler, size, guestPixel + kGlowDisc[j] * 2.5,
+                               limit, strictCompare, decodeDepth);
     }
     float visible = saturate(passed * (2.0 / 24.0));
     return visible * visible * (3.0 - 2.0 * visible);
@@ -113,6 +135,25 @@ constexpr Shape kStarShape = {
     "\tr0.w = glowShare > 0.0 ? -1.0e20 : 1.0e20;",
     "oC0.xyz = saturate(r1.zyx * r2.xyz);",
 };
+
+// PSGlowSeedRT weighs its five depth votes before computing the sprite's radial profile. Replace
+// each vote at its existing position, keeping the centre and rim weights and the colour math.
+constexpr std::string_view kRoundTaps =
+    "r1.x = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r1.xw, float2(0, 0)).x;\n\t"
+    "r1.y = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r1.zy, float2(0, 0)).x;\n\t"
+    "r1.z = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r4.yx, float2(0, 0)).x;\n\t"
+    "r1.w = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r4.wz, float2(0, 0)).x;\n\t"
+    "r0.w = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r3.zw, float2(0, 0)).x;";
+
+constexpr std::string_view kRoundCoverage = R"HLSL(Texture2D<float4> glowDepth = g_Texture2DDescriptorHeap[TFETCH_INDEX(DepthMapSampler_Texture2DDescriptorIndex)];
+    SamplerState glowSampler = g_SamplerDescriptorHeap[DepthMapSampler_SamplerDescriptorIndex];
+    float2 glowDepthSize = float2(getTexture2DDimensions(glowDepth));
+    bool glowDecodeDepth = (DepthMapSampler_Texture2DDescriptorIndex & TFETCH_GAMMA_BIT) != 0;
+    r1.x = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r1.xw, r0.z, true, glowDecodeDepth);
+    r1.y = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r1.zy, r0.z, true, glowDecodeDepth);
+    r1.z = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r4.yx, r0.z, true, glowDecodeDepth);
+    r1.w = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r4.wz, r0.z, true, glowDecodeDepth);
+    r0.w = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r3.zw, r0.z, true, glowDecodeDepth);)HLSL";
 
 // The identity edit that says the context is there exactly once; it changes nothing.
 bool FindOnce(std::string& text, std::span<const Piece> pieces, std::string_view what, std::string* error) {
@@ -163,12 +204,25 @@ bool CheckStarCompare(std::string& text, std::string* error) {
   return FindOnce(text, kCompare, "the star's depth tap and the compare with 1 - c255.x", error);
 }
 
+bool EditRoundCompare(std::string& text, std::string* error) {
+  static constexpr Piece kLimit[] = {Lit("ps = c255.w - r0.z;"), Ws(1), Lit("r0.z = ps;"), Ws(1),
+                                     Lit("r4.xyzw = r1.zzzz * c255.yzzx + r3.wzwz;"), Ws(1),
+                                     Lit("r1.xyzw = r1.zzzz * c255.wwyx + r3.zwzw;"), Ws(1), Lit(kRoundTaps)};
+  constexpr std::string_view kCentreCompare = "r0.y = r0.z > r0.w;";
+  constexpr std::string_view kRimCompare = "r1.xyzw = r0.zzzz > r1.xyzw;";
+  return FindOnce(text, kLimit, "the round seed's depth limit and five taps", error) &&
+         ReplaceAllExactly(text, kRoundTaps, kRoundCoverage, 1, "the round seed's five taps", error) &&
+         ReplaceAllExactly(text, kCentreCompare, "r0.y = r0.w;", 1, "the round seed's centre compare", error) &&
+         ReplaceAllExactly(text, kRimCompare, "", 1, "the round seed's rim compare", error);
+}
+
 }  // namespace
 
 VariantTransformResult TransformGlowSoftHlsl(const VariantShader& shader, std::string_view hlsl) {
   VariantTransformResult result;
   const bool trail = shader.name == kGlowSoftTrail.name;
-  if (!trail && shader.name != kGlowSoftStar.name) {
+  const bool round = shader.name == kGlowSoftRound.name;
+  if (!trail && !round && shader.name != kGlowSoftStar.name) {
     result.error = std::format("{} is not one of the glow sprites' shaders", shader.name);
     return result;
   }
@@ -182,26 +236,28 @@ VariantTransformResult TransformGlowSoftHlsl(const VariantShader& shader, std::s
     return result;
   };
 
-  // 1. The compare is the one the helper replaces (anchors only).
-  if (!(trail ? CheckTrailCompare(text, &error) : CheckStarCompare(text, &error))) return fail(std::move(error));
-
-  // 2. The tap becomes the call of the helper and the answer in the register the game compares.
-  if (!ReplaceAllExactly(text, shape.tap, shape.tap_call, 1, "the glow's one depth tap", &error)) {
-    return fail(std::move(error));
+  if (round) {
+    if (!EditRoundCompare(text, &error)) return fail(std::move(error));
+  } else {
+    if (!(trail ? CheckTrailCompare(text, &error) : CheckStarCompare(text, &error)) ||
+        !ReplaceAllExactly(text, shape.tap, shape.tap_call, 1, "the glow's one depth tap", &error)) {
+      return fail(std::move(error));
+    }
+    const std::string colour(shape.colour);
+    const std::string colour_scaled = colour.substr(0, colour.size() - 1) + " * glowShare;";
+    if (!ReplaceAllExactly(text, colour, colour_scaled, 1, "the glow's colour write", &error)) {
+      return fail(std::move(error));
+    }
   }
 
-  // 3. The colour that is added to the picture times the share (the game's own write, then `* glowShare`).
-  const std::string colour(shape.colour);
-  const std::string colour_scaled = colour.substr(0, colour.size() - 1) + " * glowShare;";
-  if (!ReplaceAllExactly(text, colour, colour_scaled, 1, "the glow's colour write", &error)) {
-    return fail(std::move(error));
-  }
-
-  // 4. The helper, before main (the same anchor as the other variants').
   static constexpr Piece kMain[] = {Lit("#ifndef __spirv__"), Ws(0), Lit("[shader(\"pixel\")]"), Ws(0),
                                     Lit("#endif"),            Ws(0), Lit("void main(")};
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
+                   [round](std::string_view group) {
+                     std::string helper(kDepthCoverage);
+                     if (!round) helper += kHelper;
+                     return helper + "\n" + std::string(group);
+                   }, &error)) {
     return fail(std::move(error));
   }
 
@@ -209,11 +265,12 @@ VariantTransformResult TransformGlowSoftHlsl(const VariantShader& shader, std::s
   // and no depth tap of the game's left.
   const size_t calls = CountOccurrences(text, "GlowVisibleShare(");
   const size_t shares = CountOccurrences(text, "glowShare");
-  const size_t old_taps = CountOccurrences(text, shape.tap);
-  if (calls != 2 || shares != 3 || old_taps != 0) {
-    return fail(std::format("the transformed HLSL has {} GlowVisibleShare( (need 2), {} glowShare (need 3) and {} of "
-                            "the game's depth taps (need 0)",
-                            calls, shares, old_taps));
+  const size_t old_taps = CountOccurrences(text, "tfetch2D(DepthMapSampler_Texture2DDescriptorIndex");
+  const size_t depth_coverage = CountOccurrences(text, "GlowDepthCoverage(");
+  if (calls != (round ? 0u : 2u) || shares != (round ? 0u : 3u) || old_taps ||
+      depth_coverage != (round ? 6u : 2u)) {
+    return fail(std::format("the transformed HLSL has {} visibility calls, {} share uses, {} stock depth taps "
+                            "and {} coverage calls", calls, shares, old_taps, depth_coverage));
   }
   result.ok = true;
   result.hlsl = std::move(text);
@@ -225,7 +282,7 @@ VariantDef MakeGlowSoftVariant() {
   def.feature = kFeatureGlowSoft;
   def.name = "glow_soft";
   def.version = kGlowSoftVariantVersion;
-  def.pixel_shaders = {kGlowSoftTrail, kGlowSoftStar};
+  def.pixel_shaders = {kGlowSoftTrail, kGlowSoftStar, kGlowSoftRound};
   def.needs_rpf = true;  // xstar_glow lives in the RPF (effects, fxl_final/0xA5EA667B), not in the executable
   def.transform = [](const VariantShader& shader, std::string_view hlsl, const StageContext&) {
     return TransformGlowSoftHlsl(shader, hlsl);
