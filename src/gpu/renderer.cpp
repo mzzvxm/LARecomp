@@ -1087,6 +1087,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       } else if (!(present_tag_ & mc::cinematic::capture::kTagCapture)) {
         capture_preset_generation_ = ~uint64_t{0};
       }
+      gi_pixel_.CapturePresent(present_tag_, device_, frames_);
       scene_.OnPresent();
       census_.OnPresent();
       present_.OnGuestPresent(record);

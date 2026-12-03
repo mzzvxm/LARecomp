@@ -36,6 +36,9 @@
 
 #include "car_registry.h"
 #include "capture_visual.h"
+#include <memory>
+
+namespace mcla::gpu::denoiser_capture { struct TakeSpec; }
 
 namespace mc::cinematic {
 
@@ -238,6 +241,9 @@ struct VisualCaptureOptions {
 };
 uint32_t CaptureVisualMask();
 VisualCaptureOptions CaptureVisualConfig();
+// Immutable identity and interval for the optional raw denoiser input take.
+bool DenoiserInputCaptureActive();
+std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> DenoiserInputCaptureSpec();
 bool CaptureVisualDrainRequested();
 void CaptureVisualFail(const char* reason);
 MemoryGrant CaptureMemoryPlan(uint32_t width, uint32_t height, uint32_t gpu_max, uint32_t gpu_min,

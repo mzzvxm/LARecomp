@@ -68,6 +68,8 @@ add_library(larecomp_gpu OBJECT
     gi_apply.cpp
     vpl.cpp
     gi_pixel.cpp
+    denoiser_readback.cpp
+    denoiser_take.cpp
     gi_field.cpp
     gi_integration.cpp
     gi_update.cpp
@@ -879,6 +881,10 @@ add_executable(larecomp_ray_regen_rules_test EXCLUDE_FROM_ALL ray_regen_rules_te
 # The guide conversion's pure rules and the C++ twin of hlsl/ray_regen_common.hlsli (ray_regen_guides_rules.h): the images, the frame decision, the camera of the dispatch, the push block, and the texels' arithmetic
 # against the shader's own text: cmake --build <dir> --target larecomp_ray_regen_guides_test, then run src/gpu/larecomp_ray_regen_guides_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_ray_regen_guides_test EXCLUDE_FROM_ALL ray_regen_guides_test.cpp)
+add_executable(larecomp_denoiser_take_test EXCLUDE_FROM_ALL denoiser_take_test.cpp denoiser_take.cpp
+    ../mc_engine/cinematic/director/json.cpp)
+target_include_directories(larecomp_denoiser_take_test PRIVATE ..)
+target_compile_features(larecomp_denoiser_take_test PRIVATE cxx_std_23)
 # The rule that gives another pass's use of a side view's EDRAM identity (the night shadow's, which binds the car
 # reflections' depth through a surface of another size) a target of its own (side_views.h):
 #   cmake --build <dir> --target larecomp_side_view_use_test, then run src/gpu/larecomp_side_view_use_test <src/gpu dir>.

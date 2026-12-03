@@ -42,6 +42,9 @@ class CinematicSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, mcla_capture_ffmpeg_args, "-c:v ffv1 -level 3 -g 1 -slices 24 -pix_fmt bgr0", "TRAILER TOOLKIT capture mode (sink ffmpeg): ffmpeg's output options, between the raw input and video.mkv.", rex::kDebugOnly);
 
+  REX_SETTING(std::string, mcla_capture_denoiser_dir, "", "Write raw denoiser inputs from the next fixed-step scene take to this new directory. Empty turns input capture off.", rex::kDebugOnly);
+  REX_SETTING(i32, mcla_capture_denoiser_frames, 16, "Number of consecutive frames to record from the start of a raw denoiser input take.", rex::kDebugOnly, rex::Range{1, 600});
+
   REX_SETTING(f64, mcla_capture_fps, 0.0, "TRAILER TOOLKIT capture mode: a take at this many frames a second, from the next update: the game steps by exactly 1 / this "
     "whatever a frame takes to render, every frame is read back and the game waits for it before the next update. 0 ends the take. "
     "10 to 1000. A scene's capture key does the same.", rex::Range{0.0, 1000.0}, rex::kDebugOnly);
@@ -163,6 +166,8 @@ constinit inline auto& mcla_capture_delay_ms = g_cinematic.mcla_capture_delay_ms
 constinit inline auto& mcla_capture_dir = g_cinematic.mcla_capture_dir;
 constinit inline auto& mcla_capture_ffmpeg = g_cinematic.mcla_capture_ffmpeg;
 constinit inline auto& mcla_capture_ffmpeg_args = g_cinematic.mcla_capture_ffmpeg_args;
+constinit inline auto& mcla_capture_denoiser_dir = g_cinematic.mcla_capture_denoiser_dir;
+constinit inline auto& mcla_capture_denoiser_frames = g_cinematic.mcla_capture_denoiser_frames;
 constinit inline auto& mcla_capture_fps = g_cinematic.mcla_capture_fps;
 constinit inline auto& mcla_capture_gate_timeout_ms = g_cinematic.mcla_capture_gate_timeout_ms;
 constinit inline auto& mcla_capture_lag = g_cinematic.mcla_capture_lag;

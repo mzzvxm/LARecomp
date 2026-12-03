@@ -1,0 +1,58 @@
+#pragma once
+
+#include <deque>
+#include <memory>
+
+#include "denoiser_take.h"
+#include "frame.h"
+
+namespace mcla::gpu {
+class Device;
+struct HostImage;
+}
+
+namespace mcla::gpu::denoiser_capture {
+
+// Render-thread producer. The frame ring owns the completion markers. The
+// writer only sees CPU memory and never waits for the render thread to flush it.
+class Readback {
+ public:
+  Readback(Device& device, FrameRing& frames);
+  ~Readback();
+  bool Active(const std::shared_ptr<const TakeSpec>& spec);
+  void Record(plume::RenderCommandList& list, Frame frame, Effect effect,
+              std::span<const HostImage* const> images);
+  void Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& active);
+  bool Idle() const;
+  void Shutdown();
+
+ private:
+  struct Worker;
+  struct Copy {
+    std::unique_ptr<plume::RenderBuffer> buffer;
+    size_t bytes = 0;
+  };
+  struct Pending {
+    Frame frame;
+    FrameWork work;
+    std::vector<Copy> copies;
+  };
+
+  void Poll();
+  void Recycle(Pending& pending);
+  void Fail(const char* why);
+
+  Device& device_;
+  FrameRing& frames_;
+  std::shared_ptr<const TakeSpec> spec_;
+  std::shared_ptr<const TakeSpec> rejected_spec_;
+  std::unique_ptr<Worker> worker_;
+  Pending recording_;
+  std::deque<Pending> pending_;
+  std::vector<Copy> free_;
+  std::optional<Camera> last_camera_;
+  uint32_t presented_ = 0;
+  bool failed_ = false;
+};
+
+}  // namespace mcla::gpu::denoiser_capture
