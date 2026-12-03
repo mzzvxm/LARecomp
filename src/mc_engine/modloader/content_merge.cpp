@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -386,6 +387,128 @@ bool AppendWheelEntries(const std::vector<Bytes>& catalog, const Bytes& extra, B
     WriteNodes(result, 0, text);
     tail.assign(text.begin(), text.end());
     return true;
+}
+
+namespace {
+
+// A word or a brace of a wheel list, and where it is.
+struct ListToken {
+    size_t at = 0;
+    size_t end = 0;
+    std::string text;
+};
+
+std::vector<ListToken> ListTokens(const Bytes& in) {
+    std::vector<ListToken> tokens;
+    for (size_t at = 0; at < in.size();) {
+        const char c = static_cast<char>(in[at]);
+        if (c == '\0' || std::isspace(static_cast<unsigned char>(c))) {
+            ++at;
+        } else if (c == '{' || c == '}') {
+            tokens.push_back(ListToken{at, at + 1, std::string(1, c)});
+            ++at;
+        } else {
+            size_t end = at;
+            while (end < in.size() && in[end] != 0 && in[end] != '{' && in[end] != '}' &&
+                   !std::isspace(static_cast<unsigned char>(in[end]))) {
+                ++end;
+            }
+            tokens.push_back(ListToken{at, end, std::string(in.begin() + at, in.begin() + end)});
+            at = end;
+        }
+    }
+    return tokens;
+}
+
+// The tokens of the top-level "rims" block: [open brace, close brace]. False
+// when the list has none, or does not close it.
+bool FindRimsBlock(const std::vector<ListToken>& tokens, size_t& open, size_t& close) {
+    int depth = 0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const std::string& token = tokens[i].text;
+        if (token == "{") {
+            ++depth;
+        } else if (token == "}") {
+            --depth;
+        } else if (depth == 0 && token == "rims" && i + 1 < tokens.size() &&
+                   tokens[i + 1].text == "{") {
+            open = i + 1;
+            int inner = 0;
+            for (size_t j = open; j < tokens.size(); ++j) {
+                if (tokens[j].text == "{") {
+                    ++inner;
+                } else if (tokens[j].text == "}" && --inner == 0) {
+                    close = j;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<std::string> RimNames(const Bytes& list) {
+    std::vector<std::string> rims;
+    const std::vector<ListToken> tokens = ListTokens(list);
+    size_t open = 0, close = 0;
+    if (!FindRimsBlock(tokens, open, close)) return rims;
+    int depth = 0;
+    for (size_t i = open + 1; i < close; ++i) {
+        const std::string& token = tokens[i].text;
+        if (token == "{") {
+            ++depth;
+        } else if (token == "}") {
+            --depth;
+        } else if (depth == 0 && !(i + 1 < close && tokens[i + 1].text == "{")) {
+            rims.push_back(token);
+        }
+    }
+    return rims;
+}
+
+bool ReplaceRims(const Bytes& in, const std::vector<std::string>& rims, Bytes& out,
+                 std::string& error) {
+    const std::vector<ListToken> tokens = ListTokens(in);
+    size_t open = 0, close = 0;
+    if (!FindRimsBlock(tokens, open, close)) {
+        error = "no rims block";
+        return false;
+    }
+    const bool crlf = std::search(in.begin(), in.end(), std::begin("\r\n"),
+                                  std::end("\r\n") - 1) != in.end();
+    const std::string newline = crlf ? "\r\n" : "\n";
+    std::string block = newline;
+    for (const std::string& rim : rims) block.append("\t").append(rim).append(newline);
+
+    out.assign(in.begin(), in.begin() + tokens[open].end);
+    out.insert(out.end(), block.begin(), block.end());
+    out.insert(out.end(), in.begin() + tokens[close].at, in.end());
+    return true;
+}
+
+RimOrder KeepRimOrder(const std::vector<std::string>& remembered,
+                      const std::vector<std::string>& installed) {
+    RimOrder order;
+    const std::set<std::string> have(installed.begin(), installed.end());
+    std::set<std::string> seen;
+    for (const std::string& name : remembered)
+        if (!name.empty() && seen.insert(name).second) order.remembered.push_back(name);
+    for (const std::string& name : installed)
+        if (seen.insert(name).second) order.remembered.push_back(name);
+
+    // Past the last installed name the catalog simply ends: a car whose rim
+    // lies there asks for one past the count, which the game takes as the car's
+    // own rim.
+    size_t end = order.remembered.size();
+    while (end > 0 && !have.contains(order.remembered[end - 1])) --end;
+    order.catalog.assign(order.remembered.begin(),
+                         order.remembered.begin() + static_cast<std::ptrdiff_t>(end));
+    for (const std::string& name : order.catalog)
+        if (!have.contains(name)) order.absent.push_back(name);
+    return order;
 }
 
 Kind KindOf(const std::string& archive_path) {
