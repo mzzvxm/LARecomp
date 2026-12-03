@@ -23,6 +23,7 @@
 //
 // SETTING: mcla_gpu_volumetrics = auto | off | medium | high | ultra (volumetrics_level.h; gpu_class.h kEffects: Low off, Mid medium, High high),
 // live: the grid is made again at the next frame, the history dropped. Off costs a flag read. The debug cvars mcla_gpu_vol_* tune the look.
+// mcla_gpu_vol_strength scales the volume's scattered light and reduces its dimming at levels below the default, live.
 //
 // GATING: needs a volume light source, a valid camera and a main depth plane.
 // Pause, photo and garage composite at their tiled depth copy with a steady lens.
@@ -56,7 +57,7 @@
 #include "temporal_identities.h"
 #include "volumetrics_level.h"
 #include "volumetrics_rules.h"
-#include "volumetrics_types.h"
+#include "volumetrics_strength.h"
 
 namespace mcla::gpu {
 
@@ -324,6 +325,7 @@ class Volumetrics {
   uint32_t history_lamp_count_ = 0;
   uint64_t history_frame_ = 0;
   Level history_level_ = Level::kOff;
+  std::size_t history_strength_index_ = volumetrics::kDefaultStrengthIndex;
   float ground_y_ = 0.0f;
   bool ground_valid_ = false;
   float wind_[2] = {};
