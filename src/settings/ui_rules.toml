@@ -270,6 +270,12 @@ decode = "resolved(s.mcla_gpu_headlights)"
 [rows.PM_RxGpuVolumetrics]
 decode = "resolved(s.mcla_gpu_volumetrics)"
 
+[rows.PM_RxGpuVolStrength]
+decode = { cases = [{ when = "s.mcla_gpu_vol_strength in ['1','2','3','4','5']", value = { expr = "s.mcla_gpu_vol_strength" } }, { value = "3" }] }
+states = [
+  { when = "resolved(s.mcla_gpu_volumetrics) == 'off'", enabled = false, reason = "Light Beams is off." },
+]
+
 [rows.PM_RxGpuRoadRefl]
 decode = "resolved(s.mcla_gpu_reflection_resolution)"
 

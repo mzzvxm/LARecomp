@@ -238,6 +238,9 @@ help = "Surface-coloured light reflected from car headlights, tail lights and ne
 native = "kVolumetricsDynamics"
 help = "Makes headlight and street-lamp beams visible in the air."
 
+[rows.PM_RxGpuVolStrength]
+help = "Changes the strength of light beams and of the haze lit by lamps, headlights and the sun."
+
 [rows.PM_RxGpuRoadRefl]
 native = "kRoadReflectionDynamics"
 help = "Sharpens the game's reflections in wet roads, water and windows."

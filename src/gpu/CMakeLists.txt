@@ -316,6 +316,10 @@ add_executable(larecomp_shafts_level_test EXCLUDE_FROM_ALL shafts_level_test.cpp
 # The volumetric light's setting words and what `auto` comes to per class (volumetrics_level.h) likewise:
 #   cmake --build <dir> --target larecomp_volumetrics_level_test, then run src/gpu/larecomp_volumetrics_level_test (exit 0 = passed).
 add_executable(larecomp_volumetrics_level_test EXCLUDE_FROM_ALL volumetrics_level_test.cpp)
+# The light beams' strength levels (volumetrics_strength.h: the setting's words, the multipliers, how much of the haze's dimming each level
+# keeps, an unknown word) likewise:
+#   cmake --build <dir> --target larecomp_volumetrics_strength_test, then run src/gpu/larecomp_volumetrics_strength_test (exit 0 = passed).
+add_executable(larecomp_volumetrics_strength_test EXCLUDE_FROM_ALL volumetrics_strength_test.cpp)
 # The volumetric light's rules (volumetrics_rules.h, volumetrics_types.h: the slice maths and the 2D atlas, the phase function, the lamp law, the
 # cascade pick, the headlight shadow lookup, the reprojection, the constants' layout and builder; given the src/gpu folder it also checks that the
 # shaders' constants and byte offsets are the header's) likewise:
