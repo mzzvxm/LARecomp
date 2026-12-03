@@ -4,13 +4,13 @@
 //   cmake --build <build dir> --target larecomp_glow_soft_test     (src/shaderpack/CMakeLists.txt)
 //   <build dir>/src/shaderpack/larecomp_glow_soft_test [<folder of translated HLSL> [<folder for the results>]]
 //
-// Without arguments it runs on small texts made here (the lines of the two shaders that the anchors look at, and
+// Without arguments it runs on small texts made here (the lines of the shaders that the anchors look at, and
 // some other lines that must stay as they are). Then it reads the helper's disc table back out of the transformed
 // text and runs the same rule in C++ (a model of GlowVisibleShare, written separately from the HLSL) on a depth
 // picture with an edge: the share is 1 and 0 away from the edge, a ramp of a few pixels across it, never a
 // step, and the same on average at 1x, 3x and 5x (the disc is in guest pixels). With a folder of translated HLSL (the
 // builder's own output, `<group>/<entry>.hlsl` files, for example shaderpack/w1/hlsl of the development PC) it also
-// runs on the two real shaders, and a second folder receives the two texts, for a compile with dxc
+// runs on the real shaders, and a second folder receives the transformed texts for a compile with dxc
 // (-T ps_6_0 -E main -HV 2021 -spirv -fvk-use-dx-layout, and without -spirv for DXIL).
 
 #include <algorithm>
@@ -52,7 +52,7 @@ size_t Count(std::string_view text, std::string_view needle) {
 bool Contains(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
 
 // ---------------------------------------------------------------------------
-// Fixtures: the parts of the two translated shaders the transform looks at.
+// Fixtures for the parts of the translated shaders the transform looks at.
 // ---------------------------------------------------------------------------
 
 struct Options {
@@ -138,6 +138,24 @@ std::string StarFixture(const Options& o = Options()) {
   return Dress(b, o);
 }
 
+std::string RoundFixture(const Options& o = Options()) {
+  const auto tap = [](std::string_view dst, std::string_view uv) {
+    return "\t" + std::string(dst) +
+           " = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, " +
+           std::string(uv) + ", float2(0, 0)).x;\n";
+  };
+  std::string body = "\tps = c255.w - r0.z;\n\tr0.z = ps;\n"
+                     "\tr4.xyzw = r1.zzzz * c255.yzzx + r3.wzwz;\n"
+                     "\tr1.xyzw = r1.zzzz * c255.wwyx + r3.zwzw;\n";
+  body += tap("r1.x", "r1.xw") + tap("r1.y", "r1.zy") + tap("r1.z", "r4.yx");
+  if (!o.second_tap) body += tap("r1.w", "r4.wz");
+  body += tap("r0.w", "r3.zw");
+  body += o.changed_compare ? "\tr0.y = r0.z >= r0.w;\n" : "\tr0.y = r0.z > r0.w;\n";
+  body += "\tr0.w = r0.y * c254.x;\n\tr1.xyzw = r0.zzzz > r1.xyzw;\n\tr0.z = dot(r1.wzxy, c254.yyyy);\n"
+          "\tr0.xy = r0.xz + r0.yw;\n\tr0.x = saturate(r0.y + -r0.x);\n\toC0.xy = r0.yy * r2.xy;\n";
+  return Dress(body, o);
+}
+
 // ---------------------------------------------------------------------------
 // The rule, as a model written here
 // ---------------------------------------------------------------------------
@@ -202,6 +220,22 @@ double OutsideScreen(double x, double y) {
   return std::max({-x, x - 1280.0, -y, y - 720.0, 0.0});
 }
 
+template <class P>
+double Coverage(const P& picture, double x, double y) {
+  const double texel_x = x * picture.scale - 0.5;
+  const double texel_y = y * picture.scale - 0.5;
+  const double ix = std::floor(texel_x);
+  const double iy = std::floor(texel_y);
+  const double fx = texel_x - ix;
+  const double fy = texel_y - iy;
+  const auto visible = [&](double column, double row) {
+    return picture.Occluded((column + 0.5) / picture.scale, (row + 0.5) / picture.scale) ? 0.0 : 1.0;
+  };
+  const double top = std::lerp(visible(ix, iy), visible(ix + 1.0, iy), fx);
+  const double bottom = std::lerp(visible(ix, iy + 1.0), visible(ix + 1.0, iy + 1.0), fx);
+  return std::lerp(top, bottom, fy);
+}
+
 // GlowVisibleShare of glow_soft.cpp, again: the outer 8 taps (16..23), the inner 16 only when they disagree. A tap outside the screen
 // (the depth copy's sampler clamps: the Picture's own Occluded clamps) counts the less the farther outside it is (kGlowSoftEdgeFade).
 template <class P>
@@ -209,7 +243,7 @@ Share Model(const std::vector<Vec2>& table, const P& picture, double centre_x, d
   const auto passes = [&](int i) {
     const double x = centre_x + table[i].x * sp::kGlowSoftRadius;
     const double y = centre_y + table[i].y * sp::kGlowSoftRadius;
-    const double base = picture.Occluded(x, y) ? 0.0 : 1.0;
+    const double base = Coverage(picture, x, y);
     const double outside = std::min(1.0, OutsideScreen(x, y) / sp::kGlowSoftEdgeFade);
     return base + (1.0 - base) * outside;
   };
@@ -218,8 +252,8 @@ Share Model(const std::vector<Vec2>& table, const P& picture, double centre_x, d
   for (int i = inner; i < sp::kGlowSoftTaps; ++i) passed += passes(i);
   Share out;
   out.taps_used = sp::kGlowSoftFirstTaps;
-  if (passed < 0.5 || passed > sp::kGlowSoftFirstTaps - 0.5) {
-    out.share = passed < 0.5 ? 0.0 : 1.0;
+  if (passed == 0.0 || passed == sp::kGlowSoftFirstTaps) {
+    out.share = passed / sp::kGlowSoftFirstTaps;
     out.vis = out.share;
     return out;
   }
@@ -254,11 +288,12 @@ void CheckRule(const std::string& transformed) {
   Check(sp::kGlowSoftRadius == 2.5 && sp::kGlowSoftFullShare == 0.5, "the constants of glow_soft.h are 2.5 and 0.5");
   Check(Contains(transformed, "(2.0 / 24.0)") && Contains(transformed, "visible * visible * (3.0 - 2.0 * visible)"),
         "the helper's visibility is the smoothstep of passed * 2 / 24 (full at half)");
-  Check(Contains(transformed, "passed > 7.5") && Contains(transformed, "passed < 0.5"),
+  Check(Contains(transformed, "passed == 0.0 || passed == 8.0"),
         "the helper stops after 8 taps when all 8 agree");
   Check(Contains(transformed, "for (int i = 16; i < 24; ++i)") && Contains(transformed, "for (int j = 0; j < 16; ++j)"),
         "the helper takes taps 16..23 first and 0..15 after");
-  Check(!Contains(transformed, "floor("), "no tap is moved to a guest pixel centre");
+  Check(Contains(transformed, "texel = uv * size - 0.5") && Contains(transformed, "frac(texel)"),
+        "each tap keeps its position within the render texels");
   Check(sp::kGlowSoftEdgeFade == 16.0 && Contains(transformed, "(1.0 / 16.0)") && Contains(transformed, "float2(1280.0, 720.0)") &&
             Contains(transformed, "lerp(passes, 1.0, saturate("),
         "the helper blends a tap outside the screen to visible over the 16 pixels of glow_soft.h");
@@ -282,7 +317,6 @@ void CheckRule(const std::string& transformed) {
   // The game's own single tap is a step: 1 then 0. The share is 1 well before the edge, 0 well after, and its
   // largest step between neighbours is a fraction of that.
   double means[3] = {};
-  double steps[3] = {};
   int index = 0;
   for (const int scale : {1, 3, 5}) {
     double previous = -1.0;
@@ -313,7 +347,7 @@ void CheckRule(const std::string& transformed) {
     Check(before.vis == 1.0 && before.taps_used == 8, "far in front of the edge the sprite is in full from 8 taps" + s);
     Check(after.vis == 0.0 && after.taps_used == 8, "far behind the edge the sprite is left out from 8 taps" + s);
     Check(monotone, "the visibility never rises while the glow moves behind the edge" + s);
-    Check(largest_step <= 0.30, "no step of the visibility above 0.30 per twentieth of a pixel" + s + " (largest " +
+    Check(largest_step <= 0.10, "no step of the visibility above 0.10 per twentieth of a pixel" + s + " (largest " +
                                     std::to_string(largest_step) + ")");
     Check(ramp_end - ramp_begin >= 1.5 && ramp_end - ramp_begin <= 5.0,
           "the ramp (from half of the disc hidden to all of it) is 1.5 to 5 pixels wide" + s + " (" +
@@ -321,15 +355,18 @@ void CheckRule(const std::string& transformed) {
     std::printf("  edge sweep at %dx: ramp %.2f..%.2f px (%.2f wide), largest step %.3f, mean %.4f\n", scale,
                 ramp_begin, ramp_end, ramp_end - ramp_begin, largest_step, sum / n);
     means[index] = sum / n;
-    steps[index] = largest_step;
     ++index;
   }
-  // The disc is in guest pixels: the same picture at every scale, on average, and a finer copy follows a moving
-  // edge in steps no larger than the guest's.
+  // The disc is in guest pixels, so the average visibility is close at each render scale.
   Check(std::fabs(means[0] - means[1]) < 0.03 && std::fabs(means[1] - means[2]) < 0.03,
         "the mean visibility over the sweep is the same at 1x, 3x and 5x to 0.03");
-  Check(steps[1] <= steps[0] + 1e-9 && steps[2] <= steps[0] + 1e-9,
-        "a finer depth copy follows a moving edge in steps that are no larger than the guest's");
+
+  // Both positions select different point texels at 1x. Coverage changes by the distance moved.
+  const Picture crest = {400.0, 1};
+  Check(crest.Occluded(399.99, 300.5) != crest.Occluded(400.01, 300.5) &&
+            std::abs(Coverage(crest, 399.99, 300.5) - 0.51) < 1e-9 &&
+            std::abs(Coverage(crest, 400.01, 300.5) - 0.49) < 1e-9,
+        "a tap crossing the texel boundary changes by 0.02 instead of a whole vote");
 
   // The game's one tap, for the record: the same sweep is one step of 1.
   {
@@ -467,7 +504,9 @@ void CheckTransformed(const sp::VariantShader& shader, const std::string& origin
   Check(Count(t, "GlowVisibleShare(") == 2, name + ": the helper is defined once and called once");
   Check(Count(t, "glowShare") == 3, name + ": the share is made, tested and multiplied in once each");
   Check(Count(t, "tfetch2D(DepthMapSampler") == 0, name + ": no depth tap of the game's is left");
-  Check(Count(t, "tfetch2DLod(resourceDescriptorIndex") == 1, name + ": the helper's one tap site uses the explicit level");
+  Check(Count(t, "GatherRed(") == 1 && Contains(t, "limit > depth") &&
+            Contains(t, "lerp(lerp(pass.w, pass.z, weight.x), lerp(pass.x, pass.y, weight.x), weight.y)"),
+        name + " compares the four depths before interpolating in gather order");
   Check(Count(t, "-1.0e20 : 1.0e20;") == 1, name + ": the compare's register gets the share's answer");
   Check(Contains(t, trail ? "oC0.xyz = saturate(r2.wwww * r2.xyzz + c254.yyyy) * glowShare;"
                           : "oC0.xyz = saturate(r1.zyx * r2.xyz) * glowShare;"),
@@ -501,6 +540,15 @@ void CheckFixtures() {
   CheckTransformed(sp::kGlowSoftStar, StarFixture(), false, &star_text);
   Check(trail_text != star_text, "the two shaders give different texts");
 
+  const sp::VariantTransformResult round = sp::TransformGlowSoftHlsl(sp::kGlowSoftRound, RoundFixture());
+  Check(round.ok && Count(round.hlsl, "GlowDepthCoverage(") == 6 &&
+            Contains(round.hlsl, "r0.w = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r3.zw, r0.z, true,") &&
+            !Contains(round.hlsl, "r0.zzzz > r1.xyzw") && !Contains(round.hlsl, "r0.z > r0.w"),
+        "the round seed filters its centre and four rim comparisons");
+  Check(Contains(round.hlsl, "r0.w = r0.y * c254.x;") && Contains(round.hlsl, "dot(r1.wzxy, c254.yyyy)") &&
+            Contains(round.hlsl, "r0.x = saturate(r0.y + -r0.x);"),
+        "the round seed keeps its centre and rim weights and radius calculation");
+
   // The anchors: each edit that does not match leaves the variant out.
   Options o;
   o.with_main = false;
@@ -509,6 +557,7 @@ void CheckFixtures() {
   o = Options();
   o.changed_compare = true;
   CheckFails(sp::kGlowSoftTrail, TrailFixture(o), "a compare of another kind", "compare with 1 - TexCoord0.z");
+  CheckFails(sp::kGlowSoftRound, RoundFixture(o), "a different round seed centre test", "centre compare");
   o = Options();
   o.no_guard = true;
   CheckFails(sp::kGlowSoftTrail, TrailFixture(o), "no z > 0 guard", "guard");
@@ -519,24 +568,27 @@ void CheckFixtures() {
   o.second_tap = true;
   CheckFails(sp::kGlowSoftTrail, TrailFixture(o), "two depth taps in the round glow", "found 2 times");
   CheckFails(sp::kGlowSoftStar, StarFixture(o), "two depth taps in the star", "found 2 times");
+  CheckFails(sp::kGlowSoftRound, RoundFixture(o), "a missing round seed tap", "five taps");
   o = Options();
   o.no_colour = true;
   CheckFails(sp::kGlowSoftTrail, TrailFixture(o), "another colour write in the round glow", "colour write");
   CheckFails(sp::kGlowSoftStar, StarFixture(o), "another colour write in the star", "colour write");
   // A shader of another name, and the swapped fixtures (each text is only for its own shader).
-  CheckFails({"xstar_glow__PSGlowSeedRT", 0}, TrailFixture(), "another glow shader", "not one of the glow sprites");
+  CheckFails({"xstar_glow__PSGlowNoTaps", 0}, TrailFixture(), "another glow shader", "not one of the glow sprites");
   CheckFails(sp::kGlowSoftStar, TrailFixture(), "the round glow's text given as the star", "the star's depth tap");
   CheckFails(sp::kGlowSoftTrail, StarFixture(), "the star's text given as the round glow", "round glow's depth tap");
   CheckFails(sp::kGlowSoftTrail, "", "an empty text", "found 0 times");
 
   // The variant's definition.
+  static_assert(sp::kFeatureGlowSoft == 4);
   const sp::VariantDef def = sp::MakeGlowSoftVariant();
-  Check(def.feature == sp::kFeatureGlowSoft && def.feature == 4 && def.name == "glow_soft" && def.pixel_shaders.size() == 2 &&
+  Check(def.feature == sp::kFeatureGlowSoft && def.name == "glow_soft" && def.pixel_shaders.size() == 3 &&
             def.vertex_shaders.empty() && def.needs_rpf && def.transform,
-        "the definition: feature 4 (the old id 6), name, two pixel shaders, no vertex shader, the RPF, a transform");
+        "the definition has three pixel shaders, the RPF and a transform");
   Check(def.version == sp::kGlowSoftVariantVersion && def.version >= 1, "the definition carries the version");
   Check(def.pixel_shaders[0].name == "xstar_glow__PSTrailSeedRT" && def.pixel_shaders[0].key == 0xF6A55A0E0E26E0BBull &&
-            def.pixel_shaders[1].name == "xstar_glow__PSSeedRT1" && def.pixel_shaders[1].key == 0x92CAA8C0D85D8EC2ull,
+            def.pixel_shaders[1].name == "xstar_glow__PSSeedRT1" && def.pixel_shaders[1].key == 0x92CAA8C0D85D8EC2ull &&
+            def.pixel_shaders[2].name == "xstar_glow__PSGlowSeedRT" && def.pixel_shaders[2].key == 0xB2BE9BE7339A92A7ull,
         "the identities are the census's");
   Check(sp::kFeatureGlowSoft < sp::kMaxFeatures && sp::kFeatureGlowSoft > sp::kFeatureBloomGauss &&
             sp::kFeatureGlowSoft != sp::kFeatureEnvMap && sp::kFeatureGlowSoft != sp::kFeatureShadowFilter,
@@ -556,7 +608,7 @@ std::string ReadFile(const std::filesystem::path& path) {
 }
 
 void CheckGameFiles(const std::filesystem::path& folder, const std::filesystem::path& results) {
-  for (const sp::VariantShader& shader : {sp::kGlowSoftTrail, sp::kGlowSoftStar}) {
+  for (const sp::VariantShader& shader : {sp::kGlowSoftTrail, sp::kGlowSoftStar, sp::kGlowSoftRound}) {
     std::filesystem::path found;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
       if (entry.is_regular_file() && entry.path().filename().string() == std::string(shader.name) + ".hlsl") {
@@ -574,7 +626,7 @@ void CheckGameFiles(const std::filesystem::path& folder, const std::filesystem::
       std::ofstream(results / (std::string(shader.name) + ".hlsl"), std::ios::binary) << result.hlsl;
     }
   }
-  if (!results.empty()) std::printf("the two texts are in %s\n", results.string().c_str());
+  if (!results.empty()) std::printf("the transformed shaders are in %s\n", results.string().c_str());
 }
 
 }  // namespace
