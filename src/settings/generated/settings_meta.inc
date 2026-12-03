@@ -198,6 +198,8 @@
 {"mcla_capture_dir", "MCLA/Cinematic"},
 {"mcla_capture_ffmpeg", "MCLA/Cinematic"},
 {"mcla_capture_ffmpeg_args", "MCLA/Cinematic"},
+{"mcla_capture_denoiser_dir", "MCLA/Cinematic"},
+{"mcla_capture_denoiser_frames", "MCLA/Cinematic"},
 {"mcla_capture_fps", "MCLA/Cinematic"},
 {"mcla_capture_gate_timeout_ms", "MCLA/Cinematic"},
 {"mcla_capture_lag", "MCLA/Cinematic"},

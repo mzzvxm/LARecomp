@@ -48,6 +48,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <plume_render_interface.h>
@@ -70,6 +71,7 @@ class Device;
 class FrameRing;
 class PassTiming;
 class RtWorldFrame;
+namespace denoiser_capture { class Readback; }
 
 class GiPixel {
  public:
@@ -89,10 +91,12 @@ class GiPixel {
     bool regen = false;
     uint32_t material_slot = gi::kNoSlot;
     float jitter[2] = {};
+    std::optional<std::array<float, 2>> capture_jitter;
+    float capture_exposure_bias = 1.0f;
     float near_plane = 5.0f, far_plane = 10000.0f;
   };
 
-  GiPixel() = default;
+  GiPixel();
   ~GiPixel();
   GiPixel(const GiPixel&) = delete;
   GiPixel& operator=(const GiPixel&) = delete;
@@ -127,11 +131,13 @@ class GiPixel {
   // After FrameRing::Submit executed the slot's list: the slot's timestamps are in.
   // A guest present: the interval line and the idle count.
   void OnPresent();
+  void CapturePresent(uint64_t capture_tag, Device& device, FrameRing& frames);
 
   uint64_t HeldBytes() const;
   std::string CensusText() const;
 
  private:
+  void RecordCapture(plume::RenderCommandList& list);
   const HostImage* RecordRegen(plume::RenderCommandList* list);
   enum Variant : uint32_t { kVPlain = 0, kVMs = 1, kVariantCount = 2 };
   static const char* VariantName(uint32_t variant);
@@ -191,6 +197,7 @@ class GiPixel {
   uint32_t idle_frames_ = 0;
   std::unique_ptr<plume::RenderBuffer> stats_;
   std::unique_ptr<plume::RenderBuffer> readback_;
+  std::unique_ptr<denoiser_capture::Readback> denoiser_capture_;
   bool readback_busy_ = false;
   uint64_t generation_ = 0;
   std::array<uint32_t, gi_pixel::kStatWords> last_words_ = {};

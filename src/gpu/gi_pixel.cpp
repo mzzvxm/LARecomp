@@ -17,6 +17,7 @@
 #include "car_rt_scene.h"
 #include "city_hit_scene.h"
 #include "city_rt_scene.h"
+#include "denoiser_readback.h"
 #include "descriptors.h"
 #include "device.h"
 #include "frame.h"
@@ -27,6 +28,7 @@
 #include "ray_regen_plan.h"
 #include "rt_denoise_v2_rules.h"
 #include "rt_world_frame.h"
+#include "mc_engine/cinematic/capture_mode.h"
 
 namespace mcla::gpu {
 
@@ -46,6 +48,7 @@ namespace Stage = plume::RenderBarrierStage;
 
 }  // namespace
 
+GiPixel::GiPixel() = default;
 GiPixel::~GiPixel() = default;
 
 const char* GiPixel::VariantName(uint32_t variant) { return variant == kVPlain ? "gi pixel trace" : "gi pixel trace ms"; }
@@ -141,6 +144,10 @@ bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
 }
 
 void GiPixel::Shutdown() {
+  if (denoiser_capture_) {
+    denoiser_capture_->Shutdown();
+    denoiser_capture_.reset();
+  }
   if (passes_) {
     passes_->precache().Stop();  // the host builder's functions name this object's layout and shaders: stop it first
   }
@@ -463,6 +470,89 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch(rules::Groups(image_width_), rules::Groups(image_height_), 1);
   ran_frame_ = frame_;
+  if (mc::cinematic::DenoiserInputCaptureActive()) RecordCapture(*list);
+}
+
+void GiPixel::RecordCapture(plume::RenderCommandList& list) {
+  namespace dc = denoiser_capture;
+  const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
+  if (!spec) return;
+  if (!denoiser_capture_) denoiser_capture_ = std::make_unique<dc::Readback>(*device_, *frames_);
+  if (!denoiser_capture_->Active(spec)) return;
+
+  // These declarations describe the trace's storage writes, including its
+  // probe fallback on a miss and its explicit zero-depth excluded pixels.
+  using namespace std::string_view_literals;
+  static constexpr std::array rgb_a{"R"sv, "G"sv, "B"sv, "A"sv};
+  static constexpr std::array rgb_units{"scene_linear"sv, "scene_linear"sv, "scene_linear"sv, "1"sv};
+  static constexpr std::array no_axes{"none"sv, "none"sv, "none"sv, "none"sv};
+  static constexpr std::array z{"Z"sv}, metres{"m"sv}, axis{"view_axis"sv};
+  static constexpr std::array normal{"NX"sv, "NY"sv, "NZ"sv, "roughness"sv};
+  static constexpr std::array normal_units{"1"sv, "1"sv, "1"sv, "1"sv};
+  static constexpr std::array normal_axes{"view"sv, "view"sv, "view"sv, "none"sv};
+  static constexpr std::array hit{"distance"sv, "validity"sv}, hit_units{"m"sv, "1"sv},
+      hit_axes{"ray"sv, "none"sv};
+  static constexpr auto traced = "bounce.view_depth Z > 0; trace skips sky, vehicle-marked pixels and excluded surfaces"sv;
+  static constexpr std::array<dc::PlaneType, 4> types{{
+      {"bounce.signal", "f16", 8, rgb_a, rgb_units, no_axes,
+       "pre-exposure diffuse irradiance term, multiplied by receiver albedo later; A is zero; miss uses the probe field",
+       traced},
+      {"bounce.view_depth", "f32", 4, z, metres, axis, "positive_ahead; linear distance along the camera forward axis",
+       "zero means not traced; positive for both hits and misses"},
+      {"bounce.view_normal", "f16", 8, normal, normal_units, normal_axes,
+       "right/up/forward; signed unit view-space normal facing the camera; roughness is one", traced},
+      {"bounce.hit", "f16", 4, hit, hit_units, hit_axes,
+       "ray length from the offset trace origin; 4096 is the probe fallback (miss or unusable hit); zero on skip",
+       "validity 1 means traced, including fallback; validity 0 means skipped"},
+  }};
+  const dc::Rect grid{0, 0, image_width_, image_height_};
+  dc::Effect effect;
+  effect.id = "bounce";
+  effect.route = "per_pixel_trace";
+  effect.resource = effect.valid = grid;
+  effect.sampling_pattern = "cosine_r2";
+  effect.ray_seed = uint32_t(in_.frame) & 0xffffu;
+  effect.trace_divisor = divisor_ * ((in_.traced[0] != in_.render[0] || in_.traced[1] != in_.render[1]) ? 2u : 1u);
+  effect.dispatch = frame_;
+  if (have_prev_) effect.previous_dispatch = prev_frame_;
+  if (!history_ok_) {
+    const auto& move = field_->move();
+    if (!have_prev_) effect.reset_reason = "first_dispatch";
+    else if (move.cut) effect.reset_reason = "camera_cut";
+    else if (move.relight) effect.reset_reason = "relight";
+    else if (prev_size_[0] != image_width_ || prev_size_[1] != image_height_) effect.reset_reason = "resize";
+    else effect.reset_reason = "dispatch_gap";
+  }
+  for (const auto& type : types) effect.planes.push_back({&type, grid, grid});
+
+  const gi_apply::Frame& view = *in_.camera;
+  rgd::CameraInputs camera;
+  std::memcpy(camera.right, view.right, sizeof camera.right);
+  std::memcpy(camera.up, view.up, sizeof camera.up);
+  std::memcpy(camera.forward, view.forward, sizeof camera.forward);
+  std::memcpy(camera.position, view.position, sizeof camera.position);
+  std::memcpy(camera.lin, view.lin, sizeof camera.lin);
+  camera.tan_half_fov[0] = tan_[0];
+  camera.tan_half_fov[1] = tan_[1];
+  const auto matrices = rgd::BuildCamera(camera, true);
+  dc::Frame frame;
+  frame.id = frame_;
+  frame.render = {0, 0, in_.render[0], in_.render[1]};
+  frame.sun_direction = std::array{view.sun_dir[0], view.sun_dir[1], view.sun_dir[2]};
+  frame.ambient_luma = view.ambient;
+  frame.sun_luma = view.sun;
+  frame.exposure_bias = in_.capture_exposure_bias;
+  frame.camera.emplace();
+  frame.camera->jitter = in_.capture_jitter;
+  // The native row-vector matrices have the same storage as their
+  // transposes for column vectors in column-major order.
+  std::ranges::copy(matrices.view, frame.camera->world_to_view.begin());
+  std::ranges::copy(matrices.projection, frame.camera->view_to_clip.begin());
+  // The guest stores 1 - clip.z / clip.w in its depth plane (ScreenCamera).
+  auto& projection = frame.camera->view_to_clip;
+  for (size_t i = 0; i < 16; i += 4) projection[i + 2] = projection[i + 3] - projection[i + 2];
+  const std::array<const HostImage*, 4> images{&signal_, &depth_[parity_], &normal_, &hit_};
+  denoiser_capture_->Record(list, std::move(frame), std::move(effect), images);
 }
 
 void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
@@ -663,6 +753,19 @@ GiPixel::RawOutput GiPixel::raw_output() const {
     out.height = image_height_;
   }
   return out;
+}
+
+void GiPixel::CapturePresent(uint64_t capture_tag, Device& device, FrameRing& frames) {
+  if (denoiser_capture_ || mc::cinematic::DenoiserInputCaptureActive()) {
+    const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
+    if (!denoiser_capture_ && spec) {
+      denoiser_capture_ = std::make_unique<denoiser_capture::Readback>(device, frames);
+    }
+    if (denoiser_capture_) {
+      denoiser_capture_->Present(capture_tag, spec);
+      if (!spec && denoiser_capture_->Idle()) denoiser_capture_.reset();
+    }
+  }
 }
 
 void GiPixel::OnPresent() {
