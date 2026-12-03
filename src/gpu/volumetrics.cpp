@@ -74,6 +74,11 @@ constexpr float kCutTurnRadians = 0.7f;
 // A frame this old at most is the collector's constants.
 constexpr uint64_t kCollectorMaxAge = 3;
 
+std::size_t CurrentStrengthIndex() {
+  static LiveText strength_text("mcla_gpu_vol_strength");
+  return vol::StrengthIndex(strength_text.Get());
+}
+
 float BankFloat(const uint8_t* bank, uint32_t reg, uint32_t comp) {
   return std::bit_cast<float>(LoadBe32(bank + reg * 16 + comp * 4));
 }
@@ -1162,6 +1167,9 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     inputs->world.haze_colour[3] = far_override;
   }
 
+  const auto strength_index = CurrentStrengthIndex();
+  inputs->world = vol::ScaleStrength(inputs->world, vol::kStrengthMultipliers[strength_index]);
+
   // The volumes and the constants' buffer first (a new grid has no history).
   if (!EnsureResources(grid) || !EnsureConstantSet(frame_slot)) {
     outcome_ = Outcome::kNotRecorded;
@@ -1190,7 +1198,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   }
   const bool hitch = amortize_ && clock_ms - history_clock_ms_ > 1000.0 * vol::kMaxFrameSeconds;
   const bool history_ok = history_wanted && history_.valid && history_frame_ + 1 == frame_ && history_level_ == level_ &&
-                          history_.near_m == grid.near_m && !cut && !hitch;
+                          history_strength_index_ == strength_index && history_.near_m == grid.near_m && !cut && !hitch;
   vol::HistoryUse use = history_;
   use.valid = history_ok;
   if (stable_) {
@@ -1264,6 +1272,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   history_frame_ = frame_;
   history_clock_ms_ = clock_ms;
   history_level_ = level_;
+  history_strength_index_ = strength_index;
   parity_ ^= 1u;
   pending_ = plan;
   pending_.valid = true;  // the composite is still to be recorded
@@ -1272,14 +1281,15 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   anchor_ = pause ? shafts_anchor::Anchor::kMidScene : policy_.Choose(larecomp::settings::mcla_gpu_vol_early.Get());
   if (pause && last_menu_run_ != menu_view_) {
     last_menu_run_ = menu_view_;
-    REXLOG_INFO("{} first volume in {}, lamps {}, headlights {}, {}x depth",
-                kPrefix, garage ? "garage" : menu_view_ == gbuffer::PauseFxView::kPhoto ? "photo mode" : "pause world", constants.counts[0], constants.counts[1], plan.host_samples);
+    REXLOG_INFO("{} first volume in {}, strength {}, lamps {}, headlights {}, {}x depth",
+                kPrefix, garage ? "garage" : menu_view_ == gbuffer::PauseFxView::kPhoto ? "photo mode" : "pause world",
+                vol::kStrengthWords[strength_index], constants.counts[0], constants.counts[1], plan.host_samples);
   }
   if (!first_logged_) {
     first_logged_ = true;
-    REXLOG_INFO("{} the first volume: frame {}, level {}, {}x{}x{} froxels, far {:.0f} m, {} lamps, {} headlights, {} shadow views, sun {}, camera {}, history {}, amortization {}, picture {}x{} ({} host "
+    REXLOG_INFO("{} the first volume: frame {}, level {}, strength {}, {}x{}x{} froxels, far {:.0f} m, {} lamps, {} headlights, {} shadow views, sun {}, camera {}, history {}, amortization {}, picture {}x{} ({} host "
                 "samples); composited at {}; the debug cvars mcla_gpu_vol_* tune the look",
-                kPrefix, frame_, vol::Name(level_), grid.nx, grid.ny, grid.nz, plan.far_m, constants.counts[0], constants.counts[1], constants.counts[2],
+                kPrefix, frame_, vol::Name(level_), vol::kStrengthWords[strength_index], grid.nx, grid.ny, grid.nz, plan.far_m, constants.counts[0], constants.counts[1], constants.counts[2],
                 inputs->sun_valid ? "through the cascades" : "unshadowed", current ? "this frame's" : "the previous frame's",
                 use_history ? "on" : "off", amortize_ ? "on" : "off", plan.render[0], plan.render[1], plan.host_samples,
                 shafts_anchor::AnchorName(anchor_));
@@ -1601,9 +1611,10 @@ void Volumetrics::Census() {
     return;
   }
   ++census_frames_logged_;
-  REXLOG_INFO("{} frame {}: {} view, {} (level {}); {} first points, {} gated, {} without a camera, {} lost, {} composites; collector: {} (atlas slot {}, "
+  const auto strength_index = history_frame_ == frame_ && history_.valid ? history_strength_index_ : CurrentStrengthIndex();
+  REXLOG_INFO("{} frame {}: {} view, {} (level {}, strength {}); {} first points, {} gated, {} without a camera, {} lost, {} composites; collector: {} (atlas slot {}, "
               "age {} frames), fog quad: {}; history {}; camera this frame's in {} of {} volumes; sun {}; look: {}",
-              kPrefix, frame_, pause_view_ ? "pause/map" : "play", OutcomeName(outcome_), vol::Name(level_), triggers_, gated_, skipped_no_camera_, lost_,
+              kPrefix, frame_, pause_view_ ? "pause/map" : "play", OutcomeName(outcome_), vol::Name(level_), vol::kStrengthWords[strength_index], triggers_, gated_, skipped_no_camera_, lost_,
               runs_, collector_.valid ? std::format("{} draws", collector_.draws) : std::string("none"),
               collector_.valid && collector_.atlas_slot != vol::kNoSlot ? std::to_string(collector_.atlas_slot) : std::string("none"),
               collector_.valid ? frame_ - collector_.frame : 0, fog_seen_ ? std::format("colour ({:.3f}, {:.3f}, {:.3f}), opacity {:.2f}", fog_colour_[0], fog_colour_[1], fog_colour_[2], fog_colour_[3]) : std::string("not seen"),

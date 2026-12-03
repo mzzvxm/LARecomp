@@ -10,6 +10,8 @@
 #include "gpu/ray_regen_rules.h"
 #include "gpu/rtao_setting.h"
 #include "gpu/upscale_modes.h"
+#include "gpu/volumetrics_level.h"
+#include "gpu/volumetrics_strength.h"
 #include "mc_engine/menus/pause_parity_rows.h"
 
 #include <filesystem>
@@ -22,6 +24,7 @@ namespace gc = mcla::gpu::gpu_class;
 namespace city = mcla::gpu::city_refl_setting;
 namespace gi = mcla::gpu::gi_setting;
 namespace rtao = mcla::gpu::rtao_setting;
+namespace vol = mcla::gpu::volumetrics;
 constexpr bool flags[] = {false, true};
 constexpr std::string_view levels[] = {"auto", "off", "high", "ultra"};
 constexpr std::string_view ao_levels[] = {"auto", "off", "on", "high", "ultra", "rt"};
@@ -111,6 +114,14 @@ void Lighting(Fixture& f) {
     static_assert(std::size(class_rows) == gc::kEffectCount);
     Check(Ids(f.Row("PM_RxGpuCarRefl")) == (std::vector<std::string>{"off", "on"}),
           "CAR REFLECTIONS", "same On/Off choices on every GPU");
+    for (const auto word : vol::kStrengthWords) {
+        f.S("mcla_gpu_vol_strength", word);
+        f.Decodes("PM_RxGpuVolStrength", word);
+    }
+    for (const auto word : {"", "unknown", "6"}) {
+        f.S("mcla_gpu_vol_strength", word);
+        f.Decodes("PM_RxGpuVolStrength", vol::kDefaultStrengthWord);
+    }
     for (const auto cls : classes) for (const auto tier : tiers) for (bool handheld : flags) {
         f.F("gpu.class", gc::ClassName(cls));
         f.F("gpu.rt_tier", gc::RtTierName(tier));
@@ -178,6 +189,11 @@ void Lighting(Fixture& f) {
         for (auto word : {"auto", "off", "on"}) {
             f.S("mcla_gpu_headlights", word);
             f.State("PM_RxGpuLightShadows", gc::ResolveFor(cls, handheld, gc::Effect::kHeadlights, word) == "on");
+        }
+        for (auto word : {"auto", "off", "medium", "high", "ultra"}) {
+            f.S("mcla_gpu_volumetrics", word);
+            const auto quality = mcla::gpu::volumetrics::Resolve(cls, word);
+            f.State("PM_RxGpuVolStrength", mcla::gpu::volumetrics::On(quality.level));
         }
         for (const auto pair : {std::pair{"PM_RxGpuCarAoRt", "mcla_gpu_ao_rt"},
                                 std::pair{"PM_RxGpuRtLights", "mcla_gpu_rt_lights"},
