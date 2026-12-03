@@ -381,7 +381,7 @@ void TestEngine() {
 void TestPressStart() {
     namespace input = larecomp::input;
     Engine& e = GlobalEngine();
-    const bool registered_at_boot = e.Has("input.press_start");
+    const bool registered_at_boot = e.Has("input.press_start") || e.Has("input.hold");
     internal::RegisterInputCommands();
     e.SetEnabled(true);
     const auto send = [&e](const char* args) {
@@ -391,7 +391,8 @@ void TestPressStart() {
         return replies.at(0);
     };
 
-    Check(!registered_at_boot && e.Has("input.press_start"), "the Director registers input.press_start when it starts");
+    Check(!registered_at_boot && e.Has("input.press_start") && e.Has("input.hold"),
+          "the Director registers pad commands when it starts");
     auto& press = input::Synthetic();
     const int before = press.Requests();
     const Reply bad = send(R"({"button":"start"})");
@@ -405,16 +406,83 @@ void TestPressStart() {
     uint8_t mem[32] = {};
     constexpr uint32_t state = 8;
     uint64_t result = 0;
-    { input::SyntheticStartScope scope(mem, 0, state, result); }
+    { input::SyntheticPadScope scope(mem, 0, state, result); }
     Check(result == 0 && mem[state + 4] == 0 && mem[state + 5] == input::kXInputStart,
           "the Director press reaches the SDK's idle state");
 
-    const auto after_hold = input::SyntheticNowMs() + input::SyntheticStart::kMinMs;
-    for (int i = 0; i < input::SyntheticStart::kMinPolls; ++i) press.OnPoll(after_hold);
+    const auto after_hold = input::SyntheticNowMs() + input::SyntheticPad::kStartMs;
+    for (int i = 0; i < input::SyntheticPad::kMinPolls; ++i) press.OnPoll(after_hold);
     const Reply again = send("{}");
     Check(again.ok && again.result.BoolOr("accepted", false) && press.Requests() == before + 2, "Start accepts another press after release");
-    for (int i = 0; i <= input::SyntheticStart::kMinPolls; ++i) press.OnPoll(after_hold + input::SyntheticStart::kMinMs);
+    for (int i = 0; i <= input::SyntheticPad::kMinPolls; ++i) press.OnPoll(after_hold + input::SyntheticPad::kStartMs);
     e.SetEnabled(false);
+}
+
+void TestHoldPad() {
+    namespace input = larecomp::input;
+    Engine& e = GlobalEngine();
+    auto& pad = input::Synthetic();
+    e.SetEnabled(true);
+    const auto send = [&e](const char* cmd, const std::string& args) {
+        std::vector<Reply> replies;
+        e.Post(Cmd(cmd, args.c_str(), &replies));
+        e.RunQueued();
+        return replies.at(0);
+    };
+    const Reply help = send("help", R"({"cmd":"input.hold"})");
+    const Json& args = help.result.Get("commands").at(0).Get("args");
+    Check(help.ok && args.size() == 8 && args.at(0).StringOr("name", "") == "hold_ms" &&
+          args.at(0).BoolOr("required", false), "the Director lists the hold arguments in its schema");
+
+    const int before = pad.Requests();
+    for (const char* bad : {
+        R"({"hold_ms":100,"button":"bogus"})", R"({"hold_ms":100})", R"({"button":"a"})",
+        R"({"hold_ms":0,"button":"a"})", R"({"hold_ms":60001,"button":"a"})", R"({"hold_ms":1.5,"button":"a"})",
+        R"({"hold_ms":100,"lx":32768})", R"({"hold_ms":100,"ry":-32769})",
+        R"({"hold_ms":100,"ly":0.5})", R"({"hold_ms":100,"lt":-1})", R"({"hold_ms":100,"rt":256})",
+    }) {
+        const Reply reply = send("input.hold", bad);
+        Check(!reply.ok && reply.code == ErrorCode::kBadArgs, std::string("reject invalid hold ") + bad);
+    }
+    Check(pad.Requests() == before, "invalid holds leave the pad idle");
+
+    constexpr struct {
+        const char* name;
+        uint16_t bit;
+    } buttons[] = {
+        {"dpad_up", 1}, {"dpad_down", 2}, {"dpad_left", 4}, {"dpad_right", 8},
+        {"start", 16}, {"back", 32}, {"left_thumb", 64}, {"right_thumb", 128},
+        {"left_shoulder", 256}, {"right_shoulder", 512}, {"guide", 1024},
+        {"a", 4096}, {"b", 8192}, {"x", 16384}, {"y", 32768},
+    };
+    const auto release = [&] {
+        const auto after_hold = input::SyntheticNowMs() + 60000;
+        for (int i = 0; i <= input::SyntheticPad::kMinPolls; ++i) pad.OnPoll(after_hold);
+    };
+    for (const auto& [name, bit] : buttons) {
+        const std::string request = std::string(R"({"hold_ms":160,"button":")") + name + R"("})";
+        const Reply accepted = send("input.hold", request);
+        Check(accepted.ok && accepted.result.BoolOr("accepted", false), std::string("accept ") + name);
+        uint8_t mem[32] = {};
+        uint64_t result = 0;
+        { input::SyntheticPadScope scope(mem, 0, 8, result); }
+        Check(((mem[12] << 8) | mem[13]) == bit, std::string("guest button bit for ") + name);
+        release();
+    }
+
+    const Reply axes = send("input.hold", R"({"hold_ms":60000,"lx":-32768,"ly":32767,"rx":-5,"ry":123,"lt":0,"rt":255})");
+    Check(axes.ok && axes.result.BoolOr("accepted", false), "accept an axes-only hold");
+    const Reply busy = send("input.hold", R"({"hold_ms":1,"button":"a"})");
+    const Reply start = send("input.press_start", "{}");
+    Check(busy.ok && !busy.result.BoolOr("accepted", true) && start.ok && !start.result.BoolOr("accepted", true),
+          "both commands see the same busy pad");
+    const auto held = pad.OnPoll(input::SyntheticNowMs());
+    Check(held && held->buttons == 0 && held->lx == -32768 && held->ly == 32767 && held->rx == -5 &&
+          held->ry == 123 && held->lt == 0 && held->rt == 255, "the busy request leaves all six axes in place");
+    release();
+    e.SetEnabled(false);
+    Check(!e.Post(Cmd("input.hold", R"({"hold_ms":160,"button":"a"})")),
+          "the Director refuses pad commands while disabled");
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the console grammar
@@ -1015,6 +1083,7 @@ int main() {
     TestJson();
     TestEngine();
     TestPressStart();
+    TestHoldPad();
     TestConsole();
     TestWire();
     TestMath();

@@ -48,3 +48,32 @@ use `--out` and pass the resulting atlas folder to `query --atlas DIR`.
 
 Run all offline checks with `python -I -B tools/director/scene_tool.py selftest`.
 The output labels the optional Pillow checks.
+
+## Controller input
+
+With the Director enabled, `input.hold` supplies controller input to the game
+without requiring window focus. For example, hold D-pad Down for 160 ms or move
+the left stick forward while squeezing the right trigger.
+
+~~~sh
+python -I -B tools/director/scene_tool.py cmd input.hold hold_ms=160 button=dpad_down --game-dir path/to
+python -I -B tools/director/scene_tool.py cmd input.hold hold_ms=400 ly=32767 rt=128 --game-dir path/to
+~~~
+
+Pass `hold_ms` as a whole number from 1 to 60000 and supply at least one of
+these fields.
+
+| Argument | Values |
+| --- | --- |
+| `button` | `a`, `b`, `x`, `y`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`, `start`, `back`, `left_thumb`, `right_thumb`, `left_shoulder`, `right_shoulder`, `guide` |
+| `lx`, `ly`, `rx`, `ry` | Left and right stick axes, integers from -32768 to 32767, with positive X to the right and positive Y up |
+| `lt`, `rt` | Left and right triggers, integers from 0 (released) to 255 (fully pressed) |
+
+The command adds the named button to the polled buttons and overrides the
+supplied axes and triggers. Omitted fields keep the usual input. The hold lasts
+at least the requested time and six successful polls of the first controller.
+The next successful poll releases the synthetic input. A request during a hold
+or before that release returns `accepted: false` and leaves the pending input
+in place. An invalid argument returns `bad_args`. The existing
+`input.press_start` takes no arguments and holds Start for at least 120 ms
+and six successful polls. These inputs preserve the current input device's prompts.
