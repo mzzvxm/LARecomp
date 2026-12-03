@@ -33,6 +33,15 @@ bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error);
 // the one of `under` with the same name and mod.
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error);
 
+// A wheel list (tune/vehicle/wheel_models[000N].list) that lost its path to
+// another mod's. The game reads eight of them in order and numbers rims and
+// tire brands as they come, so what `extra` adds goes to the end of `tail`, the
+// last list: nothing already in the catalog moves. `catalog` is the lists the
+// game will read; a rim, brake, tire or tire brand that they or `tail` already
+// name is not added again. `added` counts the new names. `tail` may start empty.
+bool AppendWheelEntries(const std::vector<Bytes>& catalog, const Bytes& extra, Bytes& tail,
+                        size_t& added, std::string& error);
+
 enum class Kind { kNone, kStringTable, kSampleList };
 
 // What can merge the file at this archive path.

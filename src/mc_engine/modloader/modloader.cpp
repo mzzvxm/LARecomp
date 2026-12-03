@@ -5304,6 +5304,109 @@ int ResolveConfigRim(std::vector<uint8_t>& config, const std::vector<std::string
     return static_cast<int>(index);
 }
 
+// The game reads eight wheel lists, and two mods can pick the same file name.
+// Only one copy of a path can ship, so what the later ones add is moved to the
+// end of the last list, where it renumbers nothing.
+void CombineWheelLists(const std::filesystem::path& source_archive,
+                       const std::filesystem::path& cache_dir, std::vector<RawFile>& raw_files) {
+    constexpr size_t kLists = 8;
+    const auto path_of = [](size_t list) {
+        return list == 0 ? std::string("tune/vehicle/wheel_models.list")
+                         : std::format("tune/vehicle/wheel_models{:04d}.list", list);
+    };
+    const auto same_path = [](const std::string& a, const std::string& b) {
+        return a.size() == b.size() &&
+               std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                   return std::tolower(static_cast<unsigned char>(x)) ==
+                          std::tolower(static_cast<unsigned char>(y));
+               });
+    };
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream input(path, std::ios::binary);
+        return merge::Bytes(std::istreambuf_iterator<char>(input),
+                            std::istreambuf_iterator<char>());
+    };
+
+    std::array<std::vector<size_t>, kLists> shipped;  // indices into raw_files
+    bool clash = false;
+    for (size_t i = 0; i < raw_files.size(); ++i) {
+        for (size_t list = 0; list < kLists; ++list) {
+            if (!same_path(raw_files[i].archive_path, path_of(list))) continue;
+            shipped[list].push_back(i);
+            clash = clash || shipped[list].size() > 1;
+        }
+    }
+    if (!clash) return;
+
+    // Each list as the game would get it: the first mod's copy, else the
+    // content's, else the shipped one.
+    Rpf3Reader stock;
+    const bool stock_open = stock.Open(source_archive);
+    std::vector<merge::Bytes> catalog(kLists);
+    for (size_t list = 0; list < kLists; ++list) {
+        if (!shipped[list].empty()) {
+            catalog[list] = read(raw_files[shipped[list].front()].source);
+            continue;
+        }
+        std::vector<DlcContent::Version> content = InstalledDlc().Versions(path_of(list));
+        std::string text;
+        if (!content.empty()) {
+            catalog[list] = std::move(content.back().data);
+        } else if (stock_open && ReadArchiveText(stock, path_of(list), text)) {
+            catalog[list].assign(text.begin(), text.end());
+        }
+    }
+
+    merge::Bytes tail = catalog.back();
+    size_t total = 0;
+    std::vector<size_t> dropped;
+    for (size_t list = 0; list < kLists; ++list) {
+        for (size_t n = 1; n < shipped[list].size(); ++n) {
+            const RawFile& file = raw_files[shipped[list][n]];
+            size_t added = 0;
+            std::string error;
+            if (!merge::AppendWheelEntries(catalog, read(file.source), tail, added, error)) {
+                LARECOMP_APP_ERROR("[mods] {}/files/{}: {}, left out", file.mod_name,
+                                   file.archive_path, error);
+            } else {
+                LARECOMP_APP_INFO("[mods] {}/files/{}: also shipped by {}; {} new name(s) added "
+                                  "at the end of the catalog",
+                                  file.mod_name, file.archive_path,
+                                  raw_files[shipped[list].front()].mod_name, added);
+                total += added;
+            }
+            dropped.push_back(shipped[list][n]);
+        }
+    }
+
+    std::filesystem::path combined;
+    if (total != 0) {
+        combined = cache_dir / "wheel_lists" / "wheel_models0007.list";
+        std::error_code ec;
+        std::filesystem::create_directories(combined.parent_path(), ec);
+        if (read(combined) != tail) {
+            std::ofstream output(combined, std::ios::binary | std::ios::trunc);
+            output.write(reinterpret_cast<const char*>(tail.data()),
+                         static_cast<std::streamsize>(tail.size()));
+            if (!output.flush()) {
+                LARECOMP_APP_ERROR("[mods] cannot write {}", combined.string());
+                combined.clear();
+            }
+        }
+    }
+    if (!combined.empty()) {
+        if (!shipped.back().empty()) {
+            raw_files[shipped.back().front()].source = combined;
+        }
+    }
+    std::sort(dropped.rbegin(), dropped.rend());
+    const bool append = !combined.empty() && shipped.back().empty();
+    for (const size_t index : dropped)
+        raw_files.erase(raw_files.begin() + static_cast<std::ptrdiff_t>(index));
+    if (append)
+        raw_files.push_back(RawFile{path_of(kLists - 1), combined, "wheel lists"});
+}
+
 }  // namespace
 
 void AppendModArchiveTo(uint32_t buffer, size_t capacity) {
@@ -5546,6 +5649,8 @@ void Init() {
         LARECOMP_APP_ERROR("[mods] cannot open {}", source_archive.string());
         return;
     }
+
+    CombineWheelLists(source_archive, models_dir / ".cache", raw_files);
 
     // What a car config's rim byte indexes, from the same lists this archive
     // is about to ship. See ResolveConfigRim.

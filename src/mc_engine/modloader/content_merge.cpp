@@ -243,6 +243,151 @@ bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
     return true;
 }
 
+namespace {
+
+// A wheel list: names, some of them followed by a braced block of more names.
+struct ListNode {
+    std::string name;
+    bool block = false;
+    std::vector<ListNode> children;
+};
+
+std::string LowerName(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+bool ParseWheelList(const Bytes& in, std::vector<ListNode>& out, std::string& error) {
+    out.clear();
+    std::vector<ListNode> open{ListNode{}};  // the root, then each open block
+    for (size_t at = 0; at < in.size();) {
+        const char c = static_cast<char>(in[at]);
+        if (c == '\0' || std::isspace(static_cast<unsigned char>(c))) {
+            ++at;
+        } else if (c == '{') {
+            std::vector<ListNode>& names = open.back().children;
+            if (names.empty() || names.back().block) {
+                error = "a block without a name";
+                return false;
+            }
+            ListNode block = std::move(names.back());
+            names.pop_back();
+            block.block = true;
+            open.push_back(std::move(block));
+            ++at;
+        } else if (c == '}') {
+            if (open.size() == 1) {
+                error = "a closing brace too many";
+                return false;
+            }
+            ListNode done = std::move(open.back());
+            open.pop_back();
+            open.back().children.push_back(std::move(done));
+            ++at;
+        } else {
+            std::string name;
+            while (at < in.size() && in[at] != 0 && in[at] != '{' && in[at] != '}' &&
+                   !std::isspace(static_cast<unsigned char>(in[at]))) {
+                name.push_back(static_cast<char>(in[at++]));
+            }
+            open.back().children.push_back(ListNode{std::move(name), false, {}});
+        }
+    }
+    if (open.size() != 1) {
+        error = "a block is not closed";
+        return false;
+    }
+    out = std::move(open.front().children);
+    return true;
+}
+
+ListNode* FindNode(std::vector<ListNode>& nodes, const std::string& name) {
+    const std::string wanted = LowerName(name);
+    for (ListNode& node : nodes)
+        if (LowerName(node.name) == wanted) return &node;
+    return nullptr;
+}
+
+void WriteNodes(const std::vector<ListNode>& nodes, size_t depth, std::string& out) {
+    for (const ListNode& node : nodes) {
+        out.append(depth, '\t').append(node.name).append("\r\n");
+        if (!node.block) continue;
+        out.append(depth, '\t').append("{\r\n");
+        WriteNodes(node.children, depth + 1, out);
+        out.append(depth, '\t').append("}\r\n");
+    }
+}
+
+}  // namespace
+
+bool AppendWheelEntries(const std::vector<Bytes>& catalog, const Bytes& extra, Bytes& tail,
+                        size_t& added, std::string& error) {
+    added = 0;
+    std::vector<ListNode> incoming, last;
+    if (!ParseWheelList(extra, incoming, error) || !ParseWheelList(tail, last, error))
+        return false;
+
+    // What is named already: "section/name", and "section/name/child".
+    std::set<std::string> known;
+    const auto learn = [&known](std::vector<ListNode>& sections) {
+        for (ListNode& section : sections) {
+            for (const ListNode& entry : section.children) {
+                const std::string path = LowerName(section.name) + "/" + LowerName(entry.name);
+                known.insert(path);
+                for (const ListNode& child : entry.children)
+                    known.insert(path + "/" + LowerName(child.name));
+            }
+        }
+    };
+    for (const Bytes& list : catalog) {
+        std::vector<ListNode> sections;
+        std::string ignored;  // a list nobody can parse names nothing
+        if (ParseWheelList(list, sections, ignored)) learn(sections);
+    }
+    learn(last);
+
+    // The game reads the three sections in this order and expects all of them.
+    std::vector<ListNode> result;
+    for (const char* name : {"tires", "rims", "brakes"}) {
+        ListNode* have = FindNode(last, name);
+        result.push_back(have ? std::move(*have) : ListNode{name, true, {}});
+        result.back().block = true;
+    }
+
+    for (const ListNode& section : incoming) {
+        ListNode* target = FindNode(result, section.name);
+        if (!target) continue;
+        for (const ListNode& entry : section.children) {
+            const std::string path = LowerName(section.name) + "/" + LowerName(entry.name);
+            const bool fresh = !known.contains(path);
+            ListNode addition{entry.name, entry.block, {}};
+            for (const ListNode& child : entry.children) {
+                if (!known.insert(path + "/" + LowerName(child.name)).second) continue;
+                addition.children.push_back(child);
+                ++added;
+            }
+            if (!fresh && addition.children.empty()) continue;
+            if (fresh) {
+                known.insert(path);
+                ++added;
+            }
+            ListNode* same = FindNode(target->children, entry.name);
+            if (!same) {
+                target->children.push_back(std::move(addition));
+            } else {
+                same->block = same->block || addition.block;
+                for (ListNode& child : addition.children)
+                    same->children.push_back(std::move(child));
+            }
+        }
+    }
+
+    std::string text;
+    WriteNodes(result, 0, text);
+    tail.assign(text.begin(), text.end());
+    return true;
+}
+
 Kind KindOf(const std::string& archive_path) {
     const std::string path = Lower(archive_path);
     if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;
