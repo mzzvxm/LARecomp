@@ -111,6 +111,7 @@ set(LARECOMP_SOURCES
     # LARecomp's side of the rexglue settings: the owners, the aliases of the old names, the by-name API.
     src/settings/larecomp_settings.cpp
     src/crash_handler.cpp
+    src/title_memory.cpp
     # The named object a running game holds, so the launcher can tell the game runs without listing processes.
     src/game_marker.cpp
 
@@ -723,6 +724,13 @@ target_include_directories(larecomp_crash_options_test PRIVATE src)
 if(WIN32)
     target_compile_definitions(larecomp_crash_options_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
+
+# The log's "Title memory" line (src/title_memory.h: when a line is due, how the numbers are written, what a crash report reads before the
+# first sample) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_title_memory_test, then run <build dir>/larecomp_title_memory_test (exit 0 = passed).
+add_executable(larecomp_title_memory_test EXCLUDE_FROM_ALL
+    src/title_memory_test.cpp)
+target_include_directories(larecomp_title_memory_test PRIVATE src)
 
 # The modloader's folder lookups that ignore the case of a name (src/mc_engine/modloader/mod_paths.h; ModRootDir and IsReservedModFolder use them) have a
 # check that needs no game. On a Linux file system it also checks the spellings a Windows-made mod has ("Rims", "Mods"):

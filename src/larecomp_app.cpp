@@ -109,6 +109,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "profile/larecomp_profile_store.h"
 #include "saveporter/larecomp_save_porter.h"
 #include "spdlog_console.h"
+#include "title_memory.h"
 #include "gpu/renderer_fallback.h"  // the hidden way to the XENIA renderer; standard library only, so it is here in every build
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/choice_box.h"  // the two-button box that fits its labels (Windows; its code is in the gpu library)
@@ -1059,6 +1060,7 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   // has to come after it (crash_handler.cpp). In OnInit it came before, and the first write to a watched guest page killed the game
   // (Linux boot check 2026-11-21: SIGSEGV SEGV_ACCERR on a guest store ~30 s in). No-op on Windows.
   InstallCrashLoggerAfterRuntime();
+  larecomp::title_memory::Start(title);
 
   // The achievement labels from the resource embedded in the exe, layered over the XDBF ones by id.
   // (LoadAchievementMetadata works on rex::xam::IAchievementManager: it lists the catalog the XDBF filled and registers
@@ -1434,7 +1436,10 @@ void LarecompApp::OnRun() {
   if (!rex::app::IsShutdownRequested()) {
     const auto paths = CurrentPaths();
     machine_facts_.Tick(&paths);
-    while (RunFrame()) machine_facts_.Tick();
+    while (RunFrame()) {
+      machine_facts_.Tick();
+      if (title_ && title_->IsLoaded()) larecomp::title_memory::Tick(*title_);
+    }
   }
   StopBeforeTitleEnds(true);
 }
