@@ -206,6 +206,62 @@ int main(int argc, char** argv) {
               "wheel list: an open block is reported");
     }
 
+    {
+        const Bytes list = Text(
+            "tires\r\n{\r\n\ttir_car\r\n\t{\r\n\t\trims\r\n\t}\r\n}\r\nrims\r\n{\r\n\ta\r\n"
+            "\tgroup { x }\r\n\tb \r\n}\r\nbrakes\r\n{\r\n\tk\r\n}\r\nutility\r\n{\r\n}\r\n");
+        const std::vector<std::string> names = merge::RimNames(list);
+        Check(names == std::vector<std::string>{"a", "b"},
+              "rim names: the top-level block only, groups skipped");
+        Bytes out;
+        std::string why;
+        Check(merge::ReplaceRims(list, {"b", "c"}, out, why) &&
+                  std::string(out.begin(), out.end()) ==
+                      "tires\r\n{\r\n\ttir_car\r\n\t{\r\n\t\trims\r\n\t}\r\n}\r\nrims\r\n{\r\n"
+                      "\tb\r\n\tc\r\n}\r\nbrakes\r\n{\r\n\tk\r\n}\r\nutility\r\n{\r\n}\r\n",
+              "rim names: replaced in place, the rest byte for byte");
+        Check(merge::ReplaceRims(Text("rims\n{\n a\n}\n"), {}, out, why) &&
+                  std::string(out.begin(), out.end()) == "rims\n{\n}\n",
+              "rim names: emptied, the list's own line ends");
+        Check(!merge::ReplaceRims(Text("tires { } rims { a"), {}, out, why) && !why.empty(),
+              "rim names: an open block is reported");
+        Check(merge::RimNames(Text("tires { }")).empty(), "rim names: none");
+    }
+
+    {
+        using Names = std::vector<std::string>;
+        // First run: nothing remembered, nothing moves.
+        merge::RimOrder first = merge::KeepRimOrder({}, {"s1", "s2", "m1"});
+        Check(first.catalog == Names{"s1", "s2", "m1"} && first.remembered == first.catalog &&
+                  first.absent.empty(),
+              "rim order: the first run keeps the game's order");
+        // A mod taking an earlier list: its rim goes to the end.
+        merge::RimOrder added = merge::KeepRimOrder(first.remembered, {"s1", "s2", "e1", "m1"});
+        Check(added.catalog == Names{"s1", "s2", "m1", "e1"} && added.absent.empty(),
+              "rim order: a new rim goes after the known ones");
+        // Removed in the middle: the place stays, absent.
+        merge::RimOrder removed = merge::KeepRimOrder(added.remembered, {"s1", "s2", "e1"});
+        Check(removed.catalog == Names{"s1", "s2", "m1", "e1"} &&
+                  removed.absent == Names{"m1"} && removed.remembered == added.remembered,
+              "rim order: a removed rim keeps its place");
+        // Removed at the end: the catalog ends before it, the name is kept.
+        merge::RimOrder tail = merge::KeepRimOrder(added.remembered, {"s1", "s2", "m1"});
+        Check(tail.catalog == Names{"s1", "s2", "m1"} && tail.absent.empty() &&
+                  tail.remembered == added.remembered,
+              "rim order: a removed last rim ends the catalog");
+        // Reinstalled: back in its own place.
+        merge::RimOrder back = merge::KeepRimOrder(tail.remembered, {"s1", "e1", "s2", "m1"});
+        Check(back.catalog == Names{"s1", "s2", "m1", "e1"} && back.absent.empty(),
+              "rim order: a reinstalled rim takes its old place");
+        // After a removed last rim, a new one goes after it, not into its place.
+        merge::RimOrder later = merge::KeepRimOrder(tail.remembered, {"s1", "s2", "m1", "n1"});
+        Check(later.catalog == Names{"s1", "s2", "m1", "e1", "n1"} &&
+                  later.absent == Names{"e1"},
+              "rim order: a place is never handed to another rim");
+        Check(merge::KeepRimOrder({"a", "a", ""}, {"A", "a"}).catalog == Names{"a", "A"},
+              "rim order: names compare exactly and once");
+    }
+
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
           "kind samples");
