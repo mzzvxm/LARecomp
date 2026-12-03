@@ -39,6 +39,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "settings/cli_rules.h"
 #include "settings/input_defaults.h"
 #include "settings/larecomp_settings.h"
+#include "settings/runtime_defaults.h"
 #include "gpu/mirror_setting.h"
 
 #include "achievement_metadata.h"
@@ -523,6 +524,9 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // every platform (the SDK's SDL window takes it at creation). A ui.title in larecomp.toml, the environment or the command line
   // still wins, as it is a higher layer.
   def("ui.title", "LARecomp");
+
+  // The SDK's runtime settings: the title's memory cap (settings/runtime_defaults.h has the reason and the check).
+  ls::ApplyRuntimeDefaults(def);
 
   // The relay online play uses until the player picks another one: LARecomp's server, the host the default server list
   // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
