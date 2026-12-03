@@ -684,6 +684,29 @@ target_link_libraries(larecomp_rt_as_parity_test PRIVATE plume)
 if(WIN32)
   target_link_libraries(larecomp_rt_as_parity_test PRIVATE d3d12 dxgi)  # Plume D3D12 calls CreateDXGIFactory2
 endif()
+
+set(LARECOMP_NRD_TEST_ROOT "" CACHE PATH "Local NRD build for the optional GPU dispatch test")
+if(LARECOMP_NRD_TEST_ROOT)
+  if(MINGW)
+    set(_nrd_test_library "${LARECOMP_NRD_TEST_ROOT}/products/libNRD.dll.a")
+  elseif(WIN32)
+    set(_nrd_test_library "${LARECOMP_NRD_TEST_ROOT}/products/NRD.lib")
+  else()
+    set(_nrd_test_library "${LARECOMP_NRD_TEST_ROOT}/products/libNRD.so")
+  endif()
+  if(NOT EXISTS "${LARECOMP_NRD_TEST_ROOT}/Include/NRD.h" OR NOT EXISTS "${_nrd_test_library}")
+    message(FATAL_ERROR "LARECOMP_NRD_TEST_ROOT needs the local NRD headers and platform link library")
+  endif()
+  add_executable(larecomp_nrd_dispatch_test EXCLUDE_FROM_ALL nrd_dispatch.cpp nrd_dispatch_test.cpp)
+  target_compile_features(larecomp_nrd_dispatch_test PRIVATE cxx_std_23)
+  target_include_directories(larecomp_nrd_dispatch_test SYSTEM PRIVATE "${LARECOMP_NRD_TEST_ROOT}/Include")
+  target_link_libraries(larecomp_nrd_dispatch_test PRIVATE plume "${_nrd_test_library}" ${CMAKE_DL_LIBS})
+  if(WIN32)
+    target_link_libraries(larecomp_nrd_dispatch_test PRIVATE d3d12 dxgi)
+  endif()
+  unset(_nrd_test_library)
+endif()
+
 # The ray tracing scene service's rules (rt_scene_rules.h: the Want lifecycle, the merge of the consumers, the top level's plan with and without the player's car, the
 # camera predictor on made-up drives) likewise:
 #   cmake --build <dir> --target larecomp_rt_scene_rules_test, then run src/gpu/larecomp_rt_scene_rules_test (exit 0 = passed).
