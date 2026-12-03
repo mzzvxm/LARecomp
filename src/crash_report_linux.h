@@ -60,6 +60,7 @@
 #include <unistd.h>
 
 #include "crash_report_util.h"
+#include "title_memory.h"
 
 namespace larecomp::crash::lx {
 
@@ -497,6 +498,10 @@ inline bool Report(const Fault& f) {
     b.Str(f.reason ? f.reason : "abort()");
     b.Str(")");
   }
+  EmitBody(fd_log, fd_err, b);
+
+  b.Clear();
+  title_memory::AppendSample(b, title_memory::latest.Load());
   EmitBody(fd_log, fd_err, b);
 
   if (f.is_abort) {
