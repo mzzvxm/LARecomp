@@ -697,6 +697,7 @@ larecomp.exe --debug_menu --mcla_scene=my-shot.scene --mcla_capture_out=captures
 To recheck an existing take, run
 `python -I -B tools/director/scene_run.py check-json path/to/take.json`.
 `larecomp_take_test` covers the take folder, memory plan and writer.
+`larecomp_take_file_test` covers replacing a take's text file while a reader holds it.
 `larecomp_capture_test` covers the clock and frame accounting.
 
 ## The take's sound
