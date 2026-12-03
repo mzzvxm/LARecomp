@@ -9,6 +9,7 @@
 #include <rex/setting.h>
 #include <rex/types.h>
 
+#include "gpu/volumetrics_strength.h"
 #include "settings/step_cap.h"
 #include "settings/immortal.h"
 #include "settings/validated_setting.h"
@@ -75,6 +76,10 @@ class AppSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_use_game_car_body_decal, false,
               "Draw the game's body decal instead of the separate body shadows for comparison. Live.", rex::kDebugOnly);
 
+  REX_SETTING(std::string, mcla_gpu_vol_strength, mcla::gpu::volumetrics::kDefaultStrengthWord,
+              "Strength of the light beams and the haze lit by lamps, headlights and the sun. "
+              "Levels 1 to 5. Live.", rex::Allowed("1", "2", "3", "4", "5"));
+
   REX_SETTING(std::string, render_wait_mode, "auto",
               "How the Plume render thread waits. auto (the default) and wait block until work or the present deadline. "
               "spin restores the previous polling behavior for A/B tests. Takes effect on the next wait.",
@@ -131,6 +136,7 @@ constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
 constinit inline auto& mcla_gpu_skip_car_body_decal = g_app.mcla_gpu_skip_car_body_decal;
 constinit inline auto& mcla_gpu_use_game_car_body_decal = g_app.mcla_gpu_use_game_car_body_decal;
+constinit inline auto& mcla_gpu_vol_strength = g_app.mcla_gpu_vol_strength;
 constinit inline auto& render_wait_mode = g_app.render_wait_mode;
 constinit inline auto& mcla_gpu_vk_present_pacing = g_app.mcla_gpu_vk_present_pacing;
 constinit inline auto& cpu_limit_lp = g_app.cpu_limit_lp;

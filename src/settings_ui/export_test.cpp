@@ -1,5 +1,6 @@
 ﻿#include "export.h"
 #include "sha256.h"
+#include "../gpu/volumetrics_strength.h"
 
 #include "../../documentation/contract/cpp/mini_json.h"
 #include "../../documentation/contract/cpp/ui_expr_ref.h"
@@ -701,13 +702,19 @@ fallback_values = [{id = "1", label = "100%"}]
           !presets["items"]["enhanced"]["needs"], "only the RT presets need a ray tracing tier, and say why");
     check(!presets["items"]["custom"]["values"], "CUSTOM has no values of its own");
     const auto* covers = presets["covers"].as_array();
-    check(covers && covers->size() == 39, "39 covered settings");
+    check(covers && covers->size() == 40, "40 covered settings");
     const auto covered = [covers](std::string_view key) {
         return covers && std::ranges::any_of(*covers, [key](const toml::node& node) {
             return node.value_or(std::string_view{}) == key;
         });
     };
     check(covered("mcla_gpu_ao"), "a saved AO setting triggers the exported legacy preset");
+    constexpr std::string_view beam_default = mcla::gpu::volumetrics::kDefaultStrengthWord;
+    check(covered("mcla_gpu_vol_strength") &&
+          presets["items"]["vanilla"]["values"]["mcla_gpu_vol_strength"].value_or("") == beam_default &&
+          presets["items"]["enhanced"]["values"]["mcla_gpu_vol_strength"].value_or("") == beam_default &&
+          presets["items"]["enhanced_rt"]["values"]["mcla_gpu_vol_strength"].value_or("") == beam_default,
+          "every named preset exports the default light beam strength");
     check(covered("mcla_gpu_ao_rt") && presets["items"]["vanilla"]["values"]["mcla_gpu_ao_rt"].value_or("") == std::string_view("off") &&
           presets["items"]["enhanced_rt"]["values"]["mcla_gpu_ao_rt"].value_or("") == std::string_view("both"),
           "car occlusion RT has its own concrete preset cells");
