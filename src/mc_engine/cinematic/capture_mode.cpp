@@ -80,6 +80,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -114,8 +115,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <cerrno>
-
 extern char** environ;
 #endif
 
@@ -129,6 +128,7 @@ extern char** environ;
 #include "scene_runtime.h"
 #include "scenery_phase.h"
 #include "spots.h"
+#include "take_file.h"
 #include "take_folder.h"
 
 #if defined(LARECOMP_HAS_GPU)
@@ -477,19 +477,22 @@ std::FILE* OpenWrite(const std::string& utf8) {
 }
 
 // The whole text in `path`, written to a name of its own first and renamed over it: a reader (scene_run.py, a person) never sees half of it.
-bool WriteTextFile(const std::string& path, const std::string& text) {
+std::error_code WriteTextFile(const std::string& path, const std::string& text) {
     const std::string tmp = path + ".tmp";
     std::FILE* f = OpenWrite(tmp);
-    if (!f) return false;
-    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    std::fclose(f);
-    std::error_code ec;
-    if (!ok) {
-        std::filesystem::remove(Path(tmp), ec);
-        return false;
+    if (!f) return {errno, std::generic_category()};
+    const bool written = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    const int write_error = errno;
+    const bool closed = std::fclose(f) == 0;
+    const int close_error = errno;
+    const auto temp = Path(tmp);
+    if (!written || !closed) {
+        const int error = written ? close_error : write_error;
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        return {error ? error : EIO, std::generic_category()};
     }
-    std::filesystem::rename(Path(tmp), Path(path), ec);
-    return !ec;
+    return core::ReplaceTakeFile(temp, Path(path));
 }
 
 // What the take writes frames to. The buffers and the writer thread are the host ring (take_folder.h HostRing): a fixed number of frames in
@@ -920,7 +923,9 @@ void WriteFramesCsv(const Take& t) {
                       r.lost ? 1 : 0);
         csv += line;
     }
-    if (!WriteTextFile(t.layout.frames_csv, csv)) LARECOMP_APP_ERROR("[cap] cannot write {}", t.layout.frames_csv);
+    if (const auto ec = WriteTextFile(t.layout.frames_csv, csv)) {
+        LARECOMP_APP_ERROR("[cap] cannot write {} ({} {}): {}", t.layout.frames_csv, ec.category().name(), ec.value(), ec.message());
+    }
 }
 
 // take.json, at the start of a take (state "running") and at its end. The caller holds g_rows_mutex.
@@ -985,7 +990,9 @@ void WriteTakeJson(const Take& t, const Outcome& o) {
         r.state_rows = g_state_rows;
     }
     r.cvars = t.cvars;
-    if (!WriteTextFile(t.layout.take_json, core::BuildTakeJson(r))) LARECOMP_APP_ERROR("[cap] cannot write {}", t.layout.take_json);
+    if (const auto ec = WriteTextFile(t.layout.take_json, core::BuildTakeJson(r))) {
+        LARECOMP_APP_ERROR("[cap] cannot write {} ({} {}): {}", t.layout.take_json, ec.category().name(), ec.value(), ec.message());
+    }
 }
 
 void LogSummary(const Take& t, double wall_s, const core::GateBook& gate, const core::Verdict& verdict) {
@@ -1052,8 +1059,8 @@ void CopySceneFile(Take& t) {
     const std::filesystem::path abs = std::filesystem::absolute(Path(src), ec);
     t.scene_source = ec ? src : Utf8(abs);
     t.scene_name = SceneName();
-    if (!WriteTextFile(t.layout.scene_copy, text)) {
-        LARECOMP_APP_WARN("[cap] cannot write {}", t.layout.scene_copy);
+    if (const auto ec = WriteTextFile(t.layout.scene_copy, text)) {
+        LARECOMP_APP_WARN("[cap] cannot write {} ({} {}): {}", t.layout.scene_copy, ec.category().name(), ec.value(), ec.message());
         return;
     }
     t.scene_fnv = core::Hex64(core::Fnv1a64(text.data(), text.size()));
@@ -1061,7 +1068,11 @@ void CopySceneFile(Take& t) {
     if (text.find("spot:") != std::string::npos) {
         const std::string spots = SpotsTextFor(src);
         const std::string spots_copy = core::JoinPath(t.layout.folder, core::kSpotsCopyName);
-        if (!spots.empty() && !WriteTextFile(spots_copy, spots)) LARECOMP_APP_WARN("[cap] cannot write {}", spots_copy);
+        if (!spots.empty()) {
+            if (const auto ec = WriteTextFile(spots_copy, spots)) {
+                LARECOMP_APP_WARN("[cap] cannot write {} ({} {}): {}", spots_copy, ec.category().name(), ec.value(), ec.message());
+            }
+        }
     }
 }
 

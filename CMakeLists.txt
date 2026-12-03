@@ -239,6 +239,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/capture_core.cpp
     src/mc_engine/cinematic/capture_visual.cpp
     src/mc_engine/cinematic/take_folder.cpp
+    src/mc_engine/cinematic/take_file.cpp
     src/mc_engine/cinematic/capture_mode.cpp
 
     # Trailer toolkit M2c: the take's sound. On rexglue 0.11 a take holds the tap in front of the output device (music/audio_tap.h, made by audio_output.h),
@@ -649,6 +650,10 @@ add_executable(larecomp_take_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/take_folder.cpp
     src/mc_engine/cinematic/capture_core.cpp)
 target_include_directories(larecomp_take_test PRIVATE src src/mc_engine/cinematic)
+# The record's atomic replacement, including a real Windows reader that denies delete sharing.
+add_executable(larecomp_take_file_test EXCLUDE_FROM_ALL
+    src/mc_engine/cinematic/take_file_test.cpp
+    src/mc_engine/cinematic/take_file.cpp)
 add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_luma_test.cpp)
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
@@ -674,6 +679,7 @@ target_include_directories(larecomp_audio_tap_test PRIVATE src/mc_engine/music)
 find_package(Threads)
 if(Threads_FOUND)
     target_link_libraries(larecomp_capture_test PRIVATE Threads::Threads)
+    target_link_libraries(larecomp_take_file_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_capture_audio_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_capture_audio_session_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_audio_tap_test PRIVATE Threads::Threads)
