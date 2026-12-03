@@ -71,6 +71,7 @@ constexpr double kVsMoved = 5e-3;
 // A camera step that starts the history again: a teleport, a shot change.
 constexpr float kCutStepMetres = 25.0f;
 constexpr float kCutTurnRadians = 0.7f;
+constexpr uint32_t kDrawCameraReads = 16;
 // A frame this old at most is the collector's constants.
 constexpr uint64_t kCollectorMaxAge = 3;
 
@@ -424,6 +425,7 @@ void Volumetrics::BeginFrame(gbuffer::PauseFxView menu_view, bool capture) {
     have_older_ = false;
     vs_pose_trusted_ = false;
   }
+  previous_menu_view_ = menu_view_;
   menu_view_ = menu_view;
   census_every_ = uint32_t(std::max(0, larecomp::settings::mcla_gpu_vol_census.Get()));
   keep_cones_ = larecomp::settings::mcla_gpu_vol_keep_cones.Get();
@@ -682,6 +684,7 @@ void Volumetrics::OnMainDraw(const temporal::MainMatch& match, const ConstantBan
   if (anchor_seen_ || composite_seen_ || !match.color || first_point_seen_) {
     return;
   }
+  NoteDrawCamera(match, banks);
   // The light of the frame is the one most colour draws before the first point carry (a draw whose shaders do not use a register leaves what an earlier
   // one set).
   ++main_draws_;
@@ -711,10 +714,41 @@ void Volumetrics::OnMainDraw(const temporal::MainMatch& match, const ConstantBan
   }
 }
 
+bool Volumetrics::HasPreviousCamera(bool pause) const {
+  return have_previous_ && previous_frame_ + 1 == frame_ && previous_pause_ == pause && (!pause || pause_lens_steady_);
+}
+
+bool Volumetrics::IsPauseTransition(bool pause) const {
+  if (pause) return menu_view_ == gbuffer::PauseFxView::kPause;
+  return menu_view_ == gbuffer::PauseFxView::kPause || previous_menu_view_ == gbuffer::PauseFxView::kPause;
+}
+
+void Volumetrics::NoteDrawCamera(const temporal::MainMatch& match, const ConstantBanks::Banks& banks) {
+  const bool pause = match.samples == temporal::kPauseSamples;
+  if (!match.depth || draw_camera_confirmed_ || draw_camera_reads_ >= kDrawCameraReads ||
+      HasPreviousCamera(pause) || !IsPauseTransition(pause) ||
+      (draw_camera_reads_ && draw_camera_bank_ == banks.vs_version)) {
+    return;
+  }
+  ++draw_camera_reads_;
+  draw_camera_bank_ = banks.vs_version;
+  std::array<float, 64> vs;
+  for (uint32_t i = 0; i < vs.size(); ++i) vs[i] = BankFloat(banks.vs.data(), i / 4, i % 4);
+  const auto candidate = vol::ReadDrawCamera(vs);
+  if (!candidate) return;
+  // Two distinct draw banks must agree on the camera after removing their own model transforms.
+  draw_camera_confirmed_ = draw_camera_ && draw_camera_samples_ == match.samples && vol::SameDrawCamera(*draw_camera_, *candidate);
+  draw_camera_ = candidate;
+  draw_camera_samples_ = match.samples;
+}
+
 void Volumetrics::OnAnchor(const ConstantBanks::Banks& banks) {
   anchor_seen_ = true;
   pause_lens_steady_ = false;
   if (play_view_ == pause_view_) {
+    if (census_every_ == 1) {
+      REXLOG_INFO("{} camera anchor frame {}: ambiguous views play {} pause {}, after depth {}", kPrefix, frame_, play_view_, pause_view_, first_point_seen_);
+    }
     have_previous_ = false;
     have_older_ = false;
     vs_pose_trusted_ = false;
@@ -725,17 +759,34 @@ void Volumetrics::OnAnchor(const ConstantBanks::Banks& banks) {
   const float width = BankFloat(ps, 62, 0);
   const float height = BankFloat(ps, 62, 1);
   if (!(width >= 16.0f && width <= 16384.0f && height >= 16.0f && height <= 16384.0f)) {
+    if (census_every_ == 1) {
+      REXLOG_INFO("{} camera anchor frame {}: invalid size {}x{}", kPrefix, frame_, width, height);
+    }
     have_previous_ = false;
     have_older_ = false;
     vs_pose_trusted_ = false;
     return;
   }
   temporal::Camera camera;
-  if (temporal::ExtractCamera(ps, uint32_t(width + 0.5f), uint32_t(height + 0.5f), frame_, &camera) != temporal::Reject::kNone) {
+  const auto reject = temporal::ExtractCamera(ps, uint32_t(width + 0.5f), uint32_t(height + 0.5f), frame_, &camera);
+  if (census_every_ == 1) {
+    REXLOG_INFO("{} camera anchor frame {}: {} after depth {}, read {}, previous frame {} kind {}, FOV {:.6f} -> {:.6f}, "
+                "near {:.5f} -> {:.5f}, far {:.2f} -> {:.2f}, lens step {:.6f} (limit {:.6f}), eye {:.3f},{:.3f},{:.3f}",
+                kPrefix, frame_, pause ? "pause" : "play", first_point_seen_, temporal::RejectName(reject),
+                previous_frame_, previous_pause_ ? "pause" : "play", previous_.fov_y, camera.fov_y, previous_.near_plane,
+                camera.near_plane, previous_.far_plane, camera.far_plane, menu_world::LensStep(camera, previous_),
+                menu_world::kLensSteadyStep, camera.position[0], camera.position[1], camera.position[2]);
+  }
+  if (reject != temporal::Reject::kNone) {
     have_previous_ = false;
     have_older_ = false;
     vs_pose_trusted_ = false;
     return;
+  }
+  if (census_every_ == 1 && used_draw_camera_) {
+    REXLOG_INFO("{} camera at frame {}: draw vs anchor inverse delta {:.6f}, projection delta {:.6f}", kPrefix, frame_,
+                temporal::MaxAbsDiff(draw_camera_->view_inverse, camera.view_inverse),
+                temporal::MaxAbsDiff(draw_camera_->projection, camera.projection));
   }
   const bool same_kind = have_previous_ && previous_frame_ + 1 == frame_ && previous_pause_ == pause;
   pause_lens_steady_ = same_kind && pause && menu_world::LensSteady(true, menu_world::LensStep(camera, previous_));
@@ -1063,11 +1114,28 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     outcome_ = Outcome::kWorld;
     return false;
   }
-  if (!have_previous_ || previous_frame_ + 1 != frame_ || previous_pause_ != pause || (pause && !pause_lens_steady_)) {
+  const bool previous_usable = HasPreviousCamera(pause);
+  const auto camera_path = vol::ChooseCamera(previous_usable, IsPauseTransition(pause),
+                                            draw_camera_confirmed_ && draw_camera_samples_ == temporal::MainDepthSamples(summary.source_key));
+  used_draw_camera_ = camera_path == vol::CameraPath::kDraw;
+  if (!previous_usable) {
+    if (census_every_ == 1) {
+      REXLOG_INFO("{} camera {} frame {} at depth copy: samples {}, play {}, pause {}, anchor {}, previous valid {}, "
+                  "previous frame {} adjacent {}, previous pause {} same view {}, pause lens steady {}, history {} at frame {}, "
+                  "draw banks read {}, corroborated {}, draw samples {}",
+                  kPrefix, used_draw_camera_ ? "from draws" : "refused", frame_,
+                  temporal::MainDepthSamples(summary.source_key), play_view_, pause_view_, anchor_seen_, have_previous_,
+                  previous_frame_, previous_frame_ + 1 == frame_, previous_pause_, previous_pause_ == pause, pause_lens_steady_,
+                  history_.valid, history_frame_, draw_camera_reads_, draw_camera_confirmed_, draw_camera_samples_);
+    }
+  }
+  if (camera_path == vol::CameraPath::kNone) {
     ++skipped_no_camera_;
     return false;
   }
-  const auto world = pause ? menu_world::Classify(true, menu_world::LensOf(&previous_), menu_world::GarageLighting())
+  const menu_world::Lens lens = used_draw_camera_ ? menu_world::Lens{true, draw_camera_->near_plane, draw_camera_->volume.forward[1]}
+                                                : menu_world::LensOf(&previous_);
+  const auto world = pause ? menu_world::Classify(true, lens, menu_world::GarageLighting())
                            : menu_world::World::kPlay;
   const bool garage = menu_world::GarageFxRuns(world, menu_view_);
   if (pause && !garage && !menu_world::PauseFxRuns(world, menu_view_)) {
@@ -1111,10 +1179,10 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     return false;
   }
 
-  // The camera of the frame: its own where the vertex constants hold it, else the previous frame's (the volume is then one frame behind a moving
-  // camera); the lens is always the previous frame's.
-  vol::VolCamera camera = CameraOf(previous_);
-  const bool current = PoseFromVertexConstants(&camera);
+  // The pause transition uses both the current pose and lens. The steady path
+  // still uses the preceding anchor's lens and the best available pose.
+  vol::VolCamera camera = used_draw_camera_ ? draw_camera_->volume : CameraOf(previous_);
+  const bool current = used_draw_camera_ || PoseFromVertexConstants(&camera);
   // Where the vertex constants are not trusted the previous camera is a frame behind a moving one: the steady rules move it on by its own last step (a still camera stays
   // where it is; a cut, or an axis that turned half way round, is left alone).
   bool extrapolated = false;
@@ -1197,7 +1265,10 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     cut = step > kCutStepMetres || turn > kCutTurnRadians;
   }
   const bool hitch = amortize_ && clock_ms - history_clock_ms_ > 1000.0 * vol::kMaxFrameSeconds;
-  const bool history_ok = history_wanted && history_.valid && history_frame_ + 1 == frame_ && history_level_ == level_ &&
+  // A view changing lenses is rendered fresh. The steady path begins its history
+  // again on the first frame that would have drawn without the transition camera.
+  const bool history_ok = history_wanted && history_.valid && !used_draw_camera_ && !history_from_draw_camera_ &&
+                          history_frame_ + 1 == frame_ && history_level_ == level_ &&
                           history_strength_index_ == strength_index && history_.near_m == grid.near_m && !cut && !hitch;
   vol::HistoryUse use = history_;
   use.valid = history_ok;
@@ -1224,7 +1295,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   plan.far_m = constants.depth[1];
   plan.extinction_scale = inputs->world.scale[0];
   plan.cap = inputs->world.mix[1];
-  const temporal::Mat4& p = previous_.projection;
+  const temporal::Mat4& p = used_draw_camera_ ? draw_camera_->projection : previous_.projection;
   plan.lin[0] = float(p.m[2][2]);
   plan.lin[1] = float(p.m[2][3]);
   plan.lin[2] = float(p.m[3][2]);
@@ -1256,6 +1327,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     ++extrapolated_camera_;
   }
   history_.valid = true;
+  history_from_draw_camera_ = used_draw_camera_;
   history_.camera = camera;
   if (amortize_) {
     history_lamp_count_ = constants.counts[0];
@@ -1279,6 +1351,10 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   outcome_ = Outcome::kSkyOnly;
   // CHECK: in menu views, verify the first eligible tile covers the full view once.
   anchor_ = pause ? shafts_anchor::Anchor::kMidScene : policy_.Choose(larecomp::settings::mcla_gpu_vol_early.Get());
+  if (census_every_ == 1 && used_draw_camera_) {
+    REXLOG_INFO("{} pause transition frame {}: {} lamps, {} headlights, planned composite at {}, history {}",
+                kPrefix, frame_, constants.counts[0], constants.counts[1], shafts_anchor::AnchorName(anchor_), use_history);
+  }
   if (pause && last_menu_run_ != menu_view_) {
     last_menu_run_ = menu_view_;
     REXLOG_INFO("{} first volume in {}, strength {}, lamps {}, headlights {}, {}x depth",
@@ -1597,6 +1673,11 @@ void Volumetrics::OnPresent() {
   main_draws_ = 0;
   seen_count_ = 0;
   vs_view_inverse_draws_ = 0;
+  draw_camera_.reset();
+  draw_camera_reads_ = 0;
+  draw_camera_samples_ = 0;
+  draw_camera_confirmed_ = false;
+  used_draw_camera_ = false;
   pending_ = Pending{};
   outcome_ = Outcome::kNoTrigger;
   recorded_this_frame_ = false;
