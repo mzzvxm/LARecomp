@@ -965,8 +965,15 @@ void SourceChecks(const std::string& gpu) {
   Check(Before(ao_cpp, "ran_this_frame_ = true;\n  PublishScreen(", "return true;\n}\n\nvoid AmbientOcclusion::PublishScreen"), "... right after it says the frame ran, as the last step of Run");
   Check(Has(ao_cpp, "screen_->Want(screen::Consumer::kAmbientOcclusion") && Has(ao_cpp, "screen_->Want(screen::Consumer::kContactShadows") && Has(ao_cpp, "screen_->Want(screen::Consumer::kBounceLight"),
         "the AO declares the three consumers' wants");
-  Check(Has(ao_cpp, "screen_wants_ = ready_ && screen_->NeedsDepthChain() && EnsureScreenDepthPipelines();") && Has(ao_h, "screen_wants_ || world_light_wanted_ || shadow_fit_wanted_;"), "the AO runs for the screen products only with its depth pipelines made");
-  Check(Has(ao_cpp, "plan.screen = screen_wants_ && !plan.occlusion && !contact;") && Has(ao_cpp, "if (!plan.probe && !plan.screen) {"), "a frame for the screen products is the census's probe frame without the readback");
+  const size_t wants_draws = At(ao_h, "bool wants_draws() const {");
+  const size_t wants_draws_end = At(ao_h, "}", wants_draws);
+  Check(Has(ao_cpp, "screen_wants_ = ready_ && screen_->NeedsDepthChain() && EnsureScreenDepthPipelines();") &&
+            wants_draws_end != std::string::npos && At(ao_h, "screen_wants_ ||", wants_draws) < wants_draws_end,
+        "the AO runs for the screen products only with its depth pipelines made");
+  Check(Has(ao_cpp, "plan.screen = screen_wants_ && !plan.occlusion && !contact && !plan.body_shadow;") &&
+            Has(ao_cpp, "if (!plan.probe && !plan.screen && !plan.body_shadow) {") &&
+            Has(ao_cpp, "if (plan.probe) {\n    RecordProbe(list, plan);"),
+        "a screen-only frame can record the depth chain without occlusion, contact shadows or body shadows, and readback requires a probe");
   Check(Has(ao_cpp, "if (mode_ == Mode::kOff && !contact_working && !screen_wants_) {"), "the AO does not give its images back while the screen products use them");
   Check(Has(scene_cpp, "screen_->BeginFrame(frame_serial_)") && Before(scene_cpp, "screen_->BeginFrame(frame_serial_)", "ao_->BeginFrame("), "the Scene starts the screen frame before the AO's, which declares its wants after it");
   Check(Before(scene_cpp, "gbuffer_->DrawView(summary, list);", "screen_->DrawView(summary, list);"), "the Scene draws the screen view after the G-buffer's");
