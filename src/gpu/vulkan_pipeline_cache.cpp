@@ -1,5 +1,6 @@
 #include "vulkan_pipeline_cache.h"
 
+#include <chrono>
 #include <exception>
 #include <fstream>
 #include <vector>
@@ -53,6 +54,9 @@ bool VulkanPipelineCache::Initialize(plume::RenderDevice& device) {
       return false;
     }
     path_ = folder / rules::FileName(identity_);
+    // A process exit can interrupt a snapshot. Leave recent temporary files
+    // alone since another process may still be writing them.
+    (void)larecomp::os::SweepStaleTemps(path_, std::chrono::hours(2));
 
     std::ifstream file(path_, std::ios::binary | std::ios::ate);
     if (!file) {

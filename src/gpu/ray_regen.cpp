@@ -254,6 +254,7 @@ void RayRegen::Probe(Device& device, FrameRing& frames) {
   });
   REXLOG_INFO("{} this device can run it (an AMD GPU, Direct3D 12, shader model {}.{}); opening AMD's runtime on a worker thread", kPrefix, in.shader_model >> 4, in.shader_model & 0xF);
   i.worker = std::thread([&i] { i.WorkerMain(); });
+  i.device->VendorWorkerStarted();
 }
 
 bool RayRegen::Impl::Open(std::string* why) {
@@ -473,33 +474,39 @@ void RayRegen::Impl::Fail(const std::string& why) {
 
 void RayRegen::Impl::WorkerMain() {
   Facts facts;
-  Publish([&](Published& p) { facts = p.facts; });
-  std::string why;
-  if (!Open(&why) || !QueryProviders(&why)) {
-    REXLOG_WARN("{} Ray Regeneration is off: {}", kPrefix, why);
-    facts.probed = true;
-    facts.supported = false;
-    Publish([&](Published& p) { p.facts = facts; });
-  } else {
-    // The runtime lists a provider; does a context really get made on this card? (RDNA 3 and older list none; an old driver may list one and still refuse.)
-    std::shared_ptr<Context> trial = MakeContext(kTrialSignals, kTrialWidth, kTrialHeight, &why);
-    facts.probed = true;
-    facts.supported = trial != nullptr;
-    if (trial) {
-      DestroyContext(*trial);
-      REXLOG_INFO("{} ready: provider {} makes a context on this card", kPrefix, version_name);
+  {
+    const auto work = device->BeginPipelineWork();
+    if (!work) return;
+    Publish([&](Published& p) { facts = p.facts; });
+    std::string why;
+    if (!Open(&why) || !QueryProviders(&why)) {
+      REXLOG_WARN("{} Ray Regeneration is off: {}", kPrefix, why);
+      facts.probed = true;
+      facts.supported = false;
+      Publish([&](Published& p) { p.facts = facts; });
     } else {
-      REXLOG_INFO("{} not offered: {}", kPrefix, why);
+      // A provider can be listed while context creation still refuses this device.
+      std::shared_ptr<Context> trial = MakeContext(kTrialSignals, kTrialWidth, kTrialHeight, &why);
+      facts.probed = true;
+      facts.supported = trial != nullptr;
+      if (trial) {
+        DestroyContext(*trial);
+        REXLOG_INFO("{} ready: provider {} makes a context on this card", kPrefix, version_name);
+      } else {
+        REXLOG_INFO("{} not offered: {}", kPrefix, why);
+      }
+      Publish([&](Published& p) {
+        p.facts = facts;
+        p.provider = version_name;
+      });
     }
-    Publish([&](Published& p) {
-      p.facts = facts;
-      p.provider = version_name;
-    });
   }
   std::unique_lock lock(mu);
   const auto pending = [&] { return std::find_if(sites.begin(), sites.end(), [](const ContextSlot& slot) { return slot.pending; }); };
   for (;;) {
     cv.wait(lock, [&] { return stop || !doomed.empty() || pending() != sites.end(); });
+    const auto work = device->BeginPipelineWork();
+    if (!work && !stop) cv.wait(lock, [&] { return stop; });
     std::vector<std::shared_ptr<Context>> gone;
     gone.swap(doomed);
     const bool leaving = stop;
@@ -748,6 +755,7 @@ void RayRegen::Shutdown() {
   i.cv.notify_all();
   if (i.worker.joinable()) {
     i.worker.join();
+    i.device->VendorWorkerJoined();
   }
   // The modules stay loaded to the end of the process: the loader may hold the denoiser.
   i.denoiser = nullptr;

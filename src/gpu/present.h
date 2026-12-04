@@ -115,6 +115,7 @@ class PresentPass {
                   plume::RenderFormat target_format, bool hdr);
   // GPU idle, before HostPasses and the BindlessHeap shut down.
   void Shutdown();
+  bool HasBuildWorker() const { return fsr_build_.Busy(); }
 
   // The passes that write the back buffer come in two sets, for an SDR and for an HDR10 back buffer
   // (mcla_gpu_hdr is live: Renderer::SwitchHdr). Initialize made the one it was given and uses it.

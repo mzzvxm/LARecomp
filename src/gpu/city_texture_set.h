@@ -101,6 +101,8 @@ class CityTextureSet {
                   uint64_t hit_table_hash, RowSink sink, std::string* error);
   // Gives every texture back (retired through the FrameRing, so the GPU need not be idle) and stops the reader. Every row is written "not resident" through the sink first.
   void Shutdown();
+  // Stop pack reads while retaining their GPU owners for process exit.
+  void StopWorker();
   bool is_open() const { return device_ != nullptr; }
 
   // The budget and the scope (city_texture_rules.h BudgetFor), applied by the next Pump. A changed cap gives back what is held at another first level. An off budget (class, level or scope)
@@ -144,7 +146,6 @@ class CityTextureSet {
   };
 
   void WorkerMain();
-  void StopWorker();
   void TakeResults();
   // Releases the texture's GPU objects and writes its row as not resident. Returns false when there was nothing to release.
   bool Release(uint32_t index);

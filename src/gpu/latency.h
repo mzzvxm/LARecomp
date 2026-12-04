@@ -155,7 +155,7 @@ void OnGuestSwap();
 void Initialize(Device& device, SwapChain& swap_chain);
 // After the render thread stopped, before the swap chain goes: the driver is
 // told to leave the mode and the vendor's objects are released.
-void Shutdown();
+void Shutdown(bool keep_streamline = false);
 
 // A guest frame's command list was opened (its first scene record, or its
 // present when it had none): RENDERSUBMIT_START.
