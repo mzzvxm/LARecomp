@@ -4214,6 +4214,42 @@ bool RoundVirtualToBlock(Rsc5Resource& resource, std::string& error) {
                               error);
 }
 
+uint32_t PhysicalBlockSize(const Rsc5Resource& resource) {
+    return 4096u << ((resource.flag >> 26) & 0xFu);
+}
+
+bool RoundPhysicalToBlock(Rsc5Resource& resource, std::string& error) {
+    const uint32_t block = PhysicalBlockSize(resource);
+    if (resource.physical_size % block == 0) return true;
+    const uint64_t rounded = (uint64_t(resource.physical_size) / block + 1) * block;
+    if (rounded > 0xFFFFFFFFull) {
+        error = "rounding the physical segment to a whole block overflows";
+        return false;
+    }
+    return GrowPhysicalSegment(resource, static_cast<uint32_t>(rounded) - resource.physical_size,
+                               error);
+}
+
+bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error) {
+    if (shift > 15 || resource.physical_size == 0) {
+        error = "no physical segment to restate at page shift " + std::to_string(shift);
+        return false;
+    }
+    const uint32_t unit = 256u << shift;
+    const uint64_t pages = (uint64_t(resource.physical_size) + unit - 1) / unit;
+    if (pages > 0x7FF) {
+        error = "a page of " + std::to_string(unit) + " cannot express " +
+                std::to_string(resource.physical_size) + " bytes";
+        return false;
+    }
+    const uint32_t encoded = static_cast<uint32_t>(pages) * unit;
+    resource.data.resize(static_cast<size_t>(resource.virtual_size) + encoded, 0);
+    resource.physical_size = encoded;
+    resource.flag = (resource.flag & ~0x3FFF8000u) | (shift << 26) |
+                    (static_cast<uint32_t>(pages) << 15);
+    return true;
+}
+
 bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error) {
     if (shift > 15) {
         error = "page shift " + std::to_string(shift) + " is past the four bits the flag has";
