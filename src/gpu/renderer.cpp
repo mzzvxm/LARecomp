@@ -1536,7 +1536,7 @@ void Renderer::UpdateComposedPresentCeiling() {
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                           int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                          PresentPath path) {
+                          PresentPath path, int64_t prior_deadline_wait) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
 #if defined(_WIN32)
   const uint32_t ceiling = composed_present_ceiling();
@@ -1584,7 +1584,8 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   backend::PresentStatistics stats;
   const bool have_stats = swap_chain_.QueryPresentStatistics(stats);
   if (target != 0) {
-    schedule_.NotePresented(have_stats ? stats.present_count : 0, target, due, ready);
+    schedule_.NotePresented(have_stats ? stats.present_count : 0, target, due, ready,
+                            prior_deadline_wait);
   }
   if (have_stats && stats.statistics) {
     schedule_.NoteOnScreen(stats.on_screen_present, stats.sync_qpc);
@@ -1614,22 +1615,25 @@ void Renderer::ReportDroppedPresents(uint64_t count) const {
   }
 }
 
-void Renderer::FlushDeferredPresent(bool wait) {
+int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   if (!deferred_.pending) {
-    return;
+    return 0;
   }
   const DeferredPresent d = deferred_;
   deferred_ = {};
   if (device_.IsLost()) {
-    return;
+    return 0;
   }
+  int64_t deadline_wait = 0;
   if (wait) {
-    //
+    const int64_t begin = measure_deadline_wait ? QpcNow() : 0;
     WaitForPresentDeadline(d.due);
+    if (measure_deadline_wait) deadline_wait = DeadlineWaitTicks(begin, QpcNow(), d.due);
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.path);
+             d.latency_frame, d.path, d.prior_deadline_wait);
+  return deadline_wait;
 }
 
 
@@ -1861,7 +1865,9 @@ void Renderer::ExecutePresent(PresentSource source) {
 #if defined(_WIN32)
   UpdateComposedPresentCeiling();
 #endif
-  FlushDeferredPresent(/*wait=*/true);
+  const bool measure_deadline_wait = source == PresentSource::kGuest && present_target_ != 0 &&
+                                     larecomp::settings::frame_pacing_recovery.Get();
+  const int64_t prior_deadline_wait = FlushDeferredPresent(/*wait=*/true, measure_deadline_wait);
   tail_open_ = false;
   const latency::IdlePresentScope idle_scope(source == PresentSource::kIdle);
   if (device_.IsLost()) {
@@ -2010,8 +2016,9 @@ void Renderer::ExecutePresent(PresentSource source) {
 
   // A scheduled guest frame (gpu.h SetNextPresentTarget) goes to the screen at
   // its time: submitted now, presented by the render thread loop when the time
-  // comes (RunDeferred), so this thread executes the next frame's records
-  // meanwhile and neither the guest nor the GPU waits on the hold.
+  // comes (RunDeferred). Deferring the present lets this thread record the
+  // next frame while the GPU executes this one. A swap that reaches the held
+  // image still waits for the previous present to go out first.
   const int64_t ready_qpc = QpcNow();
   // The reducer's present markers name this frame whenever its present runs.
   const uint64_t latency_frame = latency::DetachRenderFrame();
@@ -2023,10 +2030,10 @@ void Renderer::ExecutePresent(PresentSource source) {
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
-                 latency_frame, path};
+                 latency_frame, path, prior_deadline_wait};
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, path);
+               latency_frame, path, prior_deadline_wait);
   }
   capture_.OnPresented();
   AdvanceFrame();
