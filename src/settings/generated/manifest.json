@@ -7019,6 +7019,57 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_capture_denoiser_dir": {
+  "type": "std::string",
+  "default": "\"\"",
+  "category": "MCLA/Cinematic",
+  "help": "\"Write raw denoiser inputs from the next fixed-step scene take to this new directory. Empty turns input capture off.\"",
+  "traits": ["rex::kDebugOnly"],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_capture_denoiser_frames": {
+  "type": "i32",
+  "default": "16",
+  "category": "MCLA/Cinematic",
+  "help": "\"Number of consecutive frames to record from the start of a raw denoiser input take.\"",
+  "traits": ["rex::kDebugOnly", "rex::Range{1, 600}"],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_denoiser_replay_take": {
+  "type": "std::string",
+  "default": "\"\"",
+  "category": "MCLA/Cinematic",
+  "help": "\"Replay the native bounce take in this directory during the next fixed-step scene take.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_denoiser_replay_route": {
+  "type": "std::string",
+  "default": "\"owned\"",
+  "category": "MCLA/Cinematic",
+  "help": "\"Route for bounce replay, raw or owned.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "mcla_denoiser_replay_output": {
+  "type": "std::string",
+  "default": "\"\"",
+  "category": "MCLA/Cinematic",
+  "help": "\"Write bounce replay or live comparison results to this new directory during the next fixed-step scene take.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_capture_fps": {
   "type": "f64",
   "default": "0.0",
@@ -7738,6 +7789,17 @@
    "// Default to 60 FPS: with vsync=false for low input lag and fast pacing,",
    "// the precision frame limiter caps to 60 FPS out-of-the-box."
   ],
+  "pp_depth": 0
+ },
+ "frame_pacing_recovery": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Performance",
+  "help": "\"Keep the previous frame's deadline wait out of frame pacing feedback.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
   "pp_depth": 0
  },
  "frame_limit_spin": {

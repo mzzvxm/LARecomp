@@ -144,8 +144,7 @@ bool BlockUntilQpc(int64_t target, void* wake_event) {
   return false;
 }
 
-int64_t PresentSchedule::Due(int64_t target, int64_t ready) {
-  const int64_t frequency = QpcFrequency();
+int64_t PresentSchedule::Due(int64_t target, int64_t ready, int64_t frequency) {
   const int64_t step = last_target_ != 0 ? target - last_target_ : 0;
   last_target_ = target;
   ++stats_.frames;
@@ -175,14 +174,16 @@ int64_t PresentSchedule::Due(int64_t target, int64_t ready) {
 }
 
 void PresentSchedule::NotePresented(uint32_t present_count, int64_t target, int64_t due,
-                                    int64_t ready) {
+                                    int64_t ready, int64_t prior_deadline_wait) {
   Entry& e = entries_[present_count % kEntries];
   e.present_count = present_count;
   e.due = due != 0 ? due : ready;
   // Every frame reports how its readiness compared with its plan -- negative
   // when it was early and held -- with or without frame statistics (Vulkan has
   // none, and DXGI has none while the desktop composes the window).
-  PushPresentReport(target, ready - target, /*on_screen=*/false);
+  // The wait is policy, not time the frame needed to become ready. Keep
+  // the actual submitted time for scheduling and display statistics.
+  PushPresentReport(target, ReadinessLateness(target, ready, prior_deadline_wait), /*on_screen=*/false);
 }
 
 void PresentSchedule::NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc) {

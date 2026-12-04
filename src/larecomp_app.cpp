@@ -39,6 +39,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "settings/cli_rules.h"
 #include "settings/input_defaults.h"
 #include "settings/larecomp_settings.h"
+#include "settings/runtime_defaults.h"
 #include "gpu/mirror_setting.h"
 
 #include "achievement_metadata.h"
@@ -109,6 +110,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "profile/larecomp_profile_store.h"
 #include "saveporter/larecomp_save_porter.h"
 #include "spdlog_console.h"
+#include "title_memory.h"
 #include "gpu/renderer_fallback.h"  // the hidden way to the XENIA renderer; standard library only, so it is here in every build
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/choice_box.h"  // the two-button box that fits its labels (Windows; its code is in the gpu library)
@@ -522,6 +524,9 @@ void LarecompApp::ApplyStartupDefaults(rex::SettingsRegistry&) {
   // every platform (the SDK's SDL window takes it at creation). A ui.title in larecomp.toml, the environment or the command line
   // still wins, as it is a higher layer.
   def("ui.title", "LARecomp");
+
+  // The SDK's runtime settings: the title's memory cap (settings/runtime_defaults.h has the reason and the check).
+  ls::ApplyRuntimeDefaults(def);
 
   // The relay online play uses until the player picks another one: LARecomp's server, the host the default server list
   // (online_master_server) is on. Rate My Ride, the leaderboards and the weekly tournament go to the same host while online is
@@ -1059,6 +1064,7 @@ rex::Result<void> LarecompApp::OnTitleLaunch(rex::kernel::TitleRuntime& title) {
   // has to come after it (crash_handler.cpp). In OnInit it came before, and the first write to a watched guest page killed the game
   // (Linux boot check 2026-11-21: SIGSEGV SEGV_ACCERR on a guest store ~30 s in). No-op on Windows.
   InstallCrashLoggerAfterRuntime();
+  larecomp::title_memory::Start(title);
 
   // The achievement labels from the resource embedded in the exe, layered over the XDBF ones by id.
   // (LoadAchievementMetadata works on rex::xam::IAchievementManager: it lists the catalog the XDBF filled and registers
@@ -1434,7 +1440,10 @@ void LarecompApp::OnRun() {
   if (!rex::app::IsShutdownRequested()) {
     const auto paths = CurrentPaths();
     machine_facts_.Tick(&paths);
-    while (RunFrame()) machine_facts_.Tick();
+    while (RunFrame()) {
+      machine_facts_.Tick();
+      if (title_ && title_->IsLoaded()) larecomp::title_memory::Tick(*title_);
+    }
   }
   StopBeforeTitleEnds(true);
 }

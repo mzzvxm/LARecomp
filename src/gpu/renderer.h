@@ -231,11 +231,14 @@ class Renderer final : public RenderThread::Executor {
   // the presentation's statistics for the scheduled presents and the present observer.
   // `target` the frame's plan (0 = none), `due` the time it was held to (0 = none).
   // `latency_frame` the frame the reducer's present markers name (latency::DetachRenderFrame).
+  // `prior_deadline_wait` is the time this frame spent waiting for its predecessor's deadline.
   void PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
-                  int64_t ready, uint64_t guest_present, uint64_t latency_frame, PresentPath path);
+                  int64_t ready, uint64_t guest_present, uint64_t latency_frame, PresentPath path,
+                  int64_t prior_deadline_wait = 0);
   void ReportDroppedPresents(uint64_t count) const;
   // A held present (deferred_) goes out: at once, or with `wait` not before its time.
-  void FlushDeferredPresent(bool wait);
+  // With `measure_deadline_wait`, returns QPC ticks spent waiting up to that deadline.
+  int64_t FlushDeferredPresent(bool wait, bool measure_deadline_wait = false);
   void ExecuteFence(const FenceRecord& record);
   // After a draw ran, while a burst of new textures is on (TextureCache::prefetching): looks at
   // the draw records already published behind it, up to the frame's present and
@@ -479,6 +482,7 @@ class Renderer final : public RenderThread::Executor {
     uint64_t guest_present = 0;
     uint64_t latency_frame = 0;
     PresentPath path = PresentPath::kDefault;
+    int64_t prior_deadline_wait = 0;
   };
   DeferredPresent deferred_;
   PresentSchedule schedule_;

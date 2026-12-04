@@ -63,6 +63,7 @@ class VolumeLampPick {
     params.far_m = frame.grid.far_m;
     params.reset = reset;
     picker_.Update(list, frame.camera, params, &picked_);
+    if (frame.record_lamps) frame.record_lamps(frame, list, picked_);
     room_ = room;
     return picked_;
   }

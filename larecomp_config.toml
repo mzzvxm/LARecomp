@@ -26967,6 +26967,89 @@ name = "MCLA_CustomMusic_Pause"
 address = 0x821EF158
 registers = ["r3"]
 
+# The vehicle render callback (0x822CB440) walks three lists of cars. For each car it
+# looks the car up, tests the answer, then looks the same car up again for its state
+# and its render object and uses those answers untested.
+#
+# The police list (from 0x822CB638, accessor 0x827010E8) is the one seen to fail. The
+# accessor returns zero for a car that is no longer eligible, and the update thread
+# writes eligibility, so the second lookup (used at 0x822CB678) or the third
+# (0x822CB690) can return zero after the first one passed. The game then read through
+# a null pointer and crashed; it was seen once, on entering the garage.
+#
+# Each hook runs before the instruction that first uses the pointer. When the pointer
+# is zero it takes the loop's own next-car path, the one the game already takes when
+# the first lookup returns zero. A pointer that is not zero changes nothing.
+#
+# The first list (accessor 0x822A3998; 0x822CB548 and 0x822CB560) and the second (the
+# array slot read again; 0x822CB5F4 and 0x822CB618) have the same shape and get the
+# same guard as a precaution: their slots have not been seen to change while the
+# callback runs.
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822CB548
+registers = ["r3"]
+jump_address_on_true = 0x822CB570
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822CB560
+registers = ["r3"]
+jump_address_on_true = 0x822CB570
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822CB5F4
+registers = ["r10"]
+jump_address_on_true = 0x822CB62C
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822CB618
+registers = ["r10"]
+jump_address_on_true = 0x822CB62C
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822CB678
+registers = ["r3"]
+jump_address_on_true = 0x822CB6A0
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822CB690
+registers = ["r3"]
+jump_address_on_true = 0x822CB6A0
+
+# Two frame-update loops look a police car up by its ordinal with the same accessor
+# and use the answer untested: the loop at 0x822C1F18 (in 0x822C1BF0) and the one at
+# 0x822C2648 (in 0x822C1FA8). A car that stops being eligible while the loop runs
+# could make the accessor return zero there too. The loop at 0x822C1F18 advances and
+# compares its index between its virtual call and its copy of the car's frame data:
+# the first hook skips the call, the second skips the copy, and the index still
+# advances exactly once.
+#
+# Left as they are in 0x822C1FA8: the places that read one slot twice in a row with
+# no call between (0x822C2568, 0x822C25FC, 0x822C2B2C, 0x822C2BC0). The update thread
+# is the only writer of that list, so the second read cannot differ from the first.
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822C1F28
+registers = ["r31"]
+jump_address_on_true = 0x822C1F40
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822C1F48
+registers = ["r31"]
+jump_address_on_true = 0x822C1F70
+
+[[midasm_hook]]
+name = "MCLA_SkipMissingVehicle"
+address = 0x822C2648
+registers = ["r3"]
+jump_address_on_true = 0x822C2658
+
 # Traffic (va_) vehicles used as player cars. A vp_ vehicle's bound is a
 # phBoundComposite (type 12) holding the chassis geometry plus four wheel bounds; a
 # va_ vehicle's is a bare phBoundGeometry (type 4). The car code reads

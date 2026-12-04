@@ -413,7 +413,9 @@ bool Device::LoadedVulkanPipelineCache() const {
 }
 
 bool Device::SaveVulkanPipelineCache() {
-  return !vulkan_pipeline_cache_ || vulkan_pipeline_cache_->Save(*device_, IsLost());
+  if (!vulkan_pipeline_cache_) return true;
+  const auto work = BeginPipelineWork();
+  return work && vulkan_pipeline_cache_->Save(*device_, IsLost());
 }
 
 std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderTextureDesc& desc,
@@ -525,6 +527,8 @@ std::unique_ptr<plume::RenderShader> Device::CreateShader(const void* data, uint
     return nullptr;
   }
   const plume::RenderShaderFormat format = HostShaderFormat();
+  const auto work = BeginPipelineWork();
+  if (!work) return nullptr;
   auto shader = device_->createShader(data, size, entry_point, format);
   if (backend::IsNullBacked(shader.get())) {
     if (LogThisFailure()) {
@@ -618,6 +622,8 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateGraphicsPipeline(
   if (!device_ || IsLost()) {
     return nullptr;
   }
+  const PipelineBuildGate::Attempt build(pipeline_builds_);
+  if (!build) return nullptr;
   std::string failure;
   auto pipeline = backend::CreateGraphicsPipeline(*device_, desc, failure);
   if (!pipeline) {
@@ -638,6 +644,8 @@ std::unique_ptr<plume::RenderPipeline> Device::CreateComputePipeline(
   if (!device_ || IsLost()) {
     return nullptr;
   }
+  const PipelineBuildGate::Attempt build(pipeline_builds_);
+  if (!build) return nullptr;
   auto pipeline = device_->createComputePipeline(desc);
   if (backend::IsNullBackedCompute(pipeline.get())) {
     if (LogThisFailure()) {

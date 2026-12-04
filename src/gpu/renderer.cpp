@@ -94,10 +94,9 @@ std::function<bool()>& g_shader_pack_gate = larecomp::Leak<std::function<bool()>
 // The app's say on the city pack (gpu.h SetCityPackHooks): set before Startup, read on the render thread. Never destroyed, like the gate above.
 mcla::gpu::CityPackHooks& g_city_pack_hooks = larecomp::Leak<mcla::gpu::CityPackHooks>();
 
-// Names the renderer teardown's slow stages. About one test run in 90 took 2.7 to 4.7 s to get from "pipelines: ... written" to
-// "renderer shut down" (the 2026-11-21 stack runs: all of them with another game on the same GPU, none of 103 alone), and the 5 s close
-// watchdog (larecomp_app.cpp) ended two of them; no line said which stage waited. Stage(what) is called where a stage BEGINS: the stage
-// before it ends there and is logged when it took kSlowMs or more. Done() ends the last one. One thread uses it (Shutdown's).
+// Times each renderer shutdown stage. Stage() ends the previous stage and
+// starts the next one. Done() ends the last. Slow stages are logged at info
+// and the rest at debug. Only the shutdown thread writes these timings.
 //
 // It also publishes where the shutdown is (gpu.h ReadShutdownProgress), for the close watchdog: a close whose renderer is moving, or is inside
 // the driver's own teardown call, is not hung (close_watchdog.h, VK-SLOW-CLOSE). The published values are plain atomics read by one other
@@ -145,8 +144,10 @@ class ShutdownClock {
   void End() {
     const auto now = std::chrono::steady_clock::now();
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_).count();
-    if (current_ && ms >= kSlowMs) {
+    if (current_ && ms >= 250) {
       REXLOG_INFO("[gpu] shutdown: {} took {} ms", current_, ms);
+    } else if (current_) {
+      REXLOG_DEBUG("[gpu] shutdown: {} took {} ms", current_, ms);
     }
     last_ = now;
   }
@@ -158,7 +159,6 @@ class ShutdownClock {
     g_shutdown_state.store(state, std::memory_order_release);
   }
 
-  static constexpr int64_t kSlowMs = 250;
   const char* current_ = nullptr;
   std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
 };
@@ -773,19 +773,72 @@ void Renderer::Shutdown(bool fast_exit) {
   // 3. Reverse creation order; the GPU is idle, so components destroy their
   //    objects directly. Ordered teardown rather than reblue's deliberate leak:
   //    every Plume object here has a single owner destroyed before the device.
-  clock.Stage("the vendor calls, the captures, the timers and the frame generation");
-  latency::Shutdown();  // the vendor's calls name the swap chain
+  clock.Stage("the captures and timers");
   capture_.Shutdown();
   title_puddle_capture_.Shutdown();
+  gi_pixel_.FinishCapture();
   occlusion_.Shutdown();
   pass_timing_.Shutdown();
   timing_.Shutdown();
+  if (ShouldSkipDeviceTeardown(larecomp::settings::mcla_skip_gpu_teardown.Get(), fast_exit,
+                               teardown_diagnostics_,
+                               [this] { return device_.CheckLost("pipeline shutdown"); })) {
+    clock.Stage("stopping new pipeline builds");
+    passes_.precache().StopTakingWork();
+    pipelines_.RequestPrecacheStop();
+    const uint32_t builds = device_.StopPipelineBuilds();
+    if (builds && !device_.CheckLost("pipeline shutdown")) {
+      // The process-owned renderer outlives these workers. A build may still
+      // read its effect owner, shader store, bytecode, layouts and device. It
+      // publishes into its retained host/guest queue state or present/post
+      // result. Host and guest handles include finished, unjoined threads.
+      // Keep the graph and handles intact until the process ends. The
+      // admission gate prevents another driver compile from starting.
+      const size_t host_workers = passes_.precache().StopForProcessExit();
+      clock.Stage("saving the pipeline cache for process exit");
+      const size_t guest_workers = pipelines_.StopForProcessExit();
+      const bool present_worker = present_.HasBuildWorker();
+      const bool post_worker = post_.HasBuildWorker();
+      const uint32_t vendor_workers = device_.vendor_workers();
+      REXLOG_INFO("[gpu] shutdown: leaving {} admitted pipeline build(s) or cache/vendor operation(s) "
+                  "and {} unjoined worker handle(s) for process exit "
+                  "({} host, {} guest/cache, {} present, {} post, {} vendor)",
+                  builds, host_workers + guest_workers + present_worker + post_worker + vendor_workers,
+                  host_workers, guest_workers, uint32_t(present_worker), uint32_t(post_worker), vendor_workers);
+      clock.Stage("stopping city and texture streaming and the display poller");
+      city_rt_.StopWorker();
+      city_hit_.StopTextureWorker();
+      textures_.StopDecodeWorkers();
+      hdr::Stop();
+      if (ActiveBackend() == Backend::kVulkan) {
+        clock.Stage("the Vulkan latency reducer");
+        latency::Shutdown(/*keep_streamline=*/true);
+        // The SDK will destroy the native window and, on Wayland, its
+        // connection. With all presents drained, release WSI first.
+        // Pipeline builders use the device, not this swap chain.
+        clock.Stage("the Vulkan swap chain");
+        swap_chain_.Shutdown();
+      }
+      clock.Done();
+      overlay_host_.reset();
+      REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
+                  presented_, guest_presents_, idle_presents_, skipped_);
+      return;
+    }
+    if (!builds) {
+      REXLOG_INFO("[gpu] shutdown: leaving 0 admitted pipeline build(s) for process exit; joining the workers");
+    }
+  }
+  clock.Stage("the vendor calls and frame generation");
+  latency::Shutdown();  // the vendor's calls name the swap chain
   fg_.Shutdown();
-  // DLSS frame generation: the proxy swap chain is destroyed and the plugin unloaded before
-  // Streamline itself is shut down (temporal_.Shutdown below).
+  // Release the proxy swap chain before shutting down Streamline. The process-exit
+  // branch above leaves both alive, with the render thread and pacer already stopped.
   clock.Stage("DLSS frame generation and the upscaler (Streamline)");
   dlssg_.Shutdown(swap_chain_);
   temporal_.Shutdown();
+  clock.Stage("joining the host pipeline builders");
+  passes_.precache().Stop();
   clock.Stage("the effects, the targets and the memory");
   rt_lights_.Shutdown();  // the same, local light ray tracing (rt_lights.h)
   gi_pixel_.Shutdown();  // The detail pass consumes the same frame data (gi_pixel.h).
@@ -827,22 +880,25 @@ void Renderer::Shutdown(bool fast_exit) {
   hdr_scene_.Shutdown();
   layers_.Shutdown();
   overlay_.Shutdown();
+  clock.Stage("joining the present and post pipeline builders");
   present_.Shutdown();
   post_.Shutdown();
+  clock.Stage("the texture and resolve memory");
   vram_.Shutdown();
   textures_.Shutdown();
   resolve_.Shutdown();
   resolve_memory_.Shutdown();
-  clock.Stage("the host passes (the builders' join)");
-  passes_.Shutdown();  // the host pipeline builders are joined here: one in the middle of a driver compile is waited for
+  clock.Stage("the host passes");
+  passes_.Shutdown();
   clock.Stage("the swap chain");
   edram_.Shutdown();
   swap_chain_.Shutdown();
-  clock.Stage("the pipelines (the precache's join, the cache file, the pipelines' release)");
+  clock.Stage("the display and guest upload caches");
   fg_.ReleaseQueue();  // the swap chain made on it is gone
   hdr::Stop();
   geometry_.Shutdown();
   upload_.Shutdown();
+  clock.Stage("joining the guest pipeline builders and saving the cache");
   pipelines_.Shutdown();
   clock.Stage("the samplers, the shaders and the guest layout");
   samplers_.Shutdown();
@@ -1087,6 +1143,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       } else if (!(present_tag_ & mc::cinematic::capture::kTagCapture)) {
         capture_preset_generation_ = ~uint64_t{0};
       }
+      gi_pixel_.CapturePresent(present_tag_, device_, frames_);
       scene_.OnPresent();
       census_.OnPresent();
       present_.OnGuestPresent(record);
@@ -1535,7 +1592,7 @@ void Renderer::UpdateComposedPresentCeiling() {
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                           int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                          PresentPath path) {
+                          PresentPath path, int64_t prior_deadline_wait) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
 #if defined(_WIN32)
   const uint32_t ceiling = composed_present_ceiling();
@@ -1583,7 +1640,8 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   backend::PresentStatistics stats;
   const bool have_stats = swap_chain_.QueryPresentStatistics(stats);
   if (target != 0) {
-    schedule_.NotePresented(have_stats ? stats.present_count : 0, target, due, ready);
+    schedule_.NotePresented(have_stats ? stats.present_count : 0, target, due, ready,
+                            prior_deadline_wait);
   }
   if (have_stats && stats.statistics) {
     schedule_.NoteOnScreen(stats.on_screen_present, stats.sync_qpc);
@@ -1613,22 +1671,25 @@ void Renderer::ReportDroppedPresents(uint64_t count) const {
   }
 }
 
-void Renderer::FlushDeferredPresent(bool wait) {
+int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   if (!deferred_.pending) {
-    return;
+    return 0;
   }
   const DeferredPresent d = deferred_;
   deferred_ = {};
   if (device_.IsLost()) {
-    return;
+    return 0;
   }
+  int64_t deadline_wait = 0;
   if (wait) {
-    //
+    const int64_t begin = measure_deadline_wait ? QpcNow() : 0;
     WaitForPresentDeadline(d.due);
+    if (measure_deadline_wait) deadline_wait = DeadlineWaitTicks(begin, QpcNow(), d.due);
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.path);
+             d.latency_frame, d.path, d.prior_deadline_wait);
+  return deadline_wait;
 }
 
 
@@ -1860,7 +1921,9 @@ void Renderer::ExecutePresent(PresentSource source) {
 #if defined(_WIN32)
   UpdateComposedPresentCeiling();
 #endif
-  FlushDeferredPresent(/*wait=*/true);
+  const bool measure_deadline_wait = source == PresentSource::kGuest && present_target_ != 0 &&
+                                     larecomp::settings::frame_pacing_recovery.Get();
+  const int64_t prior_deadline_wait = FlushDeferredPresent(/*wait=*/true, measure_deadline_wait);
   tail_open_ = false;
   const latency::IdlePresentScope idle_scope(source == PresentSource::kIdle);
   if (device_.IsLost()) {
@@ -2009,8 +2072,9 @@ void Renderer::ExecutePresent(PresentSource source) {
 
   // A scheduled guest frame (gpu.h SetNextPresentTarget) goes to the screen at
   // its time: submitted now, presented by the render thread loop when the time
-  // comes (RunDeferred), so this thread executes the next frame's records
-  // meanwhile and neither the guest nor the GPU waits on the hold.
+  // comes (RunDeferred). Deferring the present lets this thread record the
+  // next frame while the GPU executes this one. A swap that reaches the held
+  // image still waits for the previous present to go out first.
   const int64_t ready_qpc = QpcNow();
   // The reducer's present markers name this frame whenever its present runs.
   const uint64_t latency_frame = latency::DetachRenderFrame();
@@ -2022,10 +2086,10 @@ void Renderer::ExecutePresent(PresentSource source) {
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
-                 latency_frame, path};
+                 latency_frame, path, prior_deadline_wait};
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, path);
+               latency_frame, path, prior_deadline_wait);
   }
   capture_.OnPresented();
   AdvanceFrame();

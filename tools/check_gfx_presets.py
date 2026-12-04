@@ -112,13 +112,13 @@ def table_rows(text, name, rules=None):
 
 
 def settings_of(src):
-    """name -> {'type', 'allowed', 'range', 'debug'} for every REX_SETTING under <src>/settings/generated."""
+    """name -> {'type', 'allowed', 'range', 'debug'} for each generated or application setting."""
     out = {}
     folder = os.path.join(src, "settings", "generated")
-    for name in sorted(os.listdir(folder)):
-        if not name.endswith(".h"):
-            continue
-        text = read_stripped(os.path.join(folder, name))
+    headers = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(".h")]
+    headers.append(os.path.join(src, "settings", "larecomp_app_settings.h"))
+    for path in headers:
+        text = read_stripped(path)
         for m in CSE.SETTING.finditer(text):
             end = CSE.close_group(text, m.end(), "(", ")")
             args = CSE.split_args(text[m.end():end - 1])
@@ -151,6 +151,31 @@ def display_settings(src):
 
 
 # ---- the checks ---------------------------------------------------------------------------------------------------------------------------------------------
+
+def check_beam_strength(src, settings, rows, rules):
+    header = read_stripped(os.path.join(src, "gpu", "volumetrics_strength.h"))
+    words = re.search(r"\bkStrengthWords\s*=\s*\{([^}]*)\}", header)
+    index = re.search(r"\bkDefaultStrengthIndex\s*=\s*(\d+)\s*;", header)
+    levels = re.findall(r'"([^"]*)"', words[1]) if words else []
+    if not index or int(index[1]) >= len(levels):
+        yield "volumetrics_strength.h must select a default from kStrengthWords"
+        return
+
+    default = levels[int(index[1])]
+    setting = settings.get("mcla_gpu_vol_strength", {})
+    if setting.get("default") != "mcla::gpu::volumetrics::kDefaultStrengthWord":
+        yield "mcla_gpu_vol_strength must use the renderer's kDefaultStrengthWord"
+    if setting.get("allowed") != levels:
+        yield f"mcla_gpu_vol_strength must allow exactly {levels}"
+    for preset, cell in zip(PRESETS, rows.get("mcla_gpu_vol_strength", (None, []))[1]):
+        if cell != default:
+            yield f"mcla_gpu_vol_strength in {preset}: '{cell}' differs from the renderer default '{default}'"
+    row = rules.get("rows", {}).get("PM_RxGpuVolStrength", {})
+    decode = row.get("decode")
+    cases = decode.get("cases", []) if isinstance(decode, dict) else []
+    if not cases or cases[-1] != {"value": default}:
+        yield f"PM_RxGpuVolStrength fallback must match the renderer default '{default}'"
+
 
 def check(src, data=None, menu_text=None, settings=None, rules_text=None, header_text=None, export_text=None):
     problems = []
@@ -248,6 +273,7 @@ def check(src, data=None, menu_text=None, settings=None, rules_text=None, header
         info = settings.get(cvar, {})
         if not info.get("debug") or info.get("default") != "true":
             add(f"{cvar}: the sharpening setting must default on and be debug-only")
+    problems.extend(check_beam_strength(src, settings, by_cvar, doc))
 
     # 4. the two settings
     for name, debug in (("mcla_gpu_preset", False), ("mcla_gpu_preset_from", True)):

@@ -18,6 +18,22 @@ contract example, including the dependency example and the machine fleet.
     python -I documentation/contract/validate_contract.py --strict launcher-recipe.json cmake/deps.json
     python -I documentation/contract/validate_contract.py --selftest
 
+## Local dependency kits
+
+The launcher's dependency kit reader uses `kits`. CMake reads `local_kits` for local
+builds. The NRD source entries pin each input at a full commit with a SHA-256 for
+each file. Linux DXC uses an archive hash and extracted file hashes shared by the
+game shader compiler setup and the NRD build. The optional build checks the
+Windows DXC notices against the same archive used by the Windows host compiler.
+
+To build the local NRD component, configure with an absolute
+`LARECOMP_NRD_INSTALL_ROOT` and build the `larecomp_nrd_local` target explicitly.
+It requires CMake 3.30 or newer and native x64 Clang from the platform's kit.
+`LARECOMP_NRD_OFFLINE=ON` uses the verified input cache. For a fresh component build,
+`LARECOMP_NRD_KEEP_SCRATCH=ON` retains the build tree and builds the developer probe.
+Close the game before a refresh because it replaces the component in place. If a
+refresh fails during staging, the component stays unavailable until a refresh succeeds.
+
 ## Compatibility rules for launchers that are older than the game
 
 A player can have a launcher that is older than the game version it is asked to set up or run. Two top-level fields in every contract

@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -37,6 +38,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -79,6 +81,45 @@ void Write(const fs::path& path, const std::string& bytes) {
 std::string Read(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+enum class ReadResult { kRead, kMissing, kError };
+
+struct ReplaceRead {
+  ReadResult result;
+  std::string bytes;
+};
+
+ReplaceRead ReadDuringReplace(const fs::path& path) {
+  std::string bytes;
+  char buffer[8192];
+#if defined(_WIN32)
+  // The new name can be visible before MoveFileExW closes its DELETE handle.
+  // ifstream lacks delete sharing and can fail to open a file that is present.
+  const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE) {
+    const DWORD error = GetLastError();
+    return {(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? ReadResult::kMissing : ReadResult::kError, {}};
+  }
+  DWORD count = 0;
+  BOOL ok;
+  while ((ok = ReadFile(file, buffer, sizeof(buffer), &count, nullptr)) && count != 0) {
+    bytes.append(buffer, count);
+  }
+  CloseHandle(file);
+#else
+  std::FILE* file = std::fopen(path.c_str(), "rb");
+  if (!file) return {(errno == ENOENT || errno == ENOTDIR) ? ReadResult::kMissing : ReadResult::kError, {}};
+  size_t count;
+  while ((count = std::fread(buffer, 1, sizeof(buffer), file)) != 0) {
+    bytes.append(buffer, count);
+  }
+  const bool ok = std::ferror(file) == 0;
+  std::fclose(file);
+#endif
+  if (!ok) return {ReadResult::kError, {}};
+  return {ReadResult::kRead, std::move(bytes)};
 }
 
 // Bytes that differ from one `seed` to the next and cross the 1 MiB chunk of SameFileContent.
@@ -510,21 +551,32 @@ void TestWriteFileReplacing(const fs::path& dir) {
   CHECK(Read(folder / "blocker") == "x");
   CHECK(CountTemps(folder) == 0);
 
-  // a file that stays busy: other bytes in place are left alone, the same bytes are a success; the temporary file is removed either way
+  // Force the comparison fallback. The old bytes must be readable on every try, during each wait and after both fallback outcomes.
+  const MoveOptions options{.max_attempts = 3};
+  int attempts = 0;
+  int waits = 0;
   MoveHooks busy;
-  busy.try_move = [](const fs::path&, const fs::path&, std::string* reason) {
+  busy.try_move = [&](const fs::path&, const fs::path& destination, std::string* reason) {
+    ++attempts;
+    CHECK(Read(destination) == a);
     if (reason) *reason = "access denied";
     return MoveError::kBusy;
   };
-  busy.wait = [](int) {};
+  busy.wait = [&](int) {
+    ++waits;
+    CHECK(Read(target) == a);
+  };
   Write(target, a);
   why.clear();
-  CHECK(WriteFileReplacing(target, b.data(), b.size(), &why, {}, busy) == MoveResult::kFailed);
+  CHECK(WriteFileReplacing(target, b.data(), b.size(), &why, options, busy) == MoveResult::kFailed);
   CHECK(why.find("access denied") != std::string::npos);
   CHECK(Read(target) == a);
-  CHECK(WriteFileReplacing(target, a.data(), a.size(), &why, {}, busy) == MoveResult::kAlreadyThere);
+  CHECK(CountTemps(target.parent_path()) == 0);
+  CHECK(WriteFileReplacing(target, a.data(), a.size(), &why, options, busy) == MoveResult::kAlreadyThere);
   CHECK(Read(target) == a);
   CHECK(CountTemps(target.parent_path()) == 0);
+  CHECK(attempts == 2 * options.max_attempts);
+  CHECK(waits == 2 * (options.max_attempts - 1));
 }
 
 // Six writers with different whole files (two games with different pipeline records, say) replace one target: whoever is last wins, and the file is whole.
@@ -552,8 +604,34 @@ void TestRaceDifferentFiles(const fs::path& dir) {
   CHECK(CountTemps(folder) == 0);
 }
 
-// A reader that opens and reads the file over and over while writers replace it: a whole file every time (on Windows the reader's open handle makes a replace wait
-// or lose: the old file stays; nothing is half written or missing).
+// Check the replacement reader with the same access a renamer can hold.
+void TestReplaceReader(const fs::path& dir) {
+  const fs::path target = dir / "replace_reader.bin";
+  CHECK(ReadDuringReplace(target).result == ReadResult::kMissing);
+  CHECK(ReadDuringReplace(dir).result == ReadResult::kError);
+  const std::string expected = MakeVersioned(1, 50000);
+  Write(target, expected);
+#if defined(_WIN32)
+  // Hold the same access as a renamer whose file is already visible. This makes the sharing conflict deterministic.
+  const HANDLE renamer = CreateFileW(target.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  CHECK(renamer != INVALID_HANDLE_VALUE);
+  if (renamer == INVALID_HANDLE_VALUE) return;
+  const HANDLE without_delete_share = CreateFileW(target.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  const DWORD open_error = without_delete_share == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+  if (without_delete_share != INVALID_HANDLE_VALUE) CloseHandle(without_delete_share);
+  CHECK(open_error == ERROR_SHARING_VIOLATION);
+#endif
+  const auto [result, bytes] = ReadDuringReplace(target);
+  CHECK(result == ReadResult::kRead);
+  CHECK(bytes == expected);
+#if defined(_WIN32)
+  CloseHandle(renamer);
+#endif
+}
+
+// A reader that polls during replacement must always open a whole old or new file.
 void TestReaderDuringReplace(const fs::path& dir) {
   const fs::path folder = dir / "reader";
   fs::create_directories(folder);
@@ -565,15 +643,18 @@ void TestReaderDuringReplace(const fs::path& dir) {
   std::atomic<int> whole{0};
   std::atomic<int> torn{0};
   std::atomic<int> gaps{0};
+  std::atomic<int> read_errors{0};
   std::thread reader([&] {
     while (!stop.load()) {
-      std::ifstream in(target, std::ios::binary);
-      if (!in) {
+      const auto [result, bytes] = ReadDuringReplace(target);
+      if (result == ReadResult::kMissing) {
         ++gaps;
         continue;
       }
-      const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-      in.close();
+      if (result == ReadResult::kError) {
+        ++read_errors;
+        continue;
+      }
       if (CheckVersioned(bytes) == 0) {
         ++torn;
       } else {
@@ -602,12 +683,14 @@ void TestReaderDuringReplace(const fs::path& dir) {
   reader.join();
   CHECK(torn == 0);
   CHECK(gaps == 0);
+  CHECK(read_errors == 0);
   CHECK(whole > 0);
   CHECK(in_place >= 1);
   CHECK(in_place + lost == 90);
   CHECK(CheckVersioned(Read(target)) != 0);
   CHECK(CountTemps(folder) == 0);
-  std::printf("  reader: %d whole reads, %d writes in place, %d lost to a busy file\n", whole.load(), in_place.load(), lost.load());
+  std::printf("  reader: %d whole reads, %d torn, %d missing, %d I/O errors, %d writes in place, %d lost to a busy file\n",
+              whole.load(), torn.load(), gaps.load(), read_errors.load(), in_place.load(), lost.load());
 }
 
 std::string Sealed(const std::string& blob) {
@@ -708,6 +791,7 @@ int main(int argc, char** argv) {
   TestUniqueTempPath(dir);
   TestWriteFileReplacing(dir);
   TestRaceDifferentFiles(dir);
+  TestReplaceReader(dir);
   TestReaderDuringReplace(dir);
   TestLibraryFile();
   TestRecordsFit();

@@ -484,36 +484,33 @@ void Initialize(Device& device, SwapChain& swap_chain) {
               ReadWant(*reducer).on ? "on" : "off");
 }
 
-void Shutdown() {
+void Shutdown(bool keep_streamline) {
   Module& m = M();
   m.counting.store(false, std::memory_order_release);
   std::shared_ptr<Reducer> reducer;
+  std::shared_ptr<Reducer> base;
+  bool streamline;
   {
     std::lock_guard lock(m.mutex);
     reducer.swap(m.reducer);
+    base.swap(m.base);
+    streamline = g_streamline_on.exchange(false, std::memory_order_relaxed);
   }
   m.kind.store(Kind::kNone, std::memory_order_relaxed);
-  if (!reducer) {
-    return;
-  }
-  // The driver is told to leave the mode (the swap chain is still there for Vulkan's to name),
-  // then the vendor's objects go. A call another thread has in progress finishes first.
-  if (m.update.applied_on) {
-    reducer->SetMode(false, false);
-  }
-  reducer->Shutdown();
-  std::shared_ptr<Reducer> base;
-  {
-    std::lock_guard lock(m.mutex);
-    base.swap(m.base);
+  const bool applied = m.mode_applied.exchange(false, std::memory_order_relaxed);
+  // A Streamline worker can own the runtime lock. On process exit its reducer
+  // is detached without calling the runtime. The native reducer must still
+  // finish using the swap chain before the renderer releases it.
+  if (reducer && !(keep_streamline && streamline)) {
+    if (applied && reducer->SetMode(false, false)) {
+      REXLOG_INFO("[gpu] low latency: {} was set off for shutdown", reducer->Name());
+    }
+    reducer->Shutdown();
   }
   if (base) {
     base->Shutdown();  // the device's own, put aside while Streamline's was in use
   }
-  g_streamline_on.store(false, std::memory_order_relaxed);
   m.rearm_request.store(false, std::memory_order_relaxed);
-  m.mode_applied.store(false, std::memory_order_relaxed);
-  m.update = UpdateState{};
 }
 
 void OnRenderFrameOpen() {

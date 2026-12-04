@@ -1453,6 +1453,7 @@ DlssBackend::~DlssBackend() {
 void DlssBackend::Impl::StartWorkerLocked() {
   if (!worker.joinable()) {
     worker = std::thread([this] { WorkerMain(); });
+    device->VendorWorkerStarted();
   }
 }
 
@@ -1632,12 +1633,15 @@ void DlssBackend::Impl::PublishEarlyVerdict() {
 }
 
 void DlssBackend::Impl::WorkerMain() {
-  std::string why;
-  bool files_problem = false;
-  const bool ok = StartRuntime(&why, &files_problem);
-  if (!ok) {
-    FailStart(why, files_problem);
-    return;
+  {
+    const auto work = device->BeginPipelineWork();
+    if (!work) return;
+    std::string why;
+    bool files_problem = false;
+    if (!StartRuntime(&why, &files_problem)) {
+      FailStart(why, files_problem);
+      return;
+    }
   }
   {
     std::lock_guard lock(mu);
@@ -2343,6 +2347,11 @@ void DlssBackend::Impl::JobLoop() {
              WantCompanionLocked() || PrewarmJobLocked();
     });
     if (stop) {
+      break;
+    }
+    const auto work = device->BeginPipelineWork();
+    if (!work) {
+      cv.wait(lock, [this] { return stop; });
       break;
     }
     // The sizes the caller works at come first: a size query, fast.
@@ -3490,6 +3499,7 @@ void DlssBackend::Shutdown() {
                   kPrefix);
     }
     i.worker.join();
+    i.device->VendorWorkerJoined();
   }
   std::vector<std::shared_ptr<Context>> left;
   {

@@ -15,6 +15,14 @@
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
 
+// Mid-function hook for the places where the game looks a vehicle up again and uses
+// the answer without testing it (the MCLA_SkipMissingVehicle entries in
+// larecomp_config.toml). True when the pointer is zero: the game then takes that
+// loop's next-car path instead of reading through a null pointer.
+bool MCLA_SkipMissingVehicle(PPCRegister& vehicle) {
+    return vehicle.u32 == 0;
+}
+
 // Traffic (va_) vehicles turned into player cars: chassis-bound substitution.
 //
 // A vp_ vehicle's physics bound is a phBoundComposite (type 12) whose five children are
@@ -309,6 +317,7 @@ void MCLATireSlipSmoothing(PPCRegister& f0) {
 #include <rex/ppc/context.h>
 
 bool Patch_PhysicsCollision() { return false; }
+bool MCLA_SkipMissingVehicle(PPCRegister&) { return false; }
 void Patch_RideHeightFit(PPCRegister& f30) {}
 bool Patch_WheelFitBypass() { return false; }
 void Patch_BypassVehicleDLC(PPCRegister& r30) {}
