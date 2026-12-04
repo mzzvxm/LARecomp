@@ -101,11 +101,11 @@ struct SceneTransport {
 };
 SceneTransport GetSceneTransport();
 
-// Pause (true): the clock holds and the world is frozen. Play (false): both are released and a seek's pin is dropped.
-void SceneHold(bool hold);
+// Hold the scene clock and optionally freeze the world. Play releases both and drops a seek's pin.
+void SceneHold(bool hold, bool freeze_world = true);
 // Pins the clock at `t` (0 to the scene's end), held and frozen: exact for the camera, kinematic cars, the hour and the other tracks that are functions of the
 // time. A scene that has ended is run again first (its cars are made again).
-void SceneSeekTo(double t);
+void SceneSeekTo(double t, bool freeze_world = true);
 // While held: lets this many updates run (the clock moves by their steps, the world runs), then holds again. Exact steps need a fixed step (mcla_fixed_step_fps).
 void SceneStepUpdates(int updates);
 // Runs the scene again from the start (the cars are made again) and, for t > 0, seeks there.

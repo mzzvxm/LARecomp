@@ -6,6 +6,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"
 #include "settings/immortal.h"
+#include "mc_engine/menus/swf_layout.h"
 #include <rex/ppc/call.h>
 #include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
@@ -355,10 +356,7 @@ REX_EXTERN(__imp__rex_sub_82720898);  // movie per-update step
 REX_EXTERN(__imp__rex_sub_825EDC08);  // swf advance
 
 namespace {
-constexpr uint32_t kUiManagerPtr = 0x8286D804;
-constexpr uint32_t kMgrMovieMap  = 60;
-constexpr uint32_t kMovieContext = 56;
-constexpr uint32_t kMovieEnabled = 68;
+using namespace larecomp::swf::layout;
 constexpr int64_t kStepPeriodNs  = 1'000'000'000 / 30;
 
 // The last menu key event (a press, or a repeat of a held direction) that the UI input
@@ -425,12 +423,12 @@ void ReadScreens(const uint8_t* base, std::vector<Screen>& out) {
     const uint32_t mgr = R32(base, kUiManagerPtr);
     if (!mgr) return;
     const uint32_t buckets = R32(base, mgr + kMgrMovieMap);
-    const uint16_t count = R16(base, mgr + kMgrMovieMap + 4);
+    const uint16_t count = R16(base, mgr + kMgrMovieCount);
     for (uint32_t i = 0; buckets && i < count; ++i) {
         for (uint32_t node = R32(base, buckets + 4 * i), guard = 0; node && guard < 256;
-             node = R32(base, node + 12), ++guard) {
-            if (!R16(base, node + 4)) continue;
-            const uint32_t holder = R32(base, node + 8);
+             node = R32(base, node + kMovieNodeNext), ++guard) {
+            if (!R16(base, node + kMovieNodeKeyLength)) continue;
+            const uint32_t holder = R32(base, node + kMovieNodeHolder);
             const uint32_t entry = holder ? R32(base, holder) : 0;
             if (entry) out.push_back(Screen{entry, GuestString(base, R32(base, node), 64)});
         }

@@ -583,12 +583,14 @@ void ApplyTimeScale(const WorldState& w, const uint8_t* base) {
                               ratio, g.ts_used, g.ts_unfollowed);
         }
     }
-    // The Director's hold freezes the world: the scale goes to 0 (the engine's own floor of 1e-4 s under the scaled step is what is left). A step lets it run.
-    const bool frozen = (g.dir_frozen || ScenePresetWarming()) && g.dir_steps == 0;
-    const double want = g.paused ? -1.0 : (frozen ? TimeScaleForEngine(0.0) : (w.timescale_set ? TimeScaleForEngine(w.timescale) : -1.0));
+    // Take readiness holds only the timeline, including when the authored time scale is zero.
+    const bool loading_take = g.dir_held && !g.dir_frozen;
+    const bool frozen = !loading_take && (g.dir_frozen || ScenePresetWarming()) && g.dir_steps == 0;
+    const bool authored = !loading_take && w.timescale_set;
+    const double want = g.paused ? -1.0 : (frozen ? TimeScaleForEngine(0.0) : (authored ? TimeScaleForEngine(w.timescale) : -1.0));
     g_timescale_override.store(static_cast<float>(want), std::memory_order_relaxed);
     g.ts_used = want;
-    if (w.timescale_set || frozen) {
+    if (authored || frozen) {
         if (!g.timescale_active) {
             g.timescale_active = true;
             LARECOMP_APP_INFO("[scene] timescale: the scene's scale goes into the engine timer from now on (the game's own is {:.3f}); "
@@ -1133,7 +1135,7 @@ void Step(uint8_t* base) {
     if (take_t >= 0.0) {
         if (!ready || paused || hold_clock || gate_wait) CaptureSceneInterrupted();
         // The gate ends the take before it would step past the scene. Keep the last sampled update live through its hand-over.
-        // CHECK: two takes of a frozen scene have equal scene_t rows and identical pictures, including their first frame.
+        // The scene clock is exact. Game time can differ because the world runs while a take is waiting to start.
         g.clock.SetTime(take_t, -1.0);
     } else {
         double scene_dt = (std::isfinite(dt) && dt > 0.0f) ? static_cast<double>(dt) : 0.0;
@@ -1324,12 +1326,12 @@ SceneTransport GetSceneTransport() {
     return t;
 }
 
-void SceneHold(bool hold) {
+void SceneHold(bool hold, bool freeze_world) {
     if (!g.armed) return;
     g.dir_steps = 0;
     if (hold) {
         g.dir_held = true;
-        g.dir_frozen = true;
+        g.dir_frozen = freeze_world;
     } else {
         g.dir_held = false;
         g.dir_frozen = false;
@@ -1337,16 +1339,17 @@ void SceneHold(bool hold) {
     }
 }
 
-void SceneSeekTo(double t) {
+void SceneSeekTo(double t, bool freeze_world) {
     if (!g.armed || !g.have_scene) return;
     t = std::max(0.0, t);
     if (g.scene.Duration() >= 0.0) t = std::min(t, g.scene.Duration());
     if (g.state == SceneState::kFinished) {  // handed back: it has to run again before it can show a time
         SceneRestartAt(t);
+        if (g.dir_held) g.dir_frozen = freeze_world;
         return;
     }
     g.dir_held = true;
-    g.dir_frozen = true;
+    g.dir_frozen = freeze_world;
     g.dir_pin = t;
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
@@ -1523,8 +1526,8 @@ bool RegisterTrackApplier(const TrackApplier*) { return false; }
 const Scene* LoadedScene() { return nullptr; }
 const SpotTable* SceneSpotTable() { return nullptr; }
 SceneTransport GetSceneTransport() { return SceneTransport{}; }
-void SceneHold(bool) {}
-void SceneSeekTo(double) {}
+void SceneHold(bool, bool) {}
+void SceneSeekTo(double, bool) {}
 void SceneStepUpdates(int) {}
 void SceneRestartAt(double) {}
 bool SceneSetLiveSetting(const std::string&, const std::string&) { return false; }
