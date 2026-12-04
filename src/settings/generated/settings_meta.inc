@@ -692,6 +692,7 @@
 {"mcla_gpu_local_lights_sphere_scissor", "MCLA/GPU"},
 {"mcla_gpu_pbr", "MCLA/GPU"},
 {"mcla_gpu_neon_contact", "MCLA/GPU"},
+{"mcla_gpu_neon_cabin_rule_off", "MCLA/GPU"},
 {"mcla_gpu_gi_bounce_headlights", "MCLA/GPU"},
 {"mcla_gpu_gi_bounce_neon", "MCLA/GPU"},
 {"mcla_gpu_gi_bounce_rear", "MCLA/GPU"},

@@ -4716,6 +4716,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_neon_cabin_rule_off": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Lets a car's underglow reach its own cabin. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_gi_bounce_headlights": {
   "type": "bool",
   "default": "true",

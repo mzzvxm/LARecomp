@@ -246,6 +246,7 @@ const ItemDef kDebugLightingFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgCarShadowReuse", "mcla_gpu_car_shadow_reuse", "CAR SHADOW REUSE: ")),
     NativeOnly(Bool("PM_RxDbgLightShadowBands", "mcla_gpu_light_shadow_bands", "LIGHT SHADOW DISTANCE BANDS: ")),
     NativeOnly(Bool("PM_RxDbgLightComposite", "mcla_gpu_light_composite", "LIGHT COMPOSITE: ")),
+    NativeOnly(Bool("PM_RxDbgNeonCabinRuleOff", "mcla_gpu_neon_cabin_rule_off", "NEON CABIN BYPASS: ")),
     NativeOnly(Bool("PM_RxDbgGuestShadow", "mcla_fix_guest_shadow_work", "TRAFFIC SHADOW WORK: ")),
     NativeOnly(Bool("PM_RxDbgShadowSchedule", "mcla_gpu_shadow_schedule", "SUN CASCADE SCHEDULE: ")),
     NativeOnly(Bool("PM_RxDbgGiFieldSchedule", "mcla_gpu_rt_gi_field_schedule", "RT BOUNCE FIELD SCHEDULE: ")),

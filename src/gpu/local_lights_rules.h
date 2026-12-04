@@ -50,6 +50,7 @@
 #include <string>
 #include <vector>
 
+#include "car_lamp_body.h"
 #include "light_convert.h"
 #include "light_frame.h"
 #include "light_id.h"
@@ -81,7 +82,10 @@ inline constexpr uint32_t kLampBytes = uint32_t(sizeof(GpuLampTable));
 // image that guides the upsample): a light with the flag kLightFlagRtVisibility reads its ShadowRef::mask_channel from them (hlsl/rt_mask_read.hlsli).
 inline constexpr uint32_t kRtOffset = kLampOffset + kLampBytes;
 inline constexpr uint32_t kRtBytes = uint32_t(sizeof(rt_lights::GpuRtMaskTable));
-inline constexpr uint32_t kBufferBytes = kRtOffset + kRtBytes;
+inline constexpr uint32_t kNeonBodyOffset = kRtOffset + kRtBytes;
+inline constexpr uint32_t kNeonBodySlots = 4;  // one box per car at the highest neon tier
+inline constexpr uint32_t kNeonStencilOffset = kNeonBodyOffset + kNeonBodySlots * sizeof(mcla::gpu::car_lamp_body::NeonBody);
+inline constexpr uint32_t kBufferBytes = kNeonStencilOffset + sizeof(uint32_t);
 inline constexpr uint32_t kBufferAlloc = (kBufferBytes + 255u) & ~255u;  // an upload buffer's size
 
 // PassHeader::flags (LP_FLAG_*).
@@ -188,8 +192,11 @@ inline constexpr uint32_t kPushLateReach = 1u << 0;
 inline constexpr uint32_t kPushFullContact = 1u << 1;
 inline constexpr uint32_t kPushNoContact = 1u << 2;
 inline constexpr uint32_t kPushFarDepthShift = 4;
+inline constexpr uint32_t kPushNeonBodyShift = 24;
+inline constexpr uint32_t kPushNeonBodyMask = 7u << kPushNeonBodyShift;
 inline constexpr uint32_t kPushReachMask = 1u << 31;
-static_assert((uint32_t(kSky * 16.0f) << kPushFarDepthShift) < kPushReachMask);
+static_assert((uint32_t(kSky * 16.0f) << kPushFarDepthShift) < (1u << kPushNeonBodyShift));
+static_assert(kNeonBodySlots <= (kPushNeonBodyMask >> kPushNeonBodyShift));
 // LP_PUSH_NO_PBR (bit 3) selects albedo times light colour and scale, with no specular lobe (mcla_gpu_pbr off).
 inline constexpr uint32_t kPushNoPbr = 1u << 3;
 // mcla_gpu_local_lights_cost_off, a sum of the savings to switch OFF (0, the default: every one on; the picture is the same either way, so the setting is the A/B of the cost, except the third,
@@ -1106,6 +1113,20 @@ struct PassDraw {
   PixelRect rect;      // the union of the rectangles of those of its lights that have one
 };
 
+struct NeonBodySlot {
+  uint32_t car_key = 0;
+  mcla::gpu::car_lamp_body::NeonBody body;
+};
+using NeonBodies = std::array<NeonBodySlot, kNeonBodySlots>;
+
+inline uint32_t NeonBodyBits(const Light& light, const NeonBodies& bodies) {
+  if (light.source != LightSource::kNeon || light.car_key == 0) return 0;
+  for (uint32_t i = 0; i < bodies.size(); ++i) {
+    if (bodies[i].car_key == light.car_key && bodies[i].body.Valid()) return (i + 1u) << kPushNeonBodyShift;
+  }
+  return 0;
+}
+
 // A draw's maximum view depth in sixteenths of a metre, packed above the push flags.
 // The dual of the camera's forward axis extracts depth from the shader's world position
 // even when the right, up and forward axes are slightly skewed.
@@ -1197,6 +1218,8 @@ struct PassInputs {
   uint32_t debug = 0;  // kDebug*
   // Local light ray tracing: the ray traced visibility's images of this trigger (rt_lights.h: traced just before the pass), null: none. kFlagRtMask is set by BuildBuffer, not by the caller.
   const rt_lights::MaskFrame* rt_mask = nullptr;
+  const NeonBodies* neon_bodies = nullptr;
+  uint32_t neon_stencil_slot = kNoLightSlot;
   // The shadow lookup's kernel word (light_shadow_filter.h PackParams: the gathers a side and the lamp's radius; 0: the defaults), written to the table header's last word.
   uint32_t kernel_word = 0;
 };
@@ -1303,6 +1326,14 @@ inline void BuildBuffer(const PassInputs& in, const Selection& selection, uint8_
     const rt_lights::GpuRtMaskTable table = rt_lights::BuildMaskTable(*in.rt_mask);
     std::memcpy(out + kRtOffset, &table, sizeof(table));
   }
+  if (in.neon_bodies) {
+    for (uint32_t i = 0; i < in.neon_bodies->size(); ++i) {
+      const auto& body = (*in.neon_bodies)[i].body;
+      std::memcpy(out + kNeonBodyOffset + size_t(i) * sizeof(body), &body, sizeof(body));
+    }
+  }
+  const uint32_t neon_stencil_slot = in.neon_bodies ? in.neon_stencil_slot : kNoLightSlot;
+  std::memcpy(out + kNeonStencilOffset, &neon_stencil_slot, sizeof(neon_stencil_slot));
 }
 
 }  // namespace larecomp::gpu::local_lights

@@ -1855,6 +1855,7 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_neon_contact, true, "Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-BLEED, the A/B): on (the default) a neon light is shut out of the car's own panels on a vehicle pixel: the light's way to the pixel is looked up in the picture's own depth for 0.8 m and a point behind a visible surface by a shell's thickness is inside something, so the vents, the lip, the cabin and the wheels' dish that face the light through a body get none of it. "
     "Off: the law's N.L alone (the neon shows through the other car's panels). Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_neon_cabin_rule_off, false, "Lets a car's underglow reach its own cabin. Live.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_gpu_lamp_shadows, -1, "Diagnostic (the street lamps' shadows, LAMP-SHADOWS-4): the nearest street lamps get a shadow from the shadow atlas (cars, poles and people on the road under them), drawn by the deferred local light pass "
     "at the mid-scene depth copy with the same lookup as the headlights'. -1 (the default): they follow the LIGHT SHADOWS row - while the deferred local light pass runs for anything else (mcla_gpu_local_lights on, or "
     "mcla_gpu_headlight_pass pass or both) and LIGHT SHADOWS is not off, the lamps have a shadow, how many by its level (medium 2, high 4, ultra 8; Auto: Low off, Mid medium, High ultra). 0: none. 1: on whatever "
@@ -2574,6 +2575,7 @@ constinit inline auto& mcla_gpu_local_lights_reach_mask = g_gpu.mcla_gpu_local_l
 constinit inline auto& mcla_gpu_local_lights_sphere_scissor = g_gpu.mcla_gpu_local_lights_sphere_scissor;
 constinit inline auto& mcla_gpu_pbr = g_gpu.mcla_gpu_pbr;
 constinit inline auto& mcla_gpu_neon_contact = g_gpu.mcla_gpu_neon_contact;
+constinit inline auto& mcla_gpu_neon_cabin_rule_off = g_gpu.mcla_gpu_neon_cabin_rule_off;
 constinit inline auto& mcla_gpu_gi_bounce_headlights = g_gpu.mcla_gpu_gi_bounce_headlights;
 constinit inline auto& mcla_gpu_gi_bounce_neon = g_gpu.mcla_gpu_gi_bounce_neon;
 constinit inline auto& mcla_gpu_gi_bounce_rear = g_gpu.mcla_gpu_gi_bounce_rear;

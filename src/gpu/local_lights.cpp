@@ -19,6 +19,7 @@
 #include <rex/logging/log_category.h>
 
 #include "ao.h"
+#include "car_model_walk.h"
 #include "descriptors.h"
 #include "device.h"
 #include "gbuffer.h"
@@ -652,6 +653,35 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   }
   const bool lamp_table = ll::LampTableNeeded(selection, in.lamp_shadow);
   const bool shadow_table = ll::ShadowTableNeeded(selection, in.shadow);
+  const bool neon_cabin_rule_off = larecomp::settings::mcla_gpu_neon_cabin_rule_off.Get();
+  ll::NeonBodies neon_bodies{};
+  uint32_t neon_body_count = 0;
+  for (const auto& car : neon_cars_) {
+    const uint32_t key = ll::cars::PointCarKey(car.object);
+    const auto end = selection.lights.begin() + selection.count;
+    if (std::none_of(selection.lights.begin(), end, [key](const auto& light) {
+          return light.source == larecomp::gpu::LightSource::kNeon && light.car_key == key;
+        })) continue;
+    const auto body = car_model_walk::ReadNeonBody(car);
+    ++neon_bodies_checked_;
+    if (!body.Valid()) {
+      ++neon_bodies_missing_;
+      if (!neon_body_missing_logged_) {
+        neon_body_missing_logged_ = true;
+        REXLOG_WARN("{} selected neon tube has no readable body; its cabin cannot be shielded from the tube", kPrefix);
+      }
+    } else if (!neon_cabin_rule_off && neon_body_count < neon_bodies.size()) {
+      neon_bodies[neon_body_count++] = {key, body};
+      if (!neon_body_ready_logged_) {
+        neon_body_ready_logged_ = true;
+        REXLOG_INFO("{} selected neon tube has a readable body", kPrefix);
+      }
+    }
+  }
+  if (neon_body_count != 0) {
+    in.neon_bodies = &neon_bodies;
+    in.neon_stencil_slot = summary.stencil_slot;
+  }
   ll::BuildBuffer(in, selection, scratch_.data());
   Slot& slot = slots_[frame_slot];
   void* mapped = slot.buffer->map();
@@ -688,12 +718,16 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
                               (larecomp::settings::mcla_gpu_local_lights_reach_mask.Get() ? ll::kPushReachMask : 0u);
   //
   const bool use_far_depth = (draw_flags & ll::kPushLateReach) == 0 && larecomp::settings::mcla_gpu_local_lights_depth_bound.Get();
+  const auto push_flags = [&](const ll::PassDraw& draw) {
+    return draw_flags | (use_far_depth ? ll::FarDepthBits(selection, draw, rows) : 0u);
+  };
   std::array<bool, ll::kMaxPassLights> in_composite{};
   bool combined = false;
   if (composite && composite->composite_enabled()) {
     VirtualBounce::Direct direct;
     //
     // The half-size direct composite stores irradiance before it knows the receiver material.
+    // Its draws omit the neon body bits because the PBR-off path shows no visible cabin spill.
     if (!pbr_on_ && gb.Has(gbuffer::kPlaneMaterial)) {
       static_assert(vpl::kMaxDraws == ll::kMaxPassLights);
       direct.buffer = slot.buffer.get();
@@ -708,7 +742,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
         if (!std::all_of(first, first + draw.count, [in_capture](const auto& light) {
               return light_composite::Smooth(light, in_capture);
             })) continue;
-        const uint32_t flags = draw_flags | (use_far_depth ? ll::FarDepthBits(selection, draw, rows) : 0u);
+        const uint32_t flags = push_flags(draw);
         auto& packed = direct.frame.draws[direct.frame.info[0]++];
         packed.info = {draw.first, draw.count, flags, 0u};
         packed.rect = {draw.rect.x0, draw.rect.y0, draw.rect.x1, draw.rect.y1};
@@ -767,7 +801,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
       list->setScissors(&scissor, 1);
       push.info[0] = draw.first;
       push.info[1] = draw.count;
-      push.info[3] = draw_flags | (use_far_depth ? ll::FarDepthBits(selection, draw, rows) : 0u);
+      push.info[3] = push_flags(draw) | ll::NeonBodyBits(selection.lights[draw.first], neon_bodies);
       list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
       list->drawInstanced(3, 1, 0, 0);
       for (uint32_t k = draw.first; k < draw.first + draw.count; ++k) {
@@ -866,10 +900,11 @@ void LocalLights::LogInterval(bool say) {
   }
   if (say) {
     REXLOG_INFO("{} {} frames with the pass on: {} lights drawn ({}), {:.1f} MPixels scissored; the trigger frames: {}; the frame's own camera pose in {} frames; the manager held {:.1f} cars a frame; "
-              "neon: {} cars lit in {} frames (the last tube read as {} space), {} not placed, {} too far, {} cut by the budget; "
+              "neon: {} cars lit in {} frames (the last tube read as {} space), {} not placed, {} too far, {} cut by the budget, {} of {} selected tubes without a readable body; "
               "budget tier {}; headlight route {}, {} lights drawn with the shadow lookup ({} views) in {} frames with the table; street lamps: {} lights drawn with the lamps' table in {} frames; buffers {} B; {} draw calls (cost savings off: {})",
               kPrefix, kIntervalFrames, lights_drawn_, classes.empty() ? std::string("none by class") : classes, double(pixels_scissored_) * 1.0e-6, why.empty() ? std::string("none") : why,
-              frames_own_pose_, double(cars_seen_) / double(kIntervalFrames), neon_lit_, neon_frames_, nl::SpaceName(neon_space_), neon_unplaced_, neon_far_, neon_cut_, ll::TierName(tier_), hp::RouteName(route_), shadowed_lights_, shadow_views_, shadow_frames_, lamp_lights_, lamp_frames_, HeldBytes(), draws_, cost_off_);
+              frames_own_pose_, double(cars_seen_) / double(kIntervalFrames), neon_lit_, neon_frames_, nl::SpaceName(neon_space_), neon_unplaced_, neon_far_, neon_cut_, neon_bodies_missing_,
+              neon_bodies_checked_, ll::TierName(tier_), hp::RouteName(route_), shadowed_lights_, shadow_views_, shadow_frames_, lamp_lights_, lamp_frames_, HeldBytes(), draws_, cost_off_);
   }
   counts_.fill(0);
   lights_drawn_ = 0;
@@ -883,6 +918,8 @@ void LocalLights::LogInterval(bool say) {
   neon_unplaced_ = 0;
   neon_far_ = 0;
   neon_cut_ = 0;
+  neon_bodies_checked_ = 0;
+  neon_bodies_missing_ = 0;
   neon_frames_ = 0;
   shadowed_lights_ = 0;
   shadow_views_ = 0;

@@ -65,6 +65,7 @@ namespace pts = ::larecomp::gpu::light_points;
 namespace mls = ::larecomp::gpu::mod_light_source;
 namespace nl = ::larecomp::gpu::neon_light;
 namespace lb = ::mcla::gpu::light_budget;
+static_assert(kNeonBodySlots >= lb::NeonRowOf(lb::Level::kUltra).cars);
 
 // ---------------------------------------------------------------------------
 // the tier and its budgets
