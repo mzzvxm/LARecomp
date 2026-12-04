@@ -11,9 +11,9 @@
 // says, which setting the plan reads, and the text for the launcher and the wiki. denoiser_setting.cpp holds the setting's live reads, the frame's snapshot the render thread publishes for the menu's thread,
 // and the board where the effects say they are on.
 //
-// THE TWO SETTINGS. The player's row is mcla_gpu_vendor_denoiser (a bool: ON = the vendor's denoiser). The old chooser, mcla_gpu_denoiser (auto, rr, ours; "row" by default), is a DEBUG setting now: it is what
-// A debug override of auto, rr or ours takes precedence over the menu value (Effective). The planner uses the effective
-// word, an rr::Denoiser, from Setting(); so the plan, the plugin request and the row never disagree.
+// The player's row is mcla_gpu_vendor_denoiser (ON requests the vendor denoiser).
+// A bare debug override from mcla_gpu_denoiser can change the frame's vendor plan.
+// A scoped override leaves that plan in place and filters the named effect's claim.
 //   OURS               our denoisers, always (the row OFF). Streamline's plugin is not asked for at the start, so nothing of RR costs memory or start time.
 //   RR (the row ON)    the vendor's denoiser wherever it can run: an RTX card Streamline says supports it, DLSS as the upscaler, and an effect on that has a raw mode (a CONSUMER: dlss_rr_rules.h kConsumers).
 //   AUTO (debug only)  Ray Reconstruction where an effect is on that RR is known to clean better than ours (kConsumers' auto_uses_rr: the A/B pictures say so); our denoisers everywhere else.
@@ -48,6 +48,7 @@
 #include <string>
 #include <string_view>
 
+#include "denoiser_router.h"
 #include "dlss_rr_rules.h"
 
 namespace mcla::gpu::denoiser {
@@ -60,9 +61,8 @@ namespace mcla::gpu::denoiser {
 inline constexpr const char* kWords[3] = {"auto", "rr", "ours"};
 // The player's row: a bool, ON = the vendor's denoiser, OFF = ours.
 inline constexpr const char* kVendorCvarName = "mcla_gpu_vendor_denoiser";
-// The debug chooser (A/B chains, tours): "row" (the default: the row above decides), or auto / rr / ours, which override the row.
+// The debug chooser accepts bare route choices and choices scoped to a named effect.
 inline constexpr const char* kCvarName = "mcla_gpu_denoiser";
-inline constexpr const char* kChooserWords[4] = {"row", "auto", "rr", "ours"};
 inline constexpr const char* kChooserRow = "row";
 
 // The row's labels (capitals, as the menu's font): the whole name while the row says nothing, the short one in front of a reason (THE WIDTH).
@@ -72,15 +72,16 @@ inline constexpr const char* kMenuShortLabel = "DLSS RR";
 constexpr size_t IndexOf(rr::Denoiser d) { return d == rr::Denoiser::kAuto ? 0 : (d == rr::Denoiser::kRr ? 1 : 2); }
 constexpr const char* WordOf(rr::Denoiser d) { return kWords[IndexOf(d)]; }
 
-// A stored word of the debug chooser as a setting; a word that is none of auto, rr, ours ("row", an older larecomp.toml, a typo) is the row's.
+// Whether the chooser overrides the frame's vendor preference.
 inline bool IsOverride(std::string_view chooser) {
-  rr::Denoiser d = rr::Denoiser::kOurs;
-  return rr::ParseDenoiser(chooser, &d);
+  const auto selection = ParseOverride(chooser);
+  return selection && !selection->site && selection->choice != Choice::kRow;
 }
-// The setting every reader asks: the debug chooser when it says auto, rr or ours, else the row (ON is RR, OFF is ours).
+// Resolve the vendor plan's global preference. A bare NRD request disables the vendor plan.
 inline rr::Denoiser Effective(std::string_view chooser, bool vendor_row_on) {
   rr::Denoiser d = rr::Denoiser::kOurs;
   if (rr::ParseDenoiser(chooser, &d)) return d;
+  if (chooser == "nrd") return rr::Denoiser::kOurs;
   return vendor_row_on ? rr::Denoiser::kRr : rr::Denoiser::kOurs;
 }
 
@@ -88,6 +89,8 @@ struct Preference {
   rr::Denoiser setting;
   bool uses_default;
 };
+
+Override ReadOverride();
 
 inline Preference ResolvePreference(std::string_view chooser, std::optional<bool> saved) {
   return {Effective(chooser, saved.value_or(true)), !saved.has_value() && !IsOverride(chooser)};
@@ -247,8 +250,8 @@ struct Snapshot {
 };
 void Publish(const Snapshot& snapshot);
 Snapshot Current();
-// The render thread reads the player toggle unless auto, rr or ours was set via the environment,
-// command line or a live debug override. ApplyPlayerConfig handles the old saved values.
+// The render thread honors bare debug overrides from the environment, command line or live controls.
+// ApplyPlayerConfig migrates legacy saved values to the player toggle.
 std::optional<bool> PlayerPreference();
 Preference ReadPreference();
 rr::Denoiser Setting();

@@ -149,8 +149,8 @@ class GiApply {
   static constexpr uint32_t kStarvedFrames = 8;
   bool Starved() const { return starved_frames_ >= kStarvedFrames; }
   void ClearStarved() { starved_frames_ = 0; }
-  // A guest present: the interval line and the idle count (the lookup image goes back after a while without use).
-  void OnPresent();
+  // At guest present, forward the frame's actual RR result and expire idle lookup images.
+  void OnPresent(bool used_rr);
 
   uint64_t HeldBytes() const;
 

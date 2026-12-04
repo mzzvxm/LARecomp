@@ -659,9 +659,9 @@ void GiApply::FinishComposite(plume::RenderCommandList* list, bool composited) {
   pending_ = {};
 }
 
-void GiApply::OnPresent() {
+void GiApply::OnPresent(bool used_rr) {
   if (pixel_ != nullptr) {
-    pixel_->OnPresent();  // the per-pixel pass's idle count: its images go back after a spell without a run
+    pixel_->OnPresent(used_rr);  // report the vendor result and update the pass's idle count
   }
   idle_frames_ = ran_this_frame_ ? 0u : idle_frames_ + 1u;
   if (!gfx_preset::retain_scene_resources.load(std::memory_order_relaxed) && lookup_.texture && idle_frames_ >= kReleaseAfterIdleFrames) {

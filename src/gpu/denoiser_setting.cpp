@@ -15,7 +15,7 @@ namespace mcla::gpu::denoiser {
 
 namespace {
 
-// The debug chooser (mcla_gpu_denoiser: row, auto, rr, ours), read as text by the render thread.
+// The render thread's copy of the debug chooser.
 LiveText& Chooser() {
   static LiveText text("mcla_gpu_denoiser");
   return text;
@@ -38,6 +38,11 @@ Preference ReadPreference() {
   // A saved chooser value is legacy player data. ApplyPlayerConfig maps it to the bool.
   const bool debug_override = ls::mcla_gpu_denoiser.GetLayer() >= rex::SettingLayer::kEnvironment;
   return ResolvePreference(debug_override ? Chooser().Get() : kChooserRow, PlayerPreference());
+}
+
+Override ReadOverride() {
+  if (larecomp::settings::mcla_gpu_denoiser.GetLayer() < rex::SettingLayer::kEnvironment) return {};
+  return ParseOverride(Chooser().Get()).value_or(Override{});
 }
 
 rr::Denoiser Setting() { return ReadPreference().setting; }
