@@ -12,6 +12,11 @@ constexpr bool ShouldSkipDeviceTeardown(bool enabled, bool fast_exit, bool diagn
   return enabled && fast_exit && !diagnostics && !probe_device_loss();
 }
 
+// Predict teardown when the device is created, using the exit settings and assuming a healthy device.
+constexpr bool ReleasesDeviceAtExit(bool skip_enabled, bool fast_exit, bool diagnostics) {
+  return !ShouldSkipDeviceTeardown(skip_enabled, fast_exit, diagnostics, [] { return false; });
+}
+
 // Close and build admission use the same atomic word. Once Close sees zero
 // active builds, nobody can enter a driver compile while shutdown joins them.
 class PipelineBuildGate {
