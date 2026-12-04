@@ -132,6 +132,13 @@ void HostPrecache::Stop() {
   stop_.store(false, std::memory_order_release);
 }
 
+std::size_t HostPrecache::StopForProcessExit() {
+  StopTakingWork();
+  return std::size_t(builder_.joinable()) +
+         std::count_if(live_builders_.begin(), live_builders_.end(),
+                       [](const std::thread& worker) { return worker.joinable(); });
+}
+
 void HostPrecache::Run() {
   // The guest boots meanwhile, and so do the guest pipelines' workers. Raisable: Acquire brings
   // this thread back to normal when a draw waits for the pipeline it is making, which on Linux
@@ -142,7 +149,9 @@ void HostPrecache::Run() {
     if (stop_.load(std::memory_order_acquire)) {
       return;
     }
-    if (BuildEntry(*entry) == Built::kClaimed) {
+    const Built result = BuildEntry(*entry);
+    if (stop_.load(std::memory_order_acquire)) return;
+    if (result == Built::kClaimed) {
       ++skipped_;  // the render thread claimed it
     }
   }
@@ -158,6 +167,7 @@ HostPrecache::Built HostPrecache::BuildEntry(Entry& entry) {
   }
   const Clock::time_point began = Clock::now();
   std::unique_ptr<plume::RenderPipeline> pipeline = entry.make();
+  if (stop_.load(std::memory_order_acquire) && !pipeline) return Built::kClaimed;
   const bool made = pipeline != nullptr;
   {
     // The render thread may take it the moment the state says so.
@@ -207,7 +217,9 @@ void HostPrecache::RunLive(const std::string& pass, const std::vector<Entry*>& l
     if (stop_.load(std::memory_order_acquire)) {
       return;
     }
-    switch (BuildEntry(*entry)) {
+    const Built result = BuildEntry(*entry);
+    if (stop_.load(std::memory_order_acquire)) return;
+    switch (result) {
       case Built::kMade: ++made; break;
       case Built::kFailed: ++failed; break;
       case Built::kClaimed: ++left; break;

@@ -90,6 +90,8 @@ class CityRtScene {
   bool Initialize(Device& device, FrameRing& frames, UploadRing& upload, PassTiming& pass_timing, GpuTiming& timing, const std::filesystem::path& pack_file, gpu_class::GpuClass cls);
   // GPU idle and the FrameRing drained.
   void Shutdown();
+  // Stop pack reads while retaining their GPU owners for process exit.
+  void StopWorker();
   bool initialized() const { return device_ != nullptr; }
 
   // The app's say on the pack (city_pack_state.h, gpu.h SetCityPackHooks), before the first frame: `probe` says which state the pack is in for the player's game files (stat only) and the pack is
@@ -243,7 +245,6 @@ class CityRtScene {
 
   bool OpenPack();
   void StartWorker();
-  void StopWorker();
   void WorkerMain();
   void ResetCoverageWarning();
   void ReleaseAll(const char* why);
