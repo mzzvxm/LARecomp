@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -47,6 +48,8 @@
 #include "scene.h"
 #include "scene_edit.h"
 #include "session_settle.h"
+#include "take_start.h"
+#include "mc_engine/menus/swf_visibility.h"
 
 using namespace mc::cinematic;
 using namespace mc::cinematic::director;
@@ -1074,6 +1077,183 @@ void TestServer() {
 
 }  // namespace
 
+static void TestLoadingBadge() {
+    using larecomp::swf::DrawsInstance;
+    using namespace larecomp::swf::layout;
+    constexpr uint32_t manager = 0x10000, buckets = 0x10100, node = 0x10200, holder = 0x10300;
+    constexpr uint32_t movie = 0x10400, context = 0x10500, root = 0x10600, child = 0x10700, name = 0x10800;
+    std::vector<uint8_t> memory(0x15000);
+    const auto word = [&](uint32_t address, uint32_t value) {
+        for (unsigned i = 0; i < 4; ++i) memory[address + i] = static_cast<uint8_t>(value >> (24 - 8 * i));
+    };
+    const auto badge = [&] { return DrawsInstance(memory.data(), manager, "loading_txt").drawn; };
+
+    Check(!badge().has_value(), "an unreadable movie map cannot prove the badge is hidden");
+    word(manager + kMgrMovieMap, buckets);
+    memory[manager + kMgrMovieCount + 1] = 1;
+    word(buckets, node);
+    memory[node + kMovieNodeKeyLength + 1] = 1;
+    word(node + kMovieNodeHolder, holder);
+    word(holder, movie);
+    word(movie + kMovieContext, context);
+    word(context + kCtxRoot, root);
+    word(root + kInstFirstChild, child);
+    memory[root + kInstDrawn] = memory[child + kInstDrawn] = 1;
+    memory[root + kInstAlpha] = memory[child + kInstAlpha] = 255;
+    Check(!badge().has_value(), "a map with only disabled movies cannot be read");
+    memory[movie + kMovieEnabled] = 1;
+    Check(badge() == false, "an enabled and readable movie without the badge is clear");
+    word(child + kInstName, name);
+    constexpr std::string_view badge_name = "Loading_TXT";
+    std::copy(badge_name.begin(), badge_name.end(), memory.begin() + name);
+    Check(badge() == true, "an opaque, drawn, named child is the loading badge");
+    memory[node + kMovieNodeKeyLength + 1] = 0;
+    Check(!badge().has_value(), "a zero-length map key cannot expose its stale badge movie");
+    memory[node + kMovieNodeKeyLength + 1] = 1;
+    memory[child + kInstDrawn] = 0;
+    Check(badge() == false, "an undrawn badge is clear");
+    memory[child + kInstDrawn] = 1;
+    memory[root + kInstAlpha] = 0;
+    Check(badge() == false, "an invisible ancestor hides the badge");
+    memory[root + kInstAlpha] = 255;
+    word(child + kInstName, 0);
+    word(child + kInstNext, child);
+    Check(!badge().has_value(), "a cyclic sibling list consumes the shared visit budget and cannot be read");
+    word(child + kInstNext, 0);
+    word(child + kInstFirstChild, child);
+    Check(!badge().has_value(), "a cyclic descent cannot make a badge read succeed");
+    word(context + kCtxRoot, 0);
+    Check(!badge().has_value(), "an enabled movie without a readable root is unavailable");
+
+    // Each pair shares the next pair as children. The marker is reached after
+    // visiting the first subtree at its level, beyond the total visit budget.
+    constexpr uint32_t diamond = 0x11000;
+    constexpr unsigned levels = 30;
+    word(context + kCtxRoot, root);
+    word(root + kInstFirstChild, diamond);
+    for (unsigned level = 0; level < levels; ++level) {
+        const uint32_t first = diamond + level * 0x200;
+        const uint32_t second = first + 0x100;
+        word(first + kInstNext, second);
+        for (uint32_t instance : {first, second}) {
+            memory[instance + kInstDrawn] = 1;
+            memory[instance + kInstAlpha] = 255;
+            if (level + 1 < levels) word(instance + kInstFirstChild, first + 0x200);
+        }
+        if (level == 17) word(second + kInstName, name);
+    }
+    const auto large_tree = DrawsInstance(memory.data(), manager, "loading_txt");
+    Check(!large_tree.drawn.has_value() && large_tree.visits_left == 0,
+          "a shared-child diamond exhausts the total budget within the depth and sibling bounds");
+}
+
+static void TestTakeStreaming() {
+    constexpr float empty = 100'000.0f;
+    constexpr float radius = 100.0f;
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    const float outside = std::nextafter(radius, inf);
+    Check(TakeStreaming{empty, empty, 0}.Ready() == true, "the empty streaming queue passes without quiet updates");
+    Check(TakeStreaming{std::nextafter(empty, 0.0f), radius, 0}.Ready() == false &&
+          TakeStreaming{std::nextafter(empty, inf), radius, 0}.Ready() == false, "only the exact sentinel denotes an empty queue");
+    Check(TakeStreaming{radius, radius, 5}.Ready() == false, "a pending sector at the radius still blocks the take");
+    Check(TakeStreaming{outside, radius, 4}.Ready() == false, "exactly four quiet updates do not pass with a pending sector");
+    Check(TakeStreaming{outside, radius, 5}.Ready() == true, "a pending sector just outside the radius passes after five quiet updates");
+    Check(!TakeStreaming{empty, 0.0f, 5}.Ready().has_value(), "a zero load radius is unavailable even without pending sectors");
+    Check(!TakeStreaming{outside, -1.0f, 5}.Ready().has_value(), "a negative load radius is unavailable");
+    for (float value : {nan, inf, -inf}) {
+        Check(!TakeStreaming{value, radius, 5}.Ready().has_value(), "a non-finite pending distance is unavailable");
+        Check(!TakeStreaming{empty, value, 5}.Ready().has_value(), "a non-finite load radius is unavailable");
+    }
+}
+
+static void TestTakeStart() {
+    using namespace std::chrono_literals;
+    using Action = TakeStartAction;
+    TakeStartWait wait;
+    TakeStartSignals signals;
+    signals.game_step = 0.04;
+    const auto tick = [&](uint64_t present, std::chrono::steady_clock::duration elapsed) {
+        signals.present = present;
+        signals.elapsed = elapsed;
+        const auto next = DecideTakeStart(wait, signals);
+        wait = next.wait;
+        return next.action;
+    };
+    const auto hold = [&](uint64_t first, uint64_t last, std::chrono::seconds elapsed) {
+        bool held = true;
+        for (auto present = first; present <= last; ++present) held &= tick(present, elapsed) == Action::kHold;
+        return held;
+    };
+
+    Check(tick(30, 0s) == Action::kHold, "a take from zero holds the clock while the world comes up");
+    signals.world_ready = true;
+    signals.scene_at_start = true;
+    signals.cars_ready = true;  // no scene cars
+    signals.streaming_ready = false;
+    signals.loading_badge = false;
+    Check(hold(100, 130, 6s), "a no-car scene cannot start while streaming is busy");
+    signals.streaming_ready = true;
+    Check(hold(131, 152, 7s) && tick(153, 8s) == Action::kStart, "streaming clear starts a fresh present count");
+
+    wait = {};
+    signals.loading_badge = true;
+    Check(hold(160, 190, 6s), "a clear streaming radius cannot hide the game's drawn loading badge");
+    signals.loading_badge = false;
+    signals.game_step = 0.01;
+    Check(hold(200, 230, 8s), "22 fresh presents do not replace time for streamed objects to fade in");
+    wait = {};
+    signals.game_step = 0.015625;
+    Check(hold(231, 269, 9s) && tick(270, 9s) == Action::kStart, "a clear badge allows a fresh game-time dwell");
+
+    wait = {};
+    signals.game_step = 0.04;
+    signals.needs_seek = true;
+    Check(hold(280, 301, 1s) && tick(302, 2s) == Action::kSeek, "the initial view of a later cut settles before the seek");
+    wait = {};
+    signals.needs_seek = false;
+    signals.scene_at_start = false;
+    Check(hold(303, 332, 2s), "a seek cannot borrow the ready view at scene time zero");
+    signals.scene_at_start = true;
+    signals.cars_ready = false;
+    Check(hold(340, 370, 4s), "the scene car still needs its final placement at the new time");
+    signals.cars_ready = true;
+    Check(hold(380, 400, 5s), "the new view starts its own present count");
+    signals.paused = true;
+    Check(tick(401, 6s) == Action::kHold, "a pause invalidates the new view's settling presents");
+    signals.paused = false;
+    Check(hold(402, 423, 7s) && tick(424, 8s) == Action::kStart, "recording starts after a fresh settle at the cut time");
+
+    wait = {};
+    signals.streaming_ready.reset();
+    signals.cars_ready = false;
+    signals.cars_expired = true;
+    Check(tick(440, 31s) == Action::kHold, "a missing streaming answer can take longer than the car wait");
+    Check(tick(700, 89s) == Action::kHold, "many rendered frames cannot replace a streaming answer");
+    Check(tick(710, 90s) == Action::kFailWorld, "a streaming answer that never comes ends the held take");
+
+    signals.streaming_ready = true;
+    signals.scene_at_start = false;
+    Check(tick(711, 90s) == Action::kFailTime, "the first frame still needs the requested scene time");
+    signals.scene_at_start = true;
+    signals.cars_ready = false;
+    Check(tick(712, 35s) == Action::kFailCars, "a stalled car fails after its separate placement wait");
+    signals.cars_ready = true;
+    Check(tick(713, 90s) == Action::kFailSettle, "a stopped present count times out after the world is ready");
+
+    wait = {};
+    signals.loading_badge.reset();
+    signals.world_ready = false;
+    Check(tick(800, 5s) == Action::kHold, "an absent UI before the world comes up is expected");
+    signals.world_ready = true;
+    Check(tick(801, 10s) == Action::kHold, "an unreadable badge in a live world gets a grace period");
+    signals.loading_badge = true;
+    Check(tick(802, 11s) == Action::kHold, "a readable badge resets the read grace period");
+    signals.loading_badge.reset();
+    Check(tick(803, 12s) == Action::kHold && tick(804, 14999ms) == Action::kHold &&
+          tick(805, 15s) == Action::kFailBadge, "a persistently unreadable badge reports its own failure");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 #if defined(_WIN32)
@@ -1098,6 +1278,9 @@ int main() {
     Check(!settle.Observe(true, 130, 8), "settling starts again after interruption");
     Check(!settle.Observe(true, 1, 8), "a renderer counter reset does not underflow");
     Check(settle.Observe(true, 11, 8), "settling completes on the new counter");
+    TestTakeStreaming();
+    TestTakeStart();
+    TestLoadingBadge();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }
