@@ -39,6 +39,7 @@
 #include <memory>
 
 namespace mcla::gpu::denoiser_capture { struct TakeSpec; }
+namespace mcla::gpu::denoiser_replay { struct ReplaySpec; }
 
 namespace mc::cinematic {
 
@@ -244,6 +245,7 @@ VisualCaptureOptions CaptureVisualConfig();
 // Immutable identity and interval for the optional raw denoiser input take.
 bool DenoiserInputCaptureActive();
 std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> DenoiserInputCaptureSpec();
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> DenoiserReplaySpec();
 bool CaptureVisualDrainRequested();
 void CaptureVisualFail(const char* reason);
 MemoryGrant CaptureMemoryPlan(uint32_t width, uint32_t height, uint32_t gpu_max, uint32_t gpu_min,
