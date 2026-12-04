@@ -22,6 +22,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "denoiser_setting.h"
@@ -93,9 +94,6 @@ static_assert(sizeof(kGates) / sizeof(kGates[0]) == size_t(dn::kGateCount), "eve
 void WordChecks() {
   // the effective setting's three words, in the rules' order: auto, rr, ours (the row ON is rr, OFF is ours; auto is the debug chooser's)
   Check(std::string(dn::kWords[0]) == "auto" && std::string(dn::kWords[1]) == "rr" && std::string(dn::kWords[2]) == "ours", "the effective setting's words are auto, rr, ours");
-  Check(std::string(dn::kChooserWords[0]) == "row" && std::string(dn::kChooserWords[1]) == "auto" && std::string(dn::kChooserWords[2]) == "rr" && std::string(dn::kChooserWords[3]) == "ours" &&
-            std::string(dn::kChooserRow) == "row",
-        "the debug chooser's words are row (the default: the row decides), auto, rr, ours");
   for (int i = 0; i < 3; ++i) {
     rr::Denoiser d = rr::Denoiser::kOurs;
     Check(rr::ParseDenoiser(dn::kWords[i], &d) && dn::IndexOf(d) == size_t(i) && std::string(dn::WordOf(d)) == dn::kWords[i], std::string("word ") + dn::kWords[i] + " round trips through the rules' parser");
@@ -103,10 +101,15 @@ void WordChecks() {
     Check(dn::IsOverride(dn::kWords[i]) && dn::Effective(dn::kWords[i], false) == d && dn::Effective(dn::kWords[i], true) == d, std::string("the chooser's ") + dn::kWords[i] + " overrides the row");
   }
   // the row decides when the chooser says row, or anything that is none of the three (an older larecomp.toml, a typo)
-  for (const char* word : {"row", "", "ROW", "AUTO", "dlss", "nrd", "low", "on", "true"}) {
+  for (const char* word : {"row", "", "ROW", "AUTO", "dlss", "low", "on", "true"}) {
     Check(!dn::IsOverride(word), std::string("'") + word + "' is no override: the row decides");
     Check(dn::Effective(word, true) == rr::Denoiser::kRr && dn::Effective(word, false) == rr::Denoiser::kOurs, std::string("the row ON is rr and OFF is ours when the chooser says '") + word + "'");
   }
+  Check(dn::IsOverride("nrd") && dn::Effective("nrd", true) == rr::Denoiser::kOurs &&
+            !dn::LegacyVendorPreference("nrd"), "a debug NRD request suspends vendor planning without migrating the player preference");
+  Check(!dn::IsOverride("bounce:ours") && dn::Effective("bounce:ours", true) == rr::Denoiser::kRr &&
+            dn::Effective("bounce:rr", false) == rr::Denoiser::kOurs,
+        "scoped choices leave the frame's vendor plan to the row");
   Check(std::string(dn::kCvarName) == "mcla_gpu_denoiser" && std::string(dn::kVendorCvarName) == "mcla_gpu_vendor_denoiser", "the debug chooser's cvar keeps its name (the A/B chains set it) and the row has its own");
   Check(dn::LegacyVendorPreference("rr") == true, "saved DLSS RR or FSR RAY REGEN migrates to ON");
   Check(!dn::LegacyVendorPreference("auto"), "saved AUTO follows the hardware default");
@@ -146,6 +149,133 @@ void WordChecks() {
   // no sentence that the cleanup is "better" than the game's: the launcher says what it is, the wiki's text has the measured numbers (none yet)
   Check(!Has(Lower(dn::kLauncherDescription), "better than"), "the description claims no measured advantage");
   Check(Has(dn::kLauncherDescription, "Off uses the game's own cleanup."), "the description says what OFF is");
+}
+
+void RouterChecks() {
+  using dn::Choice, dn::Site, dn::Route, dn::Reason, dn::NrdResult, dn::VendorResult, dn::Submission;
+  using mcla::gpu::denoiser_history::Cause;
+  constexpr std::pair<std::string_view, Choice> bare[] = {
+      {"row", Choice::kRow}, {"auto", Choice::kAuto}, {"rr", Choice::kVendor},
+      {"ours", Choice::kOwned}, {"nrd", Choice::kNrd},
+  };
+  for (const auto& [word, choice] : bare) {
+    const auto parsed = dn::ParseOverride(word);
+    Check(parsed && !parsed->site && parsed->choice == choice && parsed->For(Site::kBounce) == choice,
+          std::string(word) + " is a frame-wide choice");
+    Check(dn::AllowsVendor(choice, true) == (choice != Choice::kOwned && choice != Choice::kNrd) &&
+              dn::AllowsVendor(choice, false) == (choice == Choice::kRow || choice == Choice::kVendor),
+          std::string(word) + " applies vendor trust only to auto");
+  }
+  for (const char* bad : {"", "Bounce:nrd", "bounce:", "bounce:nrdd", "unknown:ours", "bounce:row", "row:ours"}) {
+    Check(!dn::ParseOverride(bad), std::string("'") + bad + "' is refused by the chooser");
+  }
+  for (size_t i = 0; i < dn::kSiteNames.size(); ++i) {
+    for (const auto& [word, choice] : bare) {
+      if (choice == Choice::kRow) continue;
+      const std::string text = std::string(dn::kSiteNames[i]) + ":" + std::string(word);
+      const auto parsed = dn::ParseOverride(text);
+      Check(parsed && parsed->site == Site(i) && parsed->choice == choice, text + " names the correct site and choice");
+      for (size_t j = 0; j < dn::kSiteNames.size(); ++j) {
+        Check(parsed && parsed->For(Site(j)) == (i == j ? choice : Choice::kRow), text + " leaves other sites on the row");
+      }
+    }
+  }
+  const rr::RawModes vendor_modes{.ssr = rr::RawWhy::kRaw, .rt_gi = rr::RawWhy::kRaw};
+  constexpr dn::VendorClaim<rr::RawModes> claims[] = {
+      {Site::kCityReflections, true, &rr::RawModes::ssr}, {Site::kBounce, false, &rr::RawModes::rt_gi},
+  };
+  const auto bounce_owned = dn::ScopeVendorClaims({Choice::kOwned, Site::kBounce}, vendor_modes, claims);
+  Check(bounce_owned.Ssr() && !bounce_owned.RtGi(), "a scoped owned request suppresses only its vendor claim");
+  const auto bounce_auto = dn::ScopeVendorClaims({Choice::kAuto, Site::kBounce}, vendor_modes, claims);
+  const auto city_auto = dn::ScopeVendorClaims({Choice::kAuto, Site::kCityReflections}, vendor_modes, claims);
+  Check(bounce_auto.Ssr() && !bounce_auto.RtGi() && city_auto == vendor_modes,
+        "a scoped auto request uses the trust of the affected vendor consumer");
+  Check(dn::ScopeVendorClaims({Choice::kVendor, Site::kBounce}, bounce_owned, claims) == bounce_owned,
+        "a scoped vendor request leaves a missing claim missing");
+  struct Case {
+    const char* label;
+    dn::Inputs input;
+    dn::Outcome output;
+    Route wanted;
+    Route vendor_attempt;
+    bool try_nrd;
+    std::optional<Route> used;
+    Reason reason;
+    bool replace = false;
+  };
+  const dn::Inputs nrd{Choice::kRow, true, Route::kFallback, false, true, true, true};
+  const dn::Outcome owned{VendorResult::kDeclined, NrdResult::kStartFailed, true, false, Submission::kSubmitted};
+  auto nrd_ok = owned;
+  nrd_ok.nrd = NrdResult::kRecorded;
+  auto nrd_failed = owned;
+  nrd_failed.nrd = NrdResult::kRecordFailed;
+  auto vendor_ok = owned;
+  vendor_ok.vendor = VendorResult::kAccepted;
+  auto ineligible = nrd_ok;
+  ineligible.vendor = VendorResult::kAccepted;
+  auto dropped = nrd_ok;
+  dropped.submission = Submission::kDropped;
+  auto vendor_dropped = vendor_ok;
+  vendor_dropped.submission = Submission::kDropped;
+  auto pending = nrd_ok;
+  pending.submission = Submission::kPending;
+  auto late = nrd_ok;
+  late.vendor = VendorResult::kRawComposed;
+  const auto rr_claim = [&](bool eligible) {
+    auto input = nrd;
+    input.vendor = Route::kRayReconstruction;
+    input.vendor_eligible = eligible;
+    return input;
+  };
+  const Case cases[] = {
+      {"vendor on", rr_claim(true), vendor_ok, Route::kRayReconstruction, Route::kRayReconstruction, true, Route::kRayReconstruction, Reason::kVendorAccepted},
+      {"ineligible vendor claim", rr_claim(false), ineligible, Route::kRayReconstruction, Route::kFallback, true, Route::kNrd, Reason::kNrdAccepted},
+      {"ineligible vendor claim without an adapter", {Choice::kRow, true, Route::kRayReconstruction}, vendor_ok, Route::kRayReconstruction, Route::kFallback, false, Route::kOwned, Reason::kVendorIneligible},
+      {"declined vendor claim", rr_claim(true), nrd_ok, Route::kRayReconstruction, Route::kRayReconstruction, true, Route::kNrd, Reason::kNrdAccepted},
+      {"vendor off or no row", nrd, nrd_ok, Route::kNrd, Route::kFallback, true, Route::kNrd, Reason::kNrdAccepted},
+      {"forced owned", {Choice::kOwned, true, Route::kRayRegeneration, true, true, true, true}, vendor_ok, Route::kOwned, Route::kFallback, false, Route::kOwned, Reason::kForcedOwned},
+      {"forced NRD", {Choice::kNrd, true, Route::kRayRegeneration, true, true, true, true}, nrd_ok, Route::kNrd, Route::kFallback, true, Route::kNrd, Reason::kNrdAccepted},
+      {"absent kit", {Choice::kNrd, true, Route::kFallback, false, true, false, true}, owned, Route::kNrd, Route::kFallback, false, Route::kOwned, Reason::kNrdUnavailable},
+      {"failed NRD start", nrd, owned, Route::kNrd, Route::kFallback, true, Route::kOwned, Reason::kNrdStartFailed},
+      {"failed NRD record", nrd, nrd_failed, Route::kNrd, Route::kFallback, true, Route::kOwned, Reason::kNrdRecordFailed, true},
+      {"missing guides", {Choice::kNrd, true, Route::kFallback, false, true, true}, owned, Route::kNrd, Route::kFallback, false, Route::kOwned, Reason::kMissingGuides},
+      {"no RT inputs", {}, owned, Route::kFallback, Route::kFallback, false, Route::kFallback, Reason::kNoInputs},
+      {"recorded before submit", nrd, pending, Route::kNrd, Route::kFallback, true, {}, Reason::kPending},
+      {"dropped NRD recording", nrd, dropped, Route::kNrd, Route::kFallback, true, {}, Reason::kDropped, true},
+      {"dropped vendor recording", rr_claim(true), vendor_dropped, Route::kRayReconstruction, Route::kRayReconstruction, true, {}, Reason::kDropped},
+      {"late vendor decline", rr_claim(true), late, Route::kRayReconstruction, Route::kRayReconstruction, true, Route::kRaw, Reason::kVendorRawFallback},
+  };
+  for (const auto& c : cases) {
+    const auto plan = dn::Select(c.input);
+    const auto result = dn::Complete(plan, c.output);
+    Check(plan.wanted == c.wanted && plan.vendor_attempt == c.vendor_attempt && plan.try_nrd_after_vendor == c.try_nrd &&
+              result.used == c.used && result.reason == c.reason && result.replace_nrd == c.replace, c.label);
+  }
+  const auto elected = dn::Complete(dn::Select(rr_claim(true)), vendor_ok);
+  const auto released = dn::Complete(dn::Select(rr_claim(false)), nrd_ok);
+  Check(elected.used == Route::kRayReconstruction && released.used == Route::kNrd,
+        "two sites in one frame honor their different vendor eligibility");
+  const auto takeover = dn::HistoryChange(Route::kNrd, elected);
+  const auto release = dn::HistoryChange(Route::kRayReconstruction, released);
+  Check(takeover.changed && takeover.restart_owned && takeover.nrd == Cause::kRoute &&
+            release.changed && release.nrd == Cause::kRoute, "vendor takeover and release invalidate the NRD history");
+  const auto late_failure = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(rr_claim(true)), late));
+  Check(late_failure.changed && late_failure.restart_owned && late_failure.nrd == Cause::kNone,
+        "a vendor failure after raw compose requires fresh owned history on the next usable frame");
+  const auto discard = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(nrd), dropped));
+  Check(!discard.changed && discard.restart_owned && discard.nrd == Cause::kDiscarded,
+        "a dropped NRD frame never hands history over and requires a new instance");
+  const auto discarded_vendor = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(rr_claim(true)), vendor_dropped));
+  Check(!discarded_vendor.changed && discarded_vendor.restart_owned && discarded_vendor.nrd == Cause::kNone,
+        "a dropped vendor frame never hands history over");
+  const auto failed = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(nrd), nrd_failed));
+  Check(!failed.changed && !failed.restart_owned && failed.nrd == Cause::kRecordFailed,
+        "failed NRD recording replaces the NRD instance and preserves the owned route");
+  const auto to_nrd = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(nrd), nrd_ok));
+  Check(to_nrd.changed && to_nrd.restart_owned && to_nrd.nrd == Cause::kRoute,
+        "submitted NRD takeover invalidates the old owned history and restarts NRD");
+  const auto unavailable = dn::Complete(dn::Select({Choice::kNrd, true}), owned);
+  Check(!dn::HistoryChange(Route::kOwned, unavailable).changed, "an unavailable NRD request leaves the running owned history valid");
 }
 
 // ---------------------------------------------------------------------------
@@ -745,14 +875,14 @@ void SettingsChecks(const std::string& dir) {
   Check(Has(rentry0, "\"type\": \"bool\"") && Has(rentry0, "\"default\": \"true\"") && !Has(rentry0, "kDebugOnly") && !Has(rentry0, "kRequiresRestart"), "the manifest entry is the same setting");
   // the old chooser: still there under its name for the A/B chains, debug-only, with the row's word first
   const std::string den = DefinitionOf(header, "mcla_gpu_denoiser", "std::string");
-  Check(!den.empty() && Has(den, "mcla_gpu_denoiser, \"row\", \"") && Has(den, "rex::kDebugOnly, rex::Allowed(\"row\", \"auto\", \"rr\", \"ours\")"), "mcla_gpu_denoiser is the debug chooser: a string setting, row by default, with row, auto, rr, ours");
-  Check(!den.empty() && !Has(den, "kRequiresRestart") && Has(den, "Live;") && Has(den, "mcla_gpu_vendor_denoiser") && Has(den, "DLSS RAY RECONSTRUCTION"), "it is live (no restart trait) and its help names the row it overrides");
+  Check(!den.empty() && Has(den, "mcla_gpu_denoiser, \"row\", \"") && Has(den, "rex::kDebugOnly"), "the debug chooser defaults to the vendor row");
+  Check(!den.empty() && !Has(den, "kRequiresRestart") && Has(den, "Live.") && Has(den, "vendor preference"), "it is live and its help identifies the vendor preference");
   Check(Has(header, "inline auto& mcla_gpu_denoiser = g_gpu.mcla_gpu_denoiser;") && Has(meta, "{\"mcla_gpu_denoiser\", \"MCLA/GPU\"},") && Has(manifest, "\"mcla_gpu_denoiser\": {"), "it has its alias, its meta line and its manifest entry");
   const size_t m = At(manifest, "\"mcla_gpu_denoiser\": {");
   const std::string entry = m == std::string::npos ? std::string() : manifest.substr(m, At(manifest, "\"comments\"", m) - m);
-  Check(Has(entry, "\"type\": \"std::string\"") && Has(entry, "\"default\": \"\\\"row\\\"\"") && Has(entry, "rex::Allowed(\\\"row\\\", \\\"auto\\\", \\\"rr\\\", \\\"ours\\\")") && Has(entry, "rex::kDebugOnly") && !Has(entry, "kRequiresRestart"),
+  Check(Has(entry, "\"type\": \"std::string\"") && Has(entry, "\"default\": \"\\\"row\\\"\"") && Has(entry, "rex::kDebugOnly") && !Has(entry, "kRequiresRestart"),
         "the manifest entry is the same setting");
-  Check(Has(manifest, "Debug (A/B): overrides the pause menu's DLSS RAY RECONSTRUCTION / AMD FSR RAY REGENERATION row") && Has(den, "Debug (A/B): overrides the pause menu's DLSS RAY RECONSTRUCTION / AMD FSR RAY REGENERATION row"),
+  Check(Has(entry, "effect:value") && Has(den, "effect:value"),
         "the help reads the same in the manifest and the header");
   // the debug switch: auto by default, four words, still debug-only and restart-only
   const std::string rrdef = DefinitionOf(header, "mcla_gpu_dlss_rr", "std::string");
@@ -828,6 +958,7 @@ int main(int argc, char** argv) {
     }
   }
   WordChecks();
+  RouterChecks();
   GateChecks();
   RowChecks();
   PageWidthChecks(dir);
