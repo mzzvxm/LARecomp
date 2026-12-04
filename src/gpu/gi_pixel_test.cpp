@@ -758,7 +758,8 @@ void SourceChecks() {
     Check(Has(apply_ps, "row.raw != 0u ? GipRawWeight(d) : GipWeight(e.w, d)") && Has(apply_ps, "(row.raw != 0u ? GipRawWeight(1.0f) : GipWeight(lengthSum / wSum, 1.0f)) * saturate(cover)") &&
               Has(common, "float GipRawWeight(float depthGuide)") && Has(common, "#define GIP_RAW_WEIGHT 1.0f") && Has(gi_common, "p.raw = r.w & 1u;") && Has(gi_common, "    uint raw;\n};"),
           "RAW: the apply's two reads (nearest, and the four depth and normal weighted taps) take GipRawWeight where the row says raw, the history weight otherwise; the row's last word is the flag");
-    Check(Has(apply_cpp, "pixel_in.raw = raw_requested;") && Has(apply_cpp, "bool GiApply::OnTrigger(const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published, uint32_t frame_slot, bool raw_requested,") &&
+    Check(Has(apply_cpp, "pixel_in.raw = raw_requested;") &&
+              Has(apply_cpp, "OnTriggerImpl(summary, list, gbuffer_published, frame_slot, raw_requested, regen_jitter,") &&
               Has(apply_cpp, "const HostImage* GiApply::RawHitImage() const {") && Has(apply_cpp, "return out.valid && out.frame == frame_ ? out.hit : nullptr;") && Has(apply_h, "bool pixel_pass_wanted() const { return pixel_wanted_; }") &&
               Has(apply_h, "const HostImage* RawHitImage() const;") && Has(apply_h, "bool raw_requested = false,"),
           "RAW: GiApply hands the frame's raw flag to the pass, answers the guide pass with the hit image of THIS frame only (none where the pass did not run raw), and tells the Scene whether the pass is wanted");
