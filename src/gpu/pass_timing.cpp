@@ -19,6 +19,7 @@ namespace {
 constexpr uint32_t kInitialMarks = 256;
 constexpr uint32_t kMaxMarks = 8192;
 constexpr size_t kReportedLabels = 16;
+constexpr size_t kPercentileSamples = 4096;
 constexpr const char* kFrameStart = "(frame start)";
 constexpr const char* kFrameEnd = "(frame end)";
 
@@ -85,6 +86,14 @@ uint16_t PassTiming::Intern(std::string_view label) {
   const auto id = uint16_t(names_.size());
   names_.emplace_back(label);
   label_ns_.push_back(0);
+  int32_t sample_index = -1;
+  if (enabled_ && (label.starts_with("car rt ") || label.starts_with("rt ") ||
+                   label == "city rt shadow" || label == "city sun denoise" ||
+                   label.starts_with("rtao ") || label == "ssr rt")) {
+    sample_index = int32_t(rt_samples_.size());
+    rt_samples_.push_back({id, 0, std::vector<uint64_t>(std::min<uint64_t>(frames_, kPercentileSamples), 0)});
+  }
+  sample_indices_.push_back(sample_index);
   ids_.emplace(names_.back(), id);
   return id;
 }
@@ -157,6 +166,8 @@ void PassTiming::Harvest(uint32_t slot) {
   for (size_t i = 0; i + 1 < labels.size(); ++i) {
     const uint64_t elapsed = t[i + 1] - t[i];
     label_ns_[labels[i]] += elapsed;
+    const int32_t sample = sample_indices_[labels[i]];
+    if (sample >= 0) rt_samples_[sample].frame_ns += elapsed;
     if (names_[labels[i]] == "car body shadows" && car_body_shadow_ns_.size() < 4096) {
       car_body_shadow_ns_.push_back(elapsed);
     }
@@ -164,6 +175,10 @@ void PassTiming::Harvest(uint32_t slot) {
   const uint64_t elapsed = t[labels.size() - 1] - t[0];
   frame_ns_ += elapsed;
   if (frame_samples_ns_.size() < 4096) frame_samples_ns_.push_back(elapsed);
+  for (auto& pass : rt_samples_) {
+    if (pass.samples.size() < kPercentileSamples) pass.samples.push_back(pass.frame_ns);
+    pass.frame_ns = 0;
+  }
   ++frames_;
 }
 
@@ -339,6 +354,14 @@ std::string PassTiming::TakeSummary() {
   };
   report_percentiles("whole GPU frame", frame_samples_ns_);
   report_percentiles("car body shadows", car_body_shadow_ns_);
+  for (auto& pass : rt_samples_) {
+    if (!pass.samples.empty() && label_ns_[pass.label] != 0) {
+      text += std::format(" | {} mean {:.4f} ms", names_[pass.label], double(label_ns_[pass.label]) / double(frames_) / 1e6);
+      report_percentiles(names_[pass.label], pass.samples);
+    } else {
+      pass.samples.clear();
+    }
+  }
   std::fill(label_ns_.begin(), label_ns_.end(), 0);
   frame_ns_ = frames_ = discarded_ = lost_marks_ = 0;
   max_marks_ = 0;

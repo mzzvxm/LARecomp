@@ -239,12 +239,8 @@ class GPUSettings final : public rex::SettingOwner {
     "car: the one nearest to the vehicle the player drives in the game's memory, else the one with paint draws nearest to the "
     "camera, else the one with the most body draws; the log says which. Live.", rex::kDebugOnly, rex::Range{0, 23});
 
-  REX_SETTING(bool, mcla_gpu_car_frame_log, false, "Debug: logs one line under [car frame] whenever the player's car changes in the draw list the car effects share (its "
-    "stencil ID, how many draws it has, how many are rigid parts and how many skinned): what was found, how it was found and what "
-    "was left out. With this on the list is collected in every frame, whether a car effect (the car shadow map, the car ray tracing) "
-    "asks for it or not, so the line shows by itself. A second line, 'keys', says when the car's meshes get new keys (a new key is a "
-    "mesh the car effects read or build again): a few seconds after the car appears there should be none in a parked car; at most one "
-    "line every few seconds. Never saved. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_car_frame_log, false, "Collects car draws and logs changes to the player draw list, mesh keys, and ray-traced car placement each frame. "
+    "Also logs top-level reuse comparisons and camera input hashes for a single car in the main-camera scene. Never saved. Live.", rex::kDebugOnly);
 
   REX_SETTING(i32, mcla_gpu_car_model_walk, 0, "Debug: every N-th guest frame (0 = off) reads the model data of every car the game has (the player's vehicle, the renderer's list of vehicles, every vehicle "
     "the game's draw call is made for: the cars the camera does not see too) straight from guest memory, down to each geometry's vertex and index buffer "
@@ -292,6 +288,8 @@ class GPUSettings final : public rex::SettingOwner {
     "while the player's paint reflected it. With this on, the car's texels in the car history image are marked by its box and depth (a negative distance), its parts carry the traffic paint's bit, and its paint draw is "
     "given the constants of a still car, so the opponents' ray traced pass traces the parked car's paint like a moving traffic car's and the player's reflections show its exact colour. Within the traffic count of "
     "mcla_gpu_car_rt_cars_traffic and the share of mcla_gpu_car_rt_traffic_refl; needs mcla_gpu_car_rt_cars_parked. off: a parked car is reflected but keeps the game's paint, as before. Live.", rex::kDebugOnly);
+
+  REX_SETTING(bool, mcla_gpu_rt_scene_independent_cars, true, "Place other cars in the ray-traced scene when the player's car is out of view. Live.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_gpu_rt_shadows, "off", "Traces sun shadows from city geometry. Needs contact shadows and ray queries. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
@@ -2179,6 +2177,7 @@ constinit inline auto& mcla_gpu_car_rt_cars_memory = g_gpu.mcla_gpu_car_rt_cars_
 constinit inline auto& mcla_gpu_car_rt_cars_model = g_gpu.mcla_gpu_car_rt_cars_model;
 constinit inline auto& mcla_gpu_car_rt_cars_parked = g_gpu.mcla_gpu_car_rt_cars_parked;
 constinit inline auto& mcla_gpu_car_rt_parked_paint = g_gpu.mcla_gpu_car_rt_parked_paint;
+constinit inline auto& mcla_gpu_rt_scene_independent_cars = g_gpu.mcla_gpu_rt_scene_independent_cars;
 constinit inline auto& mcla_gpu_car_rt_cars_radius = g_gpu.mcla_gpu_car_rt_cars_radius;
 constinit inline auto& mcla_gpu_car_rt_cars_traffic = g_gpu.mcla_gpu_car_rt_cars_traffic;
 constinit inline auto& mcla_gpu_car_rt_cars_wheels = g_gpu.mcla_gpu_car_rt_cars_wheels;
