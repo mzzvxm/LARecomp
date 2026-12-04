@@ -299,6 +299,10 @@ class LocalLights {
   uint64_t neon_unplaced_ = 0;
   uint64_t neon_far_ = 0;
   uint64_t neon_cut_ = 0;
+  uint64_t neon_bodies_checked_ = 0;
+  uint64_t neon_bodies_missing_ = 0;
+  bool neon_body_missing_logged_ = false;
+  bool neon_body_ready_logged_ = false;
   uint64_t neon_frames_ = 0;    // frames with a neon light drawn
   larecomp::gpu::neon_light::Space neon_space_ = larecomp::gpu::neon_light::Space::kNone;  // how the last placed tube was read
   uint64_t shadowed_lights_ = 0;  // Local light replay: lights drawn that had views of the atlas (the lookup ran for them), summed over the interval
