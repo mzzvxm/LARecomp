@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the replay of the guest's frames. See scene.h.
 
 #include "scene.h"
+#include "denoiser_reference_request.h"
 #include "car_body_decal_link.h"
 
 #include <algorithm>
@@ -4595,7 +4596,7 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // In a DLSS Ray Reconstruction frame, the per-pixel pass can supply its raw signal and hit distance.
     // The renderer requests raw mode only when the per-pixel pass is wanted and RawModes().RtGi() is true.
     const bool raw_gi = gi_apply_->pixel_pass_wanted() && temporal_ && temporal_->RawModes().RtGi();
-    const bool capture_inputs = mc::cinematic::DenoiserInputCaptureActive();
+    const bool capture_inputs = mc::cinematic::DenoiserInputCaptureActive() || denoiser_reference::Active();
     float capture_jitter[2];
     if (capture_inputs && temporal_) temporal_->FrameJitter(capture_jitter);
     const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi,

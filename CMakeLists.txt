@@ -288,6 +288,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/director/director_runtime.cpp
     src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/handlers_transport.cpp
+    src/mc_engine/cinematic/director/handlers_denoiser_reference.cpp
     src/mc_engine/cinematic/director/handlers_scene.cpp
     src/mc_engine/cinematic/director/handlers_camera.cpp
     src/mc_engine/cinematic/director/handlers_cars.cpp

@@ -18,6 +18,7 @@
 #include "city_hit_scene.h"
 #include "city_rt_scene.h"
 #include "denoiser_readback.h"
+#include "denoiser_reference.h"
 #include "denoiser_bounce_guides.h"
 #include "denoiser_replay_gpu.h"
 #include "denoiser_setting.h"
@@ -154,6 +155,7 @@ void GiPixel::FinishCapture() {
 }
 
 void GiPixel::Shutdown() {
+  reference_.reset();
   replay_.reset();
   FinishCapture();
   if (passes_) {
@@ -565,6 +567,7 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
     plan_.why = gi_pixel::Why::kPipelines;
     return;
   }
+  if (reference_ && denoiser_reference::Active()) reference_->BindLiveProbes(*slot.rows, in_.frame);
   const plume::RenderTextureBarrier writes[4] = {{signal_.texture.get(), Layout::GENERAL}, {depth_[parity_].texture.get(), Layout::GENERAL}, {normal_.texture.get(), Layout::GENERAL}, {hit_.texture.get(), Layout::GENERAL}};
   const plume::RenderBufferBarrier buffers[1] = {{stats_.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE}};
   list->barriers(Stage::COMPUTE, buffers, 1, writes, 4);
@@ -585,6 +588,10 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch(rules::Groups(image_width_), rules::Groups(image_height_), 1);
   ran_frame_ = frame_;
+  if (denoiser_reference::Active()) {
+    if (!reference_) reference_ = std::make_unique<denoiser_reference::Pass>(*device_, *frames_, *heap_, *passes_, *car_scene_);
+    reference_->Record(*list, in_, push, image_width_, image_height_, signal_, *field_, *world_, *hit_scene_, *slot.rows);
+  }
   if (mc::cinematic::DenoiserInputCaptureActive()) RecordCapture(*list);
 }
 
@@ -913,6 +920,15 @@ GiPixel::RawOutput GiPixel::raw_output() const {
 
 void GiPixel::CapturePresent(uint64_t capture_tag, Device& device, FrameRing& frames) {
   if (replay_) replay_->Present(capture_tag);
+  if (denoiser_reference::Active() && !reference_ && heap_ && passes_ && car_scene_) {
+    reference_ = std::make_unique<denoiser_reference::Pass>(device, frames, *heap_, *passes_, *car_scene_);
+  }
+  if (reference_) {
+    if (replay_feeding_ || (denoiser_reference::Active() && denoiser_reference::ReplayFeeding())) {
+      denoiser_reference::RefuseReplay();
+    }
+    reference_->Present(capture_tag);
+  }
   if (denoiser_capture_ || mc::cinematic::DenoiserInputCaptureActive()) {
     const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
     if (!denoiser_capture_ && spec) {

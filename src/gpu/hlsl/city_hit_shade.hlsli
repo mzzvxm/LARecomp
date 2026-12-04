@@ -362,6 +362,9 @@ CityHitTraceResult CityHitTrace(float3 origin, float3 direction, float tMin, flo
 // One yes or no ray for the hit's light: does anything of the instances whose mask meets `mask` lie within tMax of origin along direction? The cut-outs' candidates are decided as CityHitTrace does.
 bool CityHitBlockedBy(float3 origin, float3 direction, float tMax, float footprint0, float tanHalf, uint mask)
 {
+#ifdef CITY_HIT_SHADOW_TRACE
+    CITY_HIT_SHADOW_TRACE();
+#endif
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;

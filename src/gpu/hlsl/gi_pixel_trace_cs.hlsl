@@ -17,8 +17,16 @@
 // (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide, u4 the hit image, u5 the counters; set 4
 // (space4) the ray tracing set (the car scene's t0..t5, the hit data's t6..t9, the world frame's t10, t11: CAR_RT_SPACE 4); the push block at (b0, space5). Shader Model 6.5, SPIR-V 1.5 for Vulkan 1.2.
 
+#ifndef GIP_REFERENCE
+#define GIP_REFERENCE 0
+#endif
+
 #define CAR_RT_SPACE 4
+#if GIP_REFERENCE
+#define RT_WORLD_SPACE 3
+#else
 #define RT_WORLD_SPACE 4
+#endif
 #define CITY_HIT_SPACE 4
 #include "car_rt_common.hlsli"
 
@@ -41,7 +49,11 @@ RWTexture2D<float> g_depth : register(u2, space3);
 RWTexture2D<float4> g_normal : register(u3, space3);
 RWTexture2D<float2> g_hit : register(u4, space3);
 #endif
+#if GIP_REFERENCE
+#include "denoiser_reference_buffers.hlsli"
+#else
 RWByteAddressBuffer g_stats : register(u5, space3);
+#endif
 
 struct GipPush
 {
@@ -49,6 +61,11 @@ struct GipPush
     uint4 slots;
     // z the host sample that is the guest's sample 0
     uint4 info;
+#if GIP_REFERENCE
+    uint4 crop;      // x, y, width, height on the original effect grid
+    uint4 sampling;  // stream key, first ray, rays in this dispatch, batch slot
+    uint4 probes;    // frozen irradiance, moments, weights, mode
+#endif
 };
 
 #ifdef __spirv__
@@ -57,7 +74,19 @@ struct GipPush
 ConstantBuffer<GipPush> g_push : register(b0, space5);
 #endif
 
+#if GIP_REFERENCE
+#define GI_FRAME_ROW(i) GipReferenceRow(i)
+uint4 GipReferenceRow(uint i)
+{
+    if (g_push.probes.w == 1u && i < 29u) // the field and apply rows before the trace's own rows
+    {
+        return i == 1u ? uint4(g_push.probes.xyz, 0xffffffffu) : g_frozen_rows.Load4(i * 16u);
+    }
+    return g_rows.Load4(i * 16u);
+}
+#else
 #define GI_FRAME_ROW(i) g_rows.Load4((i) * 16u)
+#endif
 #define GI_SAMPLE_IRRADIANCE(uv) g_textures[GiSlot(GI_PRODUCT_IRRADIANCE)].SampleLevel(g_samplers[0], (uv), 0.0f)
 #define GI_SAMPLE_MOMENTS(uv) g_textures[GiSlot(GI_PRODUCT_MOMENTS)].SampleLevel(g_samplers[0], (uv), 0.0f).xy
 #define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[GiSlot(GI_PRODUCT_PROBE_WEIGHT)].Load(int3((int)(px), (int)(py), 0)).x
@@ -90,6 +119,10 @@ float3 GipFeedback(float3 viewPoint, float3 viewNormal)
 #define CITY_HIT_EMITTER_COUNT (g_world.emitterStatic)
 #define CITY_HIT_EMITTER_RADIANCE(i, P, N) RtEmitterRadiance(g_world, (i), (P), (N))
 #define CITY_HIT_EMITTER_TO(i, P) RtEmitterTo(g_world, (i), (P))
+#if GIP_REFERENCE
+static uint g_reference_shadow_rays;
+#define CITY_HIT_SHADOW_TRACE() (++g_reference_shadow_rays)
+#endif
 #include "city_hit_shade.hlsli"
 
 float4 GipLoadPlane(uint slot, int2 p)
@@ -113,6 +146,12 @@ void GipWriteNone(int2 p)
 void main(uint3 id : SV_DispatchThreadID)
 {
     const uint4 r0 = GIP_ROW(0u);
+#if GIP_REFERENCE
+    if (any(id.xy >= g_push.crop.zw))
+        return;
+    const uint pixel = id.y * g_push.crop.z + id.x;
+    id.xy += g_push.crop.xy;
+#endif
     if (id.x >= r0.x || id.y >= r0.y)
     {
         return;
@@ -160,6 +199,76 @@ void main(uint3 id : SV_DispatchThreadID)
         // a vehicle's pixel (the depth pass marks it in the lowest bit of the traced linear depth) takes the field's value: no ray (a car's own surface is in the top level)
         signal = (asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x) & 1u) == 0u;
     }
+#if GIP_REFERENCE
+    // Record the receiver inputs, including the albedo/lighting weight test
+    // and the linear-depth car mark.
+    const uint flags = signal ? 1u : 0u;
+    const uint receiver = pixel * GIP_RECEIVER_BYTES;
+    const uint4 surface = uint4(asuint(rt1), asuint(t),
+        asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x));
+    if (g_push.probes.w == 0u)
+    {
+        g_reference.Store4(receiver, surface);
+        g_reference.Store4(receiver + 16u, asuint(rt2));
+        g_reference.Store4(receiver + 32u, uint4(asuint(g_signal[p].rgb), flags));
+        return;
+    }
+    // Match the source on the GPU before tracing. The car-mark's low bit
+    // participates in the test even when the other receiver gates exclude it.
+    const uint4 before = g_source_receiver.Load4(receiver);
+    const uint source_valid = g_source_receiver.Load(receiver + 44u);
+    const bool receiver_matches = flags == source_valid && ((surface.w ^ before.w) & 1u) == 0u &&
+        all(surface.xy == before.xy) && all(asuint(rt2) == g_source_receiver.Load4(receiver + 16u)) &&
+        (!signal || abs(t - asfloat(before.z)) <= 0.0005f);
+    const uint sum_address = (g_push.sampling.w * g_push.crop.z * g_push.crop.w + pixel) * 16u;
+    const uint status = 16u * g_push.crop.z * g_push.crop.w * 16u;
+    if (!receiver_matches)
+    {
+        uint ignored;
+        g_reference.InterlockedAdd(status, 1u, ignored);
+        return;
+    }
+    if (!signal)
+    {
+        g_reference.Store4(sum_address, uint4(0u, 0u, 0u, 0u));
+        return;
+    }
+    if (g_push.probes.w == 2u)
+    {
+        const uint address = pixel * 16u;
+        const float3 sample_rgb = g_signal[p].rgb;
+        uint ignored;
+        if (!(all(sample_rgb >= 0.0f) && all(sample_rgb <= GIP_MAX_RADIANCE)))
+        {
+            g_reference.InterlockedAdd(status + 24u, 1u, ignored);
+            return;
+        }
+        const float3 previous = g_push.sampling.y == 0u ? 0.0f : asfloat(g_sums.Load3(address));
+        const float3 sum = previous + sample_rgb;
+        g_sums.Store3(address, asuint(sum));
+        g_reference.Store4(address, uint4(asuint(sum / float(g_push.sampling.y + 1u)), flags));
+        const uint bucket = g_push.sampling.y * GIP_LIVE_BUCKETS + pixel % GIP_LIVE_BUCKETS;
+        const uint base = status + GIP_STATUS_BYTES + bucket * 12u;
+        const uint3 counts = uint3(round(sample_rgb * GIP_LIVE_SCALE));
+        g_reference.InterlockedAdd(base, counts.x, ignored);
+        g_reference.InterlockedAdd(base + 4u, counts.y, ignored);
+        g_reference.InterlockedAdd(base + 8u, counts.z, ignored);
+        return;
+    }
+    uint4 categories = 0u;
+    t = asfloat(before.z);
+    float3 sum = g_push.sampling.y == 0u ? 0.0f : asfloat(g_sums.Load3(sum_address));
+    g_reference_shadow_rays = 0u;
+    [loop]
+    for (uint sample_index = 0u; sample_index < g_push.sampling.z; ++sample_index)
+    {
+        // These are the current ray's categories. Only the totals below
+        // carry over to the next sample.
+        hit_count = 0u;
+        car_count = 0u;
+        miss_count = 0u;
+        no_data = 0u;
+#else
     if (!signal)
     {
         GipWriteNone(p);
@@ -167,11 +276,19 @@ void main(uint3 id : SV_DispatchThreadID)
     }
     else
     {
+#endif
         const float3 n = GbRt1Decode(rt1);
         const float3 pos = GiaWorldPosition(fr, (float)r.x + 0.5f, (float)r.y + 0.5f, fr.render.x, fr.render.y, t);
         const RtHitFrame f = RtWorldHitFrame();
         // the ray: the pixel's place and the cosine direction, in the top level's view space (the probes' conversion: the world's axes in view space)
+#if GIP_REFERENCE
+        const uint counter = g_push.sampling.y + sample_index;
+        const uint stream = GipHash(g_push.sampling.x ^ GipHash(uint(p.x) + uint(p.y) * 0x9E3779B1u));
+        const uint bits = GipHash(stream ^ GipHash(counter * 0x85EBCA6Bu + g_push.sampling.x));
+        const float2 noise = float2(GipUnit(bits), GipUnit(GipHash(bits ^ 0x243f6a88u)));
+#else
         const float2 noise = GipNoise(uint(p.x), uint(p.y), r1.x);
+#endif
         const float3 dirWorld = GipCosineDirection(n, noise.x, noise.y);
         const float3 rel = pos - g_world.camera;
         const float3 posView = f.axisX * rel.x + f.axisY * rel.y + f.axisZ * rel.z;
@@ -212,7 +329,11 @@ void main(uint3 id : SV_DispatchThreadID)
                 {
                     params.flags = params.flags | CITY_HIT_P_EMITTERS | CITY_HIT_P_EMITTER_SHADOW;
                 }
+#if GIP_REFERENCE
+                const uint h = GipHash(bits ^ 0xb7e15162u);
+#else
                 const uint h = GipHash(uint(p.x) * 0x9E3779B1u + uint(p.y) * 0x85EBCA6Bu + r1.x * 0x27d4eb2fu);
+#endif
                 params.noise = float3(GipUnit(h), GipUnit(GipHash(h)), GipUnit(GipHash(h ^ 0x68E31DA4u)));
                 CityHitRay ray;
                 ray.origin = origin;
@@ -248,6 +369,24 @@ void main(uint3 id : SV_DispatchThreadID)
             miss_count = hit.hit == 0u ? 1u : 0u;
         }
 
+#if GIP_REFERENCE
+        categories += uint4(hit_count, car_count, miss_count, no_data);
+        sum += radiance;
+    }
+    g_sums.Store3(sum_address, asuint(sum));
+    g_reference.Store4(sum_address, uint4(asuint(sum / float(g_push.sampling.y + g_push.sampling.z)), 1u));
+    uint ignored;
+    if (g_reference_shadow_rays != 0u)
+        g_reference.InterlockedAdd(status + 4u, g_reference_shadow_rays, ignored);
+    if (categories.x != 0u)
+        g_reference.InterlockedAdd(status + 8u, categories.x, ignored);
+    if (categories.y != 0u)
+        g_reference.InterlockedAdd(status + 12u, categories.y, ignored);
+    if (categories.z != 0u)
+        g_reference.InterlockedAdd(status + 16u, categories.z, ignored);
+    if (categories.w != 0u)
+        g_reference.InterlockedAdd(status + 20u, categories.w, ignored);
+#else
         // the denoiser's guides: the view space normal facing the camera, the depth along the view axis, the hit distance and the share
         float3 nv = float3(dot(n, fr.right), dot(n, fr.up), dot(n, fr.forward));
         const float3 pv = float3((((float)r.x + 0.5f) / fr.render.x * 2.0f - 1.0f) * fr.tanX * t, (1.0f - ((float)r.y + 0.5f) / fr.render.y * 2.0f) * fr.tanY * t, t);
@@ -281,4 +420,5 @@ void main(uint3 id : SV_DispatchThreadID)
             g_stats.InterlockedAdd(GIP_STAT_NO_DATA * 4u, dataSum, ignored);
         }
     }
+#endif
 }
