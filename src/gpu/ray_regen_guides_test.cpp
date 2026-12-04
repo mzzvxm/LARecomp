@@ -652,7 +652,7 @@ void CheckBounce(const std::string& dir) {
         "the guide uses the trace footprint and unjittered UV/depth motion");
   Check(FormatOfUav(shader, "g_diffuse") == "rgba16f" && Has(shader, "g_diffuse : register(u4, space5)") &&
             Has(Read(dir, "CMakeLists.txt"), "larecomp_gpu_host_shader(ray_regen_bounce_cs cs_6_0)"), "GI binds the diffuse guide at the shared albedo slot and registers the shader");
-  Check(Has(gi, "if (in_.regen && !plan_.raw && !in_.multisampled)") && Has(apply, "regen_jitter && view_ == 0 && own_pose && gb.Has(gbuffer::kPlaneMaterial)") &&
+  Check(Has(gi, "if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled)") && Has(apply, "regen_jitter && view_ == 0 && own_pose && gb.Has(gbuffer::kPlaneMaterial)") &&
             Has(gi, "RecordBounce(list, push, signal_, depth_[parity_], hit_)"),
         "AMD GI requires a plain play frame with material and camera guides and consumes the current trace");
   Check(Has(gi, "frame.diffuse_albedo = regen_pass_.Tagged(rgd::Image::kAlbedo);") &&

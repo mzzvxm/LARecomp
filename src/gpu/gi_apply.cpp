@@ -544,7 +544,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     }
     if (pixel_->Begin(pixel_in)) {
       pass_timing_->Mark(list, "rt gi pixel");
-      pixel_->RecordTrace(list);
+      pixel_->RecordInputs(list);
       pass_timing_->Mark(list, "rt gi denoise");
       pixel_->RecordDenoise(list);
       pixel_ran = pixel_->Publish(&shown);
@@ -609,10 +609,13 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     return false;
   }
   const Pending draw{&slot, apply_pipeline, framebuffer, gb.width, gb.height, push, view_run};
+  if (pixel_ran) pixel_->ReplayResolveBegin(*list, *colour->texture, colour->format, colour->layout,
+                                           gb.width, gb.height, colour->host_samples);
   if (composite && !view_run) {
     pending_ = draw;
   } else {
     DrawAdd(list, draw);
+    if (pixel_ran) pixel_->ReplayResolveEnd(*list);
   }
 
   Count(ga::Skip::kRecorded);
@@ -652,6 +655,7 @@ void GiApply::DrawAdd(plume::RenderCommandList* list, const Pending& draw) const
 
 void GiApply::FinishComposite(plume::RenderCommandList* list, bool composited) {
   if (!composited && pending_.pipeline) DrawAdd(list, pending_);
+  if (list && pending_.pipeline && pixel_) pixel_->ReplayResolveEnd(*list);
   pending_ = {};
 }
 

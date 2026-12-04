@@ -71,6 +71,9 @@ add_library(larecomp_gpu OBJECT
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
+    denoiser_replay.cpp
+    denoiser_replay_gpu.cpp
+    denoiser_history.cpp
     gi_field.cpp
     gi_integration.cpp
     gi_update.cpp
@@ -933,6 +936,11 @@ add_executable(larecomp_denoiser_history_test EXCLUDE_FROM_ALL
     denoiser_history_test.cpp denoiser_history.cpp temporal_cut.cpp cut_request.cpp)
 target_include_directories(larecomp_denoiser_history_test PRIVATE ..)
 target_compile_features(larecomp_denoiser_history_test PRIVATE cxx_std_23)
+add_executable(larecomp_denoiser_replay_test EXCLUDE_FROM_ALL
+    denoiser_replay_test.cpp denoiser_replay.cpp denoiser_take.cpp
+    ../mc_engine/cinematic/director/json.cpp)
+target_include_directories(larecomp_denoiser_replay_test PRIVATE ..)
+target_compile_features(larecomp_denoiser_replay_test PRIVATE cxx_std_23)
 # The rule that gives another pass's use of a side view's EDRAM identity (the night shadow's, which binds the car
 # reflections' depth through a surface of another size) a target of its own (side_views.h):
 #   cmake --build <dir> --target larecomp_side_view_use_test, then run src/gpu/larecomp_side_view_use_test <src/gpu dir>.

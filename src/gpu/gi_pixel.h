@@ -72,6 +72,7 @@ class FrameRing;
 class PassTiming;
 class RtWorldFrame;
 namespace denoiser_capture { class Readback; }
+namespace denoiser_replay { class Session; }
 
 class GiPixel {
  public:
@@ -111,8 +112,12 @@ class GiPixel {
 
   // The apply, once a frame, before its lookup: decides and prepares. True when the pass runs this frame (RecordTrace and RecordDenoise follow, then Publish).
   bool Begin(const Inputs& in);
-  void RecordTrace(plume::RenderCommandList* list);
+  // Produces the filter inputs from the live trace or the active replay feed.
+  void RecordInputs(plume::RenderCommandList* list);
   void RecordDenoise(plume::RenderCommandList* list);
+  void ReplayResolveBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                          plume::RenderTextureLayout layout, uint32_t width, uint32_t height, uint32_t samples);
+  void ReplayResolveEnd(plume::RenderCommandList& list);
   // Puts the denoised image, its guides and the flag in the apply's copy of the field's frame; false (the frame untouched) when there is no image this frame.
   bool Publish(gi::GiFrame* frame) const;
   bool ran_this_frame() const { return ran_frame_ == frame_; }
@@ -137,6 +142,8 @@ class GiPixel {
   std::string CensusText() const;
 
  private:
+  void RecordTrace(plume::RenderCommandList* list);
+  void RestoreLiveRoute();
   void RecordCapture(plume::RenderCommandList& list);
   const HostImage* RecordRegen(plume::RenderCommandList* list);
   enum Variant : uint32_t { kVPlain = 0, kVMs = 1, kVariantCount = 2 };
@@ -198,6 +205,10 @@ class GiPixel {
   std::unique_ptr<plume::RenderBuffer> stats_;
   std::unique_ptr<plume::RenderBuffer> readback_;
   std::unique_ptr<denoiser_capture::Readback> denoiser_capture_;
+  std::unique_ptr<denoiser_replay::Session> replay_;
+  bool replay_recording_ = false;
+  bool replay_feeding_ = false;
+  bool replay_resize_ = false;
   bool readback_busy_ = false;
   uint64_t generation_ = 0;
   std::array<uint32_t, gi_pixel::kStatWords> last_words_ = {};
