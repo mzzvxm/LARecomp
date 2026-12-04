@@ -86,6 +86,36 @@
 #define LP_RT_OFFSET 4928           // = LP_LAMP_OFFSET + 32 + 96 * 20
 #define LP_RT_BYTES 64
 
+#define LP_NEON_BODY_OFFSET 4992
+#define LP_NEON_BODY_BYTES 64
+#define LP_NEON_STENCIL_OFFSET 5248
+#define LP_PUSH_NEON_BODY_SHIFT 24
+#define LP_PUSH_NEON_BODY_MASK (7u << LP_PUSH_NEON_BODY_SHIFT)
+
+uint LpNeonBodyIndex(uint push_flags) {
+  return (push_flags & LP_PUSH_NEON_BODY_MASK) >> LP_PUSH_NEON_BODY_SHIFT;
+}
+
+bool LpNeonHasStencil(uint slot) {
+  return slot != 0xFFFFFFFFu;
+}
+
+bool LpNeonVehicleStencil(uint stencil) {
+  const uint id = stencil >> 2u;
+  return id >= 1u && id <= 23u;
+}
+
+bool LpNeonBodyReceiver(uint push_flags, bool cabin_material, bool stencil_vehicle) {
+  return LpNeonBodyIndex(push_flags) != 0u && (cabin_material || stencil_vehicle);
+}
+
+bool LpInsideNeonBody(float3 world, float3 centre, float4 right, float4 up, float4 back) {
+  const float3 d = world - centre;
+  return abs(dot(d, float3(right.x, right.y, right.z))) <= right.w &&
+         abs(dot(d, float3(up.x, up.y, up.z))) <= up.w &&
+         abs(dot(d, float3(back.x, back.y, back.z))) <= back.w;
+}
+
 // what the depth chain stores for the sky (hlsl/ao_common.hlsli kAoSky)
 #define LP_SKY 60000.0f
 
