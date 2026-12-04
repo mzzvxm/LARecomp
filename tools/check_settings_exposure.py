@@ -227,6 +227,8 @@ def definitions(src):
     kDebugOnly tags it); help is the description of a 0.11 setting ('define' ones leave it None). life is 'restart' or 'live'."""
     found = {}
     for path in source_files(src):
+        if path.endswith("_test.cpp"):
+            continue   # a test program's stand-in settings are not the game's
         text = strip_comments(read(path))
         if "REXCVAR_DEFINE_" not in text and "REX_SETTING" not in text and "Validated" not in text:
             continue

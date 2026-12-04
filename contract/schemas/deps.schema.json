@@ -40,29 +40,65 @@
               }
             }
           },
-          "files": {
-            "type": "array",
-            "minItems": 1,
-            "uniqueItems": true,
-            "items": {
-              "type": "object",
-              "required": ["path", "sha256", "group"],
-              "properties": {
-                "path": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$" },
-                "sha256": { "$ref": "#/$defs/sha256" },
-                "group": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
-              }
-            }
-          }
+          "files": { "$ref": "#/$defs/pinnedFiles" }
         },
         "oneOf": [
           { "required": ["zip_sha256", "zip_size"] },
           { "allOf": [{ "not": { "required": ["zip_sha256"] } }, { "not": { "required": ["zip_size"] } }] }
         ]
       }
+    },
+    "local_kits": {
+      "type": "object",
+      "description": "Inputs selected directly by CMake for local builds.",
+      "properties": {
+        "nrd": { "$ref": "#/$defs/sourceKit" },
+        "nrd_shadermake": { "$ref": "#/$defs/sourceKit" },
+        "nrd_mathlib": { "$ref": "#/$defs/sourceKit" },
+        "dxc_windows_licences": {
+          "type": "object",
+          "required": ["files"],
+          "properties": { "files": { "$ref": "#/$defs/pinnedFiles" } }
+        },
+        "dxc_linux": {
+          "type": "object",
+          "required": ["version", "url", "archive_sha256", "groups", "files"],
+          "properties": {
+            "version": { "type": "string", "minLength": 1 },
+            "url": { "type": "string", "pattern": "^https://[^ ]+$" },
+            "archive_sha256": { "$ref": "#/$defs/sha256" },
+            "groups": { "type": "object", "minProperties": 1 },
+            "files": { "$ref": "#/$defs/pinnedFiles" }
+          }
+        }
+      }
     }
   },
   "$defs": {
-    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pinnedFiles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256", "group"],
+        "properties": {
+          "path": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$" },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "group": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+        }
+      }
+    },
+    "sourceKit": {
+      "type": "object",
+      "required": ["version", "url", "groups", "files"],
+      "properties": {
+        "version": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "url": { "type": "string", "pattern": "^https://[^ ]+/[0-9a-f]{40}$" },
+        "groups": { "type": "object", "minProperties": 1 },
+        "files": { "$ref": "#/$defs/pinnedFiles" }
+      }
+    }
   }
 }

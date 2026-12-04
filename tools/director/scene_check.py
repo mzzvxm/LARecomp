@@ -20,10 +20,10 @@ DIRECTOR_EXE_MARKERS = (b"a spot name is letters, digits", b"cam: unknown rig")
 WEATHER = ("nice", "cloudy", "stormy", "foggy")
 EASES = ("linear", "in", "out", "inout")
 SIDES = ("left", "right", "center", "top", "bottom")
-WORLD_KEYS = ("hour", "weather", "scenery", "traffic", "peds", "parked", "police", "timescale")
-TOGGLES = ("traffic", "peds", "parked", "police")
+WORLD_KEYS = ("hour", "weather", "scenery", "traffic", "peds", "parked", "police", "racers", "timescale")
+TOGGLES = ("traffic", "peds", "parked", "police", "racers")
 OPAQUE = ("cam", "cut", "hud", "car", "start")
-VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
+VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
 MIN_CAPTURE_FPS = 10.0
 CAPTURE_SINKS = ("none", "ffmpeg", "png", "raw")  # capture_core.h SinkKind (M2b)
 TAKE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")  # a take's folder name (scene.cpp IsTakeName)
@@ -1104,7 +1104,7 @@ class Diag:
 class Ev:
     t: float
     line: int
-    track: str  # hour weather traffic peds parked police timescale set label mark split capture cam cut hud car start
+    track: str  # hour weather traffic peds parked police racers timescale set label mark split capture cam cut hud car start
     to: float = 0.0
     frm: object = None  # the start of a range (a float), else None
     over: float = 0.0
@@ -2563,6 +2563,11 @@ def selftest():
     check_(not sc.diags, f"on, off, true, false and the scales parse; got {[x.text('c') for x in sc.diags]}")
     states = [(e.track, e.state) for e in sc.sorted_events()]
     check_(states[0] == ("peds", 0) and states[6] == ("peds", STATE_SCALE) and states[7] == ("parked", STATE_SCALE), "a bare 0 on peds is a scale, `off` is the switch")
+    sc = lint("scene c\nworld traffic off racers off\nat 2 racers on\nend 3\n", FAKE_SRC)
+    check_(not sc.diags and [(e.track, e.state) for e in sc.sorted_events()] ==
+           [("traffic", 0), ("racers", 0), ("racers", 1)], "racers can be switched independently of traffic")
+    sc = lint("scene c\nworld racers 0.5\nend 3\n", FAKE_SRC)
+    check_(has(sc, "error", 2, "racers on|off"), "racers takes a switch value")
     sc = lint("scene c\nworld parked off\nat 2 car a1 ambient va_gmc_yukon_05 at 1,2,3\nend 9\n", FAKE_SRC)
     check_(has(sc, "warning", 3, "parked spawner is closed at t=2.00 (line 2)"), "parked off before an ambient car: a warning on the car's line")
     sc = lint("scene c\nworld parked 0\nat 2 car a1 ambient va_gmc_yukon_05 at 1,2,3\nend 9\n", FAKE_SRC)

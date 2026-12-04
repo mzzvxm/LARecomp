@@ -94,6 +94,7 @@ class CityHitScene {
                   gpu_class::GpuClass cls);
   // GPU idle and the FrameRing drained.
   void Shutdown();
+  void StopTextureWorker() { texture_set_.StopWorker(); }
   bool initialized() const { return device_ != nullptr; }
 
   // Every frame: the level of hit data and the textures the consumers asked for (the scene service's merge). Makes and gives back the pool and the texture set.

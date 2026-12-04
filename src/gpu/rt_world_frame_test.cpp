@@ -1522,7 +1522,10 @@ void TestSources(const std::string& src) {
     const size_t weather = tod.find("// ── Weather ──", publish);
     CHECK(mgr < publish && publish < weather);
     const std::string ao_h = ReadFile(src + "/gpu/ao.h");
-    CHECK(Has(ao_h, "|| census_every_ != 0 ||\n           screen_wants_ || world_light_wanted_ || shadow_fit_wanted_;") && Has(ao_h, "void SetWorldLightWanted(bool wanted) { world_light_wanted_ = wanted; }") &&
+    const size_t wants_draws = ao_h.find("bool wants_draws() const {");
+    const size_t wants_draws_end = ao_h.find('}', wants_draws);
+    CHECK(wants_draws_end != std::string::npos && ao_h.find("|| world_light_wanted_ ||", wants_draws) < wants_draws_end &&
+          Has(ao_h, "void SetWorldLightWanted(bool wanted) { world_light_wanted_ = wanted; }") &&
           Has(ao_h, "bool FrameWetness(float* value) const { return PickWet(value); }"));
     const std::string ao_c = ReadFile(src + "/gpu/ao.cpp");
     CHECK(Has(ao_c, "if (contact_mode_ != Mode::kOff || world_light_wanted_) {"));

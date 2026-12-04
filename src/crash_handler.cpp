@@ -8,6 +8,7 @@
 #include "exit_fast.h"
 #include "larecomp_log.h"
 #include "process_exit.h"
+#include "title_memory.h"
 
 #include <atomic>
 #include <filesystem>
@@ -34,6 +35,7 @@ bool CrashDialogSuppressed() {
 #include <exception>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 #pragma comment(lib, "dbghelp.lib")
 
@@ -58,6 +60,13 @@ LONG WINAPI EarlyWindowlessCrashHandler(EXCEPTION_POINTERS* ep) {
 // Hands what the logger holds to every sink, so the file has the last lines. rexglue 0.11: the SDK's logger is the only
 // registry (spdlog is private to the SDK), and rex::log::Flush() is its call for a crash handler.
 void FlushLogs() { rex::log::Flush(); }
+
+void LogTitleMemory() {
+    char buffer[192];
+    larecomp::crash::Text text(buffer, sizeof(buffer));
+    larecomp::title_memory::AppendSample(text, larecomp::title_memory::latest.Load());
+    LARECOMP_CRASH_ERROR("{}", std::string_view(text.data(), text.size()));
+}
 
 // Resolve one host address to "module+off  symbol+off (file:line)" and log it.
 // Recompiled guest functions appear in the PDB as rex_sub_82XXXXXX, so a symbol
@@ -118,6 +127,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
     const auto* er = ep->ExceptionRecord;
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
+    LogTitleMemory();
     LARECOMP_CRASH_ERROR("Codigo: 0x{:08X} no endereco 0x{:016X}",
                          static_cast<unsigned>(er->ExceptionCode),
                          reinterpret_cast<std::uintptr_t>(er->ExceptionAddress));
@@ -189,6 +199,7 @@ namespace {
 void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     std::lock_guard<std::mutex> lock(g_sym_mtx);
     LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", reason);
+    LogTitleMemory();
     if (detail && *detail) {
         LARECOMP_CRASH_ERROR("Detalhe: {}", detail);
     }

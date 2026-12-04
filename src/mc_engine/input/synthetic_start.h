@@ -1,9 +1,7 @@
 #pragma once
 //
-// A program-made Start press for the Director and --join_server. The game's
-// XamInputGetState poll (wheel/wheel_fake.cpp) gets the Start bit OR'd into its
-// state for a few polls. The SDK supplies a neutral idle state for user 0
-// when no physical controller is attached.
+// Timed controller input for the Director and the Start press for --join_server.
+// The SDK supplies a neutral idle state for user 0 when no controller is attached.
 //
 // It is put in AFTER the active-device rules have looked at the pad (the scope is constructed before InputActivityScope, so its destructor
 // runs after that one's): a press the program made is not a controller's input, and must not turn a keyboard player's glyphs into the Xbox
@@ -15,63 +13,90 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 
 namespace larecomp::input {
 
 constexpr uint16_t kXInputStart = 0x0010;  // XINPUT_GAMEPAD_START
 
-// How long a requested press is held: at least this many polls of user 0 AND at least this long, whichever ends later. The game steps its
-// pause check once per game update, which at a high frame rate is several frames; a press shorter than an update would not be seen (the
-// harness's "press start 4f" is four game updates, and worked).
-class SyntheticStart {
+struct SyntheticPadState {
+    uint16_t buttons = 0;
+    std::optional<uint8_t> lt, rt;
+    std::optional<int16_t> lx, ly, rx, ry;
+};
+
+// Hold for at least six successful polls and the requested time, whichever ends later.
+// The game checks for a press once per update, which can span several polls.
+class SyntheticPad {
 public:
     static constexpr int kMinPolls = 6;
-    static constexpr int64_t kMinMs = 120;
+    static constexpr int64_t kStartMs = 120;
 
-    // Any thread. A press asked for while one is going on starts over.
+    // The join flow can restart the Start press.
     void Request(int64_t now_ms) {
-        until_ms_.store(now_ms + kMinMs, std::memory_order_relaxed);
-        polls_left_.store(kMinPolls, std::memory_order_release);
-        requests_.fetch_add(1, std::memory_order_relaxed);
-        pending_.store(true, std::memory_order_release);
+        const std::lock_guard lock(mutex_);
+        BeginHold(now_ms + kStartMs, {.buttons = kXInputStart});
     }
 
-    // One poll of user 0 that found a pad: true = this poll shows Start held.
-    bool OnPoll(int64_t now_ms) {
-        int left = polls_left_.load(std::memory_order_acquire);
-        while (left > 0 && !polls_left_.compare_exchange_weak(left, left - 1, std::memory_order_acq_rel)) {
+    // Director commands wait for a successful poll to see the release before starting another hold.
+    bool TryRequest(int64_t now_ms, int64_t hold_ms, const SyntheticPadState& state) {
+        const std::lock_guard lock(mutex_);
+        if (Pending()) return false;
+        BeginHold(now_ms + hold_ms, state);
+        return true;
+    }
+
+    // One successful poll of user 0.
+    std::optional<SyntheticPadState> OnPoll(int64_t now_ms) {
+        const std::lock_guard lock(mutex_);
+        if (!Pending()) return std::nullopt;
+        if (polls_left_ > 0) {
+            --polls_left_;
+            return state_;
         }
-        if (left > 0) return true;
-        if (now_ms < until_ms_.load(std::memory_order_relaxed)) return true;
-        pending_.store(false, std::memory_order_release);  // over: the polls that follow do not even read the clock
-        return false;
+        if (now_ms < until_ms_) return state_;
+        pending_.store(false, std::memory_order_release);
+        return std::nullopt;
     }
 
-    // A press was asked for and has not been seen to end: the only thing the common poll (nobody asked for anything) looks at.
-    // (A request that arrives while the last poll clears the flag still has its polls counted, so it is not lost.)
-    bool Pending() const { return pending_.load(std::memory_order_acquire) || polls_left_.load(std::memory_order_acquire) > 0; }
+    // Idle polls can skip both the lock and the clock.
+    bool Pending() const { return pending_.load(std::memory_order_acquire); }
 
-    // Whether a press is going on as of `now_ms` (what OnPoll would answer, without using up a poll).
+    // Whether OnPoll would return held input without consuming a poll.
     bool Held(int64_t now_ms) const {
-        return polls_left_.load(std::memory_order_acquire) > 0 || now_ms < until_ms_.load(std::memory_order_relaxed);
+        const std::lock_guard lock(mutex_);
+        return Pending() && (polls_left_ > 0 || now_ms < until_ms_);
     }
-    int Requests() const { return requests_.load(std::memory_order_relaxed); }
+    int Requests() const {
+        const std::lock_guard lock(mutex_);
+        return requests_;
+    }
 
     // The packet number a held poll carries: a counter that goes up with each one, far from the small numbers the SDK's own state has, so
     // that a game that skips a state whose packet number did not change sees every one of ours as new.
     uint32_t NextPacket() { return 0x7F000000u + (packet_.fetch_add(1, std::memory_order_relaxed) & 0x00FFFFFFu); }
 
 private:
-    std::atomic<int> polls_left_{0};
-    std::atomic<int64_t> until_ms_{0};
-    std::atomic<int> requests_{0};
+    void BeginHold(int64_t until_ms, const SyntheticPadState& state) {
+        state_ = state;
+        until_ms_ = until_ms;
+        polls_left_ = kMinPolls;
+        ++requests_;
+        pending_.store(true, std::memory_order_release);
+    }
+
+    mutable std::mutex mutex_;
+    SyntheticPadState state_;
+    int polls_left_ = 0;
+    int64_t until_ms_ = 0;
+    int requests_ = 0;
     std::atomic<bool> pending_{false};
     std::atomic<uint32_t> packet_{1};
 };
 
-// The one instance (a local static of a type with no destructor to run: nothing to make immortal at exit).
-inline SyntheticStart& Synthetic() {
-    static SyntheticStart s;
+inline SyntheticPad& Synthetic() {
+    static SyntheticPad s;
     return s;
 }
 
@@ -82,41 +107,53 @@ inline int64_t SyntheticNowMs() {
 // Asks for a press of Start (any thread). It reaches the game with its next polls of user 0.
 inline void PressPadStart() { Synthetic().Request(SyntheticNowMs()); }
 
-// XINPUT_STATE in guest memory: dwPacketNumber (u32) at +0 and wButtons (u16) at +4, both big endian (the guest's byte order).
-inline void PutStartInState(uint8_t* base, uint32_t state, uint32_t packet) {
+// XINPUT_STATE in guest memory: packet, buttons, two byte triggers, then four signed stick axes.
+inline void PutPadInState(uint8_t* base, uint32_t state, uint32_t packet, const SyntheticPadState& pad) {
     uint8_t* s = base + state;
     s[0] = uint8_t(packet >> 24);
     s[1] = uint8_t(packet >> 16);
     s[2] = uint8_t(packet >> 8);
     s[3] = uint8_t(packet);
-    const uint16_t buttons = uint16_t(((s[4] << 8) | s[5]) | kXInputStart);
+    const uint16_t buttons = uint16_t(((s[4] << 8) | s[5]) | pad.buttons);
     s[4] = uint8_t(buttons >> 8);
     s[5] = uint8_t(buttons);
+    if (pad.lt) s[6] = *pad.lt;
+    if (pad.rt) s[7] = *pad.rt;
+    const auto write_axis = [s](int offset, std::optional<int16_t> axis) {
+        if (!axis) return;
+        const uint16_t bits = uint16_t(*axis);
+        s[offset] = uint8_t(bits >> 8);
+        s[offset + 1] = uint8_t(bits);
+    };
+    write_axis(8, pad.lx);
+    write_axis(10, pad.ly);
+    write_axis(12, pad.rx);
+    write_axis(14, pad.ry);
 }
 
-// What one poll does: user 0 (or the "any user" index 0xFF), a state to fill, a pad that answered (`result` 0), and a press that is going on.
-// Returns whether it put Start in.
-inline bool ApplySyntheticStart(SyntheticStart& press, int64_t now_ms, uint8_t* base, uint32_t user, uint32_t state, uint64_t result) {
+// The SDK maps the "any user" index 0xFF to user 0.
+inline bool ApplySyntheticPad(SyntheticPad& press, int64_t now_ms, uint8_t* base, uint32_t user, uint32_t state, uint64_t result) {
     if (state == 0 || base == nullptr || result != 0) return false;
     const uint32_t u = user & 0xFF;
     if (u != 0 && u != 0xFF) return false;
-    if (!press.OnPoll(now_ms)) return false;
-    PutStartInState(base, state, press.NextPacket());
+    const auto pad = press.OnPoll(now_ms);
+    if (!pad) return false;
+    PutPadInState(base, state, press.NextPacket(), *pad);
     return true;
 }
 
 // On the stack of the XamInputGetState wrapper (wheel/wheel_fake.cpp), constructed BEFORE InputActivityScope: the destructors run in the
 // opposite order, so this one runs when the activity rules have already looked at the state the game is about to read.
-class SyntheticStartScope {
+class SyntheticPadScope {
 public:
-    SyntheticStartScope(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result)
+    SyntheticPadScope(uint8_t* base, uint32_t user, uint32_t state, uint64_t& result)
         : base_(base), user_(user), state_(state), result_(result) {}
-    ~SyntheticStartScope() {
+    ~SyntheticPadScope() {
         if (!Synthetic().Pending()) return;  // the common poll: nobody asked for a press, or the last one is over
-        ApplySyntheticStart(Synthetic(), SyntheticNowMs(), base_, user_, state_, result_);
+        ApplySyntheticPad(Synthetic(), SyntheticNowMs(), base_, user_, state_, result_);
     }
-    SyntheticStartScope(const SyntheticStartScope&) = delete;
-    SyntheticStartScope& operator=(const SyntheticStartScope&) = delete;
+    SyntheticPadScope(const SyntheticPadScope&) = delete;
+    SyntheticPadScope& operator=(const SyntheticPadScope&) = delete;
 
 private:
     uint8_t* base_;

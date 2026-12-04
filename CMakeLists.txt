@@ -10,6 +10,8 @@ project(larecomp LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include(cmake/FetchNrd.cmake)
+
 option(LARECOMP_ASAN "Instrument the Windows host and Plume with AddressSanitizer" OFF)
 if(LARECOMP_ASAN)
     if(NOT WIN32 OR NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
@@ -23,16 +25,16 @@ if(LARECOMP_ASAN)
     set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
 endif()
 
-# rexglue 0.11: the SDK is a package (find_package) or, for development, a source folder built with the project.
+# The SDK is a package (find_package) or, for development, a source folder built with the project.
 #   -DREXSDK_DIR=<LAR-RXSDK checkout>   add_subdirectory (builds the SDK here)
 #   -DCMAKE_PREFIX_PATH=<install>       an installed SDK (the launcher's prebuilt kit: tools/prebuilt-local)
 # REXGLUE_REQUIRED_GRAPHICS_BACKENDS is gone (D3D12 on Windows and Vulkan are always built); the Xenia GPU drivers are
 # modules the package stages next to the exe (rexgpu-xenos-d3d12, -vulkan, -null).
-# A project that still has generated/rexglue.cmake keeps working with a deprecation warning: delete the file.
+# Remove any include of the legacy generated/rexglue.cmake file before configuring.
 if(REXSDK_DIR)
     add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 else()
-    find_package(rexglue 0.11.0 REQUIRED CONFIG)
+    find_package(rexglue 0.12.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
 rexglue_project(larecomp OUTPUT_DIR generated)
@@ -111,6 +113,7 @@ set(LARECOMP_SOURCES
     # LARecomp's side of the rexglue settings: the owners, the aliases of the old names, the by-name API.
     src/settings/larecomp_settings.cpp
     src/crash_handler.cpp
+    src/title_memory.cpp
     # The named object a running game holds, so the launcher can tell the game runs without listing processes.
     src/game_marker.cpp
 
@@ -240,6 +243,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/capture_core.cpp
     src/mc_engine/cinematic/capture_visual.cpp
     src/mc_engine/cinematic/take_folder.cpp
+    src/mc_engine/cinematic/take_file.cpp
     src/mc_engine/cinematic/capture_mode.cpp
 
     # Trailer toolkit M2c: the take's sound. On rexglue 0.11 a take holds the tap in front of the output device (music/audio_tap.h, made by audio_output.h),
@@ -583,6 +587,12 @@ target_include_directories(larecomp_title_road_plane_test PRIVATE src/mc_engine/
 add_executable(larecomp_guest_timing_test EXCLUDE_FROM_ALL src/mc_engine/hooks/guest_timing_test.cpp)
 target_compile_features(larecomp_guest_timing_test PRIVATE cxx_std_20)
 
+# Checks adaptive pacing with a deferred present. Build and run larecomp_frame_pacing_test.
+add_executable(larecomp_frame_pacing_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/frame_pacing_test.cpp src/gpu/present_schedule.cpp)
+target_include_directories(larecomp_frame_pacing_test PRIVATE src)
+target_compile_features(larecomp_frame_pacing_test PRIVATE cxx_std_20)
+
 add_executable(larecomp_rear_view_cheap_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/rear_view_cheap_test.cpp)
 target_include_directories(larecomp_rear_view_cheap_test PRIVATE src/mc_engine/hooks)
@@ -651,6 +661,10 @@ add_executable(larecomp_take_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/take_folder.cpp
     src/mc_engine/cinematic/capture_core.cpp)
 target_include_directories(larecomp_take_test PRIVATE src src/mc_engine/cinematic)
+# The record's atomic replacement, including a real Windows reader that denies delete sharing.
+add_executable(larecomp_take_file_test EXCLUDE_FROM_ALL
+    src/mc_engine/cinematic/take_file_test.cpp
+    src/mc_engine/cinematic/take_file.cpp)
 add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_luma_test.cpp)
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
@@ -676,6 +690,7 @@ target_include_directories(larecomp_audio_tap_test PRIVATE src/mc_engine/music)
 find_package(Threads)
 if(Threads_FOUND)
     target_link_libraries(larecomp_capture_test PRIVATE Threads::Threads)
+    target_link_libraries(larecomp_take_file_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_capture_audio_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_capture_audio_session_test PRIVATE Threads::Threads)
     target_link_libraries(larecomp_audio_tap_test PRIVATE Threads::Threads)
@@ -727,6 +742,13 @@ if(WIN32)
     target_compile_definitions(larecomp_crash_options_test PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+# The log's "Title memory" line (src/title_memory.h: when a line is due, how the numbers are written, what a crash report reads before the
+# first sample) has a check that needs no game:
+#   cmake --build <build dir> --target larecomp_title_memory_test, then run <build dir>/larecomp_title_memory_test (exit 0 = passed).
+add_executable(larecomp_title_memory_test EXCLUDE_FROM_ALL
+    src/title_memory_test.cpp)
+target_include_directories(larecomp_title_memory_test PRIVATE src)
+
 # The modloader's folder lookups that ignore the case of a name (src/mc_engine/modloader/mod_paths.h; ModRootDir and IsReservedModFolder use them) have a
 # check that needs no game. On a Linux file system it also checks the spellings a Windows-made mod has ("Rims", "Mods"):
 #   cmake --build <build dir> --target larecomp_mod_paths_test, then run <build dir>/larecomp_mod_paths_test (exit 0 = passed).
@@ -775,6 +797,15 @@ add_executable(larecomp_input_defaults_test EXCLUDE_FROM_ALL src/settings/input_
 target_include_directories(larecomp_input_defaults_test PRIVATE src)
 target_link_libraries(larecomp_input_defaults_test PRIVATE rex::base)
 rexglue_link_host_allocator(larecomp_input_defaults_test)
+
+# The game's defaults for the SDK's runtime settings (src/settings/runtime_defaults.h: the title memory cap) have a check that needs no game:
+# the default applies, and a value in larecomp.toml wins over it. It uses the SDK's own settings, so it links rex::base like the checks above:
+#   cmake --build <build dir> --target larecomp_runtime_defaults_test, then run <build dir>/larecomp_runtime_defaults_test (exit 0 = passed).
+add_executable(larecomp_runtime_defaults_test EXCLUDE_FROM_ALL
+    src/settings/runtime_defaults_test.cpp)
+target_include_directories(larecomp_runtime_defaults_test PRIVATE src)
+target_link_libraries(larecomp_runtime_defaults_test PRIVATE rex::base)
+rexglue_link_host_allocator(larecomp_runtime_defaults_test)
 
 # LARecomp's log categories (larecomp_app, larecomp_crash, mc) are added to the process logger before their first line (spdlog_console.h: AddLarecompLogCategories; the
 # 2026-11-22 runs ended with "log category larecomp_crash is not registered": the old call in OnConfigure never ran, the SDK's interface factory is not published yet there).
@@ -1140,6 +1171,10 @@ else()
     # EXCLUDE <name> drops a staged file (rexgpu-xenos-null is only a test driver); NO_COPY stages nothing.
     # The launcher's file lists and tools/prebuilt-local must follow the new set (R7 of the plan).
     rexglue_setup_target(larecomp)
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(larecomp PRIVATE src/gpu/nrd_component.cpp)
+        target_link_libraries(larecomp PRIVATE ${CMAKE_DL_LIBS})
+    endif()
 
     find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
     set(_race_line_twin_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/race_line")

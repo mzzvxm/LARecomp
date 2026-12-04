@@ -77,6 +77,7 @@
 #include "gpu/rt_tier.h"
 #include "gpu/latency.h"
 #include "gpu/local_shadow_rules.h"
+#include "gpu/volumetrics_strength.h"
 #include "gpu/renderer_choice.h"
 #include "gpu/shadow_filter.h"
 #include "gpu/side_views.h"
@@ -1737,6 +1738,9 @@ const ItemDef kLightItems[] = {
                    kNativeShaftsVals, kNativeShaftsNames, 6)),
     NativeOnly(Str("PM_RxGpuVolumetrics", "mcla_gpu_volumetrics", "LIGHT BEAMS: ",
                    kNativeVolumetricsVals, kNativeVolumetricsNames, 4)),
+    NativeOnly(Str("PM_RxGpuVolStrength", "mcla_gpu_vol_strength", "LIGHT BEAM STRENGTH: ",
+                   mcla::gpu::volumetrics::kStrengthWords.data(), mcla::gpu::volumetrics::kStrengthWords.data(),
+                   int(mcla::gpu::volumetrics::kStrengthWords.size()))),
 #endif
 };
 
@@ -3149,7 +3153,7 @@ void ClickItem(const ItemDef& it) { ApplyItem(it, +1); }
 // of the game's own value class, handed to the list through its widget array.
 
 // Sizes the tables below, nothing else: the form's own row list is made with the page's row count
-// (ui_forms.cpp CreateListForm), and a long page scrolls. LIGHTING AND SHADOWS is the longest page at 19 rows
+// (ui_forms.cpp CreateListForm), and a long page scrolls. LIGHTING AND SHADOWS is the longest page at 23 rows
 // (kLightItems); a page over the cap is refused whole (BuildNativeRows), so there is room. The cap is the size of these tables, not
 // the screen's: nothing past about 14 rows has been looked at in the game ("CHECK: every page up to 14 rows scrolls" above), and a page that long is no
 // way to find a row, so a page that outgrows it is split into two pages, never given a higher cap. tools/check_menu_rows.py counts every page of kMenus

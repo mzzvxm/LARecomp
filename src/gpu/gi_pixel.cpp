@@ -17,6 +17,9 @@
 #include "car_rt_scene.h"
 #include "city_hit_scene.h"
 #include "city_rt_scene.h"
+#include "denoiser_readback.h"
+#include "denoiser_bounce_guides.h"
+#include "denoiser_replay_gpu.h"
 #include "descriptors.h"
 #include "device.h"
 #include "frame.h"
@@ -27,6 +30,7 @@
 #include "ray_regen_plan.h"
 #include "rt_denoise_v2_rules.h"
 #include "rt_world_frame.h"
+#include "mc_engine/cinematic/capture_mode.h"
 
 namespace mcla::gpu {
 
@@ -46,6 +50,7 @@ namespace Stage = plume::RenderBarrierStage;
 
 }  // namespace
 
+GiPixel::GiPixel() = default;
 GiPixel::~GiPixel() = default;
 
 const char* GiPixel::VariantName(uint32_t variant) { return variant == kVPlain ? "gi pixel trace" : "gi pixel trace ms"; }
@@ -140,7 +145,16 @@ bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
   return true;
 }
 
+void GiPixel::FinishCapture() {
+  if (denoiser_capture_) {
+    denoiser_capture_->Shutdown();
+    denoiser_capture_.reset();
+  }
+}
+
 void GiPixel::Shutdown() {
+  replay_.reset();
+  FinishCapture();
   if (passes_) {
     passes_->precache().Stop();  // the host builder's functions name this object's layout and shaders: stop it first
   }
@@ -328,16 +342,26 @@ uint64_t GiPixel::HeldBytes() const {
 bool GiPixel::Begin(const Inputs& in) {
   plan_ = {};
   result_ = nullptr;
+  replay_recording_ = false;
+  replay_resize_ = false;
   frame_ = in.frame;
   if (!ready_ || !in.field || !in.rows || !in.camera || in.frame_slot >= kFramesInFlight) {
     return false;
   }
   in_ = in;
+  namespace replay = denoiser_replay;
+  const auto replay_spec = mc::cinematic::DenoiserReplaySpec();
+  if (replay_ && replay_->spec() != replay_spec) {
+    if (replay_->EndTake() || replay_spec) replay_.reset();
+  }
+  if (!replay_ && replay_spec) {
+    replay_ = std::make_unique<replay::Session>(*device_, *frames_, replay_spec, BackendName());
+  }
   gi_pixel::Facts facts;
   facts.layout = in.field->layout;
   facts.field_present = in.field->FieldPresent();
   facts.debug = -1;
-  facts.raw = in.raw;   // Ray Reconstruction takes the frame and this effect's switch is on (GiApply: TemporalSystem::RawModes.RtGi; false with the plan not RR)
+  facts.raw = in.raw;
   // The top level of this frame (the city alone, or with the cars) and the world's rows (the light, the camera, the lamps): both are made before the trigger reaches here (scene.cpp).
   const CarRtView& view = car_scene_->View();
   facts.scene_ok = view.scene_valid && view.set != nullptr;
@@ -362,12 +386,44 @@ bool GiPixel::Begin(const Inputs& in) {
     // Keep the per-pixel pass at the selected trace size.
     const uint32_t width = rules::PixelExtent(in.traced[0], divisor_);
     const uint32_t height = rules::PixelExtent(in.traced[1], divisor_);
+    if (replay_spec && replay_->observing()) {
+      const auto& view = *in.camera;
+      rgd::CameraInputs camera;
+      std::memcpy(camera.right, view.right, sizeof camera.right);
+      std::memcpy(camera.up, view.up, sizeof camera.up);
+      std::memcpy(camera.forward, view.forward, sizeof camera.forward);
+      std::memcpy(camera.position, view.position, sizeof camera.position);
+      std::memcpy(camera.lin, view.lin, sizeof camera.lin);
+      camera.tan_half_fov[0] = view.tan_x;
+      camera.tan_half_fov[1] = view.tan_y;
+      const auto matrices = rgd::BuildCamera(camera, true);
+      replay::LiveFrame live{in.frame, {0, 0, in.render[0], in.render[1]}, {0, 0, width, height}, {},
+                            {view.sun_dir[0], view.sun_dir[1], view.sun_dir[2]}, view.ambient, view.sun,
+                            in.capture_exposure_bias,
+                            divisor_ * ((in.traced[0] != in.render[0] || in.traced[1] != in.render[1]) ? 2u : 1u)};
+      std::ranges::copy(matrices.view, live.camera.world_to_view.begin());
+      std::ranges::copy(matrices.projection, live.camera.view_to_clip.begin());
+      auto& projection = live.camera.view_to_clip;
+      for (size_t i = 0; i < 16; i += 4) projection[i + 2] = projection[i + 3] - projection[i + 2];
+      replay_recording_ = replay_->Prepare(live);
+      if (!replay_recording_ && replay_->skips_input()) return false;
+    }
+    const bool feeding = replay_recording_ && replay_->feeds();
+    if (replay_spec && !replay_->observing()) replay_->ReportEndOfInput();
+    if (feeding) facts.raw = replay_->route() == replay::Route::kRaw;
+    if (feeding && signal_.texture && (image_width_ != width || image_height_ != height)) {
+      REXLOG_INFO("[denoiser replay] retiring {}x{} bounce resources for {}x{}", image_width_, image_height_, width, height);
+      replay_resize_ = true;
+    }
+    if (feeding != replay_feeding_ || (replay_recording_ && replay_->needs_new_history())) ReleaseImages();
+    replay_feeding_ = feeding;
     facts.resources_ok = width <= 0xFFFFu && height <= 0xFFFFu && EnsureImages(width, height) && EnsureSlot(in.frame_slot);
     plan = gi_pixel::Decide(facts);
   }
   plan_ = plan;
   CountWhy(plan.why);
   if (!plan.runs()) {
+    if (replay_recording_) replay_->Fail("could not prepare the live bounce route");
     return false;
   }
   rayregen::NoteTraced(rayregen::Site::kBounce, image_width_, image_height_);
@@ -386,6 +442,10 @@ bool GiPixel::Begin(const Inputs& in) {
   const gi_field::MoveReport& move = field_->move();
   const bool cut = move.cut || move.relight;
   history_ok_ = have_prev_ && prev_frame_ + 1 == in.frame && prev_size_[0] == image_width_ && prev_size_[1] == image_height_ && !cut;
+  if (replay_recording_ && (replay_->feeds() || replay_->resets())) {
+    history_ok_ = have_prev_ && !replay_->resets();
+    if (!history_ok_) have_prev_ = false;
+  }
   if (!history_ok_) {
     denoise_.ResetHistory();
     history_frames_ = 0;
@@ -432,6 +492,27 @@ bool GiPixel::Begin(const Inputs& in) {
   return true;
 }
 
+void GiPixel::RecordInputs(plume::RenderCommandList* list) {
+  if (replay_recording_ && replay_->feeds()) {
+    if (replay_->Upload(*list, {&signal_, &depth_[parity_], &normal_, &hit_})) {
+      ran_frame_ = frame_;
+      return;
+    }
+    RestoreLiveRoute();
+  }
+  RecordTrace(list);
+}
+
+void GiPixel::RestoreLiveRoute() {
+  replay_recording_ = false;
+  replay_feeding_ = false;
+  plan_.raw = params_.raw = in_.raw;
+  plan_.denoise = !in_.raw;
+  history_ok_ = have_prev_ = false;
+  history_frames_ = 0;
+  denoise_.ResetHistory();
+}
+
 void GiPixel::RecordTrace(plume::RenderCommandList* list) {
   if (!plan_.runs() || !list) {
     return;
@@ -463,6 +544,91 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch(rules::Groups(image_width_), rules::Groups(image_height_), 1);
   ran_frame_ = frame_;
+  if (mc::cinematic::DenoiserInputCaptureActive()) RecordCapture(*list);
+}
+
+void GiPixel::RecordCapture(plume::RenderCommandList& list) {
+  namespace dc = denoiser_capture;
+  const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
+  if (!spec) return;
+  if (!denoiser_capture_) denoiser_capture_ = std::make_unique<dc::Readback>(*device_, *frames_);
+  if (!denoiser_capture_->Active(spec)) return;
+
+  // These declarations describe the trace's storage writes, including its
+  // probe fallback on a miss and its explicit zero-depth excluded pixels.
+  using namespace std::string_view_literals;
+  static constexpr std::array rgb_a{"R"sv, "G"sv, "B"sv, "A"sv};
+  static constexpr std::array rgb_units{"scene_linear"sv, "scene_linear"sv, "scene_linear"sv, "1"sv};
+  static constexpr std::array no_axes{"none"sv, "none"sv, "none"sv, "none"sv};
+  static constexpr std::array z{"Z"sv}, metres{"m"sv}, axis{"view_axis"sv};
+  static constexpr std::array normal{"NX"sv, "NY"sv, "NZ"sv, "roughness"sv};
+  static constexpr std::array normal_units{"1"sv, "1"sv, "1"sv, "1"sv};
+  static constexpr std::array normal_axes{"view"sv, "view"sv, "view"sv, "none"sv};
+  static constexpr std::array hit{"distance"sv, "validity"sv}, hit_units{"m"sv, "1"sv},
+      hit_axes{"ray"sv, "none"sv};
+  static constexpr auto traced = "bounce.view_depth Z > 0; trace skips sky, vehicle-marked pixels and excluded surfaces"sv;
+  static constexpr std::array<dc::PlaneType, 4> types{{
+      {"bounce.signal", "f16", 8, rgb_a, rgb_units, no_axes,
+       "pre-exposure diffuse irradiance term, multiplied by receiver albedo later; A is zero; miss uses the probe field",
+       traced},
+      {"bounce.view_depth", "f32", 4, z, metres, axis, "positive_ahead; linear distance along the camera forward axis",
+       "zero means not traced; positive for both hits and misses"},
+      {"bounce.view_normal", "f16", 8, normal, normal_units, normal_axes,
+       "right/up/forward; signed unit view-space normal facing the camera; roughness is one", traced},
+      {"bounce.hit", "f16", 4, hit, hit_units, hit_axes,
+       "ray length from the offset trace origin; 4096 is the probe fallback (miss or unusable hit); zero on skip",
+       "validity 1 means traced, including fallback; validity 0 means skipped"},
+  }};
+  const dc::Rect grid{0, 0, image_width_, image_height_};
+  dc::Effect effect;
+  effect.id = "bounce";
+  effect.route = "per_pixel_trace";
+  effect.resource = effect.valid = grid;
+  effect.sampling_pattern = "cosine_r2";
+  effect.ray_seed = uint32_t(in_.frame) & 0xffffu;
+  effect.trace_divisor = divisor_ * ((in_.traced[0] != in_.render[0] || in_.traced[1] != in_.render[1]) ? 2u : 1u);
+  effect.dispatch = frame_;
+  if (have_prev_) effect.previous_dispatch = prev_frame_;
+  if (!history_ok_) {
+    const auto& move = field_->move();
+    if (!have_prev_) effect.reset_reason = "first_dispatch";
+    else if (move.cut) effect.reset_reason = "camera_cut";
+    else if (move.relight) effect.reset_reason = "relight";
+    else if (prev_size_[0] != image_width_ || prev_size_[1] != image_height_) effect.reset_reason = "resize";
+    else effect.reset_reason = "dispatch_gap";
+  }
+  for (const auto& type : types) effect.planes.push_back({&type, grid, grid});
+
+  const gi_apply::Frame& view = *in_.camera;
+  rgd::CameraInputs camera;
+  std::memcpy(camera.right, view.right, sizeof camera.right);
+  std::memcpy(camera.up, view.up, sizeof camera.up);
+  std::memcpy(camera.forward, view.forward, sizeof camera.forward);
+  std::memcpy(camera.position, view.position, sizeof camera.position);
+  std::memcpy(camera.lin, view.lin, sizeof camera.lin);
+  camera.tan_half_fov[0] = tan_[0];
+  camera.tan_half_fov[1] = tan_[1];
+  const auto matrices = rgd::BuildCamera(camera, true);
+  dc::Frame frame;
+  frame.id = frame_;
+  frame.render = {0, 0, in_.render[0], in_.render[1]};
+  frame.sun_direction = std::array{view.sun_dir[0], view.sun_dir[1], view.sun_dir[2]};
+  frame.ambient_luma = view.ambient;
+  frame.sun_luma = view.sun;
+  frame.exposure_bias = in_.capture_exposure_bias;
+  frame.camera.emplace();
+  frame.camera->jitter = in_.capture_jitter;
+  // The native row-vector matrices have the same storage as their
+  // transposes for column vectors in column-major order.
+  std::ranges::copy(matrices.view, frame.camera->world_to_view.begin());
+  std::ranges::copy(matrices.projection, frame.camera->view_to_clip.begin());
+  // The guest stores 1 - clip.z / clip.w in its depth plane (ScreenCamera).
+  auto& projection = frame.camera->view_to_clip;
+  for (size_t i = 0; i < 16; i += 4) projection[i + 2] = projection[i + 3] - projection[i + 2];
+  const std::array<const HostImage*, 4> images{&signal_, &depth_[parity_], &normal_, &hit_};
+  auto guide_view = dc::MakeBounceGuideView(*frame.camera, view.position, frame.render, grid,
+                                           effect.trace_divisor);
+  denoiser_capture_->RecordBounce(list, std::move(frame), std::move(effect), images, guide_view);
 }
 
 void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
@@ -471,7 +637,8 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   }
   Slot& slot = slots_[in_.frame_slot];
   const uint32_t prev = parity_ ^ 1u;
-  if (in_.regen && !plan_.raw && !in_.multisampled) {
+  bool filter_recorded = false;
+  if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled) {
     result_ = RecordRegen(list);
   }
   const bool regen_ok = result_ != nullptr;
@@ -505,6 +672,18 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     stage.history_valid = history_ok_;
     stage.iterations = rt_denoise::v2::kDiffuseIterations;
     result_ = denoise_.RecordV2(stage);
+    filter_recorded = result_ != nullptr;
+    if (!result_ && replay_recording_) {
+      replay_->Fail("the shipping owned bounce filter did not record");
+      if (replay_->feeds()) {
+        RestoreLiveRoute();
+        ran_frame_ = ~uint64_t(0);
+        RecordTrace(list);
+        RecordDenoise(list);
+        return;
+      }
+      replay_recording_ = false;
+    }
     if (!result_) {
       stage.iterations = rules::CellFor(gi::Rung::kStrong, gi::Level::kUltra).denoise_iterations;
       const HostImage* accumulated = denoise_.RecordTemporal(stage);
@@ -529,6 +708,16 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   const plume::RenderTextureBarrier reads[2] = {{depth_[parity_].texture.get(), Layout::SHADER_READ}, {normal_.texture.get(), Layout::SHADER_READ}};
   list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, reads, 2);
   depth_[parity_].layout = normal_.layout = Layout::SHADER_READ;
+  if (replay_recording_ && result_) {
+    replay_->Filtered(*list, *result_, {&signal_, &depth_[parity_], &normal_, &hit_},
+                      plan_.raw ? denoiser_replay::Route::kRaw : denoiser_replay::Route::kOwned,
+                      filter_recorded, filter_recorded && denoise_.last_history_read());
+    if (replay_resize_) {
+      frames_->RetireAction([work = frames_->TrackWork()] {
+        if (FrameWorkCompleted(work)) REXLOG_INFO("[denoiser replay] replaced bounce resources retired after the fence");
+      });
+    }
+  }
   // This run is the next frame's history, unless it was a raw one: the denoiser's own history image was not written in it, so the next frame (raw or plain) starts the denoiser again.
   have_prev_ = rules::KeepsHistory(plan_.raw) && !regen_ok;
   regen_previous_ = regen_ok ? regen_now_ : rgd::BounceHistoryKey{};
@@ -552,13 +741,22 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     REXLOG_INFO("{} frame {}: {} (logged when it changes)", kPrefix, in_.frame, rules::RawLine(plan_.raw));
   }
   // The counters, every interval: copied to the readback buffer (the next frame's first barrier takes the counters back to the storage state).
-  if (in_.frame >= next_readback_ && !readback_busy_) {
+  if ((!replay_recording_ || !replay_->feeds()) && in_.frame >= next_readback_ && !readback_busy_) {
     list->barriers(Stage::COPY, plume::RenderBufferBarrier(stats_.get(), plume::RenderBufferAccess::READ));
     list->copyBufferRegion(plume::RenderBufferReference(readback_.get(), 0), plume::RenderBufferReference(stats_.get(), 0), rules::kStatBytes);
     readback_busy_ = true;
     next_readback_ = in_.frame + kReadbackEveryFrames;
     frames_->RetireAction([this, frame = in_.frame, generation = generation_] { ProcessReadback(frame, generation); });
   }
+}
+
+void GiPixel::ReplayResolveBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                                 Layout layout, uint32_t width, uint32_t height, uint32_t samples) {
+  if (replay_recording_) replay_->ResolveBegin(list, texture, format, layout, width, height, samples);
+}
+
+void GiPixel::ReplayResolveEnd(plume::RenderCommandList& list) {
+  if (replay_recording_) replay_->ResolveEnd(list);
 }
 
 const HostImage* GiPixel::RecordRegen(plume::RenderCommandList* list) {
@@ -663,6 +861,20 @@ GiPixel::RawOutput GiPixel::raw_output() const {
     out.height = image_height_;
   }
   return out;
+}
+
+void GiPixel::CapturePresent(uint64_t capture_tag, Device& device, FrameRing& frames) {
+  if (replay_) replay_->Present(capture_tag);
+  if (denoiser_capture_ || mc::cinematic::DenoiserInputCaptureActive()) {
+    const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
+    if (!denoiser_capture_ && spec) {
+      denoiser_capture_ = std::make_unique<denoiser_capture::Readback>(device, frames);
+    }
+    if (denoiser_capture_) {
+      denoiser_capture_->Present(capture_tag, spec);
+      if (!spec && denoiser_capture_->Idle()) denoiser_capture_.reset();
+    }
+  }
 }
 
 void GiPixel::OnPresent() {

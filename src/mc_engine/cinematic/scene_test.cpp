@@ -307,11 +307,6 @@ void TestOrderAndEnd() {
     Check(same.scene.events[0].name == "a" && same.scene.events[1].name == "b" && same.scene.events[2].name == "c", "keys at one time keep the file's order");
     Check(same.WarningCount() == 0, "no warning for equal times");
 
-    // two keys of one world track at one time
-    const ParseResult dup = ParseScene("at 1 hour 10\nat 1 hour 12\nend 5\n");
-    const Diagnostic* dd = Find(dup, "two hour keys at t=1.00");
-    Check(dup.Ok() && dd && dd->line == 2 && dd->severity == Severity::kWarning, "two hour keys at one time: a warning on the second");
-
     // the end
     const ParseResult after = ParseScene("scene a\nat 7 hour 12\nend 5\n");
     const Diagnostic* ad = Find(after, "is after the scene's end");
@@ -337,6 +332,28 @@ void TestOrderAndEnd() {
     Check(ParseScene("scene c\nat 1 mark m # trailing\nend 2 # end\n").Ok(), "trailing comments");
     Check(ParseScene("scene c\nat 1 set x a#b\nend 2\n").scene.events[0].text == "a#b", "a # inside a word is not a comment");
     Check(ParseScene("scene c\nat 1 label \"a # b\"\nend 2\n").scene.events[0].text == "a # b", "a # inside quotes is not a comment");
+}
+
+void TestDuplicateWorldKeys() {
+    for (size_t i = 0; i < static_cast<size_t>(Track::kCount); ++i) {
+        const Track track = static_cast<Track>(i);
+        if (!IsWorldTrack(track)) continue;
+
+        const char* value = "off";
+        switch (track) {
+            case Track::kHour: value = "12"; break;
+            case Track::kWeather: value = "nice"; break;
+            case Track::kTimeScale: value = "1"; break;
+            case Track::kScenery: value = "game"; break;
+            default: break;
+        }
+        const std::string name = TrackName(track);
+        const std::string key = "at 1 " + name + " " + value + "\n";
+        const ParseResult r = ParseScene(key + key + "end 5\n");
+        const Diagnostic* d = Find(r, "two " + name + " keys at t=1.00 (line 1 and this one): the later wins");
+        Check(r.Ok() && r.WarningCount() == 1 && d && d->severity == Severity::kWarning && d->line == 2,
+              "two " + name + " keys at one time: a warning on the second");
+    }
 }
 
 // The `statelog` option of the whole scene (state_log.h): no time, one a scene, a folder only with `on`.
@@ -1039,6 +1056,7 @@ int main(int argc, char** argv) {
     TestStatements();
     TestStatementsErrors();
     TestOrderAndEnd();
+    TestDuplicateWorldKeys();
     TestStateLogOption();
     TestDiagnosticOrder();
     TestFormat();
@@ -1052,6 +1070,16 @@ int main(int argc, char** argv) {
     TestCvarRefusal();
     TestCaptureOptions();
     TestAmbientWorld();
+    const auto racers_scene = ParseScene("world traffic off racers off\nat 2 racers on\nend 3\n");
+    Check(racers_scene.Ok() && EvaluateWorld(racers_scene.scene, 0).racers == 0 &&
+              EvaluateWorld(racers_scene.scene, 1.9).racers == 0 &&
+              EvaluateWorld(racers_scene.scene, 2).racers == 1 &&
+              EvaluateWorld(racers_scene.scene, 2).traffic == 0,
+          "the racers key holds independently of ambient traffic and has an on key");
+    Check(EvaluateWorld(ParseScene("world traffic off\nend 3\n").scene, 0).racers == -1,
+          "without a racers key the scene leaves roaming racers alone");
+    CheckError("world racers", "world: 'racers' needs a value");
+    CheckError("world racers 0.5", "racers on|off");
     const auto scenery_scene = ParseScene(
         "world hour 12 hold scenery SCENE weather nice\nat 9 scenery game\nend 12\n");
     Check(scenery_scene.Ok() && EvaluateWorld(scenery_scene.scene, 0.0).scene_scenery &&

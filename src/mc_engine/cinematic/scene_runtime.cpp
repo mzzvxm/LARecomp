@@ -95,6 +95,7 @@
 
 #include "mc_engine/core/config_save.h"
 #include "mc_engine/gameplay/time_of_day.h"
+#include "discord_rpc/discord_rpc.h"
 #include "larecomp_log.h"
 #include "capture_mode.h"
 #include "capture_core.h"
@@ -126,6 +127,10 @@ constexpr uint32_t kGuestUnscaledDelta = 0x827D7558;  // timer + 0x58: the frame
 constexpr uint32_t kGuestTimeScale = 0x827D7554;      // timer + 0x54: the scale the game's own code gave the timer (read only here)
 constexpr uint32_t kPauseStatePtr = 0x828CCEA0;       // +4 paused, +10 run-one-frame (map_warp.cpp, cutscene_gallery.cpp)
 constexpr uint32_t kAmbientMgrPtr = 0x8286D8E4;       // the ambient manager (world_tuning.cpp)
+constexpr uint32_t kCareerPtr = 0x8286D8DC;
+constexpr uint32_t kClearDistricts = 0x826CEFE8;       // mcSlotSystem_ClearAllDistricts
+constexpr uint32_t kDistrictsClean = 0x826CEFF0;       // mcSlotSystem_AreDistrictsClean
+constexpr uint32_t kEvaluateDistricts = 0x826D01A0;    // mcSlotSystem_EvaluateAllDistricts
 constexpr uint32_t kPlayerMgrPtr = 0x82874374;
 constexpr uint32_t kRacerEntityAt = 48;    // racer + 48: its entity (map_warp.cpp)
 constexpr uint32_t kEntityMatrixAt = 28;   // entity + 28: a pointer to the live matrix, whose 16 floats start at +16
@@ -241,6 +246,7 @@ std::string Describe(const Event& e) {
         case Track::kTraffic:
             return out + (e.state ? "on" : "off (the native, and the setting traffic_density_scale held at 0)");
         case Track::kPolice:
+        case Track::kRacers:
             return out + (e.state ? "on" : "off");
         case Track::kTimeScale:
             out += e.has_from ? Fmt(e.from) + ".." + Fmt(e.to) : Fmt(e.to);
@@ -382,6 +388,18 @@ struct Runner {
 #endif
 };
 Runner& g = larecomp::Leak<Runner>();
+
+// District scripts finish clearing asynchronously. Keep the pending restoration
+// across a scene change or disarm, while the same free-roam world is still up.
+struct RacerHold {
+    uint32_t career = 0;
+    bool changed = false;
+    bool clearing = false;
+    bool clean_reported = false;
+    bool releasing = false;
+    bool warned = false;
+};
+RacerHold g_racer_hold;
 
 // What the Director installed: the observer of loads and keys, the gate that holds t = 0 until the cars and the streaming are ready, and whether a changed
 // file is loaded in place. Not part of the Runner: they outlive a scene that is armed again.
@@ -650,6 +668,41 @@ void ApplyScales(const WorldState& w, const uint8_t* base) {
     }
 }
 
+void ApplyRacers(int want, const uint8_t* base) {
+    auto& hold = g_racer_hold;
+    if (want != 0 && !hold.career) return;
+    const uint32_t career = base && RpcInFreeRoam() ? R32(base, kCareerPtr) : 0;
+    if (hold.career != career) hold = {};
+    if (!career) return;
+    if (want != 0 && !hold.changed) {
+        hold = {};
+        return;
+    }
+    hold.career = career;
+    hold.releasing = want != 0;
+    const NativeResult clean = CallNative(kDistrictsClean, {}, false);
+    if (!clean.called || !clean.ret_written) {
+        if (!hold.warned) LARECOMP_APP_WARN("[scene] racers: could not read whether free-roam district slots are clear");
+        hold.warned = true;
+        return;
+    }
+    if (hold.releasing) {
+        if (clean.ret && CallNative(kEvaluateDistricts, {}).called) {
+            LARECOMP_APP_INFO("[scene] racers on (given back): reevaluated the free-roam district slots");
+            hold = {};
+        }
+    } else if (clean.ret) {
+        if (!hold.clean_reported) LARECOMP_APP_INFO("[scene] racers off: free-roam district slots are clear");
+        hold.clean_reported = true;
+        hold.clearing = false;
+    } else if (!hold.clearing && CallNative(kClearDistricts, {}).called) {
+        LARECOMP_APP_INFO("[scene] racers off: asked the game to clear its free-roam district slots");
+        hold.changed = true;
+        hold.clearing = true;
+        hold.clean_reported = false;
+    }
+}
+
 // The world tracks as they should be now. `w` all unset hands everything back. budget: natives to call this update.
 void ApplyWorld(const WorldState& w, uint8_t* base, int budget) {
     if (w.hour_set) {
@@ -670,6 +723,7 @@ void ApplyWorld(const WorldState& w, uint8_t* base, int budget) {
     }
     ApplyTimeScale(w, base);
     ApplyScales(w, base);
+    ApplyRacers(w.racers, base);
     for (size_t i = 0; i < kToggleCount; ++i) {
         const int want = w.*(kToggles[i].field);
         // traffic off: the setting was taken in this update or an earlier one; the native comes one update after it, when the setting's gate has closed and saved the
@@ -800,10 +854,10 @@ void LogState(double t, const uint8_t* base, const WorldState& w) {
     const double ratio = EngineStepRatio(RF(base, kGuestScaledDelta), RF(base, kGuestUnscaledDelta));
     const auto scale = [](double s) { return s >= 0.0 ? " x" + Fmt(s) : std::string(); };  // " x0.30" while a density setting is held
     LARECOMP_APP_INFO("[scene] t={:.2f} state: hour {} (game {:.2f}), weather {} (game {}), timescale {} (game {:.3f}, engine step ratio {:.3f}), "
-                      "traffic {} peds {}{} parked {}{} police {}",
+                      "traffic {} peds {}{} parked {}{} police {} racers {}",
                       t, w.hour_set ? Fmt(w.hour) : std::string("-"), hour, w.weather >= 0 ? w.weather : -1, Weather_GetIndex(),
                       w.timescale_set ? Fmt(w.timescale, "%.3f") : std::string("-"), RF(base, kGuestTimeScale), ratio, w.traffic, w.peds,
-                      scale(w.peds_scale), w.parked, scale(w.parked_scale), w.police);
+                      scale(w.peds_scale), w.parked, scale(w.parked_scale), w.police, w.racers);
 }
 
 // Writes the state line the last update queued, if there is one.
@@ -835,6 +889,7 @@ void RunAt(double t, uint8_t* base) {
             case Track::kPeds:
             case Track::kParked:
             case Track::kPolice:
+            case Track::kRacers:
             case Track::kTimeScale:
             case Track::kLabel:
             case Track::kPreset:
@@ -1157,6 +1212,7 @@ void TickScene() {
     const std::string& want = g_want.Wanted();
     if (want.empty()) {
         if (g.armed) Disarm("mcla_scene was cleared");
+        if (g_racer_hold.releasing) ApplyRacers(-1, Membase());
         return;
     }
     uint8_t* base = Membase();
@@ -1164,6 +1220,7 @@ void TickScene() {
     if (!g.armed || want != g.requested) Arm(want);
     PollFile();
     if (g.have_scene) Step(base);
+    if (g_racer_hold.releasing) ApplyRacers(-1, base);
 }
 
 SceneState CurrentSceneState() {

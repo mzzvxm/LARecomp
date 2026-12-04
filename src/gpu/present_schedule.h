@@ -4,11 +4,10 @@
 // ===========================================================================
 // The frame pacer (mc_engine/hooks/frame_pacing.cpp) gives each guest frame
 // the time it is due on screen. The render thread presents it then -- after
-// the frame's GPU work is submitted and after the guest was released
-// (Renderer::ReleaseGuest), from its own loop between the next frame's records,
-// so no guest thread waits on the hold -- and reads back from the
-// presentation's frame statistics how late each frame really reached the
-// screen, which the pacer turns into the latency it plans with.
+// the frame's GPU work is submitted. The render loop can record the next
+// frame during the hold. If that frame reaches its swap first, the renderer
+// waits for the held image's deadline before presenting it. Readiness feedback
+// leaves out that wait. Display statistics still measure the actual present.
 //
 // A frame that is ready only after its time goes out at once, late. The frames
 // after it then keep that lateness instead of returning to their times at
@@ -26,6 +25,7 @@
 // reports (gpu.h TakePresentReports) are read by any one thread.
 // ===========================================================================
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -41,17 +41,28 @@ void WaitUntilQpc(int64_t target);
 // Blocks to the same deadline. Returns true if the Windows wake event interrupted the wait.
 bool BlockUntilQpc(int64_t target, void* wake_event = nullptr);
 
+// Count only time inside the previous frame's hold, up to its deadline.
+constexpr int64_t DeadlineWaitTicks(int64_t begin, int64_t end, int64_t deadline) {
+  return std::max<int64_t>(0, std::min(end, deadline) - begin);
+}
+
+constexpr int64_t ReadinessLateness(int64_t target, int64_t ready, int64_t prior_deadline_wait) {
+  return ready - target - prior_deadline_wait;
+}
+
 class PresentSchedule {
  public:
   // A scheduled guest frame, submitted and ready at `ready`, planned for
   // `target`: when to present it -- its target plus the lateness carried from
   // late frames before it -- or 0 for at once (late even so, or a time too far
   // away to be a frame's).
-  int64_t Due(int64_t target, int64_t ready);
+  int64_t Due(int64_t target, int64_t ready, int64_t frequency = QpcFrequency());
   // After the swap chain's present of a scheduled guest frame: its present
   // count (GetLastPresentCount; 0 without one), its plan, the time it was held
   // to (`due`, 0 = none) and the time it was ready (submitted, before any hold).
-  void NotePresented(uint32_t present_count, int64_t target, int64_t due, int64_t ready);
+  // `prior_deadline_wait` is time inside this frame's present spent holding its predecessor.
+  void NotePresented(uint32_t present_count, int64_t target, int64_t due, int64_t ready,
+                     int64_t prior_deadline_wait);
   // The presentation's frame statistics: the newest present on screen and the
   // QPC time it went out. Reports that frame's lateness when it was scheduled.
   void NoteOnScreen(uint32_t on_screen_present, int64_t on_screen_qpc);

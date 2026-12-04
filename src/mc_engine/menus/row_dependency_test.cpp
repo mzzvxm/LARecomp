@@ -171,7 +171,7 @@ void Page(const std::string& dir) {
       "PM_RxGpuTrafficShadows", "PM_RxGpuCarShadowMap", "PM_RxGpuContact", "PM_RxGpuRtShadows",
       "PM_RxGpuAo", "PM_RxGpuCarAoRt", "PM_RxGpuAoLevel", "PM_RxGpuSsgi", "PM_RxGpuRtGi",
       "PM_RxGpuSsgiLevel", "PM_RxGpuHeadlights", "PM_RxGpuLightShadows", "PM_RxGpuRtLights",
-      "PM_RxGpuNeonLight", "PM_RxGpuLightBounce", "PM_RxGpuSunShafts", "PM_RxGpuVolumetrics"};
+      "PM_RxGpuNeonLight", "PM_RxGpuLightBounce", "PM_RxGpuSunShafts", "PM_RxGpuVolumetrics", "PM_RxGpuVolStrength"};
   const std::vector<std::string> reflections_expected = {
       "PM_RxGpuRoadRefl", "PM_RxGpuSsr", "PM_RxGpuSsrRt", "PM_RxGpuCarRefl", "PM_RxGpuCarSelfRefl",
       "PM_RxGpuCarSelfReflRt", "PM_RxGpuRtCityRefl", "PM_RxGpuSideMirrors"};
@@ -198,7 +198,7 @@ void Page(const std::string& dir) {
   Check(Has(code, "Bool(\"PM_RxFoliage\", \"disable_imposter_shadows\", \"FOLIAGE SHADOWS: \", true)"),
         "FOLIAGE SHADOWS keeps its key, its cvar and its inverted checkbox");
   for (const Row& row : light) {
-    if (row.key == "PM_RxGpuPbr") Check(row.native_only, row.key + " is native only");
+    if (row.key == "PM_RxGpuPbr" || row.key == "PM_RxGpuVolStrength") Check(row.native_only, row.key + " is native only");
     if (row.key == "PM_RxFoliage" || row.key == "PM_RxNoShadows")
       Check(!row.native_only, row.key + " is on both renderers");
   }

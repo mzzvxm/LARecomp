@@ -276,6 +276,7 @@ class TextureCache {
                   GuestMemory& memory, ResolveCache& resolve, ResolveMemory& resolve_memory);
   // GPU idle, FrameRing drained, before the BindlessHeap shuts down.
   void Shutdown();
+  void StopDecodeWorkers() { pool_.Stop(); }
 
   void BeginFrame(uint32_t slot);
 
