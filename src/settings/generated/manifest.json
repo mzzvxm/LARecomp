@@ -7758,6 +7758,17 @@
   ],
   "pp_depth": 0
  },
+ "frame_pacing_recovery": {
+  "type": "bool",
+  "default": "true",
+  "category": "MCLA/Performance",
+  "help": "\"Keep the previous frame's deadline wait out of frame pacing feedback.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "frame_limit_spin": {
   "type": "bool",
   "default": "true",

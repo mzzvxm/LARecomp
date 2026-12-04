@@ -1,0 +1,122 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+
+namespace mc::pacing::rules {
+
+inline constexpr double kLatencyStartMs = 20.0;  // Initial update-to-present latency before learning.
+inline constexpr double kLatencyMinMs = 4.0;  // Floor on the requested latency.
+inline constexpr double kLatencyMaxMs = 45.0;  // Ceiling on the requested latency.
+inline constexpr double kNeedMarginMs = 0.5;  // Headroom above the 98th percentile readiness age.
+inline constexpr double kCouplingMarginMs = 1.5;  // Headroom below median age plus one average step.
+inline constexpr double kRiseMsPerFrame = 1.0;  // Maximum upward change per update.
+inline constexpr double kFallMsPerFrame = 0.1;  // Maximum downward change per update.
+inline constexpr double kStepAverage = 0.05;  // Weight of the latest step after initialization.
+inline constexpr uint32_t kLatencySamples = 128;  // Size of the readiness history.
+inline constexpr uint32_t kLatencySamplesToDecide = 16;  // Minimum history for choosing latency.
+inline constexpr double kGpuLateDecay = 0.995;  // Per-update decay of display feedback.
+
+// Recent targets and readiness reports for the update-to-screen plan.
+struct Plan {
+    struct Planned {
+        int64_t target = 0;
+        int64_t start = 0;
+    };
+    bool active = false;
+    int64_t target = 0;
+    double latency = 0;   // QPC ticks
+    double step = 0;      // exponential average, QPC ticks
+    Planned planned[64] = {};
+    uint32_t planned_next = 0;
+    float samples[kLatencySamples] = {};  // milliseconds
+    uint32_t sample_count = 0;
+    uint32_t sample_next = 0;
+    double gpu_late_ms = 0;
+    double need_ms = 0;
+    double bound_ms = 0;
+    int64_t last_log = 0;
+};
+
+inline int64_t StartOf(const Plan& plan, int64_t target) {
+    for (const auto& frame : plan.planned) {
+        if (frame.target == target) return frame.start;
+    }
+    return 0;
+}
+
+inline bool NoteReady(Plan& plan, double age_ms) {
+    if (age_ms <= 0.0 || age_ms > 250.0) return false;
+    plan.samples[plan.sample_next] = static_cast<float>(age_ms);
+    plan.sample_next = (plan.sample_next + 1) % kLatencySamples;
+    if (plan.sample_count < kLatencySamples) ++plan.sample_count;
+    return true;
+}
+
+inline bool NoteScreen(Plan& plan, double late_ms) {
+    if (late_ms <= 0.5 || late_ms >= 20.0) return false;
+    plan.gpu_late_ms = std::max(plan.gpu_late_ms, late_ms);
+    return true;
+}
+
+struct Ages {
+    double p50 = 0;
+    double p98 = 0;
+};
+
+inline Ages Measure(const Plan& plan) {
+    float sorted[kLatencySamples];
+    std::copy_n(plan.samples, plan.sample_count, sorted);
+    std::sort(sorted, sorted + plan.sample_count);
+    return {sorted[plan.sample_count / 2], sorted[(plan.sample_count * 98) / 100]};
+}
+
+inline void ChooseLatency(Plan& plan, Ages ages, double ticks_per_ms) {
+    // The 98th percentile of recent readiness ages budgets for all but the
+    // slowest few frames. The renderer carries a miss forward to preserve
+    // their display intervals. Display feedback covers delay past the flip.
+    const double need = ages.p98 + kNeedMarginMs + plan.gpu_late_ms;
+    // Cap the latency just below a typical frame's readiness age plus one
+    // step. Beyond that, a held image is still pending at the next swap and
+    // can hold up the guest. Following lateness alone let latency run up and
+    // reduced the measured frame rate by 15%.
+    double bound = kLatencyMaxMs;
+    if (plan.step > 0.0) bound = std::min(bound, ages.p50 + plan.step / ticks_per_ms - kCouplingMarginMs);
+    const double wanted = std::clamp(std::min(need, bound), kLatencyMinMs, kLatencyMaxMs) * ticks_per_ms;
+    const double rise = kRiseMsPerFrame * ticks_per_ms;
+    const double fall = kFallMsPerFrame * ticks_per_ms;
+    plan.latency += std::clamp(wanted - plan.latency, -fall, rise);
+    plan.need_ms = need;
+    plan.bound_ms = bound;
+}
+
+inline int64_t Advance(Plan& plan, int64_t now, int64_t period, double ticks_per_ms) {
+    int64_t target = now + static_cast<int64_t>(plan.latency);
+    int64_t step = 0;
+    if (plan.active) {
+        target = std::max(target, plan.target + period);
+        step = target - plan.target;
+        // Keep load screens and stalls out of the recent step average.
+        if (step < 250.0 * ticks_per_ms) {
+            plan.step = plan.step > 0.0 ? plan.step + kStepAverage * (step - plan.step) : step;
+        }
+    }
+    plan.target = target;
+    plan.active = true;
+    plan.planned[plan.planned_next] = {target, now};
+    plan.planned_next = (plan.planned_next + 1) % 64;
+    return step;
+}
+
+// Feed the reports for previous frames before choosing this update's target.
+template <typename FeedReports, typename ReadPeriod>
+int64_t Update(Plan& plan, int64_t now, double ticks_per_ms, FeedReports feed_reports,
+               ReadPeriod read_period) {
+    if (plan.latency <= 0.0) plan.latency = kLatencyStartMs * ticks_per_ms;
+    feed_reports();
+    plan.gpu_late_ms *= kGpuLateDecay;
+    if (plan.sample_count >= kLatencySamplesToDecide) ChooseLatency(plan, Measure(plan), ticks_per_ms);
+    return Advance(plan, now, read_period(), ticks_per_ms);
+}
+
+}  // namespace mc::pacing::rules
