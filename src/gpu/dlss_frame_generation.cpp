@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- NVIDIA DLSS frame generation. See dlss_frame_generation.h.
 
 #include "dlss_frame_generation.h"
+#include "performance_card.h"
 #include "settings/immortal.h"
 
 #include <algorithm>
@@ -529,6 +530,7 @@ void DlssFrameGeneration::BeforePlainChain() {
 }
 
 void DlssFrameGeneration::CompleteSwitch(Change change, bool ok, bool resize) {
+  card_session_ = 0;
   winding_down_ = false;
   probe_pending_ = false;
   release_told_ = false;
@@ -590,6 +592,7 @@ void DlssFrameGeneration::CompleteSwitch(Change change, bool ok, bool resize) {
 }
 
 void DlssFrameGeneration::OnSwapChainChanged() {
+  card_session_ = 0;
   // A new chain in another format or size: the images follow it (made again at the next frame) and
   // so does the UI pass's pipeline (its colour step is the back buffer's).
   ReleaseImages("the swap chain changed");
@@ -883,18 +886,39 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
   return true;
 }
 
-void DlssFrameGeneration::AfterPresent() {
-  if (!active_ || ++frames_since_state_ < 60) {
+void DlssFrameGeneration::AfterPresent(uint64_t card_session, int64_t present_at) {
+  if (!active_) {
     return;
   }
-  frames_since_state_ = 0;
+  const bool check_status = ++frames_since_state_ >= 60;
+  if (!check_status && !card_session) {
+    return;
+  }
+  if (check_status) {
+    frames_since_state_ = 0;
+  }
   dlss::FrameGenerationState state;
   std::string why;
   bool busy = false;
   if (!dlss::ReadFrameGenerationState(&state, /*request_vram_estimate=*/false, &why, &busy)) {
-    if (!busy) {
+    card_session_ = 0;
+    if (!busy && check_status) {
       Fail(why);
     }
+    return;
+  }
+  // Read directly after every successful Present while the card is open.
+  // Streamline can report just the latest present's count on sparse reads.
+  // A missed read leaves a gap; start a new window on the next good read.
+  if (card_session) {
+    if (card_session == card_session_) {
+      performance::Publish(card_session, performance::DlssCount{
+          card_state_at_, present_at, state.frames_presented});
+    }
+    card_state_at_ = present_at;
+  }
+  card_session_ = card_session;
+  if (!check_status) {
     return;
   }
   NoteState();

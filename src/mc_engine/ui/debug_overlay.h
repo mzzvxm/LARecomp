@@ -1,8 +1,7 @@
 #pragma once
 
 #include <rex/ui/ui_system.h>
-#include <array>
-#include <cstdint>
+#include <memory>
 
 #include "overlay_support.h"
 
@@ -15,12 +14,12 @@ class MclaDebugOverlayDialog : public PanelDialog {
 
  protected:
   void OnDraw(ImGuiIO& io) override;
-  void OnOpened() override { frame_time_history_.fill(16.67f); }
+  void OnOpened() override;
+  void OnClose() override;
 
  private:
-  static constexpr size_t kFrameHistorySize = 120;
-  std::array<float, kFrameHistorySize> frame_time_history_{};
-  size_t frame_history_idx_ = 0;
+  struct Stats;
+  std::unique_ptr<Stats> stats_;
   rex::ui::IUISystem* ui_;
 };
 
