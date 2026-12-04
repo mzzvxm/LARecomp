@@ -5,6 +5,7 @@
 #include "pause_menu.h"
 #include "mc_engine/gameplay/carbon_parts.h"
 #include "mc_engine/gameplay/tire_camber.h"
+#include "mc_engine/hooks/tire_choice.h"
 #include "mc_engine/camera/camera_look.h"
 #include "mc_engine/core/config_save.h"
 #include "mc_engine/gameplay/cutscene_gallery.h"
@@ -5514,6 +5515,120 @@ static bool CamberOnStateActivate(const char* name) {
     return true;
 }
 
+constexpr const char* kTireTypeName = "RxTireType";
+
+static std::atomic<uint32_t> g_tire_type_state{0};
+// The rows' values after REGULAR, as the catalog had them when the row was made.
+static std::vector<larecomp::tire_choice::Tire> g_tire_type_tires;
+
+// The row index of the car's tire: 0 for REGULAR, and for a tire not installed.
+static int TireTypeGet() {
+    const uint32_t refl = GarageReflBase();
+    if (!refl) return 0;
+    const uint32_t at = refl + larecomp::tire_choice::kBlockOffset;
+    const uint16_t key = static_cast<uint16_t>((ReadGuestU8(at) << 8) | ReadGuestU8(at + 1));
+    for (size_t i = 0; i < g_tire_type_tires.size(); ++i)
+        if (g_tire_type_tires[i].key == key) return static_cast<int>(i) + 1;
+    return 0;
+}
+
+static void TireTypeSet(int value) {
+    const uint32_t refl = GarageReflBase();
+    if (!refl) return;
+    const uint16_t key = value > 0 ? g_tire_type_tires[value - 1].key
+                                   : larecomp::tire_choice::kRegular;
+    const uint32_t at = refl + larecomp::tire_choice::kBlockOffset;
+    WriteGuestU8(at, static_cast<uint8_t>(key >> 8));
+    WriteGuestU8(at + 1, static_cast<uint8_t>(key));
+    WriteGuestBE32(refl + kReflDirtyFlags, ReadGuestBE32(refl + kReflDirtyFlags) | 0x81u |
+                                               larecomp::tire_choice::kTireChangedBit);
+    CustomDataStoreInOwnedRecord(refl - 64, larecomp::tire_choice::kConfigOffset, 2);
+}
+
+static std::string TireTypeChildName(int i) {
+    return std::string(kTireTypeName) + ".s" + std::to_string(i);
+}
+
+static void RefreshTireTypeLabel() {
+    EnsureStringTableText(kTireTypeName, "TIRE");
+    const uint32_t item = g_tire_type_state.load(std::memory_order_relaxed);
+    if (item) WriteGuestBE32(item + kStateActiveChild, uint32_t(TireTypeGet()));
+}
+
+static void EnsureTireTypeEntry() {
+    // The row only exists while a mod adds a tire.
+    std::vector<larecomp::tire_choice::Tire> tires =
+        larecomp::tire_choice::Installed(GetMembase());
+    if (tires.empty()) return;
+    static uint32_t axle_name = 0;
+    if (!axle_name) axle_name = AllocGuestString("Axle_Menu");
+    const uint32_t axle = axle_name ? CallGuestFn1(kFindUIObjectFn, axle_name) : 0;
+    const uint32_t parent = axle ? ReadGuestBE32(axle + 32) : 0;
+    if (!parent) return;
+
+    const uint32_t cached = g_tire_type_state.load(std::memory_order_relaxed);
+    if (cached) {
+        uint8_t* base = GetMembase();
+        const uint32_t name_ptr = base ? ReadGuestBE32(cached + 20) : 0;
+        if (name_ptr && ReadGuestBE32(cached + 32) == parent &&
+            std::strcmp(reinterpret_cast<const char*>(base + name_ptr), kTireTypeName) == 0) {
+            RefreshTireTypeLabel();
+            return;
+        }
+        g_tire_type_state.store(0, std::memory_order_relaxed);
+    }
+
+    const uint32_t item = CreateNewMenuState(kTireTypeName);
+    if (!item) return;
+    GuestAppendMenuItem(parent, item);
+    WriteGuestBE32(item + 16, 0x42);
+
+    g_tire_type_tires = std::move(tires);
+    const int values = static_cast<int>(g_tire_type_tires.size()) + 1;
+    for (int i = 0; i < values; ++i) {
+        const std::string key = TireTypeChildName(i);
+        const uint32_t child = CreateNewMenuState(key.c_str());
+        if (!child) continue;
+        GuestAppendMenuItem(item, child);
+        WriteGuestBE32(child + 16, 0x42);
+        EnsureStringTableText(key.c_str(),
+                              i == 0 ? "REGULAR" : g_tire_type_tires[i - 1].label.c_str());
+    }
+
+    g_tire_type_state.store(item, std::memory_order_relaxed);
+    RefreshTireTypeLabel();
+    MC_INFO("[tire-type] row 0x{:08X} + {} values under 0x{:08X}", item, values, parent);
+}
+
+static bool TireTypeOnStateActivate(const char* name) {
+    if (!name) return false;
+
+    if (std::strcmp(name, "DimensionMenu") == 0) {
+        EnsureTireTypeEntry();
+        return false;
+    }
+
+    if (!g_tire_type_state.load(std::memory_order_relaxed)) return false;
+
+    const size_t len = std::strlen(kTireTypeName);
+    if (std::strncmp(name, kTireTypeName, len) != 0) return false;
+
+    if (name[len] == '\0') {
+        RefreshTireTypeLabel();
+        return true;
+    }
+
+    if (name[len] != '.' || name[len + 1] != 's') return false;
+    const int index = std::atoi(name + len + 2);
+    if (index < 0 || index > static_cast<int>(g_tire_type_tires.size())) return true;
+    if (index == TireTypeGet()) return true;
+
+    TireTypeSet(index);
+    RefreshTireTypeLabel();
+    MC_INFO("[tire-type] -> {}", index == 0 ? "REGULAR" : g_tire_type_tires[index - 1].label);
+    return true;
+}
+
 void CarbonOnStateActivate(const char* name, uint32_t state) {
     if (const uint32_t lan = g_lan_state.load(std::memory_order_relaxed); lan && state)
         g_lan_active.store(state == lan || ReadGuestBE32(state + 32) == lan,
@@ -5542,6 +5657,7 @@ void CarbonOnStateActivate(const char* name, uint32_t state) {
 
     if (TireOffsetOnStateActivate(name)) return;
     if (CamberOnStateActivate(name)) return;
+    if (TireTypeOnStateActivate(name)) return;
 
     if (!name || !g_garage_carbon_state.load(std::memory_order_relaxed)) return;
 
