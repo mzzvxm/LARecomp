@@ -66,6 +66,16 @@ struct Camera {
   std::optional<std::array<float, 2>> jitter;
 };
 
+struct GuideView {
+  Camera camera;
+  std::array<float, 3> position{};
+  Rect resource, valid;
+};
+
+struct GuideFrame {
+  GuideView current, previous;
+};
+
 struct Effect {
   std::string_view id, route;
   Rect resource, valid;
@@ -76,6 +86,7 @@ struct Effect {
   uint64_t dispatch = 0;
   std::optional<uint64_t> previous_dispatch;
   const char* reset_reason = nullptr;
+  std::optional<GuideFrame> guides;
   std::vector<uint8_t> pixels;
 };
 
