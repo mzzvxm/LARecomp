@@ -464,7 +464,8 @@ void CheckSource(const std::string& dir) {
         "the renderer classifies the foliage rule independently");
   const setting_source::Info native_size = setting_source::Find(dir, foliage, "mcla_gpu_impostor_native_size");
   Check(setting_source::DefaultIsTrue(native_size) && native_size.debug_only, "the native bake defaults on and its switch is debug only");
-  Check(Has(edram, "side_views::Wanted(resolution_scale_)") && Has(edram, "side_views::FollowOutput(side_scales_, output)"),
+  Check(Has(edram, "side_views::Wanted(resolution_scale_)") &&
+            Has(edram, "if (changes.output && !changes.side) {\n    side = side_views::FollowOutput(side, output);"),
         "EdramTargets asks for the classes at the screen's scale, and a change of the render scale moves the followers with it");
   Check(!Has(edram, "{SideView::kShadow, SideView::kEnv, SideView::kReflection}"), "no loop over the classes names three of them any more");
 }

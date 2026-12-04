@@ -225,8 +225,8 @@ void TestPlaces(const std::string& gpu) {
        {"return float4(saturate(result.x), clamp(result.yzw, 0.0f, 60000.0f));", "return float4(saturate(result), depth_out, 0.0f, 0.0f);"},
        "the occlusion's history (both passes): always numbers"},
       {"ao_apply_ps.hlsl",
-       {"#include \"nan_guard.hlsli\"", "const float3 factor3 = NgNumberOr3(ao_factor * contact_factor3, 1.0f);", "const float3 gi_factor = NgNumberOr3(factor3 + bounce, 1.0f);"},
-       {"const float3 factor3 = ao_factor * contact_factor3;", "const float3 gi_factor = factor3 + bounce;"}, "the factor the picture is multiplied by: a NaN is no change"},
+       {"#include \"nan_guard.hlsli\"", " factor3 = NgNumberOr3(ao_factor * contact_factor3, 1.0f);", " gi_factor = NgNumberOr3(factor3 + bounce, 1.0f);"},
+       {" factor3 = ao_factor * contact_factor3;", " gi_factor = factor3 + bounce;"}, "the factor the picture is multiplied by: a NaN is no change"},
       {"ao_color_ps.hlsl", {"#include \"nan_guard.hlsli\"", "colour = NgHeld3(colour, kColourMax);"}, {"colour = min(max(colour, 0.0f), kColourMax);"}, "the bounce light's colour capture of the game's scene"},
       // the lights and the bounce light added to the scene, the denoiser's guides
       {"local_light_ps.hlsl", {"#include \"nan_guard.hlsli\"", "float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));", "add[i] = NgFinite3(LpLightAt(l[i], g, world, normal, albedo, lit, mat));"}, {"float3 add = LpLightAt(l, g, world, normal, albedo, lit, mat);", "add[i] = LpLightAt(l[i], g, world, normal, albedo, lit, mat);"},
