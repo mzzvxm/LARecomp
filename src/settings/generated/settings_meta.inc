@@ -286,6 +286,7 @@
 {"mcla_gpu_car_rt_cars_model", "MCLA/GPU"},
 {"mcla_gpu_car_rt_cars_parked", "MCLA/GPU"},
 {"mcla_gpu_car_rt_parked_paint", "MCLA/GPU"},
+{"mcla_gpu_rt_scene_independent_cars", "MCLA/GPU"},
 {"mcla_gpu_car_rt_cars_radius", "MCLA/GPU"},
 {"mcla_gpu_car_rt_cars_traffic", "MCLA/GPU"},
 {"mcla_gpu_car_rt_cars_wheels", "MCLA/GPU"},

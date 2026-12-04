@@ -54,6 +54,9 @@ namespace mcla::gpu {
 
 class DrawView;
 struct XenosState;
+namespace car_mesh {
+struct PlayerVehicle;
+}
 
 namespace car_model_walk {
 
@@ -68,8 +71,8 @@ car_lamp_body::NeonBody ReadNeonBody(const larecomp::gpu::neon_light::NeonCar& c
 // ---------------------------------------------------------------------------
 // PRODUCTION (RT-MODEL-CARS phase 2): the cars of the ray traced scene from the cars' own model data
 // ---------------------------------------------------------------------------
-// The scene asks for it with its other cars (CarFrame::RequestModelCars): in every frame it collects, the FIRST vehicle draw of the frame walks the cars near the
-// player (the player's vehicle and the renderer's list of vehicles, within the class's radius): the structure of a car's walk is cached per vehicle and made
+// The scene asks for it with its other cars. Main draws walk the cars near the selection origin while guest memory can be read.
+// The structure of a car's walk is cached per vehicle and made
 // again every car_model_rt::kRewalkFrames frames or when the model set, the lods, the part variants or the draw flags change; every frame the part matrices of
 // the geometries the scene takes are read and placed (car_model_rt_rules.h: the five hypotheses, the one the calibration chose against the frame's own draws).
 // The same call hands the scene the cars to stage (WalkedCar::staging) and a MeshSource, which reads a geometry's triangles out of guest memory while the
@@ -82,17 +85,21 @@ struct Production {
   // and the racers' wheels (the wheel manager's tyre and rim, placed four times) are part of every racer's walk.
   uint32_t traffic_cars = 0;
   bool wheels = true;
+  bool independent = false;
 };
 
 // One car of a production walk.
 struct WalkedCar {
   uint32_t vehicle = 0;
+  uint32_t ambient_car = 0;  // the ambient manager's car object, distinct from its render item
   bool is_player = false;
   bool visible = false;       // the game's +116 at the walk: the main view shows it
   bool drawn = false;         // Resolve: a draw of the frame is one of its geometries
   bool traffic = false;       // a traffic or parked car: `vehicle` is its render item (the walker's key), `walk` the one drawable of its model
   bool unclaimed = false;     // parked-car ray tracing: the main view shows it and no draw is its (a parked car writes no vehicle stencil ID): walked, staged and placed like a hidden car
   bool staging = false;       // the scene is to stage this car's meshes: near, not visible, within the class's count (and a spare)
+  bool root_pose_checked = false;  // this racer's pose was checked against its own render matrix
+  car_model_rt::Pose pose_used = car_model_rt::kDefaultPose;
   double position[3] = {};    // the entity's world matrix row 3
   double distance = 0.0;      // from the player's vehicle, metres
   int32_t min_lod = 1;        // the lod floor it was walked with: 0 for a car the main view shows (to be checked against its draws), 1 for the others
@@ -124,6 +131,7 @@ class MeshSource {
 
 // What the proof and the calibration found in one Resolve (for the scene's log).
 struct ProofReport {
+  car_rt_memory::DrawOwners draw_owners = {};
   bool ran = false;               // the pairs were compared in this call
   uint32_t pairs = 0;             // matched (geometry, draw) pairs compared in the view space with the chosen pose
   double mean = 0.0, worst = 0.0; // metres, in the view space of the top level
@@ -162,7 +170,7 @@ class Walker {
   bool active() const { return active_ || production_frame_; }
   // A main-view draw that writes the vehicle stencil ID `id`, inside the draw's call.
   // `world`: the draw's own model-to-world where the caller made it (a rigid draw), for the placement check; null otherwise.
-  void OnVehicleDraw(const DrawView& view, const XenosState& state, uint32_t id, const temporal::Mat4* world = nullptr, const double* selection_eye = nullptr);
+  void OnVehicleDraw(const DrawView& view, const XenosState& state, uint32_t id, const temporal::Mat4* world = nullptr);
   // The guest present: compare and log.
   void FinishFrame();
   // The renderer shuts down.
@@ -171,14 +179,12 @@ class Walker {
   // --- production ---
   // What the scene wants for the NEXT frame (call it in every frame it is wanted, as CarFrame::RequestOtherCars): StartFrame takes it.
   void SetProduction(const Production& wanted) { production_next_ = wanted; }
-  // This frame's draws are noted and its first vehicle draw walks the cars for the scene.
+  // Production reads model data while the guest is held back in a main draw.
   bool producing() const { return production_frame_; }
-  // True once after the first vehicle draw of a producing frame walked the cars (inside that draw's call): the scene stages the cars' meshes then.
-  bool TakeFresh() {
-    const bool fresh = fresh_;
-    fresh_ = false;
-    return fresh;
-  }
+  void PrepareProduction(const car_mesh::PlayerVehicle& player, const std::vector<car_rt_memory::VehicleRead>& vehicles,
+                         const double* selection_eye, bool camera);
+  void SaveCameraProduction();
+  void RestoreCameraProduction();
   const std::vector<WalkedCar>& walked() const { return walked_cars_; }
   const MeshSource& mesh_source() const;
   // The history trigger: marks the walked cars the frame draws, calibrates the pose against the draws of the cars the camera sees (the player's included) and
@@ -234,7 +240,6 @@ class Walker {
   };
 
   void RunWalk();
-  void RunProduction(const double* selection_eye);
   // The traffic part of the production walk: appends the traffic and parked cars near the player to walked_cars_ (guest memory read in the draw's call).
   void AddTraffic(const GuestReader& mem, const Production& prod, const double origin[3], double scan, uint32_t min_indices, uint32_t per_car);
   // The calibration and the proof of the wheels' and the traffic's placements against the draws of the frame (in the frames that calibrate).
@@ -249,6 +254,7 @@ class Walker {
     car_model_walk::AmbientColour colour;  // a traffic car's raw palette colour (log only)
   };
   void NoteDraw(const DrawView& view, const XenosState& state, uint32_t id, const temporal::Mat4* world);
+  car_model_rt::UnclaimedTracker& Claims() { return production_now_.independent ? camera_claims_ : claims_; }
   void LogSamples(const CarWalk& car, const CarMatch& match, uint32_t car_index, const FrameMatch& frame);
   // The debug walk's lines about the wheels of a racer and the item and pose of a traffic car (RT-MODEL-PARTS).
   void LogParts(const CarWalk& car, const Found& found, uint32_t car_index, uint32_t found_index, const FrameMatch& frame);
@@ -259,14 +265,18 @@ class Walker {
   Production production_next_, production_now_;
   bool production_frame_ = false;
   bool production_walked_ = false;
-  bool fresh_ = false;
   std::vector<WalkedCar> walked_cars_;
   std::unordered_map<uint32_t, Cached> cache_;
   car_model_rt::PoseCalibration calibration_;
   car_model_parts::WheelCalibration wheel_calibration_;
   car_model_parts::TrafficCalibration traffic_calibration_;
   TrafficScan traffic_scan_;
+  std::vector<WalkedCar> camera_walked_cars_;
+  TrafficScan camera_traffic_scan_;
+  bool camera_walk_saved_ = false;
+  double camera_walk_microseconds_ = 0.0;
   car_model_rt::UnclaimedTracker claims_;  // parked-car ray tracing: which shown traffic cars no draw claims
+  car_model_rt::UnclaimedTracker camera_claims_;
   bool parked_on_ = true;                  // mcla_gpu_car_rt_parked_cars, latched once a frame
   uint64_t wheel_proof_log_frame_ = 0, traffic_proof_log_frame_ = 0;
   uint32_t wheel_proof_logs_ = 0, traffic_proof_logs_ = 0;

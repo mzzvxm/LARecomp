@@ -74,7 +74,7 @@ int main() {
   const as::InstanceKey city = as::KeyOf(instance, 9);
   instance.instanceID = 0;
   instance.instanceMask = 1;
-  const as::InstanceKey car = as::KeyOf(instance, 9);
+  const as::InstanceKey car = as::KeyOf(instance, 9, 800.0f);
   const std::array reference{car, city};
   auto edited = reference;
   const auto reuse = [&] { return as::CanReuse(true, true, false, false, reference, edited); };
@@ -110,6 +110,43 @@ int main() {
   check(!reuse(), "camera transform changed");
   edited[0].generation = 0;
   check(!as::CanReuse(true, true, false, false, edited, edited), "missing generation");
+  edited = reference;
+  edited[0].transform[3] = std::bit_cast<uint32_t>(10.0001f);
+  check(!reuse(), "player-camera transforms use exact matching");
+  check(as::CanReuse(true, true, false, false, reference, edited, 1), "main-camera car rounding reuses the last build");
+  edited[0].transform[3] = std::bit_cast<uint32_t>(10.001f);
+  check(!as::CanReuse(true, true, false, false, reference, edited, 1), "motion relative to the last build needs a rebuild");
+  edited = reference;
+  edited[1].transform[3] = std::bit_cast<uint32_t>(10.0001f);
+  check(!as::CanReuse(true, true, false, false, reference, edited, 1), "city transforms remain exact in a mixed top level");
+  for (const float position : {800.0f, 5000.0f, 50000.0f}) {
+    const float step = std::nextafter(position, 60000.0f) - position;
+    auto before = reference;
+    before[0].world_translation_magnitude = position;
+    auto after = before;
+    after[0].transform[3] = std::bit_cast<uint32_t>(10.0f + 2 * step);
+    check(as::CanReuse(true, true, false, false, before, after, 1) == (position < 50000.0f),
+          "two world-coordinate steps fit only within the absolute ceiling");
+    after[0].transform[3] = std::bit_cast<uint32_t>(10.0f + 3 * step);
+    check(!as::CanReuse(true, true, false, false, before, after, 1), "three world-coordinate steps rebuild");
+  }
+  edited = reference;
+  edited[0].transform[0] = std::bit_cast<uint32_t>(1.000009f);
+  const auto reuse_camera = [&] { return as::CanReuse(true, true, false, false, reference, edited, 1); };
+  check(reuse_camera(), "a small axis delta reuses the build");
+  edited[0].transform[0] = std::bit_cast<uint32_t>(1.000011f);
+  check(!reuse_camera(), "an axis delta above 1e-5 rebuilds");
+  for (const auto member : {&as::InstanceKey::id, &as::InstanceKey::mask, &as::InstanceKey::hit_group}) {
+    edited = reference;
+    ++(edited[0].*member);
+    check(!reuse_camera(), "camera tolerance never applies to ID, mask or hit group");
+  }
+  edited = reference;
+  ++edited[0].generation;
+  check(!reuse_camera(), "camera tolerance never applies to a BLAS generation");
+  edited = reference;
+  edited[0].cull_disabled = !edited[0].cull_disabled;
+  check(!reuse_camera(), "camera tolerance never applies to cull mode");
 
   std::printf("%u checks, %u failures\n", checks, failures);
   return failures != 0;

@@ -955,6 +955,58 @@ int main() {
   TestLodRule();
   TestPartRules();
   TestPlacement();
+  {
+    const tp::Mat4 body = tp::Identity();
+    tp::Mat4 render = body;
+    render.m[3][0] = 820.0;
+    crt::BoneMatrices matrices;
+    matrices.item = true;
+    matrices.a = render;
+    Check(crt::RacerRootPose(crt::ComposePoses(matrices, &render), render) == crt::Pose::kItemWorld,
+          "a world-space body root can place a racer independently of its draws");
+    matrices.a = body;
+    Check(crt::RacerRootPose(crt::ComposePoses(matrices, &render), render) == crt::Pose::kItemEntity,
+          "a local body root is composed with the render matrix");
+    matrices.a.m[3][0] = 50.0;
+    Check(!crt::RacerRootPose(crt::ComposePoses(matrices, &render), render), "a stale root does not place a racer");
+    matrices.a = render;
+    matrices.a.m[0][0] = -1.0;
+    Check(!crt::RacerRootPose(crt::ComposePoses(matrices, &render), render), "a wrong basis does not place a racer");
+    matrices.a = render;
+    matrices.a.m[3][0] += 1.5;
+    Check(crt::RacerRootPose(crt::ComposePoses(matrices, &render), render) == crt::Pose::kItemWorld,
+          "a translation delta of 1.5 m is accepted");
+    matrices.a.m[3][0] += 0.001;
+    Check(!crt::RacerRootPose(crt::ComposePoses(matrices, &render), render), "a translation delta above 1.5 m is rejected");
+    matrices.a = render;
+    matrices.a.m[0][0] = 1.25;
+    Check(crt::RacerRootPose(crt::ComposePoses(matrices, &render), render) == crt::Pose::kItemWorld,
+          "a basis delta of 0.25 is accepted");
+    matrices.a.m[0][0] = 1.251;
+    Check(!crt::RacerRootPose(crt::ComposePoses(matrices, &render), render), "a basis delta above 0.25 is rejected");
+    Check(crt::RacerPlacementReady(true, true, false, crt::Pose::kItemWorld, crt::kDefaultPose),
+          "a checked root can place a racer before any draw calibrates");
+    Check(!crt::RacerPlacementReady(true, false, true, crt::Pose::kItemWorld, crt::kDefaultPose),
+          "a newly calibrated pose cannot certify matrices made with the previous pose");
+    Check(!crt::RacerPlacementReady(true, false, false, crt::Pose::kItemWorld, crt::Pose::kItemWorld),
+          "an invalidated calibration cannot certify a racer from the previous frame");
+    Check(!crt::RacerPlacementReady(false, true, false, crt::Pose::kItemWorld, crt::kDefaultPose),
+          "the previous path still needs its draw calibration when comparison is enabled");
+  }
+  {
+    const std::vector<std::array<double, 3>> at{{0, 0, 0}, {0.5, 0, 0}, {1, 0, 0}};
+    ci::OtherCar kept;
+    kept.stencil_id = 7;
+    kept.Add(Translation(0.5, 0, 0), 0.5);
+    Check(crt::DrawnCarClaims({}, {}, {kept}, at, 0) == std::vector<uint32_t>({0, 7, 0}),
+          "one draw-path car claims one model, excluding the player and the nearby twin");
+    crt::Assignment assigned;
+    assigned.draws.push_back({2, 0});
+    cw::DrawKey draw;
+    draw.id = 7;
+    Check(crt::DrawnCarClaims(assigned, {draw}, {kept}, at, 0) == std::vector<uint32_t>({0, 0, 7}),
+          "the geometry's owner takes precedence over the nearest position");
+  }
   TestViewError();
   TestCalibration();
   TestMesh();
