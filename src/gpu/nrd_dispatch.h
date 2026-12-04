@@ -1,5 +1,7 @@
 #pragma once
 
+#include "denoiser_history.h"
+
 #include <NRD.h>
 #include <plume_render_interface.h>
 
@@ -10,6 +12,10 @@
 #include <vector>
 
 namespace mcla::gpu {
+
+// A skipped decision has no accumulation mode and should not be recorded.
+[[nodiscard]] std::optional<nrd::AccumulationMode> NrdAccumulationModeFor(
+    nrd::Denoiser denoiser, denoiser_history::Mode mode);
 
 struct NrdApi {
   decltype(&nrd::GetLibraryDesc) get_library_desc = nullptr;

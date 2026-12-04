@@ -96,6 +96,25 @@ std::nullptr_t Fail(std::ostream* log, const char* message) {
 
 }  // namespace
 
+std::optional<nrd::AccumulationMode> NrdAccumulationModeFor(nrd::Denoiser denoiser, denoiser_history::Mode mode) {
+  using denoiser_history::Mode;
+  using nrd::AccumulationMode;
+  using nrd::Denoiser;
+  switch (mode) {
+    case Mode::kSkip: return std::nullopt;
+    case Mode::kContinue: return AccumulationMode::CONTINUE;
+    case Mode::kClearAndRestart: return AccumulationMode::CLEAR_AND_RESTART;
+    case Mode::kRestart:
+      // REBLUR 4.18.1 needs a clear because diffuse still blends old history on RESTART
+      // (Source/Reblur.cpp:374-375, Shaders/REBLUR_Common.hlsli:16, Shaders/REBLUR_TemporalAccumulation.cs.hlsl:310-311,903,949).
+      if (denoiser >= Denoiser::REBLUR_DIFFUSE && denoiser <= Denoiser::REBLUR_DIFFUSE_DIRECTIONAL_OCCLUSION) {
+        return AccumulationMode::CLEAR_AND_RESTART;
+      }
+      return AccumulationMode::RESTART;
+  }
+  return std::nullopt;
+}
+
 struct NrdDispatch::ExternalPlanes {
   std::span<const ExternalResource> resources;
   NrdPlane output;
