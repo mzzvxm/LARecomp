@@ -4919,6 +4919,15 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_xess_mode": {
+  "type": "std::string",
+  "default": "\"native_aa\"",
+  "category": "MCLA/GPU",
+  "help": "\"Intel XeSS quality mode. Saves native_aa, \"\n    \"ultra_quality_plus, ultra_quality, quality, balanced, performance or ultra_performance. \"\n    \"Applies only while XeSS runs.\"",
+  "traits": [],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_fsr31_mode": {
   "type": "std::string",
   "default": "\"native_aa\"",

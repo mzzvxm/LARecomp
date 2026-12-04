@@ -19,8 +19,12 @@
 //   mcla_gpu_fsr4_mode           the same                    "FSR 4 Mode"
 //   mcla_gpu_dlss_mode           dlaa | quality | balanced | performance | ultra_performance
 //                                                            "DLSS Mode": 100%, 67%, 58%, 50%, 33%
-//   mcla_gpu_upscaler_sharpness  0 .. 1                      FSR's sharpening (RCAS); 0 is none
-//                                                            (DLSS has none)
+//   mcla_gpu_xess_mode           native_aa | ultra_quality_plus | ultra_quality | quality |
+//                               balanced | performance | ultra_performance
+//                                                            Saved for a XeSS backend. The
+//                                                            reader accepts xess in mcla_gpu_upscaler.
+//   mcla_gpu_upscaler_sharpness  0 .. 1                      "Sharpness" for FSR's RCAS pass
+//                                                            (0 disables sharpening)
 // A choice this PC cannot run is treated as Off and kept as it was saved (the menu does not list it);
 // DLSS in a Vulkan game started without it is not turned off: the running path stays until a start.
 //
@@ -63,11 +67,11 @@ namespace mcla::gpu {
 class Device;
 class FrameRing;
 
-const char* UpscalerCvarValue(Upscaler upscaler);  // off, fsr31, fsr4, dlss
+const char* UpscalerCvarValue(Upscaler upscaler);
 // False (and kOff in `*out`) for anything else.
 bool ParseUpscaler(std::string_view text, Upscaler* out);
 bool ParseUpscaleMode(std::string_view text, UpscaleMode* out);
-// Whether `mode` can run with `upscaler` (FSR 3.1, FSR 4 and DLSS: all five).
+// Whether the provider offers this quality mode.
 bool ModeRuns(Upscaler upscaler, UpscaleMode mode);
 
 // What the settings say now (cvars read; a mode that cannot run is Native AA).
@@ -206,16 +210,16 @@ bool UpscalerDebugView(Upscaler upscaler);
 // Performance at 1280x720 (it needs 427x240) or at 2560x1440 (853x480, the grid gives 832x468).
 // FidelityFX takes any size.
 enum class ModeVerdict : uint8_t { kUnknown, kRuns, kRefused };
-// What the caller would draw for each mode, and the output it is made for (host pixels).
+// What the caller would draw for each DLSS mode and its output (host pixels).
 struct ModeSizes {
   uint32_t output[2] = {};
-  uint32_t render[size_t(UpscaleMode::kCount)][2] = {};
+  uint32_t render[kDlssModeCount][2] = {};
   bool operator==(const ModeSizes& o) const {
     for (size_t axis = 0; axis < 2; ++axis) {
       if (output[axis] != o.output[axis]) {
         return false;
       }
-      for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+      for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
         if (render[mode][axis] != o.render[mode][axis]) {
           return false;
         }
@@ -225,8 +229,8 @@ struct ModeSizes {
   }
 };
 struct ModeVerdicts {
-  ModeVerdict verdict[size_t(UpscaleMode::kCount)] = {};
-  std::string why[size_t(UpscaleMode::kCount)];  // kRefused: what the runtime takes instead
+  ModeVerdict verdict[kDlssModeCount] = {};
+  std::string why[kDlssModeCount];  // kRefused: what the runtime takes instead
 };
 
 class TemporalBackend {

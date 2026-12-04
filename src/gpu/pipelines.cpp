@@ -50,6 +50,7 @@
 #include "side_views.h"
 #include "stencil_ref.h"
 #include "temporal_backend.h"
+#include "upscale_modes.h"
 #include "vertex_input_locations.h"
 
 #if defined(_WIN32)
@@ -385,7 +386,7 @@ void Pipelines::Initialize(Device& device, const GuestLayout& layout, ShaderStor
 
 // The sample counts a start draws the images of the screen the game multisamples with, other than
 // what the records were made at: the MSAA setting's level (within what the device can do, as the
-// start's EdramTargets::Initialize finds it) and 1 when an upscaler is the saved choice (the start
+// start's EdramTargets::Initialize finds it) and 1 when the saved upscaler has a startup path (the start
 // gives up MSAA for one that runs, EdramTargets::DecideScene; whether this PC can run it is the
 // game's probe's to say, so both are made). Records of other levels need no copy: the game
 // remakes them when the player changes the level (PrebuildForLevel).
@@ -394,7 +395,7 @@ std::vector<uint32_t> Pipelines::StartSampleCounts(Device& device) {
   const EdramTargets::MsaaSetting setting = EdramTargets::ReadMsaaSetting();
   const uint32_t supported = EdramTargets::SupportedScreenSamples(device.device());
   counts.push_back(EdramTargets::LevelWithin(supported, setting.level));
-  if (ReadUpscalerSettings().upscaler != Upscaler::kOff && counts.front() != 1) {
+  if (upscale_modes::HasStartupPath(ReadUpscalerSettings().upscaler) && counts.front() != 1) {
     counts.push_back(1);
   }
   return counts;

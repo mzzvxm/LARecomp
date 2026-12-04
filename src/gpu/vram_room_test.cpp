@@ -146,33 +146,38 @@ void TestBook() {
 // ---- the upscaler that fits --------------------------------------------------------------------------
 
 void TestFit() {
-  const auto all_run = [](uint8_t) { return true; };
-  const auto none_refused = [](uint8_t) { return false; };
-  CheckNum(FitKind(kKindOff, none_refused, all_run), kKindOff, "off stays off");
-  CheckNum(FitKind(kKindFsr31, none_refused, all_run), kKindFsr31, "FSR 3.1 that fits");
-  CheckNum(FitKind(kKindFsr4, none_refused, all_run), kKindFsr4, "FSR 4 that fits");
-  CheckNum(FitKind(kKindDlss, none_refused, all_run), kKindDlss, "DLSS that fits");
+  using mcla::gpu::Upscaler;
+  using enum Upscaler;
+  const auto all_run = [](Upscaler) { return true; };
+  const auto none_refused = [](Upscaler) { return false; };
+  Check(FitKind(kOff, none_refused, all_run) == kOff, "off stays off");
+  Check(FitKind(kFsr31, none_refused, all_run) == kFsr31, "FSR 3.1 that fits");
+  Check(FitKind(kFsr4, none_refused, all_run) == kFsr4, "FSR 4 that fits");
+  Check(FitKind(kDlss, none_refused, all_run) == kDlss, "DLSS that fits");
   // FSR 4 refused: FSR 3.1 when it runs and is not refused.
-  const auto fsr4_refused = [](uint8_t k) { return k == kKindFsr4; };
-  CheckNum(FitKind(kKindFsr4, fsr4_refused, all_run), kKindFsr31, "FSR 4 refused: FSR 3.1");
+  const auto fsr4_refused = [](Upscaler k) { return k == kFsr4; };
+  Check(FitKind(kFsr4, fsr4_refused, all_run) == kFsr31, "FSR 4 refused: FSR 3.1");
   // Both refused: none.
-  const auto both_refused = [](uint8_t k) { return k == kKindFsr4 || k == kKindFsr31; };
-  CheckNum(FitKind(kKindFsr4, both_refused, all_run), kKindOff, "FSR 4 and FSR 3.1 refused: none");
-  CheckNum(FitKind(kKindFsr31, both_refused, all_run), kKindOff, "FSR 3.1 refused: none");
+  const auto both_refused = [](Upscaler k) { return k == kFsr4 || k == kFsr31; };
+  Check(FitKind(kFsr4, both_refused, all_run) == kOff, "FSR 4 and FSR 3.1 refused: none");
+  Check(FitKind(kFsr31, both_refused, all_run) == kOff, "FSR 3.1 refused: none");
   // FSR 4 refused and FSR 3.1 cannot run on this PC: none.
-  const auto no_fsr31 = [](uint8_t k) { return k != kKindFsr31; };
-  CheckNum(FitKind(kKindFsr4, fsr4_refused, no_fsr31), kKindOff, "FSR 3.1 cannot run: none");
+  const auto no_fsr31 = [](Upscaler k) { return k != kFsr31; };
+  Check(FitKind(kFsr4, fsr4_refused, no_fsr31) == kOff, "FSR 3.1 cannot run: none");
   // FSR 4 cannot run at all (not offered) and is not refused: the caller never asks for it, but the
   // chain still ends sensibly.
-  const auto no_fsr4 = [](uint8_t k) { return k != kKindFsr4; };
-  CheckNum(FitKind(kKindFsr4, none_refused, no_fsr4), kKindFsr31, "FSR 4 cannot run: FSR 3.1");
+  const auto no_fsr4 = [](Upscaler k) { return k != kFsr4; };
+  Check(FitKind(kFsr4, none_refused, no_fsr4) == kFsr31, "FSR 4 cannot run: FSR 3.1");
   // DLSS is never lowered to an FSR: a refusal of it (never made) would end at none.
-  const auto dlss_refused = [](uint8_t k) { return k == kKindDlss; };
-  CheckNum(FitKind(kKindDlss, dlss_refused, all_run), kKindOff, "DLSS refused: none");
-  CheckNum(LowerKind(kKindFsr4), kKindFsr31, "lower of FSR 4");
-  CheckNum(LowerKind(kKindFsr31), kKindOff, "lower of FSR 3.1");
-  CheckNum(LowerKind(kKindOff), kKindOff, "lower of none");
-  CheckNum(LowerKind(kKindDlss), kKindOff, "lower of DLSS");
+  const auto dlss_refused = [](Upscaler k) { return k == kDlss; };
+  Check(FitKind(kDlss, dlss_refused, all_run) == kOff, "DLSS refused: none");
+  Check(LowerKind(kFsr4) == kFsr31, "lower of FSR 4");
+  Check(LowerKind(kFsr31) == kOff, "lower of FSR 3.1");
+  Check(LowerKind(kOff) == kOff, "lower of none");
+  Check(LowerKind(kDlss) == kOff, "lower of DLSS");
+  Check(FitKind(kXeSS, none_refused, all_run) == kXeSS, "XeSS that fits");
+  const auto xess_refused = [](Upscaler k) { return k == kXeSS; };
+  Check(FitKind(kXeSS, xess_refused, all_run) == kOff, "XeSS refused: none");
 }
 
 }  // namespace
