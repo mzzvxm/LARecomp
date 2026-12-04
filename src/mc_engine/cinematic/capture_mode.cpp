@@ -133,6 +133,7 @@ extern char** environ;
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/denoiser_take.h"
+#include "gpu/denoiser_replay.h"
 #include "gpu/gpu.h"
 #include "gpu/sync_builds.h"
 #include "settings_ui/sha256.h"
@@ -163,6 +164,8 @@ VisualCaptureOptions g_visual_config;
 std::atomic<bool> g_denoiser_capture{false};
 std::mutex g_denoiser_capture_mutex;
 std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> g_denoiser_spec;
+std::atomic<bool> g_denoiser_replay_active{false};
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> g_denoiser_replay;
 #endif
 std::atomic<uint64_t> g_take_first{0};      // the take's first update
 std::atomic<uint64_t> g_take_ticks{0};      // the take's step in the game's ticks
@@ -1084,6 +1087,47 @@ void CopySceneFile(Take& t) {
 }
 
 #if defined(LARECOMP_HAS_GPU)
+void StartDenoiserReplay(const Take& t) {
+    namespace dr = mcla::gpu::denoiser_replay;
+    const auto source = Path(larecomp::settings::mcla_denoiser_replay_take.Get());
+    const auto output = Path(larecomp::settings::mcla_denoiser_replay_output.Get());
+    if (source.empty() && output.empty()) return;
+    const std::string route = larecomp::settings::mcla_denoiser_replay_route.Get();
+    if (!t.scene_running || !t.ticks || output.empty() || output.filename().empty() ||
+        (route != "owned" && route != "raw") || (source.empty() && route == "raw")) {
+        LARECOMP_APP_ERROR("[denoiser replay] a fixed-step scene, new output directory and a valid route are required");
+        return;
+    }
+    std::ifstream scene(Path(t.layout.scene_copy), std::ios::binary);
+    if (!scene) {
+        LARECOMP_APP_ERROR("[denoiser replay] could not open the take's scene snapshot");
+        return;
+    }
+    const std::string bytes((std::istreambuf_iterator<char>(scene)), std::istreambuf_iterator<char>());
+    auto spec = std::make_shared<dr::ReplaySpec>();
+    spec->source = source;
+    spec->output = output;
+    spec->route = route == "raw" ? dr::Route::kRaw : dr::Route::kOwned;
+    spec->scene.scene_sha256 = larecomp::settings_ui::Sha256(bytes);
+    spec->scene.scene_name = t.scene_name;
+    spec->scene.game_commit = GetExeInfo().commit;
+    spec->scene.first_update = t.first_update;
+    spec->scene.step_ticks = t.ticks;
+    spec->scene.ticks_per_second = uint64_t(std::llround(1.0 / core::kGameTickSeconds));
+    spec->scene.scene_start = t.scene_clock.t0;
+    spec->scene.frame_count = uint32_t(larecomp::settings::mcla_capture_denoiser_frames.Get());
+    spec->scene.directory = Path(larecomp::settings::mcla_capture_denoiser_dir.Get());
+    std::lock_guard lock(g_denoiser_capture_mutex);
+    g_denoiser_replay = std::move(spec);
+    g_denoiser_replay_active.store(true, std::memory_order_release);
+}
+
+void EndDenoiserReplay() {
+    if (!g_denoiser_replay_active.exchange(false, std::memory_order_acq_rel)) return;
+    std::lock_guard lock(g_denoiser_capture_mutex);
+    g_denoiser_replay.reset();
+}
+
 void StartDenoiserInputCapture(const Take& t) {
     const auto directory = Path(larecomp::settings::mcla_capture_denoiser_dir.Get());
     if (directory.empty()) return;
@@ -1320,6 +1364,7 @@ void BeginTake(uint64_t u0, double fps) {
     g_state_log_on.store(g_state_file || g_cars_file, std::memory_order_release);
 #if defined(LARECOMP_HAS_GPU)
     StartDenoiserInputCapture(t);
+    StartDenoiserReplay(t);
 #endif
     g_take_active.store(true, std::memory_order_release);
     if (t.visual.mask) {
@@ -1357,6 +1402,7 @@ void EndTake(uint64_t u_end) {
     g_state_log_on.store(false, std::memory_order_release);
 #if defined(LARECOMP_HAS_GPU)
     EndDenoiserInputCapture();
+    EndDenoiserReplay();
     ::mcla::gpu::sync_builds::SetCaptureActive(false);  // the renderer may leave a draw out for a pending pipeline again (gpu/sync_builds.h)
 #endif
     capture_audio::End(o.handed);  // the WAV is finished and the real output has its mixer back before the sink's flush
@@ -1926,6 +1972,16 @@ std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> DenoiserInputCaptur
     return {};
 }
 
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> DenoiserReplaySpec() {
+#if defined(LARECOMP_HAS_GPU)
+    if (g_denoiser_replay_active.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_denoiser_capture_mutex);
+        return g_denoiser_replay;
+    }
+#endif
+    return {};
+}
+
 bool CaptureVisualDrainRequested() { return g_visual_drain.load(std::memory_order_acquire); }
 void CaptureVisualFail(const char* reason) { if (reason) TakeFail(reason); }
 
@@ -2172,6 +2228,7 @@ uint32_t CaptureVisualMask() { return 0; }
 VisualCaptureOptions CaptureVisualConfig() { return {}; }
 bool DenoiserInputCaptureActive() { return false; }
 std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> DenoiserInputCaptureSpec() { return {}; }
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> DenoiserReplaySpec() { return {}; }
 bool CaptureVisualDrainRequested() { return false; }
 void CaptureVisualFail(const char*) {}
 MemoryGrant CaptureMemoryPlan(uint32_t, uint32_t, uint32_t, uint32_t, bool, uint64_t, uint64_t) { return MemoryGrant{}; }
