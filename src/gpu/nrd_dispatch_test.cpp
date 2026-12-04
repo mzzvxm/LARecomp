@@ -1,4 +1,5 @@
 #include "nrd_dispatch.h"
+#include "denoiser_history.h"
 
 #include <plume_render_interface_builders.h>
 #include <plume_vulkan.h>
@@ -1256,34 +1257,58 @@ struct ReplayFrame {
 };
 static_assert(sizeof(ReplayFrame) == 70 * sizeof(float));
 
-bool ReadReplayPlanes(std::istream& input, const FilterImages& slot, std::vector<Pixel>* raw) {
+bool ReadReplayPlanes(std::istream& input, const FilterImages& slot, uint16_t width, uint16_t height,
+                      std::vector<Pixel>* raw, std::vector<float>* depth = nullptr) {
   auto* bytes = static_cast<char*>(slot.upload->map());
   if (!bytes) return false;
-  if (raw) raw->resize(size_t(slot.width) * slot.height);
+  if (raw) raw->resize(size_t(width) * height);
+  if (depth) depth->resize(size_t(width) * height);
   for (size_t plane = 0; plane < slot.offsets.size() && input; ++plane) {
-    const size_t row_bytes = size_t(slot.width) * RenderFormatSize(slot.formats[plane]);
-    for (size_t y = 0; y < slot.height; ++y) {
+    const size_t row_bytes = size_t(width) * RenderFormatSize(slot.formats[plane]);
+    for (size_t y = 0; y < height; ++y) {
       auto* row = bytes + slot.offsets[plane] + y * slot.pitches[plane];
       if (!input.read(row, std::streamsize(row_bytes))) break;
-      if (raw && plane == FilterImages::Raw) std::memcpy(raw->data() + y * slot.width, row, row_bytes);
+      if (slot.width != width) std::memset(row + row_bytes, 0, slot.pitches[plane] - row_bytes);
+      if (raw && plane == FilterImages::Raw) std::memcpy(raw->data() + y * width, row, row_bytes);
+      if (depth && plane == FilterImages::Depth) std::memcpy(depth->data() + y * width, row, row_bytes);
     }
   }
   slot.upload->unmap();
   return bool(input);
 }
 
-bool RunReplay(RenderDevice& device, RenderShaderFormat format, const char* path) {
+bool ReadReplayHeader(std::istream& input, std::array<uint32_t, 4>& header) {
   static_assert(std::endian::native == std::endian::little);
-  std::ifstream input(path, std::ios::binary);
   std::array<char, 8> magic{};
-  std::array<uint32_t, 4> header{};
   input.read(magic.data(), magic.size());
   input.read(reinterpret_cast<char*>(header.data()), sizeof(header));
   const auto [width, height, frames, stationary] = header;
   if (!input || std::string_view(magic.data(), magic.size()) != "BRGUIDE1" ||
       width < 16 || height < 16 || width > 4096 || height > 4096 || frames < 16 || frames > 63 || stationary > 1) {
-    return Fail("read bounce guide replay header");
+    return false;
   }
+  return true;
+}
+
+nrd::CommonSettings ReplayCommon(const ReplayFrame& frame, uint16_t width, uint16_t height) {
+  auto common = CommonSettings(width, height);
+  std::ranges::copy(frame.view, common.worldToViewMatrix);
+  std::ranges::copy(frame.old_view, common.worldToViewMatrixPrev);
+  std::ranges::copy(frame.projection, common.viewToClipMatrix);
+  std::ranges::copy(frame.old_projection, common.viewToClipMatrixPrev);
+  std::ranges::copy(frame.jitter, common.cameraJitter);
+  std::ranges::copy(frame.old_jitter, common.cameraJitterPrev);
+  common.motionVectorScale[2] = 1.0f;
+  common.denoisingRange = frame.range;
+  common.timeDeltaBetweenFrames = frame.milliseconds;
+  return common;
+}
+
+bool RunReplay(RenderDevice& device, RenderShaderFormat format, const char* path) {
+  std::ifstream input(path, std::ios::binary);
+  std::array<uint32_t, 4> header{};
+  if (!ReadReplayHeader(input, header)) return Fail("read bounce guide replay header");
+  const auto [width, height, frames, stationary] = header;
 
   auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
   if (!queue) return Fail("create replay queue");
@@ -1325,20 +1350,11 @@ bool RunReplay(RenderDevice& device, RenderShaderFormat format, const char* path
     const bool late = index + 1 == frames;
     ReplayFrame frame{};
     input.read(reinterpret_cast<char*>(&frame), sizeof(frame));
-    if (!input || !ReadReplayPlanes(input, *slot.images, late ? &raw : nullptr) ||
+    if (!input || !ReadReplayPlanes(input, *slot.images, width, height, late ? &raw : nullptr) ||
         !input.read(reinterpret_cast<char*>(probes.data()), std::streamsize(probes.size()))) {
       return Fail("read bounce guide replay frame");
     }
-    auto common = CommonSettings(uint16_t(width), uint16_t(height));
-    std::ranges::copy(frame.view, common.worldToViewMatrix);
-    std::ranges::copy(frame.old_view, common.worldToViewMatrixPrev);
-    std::ranges::copy(frame.projection, common.viewToClipMatrix);
-    std::ranges::copy(frame.old_projection, common.viewToClipMatrixPrev);
-    std::ranges::copy(frame.jitter, common.cameraJitter);
-    std::ranges::copy(frame.old_jitter, common.cameraJitterPrev);
-    common.motionVectorScale[2] = 1.0f;
-    common.denoisingRange = frame.range;
-    common.timeDeltaBetweenFrames = frame.milliseconds;
+    auto common = ReplayCommon(frame, width, height);
     if (!index) {
       // REBLUR caps the stored history at zero on the reset dispatch. Seed
       // the resources with the first image before counting the captured sequence.
@@ -1390,9 +1406,310 @@ bool RunReplay(RenderDevice& device, RenderShaderFormat format, const char* path
   return (passed && (stationary || (new_total >= 16 && new_zero * 2 > new_total))) || Fail("bounce guide replay history");
 }
 
-bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr) {
+namespace history = mcla::gpu::denoiser_history;
+
+bool RecordHistory(FilterSlot& slot, NrdDispatch& dispatch, const nrd::CommonSettings& common) {
+  slot.index = common.frameIndex;
+  slot.list->begin();
+  slot.images->Upload(*slot.list);
+  const auto planes = slot.images->Planes();
+  slot.recorded = dispatch.RecordDiffuse(*slot.list, common, planes, {slot.images, true});
+  if (slot.recorded && slot.recorded->output().texture == planes.output.texture) return true;
+  slot.list->end();
+  return Fail("record history replay");
+}
+
+void ExecuteHistory(FilterSlot& slot, const Consumer& consumer, const nrd::CommonSettings& common, uint32_t output_x) {
+  if (output_x) {
+    // The local library uses zero-based images. Move the result within the
+    // caller's destination so the origin change still exercises a real copy.
+    auto& list = *slot.list;
+    auto* source = slot.recorded->output().texture;
+    auto* destination = slot.images->images[FilterImages::Consumed].texture.get();
+    const RenderTextureBarrier barriers[] = {
+        {source, RenderTextureLayout::COPY_SOURCE}, {destination, RenderTextureLayout::COPY_DEST}};
+    list.barriers(RenderBarrierStage::COPY, barriers, 2);
+    const RenderBox rect(0, 0, common.rectSize[0], common.rectSize[1]);
+    list.copyTextureRegion(RenderTextureCopyLocation::Subresource(destination),
+                           RenderTextureCopyLocation::Subresource(source), output_x, 0, 0, &rect);
+    slot.images->CopyBack(list, FilterImages::Consumed, *slot.images->readback);
+  } else {
+    slot.images->Consume(*slot.list, consumer, slot.recorded->output());
+  }
+  slot.list->end();
+  slot.queue.executeCommandLists(slot.list.get(), slot.fence.get());
+  slot.recorded->MarkSubmitted();
+  slot.pending = true;
+}
+
+bool FreshHistoryFrame(RenderDevice& device, RenderCommandQueue& queue, const Consumer& consumer,
+                       RenderShaderFormat format, const nrd::ReblurSettings& settings,
+                       nrd::CommonSettings common, std::istream& input, std::streampos planes,
+                       uint32_t output_x, std::vector<Pixel>& pixels) {
+  const auto probe = AllocationProbe(format);
+  const auto [w, h] = common.resourceSize;
+  auto dispatch = NrdDispatch::CreateDiffuse(device, format, kNrd, {}, w, h, settings, probe);
+  FilterSlot slot(queue);
+  if (!dispatch || !slot.Init(device, consumer, probe, w, h)) return Fail("fresh history control resources");
+  const auto next_frame = input.tellg();
+  input.seekg(planes);
+  if (!ReadReplayPlanes(input, *slot.images, common.rectSize[0], common.rectSize[1], nullptr)) return false;
+  input.seekg(next_frame);
+  common.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+  if (!input || !RecordHistory(slot, *dispatch, common)) return false;
+  ExecuteHistory(slot, consumer, common, output_x);
+  return slot.Complete(pixels, "fresh history control");
+}
+
+size_t ReplayOutputIndex(size_t i, const nrd::CommonSettings& common, uint32_t output_x) {
+  const size_t width = common.rectSize[0];
+  return i / width * common.resourceSize[0] + i % width + output_x;
+}
+
+bool CheckReplayHistory(std::string_view label, const nrd::CommonSettings& common,
+                        const std::vector<Pixel>& pixels, const std::vector<float>& depth,
+                        const std::vector<uint8_t>& probes, uint32_t output_x, bool reset) {
+  size_t receivers = 0, agreed = 0;
+  float max_age = 0.0f;
+  for (size_t i = 0; i < depth.size(); ++i) {
+    if (!(depth[i] > 0 && depth[i] < common.denoisingRange) || (!reset && !(probes[i] & 1))) continue;
+    const auto age = pixels[ReplayOutputIndex(i, common, output_x)][3];
+    if (!std::isfinite(age)) return Fail("finite history age");
+    ++receivers;
+    agreed += reset ? std::abs(age) <= 0.1f : age >= 2.9f;
+    max_age = std::max(max_age, age);
+  }
+  std::cout << label << " " << (reset ? "zero age=" : "age >= 2.9=") << agreed << '/' << receivers
+            << " maximum=" << max_age << '\n';
+  return (receivers >= 32 && (reset ? agreed == receivers : agreed * 2 > receivers)) ||
+      Fail("replay history ages");
+}
+
+bool CompareFreshHistory(const nrd::CommonSettings& common, const std::vector<Pixel>& pixels,
+                         const std::vector<Pixel>& fresh, const std::vector<float>& depth, uint32_t output_x) {
+  Pixel max_error{};
+  size_t receivers = 0, different_rgb = 0, different_age = 0;
+  for (size_t i = 0; i < depth.size(); ++i) {
+    if (!(depth[i] > 0 && depth[i] < common.denoisingRange)) continue;
+    ++receivers;
+    const auto index = ReplayOutputIndex(i, common, output_x);
+    Pixel error{};
+    for (size_t channel = 0; channel < 4; ++channel) {
+      error[channel] = std::abs(pixels[index][channel] - fresh[index][channel]);
+      if (!std::isfinite(error[channel])) return Fail("finite fresh history difference");
+      max_error[channel] = std::max(max_error[channel], error[channel]);
+    }
+    different_rgb += std::max({error[0], error[1], error[2]}) > 1e-6f;
+    different_age += error[3] > 1e-6f;
+  }
+  std::cout << "frame=" << common.frameIndex << " fresh control receivers=" << receivers
+            << " different RGB=" << different_rgb << " max RGB error=" << std::max({max_error[0], max_error[1], max_error[2]})
+            << " different age=" << different_age << " max age error=" << max_error[3] << '\n';
+  return (receivers >= 32 && !different_rgb && !different_age) || Fail("history restart differs from fresh control");
+}
+
+bool WriteHistoryCrop(std::string_view label, const nrd::CommonSettings& common,
+                      const std::vector<Pixel>& pixels, const std::vector<float>& depth, uint32_t output_x) {
+  const uint16_t width = common.rectSize[0] / 2, height = common.rectSize[1] / 2;
+  const uint16_t left = common.rectSize[0] / 8, top = common.rectSize[1] / 6;
+  std::vector<Pixel> crop(size_t(width) * height);
+  for (uint16_t y = 0; y < height; ++y) {
+    for (uint16_t x = 0; x < width; ++x) {
+      const size_t i = size_t(top + y) * common.rectSize[0] + left + x;
+      if (!(depth[i] > 0 && depth[i] < common.denoisingRange)) continue;
+      auto color = LinearSignal(pixels[ReplayOutputIndex(i, common, output_x)]);
+      for (size_t channel = 0; channel < 3; ++channel) color[channel] = std::pow(color[channel], 1.0f / 2.2f);
+      crop[size_t(y) * width + x] = color;
+    }
+  }
+  return WriteImage("bounce-history-" + std::string(label) + ".ppm", crop.data(), width, height);
+}
+
+bool RunHistory(RenderDevice& device, RenderShaderFormat format, const char* path) {
+  using history::Cause;
+  using history::Mode;
+  struct Step {
+    std::string_view label;
+    Mode mode;
+    Cause primary;
+    int prior;
+    uint32_t generation;
+  };
+  constexpr Step steps[] = {
+      {"first", Mode::kClearAndRestart, Cause::kFirstUse, -1, 1},
+      {"pan", Mode::kContinue, Cause::kNone, 0, 1},
+      {"pan", Mode::kContinue, Cause::kNone, 1, 1},
+      {"pan", Mode::kContinue, Cause::kNone, 2, 1},
+      {"pan", Mode::kContinue, Cause::kNone, 3, 1},
+      {"cut", Mode::kRestart, Cause::kRequestedCut, 4, 1},
+      {"after-cut", Mode::kContinue, Cause::kNone, 5, 1},
+      {"teleport", Mode::kRestart, Cause::kTeleport, 6, 1},
+      {"after-teleport", Mode::kContinue, Cause::kNone, 7, 1},
+      {"guide-gap", Mode::kSkip, Cause::kMissingGuides, 8, 1},
+      {"resumed", Mode::kRestart, Cause::kMissingGuides, 8, 1},
+      {"drop", Mode::kContinue, Cause::kNone, 10, 1},
+      {"replacement", Mode::kClearAndRestart, Cause::kDiscarded, 10, 2},
+      {"origin", Mode::kClearAndRestart, Cause::kOrigin, 12, 2},
+      {"batch", Mode::kContinue, Cause::kNone, 13, 2},
+      {"resize", Mode::kClearAndRestart, Cause::kGrid, 14, 3},
+  };
+  std::ifstream input(path, std::ios::binary);
+  std::array<uint32_t, 4> header{};
+  if (!ReadReplayHeader(input, header) || header[2] != std::size(steps) || header[3]) {
+    return Fail("history needs a 16-frame moving bounce guide stream");
+  }
+  const uint16_t width = uint16_t(header[0]), height = uint16_t(header[1]);
+  constexpr uint16_t origin = 8;
+  const size_t count = size_t(width) * height;
+  auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
+  Consumer consumer;
+  if (!queue || !consumer.Init(device, format)) return Fail("history replay queue and consumer");
+  const auto probe = AllocationProbe(format);
+  nrd::ReblurSettings settings;
+  settings.maxAccumulatedFrameNum = std::size(steps);
+  settings.returnHistoryLengthInsteadOfOcclusion = true;
+  history::Stream stream({1, 0});
+  std::unique_ptr<NrdDispatch> dispatch;
+  std::unique_ptr<FilterSlot> slot, retiring;
+  std::weak_ptr<const void> instance, retiring_instance;
+  SubmissionGate gate;  // Signal it before either slot can wait during destruction.
+  uint32_t generation = 0;
+  std::vector<Pixel> pixels, fresh;
+  std::vector<float> depth;
+  std::vector<uint8_t> probes(count);
+  std::array<float, 16> initial_view{};
+  bool matched = true;
+
+  for (uint32_t i = 0; i < std::size(steps); ++i) {
+    const auto& step = steps[i];
+    const bool drop = step.label == "drop";
+    const bool batch = step.label == "batch";
+    history::FrameFacts facts;
+    facts.id = i;
+    facts.config.resource_size = {uint32_t(width + (step.label == "resize" ? 2 * origin : origin)), height};
+    facts.config.rect_size = {width, height};
+    facts.config.output_origin[0] = i >= 13 ? origin : 0;
+    if (step.label == "cut") facts.invalidations = Cause::kRequestedCut;
+    if (step.label == "teleport") facts.invalidations = Cause::kTeleport;
+    if (step.label == "guide-gap") facts.availability = history::Availability::kMissingGuides;
+
+    const auto decision = stream.Prepare(facts);
+    const auto expected_prior = step.prior < 0 ? std::nullopt : std::optional(uint64_t(step.prior));
+    std::cout << "history frame=" << i << " event=" << step.label << " expected=" << Name(step.primary)
+              << '/' << Name(step.mode) << " actual=" << Name(decision.primary) << '/' << Name(decision.mode)
+              << " causes=" << Describe(decision.causes) << " prior=" << step.prior << '/'
+              << (decision.last_submitted ? std::to_string(*decision.last_submitted) : "none")
+              << " generation=" << generation + decision.new_instance << '/' << step.generation
+              << " awaiting-acknowledgement=" << decision.awaiting_acknowledgement << '\n';
+    if (decision.mode != step.mode || decision.primary != step.primary || decision.last_submitted != expected_prior ||
+        generation + decision.new_instance != step.generation) return Fail("history policy does not match replay schedule");
+
+    const auto accumulation = mcla::gpu::NrdAccumulationModeFor(nrd::Denoiser::REBLUR_DIFFUSE, decision.mode);
+    if (decision.mode == Mode::kSkip) {
+      constexpr size_t bytes_per_pixel = 2 * sizeof(Pixel) + sizeof(uint32_t) + sizeof(float) + sizeof(uint8_t);
+      input.seekg(std::streamoff(sizeof(ReplayFrame) + count * bytes_per_pixel), std::ios::cur);
+      if (accumulation || !input || stream.last_submitted() != expected_prior) return Fail("skip changed accepted history");
+      std::cout << "history frame=" << i << " recorded=0 submitted=0 published=0\n";
+      continue;
+    }
+    const auto expected_accumulation = step.mode == Mode::kContinue ? nrd::AccumulationMode::CONTINUE
+                                                                  : nrd::AccumulationMode::CLEAR_AND_RESTART;
+    if (accumulation != expected_accumulation) return Fail("REBLUR accumulation mode does not match history decision");
+
+    if (decision.new_instance) {
+      if (slot && slot->pending) {
+        retiring = std::move(slot);
+        retiring->images.reset();
+        retiring_instance = instance;
+      }
+      const auto w = uint16_t(facts.config.resource_size[0]);
+      auto lease = std::make_shared<int>(++generation);
+      instance = lease;
+      dispatch = NrdDispatch::CreateDiffuse(device, format, kNrd, lease, w, height, settings, probe);
+      slot = std::make_unique<FilterSlot>(*queue);
+      if (!dispatch || !slot->Init(device, consumer, probe, w, height)) return Fail("history replay allocation");
+    }
+
+    ReplayFrame frame{};
+    input.read(reinterpret_cast<char*>(&frame), sizeof(frame));
+    const auto planes = input.tellg();
+    if (!input || !ReadReplayPlanes(input, *slot->images, width, height, nullptr, &depth) ||
+        !input.read(reinterpret_cast<char*>(probes.data()), std::streamsize(count))) return Fail("history replay frame");
+    if (i == 0) initial_view = frame.view;
+    // The later segment describes the same local surfaces 512 m away in world X.
+    const auto shift = [](auto& view) {
+      for (size_t row = 0; row < 3; ++row) view[12 + row] -= 512.0f * view[row];
+    };
+    if (i >= 7) shift(frame.view);
+    if (i > 7) shift(frame.old_view);
+    auto common = ReplayCommon(frame, slot->images->width, height);
+    common.rectSize[0] = common.rectSizePrev[0] = width;
+    const uint32_t output_x = facts.config.output_origin[0];
+    common.frameIndex = i;
+    common.accumulationMode = *accumulation;
+    const bool clear = common.accumulationMode == nrd::AccumulationMode::CLEAR_AND_RESTART;
+    if (batch && !gate.Init(device, *queue, format)) return Fail("history resize gate");
+    if (!RecordHistory(*slot, *dispatch, common)) return false;
+
+    if (drop) {
+      const auto discarded_images = slot->external;
+      slot->list.reset();
+      slot->recorded.reset();
+      slot.reset();
+      dispatch.reset();
+      if (!stream.Complete(decision, history::Completion::kDiscarded) ||
+          stream.last_submitted() != expected_prior || !discarded_images.expired() || !instance.expired()) {
+        return Fail("discard kept a provisional history");
+      }
+      std::cout << "history frame=" << i << " recorded=1 submitted=0 published=0\n";
+      continue;
+    }
+
+    // Acknowledge the list that actually executed. The batch can remain in flight
+    // while the caller begins the next frame and replaces this instance.
+    ExecuteHistory(*slot, consumer, common, output_x);
+    if (!stream.Complete(decision, history::Completion::kSubmitted) ||
+        stream.last_submitted() != i) return Fail("history submission acknowledgement");
+    std::cout << "history frame=" << i << " recorded=1 submitted=1 published=1 output-x=" << output_x
+              << " nrd=" << (clear ? "CLEAR_AND_RESTART" : "CONTINUE")
+              << (batch ? " batch in flight before resize" : "") << '\n';
+    if (batch) continue;
+
+    if (retiring) {
+      if (!gate.Pending(*retiring->fence) || !gate.Pending(*slot->fence) ||
+          retiring->external.expired() || retiring_instance.expired()) return Fail("resize with work in flight");
+      std::cout << "resize kept old planes and instance lease alive with both fences unsignaled\n";
+      if (!gate.Release() || !retiring->Complete(fresh, "old frame after resize") ||
+          !retiring->external.expired() || !retiring_instance.expired()) return Fail("retire old history at fence");
+      retiring.reset();
+      std::cout << "old planes and instance lease released after their fence\n";
+    }
+    if (!slot->Complete(pixels, "history readback")) return false;
+    const bool reset = decision.mode != Mode::kContinue;
+    if (reset) matched &= CheckReplayHistory(step.label, common, pixels, depth, probes, output_x, true);
+    if (i == 4) {
+      float turn = 0.0f;
+      for (size_t j = 0; j < 12; ++j) turn += std::abs(frame.view[j] - initial_view[j]);
+      if (turn < 0.01f || !CheckReplayHistory(step.label, common, pixels, depth, probes, output_x, false) ||
+          !WriteHistoryCrop(step.label, common, pixels, depth, output_x)) return Fail("continuous pan history crop");
+    }
+    if ((step.label == "cut" || step.label == "resumed") &&
+        !WriteHistoryCrop(step.label, common, pixels, depth, output_x)) {
+      return Fail("write reset crop");
+    }
+    if (reset && i != 0) {
+      if (!FreshHistoryFrame(device, *queue, consumer, format, settings, common, input, planes, output_x, fresh)) return false;
+      matched &= CompareFreshHistory(common, pixels, fresh, depth, output_x);
+      if (step.label == "resumed" && !WriteHistoryCrop("fresh", common, fresh, depth, output_x)) return Fail("write fresh crop");
+    }
+  }
+  if (input.peek() != std::char_traits<char>::eof()) return Fail("history replay trailing data");
+  return matched;
+}
+
+bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, bool history_fixture = false) {
   VulkanValidation validation;
-  validation.need_timeline = filter;
+  validation.need_timeline = filter || history_fixture;
   auto render_interface = validation.Open();
   if (!render_interface) return Fail("open Vulkan with validation");
   constexpr auto format = RenderShaderFormat::SPIRV;
@@ -1404,6 +1721,7 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr) {
     const bool format_ok = device && CheckVulkanFormat(*device, validation.device_features) &&
                            ((!filter && !replay) || CheckFilterFormats(*device, format));
     if (!format_ok) passed = Fail("Vulkan device or format support");
+    else if (history_fixture) passed = RunHistory(*device, format, replay);
     else if (replay) passed = RunReplay(*device, format, replay);
     else if (!filter) passed = RunReference(*device, format);
     else if (cycle == 0) passed = RunFilter(*device, format, resized);
@@ -1419,7 +1737,7 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr) {
 }
 
 #if defined(_WIN32)
-bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr) {
+bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr, bool history_fixture = false) {
   if (!EnableD3D12Validation(gpu_based)) return false;
   auto render_interface = CreateD3D12Interface();
   constexpr auto format = RenderShaderFormat::DXIL;
@@ -1434,7 +1752,8 @@ bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* repl
     std::cout << "D3D12 debug layer active; adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
     if (!CheckD3D12Format(*device) || ((filter || replay) && !CheckFilterFormats(*device, format))) {
       passed = Fail("D3D12 format support");
-    } else if (replay) passed = RunReplay(*device, format, replay);
+    } else if (history_fixture) passed = RunHistory(*device, format, replay);
+    else if (replay) passed = RunReplay(*device, format, replay);
     else if (!filter) passed = RunReference(*device, format);
     else if (cycle == 0) passed = RunFilter(*device, format, resized);
     else passed = CheckRecreatedFilter(*device, format, resized);
@@ -1461,13 +1780,14 @@ int main(int argc, char** argv) {
     const bool filter = fixture == "filter";
     const char* adapter = argc >= 4 ? argv[3] : "";
     const bool gpu_based = argc == 5 && std::string_view(argv[4]) == "--gpu-validation";
-    if (fixture == "replay" && argc >= 4) {
+    if ((fixture == "replay" || fixture == "history") && argc >= 4) {
+      const bool history_fixture = fixture == "history";
       const char* replay_adapter = argc == 5 ? argv[4] : "";
 #if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
-      if (backend == "vulkan") return RunVulkan(replay_adapter, false, argv[3]) ? 0 : 1;
+      if (backend == "vulkan") return RunVulkan(replay_adapter, false, argv[3], history_fixture) ? 0 : 1;
 #endif
 #if defined(LARECOMP_NRD_TEST_HAS_D3D12)
-      if (backend == "d3d12") return RunD3D12(replay_adapter, false, false, argv[3]) ? 0 : 1;
+      if (backend == "d3d12") return RunD3D12(replay_adapter, false, false, argv[3], history_fixture) ? 0 : 1;
 #endif
     }
     if (filter || fixture == "reference") {
@@ -1482,7 +1802,7 @@ int main(int argc, char** argv) {
     }
   }
   std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter} [adapter]\n"
-               "       larecomp_nrd_dispatch_test {d3d12|vulkan} replay <bounce guide stream> [adapter]\n"
+               "       larecomp_nrd_dispatch_test {d3d12|vulkan} {replay|history} <bounce guide stream> [adapter]\n"
                "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;
 }

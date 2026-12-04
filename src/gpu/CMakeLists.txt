@@ -698,7 +698,7 @@ if(LARECOMP_NRD_TEST_ROOT)
   if(NOT EXISTS "${LARECOMP_NRD_TEST_ROOT}/Include/NRD.h" OR NOT EXISTS "${_nrd_test_library}")
     message(FATAL_ERROR "LARECOMP_NRD_TEST_ROOT needs the local NRD headers and platform link library")
   endif()
-  add_executable(larecomp_nrd_dispatch_test EXCLUDE_FROM_ALL nrd_dispatch.cpp nrd_dispatch_test.cpp)
+  add_executable(larecomp_nrd_dispatch_test EXCLUDE_FROM_ALL nrd_dispatch.cpp nrd_dispatch_test.cpp denoiser_history.cpp)
   target_compile_features(larecomp_nrd_dispatch_test PRIVATE cxx_std_23)
   target_include_directories(larecomp_nrd_dispatch_test SYSTEM PRIVATE "${LARECOMP_NRD_TEST_ROOT}/Include")
   target_include_directories(larecomp_nrd_dispatch_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -929,6 +929,10 @@ add_executable(larecomp_denoiser_take_test EXCLUDE_FROM_ALL denoiser_take_test.c
     ../mc_engine/cinematic/director/json.cpp)
 target_include_directories(larecomp_denoiser_take_test PRIVATE ..)
 target_compile_features(larecomp_denoiser_take_test PRIVATE cxx_std_23)
+add_executable(larecomp_denoiser_history_test EXCLUDE_FROM_ALL
+    denoiser_history_test.cpp denoiser_history.cpp temporal_cut.cpp cut_request.cpp)
+target_include_directories(larecomp_denoiser_history_test PRIVATE ..)
+target_compile_features(larecomp_denoiser_history_test PRIVATE cxx_std_23)
 # The rule that gives another pass's use of a side view's EDRAM identity (the night shadow's, which binds the car
 # reflections' depth through a surface of another size) a target of its own (side_views.h):
 #   cmake --build <dir> --target larecomp_side_view_use_test, then run src/gpu/larecomp_side_view_use_test <src/gpu dir>.
