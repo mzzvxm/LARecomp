@@ -162,6 +162,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle_records.cpp
     src/mc_engine/hooks/showroom.cpp
     src/mc_engine/hooks/rim_index.cpp
+    src/mc_engine/hooks/tire_choice.cpp
     src/mc_engine/hooks/player_limits.cpp
     src/mc_engine/hooks/owned_cars.cpp
     src/mc_engine/hooks/owned_cars_ui.cpp
