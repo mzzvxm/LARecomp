@@ -20,6 +20,7 @@
 
 #include "car_dump_rules.h"
 #include "car_body_shadow.h"
+#include "neon_light.h"
 #include "car_lights.h"
 #include "car_mesh_read.h"
 #include "draw_decode.h"
@@ -235,17 +236,22 @@ uint32_t AmbientBounds(const GuestReader& mem, uint32_t blocks) {
   return drawable ? ReadObject(mem, drawable + 100) : 0;
 }
 
+bool ReadBodyBounds(const GuestReader& mem, uint32_t bounds, float low[3], float high[3]) {
+  const uint8_t* range = bounds ? mem.Window(bounds + 16, 32) : nullptr;
+  if (!range) return false;
+  LoadFloats(range, 3, high);
+  LoadFloats(range + 16, 3, low);
+  return true;
+}
+
 car_lamp_body::Body LampBodyOf(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& pose) {
   if (!UsableCarMatrix(pose)) return {};
   double rows[4][3];
   for (int r = 0; r < 4; ++r)
     for (int c = 0; c < 3; ++c)
       rows[r][c] = pose.m[r][c];
-  const uint8_t* range = bounds ? mem.Window(bounds + 16, 32) : nullptr;
-  if (!range) return car_lamp_body::FromPose(rows);
   float low[3], high[3];
-  LoadFloats(range, 3, high);
-  LoadFloats(range + 16, 3, low);
+  if (!ReadBodyBounds(mem, bounds, low, high)) return car_lamp_body::FromPose(rows);
   return car_lamp_body::FromBox(rows, low, high);
 }
 
@@ -301,6 +307,21 @@ void AppendBody(const GuestReader& mem, uint32_t bounds, const temporal::Mat4& p
 }
 
 }  // namespace
+
+car_lamp_body::NeonBody ReadNeonBody(const larecomp::gpu::neon_light::NeonCar& car) {
+  GuestReader mem;
+  float low[3], high[3];
+  // The effect's record points at the entity whose collision bounds set the tube length.
+  if (!mem.valid() || !ReadBodyBounds(mem, RacerBounds(mem, car.record), low, high)) return {};
+  // The render pose follows the cabin when the effect matrix and the drawn body separate.
+  temporal::Mat4 pose;
+  const bool rendered = ReadMatrix(mem, car.record + kEntityRenderMatrix, &pose) && UsableCarMatrix(pose);
+  double rows[4][3];
+  for (int r = 0; r < 4; ++r)
+    for (int c = 0; c < 3; ++c)
+      rows[r][c] = rendered ? pose.m[r][c] : car.car_matrix[4 * r + c];
+  return car_lamp_body::NeonBodyFromCollisionBox(rows, low, high);
+}
 
 void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_lamp_body::Body* bodies) {
   namespace cl = larecomp::gpu::car_lights;

@@ -46,6 +46,9 @@
 namespace larecomp::gpu::car_lights {
 struct CarLightsFrame;
 }
+namespace larecomp::gpu::neon_light {
+struct NeonCar;
+}
 
 namespace mcla::gpu {
 
@@ -60,6 +63,7 @@ class GuestReader;  // car_model_walk.cpp: the bounds-checked reader of guest me
 uint32_t Interval();
 bool ReadMainViewEye(std::array<double, 3>& eye);
 void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_lamp_body::Body* bodies);
+car_lamp_body::NeonBody ReadNeonBody(const larecomp::gpu::neon_light::NeonCar& car);
 
 // ---------------------------------------------------------------------------
 // PRODUCTION (RT-MODEL-CARS phase 2): the cars of the ray traced scene from the cars' own model data

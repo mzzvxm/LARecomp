@@ -170,6 +170,25 @@ LlGpuLight LpLoadLight(uint index) {
   return g;
 }
 
+bool LpNeonBodyBlocks(uint push_flags, float3 world) {
+  const uint slot = LpNeonBodyIndex(push_flags);
+  if (slot == 0u) return false;
+  const uint at = LP_NEON_BODY_OFFSET + (slot - 1u) * LP_NEON_BODY_BYTES;
+  return LpInsideNeonBody(world, asfloat(g_lights.Load4(at)).xyz,
+                          asfloat(g_lights.Load4(at + 16u)), asfloat(g_lights.Load4(at + 32u)),
+                          asfloat(g_lights.Load4(at + 48u)));
+}
+
+bool LpNeonMarkedVehicle(int2 p) {
+  const uint slot = g_lights.Load(LP_NEON_STENCIL_OFFSET);
+  if (!LpNeonHasStencil(slot)) return false;
+#if LL_PASS_MS
+  return LpNeonVehicleStencil(StencilOf(g_utextures_ms[slot].Load(p, g_push.info.z)));
+#else
+  return LpNeonVehicleStencil(StencilOf(g_utextures[slot].Load(int3(p, 0))));
+#endif
+}
+
 // The seams of hlsl/light_shadow_lookup.hlsli: the atlas is the heap's depth plane at `slot` (set 0, whatever LL_PASS_MS says: it is no multisampled plane), a tap is Load with the index clamped
 // into the atlas (the lit shaders' sampler clamps at its edge), the views are the table's rows.
 float LslTexel(uint slot, int ix, int iy) {
@@ -458,7 +477,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   uint reach_mask = (1u << count) - 1u;
   float3 world = float3(0.0f, 0.0f, 0.0f);
   if (reach_first) {
-    const float far_depth = float((g_push.info.w & ~LP_PUSH_REACH_MASK) >> LP_PUSH_FAR_DEPTH_SHIFT) * (1.0f / 16.0f);
+    const float far_depth = float((g_push.info.w & ~(LP_PUSH_REACH_MASK | LP_PUSH_NEON_BODY_MASK)) >> LP_PUSH_FAR_DEPTH_SHIFT) * (1.0f / 16.0f);
     if (!LpWorldAtDepth(g, p, far_depth, world)) {
       LP_EMPTY;
     }
@@ -485,6 +504,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
   const uint flags = g_lights.Load(LP_OFF_COUNT + 4);
   bool vehicle = false;  // RT3's vehicle flag (a frame without RT3 says no)
+  bool cabin_material = false;
   // PBR level 1: what the surface is made of (RT3's smoothness, class and metal flag; a frame without RT3 gets a world surface of the default smoothness), and whether the model is on (LP_PUSH_NO_PBR)
   LpMaterial mat = LpMakeMaterial(LP_DEFAULT_SMOOTHNESS, uint(LP_CLASS_DEFAULT), false, (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
   if ((flags & LP_FLAG_MATERIAL) != 0u && g_push.slots.w != 0xFFFFFFFFu) {
@@ -494,6 +514,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
       LP_EMPTY;
     }
     vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;
+    // Some cabin meshes use the general vehicle materials. The tube's own box limits the test to its car.
+    cabin_material = vehicle || surface_class == uint(GB_CLASS_SKIN) || surface_class == uint(GB_CLASS_INTERIOR);
     mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
   }
 
@@ -506,6 +528,13 @@ float4 main(float4 position : SV_Position) : SV_Target {
 
   // Each light adds its shadowed term to the total. Discard the pixel if the total is zero. A vehicle pixel takes the contact term unless
   // LP_PUSH_NO_CONTACT (mcla_gpu_neon_contact off) says no, and with three or four lights in the draw (a tube) it marches for the strongest two only unless LP_PUSH_FULL_CONTACT says every light does.
+  // All lights of a tube share this body. Skip the contact and shadow lookups on its cabin.
+  // The depth stencil also marks vehicle meshes whose material is classified as world.
+  if (LpNeonBodyIndex(g_push.info.w) != 0u &&
+      LpNeonBodyReceiver(g_push.info.w, cabin_material, !cabin_material && LpNeonMarkedVehicle(p)) &&
+      LpNeonBodyBlocks(g_push.info.w, world)) {
+    LP_EMPTY;
+  }
   const float3 normal = GbRt1Decode(rt1);
   const float3 albedo = GbAlbedoDecode(rt2.xyz);
   const bool contact = vehicle && (g_push.info.w & uint(LP_PUSH_NO_CONTACT)) == 0u;

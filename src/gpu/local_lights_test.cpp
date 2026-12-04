@@ -18,6 +18,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -180,8 +181,10 @@ void LayoutChecks(const std::string& hlsli) {
   Check(sizeof(lp::PassHeader) == 128 && sizeof(lp::PassPush) == 32, "the header is 128 bytes, the push block 32");
   Check(lp::kHeaderBytes == 128 && lp::kLightsOffset == 128 && lp::kMaxPassLights == 32 && lp::kMaxPassLights == kMaxSurfaceLights, "the buffer: a 128 byte header, up to 32 lights");
   Check(lp::kShadowOffset == 128 + 64 * 32 && lp::kShadowBytes == 32 + 96 * 8 && lp::kLampOffset == lp::kShadowOffset + lp::kShadowBytes && lp::kLampBytes == 32 + 96 * 20 &&
-            lp::kRtOffset == lp::kLampOffset + lp::kLampBytes && lp::kRtBytes == 64 && lp::kBufferBytes == lp::kRtOffset + lp::kRtBytes && lp::kBufferAlloc == 5120 && lp::kBufferAlloc % 256 == 0,
-        "the buffer is the header, 32 lights, the shadow view table (2976 bytes), the street lamps' table (4928 bytes) and the ray traced visibility's table (4992 bytes), an upload buffer of 5120");
+            lp::kRtOffset == lp::kLampOffset + lp::kLampBytes && lp::kRtBytes == 64 && lp::kNeonBodyOffset == 4992 && lp::kNeonStencilOffset == 5248 &&
+            lp::kBufferBytes == lp::kNeonStencilOffset + sizeof(uint32_t) &&
+            lp::kBufferAlloc == 5376 && lp::kBufferAlloc % 256 == 0,
+        "the upload buffer holds the light and shadow tables, four neon bodies and the stencil slot");
   const std::map<std::string, long long> d = Defines(hlsli);
   const auto want = [&](const char* name, long long value) {
     const auto it = d.find(name);
@@ -215,6 +218,7 @@ void LayoutChecks(const std::string& hlsli) {
   Check(offsetof(shadow_lookup::GpuShadowHeader, atlas_height) == offsetof(shadow_lookup::GpuShadowHeader, atlas_width) + 4, "the atlas's height follows its width (one Load of two uints)");
   // Street lamp shadows: the street lamps' table after the headlights' (the shader's seams read these offsets), the flag and the debug word
   want("LP_OFF_DEBUG", offsetof(lp::PassHeader, debug));
+  want("LP_NEON_STENCIL_OFFSET", lp::kNeonStencilOffset);
   want("LP_FLAG_LAMP_SHADOW", lp::kFlagLampShadow);
   want("LP_DEBUG_NONE", lp::kDebugNone);
   want("LP_DEBUG_VISIBILITY", lp::kDebugVisibility);
@@ -233,6 +237,10 @@ void LayoutChecks(const std::string& hlsli) {
   want("LP_FLAG_RT_MASK", lp::kFlagRtMask);
   want("LP_RT_OFFSET", lp::kRtOffset);
   want("LP_RT_BYTES", lp::kRtBytes);
+  want("LP_NEON_BODY_OFFSET", lp::kNeonBodyOffset);
+  want("LP_NEON_BODY_BYTES", sizeof(mcla::gpu::car_lamp_body::NeonBody));
+  want("LP_PUSH_NEON_BODY_SHIFT", lp::kPushNeonBodyShift);
+  Check(LP_PUSH_NEON_BODY_MASK == lp::kPushNeonBodyMask, "the body index fits beside the far depth and reach mask");
   Check(lp::kRtOffset % 16 == 0 && lp::kRtOffset == lp::kLampOffset + lp::kLampBytes, "the ray traced table follows the lamps' table, 16 byte aligned");
   want("LP_CLASS_NONE", 0);
   want("LP_CLASS_EMISSIVE", 13);
@@ -828,10 +836,10 @@ void BufferChecks() {
     const GpuLight row = PackGpuLight(s.lights[i]);
     Check(std::memcmp(bytes.data() + lp::kLightsOffset + 64 * i, &row, 64) == 0, "a light's row in the buffer is its GpuLight");
   }
-  bool zero_after = true;
-  for (size_t i = lp::kLightsOffset + 128; i < lp::kBufferAlloc; ++i) {
-    zero_after = zero_after && bytes[i] == 0;
-  }
+  const auto zero_byte = [](uint8_t byte) { return byte == 0; };
+  const bool zero_after = std::all_of(bytes.begin() + lp::kLightsOffset + 128,
+                                      bytes.begin() + lp::kNeonStencilOffset, zero_byte) &&
+                          std::all_of(bytes.begin() + lp::kBufferBytes, bytes.end(), zero_byte);
   Check(zero_after, "the rows past the count and the padding are zero");
   // no OcclusionInfo: the flag is not set
   in.units.occ[3] = 0.0f;
@@ -1000,7 +1008,7 @@ void ShadowBufferChecks() {
     lp::PassHeader h;
     std::memcpy(&h, bytes.data(), sizeof(h));
     bool zero = true;
-    for (uint32_t i = lp::kShadowOffset; i < lp::kBufferAlloc; ++i) {
+    for (uint32_t i = lp::kShadowOffset; i < lp::kShadowOffset + lp::kShadowBytes; ++i) {
       zero = zero && bytes[i] == 0;
     }
     Check((h.flags & lp::kFlagShadow) == 0 && zero, "without a table the flag is clear and its region is zero");
@@ -2127,11 +2135,14 @@ void SourceChecks(const std::string& src) {
             Has(cpp, "for (uint32_t set = 0; set < 4; ++set) {\n    builder.addDescriptorSet(heap_->texture_set_builder());"),
         "the layout is four texture sets, the buffer's set (space 4) and the pixel push block (space 5)");
   Check(Has(ps, "uint4 slots;") && Has(ps, "uint4 info;") && Has(ps, "#include \"local_light.hlsli\""), "the shader's push block is two uint4 and it includes the twin");
+  Check(Has(ps, "const uint slot = LpNeonBodyIndex(push_flags);") && Has(ps, "if (!LpNeonHasStencil(slot)) return false;") &&
+            Has(ps, "LpNeonBodyReceiver(g_push.info.w, cabin_material, !cabin_material && LpNeonMarkedVehicle(p)) &&\n      LpNeonBodyBlocks(g_push.info.w, world)"),
+        "the shader uses the shared receiver test with the depth stencil and indexed body");
   Check(Has(cpp, "push.slots[0] = summary.sample_slot;") && Has(cpp, "push.info[2] = gb.sample0;") && Has(cpp, "push.info[0] = draw.first;") && Has(cpp, "push.info[1] = draw.count;") &&
-            Has(cpp, "push.info[3] = draw_flags | (use_far_depth ? ll::FarDepthBits(selection, draw, rows) : 0u);") &&
+            Has(cpp, "push.info[3] = push_flags(draw) | ll::NeonBodyBits(selection.lights[draw.first], neon_bodies);") &&
             Has(cpp, "ll::kPushLateReach : 0u") && Has(cpp, "ll::kPushFullContact : 0u") && Has(cpp, "0u : ll::kPushNoContact") && Has(cpp, "pbr_on_ ? 0u : ll::kPushNoPbr"),
         "the push carries the draw's light range, host sample, reach and contact flags, and the optional far depth");
-  Check(Has(ps, "float((g_push.info.w & ~LP_PUSH_REACH_MASK) >> LP_PUSH_FAR_DEPTH_SHIFT) * (1.0f / 16.0f)") && Has(ps, "far_depth > 0.0f && t > far_depth") &&
+  Check(Has(ps, "float((g_push.info.w & ~(LP_PUSH_REACH_MASK | LP_PUSH_NEON_BODY_MASK)) >> LP_PUSH_FAR_DEPTH_SHIFT) * (1.0f / 16.0f)") && Has(ps, "far_depth > 0.0f && t > far_depth") &&
             Has(ps, "LpWorldAtDepth(g, p, 0.0f, world)"),
         "the shader uses the depth limit for the draw's reach test and leaves the shadow guides alone");
   Check(Has(ps, "reach_mask = LpReachMask(first, count, world);") &&
@@ -3053,6 +3064,123 @@ void ContactCapChecks() {
   }
 }
 
+void NeonBodyChecks() {
+  namespace body = mcla::gpu::car_lamp_body;
+  using hlsl_shim::float3;
+  using hlsl_shim::float4;
+  const float low[3] = {-1.0f, 0.25f, -1.5f}, high[3] = {0.9f, 1.75f, 2.5f};
+  const double flat[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {12, 2, 30}};
+  const double tilted[4][3] = {{0, 0, -1}, {-0.6, 0.8, 0}, {0.8, 0.6, 0}, {12, 2, 30}};
+  const auto box = body::NeonBodyFromBox(flat, low, high);
+  const auto rotated = body::NeonBodyFromBox(tilted, low, high);
+  const auto inside = [](const body::NeonBody& b, float3 world) {
+    const auto row = [](const float r[4]) { return float4(r[0], r[1], r[2], r[3]); };
+    return hlsl_shim::LpInsideNeonBody(world, float3(b.centre[0], b.centre[1], b.centre[2]),
+                                       row(b.axis_half[0]), row(b.axis_half[1]), row(b.axis_half[2]));
+  };
+  Check(box.Valid() && inside(box, float3(11.7f, 2.7f, 30.8f)) && !inside(box, float3(11.7f, 2.0f, 30.8f)),
+        "an asymmetric box blocks the dash and passes the road beneath it");
+  Check(rotated.Valid() && inside(rotated, float3(12.2f, 3.4f, 30.4f)) && !inside(rotated, float3(12.2f, 3.4f, 31.2f)),
+        "a tilted box follows the driver and passes a receiver beside the body");
+  const float bike_low[3] = {-0.393f, -0.604f, -1.468f}, bike_high[3] = {0.393f, 1.148f, 1.078f};
+  const auto bike = body::NeonBodyFromCollisionBox(flat, bike_low, bike_high);
+  Check(inside(bike, float3(12.10f, 3.46f, 29.63f)), "the motorcycle's upper bound shields the helmet above the fairing");
+  Check(inside(bike, float3(11.84f, 3.14f, 29.80f)), "the upper bound includes the edge of the fairing");
+  Check(!inside(bike, float3(12.30f, 2.19f, 30.41f)), "the leg next to the tube keeps the light");
+  Check(!inside(bike, float3(12.8f, 3.46f, 29.63f)), "the motorcycle does not shield receivers beside the rider");
+  Check(inside(body::NeonBodyFromCollisionBox(flat, low, high), float3(11.7f, 2.7f, 30.8f)),
+        "the wider car still shields its lower cabin");
+  Check(!inside(bike, float3(12, 2.997f, 30)) && inside(bike, float3(12, 2.999f, 30)),
+        "the motorcycle bound starts 0.15 metres below the collision top");
+  Check(inside(bike, float3(12, 3.747f, 30)) && !inside(bike, float3(12, 3.749f, 30)),
+        "the motorcycle bound ends 0.60 metres above the collision top");
+  const float footprint_low[3] = {0, -0.6f, 0};
+  const float narrow[3] = {0.99f, 1.15f, 2.99f}, width_limit[3] = {1.0f, 1.15f, 2.99f};
+  const float wider[3] = {1.01f, 1.15f, 2.99f}, length_limit[3] = {0.99f, 1.15f, 3.0f};
+  const float longer[3] = {0.99f, 1.15f, 3.01f};
+  const float3 above_footprint(12.4f, 3.40f, 30.6f);
+  Check(inside(body::NeonBodyFromCollisionBox(flat, footprint_low, narrow), above_footprint),
+        "a box just below both motorcycle footprint limits shields the helmet");
+  Check(!inside(body::NeonBodyFromCollisionBox(flat, footprint_low, width_limit), above_footprint) &&
+        !inside(body::NeonBodyFromCollisionBox(flat, footprint_low, wider), above_footprint),
+        "one metre wide or wider uses the ordinary collision box");
+  Check(!inside(body::NeonBodyFromCollisionBox(flat, footprint_low, length_limit), above_footprint) &&
+        !inside(body::NeonBodyFromCollisionBox(flat, footprint_low, longer), above_footprint),
+        "three metres long or longer uses the ordinary collision box");
+  Check(!hlsl_shim::LpNeonVehicleStencil(3u) && hlsl_shim::LpNeonVehicleStencil(4u),
+        "the lower stencil bits alone are not a vehicle, but ID 1 is");
+  Check(hlsl_shim::LpNeonVehicleStencil(95u) && !hlsl_shim::LpNeonVehicleStencil(96u),
+        "vehicle ID 23 accepts the lower bits and ID 24 belongs to the UI");
+  const uint32_t tube_flags = (3u << lp::kPushNeonBodyShift) | (41u << lp::kPushFarDepthShift) | lp::kPushReachMask;
+  const auto blocks = [&](uint32_t flags, bool cabin_material, uint32_t stencil_slot, uint32_t stencil, float3 world) {
+    const bool marked = !cabin_material && hlsl_shim::LpNeonHasStencil(stencil_slot) &&
+                        hlsl_shim::LpNeonVehicleStencil(stencil);
+    return hlsl_shim::LpNeonBodyReceiver(flags, cabin_material, marked) && inside(box, world);
+  };
+  const float3 dash(11.7f, 2.7f, 30.8f), kerb(13.1f, 2.7f, 30.8f);
+  Check(hlsl_shim::LpNeonBodyIndex(tube_flags) == 3u, "the body index excludes the reach flags");
+  Check(blocks(tube_flags, false, 9u, 11u, dash), "world material with vehicle stencil is shielded inside its tube's body");
+  Check(!blocks(tube_flags, false, 9u, 11u, kerb), "a vehicle-marked surface outside the body takes the light");
+  Check(!blocks(tube_flags, false, 0xFFFFFFFFu, 11u, dash), "an absent stencil cannot make a world surface a cabin receiver");
+  Check(blocks(tube_flags, true, 0xFFFFFFFFu, 0u, dash), "a cabin material is shielded without a stencil");
+  Check(!blocks(tube_flags & ~lp::kPushNeonBodyMask, true, 9u, 11u, dash), "a draw without body bits lights cabin materials normally");
+
+  const double short_axis[4][3] = {{1, 0, 0}, {0, 0.49, 0}, {0, 0, 1}, {12, 2, 30}};
+  const double long_axis[4][3] = {{1, 0, 0}, {0, 2.01, 0}, {0, 0, 1}, {12, 2, 30}};
+  const float zero_extent[3] = {0.9f, 1.75f, -1.5f};
+  const float inverted_extent[3] = {0.9f, 1.75f, -1.6f};
+  const float oversized_extent[3] = {0.9f, 1.75f, 22.6f};
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double nan_axis[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, nan}, {12, 2, 30}};
+  const float nan_extent[3] = {0.9f, 1.75f, std::numeric_limits<float>::quiet_NaN()};
+  const double nan_origin[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {12, nan, 30}};
+  const double distant_origin[4][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {12, 1000001, 30}};
+  Check(!body::NeonBodyFromBox(short_axis, low, high).Valid(), "a render axis just under half length is rejected");
+  Check(!body::NeonBodyFromBox(long_axis, low, high).Valid(), "a render axis just over double length is rejected");
+  Check(!body::NeonBodyFromBox(flat, low, zero_extent).Valid(), "a zero extent rejects the whole box");
+  Check(!body::NeonBodyFromBox(flat, low, inverted_extent).Valid(), "an inverted extent rejects the whole box");
+  Check(!body::NeonBodyFromBox(flat, low, oversized_extent).Valid(), "an extent just over 24 metres is rejected");
+  Check(!body::NeonBodyFromBox(nan_axis, low, high).Valid(), "a NaN render axis is rejected");
+  Check(!body::NeonBodyFromBox(flat, low, nan_extent).Valid(), "a NaN bound is rejected");
+  Check(!body::NeonBodyFromBox(nan_origin, low, high).Valid(), "a NaN centre is rejected");
+  Check(!body::NeonBodyFromBox(distant_origin, low, high).Valid(), "a centre over one million metres is rejected");
+
+  lp::NeonBodies bodies{};
+  bodies[0] = {13u, box};
+  bodies[2] = {19u, rotated};
+  Light underglow;
+  underglow.source = LightSource::kNeon;
+  underglow.car_key = 19;
+  Light rear = underglow;
+  rear.source = LightSource::kOther;
+  Check(lp::NeonBodyBits(underglow, bodies) == (3u << lp::kPushNeonBodyShift) && lp::NeonBodyBits(rear, bodies) == 0u,
+        "only the tube gets its own body index");
+  Light other_tube = underglow;
+  other_tube.car_key = 23;
+  Check(lp::NeonBodyBits(other_tube, bodies) == 0u, "another car's box supplies no bits");
+  bodies[1] = {23u, body::NeonBodyFromBox(flat, low, zero_extent)};
+  Check(lp::NeonBodyBits(other_tube, bodies) == 0u, "a rejected box for the same car supplies no bits");
+  lp::PassInputs in;
+  in.neon_bodies = &bodies;
+  in.neon_stencil_slot = 713u;
+  std::array<uint8_t, lp::kBufferAlloc> packed;
+  lp::BuildBuffer(in, {}, packed.data());
+  body::NeonBody decoded;
+  std::memcpy(&decoded, packed.data() + lp::kNeonBodyOffset + 2 * sizeof(decoded), sizeof(decoded));
+  Check(inside(decoded, float3(12.2f, 3.4f, 30.4f)) && !inside(decoded, float3(12.2f, 3.4f, 31.2f)),
+        "the selected tube's box is packed for the pixel shader");
+  uint32_t stencil_slot;
+  std::memcpy(&stencil_slot, packed.data() + lp::kNeonStencilOffset, sizeof(stencil_slot));
+  Check(stencil_slot == 713u, "the tube uses the published full-size stencil slot");
+  in.neon_bodies = nullptr;
+  lp::BuildBuffer(in, {}, packed.data());
+  std::memcpy(&stencil_slot, packed.data() + lp::kNeonStencilOffset, sizeof(stencil_slot));
+  Check(stencil_slot == kNoLightSlot, "the stencil slot is absent when no tube bodies are uploaded");
+  Check(std::all_of(packed.begin() + lp::kNeonBodyOffset, packed.begin() + lp::kNeonStencilOffset,
+                    [](uint8_t byte) { return byte == 0; }),
+        "without tube bodies the body rows stay zero");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -3079,6 +3207,7 @@ int main(int argc, char** argv) {
   SelectionChecks();
   ScissorChecks();
   CarLampScissorChecks();
+  NeonBodyChecks();
   DepthBoundChecks();
   BufferChecks();
   ShadowBufferChecks();
