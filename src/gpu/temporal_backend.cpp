@@ -32,8 +32,8 @@ std::atomic<uint32_t> g_availability{0};
 std::atomic<uint32_t> g_dlss_availability{0};
 // DLSS: the modes that cannot run at the output size (bit i = UpscaleMode i).
 std::atomic<uint32_t> g_dlss_refused{0};
-std::atomic<uint32_t> g_running{0};
-std::atomic<uint32_t> g_kept{0};
+std::atomic<Upscaler> g_running{Upscaler::kOff};
+std::atomic<Upscaler> g_kept{Upscaler::kOff};
 std::atomic<bool> g_switching{false};
 std::atomic<bool> g_no_room{false};
 
@@ -65,9 +65,15 @@ bool ModeRuns(Upscaler upscaler, UpscaleMode mode) {
 }
 
 UpscaleMode SavedUpscaleMode(Upscaler upscaler) {
-  const std::string mode = upscaler == Upscaler::kFsr4   ? larecomp::settings::mcla_gpu_fsr4_mode.Get()
-                           : upscaler == Upscaler::kDlss ? larecomp::settings::mcla_gpu_dlss_mode.Get()
-                                                         : larecomp::settings::mcla_gpu_fsr31_mode.Get();
+  using namespace larecomp::settings;
+  std::string mode;
+  switch (upscaler) {
+    case Upscaler::kFsr31: mode = mcla_gpu_fsr31_mode.Get(); break;
+    case Upscaler::kFsr4: mode = mcla_gpu_fsr4_mode.Get(); break;
+    case Upscaler::kDlss: mode = mcla_gpu_dlss_mode.Get(); break;
+    case Upscaler::kXeSS: mode = mcla_gpu_xess_mode.Get(); break;
+    default: return UpscaleMode::kNativeAa;
+  }
   UpscaleMode parsed = UpscaleMode::kNativeAa;
   ParseUpscaleMode(mode, &parsed);
   return ModeRuns(upscaler, parsed) ? parsed : UpscaleMode::kNativeAa;
@@ -97,11 +103,11 @@ void PublishDlssRefusedModes(uint32_t refused) {
 }
 
 void PublishRunningUpscaler(Upscaler running) {
-  g_running.store(uint32_t(running), std::memory_order_relaxed);
+  g_running.store(running, std::memory_order_relaxed);
 }
 
 void PublishKeptUpscaler(Upscaler kept) {
-  g_kept.store(uint32_t(kept), std::memory_order_relaxed);
+  g_kept.store(kept, std::memory_order_relaxed);
 }
 
 void PublishUpscalerSwitching(bool switching) {
@@ -124,8 +130,8 @@ UpscalerAvailability GetUpscalerAvailability() {
   a.dlss_needs_setup = (d & 4u) != 0;
   a.dlss_after_restart = (d & 8u) != 0;
   a.dlss_modes_refused = g_dlss_refused.load(std::memory_order_relaxed);
-  a.running = Upscaler(g_running.load(std::memory_order_relaxed) & 3u);
-  a.kept = Upscaler(g_kept.load(std::memory_order_relaxed) & 3u);
+  a.running = g_running.load(std::memory_order_relaxed);
+  a.kept = g_kept.load(std::memory_order_relaxed);
   a.switching = g_switching.load(std::memory_order_relaxed);
   a.no_room = g_no_room.load(std::memory_order_relaxed);
   return a;
@@ -158,8 +164,7 @@ bool UpscalerInterestNoted() {
 
 namespace {
 
-// The start's upscaler (gpu.h StartUpscale), packed for one atomic: bit 0 decided, 1 probed, 2
-// runs, bits 4-5 the upscaler, bits 8-11 the mode.
+// The startup decision, encoded by PackStartUpscale.
 std::atomic<uint32_t> g_start_upscale{0};
 
 void DecideStartUpscale() {
@@ -167,8 +172,7 @@ void DecideStartUpscale() {
   ParseUpscaler(larecomp::settings::mcla_gpu_upscaler.Get(), &chosen);
   bool probed = false;
   bool runs = false;
-  UpscaleMode mode = UpscaleMode::kNativeAa;
-  if (chosen != Upscaler::kOff) {
+  if (upscale_modes::HasStartupPath(chosen)) {
     // Whether this PC can run it is known once the probe of its backend ends. The probes are
     // started with the renderer (before the game runs) and take well under a second. DLSS's
     // answer does not wait for Streamline's own start (slInit and NGX: from 2 s to over 10 s on a
@@ -181,10 +185,6 @@ void DecideStartUpscale() {
     // the "[gpu] ffx: ready" line, or for DLSS the "[gpu] dlss: ... counts as able to run" line,
     // comes before "[gpu] upscaler at start:"); if not, the start is decided as not able to run
     // and logged so.
-    const auto ended = [chosen] {
-      const UpscalerAvailability a = GetUpscalerAvailability();
-      return chosen == Upscaler::kDlss ? a.dlss_probed : a.probed;
-    };
 #if defined(LARECOMP_HAS_FFX) || defined(LARECOMP_HAS_DLSS)
 #if defined(LARECOMP_HAS_FFX)
     constexpr bool kHasFfx = true;
@@ -199,19 +199,19 @@ void DecideStartUpscale() {
     const bool has_backend = chosen == Upscaler::kDlss ? kHasDlss : kHasFfx;
     constexpr auto kProbeWait = std::chrono::seconds(4);  // the game's thread, at its renderer's creation
     const auto give_up = std::chrono::steady_clock::now() + kProbeWait;
-    while (has_backend && !ended() && std::chrono::steady_clock::now() < give_up) {
+    while (has_backend && !GetUpscalerAvailability().ProbeEnded(chosen) &&
+           std::chrono::steady_clock::now() < give_up) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 #endif
     const UpscalerAvailability a = GetUpscalerAvailability();
-    probed = ended();
-    runs = probed && ((chosen == Upscaler::kFsr31 && a.fsr31) || (chosen == Upscaler::kFsr4 && a.fsr4) ||
-                      (chosen == Upscaler::kDlss && a.dlss));
-    mode = ReadUpscalerSettings().mode;
+    probed = a.ProbeEnded(chosen);
+    runs = probed && a.CanRun(chosen);
   }
-  g_start_upscale.store(1u | uint32_t(probed) << 1 | uint32_t(runs) << 2 | uint32_t(chosen) << 4 |
-                            uint32_t(runs ? mode : UpscaleMode::kNativeAa) << 8,
-                        std::memory_order_release);
+  const UpscaleMode mode = SavedUpscaleMode(chosen);
+  const StartUpscale start{
+      .decided = true, .probed = probed, .upscaler = chosen, .runs = runs, .mode = mode};
+  g_start_upscale.store(upscale_modes::PackStartUpscale(start), std::memory_order_release);
   if (chosen != Upscaler::kOff) {
     if (runs) {
       REXLOG_INFO("[gpu] upscaler at start: {} {} ({}% of the output per direction, ratio {:.2f}): the "
@@ -221,14 +221,18 @@ void DecideStartUpscale() {
                   UpscalerName(chosen), ModeInfoOf(chosen, mode).name,
                   ModeInfoOf(chosen, mode).percent, ModeInfoOf(chosen, mode).ratio);
     } else {
+      const char* reason = "its probe has not ended (or this build has no upscaler runtime)";
+      if (chosen == Upscaler::kXeSS) {
+        reason = "this build has no XeSS runtime";
+      } else if (probed) {
+        reason = "this PC cannot run it";
+      } else if (chosen == Upscaler::kDlss) {
+        reason = "Streamline did not say within the wait whether this card can run it "
+                 "(this is not an RTX card by its name, or its start is very slow)";
+      }
       REXLOG_INFO("[gpu] upscaler at start: {} is chosen but {}: the scene is drawn at the render "
                   "scale",
-                  UpscalerName(chosen),
-                  probed ? "this PC cannot run it"
-                         : chosen == Upscaler::kDlss
-                               ? "Streamline did not say within the wait whether this card can run "
-                                 "it (this is not an RTX card by its name, or its start is very slow)"
-                               : "its probe has not ended (or this build has no upscaler runtime)");
+                  UpscalerName(chosen), reason);
     }
   }
 }
@@ -242,16 +246,7 @@ StartUpscale GetStartUpscale() {
 }
 
 StartUpscale PeekStartUpscale() {
-  const uint32_t v = g_start_upscale.load(std::memory_order_acquire);
-  StartUpscale s;
-  s.decided = (v & 1u) != 0;
-  s.probed = (v & 2u) != 0;
-  s.runs = (v & 4u) != 0;
-  s.upscaler = Upscaler((v >> 4) & 3u);
-  const uint32_t mode = (v >> 8) & 15u;
-  s.mode = mode < uint32_t(UpscaleMode::kCount) ? UpscaleMode(mode) : UpscaleMode::kNativeAa;
-  s.ratio = s.runs ? ModeInfoOf(s.upscaler, s.mode).ratio : 1.0;
-  return s;
+  return upscale_modes::UnpackStartUpscale(g_start_upscale.load(std::memory_order_acquire));
 }
 
 #if !defined(LARECOMP_HAS_FFX)

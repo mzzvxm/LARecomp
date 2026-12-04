@@ -1983,6 +1983,10 @@ class GPUSettings final : public rex::SettingOwner {
     "game keeps what it runs (the upscaler and its mode as they were, or none), it is not turned "
     "off.");
 
+  REX_SETTING(std::string, mcla_gpu_xess_mode, "native_aa", "Intel XeSS quality mode. Saves native_aa, "
+    "ultra_quality_plus, ultra_quality, quality, balanced, performance or ultra_performance. "
+    "Applies only while XeSS runs.");
+
   REX_SETTING(bool, mcla_gpu_upscaler_lazy_load, true, "Debug (A/B): load the upscalers' libraries only when they are needed. On (the default): "
     "AMD's FidelityFX runtime (amd_fidelityfx_upscaler_*.dll, 35 to 55 MiB) is opened when an FSR "
     "is first used, not at every start (an AMD graphics card still asks it at the start, because "
@@ -2598,6 +2602,7 @@ constinit inline auto& mcla_gpu_traffic_shadows_log = g_gpu.mcla_gpu_traffic_sha
 constinit inline auto& mcla_gpu_traffic_shadows_radius = g_gpu.mcla_gpu_traffic_shadows_radius;
 constinit inline auto& mcla_gpu_traffic_shadows_rotation = g_gpu.mcla_gpu_traffic_shadows_rotation;
 constinit inline auto& mcla_gpu_upscaler = g_gpu.mcla_gpu_upscaler;
+constinit inline auto& mcla_gpu_xess_mode = g_gpu.mcla_gpu_xess_mode;
 constinit inline auto& mcla_gpu_upscaler_lazy_load = g_gpu.mcla_gpu_upscaler_lazy_load;
 constinit inline auto& mcla_gpu_upscaler_mask_test = g_gpu.mcla_gpu_upscaler_mask_test;
 constinit inline auto& mcla_gpu_upscaler_inputs_lean = g_gpu.mcla_gpu_upscaler_inputs_lean;

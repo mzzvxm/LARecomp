@@ -381,22 +381,24 @@ const Device* MachineFactsDevice();
 
 // --- the temporal upscalers (temporal_backend.h) ---------------------------------------------------
 // What the player's Upscaling rows need, in plain types (the rest of the app sees no Plume header).
-// mcla_gpu_upscaler is off | fsr31 | fsr4 | dlss; a choice this PC cannot run is treated as off (DLSS
+// mcla_gpu_upscaler is off | fsr31 | fsr4 | dlss | xess; a choice this PC cannot run is treated as off (DLSS
 // that can run only from the next start leaves the running path alone: `kept` below) and
 // the menu does not list it (DLSS without its files is listed, greyed, as "needs setup").
-enum class Upscaler : uint8_t { kOff, kFsr31, kFsr4, kDlss };  // stored in 2 bits in places
-const char* UpscalerName(Upscaler upscaler);  // OFF, FSR 3.1, FSR 4, DLSS
+enum class Upscaler : uint8_t { kOff, kFsr31, kFsr4, kDlss, kXeSS, kCount };
+const char* UpscalerName(Upscaler upscaler);
 
 // The vendors' quality modes: their names and the render size as a share of the output. FSR 3.1
 // and FSR 4 share one table (Native AA 100%, Quality 67%, Balanced 59%, Performance 50%, Ultra
 // Performance 33%); DLSS's differs in the names (DLAA for the first) and in Balanced (58%).
 enum class UpscaleMode : uint8_t { kNativeAa, kQuality, kBalanced, kPerformance, kUltraPerformance,
-                                   kCount };
+                                   kUltraQualityPlus, kUltraQuality, kCount };
+inline constexpr uint32_t kFsrModeCount = uint32_t(UpscaleMode::kUltraPerformance) + 1;
+inline constexpr uint32_t kDlssModeCount = uint32_t(UpscaleMode::kUltraPerformance) + 1;
 struct ModeInfo {
-  const char* cvar;   // native_aa (dlaa for DLSS), quality, balanced, performance, ultra_performance
-  const char* name;   // NATIVE AA (DLAA), QUALITY, ...
-  uint32_t percent;   // 100, 67, 59 (DLSS 58), 50, 33
-  double ratio;       // output size over render size: 1, 1.5, 1.7 (DLSS 1.724), 2, 3
+  const char* cvar;   // saved mode word, e.g. native_aa (dlaa for DLSS) or quality
+  const char* name;   // mode label, e.g. NATIVE AA (DLAA) or QUALITY
+  uint32_t percent;  // render size as a percentage of the output, per axis
+  double ratio;      // output size over render size, per axis (e.g. 1.5 for FSR Quality)
 };
 // `upscaler` picks the table (FSR's for off, FSR 3.1 and FSR 4).
 const ModeInfo& ModeInfoOf(Upscaler upscaler, UpscaleMode mode);
@@ -425,8 +427,25 @@ struct UpscalerAvailability {
   // pause menu's DLSS mode row says "(N/A)" for these, and a pick of one keeps the mode that runs.
   uint32_t dlss_modes_refused = 0;
   bool DlssModeRefused(UpscaleMode mode) const {
-    return uint32_t(mode) < uint32_t(UpscaleMode::kCount) &&
+    static_assert(kDlssModeCount <= 32);
+    return uint32_t(mode) < kDlssModeCount &&
            ((dlss_modes_refused >> uint32_t(mode)) & 1u) != 0;
+  }
+  bool CanRun(Upscaler upscaler) const {
+    switch (upscaler) {
+      case Upscaler::kFsr31: return fsr31;
+      case Upscaler::kFsr4: return fsr4;
+      case Upscaler::kDlss: return dlss;
+      default: return false;
+    }
+  }
+  bool ProbeEnded(Upscaler upscaler) const {
+    switch (upscaler) {
+      case Upscaler::kFsr31:
+      case Upscaler::kFsr4: return probed;
+      case Upscaler::kDlss: return dlss_probed;
+      default: return false;
+    }
   }
   Upscaler running = Upscaler::kOff;  // the one doing the work this moment
   // DLSS is chosen but this game can run it only from the next start (dlss_after_restart): the
@@ -521,7 +540,7 @@ struct StartUpscale {
   bool probed = false;  // the upscaler probe had ended when it was decided
   Upscaler upscaler = Upscaler::kOff;  // as chosen
   bool runs = false;                   // chosen, and this PC can run it
-  UpscaleMode mode = UpscaleMode::kNativeAa;
+  UpscaleMode mode = UpscaleMode::kNativeAa;  // as chosen, even if unavailable
   double ratio = 1.0;  // the mode's, when `runs`; else 1
 };
 // Decides on the first call (any thread; waits a few seconds for the probe when an upscaler is

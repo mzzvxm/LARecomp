@@ -1061,7 +1061,7 @@ void QueryRayReconstructionLocked(Runtime& rt, const sl::AdapterInfo& adapter, c
       // What it takes for each mode at two outputs. CHECK: the same sizes as Super Resolution's (the guide says RR runs in the mode DLSS runs in).
       const uint32_t outputs[2][2] = {{1920, 1080}, {3840, 2160}};
       for (const auto& out : outputs) {
-        for (uint32_t m = 0; m < uint32_t(UpscaleMode::kCount); ++m) {
+        for (uint32_t m = 0; m < kDlssModeCount; ++m) {
           const UpscaleMode mode = UpscaleMode(m);
           rr::TagPlan packed;
           packed.normal_roughness = rr::NormalRoughnessMode::kPacked;
@@ -2246,7 +2246,7 @@ bool DlssBackend::Impl::RefusedLocked(const BackendRequest& request) const {
 }
 
 bool DlssBackend::Impl::UnknownModesLocked(const ModeSizes& sizes) const {
-  for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+  for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
     if (!FindFitLocked(UpscaleMode(mode), sizes.output, sizes.render[mode])) {
       return true;
     }
@@ -2257,7 +2257,7 @@ bool DlssBackend::Impl::UnknownModesLocked(const ModeSizes& sizes) const {
 void DlssBackend::Impl::PublishModesLocked() {
   uint32_t refused = 0;
   if (fit_asked && !status.failed) {
-    for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+    for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
       const FitRecord* record = FindFitLocked(UpscaleMode(mode), fit_ask.output, fit_ask.render[mode]);
       if (record && !record->fits) {
         refused |= 1u << mode;
@@ -2273,9 +2273,9 @@ void DlssBackend::Impl::PublishModesLocked() {
 void DlssBackend::Impl::RunFitJob(std::unique_lock<std::mutex>& lock) {
   const ModeSizes asked = fit_ask;
   fit_dirty = false;
-  bool wanted[size_t(UpscaleMode::kCount)] = {};
+  bool wanted[kDlssModeCount] = {};
   bool any = false;
-  for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+  for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
     wanted[mode] = !FindFitLocked(UpscaleMode(mode), asked.output, asked.render[mode]);
     any = any || wanted[mode];
   }
@@ -2293,7 +2293,7 @@ void DlssBackend::Impl::RunFitJob(std::unique_lock<std::mutex>& lock) {
     Runtime& rt = Rt();
     std::lock_guard sl_lock(rt.mu);
     if (rt.initialized && !rt.shut_down && rt.api.dlss_optimal) {
-      for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+      for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
         if (!wanted[mode]) {
           continue;
         }
@@ -2611,7 +2611,7 @@ ModeVerdicts DlssBackend::Modes(const ModeSizes& sizes) const {
   const Impl& i = *impl_;
   ModeVerdicts out;
   std::lock_guard lock(i.mu);
-  for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+  for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
     const Impl::FitRecord* record =
         i.FindFitLocked(UpscaleMode(mode), sizes.output, sizes.render[mode]);
     if (record) {

@@ -34,6 +34,7 @@
 #include "ffx_common.h"
 #include "frame.h"
 #include "temporal_ffx_glue.h"
+#include "upscale_modes.h"
 #include "upscaler_load_policy.h"
 #include "upscaler_math.h"
 #include "vram_budget.h"
@@ -54,6 +55,8 @@ static_assert(mcla::gpu::upscaler_math::FsrLeverKey(
 namespace mcla::gpu {
 
 namespace {
+
+constexpr size_t kFsrProviders = 2;
 
 constexpr const char* kPrefix = "[gpu] ffx:";
 constexpr uint32_t kMaxMessageLines = 24;
@@ -176,14 +179,14 @@ struct FfxBackend::Impl {
   BackendRequest next_request;
   std::shared_ptr<Context> next_ctx;
   std::vector<std::shared_ptr<Context>> doomed;
-  bool failed[3] = {};           // by Upscaler: a creation of that kind failed
+  bool failed[kFsrProviders] = {};
   // Contexts refused for want of video memory (vram_room.h): a request is not asked of the worker while
   // its wait lasts (Request and Prepare), and NoRoom tells the caller so.
 
   // ---- the worker only: what the last context of each kind took, and the pixels of its output (the
   // estimate when the runtime does not answer the size query)
-  uint64_t measured_bytes[3] = {};
-  uint64_t measured_pixels[3] = {};
+  uint64_t measured_bytes[kFsrProviders] = {};
+  uint64_t measured_pixels[kFsrProviders] = {};
 
   // ---- render thread only
   uint64_t dispatches = 0;
@@ -226,9 +229,8 @@ struct FfxBackend::Impl {
   }
   void RetireOutsideLock(std::vector<std::shared_ptr<Context>>& retire);
   bool KindUsableLocked(Upscaler kind) const {
-    return kind == Upscaler::kFsr31 ? status.fsr31 && !failed[1]
-         : kind == Upscaler::kFsr4  ? status.fsr4 && !failed[2]
-                                    : false;
+    const auto slot = upscale_modes::FsrIndex(kind);
+    return slot && !failed[*slot] && (kind == Upscaler::kFsr4 ? status.fsr4 : status.fsr31);
   }
 };
 
@@ -477,6 +479,11 @@ void FfxBackend::Impl::ProbeRuntime() {
 
 std::shared_ptr<Context> FfxBackend::Impl::CreateContext(const BackendRequest& request,
                                                          std::string* why) {
+  const auto slot = upscale_modes::FsrIndex(request.upscaler);
+  if (!slot) {
+    *why = "the requested upscaler is not a FidelityFX provider";
+    return {};
+  }
   const uint64_t id = request.upscaler == Upscaler::kFsr4 ? id4 : id31;
   if (!id) {
     *why = "no provider of that version";
@@ -554,10 +561,9 @@ std::shared_ptr<Context> FfxBackend::Impl::CreateContext(const BackendRequest& r
   context->bytes = usage_bytes;
   {
     const uint64_t pixels = uint64_t(request.output_size[0]) * request.output_size[1];
-    const size_t kind = size_t(request.upscaler) < 3 ? size_t(request.upscaler) : 0;
     if (usage_bytes != 0 && pixels != 0) {
-      measured_bytes[kind] = usage_bytes;
-      measured_pixels[kind] = pixels;
+      measured_bytes[*slot] = usage_bytes;
+      measured_pixels[*slot] = pixels;
     }
   }
   REXLOG_INFO("{} context for {} at {}x{} (output {}x{}) made in {:.0f} ms: provider '{}', about {} "
@@ -573,6 +579,10 @@ std::shared_ptr<Context> FfxBackend::Impl::CreateContext(const BackendRequest& r
 
 uint64_t FfxBackend::Impl::ContextBytesFor(const BackendRequest& request, bool* from_runtime) {
   *from_runtime = false;
+  const auto slot = upscale_modes::FsrIndex(request.upscaler);
+  if (!slot) {
+    return 0;
+  }
   const uint64_t id = request.upscaler == Upscaler::kFsr4 ? id4 : id31;
   if (id != 0 && query) {
     // The runtime answers the size of a context for sizes and flags before one exists (a query with no
@@ -597,8 +607,7 @@ uint64_t FfxBackend::Impl::ContextBytesFor(const BackendRequest& request, bool* 
       }
     }
   }
-  const size_t kind = size_t(request.upscaler) < 3 ? size_t(request.upscaler) : 0;
-  return vram_room::ScaledEstimate(measured_bytes[kind], measured_pixels[kind],
+  return vram_room::ScaledEstimate(measured_bytes[*slot], measured_pixels[*slot],
                                    uint64_t(request.output_size[0]) * request.output_size[1]);
 }
 
@@ -756,16 +765,22 @@ void FfxBackend::Impl::WorkerMain() {
 void FfxBackend::Impl::FailLocked(std::unique_lock<std::mutex>& lock, Upscaler kind, bool whole,
                                   const std::string& why) {
   // Under `mu`. One log line; the kind (or all of them) is off for the session.
-  const bool first = !(whole ? status.failed : failed[size_t(kind)]);
-  failed[size_t(kind)] = true;
+  const auto slot = upscale_modes::FsrIndex(kind);
+  if (!whole && !slot) {
+    return;
+  }
+  const bool first = !(whole ? status.failed : failed[*slot]);
   if (whole) {
     status.failed = true;
     status.fsr31 = false;
     status.fsr4 = false;
-  } else if (kind == Upscaler::kFsr31) {
-    status.fsr31 = false;
-  } else if (kind == Upscaler::kFsr4) {
-    status.fsr4 = false;
+  } else {
+    failed[*slot] = true;
+    if (kind == Upscaler::kFsr31) {
+      status.fsr31 = false;
+    } else {
+      status.fsr4 = false;
+    }
   }
   status.reason = why;
   // The slot that asked for this kind stops asking; a slot for another kind (the prepared context of

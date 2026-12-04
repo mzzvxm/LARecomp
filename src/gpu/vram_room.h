@@ -32,6 +32,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "gpu.h"
+
 namespace mcla::gpu::vram_room {
 
 // The share of the budget in use where the caches start releasing (vram_budget.h kHighPercent).
@@ -166,29 +168,22 @@ class RefusalBook {
 
 // ---- the upscaler that fits ------------------------------------------------------------------------
 
-// The upscalers as gpu.h's enum numbers them (temporal.cpp static_asserts it).
-inline constexpr uint8_t kKindOff = 0;
-inline constexpr uint8_t kKindFsr31 = 1;
-inline constexpr uint8_t kKindFsr4 = 2;
-inline constexpr uint8_t kKindDlss = 3;
-
-// The next upscaler down when one does not fit: FSR 4 (its context is the larger one) to FSR 3.1, which
-// and every other one to none.
-constexpr uint8_t LowerKind(uint8_t kind) {
-  return kind == kKindFsr4 ? kKindFsr31 : kKindOff;
+// FSR 4 can fall back to FSR 3.1 when memory is short. Other providers fall back to Off.
+constexpr Upscaler LowerKind(Upscaler kind) {
+  return kind == Upscaler::kFsr4 ? Upscaler::kFsr31 : Upscaler::kOff;
 }
 
 // `kind`, or the first upscaler below it that can run and is not refused for want of room; none when
 // there is not one. `refused(kind)` and `can_run(kind)` are the caller's.
 template <class RefusedFn, class CanRunFn>
-constexpr uint8_t FitKind(uint8_t kind, RefusedFn&& refused, CanRunFn&& can_run) {
-  while (kind != kKindOff) {
+constexpr Upscaler FitKind(Upscaler kind, RefusedFn&& refused, CanRunFn&& can_run) {
+  while (kind != Upscaler::kOff) {
     if (can_run(kind) && !refused(kind)) {
       return kind;
     }
     kind = LowerKind(kind);
   }
-  return kKindOff;
+  return Upscaler::kOff;
 }
 
 }  // namespace mcla::gpu::vram_room
