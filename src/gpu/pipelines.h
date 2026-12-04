@@ -383,6 +383,10 @@ class Pipelines {
   static std::vector<uint32_t> StartSampleCounts(Device& device);
   // The GPU must be idle.
   void Shutdown();
+  void RequestPrecacheStop();
+  // Stop taking new work and save the records already used in this session.
+  // Keeps the worker handles and their inputs alive until fast process exit.
+  size_t StopForProcessExit();
 
   // Fills `key` (and the draw's depth bias, which the caller sets on the list
   // when it is dynamic) from the draw. `topology` is the host's (after any
@@ -601,6 +605,7 @@ class Pipelines {
   // leaves, normal priority, no boot mode.
   void StartPrecache(uint32_t setup_threads = 0);
   void StopPrecache();
+  void FinishSession();
   // The paths of the cache files and the starter list, and the records they hold (StartPersistence
   // and PrecacheForSetup).
   void LoadPersistent();
@@ -710,6 +715,8 @@ class Pipelines {
   size_t saved_records_ = 0;  // what the file holds, or what the running autosave will leave in it
   std::chrono::steady_clock::time_point last_save_;
   std::thread autosave_thread_;
+  std::mutex autosave_publish_mutex_;
+  bool autosave_publish_ = true;  // under autosave_publish_mutex_
   std::atomic<bool> autosave_running_{false};
   bool vulkan_cache_after_precache_ = false;  // startup snapshot scheduled by the render thread
   static constexpr uint32_t kNoLayout = 0xFFFFFFFFu;  // a layout that cannot be persisted

@@ -773,7 +773,7 @@ void SourceChecks(const std::string& gpu) {
   Check(Has(shared_h, "uint32_t ListChainAtStart(uint32_t kinds);") && Has(ext_h, "constexpr uint32_t StartKinds(bool depth, bool mip, bool colour) {"), "the owner's method and the rule it lists by are declared");
   Check(order(renderer_cpp, {"screen_.Initialize(device_, heap_, passes_, edram_, pass_timing_);", "screen_.ListChainAtStart(ao_.ChainKindsAtStart());", "passes_.precache().Start();"}),
         "the renderer lists the owner's chain pipelines after the owner's Initialize (its layout and shaders) and before the precache starts");
-  Check(order(renderer_cpp, {"ao_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, resolve_);", "screen_.ListChainAtStart(ao_.ChainKindsAtStart());"}),
+  Check(order(renderer_cpp, {"ao_.Initialize(", "screen_.ListChainAtStart(ao_.ChainKindsAtStart());"}),
         "... and after the AO's Initialize, which collected the start's choices");
   const std::string list_precache = Between(ao_cpp, "void AmbientOcclusion::ListPrecache(", "precache.Note(host_plan::Describe(host_plan::Pass::kOcclusion, occlusion, cls), for_occlusion);");
   Check(!list_precache.empty() && Has(list_precache, "const bool owner_records_chain = larecomp::settings::mcla_gpu_screen_extract.Get();") && Has(list_precache, "start_chain_kinds_ = 0;") &&

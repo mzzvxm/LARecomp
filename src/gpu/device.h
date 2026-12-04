@@ -40,6 +40,7 @@
 #include <plume_render_interface.h>
 
 #include "backend.h"
+#include "shutdown_rules.h"
 #include "texture_bytes.h"
 
 namespace mcla::gpu {
@@ -182,6 +183,14 @@ class Device {
   // call, Vulkan: one status call on a probe fence), so FrameRing asks again
   // right after each submit and wait, which is what names the failing call.
   bool CheckLost(const char* context);
+  PipelineBuildGate::Attempt BeginPipelineWork() { return PipelineBuildGate::Attempt(pipeline_builds_); }
+  // Terminal process exit only. Prevents new builds and counts the calls
+  // already admitted, including the work they do before returning a pipeline.
+  uint32_t StopPipelineBuilds() { return pipeline_builds_.Close(); }
+  bool PipelineBuildsStopped() const { return pipeline_builds_.Closed(); }
+  void VendorWorkerStarted() { ++vendor_workers_; }
+  void VendorWorkerJoined() { --vendor_workers_; }
+  uint32_t vendor_workers() const { return vendor_workers_.load(); }
   // Render thread, after a real submission. The debug switch attempts removal at most once.
   void MaybeForceRemoval();
   // Add the renderer's in-flight pass trail after CheckLost publishes the driver report.
@@ -205,6 +214,8 @@ class Device {
   // Whether this creation failure is logged in full (counts every failure).
   bool LogThisFailure();
   std::atomic<uint64_t> creation_failures_{0};
+  PipelineBuildGate pipeline_builds_;
+  std::atomic<uint32_t> vendor_workers_{0};
 
   // The back-off (above): what was asked for, by description.
   static uint64_t BackoffKey(const plume::RenderTextureDesc& desc);

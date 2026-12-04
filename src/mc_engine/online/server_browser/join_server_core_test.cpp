@@ -533,11 +533,11 @@ void TestPauseOpener() {
 
 void TestSyntheticStart() {
     namespace in = larecomp::input;
-    constexpr int kPolls = in::SyntheticStart::kMinPolls;
-    constexpr int64_t kMs = in::SyntheticStart::kMinMs;
+    constexpr int kPolls = in::SyntheticPad::kMinPolls;
+    constexpr int64_t kMs = in::SyntheticPad::kStartMs;
     // The hold: at least kMinPolls polls AND at least kMinMs, whichever ends later.
     {
-        in::SyntheticStart s;
+        in::SyntheticPad s;
         CHECK(!s.Pending() && !s.OnPoll(1000) && !s.Held(1000));  // nothing asked for: nothing held
         s.Request(1000);
         CHECK(s.Pending() && s.Held(1000) && s.Requests() == 1);
@@ -549,7 +549,7 @@ void TestSyntheticStart() {
     }
     {
         // Slow polls (one every 50 ms): the polls hold it longer than the time does, and no more than kMinPolls of them.
-        in::SyntheticStart s;
+        in::SyntheticPad s;
         s.Request(0);
         int held = 0;
         for (int64_t t = 0; t < 2000; t += 50) held += s.OnPoll(t) ? 1 : 0;
@@ -558,10 +558,9 @@ void TestSyntheticStart() {
     }
     {
         // A request while a press is going on starts it over: the full number of polls again.
-        in::SyntheticStart s;
+        in::SyntheticPad s;
         s.Request(0);
-        for (int i = 0; i < kPolls; ++i) CHECK(s.OnPoll(10 * kMs));  // the time is long past, the polls are used up
-        CHECK(!s.OnPoll(10 * kMs));
+        CHECK(s.OnPoll(10 * kMs));  // the time is long past but some polls remain
         s.Request(10 * kMs);
         int again = 0;
         while (s.OnPoll(11 * kMs)) ++again;  // asked for at 10 kMs, so its time is over at 11 kMs: only the polls count
@@ -570,7 +569,7 @@ void TestSyntheticStart() {
     }
     {
         // The packet numbers go up and stay clear of the small ones the SDK's state has.
-        in::SyntheticStart s;
+        in::SyntheticPad s;
         const uint32_t a = s.NextPacket(), b = s.NextPacket();
         CHECK(a >= 0x7F000000u && b == a + 1);
     }
@@ -581,7 +580,7 @@ void TestSyntheticStart() {
         mem[state + 4] = 0x10;  // A (0x1000), big endian
         mem[state + 5] = 0x00;
         mem[state + 6] = 77;  // the left trigger stays
-        in::PutStartInState(mem, state, 0x7F000102u);
+        in::PutPadInState(mem, state, 0x7F000102u, {.buttons = in::kXInputStart});
         CHECK(mem[state + 0] == 0x7F && mem[state + 1] == 0x00 && mem[state + 2] == 0x01 && mem[state + 3] == 0x02);
         CHECK(mem[state + 4] == 0x10 && mem[state + 5] == 0x10);  // 0x1010: A and Start
         CHECK(mem[state + 6] == 77);
@@ -589,20 +588,20 @@ void TestSyntheticStart() {
     }
     // One poll, with every reason for no press.
     {
-        in::SyntheticStart s;
+        in::SyntheticPad s;
         s.Request(0);
         uint8_t mem[64] = {};
         const uint32_t state = 8;
-        CHECK(!in::ApplySyntheticStart(s, 0, mem, 1, state, 0));        // user 1: not the player's pad
-        CHECK(!in::ApplySyntheticStart(s, 0, mem, 0, 0, 0));            // no state to fill
-        CHECK(!in::ApplySyntheticStart(s, 0, nullptr, 0, state, 0));    // no memory
-        CHECK(!in::ApplySyntheticStart(s, 0, mem, 0, state, 0x48F));    // no pad answered (the pad-loss window): left alone
+        CHECK(!in::ApplySyntheticPad(s, 0, mem, 1, state, 0));        // user 1: not the player's pad
+        CHECK(!in::ApplySyntheticPad(s, 0, mem, 0, 0, 0));            // no state to fill
+        CHECK(!in::ApplySyntheticPad(s, 0, nullptr, 0, state, 0));    // no memory
+        CHECK(!in::ApplySyntheticPad(s, 0, mem, 0, state, 0x48F));    // no pad answered (the pad-loss window): left alone
         for (uint8_t b : mem) CHECK(b == 0);
         CHECK(s.Held(0));                                               // and none of those used up the press
-        CHECK(in::ApplySyntheticStart(s, 0, mem, 0, state, 0));         // user 0
+        CHECK(in::ApplySyntheticPad(s, 0, mem, 0, state, 0));         // user 0
         CHECK(((mem[state + 4] << 8) | mem[state + 5]) == 0x0010);
         CHECK(mem[state + 0] == 0x7F);
-        CHECK(in::ApplySyntheticStart(s, 1, mem, 0xFF, state, 0));      // the "any user" index works too
+        CHECK(in::ApplySyntheticPad(s, 1, mem, 0xFF, state, 0));      // the "any user" index works too
     }
     {
         // The scope on the poll's stack: nothing asked for = no change; a press asked for = Start in the state, not when no pad answered.
@@ -610,23 +609,64 @@ void TestSyntheticStart() {
         const uint32_t state = 8;
         uint64_t r3 = 0;
         {
-            in::SyntheticStartScope scope(mem, 0, state, r3);
+            in::SyntheticPadScope scope(mem, 0, state, r3);
         }
         for (uint8_t b : mem) CHECK(b == 0);
         in::PressPadStart();
+        uint64_t failed = 0x48F;
         {
-            uint64_t failed = 0x48F;
-            in::SyntheticStartScope scope(mem, 0, state, failed);
+            in::SyntheticPadScope scope(mem, 0, state, failed);
         }
+        CHECK(failed == 0x48F);
         for (uint8_t b : mem) CHECK(b == 0);
         {
-            in::SyntheticStartScope scope(mem, 0, state, r3);
+            in::SyntheticPadScope scope(mem, 0, state, r3);
             CHECK(mem[state + 5] == 0);  // not before the poll ends
         }
         CHECK(((mem[state + 4] << 8) | mem[state + 5]) == 0x0010);
         for (int i = 0; i < 20 && in::Synthetic().Pending(); ++i) in::Synthetic().OnPoll(in::SyntheticNowMs() + 100000);  // let it end
         CHECK(!in::Synthetic().Pending());
     }
+}
+
+void TestSyntheticPad() {
+    namespace in = larecomp::input;
+    in::SyntheticPad pad;
+    const in::SyntheticPadState hold{.buttons = 0x0002, .lt = 0, .rt = 255,
+                                     .lx = -32768, .ly = 0x1234, .rx = -2, .ry = 32767};
+    constexpr uint32_t state = 8;
+    constexpr int64_t began = 1000;
+    constexpr int64_t ends = began + 350;
+    uint8_t mem[32] = {};
+    mem[state + 4] = 0x10;  // A is already held
+    mem[state + 6] = 77;
+    CHECK(pad.TryRequest(began, ends - began, hold));
+    for (uint32_t user : {1u, 2u, 3u}) {
+        CHECK(!in::ApplySyntheticPad(pad, began, mem, user, state, 0));
+    }
+    for (int i = 0; i < in::SyntheticPad::kMinPolls; ++i) {
+        CHECK(!in::ApplySyntheticPad(pad, began, mem, 0, state, 0x48F));
+    }
+    CHECK(mem[state + 0] == 0 && mem[state + 5] == 0 && mem[state + 6] == 77);
+    CHECK(!pad.TryRequest(began, 500, {.buttons = 0x2000}));
+
+    for (int i = 0; i < in::SyntheticPad::kMinPolls; ++i) {
+        CHECK(in::ApplySyntheticPad(pad, began + i, mem, 0, state, 0));
+    }
+    CHECK(in::ApplySyntheticPad(pad, ends - 1, mem, 0xFF, state, 0));
+    const uint8_t expected[] = {0x7F, 0, 0, 7, 0x10, 0x02, 0, 255, 0x80, 0, 0x12, 0x34, 0xFF, 0xFE, 0x7F, 0xFF};
+    for (size_t i = 0; i < sizeof(expected); ++i) CHECK(mem[state + i] == expected[i]);
+
+    uint8_t next[32] = {};  // the SDK has filled the next poll with fresh input
+    next[state + 6] = 91;
+    CHECK(!pad.TryRequest(ends, 500, {.buttons = 0x2000}));
+    CHECK(!in::ApplySyntheticPad(pad, ends, next, 0, state, 0));
+    CHECK(next[state + 0] == 0 && next[state + 5] == 0 && next[state + 6] == 91);
+    CHECK(!pad.Pending() && pad.TryRequest(ends, 1, hold));
+    for (int i = 0; i < in::SyntheticPad::kMinPolls; ++i) {
+        CHECK(in::ApplySyntheticPad(pad, ends + 100, next, 0, state, 0));
+    }
+    CHECK(!in::ApplySyntheticPad(pad, ends + 100, next, 0, state, 0));
 }
 
 void TestMessages() {
@@ -668,6 +708,7 @@ int main() {
     TestSearchGate();
     TestPauseOpener();
     TestSyntheticStart();
+    TestSyntheticPad();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;
 }

@@ -8,7 +8,7 @@
 
 namespace larecomp::settings_ui {
 
-// SHA-256 (FIPS 180-4). The exporter only hashes the canonical settings catalog.
+// SHA-256 (FIPS 180-4).
 inline std::string Sha256(std::string_view message) {
     constexpr std::array<uint32_t, 64> constants = {
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

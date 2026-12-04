@@ -30,16 +30,12 @@
 //     T(k) = max(T(k-1) + the FPS LIMIT period, now + L),
 //
 // has the update simulate exactly T(k) - T(k-1), and the Plume renderer presents
-// the frame at T(k) (gpu.h SetNextPresentTarget). The renderer submits the frame's
-// GPU work and releases the guest as before; only the swap chain's present waits,
-// done by the renderer's own loop between the next frame's records when the time
-// comes -- so neither the game's threads, nor the renderer's work, nor the GPU
-// wait on it, and the GPU has usually finished the frame by then. Without an FPS LIMIT
-// reached, T(k) - T(k-1) is the measured frame time, as before; what changes is
-// that the frame is shown for exactly that long. L, the latency from an update's
-// start to its frame on screen, follows how late frames arrived (ready after
-// their time, or DXGI's frame statistics): up when one is late, slowly down while
-// none is.
+// the frame at T(k) (gpu.h SetNextPresentTarget). The renderer submits the
+// GPU work first and defers the present to its deadline so it can record the
+// next frame meanwhile. L is the planned latency from an update's start to
+// its frame on screen. It follows readiness feedback and the presentation's
+// frame statistics. Waiting for the previous deadline is kept out of readiness
+// feedback so the hold cannot inflate L.
 //
 // Measured with cam_trace, the frame's time on screen against its step:
 //   free-fly camera at 70 m/s, FPS LIMIT 120 held: within 1 ms 77% -> 98-99%,
@@ -81,6 +77,7 @@
 #include "hooks_internal.h"
 #include "mc_engine/cinematic/scenery_phase.h"
 #include "guest_timing.h"
+#include "frame_pacing_rules.h"
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
@@ -98,33 +95,7 @@ namespace {
 
 constexpr uint32_t kGameClock = 0x827D7500;
 
-// L, the latency from an update's start to its frame's time on screen.
-//
-// Each frame reports when it was ready (submitted) against its time; with the
-// update's start that is the frame's natural latency. L is the 98th percentile
-// of the last 128 of them plus a margin -- so about two frames in a hundred
-// arrive late, and the renderer carries their lateness into the frames after
-// them instead of jumping back (present_schedule.h) -- plus what the
-// presentation's frame statistics show the GPU still adding after the hold.
-//
-// And L stays under the median latency plus one step. A frame held longer than
-// that holds up the next one: the renderer presents the held frame before it
-// starts the next present, and the guest waits at its swap for that one. The
-// game would then run fewer frames per second, and its frames would measure
-// later and push L further (measured: an L that only followed lateness ran up
-// and cost 15% of the frames). Under that bound a held-up frame measures as
-// late as L itself, so the bound comes back down instead.
-constexpr double kLatencyStartMs = 20.0;
-constexpr double kLatencyMinMs = 4.0;
-constexpr double kLatencyMaxMs = 45.0;
-constexpr double kNeedMarginMs = 0.5;       // on top of the 97th percentile
-constexpr double kCouplingMarginMs = 1.5;   // under the median plus one step
-constexpr double kRiseMsPerFrame = 1.0;     // L moves up at most this a frame
-constexpr double kFallMsPerFrame = 0.1;     // and down at most this
-constexpr double kStepAverage = 0.05;       // weight of a new step in the recent step's average
-constexpr uint32_t kLatencySamples = 128;
-constexpr uint32_t kLatencySamplesToDecide = 16;
-constexpr double kGpuLateDecay = 0.995;     // per frame, the GPU's extra lateness fades
+namespace rules = mc::pacing::rules;
 
 int64_t Qpc() {
 #if defined(_WIN32)
@@ -170,29 +141,7 @@ bool Wanted() {
 }
 
 // Update thread.
-struct Plan {
-    bool active = false;
-    int64_t target = 0;   // T of the last frame planned
-    double latency = 0;   // L, QPC ticks
-    double step = 0;      // the recent step, averaged, QPC ticks
-    // The frames planned lately: their time and their update's start, to turn
-    // the renderer's reports into latencies.
-    struct Planned {
-        int64_t target = 0;
-        int64_t start = 0;
-    };
-    Planned planned[64] = {};
-    uint32_t planned_next = 0;
-    // Natural latencies (ms), a ring.
-    float samples[kLatencySamples] = {};
-    uint32_t sample_count = 0;
-    uint32_t sample_next = 0;
-    double gpu_late_ms = 0.0;  // what the frame statistics show the GPU adding
-    double need_ms = 0.0;      // the last decision, for the log
-    double bound_ms = 0.0;
-    int64_t last_log = 0;
-};
-Plan g_plan;
+rules::Plan g_plan;
 // The clock read being planned: its step in guest timebase ticks, for MCLAFrameDelta.
 thread_local bool t_game_clock = false;
 bool g_have_step = false;
@@ -202,54 +151,20 @@ int64_t g_update_target = 0;
 std::atomic<int64_t> g_render_target{0};
 std::atomic<bool> g_active{false};
 
-// The update that planned `target` started at; 0 when it is no longer known.
-int64_t StartOf(int64_t target) {
-    for (const Plan::Planned& p : g_plan.planned) {
-        if (p.target == target) return p.start;
-    }
-    return 0;
-}
-
-// Reads the renderer's reports and moves L toward what the frames need.
-void Learn() {
-    const double ms = QpcPerMs();
+// The renderer reports when work was ready and how far the screen missed the hold.
+void FeedReports([[maybe_unused]] double ms) {
 #if defined(LARECOMP_HAS_GPU)
     mcla::gpu::PresentReport reports[64];
     const uint32_t n = mcla::gpu::TakePresentReports(reports, 64);
     for (uint32_t i = 0; i < n; ++i) {
-        const mcla::gpu::PresentReport& r = reports[i];
-        if (r.on_screen) {
-            // Late on screen past the flip: the GPU had not finished at the hold's end.
-            const double late_ms = static_cast<double>(r.late) / ms;
-            if (late_ms > 0.5 && late_ms < 20.0) g_plan.gpu_late_ms = std::max(g_plan.gpu_late_ms, late_ms);
-            continue;
+        const auto& report = reports[i];
+        if (report.on_screen) {
+            rules::NoteScreen(g_plan, static_cast<double>(report.late) / ms);
+        } else if (const int64_t start = rules::StartOf(g_plan, report.target)) {
+            rules::NoteReady(g_plan, static_cast<double>(report.target + report.late - start) / ms);
         }
-        const int64_t start = StartOf(r.target);
-        if (start == 0) continue;
-        const double latency_ms = static_cast<double>(r.target + r.late - start) / ms;
-        if (latency_ms <= 0.0 || latency_ms > 250.0) continue;  // a load, not a frame
-        g_plan.samples[g_plan.sample_next] = static_cast<float>(latency_ms);
-        g_plan.sample_next = (g_plan.sample_next + 1) % kLatencySamples;
-        if (g_plan.sample_count < kLatencySamples) ++g_plan.sample_count;
     }
 #endif
-    g_plan.gpu_late_ms *= kGpuLateDecay;
-    if (g_plan.sample_count < kLatencySamplesToDecide) return;
-
-    float sorted[kLatencySamples];
-    std::copy(g_plan.samples, g_plan.samples + g_plan.sample_count, sorted);
-    std::sort(sorted, sorted + g_plan.sample_count);
-    const double p50 = sorted[g_plan.sample_count / 2];
-    const double p98 = sorted[(g_plan.sample_count * 98) / 100];
-    const double need = p98 + kNeedMarginMs + g_plan.gpu_late_ms;
-    double bound = kLatencyMaxMs;
-    if (g_plan.step > 0.0) bound = std::min(bound, p50 + g_plan.step / ms - kCouplingMarginMs);
-    const double wanted = std::clamp(std::min(need, bound), kLatencyMinMs, kLatencyMaxMs) * ms;
-    const double rise = kRiseMsPerFrame * ms;
-    const double fall = kFallMsPerFrame * ms;
-    g_plan.latency += std::clamp(wanted - g_plan.latency, -fall, rise);
-    g_plan.need_ms = need;
-    g_plan.bound_ms = bound;
 }
 
 // One line every half minute: what the plan settled on.
@@ -275,40 +190,22 @@ int64_t PlanFrame(int64_t now) {
         return now;
     }
     const double ms = QpcPerMs();
-    if (g_plan.latency <= 0.0) g_plan.latency = kLatencyStartMs * ms;
-    Learn();
-    LogPlan(now);
-
-    int32_t limit = FpsLimit();
+    const int64_t step = rules::Update(g_plan, now, ms, [&] { FeedReports(ms); }, [&] {
+        LogPlan(now);
+        int32_t limit = FpsLimit();
 #if defined(LARECOMP_HAS_GPU)
-    limit = mcla::gpu::LimitFrameRateForComposedPresents(limit);
+        limit = mcla::gpu::LimitFrameRateForComposedPresents(limit);
 #endif
-    // No limit: at least a millisecond apart.
-    const int64_t period = static_cast<int64_t>(limit > 0 ? 1000.0 * ms / limit : ms);
-    int64_t target = now + static_cast<int64_t>(g_plan.latency);
-    if (g_plan.active) {
-        // Ahead of the FPS LIMIT the frame simply waits for its turn: the renderer
-        // holds it, and the game is held back by the renderer's own queue (its
-        // next present waits for this one). Holding the update back here instead,
-        // to start it only L before its turn, was measured worse: frames were
-        // ready later and less evenly (p97 28 against 17 ms) and 15% fewer of them.
-        target = std::max(target, g_plan.target + period);
-        const double step = static_cast<double>(target - g_plan.target);
-        // A load or a stall is not a frame time to bound the latency by.
-        if (step < 250.0 * ms) {
-            g_plan.step = g_plan.step > 0.0 ? g_plan.step + kStepAverage * (step - g_plan.step) : step;
-        }
-        const double step_ms = step / ms;
+        // No limit: at least a millisecond apart.
+        return static_cast<int64_t>(limit > 0 ? 1000.0 * ms / limit : ms);
+    });
+    if (step > 0) {
         // Into guest timebase ticks; MCLAFrameDelta's hitch clamp still applies.
         const double hz = static_cast<double>(rex::Clock::GetGuestTickFrequency());
-        g_step_ticks = static_cast<uint64_t>(step_ms * 0.001 * hz + 0.5);
+        g_step_ticks = static_cast<uint64_t>(static_cast<double>(step) / ms * 0.001 * hz + 0.5);
         g_have_step = g_step_ticks > 0;
     }
-    g_plan.target = target;
-    g_plan.active = true;
-    g_plan.planned[g_plan.planned_next] = {target, now};
-    g_plan.planned_next = (g_plan.planned_next + 1) % 64;
-    g_update_target = target;
+    g_update_target = g_plan.target;
     g_active.store(true, std::memory_order_relaxed);
     return now;
 }

@@ -36,9 +36,9 @@ def main():
     # The dump lint checks setting names and types against the live registry.
     # This lint also runs without an executable, so it uses the flat names
     # authored in the settings source and the SDK alias table.
-    generated = root / "src/settings/generated"
+    owners = root / "src/settings"
     names = set()
-    for path in generated.glob("settings_*.h"):
+    for path in [*owners.glob("generated/settings_*.h"), owners / "larecomp_app_settings.h"]:
         names.update(re.findall(r"\bREX_SETTING\(\s*[^,]+,\s*(\w+)\s*,", path.read_text(encoding="utf-8")))
     sdk_names = (root / "src/settings/sdk_names.inc").read_text(encoding="utf-8")
     names.update(re.findall(r'"(\w+)"\s*,', sdk_names))
