@@ -250,9 +250,16 @@ class CarRtScene final : public car_frame::Listener {
 
   // This frame's top level and its set (valid after OnResolve, until the present).
   const CarRtView& View() const { return view_; }
+  // The built or reused instance descriptions for a reference's trace.
+  std::span<const rt_as::InstanceKey> ReferenceInstances(uint32_t slot) const {
+    if (slot >= slots_.size() || !view_.scene_valid || view_.set != slots_[slot].set.get()) return {};
+    return slots_[slot].tlas_keys;
+  }
   // The set's layout, for the caller's pipeline layout.
   const plume::RenderDescriptorSetDesc& SetDesc() const { return set_builder_.descriptorSetDesc; }
 
+  // Pending reads/meshes, resident high and LOD sectors, and triangles.
+  std::array<uint64_t, 4> ReferenceCityState() const;
   // The city acceleration structures join this scene's top level. OnResolve asks the city scene (city_rt_scene.h) to read, plan and build on this list and to describe its
   // instances in the same view space, with the cars' own transform and the mask kMaskCity (0x80: none of the cars' passes traces that bit). Null: no city.
   void SetCityScene(CityRtScene* city) { city_ = city; }

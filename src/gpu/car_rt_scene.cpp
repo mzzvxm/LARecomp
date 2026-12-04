@@ -35,6 +35,12 @@
 
 namespace mcla::gpu {
 
+std::array<uint64_t, 4> CarRtScene::ReferenceCityState() const {
+  if (!city_) return {1, 0, 0, 0};
+  const auto stats = city_->stats();
+  return {stats.loading, stats.hi_resident, stats.lod_resident, stats.triangles};
+}
+
 namespace rr = car_rt_rules;
 
 // The check's scope reads as many of the other cars' boxes as the selection keeps.

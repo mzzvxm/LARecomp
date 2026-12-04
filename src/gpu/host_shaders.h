@@ -114,6 +114,8 @@
 #include "gi_field_weights_cs.hlsl.dxil.h"
 #include "gi_pixel_trace_cs.hlsl.dxil.h"
 #include "gi_pixel_trace_ms_cs.hlsl.dxil.h"
+#include "denoiser_reference_cs.hlsl.dxil.h"
+#include "denoiser_reference_ms_cs.hlsl.dxil.h"
 #include "gi_update_blend_cs.hlsl.dxil.h"
 #include "gi_update_trace_cs.hlsl.dxil.h"
 #include "hdr_compose_ps.hlsl.dxil.h"
@@ -322,6 +324,8 @@
 #include "gi_field_weights_cs.hlsl.spirv.h"
 #include "gi_pixel_trace_cs.hlsl.spirv.h"
 #include "gi_pixel_trace_ms_cs.hlsl.spirv.h"
+#include "denoiser_reference_cs.hlsl.spirv.h"
+#include "denoiser_reference_ms_cs.hlsl.spirv.h"
 #include "gi_update_blend_cs.hlsl.spirv.h"
 #include "gi_update_trace_cs.hlsl.spirv.h"
 #include "hdr_compose_ps.hlsl.spirv.h"
@@ -539,6 +543,11 @@ inline HostShaderBlob GiUpdateBlendShader() {
 // level (hlsl/gi_pixel_trace_cs.hlsl, GIP_MS).
 inline HostShaderBlob GiPixelTraceShader(bool multisampled) {
   return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(gi_pixel_trace_ms_cs) : MCLA_GPU_HOST_SHADER_BLOB(gi_pixel_trace_cs);
+}
+
+inline HostShaderBlob DenoiserReferenceShader(bool multisampled) {
+  return multisampled ? MCLA_GPU_HOST_SHADER_BLOB(denoiser_reference_ms_cs) :
+                        MCLA_GPU_HOST_SHADER_BLOB(denoiser_reference_cs);
 }
 
 // The probe field's apply (gi_apply.h): 0 the lookup at the traced size, 1 the same over multisampled planes, 2 the apply, 3 the apply over multisampled planes, 4 the apply that takes

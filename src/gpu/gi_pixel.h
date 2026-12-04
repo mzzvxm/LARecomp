@@ -75,6 +75,7 @@ class PassTiming;
 class RtWorldFrame;
 namespace denoiser_capture { class Readback; }
 namespace denoiser_replay { class Session; }
+namespace denoiser_reference { class Pass; }
 
 class GiPixel {
  public:
@@ -224,6 +225,7 @@ class GiPixel {
   bool replay_recording_ = false;
   bool replay_feeding_ = false;
   bool replay_resize_ = false;
+  std::unique_ptr<denoiser_reference::Pass> reference_;
   bool readback_busy_ = false;
   uint64_t generation_ = 0;
   std::array<uint32_t, gi_pixel::kStatWords> last_words_ = {};
