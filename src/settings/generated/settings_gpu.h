@@ -712,6 +712,9 @@ class GPUSettings final : public rex::SettingOwner {
                     "runtime). Vulkan validation is a property of a Debug build of Plume and "
                     "cannot be switched on here.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(bool, mcla_gpu_d3d12_chain_hook, false, "Create the ordinary D3D12 swap chain through the caller's creation hook. Requires a restart.",
+              rex::kDebugOnly, rex::kRequiresRestart);
+
   REX_SETTING(i32, mcla_gpu_dlss_mask_tags, 7, "Diagnostic: which of Streamline's hint inputs carry the masks DLSS is given (what is drawn "
     "again for the upscaler: shadows of cars, particles, light volumes, car glass). Add up: 1 the "
     "reactive mask goes in as the bias-current-colour hint, 2 as the reactive mask hint, 4 the glass "
@@ -2284,6 +2287,7 @@ constinit inline auto& mcla_gpu_contact_shadows_view = g_gpu.mcla_gpu_contact_sh
 constinit inline auto& mcla_gpu_contact_skip_stat = g_gpu.mcla_gpu_contact_skip_stat;
 constinit inline auto& mcla_gpu_coverage_queries = g_gpu.mcla_gpu_coverage_queries;
 constinit inline auto& mcla_gpu_debug_layer = g_gpu.mcla_gpu_debug_layer;
+constinit inline auto& mcla_gpu_d3d12_chain_hook = g_gpu.mcla_gpu_d3d12_chain_hook;
 constinit inline auto& mcla_gpu_vendor_denoiser = g_gpu.mcla_gpu_vendor_denoiser;
 constinit inline auto& mcla_gpu_denoiser = g_gpu.mcla_gpu_denoiser;
 constinit inline auto& mcla_gpu_dlss_mask_tags = g_gpu.mcla_gpu_dlss_mask_tags;
