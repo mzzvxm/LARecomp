@@ -54,6 +54,9 @@ class Device {
     std::string preferred_adapter;
     bool debug_layer = false;
     bool game_session = false;  // prebuild devices do not consume or set the game's loss marker
+    // The run releases the device at its end (shutdown_rules.h ReleasesDeviceAtExit): the driver's background
+    // work is refused as soon as the device exists (backend.h StopBackgroundWork).
+    bool stop_background_work = false;
     // The backend asked for (graphics_backend); must be compiled.
     Backend backend = kDefaultBackend;
     // A test (mcla_gpu_force_refusal): every backend is refused on purpose, before anything is created, so the box that offers the
