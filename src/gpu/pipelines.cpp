@@ -575,19 +575,7 @@ Pipelines::SetupResult Pipelines::PrecacheForSetup(ShaderStore& shaders,
 void Pipelines::Shutdown() {
   StopPrecache();
   JoinAutosave();
-  if (sync_log_.builds != 0 || sync_log_.waits != 0) {
-    REXLOG_INFO("{}", sync_build_log::FormatSession(sync_log_));
-  }
-  if (handovers_ != 0) {
-    REXLOG_INFO("{}", sync_build_log::FormatHandoverSession(handovers_, made_here_too_));
-  }
-  LogAndClearDrawUses();
-  handovers_ = 0;
-  made_here_too_ = 0;
-  sync_log_ = sync_build_log::Counters{};
-  if (persist_ && shaders_) {
-    SaveRecords();
-  }
+  FinishSession();
   build_key_memo_.Clear();
   pipeline_lookup_memo_.Clear();
   pipelines_.clear();
@@ -614,6 +602,40 @@ void Pipelines::Shutdown() {
   device_ = nullptr;
   layout_ = nullptr;
   shaders_ = nullptr;
+}
+
+size_t Pipelines::StopForProcessExit() {
+  RequestPrecacheStop();
+  {
+    // The Vulkan driver cache read can wait for a compile. Only serialize
+    // the guest record file writes, which never hold this mutex in the driver.
+    // A still-running autosave must not replace the final records later.
+    std::lock_guard lock(autosave_publish_mutex_);
+    autosave_publish_ = false;
+  }
+  FinishSession();
+  return size_t(autosave_thread_.joinable()) +
+         std::count_if(workers_.begin(), workers_.end(),
+                       [](const std::thread& worker) { return worker.joinable(); });
+}
+
+void Pipelines::FinishSession() {
+  // Only the render thread adopts a completed worker result or records a
+  // draw and its layout. The workers only publish their private entries
+  // under precache_mutex_. The render thread has stopped here.
+  if (sync_log_.builds != 0 || sync_log_.waits != 0) {
+    REXLOG_INFO("{}", sync_build_log::FormatSession(sync_log_));
+  }
+  if (handovers_ != 0) {
+    REXLOG_INFO("{}", sync_build_log::FormatHandoverSession(handovers_, made_here_too_));
+  }
+  LogAndClearDrawUses();
+  handovers_ = 0;
+  made_here_too_ = 0;
+  sync_log_ = sync_build_log::Counters{};
+  if (persist_ && shaders_) {
+    SaveRecords();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -824,13 +846,17 @@ void Pipelines::StartPrecache(uint32_t setup_threads) {
   }
 }
 
-void Pipelines::StopPrecache() {
+void Pipelines::RequestPrecacheStop() {
   {
     std::lock_guard<std::mutex> lock(work_mutex_);
     stop_precache_ = true;
   }
   work_cv_.notify_all();
   workers_started_.store(0, std::memory_order_release);
+}
+
+void Pipelines::StopPrecache() {
+  RequestPrecacheStop();
   for (std::thread& worker : workers_) {
     if (worker.joinable()) {
       worker.join();
@@ -1029,6 +1055,7 @@ void Pipelines::BuildPrecached(Precached& p) {
       pipeline = device_->CreateGraphicsPipeline(desc, "precached guest pipeline");
     }
   }
+  if (!pipeline && device_->PipelineBuildsStopped()) return;
   const bool made = pipeline != nullptr;
   if (setup_mode_) {
     // Nobody takes it: the driver has compiled it (and keeps the result on disk). Holding the
@@ -1069,6 +1096,7 @@ void Pipelines::BuildRequest(Request& r) {
       pipeline = device_->CreateGraphicsPipeline(desc, "background guest pipeline");
     }
   }
+  if (!pipeline && device_->PipelineBuildsStopped()) return;
   const bool made = pipeline != nullptr;
   {
     std::lock_guard<std::mutex> lock(precache_mutex_);
@@ -1698,7 +1726,8 @@ void Pipelines::Autosave() {
           device_->SaveVulkanPipelineCache();
         }
         if (!bytes.empty()) {
-          WriteCacheFile(bytes, records, layouts);
+          std::lock_guard lock(autosave_publish_mutex_);
+          if (autosave_publish_) WriteCacheFile(bytes, records, layouts);
         }
         autosave_running_.store(false, std::memory_order_release);
       });

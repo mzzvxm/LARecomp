@@ -209,6 +209,7 @@ void FfxFrameGeneration::Probe(Device& device, FrameRing& frames) {
               support.detail);
   SetStatus(FgBackendState::kProbing, {});
   worker_ = std::thread([this] { WorkerMain(); });
+  device_->VendorWorkerStarted();
 }
 
 bool FfxFrameGeneration::LoadRuntime(std::string* why) {
@@ -426,11 +427,20 @@ void FfxFrameGeneration::DestroyContext(Context& context) {
 }
 
 void FfxFrameGeneration::WorkerMain() {
-  ProbeRuntime();
+  {
+    const auto work = device_->BeginPipelineWork();
+    if (!work) return;
+    ProbeRuntime();
+  }
   std::unique_lock lock(mu_);
   for (;;) {
     cv_.wait(lock, [this] { return stop_ || !doomed_.empty() || WantLocked(); });
     if (stop_) {
+      break;
+    }
+    const auto work = device_->BeginPipelineWork();
+    if (!work) {
+      cv_.wait(lock, [this] { return stop_; });
       break;
     }
     if (!doomed_.empty()) {
@@ -710,6 +720,7 @@ void FfxFrameGeneration::Shutdown() {
   cv_.notify_all();
   if (worker_.joinable()) {
     worker_.join();
+    device_->VendorWorkerJoined();
   }
   // The worker destroyed the contexts on its way out; one the render thread still holds a copy of (a
   // retire action that never ran) is destroyed here: the GPU is idle.

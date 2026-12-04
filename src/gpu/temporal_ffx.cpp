@@ -319,6 +319,7 @@ void FfxBackend::Probe(Device& device, FrameRing& frames) {
               support.detail);
   i.SetStatus(BackendState::kProbing, false, false, {});
   i.worker = std::thread([&i] { i.WorkerMain(); });
+  i.device->VendorWorkerStarted();
 }
 
 void FfxBackend::Impl::StartLazyWorkerLocked() {
@@ -327,6 +328,7 @@ void FfxBackend::Impl::StartLazyWorkerLocked() {
               kPrefix);
   if (!worker.joinable() && !stop) {
     worker = std::thread([this] { WorkerMain(); });
+    device->VendorWorkerStarted();
   }
 }
 
@@ -674,7 +676,11 @@ void FfxBackend::Impl::DestroyContext(Context& context) {
 }
 
 void FfxBackend::Impl::WorkerMain() {
-  ProbeRuntime();
+  {
+    const auto work = device->BeginPipelineWork();
+    if (!work) return;
+    ProbeRuntime();
+  }
   std::unique_lock lock(mu);
   if (lazy_mode) {
     // The lazily opened runtime's answer: what the optimistic listing said is now what the runtime
@@ -686,6 +692,11 @@ void FfxBackend::Impl::WorkerMain() {
       return stop || !doomed.empty() || WantCurrentLocked() || WantNextLocked();
     });
     if (stop) {
+      break;
+    }
+    const auto work = device->BeginPipelineWork();
+    if (!work) {
+      cv.wait(lock, [this] { return stop; });
       break;
     }
     if (!doomed.empty()) {
@@ -1057,6 +1068,7 @@ void FfxBackend::Shutdown() {
   i.cv.notify_all();
   if (i.worker.joinable()) {
     i.worker.join();
+    i.device->VendorWorkerJoined();
   }
   // The worker destroyed the contexts on its way out; a context the render thread still holds a
   // copy of (a retire action that never ran) is destroyed here: the GPU is idle.

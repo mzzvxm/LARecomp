@@ -108,6 +108,7 @@ class GiPixel {
                   CityHitScene& hit_scene, RtWorldFrame& world);
   // GPU idle and the FrameRing drained, before HostPasses shuts down.
   void Shutdown();
+  void FinishCapture();
   bool available() const { return ready_; }
 
   // The apply, once a frame, before its lookup: decides and prepares. True when the pass runs this frame (RecordTrace and RecordDenoise follow, then Publish).
