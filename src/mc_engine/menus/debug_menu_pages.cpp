@@ -337,6 +337,7 @@ const ItemDef kDebugPerformanceItems[] = {
     // The Plume renderer's frame pacing (frame_pacing.cpp); the cvar is 0 or 1.
     NativeOnly(Str("PM_RxDbgFramePacing", "frame_pacing",   "FRAME PACING: ",
                    kOffOnVals, kOffOnNames, Len(kOffOnVals))),
+    NativeOnly(Bool("PM_RxDbgPacingRecovery", "frame_pacing_recovery", "FRAME PACING RECOVERY: ")),
     Bool("PM_RxDbgPaceSwap",   "pace_at_swap",           "PACE AT PRESENTATION: "),
     // Patch_FenceSpinThrottle, live: the hook reads the cvar on every call, so the next fence poll
     // already sees a change made here. Whether it helps or hurts depends on the host CPU, not on the
