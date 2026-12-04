@@ -45,6 +45,8 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <limits>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -218,6 +220,33 @@ inline PlacementError ComparePlacements(const tp::Mat4& walked, const tp::Mat4& 
     }
   }
   return e;
+}
+
+// When there are no suitable draws to calibrate against, the body root can
+// verify the render-time space of the part matrices against the car itself.
+inline std::optional<Pose> RacerRootPose(const PoseSet& roots, const tp::Mat4& render_matrix) {
+  if (!UsablePlacement(render_matrix)) {
+    return std::nullopt;
+  }
+  double best = std::numeric_limits<double>::infinity();
+  std::optional<Pose> chosen;
+  for (const Pose pose : {Pose::kItemWorld, Pose::kItemEntity, Pose::kBoneWorld}) {
+    const size_t index = size_t(pose);
+    if (!roots.ok[index] || !UsablePlacement(roots.m[index])) {
+      continue;
+    }
+    const PlacementError error = ComparePlacements(roots.m[index], render_matrix);
+    if (error.translation <= 1.5 && error.basis <= 0.25 && error.Total() < best) {
+      best = error.Total();
+      chosen = pose;
+    }
+  }
+  return chosen;
+}
+
+inline bool RacerPlacementReady(bool independent, bool root_checked, bool calibration_fits, Pose placed, Pose calibrated) {
+  if (!independent) return calibration_fits;
+  return root_checked || (calibration_fits && placed == calibrated);
 }
 
 // THE PROOF in the scene's own space: the instance of a placement and the instance of a draw, both through the frame's view (PackInstanceTransform: the
@@ -807,7 +836,7 @@ inline std::vector<uint32_t> RememberedCovered(const std::vector<ci::OtherCar>& 
 // through the walk, which left every car the main view shows to the draw path: it was missing from the player's own reflections while a parked car behind the camera was there.
 // Such a car is UNCLAIMED, and the walk places it from its model data like a hidden one (staged, placed, within the same count and radius).
 //
-// WHEN. The pose reads and the staging happen in the frame's first vehicle draw, before the frame's draws are known, so what they use is the last frames' verdict: a traffic car the main
+// WHEN. The pose reads and staging happen during the main draws, before ownership is resolved, and use the previous frames' verdict: a traffic car the main
 // view shows and nothing claims for kUnclaimedFrames frames in a row is unclaimed (UnclaimedTracker); one frame in which a draw of the frame is its, or the draw path keeps a car at its place,
 // clears it. The placement itself uses the frame's own verdict (a claimed car is `drawn`, which ChoosePlaced leaves to the draw path): a car that starts driving leaves the walk the
 // frame it gets its ID, so no car is in the top level twice.
@@ -833,6 +862,44 @@ inline bool DrawPathHas(const std::vector<ci::OtherCar>& kept, const double posi
 
 // The frame's verdict on a traffic car: claimed when a draw of the frame is one of its geometries (AssignDraws: `drawn`) or the draw path keeps a car at its place.
 inline bool ClaimedThisFrame(bool drawn, const std::vector<ci::OtherCar>& kept, const double position[3]) { return drawn || DrawPathHas(kept, position); }
+
+// One draw-path car claims at most one model. Use the geometry's assigned
+// owner when there is one, then fall back to the nearest unclaimed position.
+inline std::vector<uint32_t> DrawnCarClaims(const Assignment& assigned, const std::vector<cw::DrawKey>& draws,
+                                          const std::vector<ci::OtherCar>& kept,
+                                          const std::vector<std::array<double, 3>>& positions, int32_t player) {
+  std::array<int32_t, ci::kIdSpace> owners;
+  owners.fill(-1);
+  for (size_t d = 0; d < draws.size(); ++d) {
+    const int32_t owner = assigned.draws[d].car;
+    if (draws[d].id < owners.size() && owner >= 0 && owner != player) owners[draws[d].id] = owner;
+  }
+  std::vector<uint32_t> claimed(positions.size(), 0);
+  std::vector<const ci::OtherCar*> remaining;
+  for (const ci::OtherCar& car : kept) {
+    if (car.remembered) continue;
+    const int32_t owner = car.stencil_id < owners.size() ? owners[car.stencil_id] : -1;
+    if (owner >= 0) claimed[size_t(owner)] = car.stencil_id;
+    else remaining.push_back(&car);
+  }
+  for (const ci::OtherCar* car : remaining) {
+    double centre[3];
+    if (!car->Centre(centre)) continue;
+    centre[1] -= ci::kCentreRise;
+    double closest = kSameCarMetres;
+    int32_t best = -1;
+    for (size_t i = 0; i < positions.size(); ++i) {
+      if (int32_t(i) == player || claimed[i]) continue;
+      const double distance = car_rt_memory::Distance(centre, positions[i].data());
+      if (distance <= closest) {
+        closest = distance;
+        best = int32_t(i);
+      }
+    }
+    if (best >= 0) claimed[size_t(best)] = car->stencil_id;
+  }
+  return claimed;
+}
 
 // Whether the walk leaves a traffic car to the draw path: the main view shows it and it is not unclaimed. A car that is not shown, or is shown and unclaimed, is the walk's.
 inline bool LeftToDrawPath(bool visible, bool unclaimed) { return visible && !unclaimed; }

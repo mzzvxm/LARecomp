@@ -95,6 +95,29 @@ void TestNeeds() {
 
 void TestUnusedWork() {
   CHECK(!NeedsResolve(true, true, false, false));
+  {
+    WantBoard board;
+    Needs cars;
+    cars.cars = true;
+    board.Want(Consumer::kCars, cars);
+    board.Want(Consumer::kCityReflections, CityAt(Level::kHigh));
+    board.Want(Consumer::kVirtualBounce, CityAt(Level::kHigh));
+    board.Want(Consumer::kCitySunShadow, CityAt(Level::kHigh));
+    board.Want(Consumer::kCityGi, HitAt(Level::kHigh));
+    board.Want(Consumer::kSsrFallback, HitAt(Level::kHigh));
+    CHECK(!board.MainCameraWanted());
+    board.EndFrame();
+    CHECK(!board.MainCameraWanted());
+    for (const auto consumer : {Consumer::kCitySunShadow, Consumer::kSsrFallback, Consumer::kCityGi,
+                                Consumer::kRtLights, Consumer::kRtAo}) {
+      board.Want(consumer, cars);
+      CHECK(board.MainCameraWanted());
+      board.EndFrame();
+      CHECK(board.MainCameraWanted());
+      board.EndFrame();
+      CHECK(!board.MainCameraWanted());
+    }
+  }
   CHECK(!NeedsResolve(false, false, true, true));
   CHECK(NeedsResolve(true, false, false, false));
   CHECK(NeedsResolve(true, true, true, false));

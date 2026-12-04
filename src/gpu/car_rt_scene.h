@@ -52,8 +52,8 @@
 //     resident while it is placed: Build's find marks them seen) and goes to the instance list as another car, ranked by the distance to the player with
 //     the drawn ones within the class's count. A car never drawn has no kit and gets nothing. mcla_gpu_car_rt_cars_memory (debug) is the A/B switch.
 //   - CARS FROM THEIR OWN MODEL DATA (car_model_rt_rules.h, car_model_walk.h; mcla_gpu_car_rt_cars_model): a car the camera does not draw this
-//     frame is built from the car's own model data in guest memory, not from draws it once made. CarFrame's walker walks every racer near the player in the first
-//     vehicle draw's call of the frame (the guest is held back): per part the geometries of the lod the reflection wants, their vertex and index buffers, and the
+//     frame is built from the car's own model data in guest memory. CarFrame walks nearby racers during the main draws:
+//     per part the geometries of the lod the reflection wants, their vertex and index buffers, and the
 //     part matrices of the frame. The scene (OnWalkedCars, inside that call) reads the triangles of the cars the main view does not show into CPU vectors like a
 //     draw's (one mesh per geometry, keyed by the buffers' addresses, so cars of one model share them), within the class's budget for a new car (triangles and
 //     KiB read, the same numbers as another car's draws) and its own share of the memory; at the trigger the meshes are built into bottom level structures within
@@ -207,6 +207,7 @@ class CarRtScene final : public car_frame::Listener {
   // GPU idle and the FrameRing drained, before HostPasses and the BindlessHeap shut down.
   void Shutdown();
   bool ready() const { return ready_; }
+  static bool IndependentCarsEnabled();
   // The texture cache the materials' diffuse textures are asked of every frame (TextureCache::Peek2D). Null: no texture, the class colours only. Set once at the start.
   void SetTextureCache(TextureCache* textures) { textures_ = textures; }
   // The game's sun cascades of this frame (Volumetrics::SunCascadesForOthers: the shadow collector's constants and the atlas), given before OnResolve in every frame: the frame's rows
@@ -270,8 +271,8 @@ class CarRtScene final : public car_frame::Listener {
   // car_frame::Listener: reads the triangles of an unseen mesh into CPU vectors (no GPU work here).
   void OnPlayerDraw(const car_frame::Draw& draw, const car_frame::MeshReader& reader) override;
   // The same for a draw of another car the selection kept, within the budgets of the other cars (car_rt_instances_rules.h Limits, OthersMayAdd).
-  void OnOtherCarDraw(const car_frame::OtherDraw& draw, const car_frame::MeshReader& reader) override;
-  // The cars of the model walk (car_model_walk.h): reads the triangles of the cars it is to stage, inside the first vehicle draw's call of the frame.
+  void OnOtherCarDraw(const car_frame::OtherDraw& draw, const car_frame::MeshReader& reader, bool camera_only) override;
+  // Read the triangles for the cars marked for staging during the main draw that prepared the walk.
   void OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars, const car_model_walk::MeshSource& source) override;
 
  private:
@@ -382,13 +383,14 @@ class CarRtScene final : public car_frame::Listener {
   bool Wants() const { return requested_ || requested_prev_; }
   // Reads an unseen mesh from the draw's guest memory and stages it for the trigger (the tail OnPlayerDraw and OnOtherCarDraw share). The triangles
   // it staged: 0 when it left the mesh out.
-  uint32_t ReadAndStage(uint64_t key, const car_frame::MeshReader& reader);
+  uint32_t ReadAndStage(uint64_t key, const car_frame::MeshReader& reader, bool camera_only = false);
   // The rest of it for a mesh that is read already (a walked car's geometry): clean, box, stage. 0: left out.
-  uint32_t FinishStaged(uint64_t key, Staged&& staged);
+  uint32_t FinishStaged(uint64_t key, Staged&& staged, bool camera_only = false);
   // The bytes the staged meshes will take (positions, indices, structures), for the other cars' share of the memory.
-  uint64_t StagedBytes() const;
+  uint64_t StagedBytes(bool camera_only = false) const;
+  void AdoptCameraStaging();
   // The walked cars of the frame: the walker's Resolve, the choice of the cars to place, their instances (appended to the remembered cars' lists), the paint.
-  void PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z);
+  void PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, const car_model_walk::ProofReport& proof);
   // RT-MODEL-PARTS: the kinds of what the walked cars have in the top level (body, wheels, a traffic car's model; the driver is skinned and left out), counted per frame, logged per
   // car when its composition has been stable for a while, and as a window line.
   void NotePartsKinds(car_model_walk::Walker& walker, const std::vector<car_model_walk::WalkedCar>& walked,
@@ -424,7 +426,10 @@ class CarRtScene final : public car_frame::Listener {
   // Uploads the staged meshes within the frame's budget into the shared buffers, places their structures and records their builds.
   void PlaceStaged(plume::RenderCommandList* list, uint32_t slot, std::vector<Placed>* placed);
   void CheckMeshBuilds();
-  bool DescribeTopLevel(const SlotResources& slot, plume::RenderTopLevelASBuildInfo& info, bool fast_build);
+  bool DescribeTopLevel(const SlotResources& slot, plume::RenderTopLevelASBuildInfo& info, bool fast_build,
+                        uint32_t camera_cars = 0);
+  void LogPlacement(uint32_t city, bool reused, const car_rt_instances::List* cars = nullptr,
+                    const car_model_walk::ProofReport* proof = nullptr, bool player_drawn = false) const;
   bool RecordTopLevel(SlotResources& slot, plume::RenderCommandList* list, const plume::RenderTopLevelASBuildInfo& info, bool reused, bool with_car_pages);
   bool EnsureSlot(SlotResources& slot, uint32_t index, uint64_t tlas_bytes, uint64_t scratch_bytes, uint64_t instance_bytes,
                   uint64_t table_bytes, uint64_t material_bytes);
@@ -501,6 +506,7 @@ class CarRtScene final : public car_frame::Listener {
   bool lamps_logged_ = false;
   // The cars the camera does not see (car_rt_memory_rules.h): the kits of the cars that were drawn, and this frame's placements.
   car_rt_memory::CarMemory memory_;
+  car_rt_memory::CarMemory camera_memory_;
   car_rt_memory::CarMemory::Output remembered_;
   // The cars from model data: the lists the instance list takes beside the remembered cars' (remembered_ + the walked cars), what the frame's build plan is, the
   // cleanup set, the budget spent in the frame's walk, and what the log says.
@@ -573,6 +579,12 @@ class CarRtScene final : public car_frame::Listener {
   std::unordered_map<uint64_t, Staged> staged_;
   std::vector<uint64_t> staged_order_;
   std::unordered_map<uint64_t, uint64_t> failed_;  // key -> the frame it failed in
+  // Candidate meshes from early draws are published only if the main camera is used.
+  std::unordered_map<uint64_t, Staged> camera_staged_;
+  std::vector<uint64_t> camera_staged_order_;
+  std::unordered_map<uint64_t, uint64_t> camera_failed_;
+  uint32_t camera_staged_triangles_ = 0;
+  uint32_t camera_staged_other_ = 0;
   uint64_t resident_bytes_ = 0;
   uint64_t resident_triangles_ = 0;
 
@@ -651,7 +663,6 @@ class CarRtScene final : public car_frame::Listener {
     uint64_t no_memory = 0;
     uint64_t missing_mesh = 0;         // draws left out of a top level: their mesh waits
     uint64_t bad_matrix = 0;
-    uint64_t frames_no_car = 0;
     uint64_t checks = 0;
     uint64_t check_no_depth = 0;
     uint64_t triggers = 0;

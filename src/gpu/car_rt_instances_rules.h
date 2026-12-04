@@ -184,6 +184,11 @@ class CarSelector {
   }
 
   bool Kept(uint32_t id) const { return id < kSlots && entries_[id].kept; }
+  void Remove(uint32_t id) {
+    if (id >= kSlots) return;
+    if (entries_[id].kept) --kept_;
+    entries_[id] = Entry{};
+  }
   uint32_t kept() const { return kept_; }
   // The nearest distance seen of the car (infinity: none).
   double Best(uint32_t id) const { return id < kSlots ? entries_[id].best : std::numeric_limits<double>::infinity(); }
@@ -274,6 +279,7 @@ struct OtherCar {
   // The game's own stencil IDs are under CarSelector::kSlots; a car placed from memory (car_rt_memory_rules.h: the camera does not see it this frame, its
   // draws are its kit placed at the vehicle's matrix) has an ID from kRememberedIdBase on and `remembered` set.
   uint32_t stencil_id = 0;
+  uint32_t owner = 0;  // vehicle identity for walked and remembered cars
   double distance = std::numeric_limits<double>::infinity();  // metres from the player's vehicle, its nearest draw (a remembered car's: its vehicle's)
   double sum[3] = {};
   uint32_t draws = 0;
@@ -515,6 +521,7 @@ struct Item {
   uint32_t mask = 0;
   PaintKind paint_kind = PaintKind::kNone;  // another car's draw of a paint shader: whose (kMaskOtherPaint is set with it); kNone for every other instance
   bool parked = false;                      // RT-PARKED-PAINT: a part of a parked car that carries the paint bit (OtherDraw::parked_paint)
+  float world_translation_magnitude = 0.0f;
 };
 
 struct ListStats {
@@ -545,6 +552,7 @@ struct ListStats {
 struct CarRecordLog {
   uint32_t slot = 0;
   uint32_t stencil_id = 0;
+  uint32_t owner = 0;
   bool remembered = false;
   bool walked = false;
   bool parked = false;  // RT-PARKED-PAINT
@@ -689,6 +697,8 @@ inline void AppendOthers(List* list, const std::vector<OtherDraw>& draws, const 
       ++list->stats.bad_matrix;
       continue;
     }
+    const auto& translation = draw.model_to_world.m[3];
+    item.world_translation_magnitude = float(std::max({std::fabs(translation[0]), std::fabs(translation[1]), std::fabs(translation[2])}));
     list->items.push_back(item);
     list->rows.push_back(rr::MakeRow(ref.first_index, ref.first_vertex, item.mask, draw.after_world, uint32_t(slot) * kCarRows));
     {
@@ -760,6 +770,7 @@ inline void AppendOthers(List* list, const std::vector<OtherDraw>& draws, const 
     CarRecordLog log;
     log.slot = list->stats.cars;
     log.stencil_id = cars[index].stencil_id;
+    log.owner = cars[index].owner;
     log.remembered = cars[index].remembered;
     log.walked = cars[index].walked;
     log.parked = cars[index].parked;

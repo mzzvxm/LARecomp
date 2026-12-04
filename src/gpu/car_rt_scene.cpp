@@ -226,6 +226,9 @@ void CarRtScene::Shutdown() {
   staged_.clear();
   staged_order_.clear();
   failed_.clear();
+  camera_staged_.clear();
+  camera_staged_order_.clear();
+  camera_failed_.clear();
   walked_keys_.clear();
   walked_set_.Clear();
   walked_present_.clear();
@@ -286,13 +289,19 @@ void CarRtScene::Request(bool uniform_paint) {
   RequestCollect();
 }
 
+bool CarRtScene::IndependentCarsEnabled() {
+  return larecomp::settings::mcla_gpu_rt_scene_independent_cars.Get();
+}
+
 void CarRtScene::RequestCollect(bool shadow_coverage) {
   requested_ = true;
   shadow_coverage_requested_ |= shadow_coverage;
   if (car_frame_) {
     // The draws of the player's car and, within the class's limits, of the cars beside it (car_rt_instances_rules.h); the debug cvars are read here.
     const auto limits = instances_.CurrentLimits(uniform_paint_requested_, shadow_coverage_requested_);
-    car_frame_->RequestOtherCars(limits, instances_.ModelMode(), instances_.TrafficCars(limits), instances_.WheelsOn());
+    // CarFrame latches this at the frame boundary using the completed player draw list.
+    car_frame_->RequestOtherCars(limits, instances_.ModelMode(), instances_.TrafficCars(limits), instances_.WheelsOn(),
+                                 IndependentCarsEnabled() && service_ && service_->MainCameraWanted());
   }
 }
 
@@ -349,53 +358,53 @@ void CarRtScene::OnPlayerDraw(const car_frame::Draw& draw, const car_frame::Mesh
 
 // A draw of another car the selection kept (car_rt_instances_rules.h): the same read, within what the other cars may spend in a frame (the triangles
 // read, the share of the video memory the player's own car does not need) and never at the player's expense: the frame's total budget counts them too.
-void CarRtScene::OnOtherCarDraw(const car_frame::OtherDraw& draw, const car_frame::MeshReader& reader) {
+void CarRtScene::OnOtherCarDraw(const car_frame::OtherDraw& draw, const car_frame::MeshReader& reader, bool camera_only) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kRtCarStage);
   if (!ready_ || !Wants() || draw.mesh_key == 0) {
     return;
   }
   const uint64_t key = draw.mesh_key;
   if (const auto it = meshes_.find(key); it != meshes_.end()) {
-    it->second.last_seen = frame_;
+    if (!camera_only) it->second.last_seen = frame_;
     return;
   }
-  if (staged_.contains(key)) {
+  const auto& pending = camera_only ? camera_staged_ : staged_;
+  auto& failed_meshes = camera_only ? camera_failed_ : failed_;
+  auto& other_triangles = camera_only ? camera_staged_other_ : staged_triangles_other_;
+  if (pending.contains(key)) {
     return;
   }
-  if (const auto failed = failed_.find(key); failed != failed_.end()) {
+  if (const auto failed = failed_meshes.find(key); failed != failed_meshes.end()) {
     if (frame_ < failed->second + rr::kRetryFailedFrames) {
       return;
     }
-    failed_.erase(failed);
+    failed_meshes.erase(failed);
   }
-  if (staged_triangles_ >= rr::kStageTrianglesPerFrame) {
+  const uint32_t pending_triangles = camera_only ? camera_staged_triangles_ : staged_triangles_;
+  if (pending_triangles >= rr::kStageTrianglesPerFrame) {
     return;
   }
   const car_rt_instances::Limits& limits = car_frame_->other_limits();
   // Before reading: the draw's own count says about how many triangles the mesh has (a list's third of the indices).
   const uint64_t hint = draw.indices / 3;
-  if (!car_rt_instances::MayStage(staged_triangles_other_, hint, limits.stage_triangles)) {
+  if (!car_rt_instances::MayStage(other_triangles, hint, limits.stage_triangles)) {
     ++instances_.work().over_stage_budget;  // a later frame: the draw's car appears in parts
     return;
   }
-  uint64_t staged_bytes = 0;
-  for (const auto& [staged_key, staged] : staged_) {
-    staged_bytes += uint64_t(staged.positions.size()) / 3 * 24 + uint64_t(staged.indices.size()) * 4 + uint64_t(staged.triangles) * kStructureBytesPerTriangle;
-  }
-  if (!car_rt_instances::OthersMayAdd(resident_bytes_, staged_bytes, car_rt_instances::EstimateMeshBytes(draw.indices, kStructureBytesPerTriangle))) {
+  if (!car_rt_instances::OthersMayAdd(resident_bytes_, StagedBytes(camera_only), car_rt_instances::EstimateMeshBytes(draw.indices, kStructureBytesPerTriangle))) {
     ++instances_.work().over_memory;  // the other cars' share is used: the least recently seen meshes go first when the cap asks (Evictions)
     return;
   }
-  const uint32_t triangles = ReadAndStage(key, reader);
+  const uint32_t triangles = ReadAndStage(key, reader, camera_only);
   if (triangles != 0) {
-    staged_triangles_other_ += triangles;
+    other_triangles += triangles;
     ++instances_.work().meshes_read;
     instances_.work().triangles_read += triangles;
   }
 }
 
-// The cars of the model walk (car_model_walk.h), inside the first vehicle draw's call of the frame: the triangles of the geometries of the cars it is to stage (not
-// shown by the main view, near the player, within the class's count and a spare), largest geometry first, read from the car's own buffers like a draw's mesh:
+// The model walk reads triangles from the cars it will stage during the main draws. The car's own buffers supply the geometry,
+// largest first, within the selection radius and the class's count plus a spare.
 // within the class's budget for a car that is new (the triangles and the KiB of guest data a frame: car_model_rt::MayStage, the first read of a frame always taken),
 // the other cars' share of the video memory and the frame's total. A mesh already built, staged or failed is skipped (one mesh per buffer address: the cars of one
 // model share them).
@@ -406,6 +415,11 @@ void CarRtScene::OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars
     return;
   }
   const car_rt_instances::Limits& limits = car_frame_->other_limits();
+  const bool camera_only = car_frame_->walker().production().independent;
+  const auto& pending = camera_only ? camera_staged_ : staged_;
+  auto& failed_meshes = camera_only ? camera_failed_ : failed_;
+  const auto& pending_triangles = camera_only ? camera_staged_triangles_ : staged_triangles_;
+  auto& other_triangles = camera_only ? camera_staged_other_ : staged_triangles_other_;
   ++walked_stats_.frames;
   std::vector<float> positions;
   std::vector<uint32_t> indices;
@@ -416,17 +430,17 @@ void CarRtScene::OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars
     for (const car_model_rt::Part& part : car.parts) {
       const uint64_t key = part.key;
       if (const auto it = meshes_.find(key); it != meshes_.end()) {
-        it->second.last_seen = frame_;
+        if (!camera_only) it->second.last_seen = frame_;
         continue;
       }
-      if (staged_.contains(key)) {
+      if (pending.contains(key)) {
         continue;
       }
-      if (const auto failed = failed_.find(key); failed != failed_.end()) {
+      if (const auto failed = failed_meshes.find(key); failed != failed_meshes.end()) {
         if (frame_ < failed->second + rr::kRetryFailedFrames) {
           continue;
         }
-        failed_.erase(failed);
+        failed_meshes.erase(failed);
       }
       if (part.geometry >= car.walk->geometries.size()) {
         continue;
@@ -435,12 +449,12 @@ void CarRtScene::OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars
       uint32_t triangles = 0;
       uint64_t bytes = 0;
       car_model_rt::CostOf(geometry, &triangles, &bytes);
-      if (staged_triangles_ >= rr::kStageTrianglesPerFrame || !car_model_rt::MayStage(walked_spent_, triangles, bytes, limits)) {
+      if (pending_triangles >= rr::kStageTrianglesPerFrame || !car_model_rt::MayStage(walked_spent_, triangles, bytes, limits)) {
         ++walked_stats_.held_budget;  // a later frame: the car appears in parts, the largest first
         ++instances_.work().over_stage_budget;
         continue;
       }
-      if (!car_rt_instances::OthersMayAdd(resident_bytes_, StagedBytes(), car_rt_instances::EstimateMeshBytes(geometry.index_count, kStructureBytesPerTriangle))) {
+      if (!car_rt_instances::OthersMayAdd(resident_bytes_, StagedBytes(camera_only), car_rt_instances::EstimateMeshBytes(geometry.index_count, kStructureBytesPerTriangle))) {
         ++walked_stats_.held_memory;
         ++instances_.work().over_memory;
         continue;
@@ -448,7 +462,7 @@ void CarRtScene::OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars
       car_model_rt::MeshRead info;
       const car_model_rt::MeshProblem problem = source.Read(*car.walk, part.geometry, &positions, &indices, &info);
       if (problem != car_model_rt::MeshProblem::kNone) {
-        failed_[key] = frame_;
+        failed_meshes[key] = frame_;
         ++walked_stats_.read_failed;
         if (walked_stats_.read_failed <= 8) {
           REXLOG_WARN("{} a walked car's geometry could not be read ({}): part {} of vehicle {:#010x}, {} vertices, {} indices, stride {}", kPrefix, car_model_rt::MeshProblemName(problem),
@@ -462,14 +476,14 @@ void CarRtScene::OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars
       staged.walked = true;
       positions = std::vector<float>();
       indices = std::vector<uint32_t>();
-      const uint32_t made = FinishStaged(key, std::move(staged));
+      const uint32_t made = FinishStaged(key, std::move(staged), camera_only);
       if (made != 0) {
-        walked_keys_.insert(key);
+        if (!camera_only) walked_keys_.insert(key);
         walked_stats_.most_read_triangles = std::max<uint64_t>(walked_stats_.most_read_triangles, walked_spent_.triangles + triangles);
         walked_stats_.most_read_kib = std::max<uint64_t>(walked_stats_.most_read_kib, (walked_spent_.bytes + info.bytes) / 1024u);
         walked_spent_.triangles += triangles;
         walked_spent_.bytes += info.bytes;
-        staged_triangles_other_ += made;
+        other_triangles += made;
         ++walked_stats_.meshes_read;
         walked_stats_.triangles_read += made;
         walked_stats_.kib_read += info.bytes / 1024u;
@@ -481,10 +495,10 @@ void CarRtScene::OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& cars
 }
 
 // The tail of both listeners: the triangles of an unseen mesh into CPU vectors, cleaned, staged for the trigger.
-uint32_t CarRtScene::ReadAndStage(uint64_t key, const car_frame::MeshReader& reader) {
+uint32_t CarRtScene::ReadAndStage(uint64_t key, const car_frame::MeshReader& reader, bool camera_only) {
   Staged staged;
   if (!reader.ReadTriangles(&staged.positions, &staged.indices, &staged.normals)) {
-    failed_[key] = frame_;
+    (camera_only ? camera_failed_ : failed_)[key] = frame_;
     ++stats_counts_.read_failed;
     return 0;
   }
@@ -494,24 +508,24 @@ uint32_t CarRtScene::ReadAndStage(uint64_t key, const car_frame::MeshReader& rea
   } else {
     ++material_stats_.no_uv_meshes_read;
   }
-  return FinishStaged(key, std::move(staged));
+  return FinishStaged(key, std::move(staged), camera_only);
 }
 
-uint64_t CarRtScene::StagedBytes() const {
+uint64_t CarRtScene::StagedBytes(bool camera_only) const {
   uint64_t bytes = 0;
-  for (const auto& [staged_key, staged] : staged_) {
+  for (const auto& [staged_key, staged] : camera_only ? camera_staged_ : staged_) {
     bytes += uint64_t(staged.positions.size()) / 3 * 24 + uint64_t(staged.indices.size()) * 4 + uint64_t(staged.triangles) * kStructureBytesPerTriangle;
   }
   return bytes;
 }
 
-uint32_t CarRtScene::FinishStaged(uint64_t key, Staged&& staged_in) {
+uint32_t CarRtScene::FinishStaged(uint64_t key, Staged&& staged_in, bool camera_only) {
   Staged staged = std::move(staged_in);
   const rr::MeshClean clean = rr::CleanMesh(&staged.positions, &staged.indices, &staged.normals);
   const uint64_t vertices = staged.positions.size() / 3;
   staged.triangles = uint32_t(staged.indices.size() / 3);
   if (staged.triangles == 0 || vertices == 0 || vertices > rr::kMaxMeshVertices || staged.triangles > rr::kMaxMeshTriangles) {
-    failed_[key] = frame_;
+    (camera_only ? camera_failed_ : failed_)[key] = frame_;
     ++stats_counts_.read_failed;
     if (stats_counts_.read_failed <= 8) {
       REXLOG_WARN("{} a mesh was left out: {} vertices, {} triangles ({} of {} triangles dropped as unusable)", kPrefix, vertices,
@@ -530,10 +544,30 @@ uint32_t CarRtScene::FinishStaged(uint64_t key, Staged&& staged_in) {
   }
   std::vector<float>().swap(staged.uv_floats);
   const uint32_t triangles = staged.triangles;
-  staged_triangles_ += triangles;
-  staged_order_.push_back(key);
-  staged_.emplace(key, std::move(staged));
+  (camera_only ? camera_staged_triangles_ : staged_triangles_) += triangles;
+  (camera_only ? camera_staged_order_ : staged_order_).push_back(key);
+  (camera_only ? camera_staged_ : staged_).emplace(key, std::move(staged));
   return triangles;
+}
+
+void CarRtScene::AdoptCameraStaging() {
+  uint64_t bytes = StagedBytes();
+  const uint32_t budget = car_frame_->other_limits().stage_triangles;
+  for (const uint64_t key : camera_staged_order_) {
+    if (staged_triangles_ >= rr::kStageTrianglesPerFrame) break;
+    if (staged_.contains(key) || meshes_.contains(key)) continue;
+    auto& mesh = camera_staged_.at(key);
+    if (!car_rt_instances::MayStage(staged_triangles_other_, mesh.triangles, budget)) continue;
+    const uint64_t charge = uint64_t(mesh.positions.size()) / 3 * 24 + uint64_t(mesh.indices.size()) * 4 +
+                            uint64_t(mesh.triangles) * kStructureBytesPerTriangle;
+    if (!car_rt_instances::OthersMayAdd(resident_bytes_, bytes, charge)) continue;
+    bytes += charge;
+    staged_triangles_ += mesh.triangles;
+    staged_triangles_other_ += mesh.triangles;
+    if (mesh.walked) walked_keys_.insert(key);
+    staged_order_.push_back(key);
+    staged_.emplace(key, std::move(mesh));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -590,16 +624,24 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
     return OnResolveCityOnly(list, slot);  // nobody asked for the cars: the city may still be wanted (rt_scene_service.h)
   }
   const car_frame::Frame& frame = car_frame_->Current();
-  if (!frame.valid || frame.draws.empty()) {
-    ++stats_counts_.frames_no_car;
-    return OnResolveCityOnly(list, slot);  // the car is not in the frame: the city alone, in the predicted camera
+  const bool player_drawn = frame.valid && !frame.draws.empty();
+  auto& walker = car_frame_->walker();
+  const auto& limits = car_frame_->other_limits();
+  bool predicted_flip_z = false;
+  if (!player_drawn) {
+    temporal::Mat4 predicted_view;
+    if (!car_frame_->independent_cars() || !car_frame_->has_selection_eye() || !service_ || !service_->MainCameraWanted() ||
+        !service_->PredictedView(&predicted_view, &predicted_flip_z)) {
+      return OnResolveCityOnly(list, slot);
+    }
+    car_frame_->SetOtherCarView(predicted_view);
   }
 
   // The camera's z. The frame says its camera is the AO's view space (z forward); the game's own view matrix looks down -z. The
   // player's car is in front of the camera, so which side of the camera's plane it is on says which one this is.
   // CHECK: Frame::view's x (right) and y (up) are taken as the AO's; the first check run says (a mirrored x or a wrong y leaves the
   // coverage near 0 and the view 1 all magenta), and the log line below says which z it found.
-  {
+  if (player_drawn) {
     const double position[3] = {frame.player_world.m[3][0], frame.player_world.m[3][1], frame.player_world.m[3][2]};
     const int sign = rr::ViewZSign(frame.view, position);
     if (sign != 0) {
@@ -611,7 +653,17 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
       }
     }
   }
-  const bool flip_z = flip_state_ == 1;
+  const bool flip_z = player_drawn ? flip_state_ == 1 : predicted_flip_z;
+  const car_model_walk::ProofReport proof = walker.Resolve(frame.view, flip_z, &frame.other_cars);
+  if (!player_drawn && frame.other_cars.empty()) {
+    const bool walked_car = std::any_of(walker.walked().begin(), walker.walked().end(), [&](const auto& car) {
+      return !car.is_player && !car.drawn && !car.parts.empty() && car.distance <= limits.radius;
+    });
+    const bool kit = instances_.RememberedOn() && frame.vehicles_valid &&
+                     camera_memory_.HasLiveKit(frame.vehicles, frame.other_car_origin, limits.radius);
+    if (!walked_car && !kit) return OnResolveCityOnly(list, slot);
+  }
+  if (!player_drawn) AdoptCameraStaging();
 
   // The meshes this frame's draws name are seen now (they are not given back for the cap's sake).
   for (const car_frame::Draw& draw : frame.draws) {
@@ -711,20 +763,22 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   // game's list, near the player, and not drawn is placed at its vehicle's matrix. Only meshes with a structure count (the scene gave back the others).
   remembered_.Clear();
   if (instances_.RememberedOn()) {
+    auto& memory = player_drawn ? memory_ : camera_memory_;
     car_rt_memory::CarMemory::Input memory_in;
     memory_in.guest_frame = frame.guest_frame;
     memory_in.limits = &car_frame_->other_limits();
     memory_in.match_metres = instances_.MatchMetres();
-    memory_in.player_known = frame.player_vehicle_known;
+    memory_in.player_known = frame.player_vehicle_known || !player_drawn;
     for (int c = 0; c < 3; ++c) {
       memory_in.player[c] = frame.other_car_origin[c];
     }
     memory_in.vehicles_valid = frame.vehicles_valid;
     memory_in.vehicles = &frame.vehicles;
     memory_in.seen = &frame.seen_cars;
+    if (!player_drawn) memory_in.draw_owners = proof.draw_owners;
     memory_in.cars = &frame.other_cars;
     memory_in.draws = &frame.other_draws;
-    memory_.Update(
+    memory.Update(
         memory_in,
         [&](uint64_t key) {
           const auto it = meshes_.find(key);
@@ -733,12 +787,13 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
         &remembered_);
   } else {
     memory_.Clear();
+    camera_memory_.Clear();
   }
   // The cars from the cars' own model data (car_model_rt_rules.h): the walker's Resolve (which of them the frame draws, the calibration and the proof of the
   // placements), the cars to place, their instances beside the remembered cars', the paint.
   extra_cars_.assign(remembered_.cars.begin(), remembered_.cars.end());
   extra_draws_.assign(remembered_.draws.begin(), remembered_.draws.end());
-  PlaceWalkedCars(frame, flip_z);
+  PlaceWalkedCars(frame, flip_z, proof);
   // === Map car mesh instances into the top-level structure === The player's draws and
   // the other cars' draws whose mesh has a structure come out of `instances_` as items (mesh key, transform in view space, mask) and as the table's
   // rows (one per item, then one per other car); this block only turns an item into a RenderTopLevelASInstance on the mesh's structure.
@@ -779,7 +834,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
     std::memcpy(instance.transform.m, item.transform, sizeof(item.transform));
     instance.bottomLevelASObject = m.structure.get();
     tlas_instances_.push_back(instance);
-    tlas_keys_.push_back(rt_as::KeyOf(instance, m.as_generation));
+    tlas_keys_.push_back(rt_as::KeyOf(instance, m.as_generation, item.world_translation_magnitude));
     scene_bounds.IncludeTransformed(m.bounds_min, m.bounds_max, item.transform, m.has_bounds);
   }
   // The instances' rows, then the other cars' records: one table. A top level that holds only the city (no car has a built mesh yet) still has a table of one row (the buffer is made
@@ -808,7 +863,8 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   bool reused_top = false;
   std::vector<uint32_t> material_words;  // ray-hit shading: the frame's lighting rows and the instances' materials (car_rt_material_rules.h)
   if (count != 0) {
-    reused_top = DescribeTopLevel(res, tlas_info, larecomp::settings::mcla_gpu_rt_tlas_fast_build.Get());
+    reused_top = DescribeTopLevel(res, tlas_info, larecomp::settings::mcla_gpu_rt_tlas_fast_build.Get(),
+                                  player_drawn ? 0 : uint32_t(cars.items.size()));
     const cpu_timing::Scope material_time(cpu_timing::Section::kRtInstances);
     BuildMaterialRows(frame, flip_z, cars, &material_words);
   }
@@ -866,6 +922,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
       return recorded;
     }
     if (service_) service_->NoteTopLevel(reused_top, city_count);
+    LogPlacement(city_count, reused_top, &cars, &proof, player_drawn);
     BindSceneDescriptors(res, uint64_t(rows.size()) * sizeof(rr::InstanceRow),
                          uint64_t(material_words.size()) * sizeof(uint32_t));
     NoteMaterials(cars, material_words);
@@ -875,13 +932,13 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
       hit_->RecordProbe(list, res.set.get(), set_builder_.descriptorSetDesc, *passes_, *heap_);  // debug: reads them back through the set
     }
     if (world_) {
-      world_->NoteView(frame.view, flip_z, /*car=*/true);  // CITY-RT FRAME: the top level's view space, and t10, t11 (the scene's trigger block fills them next: rt_world_frame.h)
+      world_->NoteView(frame.view, flip_z, player_drawn);
       world_->Bind(res.set.get(), world_bindings_, slot);
     }
-    view_.valid = true;
+    view_.valid = player_drawn;
     view_.scene_valid = true;
     if (service_) {
-      service_->NoteCarTop();
+      service_->NoteCarTop(player_drawn, !cars.items.empty());
     }
     view_.set = res.set.get();
     view_.instance_count = count;
@@ -924,14 +981,8 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
 // ---------------------------------------------------------------------------
 // the top level without the car (rt_scene_service.h)
 // ---------------------------------------------------------------------------
-// The player's car is what finds the frame's camera (CarFrame reads it out of the car's draws) and what the top level was built for. A consumer of the WORLD (the city's sun shadows where the
-// car is out of the picture, M2's reflections of the street, M3's probes) needs the city in a top level in every frame, car or no car. So when OnResolve finds no car in the frame, or
-// nobody asked for the cars, the scene service decides (PlanTlas): with the city wanted and a camera known, the city's instances alone are placed by the PREDICTED camera (the last frames'
-// anchor poses carried one step on, rt_scene_rules.h CameraPredictor; a frame that is a cut holds the last pose), built into this slot's top level and bound in this slot's set exactly as
-// the car's is. `view_.valid` stays false (it is the CAR's top level: no car effect runs on it), `view_.scene_valid` is true.
-//
-//
-//
+// If no car contributes, the world effects can still use a city top level. The
+// scene service supplies the main camera predicted from the last anchor poses.
 bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot) {
   if (service_ == nullptr || city_ == nullptr || hit_ == nullptr || !standin_ || !city_->wanted()) {
     return false;
@@ -967,6 +1018,7 @@ bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot
     return recorded;
   }
   service_->NoteTopLevel(reused_top, count);
+  LogPlacement(count, reused_top);
   BindSceneDescriptors(res, sizeof(rr::InstanceRow), sizeof(uint32_t) * 4);
   hit_->Bind(res.set.get(), hit_bindings_, slot);
   hit_->RecordProbe(list, res.set.get(), set_builder_.descriptorSetDesc, *passes_, *heap_);
@@ -1261,13 +1313,10 @@ void CarRtScene::GiveBack(uint64_t key) {
   ++walked_stats_.given_back;
 }
 
-// THE MODEL WALK'S CARS IN THE TOP LEVEL. The walker (car_model_walk.h) walked the cars in the frame's first vehicle draw; here, at the history trigger, its Resolve says
-// which of them the frame drew (the draw path keeps those) and checks its placements against the draws of the cars the camera sees; then the cars to place (the class's
-// count by the distance to the player, not drawn, and by the mode not where a remembered car stands) get an OtherCar and one OtherDraw per part whose mesh has a
-// structure, the draw's model-to-world being the part's placement in WORLD space: the instance list puts it through the frame's view like every draw's
-// (rr::PackInstanceTransform with the scene's own flip), which is the conversion the first memory check lacked. The remembered cars the walk can give a paint colour
-// to (a walked car at the same place) get it. extra_cars_ / extra_draws_ come in with the remembered cars' and leave with the walked ones added.
-void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
+// The walk's resolution records which cars the draw path owns. Add the unclaimed
+// models that fit the selection, using parts with resident structures. Both the
+// remembered kits and the model walk supply world-space transforms.
+void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, const car_model_walk::ProofReport& proof) {
   namespace crt = car_model_rt;
   car_model_walk::Walker& walker = car_frame_->walker();
   if (!walker.producing()) {
@@ -1277,7 +1326,6 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
     walked_traffic_placed_ = 0;
     return;
   }
-  const car_model_walk::ProofReport proof = walker.Resolve(frame.view, flip_z, &frame.other_cars);
   const std::vector<car_model_walk::WalkedCar>& walked = walker.walked();
   const car_rt_instances::Limits& limits = car_frame_->other_limits();
   ++walked_stats_.walk_frames;
@@ -1310,19 +1358,24 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
   // No car is placed by part matrices that the draws of the cars the camera sees have not confirmed (the calibration decided, and some hypothesis fits them): a
   // wrong placement would put a car in the wrong place, which is worse than none.
   // (The traffic cars' parts exist only once the traffic calibration fits the draws: they are not held here; the racers' are.)
-  const bool pose_ok = walker.calibration().fits();
-  if (!pose_ok) {
-    const size_t racers = size_t(std::count_if(placed.begin(), placed.end(), [&](uint32_t i) { return !walked[i].traffic; }));
-    if (racers != 0) {
-      if (frame_ >= walked_pose_warn_frame_ + 600) {
-        walked_pose_warn_frame_ = frame_;
-        REXLOG_WARN("{} frame {}: {} walked cars are not placed: {} ({} pairs of a walked geometry and its draw compared so far: {})", kPrefix, frame_, racers,
-                    walker.calibration().decided() ? "no hypothesis for the part matrices fits the draws of the cars the camera sees" : "the placement is not checked against the draws yet",
-                    walker.calibration().samples(), walker.calibration().Describe());
-      }
-      ++walked_stats_.held_pose;
-      std::erase_if(placed, [&](uint32_t i) { return !walked[i].traffic; });
+  const auto unchecked = [&](uint32_t i) {
+    const auto& car = walked[i];
+    return !car.traffic && !crt::RacerPlacementReady(walker.production().independent, car.root_pose_checked,
+                                                    walker.calibration().fits(), car.pose_used, walker.pose());
+  };
+  const size_t racers = size_t(std::count_if(placed.begin(), placed.end(), unchecked));
+  if (racers != 0) {
+    if (frame_ >= walked_pose_warn_frame_ + 600) {
+      walked_pose_warn_frame_ = frame_;
+      REXLOG_WARN("{} frame {}: {} walked cars are not placed: {} ({} pairs of a walked geometry and its draw compared so far: {})",
+                  kPrefix, frame_, racers,
+                  walker.calibration().fits() ? "the part placement calibration changed this frame" :
+                  walker.calibration().decided() ? "no hypothesis for the part matrices fits the draws of the cars the camera sees" :
+                                                   "the placement is not checked against the draws yet",
+                  walker.calibration().samples(), walker.calibration().Describe());
     }
+    ++walked_stats_.held_pose;
+    std::erase_if(placed, unchecked);
   }
 
   // the model data first: a remembered car at a walked car's place is the same car, and goes
@@ -1363,6 +1416,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z) {
     const car_model_walk::WalkedCar& car = walked[index];
     car_rt_instances::OtherCar other;
     other.stencil_id = crt::kWalkedIdBase + slot;
+    other.owner = car.traffic ? car.ambient_car : car.vehicle;
     other.remembered = true;  // the camera does not draw it: the history holds nothing of it (a negative radius in its record)
     other.walked = true;
     // RT-PARKED-PAINT: a traffic car the main view shows is a parked one (the placed cars are never drawn this frame): the camera sees it, the history holds its marked texels, its parts carry the
@@ -1705,6 +1759,7 @@ void CarRtScene::FreeRanges(uint32_t first_vertex, uint32_t vertex_count, uint32
 void CarRtScene::ReleaseAll(const char* why) {
   view_ = CarRtView{};
   memory_.Clear();
+  camera_memory_.Clear();
   remembered_.Clear();
   const bool held = !meshes_.empty() || positions_.buffer || !pages_.empty() || slots_[0].tlas_buffer || slots_[1].tlas_buffer;
   if (!held) {
@@ -1720,6 +1775,9 @@ void CarRtScene::ReleaseAll(const char* why) {
   staged_.clear();
   staged_order_.clear();
   failed_.clear();
+  camera_staged_.clear();
+  camera_staged_order_.clear();
+  camera_failed_.clear();
   walked_keys_.clear();
   walked_set_.Clear();
   walked_present_.clear();
@@ -2099,13 +2157,98 @@ void CarRtScene::CheckMeshBuilds() {
   });
 }
 
-bool CarRtScene::DescribeTopLevel(const SlotResources& slot, plume::RenderTopLevelASBuildInfo& info, bool fast_build) {
+bool CarRtScene::DescribeTopLevel(const SlotResources& slot, plume::RenderTopLevelASBuildInfo& info, bool fast_build,
+                                  uint32_t camera_cars) {
   const bool reuse = rt_as::CanReuse(larecomp::settings::mcla_gpu_rt_tlas_reuse.Get(), slot.tlas && FrameWorkCompleted(slot.tlas_work),
-                                    fast_build, slot.tlas_fast_build, slot.tlas_keys, tlas_keys_);
+                                    fast_build, slot.tlas_fast_build, slot.tlas_keys, tlas_keys_, camera_cars);
   if (!reuse && device_ && device_->device()) {
     device_->device()->setTopLevelASBuildInfo(info, tlas_instances_.data(), uint32_t(tlas_instances_.size()), fast_build, !fast_build);
   }
+  if (camera_cars && larecomp::settings::mcla_gpu_car_frame_log.Get()) {
+    uint32_t descriptor_changes = 0, pose_changes = 0;
+    float translation = 0, basis = 0;
+    for (size_t i = 0; i < std::min(slot.tlas_keys.size(), tlas_keys_.size()); ++i) {
+      const auto& old = slot.tlas_keys[i];
+      auto now = tlas_keys_[i];
+      if (now.transform != old.transform) {
+        ++pose_changes;
+        if (i < camera_cars) {
+          for (size_t j = 0; j < now.transform.size(); ++j) {
+            const float change = std::fabs(std::bit_cast<float>(now.transform[j]) - std::bit_cast<float>(old.transform[j]));
+            float& maximum = j % 4 == 3 ? translation : basis;
+            maximum = std::max(maximum, change);
+          }
+        }
+        now.transform = old.transform;
+      }
+      descriptor_changes += now != old;
+    }
+    REXLOG_INFO("{} comparison frame={} reused={} complete={} previous={} current={} descriptor_changes={} pose_changes={} car_translation={:.9g} car_basis={:.9g}",
+                kPrefix, frame_, reuse, FrameWorkCompleted(slot.tlas_work), slot.tlas_keys.size(), tlas_keys_.size(),
+                descriptor_changes, pose_changes, translation, basis);
+  }
   return reuse;
+}
+
+void CarRtScene::LogPlacement(uint32_t city, bool reused, const car_rt_instances::List* cars,
+                              const car_model_walk::ProofReport* proof, bool player_drawn) const {
+  if (!larecomp::settings::mcla_gpu_car_frame_log.Get()) return;
+  const auto& frame = car_frame_->Current();
+  uint32_t racers = 0, traffic = 0, parked = 0, ambient = 0, unknown = 0;
+  std::vector<uint64_t> identities;
+  if (cars) {
+    const auto& walked = car_frame_->walker().walked();
+    for (const auto& car : cars->records) {
+      uint32_t owner = car.owner;
+      if (!owner && proof && car.stencil_id < proof->draw_owners.size()) owner = proof->draw_owners[car.stencil_id];
+      identities.push_back(owner ? owner : (uint64_t{1} << 32) | car.stencil_id);
+      const auto known = std::find_if(frame.vehicles.begin(), frame.vehicles.end(), [owner](const auto& vehicle) {
+        return owner && (vehicle.address == owner || vehicle.render_model == owner);
+      });
+      if (known != frame.vehicles.end()) {
+        switch (known->kind) {
+          case car_rt_memory::VehicleKind::kOpponent: ++racers; break;
+          case car_rt_memory::VehicleKind::kTraffic: ++traffic; break;
+          case car_rt_memory::VehicleKind::kParked: ++parked; break;
+        }
+        continue;
+      }
+      const auto model = std::find_if(walked.begin(), walked.end(), [owner](const auto& other) {
+        return owner && (other.traffic ? other.ambient_car : other.vehicle) == owner;
+      });
+      if (model == walked.end()) ++unknown;
+      else if (model->traffic) ++ambient;
+      else ++racers;
+    }
+  }
+  std::sort(identities.begin(), identities.end());
+  std::string ids;
+  for (const uint64_t identity : identities) ids += std::format("{}{:x}", ids.empty() ? "" : ",", identity);
+  const char* path = player_drawn ? "player" : cars ? "main" : city ? "city" : "none";
+  if (cars && !player_drawn && cars->records.size() == 1) {
+    const auto matrix_hash = [](uint64_t hash, const temporal::Mat4& matrix) {
+      for (const auto& row : matrix.m) {
+        for (const double value : row) {
+          hash = (hash ^ std::bit_cast<uint64_t>(value)) * 1099511628211ull;
+        }
+      }
+      return hash;
+    };
+    const auto draw_hash = [&](const auto& draws) {
+      uint64_t hash = 14695981039346656037ull;
+      for (const auto& draw : draws) hash = matrix_hash(hash ^ draw.mesh_key, draw.model_to_world);
+      return hash;
+    };
+    REXLOG_INFO("{} camera inputs frame={} view={:016x} drawn={:016x} other={:016x}", kPrefix, frame_,
+                matrix_hash(14695981039346656037ull, frame.view), draw_hash(frame.other_draws), draw_hash(extra_draws_));
+  }
+  REXLOG_INFO("{} placement frame={} guest={} view={} player={} racers={} traffic={} parked={} ambient={} unknown={} city={} "
+              "player_instances={} other_instances={} distinct_meshes={} reused={} visible_others={} "
+              "camera_prepared={} camera_selected_separately={} staged_other_triangles={} camera_staged_triangles={} ids=[{}]",
+              kPrefix, frame_, frame.guest_frame, path, player_drawn ? 1 : 0, racers, traffic, parked, ambient, unknown, city,
+              cars ? cars->stats.player_instances : 0, cars ? cars->stats.other_instances : 0,
+              cars ? cars->stats.distinct_meshes : 0, reused ? 1 : 0, frame.seen_cars.size(), frame.camera_prepared ? 1 : 0,
+              frame.camera_selected_separately ? 1 : 0, staged_triangles_other_, camera_staged_triangles_, ids);
 }
 
 bool CarRtScene::RecordTopLevel(SlotResources& slot, plume::RenderCommandList* list, const plume::RenderTopLevelASBuildInfo& info, bool reused,
@@ -2255,6 +2398,7 @@ void CarRtScene::OnAnchor(const ConstantBanks::Banks& banks, bool cut) {
 
 void CarRtScene::OnPresent() {
   if (ready_) {
+    if (!view_.scene_valid) LogPlacement(0, false);
     if (larecomp::settings::mcla_gpu_car_rt_check.Get()) {
       Request();  // the check asks for the structures, so for the car's draws too
     }
@@ -2275,6 +2419,13 @@ void CarRtScene::OnPresent() {
   view_ = CarRtView{};
   staged_triangles_ = 0;
   staged_triangles_other_ = 0;
+  camera_staged_.clear();
+  camera_staged_order_.clear();
+  camera_staged_triangles_ = 0;
+  camera_staged_other_ = 0;
+  if (frame_ % 600 == 0) {
+    std::erase_if(camera_failed_, [&](const auto& entry) { return frame_ >= entry.second + rr::kRetryFailedFrames; });
+  }
   ++frame_;
   if (service_) {
     service_->EndFrame();  // the wants of the frame become the last frame's; the city and the pool are told the level for the next one

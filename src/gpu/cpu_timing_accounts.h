@@ -238,11 +238,20 @@ class FrameWindow {
   size_t count() const { return count_; }
   const Accounts::Totals& totals() const { return totals_; }
 
-  // Nearest-rank p95. Selection only touches initialized elements.
-  SectionTimes P95() {
+  // Nearest rank, over initialized samples only.
+  SectionTimes P95() { return Percentile(95); }
+  SectionTimes P50() { return Percentile(50); }
+
+  void Reset() {
+    count_ = 0;
+    totals_ = {};
+  }
+
+ private:
+  SectionTimes Percentile(size_t percent) {
     SectionTimes result{};
     if (count_ != 0) {
-      const size_t rank = (count_ * 95 + 99) / 100 - 1;
+      const size_t rank = (count_ * percent + 99) / 100 - 1;
       for (size_t i = 0; i < kSectionCount; ++i) {
         auto& values = samples_[i];
         std::nth_element(values.begin(), values.begin() + rank, values.begin() + count_);
@@ -252,13 +261,7 @@ class FrameWindow {
     return result;
   }
 
-  void Reset() {
-    count_ = 0;
-    totals_ = {};
-  }
-
- private:
-  std::array<std::array<uint64_t, kWindowFrames>, kSectionCount> samples_;  // Add writes before P95 reads.
+  std::array<std::array<uint64_t, kWindowFrames>, kSectionCount> samples_;
   Accounts::Totals totals_;
   size_t count_ = 0;
 };
@@ -275,7 +278,7 @@ class FrameWindow {
 //
 // Sections by their own time, largest first; those never run are left out.
 inline std::string Summary(const Accounts::Totals& t, double frames, double ns_per_cycle,
-                           uint64_t busy, double overhead_ticks, const SectionTimes& p95 = {}) {
+                           uint64_t busy, double overhead_ticks, const SectionTimes& p95 = {}, const SectionTimes& p50 = {}) {
   const double per_frame = frames > 0.0 ? 1.0 / frames : 0.0;
   const auto ms = [&](uint64_t ticks) { return double(ticks) * ns_per_cycle / 1e6; };
   std::vector<size_t> order;
@@ -311,11 +314,11 @@ inline std::string Summary(const Accounts::Totals& t, double frames, double ns_p
   for (const size_t i : order) {
     text += std::format(
         " | {} self {:.2f} ms ({:.4f}/frame, {:.1f}%) incl {:.2f} ms ({:.4f}/frame) {} calls "
-        "({:.1f}/frame) longest {:.3f} ms p95 {:.4f} ms/frame",
+        "({:.1f}/frame) longest {:.3f} ms p95 {:.4f} ms/frame p50 {:.4f} ms/frame",
         kSections[i].name, ms(t.self[i]), ms(t.self[i]) * per_frame,
         busy != 0 ? 100.0 * double(t.self[i]) / double(busy) : 0.0, ms(t.inclusive[i]),
         ms(t.inclusive[i]) * per_frame, t.calls[i], double(t.calls[i]) * per_frame,
-        ms(t.longest[i]), ms(p95[i]));
+        ms(t.longest[i]), ms(p95[i]), ms(p50[i]));
   }
   if (t.too_deep != 0 || t.unmatched != 0) {
     text += std::format(" | {} sections too deep to time, {} ends without a start", t.too_deep,

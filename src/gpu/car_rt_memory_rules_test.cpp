@@ -324,6 +324,10 @@ void TestPlacedWhenCulled() {
   Check(out.stats.matched == 1 && out.stats.recorded == 1 && out.stats.kits == 1, "frame 1: the drawn car is matched to its vehicle and its kit is made");
   Check(out.cars.empty() && out.draws.empty() && out.stats.covered == 1, "frame 1: a drawn car is not placed from memory (its own draws stand)");
   Check(memory.kits().size() == 1 && memory.kits()[0].draws.size() == 12, "the kit holds the car's twelve draws");
+  const double eye[3] = {0.0, 0.0, 0.0};
+  Check(memory.HasLiveKit(f1.vehicles, eye, 4.0), "a current kit can enter the main-camera scene");
+  Check(!memory.HasLiveKit(f1.vehicles, eye, 3.0), "an out-of-range kit cannot request a car scene");
+  Check(!memory.HasLiveKit({}, eye, 4.0), "a departed car's kit cannot request a car scene");
 
   // Frame 2: the car is culled (no draws) and the vehicle moved on a little.
   Frame f2;
@@ -371,6 +375,33 @@ void TestPlacedWhenCulled() {
   f4.Draw(6, f4.vehicles[0], parts);
   memory.Update(InputOf(f4, limits), resident, &out);
   Check(out.cars.empty() && out.stats.covered == 1 && out.stats.recorded == 1, "frame 4: drawn again: no duplicate, the kit refreshed");
+}
+
+void TestModelOwnerKeepsKitOutOfDrawPath() {
+  const ci::Limits limits = High();
+  const Resident resident;
+  const auto parts = BodyParts(1000, 12);
+  for (const auto kind : {cm::VehicleKind::kOpponent, cm::VehicleKind::kTraffic}) {
+    cm::CarMemory memory;
+    cm::CarMemory::Output out;
+    cm::VehicleRead car = Vehicle(100, 3.35, 0.3, 0, 0, 0, kind);
+    car.render_model = kind == cm::VehicleKind::kOpponent ? 200 : 0;
+    Frame first;
+    first.vehicles = {car};
+    first.Draw(4, car, parts);
+    memory.Update(InputOf(first, limits), resident, &out);
+    Check(memory.kits().size() == 1, "the first draw makes a kit");
+
+    Frame next;
+    next.guest_frame = 2;
+    next.vehicles = {car};
+    next.Draw(4, car, parts, true, cm::kLooseMatchMetres + 2.0);
+    auto input = InputOf(next, limits);
+    input.draw_owners[4] = car.render_model ? car.render_model : car.address;
+    memory.Update(input, resident, &out);
+    Check(out.stats.matched == 1 && out.stats.covered == 1 && out.cars.empty(),
+          "the draw's model owner suppresses the kit when its draw origins miss the position tolerance");
+  }
 }
 
 // The kit placed at the vehicle's matrix against the draws of the same frame: the proof of the placement maths on the game's own data.
@@ -876,10 +907,34 @@ void TestInstanceList() {
 }  // namespace
 
 int main() {
+  {
+    ci::Limits limits = ci::LimitsFor(GpuClass::kHigh, 1, 0.0);
+    ci::CarSelector selector;
+    selector.Begin(limits);
+    Check(selector.OnDraw(1, 2.0).keep && !selector.OnDraw(2, 4.0).keep, "the first candidate uses the only other-car slot");
+    selector.Remove(1);
+    Check(!selector.Kept(1) && selector.OnDraw(2, 4.0).keep && selector.kept() == 1,
+          "confirming the player releases the other-car slot for the rival");
+  }
+  const uint32_t entity = 0x10000, model = 0x20000;
+  const auto model_word = [&](uint32_t address, uint32_t* value) {
+    if (address == entity + 12) *value = model + 16;
+    else if (address == model + 20) *value = entity;
+    else return false;
+    return true;
+  };
+  Check(cm::OpponentRenderModel(entity, model_word) == model, "the entity and render model link to one another");
+  Check(cm::OpponentRenderModel(entity + 4, model_word) == 0, "an unreadable render model is ignored");
+  Check(cm::OpponentRenderModel(entity, [&](uint32_t address, uint32_t* value) {
+    if (!model_word(address, value)) return false;
+    if (address == model + 20) *value = entity + 4;
+    return true;
+  }) == 0, "a model linked to another entity is ignored");
   TestPose();
   TestSeenAndMatch();
   TestPlacement();
   TestPlacedWhenCulled();
+  TestModelOwnerKeepsKitOutOfDrawPath();
   TestPrediction();
   TestLooseCoverage();
   TestNeverSeen();

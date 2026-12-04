@@ -63,7 +63,7 @@ void RtSceneService::Want(rt_scene::Consumer who, const rt_scene::Needs& needs) 
 void RtSceneService::NoteAnchor(const ConstantBanks::Banks& banks, bool cut) {
   // CHECK: a city-only view switched on live seeds its predictor at the first wanted anchor.
   if (!rt_scene::NeedsAnchorCamera(larecomp::settings::mcla_gpu_gate_unused_rt_scene.Get(),
-                                   CityWanted())) {
+                                  CityWanted() || (CarRtScene::IndependentCarsEnabled() && MainCameraWanted()))) {
     return;
   }
   const uint8_t* ps = banks.ps.data();
@@ -79,6 +79,16 @@ void RtSceneService::NoteAnchor(const ConstantBanks::Banks& banks, bool cut) {
   ++anchors_;
   cut_anchors_ += cut ? 1 : 0;
   camera_.Note(board_.frame(), camera.view_inverse, cut);
+}
+
+void RtSceneService::NoteCarTop(bool player_drawn, bool have_cars) {
+  if (player_drawn) {
+    ++counts_.car_tops;
+  } else {
+    ++(have_cars ? counts_.other_car_tops : counts_.city_only_tops);
+    rt_scene::CameraPrediction prediction;
+    if (camera_.Predict(board_.frame(), &prediction) && !prediction.extrapolated) ++counts_.held_pose;
+  }
 }
 
 rt_scene::TlasPlan RtSceneService::PlanTlas(bool car_frame_valid) {
@@ -168,8 +178,10 @@ std::string RtSceneService::CensusText() const {
   if (wants.empty() && counts_.city_only_tops == 0) {
     return {};
   }
-  return std::format("; ray tracing scene: wanted by {}; {} top levels with the car's camera, {} city-only ({} on a held pose), {} without a camera, {} TLAS builds, {} reuses, {} traceable city frames",
-                     wants.empty() ? "nobody" : wants, counts_.car_tops, counts_.city_only_tops, counts_.held_pose, counts_.no_camera, counts_.tlas_builds, counts_.tlas_reuses, counts_.city_ready_frames);
+  return std::format("; ray tracing scene: wanted by {}; {} top levels with the car's camera, {} with other cars in the main camera, "
+                     "{} city-only ({} main-camera poses held), {} without a camera, {} TLAS builds, {} reuses, {} traceable city frames",
+                     wants.empty() ? "nobody" : wants, counts_.car_tops, counts_.other_car_tops, counts_.city_only_tops,
+                     counts_.held_pose, counts_.no_camera, counts_.tlas_builds, counts_.tlas_reuses, counts_.city_ready_frames);
 }
 
 }  // namespace mcla::gpu

@@ -149,6 +149,16 @@ class WantBoard {
     }
     return false;
   }
+  bool MainCameraWanted() const {
+    // Only world consumers requesting cars can use the main-camera car scene.
+    // GI requests city geometry, and SSR requests cars only when car hits are enabled.
+    for (const Consumer who : {Consumer::kCitySunShadow, Consumer::kSsrFallback, Consumer::kCityGi,
+                               Consumer::kRtLights, Consumer::kRtAo}) {
+      const auto i = size_t(who);
+      if (now_[i].cars || prev_[i].cars) return true;
+    }
+    return false;
+  }
   // The frame boundary (the guest present): this frame's wants become the previous frame's.
   void EndFrame() {
     bool any = false;

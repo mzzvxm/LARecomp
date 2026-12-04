@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <utility>
 
 #include "settings/larecomp_settings.h"
@@ -128,6 +129,7 @@ void CarFrame::BeginFrame() {
 
 void CarFrame::OnPresent() {
   const bool was_collecting = collecting_;
+  const bool player_drawn = was_collecting && frame_.valid && !frame_.draws.empty();
   if (was_collecting) {
     FinishFrame();
   }
@@ -138,7 +140,7 @@ void CarFrame::OnPresent() {
   collecting_ = requested_ && memory_ != nullptr;
   requested_ = false;
   if (collecting_ || was_collecting) {
-    StartFrame();  // the Frame is cleared at the guest present, also when nothing asks for the next one
+    StartFrame(player_drawn);  // the Frame is cleared at the guest present, also when nothing asks for the next one
   }
   if (guest_frame_ % kBoxSweepFrames == 0) {
     for (auto it = boxes_.begin(); it != boxes_.end();) {
@@ -152,7 +154,7 @@ void CarFrame::OnPresent() {
   }
 }
 
-void CarFrame::StartFrame() {
+void CarFrame::StartFrame(bool player_drawn) {
   ReleaseDraws(frame_.draws);
   ReleaseDraws(pending_);
   frame_.valid = false;
@@ -175,12 +177,26 @@ void CarFrame::StartFrame() {
   frame_.seen_cars.clear();
   frame_.vehicles_valid = false;
   frame_.player_vehicle_known = false;
+  frame_.camera_prepared = false;
+  frame_.camera_selected_separately = false;
   vehicles_read_ = false;
   have_selection_eye_ = false;
+  have_player_selection_eye_ = false;
+  camera_vehicles_ = false;
+  camera_vehicles_saved_ = false;
+  camera_vehicle_list_.clear();
+  separate_camera_selection_ = false;
+  camera_cars_.clear();
+  camera_draws_.clear();
+  camera_light_ = {};
+  camera_content_spent_ = 0;
   vehicle_scan_ = car_mesh::VehicleScan{};
   // The other cars asked for in the frame before are collected in this one (a request is for the next frame, as the player's draws are).
   stencil_centres_on_ = std::exchange(stencil_centres_requested_, false) && collecting_;
   others_on_ = collecting_ && others_requested_ && other_limits_next_.On();
+  // A confirmed player draw suppresses camera preparation in the next frame.
+  // The first frame without that draw can use the city scene while the request takes effect.
+  independent_cars_ = std::exchange(independent_next_, false) && others_on_ && !player_drawn;
   other_limits_ = others_on_ ? other_limits_next_ : car_rt_instances::Limits{};
   others_requested_ = false;
   selector_.Begin(other_limits_);
@@ -312,6 +328,9 @@ void CarFrame::OnMainDraw(const MainDraw& d) {
     return;
   }
   const uint32_t order = main_draws_++;
+  if (independent_cars_ && !player_read_) {
+    PrepareVehicles(true);
+  }
   const uint32_t mask = d.stencil_ids & ~1u & ((1u << car_dump::kIdSlots) - 1u);
   if (mask == 0) {
     ++world_draws_;
@@ -321,9 +340,35 @@ void CarFrame::OnMainDraw(const MainDraw& d) {
 }
 
 void CarFrame::OnVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id) {
-  if (!player_read_ && other_limits_.camera_relative) {
-    //
-    have_selection_eye_ = car_model_walk::ReadMainViewEye(selection_eye_);
+  if (!player_read_) {
+    PrepareVehicles(false);
+  } else if (independent_cars_ && counts_.vehicle_draws == 0) {
+    // The early read serves the fallback. Read the player again at the first
+    // vehicle draw so its normal selection sees the same guest state as before.
+    const bool was_valid = player_.valid;
+    car_mesh::ReadPlayerVehicle(&player_, log_);
+    if (player_.valid) frame_.vehicle_to_world = player_.vehicle_to_world;
+    if (!have_selection_eye_) {
+      have_selection_eye_ = car_model_walk::ReadMainViewEye(selection_eye_);
+      if (have_selection_eye_) PrepareVehicles(true);
+    } else if (was_valid != player_.valid) {
+      PrepareVehicles(true);
+    }
+    if (player_.valid) {
+      if (camera_vehicles_) {
+        camera_vehicle_list_.swap(frame_.vehicles);
+        camera_vehicle_scan_ = vehicle_scan_;
+        camera_vehicles_saved_ = true;
+        walk_.SaveCameraProduction();
+      }
+      PrepareVehicles(false);
+      separate_camera_selection_ = have_selection_eye_ &&
+                                   (!have_player_selection_eye_ || player_selection_eye_ != selection_eye_);
+      if (separate_camera_selection_) {
+        frame_.camera_selected_separately = true;
+        camera_selector_.Begin(other_limits_);
+      }
+    }
   }
   if (walk_.active()) {
     // The draw's own model-to-world, for the check of the walk's placements (a rigid draw only: the recipe the draw path uses).
@@ -339,13 +384,8 @@ void CarFrame::OnVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id) {
         }
       }
     }
-    // the model walk: the first call of a walk frame walks the cars, every call notes the draw's buffers
-    walk_.OnVehicleDraw(*d.view, *d.state, id, have_world ? &world : nullptr, have_selection_eye_ ? selection_eye_.data() : nullptr);
-    if (walk_.TakeFresh()) {
-      for (car_frame::Listener* listener : listeners_) {
-        listener->OnWalkedCars(walk_.walked(), walk_.mesh_source());  // inside the draw's call: the guest is held back
-      }
-    }
+    // Record the draw's buffers for ownership and pose calibration.
+    walk_.OnVehicleDraw(*d.view, *d.state, id, have_world ? &world : nullptr);
   }
   HandleVehicleDraw(d, order, id);
   ctx_ = Context{};
@@ -366,28 +406,70 @@ bool CarFrame::HasTriangles(const MainDraw& d) const {
          d.primitive.topology == plume::RenderPrimitiveTopology::TRIANGLE_STRIP;
 }
 
-void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id) {
-  ++counts_.vehicle_draws;
+void CarFrame::PrepareVehicles(bool camera) {
   if (!player_read_) {
-    player_read_ = true;  // the guest is held back inside this call: the player's vehicle is read here, once a frame
+    player_read_ = true;
     car_mesh::ReadPlayerVehicle(&player_, log_);
+    if (camera) {
+      have_selection_eye_ = car_model_walk::ReadMainViewEye(selection_eye_);
+    }
     if (player_.valid) frame_.vehicle_to_world = player_.vehicle_to_world;
-    if (others_on_ && player_.valid && !vehicles_read_) {
-      // The game's other vehicles near it, from the same call (car_rt_memory_rules.h): what places a car the camera does not see.
-      vehicles_read_ = true;
-      car_mesh::ReadOtherVehicles(player_, car_rt_memory::ScanRadius(other_limits_.radius), &frame_.vehicles, &vehicle_scan_, log_,
-                                  have_selection_eye_ ? selection_eye_.data() : nullptr);
-      frame_.vehicles_valid = vehicle_scan_.valid;
-      frame_.player_vehicle_known = true;
-      for (int c = 0; c < 3; ++c) {
-        frame_.player_vehicle[c] = player_.position[c];
-        frame_.other_car_origin[c] = have_selection_eye_ ? selection_eye_[c] : player_.position[c];
+  }
+  camera_vehicles_ = camera && have_selection_eye_;
+  if (camera && !camera_vehicles_) return;
+  if (!camera && other_limits_.camera_relative) {
+    have_player_selection_eye_ = car_model_walk::ReadMainViewEye(player_selection_eye_);
+  }
+  if (others_on_ && (player_.valid || camera_vehicles_)) {
+    frame_.camera_prepared |= camera_vehicles_;
+    vehicles_read_ = true;
+    const double* eye = camera_vehicles_ ? selection_eye_.data() :
+                        have_player_selection_eye_ ? player_selection_eye_.data() : nullptr;
+    car_mesh::ReadOtherVehicles(player_, car_rt_memory::ScanRadius(other_limits_.radius), &frame_.vehicles,
+                               &vehicle_scan_, log_, eye, camera_vehicles_ || log_);
+    frame_.vehicles_valid = vehicle_scan_.valid;
+    frame_.player_vehicle_known = player_.valid;
+    for (int c = 0; c < 3; ++c) {
+      frame_.player_vehicle[c] = player_.position[c];
+      frame_.other_car_origin[c] = eye ? eye[c] : player_.position[c];
+    }
+    if (walk_.producing()) {
+      walk_.PrepareProduction(player_, frame_.vehicles, eye, camera_vehicles_);
+      for (car_frame::Listener* listener : listeners_) {
+        listener->OnWalkedCars(walk_.walked(), walk_.mesh_source());
       }
     }
   }
+}
+
+void CarFrame::SetOtherCarView(const temporal::Mat4& view) {
+  frame_.view = view;
+  if (camera_light_.valid || camera_light_.env_sharp != 0) frame_.light = camera_light_;
+  if (camera_vehicles_saved_) {
+    frame_.vehicles.swap(camera_vehicle_list_);
+    vehicle_scan_ = camera_vehicle_scan_;
+    frame_.vehicles_valid = vehicle_scan_.valid;
+    std::copy(selection_eye_.begin(), selection_eye_.end(), frame_.other_car_origin);
+    walk_.RestoreCameraProduction();
+    camera_vehicles_saved_ = false;
+  }
+  if (separate_camera_selection_) {
+    frame_.other_cars.swap(camera_cars_);
+    frame_.other_draws.swap(camera_draws_);
+    separate_camera_selection_ = false;
+  }
+  if (frame_.player_id != 0) {
+    const uint32_t id = frame_.player_id;
+    DropOtherCar(id, frame_.other_cars, frame_.other_draws);
+    std::erase_if(frame_.seen_cars, [id](const car_rt_memory::SeenCar& car) { return car.stencil_id == id; });
+  }
+}
+
+void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id) {
+  ++counts_.vehicle_draws;
   if (!player_.valid) {
     ++counts_.no_player;
-    return;
+    if (!independent_cars_ || !have_selection_eye_) return;
   }
   const DrawRecord& r = d.view->record();
   // The wheel proxies: a stencil-only draw per wheel with an ID of its own, at the wheel: never the car, and never a match.
@@ -398,7 +480,15 @@ void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id)
     }
   }
   if (car_dump::WheelProxyOf(r.vs_identity, r.ps_identity, colour_mask) != car_dump::ProxyWhy::kNo) {
-    ++counts_.proxies;
+    if (player_.valid) ++counts_.proxies;
+    return;
+  }
+  if (!player_.valid) {
+    double translation[3];
+    if (car_frame_rules::WorldTranslation(d.banks->vs.data(), translation)) {
+      car_rt_memory::NoteSeen(&frame_.seen_cars, id, translation);
+      HandleOtherDraw(d, order, id, translation, 0.0);
+    }
     return;
   }
 
@@ -422,10 +512,7 @@ void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id)
     if (others_on_) {
       // Another car's draw (the previous frame's ID is the player's until a draw near the vehicle says otherwise, and a draw of another ID that is not
       // that near the vehicle takes no match: IdentityTracker::kStrictMatchMetres): to the selection of the cars of the ray traced scene.
-      const double distance = have_selection_eye_ && finite
-                                  ? car_rt_memory::Distance(translation, selection_eye_.data())
-                                  : verdict.distance;
-      HandleOtherDraw(d, order, id, distance, bank);
+      HandleOtherDraw(d, order, id, finite ? translation : nullptr, verdict.distance);
       return;
     }
     if (confirmed) {
@@ -478,13 +565,23 @@ void CarFrame::HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id)
 // CHECK: the cost of a kept car's draw in a steady frame (no new fingerprints) is the layout and the recipe lookups, the matrix, the key's two
 // stamps and two fingerprint lookups, a few hundred nanoseconds; times about 140 draws a car and 2 to 4 cars. The first run's render thread
 // time with and without mcla_gpu_car_rt_cars 0 says; the log line's draw counts say how many draws were handled.
-void CarFrame::HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, double distance, const uint8_t* bank) {
+void CarFrame::HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, const double* translation, double player_distance) {
   ++counts_.others_seen;
+  const double eye_distance = have_selection_eye_ && translation
+                                  ? car_rt_memory::Distance(translation, selection_eye_.data()) : player_distance;
+  const double distance = !player_.valid ? eye_distance : have_player_selection_eye_ && translation
+                              ? car_rt_memory::Distance(translation, player_selection_eye_.data()) : player_distance;
   const car_rt_instances::CarSelector::Verdict verdict = selector_.OnDraw(id, distance);
   if (verdict.evicted != 0) {
-    DropOtherCar(verdict.evicted);
+    DropOtherCar(verdict.evicted, frame_.other_cars, frame_.other_draws);
+    ++counts_.others_evicted;
   }
-  if (!verdict.keep) {
+  car_rt_instances::CarSelector::Verdict camera;
+  if (separate_camera_selection_ && !frame_.valid && translation) {
+    camera = camera_selector_.OnDraw(id, eye_distance);
+    if (camera.evicted != 0) DropOtherCar(camera.evicted, camera_cars_, camera_draws_);
+  }
+  if (!verdict.keep && !camera.keep) {
     ++counts_.others_far;
     return;
   }
@@ -507,14 +604,16 @@ void CarFrame::HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, d
     ++counts_.others_skinned;
     return;
   }
-  const car_frame_rules::ModelDecode model = car_frame_rules::DecodeModel(bank, recipe.choice.recipe);
+  const car_frame_rules::ModelDecode model = car_frame_rules::DecodeModel(d.banks->vs.data(), recipe.choice.recipe);
   if (!model.finite) {
     ++counts_.others_not_finite;
     return;
   }
   content_limit_ = other_limits_.content_bytes;
   content_blocked_ = false;
+  if (!verdict.keep) std::swap(content_spent_, camera_content_spent_);
   const uint64_t key = ComputeMeshKey(d, layout);
+  if (!verdict.keep) std::swap(content_spent_, camera_content_spent_);
   content_limit_ = 0;
   if (key == 0) {
     ++(content_blocked_ ? counts_.others_deferred : counts_.others_no_key);
@@ -532,21 +631,22 @@ void CarFrame::HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, d
   out.indices = r.count;
   out.model_to_world = model.model;
   out.material = MaterialOf(d);  // ray-hit shading: what the draw's surface is made of (a hit on this car's part the camera does not see is shaded from it)
-  NoteLight(d, out.material);
-  frame_.other_draws.push_back(out);
-  car_frame::OtherCar* car = nullptr;
-  for (car_frame::OtherCar& c : frame_.other_cars) {
-    if (c.stencil_id == id) {
-      car = &c;
-      break;
+  if (verdict.keep && player_.valid) NoteLight(d, out.material, frame_.light);
+  if (camera.keep || (!separate_camera_selection_ && verdict.keep && independent_cars_)) {
+    NoteLight(d, out.material, camera_light_);
+  }
+  const auto add = [&](auto& cars, auto& draws, double range) {
+    draws.push_back(out);
+    auto car = std::find_if(cars.begin(), cars.end(), [id](const auto& c) { return c.stencil_id == id; });
+    if (car == cars.end()) {
+      cars.emplace_back();
+      car = std::prev(cars.end());
+      car->stencil_id = id;
     }
-  }
-  if (!car) {
-    frame_.other_cars.emplace_back();
-    car = &frame_.other_cars.back();
-    car->stencil_id = id;
-  }
-  car->Add(model.model, distance);
+    car->Add(model.model, range);
+  };
+  if (verdict.keep) add(frame_.other_cars, frame_.other_draws, distance);
+  if (camera.keep) add(camera_cars_, camera_draws_, eye_distance);
   ++counts_.others_listed;
 
   // The listeners read the triangles of a mesh they have not seen, here, in the draw's own call.
@@ -562,19 +662,23 @@ void CarFrame::HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, d
   ctx_.active = true;
   mesh_loaded_ = false;
   for (car_frame::Listener* listener : listeners_) {
-    listener->OnOtherCarDraw(out, reader_);
+    listener->OnOtherCarDraw(out, reader_, !verdict.keep || !player_.valid);
   }
 }
 
 // A car the selection gave up for a nearer one: its listed draws go.
-void CarFrame::DropOtherCar(uint32_t id) {
-  std::erase_if(frame_.other_draws, [id](const car_frame::OtherDraw& o) { return o.stencil_id == id; });
-  std::erase_if(frame_.other_cars, [id](const car_frame::OtherCar& c) { return c.stencil_id == id; });
-  ++counts_.others_evicted;
+void CarFrame::DropOtherCar(uint32_t id, std::vector<car_frame::OtherCar>& cars, std::vector<car_frame::OtherDraw>& draws) {
+  std::erase_if(draws, [id](const car_frame::OtherDraw& o) { return o.stencil_id == id; });
+  std::erase_if(cars, [id](const car_frame::OtherCar& c) { return c.stencil_id == id; });
 }
 
 // The frame's first confirmed ID (or a nearer one than the confirmed): the held-back draws of that ID are the player's, in order.
 void CarFrame::OnConfirmed(uint32_t id, bool switched) {
+  if (separate_camera_selection_) {
+    // An early part can reach the fallback list before the body establishes its owner.
+    DropOtherCar(id, camera_cars_, camera_draws_);
+    camera_selector_.Remove(id);
+  }
   if (switched) {
     // What was listed belonged to the other ID. (Its own earlier draws, skipped when the other one was confirmed, are lost: a frame
     // with two cars nearer than 5 m to the vehicle and the wrong one first is rare, and the next frame starts from this ID.)
@@ -741,7 +845,7 @@ void CarFrame::FillDraw(const MainDraw& d, uint32_t order, uint32_t id, const Re
   }
   if (others_on_ && !skinned) {
     out->material = MaterialOf(d);  // ray-hit shading: the shader's class, colours and diffuse fetch (the opponents' reflections of this car's hits)
-    NoteLight(d, out->material);
+    NoteLight(d, out->material, frame_.light);
   }
   out->position_slot = layout.position_slot;
   out->position_offset = layout.position_offset;
@@ -1181,8 +1285,7 @@ car_rt_material::Material CarFrame::MaterialOf(const MainDraw& d) const {
 // reads it (fetch slots 0 and 1; the slot the scene bound for the draw, valid for this frame).
 // CHECK: that c26, c39 and c57 hold the ambient, the sun's colour and the sky colour for the CARS' shaders as they do for the ao's reads of the world (the translated paint shader
 // names them gLightAmbient, gLightColor[0] and ambYPos at those registers); the "[car rt] ... the cars' light" line prints them at the first frame.
-void CarFrame::NoteLight(const MainDraw& d, const car_rt_material::Material& material) {
-  car_rt_material::FrameLight& light = frame_.light;
+void CarFrame::NoteLight(const MainDraw& d, const car_rt_material::Material& material, car_rt_material::FrameLight& light) {
   if (!light.valid && d.banks) {
     const uint8_t* ps = d.banks->ps.data();
     float sun[4], ambient[4], sky[4];

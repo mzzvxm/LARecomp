@@ -475,7 +475,7 @@ double Distance(const double a[3], const double b[3]) {
 
 uint32_t Interval() { return uint32_t(std::max<int32_t>(0, larecomp::settings::mcla_gpu_car_model_walk.Get())); }
 
-// The mesh source the scene reads triangles with (inside the first vehicle draw's call of a producing frame): a fresh page cache each call, the walk's own reader.
+// The scene reads triangles with this source inside the main draw that prepared the walk.
 class Walker::Source final : public MeshSource {
  public:
   car_model_rt::MeshProblem Read(const CarWalk& walk, uint32_t geometry, std::vector<float>* positions, std::vector<uint32_t>* indices,
@@ -512,8 +512,9 @@ void Walker::StartFrame(uint64_t guest_frame, bool collecting) {
   production_now_ = production_frame_ ? production_next_ : Production{};
   production_next_ = Production{};  // asked for again in every frame it is wanted
   production_walked_ = false;
-  fresh_ = false;
   walked_cars_.clear();
+  camera_walked_cars_.clear();
+  camera_walk_saved_ = false;
   parked_on_ = larecomp::settings::mcla_gpu_car_rt_cars_parked.Get();  // parked-car ray tracing: live, read once a frame
   // The parts' pose is calibrated against the draws every kCalibrateEveryFrames and until it is decided; the wheels' and the traffic's hypotheses, which only some frames can
   // test (a drawn traffic car, a wheel draw), are tried every few frames until they are decided (the reading of the poses costs the render thread a little).
@@ -544,7 +545,9 @@ void Walker::Shutdown() {
   production_walked_ = false;
   production_next_ = Production{};
   claims_.Clear();
+  camera_claims_.Clear();
   walked_cars_.clear();
+  camera_walked_cars_.clear();
   cache_.clear();
   draws_.clear();
   cars_.clear();
@@ -624,15 +627,12 @@ bool ReadMainViewEye(std::array<double, 3>& eye) {
   return true;
 }
 
-void Walker::OnVehicleDraw(const DrawView& view, const XenosState& state, uint32_t id, const temporal::Mat4* world, const double* selection_eye) {
+void Walker::OnVehicleDraw(const DrawView& view, const XenosState& state, uint32_t id, const temporal::Mat4* world) {
   if (!active_ && !production_frame_) {
     return;
   }
   if (active_ && !walked_) {
     RunWalk();  // the first vehicle draw of the frame: the guest is held back inside this call
-  }
-  if (production_frame_ && !production_walked_) {
-    RunProduction(selection_eye);
   }
   NoteDraw(view, state, id, world);
 }
@@ -871,8 +871,13 @@ bool UsableMatrix(const tp::Mat4& m) {
 
 }  // namespace
 
-void Walker::RunProduction(const double* selection_eye) {
+void Walker::PrepareProduction(const car_mesh::PlayerVehicle& player_state,
+                               const std::vector<car_rt_memory::VehicleRead>& nearby, const double* selection_eye, bool camera) {
+  production_now_.independent = camera;
   production_walked_ = true;
+  walked_cars_.clear();
+  traffic_scan_ = TrafficScan{};
+  if (!selection_eye && !player_state.valid) return;
   const auto started = std::chrono::steady_clock::now();
   GuestReader mem;
   if (!mem.valid()) {
@@ -886,7 +891,8 @@ void Walker::RunProduction(const double* selection_eye) {
   const Production& prod = production_now_;
   const double scan = car_rt_memory::ScanRadius(prod.limits.radius);
 
-  // the candidates: the player's vehicle and the renderer's list of vehicles
+  // The renderer client and the opponent manager both resolve to mcCarModel.
+  // An opponent still loading into the renderer client can be found by its entity.
   std::vector<uint32_t> vehicles;
   const auto add = [&](uint32_t vehicle) {
     if (std::find(vehicles.begin(), vehicles.end(), vehicle) == vehicles.end()) {
@@ -898,6 +904,11 @@ void Walker::RunProduction(const double* selection_eye) {
   player_vehicle_ = PlausibleObject(player) ? player : 0;
   if (player_vehicle_ != 0) {
     add(player_vehicle_);
+  }
+  if (prod.independent) {
+    for (const car_rt_memory::VehicleRead& vehicle : nearby) {
+      if (vehicle.render_model != 0) add(vehicle.render_model);
+    }
   }
   uint32_t renderer = 0, client = 0;
   if (mem.Word(kRendererGlobal, &renderer) && PlausibleObject(renderer) && mem.Word(renderer + kRendererClients + 4u * kVehicleClientSlot, &client) && PlausibleObject(client)) {
@@ -913,14 +924,9 @@ void Walker::RunProduction(const double* selection_eye) {
       }
     }
   }
-  car_mesh::PlayerVehicle player_state;
-  car_mesh::ReadPlayerVehicle(&player_state, false);
   player_position_known_ = player_state.valid;
   for (int c = 0; c < 3; ++c) {
     player_position_[c] = player_state.position[c];
-  }
-  if (!player_state.valid) {
-    return;  // no player: nothing is ranked (the scene has no top level either)
   }
 
   const double* origin = selection_eye ? selection_eye : player_position_;
@@ -931,8 +937,9 @@ void Walker::RunProduction(const double* selection_eye) {
   std::unordered_set<uint32_t> seen;
   for (const uint32_t vehicle : vehicles) {
     mem.Forget();
-    uint32_t entity = 0, info = 0, model_set = 0, custom = 0, w = 0;
-    if (!mem.Word(vehicle + cw::kVehicleEntity, &entity) || !PlausibleObject(entity) || !mem.Word(entity + cw::kEntityModelInfo, &info) || !PlausibleObject(info) ||
+    uint32_t vtable = 0, entity = 0, info = 0, model_set = 0, custom = 0, w = 0;
+    if ((prod.independent && (!mem.Word(vehicle, &vtable) || vtable != kVehicleVtable)) ||
+        !mem.Word(vehicle + cw::kVehicleEntity, &entity) || !PlausibleObject(entity) || !mem.Word(entity + cw::kEntityModelInfo, &info) || !PlausibleObject(info) ||
         !mem.Word(info + cw::kInfoModelSet, &model_set) || !PlausibleObject(model_set)) {
       continue;
     }
@@ -955,6 +962,7 @@ void Walker::RunProduction(const double* selection_eye) {
     if (mem.Half(vehicle + cw::kVehicleVisible, &w)) {
       car.visible = w != 0;
     }
+    car.unclaimed = prod.independent && !car.is_player && car.visible && Claims().Unclaimed(vehicle);
     // the lod floor: the cars the main view shows are walked at the game's own lod (their geometry is then the draws' and the placement can be checked against them),
     // the others at the reflection's
     car.min_lod = (car.is_player || car.visible) ? 0 : 1;
@@ -1000,12 +1008,31 @@ void Walker::RunProduction(const double* selection_eye) {
     car.walk = cached.walk;
     car.paint = crt::PaintColourOf(walk.paint[0], CurrentPaintTuning());
 
-    // this frame's placements (a car the camera sees only when the calibration wants them: they are not placed)
-    const bool want_parts = !car.visible && !car.is_player;
+    // An unclaimed visible car has a model but no instance from the draw path.
+    const bool want_parts = !car.is_player && !crt::LeftToDrawPath(car.visible, car.unclaimed);
+    crt::Pose placement = pose;
+    std::optional<tp::Mat4> render_basis;
+    if (prod.independent && want_parts && !calibration_.decided()) {
+      const auto body = std::find_if(walk.parts.begin(), walk.parts.end(), [](const cw::PartEntry& part) {
+        return part.part == cw::kBodyPart && part.in_use;
+      });
+      if (body != walk.parts.end()) {
+        tp::Mat4 render_matrix;
+        if (cw::ReadMatrix(mem, entity + cw::kEntityRenderMatrix, &render_matrix)) {
+          const auto root_pose = crt::RacerRootPose(crt::ComposePoses(crt::ReadBoneMatrices(mem, *body, 0), &render_matrix), render_matrix);
+          if (root_pose) {
+            placement = *root_pose;
+            if (placement == crt::Pose::kItemEntity) render_basis = render_matrix;
+            car.root_pose_checked = true;
+          }
+        }
+      }
+    }
+    car.pose_used = placement;
     if (want_parts || calibrating_) {
-      tp::Mat4 entity_for_pose = entity_matrix;
       std::unordered_map<uint64_t, uint32_t> pose_index;  // (entry, bone) -> the place in car.poses
       std::vector<crt::PoseSet> poses;
+      std::vector<tp::Mat4> render_placements;
       if (calibrating_) {
         car.pose_of_geometry.assign(walk.geometries.size(), -1);
       }
@@ -1044,20 +1071,25 @@ void Walker::RunProduction(const double* selection_eye) {
         auto found = pose_index.find(key);
         if (found == pose_index.end()) {
           const crt::BoneMatrices bone = crt::ReadBoneMatrices(mem, walk.parts[geometry.entry_index], geometry.bone);
-          poses.push_back(crt::ComposePoses(bone, &entity_for_pose));
+          poses.push_back(crt::ComposePoses(bone, &entity_matrix));
+          if (render_basis) {
+            render_placements.push_back(bone.item ? tp::Mul(bone.a, *render_basis) : tp::Mat4{});
+          }
           found = pose_index.emplace(key, uint32_t(poses.size() - 1)).first;
         }
         const crt::PoseSet& set = poses[found->second];
         if (calibrating_) {
           car.pose_of_geometry[g] = int32_t(found->second);
         }
-        if (want_parts && set.ok[size_t(pose)] && crt::UsablePlacement(set.m[size_t(pose)])) {
+        const tp::Mat4& world = render_basis ? render_placements[found->second] : set.m[size_t(placement)];
+        if (want_parts && (!prod.independent || car.root_pose_checked || calibration_.fits()) &&
+            set.ok[size_t(placement)] && crt::UsablePlacement(world)) {
           crt::Part part;
           part.geometry = g;
           part.key = crt::GeometryKey(geometry);
           part.indices = geometry.index_count;
           part.triangles = geometry.index_count / 3;
-          part.world = set.m[size_t(pose)];
+          part.world = world;
           part.part = geometry.part;
           car.parts.push_back(part);
         }
@@ -1107,8 +1139,26 @@ void Walker::RunProduction(const double* selection_eye) {
       ++it;
     }
   }
-  fresh_ = true;
   walk_microseconds_ = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
+}
+
+void Walker::SaveCameraProduction() {
+  if (!production_walked_ || !production_now_.independent) return;
+  camera_walked_cars_.swap(walked_cars_);
+  camera_traffic_scan_ = traffic_scan_;
+  camera_walk_microseconds_ = walk_microseconds_;
+  camera_walk_saved_ = true;
+  production_walked_ = false;
+}
+
+void Walker::RestoreCameraProduction() {
+  if (!camera_walk_saved_) return;
+  camera_walked_cars_.swap(walked_cars_);
+  traffic_scan_ = camera_traffic_scan_;
+  walk_microseconds_ = camera_walk_microseconds_;
+  production_now_.independent = true;
+  production_walked_ = true;
+  camera_walk_saved_ = false;
 }
 
 // THE TRAFFIC AND THE PARKED CARS (RT-MODEL-PARTS; car_model_traffic_rules.h): the items of the renderer's ambient client, each a car object with one model, within the scan radius
@@ -1162,6 +1212,7 @@ void Walker::AddTraffic(const GuestReader& mem, const Production& prod, const do
     WalkedCar car;
     car.traffic = true;
     car.vehicle = item;
+    car.ambient_car = info.car;
     for (int c = 0; c < 3; ++c) {
       car.position[c] = info.position[c];
     }
@@ -1169,7 +1220,7 @@ void Walker::AddTraffic(const GuestReader& mem, const Production& prod, const do
     car.visible = info.Visible();
     traffic_scan_.visible += car.visible ? 1u : 0u;
     // A parked car shown by the main view is still eligible for the walk if no draw has recently claimed it.
-    car.unclaimed = parked_on_ && car.visible && claims_.Unclaimed(item);
+    car.unclaimed = parked_on_ && car.visible && Claims().Unclaimed(item);
     traffic_scan_.unclaimed += car.unclaimed ? 1u : 0u;
     const bool draw_path = crt::LeftToDrawPath(car.visible, car.unclaimed);
     car.item_lod = info.lod;
@@ -1279,18 +1330,30 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
   // Which car each draw is of (car_model_rt_rules.h AssignDraws: the cars of one model name the same buffers, so the buffers alone cannot say; the draw's stencil ID
   // and its origin do)
   std::vector<std::array<double, 3>> positions;
+  int32_t player = -1;
   for (const uint32_t i : index_of) {
+    if (walked_cars_[i].is_player) player = int32_t(positions.size());
     positions.push_back({walked_cars_[i].position[0], walked_cars_[i].position[1], walked_cars_[i].position[2]});
   }
   const crt::Assignment assigned = crt::AssignDraws(usable, positions, draws_);
   static const std::vector<car_rt_instances::OtherCar> kNoCars;
   const std::vector<car_rt_instances::OtherCar>& draw_path = kept ? *kept : kNoCars;
+  const bool report_owners = production_now_.independent || larecomp::settings::mcla_gpu_car_frame_log.Get();
+  const std::vector<uint32_t> claims = report_owners
+      ? crt::DrawnCarClaims(assigned, draws_, draw_path, positions, player) : std::vector<uint32_t>{};
   for (uint32_t u = 0; u < usable.size(); ++u) {
     WalkedCar& car = walked_cars_[index_of[u]];
     car.drawn = assigned.drawn[u] != 0;
+    if (report_owners && !car.is_player) {
+      const uint32_t id = claims[u];
+      if (production_now_.independent) car.drawn = id != 0;
+      if (id != 0 && id < report.draw_owners.size()) {
+        report.draw_owners[id] = car.traffic ? car.ambient_car : car.vehicle;
+      }
+    }
     // parked-car ray tracing: a traffic car the main view shows is the draw path's also when the draw path keeps a car at its place: the draws of a moving car beside a parked one of the same
     // model name the same buffers, which AssignDraws cannot tell apart where the draws have no model-to-world, and then gives them to neither.
-    if (car.traffic && car.visible) {
+    if (!production_now_.independent && car.traffic && car.visible) {
       const bool claimed = crt::ClaimedThisFrame(car.drawn, draw_path, car.position);
       report.traffic_by_place += (claimed && !car.drawn) ? 1u : 0u;
       car.drawn = claimed;
@@ -1301,16 +1364,17 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
   // The verdicts of the shown traffic cars, for the next frames' walks (the pose reads and the staging are made before the draws are known): a car nothing claims for a few frames in a
   // row is unclaimed (car_model_rt_rules.h UnclaimedTracker).
   for (const WalkedCar& car : walked_cars_) {
-    if (!car.traffic) {
+    if (car.is_player || (!car.traffic && !production_now_.independent)) {
       continue;
     }
-    claims_.Note(car.vehicle, car.visible, car.drawn, frame_);
-    if (car.visible) {
+    Claims().Note(car.vehicle, car.visible, car.drawn, frame_);
+    if (car.traffic && car.visible) {
       ++report.traffic_shown;
       report.traffic_unclaimed += car.drawn ? 0u : 1u;
     }
   }
   claims_.Expire(frame_);
+  camera_claims_.Expire(frame_);
 
   // the pairs: a matched (geometry, draw) whose placements were made this frame, and the draw's own matrix known
   struct Pair {

@@ -39,14 +39,15 @@ class RtSceneService {
   void Want(rt_scene::Consumer who, const rt_scene::Needs& needs);
   // The car effects' own Request() lands here (CarRtScene::Request), so the board knows them too.
   void NoteCarWant() { board_.Want(rt_scene::Consumer::kCars, CarsNeeds()); }
-  // A top level was built with the car frame's camera (CarRtScene::OnResolve), for the census.
-  void NoteCarTop() { ++counts_.car_tops; }
+  // Count top levels by their camera and whether they have any car instances.
+  void NoteCarTop(bool player_drawn, bool have_cars);
   void NoteTopLevel(bool reused, uint32_t city_instances);
 
   // The merged wants of this frame and the last (what the structures and the pool are told, and what the plan below judges).
   rt_scene::Needs Needs() const { return board_.Now(); }
   bool Wants(rt_scene::Consumer consumer) const { return board_.Wants(consumer); }
   bool CityWanted() const { return board_.CityWanted(); }
+  bool MainCameraWanted() const { return board_.MainCameraWanted(); }
 
   // The game's camera (scene.cpp, at the anchor draw): its pose of this frame. `cut`: the scene asked for a camera cut.
   void NoteAnchor(const ConstantBanks::Banks& banks, bool cut);
@@ -81,6 +82,7 @@ class RtSceneService {
 
   struct Counts {
     uint64_t car_tops = 0;        // top levels planned with the car frame's camera
+    uint64_t other_car_tops = 0;  // other cars in the predicted main camera, without the player
     uint64_t city_only_tops = 0;  // ... and without the car, in the predicted camera
     uint64_t held_pose = 0;       // of those, frames the predicted pose was a held one (a cut, or one pose known)
     uint64_t no_camera = 0;       // frames the city was wanted, the car was not found and no camera was known

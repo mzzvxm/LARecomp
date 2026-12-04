@@ -137,11 +137,13 @@ void FinishFrame(uint64_t guest_frames) {
         auto p95 = begin + (kWindowFrames * 95 - 1) / 100;
         std::nth_element(begin, p95, state->busy_samples.end());
         std::nth_element(begin, p50, p95);
+        const auto p95_sections = state->window.P95();
+        const auto p50_sections = state->window.P50();
         REXLOG_INFO("[gpu] scene (interval): render thread busy p95 {:.4f} ms/frame | render thread busy p50 {:.4f} ms/frame | {}",
                     double(*p95) * cycles::NsPerCycle() / 1e6,
                     double(*p50) * cycles::NsPerCycle() / 1e6,
                     Summary(state->window.totals(), kWindowFrames, cycles::NsPerCycle(), busy,
-                            state->overhead_ticks, state->window.P95()));
+                            state->overhead_ticks, p95_sections, p50_sections));
       }
       state->window.Reset();
       state->busy_start = state->load.busy_clock();

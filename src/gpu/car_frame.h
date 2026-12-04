@@ -151,23 +151,24 @@ struct Frame {
   double bounds_min[3] = {};
   double bounds_max[3] = {};
   std::vector<Draw> draws;        // the player's car only, in draw order
-  // The other cars the selection kept (RequestOtherCars), with their draws in draw order: the nearest few within the radius of the player's
-  // vehicle, each draw with a mesh key. Empty where nobody asks for them. Valid together with the player's: the distances are from the vehicle.
+  // The cars the selection kept, in draw order. Coverage is centered on the player or the camera, as specified by other_car_origin.
   std::vector<OtherCar> other_cars;
   std::vector<OtherDraw> other_draws;
   // The frame's lighting as the cars' own draws saw it, and the environment map's slots (car_rt_material_rules.h FrameLight): read from the first vehicle draw's pixel constants
   // (c26 ambient, c39 sun colour, c57 sky) and from a draw of a shader that reads the map (fetch slots 0 and 1). Only while the other cars are asked for.
   car_rt_material::FrameLight light;
-  // For the cars the camera does not see (car_rt_memory_rules.h): read in the frame when the other cars are asked for, from the first vehicle draw on.
-  //   - `vehicles`: the game's own vehicles (the opponent manager's racers, the ambient manager's live cars) within the scan radius of the player's vehicle,
+  // For placing cars the camera does not see (car_rt_memory_rules.h), read during main draws.
+  //   - `vehicles`: the opponent manager's racers and the ambient manager's live cars around the selection origin,
   //     the player's own left out, each with its world matrix; `vehicles_valid`: the lists were read (an empty list then says nobody is near).
   //   - `player_vehicle`: the player's vehicle position (the distance the other cars are ranked by).
   //   - `seen_cars`: every stencil ID of another car the frame drew (kept or not) with the sum of its draws' gWorld translations, so that a car the selection
   //     did not keep still covers its vehicle.
   bool vehicles_valid = false;
   bool player_vehicle_known = false;
+  bool camera_prepared = false;          // the main draw prepared the camera's vehicle list this frame
+  bool camera_selected_separately = false;
   double player_vehicle[3] = {};
-  double other_car_origin[3] = {};  // player position or the main viewport eye for the shadow ring
+  double other_car_origin[3] = {};  // player position or main viewport eye
   std::vector<car_rt_memory::VehicleRead> vehicles;
   std::vector<car_rt_memory::SeenCar> seen_cars;
 };
@@ -201,10 +202,8 @@ class Listener {
   // A draw of another car that the selection kept (a listener that wants them asked with RequestOtherCars), inside the draw's own call; the
   // reader reads its triangles (model space). The car may be given up later in the frame by a nearer one (its draws leave the Frame; a mesh
   // read for it stays in the listener's cache by key).
-  virtual void OnOtherCarDraw(const OtherDraw& /*draw*/, const MeshReader& /*reader*/) {}
-  // The cars of the model walk (car_model_walk.h Production, asked for with RequestOtherCars' model mode): in the first vehicle draw's call of a frame that
-  // collects them (the guest is held back), the cars near the player walked from their own model data. The listener stages the meshes of the cars marked
-  // `staging` through `source`.
+  virtual void OnOtherCarDraw(const OtherDraw& /*draw*/, const MeshReader& /*reader*/, bool /*camera_only*/) {}
+  // The walker hands off cars during a main draw. The listener stages meshes for cars marked `staging` through `source`.
   virtual void OnWalkedCars(const std::vector<car_model_walk::WalkedCar>& /*cars*/, const car_model_walk::MeshSource& /*source*/) {}
 };
 
@@ -253,13 +252,16 @@ class CarFrame {
   // As Request, and the draws of the other cars too, within `limits` (Limits::On() false: no other cars). Call it in every frame it is wanted.
   // `model`: the cars the camera does not draw are also walked from their own model data (car_model_walk.h Production; Mode::kOff: not).
   // `traffic`: how many traffic and parked cars the walk takes besides the racers (car_model_walk.h Production::traffic_cars; 0: none), `wheels`: the racers' wheels are walked.
-  void RequestOtherCars(const car_rt_instances::Limits& limits, car_model_rt::Mode model = car_model_rt::Mode::kOff, uint32_t traffic = 0, bool wheels = true) {
+  // `independent`: allow main-camera preparation for the next frame if the current one ends without a player draw.
+  void RequestOtherCars(const car_rt_instances::Limits& limits, car_model_rt::Mode model = car_model_rt::Mode::kOff,
+                        uint32_t traffic = 0, bool wheels = true, bool independent = false) {
     requested_ = true;
     others_requested_ = limits.On();
     other_limits_next_ = limits;
     model_mode_next_ = model;
     traffic_cars_next_ = traffic;
     wheels_next_ = wheels;
+    independent_next_ = independent;
   }
   // The walker of the cars' model data: the production walk's results (walked(), Resolve at the history trigger) and the debug log.
   car_model_walk::Walker& walker() { return walk_; }
@@ -270,6 +272,10 @@ class CarFrame {
   // The other cars are collected in this frame (and under which limits).
   bool others_on() const { return others_on_; }
   const car_rt_instances::Limits& other_limits() const { return other_limits_; }
+  bool independent_cars() const { return independent_cars_; }
+  // Use the predicted camera for the shared scene. Readers of the player's camera check frame.valid.
+  void SetOtherCarView(const temporal::Mat4& view);
+  bool has_selection_eye() const { return have_selection_eye_; }
   // The Scene opened a frame's first list.
   void BeginFrame();
   // A prepared main-view draw (temporal_identities.h MatchMainView).
@@ -381,13 +387,14 @@ class CarFrame {
     CarFrame* owner = nullptr;
   };
 
-  void StartFrame();
+  void StartFrame(bool player_drawn = false);
   void FinishFrame();
   void OnVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id);
+  void PrepareVehicles(bool camera);
   void HandleVehicleDraw(const MainDraw& d, uint32_t order, uint32_t id);
   // A draw of another car (not the player's ID): the selection, then the recipe, the matrix and the key as the player's draws get them.
-  void HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, double distance, const uint8_t* bank);
-  void DropOtherCar(uint32_t id);
+  void HandleOtherDraw(const MainDraw& d, uint32_t order, uint32_t id, const double* translation, double player_distance);
+  static void DropOtherCar(uint32_t id, std::vector<car_frame::OtherCar>& cars, std::vector<car_frame::OtherDraw>& draws);
   void OnConfirmed(uint32_t id, bool switched);
   void SyncPlayer();
   bool HasTriangles(const MainDraw& d) const;
@@ -412,7 +419,7 @@ class CarFrame {
   bool ReadTexcoordsForListener(std::vector<float>* uvs);
   // ray-hit shading: the material of a vehicle draw (its shader's class, constants and diffuse fetch) and the frame's light and environment map slots from it.
   car_rt_material::Material MaterialOf(const MainDraw& d) const;
-  void NoteLight(const MainDraw& d, const car_rt_material::Material& material);
+  void NoteLight(const MainDraw& d, const car_rt_material::Material& material, car_rt_material::FrameLight& light);
   void LogUnreadable(const char* what);
   void ReleaseDraws(std::vector<car_frame::Draw>& draws);
   std::vector<float> TakePalette();
@@ -425,6 +432,8 @@ class CarFrame {
   car_model_rt::Mode model_mode_next_ = car_model_rt::Mode::kOff;  // asked for in the frame before (RequestOtherCars)
   uint32_t traffic_cars_next_ = 0;   // RT-MODEL-PARTS: asked for with RequestOtherCars
   bool wheels_next_ = true;
+  bool independent_next_ = false;
+  bool independent_cars_ = false;
 
   GuestMemory* memory_ = nullptr;
   std::vector<car_frame::Listener*> listeners_;
@@ -440,14 +449,26 @@ class CarFrame {
   car_mesh::PlayerVehicle player_;
   bool vehicles_read_ = false;
   bool have_selection_eye_ = false;
-  std::array<double, 3> selection_eye_{};         // the game's other vehicles were read in this frame (others_on_ only)
+  bool camera_vehicles_ = false;
+  bool camera_vehicles_saved_ = false;
+  bool separate_camera_selection_ = false;
+  std::array<double, 3> selection_eye_{};
+  bool have_player_selection_eye_ = false;
+  std::array<double, 3> player_selection_eye_{};
   car_mesh::VehicleScan vehicle_scan_;
+  car_mesh::VehicleScan camera_vehicle_scan_;
+  std::vector<car_rt_memory::VehicleRead> camera_vehicle_list_;
   // The other cars (RequestOtherCars): asked for in a frame, collected in the next, under the limits of the request.
   bool others_requested_ = false;
   car_rt_instances::Limits other_limits_next_;
   car_rt_instances::Limits other_limits_;
   bool others_on_ = false;
   car_rt_instances::CarSelector selector_;
+  car_rt_instances::CarSelector camera_selector_;
+  std::vector<car_frame::OtherCar> camera_cars_;
+  std::vector<car_frame::OtherDraw> camera_draws_;
+  car_rt_material::FrameLight camera_light_;
+  uint64_t camera_content_spent_ = 0;
   uint64_t content_limit_ = 0;   // the bytes of fingerprints the draw being handled may make for a new mesh (0: no limit: the player's draws)
   uint64_t content_spent_ = 0;   // ... what the frame's other cars' draws have made so far
   bool content_blocked_ = false; // a fingerprint was wanted that the budget did not allow: the draw's key is not made (it waits)

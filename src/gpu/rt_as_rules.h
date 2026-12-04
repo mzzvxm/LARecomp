@@ -1,6 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -74,22 +77,45 @@ struct InstanceKey {
   uint32_t hit_group = 0;
   bool cull_disabled = false;
   std::array<uint32_t, 12> transform{};
-  bool operator==(const InstanceKey&) const = default;
+  float world_translation_magnitude = 0.0f;
+  bool SameDescriptor(const InstanceKey& other) const {
+    return generation == other.generation && id == other.id && mask == other.mask &&
+           hit_group == other.hit_group && cull_disabled == other.cull_disabled;
+  }
+  bool operator==(const InstanceKey& other) const {
+    return SameDescriptor(other) && transform == other.transform;
+  }
 };
 
 template <typename Instance>
-InstanceKey KeyOf(const Instance& instance, uint64_t generation) {
+InstanceKey KeyOf(const Instance& instance, uint64_t generation, float world_translation_magnitude = 0.0f) {
   InstanceKey key{generation, instance.instanceID, instance.instanceMask, instance.instanceContributionToHitGroupIndex, instance.cullDisable};
+  key.world_translation_magnitude = world_translation_magnitude;
   static_assert(sizeof(key.transform) == sizeof(instance.transform.m));
   std::memcpy(key.transform.data(), instance.transform.m, sizeof(key.transform));
   return key;
 }
 
 inline bool CanReuse(bool enabled, bool completed, bool fast_build, bool previous_fast_build,
-                     std::span<const InstanceKey> previous, std::span<const InstanceKey> current) {
+                     std::span<const InstanceKey> previous, std::span<const InstanceKey> current, std::size_t camera_cars = 0) {
   if (!enabled || !completed || fast_build != previous_fast_build || current.empty() || previous.size() != current.size()) return false;
   for (std::size_t i = 0; i < current.size(); ++i) {
-    if (current[i].generation == 0 || current[i] != previous[i]) return false;
+    const InstanceKey& old = previous[i];
+    const InstanceKey& now = current[i];
+    if (now.generation == 0) return false;
+    if (now == old) continue;
+    if (i >= camera_cars || !now.SameDescriptor(old)) return false;
+    // The guest's translation is float32 in world space. Allow two float
+    // steps at its largest coordinate (or at 1 m near the origin), capped at
+    // 1 mm per view-space component against the last actual build.
+    const float magnitude = std::max({1.0f, old.world_translation_magnitude, now.world_translation_magnitude});
+    const float step = std::nextafter(magnitude, std::numeric_limits<float>::infinity()) - magnitude;
+    const float translation_tolerance = std::min(2.0f * step, 0.001f);
+    for (std::size_t j = 0; j < now.transform.size(); ++j) {
+      const float delta = std::bit_cast<float>(now.transform[j]) - std::bit_cast<float>(old.transform[j]);
+      const float tolerance = j % 4 == 3 ? translation_tolerance : 0.00001f;
+      if (!(std::fabs(delta) <= tolerance)) return false;
+    }
   }
   return true;
 }
