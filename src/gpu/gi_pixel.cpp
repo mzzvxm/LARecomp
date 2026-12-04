@@ -18,6 +18,7 @@
 #include "city_hit_scene.h"
 #include "city_rt_scene.h"
 #include "denoiser_readback.h"
+#include "denoiser_bounce_guides.h"
 #include "descriptors.h"
 #include "device.h"
 #include "frame.h"
@@ -552,7 +553,9 @@ void GiPixel::RecordCapture(plume::RenderCommandList& list) {
   auto& projection = frame.camera->view_to_clip;
   for (size_t i = 0; i < 16; i += 4) projection[i + 2] = projection[i + 3] - projection[i + 2];
   const std::array<const HostImage*, 4> images{&signal_, &depth_[parity_], &normal_, &hit_};
-  denoiser_capture_->Record(list, std::move(frame), std::move(effect), images);
+  auto guide_view = dc::MakeBounceGuideView(*frame.camera, view.position, frame.render, grid,
+                                           effect.trace_divisor);
+  denoiser_capture_->RecordBounce(list, std::move(frame), std::move(effect), images, guide_view);
 }
 
 void GiPixel::RecordDenoise(plume::RenderCommandList* list) {

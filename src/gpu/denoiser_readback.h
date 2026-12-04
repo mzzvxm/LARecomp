@@ -13,6 +13,8 @@ struct HostImage;
 
 namespace mcla::gpu::denoiser_capture {
 
+class BounceGuidePass;
+
 // Render-thread producer. The frame ring owns the completion markers. The
 // writer only sees CPU memory and never waits for the render thread to flush it.
 class Readback {
@@ -20,8 +22,8 @@ class Readback {
   Readback(Device& device, FrameRing& frames);
   ~Readback();
   bool Active(const std::shared_ptr<const TakeSpec>& spec);
-  void Record(plume::RenderCommandList& list, Frame frame, Effect effect,
-              std::span<const HostImage* const> images);
+  void RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
+                    const std::array<const HostImage*, 4>& images, GuideView view);
   void Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& active);
   bool Idle() const;
   void Shutdown();
@@ -39,6 +41,8 @@ class Readback {
   };
 
   void Poll();
+  void Record(plume::RenderCommandList& list, Frame frame, Effect effect,
+              std::span<const HostImage* const> images);
   void Recycle(Pending& pending);
   void Fail(const char* why);
 
@@ -51,6 +55,8 @@ class Readback {
   std::deque<Pending> pending_;
   std::vector<Copy> free_;
   std::optional<Camera> last_camera_;
+  std::optional<GuideView> last_guide_view_;
+  std::unique_ptr<BounceGuidePass> guide_pass_;
   uint32_t presented_ = 0;
   bool failed_ = false;
 };
