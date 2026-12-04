@@ -124,8 +124,10 @@ enum class Track : uint8_t {
     kCapture,  // `capture fps <n>` (state 1, fps in `to`) and `capture off` (state 0)
     kScenery,
     kRacers,
+    kCount,  // keep last: the number of tracks
 };
 const char* TrackName(Track track);
+bool IsWorldTrack(Track track);
 
 // Event::state of a peds or parked key that carries a density scale (Event::to) instead of on or off.
 inline constexpr int kStateScale = 2;
