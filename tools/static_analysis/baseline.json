@@ -5273,6 +5273,28 @@
       "check": "-Wlifetime-safety-invalidation"
     },
     {
+      "id": "44b25908099ff6eac6e0d7ee1d7d3ff6216f7c3f9da5c0040a9b5a3d477cda75",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The reader resizes the caller's string and takes its data after the resize. Nothing borrowed from it survives the change, and both callers pass a local string they read after the call.",
+      "path": "src/gpu/nrd_component.cpp",
+      "lines": [
+        46
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
+      "id": "325bffcfd2d48c26dcde16e9e46e95d397d623e5cb1ccee67e82ba572bf687b5",
+      "count": 1,
+      "category": "false-positive",
+      "reason": "The function clears its error text and later assigns it whole. It keeps no view of the text, and its caller passes a string it reads only after the call.",
+      "path": "src/gpu/nrd_component.cpp",
+      "lines": [
+        108
+      ],
+      "check": "-Wlifetime-safety-invalidation"
+    },
+    {
       "id": "e4358242b3ab1afa7d6790a60d0624979db0391617af97fd748dad9cca95335f",
       "count": 1,
       "category": "false-positive",
