@@ -3514,6 +3514,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_d3d12_chain_hook": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Create the ordinary D3D12 swap chain through the caller's creation hook. Requires a restart.\"",
+  "traits": [
+   "rex::kDebugOnly",
+   "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_resolution_scale": {
   "type": "f64",
   "default": "0.0",
