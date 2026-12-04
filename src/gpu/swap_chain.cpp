@@ -23,6 +23,7 @@
 
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include <plume_d3d12.h>
+#include "settings/larecomp_settings.h"
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include <plume_vulkan.h>
@@ -35,7 +36,7 @@ namespace {
 bool CanResizeInPlace(const plume::RenderSwapChain& chain) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == Backend::kD3D12) {
-    // The pinned Plume resize unconditionally releases every native buffer.
+    // A chain with missing native buffers must use the lost-chain retry.
     const auto& dxgi = static_cast<const plume::D3D12SwapChain&>(chain);
     return dxgi.d3d && dxgi.textures.size() == dxgi.getTextureCount() &&
            std::all_of(dxgi.textures.begin(), dxgi.textures.end(),
@@ -82,6 +83,26 @@ bool HasRenderSemaphore(const plume::RenderCommandSemaphore* semaphore) {
 namespace {
 
 using Microsoft::WRL::ComPtr;
+
+#if defined(LARECOMP_GPU_HAS_D3D12)
+plume::D3D12SwapChainCreateResult CreateTestSwapChain(
+    void*, HWND window, const DXGI_SWAP_CHAIN_DESC1& desc,
+    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen, IDXGIFactory4* factory,
+    ID3D12CommandQueue* queue) {
+  ComPtr<IDXGISwapChain1> chain;
+  const HRESULT created = factory->CreateSwapChainForHwnd(queue, window, &desc, fullscreen,
+                                                          nullptr, &chain);
+  if (FAILED(created)) {
+    return {created};
+  }
+  ComPtr<IDXGISwapChain3> chain3;
+  const HRESULT queried = chain.As(&chain3);
+  if (FAILED(queried)) {
+    return {queried};
+  }
+  return {queried, chain3.Detach(), true, true};
+}
+#endif
 
 uint64_t FindOutputLuid(IDXGIFactory1& factory, HMONITOR monitor) {
   uint64_t owner = 0;
@@ -221,6 +242,20 @@ bool SwapChain::MakeChain(bool hdr10) {
   //
   const uint32_t latency = SwapChainFrameLatency(kFramesInFlight, factory.wrapped(),
                                                  test_d3d12_latency_one_ && !queue_);
+  const auto create_chain = [&](const plume::RenderSwapChainDesc& desc) {
+#if defined(LARECOMP_GPU_HAS_D3D12)
+    if (ActiveBackend() == Backend::kD3D12 && !factory_wrapper_ &&
+        larecomp::settings::mcla_gpu_d3d12_chain_hook.Get()) {
+      auto chain = static_cast<plume::D3D12CommandQueue*>(Queue())->createSwapChain(
+          desc, {nullptr, CreateTestSwapChain});
+      if (chain) {
+        REXLOG_INFO("[gpu] created the D3D12 swap chain through the debug creation hook");
+      }
+      return chain;
+    }
+#endif
+    return Queue()->createSwapChain(desc);
+  };
   if (hdr10) {
     // The output has to take the HDR10 colour space (D3D12 CheckColorSpaceSupport, Vulkan's
     // surface formats); Plume says no by returning null, with the reason on stderr. The SDR chain
@@ -230,7 +265,7 @@ bool SwapChain::MakeChain(bool hdr10) {
     const plume::RenderSwapChainDesc hdr_desc(
         window_, FormatFor(true), kFramesInFlight + 1, present_wait_, latency,
         plume::RenderSwapChainColorSpace::HDR10_ST2084);
-    swap_chain_ = Queue()->createSwapChain(hdr_desc);
+    swap_chain_ = create_chain(hdr_desc);
     if (swap_chain_) {
       format_ = FormatFor(true);
       hdr_ = true;
@@ -244,7 +279,7 @@ bool SwapChain::MakeChain(bool hdr10) {
   if (!swap_chain_) {
     const plume::RenderSwapChainDesc desc(window_, kSdrFormat, kFramesInFlight + 1, present_wait_,
                                           latency);
-    swap_chain_ = Queue()->createSwapChain(desc);
+    swap_chain_ = create_chain(desc);
   }
   if (!swap_chain_) {
     REXLOG_ERROR("[gpu] Plume could not create the swap chain");
