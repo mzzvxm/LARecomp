@@ -10,6 +10,8 @@ project(larecomp LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+include(cmake/FetchNrd.cmake)
+
 option(LARECOMP_ASAN "Instrument the Windows host and Plume with AddressSanitizer" OFF)
 if(LARECOMP_ASAN)
     if(NOT WIN32 OR NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
@@ -1160,6 +1162,10 @@ else()
     # EXCLUDE <name> drops a staged file (rexgpu-xenos-null is only a test driver); NO_COPY stages nothing.
     # The launcher's file lists and tools/prebuilt-local must follow the new set (R7 of the plan).
     rexglue_setup_target(larecomp)
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(larecomp PRIVATE src/gpu/nrd_component.cpp)
+        target_link_libraries(larecomp PRIVATE ${CMAKE_DL_LIBS})
+    endif()
 
     find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
     set(_race_line_twin_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/race_line")
