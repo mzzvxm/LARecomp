@@ -183,6 +183,8 @@ bool Active();
 void OnGuestSwap(bool timed);
 // cam_trace: the plan of the update in progress (QPC) and the latency L (ms).
 void TraceState(int64_t& target, double& latency_ms);
+// F3 reads the latest published plan from the UI thread.
+bool ReadPerformancePlan(double& latency_ms, double& step_ms);
 }  // namespace mc::pacing
 
 // timing_log.cpp

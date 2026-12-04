@@ -277,7 +277,7 @@ class DlssFrameGeneration {
   bool Record(plume::RenderCommandList* list, const FrameArgs& args);
   // After the frame was presented: the plugin's state is read now and then; a failure it names
   // switches frame generation off (Poll).
-  void AfterPresent();
+  void AfterPresent(uint64_t card_session, int64_t present_at);
 
   // Video memory frame generation holds now (the two window-size images; the plugin's own memory
   // is Streamline's and is reported by the plugin's state when asked).
@@ -372,6 +372,8 @@ class DlssFrameGeneration {
   uint32_t frames_on_ = 0;
   uint32_t status_failures_ = 0;
   uint32_t frames_since_state_ = 0;
+  uint64_t card_session_ = 0;
+  int64_t card_state_at_ = 0;
   uint32_t idle_guest_frames_ = 0;
 
   // The passes and the two window-size images (made on the first switch on).

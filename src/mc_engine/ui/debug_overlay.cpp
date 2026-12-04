@@ -1,134 +1,368 @@
 #include "debug_overlay.h"
+
+#include "gpu/performance_card.h"
 #include "imgui_theme.h"
+#include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/menus/menu_items.h"
 
 #include "settings/larecomp_settings.h"
-#include <rex/platform/perf.h>
+#include <rex/logging/log_category.h>
 #include <rex/version.h>
 #include <imgui.h>
 
 #include <algorithm>
-#include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <string>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#include <unistd.h>
 #endif
 
+#if defined(LARECOMP_HAS_GPU)
+#include "gpu/present_schedule.h"
+#endif
 
 namespace mcla::ui {
 
 namespace {
 
-// Width of the card's content: the meter and graph run this wide, the window
+// Width of the card's content: the graph runs this wide, the window
 // fits around them like the game's GPS card.
-constexpr float kContentWidth = 320.0f;
+constexpr float kContentWidth = 344.0f;
+constexpr int64_t kRefresh = performance::kSecond / 4;
 
 // "LABEL ........ VALUE": dim label, value flush right.
 void StatRow(const char* label, const char* value) {
   ImGui::TextDisabled("%s", label);
   ImGui::SameLine();
   const float w = ImGui::CalcTextSize(value).x;
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - w);
+  const float right = ImGui::GetCursorStartPos().x + kContentWidth;
+  ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - w));
   ImGui::TextUnformatted(value);
+}
+
+struct ProcessSample {
+  int64_t cpu_ns = -1;
+  uint64_t resident = 0;
+  unsigned logical = 0;
+};
+
+ProcessSample ReadProcess() {
+  ProcessSample sample;
+#if defined(_WIN32)
+  const HANDLE process = GetCurrentProcess();
+  FILETIME created{}, exited{}, kernel{}, user{};
+  if (GetProcessTimes(process, &created, &exited, &kernel, &user)) {
+    const auto ns = [](FILETIME t) {
+      return ((uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 100;
+    };
+    sample.cpu_ns = int64_t(ns(kernel) + ns(user));
+  }
+  sample.logical = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+  PROCESS_MEMORY_COUNTERS memory{};
+  if (GetProcessMemoryInfo(process, &memory, sizeof(memory))) {
+    sample.resident = memory.WorkingSetSize;
+  }
+#elif defined(__linux__)
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    const auto ns = [](timeval t) {
+      return int64_t(t.tv_sec) * performance::kSecond + int64_t(t.tv_usec) * 1000;
+    };
+    sample.cpu_ns = ns(usage.ru_utime) + ns(usage.ru_stime);
+  }
+  const long logical = sysconf(_SC_NPROCESSORS_ONLN);
+  if (logical > 0) {
+    sample.logical = static_cast<unsigned>(logical);
+  }
+  if (FILE* statm = std::fopen("/proc/self/statm", "r")) {
+    unsigned long long total_pages = 0, resident_pages = 0;
+    const long page_bytes = sysconf(_SC_PAGESIZE);
+    if (page_bytes > 0 && std::fscanf(statm, "%llu %llu", &total_pages, &resident_pages) == 2) {
+      sample.resident = resident_pages * uint64_t(page_bytes);
+    }
+    std::fclose(statm);
+  }
+#endif
+  return sample;
 }
 
 }  // namespace
 
-MclaDebugOverlayDialog::MclaDebugOverlayDialog(rex::ui::IUISystem& ui) : ui_(&ui) {
-  frame_time_history_.fill(16.67f);
+struct MclaDebugOverlayDialog::Stats {
+  performance::SessionId session = 0;
+  performance::Mode mode = performance::Mode::kNative;
+  std::vector<performance::Event> events;
+  performance::Intervals rendered;
+  performance::Intervals fsr;
+  performance::DlssRate dlss;
+  performance::VideoMemory vram;
+  std::deque<performance::GpuFrame> gpu_frames;
+  std::vector<float> graph;
+
+  performance::Rate rendered_rate;
+  performance::Rate shown_rate;
+  performance::Slow slow;
+  double gpu_ms = 0;
+  double overlay_gpu_ms = 0;
+  double pace_latency = 0;
+  double pace_step = 0;
+  bool pacing = false;
+  const char* graph_title = "PRESENT INTERVAL";
+  const char* graph_source = "present";
+  ProcessSample process;
+  double threads = -1;
+  uint64_t draw_ns = 0;
+  unsigned draws = 0;
+  int64_t refreshed = 0;
+  int64_t sampled_qpc = 0;
+  int64_t process_at = 0;
+  int64_t logged = 0;
+
+  void Refresh(int64_t now, bool log);
+  void Log(int64_t now);
+};
+
+void MclaDebugOverlayDialog::Stats::Refresh(int64_t now, bool log) {
+  if (refreshed && now - refreshed < kRefresh) {
+    return;
+  }
+  refreshed = now;
+#if defined(LARECOMP_HAS_GPU)
+  sampled_qpc = log ? gpu::QpcNow() : 0;
+#else
+  (void)log;
+#endif
+  if (!performance::Drain(session, events)) {
+    rendered.Reset();
+    fsr.Reset();
+    dlss = {};
+    gpu_frames.clear();
+  }
+  for (const auto& event : events) {
+    if (const auto* present = std::get_if<performance::Present>(&event)) {
+      if (mode != present->mode) {
+        mode = present->mode;
+        rendered.Reset();
+        fsr.Reset();
+        dlss = {};
+        gpu_frames.clear();
+      }
+      if (mode == performance::Mode::kFsr) {
+        fsr.Push(present->at);
+      }
+      if (!present->generated) {
+        rendered.Push(present->at);
+      }
+    } else if (const auto* count = std::get_if<performance::DlssCount>(&event)) {
+      dlss.Push(*count);
+    } else if (const auto* gpu = std::get_if<performance::GpuFrame>(&event)) {
+      gpu_frames.push_back(*gpu);
+    } else if (const auto* memory = std::get_if<performance::VideoMemory>(&event)) {
+      vram = *memory;
+    }
+  }
+  rendered_rate = rendered.Mean(now);
+  slow = rendered.Tail(now);
+  shown_rate = {};
+  if (mode == performance::Mode::kFsr) {
+    shown_rate = fsr.Mean(now);
+    fsr.Graph(now, graph);
+    graph_title = "PACER PRESENT INTERVAL";
+    graph_source = "pacer";
+  } else if (mode == performance::Mode::kDlss) {
+    shown_rate = dlss.Read(now);
+    rendered.Graph(now, graph);
+    graph_title = "RENDERED INTERVAL (DLSS)";
+    graph_source = "rendered";
+  } else {
+    rendered.Graph(now, graph);
+    graph_title = "PRESENT INTERVAL";
+    graph_source = "present";
+  }
+  while (!gpu_frames.empty() && gpu_frames.front().at <= now - performance::kRateWindow) {
+    gpu_frames.pop_front();
+  }
+  gpu_ms = overlay_gpu_ms = 0;
+  if (!gpu_frames.empty()) {
+    for (const auto& frame : gpu_frames) {
+      gpu_ms += double(frame.frame_ns);
+      overlay_gpu_ms += double(frame.overlay_ns);
+    }
+    gpu_ms /= double(gpu_frames.size()) * 1e6;
+    overlay_gpu_ms /= double(gpu_frames.size()) * 1e6;
+  }
+  pacing = mc::pacing::ReadPerformancePlan(pace_latency, pace_step);
+
+  if (process_at == 0 || now - process_at >= performance::kSecond) {
+    const ProcessSample last = process;
+    process = ReadProcess();
+    threads = -1;
+    if (process_at && last.cpu_ns >= 0 && process.cpu_ns >= last.cpu_ns) {
+      threads = double(process.cpu_ns - last.cpu_ns) / double(now - process_at);
+    }
+    process_at = now;
+  }
 }
 
-MclaDebugOverlayDialog::~MclaDebugOverlayDialog() = default;
+void MclaDebugOverlayDialog::Stats::Log(int64_t now) {
+  if (now - logged < performance::kSecond) {
+    return;
+  }
+  logged = now;
+  const char* source = mode == performance::Mode::kFsr ? "fsr" :
+                       mode == performance::Mode::kDlss ? "dlss" : "native";
+  const double gpu_share = rendered_rate.mean_ms > 0 ? 100 * gpu_ms / rendered_rate.mean_ms : 0;
+  const double graph_peak = graph.empty() ? 0 : *std::max_element(graph.begin(), graph.end());
+  REXLOG_INFO("[performance] sample_ns={} qpc={} mode={} rendered_n={} rendered_from_ns={} "
+              "rendered_to_ns={} rendered_fps={:.3f} frame_ms={:.4f} tail_n={} "
+              "low_fps={:.3f} p99_ms={:.4f} shown_n={} shown_from_ns={} shown_to_ns={} "
+              "shown_fps={:.3f} graph={} graph_n={} graph_peak_ms={:.4f} gpu_n={} "
+              "gpu_ms={:.4f} gpu_share={:.2f} overlay_gpu_ms={:.4f} card_cpu_ms={:.4f} "
+              "card_draws={} cpu_threads={:.3f} logical={} ram_bytes={} "
+              "vram_bytes={} vram_budget_bytes={} latency_ms={:.3f} step_ms={:.3f}",
+              refreshed, sampled_qpc, source, rendered_rate.count, rendered_rate.from,
+              rendered_rate.to, rendered_rate.fps, rendered_rate.mean_ms, slow.count,
+              slow.low_fps, slow.p99_ms, shown_rate.count, shown_rate.from, shown_rate.to,
+              shown_rate.fps, graph_source, graph.size(), graph_peak, gpu_frames.size(),
+              gpu_ms, gpu_share, overlay_gpu_ms, draws ? double(draw_ns) / draws / 1e6 : 0,
+              draws, threads, process.logical, process.resident, vram.used, vram.budget,
+              pacing ? pace_latency : 0, pacing ? pace_step : 0);
+  draw_ns = 0;
+  draws = 0;
+}
+
+MclaDebugOverlayDialog::MclaDebugOverlayDialog(rex::ui::IUISystem& ui) : ui_(&ui) {}
+
+MclaDebugOverlayDialog::~MclaDebugOverlayDialog() {
+  OnClose();
+}
+
+void MclaDebugOverlayDialog::OnOpened() {
+  stats_ = std::make_unique<Stats>();
+  const int64_t now = performance::NowNs();
+  stats_->session = performance::Open();
+  stats_->logged = now;
+}
+
+void MclaDebugOverlayDialog::OnClose() {
+  if (stats_) {
+    performance::Close(stats_->session);
+    stats_.reset();
+  }
+}
 
 void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
+  const int64_t began = performance::NowNs();
+  if (!stats_ || performance::ActiveSession() != stats_->session) {
+    OnOpened();
+  }
+  performance::NoteCardDraw();
+  const bool log = larecomp::settings::mcla_performance_card_log.Get();
+  Stats& stats = *stats_;
+  stats.Refresh(began, log);
   ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowContentSize(ImVec2(kContentWidth, 0.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
+  ImGui::PushFont(nullptr, kSmallSize);
 
   const std::string key = BindText("mcla_telemetry", "F3");
   const Prompt prompts[] = {{"CLOSE", key.c_str(), kPromptBack}};
 
   bool close = false;
-  if (BeginPanel("##mcla_telemetry", "TELEMETRY", PanelIcon::kInfo,
+  if (BeginPanel("##mcla_telemetry", "PERFORMANCE", PanelIcon::kInfo,
                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoFocusOnAppearing,
-                 prompts)) {
-    int64_t ft_us = rex::platform::GetSnapshotCounter(rex::platform::CounterID::kFrameTimeUs);
-    int64_t fps = rex::platform::GetSnapshotCounter(rex::platform::CounterID::kFps);
-    // Only the SDK's Xenia command processor sets these two counters (and only in a build with perf
-    // counters), so on the native renderer they stay 0. There the card uses ImGui's own frame clock:
-    // the time of the last frame the UI was drawn in and its rolling 60-frame rate (the UI is drawn
-    // with each presented frame: 60 FPS at a 60 cap, 227 to 229 FPS uncapped against the frame log's 234).
-    if (ft_us <= 0 && fps <= 0 && io.DeltaTime > 0.0f && io.Framerate > 0.0f) {
-      ft_us = static_cast<int64_t>(io.DeltaTime * 1.0e6f);
-      fps = static_cast<int64_t>(io.Framerate + 0.5f);
-    }
-    // Nothing yet (the first frame of the card): a 0 ms frame is not a frame (it would read as
-    // 10000 FPS and pull the graph to the floor).
-    const bool measured = ft_us > 0 || fps > 0;
-
-    const int refresh = static_cast<int>(larecomp::settings::GetAs<double>("ui.video_mode_refresh_rate"));
-    const int target_hz = refresh > 0 ? refresh : 60;
-
-    // The headline reads like the GPS card's "ROOKIE - 3640 REP" line, with
-    // the meter under it filling toward the target rate.
-    char line[64];
-    if (measured) {
-      // One counter can be there without the other: the missing one comes from it.
-      const float ft_ms = ft_us > 0 ? static_cast<float>(ft_us) / 1000.0f
-                                    : 1000.0f / static_cast<float>(fps);
-      const long long display_fps =
-          fps > 0 ? static_cast<long long>(fps)
-                  : static_cast<long long>(1000.0f / std::max(0.1f, ft_ms));
-      frame_time_history_[frame_history_idx_] = ft_ms;
-      frame_history_idx_ = (frame_history_idx_ + 1) % kFrameHistorySize;
-      std::snprintf(line, sizeof(line), "%lld FPS - %.2f MS", display_fps, ft_ms);
-      ImGui::TextUnformatted(line);
-      // The meter clamps to a full bar, so a rate above the target cannot overflow it.
-      SegmentMeter(static_cast<float>(display_fps) / static_cast<float>(target_hz), kContentWidth);
+                 prompts, 28.0f)) {
+    char line[96];
+    const auto& rendered = stats.rendered_rate;
+    if (stats.mode == performance::Mode::kNative) {
+      if (rendered.count) {
+        std::snprintf(line, sizeof(line), "%.1f FPS / %.2f MS", rendered.fps, rendered.mean_ms);
+      }
+      StatRow("RENDERED (1 S)", rendered.count ? line : "--");
     } else {
-      ImGui::TextUnformatted("-- FPS - -- MS");
-      SegmentMeter(0.0f, kContentWidth);
+      char rendered_text[24] = "--";
+      char shown_text[24] = "--";
+      if (rendered.count) {
+        std::snprintf(rendered_text, sizeof(rendered_text), "%.1f", rendered.fps);
+      }
+      if (stats.shown_rate.to) {
+        std::snprintf(shown_text, sizeof(shown_text), "%.1f", stats.shown_rate.fps);
+      }
+      std::snprintf(line, sizeof(line), "%s / %s FPS", rendered_text, shown_text);
+      StatRow("RENDERED / SHOWN (1 S)", line);
+      if (rendered.count) {
+        std::snprintf(line, sizeof(line), "%.2f MS", rendered.mean_ms);
+      }
+      StatRow("RENDERED FRAME (1 S)", rendered.count ? line : "--");
     }
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    if (stats.slow.count) {
+      std::snprintf(line, sizeof(line), "%.1f FPS / %.2f MS", stats.slow.low_fps, stats.slow.p99_ms);
+    }
+    StatRow("1% LOW / P99 (5 S)", stats.slow.count ? line : "--");
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-    ImGui::PlotLines("##frametimes", frame_time_history_.data(),
-                     static_cast<int>(kFrameHistorySize),
-                     static_cast<int>(frame_history_idx_), nullptr, 0.0f, 40.0f,
-                     ImVec2(kContentWidth, 56.0f));
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0.0f, 2.0f));
+    const float peak = stats.graph.empty() ? 0 : *std::max_element(stats.graph.begin(), stats.graph.end());
+    const float scale = std::max(10.0f, std::ceil(peak / 5.0f) * 5.0f);
+    std::snprintf(line, sizeof(line), "0-%.0f MS", scale);
+    StatRow(stats.graph_title, line);
+    if (stats.graph.size() >= 2) {
+      ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
+      ImGui::PlotLines("##frametimes", stats.graph.data(), static_cast<int>(stats.graph.size()),
+                       0, nullptr, 0.0f, scale, ImVec2(kContentWidth, 48.0f));
+      ImGui::PopStyleColor();
+    } else {
+      ImGui::TextDisabled("AWAITING FRAME INTERVALS");
+    }
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
-    // The test the menus use to list a renderer's rows (NativeRendererRuns: LARecomp's own Plume
-    // renderer runs, gpu.driver = larecomp), with the names the menus and the docs give the two renderers.
+    if (stats.gpu_ms > 0 && rendered.mean_ms > 0) {
+      std::snprintf(line, sizeof(line), "%.2f MS / %.0f%%", stats.gpu_ms,
+                    100.0 * stats.gpu_ms / rendered.mean_ms);
+    } else {
+      std::snprintf(line, sizeof(line), "--");
+    }
+    StatRow("GPU FRAME SPAN", line);
+    if (stats.threads >= 0 && stats.process.logical) {
+      std::snprintf(line, sizeof(line), "%.1f / %u", stats.threads, stats.process.logical);
+    }
+    StatRow("CPU THREADS BUSY", stats.threads >= 0 && stats.process.logical ? line : "--");
+    if (stats.process.resident) {
+      std::snprintf(line, sizeof(line), "%.0f MIB", double(stats.process.resident) / (1 << 20));
+    }
+    StatRow("PROCESS RAM", stats.process.resident ? line : "--");
+    if (stats.vram.budget) {
+      std::snprintf(line, sizeof(line), "%.0f / %.0f MIB",
+                    double(stats.vram.used) / (1 << 20), double(stats.vram.budget) / (1 << 20));
+    }
+    StatRow("VIDEO MEMORY", stats.vram.budget ? line : "--");
+    if (stats.pacing) {
+      std::snprintf(line, sizeof(line), "%.1f / %.2f MS", stats.pace_latency, stats.pace_step);
+      StatRow("PACING LATENCY / STEP", line);
+    }
+
     const bool native = mcla_menu::NativeRendererRuns();
     StatRow("RENDERER", native ? "NATIVE" : "XENIA");
-
-    // Each renderer's own switch: the native renderer's VSYNC row is mcla_gpu_vsync; with Xenia's,
-    // `vsync` (the debug page's XENIA VSYNC).
     const bool vsync_on =
         larecomp::cvar::GetFlagByName(native ? "mcla_gpu_vsync" : "vsync") == "true";
-    std::snprintf(line, sizeof(line), "%s - %d HZ", vsync_on ? "ON" : "OFF", target_hz);
-    StatRow("VSYNC", line);
-
-#if defined(_WIN32)
-    PROCESS_MEMORY_COUNTERS_EX pmc;
-    if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc))) {
-      const double mem_mb = static_cast<double>(pmc.WorkingSetSize) / (1024.0 * 1024.0);
-      std::snprintf(line, sizeof(line), "%.0f MB", mem_mb);
-      StatRow("HOST RAM", line);
-    }
-#endif
+    StatRow("VSYNC", vsync_on ? "ON" : "OFF");
   }
   close = EndPanel() == 0;
+  ImGui::PopFont();
+  ImGui::PopStyleVar();
 
   // The build stamp the SDK's overlay carried, centered near the bottom.
   ImGui::PushFont(nullptr, kSmallSize);
@@ -148,6 +382,12 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
   ImGui::PopStyleColor();
   ImGui::PopStyleVar();
   ImGui::PopFont();
+
+  if (log && !close) {
+    stats.draw_ns += uint64_t(performance::NowNs() - began);
+    ++stats.draws;
+    stats.Log(began);
+  }
 
   // The overlay stays in the UI system's table: closing only takes it off the screen, the key shows it again.
   if (close) {

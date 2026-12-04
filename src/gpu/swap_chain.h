@@ -132,7 +132,9 @@ class SwapChain {
                         PresentPath path = PresentPath::kDefault);
   // Presents `image` once its render-finished semaphore is signalled. DXGI
   // nowait can drop the present when the compositor is busy.
-  PresentResult Present(uint32_t image, PresentPath path = PresentPath::kDefault);
+  // Optionally record the time of the backend call after acquiring the chain.
+  PresentResult Present(uint32_t image, PresentPath path = PresentPath::kDefault,
+                        int64_t* present_at = nullptr);
 
   void SetVsync(bool vsync);
   void RefreshPresentTopology();

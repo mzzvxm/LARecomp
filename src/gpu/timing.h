@@ -63,13 +63,13 @@ class GpuTiming {
   bool available() const { return available_; }
 
   // Outside any render pass, on a freshly opened list for `slot`.
-  void BeginFrame(plume::RenderCommandList* list, uint32_t slot);
+  void BeginFrame(Device& device, plume::RenderCommandList* list, uint32_t slot);
   void Mark(plume::RenderCommandList* list, uint32_t slot, Timestamp timestamp);
   // Writes, in order, every timestamp of the frame not written yet. Outside
   // any render pass, before the frame's last list is submitted.
   void CompleteFrame(plume::RenderCommandList* list, uint32_t slot);
   // After FrameRing::Submit executed the list (not after an abandoned one).
-  void OnSubmitted(uint32_t slot);
+  void OnSubmitted(uint32_t slot, bool present = true);
 
   struct CityBuild {
     uint64_t ns = 0;
@@ -86,13 +86,16 @@ class GpuTiming {
   std::string TakeSummary();
 
  private:
+  void Enable(Device& device);
   void Harvest(uint32_t slot);
 
   bool requested_ = false;
   bool available_ = false;
+  bool card_pools_tried_ = false;
   std::unique_ptr<plume::RenderQueryPool> pools_[kFramesInFlight];
   bool pending_[kFramesInFlight] = {};
   uint32_t written_[kFramesInFlight] = {};  // bit per Timestamp of the frame being recorded
+  uint64_t card_session_[kFramesInFlight] = {};
   std::unique_ptr<plume::RenderQueryPool> city_pools_[kFramesInFlight];
   bool city_pool_tried_[kFramesInFlight] = {};
   bool city_pending_[kFramesInFlight] = {};
