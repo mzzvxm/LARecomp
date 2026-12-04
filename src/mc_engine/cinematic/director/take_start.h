@@ -12,18 +12,23 @@ namespace mc::cinematic::director {
 enum class TakeStartAction { kHold, kSeek, kStart, kFailBadge, kFailWorld, kFailTime, kFailCars, kFailSettle };
 
 struct TakeStreaming {
+    static constexpr float kNoPendingSector = 100'000.0f;
     float pending_distance = 0.0f;
     float radius = 0.0f;
     int32_t clear_updates = 0;
 
+    bool Known() const { return std::isfinite(pending_distance) && std::isfinite(radius) && radius > 0.0f; }
+    bool Empty() const { return Known() && pending_distance == kNoPendingSector; }
+
     std::optional<bool> Ready() const {
-        if (!std::isfinite(pending_distance) || !std::isfinite(radius) || radius <= 0.0f) return std::nullopt;
+        if (!Known()) return std::nullopt;
         // An empty queue passes on its own. With a pending sector, the game's
         // load radius must be clear and the streamer must have quieted down.
-        constexpr float kNoPendingSector = 100'000.0f;
-        return pending_distance == kNoPendingSector || (pending_distance > radius && clear_updates > 4);
+        return Empty() || (pending_distance > radius && clear_updates > 4);
     }
 };
+
+TakeStreaming ReadTakeStreaming();
 
 struct TakeStartSignals {
     std::optional<bool> streaming_ready;
