@@ -486,6 +486,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/ui/fonts/larecomp_embedded_fonts.cpp
     src/mc_engine/ui/imgui_theme.cpp
     src/mc_engine/ui/debug_overlay.cpp
+    src/gpu/performance_card.cpp
     src/mc_engine/ui/controller_toast.cpp
     src/mc_engine/ui/mod_file_toast.cpp
     src/mc_engine/ui/pad_vendor.cpp
@@ -589,6 +590,10 @@ add_executable(larecomp_frame_pacing_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/frame_pacing_test.cpp src/gpu/present_schedule.cpp)
 target_include_directories(larecomp_frame_pacing_test PRIVATE src)
 target_compile_features(larecomp_frame_pacing_test PRIVATE cxx_std_20)
+
+add_executable(larecomp_performance_card_test EXCLUDE_FROM_ALL
+    src/gpu/performance_card_test.cpp src/gpu/performance_card.cpp)
+target_compile_features(larecomp_performance_card_test PRIVATE cxx_std_20)
 
 add_executable(larecomp_rear_view_cheap_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/rear_view_cheap_test.cpp)

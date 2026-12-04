@@ -334,7 +334,7 @@ struct FrameGenerationOptions {
 // slDLSSGGetState, for the checks and the log.
 struct FrameGenerationState {
   bool ok = false;                    // the call worked
-  uint32_t frames_presented = 0;      // per application frame since the last call (2 at 2x)
+  uint32_t frames_presented = 0;      // count since the last successful GetState call
   uint32_t max_frames_generated = 0;
   uint32_t min_size = 0;
   uint64_t vram_bytes = 0;

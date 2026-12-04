@@ -81,6 +81,7 @@
 #include "mc_engine/camera/camera_trace.h"
 #include "../cinematic/capture_mode.h"
 #include "mc_engine/core/logging.h"
+#include "gpu/performance_card.h"
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gpu.h"
@@ -150,6 +151,7 @@ uint64_t g_step_ticks = 0;
 int64_t g_update_target = 0;
 std::atomic<int64_t> g_render_target{0};
 std::atomic<bool> g_active{false};
+std::atomic<uint64_t> g_performance_plan{0};
 
 // The renderer reports when work was ready and how far the screen missed the hold.
 void FeedReports([[maybe_unused]] double ms) {
@@ -206,6 +208,11 @@ int64_t PlanFrame(int64_t now) {
         g_have_step = g_step_ticks > 0;
     }
     g_update_target = g_plan.target;
+    if (mcla::performance::ActiveSession()) {
+        const auto latency_us = static_cast<uint32_t>(1000.0 * g_plan.latency / ms + 0.5);
+        const auto step_us = static_cast<uint32_t>(1000.0 * g_plan.step / ms + 0.5);
+        g_performance_plan.store(uint64_t(latency_us) << 32 | step_us, std::memory_order_relaxed);
+    }
     g_active.store(true, std::memory_order_relaxed);
     return now;
 }
@@ -236,6 +243,14 @@ void OnGuestSwap(bool timed) {
 void TraceState(int64_t& target, double& latency_ms) {
     target = g_update_target;
     latency_ms = g_plan.latency / QpcPerMs();
+}
+
+bool ReadPerformancePlan(double& latency_ms, double& step_ms) {
+    const uint64_t plan = g_performance_plan.load(std::memory_order_relaxed);
+    if (!Active() || plan == 0) return false;
+    latency_ms = double(plan >> 32) / 1000.0;
+    step_ms = double(uint32_t(plan)) / 1000.0;
+    return true;
 }
 
 }  // namespace mc::pacing
@@ -287,6 +302,7 @@ extern "C" REX_FUNC(rex_sub_82305B38) {
 namespace mc::pacing {
 bool TakePlannedTicks(uint64_t&) { return false; }
 bool Active() { return false; }
+bool ReadPerformancePlan(double&, double&) { return false; }
 void OnGuestSwap(bool) {}
 void TraceState(int64_t& target, double& latency_ms) {
     target = 0;

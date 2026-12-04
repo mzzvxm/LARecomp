@@ -105,6 +105,10 @@ class AppSettings final : public rex::SettingOwner {
               "Read at startup.",
               rex::kInitOnly, rex::kDebugOnly);
 
+  REX_SETTING(bool, mcla_performance_card_log, false,
+              "Log the F3 performance card's samples once a second while it is open. Live.",
+              rex::kDebugOnly);
+
   REX_SETTING(bool, mcla_gpu_cross_adapter_present, true,
               "Avoid waiting for a busy display queue when another adapter drives the display. "
               "Applies with VSync, present wait, and frame generation off. Live, debug only.",
@@ -147,6 +151,7 @@ constinit inline auto& render_wait_mode = g_app.render_wait_mode;
 constinit inline auto& mcla_gpu_vk_present_pacing = g_app.mcla_gpu_vk_present_pacing;
 constinit inline auto& cpu_limit_lp = g_app.cpu_limit_lp;
 constinit inline auto& mcla_test_present_nowait = g_app.mcla_test_present_nowait;
+constinit inline auto& mcla_performance_card_log = g_app.mcla_performance_card_log;
 constinit inline auto& mcla_gpu_cross_adapter_present = g_app.mcla_gpu_cross_adapter_present;
 constinit inline auto& mcla_test_d3d12_latency_one = g_app.mcla_test_d3d12_latency_one;
 constinit inline auto& frame_step_cap = g_app.frame_step_cap;

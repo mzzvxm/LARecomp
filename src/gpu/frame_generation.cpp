@@ -8,6 +8,7 @@
 // Vulkan frame generation, written by the same author (patches/rexglue-frame-generation.patch).
 
 #include "frame_generation.h"
+#include "performance_card.h"
 #include "settings/immortal.h"
 
 #include <algorithm>
@@ -1308,6 +1309,12 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
     latency::OnPresentEnd(latency_frame);
   }
   const int64_t present_end_us = NowUs();
+  if (presented) {
+    if (const auto session = performance::ActiveSession()) {
+      performance::Publish(session, performance::Present{
+          present_begin_us * 1000, performance::Mode::kFsr, lane_index == 0});
+    }
+  }
   {
     std::lock_guard lock(mu_);
     ++pacer_stats_.presents;
