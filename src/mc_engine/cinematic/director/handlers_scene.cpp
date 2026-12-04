@@ -329,6 +329,7 @@ void RegisterScene() {
             if (w.peds_scale >= 0.0) sw.Set("peds", w.peds_scale);
             if (w.parked_scale >= 0.0) sw.Set("parked", w.parked_scale);
             if (w.police >= 0) sw.Set("police", w.police == 1);
+            if (w.racers >= 0) sw.Set("racers", w.racers == 1);
             if (w.timescale_set) sw.Set("timescale", w.timescale);
             res.Set("scene", std::move(sw));
             bool on = false;

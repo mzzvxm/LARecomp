@@ -196,6 +196,7 @@ bool IsWorldTrack(Track t) {
         case Track::kPeds:
         case Track::kParked:
         case Track::kPolice:
+        case Track::kRacers:
         case Track::kTimeScale:
         case Track::kScenery:
             return true;
@@ -205,7 +206,7 @@ bool IsWorldTrack(Track t) {
 }
 
 constexpr const char* kVerbList =
-    "hour, weather, scenery, traffic, peds, parked, police, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
+    "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
 
 // The slowest and fastest step a capture can take: the engine timer clamps the scaled step to 0.0001 .. 0.1 s.
 constexpr double kMinCaptureFps = 10.0;
@@ -357,6 +358,7 @@ class Parser {
         if (verb == "peds") return Density(line, t, a, Track::kPeds, verb);
         if (verb == "parked") return Density(line, t, a, Track::kParked, verb);
         if (verb == "police") return Toggle(line, t, a, Track::kPolice, verb);
+        if (verb == "racers") return Toggle(line, t, a, Track::kRacers, verb);
         if (verb == "timescale") return TimeScale(line, t, a);
         if (verb == "set") return SetCvar(line, t, a);
         if (verb == "label") return Label(line, t, a);
@@ -372,7 +374,7 @@ class Parser {
 
     void World(int line, double t, const Args& a) {
         if (a.empty()) {
-            Error(line, "world needs keys: hour, weather, scenery, traffic, peds, parked, police, timescale");
+            Error(line, "world needs keys: hour, weather, scenery, traffic, peds, parked, police, racers, timescale");
             return;
         }
         size_t i = 0;
@@ -383,9 +385,9 @@ class Parser {
                 continue;
             }
             const bool known = key == "hour" || key == "weather" || key == "traffic" || key == "peds" || key == "parked" ||
-                               key == "police" || key == "timescale" || key == "scenery";
+                               key == "police" || key == "racers" || key == "timescale" || key == "scenery";
             if (!known) {
-                Error(line, "world: unknown key '" + a[i] + "' (hour, weather, scenery, traffic, peds, parked, police, timescale)");
+                Error(line, "world: unknown key '" + a[i] + "' (hour, weather, scenery, traffic, peds, parked, police, racers, timescale)");
                 return;
             }
             if (i + 1 >= a.size()) {
@@ -1114,6 +1116,7 @@ const char* TrackName(Track track) {
         case Track::kPeds: return "peds";
         case Track::kParked: return "parked";
         case Track::kPolice: return "police";
+        case Track::kRacers: return "racers";
         case Track::kTimeScale: return "timescale";
         case Track::kCvar: return "set";
         case Track::kLabel: return "label";
@@ -1238,7 +1241,7 @@ ParseResult ParseScene(std::string_view text, const ParseOptions& options) {
 
 std::string Summarize(const Scene& scene) {
     constexpr Track kOrder[] = {Track::kHour,   Track::kWeather, Track::kTraffic, Track::kPeds,   Track::kParked,
-                                Track::kPolice, Track::kTimeScale, Track::kCvar,  Track::kLabel,  Track::kMark,
+                                Track::kPolice, Track::kRacers, Track::kTimeScale, Track::kCvar, Track::kLabel, Track::kMark,
                                 Track::kSplit,  Track::kCapture, Track::kCamera,  Track::kCut,     Track::kHud,     Track::kCar,
                                 Track::kStart, Track::kPreset, Track::kPresetLabel, Track::kScenery};
     std::string out = std::to_string(scene.events.size()) + (scene.events.size() == 1 ? " event" : " events");
@@ -1287,6 +1290,9 @@ WorldState EvaluateWorld(const Scene& scene, double t) {
                 break;
             case Track::kPolice:
                 w.police = e.state;
+                break;
+            case Track::kRacers:
+                w.racers = e.state;
                 break;
             case Track::kTimeScale: {
                 const double start =
