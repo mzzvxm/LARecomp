@@ -145,12 +145,16 @@ bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
   return true;
 }
 
-void GiPixel::Shutdown() {
-  replay_.reset();
+void GiPixel::FinishCapture() {
   if (denoiser_capture_) {
     denoiser_capture_->Shutdown();
     denoiser_capture_.reset();
   }
+}
+
+void GiPixel::Shutdown() {
+  replay_.reset();
+  FinishCapture();
   if (passes_) {
     passes_->precache().Stop();  // the host builder's functions name this object's layout and shaders: stop it first
   }

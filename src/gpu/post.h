@@ -71,6 +71,7 @@ class PostAa {
                   EdramTargets& edram, PassTiming& pass_timing);
   // GPU idle, before HostPasses and the BindlessHeap shut down.
   void Shutdown();
+  bool HasBuildWorker() const { return build_.Busy(); }
 
   // mcla_gpu_aa, read once a frame at the composite record, off included: a
   // change is logged and the summary names the mode of the last frame read. A change also makes

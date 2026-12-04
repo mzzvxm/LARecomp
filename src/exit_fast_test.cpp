@@ -29,6 +29,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <latch>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -336,6 +337,68 @@ void CheckDeviceTeardown() {
   CHECK(probes == 2);
 }
 
+void CheckPipelineBuildGate() {
+  using Gate = mcla::gpu::PipelineBuildGate;
+  Gate idle;
+  CHECK(idle.Close() == 0);
+  CHECK(!Gate::Attempt(idle));
+
+  Gate busy;
+  {
+    const Gate::Attempt graphics(busy);
+    CHECK(bool(graphics));
+    {
+      const Gate::Attempt compute(busy);
+      CHECK(bool(compute));
+      CHECK(busy.Close() == 2);
+      CHECK(!Gate::Attempt(busy));
+    }
+    CHECK(busy.Close() == 1);
+  }
+  CHECK(busy.Close() == 0);
+  CHECK(!Gate::Attempt(busy));
+}
+
+void CheckConcurrentPipelineBuildGate() {
+  using Gate = mcla::gpu::PipelineBuildGate;
+  constexpr int kWorkers = 6;
+  Gate gate;
+  std::latch ready(kWorkers), race(1), reported(kWorkers), closed(1);
+  std::atomic<uint32_t> inside{0}, missed_open{0}, entered_closed{0};
+  std::vector<std::thread> workers;
+  for (int i = 0; i < kWorkers; ++i) {
+    workers.emplace_back([&] {
+      for (int n = 0; n < 64; ++n) {
+        if (!Gate::Attempt(gate)) ++missed_open;
+      }
+      {
+        const Gate::Attempt held(gate);
+        inside += bool(held);
+        ready.count_down();
+        race.wait();
+        const Gate::Attempt racing(gate);
+        inside += bool(racing);
+        reported.count_down();
+        // A successful attempt remains inside until the close count is checked.
+        closed.wait();
+      }
+      for (int n = 0; n < 64; ++n) {
+        if (Gate::Attempt(gate)) ++entered_closed;
+      }
+    });
+  }
+  ready.wait();
+  CHECK(missed_open == 0);
+  CHECK(inside == kWorkers);
+  race.count_down();
+  const uint32_t admitted = gate.Close();
+  reported.wait();
+  CHECK(admitted == inside);
+  closed.count_down();
+  for (auto& worker : workers) worker.join();
+  CHECK(entered_closed == 0);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -354,6 +417,8 @@ int main(int argc, char** argv) {
 
   CheckTable();
   CheckDeviceTeardown();
+  CheckPipelineBuildGate();
+  CheckConcurrentPipelineBuildGate();
 
   std::error_code ec;
   const std::filesystem::path dir = std::filesystem::temp_directory_path(ec) / ("larecomp_exit_fast_test_" + std::to_string(static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count())));
