@@ -199,6 +199,7 @@
 #include "temporal_identities.h"
 #include "temporal_menu.h"
 #include "temporal_mv.h"
+#include "upscale_modes.h"
 #include "upscaler_math.h"
 #include "viewport.h"
 
@@ -783,7 +784,7 @@ class TemporalSystem {
   // How long a change whose targets could not be made waits before it is tried again: it doubles
   // with each failure, up to kSwitchRetryMax, and starts again after a switch is made.
   std::chrono::seconds retry_delay_{3};
-  uint64_t retry_key_ = 0;  // the change (path and render scale) retry_after_ and retry_delay_ are for
+  upscale_modes::RetryKey retry_key_;  // the change retry_after_ and retry_delay_ are for
   bool switch_failure_logged_ = false;
   // The answer ResolveDlssMode last logged (the mode asked for, the mode it came to, the output),
   // 0 when the mode asked for runs: a line is written when it changes.
@@ -803,7 +804,7 @@ class TemporalSystem {
   // upscaler, written by its first upscaled frame (`switch_asked_`: when the setting changed).
   bool switch_log_pending_ = false;
   Clock::time_point switch_asked_{};
-  uint32_t choice_key_ = 0;
+  upscale_modes::ChoiceKey choice_key_;
   bool choice_reported_ = false;
   bool ready_reported_ = false;
   bool busy_reported_ = false;       // the backend's runtime is occupied (Busy), as last said

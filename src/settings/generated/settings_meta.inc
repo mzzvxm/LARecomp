@@ -636,6 +636,7 @@
 {"mcla_gpu_traffic_shadows_radius", "MCLA/GPU"},
 {"mcla_gpu_traffic_shadows_rotation", "MCLA/GPU"},
 {"mcla_gpu_upscaler", "MCLA/GPU"},
+{"mcla_gpu_xess_mode", "MCLA/GPU"},
 {"mcla_gpu_upscaler_lazy_load", "MCLA/GPU"},
 {"mcla_gpu_upscaler_mask_test", "MCLA/GPU"},
 {"mcla_gpu_upscaler_inputs_lean", "MCLA/GPU"},

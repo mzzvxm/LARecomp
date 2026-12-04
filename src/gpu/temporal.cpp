@@ -451,10 +451,7 @@ bool TemporalSystem::HoldsAaOff(bool aa_asked) {
 // ---------------------------------------------------------------------------
 
 bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& available) const {
-  return BackendFor(upscaler) &&
-         ((upscaler == Upscaler::kFsr31 && available.fsr31) ||
-          (upscaler == Upscaler::kFsr4 && available.fsr4) ||
-          (upscaler == Upscaler::kDlss && available.dlss));
+  return BackendFor(upscaler) && available.CanRun(upscaler);
 }
 
 void TemporalSystem::ReadUpscalerChoice() {
@@ -465,8 +462,7 @@ void TemporalSystem::ReadUpscalerChoice() {
   if (CanRun(settings_.upscaler, available)) {
     effective = settings_.upscaler;
   }
-  const bool chosen_probed =
-      settings_.upscaler == Upscaler::kDlss ? available.dlss_probed : available.probed;
+  const bool chosen_probed = available.ProbeEnded(settings_.upscaler);
   // DLSS chosen in a Vulkan game that was started without it: it runs from the next start. The
   // renderer keeps the path it runs until then (UpdatePath), it does not turn it off.
   restart_pending_ = effective == Upscaler::kOff && settings_.upscaler == Upscaler::kDlss &&
@@ -474,8 +470,8 @@ void TemporalSystem::ReadUpscalerChoice() {
   // A line when what the choice comes to changes. A choice this PC cannot run is off (the saved
   // choice stays as it is, and comes back where it can run), except the one that waits for a
   // start, which leaves the running path alone.
-  const uint32_t key = uint32_t(settings_.upscaler) | uint32_t(effective) << 2 |
-                       uint32_t(chosen_probed) << 4 | uint32_t(chosen_backend != nullptr) << 5;
+  const upscale_modes::ChoiceKey key{settings_.upscaler, effective, chosen_probed,
+                                     chosen_backend != nullptr};
   if (!choice_reported_ || key != choice_key_) {
     choice_reported_ = true;
     choice_key_ = key;
@@ -553,7 +549,7 @@ ModeSizes TemporalSystem::DlssModeSizes(const uint32_t guest[2], Scale output) c
   for (int axis = 0; axis < 2; ++axis) {
     sizes.output[axis] = output.Edge(guest[axis]);
   }
-  for (size_t mode = 0; mode < size_t(UpscaleMode::kCount); ++mode) {
+  for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
     const Scale scene =
         ChooseSceneScale(output, ModeInfoOf(Upscaler::kDlss, UpscaleMode(mode)).ratio).scale;
     for (int axis = 0; axis < 2; ++axis) {
@@ -598,7 +594,7 @@ UpscaleMode TemporalSystem::ResolveDlssMode(UpscaleMode wanted, const ModeSizes&
         found = true;
       }
     }
-    for (int m = int(wanted) + 1; m < int(UpscaleMode::kCount) && !found; ++m) {
+    for (int m = int(wanted) + 1; m < int(kDlssModeCount) && !found; ++m) {
       if (runs(UpscaleMode(m))) {
         use = UpscaleMode(m);
         found = true;
@@ -606,6 +602,7 @@ UpscaleMode TemporalSystem::ResolveDlssMode(UpscaleMode wanted, const ModeSizes&
     }
   }
   *any = found;
+  static_assert(kDlssModeCount <= 16);  // one nibble for each mode
   const uint64_t key = 1u | uint64_t(wanted) << 4 | uint64_t(found ? use : wanted) << 8 |
                        uint64_t(found) << 12 | uint64_t(kept) << 13 |
                        uint64_t(sizes.output[0]) << 16 | uint64_t(sizes.output[1]) << 40;
@@ -795,8 +792,7 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   next_ = to;
   // The wait after a change that could not be made belongs to that change: another one (a smaller
   // scale picked after "limited", another mode) is tried at once.
-  const uint64_t change_key = (uint64_t(1) << 63) | uint64_t(to) | uint64_t(to_mode) << 8 |
-                              uint64_t(to_output.n) << 16;
+  const upscale_modes::RetryKey change_key{to, to_mode, to_output.n};
   if (change_key != retry_key_) {
     retry_key_ = change_key;
     retry_after_ = Clock::time_point{};
