@@ -188,23 +188,6 @@ std::vector<std::string> SplitWords(std::string_view line, bool* unterminated) {
     return words;
 }
 
-bool IsWorldTrack(Track t) {
-    switch (t) {
-        case Track::kHour:
-        case Track::kWeather:
-        case Track::kTraffic:
-        case Track::kPeds:
-        case Track::kParked:
-        case Track::kPolice:
-        case Track::kRacers:
-        case Track::kTimeScale:
-        case Track::kScenery:
-            return true;
-        default:
-            return false;
-    }
-}
-
 constexpr const char* kVerbList =
     "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
 
@@ -969,8 +952,7 @@ class Parser {
         }
         std::stable_sort(events_.begin(), events_.end(), [](const Event& x, const Event& y) { return x.t < y.t; });
 
-        // One slot per track: sized from the enum's last value (kPreset/kPresetLabel at 16/17 wrote past a fixed 16, which crashed on Linux).
-        std::array<const Event*, static_cast<size_t>(Track::kScenery) + 1> last{};
+        std::array<const Event*, static_cast<size_t>(Track::kCount)> last{};
         for (const Event& e : events_) {
             if (!IsWorldTrack(e.track) && e.track != Track::kSplit && e.track != Track::kPreset && e.track != Track::kPresetLabel) continue;
             const size_t k = static_cast<size_t>(e.track);
@@ -1130,8 +1112,39 @@ const char* TrackName(Track track) {
         case Track::kCar: return "car";
         case Track::kStart: return "start";
         case Track::kCapture: return "capture";
+        case Track::kCount: break;
     }
     return "?";
+}
+
+bool IsWorldTrack(Track track) {
+    switch (track) {
+        case Track::kHour:
+        case Track::kWeather:
+        case Track::kTraffic:
+        case Track::kPeds:
+        case Track::kParked:
+        case Track::kPolice:
+        case Track::kRacers:
+        case Track::kTimeScale:
+        case Track::kScenery:
+            return true;
+        case Track::kCvar:
+        case Track::kLabel:
+        case Track::kMark:
+        case Track::kSplit:
+        case Track::kCamera:
+        case Track::kCut:
+        case Track::kHud:
+        case Track::kCar:
+        case Track::kStart:
+        case Track::kPreset:
+        case Track::kPresetLabel:
+        case Track::kCapture:
+        case Track::kCount:
+            return false;
+    }
+    return false;
 }
 
 int WeatherIndexFromName(std::string_view name) {
