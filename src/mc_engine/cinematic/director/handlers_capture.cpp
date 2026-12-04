@@ -8,6 +8,8 @@
 //
 
 #include <algorithm>
+#include <bit>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -20,10 +22,13 @@
 #include "../take_folder.h"
 #include "director_internal.h"
 #include "director_math.h"
+#include "larecomp_guest.h"
 #include "larecomp_log.h"
+#include "mc_engine/menus/swf_visibility.h"
 #include "preset_command.h"
 #include "session_settle.h"
 #include "settings/larecomp_settings.h"
+#include "take_start.h"
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gfx_preset_apply.h"
 #include "gpu/scene_noise.h"
@@ -71,7 +76,7 @@ struct TakeJob {
     TakePhase phase = TakePhase::kIdle;
     double fps = 0.0, from = 0.0;
     CaptureSpec spec;
-    uint64_t since = 0;
+    TakeCarWait::Clock::time_point phase_started;
     TakeCarWait car_wait;
     uint64_t finished_seen = 0;
     uint64_t last_progress = 0;
@@ -82,17 +87,60 @@ struct TakeJob {
     unsigned preset_mask = 0;
     size_t pass = 0;
     Json outputs = Json::Array();
-    SessionSettle settle;
+    TakeStartWait wait;
+    std::optional<TakeStreaming> previous_streaming;
+    bool reported_streaming_ready = false;
 };
 TakeJob& g_take = larecomp::Leak<TakeJob>();
 
-bool CaptureSettled(uint64_t since, uint64_t frames, SessionSettle& settle, bool for_take = false) {
-    const bool world = internal::WorldSettled(since, 3, nullptr) && (!for_take || SceneCarsReadyForTake());
+uint32_t ReadTakeWord(const uint8_t* base, uint32_t addr) {
+    return (uint32_t(base[addr]) << 24) | (uint32_t(base[addr + 1]) << 16) | (uint32_t(base[addr + 2]) << 8) | base[addr + 3];
+}
+
+struct TakeReadiness {
+    TakeStreaming streaming;
+    larecomp::swf::InstanceVisibility badge;
+};
+
+TakeReadiness ReadTakeReadiness() {
+    constexpr uint32_t kGuestPendingSectorDistance = 0x827E0E58;
+    constexpr uint32_t kGuestStreamingLoadRadius = 0x82007928;
+    constexpr uint32_t kGuestStreamingQuietUpdates = 0x8287C7E8;
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return {};
+    return {{std::bit_cast<float>(ReadTakeWord(base, kGuestPendingSectorDistance)),
+             std::bit_cast<float>(ReadTakeWord(base, kGuestStreamingLoadRadius)),
+             std::bit_cast<int32_t>(ReadTakeWord(base, kGuestStreamingQuietUpdates))},
+            larecomp::swf::DrawsInstance(base, ReadTakeWord(base, larecomp::swf::layout::kUiManagerPtr), "loading_txt")};
+}
+
+uint64_t CapturePresentCount() {
 #if defined(LARECOMP_HAS_GPU)
-    return settle.Observe(world, mcla::gpu::scene_noise::Get().presents.load(std::memory_order_relaxed), frames, gfx::Generation());
+    return mcla::gpu::scene_noise::Get().presents.load(std::memory_order_relaxed);
 #else
-    return settle.Observe(world, internal::TickCount(), frames);
+    return internal::TickCount();
 #endif
+}
+
+uint64_t CapturePresetGeneration() {
+#if defined(LARECOMP_HAS_GPU)
+    return gfx::Generation();
+#else
+    return 0;
+#endif
+}
+
+bool CaptureSettled(uint64_t since, uint64_t frames, SessionSettle& settle) {
+    return settle.Observe(internal::WorldSettled(since, 3, nullptr), CapturePresentCount(), frames, CapturePresetGeneration());
+}
+
+void StartTakeWait(TakeJob& j, TakePhase phase) {
+    j.phase = phase;
+    j.phase_started = TakeCarWait::Clock::now();
+    j.car_wait.Reset(j.phase_started, SceneCarPlacementProgress());
+    j.wait = {};
+    j.previous_streaming.reset();
+    j.reported_streaming_ready = false;
 }
 
 void StartTakePass(TakeJob& j) {
@@ -103,14 +151,11 @@ void StartTakePass(TakeJob& j) {
         j.spec.name = capture::SanitizeTakeName(j.name, "preset-take").substr(0, capture::kMaxTakeNameLength - suffix.size()) + suffix;
         SceneSetTakePreset(preset, j.preset_mask);
     }
-    j.phase = TakePhase::kWaitReady;
-    j.since = internal::TickCount();
-    j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarPlacementProgress());
+    StartTakeWait(j, TakePhase::kWaitReady);
     j.finished_seen = CaptureGetStatus().finished;
     j.last_progress = 0;
-    j.settle = {};
     SceneRestartAt(0.0);
-    if (CurrentSceneState() == SceneState::kRunning) SceneHold(true);
+    SceneHold(true, false);
 }
 
 void FinishTakeJob(Json result) {
@@ -121,7 +166,13 @@ void FinishTakeJob(Json result) {
 }
 
 void FailTakeJob(const std::string& why) {
+    if (const auto since = g_take.wait.badge_unreadable_since) {
+        const double seconds = std::chrono::duration<double>(TakeCarWait::Clock::now() - g_take.phase_started - *since).count();
+        LARECOMP_APP_INFO("[cap] take loading badge unreadable episode ended after {:.3f}s (take failed)", seconds);
+    }
     CaptureDirectorRequest(0.0, CaptureSpec{});
+    SceneHold(false);
+    LARECOMP_APP_WARN("[cap] take failed: {}", why);
     Json f = Json::Object();
     f.Set("name", g_take.name);
     f.Set("state", "failed");
@@ -322,6 +373,7 @@ void RegisterCapture() {
             g_take.presets = presets.values;
             g_take.preset_mask = presets.mask;
             if (!g_take.presets.empty() && g_take.name.empty()) g_take.name = "preset-take";
+            LARECOMP_APP_INFO("[cap] take.render accepted from {:.6f} to {:.6f}", from, to);
             StartTakePass(g_take);
             Json res = Json::Object();
             res.Set("name", g_take.name);
@@ -434,40 +486,97 @@ void TickCaptureHandlers() {
     if (j.scene_path != SceneFilePath() || j.scene_rev != Doc().rev) return FailTakeJob("the scene changed during the take");
     const CaptureStatus st = CaptureGetStatus();
     const SceneTransport tr = GetSceneTransport();
-    // SceneSeekTo pins the validated 'from' double and SceneClock::SetTime stores it directly while held.
-    const bool at_start = tr.t == j.from;
-    if ((j.phase == TakePhase::kWaitReady || j.phase == TakePhase::kSeeking) && j.car_wait.Expired(TakeCarWait::Clock::now(), SceneCarPlacementProgress())) {
-        std::string why;
-        if (j.phase == TakePhase::kSeeking && !at_start) return FailTakeJob("timed out waiting for the take's start time");
-        if (!SceneCarsReadyForTake(&why)) return FailTakeJob("timed out waiting for scene cars: " + why);
-    }
     switch (j.phase) {
+        case TakePhase::kSeeking:
         case TakePhase::kWaitReady: {
-            if (tr.state == SceneState::kFailed || tr.state == SceneState::kOff) {
+            const bool seeking = j.phase == TakePhase::kSeeking;
+            if (tr.state == SceneState::kFailed || tr.state == SceneState::kOff || tr.state == SceneState::kFinished ||
+                (seeking && tr.state != SceneState::kRunning)) {
                 return FailTakeJob("the scene stopped before the take could start");
             }
-            if (tr.state == SceneState::kRunning && !tr.held) SceneHold(true);
-            if (!CaptureSettled(j.since, 20, j.settle, true) || tr.holding_for_ready) return;
-            if (j.from > 0.0) {
-                SceneSeekTo(j.from);
-                PrepareSceneCarsForTake(j.from);
-                j.since = TickCount();
-                j.car_wait.Reset(TakeCarWait::Clock::now(), SceneCarPlacementProgress());
-                j.settle = {};
-                j.phase = TakePhase::kSeeking;
-            } else {
-                SceneHold(false);
-                CaptureDirectorRequest(j.fps, j.spec);
-                j.phase = TakePhase::kRecording;
+            const auto now = TakeCarWait::Clock::now();
+            const auto car_progress = SceneCarPlacementProgress();
+            GameStateSample game;
+            const bool live = SampleGameState(&game) && game.world_ready;
+            const auto readiness = live ? ReadTakeReadiness() : TakeReadiness{};
+            const auto& streaming = readiness.streaming;
+            TakeStartSignals signals{
+                .streaming_ready = streaming.Ready(),
+                .loading_badge = readiness.badge.drawn,
+                .scene_at_start = tr.state == SceneState::kRunning && tr.held && !tr.frozen && !tr.holding_for_ready &&
+                                  tr.t == (seeking ? j.from : 0.0),
+                .world_ready = live,
+                .paused = game.paused,
+                .cars_ready = SceneCarsReadyForTake(),
+                .needs_seek = !seeking && j.from > 0.0,
+                .present = CapturePresentCount(),
+                .generation = CapturePresetGeneration(),
+                .game_step = game.dt,
+                .elapsed = now - j.phase_started,
+            };
+            if (!signals.WorldReady() || !signals.scene_at_start) j.car_wait.Reset(now, car_progress);
+            signals.cars_expired = j.car_wait.Expired(now, car_progress);
+            const auto decision = DecideTakeStart(j.wait, signals);
+            const double waited = std::chrono::duration<double>(signals.elapsed).count();
+            if (!j.reported_streaming_ready) {
+                const auto& previous = j.previous_streaming;
+                if (previous && previous->Ready() != true && signals.streaming_ready == true) {
+                    LARECOMP_APP_INFO("[cap] take streaming became ready at scene t={:.6f} after {:.3f}s: "
+                                      "pending_distance={} radius={} clear_updates={} previous_pending_distance={} previous_clear_updates={}",
+                                      tr.t, waited, streaming.pending_distance, streaming.radius, streaming.clear_updates,
+                                      previous->pending_distance, previous->clear_updates);
+                    j.reported_streaming_ready = true;
+                }
+                j.previous_streaming = streaming;
             }
-            return;
-        }
-        case TakePhase::kSeeking: {
-            if (tr.state != SceneState::kRunning) return FailTakeJob("the scene stopped while seeking");
-            if (!at_start || !CaptureSettled(j.since, 20, j.settle, true)) return;
-            SceneHold(false);
-            CaptureDirectorRequest(j.fps, j.spec);
-            j.phase = TakePhase::kRecording;
+            if (!j.wait.badge_unreadable_since && decision.wait.badge_unreadable_since) {
+                LARECOMP_APP_INFO("[cap] take loading badge became unreadable at scene t={:.6f} after {:.3f}s: visits_left={}",
+                                  tr.t, waited, readiness.badge.visits_left);
+            } else if (j.wait.badge_unreadable_since && !decision.wait.badge_unreadable_since) {
+                const double seconds = std::chrono::duration<double>(signals.elapsed - *j.wait.badge_unreadable_since).count();
+                LARECOMP_APP_INFO("[cap] take loading badge unreadable episode ended after {:.3f}s: badge_known={} visits_left={}",
+                                  seconds, signals.loading_badge.has_value(), readiness.badge.visits_left);
+            }
+            j.wait = decision.wait;
+            if (decision.action == TakeStartAction::kHold) {
+                if (!tr.held || tr.frozen) SceneHold(true, false);
+                return;
+            }
+            LARECOMP_APP_INFO("[cap] take wait at scene t={:.6f} target={:.6f} after {:.3f}s: live={} paused={} start={} cars={} "
+                              "badge_known={} badge_drawn={} badge_visits_left={} stream_known={} stream_ready={} pending_distance={} radius={} clear_updates={} "
+                              "presents={} engine_step={:.6f} settled_game_time={:.3f}",
+                              tr.t, seeking ? j.from : 0.0, waited, live, game.paused, signals.scene_at_start, signals.cars_ready,
+                              signals.loading_badge.has_value(), signals.loading_badge.value_or(false), readiness.badge.visits_left,
+                              signals.streaming_ready.has_value(), signals.streaming_ready.value_or(false), streaming.pending_distance,
+                              streaming.radius, streaming.clear_updates, signals.present - j.wait.settle.start.value_or(signals.present),
+                              game.dt, j.wait.ready_game_seconds);
+            switch (decision.action) {
+                case TakeStartAction::kSeek:
+                    SceneSeekTo(j.from, false);
+                    PrepareSceneCarsForTake(j.from);
+                    StartTakeWait(j, TakePhase::kSeeking);
+                    break;
+                case TakeStartAction::kStart:
+                    SceneHold(false);
+                    CaptureDirectorRequest(j.fps, j.spec);
+                    j.phase = TakePhase::kRecording;
+                    break;
+                case TakeStartAction::kFailBadge:
+                    return FailTakeJob("the game's loading badge cannot be read");
+                case TakeStartAction::kFailWorld:
+                    return FailTakeJob("timed out waiting for the take's world to load");
+                case TakeStartAction::kFailTime:
+                    return FailTakeJob("timed out waiting for the take's start time");
+                case TakeStartAction::kFailCars: {
+                    std::string why;
+                    SceneCarsReadyForTake(&why);
+                    return FailTakeJob("timed out waiting for scene cars: " + why);
+                }
+                case TakeStartAction::kFailSettle:
+                    return FailTakeJob("timed out waiting for the take's first view to settle");
+                case TakeStartAction::kHold:
+                    break;
+            }
             return;
         }
         case TakePhase::kRecording: {

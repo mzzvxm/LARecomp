@@ -16,6 +16,7 @@
 #include "mc_engine/input/menu_mouse.h"
 #include "pause_menu.h"
 #include "swf_import.h"
+#include "swf_layout.h"
 #include "ui_palette.h"
 
 REX_EXTERN(__imp__rex_sub_825ED3A8);  // bind a swfCONTEXT: swf lock + its pools
@@ -29,15 +30,9 @@ REX_EXTERN(__imp__rex_sub_8260AAD8);  // swfMATRIX: set from a PlaceObject2 matr
 namespace larecomp::swf {
 namespace {
 
-// mcUIManager (*0x8286D804) +60: the movie map, buckets* @+60, u16 count @+64;
-// node +0 char* key, +4 u16 key length, +8 movie**, +12 next.
-constexpr uint32_t kUiManagerPtr = 0x8286D804;
-constexpr uint32_t kMgrMovieMap  = 60;
-constexpr uint32_t kMovieContext = 56;
-constexpr uint32_t kMovieEnabled = 68;
+using namespace layout;
 
 constexpr uint32_t kCtxFile     = 28;
-constexpr uint32_t kCtxRoot     = 32;
 constexpr uint32_t kCtxPool     = 40;   // instance pool: +6 u16 free, +12 free list
 constexpr uint32_t kCtxInUpdate = 136;  // u8, set while the movie advances
 
@@ -48,16 +43,11 @@ constexpr uint32_t kCharType      = 8;
 constexpr uint32_t kInstLocalMatrix = 8;    // a b c d tx ty
 constexpr uint32_t kInstLocalCxform = 56;   // [R G B A] mult /64, then [R G B A] add *4
 constexpr uint32_t kInstTint        = 76;   // u8 R G B, Color.setRGB
-constexpr uint32_t kInstAlpha       = 79;   // u8, 255 = opaque, 0 = hidden
 constexpr uint32_t kInstMatrixDirty = 81;   // draw rebuilds the matrix from _x/_xscale...
 constexpr uint32_t kInstPropX       = 116;  // float _x, from the timeline base (+92)
 constexpr uint32_t kInstPropY       = 120;  // float _y, from the timeline base (+96)
 constexpr uint32_t kInstDepth       = 166;
-constexpr uint32_t kInstDrawn       = 177;
 constexpr uint32_t kInstPlacedBy    = 180;  // the timeline command that placed it
-constexpr uint32_t kInstFirstChild  = 188;
-constexpr uint32_t kInstNext        = 192;
-constexpr uint32_t kInstName        = 196;
 
 // What the game's own helpers (sub_825ED4A0, sub_825EDFA0, ...) clear when they
 // are done with a context they bound, before leaving the swf lock.
@@ -88,12 +78,12 @@ bool FindMovie(const uint8_t* base, const char* name, Movie& out) {
     const uint32_t mgr = ReadGuestU32(base, kUiManagerPtr);
     if (!Plausible(mgr)) return false;
     const uint32_t buckets = ReadGuestU32(base, mgr + kMgrMovieMap);
-    const uint16_t count = R16(base, mgr + kMgrMovieMap + 4);
+    const uint16_t count = R16(base, mgr + kMgrMovieCount);
     for (uint32_t i = 0; Plausible(buckets) && i < count; ++i) {
         for (uint32_t node = ReadGuestU32(base, buckets + 4 * i), guard = 0;
-             Plausible(node) && guard < 256; node = ReadGuestU32(base, node + 12), ++guard) {
-            if (!R16(base, node + 4) || !NameIs(base, ReadGuestU32(base, node), name)) continue;
-            const uint32_t holder = ReadGuestU32(base, node + 8);
+             Plausible(node) && guard < 256; node = ReadGuestU32(base, node + kMovieNodeNext), ++guard) {
+            if (!R16(base, node + kMovieNodeKeyLength) || !NameIs(base, ReadGuestU32(base, node), name)) continue;
+            const uint32_t holder = ReadGuestU32(base, node + kMovieNodeHolder);
             const uint32_t entry = Plausible(holder) ? ReadGuestU32(base, holder) : 0;
             const uint32_t ctx = Plausible(entry) ? ReadGuestU32(base, entry + kMovieContext) : 0;
             if (!Plausible(ctx)) return false;

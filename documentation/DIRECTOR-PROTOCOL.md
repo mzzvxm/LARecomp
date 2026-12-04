@@ -165,6 +165,10 @@ Always `{ok, result|error}`; `query.ground` says `not streamed` where the world 
 | `take.render` | `{fps, sink?, name?, from?, to?, presets?}` -> `{name, fps, sink, from, to, presets?}`. Starts a take from `from` to `to` (default the whole scene). Emits `take.progress` and `take.done`. See [graphics presets](#graphics-presets) for per-preset outputs. |
 | `take.status` | `{}` -> `{active, name, folder, fps, frames, state, error?, last}` |
 
+`take.render` acknowledges the request before recording. It holds the scene clock at zero while the game's own clock keeps running. Traffic, signals, pedestrians, and aircraft can differ between repeated takes of one cut. An authored `timescale` applies from the start of recording. The Director waits for the game's loading badge to go away and for final car placement. An empty streaming queue is ready. If a sector is pending, it must be outside the game's 100 m load radius, and the streamer must have more than four consecutive quiet updates. The ready view then gets 22 guest presents and 0.6 seconds of game time for streamed details to finish fading in. For a positive `from`, the Director seeks and repeats the wait at that exact time for the new view. `take.render` uses these waits even when the scene contains authored `capture` keys. An authored `capture` key starts a recording through the scene's own ready gate.
+
+Each wait has a 90-second limit. An unreadable loading badge in a live world fails after a three-second grace period. Once the world and scene time are ready, stalled car placement can end the wait sooner. A failed wait releases the scene and emits `take.done` with `state:"failed"` and an `error`. The errors are `the game's loading badge cannot be read`, `timed out waiting for the take's world to load`, `timed out waiting for the take's start time`, `timed out waiting for scene cars` with the placement reason, or `timed out waiting for the take's first view to settle`. The game log records the signals on failure.
+
 ### Graphics presets
 
 | Command | Args and result |
