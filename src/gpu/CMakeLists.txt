@@ -74,6 +74,7 @@ add_library(larecomp_gpu OBJECT
     denoiser_replay.cpp
     denoiser_replay_gpu.cpp
     denoiser_history.cpp
+    denoiser_reference.cpp
     gi_field.cpp
     gi_integration.cpp
     gi_update.cpp
@@ -502,6 +503,9 @@ add_executable(larecomp_gi_cabin_test EXCLUDE_FROM_ALL gi_cabin_test.cpp)
 #
 #   cmake --build <dir> --target larecomp_gi_pixel_test, then run src/gpu/larecomp_gi_pixel_test [-v] [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_gi_pixel_test EXCLUDE_FROM_ALL gi_pixel_test.cpp)
+add_executable(larecomp_denoiser_reference_rules_test EXCLUDE_FROM_ALL denoiser_reference_rules_test.cpp)
+target_include_directories(larecomp_denoiser_reference_rules_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_compile_features(larecomp_denoiser_reference_rules_test PRIVATE cxx_std_23)
 # The ray-traced bounce light test (gi_setting.h) covers per-class and per-tier values, disabled-row reasons, Auto
 # label, the launcher's line, the BOUNCE LIGHT rows' "(REPLACED)" and the strength row's rule, the debug feedback; it also reads gi_integration.h / .cpp, scene.cpp, renderer.cpp, pause_menu.cpp, the settings and
 # the CMake lines for ordering and wiring:
@@ -1603,6 +1607,8 @@ larecomp_gpu_host_shader(gi_update_blend_cs cs_6_0)
 # host's MSAA level. Shader Model 6.5 with inline ray queries, as the probe update's trace.
 larecomp_gpu_host_shader_rt(gi_pixel_trace_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs DEFINES GIP_MS=1)
+larecomp_gpu_host_shader_rt(denoiser_reference_cs cs_6_5 DEFINES GIP_MS=0)
+larecomp_gpu_host_shader_rt(denoiser_reference_ms_cs cs_6_5 SOURCE denoiser_reference_cs DEFINES GIP_MS=1)
 larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
 # The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.

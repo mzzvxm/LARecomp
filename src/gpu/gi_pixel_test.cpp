@@ -701,6 +701,22 @@ void SourceChecks() {
   Check(read, "SOURCES: every file the checks read could be read (run with the src/gpu folder as the argument)");
   if (!read) return;
 
+  // Pin the two GPU observations behind the live probe receipt.
+  if (std::string reference; Slurp(g_dir + "/denoiser_reference.cpp", &reference)) {
+    Check(Has(reference, "dispatches_ == 0 ? frozen_start_probes_ : frozen_end_probes_") &&
+              Has(reference, "frozen_endpoint.Record(device_, list, {&frozen_[0], &frozen_[1], &frozen_[2]})"),
+          "REFERENCE: the live endpoints independently record the textures the frozen rows bind");
+    const auto drain = At(reference, "void Pass::Impl::Drain()");
+    const auto fence = At(reference, "if (!FrameWorkCompleted(work_))", drain);
+    const auto start = At(reference, "g_session.hold_probes ? frozen_start_probes_.Hash() : start_hash", fence);
+    const auto end = At(reference, "g_session.hold_probes ? frozen_end_probes_.Hash() : end_hash", start);
+    Check(end != std::string::npos && Has(reference, "Set(\"probe_end_sha256\", frozen_end_hash)") &&
+              Has(reference, "Set(\"probe_start_sha256\", frozen_start_hash)"),
+          "REFERENCE: publish the hashes of both fresh readbacks after the frame fence");
+  } else {
+    Check(false, "REFERENCE: could not read denoiser_reference.cpp");
+  }
+
   // the shader
   Check(Has(trace, "register(t0, space3)") && Has(trace, "register(u1, space3)") && Has(trace, "register(u2, space3)") && Has(trace, "register(u3, space3)") && Has(trace, "register(u4, space3)") &&
             Has(trace, "register(u5, space3)") && Has(trace, "register(t0, space0)") && Has(trace, "register(t0, space1)") && Has(trace, "register(s0, space2)") && Has(trace, "register(b0, space5)") &&

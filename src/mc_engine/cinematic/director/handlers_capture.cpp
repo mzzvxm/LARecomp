@@ -102,15 +102,25 @@ struct TakeReadiness {
     larecomp::swf::InstanceVisibility badge;
 };
 
-TakeReadiness ReadTakeReadiness() {
+}  // namespace
+
+TakeStreaming ReadTakeStreaming() {
     constexpr uint32_t kGuestPendingSectorDistance = 0x827E0E58;
     constexpr uint32_t kGuestStreamingLoadRadius = 0x82007928;
     constexpr uint32_t kGuestStreamingQuietUpdates = 0x8287C7E8;
     const uint8_t* base = larecomp::guest::Membase();
     if (!base) return {};
-    return {{std::bit_cast<float>(ReadTakeWord(base, kGuestPendingSectorDistance)),
+    return {std::bit_cast<float>(ReadTakeWord(base, kGuestPendingSectorDistance)),
              std::bit_cast<float>(ReadTakeWord(base, kGuestStreamingLoadRadius)),
-             std::bit_cast<int32_t>(ReadTakeWord(base, kGuestStreamingQuietUpdates))},
+             std::bit_cast<int32_t>(ReadTakeWord(base, kGuestStreamingQuietUpdates))};
+}
+
+namespace {
+
+TakeReadiness ReadTakeReadiness() {
+    const uint8_t* base = larecomp::guest::Membase();
+    if (!base) return {};
+    return {ReadTakeStreaming(),
             larecomp::swf::DrawsInstance(base, ReadTakeWord(base, larecomp::swf::layout::kUiManagerPtr), "loading_txt")};
 }
 
