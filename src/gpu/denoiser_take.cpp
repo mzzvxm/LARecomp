@@ -86,6 +86,14 @@ bool FiniteCamera(const std::optional<Camera>& camera) {
          std::ranges::all_of(camera->view_to_clip, finite);
 }
 
+Json GuideViewJson(const GuideView& view) {
+  auto out = CameraJson(view.camera);
+  out.Set("position_world_metres", Json::Vec3(view.position[0], view.position[1], view.position[2]));
+  out.Set("resource_rect", RectJson(view.resource));
+  out.Set("valid_rect", RectJson(view.valid));
+  return out;
+}
+
 }  // namespace
 
 bool IsLowerHex(std::string_view text, size_t digits) {
@@ -227,6 +235,16 @@ bool TakeWriter::Append(const Frame& frame) {
     metadata.Set("denoiser_frame_index", effect.dispatch);
     metadata.Set("last_successful_dispatch", effect.previous_dispatch ? Json(*effect.previous_dispatch) : Json());
     metadata.Set("reset_reason", effect.reset_reason ? Json(effect.reset_reason) : Json());
+    if (effect.guides) {
+      auto& guides = metadata.Set("guides", Json::Object());
+      guides.Set("current", GuideViewJson(effect.guides->current));
+      guides.Set("previous", GuideViewJson(effect.guides->previous));
+      guides.Set("matrix_layout", "column_major_column_vectors");
+      guides.Set("jitter_convention", "sample_offset_in_guide_pixels_xy_down");
+      guides.Set("motion_scale", Array({1, 1, 1}));
+      guides.Set("denoising_range_metres", 3000);
+      guides.Set("time_delta_ms", timestep * 1000.0);
+    }
   }
   // Write only this record. Keep the exact bytes for the final digest.
   const size_t start = frame_text_.size();

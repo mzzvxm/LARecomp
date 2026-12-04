@@ -1,0 +1,85 @@
+Texture2D<float> g_depth : register(t0);
+Texture2D<float4> g_view_normal : register(t1);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> g_motion : register(u2);
+#ifdef __spirv__
+[[vk::image_format("r32ui")]]
+#endif
+RWTexture2D<uint> g_normal_roughness : register(u3);
+#ifdef __spirv__
+[[vk::image_format("r32f")]]
+#endif
+RWTexture2D<float> g_view_z : register(u4);
+
+struct GuidePush
+{
+    float4 previous_view[3];
+    float4 world_axes[3]; // The first two W lanes hold the current sample UV offset.
+    float4 current_ray;
+    float4 previous_lens;
+};
+
+#ifdef __spirv__
+[[vk::push_constant]] ConstantBuffer<GuidePush> g_push;
+#else
+ConstantBuffer<GuidePush> g_push : register(b0, space1);
+#endif
+
+uint PackGuide(float3 normal, float roughness)
+{
+    // Project onto the unit octahedron. Rotate its equatorial diamond so
+    // the two stored coordinates independently span the UNORM square.
+    const float equator = dot(abs(normal), float3(1.0, 1.0, 1.0));
+    const float2 diagonal = float2(normal.y + normal.x, normal.y - normal.x);
+    const float2 xy = 0.5 + diagonal / (2.0 * equator);
+    // The center of the third lane separates the hemispheres. Even a
+    // perfectly smooth surface needs a nonzero magnitude to keep that sign.
+    const float half_bin_guard = 3.0 / 1024.0;
+    const float hemisphere = normal.z < 0.0 ? -1.0 : 1.0;
+    const float z = 0.5 + 0.5 * hemisphere * max(half_bin_guard, roughness);
+    const uint3 q = uint3(round(saturate(float3(xy, z)) * 1023.0));
+    return q.x | (q.y << 10) | (q.z << 20);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size;
+    g_depth.GetDimensions(size.x, size.y);
+    const uint2 p = id.xy;
+    if (any(p >= size)) return;
+
+    const float depth = g_depth.Load(int3(p, 0));
+    if (!(depth > 0.0) || !isfinite(depth))
+    {
+        g_motion[p] = 0.0;
+        g_normal_roughness[p] = PackGuide(float3(0.0, 1.0, 0.0), 1.0);
+        g_view_z[p] = 65504.0;
+        return;
+    }
+
+    const float2 center = (float2(p) + 0.5) / float2(size);
+    const float2 ndc = center * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 current = float4(depth * (ndc * g_push.current_ray.xy + g_push.current_ray.zw), depth, 1.0);
+    const float3 previous = float3(dot(g_push.previous_view[0], current), dot(g_push.previous_view[1], current),
+                                   dot(g_push.previous_view[2], current));
+    const float2 current_uv = center + float2(g_push.world_axes[0].w, g_push.world_axes[1].w);
+    // A point behind the previous camera has no previous sample. Send the
+    // lookup outside the previous image while still recording its view Z.
+    float2 previous_uv = float2(-1.0, -1.0);
+    if (previous.z > 0.0)
+    {
+        const float2 old_ndc = previous.xy / previous.z * g_push.previous_lens.xy + g_push.previous_lens.zw;
+        previous_uv = 0.5 + old_ndc * float2(0.5, -0.5);
+    }
+    const float3 motion = float3(previous_uv - current_uv, previous.z - depth);
+    g_motion[p] = float4(clamp(motion, -65504.0, 65504.0), 0.0);
+    g_view_z[p] = depth;
+
+    const float4 guide = g_view_normal.Load(int3(p, 0));
+    const float3 world_normal = guide.x * g_push.world_axes[0].xyz + guide.y * g_push.world_axes[1].xyz +
+                                guide.z * g_push.world_axes[2].xyz;
+    g_normal_roughness[p] = PackGuide(world_normal, saturate(guide.w));
+}

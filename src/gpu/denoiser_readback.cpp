@@ -1,5 +1,7 @@
 #include "denoiser_readback.h"
 
+#include "denoiser_bounce_guides.h"
+
 #include <algorithm>
 #include <condition_variable>
 #include <cstring>
@@ -151,7 +153,7 @@ struct Readback::Worker {
 };
 
 Readback::Readback(Device& device, FrameRing& frames) : device_(device), frames_(frames) {}
-Readback::~Readback() = default;
+Readback::~Readback() { frames_.Retire(std::move(guide_pass_)); }
 
 bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
   Poll();
@@ -169,6 +171,7 @@ bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
     spec_ = spec;
     rejected_spec_.reset();
     last_camera_.reset();
+    last_guide_view_.reset();
     presented_ = 0;
     failed_ = false;
     const auto& desc = device_.description();
@@ -179,6 +182,23 @@ bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
     }
   }
   return !failed_ && presented_ < spec_->frame_count && worker_ && !worker_->Done();
+}
+
+void Readback::RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
+                            const std::array<const HostImage*, 4>& images, GuideView view) {
+  if (!guide_pass_) guide_pass_ = std::make_unique<BounceGuidePass>(device_);
+  effect.guides = GuideFrame{view, last_guide_view_.value_or(view)};
+  if (!guide_pass_->Record(list, frames_, *effect.guides, *images[1], *images[2])) {
+    Fail("could not record the bounce guides");
+    return;
+  }
+  const auto& types = BounceGuidePass::PlaneTypes();
+  std::array<const HostImage*, 7> planes{images[0], images[1], images[2], images[3]};
+  for (size_t i = 0; i < types.size(); ++i) {
+    effect.planes.push_back({&types[i], effect.resource, effect.valid});
+    planes[images.size() + i] = &guide_pass_->images()[i];
+  }
+  Record(list, std::move(frame), std::move(effect), planes);
 }
 
 void Readback::Record(plume::RenderCommandList& list, Frame frame, Effect effect,
@@ -273,6 +293,8 @@ void Readback::Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& acti
   recording_.frame.update = update;
   recording_.frame.previous_camera = last_camera_;
   last_camera_ = recording_.frame.camera;
+  const auto& guides = recording_.frame.effects.front().guides;
+  if (guides) last_guide_view_ = guides->current;
   REXLOG_INFO("[denoiser capture] {} trace frame {} update {}",
               recording_.frame.effects.front().id, recording_.frame.id, update);
   pending_.push_back(std::move(recording_));
