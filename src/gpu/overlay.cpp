@@ -26,6 +26,7 @@
 #include "device.h"
 #include "frame.h"
 #include "host_shaders.h"
+#include "performance_card.h"
 #include "upload.h"
 
 namespace mcla::gpu {
@@ -437,7 +438,9 @@ void OverlayHost::RunPass() {
     capture_.Begin();
     // On the UI thread RunSynchronous runs inline, so this builds the frame now and RenderOverlays (the capture)
     // follows on this thread; with no dialog open it returns without calling it.
+    performance::BeginOverlayPass();
     ui_->DrawOverlays(capture_);
+    performance::EndOverlayPass();
     if (!capture_.called()) {
       // No dialog: the last frame that had one must not stay retained.
       capture_.PublishEmpty();

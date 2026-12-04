@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the swap chain. See swap_chain.h.
 
 #include "swap_chain.h"
+#include "performance_card.h"
 
 #include <algorithm>
 #include <format>
@@ -382,7 +383,7 @@ AcquireResult SwapChain::Acquire(plume::RenderCommandSemaphore* signal, uint32_t
   return result;
 }
 
-PresentResult SwapChain::Present(uint32_t image, PresentPath path) {
+PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* present_at) {
   if (!swap_chain_ || image >= render_semaphores_.size()) {
     return PresentResult::kFailed;
   }
@@ -391,6 +392,9 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path) {
   // thread that name it wait (latency.h).
   const latency::SwapChainUse use;
   const std::lock_guard lock(use_mutex_);
+  if (present_at) {
+    *present_at = performance::NowNs();
+  }
   PresentResult result;
   if (path == PresentPath::kDxgiNowait) {
     result = backend::PresentD3D12Nowait(swap_chain_.get());

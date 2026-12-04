@@ -53,6 +53,7 @@
 #include "shutdown_rules.h"
 #include "side_view_ui_map.h"
 #include "native_window.h"
+#include "performance_card.h"
 #include "ray_regen.h"
 #include "temporal_dlss.h"
 #include "thread_load.h"
@@ -1440,7 +1441,7 @@ plume::RenderCommandList* Renderer::OpenFrameList() {
   // A guest frame starts here for the latency reducer (not an idle present's list).
   latency::OnRenderFrameOpen();
   // Outside any render pass: timestamp pool reset, one-time heap transitions.
-  timing_.BeginFrame(list, slot);
+  timing_.BeginFrame(device_, list, slot);
   pass_timing_.BeginFrame(list, slot);
   if (device_.IsLost()) {
     frames_.Abandon();
@@ -1489,7 +1490,7 @@ void Renderer::SubmitFrameWithoutPresent() {
   timing_.CompleteFrame(list, slot);
   pass_timing_.CompleteFrame(list, slot);
   if (frames_.Submit(nullptr, 0, nullptr, 0)) {
-    timing_.OnSubmitted(slot);
+    timing_.OnSubmitted(slot, /*present=*/false);
     pass_timing_.OnSubmitted(slot);
     occlusion_.OnSubmitted(slot);
     latency::OnRenderSubmitted();
@@ -1613,7 +1614,9 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
     last_composed_present_ = QpcNow();
   }
 #endif
-  const PresentResult result = swap_chain_.Present(image, path);
+  const auto card_session = performance::ActiveSession();
+  int64_t present_at = 0;
+  const PresentResult result = swap_chain_.Present(image, path, card_session ? &present_at : nullptr);
   latency::OnPresentEnd(latency_frame);
   if (path != PresentPath::kDefault) {
     ReportDroppedPresents(present_drops_.OnPresent(result, PresentDrops::Clock::now()));
@@ -1623,8 +1626,14 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
     // queued for display, so there are no present statistics for this frame.
     return;
   }
-  if (dlssg_.active()) {
-    dlssg_.AfterPresent();  // Streamline's status now and then
+  const bool card_present = card_session && result == PresentResult::kPresented;
+  const bool dlss = dlssg_.active();
+  if (card_present) {
+    const auto mode = dlss ? performance::Mode::kDlss : performance::Mode::kNative;
+    performance::Publish(card_session, performance::Present{present_at, mode});
+  }
+  if (dlss) {
+    dlssg_.AfterPresent(card_present ? card_session : 0, present_at);
   }
   if (result == PresentResult::kFailed) {
     // SwapChain recorded the failure for recovery; check whether the device itself was lost.

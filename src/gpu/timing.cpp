@@ -11,6 +11,7 @@
 
 #include "backend.h"
 #include "device.h"
+#include "performance_card.h"
 
 namespace mcla::gpu {
 
@@ -20,9 +21,13 @@ GpuTiming::~GpuTiming() {
 
 void GpuTiming::Initialize(Device& device, bool requested) {
   requested_ = requested;
-  if (!requested || available_) {
-    return;
+  card_pools_tried_ = false;
+  if (requested && !available_) {
+    Enable(device);
   }
+}
+
+void GpuTiming::Enable(Device& device) {
   if (!backend::TimestampsSupported(device.device())) {
     REXLOG_WARN("[gpu] {} cannot write timestamps on its graphics queue; GPU time will not be "
                 "reported",
@@ -46,6 +51,8 @@ void GpuTiming::Shutdown() {
   for (uint32_t i = 0; i < kFramesInFlight; ++i) {
     pools_[i].reset();
     pending_[i] = false;
+    written_[i] = 0;
+    card_session_[i] = 0;
     city_pools_[i].reset();
     city_pool_tried_[i] = false;
     city_pending_[i] = false;
@@ -67,17 +74,35 @@ void GpuTiming::Harvest(uint32_t slot) {
     ++discarded_;
     return;
   }
-  frame_ns_ += t[kFrameEnd] - t[kFrameBegin];
-  overlay_ns_ += t[kOverlayEnd] - t[kOverlayBegin];
-  ++frames_;
+  const uint64_t frame = t[kFrameEnd] - t[kFrameBegin];
+  const uint64_t overlay = t[kOverlayEnd] - t[kOverlayBegin];
+  if (requested_) {
+    frame_ns_ += frame;
+    overlay_ns_ += overlay;
+    ++frames_;
+  }
+  const auto session = card_session_[slot];
+  if (session && performance::ActiveSession() == session) {
+    performance::Publish(session, performance::GpuFrame{performance::NowNs(), frame, overlay});
+  }
 }
 
-void GpuTiming::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
-  if (!available_ || !list || !device_) {
+void GpuTiming::BeginFrame(Device& device, plume::RenderCommandList* list, uint32_t slot) {
+  const auto session = performance::ActiveSession();
+  if (!available_ && !requested_ && session && !card_pools_tried_) {
+    card_pools_tried_ = true;
+    Enable(device);
+  }
+  if (!available_ || !list) {
     return;
   }
-  Harvest(slot);
-  if (device_->IsLost()) {
+  if (requested_ || (session && card_session_[slot] == session)) {
+    Harvest(slot);
+  }
+  pending_[slot] = false;
+  written_[slot] = 0;
+  card_session_[slot] = session;
+  if ((!requested_ && !session) || device.IsLost()) {
     return;
   }
   city_triangles_[slot] = 0;
@@ -87,7 +112,7 @@ void GpuTiming::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
 }
 
 void GpuTiming::Mark(plume::RenderCommandList* list, uint32_t slot, Timestamp timestamp) {
-  if (!available_ || !list) {
+  if (!written_[slot] || !list) {
     return;
   }
   list->writeTimestamp(pools_[slot].get(), timestamp);
@@ -95,7 +120,7 @@ void GpuTiming::Mark(plume::RenderCommandList* list, uint32_t slot, Timestamp ti
 }
 
 void GpuTiming::CompleteFrame(plume::RenderCommandList* list, uint32_t slot) {
-  if (!available_ || !list) {
+  if (!written_[slot] || !list) {
     return;
   }
   for (uint32_t t = 0; t < kTimestamps; ++t) {
@@ -105,15 +130,18 @@ void GpuTiming::CompleteFrame(plume::RenderCommandList* list, uint32_t slot) {
   }
 }
 
-void GpuTiming::OnSubmitted(uint32_t slot) {
-  if (available_) {
+void GpuTiming::OnSubmitted(uint32_t slot, bool present) {
+  if (written_[slot]) {
+    if (!present) {
+      card_session_[slot] = 0;
+    }
     pending_[slot] = true;
     city_pending_[slot] = city_triangles_[slot] != 0;
   }
 }
 
 void GpuTiming::BeginCityBuild(plume::RenderCommandList* list, uint32_t slot) {
-  if (!device_ || !list || city_triangles_[slot] != 0) return;
+  if (!requested_ || !device_ || !list || city_triangles_[slot] != 0) return;
   if (!city_pool_tried_[slot]) {
     city_pool_tried_[slot] = true;
     city_pools_[slot] = device_->CreateQueryPool(2, "city BLAS timestamps");
@@ -141,7 +169,7 @@ GpuTiming::CityBuild GpuTiming::ReadCityBuild(uint32_t slot, bool device_lost) {
 }
 
 std::string GpuTiming::TakeSummary() {
-  if (!available_) {
+  if (!requested_ || !available_) {
     return requested_ ? "GPU time unavailable" : "GPU timing off";
   }
   if (frames_ == 0) {

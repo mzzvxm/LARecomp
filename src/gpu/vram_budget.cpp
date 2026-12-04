@@ -2,6 +2,7 @@
 // vram_budget.h.
 
 #include "vram_budget.h"
+#include "performance_card.h"
 
 #include <algorithm>
 #include <atomic>
@@ -138,6 +139,9 @@ void VideoMemoryBudget::BeginFrame() {
 
   NoteFrameRate(frame);
   const backend::VideoMemory memory = Sample();
+  if (const auto session = performance::ActiveSession()) {
+    performance::Publish(session, performance::VideoMemory{memory.used, memory.budget});
+  }
   const uint64_t failed = device_->TakeFailedBytes();
   UpdateWarning(memory, failed);
   LogUse(memory, frame);
