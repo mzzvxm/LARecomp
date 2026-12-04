@@ -141,6 +141,11 @@ bool RoundVirtualToBlock(Rsc5Resource& resource, std::string& error);
 // only be as big as a block. Use before rewriting geometry, not after.
 bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error);
 
+// The same three for the physical segment, where a wheel keeps its buffers.
+uint32_t PhysicalBlockSize(const Rsc5Resource& resource);
+bool RoundPhysicalToBlock(Rsc5Resource& resource, std::string& error);
+bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error);
+
 struct RewriteStats {
     uint32_t vertices = 0;   // what ended up in the resource
     uint32_t triangles = 0;
