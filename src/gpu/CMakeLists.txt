@@ -69,6 +69,7 @@ add_library(larecomp_gpu OBJECT
     vpl.cpp
     gi_pixel.cpp
     denoiser_readback.cpp
+    denoiser_bounce_guides.cpp
     denoiser_take.cpp
     gi_field.cpp
     gi_integration.cpp
@@ -1586,6 +1587,7 @@ larecomp_gpu_host_shader(gi_update_blend_cs cs_6_0)
 # host's MSAA level. Shader Model 6.5 with inline ray queries, as the probe update's trace.
 larecomp_gpu_host_shader_rt(gi_pixel_trace_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs DEFINES GIP_MS=1)
+larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
 # The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.
 foreach(ms 0 1)

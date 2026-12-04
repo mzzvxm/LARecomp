@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -1248,7 +1249,148 @@ bool CheckRecreatedFilter(RenderDevice& device, RenderShaderFormat format, const
          Compare("resize versus fresh instance on recreated device", resized, fresh, 1e-6f);
 }
 
-bool RunVulkan(const char* adapter, bool filter) {
+struct ReplayFrame {
+  std::array<float, 16> view, projection, old_view, old_projection;
+  std::array<float, 2> jitter, old_jitter;
+  float milliseconds, range;
+};
+static_assert(sizeof(ReplayFrame) == 70 * sizeof(float));
+
+bool ReadReplayPlanes(std::istream& input, const FilterImages& slot, std::vector<Pixel>* raw) {
+  auto* bytes = static_cast<char*>(slot.upload->map());
+  if (!bytes) return false;
+  if (raw) raw->resize(size_t(slot.width) * slot.height);
+  for (size_t plane = 0; plane < slot.offsets.size() && input; ++plane) {
+    const size_t row_bytes = size_t(slot.width) * RenderFormatSize(slot.formats[plane]);
+    for (size_t y = 0; y < slot.height; ++y) {
+      auto* row = bytes + slot.offsets[plane] + y * slot.pitches[plane];
+      if (!input.read(row, std::streamsize(row_bytes))) break;
+      if (raw && plane == FilterImages::Raw) std::memcpy(raw->data() + y * slot.width, row, row_bytes);
+    }
+  }
+  slot.upload->unmap();
+  return bool(input);
+}
+
+bool RunReplay(RenderDevice& device, RenderShaderFormat format, const char* path) {
+  static_assert(std::endian::native == std::endian::little);
+  std::ifstream input(path, std::ios::binary);
+  std::array<char, 8> magic{};
+  std::array<uint32_t, 4> header{};
+  input.read(magic.data(), magic.size());
+  input.read(reinterpret_cast<char*>(header.data()), sizeof(header));
+  const auto [width, height, frames, stationary] = header;
+  if (!input || std::string_view(magic.data(), magic.size()) != "BRGUIDE1" ||
+      width < 16 || height < 16 || width > 4096 || height > 4096 || frames < 16 || frames > 63 || stationary > 1) {
+    return Fail("read bounce guide replay header");
+  }
+
+  auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
+  if (!queue) return Fail("create replay queue");
+  Consumer consumer;
+  const auto probe = AllocationProbe(format);
+  nrd::ReblurSettings settings;
+  settings.maxAccumulatedFrameNum = frames;
+  settings.returnHistoryLengthInsteadOfOcclusion = true;
+  auto dispatch = NrdDispatch::CreateDiffuse(device, format, kNrd, {}, uint16_t(width), uint16_t(height), settings, probe);
+  FilterSlot slot(*queue);
+  if (!dispatch || !consumer.Init(device, format) ||
+      !slot.Init(device, consumer, probe, uint16_t(width), uint16_t(height))) return Fail("create replay resources");
+  std::cout << "bounce guide replay size=" << width << 'x' << height << " frames=" << frames
+            << " stationary=" << stationary << '\n';
+
+  std::vector<Pixel> pixels, raw;
+  std::vector<uint8_t> probes(size_t(width) * height);
+  size_t new_total = 0, new_zero = 0;
+  bool passed = true;
+  const auto submit = [&](const nrd::CommonSettings& common) {
+    slot.list->begin();
+    slot.images->Upload(*slot.list);
+    slot.recorded = dispatch->RecordDiffuse(*slot.list, common, slot.images->Planes(), {slot.images, false});
+    if (!slot.recorded) {
+      slot.list->end();
+      return Fail("record bounce guide replay");
+    }
+    slot.images->Consume(*slot.list, consumer, slot.recorded->output());
+    slot.list->end();
+    queue->executeCommandLists(slot.list.get(), slot.fence.get());
+    slot.recorded->MarkSubmitted();
+    slot.pending = true;
+    queue->waitForCommandFence(slot.fence.get());
+    slot.pending = false;
+    slot.recorded.reset();
+    return true;
+  };
+  for (uint32_t index = 0; index < frames; ++index) {
+    const bool late = index + 1 == frames;
+    ReplayFrame frame{};
+    input.read(reinterpret_cast<char*>(&frame), sizeof(frame));
+    if (!input || !ReadReplayPlanes(input, *slot.images, late ? &raw : nullptr) ||
+        !input.read(reinterpret_cast<char*>(probes.data()), std::streamsize(probes.size()))) {
+      return Fail("read bounce guide replay frame");
+    }
+    auto common = CommonSettings(uint16_t(width), uint16_t(height));
+    std::ranges::copy(frame.view, common.worldToViewMatrix);
+    std::ranges::copy(frame.old_view, common.worldToViewMatrixPrev);
+    std::ranges::copy(frame.projection, common.viewToClipMatrix);
+    std::ranges::copy(frame.old_projection, common.viewToClipMatrixPrev);
+    std::ranges::copy(frame.jitter, common.cameraJitter);
+    std::ranges::copy(frame.old_jitter, common.cameraJitterPrev);
+    common.motionVectorScale[2] = 1.0f;
+    common.denoisingRange = frame.range;
+    common.timeDeltaBetweenFrames = frame.milliseconds;
+    if (!index) {
+      // REBLUR caps the stored history at zero on the reset dispatch. Seed
+      // the resources with the first image before counting the captured sequence.
+      common.frameIndex = 0;
+      common.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+      if (!submit(common)) return false;
+      std::cout << "bounce replay bootstrapped with CLEAR_AND_RESTART\n";
+    }
+    common.frameIndex = index + 1;
+    common.accumulationMode = nrd::AccumulationMode::CONTINUE;
+    if (!submit(common)) return false;
+    if (!slot.images->Read(pixels, *slot.images->readback)) return Fail("read bounce guide replay output");
+
+    size_t still = 0, full = 0, newly_visible = 0, zero = 0;
+    float largest = 0.0f;
+    constexpr float kHistoryTolerance = 0.1f;
+    for (size_t i = 0; i < pixels.size(); ++i) {
+      const float history = pixels[i][3];
+      if (!std::isfinite(history)) return Fail("nonfinite replay history length");
+      if (probes[i] & 1) {
+        ++still;
+        full += std::abs(history - float(index)) <= kHistoryTolerance;
+        largest = std::max(largest, history);
+      }
+      if (probes[i] & 2) {
+        ++newly_visible;
+        zero += std::abs(history) <= kHistoryTolerance;
+      }
+    }
+    new_total += newly_visible;
+    new_zero += zero;
+    passed &= still >= 32 && full * 2 > still;
+    std::cout << "bounce replay frame=" << index << " full history=" << full << '/' << still
+              << " expected=" << index << " largest=" << largest << " new zero=" << zero << '/' << newly_visible << '\n';
+  }
+  const auto display = [](const Pixel& value) {
+    auto color = LinearSignal(value);
+    for (size_t i = 0; i < 3; ++i) color[i] = std::pow(color[i], 1.0f / 2.2f);
+    return color;
+  };
+  std::ranges::transform(raw, raw.begin(), display);
+  std::ranges::transform(pixels, pixels.begin(), display);
+  if (input.peek() != std::char_traits<char>::eof() ||
+      !WriteImage("bounce-replay-raw.ppm", raw.data(), uint16_t(width), uint16_t(height)) ||
+      !WriteImage("bounce-replay-filtered.ppm", pixels.data(), uint16_t(width), uint16_t(height))) {
+    return Fail("finish bounce guide replay");
+  }
+  std::cout << "bounce replay newly uncovered zero history=" << new_zero << '/' << new_total << '\n';
+  return (passed && (stationary || (new_total >= 16 && new_zero * 2 > new_total))) || Fail("bounce guide replay history");
+}
+
+bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr) {
   VulkanValidation validation;
   validation.need_timeline = filter;
   auto render_interface = validation.Open();
@@ -1260,8 +1402,9 @@ bool RunVulkan(const char* adapter, bool filter) {
     auto device = render_interface->createDevice(adapter);
     if (device) std::cout << "adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
     const bool format_ok = device && CheckVulkanFormat(*device, validation.device_features) &&
-                           (!filter || CheckFilterFormats(*device, format));
+                           ((!filter && !replay) || CheckFilterFormats(*device, format));
     if (!format_ok) passed = Fail("Vulkan device or format support");
+    else if (replay) passed = RunReplay(*device, format, replay);
     else if (!filter) passed = RunReference(*device, format);
     else if (cycle == 0) passed = RunFilter(*device, format, resized);
     else passed = CheckRecreatedFilter(*device, format, resized);
@@ -1276,7 +1419,7 @@ bool RunVulkan(const char* adapter, bool filter) {
 }
 
 #if defined(_WIN32)
-bool RunD3D12(const char* adapter, bool filter, bool gpu_based) {
+bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr) {
   if (!EnableD3D12Validation(gpu_based)) return false;
   auto render_interface = CreateD3D12Interface();
   constexpr auto format = RenderShaderFormat::DXIL;
@@ -1289,9 +1432,10 @@ bool RunD3D12(const char* adapter, bool filter, bool gpu_based) {
     ID3D12InfoQueue* info = nullptr;
     if (FAILED(native->QueryInterface(IID_PPV_ARGS(&info)))) return Fail("D3D12 debug message queue unavailable");
     std::cout << "D3D12 debug layer active; adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
-    if (!CheckD3D12Format(*device) || (filter && !CheckFilterFormats(*device, format))) {
+    if (!CheckD3D12Format(*device) || ((filter || replay) && !CheckFilterFormats(*device, format))) {
       passed = Fail("D3D12 format support");
-    } else if (!filter) passed = RunReference(*device, format);
+    } else if (replay) passed = RunReplay(*device, format, replay);
+    else if (!filter) passed = RunReference(*device, format);
     else if (cycle == 0) passed = RunFilter(*device, format, resized);
     else passed = CheckRecreatedFilter(*device, format, resized);
     std::cout << "D3D12 Plume device teardown begin cycle=" << cycle << '\n';
@@ -1317,6 +1461,15 @@ int main(int argc, char** argv) {
     const bool filter = fixture == "filter";
     const char* adapter = argc >= 4 ? argv[3] : "";
     const bool gpu_based = argc == 5 && std::string_view(argv[4]) == "--gpu-validation";
+    if (fixture == "replay" && argc >= 4) {
+      const char* replay_adapter = argc == 5 ? argv[4] : "";
+#if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
+      if (backend == "vulkan") return RunVulkan(replay_adapter, false, argv[3]) ? 0 : 1;
+#endif
+#if defined(LARECOMP_NRD_TEST_HAS_D3D12)
+      if (backend == "d3d12") return RunD3D12(replay_adapter, false, false, argv[3]) ? 0 : 1;
+#endif
+    }
     if (filter || fixture == "reference") {
 #if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
       if (backend == "vulkan" && argc < 5) return RunVulkan(adapter, filter) ? 0 : 1;
@@ -1329,6 +1482,7 @@ int main(int argc, char** argv) {
     }
   }
   std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter} [adapter]\n"
+               "       larecomp_nrd_dispatch_test {d3d12|vulkan} replay <bounce guide stream> [adapter]\n"
                "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;
 }
