@@ -29,7 +29,7 @@ it again before each preview. Use `st slots --game-dir path/to` to find
 
 ```
 scene my-shot fps 60 step 1/60                   # name, the take's frame rate (the preview runs at this step too)
-world hour 16.5 hold weather nice traffic off peds off parked off police off   # hold the world still: nothing drives into the cars
+world hour 16.5 hold weather nice traffic off peds off parked off police off racers off   # hold the world still
 at 0 hud off                                     # the game's own UI off
 at 0.5 car p1 spawn vp_lam_murcielago_06 at spot:hw-lane1@0,0,-25 heading spot:hw-lane1     # a spawn takes about 4 s (hw-lane1: lane 1 of the street, the forward lane)
 at 6 car p1 path my-run.route speed 7            # a route file beside the scene or in its routes\ folder; make it with `st route` (below)
@@ -47,7 +47,7 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | Statement | What it does |
 |---|---|
 | `scene <name> [fps n] [step 1/n]` | header; `fps` is the take's rate |
-| `world hour <h> hold weather <w> traffic\|peds\|parked\|police on\|off` | the world at time 0; `hour a..b over <s> [ease e]` ramps; `weather nice\|cloudy\|stormy\|foggy\|game`; `scenery scene\|game`; `timescale <x>`; peds/parked also take a density 0 to 2 |
+| `world hour <h> hold weather <w> traffic\|peds\|parked\|police\|racers on\|off` | the world at time 0; `hour a..b over <s> [ease e]` ramps; `weather nice\|cloudy\|stormy\|foggy\|game`; `scenery scene\|game`; `timescale <x>`; peds/parked also take a density 0 to 2 |
 | `set <setting> <value>` | a live setting for the scene (put back at the end); never a path, program or `mcla_capture_*`/`mcla_scene*`/`mcla_director*` |
 | `label "text" [side s] [fade s] [for s]`, `mark <name>` | data for a compositor / an alignment point in the logs |
 | `split <x>\|<a>..<b> over <s>\|off` | the before/after split of the renderer |
@@ -61,6 +61,8 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | `end <T>` | the end; without it the scene never finishes |
 
 Use `world scenery scene` to start clouds, wind and the visible traffic light cycle from the scene clock. They animate as scene time advances, and seeking to the same scene time selects the same phase. Omit the key to use the game's clock, or use `at T scenery game` to return to it mid-scene. The scene ending also returns control to the game. Aircraft and traffic AI use their own simulation.
+
+Use `world racers off` to keep free-roam rivals out of the shot. The game clears the free-roam district slots, including any objects those slots own, while the scene asks for them to stay clear. The player and cars spawned by the scene are independent of those slots. `at T racers on` or the end of the scene hands the slots back to the game.
 
 **Camera keys** (words in any order after `cam <T>`): `pos x y z`; `attach car:<id> dx dy dz [heading] [follow s]` (right, up, forward of the car; 0 2 -6 is six metres
 behind); `orbit car:<id> r <m> az <deg> el <deg>` (az 0 behind, 90 right); `yaw <deg> pitch <deg>` (yaw 0 looks along +Z, 90 along +X); `look car:<id> [dx dy dz]` or `look x y z`;
@@ -197,7 +199,7 @@ Other commands, all one line: `st cmd help` (every command with its arguments), 
 
 - Do lint after every edit; do preview before you render; do read the map, not only the pictures.
 - Do use a spot where one exists and `st route` for car routes; do not write coordinates you guessed (the first hand-made route ran in the oncoming lane; `query route --file` says so).
-- Do hold the world (`traffic off peds off parked off police off`) in a shot with cars; a spawn takes about 4 s, keep the first camera key after the cars are ready.
+- Do hold the world (`traffic off peds off parked off police off racers off`) in a shot with cars; a spawn takes about 4 s, keep the first camera key after the cars are ready.
 - Do spawn the cars of a scene AT 0 (`at 0 car p1 spawn ...`) when the scene is to be previewed or tested: the ready gate holds the clock at 0 until the cars of t = 0 are made, so a still at any time, a preview and a take all have them. A car spawned later is made some seconds after its spawn, at a time a seek, a still and a take do not share (a still waits for it, a take does not): preview and take differ there. A camera that is attached to a car which is not made yet stands at the place of its `spawn` statement until it is (it used to hold the world's origin, and the car, 800 m away, never loaded).
 - Do keep one take a scene, and the `end` after it.
 - Do give `expect` text with every edit made through the channel; on `stale` re-read.

@@ -1052,6 +1052,16 @@ int main(int argc, char** argv) {
     TestCvarRefusal();
     TestCaptureOptions();
     TestAmbientWorld();
+    const auto racers_scene = ParseScene("world traffic off racers off\nat 2 racers on\nend 3\n");
+    Check(racers_scene.Ok() && EvaluateWorld(racers_scene.scene, 0).racers == 0 &&
+              EvaluateWorld(racers_scene.scene, 1.9).racers == 0 &&
+              EvaluateWorld(racers_scene.scene, 2).racers == 1 &&
+              EvaluateWorld(racers_scene.scene, 2).traffic == 0,
+          "the racers key holds independently of ambient traffic and has an on key");
+    Check(EvaluateWorld(ParseScene("world traffic off\nend 3\n").scene, 0).racers == -1,
+          "without a racers key the scene leaves roaming racers alone");
+    CheckError("world racers", "world: 'racers' needs a value");
+    CheckError("world racers 0.5", "racers on|off");
     const auto scenery_scene = ParseScene(
         "world hour 12 hold scenery SCENE weather nice\nat 9 scenery game\nend 12\n");
     Check(scenery_scene.Ok() && EvaluateWorld(scenery_scene.scene, 0.0).scene_scenery &&
