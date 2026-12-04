@@ -119,6 +119,7 @@ struct VehicleRead {
   uint32_t tag = 0;
   VehicleKind kind = VehicleKind::kOpponent;
   double rows[4][3] = {};
+  uint32_t render_model = 0;  // the opponent's mcCarModel, when linked to the same entity
 
   // The world matrix with the fourth column made (0, 0, 0, 1).
   tp::Mat4 Matrix() const {
@@ -136,6 +137,21 @@ struct VehicleRead {
     }
   }
 };
+
+// An opponent's entity names the model's render interface. Verify the back link
+// before using it, since the entity can outlive the model while it streams out.
+template <class Word>
+uint32_t OpponentRenderModel(uint32_t entity, const Word& word) {
+  constexpr uint32_t kRenderInterfaceOffset = 16;
+  constexpr uint32_t kMinimumModelAddress = 0x10000u;
+  uint32_t render_interface = 0;
+  if (!word(entity + 12, &render_interface) || render_interface < kMinimumModelAddress + kRenderInterfaceOffset) {
+    return 0;
+  }
+  const uint32_t model = render_interface - kRenderInterfaceOffset;
+  uint32_t owner = 0;
+  return word(model + 20, &owner) && owner == entity ? model : 0;
+}
 
 // Whether the rows are a car's pose: finite, a position within a million metres, three axes about a metre long (the body's squash and stretch scale them a
 // little) that span a volume. A garbage read (a freed object) fails it.
@@ -216,10 +232,12 @@ inline void NoteSeen(std::vector<SeenCar>* seen, uint32_t id, const double trans
   ++car->draws;
 }
 
-// Matches the cars the frame drew to the vehicles: the nearest pairs first, each car and each vehicle once, within `tolerance`. `vehicle_of_seen[i]` is the
-// index of the vehicle matched to seen[i] (-1: none), `taken[j]` whether vehicle j was matched. Returns the largest offset of a match (0: none).
+// The model walk's owner of each draw ID: the opponent's render model or the ambient car object.
+using DrawOwners = std::array<uint32_t, ci::CarSelector::kSlots>;
+
+// Match the model owners first, then the nearest unpaired cars within tolerance.
 inline double MatchSeen(const std::vector<SeenCar>& seen, const std::vector<VehicleRead>& vehicles, double tolerance, std::vector<int32_t>* vehicle_of_seen,
-                        std::vector<uint8_t>* taken) {
+                        std::vector<uint8_t>* taken, const DrawOwners& owners = {}) {
   vehicle_of_seen->assign(seen.size(), -1);
   taken->assign(vehicles.size(), 0);
   struct Pair {
@@ -228,22 +246,33 @@ inline double MatchSeen(const std::vector<SeenCar>& seen, const std::vector<Vehi
     uint32_t vehicle;
   };
   std::vector<Pair> pairs;
+  double worst = 0.0;
   for (uint32_t i = 0; i < seen.size(); ++i) {
     double centre[3];
     if (!seen[i].Centre(centre)) {
       continue;
     }
+    const uint32_t id = seen[i].stencil_id;
+    const uint32_t owner = id < owners.size() ? owners[id] : 0;
     for (uint32_t j = 0; j < vehicles.size(); ++j) {
+      if ((*taken)[j] != 0) continue;
       double position[3];
       vehicles[j].Position(position);
       const double d = Distance(centre, position);
+      const VehicleRead& vehicle = vehicles[j];
+      const uint32_t identity = vehicle.kind == VehicleKind::kOpponent ? vehicle.render_model : vehicle.address;
+      if (owner != 0 && owner == identity) {
+        (*vehicle_of_seen)[i] = int32_t(j);
+        (*taken)[j] = 1;
+        worst = std::max(worst, d);
+        break;
+      }
       if (d <= tolerance) {
         pairs.push_back(Pair{d, i, j});
       }
     }
   }
   std::stable_sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.distance < b.distance; });
-  double worst = 0.0;
   for (const Pair& p : pairs) {
     if ((*vehicle_of_seen)[p.car] >= 0 || (*taken)[p.vehicle] != 0) {
       continue;
@@ -412,6 +441,7 @@ class CarMemory {
     bool vehicles_valid = false;                   // the lists were read this frame (false: nothing is placed and nothing is dropped)
     const std::vector<VehicleRead>* vehicles = nullptr;
     const std::vector<SeenCar>* seen = nullptr;
+    DrawOwners draw_owners = {};
     const std::vector<ci::OtherCar>* cars = nullptr;    // the cars the selection kept (drawn)
     const std::vector<ci::OtherDraw>* draws = nullptr;  // their draws
   };
@@ -450,7 +480,7 @@ class CarMemory {
     std::vector<int32_t> vehicle_of_seen;
     std::vector<uint8_t> taken;
     const double strict = in.match_metres > 0.0 ? in.match_metres : kMatchMetres;
-    stats.worst_offset = MatchSeen(*in.seen, vehicles, strict, &vehicle_of_seen, &taken);
+    stats.worst_offset = MatchSeen(*in.seen, vehicles, strict, &vehicle_of_seen, &taken, in.draw_owners);
     totals_.worst_offset = std::max(totals_.worst_offset, stats.worst_offset);
     for (const int32_t v : vehicle_of_seen) {
       stats.matched += v >= 0 ? 1u : 0u;
@@ -564,6 +594,7 @@ class CarMemory {
       const tp::Mat4 matrix = vehicles[size_t(c.vehicle)].Matrix();
       ci::OtherCar car;
       car.stencil_id = kRememberedIdBase + kit.slot;
+      car.owner = kit.vehicle;
       car.remembered = true;
       uint32_t order = 0;
       for (const KitDraw& d : kit.draws) {
@@ -614,6 +645,13 @@ class CarMemory {
     kits_.clear();
   }
   const std::vector<Kit>& kits() const { return kits_; }
+  bool HasLiveKit(const std::vector<VehicleRead>& vehicles, const double origin[3], double radius) const {
+    return std::any_of(kits_.begin(), kits_.end(), [&](const Kit& kit) {
+      return std::any_of(vehicles.begin(), vehicles.end(), [&](const VehicleRead& vehicle) {
+        return kit.vehicle == vehicle.address && kit.tag == vehicle.tag && Distance(vehicle.rows[3], origin) <= radius;
+      });
+    });
+  }
   const Totals& totals() const { return totals_; }
   void ResetTotals() { totals_ = Totals{}; }
 

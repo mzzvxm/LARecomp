@@ -945,7 +945,7 @@ void ParkedSourceTests() {
     return;
   }
   // the walk: a shown car no draw claims is walked like a hidden one, the parts are read for the nearest few
-  Check(HasText(walk, "car.unclaimed = parked_on_ && car.visible && claims_.Unclaimed(item);"), "the walk: a shown car is unclaimed when the switch is on and the tracker says so");
+  Check(HasText(walk, "car.unclaimed = parked_on_ && car.visible && Claims().Unclaimed(item);"), "the walk: a shown car is unclaimed when the switch is on and the tracker says so");
   Check(HasText(walk, "const bool draw_path = crt::LeftToDrawPath(car.visible, car.unclaimed);") && HasText(walk, "car.min_lod = draw_path ? 0 : 1;") &&
             HasText(walk, "PickGeometries(*cached.walk, min_indices, draw_path ? 0u : per_car)"),
         "the walk: the lod floor and the picks of an unclaimed car are a hidden car's");
@@ -955,7 +955,7 @@ void ParkedSourceTests() {
   Check(HasText(walk, "info.unclaimed = car.unclaimed;"), "the walk: the staging's choice knows the flag");
   Check(HasText(walk, "parked_on_ = larecomp::settings::mcla_gpu_car_rt_cars_parked.Get();"), "the walk: the switch is read once a frame");
   Check(HasText(walk, "const bool claimed = crt::ClaimedThisFrame(car.drawn, draw_path, car.position);") && HasText(walk, "car.drawn = claimed;") &&
-            HasText(walk, "claims_.Note(car.vehicle, car.visible, car.drawn, frame_);") && HasText(walk, "claims_.Expire(frame_);") && HasText(walk, "claims_.Clear();"),
+            HasText(walk, "Claims().Note(car.vehicle, car.visible, car.drawn, frame_);") && HasText(walk, "claims_.Expire(frame_);") && HasText(walk, "claims_.Clear();"),
         "the walk: the frame's verdict is the draws' or the draw path's car at its place, the tracker is fed once a frame, expired and cleared at the end");
   Check(HasText(walk, "ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::vector<car_rt_instances::OtherCar>* kept)") &&
             HasText(walk_h, "ProofReport Resolve(const temporal::Mat4& view, bool flip_z, const std::vector<car_rt_instances::OtherCar>* kept = nullptr);"),

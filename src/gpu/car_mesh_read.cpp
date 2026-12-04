@@ -145,11 +145,11 @@ bool ReadRows(const uint8_t* base, uint32_t address, double rows[4][3], bool* re
 }  // namespace
 
 void ReadOtherVehicles(const PlayerVehicle& player, double max_distance, std::vector<car_rt_memory::VehicleRead>* out, VehicleScan* scan,
-                       bool with_note, const double* selection_eye) {
+                       bool with_note, const double* selection_eye, bool read_models) {
   out->clear();
   *scan = VehicleScan{};
   const uint8_t* base = GuestBase();
-  if (!base || !player.valid) {
+  if (!base || (!player.valid && !selection_eye)) {
     if (with_note) {
       scan->note = base ? "no player's vehicle" : "no guest memory";
     }
@@ -182,12 +182,11 @@ void ReadOtherVehicles(const PlayerVehicle& player, double max_distance, std::ve
   const auto take = [&](car_rt_memory::VehicleRead&& v) {
     double position[3];
     v.Position(position);
-    const double d = car_rt_memory::Distance(position, player.position);
-    if (d < car_rt_memory::kOwnMetres) {
+    if (player.valid && car_rt_memory::Distance(position, player.position) < car_rt_memory::kOwnMetres) {
       ++scan->own;
       return;
     }
-    const double distance = selection_eye ? car_rt_memory::Distance(position, origin) : d;
+    const double distance = car_rt_memory::Distance(position, origin);
     if (!(distance <= max_distance)) {
       return;
     }
@@ -217,6 +216,7 @@ void ReadOtherVehicles(const PlayerVehicle& player, double max_distance, std::ve
           continue;
         }
         ++scan->opponents_read;
+        if (read_models) v.render_model = car_rt_memory::OpponentRenderModel(entity, word);
         take(std::move(v));
       }
     }

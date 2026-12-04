@@ -105,6 +105,13 @@ class PassTiming {
   std::vector<uint64_t> label_ns_;
   std::vector<uint64_t> car_body_shadow_ns_;
   std::vector<uint64_t> frame_samples_ns_;
+  struct PassSamples {
+    uint16_t label;
+    uint64_t frame_ns = 0;
+    std::vector<uint64_t> samples;
+  };
+  std::vector<PassSamples> rt_samples_;
+  std::vector<int32_t> sample_indices_;
   uint64_t frame_ns_ = 0;
   uint64_t frames_ = 0;
   uint64_t discarded_ = 0;
