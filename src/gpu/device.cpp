@@ -263,6 +263,10 @@ bool Device::Open(const Options& options) {
   }
   debug_layer_ = debug_layer;
   backend::InstallDebugMessageSink(device_.get(), debug_layer_);
+  if (options.stop_background_work && backend::StopBackgroundWork(device_.get())) {
+    REXLOG_INFO("[gpu] the driver's background work is refused: this run releases the device at its end, "
+                "and that release waits for the work the driver has begun");
+  }
   const char* names_reason =
       crash_diagnostics_ ? "GPU crash diagnostics" : ObjectNamesReason(debug_layer_);
   names_ = names_reason != nullptr;

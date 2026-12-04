@@ -2800,6 +2800,15 @@ bool Startup(rex::ui::IUISystem& ui, const rex::NativeWindow& window) {
   Renderer::Options options;
   options.device = PlannedDeviceOptions(nullptr);  // shared with the pipeline prebuild
   options.device.game_session = true;
+  // Match the D3D12 diagnostics that select full teardown in Renderer::Initialize.
+#ifndef NDEBUG
+  const bool teardown_diagnostics = true;
+#else
+  const bool teardown_diagnostics = options.device.debug_layer || larecomp::settings::mcla_gpu_validate.Get();
+#endif
+  options.device.stop_background_work = ReleasesDeviceAtExit(
+      larecomp::settings::mcla_skip_gpu_teardown.Get(),
+      larecomp::settings::mcla_fast_exit.Get(), teardown_diagnostics);
   options.device.force_refusal = larecomp::settings::mcla_gpu_force_refusal.Get();  // a test of the box below (not the prebuild's)
   options.swap_chain.vsync = larecomp::settings::mcla_gpu_vsync.Get();
   options.swap_chain.present_wait = larecomp::settings::mcla_gpu_present_wait.Get();
