@@ -20,6 +20,7 @@
 #include "denoiser_readback.h"
 #include "denoiser_bounce_guides.h"
 #include "denoiser_replay_gpu.h"
+#include "denoiser_setting.h"
 #include "descriptors.h"
 #include "device.h"
 #include "frame.h"
@@ -340,6 +341,7 @@ uint64_t GiPixel::HeldBytes() const {
 // ---------------------------------------------------------------------------
 
 bool GiPixel::Begin(const Inputs& in) {
+  FinishRoute();
   plan_ = {};
   result_ = nullptr;
   replay_recording_ = false;
@@ -355,7 +357,8 @@ bool GiPixel::Begin(const Inputs& in) {
     if (replay_->EndTake() || replay_spec) replay_.reset();
   }
   if (!replay_ && replay_spec) {
-    replay_ = std::make_unique<replay::Session>(*device_, *frames_, replay_spec, BackendName());
+    const auto previous_route = last_route_ ? last_route_->used : std::nullopt;
+    replay_ = std::make_unique<replay::Session>(*device_, *frames_, replay_spec, BackendName(), previous_route);
   }
   gi_pixel::Facts facts;
   facts.layout = in.field->layout;
@@ -410,7 +413,9 @@ bool GiPixel::Begin(const Inputs& in) {
     }
     const bool feeding = replay_recording_ && replay_->feeds();
     if (replay_spec && !replay_->observing()) replay_->ReportEndOfInput();
-    if (feeding) facts.raw = replay_->route() == replay::Route::kRaw;
+    const bool replay_raw = feeding && replay_->route() == replay::Route::kRaw;
+    SelectRoute(replay_raw);
+    facts.raw = replay_raw || route_plan_.vendor_attempt == denoiser::Route::kRayReconstruction;
     if (feeding && signal_.texture && (image_width_ != width || image_height_ != height)) {
       REXLOG_INFO("[denoiser replay] retiring {}x{} bounce resources for {}x{}", image_width_, image_height_, width, height);
       replay_resize_ = true;
@@ -506,11 +511,47 @@ void GiPixel::RecordInputs(plume::RenderCommandList* list) {
 void GiPixel::RestoreLiveRoute() {
   replay_recording_ = false;
   replay_feeding_ = false;
-  plan_.raw = params_.raw = in_.raw;
-  plan_.denoise = !in_.raw;
+  SelectRoute(false);
+  plan_.raw = params_.raw = route_plan_.vendor_attempt == denoiser::Route::kRayReconstruction;
+  plan_.denoise = !plan_.raw;
   history_ok_ = have_prev_ = false;
   history_frames_ = 0;
   denoise_.ResetHistory();
+}
+
+void GiPixel::SelectRoute(bool replay_raw) {
+  using namespace denoiser;
+  denoiser::Inputs route;
+  route.choice = ReadOverride().For(Site::kBounce);
+  route.usable = true;
+  route.replay_raw = replay_raw;
+  if (!replay_recording_) {
+    route.vendor = in_.raw ? Route::kRayReconstruction : in_.regen ? Route::kRayRegeneration : Route::kFallback;
+    route.vendor_eligible = in_.raw || (in_.regen && !in_.multisampled);
+  } else if (!replay_raw && replay_->feeds() && route.choice != Choice::kNrd) {
+    // An owned replay excludes vendor work but allows the live NRD comparison.
+    route.choice = Choice::kOwned;
+  }
+  route_plan_ = Select(route);
+  route_outcome_ = {};
+}
+
+void GiPixel::FinishRoute() {
+  using namespace denoiser;
+  if (!route_work_) return;
+  const auto status = *route_work_->work;
+  if (status == FrameWorkStatus::kRecording || (!route_work_->present_seen && status != FrameWorkStatus::kDiscarded)) return;
+  auto& work = *route_work_;
+  work.outcome.submission = status == FrameWorkStatus::kDiscarded ? Submission::kDropped : Submission::kSubmitted;
+  const Result result = Complete(work.plan, work.outcome);
+  const Handoff handoff = HistoryChange(last_route_ ? last_route_->used : std::nullopt, result);
+  if (handoff.restart_owned) have_prev_ = false;
+  if (!last_route_ || result.wanted != last_route_->wanted || result.used != last_route_->used || result.reason != last_route_->reason) {
+    REXLOG_INFO("[denoiser] bounce frame {} wanted {} used {} reason {} handoff {}", work.frame,
+                Name(result.wanted), result.used ? Name(*result.used) : "none", Name(result.reason), handoff.changed);
+  }
+  if (result.used) last_route_ = result;
+  route_work_.reset();
 }
 
 void GiPixel::RecordTrace(plume::RenderCommandList* list) {
@@ -638,7 +679,8 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   Slot& slot = slots_[in_.frame_slot];
   const uint32_t prev = parity_ ^ 1u;
   bool filter_recorded = false;
-  if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled) {
+  if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled &&
+      route_plan_.vendor_attempt == denoiser::Route::kRayRegeneration) {
     result_ = RecordRegen(list);
   }
   const bool regen_ok = result_ != nullptr;
@@ -708,10 +750,13 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   const plume::RenderTextureBarrier reads[2] = {{depth_[parity_].texture.get(), Layout::SHADER_READ}, {normal_.texture.get(), Layout::SHADER_READ}};
   list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, reads, 2);
   depth_[parity_].layout = normal_.layout = Layout::SHADER_READ;
+  route_outcome_.owned = result_ && !plan_.raw && !regen_ok;
+  route_outcome_.raw = result_ && plan_.raw;
+  if (regen_ok) route_outcome_.vendor = denoiser::VendorResult::kAccepted;
   if (replay_recording_ && result_) {
     replay_->Filtered(*list, *result_, {&signal_, &depth_[parity_], &normal_, &hit_},
                       plan_.raw ? denoiser_replay::Route::kRaw : denoiser_replay::Route::kOwned,
-                      filter_recorded, filter_recorded && denoise_.last_history_read());
+                      filter_recorded, filter_recorded && denoise_.last_history_read(), route_plan_, route_outcome_);
     if (replay_resize_) {
       frames_->RetireAction([work = frames_->TrackWork()] {
         if (FrameWorkCompleted(work)) REXLOG_INFO("[denoiser replay] replaced bounce resources retired after the fence");
@@ -757,6 +802,9 @@ void GiPixel::ReplayResolveBegin(plume::RenderCommandList& list, plume::RenderTe
 
 void GiPixel::ReplayResolveEnd(plume::RenderCommandList& list) {
   if (replay_recording_) replay_->ResolveEnd(list);
+  if (result_ && ran_frame_ == frame_ && !route_work_) {
+    if (auto work = frames_->TrackWork()) route_work_ = RouteWork{frame_, route_plan_, route_outcome_, std::move(work)};
+  }
 }
 
 const HostImage* GiPixel::RecordRegen(plume::RenderCommandList* list) {
@@ -877,7 +925,14 @@ void GiPixel::CapturePresent(uint64_t capture_tag, Device& device, FrameRing& fr
   }
 }
 
-void GiPixel::OnPresent() {
+void GiPixel::OnPresent(bool used_rr) {
+  if (route_work_ && !route_work_->present_seen) {
+    if (route_work_->plan.vendor_attempt == denoiser::Route::kRayReconstruction && route_work_->outcome.raw) {
+      route_work_->outcome.vendor = used_rr ? denoiser::VendorResult::kAccepted : denoiser::VendorResult::kRawComposed;
+    }
+    route_work_->present_seen = true;
+  }
+  FinishRoute();
   if (regen_initialized_) regen_pass_.OnFrame(regen_ran_);
   regen_ran_ = false;
   if (ran_since_present_) {

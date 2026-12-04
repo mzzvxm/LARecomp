@@ -240,7 +240,12 @@ bool Set(std::string_view name, std::string_view value) {
   }
   rex::SettingBase* setting = Find(name);
   // Straight to the setting: the registry's by-name path would add an "old name used" notice per call.
-  return setting && setting->SetText(rex::SettingLayer::kRuntime, value);
+  if (!setting) return false;
+  const auto result = setting->SetText(rex::SettingLayer::kRuntime, value);
+  if (!result && setting == &mcla_gpu_denoiser) {
+    REXLOG_WARN("settings: {} = {} was not used ({})", name, value, result.error().GetDescription());
+  }
+  return bool(result);
 }
 
 bool SetDefault(std::string_view name, std::string_view value) {

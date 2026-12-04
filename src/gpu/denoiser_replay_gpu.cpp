@@ -88,8 +88,9 @@ bool WriteFile(const std::filesystem::path& path, std::string_view bytes) {
 
 }  // namespace
 
-Session::Session(Device& device, FrameRing& frames, std::shared_ptr<const ReplaySpec> spec, std::string_view api)
-    : device_(device), frames_(frames), spec_(std::move(spec)), api_(api) {
+Session::Session(Device& device, FrameRing& frames, std::shared_ptr<const ReplaySpec> spec, std::string_view api,
+                 std::optional<denoiser::Route> previous_route)
+    : device_(device), frames_(frames), spec_(std::move(spec)), api_(api), last_route_(previous_route) {
   count_ = spec_->scene.frame_count;
   if (feeds()) {
     if (!reader_.Open(spec_->source)) {
@@ -261,11 +262,14 @@ bool Session::Readback(plume::RenderCommandList& list, std::string_view name, pl
 }
 
 void Session::Filtered(plume::RenderCommandList& list, const HostImage& result,
-                       const std::array<HostImage*, 4>& inputs, Route used, bool filter_recorded, bool history_read) {
+                       const std::array<HostImage*, 4>& inputs, Route used, bool filter_recorded, bool history_read,
+                       const denoiser::Plan& plan, const denoiser::Outcome& outcome) {
   if (failed_ || !recording_.work) return;
   recording_.raw = used == Route::kRaw;
   recording_.filter_recorded = filter_recorded;
   recording_.history_read = history_read;
+  recording_.route_plan = plan;
+  recording_.route_outcome = outcome;
   if (used != route()) {
     Fail("the used bounce route differed from the requested route");
     return;
@@ -360,6 +364,19 @@ bool Session::Write(Recorded& frame, size_t ordinal) {
   entry.Set("last_accepted_source_frame", frame.previous_dispatch ? Json(*frame.previous_dispatch) : Json());
   entry.Set("filter_recorded", frame.filter_recorded);
   entry.Set("history_read", frame.history_read);
+  if (!frame.source.skipped) {
+    frame.route_outcome.submission = denoiser::Submission::kSubmitted;
+    const auto selection = denoiser::Complete(frame.route_plan, frame.route_outcome);
+    const auto handoff = denoiser::HistoryChange(last_route_, selection);
+    entry.Set("denoiser_wanted", denoiser::Name(selection.wanted));
+    entry.Set("denoiser_used", selection.used ? Json(denoiser::Name(*selection.used)) : Json());
+    entry.Set("denoiser_reason", denoiser::Name(selection.reason));
+    entry.Set("denoiser_handoff", handoff.changed);
+    last_route_ = selection.used;
+    REXLOG_INFO("[denoiser replay] ordinal {} wanted {} used {} reason {} handoff {}", ordinal,
+                denoiser::Name(selection.wanted), selection.used ? denoiser::Name(*selection.used) : "none",
+                denoiser::Name(selection.reason), handoff.changed);
+  }
   auto& images = entry.Set("images", Json::Object());
   for (const auto& copy : frame.copies) {
     const plume::RenderRange read{0, size_t(copy.pitch) * copy.height}, no_write{0, 0};

@@ -5017,7 +5017,7 @@ void Scene::OnPresent() {
     ssr_->OnPresent();  // the reflections' history and idle count
   }
   if (gi_apply_) {
-    gi_apply_->OnPresent();  // the interval line and the lookup image's idle count
+    gi_apply_->OnPresent(temporal_ && temporal_->RayReconstructionUsed());
   }
   if (screen_) {
     screen_->OnPresent();  // the frame boundary of the shared screen products: the frame is counted, the capture and its history trade places (after NoteMenuWorld above: it asks the camera history)

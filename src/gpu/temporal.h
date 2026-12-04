@@ -299,6 +299,7 @@ class TemporalSystem {
     rr::RawFrame raw;
     bool raw_counted = false;   // RawModes counted this frame's answer already (the census)
     bool raw_any = false;       // some effect was told to run raw in this frame
+    bool used_rr = false;       // the backend accepted Ray Reconstruction for this frame
     uint32_t jitter_index = 0;  // 0 .. phase_count - 1
     uint32_t phase_count = kPhasesAtRatio1;
     float jitter[2] = {};
@@ -461,6 +462,7 @@ class TemporalSystem {
   // upscaled and the play view, and the effect's own debug switch is on). Asked by the effects at their trigger (Scene), after the frame's main view is known; with the plan not RR it says "not raw" for
   // every effect and nothing else happens (no log, no count). Logs the answer each time it changes once the plan has been RR. Render thread.
   rr::RawModes RawModes();
+  bool RayReconstructionUsed() const { return frame_.used_rr; }
   // AMD FSR RAY REGENERATION (ray_regen_plan.h): the plan is made at the frame boundary beside DLSS Ray Reconstruction's (UpdateDenoiserPlan: the DENOISER row, the effects that are
   // on, the runtime, the video memory; the context is made while the plan is on and freed after rr::kContextHoldFrames), and the effects ask at their trigger which of them are Ray Regeneration's this
   // frame: the twin of RawModes() (the effect's own debug switch is the A/B; no upscaled frame is needed). With the plan not Ray Regeneration (every PC but a Radeon RX 9000 with the row on its value) it

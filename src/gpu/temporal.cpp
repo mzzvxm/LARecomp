@@ -1810,9 +1810,18 @@ rr::RawModes TemporalSystem::RawModes() {
   rr::RawFrame f = frame_.raw;
   // The frame's own view is known from its first main draw (OnMainView); a frame that has seen none, and the pause, garage and map worlds, are not ones Ray Reconstruction takes (no guides there).
   f.play_view = frame_.samples != 0 && frame_.view == temporal::View::kPlay;
-  const rr::RawModes modes = rr::RawModesOf(f, rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_ssr.Get())), rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_car_refl.Get())),
+  rr::RawModes modes = rr::RawModesOf(f, rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_ssr.Get())), rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_car_refl.Get())),
                                             rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_rt_gi.Get())), rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_rt_lights.Get())),
                                             rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_rt_ao.Get())));
+  using denoiser::Site;
+  constexpr denoiser::VendorClaim<rr::RawModes> claims[] = {
+      {Site::kCityReflections, rr::kConsumers[size_t(rr::Consumer::kSsr)].auto_uses_rr, &rr::RawModes::ssr},
+      {Site::kCarReflections, rr::kConsumers[size_t(rr::Consumer::kCarRtReflections)].auto_uses_rr, &rr::RawModes::car_refl},
+      {Site::kBounce, rr::kConsumers[size_t(rr::Consumer::kRtGi)].auto_uses_rr, &rr::RawModes::rt_gi},
+      {Site::kLocalShadows, rr::kConsumers[size_t(rr::Consumer::kRtLights)].auto_uses_rr, &rr::RawModes::rt_lights},
+      {Site::kWorldAo, rr::kConsumers[size_t(rr::Consumer::kRtAo)].auto_uses_rr, &rr::RawModes::rt_ao},
+  };
+  modes = denoiser::ScopeVendorClaims(denoiser::ReadOverride(), modes, claims);
   if (f.plan_rr || rr_raw_logged_) {
     const bool ao_raw = modes.RtAo() && (denoiser::ConsumersOn() & rr::ConsumerBit(rr::Consumer::kRtAo)) != 0;
     if (!rr_raw_logged_ || !(modes == rr_raw_last_)) {
@@ -1839,10 +1848,18 @@ rr::RawModes TemporalSystem::RawModes() {
 rayregen::SignalModes TemporalSystem::RegenModes() {
   // The frame's own view is known from its first main draw (OnMainView), as RawModes(): the pause, garage and map worlds are not ones the effects' guides exist for.
   const bool play_view = frame_.samples != 0 && frame_.view == temporal::View::kPlay;
-  return regen_.Modes(play_view, rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_ray_regen_ssr.Get())));
+  auto modes = regen_.Modes(play_view, rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_ray_regen_ssr.Get())));
+  using denoiser::Site;
+  constexpr denoiser::VendorClaim<rayregen::SignalModes> claims[] = {
+      {Site::kCityReflections, rayregen::kConsumers[size_t(rr::Consumer::kSsr)].auto_uses, &rayregen::SignalModes::ssr},
+      {Site::kCityReflections, rayregen::kConsumers[size_t(rr::Consumer::kCityRtReflections)].auto_uses, &rayregen::SignalModes::city},
+      {Site::kBounce, rayregen::kConsumers[size_t(rr::Consumer::kRtGi)].auto_uses, &rayregen::SignalModes::bounce},
+  };
+  return denoiser::ScopeVendorClaims(denoiser::ReadOverride(), modes, claims);
 }
 
 void TemporalSystem::NoteRrDispatch(const rr::DispatchChoice& choice, bool used_rr, uint32_t width, uint32_t height, uint32_t out_width, uint32_t out_height) {
+  frame_.used_rr = used_rr;
   if (frame_.raw_any && !used_rr) {
     ++window_.rr_raw_but_sr;  // an effect handed its noise over raw in a frame that Super Resolution upscaled after all: nothing cleaned it
   }
