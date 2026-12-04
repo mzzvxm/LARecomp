@@ -127,7 +127,7 @@ class VulkanReducer final : public Reducer {
   bool OnByDefault() const override { return nvidia_; }
 
   bool SetMode(bool on, bool boost) override {
-    std::shared_lock lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (shut_down_) {
       return true;
     }
@@ -297,6 +297,7 @@ class VulkanReducer final : public Reducer {
     std::unique_lock semaphore_lock(semaphore_mutex_);
     std::unique_lock lock(mutex_);
     shut_down_ = true;
+    swap_chain_ = nullptr;
     if (sleep_semaphore_ != VK_NULL_HANDLE) {
       vkDestroySemaphore(device_->vk, sleep_semaphore_, nullptr);
       sleep_semaphore_ = VK_NULL_HANDLE;

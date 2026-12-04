@@ -307,10 +307,13 @@ float GiApply::TakeSsgiShare() {
 
 float GiApply::LevelStrength() { return LevelNumbers().strength; }
 
-bool GiApply::OnTrigger(const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published, uint32_t frame_slot, bool raw_requested, const float* regen_jitter, bool composite) {
+bool GiApply::OnTrigger(const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published,
+                        uint32_t frame_slot, bool raw_requested, const float* regen_jitter, bool composite,
+                        const float* capture_jitter) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kGiApply);
   expect_add_ = false;
-  const bool recorded = OnTriggerImpl(summary, list, gbuffer_published, frame_slot, raw_requested, regen_jitter, composite);
+  const bool recorded = OnTriggerImpl(summary, list, gbuffer_published, frame_slot, raw_requested, regen_jitter,
+                                      composite, capture_jitter);
   if (expect_add_) {
     starved_frames_ = recorded ? 0u : starved_frames_ + 1u;  // the watchdog (Starved): a frame the field stood for and the apply drew nothing
   }
@@ -325,7 +328,9 @@ const HostImage* GiApply::RawHitImage() const {
   return out.valid && out.frame == frame_ ? out.hit : nullptr;   // the pass's own frame is the apply's counter: a frame the trigger did not reach has none
 }
 
-bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published, uint32_t frame_slot, bool raw_requested, const float* regen_jitter, bool composite) {
+bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool gbuffer_published,
+                            uint32_t frame_slot, bool raw_requested, const float* regen_jitter, bool composite,
+                            const float* capture_jitter) {
   if (!enabled_ || !list || trigger_seen_ || field_ == nullptr || gbuffer_ == nullptr || screen_ == nullptr || edram_ == nullptr || !summary.source) {
     return false;
   }
@@ -525,6 +530,10 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     pixel_in.sample0 = gb.sample0;
     pixel_in.multisampled = gb.host_samples > 1;
     pixel_in.raw = raw_requested;
+    if (capture_jitter) {
+      pixel_in.capture_jitter = std::array{capture_jitter[0], capture_jitter[1]};
+      pixel_in.capture_exposure_bias = sf.camera.exposure_bias;
+    }
     if (regen_jitter && view_ == 0 && own_pose && gb.Has(gbuffer::kPlaneMaterial)) {
       pixel_in.regen = true;
       pixel_in.material_slot = gb.slot[gbuffer::kPlaneMaterial];
@@ -535,7 +544,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     }
     if (pixel_->Begin(pixel_in)) {
       pass_timing_->Mark(list, "rt gi pixel");
-      pixel_->RecordTrace(list);
+      pixel_->RecordInputs(list);
       pass_timing_->Mark(list, "rt gi denoise");
       pixel_->RecordDenoise(list);
       pixel_ran = pixel_->Publish(&shown);
@@ -600,10 +609,13 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     return false;
   }
   const Pending draw{&slot, apply_pipeline, framebuffer, gb.width, gb.height, push, view_run};
+  if (pixel_ran) pixel_->ReplayResolveBegin(*list, *colour->texture, colour->format, colour->layout,
+                                           gb.width, gb.height, colour->host_samples);
   if (composite && !view_run) {
     pending_ = draw;
   } else {
     DrawAdd(list, draw);
+    if (pixel_ran) pixel_->ReplayResolveEnd(*list);
   }
 
   Count(ga::Skip::kRecorded);
@@ -643,6 +655,7 @@ void GiApply::DrawAdd(plume::RenderCommandList* list, const Pending& draw) const
 
 void GiApply::FinishComposite(plume::RenderCommandList* list, bool composited) {
   if (!composited && pending_.pipeline) DrawAdd(list, pending_);
+  if (list && pending_.pipeline && pixel_) pixel_->ReplayResolveEnd(*list);
   pending_ = {};
 }
 

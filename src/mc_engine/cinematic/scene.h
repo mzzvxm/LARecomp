@@ -19,7 +19,7 @@
 //                                                         whole scene, so no time; the CSV goes to <folder>\state.csv (default: the
 //                                                         take folder when one is set, else statelogs\ next to the game)
 //   world <key> <value> ...                               a bundle at time 0 of: hour <h> [hold], weather <w>,
-//                                                         traffic|peds|parked|police on|off, peds|parked <scale>, timescale <x>
+//                                                         traffic|peds|parked|police|racers on|off, peds|parked <scale>, timescale <x>
 //   at T hour <h>                                         the world sits at that hour (0..24) until the next key
 //   at T hour <a>..<b> over <s> [ease <e>]                the hour moves from a to b (a value over 24 wraps)
 //   at T hour free                                        the game's own day cycle again
@@ -123,8 +123,11 @@ enum class Track : uint8_t {
     kPresetLabel,
     kCapture,  // `capture fps <n>` (state 1, fps in `to`) and `capture off` (state 0)
     kScenery,
+    kRacers,
+    kCount,  // keep last: the number of tracks
 };
 const char* TrackName(Track track);
+bool IsWorldTrack(Track track);
 
 // Event::state of a peds or parked key that carries a density scale (Event::to) instead of on or off.
 inline constexpr int kStateScale = 2;
@@ -251,6 +254,7 @@ struct WorldState {
     int peds = -1;          // the game's switch: -1 = not touched, 0 off, 1 on
     int parked = -1;
     int police = -1;
+    int racers = -1;  // off clears free-roam district slots; on returns them to the game
     double peds_scale = -1.0;    // the density setting (ped_density_scale / parked_car_scale): -1 = not touched, else 0..2; a switch key and a scale key
     double parked_scale = -1.0;  // of one track replace each other (the later key wins, and clears the other)
     bool timescale_set = false;

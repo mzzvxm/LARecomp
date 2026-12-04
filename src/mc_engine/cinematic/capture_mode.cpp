@@ -80,6 +80,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -114,8 +115,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <cerrno>
-
 extern char** environ;
 #endif
 
@@ -129,11 +128,15 @@ extern char** environ;
 #include "scene_runtime.h"
 #include "scenery_phase.h"
 #include "spots.h"
+#include "take_file.h"
 #include "take_folder.h"
 
 #if defined(LARECOMP_HAS_GPU)
+#include "gpu/denoiser_take.h"
+#include "gpu/denoiser_replay.h"
 #include "gpu/gpu.h"
 #include "gpu/sync_builds.h"
+#include "settings_ui/sha256.h"
 #endif
 
 
@@ -157,6 +160,13 @@ std::atomic<uint32_t> g_visual_mask{0};
 std::atomic<bool> g_visual_drain{false};
 std::mutex g_visual_mutex;
 VisualCaptureOptions g_visual_config;
+#if defined(LARECOMP_HAS_GPU)
+std::atomic<bool> g_denoiser_capture{false};
+std::mutex g_denoiser_capture_mutex;
+std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> g_denoiser_spec;
+std::atomic<bool> g_denoiser_replay_active{false};
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> g_denoiser_replay;
+#endif
 std::atomic<uint64_t> g_take_first{0};      // the take's first update
 std::atomic<uint64_t> g_take_ticks{0};      // the take's step in the game's ticks
 std::atomic<double> g_scene_fps{0.0};       // the scene's request (the capture applier)
@@ -477,19 +487,22 @@ std::FILE* OpenWrite(const std::string& utf8) {
 }
 
 // The whole text in `path`, written to a name of its own first and renamed over it: a reader (scene_run.py, a person) never sees half of it.
-bool WriteTextFile(const std::string& path, const std::string& text) {
+std::error_code WriteTextFile(const std::string& path, const std::string& text) {
     const std::string tmp = path + ".tmp";
     std::FILE* f = OpenWrite(tmp);
-    if (!f) return false;
-    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    std::fclose(f);
-    std::error_code ec;
-    if (!ok) {
-        std::filesystem::remove(Path(tmp), ec);
-        return false;
+    if (!f) return {errno, std::generic_category()};
+    const bool written = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    const int write_error = errno;
+    const bool closed = std::fclose(f) == 0;
+    const int close_error = errno;
+    const auto temp = Path(tmp);
+    if (!written || !closed) {
+        const int error = written ? close_error : write_error;
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        return {error ? error : EIO, std::generic_category()};
     }
-    std::filesystem::rename(Path(tmp), Path(path), ec);
-    return !ec;
+    return core::ReplaceTakeFile(temp, Path(path));
 }
 
 // What the take writes frames to. The buffers and the writer thread are the host ring (take_folder.h HostRing): a fixed number of frames in
@@ -920,7 +933,9 @@ void WriteFramesCsv(const Take& t) {
                       r.lost ? 1 : 0);
         csv += line;
     }
-    if (!WriteTextFile(t.layout.frames_csv, csv)) LARECOMP_APP_ERROR("[cap] cannot write {}", t.layout.frames_csv);
+    if (const auto ec = WriteTextFile(t.layout.frames_csv, csv)) {
+        LARECOMP_APP_ERROR("[cap] cannot write {} ({} {}): {}", t.layout.frames_csv, ec.category().name(), ec.value(), ec.message());
+    }
 }
 
 // take.json, at the start of a take (state "running") and at its end. The caller holds g_rows_mutex.
@@ -985,7 +1000,9 @@ void WriteTakeJson(const Take& t, const Outcome& o) {
         r.state_rows = g_state_rows;
     }
     r.cvars = t.cvars;
-    if (!WriteTextFile(t.layout.take_json, core::BuildTakeJson(r))) LARECOMP_APP_ERROR("[cap] cannot write {}", t.layout.take_json);
+    if (const auto ec = WriteTextFile(t.layout.take_json, core::BuildTakeJson(r))) {
+        LARECOMP_APP_ERROR("[cap] cannot write {} ({} {}): {}", t.layout.take_json, ec.category().name(), ec.value(), ec.message());
+    }
 }
 
 void LogSummary(const Take& t, double wall_s, const core::GateBook& gate, const core::Verdict& verdict) {
@@ -1052,8 +1069,8 @@ void CopySceneFile(Take& t) {
     const std::filesystem::path abs = std::filesystem::absolute(Path(src), ec);
     t.scene_source = ec ? src : Utf8(abs);
     t.scene_name = SceneName();
-    if (!WriteTextFile(t.layout.scene_copy, text)) {
-        LARECOMP_APP_WARN("[cap] cannot write {}", t.layout.scene_copy);
+    if (const auto ec = WriteTextFile(t.layout.scene_copy, text)) {
+        LARECOMP_APP_WARN("[cap] cannot write {} ({} {}): {}", t.layout.scene_copy, ec.category().name(), ec.value(), ec.message());
         return;
     }
     t.scene_fnv = core::Hex64(core::Fnv1a64(text.data(), text.size()));
@@ -1061,9 +1078,94 @@ void CopySceneFile(Take& t) {
     if (text.find("spot:") != std::string::npos) {
         const std::string spots = SpotsTextFor(src);
         const std::string spots_copy = core::JoinPath(t.layout.folder, core::kSpotsCopyName);
-        if (!spots.empty() && !WriteTextFile(spots_copy, spots)) LARECOMP_APP_WARN("[cap] cannot write {}", spots_copy);
+        if (!spots.empty()) {
+            if (const auto ec = WriteTextFile(spots_copy, spots)) {
+                LARECOMP_APP_WARN("[cap] cannot write {} ({} {}): {}", spots_copy, ec.category().name(), ec.value(), ec.message());
+            }
+        }
     }
 }
+
+#if defined(LARECOMP_HAS_GPU)
+void StartDenoiserReplay(const Take& t) {
+    namespace dr = mcla::gpu::denoiser_replay;
+    const auto source = Path(larecomp::settings::mcla_denoiser_replay_take.Get());
+    const auto output = Path(larecomp::settings::mcla_denoiser_replay_output.Get());
+    if (source.empty() && output.empty()) return;
+    const std::string route = larecomp::settings::mcla_denoiser_replay_route.Get();
+    if (!t.scene_running || !t.ticks || output.empty() || output.filename().empty() ||
+        (route != "owned" && route != "raw") || (source.empty() && route == "raw")) {
+        LARECOMP_APP_ERROR("[denoiser replay] a fixed-step scene, new output directory and a valid route are required");
+        return;
+    }
+    std::ifstream scene(Path(t.layout.scene_copy), std::ios::binary);
+    if (!scene) {
+        LARECOMP_APP_ERROR("[denoiser replay] could not open the take's scene snapshot");
+        return;
+    }
+    const std::string bytes((std::istreambuf_iterator<char>(scene)), std::istreambuf_iterator<char>());
+    auto spec = std::make_shared<dr::ReplaySpec>();
+    spec->source = source;
+    spec->output = output;
+    spec->route = route == "raw" ? dr::Route::kRaw : dr::Route::kOwned;
+    spec->scene.scene_sha256 = larecomp::settings_ui::Sha256(bytes);
+    spec->scene.scene_name = t.scene_name;
+    spec->scene.game_commit = GetExeInfo().commit;
+    spec->scene.first_update = t.first_update;
+    spec->scene.step_ticks = t.ticks;
+    spec->scene.ticks_per_second = uint64_t(std::llround(1.0 / core::kGameTickSeconds));
+    spec->scene.scene_start = t.scene_clock.t0;
+    spec->scene.frame_count = uint32_t(larecomp::settings::mcla_capture_denoiser_frames.Get());
+    spec->scene.directory = Path(larecomp::settings::mcla_capture_denoiser_dir.Get());
+    std::lock_guard lock(g_denoiser_capture_mutex);
+    g_denoiser_replay = std::move(spec);
+    g_denoiser_replay_active.store(true, std::memory_order_release);
+}
+
+void EndDenoiserReplay() {
+    if (!g_denoiser_replay_active.exchange(false, std::memory_order_acq_rel)) return;
+    std::lock_guard lock(g_denoiser_capture_mutex);
+    g_denoiser_replay.reset();
+}
+
+void StartDenoiserInputCapture(const Take& t) {
+    const auto directory = Path(larecomp::settings::mcla_capture_denoiser_dir.Get());
+    if (directory.empty()) return;
+    namespace dc = mcla::gpu::denoiser_capture;
+    const std::string& commit = GetExeInfo().commit;
+    if (!dc::IsLowerHex(commit, 40) || t.scene_fnv.empty() || !t.scene_running ||
+        !t.ticks || directory.filename().empty()) {
+        LARECOMP_APP_ERROR("[denoiser capture] a new directory, executable source identity and fixed-step scene take are required");
+        return;
+    }
+    std::ifstream scene(Path(t.layout.scene_copy), std::ios::binary);
+    if (!scene) {
+        LARECOMP_APP_ERROR("[denoiser capture] could not open the take's scene snapshot");
+        return;
+    }
+    const std::string bytes((std::istreambuf_iterator<char>(scene)), std::istreambuf_iterator<char>());
+    auto spec = std::make_shared<dc::TakeSpec>();
+    spec->directory = directory;
+    spec->scene_sha256 = larecomp::settings_ui::Sha256(bytes);
+    spec->scene_name = t.scene_name;
+    spec->game_commit = commit;
+    spec->gi_setting = larecomp::settings::mcla_gpu_rt_gi.Get();
+    spec->first_update = t.first_update;
+    spec->step_ticks = t.ticks;
+    spec->ticks_per_second = uint64_t(std::llround(1.0 / core::kGameTickSeconds));
+    spec->scene_start = t.scene_clock.t0;
+    spec->frame_count = uint32_t(larecomp::settings::mcla_capture_denoiser_frames.Get());
+    std::lock_guard lock(g_denoiser_capture_mutex);
+    g_denoiser_spec = std::move(spec);
+    g_denoiser_capture.store(true, std::memory_order_release);
+}
+
+void EndDenoiserInputCapture() {
+    if (!g_denoiser_capture.exchange(false, std::memory_order_acq_rel)) return;
+    std::lock_guard lock(g_denoiser_capture_mutex);
+    g_denoiser_spec.reset();
+}
+#endif
 
 // The take's folder: mcla_capture_out exactly, else <mcla_capture_dir>/<name> with the first free name. False: `why` says what is wrong, and no
 // take starts.
@@ -1260,6 +1362,10 @@ void BeginTake(uint64_t u0, double fps) {
     g_take_first.store(u0, std::memory_order_release);
     g_take_ticks.store(t.ticks, std::memory_order_release);
     g_state_log_on.store(g_state_file || g_cars_file, std::memory_order_release);
+#if defined(LARECOMP_HAS_GPU)
+    StartDenoiserInputCapture(t);
+    StartDenoiserReplay(t);
+#endif
     g_take_active.store(true, std::memory_order_release);
     if (t.visual.mask) {
         std::lock_guard lock(g_visual_mutex);
@@ -1295,6 +1401,8 @@ void EndTake(uint64_t u_end) {
     g_take_active.store(false, std::memory_order_release);
     g_state_log_on.store(false, std::memory_order_release);
 #if defined(LARECOMP_HAS_GPU)
+    EndDenoiserInputCapture();
+    EndDenoiserReplay();
     ::mcla::gpu::sync_builds::SetCaptureActive(false);  // the renderer may leave a draw out for a pending pipeline again (gpu/sync_builds.h)
 #endif
     capture_audio::End(o.handed);  // the WAV is finished and the real output has its mixer back before the sink's flush
@@ -1846,6 +1954,34 @@ VisualCaptureOptions CaptureVisualConfig() {
     return g_visual_config;
 }
 
+bool DenoiserInputCaptureActive() {
+#if defined(LARECOMP_HAS_GPU)
+    return g_denoiser_capture.load(std::memory_order_acquire);
+#else
+    return false;
+#endif
+}
+
+std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> DenoiserInputCaptureSpec() {
+#if defined(LARECOMP_HAS_GPU)
+    if (DenoiserInputCaptureActive()) {
+        std::lock_guard lock(g_denoiser_capture_mutex);
+        return g_denoiser_spec;
+    }
+#endif
+    return {};
+}
+
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> DenoiserReplaySpec() {
+#if defined(LARECOMP_HAS_GPU)
+    if (g_denoiser_replay_active.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_denoiser_capture_mutex);
+        return g_denoiser_replay;
+    }
+#endif
+    return {};
+}
+
 bool CaptureVisualDrainRequested() { return g_visual_drain.load(std::memory_order_acquire); }
 void CaptureVisualFail(const char* reason) { if (reason) TakeFail(reason); }
 
@@ -2090,6 +2226,9 @@ void CaptureDirectorRequest(double, const CaptureSpec&) {}
 CaptureStatus CaptureGetStatus() { return CaptureStatus{}; }
 uint32_t CaptureVisualMask() { return 0; }
 VisualCaptureOptions CaptureVisualConfig() { return {}; }
+bool DenoiserInputCaptureActive() { return false; }
+std::shared_ptr<const mcla::gpu::denoiser_capture::TakeSpec> DenoiserInputCaptureSpec() { return {}; }
+std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> DenoiserReplaySpec() { return {}; }
 bool CaptureVisualDrainRequested() { return false; }
 void CaptureVisualFail(const char*) {}
 MemoryGrant CaptureMemoryPlan(uint32_t, uint32_t, uint32_t, uint32_t, bool, uint64_t, uint64_t) { return MemoryGrant{}; }

@@ -69,6 +69,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -139,6 +140,10 @@ class HostPrecache {
   // the list and the pipelines nobody took: the GPU must be idle. Safe to call
   // again, and with nothing listed.
   void Stop();
+  void StopTakingWork() { stop_.store(true, std::memory_order_release); }
+  // Stops taking work, leaving the owners, entries and joinable handles alive
+  // until fast process exit. Caller has stopped device pipeline admission.
+  std::size_t StopForProcessExit();
 
   // One pipeline of a late list.
   struct Item {

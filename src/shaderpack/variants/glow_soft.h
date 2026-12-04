@@ -2,14 +2,10 @@
 // ===========================================================================
 // LARecomp shader pack builder -- variant "glow_soft": the glow sprites' visibility as a share, not a compare
 // ===========================================================================
-// The halo of a street lamp, its star and the other glow sprites of the night are drawn by the game's glow
-// renderer (AddGlow -> flush -> the xstar_glow shaders): about 64 draws a frame with
-// xstar_glow__PSTrailSeedRT (the round glows, and the trail) and one with xstar_glow__PSSeedRT1 (the star).
-// Each decides in its pixel shader, with ONE hard depth compare at the glow's projected centre against the
-// mid-scene depth copy (the shader's DepthMapSampler), whether the sprite draws at all: the scene at that
-// one texel nearer than the glow, and the whole sprite is left out (it writes zeros). A glow whose centre
-// sits on an edge, a palm trunk or a pole, pops fully on and off as the wind or the camera moves it by a
-// fraction of a pixel.
+// The trail and star test one depth texel at the glow's projected centre. The round seed tests the centre
+// and four surrounding points. A crest can move a whole row of the depth copy across these points in a
+// single frame. The centre comparison is especially visible in the round seed because it changes the
+// radius of the sprite before bloom.
 //
 //
 // The variant replaces the one tap by a share. GlowVisibleShare() takes 24 depth taps on a disc of radius
@@ -26,22 +22,15 @@
 // is left out as the game does; only the edge is different: the fade takes about two pixels of the glow's
 // travel (from half of the disc hidden to all of it), in place of a step.
 //
-// Taps use the depth texels at the current render scale without snapping to guest pixels. The disc is sized in guest pixels,
-// so it covers the same part of the picture at render scale S, with S times as many depth texels across.
-// Each tap is a point fetch from the finer depth copy. On average, the visible area estimate is the same at every
-// scale. Moving each tap to the centre of its guest pixel would give back the console's 720p quantisation: the
-// share would only change when an edge crossed a guest pixel centre, then by a whole column of taps (about a
-// fifth of the disc). The finer copy lets the filter follow a sway of 0.3 px in steps of single taps.
-// The measurements did not establish a scale effect (2 dim cases out of 5 at 3x and 0 out of 6 at 1x and 1.5x, p = 0.18).
-// The multi-tap filter replaces the scale-sensitive single depth sample.
-// At 1x, both tap placements select the same depth texel.
+// Each tap interpolates four comparison results in the depth copy's texel grid. The actual comparisons
+// use the original depth values. The disc is still sized in guest pixels and the round seed keeps its five
+// original tap positions, weights and radial profile.
 //
 // Cost: the shader takes the 8 outer taps first (the last 8 of the spiral, round the rim in all directions) and
 // stops when all 8 agree, which is every glow that is not near an edge (the rim all clear, or all hidden); the
 // 16 inner taps only for the sprites that are.
 // All pixels of a sprite share the same taps (the centre is the sprite's, from its vertices), so the branch
-// is coherent. The depth copy's single level is fetched with an explicit level (SampleLevel), as the
-// bloom variant does, so no gradient operation sits in a branch.
+// is coherent. GatherRed reads the four texels at the depth copy's single level.
 //
 // The two shaders keep their own control flow. The tap line is replaced by the call of the helper and by
 // a "depth" that makes the game's compare come out as the share's answer (-1e20 when any tap passes: the
@@ -58,7 +47,7 @@
 //   PSSeedRT1:     the tap (r0.w = tfetch2D(DepthMapSampler...), r1.xy), the compare of c255.x - TexCoord0.z with the depth
 //                  (strict: the star draws when the limit is greater than the depth), the colour write
 //                  oC0.xyz = saturate(r1.zyx * r2.xyz) times the share
-//   both:          the helper, before `void main(`
+//   PSGlowSeedRT:  the five depth taps and both comparisons become five fractional coverage values.
 //
 // SCREEN EDGES. The depth copy's
 // sampler clamps, so a tap outside the screen reads the edge pixel, which has nothing to do with a lamp that is off the screen: the lamp was tested
@@ -76,14 +65,14 @@
 
 namespace larecomp::shaderpack {
 
-// Hand bumped: the edits, the helper or the checks of this variant (its stamp line
-// variants_glow_soft_version). 2: a tap outside the screen is blended to "visible" (kGlowSoftEdgeFade).
-inline constexpr uint32_t kGlowSoftVariantVersion = 2;
+// Bump when a change to the transform requires existing shader packs to be rebuilt.
+inline constexpr uint32_t kGlowSoftVariantVersion = 3;
 
 // The glow shaders' identities on the retail game (the runtime's own: FNV-1a 64 of the microcode; the
 // names are the translator's HLSL files, group__entry).
 inline constexpr VariantShader kGlowSoftTrail = {"xstar_glow__PSTrailSeedRT", 0xF6A55A0E0E26E0BBull};
 inline constexpr VariantShader kGlowSoftStar = {"xstar_glow__PSSeedRT1", 0x92CAA8C0D85D8EC2ull};
+inline constexpr VariantShader kGlowSoftRound = {"xstar_glow__PSGlowSeedRT", 0xB2BE9BE7339A92A7ull};
 
 // The numbers the helper is made of (the unit test reads them back from the transformed text).
 inline constexpr int kGlowSoftTaps = 24;           // taps of the disc
@@ -95,7 +84,7 @@ inline constexpr double kGlowSoftEdgeFade = 16.0;  // guest pixels: a tap this f
 
 VariantDef MakeGlowSoftVariant();
 
-// The text transform alone (pure; public for tests). `shader` is kGlowSoftTrail or kGlowSoftStar (by name).
+// The text transform alone (pure and available to tests). The shader is selected by name.
 VariantTransformResult TransformGlowSoftHlsl(const VariantShader& shader, std::string_view hlsl);
 
 }  // namespace larecomp::shaderpack

@@ -41,6 +41,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+
+namespace mcla::gpu::vol_lamps {
+struct GameLamp;
+}
 
 namespace mcla::gpu::volumetrics {
 
@@ -235,6 +240,8 @@ struct VolCamera {
   float tan_y = 1.0f;
 };
 
+struct PickResult;
+
 // What a producer is told about the frame it fills (VolInputSource::Fill).
 struct VolFrameContext {
   uint64_t frame = 0;            // the guest frame number
@@ -247,6 +254,8 @@ struct VolFrameContext {
   bool garage = false;         // the lamp list must come from the same world
   bool upscaler = false;         // a temporal upscaler works on this frame
   float elapsed_s = 0.0f;        // seconds since the producer's last Fill (for a wind's integral); 0 on the first call
+  // Optional debug observer of the exact list and output of either lamp picker.
+  void (*record_lamps)(const VolFrameContext&, std::span<const vol_lamps::GameLamp>, const PickResult&) = nullptr;
 };
 
 // The producers' plug: VOL-INPUTS implements it (volumetrics_inputs.h) and the core calls Fill once a frame at the first point, after it

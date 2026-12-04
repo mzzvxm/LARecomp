@@ -311,6 +311,7 @@ EventKind KindOfTrack(Track track) {
         case Track::kPeds:
         case Track::kParked:
         case Track::kPolice:
+        case Track::kRacers:
         case Track::kTimeScale:
         case Track::kPreset:
         case Track::kPresetLabel: return EventKind::kWorld;
@@ -320,7 +321,8 @@ EventKind KindOfTrack(Track track) {
         case Track::kHud: return EventKind::kHud;
         case Track::kSplit: return EventKind::kSplit;
         case Track::kCapture: return EventKind::kCapture;
-        case Track::kStart: return EventKind::kOther;
+        case Track::kStart:
+        case Track::kCount: return EventKind::kOther;
     }
     return EventKind::kOther;
 }
