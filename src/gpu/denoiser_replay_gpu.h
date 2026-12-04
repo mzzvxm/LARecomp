@@ -2,6 +2,7 @@
 
 #include "denoiser_history.h"
 #include "denoiser_replay.h"
+#include "denoiser_router.h"
 #include "frame.h"
 
 #include <deque>
@@ -23,7 +24,8 @@ struct LiveFrame {
 
 class Session {
  public:
-  Session(Device& device, FrameRing& frames, std::shared_ptr<const ReplaySpec> spec, std::string_view api);
+  Session(Device& device, FrameRing& frames, std::shared_ptr<const ReplaySpec> spec, std::string_view api,
+          std::optional<denoiser::Route> previous_route);
   ~Session();
 
   const std::shared_ptr<const ReplaySpec>& spec() const { return spec_; }
@@ -38,7 +40,8 @@ class Session {
   bool needs_new_history() const { return replace_history_; }
   bool Upload(plume::RenderCommandList& list, const std::array<HostImage*, 4>& images);
   void Filtered(plume::RenderCommandList& list, const HostImage& result,
-                const std::array<HostImage*, 4>& inputs, Route route, bool filter_recorded, bool history_read);
+                const std::array<HostImage*, 4>& inputs, Route route, bool filter_recorded, bool history_read,
+                const denoiser::Plan& plan, const denoiser::Outcome& outcome);
   void ResolveBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
                     plume::RenderTextureLayout layout, uint32_t width, uint32_t height, uint32_t samples);
   void ResolveEnd(plume::RenderCommandList& list);
@@ -61,6 +64,8 @@ class Session {
     std::string reason, rejection;
     std::optional<uint64_t> previous_dispatch;
     bool filtered = false, resolved = false, raw = false, filter_recorded = false, history_read = false;
+    denoiser::Plan route_plan;
+    denoiser::Outcome route_outcome;
   };
   bool Readback(plume::RenderCommandList& list, std::string_view name, plume::RenderTexture& texture,
                 plume::RenderFormat format, plume::RenderTextureLayout layout, denoiser_capture::Rect rect);
@@ -81,6 +86,7 @@ class Session {
   std::string api_, take_id_, seed_id_;
   Recorded recording_;
   std::deque<Recorded> pending_;
+  std::optional<denoiser::Route> last_route_;
   plume::RenderTexture* resolve_texture_ = nullptr;
   plume::RenderFormat resolve_format_ = plume::RenderFormat::UNKNOWN;
   plume::RenderTextureLayout resolve_layout_ = plume::RenderTextureLayout::UNKNOWN;

@@ -53,6 +53,8 @@
 
 #include <plume_render_interface.h>
 
+#include "denoiser_router.h"
+#include "frame.h"
 #include "gi_apply_rules.h"
 #include "gi_field.h"
 #include "gi_frame.h"
@@ -134,9 +136,8 @@ class GiPixel {
   };
   RawOutput raw_output() const;
 
-  // After FrameRing::Submit executed the slot's list: the slot's timestamps are in.
-  // A guest present: the interval line and the idle count.
-  void OnPresent();
+  // Report the submitted route using the frame's actual RR result and update the interval counters.
+  void OnPresent(bool used_rr);
   void CapturePresent(uint64_t capture_tag, Device& device, FrameRing& frames);
 
   uint64_t HeldBytes() const;
@@ -145,6 +146,8 @@ class GiPixel {
  private:
   void RecordTrace(plume::RenderCommandList* list);
   void RestoreLiveRoute();
+  void SelectRoute(bool replay_raw);
+  void FinishRoute();
   void RecordCapture(plume::RenderCommandList& list);
   const HostImage* RecordRegen(plume::RenderCommandList* list);
   enum Variant : uint32_t { kVPlain = 0, kVMs = 1, kVariantCount = 2 };
@@ -179,6 +182,17 @@ class GiPixel {
   RtWorldFrame* world_ = nullptr;
 
   bool ready_ = false;
+  denoiser::Plan route_plan_;
+  denoiser::Outcome route_outcome_;
+  struct RouteWork {
+    uint64_t frame;
+    denoiser::Plan plan;
+    denoiser::Outcome outcome;
+    FrameWork work;
+    bool present_seen = false;
+  };
+  std::optional<RouteWork> route_work_;
+  std::optional<denoiser::Result> last_route_;
   std::array<bool, kVariantCount> pipeline_failed_ = {};
   std::array<bool, kVariantCount> listed_ = {};
   plume::RenderDescriptorSetBuilder pass_set_builder_;

@@ -652,7 +652,8 @@ void CheckBounce(const std::string& dir) {
         "the guide uses the trace footprint and unjittered UV/depth motion");
   Check(FormatOfUav(shader, "g_diffuse") == "rgba16f" && Has(shader, "g_diffuse : register(u4, space5)") &&
             Has(Read(dir, "CMakeLists.txt"), "larecomp_gpu_host_shader(ray_regen_bounce_cs cs_6_0)"), "GI binds the diffuse guide at the shared albedo slot and registers the shader");
-  Check(Has(gi, "if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled)") && Has(apply, "regen_jitter && view_ == 0 && own_pose && gb.Has(gbuffer::kPlaneMaterial)") &&
+  Check(Has(gi, "if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled &&") &&
+            Has(gi, "route_plan_.vendor_attempt == denoiser::Route::kRayRegeneration)") && Has(apply, "regen_jitter && view_ == 0 && own_pose && gb.Has(gbuffer::kPlaneMaterial)") &&
             Has(gi, "RecordBounce(list, push, signal_, depth_[parity_], hit_)"),
         "AMD GI requires a plain play frame with material and camera guides and consumes the current trace");
   Check(Has(gi, "frame.diffuse_albedo = regen_pass_.Tagged(rgd::Image::kAlbedo);") &&
@@ -739,7 +740,8 @@ void CheckWiring(const std::string& dir) {
   // the settings (the three generated files)
   Check(Has(manifest, "\"mcla_gpu_ray_regen_ssr\": {") && Has(header, "i32, mcla_gpu_ray_regen_ssr, 1, \"Debug (A/B, AMD FSR Ray Regeneration") && Has(header, "inline auto& mcla_gpu_ray_regen_ssr = g_gpu.mcla_gpu_ray_regen_ssr;") && Has(meta, "{\"mcla_gpu_ray_regen_ssr\", \"MCLA/GPU\"},"),
         "the A/B setting mcla_gpu_ray_regen_ssr is in the settings header, its alias, the manifest and the meta list");
-  Check(Has(header, "AMD FSR Ray Regeneration (Radeon RX 9000 series cards, Direct3D 12)") && Has(header, "AMD FSR RAY REGENERATION row (a Radeon RX 9000 series card on Windows 11)"), "the settings' own descriptions name AMD FSR Ray Regeneration and the menu row");
+  Check(Has(header, "AMD FSR Ray Regeneration defaults on when the card and installed files support it on Direct3D 12") &&
+            Has(header, "AMD FSR RAY REGENERATION row (a Radeon RX 9000 series card on Windows 11)"), "the vendor preference describes the AMD row and its Direct3D 12 availability");
   Check(Has(Read(dir, "CMakeLists.txt"), "ray_regen_plan.cpp"), "the planner is in the library");
 }
 

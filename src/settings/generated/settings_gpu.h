@@ -729,13 +729,18 @@ class GPUSettings final : public rex::SettingOwner {
     "A switch is live and the frames in between are the upscaler's own; only DLSS Ray Reconstruction's plugin is loaded when the game starts, so turning it on in a game that started with it off asks for a restart. "
     "Live.");
 
-  REX_SETTING(std::string, mcla_gpu_denoiser, "row", "Debug (A/B): overrides the pause menu's DLSS RAY RECONSTRUCTION / AMD FSR RAY REGENERATION row (mcla_gpu_vendor_denoiser): who cleans the grain out of the noisy effects (the reflections on surfaces, the ray traced reflections, the ray traced bounce light): NVIDIA's DLSS Ray Reconstruction (RTX cards), AMD FSR Ray Regeneration (Radeon RX 9000 series cards, Direct3D 12), or our own denoisers. "
-    "row (the default): the row decides (ON is the vendor's denoiser, OFF is ours). Use launch arguments, the environment, or a live debug setting. File values are migrated to the player toggle. "
-    "auto: the vendor's denoiser where an effect that is on looks better with it and this PC can run it (nothing is trusted to auto yet, so auto is our own denoisers today). "
-    "rr (DLSS RR / FSR RAY REGEN in the old menu): the vendor's denoiser wherever it can run and an effect that it can clean is on. ours: our own denoisers only; Streamline is then started without the Ray Reconstruction plugin, "
-    "so leaving ours needs a restart. DLSS Ray Reconstruction does the upscaling too, in place of DLSS Super Resolution, for the frames it takes (not the pause menu's world, the garage, the map or a cutscene); its context is made in the background "
-    "beside Super Resolution's, so a switch of this setting is live and the frames in between are Super Resolution's. AMD FSR Ray Regeneration cleans the reflections on surfaces before the upscaler runs, whatever the upscaler is, "
-    "and needs no restart (AMD's runtime is opened when the setting asks for it). Live; only the plugin is chosen when Streamline starts (the debug setting mcla_gpu_dlss_rr overrides it).", rex::kDebugOnly, rex::Allowed("row", "auto", "rr", "ours"));
+  REX_SETTING(std::string, mcla_gpu_denoiser, "row", "Debug denoiser comparison. row follows the vendor preference, auto uses the vendor auto policy, rr prefers the vendor where eligible, ours uses the built-in filters, and nrd asks for NRD with a built-in fallback. "
+    "Use a bare value for every effect or effect:value for one effect. A bare nrd switches the vendor plan off. A scoped choice uses the vendor support available in the frame. "
+    "Live. A value in the settings file is not an override. Legacy saved values migrate to the player toggle.", rex::kDebugOnly,
+    rex::Allowed("row", "auto", "rr", "ours", "nrd",
+      "bounce:auto", "bounce:rr", "bounce:ours", "bounce:nrd",
+      "city-reflections:auto", "city-reflections:rr", "city-reflections:ours", "city-reflections:nrd",
+      "world-ao:auto", "world-ao:rr", "world-ao:ours", "world-ao:nrd",
+      "city-sun:auto", "city-sun:rr", "city-sun:ours", "city-sun:nrd",
+      "local-shadows:auto", "local-shadows:rr", "local-shadows:ours", "local-shadows:nrd",
+      "car-reflections:auto", "car-reflections:rr", "car-reflections:ours", "car-reflections:nrd",
+      "car-ao:auto", "car-ao:rr", "car-ao:ours", "car-ao:nrd",
+      "car-sun:auto", "car-sun:rr", "car-sun:ours", "car-sun:nrd"));
 
   REX_SETTING(std::string, mcla_gpu_dlss_rr, "auto", "Debug (A/B): overrides the DLSS RAY RECONSTRUCTION row (mcla_gpu_vendor_denoiser, and the debug chooser mcla_gpu_denoiser) for NVIDIA DLSS Ray Reconstruction (RR), a denoiser and upscaler in one that replaces DLSS "
     "Super Resolution where our effects leave noise it can clean (perf/DLSS-RR.md). auto (the default): the row decides. off: nothing of it exists whatever the row says: the plugin is not asked for and nothing changes. probe: Streamline is started with the RR plugin (an RTX "
