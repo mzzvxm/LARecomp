@@ -4601,6 +4601,24 @@ size_t BuildVehicleMods(const std::vector<VehicleMod>& vehicles, const Rpf3Reade
     return built;
 }
 
+// Makes a wheel's physical blocks big enough for the mesh's largest buffer,
+// which has to sit inside one (see MeshOffset::block_align), with every buffer
+// the donor shipped left inside the first.
+bool GrowRimBlocks(Rsc5Resource& resource, const Mesh& mesh, std::string& error) {
+    constexpr size_t kRimStride = 28;
+    constexpr size_t kDrawIndices = 65535;  // one submesh; the rest goes to the next
+    constexpr uint32_t kMaxShift = 8;       // 1 MB blocks, as a car body's
+    const size_t biggest = std::max(mesh.vertices.size() * kRimStride,
+                                    std::min(mesh.indices.size(), kDrawIndices) * 2);
+    uint32_t shift = (resource.flag >> 26) & 0xFu;
+    while (shift < kMaxShift && (size_t(4096) << shift) < biggest + 8192) ++shift;
+    if ((size_t(4096) << shift) < biggest || mesh.vertices.size() > 0xFFFFu) {
+        error = std::to_string(mesh.vertices.size()) + " vertices do not fit one block";
+        return false;
+    }
+    return SetPhysicalPageShift(resource, shift, error) && RoundPhysicalToBlock(resource, error);
+}
+
 // Builds every wheel replacement into `writer`, and reports how many were built.
 //
 // A wheel is a simpler asset than a character: one LOD, no variants, no skin.
@@ -4662,6 +4680,8 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
             key.Add(std::string_view(mod.donor));
             key.Add(static_cast<uint64_t>(std::filesystem::exists(
                 mod.obj.parent_path() / (mod.asset + ".overlay"), ec)));
+            key.Add(static_cast<uint64_t>(std::filesystem::exists(
+                mod.obj.parent_path() / (mod.asset + ".grow"), ec)));
             if (!kind.rim) {
                 std::ifstream stretch_in(mod.obj.parent_path() / (mod.asset + ".stretch"));
                 key.Add(std::string(std::istreambuf_iterator<char>(stretch_in), {}));
@@ -4872,6 +4892,25 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         // The first pass takes the mesh by value, so this one is still whole.
         const Mesh overlay_mesh = overlay ? mesh : Mesh{};
 
+        // <asset>.grow beside the model: a wheel with more geometry than its
+        // donor holds gets a larger physical segment instead of being refused
+        // or decimated. See GrowRimBlocks.
+        const bool grow = kind.rim && !overlay && !passthrough &&
+                          std::filesystem::exists(mod.obj.parent_path() / (mod.asset + ".grow"));
+        if (grow) {
+            std::string grow_error;
+            if (!GrowRimBlocks(resource, mesh, grow_error)) {
+                LARECOMP_APP_ERROR("[mods] {}/{}/{}: cannot grow: {}", mod.mod_name, kind.folder,
+                                   mod.asset, grow_error);
+                continue;
+            }
+            offset.grow_buffers = true;
+            offset.grow_probe = 0;
+            offset.decimate = false;
+            offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
+            offset.block_align = PhysicalBlockSize(resource);
+        }
+
         RewriteStats stats;
         // Bone 0 explicitly: a wheel's skeleton is one bone, so there is nothing
         // to retarget onto, and asking for the automatic path would put a skinned
@@ -4910,6 +4949,12 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         if (!passthrough && !PadResourceTail(resource, kResourceTailSlack, rim_pad_error)) {
             LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
             step.Spoil();
+        }
+        // A segment ending in halved blocks would leave the last buffers
+        // straddling two of them.
+        if (grow && !RoundPhysicalToBlock(resource, rim_pad_error)) {
+            LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
+            continue;
         }
 
         std::vector<uint8_t> file;
