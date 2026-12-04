@@ -643,6 +643,9 @@ struct MeshOffset {
 // where its own centre is, and the part is moved onto it.
 bool ReadDrawableBounds(const Rsc5Resource& resource, float min_out[3], float max_out[3]);
 
+bool StretchTireInPlace(Rsc5Resource& resource, float tread_scale, uint32_t& moved,
+                        std::string& error);
+
 // Sets the rest pose of every bone of the drawable's skeleton whose name is
 // `prefix` followed by digits (extPrimary0, extPrimary1...): translation at +32
 // and Euler rotation at +48 of the bone record, relative to its parent. The
