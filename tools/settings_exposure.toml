@@ -68,6 +68,10 @@ names = ["wheel_ffb_panic", "wheel_ffb_rearm"]
 why = "legacy migration: ReadOldSetting writes it back at start and only SaveCvarsToConfig removes the old larecomp.toml line; tagging it would keep an old false line and re-apply it every start"
 names = ["adaptive_triggers"]
 
+[[exception]]
+why = "The XeSS quality preference can be saved before the renderer supports XeSS."
+names = ["mcla_gpu_xess_mode"]
+
 # Cvars written by the launcher (SettingsSchema.cs) that have no pause-menu row. They are not tagged.
 # The launcher lives in another repository, so the list is kept here; the catalog check (check_settings_catalog.py) keeps the launcher in step.
 [[launcher_row]]
