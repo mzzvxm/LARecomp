@@ -8106,7 +8106,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Patches",
-  "help": "\"Leave the final GPU objects for the OS to reclaim at process exit. Requires mcla_fast_exit. \"\n    \"GPU validation, debug builds and device loss use full teardown. Read at quit.\"",
+  "help": "\"Leave the final GPU objects for the OS to reclaim at process exit. Requires mcla_fast_exit. \"\n              \"GPU validation, the debug layer, debug builds and device loss use full teardown. Read at quit. \"\n              \"Turning this off also disables D3D12 driver background work from the next start.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

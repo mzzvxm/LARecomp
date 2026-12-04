@@ -263,6 +263,14 @@ std::string DescribeVideoMemory(plume::RenderDevice* device);
 void* CreateLossProbe(plume::RenderDevice* device);
 void DestroyLossProbe(plume::RenderDevice* device, void* probe);
 
+// Refuses the driver's background work, which D3D12 runs on a thread of its own (the runtime's task thread, at
+// idle priority: the driver's shader optimisation of the pipelines it was given). The runtime's last release of
+// the device joins that thread, and work the driver has begun cannot be called off from here: the same call made
+// at the release changed nothing, the device took about 8 s to release. So it is made once the device exists,
+// by a run that is going to release the device (shutdown_rules.h ReleasesDeviceAtExit). Returns whether the
+// backend has such work and the call was made; Vulkan has none.
+bool StopBackgroundWork(plume::RenderDevice* device);
+
 // The device-removed reason, or 0 while the device is alive. D3D12: the HRESULT of
 // GetDeviceRemovedReason (a DXGI_ERROR_DEVICE_* code). Vulkan: the VkResult (-4,
 // VK_ERROR_DEVICE_LOST) that the probe's status call returned; any other answer of that call is

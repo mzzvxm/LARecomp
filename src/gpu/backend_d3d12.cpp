@@ -632,6 +632,21 @@ void* CreateLossProbe(plume::RenderDevice*) {
 
 void DestroyLossProbe(plume::RenderDevice*, void*) {}
 
+bool StopBackgroundWork(plume::RenderDevice* device) {
+  auto* dev = static_cast<plume::D3D12Device*>(device);
+  if (!dev || !dev->d3d) {
+    return false;
+  }
+  const HRESULT hr = dev->d3d->SetBackgroundProcessingMode(
+      D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK,
+      D3D12_MEASUREMENTS_ACTION_DISCARD_PREVIOUS, nullptr, nullptr);
+  if (FAILED(hr)) {
+    REXLOG_WARN("[gpu] could not refuse the driver's background work (SetBackgroundProcessingMode HRESULT {:#010x})",
+                static_cast<uint32_t>(hr));
+  }
+  return SUCCEEDED(hr);
+}
+
 int64_t DeviceRemovedReason(plume::RenderDevice* device, void*) {
   auto* dev = static_cast<plume::D3D12Device*>(device);
   if (!dev || !dev->d3d) {

@@ -593,6 +593,10 @@ void* CreateLossProbe(plume::RenderDevice* device) {
   return reinterpret_cast<void*>(fence);
 }
 
+bool StopBackgroundWork(plume::RenderDevice*) {
+  return false;
+}
+
 void DestroyLossProbe(plume::RenderDevice* device, void* probe) {
   auto* dev = static_cast<plume::VulkanDevice*>(device);
   if (dev && probe && dev->vk != VK_NULL_HANDLE) {

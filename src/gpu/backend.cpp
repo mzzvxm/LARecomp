@@ -310,6 +310,10 @@ void DestroyLossProbe(plume::RenderDevice* device, void* probe) {
   MCLA_GPU_ACTIVE(DestroyLossProbe(device, probe));
 }
 
+bool StopBackgroundWork(plume::RenderDevice* device) {
+  return MCLA_GPU_ACTIVE(StopBackgroundWork(device));
+}
+
 int64_t DeviceRemovedReason(plume::RenderDevice* device, void* probe) {
   return MCLA_GPU_ACTIVE(DeviceRemovedReason(device, probe));
 }

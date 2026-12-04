@@ -326,7 +326,7 @@ void CheckDeviceTeardown() {
   const auto healthy = [&] { ++probes; return false; };
   const auto lost = [&] { ++probes; return true; };
 
-  CHECK(!ShouldSkipDeviceTeardown(false, true, false, healthy));  // default
+  CHECK(!ShouldSkipDeviceTeardown(false, true, false, healthy));  // skipping disabled
   CHECK(!ShouldSkipDeviceTeardown(true, false, false, healthy));  // CRT exit or startup cleanup
   CHECK(!ShouldSkipDeviceTeardown(true, true, true, healthy));  // validation and debug runs
   CHECK(probes == 0);  // those paths leave the loss check to the orderly teardown
@@ -335,6 +335,16 @@ void CheckDeviceTeardown() {
   CHECK(probes == 1);
   CHECK(ShouldSkipDeviceTeardown(true, true, false, healthy));
   CHECK(probes == 2);
+
+  using mcla::gpu::ReleasesDeviceAtExit;
+  for (bool skip_enabled : {false, true}) {
+    for (bool fast_exit : {false, true}) {
+      for (bool diagnostics : {false, true}) {
+        CHECK(ReleasesDeviceAtExit(skip_enabled, fast_exit, diagnostics) ==
+              !ShouldSkipDeviceTeardown(skip_enabled, fast_exit, diagnostics, healthy));
+      }
+    }
+  }
 }
 
 void CheckPipelineBuildGate() {

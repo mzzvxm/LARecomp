@@ -98,6 +98,7 @@ void ActivateAliasedTarget(plume::RenderCommandList* list, plume::RenderTexture*
 bool SupportsPackedColourTarget(plume::RenderDevice* device);
 void* CreateLossProbe(plume::RenderDevice* device);
 void DestroyLossProbe(plume::RenderDevice* device, void* probe);
+bool StopBackgroundWork(plume::RenderDevice* device);
 int64_t DeviceRemovedReason(plume::RenderDevice* device, void* probe);
 std::vector<std::string> DescribeDeviceFault(plume::RenderDevice* device);
 std::string DescribeLossReporting(plume::RenderDevice* device, void* probe, bool diagnostics);
@@ -161,6 +162,7 @@ void ActivateAliasedTarget(plume::RenderCommandList* list, plume::RenderTexture*
 bool SupportsPackedColourTarget(plume::RenderDevice* device);
 void* CreateLossProbe(plume::RenderDevice* device);
 void DestroyLossProbe(plume::RenderDevice* device, void* probe);
+bool StopBackgroundWork(plume::RenderDevice* device);
 int64_t DeviceRemovedReason(plume::RenderDevice* device, void* probe);
 std::vector<std::string> DescribeDeviceFault(plume::RenderDevice* device);
 std::string DescribeLossReporting(plume::RenderDevice* device, void* probe, bool diagnostics);
