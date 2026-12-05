@@ -492,8 +492,21 @@ inline constexpr bool AutoWanted(Class c) { return c != Class::kLow; }
 // the view's life
 // ---------------------------------------------------------------------------
 
-inline constexpr int64_t kIdleDropMs = 3000;   // the images go after about 3 s without a phase asking for them
-inline constexpr uint32_t kMaxHeldMs = 100;  // a stamp is drawn from a picture up to this many frames old (the guest's every-Nth-frame cadence holds it 1 to 3)
+inline constexpr int64_t kIdleDropMs = 3000;   // idle image release during play
+inline constexpr uint32_t kMaxHeldMs = 100;   // wall-clock limit for a held picture during play
+
+// A take's empty mirror phase asks to reuse its picture on that update. Writing the previous
+// frame can take arbitrarily long without advancing the update cadence.
+class PictureAge {
+ public:
+  constexpr PictureAge(uint32_t ms, bool capture_take) : ms_(ms), capture_take_(capture_take) {}
+  constexpr uint32_t Milliseconds() const { return ms_; }
+  constexpr bool Current() const { return capture_take_ || ms_ <= kMaxHeldMs; }
+
+ private:
+  uint32_t ms_;
+  bool capture_take_;
+};
 
 struct Lifetime {
   bool held = false;  // the images exist
@@ -503,12 +516,14 @@ struct Lifetime {
     ever_wanted = true;
     last_wanted_ms = now_ms;
   }
-  bool ShouldDrop(int64_t now_ms) const { return held && (!ever_wanted || now_ms - last_wanted_ms > kIdleDropMs); }
+  bool ShouldDrop(int64_t now_ms, bool capture_take) const {
+    return !capture_take && held && (!ever_wanted || now_ms - last_wanted_ms > kIdleDropMs);
+  }
 };
 
-// Whether a stamp is drawn at the end-of-scene copy of a frame: a picture is whole, it was finished `age_ms` frames ago (0: this frame) and a rectangle is up now.
-inline constexpr bool StampDue(bool whole, uint32_t age_ms, bool rect_valid, bool stamp_wanted) {
-  return whole && rect_valid && stamp_wanted && age_ms <= kMaxHeldMs;
+// Both readers keep the requested picture for the take's scheduled held updates.
+inline constexpr bool StampDue(bool whole, PictureAge age, bool rect_valid, bool stamp_wanted) {
+  return whole && rect_valid && stamp_wanted && age.Current();
 }
 
 // ---------------------------------------------------------------------------
