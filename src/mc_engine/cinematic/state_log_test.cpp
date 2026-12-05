@@ -8,7 +8,7 @@
 //                                                                    one look, through the real formatter and writer, for
 //                                                                    take_diff.py (the chain's unit step compares two of them)
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 -pthread src/mc_engine/cinematic/state_log_test.cpp src/mc_engine/cinematic/state_log_core.cpp -o state_log_test.exe
 
 #include <algorithm>

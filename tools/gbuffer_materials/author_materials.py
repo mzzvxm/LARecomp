@@ -1,4 +1,4 @@
-r"""The authoring script of the G-buffer's per-texture material table (package GB-F2, perf/LIGHT-UNIFY.md 11.2; perf/GBUFFER-SURVEY.md 5.4).
+r"""The authoring script of the G-buffer's per-texture material table.
 
   python -I author_materials.py --census census.tsv --rules material_rules.txt --out mcla_gbuffer_texture_materials.txt
         [--overrides <mods>\gbuffer_texture_materials.txt] [--min-draws N] [--keep-redundant]

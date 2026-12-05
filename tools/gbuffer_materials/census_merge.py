@@ -1,10 +1,10 @@
-r"""The census tool of the G-buffer's per-texture material table (package GB-F2, perf/LIGHT-UNIFY.md 11.2).
+r"""The census tool of the G-buffer's per-texture material table.
 
 A game run with MCLA_GBUFFER_CENSUS=1 logs, every 300 frames, one `texcensus` line per (texture, pixel shader) the G-buffer's draws used (src/gpu/gbuffer_materials.h
 TextureCensus). This tool reads the logs of any number of runs, joins the pixel shaders' identities to their group and class through the shader names file the pack build writes
 (mcla_gbuffer_shader_names.v1.tsv, next to the shader pack), and writes ONE ROW PER TEXTURE: how often the city's draws used it, how much geometry (indices) it covered, with which
 shader family and the word that family gave it. It prints what the census says about the whole: how many textures carry how much of the picture, how many are unnamed, where the
-families' classes stand. That list is what author_materials.py turns into the table, and what the review (a contact sheet of the busiest textures per family, the owner's eye) is made from.
+families' classes stand. author_materials.py uses that list to build the material table.
 
   python -I census_merge.py --logs <run folder or larecomp.log> [more ...] --out census.tsv
         [--shader-names <pack folder>\mcla_gbuffer_shader_names.v1.tsv] [--dump-listing <mods>\textures_dump] [--top 40]
@@ -12,19 +12,14 @@ families' classes stand. That list is what author_materials.py turns into the ta
 The census must be taken with no table loaded (set MCLA_GBUFFER_TEXTURE_MATERIALS=off for the run): the word it logs is the one AFTER a row, and the tool says so when it finds
 draws that a row changed. `indices` is the sum of the draws' index counts: a stand-in for the surface a texture covers (the renderer reads no pixels back), good for ranking.
 
-THE RUN (the main session: one game at a time, the display awake, notifications off). Build the exe of the branch (perf\scripts\build-set-011.ps1 -Name gbf2 -Ref feat/gb-f2 -Sdk p011b); the
-first run builds the variant pack again (the material rules version is 2) and writes mcla_gbuffer_shader_names.v1.tsv beside mcla_shaders_variants.v3.pack. Then, for each route
-(sunset-and-vine, showcase3-broadway, showcase3-fountain, showcase3-wilshire; ports\scripts\routes) and each hour (12 and 22), as in chain-census2.ps1:
+Build the game and record representative routes at the desired times of day.
+Set the environment variables MCLA_GBUFFER_CENSUS=1 and
+MCLA_GBUFFER_TEXTURE_MATERIALS=off. Set mcla_gpu_gbuffer=normals in
+larecomp.toml or pass --mcla_gpu_gbuffer=normals to the game. The shader pack build writes the shader names file
+beside the pack. Each run logs one census window every 300 frames.
+Merge the run folders, inspect the summary, then write the material table:
 
-    $P = '<harness folder>'; $n = 'gbf2-census-day-sunset'     # folder holding scripts, exe, logs and scratch
-    python -I $lr --shared --keep-display --game --max-min 8 --log "$P\logs\$n.log" -- python -I "$P\scripts\opt_run.py" --name $n --exe-dir "$P\exe\gbf2" --adapter 0 `
-        --adapter-name 'NVIDIA GeForce RTX 5080' --backend d3d12 --log-level info --fps-limit 60 --starter "$P\scratch\starter\merged-1.bin" --time-of-day 12 `
-        --drive-route sunset-and-vine.route --roam-s 120 --env MCLA_GBUFFER_CENSUS=1 --env MCLA_GBUFFER_TEXTURE_MATERIALS=off --extra --mcla_gpu_gbuffer=normals
-
-($lr is lockrun.py of the session's tools folder.) The census needs the G-buffer on (mcla_gpu_gbuffer=normals) and no table (=off). Each run logs a census window every 300 frames (24 in 120 s).
-Then merge every run and look at the summary, and write the table:
-
-    python -I tools\gbuffer_materials\census_merge.py --logs (Get-ChildItem $P\run -Directory -Filter 'gbf2-census-*').FullName --out census.tsv `
+    python -I tools\gbuffer_materials\census_merge.py --logs <run folder> [more ...] --out census.tsv `
         --shader-names <pack folder>\mcla_gbuffer_shader_names.v1.tsv --dump-listing <mods>\textures_dump
     python -I tools\gbuffer_materials\author_materials.py --census census.tsv --rules tools\gbuffer_materials\material_rules.txt --out <pack folder>\mcla_gbuffer_texture_materials.txt
 

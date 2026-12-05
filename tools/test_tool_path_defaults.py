@@ -52,6 +52,12 @@ def main():
         for path in (explicit, environment, path_hit, dxc_dir / ('dxc' + suffix)):
             path.write_bytes(b'')
             path.chmod(0o755)
+        spirv_dir = folder / 'spirv'
+        spirv_dir.mkdir()
+        for program in ('spirv-opt', 'spirv-val', 'spirv-dis'):
+            tool = spirv_dir / (program + suffix)
+            tool.write_bytes(b'')
+            tool.chmod(0o755)
         env = {'PATH': '', 'LARECOMP_CLANG': str(environment), 'LARECOMP_DXC_DIR': str(dxc_dir),
                'LARECOMP_SDK_INSTALL': 'env-sdk', 'LARECOMP_SDK_SOURCE': 'env-source'}
         with patch.dict(os.environ, env, clear=True):
@@ -116,6 +122,81 @@ def main():
                             require(bad_dir in err.getvalue(), 'missing DXC directory must be named')
                     else:
                         raise AssertionError('invalid DXC selection fell back to PATH')
+            rt_args = rt.parse_args(['--base', 'HEAD'])
+            require(all(getattr(rt_args, name) is None for name in ('spirv_opt', 'spirv_val', 'spirv_dis')), 'SPIR-V options must not carry machine-specific defaults')
+            with patch.dict(os.environ, {'LARECOMP_SPIRV_DIR': str(spirv_dir)}):
+                def spirv_which(value):
+                    if value in ('spirv-opt', 'spirv-val', 'spirv-dis'):
+                        return str(path_hit)
+                    return value if Path(value).is_file() else None
+                with patch.object(rt.shutil, 'which', side_effect=spirv_which):
+                    for program in ('spirv-opt', 'spirv-val', 'spirv-dis'):
+                        require(rt.resolve_spirv(str(explicit), program) == str(explicit), program + ': option precedence')
+                        require(rt.resolve_spirv(None, program) == str(spirv_dir / (program + suffix)), program + ': environment beats PATH')
+                        with patch.dict(os.environ, {'LARECOMP_SPIRV_DIR': ''}):
+                            require(rt.resolve_spirv(None, program) == str(path_hit), program + ': PATH fallback')
+                        require(rt.resolve_spirv(str(folder / 'missing.exe'), program) is None, program + ': missing option')
+                for program in ('spirv-opt', 'spirv-val', 'spirv-dis'):
+                    result = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'tools/check_rt_hit_identity.py'),
+                                             '--base', 'HEAD', '--' + program, str(folder / 'missing.exe')],
+                                            capture_output=True, text=True)
+                    require(result.returncode == 2 and '--' + program in result.stdout, program + ': missing error')
+            path_dir, option_dir = folder / 'path-tools', folder / 'option-tools'
+            path_dir.mkdir()
+            option_dir.mkdir()
+            for directory in (path_dir, option_dir):
+                for program in ('dxc', 'spirv-opt', 'spirv-val', 'spirv-dis'):
+                    tool = directory / (program + suffix)
+                    tool.write_bytes(b'')
+                    tool.chmod(0o755)
+            base_dir, new_dir = folder / 'shader-base', folder / 'shader-source' / 'gpu' / 'hlsl'
+            base_dir.mkdir()
+            new_dir.mkdir(parents=True)
+            for directory in (base_dir, new_dir):
+                (directory / 'sample.hlsl').write_text('synthetic shader', encoding='utf-8')
+
+            def tool_which(value):
+                if value in ('dxc', 'spirv-opt', 'spirv-val', 'spirv-dis'):
+                    return str(path_dir / (value + suffix))
+                return value if value and Path(value).is_file() else None
+
+            for mode in ('option', 'environment', 'path'):
+                calls = []
+                def fake_shader_run(argv, _label):
+                    calls.append(argv[0])
+                    if '-Fc' in argv:
+                        Path(argv[argv.index('-Fc') + 1]).write_text('same', encoding='utf-8')
+                    return True
+                def fake_disassemble(program, _path):
+                    calls.append(program)
+                    return ['same']
+                selected_dir = option_dir if mode == 'option' else spirv_dir if mode == 'environment' else path_dir
+                options = []
+                if mode == 'option':
+                    for program in ('dxc', 'spirv-opt', 'spirv-val', 'spirv-dis'):
+                        options += ['--' + program, str(option_dir / (program + suffix))]
+                environment_vars = {'LARECOMP_DXC_DIR': str(dxc_dir) if mode == 'environment' else '',
+                                    'LARECOMP_SPIRV_DIR': str(spirv_dir) if mode == 'environment' else ''}
+                arguments = ['rt', '--base', 'HEAD', '--src', str(folder / 'shader-source'), '--keep', str(folder / ('work-' + mode)), *options]
+                with patch.dict(os.environ, environment_vars), patch.object(rt.shutil, 'which', side_effect=tool_which), \
+                     patch.object(sys, 'argv', arguments), patch.object(rt, 'ENTRIES', [('sample', 'sample.hlsl', ())]), \
+                     patch.object(rt, 'run', side_effect=fake_shader_run), patch.object(rt, 'export_base', return_value=str(base_dir)), \
+                     patch.object(rt, 'disassemble', side_effect=fake_disassemble), contextlib.redirect_stdout(io.StringIO()):
+                    require(rt.main() == 0, mode + ': shader wiring run')
+                expected = {str(selected_dir / (program + suffix)) for program in ('spirv-opt', 'spirv-val', 'spirv-dis')}
+                expected.add(str((dxc_dir if mode == 'environment' else selected_dir) / ('dxc' + suffix)))
+                require(set(calls) == expected and len(calls) == 10, mode + ': main must run every selected program')
+            missing_spirv = folder / 'empty-spirv'
+            missing_spirv.mkdir()
+            for options, directory in (([], missing_spirv), (['--spirv-opt', str(folder / 'missing-opt')], spirv_dir),
+                                       (['--spirv-opt', ''], spirv_dir)):
+                with patch.dict(os.environ, {'LARECOMP_SPIRV_DIR': str(directory)}), \
+                     patch.object(rt.shutil, 'which', side_effect=tool_which), \
+                     patch.object(sys, 'argv', ['rt', '--base', 'HEAD', *options]), contextlib.redirect_stdout(io.StringIO()) as out:
+                    require(rt.main() == 2 and '--spirv-opt' in out.getvalue(), 'invalid SPIR-V selection must fail')
+                    if not options:
+                        require(str(directory) in out.getvalue(), 'missing SPIR-V directory must be named')
+            print('PASS SPIR-V main wiring and invalid option or environment folder')
             readers = [load(name) for name in READERS]
             paths = (dump.DEFAULT_OUT, driver.DUMP_DIR, driver.parse_args([]).out, *(reader.DEFAULT for reader in readers))
             require(all(under_temp(path) for path in paths), 'default output and dump paths must be under the system temp folder')
@@ -203,8 +284,6 @@ def main():
                 require(machine_path(sample), 'machine-specific path scan missed an absolute path')
             for name in (*PROGRAMS, *READERS, *EXAMPLES):
                 source = (ROOT / name).read_text(encoding='utf-8')
-                if name == 'tools/check_rt_hit_identity.py':
-                    source = re.sub(r'^DEFAULT_SPIRV_BIN = .*$', '', source, flags=re.M)
                 if name == 'tools/pipelines/run_misses.py':
                     source = source.replace(r'C:\\x\\assets\\mcla_pipelines.bin', '<synthetic path>')
                 require(not machine_path(source), name + ': machine-specific path')
