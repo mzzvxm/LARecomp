@@ -11,18 +11,20 @@ Runs, in order, and prints one line each (exit 1 when any fails; every step runs
   6. the drift report (tools/lfg_drift.py: every setting the menu tables name is in the dump);
   7. the fleet: fleet_test makes the machine.json files with the game's own writer and rules, the contract validator accepts them, and they are the files in documentation/contract/examples/fleet;
   8. the cross-check vectors: ui_xcheck_vectors_test runs every expression of the dump through the game's evaluator over the fleet and writes <out>\xcheck-vectors.json for the launcher's tests.
-The programs are built with clang from the labuild tools into <out> (default C:\mcv\larecomp\perf\lfg-xcheck\bin). --skip-build reuses them.
+The programs are built with clang into <out> (default: a folder under the system temp folder). --skip-build reuses them.
 """
 import argparse
 import os
+import shutil
+import tempfile
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-CLANG = r"C:\mcv\larecomp\labuild\tools\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin\clang++.exe"
-TOML = r"C:\mcv\larecomp\native\tree-t11\thirdparty\tomlplusplus\include"
-DUMP_DIR = r"C:\mcv\larecomp\perf\lfg-xcheck\dump"
+
+TOML = os.path.join(ROOT, "thirdparty", "tomlplusplus", "include")
+DUMP_DIR = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump")
 ONLINE = ["src/mc_engine/online/server_browser/browser_query.cpp", "src/mc_engine/online/relay_info.cpp", "src/mc_engine/online/rate_my_ride/rmr_net.cpp",
           "src/mc_engine/online/rate_my_ride/rmr_protocol.cpp"]
 
@@ -48,18 +50,27 @@ def last_line(text):
 def compile_run(name, sources, out, args, extra=(), run_args=()):
     exe = os.path.join(out, name + ".exe")
     if not args.skip_build:
-        cmd = [CLANG, "-fuse-ld=lld", "-std=c++23", "-Isrc", "-isystem", TOML, *sources, *extra, "-o", exe]
+        cmd = [args.clang, "-fuse-ld=lld", "-std=c++23", "-Isrc", "-isystem", TOML, *sources, *extra, "-o", exe]
         code, text = run(cmd)
         if code:
             return code, "does not build: " + last_line(text)
     return run([exe, *run_args])
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=r"C:\mcv\larecomp\perf\lfg-xcheck\bin")
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "larecomp-lfg-xcheck", "bin"))
+    ap.add_argument("--clang", help="clang++ executable (or LARECOMP_CLANG, then PATH)")
     ap.add_argument("--skip-build", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    args.clang = args.clang or os.environ.get("LARECOMP_CLANG") or shutil.which("clang++")
+    if not args.skip_build and (not args.clang or not shutil.which(args.clang)):
+        ap.error("clang++ not found; specify --clang or LARECOMP_CLANG")
+    return args
+
+
+def main():
+    args = parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
     py = [sys.executable, "-I"]
@@ -77,7 +88,7 @@ def main():
                              run_args=[os.path.join(out, "export_test.json")])
     step("the exporter's test", code == 0 and "0 failed" in text, last_line(text))
 
-    code, text = run(py + [os.path.join("tools", "check_settings_dump.py"), "--out", DUMP_DIR] + (["--no-build"] if args.skip_build else []))
+    code, text = run(py + [os.path.join("tools", "check_settings_dump.py"), "--out", DUMP_DIR] + (["--clang", args.clang] if args.clang else []) + (["--no-build"] if args.skip_build else []))
     step("the real dump: made twice with the same bytes, the contract validator and the width and vocabulary lints clean, every row of the tables in it", code == 0, last_line(text))
     for l in text.splitlines():
         if l.startswith("FAIL"):
