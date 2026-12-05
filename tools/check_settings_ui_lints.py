@@ -14,9 +14,9 @@ import copy
 import importlib.util
 import json
 import os
-import tempfile
 import re
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)

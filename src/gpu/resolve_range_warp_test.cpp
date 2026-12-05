@@ -18,7 +18,7 @@
 // (dxc.exe with dxil.dll beside it): without either it says SKIPPED and exits 0 (a build machine with neither is not a failure of the
 // resolve).
 //
-//   <test exe> [<src/gpu dir>] [<dir of dxc.exe>]       defaults: the folder of this file, $LARECOMP_DXC_DIR, the repo's download
+//   <test exe> [<src/gpu dir>] [<dir of dxc.exe>]       defaults: the folder of this file, then $LARECOMP_DXC_DIR; without a DXC folder it skips
 //
 // by hand: unit-test.ps1 -Test <this file>  (clang++ -std=c++23; the pragmas below link d3d12 and dxgi)
 
@@ -454,8 +454,12 @@ int main(int argc, char** argv) {
   } else if (const auto env = larecomp::os::ReadEnvironment("LARECOMP_DXC_DIR")) {
     dxc_dir = *env;
   }
+  if (dxc_dir.empty()) {
+    std::printf("SKIPPED: no dxc folder (argument 2 or LARECOMP_DXC_DIR)\n");
+    return 0;
+  }
   const fs::path dxc = dxc_dir / "dxc.exe";
-  if (dxc_dir.empty() || !fs::exists(dxc) || !fs::exists(src_dir / "hlsl" / "resolve_ps.hlsl")) {
+  if (!fs::exists(dxc) || !fs::exists(src_dir / "hlsl" / "resolve_ps.hlsl")) {
     std::printf("SKIPPED: no dxc.exe at %s or no hlsl folder under %s\n", dxc.string().c_str(), src_dir.string().c_str());
     return 0;
   }
