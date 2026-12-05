@@ -4,7 +4,7 @@ r"""race_line_extract.py: copy the recompiled Race Line functions that race_line
 
 The unit test of the native Race Line passes (src/mc_engine/hooks/race_line_native.h) proves them against the game's own recompiled functions. Those are the game's code
 translated by the SDK, so they never go into a commit: this script copies them from a generated folder on the dev PC (for example
-C:\mcv\larecomp\mingw011\src\generated, a rexglue 0.11 codegen run of the project) into <out dir>\rl_originals.inc, which the test compiles in with -DRL_WITH_ORIGINALS -I <out dir>.
+<folder>, a rexglue 0.11 codegen run of the project) into <out dir>\rl_originals.inc, which the test compiles in with -DRL_WITH_ORIGINALS -I <out dir>.
 Without that define the test still runs, against its reference checks only.
 
 rl_originals.inc holds the whole "UpdateRaceLine" job: rex_sub_82171078 and everything it calls (34 functions: the optimizer loop 82171078 / 82170B98 / 82170F38, the path chain

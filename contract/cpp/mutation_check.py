@@ -17,7 +17,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONTRACT = os.path.dirname(HERE)
-DEFAULT_CLANG = r'C:\mcv\larecomp\labuild\tools\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin\clang++.exe'
+
 
 # (name, old text, new text). Each old text occurs exactly once in ui_expr_ref.h.
 MUTANTS = [
@@ -103,16 +103,21 @@ def run_test(exe, timeout=60):
     return r.returncode, (r.stdout or '').strip().splitlines()[-1:] and (r.stdout or '').strip().splitlines()[-1] or ''
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('--clang', default=DEFAULT_CLANG)
+    ap.add_argument('--clang', help='clang++ executable (or LARECOMP_CLANG, then PATH)')
     ap.add_argument('--keep', action='store_true')
     ap.add_argument('--only', default='')
     ap.add_argument('--jobs', type=int, default=6)
-    args = ap.parse_args()
-    if not os.path.exists(args.clang):
-        print('clang++ not found:', args.clang)
-        return 2
+    args = ap.parse_args(argv)
+    args.clang = args.clang or os.environ.get("LARECOMP_CLANG") or shutil.which("clang++")
+    if not args.clang or not shutil.which(args.clang):
+        ap.error("clang++ not found; specify --clang or LARECOMP_CLANG")
+    return args
+
+
+def main():
+    args = parse_args()
     header = open(os.path.join(HERE, 'ui_expr_ref.h'), encoding='utf-8', newline='').read().replace('\r\n', '\n')
     root = tempfile.mkdtemp(prefix='uiexpr_mut_')
     try:
