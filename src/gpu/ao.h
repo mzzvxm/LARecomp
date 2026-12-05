@@ -427,6 +427,7 @@
 #include "temporal_camera.h"
 #include "temporal_identities.h"
 #include "vehicle_motion.h"
+#include "mc_engine/cinematic/capture_visual.h"
 
 namespace mcla::gpu {
 
@@ -445,6 +446,7 @@ class GBuffer;       // gbuffer.h: the normal plane the passes read
 class GiApply;       // gi_apply.h: the probe field's apply: where the field stands it replaces the colour chain's gather, and it reads the occlusion's visibility
 class ScreenShared;  // screen_shared.h publishes the depth chain and other shared screen products.
 class PassTiming;
+struct VisualSource;
 
 class AmbientOcclusion {
  public:
@@ -597,6 +599,24 @@ class AmbientOcclusion {
   bool FrameOcclusionNow(OcclusionView* out) const;
   const HostImage* CaptureAo() const { return capture_ao_; }
   const HostImage* CaptureBounce() const { return capture_bounce_; }
+  const HostImage* CaptureTerm(mc::cinematic::capture::visual::Buffer buffer) const {
+    using namespace mc::cinematic::capture::visual;
+    const auto i = uint32_t(buffer) - uint32_t(kShadowMask);
+    return i < capture_terms_.size() && (capture_terms_valid_ & Bit(buffer)) ? &capture_terms_[i] : nullptr;
+  }
+  mc::cinematic::capture::visual::Stage CaptureContactStage() const { return capture_contact_stage_; }
+  mc::cinematic::capture::visual::Sampling CaptureMaskSampling() const { return capture_mask_sampling_; }
+  mc::cinematic::capture::visual::Sampling CaptureContactSampling() const { return capture_contact_sampling_; }
+  uint32_t CaptureMaskChannel() const { return capture_mask_channel_; }
+  bool CaptureMaskPending() const;
+  void CaptureGameMask(plume::RenderCommandList* list, const uint32_t dwords[6], uint32_t bound_slot);
+  uint32_t CaptureDepthTagMask() const { return capture_depth_tag_mask_; }
+  bool CaptureMaskCurrent() const { return capture_mask_current_; }
+  mc::cinematic::capture::visual::DepthGrid CaptureDepthGrid() const { return capture_depth_grid_; }
+  uint32_t CaptureDepthPhase() const { return capture_depth_phase_; }
+  uint32_t CaptureDepthRenderWidth() const { return capture_depth_render_width_; }
+  uint32_t CaptureDepthRenderHeight() const { return capture_depth_render_height_; }
+  mc::cinematic::capture::visual::Absence CaptureTermAbsence(mc::cinematic::capture::visual::Buffer buffer) const;
   // The frame's light constants as the apply's maths take them: the ambient's and the sun's colour (PS c26 and c39, the commonest of the main view's draws, the units the colour is in) and the
   // world-space direction to the sun (SunDirection). False when no draw had a light.
   bool FrameLight(float ambient[3], float sun[3], double to_sun[3]) const;
@@ -963,16 +983,17 @@ class AmbientOcclusion {
   // light the occlusion uses), the ray's length, the steps, the fades. Logs a change of state once.
   void PlanContact(Plan* plan);
   // The ray march into raw_ and its filter (one pass of the denoise shader's contact mode) into
-  // denoised_, after the occlusion's own passes have finished with both. Returns the slot of the
-  // result (denoised_), or kNoSlot. With mcla_gpu_contact_shadows_fast and the passes at the picture's
+  // denoised_, after the occlusion's own passes have finished with both. Returns the result with its
+  // stage and sampling. With mcla_gpu_contact_shadows_fast and the passes at the picture's
   // size (Plan::ContactFilterInApply) there is no filter pass: the result is raw_, and the apply
   // pass filters it (its flag bit 25). `mask_slot` is the game's sun shadow mask (FindMaskSlot, kNoSlot without it): the
   // march skips the pixels under it that the apply cannot use (the apply is given the same slot).
-  uint32_t RecordContact(plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot);
+  mc::cinematic::capture::visual::ContactSource<HostImage> RecordContact(
+      plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot);
   // per-frame noise filtering: the contact image's own history (Plan::contact_history): the occlusion's temporal pass (hlsl/ao_temporal_ps.hlsl, flag kContactHistoryFlag: no wide blur where the history does
-  // not hold) over `filtered` (the contact filter's result, plain visibilities), reprojected by the depth and the camera's motion into the last frame's result. Returns the slot of the result,
+  // not hold) over `filtered` (the contact filter's result, plain visibilities), reprojected by the depth and the camera's motion into the last frame's result. Returns the image,
   // which the apply reads in place of the filter's image. The decision, which images and why a frame has no history are ChooseContactHistory's.
-  uint32_t RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth);
+  const HostImage* RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth);
   // The statistics of the skip (mcla_gpu_contact_skip_stat): one more march into contact_stat_ with the statistics flag, copied to a
   // readback buffer, and counted when the GPU has run it (ProcessContactStat). `march_push` is the march's push (its skip fields);
   // `limit` the skip's limit, -1 where the skip is not on.
@@ -1027,7 +1048,7 @@ class AmbientOcclusion {
   void NoteMaskResolve(const ResolveRecord& record);
   // The bindless slot of the game's shadow mask product, if this frame's resolve made it and it is
   // still what the page holds; kNoSlot otherwise (the frame has no mask: visibility 1).
-  uint32_t FindMaskSlot();
+  uint32_t FindMaskSlot(plume::RenderCommandList* list);
   // A resolve of the frame into the game's car sun image's page (0x0329E000, the 256x256 k_8_8_8_8 top-down image of the ground's sun visibility
   // that every car shader reads, contact_trace.h "a car's own sun visibility"): remembers its texture key.
   void NoteCarSunResolve(const ResolveRecord& record);
@@ -1228,6 +1249,20 @@ class AmbientOcclusion {
   OcclusionView occlusion_view_;      // what the probe field's apply reads (FrameOcclusionNow), set with the apply
   const HostImage* capture_ao_ = nullptr;
   const HostImage* capture_bounce_ = nullptr;
+  std::array<HostImage, 5> capture_terms_{};
+  uint32_t capture_copy_mask_ = 0, capture_terms_valid_ = 0;
+  uint32_t capture_depth_tag_mask_ = 7;
+  uint32_t capture_terms_read_ = 0;
+  bool capture_mask_current_ = false;
+  mc::cinematic::capture::visual::DepthGrid capture_depth_grid_ = mc::cinematic::capture::visual::DepthGrid::kUnspecified;
+  uint32_t capture_depth_phase_ = 0;
+  uint32_t capture_depth_render_width_ = 0, capture_depth_render_height_ = 0;
+  mc::cinematic::capture::visual::Stage capture_contact_stage_ = mc::cinematic::capture::visual::Stage::kUnspecified;
+  mc::cinematic::capture::visual::Sampling capture_mask_sampling_ = mc::cinematic::capture::visual::Sampling::kUnspecified;
+  mc::cinematic::capture::visual::Sampling capture_contact_sampling_ = mc::cinematic::capture::visual::Sampling::kUnspecified;
+  uint32_t capture_mask_channel_ = 0;
+  bool capture_mask_read_ = false;
+  bool CaptureTermNow(plume::RenderCommandList* list, mc::cinematic::capture::visual::Buffer buffer, const VisualSource& source);
   GiApply* gi_apply_ = nullptr;       // the probe field's apply: the bounce light's share (SetGiApply)
   const HostImage* linear_depth_image_ = nullptr;  // the frame's level 0 depth, set when the passes ran (FrameLinearDepth)
   float linear_depth_tan_[2] = {};

@@ -38,6 +38,7 @@ class Pass {
                   const CarRtView& traced_cars, uint32_t traced_car_sun, float traced_sky_range,
                   uint32_t width, uint32_t height, bool multisampled);
   void Applied(bool applied) { applied_ = applied; }
+  const HostImage* Image() const { return &visibility_; }
 
  private:
   bool PrepareShaders(HostPasses& passes);
