@@ -18,26 +18,28 @@ What it runs, in order, and what fails the run (exit 1):
   4. tools/check_settings_ui.py on the dump (the 41-column width lint, the native markers, the settings hash);
   5. every PM_ row id the source tables name is a row of the dump, and the reverse;
   6. every setting the menu rows name is in the dump's `settings` catalog.
-The dump lands in <out>\settings-ui.json (and settings-ui.2.json, the repeat). Default <out>: C:\mcv\larecomp\perf\lfg-xcheck\dump.
+The dump lands in <out>\settings-ui.json (and settings-ui.2.json, the repeat). The default is under the system temp folder.
 
-The paths of this PC's toolchain are the defaults below; --clang / --sdk / --toml / --alloc override them.
+Pass toolchain paths with --clang / --sdk / --sdk-source / --toml / --alloc; see --help for environment fallbacks.
 """
 import argparse
 import importlib.util
 import json
 import os
 import re
+import shutil
+import tempfile
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-CLANG = r"C:\mcv\larecomp\labuild\tools\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin\clang++.exe"
-SDK = r"C:\mcv\larecomp\labuild\sdk-setm\out\install\win-amd64"
-TOML = r"C:\mcv\larecomp\native\tree-t11\thirdparty\tomlplusplus\include"
-ALLOC = r"C:\mcv\larecomp\sdk\wt-settings-model\cmake\rexglue_host_alloc_stub.cpp"
-DEFAULT_OUT = r"C:\mcv\larecomp\perf\lfg-xcheck\dump"
+
+
+TOML = os.path.join(ROOT, "thirdparty", "tomlplusplus", "include")
+
+DEFAULT_OUT = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump")
 
 SOURCES = ["menus/pause_menu.cpp", "menus/debug_menu_pages.cpp", "camera/camera_look.cpp", "menus/upscaling_menu.cpp",
            "menus/frame_generation_menu.cpp"]
@@ -201,15 +203,31 @@ def python_tool(*argv):
     return r.returncode, (r.stdout + r.stderr)
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--no-build", action="store_true", help="reuse fixture.exe from --out")
-    ap.add_argument("--clang", default=CLANG)
-    ap.add_argument("--sdk", default=SDK)
+    ap.add_argument("--clang", help="clang++ executable (or LARECOMP_CLANG, then PATH)")
+    ap.add_argument("--sdk", help="SDK install folder (or LARECOMP_SDK_INSTALL)")
     ap.add_argument("--toml", default=TOML)
-    ap.add_argument("--alloc", default=ALLOC)
-    args = ap.parse_args()
+    ap.add_argument("--alloc", help="host alloc stub file (overrides --sdk-source)")
+    ap.add_argument("--sdk-source", help="SDK source tree (or LARECOMP_SDK_SOURCE), containing cmake/rexglue_host_alloc_stub.cpp")
+    args = ap.parse_args(argv)
+    args.clang = args.clang or os.environ.get("LARECOMP_CLANG") or shutil.which("clang++")
+    args.sdk = args.sdk or os.environ.get("LARECOMP_SDK_INSTALL")
+    source = args.sdk_source or os.environ.get("LARECOMP_SDK_SOURCE")
+    args.alloc = args.alloc or (os.path.join(source, "cmake", "rexglue_host_alloc_stub.cpp") if source else None)
+    if not args.no_build and (not args.clang or not shutil.which(args.clang)):
+        ap.error("clang++ not found; specify --clang or LARECOMP_CLANG")
+    if not args.sdk:
+        ap.error("SDK install folder missing; specify --sdk or LARECOMP_SDK_INSTALL")
+    if not args.no_build and not args.alloc:
+        ap.error("SDK source missing; specify --sdk-source or LARECOMP_SDK_SOURCE (or --alloc)")
+    return args
+
+
+def main():
+    args = parse_args()
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
 

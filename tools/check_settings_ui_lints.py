@@ -1,6 +1,6 @@
 r"""check_settings_ui_lints.py: do the game's lints fail a row the contract cannot express?  (dev only; reads files, builds nothing)
 
-  python -I tools\check_settings_ui_lints.py [<settings-ui.json>]       (default: the dump tools\check_settings_dump.py made: C:\mcv\larecomp\perf\lfg-xcheck\dump\settings-ui.json)
+  python -I tools\check_settings_ui_lints.py [<settings-ui.json>]       (default: the dump made by tools/check_settings_dump.py under the system temp folder)
 
 A lint that passes everything is no lint. This takes the REAL dump of the game's settings UI and breaks it on purpose, one change at a time, the way a careless edit of ui_text.toml, ui_rules.toml or a menu
 table would: a row of a kind nobody can draw, a rule that calls a function that does not exist, a fact that is not in the dictionary, a help line gone, a list the launcher cannot build and
@@ -14,12 +14,13 @@ import copy
 import importlib.util
 import json
 import os
+import tempfile
 import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DEFAULT = r"C:\mcv\larecomp\perf\lfg-xcheck\dump\settings-ui.json"
+DEFAULT = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump", "settings-ui.json")
 
 
 def load(name, path):

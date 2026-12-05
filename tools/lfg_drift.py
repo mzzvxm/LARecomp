@@ -13,12 +13,13 @@ Exit 1 when the menu names a setting the dump lacks. The rest is a report.
 import argparse
 import json
 import os
+import tempfile
 import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DEFAULT = r"C:\mcv\larecomp\perf\lfg-xcheck\dump\settings-ui.json"
+DEFAULT = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump", "settings-ui.json")
 SOURCES = ["menus/pause_menu.cpp", "menus/debug_menu_pages.cpp", "camera/camera_look.cpp", "menus/upscaling_menu.cpp", "menus/frame_generation_menu.cpp"]
 ROW = re.compile(r'\b(Bool|Str|Dbl|Color)\s*\(\s*"(PM_\w+)"\s*,\s*(?:"(\w+)"|(nullptr)|(\w+))')
 
