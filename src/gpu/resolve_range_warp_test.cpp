@@ -20,7 +20,7 @@
 //
 //   <test exe> [<src/gpu dir>] [<dir of dxc.exe>]       defaults: the folder of this file, then $LARECOMP_DXC_DIR; without a DXC folder it skips
 //
-// by hand: unit-test.ps1 -Test <this file>  (clang++ -std=c++23; the pragmas below link d3d12 and dxgi)
+// Build the CMake target larecomp_resolve_range_warp_test (the source links d3d12 and dxgi).
 
 #include "../os/environment.h"
 
