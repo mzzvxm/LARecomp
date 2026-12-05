@@ -4680,8 +4680,6 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
             key.Add(std::string_view(mod.donor));
             key.Add(static_cast<uint64_t>(std::filesystem::exists(
                 mod.obj.parent_path() / (mod.asset + ".overlay"), ec)));
-            key.Add(static_cast<uint64_t>(std::filesystem::exists(
-                mod.obj.parent_path() / (mod.asset + ".grow"), ec)));
             if (!kind.rim) {
                 std::ifstream stretch_in(mod.obj.parent_path() / (mod.asset + ".stretch"));
                 key.Add(std::string(std::istreambuf_iterator<char>(stretch_in), {}));
@@ -4857,7 +4855,6 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         // write the same lane, and the one that describes the actual mesh wins.
         offset.shade_profile = offset.uniform_shade && !offset.shade_occlusion &&
                                larecomp::settings::model_mods_rim_shade_profile.Get();
-        offset.grow_buffers = kind.rim && larecomp::settings::model_mods_grow.Get();
         offset.x = static_cast<float>(larecomp::settings::model_mods_rim_offset_x.Get());
         offset.yaw += static_cast<float>(larecomp::settings::model_mods_rim_yaw.Get());
         offset.pitch += static_cast<float>(larecomp::settings::model_mods_rim_pitch.Get());
@@ -4885,40 +4882,44 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
             SplitRimZones(mesh, kRimHubShare, kRimLipShare);
             // The textured material draws only the badge, a quad's worth of
             // room; the second pass borrows the body's.
-            offset.grow_buffers = false;
             offset.lend_vertices = static_cast<uint32_t>(mesh.vertices.size());
             offset.lend_indices = static_cast<uint32_t>(mesh.indices.size());
         }
         // The first pass takes the mesh by value, so this one is still whole.
         const Mesh overlay_mesh = overlay ? mesh : Mesh{};
 
-        // <asset>.grow beside the model: a wheel with more geometry than its
-        // donor holds gets a larger physical segment instead of being refused
-        // or decimated. See GrowRimBlocks.
-        const bool grow = kind.rim && !overlay && !passthrough &&
-                          std::filesystem::exists(mod.obj.parent_path() / (mod.asset + ".grow"));
-        if (grow) {
-            std::string grow_error;
-            if (!GrowRimBlocks(resource, mesh, grow_error)) {
-                LARECOMP_APP_ERROR("[mods] {}/{}/{}: cannot grow: {}", mod.mod_name, kind.folder,
-                                   mod.asset, grow_error);
-                continue;
-            }
-            offset.grow_buffers = true;
-            offset.grow_probe = 0;
-            offset.decimate = false;
-            offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
-            offset.block_align = PhysicalBlockSize(resource);
-        }
-
         RewriteStats stats;
+        bool grown = false;
         // Bone 0 explicitly: a wheel's skeleton is one bone, so there is nothing
         // to retarget onto, and asking for the automatic path would put a skinned
         // model through a landmark search that cannot describe it.
-        if (!passthrough &&
-            !RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats)) {
-            LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
-            continue;
+        if (!passthrough) {
+            // A wheel holding more geometry than its donor gets a larger physical
+            // segment. The donor's own room is tried first, so a wheel that fits
+            // is built into it untouched.
+            const bool may_grow = kind.rim && !overlay && !offset.decimate;
+            const Rsc5Resource shipped = may_grow ? resource : Rsc5Resource{};
+            bool rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+            grown = may_grow && (!rewritten || stats.decimated);
+            if (grown) {
+                resource = shipped;
+                std::string grow_error;
+                if (!GrowRimBlocks(resource, mesh, grow_error)) {
+                    LARECOMP_APP_ERROR("[mods] {}/{}/{}: cannot grow: {}", mod.mod_name,
+                                       kind.folder, mod.asset, grow_error);
+                    continue;
+                }
+                offset.grow_buffers = true;
+                offset.grow_probe = 0;
+                offset.grow_slack = 4096;  // the tail's own slack comes from PadResourceTail
+                offset.block_align = PhysicalBlockSize(resource);
+                stats = RewriteStats{};
+                rewritten = RewriteDrawableGeometry(resource, mesh, 0, offset, error, &stats);
+            }
+            if (!rewritten) {
+                LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, error);
+                continue;
+            }
         }
         WriteDiagnostics(cache_dir, mod.mod_name, "rim_" + mod.asset, stats);
 
@@ -4952,7 +4953,7 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         }
         // A segment ending in halved blocks would leave the last buffers
         // straddling two of them.
-        if (grow && !RoundPhysicalToBlock(resource, rim_pad_error)) {
+        if (grown && !RoundPhysicalToBlock(resource, rim_pad_error)) {
             LARECOMP_APP_ERROR("[mods] {}/{}/{}: {}", mod.mod_name, kind.folder, mod.asset, rim_pad_error);
             continue;
         }
@@ -5030,7 +5031,8 @@ size_t BuildRimMods(const std::vector<ModEntry>& mods, const Rpf3Reader& archive
         if (stats.bands) shade += std::format(", {} material band(s)", stats.bands);
         const std::string summary =
             std::format("{} tris in {} submesh(es){}{}{}", stats.triangles, stats.submeshes,
-                        stats.decimated ? ", decimated" : "", paint, shade);
+                        stats.decimated ? ", decimated" : grown ? ", grown past the donor" : "",
+                        paint, shade);
         LARECOMP_APP_INFO("[mods] {} -> {} {} ({})", mod.mod_name, kind.cache_tag, mod.asset, summary);
         step.Summary(summary);
     }
