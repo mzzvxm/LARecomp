@@ -1,6 +1,6 @@
 r"""check_rt_hit_identity.py: do the car's ray traced shaders still compile to the same thing?  (dev only; runs dxc, builds nothing of the game)
 
-  python -I tools\check_rt_hit_identity.py (--base <git ref> | --selftest) [--src <src dir>] [--dxc <dxc.exe>] [--spirv-opt <spirv-opt.exe>] [--spirv-val <spirv-val.exe>] [--spirv-dis <spirv-dis.exe>] [--keep <dir>] [-v]
+  python -I tools\check_rt_hit_identity.py (--base <git ref> | --selftest) [--src <src dir>] [--dxc <dxc>] [--spirv-opt <spirv-opt>] [--spirv-val <spirv-val>] [--spirv-dis <spirv-dis>] [--keep <dir>] [-v]
 
 CITY-RT M2 package H4 moved what every hit shading shares out of the car's hit shading (hlsl/car_rt_hit_shade.hlsli) into hlsl/rt_hit_common.hlsli (CarMat* became RtHit*, bodies
 unchanged). The car's picture must not change by a bit. This tool is the proof, and the one to run again after any later edit of the shared file: it takes the shader sources of
@@ -30,7 +30,6 @@ import tarfile
 import tempfile
 
 
-DEFAULT_SPIRV_BIN = r'C:\VulkanSDK\1.4.363.0\Bin'
 # The reflection passes (the player's paint, the opponents' variant, the glass variant) take the world frame's lamp term and glow in hlsl/city_refl.hlsli unless CITY_REFL_NO_LAMPS is defined. The
 # three compiled WITH that define must still be what the parent's were (the lamp term left out changes no instruction: the A/B of the debug setting is a runtime flag on top of this); the same three without
 # it (the *_lamps_cs entries) have no base: they only have to compile (DXIL, SPIR-V) and validate.
@@ -222,9 +221,9 @@ def parse_args(argv=None):
     ap.add_argument('--selftest', action='store_true', help='check the comparison itself on made-up listings and exit')
     ap.add_argument('--src', default=os.path.join(os.path.dirname(here), 'src'))
     ap.add_argument('--dxc', help='dxc executable (or LARECOMP_DXC_DIR, then PATH)')
-    ap.add_argument('--spirv-opt', default=os.path.join(DEFAULT_SPIRV_BIN, 'spirv-opt.exe'))
-    ap.add_argument('--spirv-val', default=os.path.join(DEFAULT_SPIRV_BIN, 'spirv-val.exe'))
-    ap.add_argument('--spirv-dis', default=os.path.join(DEFAULT_SPIRV_BIN, 'spirv-dis.exe'))
+    ap.add_argument('--spirv-opt', help='spirv-opt executable (or LARECOMP_SPIRV_DIR, then PATH)')
+    ap.add_argument('--spirv-val', help='spirv-val executable (or LARECOMP_SPIRV_DIR, then PATH)')
+    ap.add_argument('--spirv-dis', help='spirv-dis executable (or LARECOMP_SPIRV_DIR, then PATH)')
     ap.add_argument('--keep', default='')
     ap.add_argument('-v', action='store_true')
     a = ap.parse_args(argv)
@@ -240,14 +239,25 @@ def parse_args(argv=None):
     return a
 
 
+def resolve_spirv(option, program):
+    directory = os.environ.get('LARECOMP_SPIRV_DIR')
+    candidate = option if option is not None else (os.path.join(directory, program + ('.exe' if os.name == 'nt' else '')) if directory else shutil.which(program))
+    return candidate if candidate and shutil.which(candidate) else None
+
+
 def main():
     a = parse_args()
     if a.selftest:
         return selftest()
-    for tool in (a.spirv_opt, a.spirv_val, a.spirv_dis):
-        if not os.path.exists(tool):
-            print('missing tool: %s' % tool)
+    for attribute, program in (('spirv_opt', 'spirv-opt'), ('spirv_val', 'spirv-val'), ('spirv_dis', 'spirv-dis')):
+        tool = resolve_spirv(getattr(a, attribute), program)
+        if not tool:
+            selected = getattr(a, attribute)
+            location = selected if selected is not None else os.environ.get('LARECOMP_SPIRV_DIR')
+            print('missing %s%s: specify --%s or LARECOMP_SPIRV_DIR' %
+                  (program, ' (' + location + ')' if location else '', program))
             return 2
+        setattr(a, attribute, tool)
     new_dir = os.path.join(a.src, 'gpu', 'hlsl')
     work = a.keep or tempfile.mkdtemp(prefix='rt_hit_identity_')
     os.makedirs(work, exist_ok=True)

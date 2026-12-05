@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_take_test      (CMakeLists.txt)
 //   <build dir>/larecomp_take_test [sample.json]
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/take_folder_test.cpp src/mc_engine/cinematic/take_folder.cpp src/mc_engine/cinematic/capture_core.cpp
 //           -o take_folder_test.exe
 //

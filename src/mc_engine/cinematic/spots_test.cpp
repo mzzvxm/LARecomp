@@ -6,7 +6,7 @@
 //   <build dir>/larecomp_spots_test a.scene b.scene               no checks: parses each scene with the spots files that belong to it and prints
 //                                                                 the statements the game would read (spot words resolved); exit 1 on an error
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 spots_test.cpp spots.cpp scene.cpp -o spots_test.exe
 
 #include <cmath>
