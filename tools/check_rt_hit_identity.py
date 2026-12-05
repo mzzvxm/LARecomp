@@ -232,9 +232,11 @@ def parse_args(argv=None):
         return a
     if not a.base:
         ap.error('--base is required')
-    a.dxc = a.dxc or (os.path.join(os.environ["LARECOMP_DXC_DIR"], "dxc.exe") if os.environ.get("LARECOMP_DXC_DIR") else None) or shutil.which("dxc")
+    if a.dxc is None:
+        directory = os.environ.get('LARECOMP_DXC_DIR')
+        a.dxc = os.path.join(directory, 'dxc' + ('.exe' if os.name == 'nt' else '')) if directory else shutil.which('dxc')
     if not a.dxc or not shutil.which(a.dxc):
-        ap.error("dxc not found; specify --dxc or LARECOMP_DXC_DIR")
+        ap.error("dxc not found" + (": " + a.dxc if a.dxc else "") + "; specify --dxc or LARECOMP_DXC_DIR")
     return a
 
 

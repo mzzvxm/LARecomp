@@ -12,7 +12,7 @@ use), builds `AllSettingsMenus()` from the `kMenus` table and its `extra` functi
 that with the real exporter. A row the copy misses fails the cross-check below (every PM_ row of the source tables must be in the dump).
 
 What it runs, in order, and what fails the run (exit 1):
-  1. builds the program (clang++ from the labuild tools, the SDK install the settings model was built with), runs it twice;
+  1. builds the program (clang++ from --clang, LARECOMP_CLANG or PATH, and the SDK install), runs it twice;
   2. the two dumps are the same bytes (the dump is deterministic);
   3. documentation/contract/validate_contract.py --strict on the dump: 0 errors, 0 warnings; its min_launcher is launcher-recipe.json's;
   4. tools/check_settings_ui.py on the dump (the 41-column width lint, the native markers, the settings hash);
@@ -28,17 +28,14 @@ import json
 import os
 import re
 import shutil
-import tempfile
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-
-
 TOML = os.path.join(ROOT, "thirdparty", "tomlplusplus", "include")
-
 DEFAULT_OUT = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump")
 
 SOURCES = ["menus/pause_menu.cpp", "menus/debug_menu_pages.cpp", "camera/camera_look.cpp", "menus/upscaling_menu.cpp",
@@ -213,7 +210,7 @@ def parse_args(argv=None):
     ap.add_argument("--alloc", help="host alloc stub file (overrides --sdk-source)")
     ap.add_argument("--sdk-source", help="SDK source tree (or LARECOMP_SDK_SOURCE), containing cmake/rexglue_host_alloc_stub.cpp")
     args = ap.parse_args(argv)
-    args.clang = args.clang or os.environ.get("LARECOMP_CLANG") or shutil.which("clang++")
+    args.clang = args.clang if args.clang is not None else (os.environ.get("LARECOMP_CLANG") or shutil.which("clang++"))
     args.sdk = args.sdk or os.environ.get("LARECOMP_SDK_INSTALL")
     source = args.sdk_source or os.environ.get("LARECOMP_SDK_SOURCE")
     args.alloc = args.alloc or (os.path.join(source, "cmake", "rexglue_host_alloc_stub.cpp") if source else None)

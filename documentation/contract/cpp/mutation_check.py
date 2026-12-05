@@ -110,7 +110,7 @@ def parse_args(argv=None):
     ap.add_argument('--only', default='')
     ap.add_argument('--jobs', type=int, default=6)
     args = ap.parse_args(argv)
-    args.clang = args.clang or os.environ.get("LARECOMP_CLANG") or shutil.which("clang++")
+    args.clang = args.clang if args.clang is not None else (os.environ.get("LARECOMP_CLANG") or shutil.which("clang++"))
     if not args.clang or not shutil.which(args.clang):
         ap.error("clang++ not found; specify --clang or LARECOMP_CLANG")
     return args

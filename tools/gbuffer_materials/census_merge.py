@@ -16,7 +16,7 @@ THE RUN (the main session: one game at a time, the display awake, notifications 
 first run builds the variant pack again (the material rules version is 2) and writes mcla_gbuffer_shader_names.v1.tsv beside mcla_shaders_variants.v3.pack. Then, for each route
 (sunset-and-vine, showcase3-broadway, showcase3-fountain, showcase3-wilshire; ports\scripts\routes) and each hour (12 and 22), as in chain-census2.ps1:
 
-    $P = '<folder>'; $n = 'gbf2-census-day-sunset'     # night: --time-of-day 22 and a name with -night-
+    $P = '<harness folder>'; $n = 'gbf2-census-day-sunset'     # folder holding scripts, exe, logs and scratch
     python -I $lr --shared --keep-display --game --max-min 8 --log "$P\logs\$n.log" -- python -I "$P\scripts\opt_run.py" --name $n --exe-dir "$P\exe\gbf2" --adapter 0 `
         --adapter-name 'NVIDIA GeForce RTX 5080' --backend d3d12 --log-level info --fps-limit 60 --starter "$P\scratch\starter\merged-1.bin" --time-of-day 12 `
         --drive-route sunset-and-vine.route --roam-s 120 --env MCLA_GBUFFER_CENSUS=1 --env MCLA_GBUFFER_TEXTURE_MATERIALS=off --extra --mcla_gpu_gbuffer=normals

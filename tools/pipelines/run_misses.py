@@ -1,6 +1,6 @@
 """What a run's pipelines cost, from the run folder: the starter's misses per segment of a scripted tour.
 
-  python run_misses.py RUN_FOLDER...        (<folder>; needs larecomp.log at info level)
+  python run_misses.py RUN_FOLDER...        (<run folder>; needs larecomp.log at info level)
   python run_misses.py --selftest
 
 A miss is a pipeline the starter list (assets/mcla_pipelines.bin) did not have: the game makes it when a draw first
