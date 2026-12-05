@@ -13,9 +13,9 @@ Exit 1 when the menu names a setting the dump lacks. The rest is a report.
 import argparse
 import json
 import os
-import tempfile
 import re
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
