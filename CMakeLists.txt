@@ -1051,6 +1051,7 @@ target_include_directories(larecomp_preset_track_test PRIVATE src)
 # loopback sockets, the camera projection, the route reducer, the path rule, the PNG writer) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_test, then run <build dir>/larecomp_director_test (exit 0 = passed).
 add_executable(larecomp_director_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/cinematic/director/director_test.cpp
     src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/json.cpp
@@ -1084,6 +1085,7 @@ target_include_directories(larecomp_scene_edit_test PRIVATE src src/mc_engine/ci
 # have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_panel_test, then run <build dir>/larecomp_director_panel_test (exit 0 = passed).
 add_executable(larecomp_director_panel_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/ui/director_panel_test.cpp
     src/mc_engine/ui/director_timeline.cpp
     src/mc_engine/ui/director_gizmos.cpp
