@@ -42,6 +42,7 @@
 #include "car_selfrefl.h"
 #include "car_shadow_map.h"
 #include "mirror_overlay.h"
+#include "vehicle_fx_pass.h"
 #include "mirror_view.h"
 #include "cut_request.h"
 #include "gfx_preset_apply.h"
@@ -932,6 +933,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   }
   if (mirror_glass_) {
     mirror_glass_->BeginFrame();  // the side mirrors' glass finder (mirror_glass.h): reads its setting and asks CarFrame for the next frame's draws; BEFORE CarFrame::BeginFrame, which starts a requested frame
+  }
+  if (vehicle_fx_ && vehicle_fx_->BeginFrame() && car_frame_) {
+    car_frame_->Request();  // a car's light effects are placed by this frame's own draws (vehicle_fx_pass.h); BEFORE CarFrame::BeginFrame
   }
   if (car_frame_) {
     car_frame_->BeginFrame();
@@ -4112,6 +4116,37 @@ bool Scene::RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandL
   return mirror_overlay_->Record(list, in, colour, depth);
 }
 
+bool Scene::RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list) {
+  bool other_copy = false;
+  EdramKey colour_key;
+  EdramTargets::Target* colour = MirrorCopyColour(record, list, &other_copy, &colour_key);
+  if (other_copy) {
+    return false;  // not the game view's colour: the effects wait for the copy that is
+  }
+  EdramTargets::Target* depth = nullptr;
+  if (colour) {
+    EdramKey depth_key;
+    depth_key.base_tiles = temporal::kMainDepthBase;
+    depth_key.pitch = temporal::kMainPitch;
+    depth_key.depth = 1;
+    depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);
+    depth_key.samples = colour_key.samples;
+    const EdramTargets::Target* found = edram_->Find(depth_key);
+    if (found && found->texture) {
+      bool unset = false;
+      depth = edram_->Get(depth_key, found->height, found->scale, 0, list, &unset);
+    }
+  }
+  VehicleFxPass::Inputs in;
+  in.frame = car_frame_ ? &car_frame_->Current() : nullptr;
+  in.upload = upload_;
+  in.slot = slot_;
+  if (temporal_) {
+    temporal_->FrameJitter(in.jitter);
+  }
+  return vehicle_fx_->Record(list, in, colour, depth);
+}
+
 void Scene::OnClear(const ClearRecord& record, plume::RenderCommandList* list) {
   picture_copy_target_.reset();
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kClear);
@@ -4459,6 +4494,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     ResetListState();
     marked_framebuffer_ = nullptr;
   }
+  if (vehicle_fx_ && vehicle_fx_->Armed() && list && RecordVehicleFx(record, list)) {
+    ResetListState();  // its own layout, pipeline, viewport and framebuffer (vehicle_fx_pass.h)
+    marked_framebuffer_ = nullptr;
+  }
   // A frame that can carry the HDR float scene keeps the range of a 7e3 colour (resolve.h).
   const bool float_scene =
       hdr_tone_ && hdr_tone_->FloatSceneLikely(temporal_ && temporal_->HoldsAaOff(false));
@@ -4474,6 +4513,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     copied_picture_ = PictureVersionOf(capture.product);
   }
   picture_copy_target_.reset();
+  if (vehicle_fx_) {
+    vehicle_fx_->OnResolve(summary);  // the mid-scene depth copy arms the car effects for the copy that follows
+  }
   if (sample && capture.product) {
     title_puddle_capture_->RecordResolve(*list, record, capture);
   }
