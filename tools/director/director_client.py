@@ -120,18 +120,20 @@ class DirectorClient:
             obj["id"] = rid
             ev, box = threading.Event(), {}
             self._waiters[rid] = (ev, box)
-        data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-        if len(data) > MAX_LINE:
-            raise DirectorError("bad_args", "request longer than 1 MiB")
         try:
-            self._sock.sendall(data)
-        except OSError as e:
-            raise DirectorError("failed", f"send failed: {e}")
-        if not ev.wait(timeout):
+            data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+            if len(data) > MAX_LINE:
+                raise DirectorError("bad_args", "request longer than 1 MiB")
+            try:
+                self._sock.sendall(data)
+            except OSError as e:
+                raise DirectorError("failed", f"send failed: {e}") from e
+            if not ev.wait(timeout):
+                raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
+            return box
+        finally:
             with self._lock:
                 self._waiters.pop(rid, None)
-            raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
-        return box
 
     def request(self, cmd, args=None, wait=None, timeout_s=None, timeout=None):
         """The raw reply object ({"id", "ok", "result" | "error"}); never raises for an error reply."""
