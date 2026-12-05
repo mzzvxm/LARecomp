@@ -140,6 +140,12 @@ def session_suite(st, dc):
                             client._request(request, timeout=0)
                     self.assertEqual(client._waiters, {})
 
+        def test_scheduled_still_names_match_game(self):
+            self.mock.fixed = True
+            self.mock._cmd_shot_schedule({"dir": "shots", "times": [1.2344, 1.234, 1.234]}, {})
+            self.assertEqual([path.name for _, path, _, _ in self.mock.schedule],
+                             ["t001234-0001.png", "t001234-0002.png", "t001234-0003.png"])
+
         def test_request_timeout_cleans_waiter(self):
             client = dc.DirectorClient.__new__(dc.DirectorClient)
             client._lock = dc.threading.Lock()
