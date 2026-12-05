@@ -2,7 +2,7 @@
 // gets silence and the SDK's fill is called by the take alone, never at the same moment as by the device. A program of its own: no game, no
 // SDK, exits 0 when every check holds.
 //
-//   tools/unit-test.ps1 -Test src/mc_engine/music/audio_tap_test.cpp -Inc src/mc_engine/music      (or the CMake target larecomp_audio_tap_test)
+//   cmake --build <build dir> --target larecomp_audio_tap_test
 
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
