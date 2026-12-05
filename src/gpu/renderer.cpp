@@ -284,6 +284,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     car_shadow_.SetAmbientOcclusion(&ao_);  // the world's sun direction
     mirror_view_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);  // and the shared rear view (mirror_view.h): nothing is made until mcla_gpu_mirror_view is on
     mirror_overlay_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);  // and the side mirrors' glass overlay (mirror_overlay.h): its pipelines are listed with the precache where mcla_gpu_mirror_overlay is on
+    vehicle_fx_.Initialize(device_, frames_, passes_, edram_, pass_timing_);  // a car's light effects (vehicle_fx_pass.h): nothing more until a car declares one
     // The headlight shadow maps (local_shadow.h): a second pass over the main view's opaque draws from the cars' lamps; makes nothing until a draw is seen.
     local_shadow_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_, upload_, shaders_, guest_layout_);
     // The one shadow atlas (shadow_atlas.h): the replay is its first provider and the light manager reads its published form; both use it only with mcla_gpu_light_frame bit 8.
@@ -458,6 +459,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     scene_.SetCarShadowMap(&car_shadow_);
     scene_.SetMirrorView(&mirror_view_);
     scene_.SetMirrorOverlay(&mirror_overlay_);
+    scene_.SetVehicleFx(&vehicle_fx_);
     scene_.SetLocalShadow(&local_shadow_);
     scene_.SetLightManager(&light_manager_);
     scene_.SetLocalLights(&local_lights_);
@@ -592,6 +594,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     local_shadow_.Shutdown();
     shadow_atlas_.Shutdown();  // after the replay, its provider
     gbuffer_.Shutdown();
+    vehicle_fx_.Shutdown();
     mirror_overlay_.Shutdown();
     mirror_view_.Shutdown();
     car_shadow_.Shutdown();
@@ -860,6 +863,7 @@ void Renderer::Shutdown(bool fast_exit) {
   local_shadow_.Shutdown();
   shadow_atlas_.Shutdown();  // after the replay, its provider
   gbuffer_.Shutdown();
+  vehicle_fx_.Shutdown();
   mirror_overlay_.Shutdown();
   mirror_view_.Shutdown();
   car_shadow_.Shutdown();
