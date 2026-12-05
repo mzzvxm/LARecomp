@@ -221,9 +221,11 @@ void WatchWarper(PPCContext& ctx, uint8_t* base, uint32_t warper, float dt) {
 // from, with no HUD. This recovers from that state; why the game never closes the
 // two is not known yet.
 //
-// todo: stopgap. Find why the UI state change machine (sub_82221DB0) never
-// finishes that exit transition, fix it there, then remove this watch and
-// ui_state_trace.cpp (with its CMakeLists.txt line).
+// todo: stopgap. ui_transitions.cpp fixes eased exit transitions that never end;
+// whether that also covers this state (transition done, map never closed) is not
+// proven. Once it is, remove this watch and ui_state_trace.cpp (with its
+// CMakeLists.txt line); otherwise find why the UI state change machine
+// (sub_82221DB0) never finishes the exit.
 //
 //   *(0x8286D814)             mcUINavMap (the GPSScene state); +0x608 the map's
 //                             current transition
