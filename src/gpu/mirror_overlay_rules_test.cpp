@@ -26,6 +26,7 @@ namespace hlsl_shim {
 #include "hlsl/mirror_overlay.hlsli"
 }  // namespace hlsl_shim
 
+#include "mirror_capture_resources.h"
 #include "mirror_overlay_rules.h"
 
 namespace mo = mcla::gpu::mirror_overlay;
@@ -238,11 +239,10 @@ std::vector<V3> PatchPoints(const Glass& g) {
 // the decision and the hand-off
 // ---------------------------------------------------------------------------
 
-mo::Facts GoodFacts() {
-  mo::Facts f;
+mo::Facts GoodFacts(mv::PictureAge age = {0, false}) {
+  mo::Facts f(age);
   f.setting_on = true;
   f.picture_whole = true;
-  f.picture_age = 0;
   f.play_view = true;
   f.glass_found = true;
   f.needed_mask = 1;
@@ -263,11 +263,19 @@ void TestDecide() {
     mo::Facts f = GoodFacts();
     f.picture_whole = false;
     Check(mo::Decide(f) == W::kNoPicture, "no whole picture");
-    f = GoodFacts();
-    f.picture_age = mv::kMaxHeldMs;
+    f = GoodFacts({mv::kMaxHeldMs, false});
     Check(mo::Decide(f) == W::kDraw, "a picture as old as a held frame may be is drawn from");
-    f.picture_age = mv::kMaxHeldMs + 1;
-    Check(mo::Decide(f) == W::kStalePicture, "one frame older: stale");
+    f = GoodFacts({mv::kMaxHeldMs + 1, false});
+    Check(mo::Decide(f) == W::kStalePicture, "one millisecond older in play: stale");
+    for (const uint32_t glass : {1u, 2u, 4u}) {
+      f = GoodFacts({5000, true});
+      f.needed_mask = glass;
+      Check(mo::Decide(f) == W::kDraw, "each glass alone draws the requested picture after a slow capture");
+    }
+    f.needed_mask = 0;
+    Check(mo::Decide(f) == W::kNotNeeded, "a slow take does not arm a glass without a reader");
+    f.picture_whole = false;
+    Check(mo::Decide(f) == W::kNoPicture, "a take cannot draw without a complete picture");
     f = GoodFacts();
     f.play_view = false;
     Check(mo::Decide(f) == W::kNotPlayView, "the pause view and the garage keep the game's mirrors");
@@ -1015,17 +1023,40 @@ void TestFiles(const std::string& src) {
   Check(Has(vs, "MirrorOverlayVaryings main(VsInput input)") && Has(ps, "main(MirrorOverlayVaryings input)") &&
             Has(hlsli, "struct MirrorOverlayVaryings {\n  float4 position : SV_Position;\n  float3 view_pos : TEXCOORD0;\n  float2 mask_uv : TEXCOORD1;\n};"),
         "both stages share the ordered signature: SV_Position, TEXCOORD0 view position, TEXCOORD1 mask UV");
-  Check(Has(ps, "g_samplers[kSamplerLinearClamp]") && Has(ps, "SampleLevel") && Has(ps, "asuint(p.delta.w)") && Has(ps, "NgFinite3(colour.rgb)") && Has(ps, "MirrorOverlayEdgeFade(uv.xy)") && Has(ps, "alpha = open + coverage;"), "the pixel stage reads the picture with the linear clamp sampler at the slot in the block and writes the edge fade as the alpha");
+  Check(Has(ps, "g_samplers[kSamplerLinearClamp]") && Has(ps, "SampleLevel") && Has(ps, "asuint(p.delta.w)") && Has(ps, "NgFinite3(colour.rgb)") && Has(ps, "MirrorOverlayWeight(uv, coverage)") && Has(ps, "alpha = open + coverage;"), "the pixel stage reads the picture with the linear clamp sampler at the slot in the block and writes reflection and cabin-mask coverage");
   Check(Has(cmake, "larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)") && Has(cmake, "larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)") && Has(cmake, "mirror_overlay.cpp") &&
             Has(cmake, "add_executable(larecomp_mirror_overlay_rules_test EXCLUDE_FROM_ALL mirror_overlay_rules_test.cpp)"),
         "CMakeLists.txt builds the two stages, the host and the test");
+  Check(Has(ps, "#if MIRROR_OVERLAY_COVERAGE\n") && Has(ps, "clip(MirrorOverlayCoverageClip(open));"),
+        "the coverage shader applies the shared discard to the reflection weight");
+  Check(Has(cmake, "larecomp_gpu_host_shader(mirror_overlay_coverage_ps ps_6_0 SOURCE mirror_overlay_ps DEFINES MIRROR_OVERLAY_COVERAGE=1)") &&
+            Has(host, "MCLA_GPU_HOST_SHADER_BLOB(mirror_overlay_coverage_ps)") &&
+            Has(host, "desc.pixelShader = coverage ? coverage_.Get().shader.get() : pixel_shader_.get();"),
+        "the coverage pipeline uses the mirror shader's discard variant");
+  const auto colour_draw = At(host, "draw(items[i], items[i].pipeline);");
+  const auto query_begin = At(host, "list->beginOcclusionQuery(coverage, 0);");
+  const auto replay = At(host, "draw(items[i], items[i].coverage);");
+  const auto query_end = At(host, "list->endOcclusionQuery(coverage, 0);");
+  Check(query_end != std::string::npos && colour_draw < query_begin && query_begin < replay && replay < query_end &&
+            Has(host, "items[count].coverage = CoveragePipeline(choice.id, variant, bias);"),
+        "only the discard replay runs inside the query, with each glass's colour-pass variant and bias");
+  const auto readback = ReadFile(src + "/gpu/capture_readback.cpp");
+  Check(Has(readback, "coverage_work = mirror_coverage ? frames_->TrackWork() : FrameWork{};") &&
+            Has(readback, "vis::ReadMirrorOverlay(visual_frame, FrameWorkCompleted(coverage_work),") &&
+            Has(readback, "[&] { return device_->ReadQueryResults(mirror_coverage); });"),
+        "the readback uses the same measurement's completion token before reading its query");
+  Check(Has(host, "cache.pipelines.try_emplace(id)") && Has(host, "if (!first) return entry->second.get();") &&
+            Has(host, "if (!cache.shader_attempted)") && Has(host, "if (cache.shader) entry->second = MakePipeline(variant, bias, true);"),
+        "a failed coverage build is cached in the current take");
+  Check(Has(host, "if (coverage_ && !mc::cinematic::CaptureTakeActive()) coverage_.Retire(*frames_);"),
+        "ending the take passes its capture resources to the frame ring");
 
   // the host: the pipeline, the layout, the draw
   Check(Has(host, "rules::Decide(facts)") && Has(host, "rules::MakePush("), "the host asks the rules for the decision and the push block");
   Check(Has(host, "rules::DepthTestOf(d->depth_word)") && Has(host, "blend.blendEnabled = true;"), "the host repeats the glass draw's own depth test and blends");
   Check(Has(host, "desc.depthWriteEnabled = false;") && Has(host, "desc.depthEnabled = true;") && Has(host, "GREATER_EQUAL : plume::RenderComparisonFunction::LESS_EQUAL") && Has(host, "desc.cullMode = plume::RenderCullMode::NONE;"),
         "the pipeline tests depth with the equal case, never writes it, culls nothing");
-  Check(Has(host, "blend.srcBlend = plume::RenderBlend::SRC_ALPHA;") && Has(host, "blend.dstBlend = plume::RenderBlend::INV_SRC_ALPHA;") && Has(host, "blend.renderTargetWriteMask = kWriteRgb;") &&
+  Check(Has(host, "blend.srcBlend = plume::RenderBlend::SRC_ALPHA;") && Has(host, "blend.dstBlend = plume::RenderBlend::INV_SRC_ALPHA;") && Has(host, "blend.renderTargetWriteMask = coverage ? 0 : kWriteRgb;") &&
             Has(host, "blend.srcBlendAlpha = plume::RenderBlend::ZERO;") && Has(host, "blend.dstBlendAlpha = plume::RenderBlend::ONE;"),
         "the pipeline blends over the colour on the colour channels and leaves the alpha");
   Check(Has(host, "builder.begin(/*isLocal=*/false, /*allowInputLayout=*/true);") && Has(host, "builder.addRootDescriptor(0, 4, plume::RenderRootDescriptorType::CONSTANT_BUFFER);") &&
@@ -1044,7 +1075,7 @@ void TestFiles(const std::string& src) {
   Check(Has(view, "HostPrecache::Key(HostPrecache::kMirrorView, variant)") && Has(view, "precache.Add(PrecacheKey(variant)") && Has(view, "precache.AddLive(\"mirror view\"") && Has(view, "ListBase();") && Has(view, "ListLive(color, samples);"),
         "the view's average and stamp pipelines are listed with the host precache (at the start, or by the first redirected phase)");
   Check(Has(view, "if (!precache.Ready(PrecacheKey(variant))) {") && !Has(view, "passes_->CreatePipeline(*resolve_shader_, format, \"mirror view resolve\")") && !Has(view, "resolve_pipelines_") && !Has(view, "stamp_pipelines_"), "... and no longer made on the render thread at first use");
-  Check(Has(view, "overlay_armed_ = true;") && Has(view, "overlay_armed_ = whole_ && !failed && age <= mirror_view::kMaxHeldMs;") && Has(view_h, "bool OverlayArmed() const { return overlay_armed_; }") && Has(view, "MirrorView::Picture MirrorView::CurrentPicture() const"),
+  Check(Has(view, "overlay_armed_ = true;") && Has(view, "overlay_armed_ = whole_ && !failed && age.Current();") && Has(view_h, "bool OverlayArmed() const { return overlay_armed_; }") && Has(view, "MirrorView::Picture MirrorView::CurrentPicture() const"),
         "the view arms the overlay at the end marker (a fresh picture or a held one) and gives out its picture");
   Check(Has(host, "void MirrorOverlay::NoteViewDrawn(const car_frame::Frame& frame, uint64_t guest_frame, bool field_known, float field_h, float field_v, uint32_t cabin_offset) {") && !Has(host, "ReadViewField") &&
             Has(link, "#include <atomic>") && !Has(link, "ViewField"),
@@ -1095,6 +1126,32 @@ void TestFiles(const std::string& src) {
   Check(Has(host, "mirror_setting::Current().overlay") && !Has(host, "larecomp::settings::mcla_gpu_mirror_overlay.Get()") && Has(host, "larecomp::settings::mcla_gpu_mirror_view_t0.Get()") && Has(host, "rules::ClampDistance("), "the host reads the two settings every frame");
 }
 
+void TestCaptureResources() {
+  struct Resource {
+    bool* destroyed = nullptr;
+    ~Resource() { if (destroyed) *destroyed = true; }
+  };
+  struct Frame {
+    std::unique_ptr<Resource> retire_after_readback;
+    void Retire(std::unique_ptr<Resource> resource) { retire_after_readback = std::move(resource); }
+  } frame;
+  bool first_destroyed = false;
+  bool second_destroyed = false;
+  mo::CaptureResources<Resource> take;
+  auto* query_owner = &take.Get();
+  query_owner->destroyed = &first_destroyed;
+  take.Retire(frame);
+  Check(!take && !first_destroyed && frame.retire_after_readback.get() == query_owner,
+        "the old query owner is still alive and readable before the fence");
+  auto& next = take.Get();
+  next.destroyed = &second_destroyed;
+  Check(&next != query_owner && !first_destroyed, "a new take leaves a pending readback's owner intact");
+  frame.retire_after_readback.reset();
+  Check(first_destroyed && !second_destroyed, "fenced retirement releases only the previous take's resources");
+  take.Shutdown();
+  Check(second_destroyed && !take, "shutdown releases resources after the ring is drained");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1117,6 +1174,19 @@ int main(int argc, char** argv) {
   TestClip();
   TestLookup();
   TestEdgeFade();
+  TestCaptureResources();
+  Check(hlsl_shim::MirrorOverlayWeight({0.5f, 0.5f, 1.0f}, 0.0f) == 1.0f, "inside the rear view it fully contributes");
+  Check(hlsl_shim::MirrorOverlayWeight({0.5f, 0.5f, 0.0f}, 0.0f) == 0.0f, "behind the rear view it contributes nothing");
+  Check(hlsl_shim::MirrorOverlayWeight({0.5f, 1.01f, 1.0f}, 0.0f) == 0.0f, "outside the rear view it contributes nothing");
+  Check(hlsl_shim::MirrorOverlayWeight({0.5f, 0.5f, 1.0f}, 1.0f) == 0.0f, "cabin masking is not a reflection");
+  Check(hlsl_shim::MirrorOverlayWeight({0.5f, 0.5f, 1.0f}, 0.75f) == 0.25f, "partial cabin coverage keeps the reflection's share");
+  using hlsl_shim::MirrorOverlayCoverageClip;
+  using hlsl_shim::MirrorOverlayWeight;
+  Check(MirrorOverlayCoverageClip(MirrorOverlayWeight({1.01f, 0.5f, 1.0f}, 0.0f)) < 0.0f, "discard a depth-passing sample outside the picture");
+  Check(MirrorOverlayCoverageClip(MirrorOverlayWeight({0.0f, 0.5f, 1.0f}, 0.0f)) < 0.0f, "discard a depth-passing sample exactly on the edge");
+  Check(MirrorOverlayCoverageClip(MirrorOverlayWeight({0.5f, 0.5f, 0.0f}, 0.0f)) < 0.0f, "discard a ray behind the rear camera");
+  Check(MirrorOverlayCoverageClip(MirrorOverlayWeight({0.5f, 0.5f, 1.0f}, 1.0f)) < 0.0f, "discard a sample completely covered by the cabin mask");
+  Check(MirrorOverlayCoverageClip(MirrorOverlayWeight({0.001f, 0.5f, 1.0f}, 0.75f)) > 0.0f, "keep positive reflection near the edge under a partial cabin mask");
   TestAgainstDesign();
   TestFiles(src);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

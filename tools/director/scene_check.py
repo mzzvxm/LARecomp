@@ -1100,6 +1100,21 @@ class Diag:
         return f"{head}: {self.severity}: {self.message}"
 
 
+def valid_capture_rects(text):
+    # Match capture::visual::ParseRects and its uint32_t coordinates.
+    limit = (1 << 32) - 1
+    for rect in text.split(";"):
+        if not re.fullmatch(r"[0-9]+(?:,[0-9]+){3}", rect):
+            return False
+        fields = [field.lstrip("0") or "0" for field in rect.split(",")]
+        if any(len(field) > 10 for field in fields):
+            return False
+        x, y, w, h = map(int, fields)
+        if not (0 < w <= limit - x and 0 < h <= limit - y):
+            return False
+    return True
+
+
 @dataclass
 class Ev:
     t: float
@@ -1117,6 +1132,7 @@ class Ev:
     side: str = ""
     fade: float = 0.0
     words: list = field(default_factory=list)
+    capture_rects: str = ""
 
     def end_time(self):
         if self.track == "hud" and self.words[:1] == ["fade"] and len(self.words) >= 2:
@@ -1589,7 +1605,13 @@ class Parser:
                     return False
                 e.index = 1 if value.lower() == "on" else 0
                 return True
-            self.err(n, f"capture: unknown option '{key}' (fps, step, name, sink, statelog)")
+            if key == "rects":
+                if not valid_capture_rects(value):
+                    self.err(n, "capture rects needs x,y,width,height or a semicolon-separated list")
+                    return False
+                e.capture_rects = value
+                return True
+            self.err(n, f"capture: unknown option '{key}' (fps, step, name, sink, statelog, rects)")
             return False
 
         if not self.pairs(n, "capture", a, 0, on):
@@ -2061,6 +2083,8 @@ def describe(e):
         if not e.state:
             return "capture off"
         extra = (f" name {e.name}" if e.name else "") + (f" sink {e.text}" if e.text else "") + (f" statelog {'on' if e.index else 'off'}" if e.index >= 0 else "")
+        if e.capture_rects:
+            extra += f' rects "{e.capture_rects}"'
         return f"capture fps {fmt(e.to)}{extra}"
     return e.track + " " + " ".join(e.words)
 
@@ -2290,6 +2314,17 @@ def selftest():
     check_(describe(ev) == f"capture fps {fmt(60)} name my_take.v2 sink png statelog on", f"describe says them: {describe(ev)}")
     sc = lint("scene a\nat 0 capture fps 30 statelog off\nend 5\n")
     check_(not sc.diags and describe([e for e in sc.sorted_events() if e.track == "capture"][0]) == f"capture fps {fmt(30)} statelog off", "statelog off")
+    for rects in ("0,0,1,1", "1,2,3,4;4,5,6,7", "4294967294,0,1,4294967295",
+                  f"{'0' * 5000}1,002,003,004"):
+        sc = lint(f'scene a\nat 0 capture fps 30 rects "{rects}"\nend 5\n')
+        event = next((e for e in sc.events if e.track == "capture"), None)
+        check_(not sc.diags and event is not None and event.capture_rects == rects
+               and describe(event).endswith(f' rects "{rects}"'), "capture keeps valid rects")
+    for rects in ("", "full", "0,0,0,1", "0,0,1,0", "4294967295,0,1,1", "0,4294967295,1,1",
+                  "0,0,4294967296,1", "10000000000,0,1,1", "0,0,1,1;", "0,0,1,1;;0,0,1,1",
+                  "+0,0,1,1", "-1,0,1,1", "0, 0,1,1", "0,0,1,1,2", "٠,0,1,1"):
+        sc = lint(f'scene a\nat 0 capture fps 30 rects "{rects}"\nend 5\n')
+        check_(has(sc, "error", 2, "capture rects needs"), f"capture refuses invalid rects {rects!r}")
 
     # the state log option of the whole scene (M3a)
     for text, part in (("at 2 statelog on", "an option of the whole scene"), ("statelog", "nothing after 'statelog'"), ("statelog maybe", "'maybe' is neither"),

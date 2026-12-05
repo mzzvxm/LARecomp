@@ -678,6 +678,10 @@ add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)
+find_package(Threads)
+if (Threads_FOUND)
+    target_link_libraries(larecomp_capture_visual_test PRIVATE Threads::Threads)
+endif()
 # A take's sound (src/mc_engine/cinematic/capture_audio_core.h): the samples a number of video frames owns, the mixer frames that cover them, the books of what
 # was released, arrived, given up and written, and the WAV file. A check that needs no game:
 #   cmake --build <build dir> --target larecomp_capture_audio_test, then run <build dir>/larecomp_capture_audio_test (exit 0 = passed).

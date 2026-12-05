@@ -133,6 +133,7 @@ extern char** environ;
 
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/denoiser_take.h"
+#include "gpu/scene_noise.h"
 #include "gpu/denoiser_replay.h"
 #include "gpu/gpu.h"
 #include "gpu/sync_builds.h"
@@ -157,6 +158,9 @@ double SteadyMs() {
 std::atomic<uint64_t> g_updates{0};         // updates that passed the gate (the game thread writes it)
 std::atomic<bool> g_take_active{false};
 std::atomic<uint32_t> g_visual_mask{0};
+#if defined(LARECOMP_HAS_GPU)
+capture::visual::FrameMasks g_visual_frames;
+#endif
 std::atomic<bool> g_visual_drain{false};
 std::mutex g_visual_mutex;
 VisualCaptureOptions g_visual_config;
@@ -1739,6 +1743,14 @@ void CaptureOnHandOver() {
     // nothing has run it. If a swap ever arrives with the stamp of the frame after it, every take shows "[cap] TAG" lines.
     if (!g_take_active.load(std::memory_order_acquire)) return;
     const core::HandOver h = g_handover.Note(g_updates.load(std::memory_order_relaxed), true, g_take_first.load(std::memory_order_acquire));
+#if defined(LARECOMP_HAS_GPU)
+    // The same swap/present pairing used by scene noise makes the take's
+    // sampling decision available before any draws of this guest frame.
+    const uint32_t mask = capture::visual::FrameMask(h.take_frame, h.tag & core::kTagUpdateMask,
+        g_take.visual.first, g_take.visual.every, g_visual_mask.load(std::memory_order_acquire));
+    g_visual_frames.Put(mcla::gpu::scene_noise::Get().swaps.load(std::memory_order_relaxed),
+        {mask, g_take.visual.first, h.tag & core::kTagUpdateMask, h.take_frame});
+#endif
     if (h.take_frame) {
         const double pinned = CapturePinnedSceneTime();
         if (pinned >= 0.0 && SceneTime() != pinned) CaptureSceneInterrupted();
@@ -1946,10 +1958,22 @@ double CaptureDelayMs() {
     return larecomp::settings::mcla_capture_delay_ms.Get();
 }
 
+namespace capture::visual {
+FrameStamp CurrentFrameStamp(uint32_t required_mask) {
+#if defined(LARECOMP_HAS_GPU)
+    if (!(g_visual_mask.load(std::memory_order_acquire) & required_mask)) return {};
+    return g_visual_frames.Get(mcla::gpu::scene_noise::Get().presents.load(std::memory_order_relaxed));
+#else
+    (void)required_mask;
+    return {};
+#endif
+}
+}  // namespace capture::visual
+
 uint32_t CaptureVisualMask() { return g_visual_mask.load(std::memory_order_acquire); }
 
 VisualCaptureOptions CaptureVisualConfig() {
-    if (!CaptureVisualMask()) return {};
+    if (!g_visual_mask.load(std::memory_order_acquire)) return {};
     std::lock_guard lock(g_visual_mutex);
     return g_visual_config;
 }
@@ -2224,6 +2248,9 @@ bool CaptureStillRequest(const StillRequest&, std::string* why) {
 bool CaptureStillPoll(uint64_t, StillResult*) { return false; }
 void CaptureDirectorRequest(double, const CaptureSpec&) {}
 CaptureStatus CaptureGetStatus() { return CaptureStatus{}; }
+namespace capture::visual {
+FrameStamp CurrentFrameStamp(uint32_t) { return {}; }
+}
 uint32_t CaptureVisualMask() { return 0; }
 VisualCaptureOptions CaptureVisualConfig() { return {}; }
 bool DenoiserInputCaptureActive() { return false; }

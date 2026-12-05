@@ -14,7 +14,7 @@
 // THE READER (this package): the HUD stamp, one quad into the rectangle of the main colour at the first copy of the main colour after the end marker (a held frame sends an empty phase: the stamp is
 // drawn from the held picture). The second reader, the side mirrors' glass overlay (mirror_overlay.h), takes the same picture (CurrentPicture, OverlayArmed). The two pipelines (the average of the
 // samples, the stamp) are the host precache's (host_precache.h kMirrorView).
-// LIFETIME: the images are made when a redirected phase needs them and given back after about 3 s without one; the production width is 768 pixels
+// LIFETIME: a redirected phase allocates the images. In play they are released after about 3 s without a request. A take keeps them until it ends. The production width is 768 pixels.
 // The debug view can force a test size. The log accounts for held bytes.
 //
 //
@@ -33,6 +33,7 @@
 
 #include "edram.h"
 #include "host_passes.h"
+#include "mc_engine/cinematic/capture_visual.h"
 #include "mirror_draws.h"
 #include "mirror_view_rules.h"
 
@@ -104,13 +105,23 @@ class MirrorView {
   // frame sends an empty phase and the picture of the last one stands). Armed, like the stamp, by the end marker of a phase and consumed by the first copy of the main colour after it; unlike the stamp
   // it does not care whether the HUD mirror is up.
   struct Picture {
+    mirror_view::PictureAge age;
     bool whole = false;
     uint32_t slot = 0xFFFFFFFFu;  // kInvalidBindlessSlot
-    uint32_t age = 0;
     uint32_t width = 0;
     uint32_t height = 0;
   };
   Picture CurrentPicture() const;
+  bool CaptureOverlayWanted() const;
+  void CaptureOverlay(plume::RenderCommandList* list, plume::RenderQueryPool* coverage);
+  bool CaptureNeedsCoverage() const { return capture_overlay_ && !capture_stamp_; }
+  plume::RenderQueryPool* CaptureCoverage() const { return capture_coverage_; }
+  const HostImage* CaptureImage() const { return capture_valid_ ? &capture_ : nullptr; }
+  uint64_t CaptureAgeFrames() const { return capture_age_frames_; }
+  mc::cinematic::capture::visual::FrameStamp CaptureOrigin() const { return capture_origin_; }
+  mc::cinematic::capture::visual::Absence CaptureAbsence() const {
+    return mc::cinematic::capture::visual::TermAbsence(enabled(), capture_stamp_ || capture_overlay_);
+  }
   // The field (degrees across and up) of the picture the readers hold: the tag of the phase that drew it. False = no tag (no camera had been built when it began). The glass overlay's lookup needs exactly this.
   bool PictureField(float* hfov_deg, float* vfov_deg) const;
   bool OverlayArmed() const { return overlay_armed_; }
@@ -196,7 +207,15 @@ class MirrorView {
   bool colour_new_ = false;      // made since the last clear: the depth is cleared too (the first use of a new image)
   bool whole_ = false;           // a finished picture exists
   uint64_t picture_ms_ = 0;   // when the picture was finished
+  uint64_t picture_frame_ = 0, capture_age_frames_ = 0;
+  mc::cinematic::capture::visual::FrameStamp picture_origin_{}, capture_origin_{};
+  bool CaptureRequested() const;
+  void CaptureBeforeRead(plume::RenderCommandList* list);
+  bool capture_valid_ = false, capture_stamp_ = false, capture_overlay_ = false;
+  plume::RenderQueryPool* capture_coverage_ = nullptr;
+  HostImage capture_;
   bool stamp_armed_ = false;
+  bool capture_take_ = false;    // sampled at the start of this renderer frame
   bool overlay_armed_ = false;   // the end marker of this frame came with a whole picture and the overlay's copy has not
   mirror_view::Lifetime life_;
 
