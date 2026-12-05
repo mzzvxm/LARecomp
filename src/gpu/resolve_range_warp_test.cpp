@@ -453,11 +453,9 @@ int main(int argc, char** argv) {
     dxc_dir = argv[2];
   } else if (const auto env = larecomp::os::ReadEnvironment("LARECOMP_DXC_DIR")) {
     dxc_dir = *env;
-  } else {
-    dxc_dir = "C:\\mcv\\larecomp\\downloads\\dxc-v1.9.2609\\x\\bin\\x64";
   }
   const fs::path dxc = dxc_dir / "dxc.exe";
-  if (!fs::exists(dxc) || !fs::exists(src_dir / "hlsl" / "resolve_ps.hlsl")) {
+  if (dxc_dir.empty() || !fs::exists(dxc) || !fs::exists(src_dir / "hlsl" / "resolve_ps.hlsl")) {
     std::printf("SKIPPED: no dxc.exe at %s or no hlsl folder under %s\n", dxc.string().c_str(), src_dir.string().c_str());
     return 0;
   }
