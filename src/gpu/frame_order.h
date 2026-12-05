@@ -240,6 +240,7 @@ enum class Step : uint8_t {
   kAtmosphereComposite,
   kMirrorStamp,
   kMirrorGlass,
+  kVehicleFx,
   // the anchor (TemporalSystem::RecordUpscale, called from Scene::NoteTemporal at the game's motion blur draw)
   kRrGuides,
   kUpscale,
@@ -542,6 +543,10 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
              "ray), the pixel shader reflecting the eye's ray off the glass plane and reading the shared view's picture where the reflected ray goes (the planar lookup, the assumed distance beyond the glass), blended with "
              "the edge fade. Where the ray traced side mirrors are on they win and this is not recorded. Scanned, not noted: it runs only while mcla_gpu_mirror_overlay is on, with a picture, a pair and a pose. "
              "CHECK (run): that the overlay lands on the glass the game drew (the depth bias), and the main depth is still there at this copy"},
+    {.step = Step::kVehicleFx, .phase = Phase::kEndOfScene, .kind = Kind::kScanned, .name = "a car's light effects", .call = "RecordVehicleFx(record, list)",
+     .label_file = "vehicle_fx_pass.cpp", .label = "car effects", .closing_label = "after car effects",
+     .deps = {{{Step::kAtmosphereComposite, "the haze and the shafts' light are composited first: the effects add their own light over them"}}},
+     .note = "vehicle_fx_pass.h: additive triangles into the main colour with the main depth tested, never written, at the first copy of the main colour after the mid-scene depth copy. Only while a car declares an effect"},
     // ======================================================== the anchor (TemporalSystem::RecordUpscale) ===========================================
     {.step = Step::kRrGuides, .phase = Phase::kAnchor, .kind = Kind::kScanned, .name = "Ray Reconstruction's guide pass (diffuse and specular albedo, normals + roughness, hit distance, responsivity)",
      .file = "temporal.cpp", .call = "RecordRrGuides(list, kept, width, height)", .label_file = "rr_guides.cpp", .label = "rr guides", .closing_label = "after rr guides",

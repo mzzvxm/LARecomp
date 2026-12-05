@@ -101,7 +101,7 @@ bool Before(Step a, Step b) { return PosOf(a) < PosOf(b); }
 void CheckTableItself() {
   const auto problems = Problems(Copy(), true);
   Check(problems.empty(), "the shipped table is consistent: " + Join(problems));
-  Check(Rows().size() == 60 && Rows().back().step == Step::kPresentRig, "60 steps, the present's rig last");
+  Check(Rows().size() == 61 && Rows().back().step == Step::kPresentRig, "61 steps, the present's rig last");
   Check(fo::RowOf(Step::kRtAoTrace).makes == fo::data::kRtAoSignal &&
         fo::RowOf(Step::kRtAoFilter).reads == fo::data::kRtAoSignal &&
         fo::RowOf(Step::kRtAoCompose).reads == (fo::data::kAoDepth | fo::data::kRtAoSignal) &&
@@ -129,10 +129,10 @@ void CheckTableItself() {
     // The anchor's steps are the temporal system's, in temporal.cpp, and held by the source checks alone
     if (r.phase == Phase::kAnchor) Check(std::strcmp(r.file, "temporal.cpp") == 0 && r.kind == Kind::kScanned, std::string(r.name) + ": an anchor step stands in temporal.cpp and is a scanned one");
   }
-  Check(phase_count[size_t(Phase::kBegin)] == 10 && phase_count[size_t(Phase::kDraws)] == 3 && phase_count[size_t(Phase::kTrigger)] == 36 && phase_count[size_t(Phase::kEndOfScene)] == 3 &&
+  Check(phase_count[size_t(Phase::kBegin)] == 10 && phase_count[size_t(Phase::kDraws)] == 3 && phase_count[size_t(Phase::kTrigger)] == 36 && phase_count[size_t(Phase::kEndOfScene)] == 4 &&
             phase_count[size_t(Phase::kAnchor)] == 4 && phase_count[size_t(Phase::kPresent)] == 4,
-        "36 steps at the depth copy, three at the colour copy and four at the anchor");
-  Check(noted == 22 && inner == 13 && scanned == 25, "22 noted calls, 12 steps inside the AO's frame and 1 inside the light pass, 25 held by the source checks alone");
+        "36 steps at the depth copy, four at the colour copy and four at the anchor");
+  Check(noted == 22 && inner == 13 && scanned == 26, "22 noted calls, 12 steps inside the AO's frame and 1 inside the light pass, 26 held by the source checks alone");
   Check(fo::data::kRtAoSignal == (1u << 31) && std::string(fo::data::NameOf(fo::data::kRtAoSignal)) == "RTAO signal",
         "the RTAO signal retains its data bit");
   // every data bit is made (the AO term by two steps: the visibility and the RTAO compose write the same term slot), nothing else by more than one
@@ -645,7 +645,7 @@ std::string StepEnumName(Step step) {
   static const char* const kNames[] = {"kBeginLocalLights", "kBeginSsr", "kBeginGiField", "kBeginGiApply", "kBeginTemporal", "kBeginCarRefl", "kBeginScreen", "kBeginAo", "kBeginGBuffer", "kBeginLights", "kDrawSidecar", "kDrawHeadlight", "kDrawMirrorView",
                                        "kGBufferPublish", "kCarSunMap", "kCarStructures", "kShadowReplay", "kLightMaps", "kGiField", "kAo", "kAoDepth", "kAoNormals", "kColourPre", "kCarRtAo",
                                        "kRtAoTrace", "kRtAoFilter", "kAoVisibility", "kRtAoCompose", "kCarBodyShadows", "kContact", "kAoApply", "kScreenPublish", "kGiApply", "kVirtualBounce", "kLightIrradiance", "kLightComposite", "kLightsBefore", "kLocalLights", "kRtLights", "kLightsAfter", "kShafts", "kVolume", "kAtmosphereMid", "kCarRtCheck", "kColourPost", "kSsr", "kCarHistory",
-                                       "kGBufferView", "kScreenView", "kAtmosphereComposite", "kMirrorStamp", "kMirrorGlass", "kRrGuides", "kUpscale", "kRrGuidesView", "kAnchorHalfScene", "kPresentWorld", "kPresentScreen", "kPresentLights", "kPresentRig"};
+                                       "kGBufferView", "kScreenView", "kAtmosphereComposite", "kMirrorStamp", "kMirrorGlass", "kVehicleFx", "kRrGuides", "kUpscale", "kRrGuidesView", "kAnchorHalfScene", "kPresentWorld", "kPresentScreen", "kPresentLights", "kPresentRig"};
   static_assert(std::size(kNames) == N, "one name for each step");
   return kNames[size_t(step)];
 }
