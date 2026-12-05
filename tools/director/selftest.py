@@ -146,6 +146,27 @@ def session_suite(st, dc):
             self.assertEqual([path.name for _, path, _, _ in self.mock.schedule],
                              ["t001234-0001.png", "t001234-0002.png", "t001234-0003.png"])
 
+        def test_preview_duplicate_schedule_times(self):
+            preview = st.load_preview()
+            first, second = self.root / "first.png", self.root / "second.png"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            events = iter([
+                {"event": "shot.done", "index": 2, "t": 1.234, "ok": True, "path": str(second)},
+                {"event": "shot.done", "index": 1, "t": 1.234, "ok": True, "path": str(first)},
+            ])
+            channel = Mock()
+            channel.wait_event.side_effect = lambda *args, **kwargs: next(events, None)
+            model = Mock()
+            model.subject_at.return_value = "car"
+            out = self.root / "preview"
+            gather = preview.Gather(channel, model, None, {}, None, self.root, out / "shots", (1, 1), "duplicates")
+            times = [{"t": 1.234, "kind": "key", "line": 1, "text": "first"},
+                     {"t": 1.234, "kind": "cut", "line": 2, "text": "second"}]
+            shots = gather.schedule_all(times, "", 0.05)
+            self.assertTrue(all(shot["file"] for shot in shots))
+            self.assertEqual([(out / shot["file"]).read_bytes() for shot in shots], [b"first", b"second"])
+
         def test_request_timeout_cleans_waiter(self):
             client = dc.DirectorClient.__new__(dc.DirectorClient)
             client._lock = dc.threading.Lock()
