@@ -23,12 +23,13 @@ import argparse
 import difflib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 
-DEFAULT_DXC = r'C:\mcv\larecomp\downloads\dxc-v1.9.2609\x\bin\x64\dxc.exe'
+
 DEFAULT_SPIRV_BIN = r'C:\VulkanSDK\1.4.363.0\Bin'
 # The reflection passes (the player's paint, the opponents' variant, the glass variant) take the world frame's lamp term and glow in hlsl/city_refl.hlsli unless CITY_REFL_NO_LAMPS is defined. The
 # three compiled WITH that define must still be what the parent's were (the lamp term left out changes no instruction: the A/B of the debug setting is a runtime flag on top of this); the same three without
@@ -214,24 +215,34 @@ def selftest():
     return 0 if ok else 1
 
 
-def main():
+def parse_args(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
     ap.add_argument('--base', help='the git ref of the shaders before the change')
     ap.add_argument('--selftest', action='store_true', help='check the comparison itself on made-up listings and exit')
     ap.add_argument('--src', default=os.path.join(os.path.dirname(here), 'src'))
-    ap.add_argument('--dxc', default=DEFAULT_DXC)
+    ap.add_argument('--dxc', help='dxc executable (or LARECOMP_DXC_DIR, then PATH)')
     ap.add_argument('--spirv-opt', default=os.path.join(DEFAULT_SPIRV_BIN, 'spirv-opt.exe'))
     ap.add_argument('--spirv-val', default=os.path.join(DEFAULT_SPIRV_BIN, 'spirv-val.exe'))
     ap.add_argument('--spirv-dis', default=os.path.join(DEFAULT_SPIRV_BIN, 'spirv-dis.exe'))
     ap.add_argument('--keep', default='')
     ap.add_argument('-v', action='store_true')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if a.selftest:
-        return selftest()
+        return a
     if not a.base:
         ap.error('--base is required')
-    for tool in (a.dxc, a.spirv_opt, a.spirv_val, a.spirv_dis):
+    a.dxc = a.dxc or (os.path.join(os.environ["LARECOMP_DXC_DIR"], "dxc.exe") if os.environ.get("LARECOMP_DXC_DIR") else None) or shutil.which("dxc")
+    if not a.dxc or not shutil.which(a.dxc):
+        ap.error("dxc not found; specify --dxc or LARECOMP_DXC_DIR")
+    return a
+
+
+def main():
+    a = parse_args()
+    if a.selftest:
+        return selftest()
+    for tool in (a.spirv_opt, a.spirv_val, a.spirv_dis):
         if not os.path.exists(tool):
             print('missing tool: %s' % tool)
             return 2
