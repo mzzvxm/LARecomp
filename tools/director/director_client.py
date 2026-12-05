@@ -1363,7 +1363,7 @@ class MockServer:
         if not self.fixed and a["times"]:
             return self._err("not_ready", "shot.schedule needs the fixed step: call transport.mode {fixed:true} first (the stills must fall on the take's frames)")
         times = sorted(float(t) for t in a["times"])
-        self.schedule = [(t, base / f"t{int(round(t * 1000)):06d}.png", i + 1, len(times)) for i, t in enumerate(times)]
+        self.schedule = [(t, base / f"t{int(t * 1000 + 0.5):06d}-{i + 1:04d}.png", i + 1, len(times)) for i, t in enumerate(times)]
         return self._ok({"count": len(times), "dir": str(base)})
 
     def _cmd_take_render(self, a, ctx):

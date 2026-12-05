@@ -49,6 +49,7 @@
 #include "scene.h"
 #include "scene_edit.h"
 #include "scene_publication.h"
+#include "still_name.h"
 #include "session_settle.h"
 
 using namespace mc::cinematic;
@@ -872,6 +873,13 @@ void TestScenePublication() {
     std::filesystem::remove_all(dir);
 }
 
+void TestStillNames() {
+    CheckEq(ScheduledStillName(1.234, 1), "t001234-0001.png", "first scheduled still name");
+    CheckEq(ScheduledStillName(1.234, 2), "t001234-0002.png", "duplicate time gets the next name");
+    CheckEq(ScheduledStillName(1.2344, 3), "t001234-0003.png", "same millisecond gets the next name");
+    CheckEq(ScheduledStillName(1.234, 1), "t001234-0001.png", "repeating a schedule reuses names");
+}
+
 // ---------------------------------------------------------------------------------------------------------------- sockets
 
 #if defined(_WIN32)
@@ -1181,6 +1189,7 @@ int main() {
     TestMath();
     TestPng();
     TestScenePublication();
+    TestStillNames();
     TestServer();
     mc::cinematic::director::SessionSettle settle;
     Check(!settle.Observe(false, 100, 8), "unready frames do not start settling");
