@@ -146,7 +146,7 @@ struct Host {
         whole = true;
         age = 0;
       }
-      armed = mv::StampDue(whole, age, rect_valid, phase_hud_stamp);
+      armed = mv::StampDue(whole, {age, false}, rect_valid, phase_hud_stamp);
     }
     return true;
   }
@@ -985,7 +985,9 @@ void TestFiles(const std::string& src) {
   }
   Check(Has(rv, "vlink::SetStampWanted(hud_stamp && !HideHudWithCabin());") && Has(rv, "vlink::SetStampWanted(true);"), "the request builder still reads the HUD stamp flag from TickRearView");
   Check(Has(host, "facts.hud_stamp = hud_stamp;") && Has(host, "phase_hud_stamp_ = hud_stamp;") &&
-            Count(host, "rect_.valid(), phase_hud_stamp_)") == 2, "both fresh and held pictures use the phase marker for the HUD stamp");
+            Has(host, "StampDue(whole_, {0, capture_take_}, rect_.valid(), phase_hud_stamp_)") &&
+            Has(host, "StampDue(whole_, age, rect_.valid(), phase_hud_stamp_)"),
+        "both fresh and held pictures use the phase marker for the HUD stamp");
   // the camera step's clear and the hooks' wiring
   Check(Has(rv, "if (mcla::gpu::Enabled() && !HudStampWanted()) return true;") &&
             Has(rv, "return shared::SkipCameraClear(SharedViewOn(), vlink::CurrentRequest());"), "the camera step skips the main clear for hidden and redirected mirrors");

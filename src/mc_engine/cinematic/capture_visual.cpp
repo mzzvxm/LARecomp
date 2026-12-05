@@ -2,11 +2,43 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <fstream>
 
 namespace mc::cinematic::capture::visual {
 
 static_assert(std::endian::native == std::endian::little);
+
+namespace {
+const char* AbsenceName(Absence reason) {
+    switch (reason) {
+    case Absence::kOff: return "off";
+    case Absence::kNotUsed: return "not-used";
+    case Absence::kUnavailable: return "unavailable";
+    default: return nullptr;
+    }
+}
+const char* SamplingName(Sampling sampling) {
+    switch (sampling) {
+    case Sampling::kPoint: return "point";
+    case Sampling::kLinear: return "linear";
+    case Sampling::kAnisotropic: return "anisotropic";
+    case Sampling::kMinLinear: return "min-linear-mag-point";
+    case Sampling::kMagLinear: return "min-point-mag-linear";
+    case Sampling::kDepthAware: return "depth-aware";
+    case Sampling::kBilateral: return "bilateral-3x3";
+    default: return nullptr;
+    }
+}
+const char* StageName(Stage stage) {
+    switch (stage) {
+    case Stage::kRaw: return "raw";
+    case Stage::kFiltered: return "filtered";
+    case Stage::kHistory: return "history";
+    default: return nullptr;
+    }
+}
+}  // namespace
 
 bool ParseBuffers(std::string_view text, uint32_t& mask) {
     mask = 0;
@@ -55,39 +87,95 @@ void Writer::Reset(const std::filesystem::path& take) {
 }
 
 bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::string& why) {
+    struct Before {
+        Plane plane;
+        size_t frames, empty, missing, origins;
+        bool file_created = false;
+        bool folder_created = false;
+    };
+    std::array<Before, kCount> before{};
+    for (size_t i = 0; i < kCount; ++i) {
+        const auto& w = streams_[i];
+        before[i] = {w.plane, w.frames.size(), w.empty_frames.size(), w.missing.size(), w.origins.size(), false, false};
+    }
+    const bool root_existed = std::filesystem::exists(root_);
+    const auto rollback = [&]() {
+        for (size_t i = 0; i < kCount; ++i) {
+            auto& w = streams_[i];
+            const auto& b = before[i];
+            if (b.file_created) {
+                std::error_code ec;
+                std::filesystem::remove(root_ / kStreams[i].name /
+                                        ("frame_" + std::to_string(frame.index) + ".bin"), ec);
+            }
+            if (b.folder_created) {
+                std::error_code ec;
+                std::filesystem::remove(root_ / kStreams[i].name, ec);
+            }
+            w.plane = b.plane;
+            w.frames.resize(b.frames);
+            w.empty_frames.resize(b.empty);
+            w.missing.resize(b.missing);
+            w.origins.resize(b.origins);
+        }
+        if (!root_existed) {
+            std::error_code ec;
+            std::filesystem::remove(root_, ec);
+        }
+        return false;
+    };
     for (size_t i = 0; i < kCount; ++i) {
         const Plane& plane = frame.planes[i];
         const bool empty = (frame.empty & kAtmosphereMask & (1u << i)) != 0;
-        if (!plane.crop.width && !empty) continue;
+        const Absence absent = frame.absent[i];
+        if (!plane.crop.width && !empty && absent == Absence::kNone) continue;
         const Stream& stream = kStreams[i];
         Written& written = streams_[i];
         if ((empty && plane.crop.width) ||
+            (absent != Absence::kNone && (empty || plane.crop.width || !AbsenceName(absent))) ||
+            (plane.stage != Stage::kUnspecified && !StageName(plane.stage)) ||
+            (plane.produced_frame != INT64_MIN && plane.produced_frame >= 0 &&
+             uint64_t(plane.produced_frame) > frame.index) ||
             (!written.frames.empty() && frame.index <= written.frames.back()) ||
-            (!written.empty_frames.empty() && frame.index <= written.empty_frames.back())) {
+            (!written.empty_frames.empty() && frame.index <= written.empty_frames.back()) ||
+            (!written.missing.empty() && frame.index <= written.missing.back().frame)) {
             why = std::string(stream.name) + " had an invalid or out-of-order frame";
-            return false;
+            return rollback();
         }
         if (empty) {
             written.empty_frames.push_back(frame.index);
             continue;
         }
+        if (absent != Absence::kNone) {
+            written.missing.push_back({frame.index, absent});
+            continue;
+        }
         const auto folder = root_ / stream.name;
         const uint32_t output_bytes = stream.channels * stream.channel_bytes;
+        const uint32_t input_bytes = i == kShadowMask ? 1u : output_bytes;
         const uint64_t bytes = uint64_t(plane.row_pitch) * plane.crop.height;
         if (!plane.crop.Fits(plane.width, plane.height) ||
-            uint64_t(plane.channel_offset) + output_bytes > plane.pixel_bytes ||
+            uint64_t(plane.channel_offset) + input_bytes > plane.pixel_bytes ||
+            (i >= kShadowMask && i <= kDepth &&
+             ((!plane.frame_width || !plane.frame_height) ||
+              (i != kDepth && !SamplingName(plane.sampling)))) ||
+            (i == kDepth && ((!plane.render_width || !plane.render_height) ||
+                             (plane.depth_grid != DepthGrid::kFull && plane.depth_grid != DepthGrid::kReduced &&
+                              plane.depth_grid != DepthGrid::kRotating) ||
+                             (plane.depth_grid == DepthGrid::kRotating && plane.depth_phase > 3))) ||
+            (i == kMirror && (!plane.frame_width || !plane.frame_height)) ||
             (plane.swap_rb && stream.channels != 3) ||
             uint64_t(plane.crop.width) * plane.pixel_bytes > plane.row_pitch ||
             plane.offset > data.size() || bytes > data.size() - plane.offset) {
             why = std::string(stream.name) + " has an invalid readback layout";
-            return false;
+            return rollback();
         }
         if (written.frames.empty()) {
             std::error_code ec;
-            std::filesystem::create_directories(folder, ec);
+            before[i].folder_created = std::filesystem::create_directories(folder, ec);
             if (ec) {
                 why = std::string("cannot create buffers/") + stream.name + ": " + ec.message();
-                return false;
+                return rollback();
             }
             written.plane = plane;
         } else {
@@ -95,17 +183,25 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
             if (plane.width != old.width ||
                 plane.height != old.height || plane.crop.x != old.crop.x || plane.crop.y != old.crop.y ||
                 plane.crop.width != old.crop.width || plane.crop.height != old.crop.height ||
-                plane.alternate != old.alternate) {
+                plane.alternate != old.alternate || plane.sampling != old.sampling ||
+                plane.frame_width != old.frame_width || plane.frame_height != old.frame_height ||
+                plane.depth_grid != old.depth_grid || plane.render_width != old.render_width ||
+                plane.render_height != old.render_height) {
                 why = std::string(stream.name) + " changed layout or source";
-                return false;
+                return rollback();
             }
         }
         const auto path = folder / ("frame_" + std::to_string(frame.index) + ".bin");
+        if (std::filesystem::exists(path)) {
+            why = std::string("frame already exists: ") + path.string();
+            return rollback();
+        }
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        before[i].file_created = bool(file);
         const size_t row_bytes = size_t(plane.crop.width) * output_bytes;
         for (uint32_t y = 0; y < plane.crop.height && file; ++y) {
             const uint8_t* src = data.data() + plane.offset + size_t(y) * plane.row_pitch;
-            if (!plane.swap_rb && output_bytes == plane.pixel_bytes) {
+            if (i != kShadowMask && i != kDepth && !plane.swap_rb && output_bytes == plane.pixel_bytes) {
                 file.write(reinterpret_cast<const char*>(src), row_bytes);
                 continue;
             }
@@ -113,7 +209,15 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
             for (uint32_t x = 0; x < plane.crop.width; ++x) {
                 const auto* pixel = src + size_t(x) * plane.pixel_bytes + plane.channel_offset;
                 auto* dst = row_.data() + size_t(x) * output_bytes;
-                if (plane.swap_rb) {
+                if (i == kShadowMask) {
+                    const float visibility = std::min(1.0f, float(pixel[0]) * (2.0f / 255.0f));
+                    std::memcpy(dst, &visibility, sizeof(visibility));
+                } else if (i == kDepth) {
+                    uint32_t bits;
+                    std::memcpy(&bits, pixel, sizeof(bits));
+                    bits &= ~plane.depth_tag_mask;
+                    std::memcpy(dst, &bits, sizeof(bits));
+                } else if (plane.swap_rb) {
                     const uint32_t n = stream.channel_bytes;
                     std::copy_n(pixel + 2 * n, n, dst);
                     std::copy_n(pixel + n, n, dst + n);
@@ -129,9 +233,12 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
             std::error_code ec;
             std::filesystem::remove(path, ec);
             why = std::string("cannot write buffers/") + stream.name + "/" + path.filename().string();
-            return false;
+            return rollback();
         }
         written.frames.push_back(frame.index);
+        if (i >= kShadowMask || plane.produced_frame != INT64_MIN || plane.stage != Stage::kUnspecified || plane.renderer_age != UINT64_MAX) {
+            written.origins.push_back({frame.index, plane.produced_frame, plane.stage, plane.depth_grid, plane.depth_phase, plane.renderer_age});
+        }
     }
     return true;
 }
@@ -139,7 +246,7 @@ bool Writer::Write(const Frame& frame, std::span<const uint8_t> data, std::strin
 bool Writer::Finish(std::string& why) {
     for (size_t i = 0; i < kCount; ++i) {
         const Written& written = streams_[i];
-        if (written.frames.empty() && written.empty_frames.empty()) continue;
+        if (written.frames.empty() && written.empty_frames.empty() && written.missing.empty()) continue;
         const Stream& stream = kStreams[i];
         const auto folder = root_ / stream.name;
         std::error_code ec;
@@ -158,6 +265,67 @@ bool Writer::Finish(std::string& why) {
             file << written.frames[n];
         }
         file << ']';
+        if (i == kFinal && !written.frames.empty()) {
+            const auto& p = written.plane;
+            file << ",\"source_grid\":{\"source_w\":" << p.width << ",\"source_h\":" << p.height
+                 << ",\"x\":" << p.crop.x << ",\"y\":" << p.crop.y << '}';
+        }
+        if (i >= kShadowMask && i <= kShadowContact && !written.frames.empty()) {
+            const auto& p = written.plane;
+            file << ",\"sampling\":{\"filter\":\"" << SamplingName(p.sampling)
+                 << "\",\"frame_w\":" << p.frame_width << ",\"frame_h\":" << p.frame_height
+                 << ",\"source_w\":" << p.width << ",\"source_h\":" << p.height
+                 << ",\"x\":" << p.crop.x << ",\"y\":" << p.crop.y
+                 << ",\"scale_x\":[" << p.width << ',' << p.frame_width << ']'
+                 << ",\"scale_y\":[" << p.height << ',' << p.frame_height << "]}";
+        }
+        if (i == kShadowMask) file << ",\"transform\":\"clamp(stored * 2, 0, 1)\"";
+        if (i == kDepth) file << ",\"transform\":\"strip-depth-tags\"";
+        if (i == kDepth && !written.frames.empty()) {
+            const auto& p = written.plane;
+            const char* rule = p.depth_grid == DepthGrid::kFull ? "full"
+                             : p.depth_grid == DepthGrid::kRotating ? "rotating-2x2" : "mean-or-nearest-2x2";
+            file << ",\"sampling\":{\"rule\":\"" << rule
+                 << "\",\"frame_w\":" << p.frame_width << ",\"frame_h\":" << p.frame_height
+                 << ",\"render_w\":" << p.render_width << ",\"render_h\":" << p.render_height
+                 << ",\"block\":" << (p.depth_grid == DepthGrid::kFull ? 1 : 2)
+                 << ",\"source_w\":" << p.width << ",\"source_h\":" << p.height
+                 << ",\"x\":" << p.crop.x << ",\"y\":" << p.crop.y
+                 << ",\"scale_x\":[" << p.width << ',' << p.frame_width << ']'
+                 << ",\"scale_y\":[" << p.height << ',' << p.frame_height << "]}";
+        }
+        if (i == kMirror && !written.frames.empty()) {
+            const auto& p = written.plane;
+            file << ",\"source_grid\":{\"source_w\":" << p.width << ",\"source_h\":" << p.height
+                 << ",\"x\":" << p.crop.x << ",\"y\":" << p.crop.y
+                 << ",\"frame_w\":" << p.frame_width << ",\"frame_h\":" << p.frame_height
+                 << ",\"mapping\":\"independent-target\"}";
+        }
+        if (!written.missing.empty()) {
+            file << ",\"absent\":[";
+            for (size_t n = 0; n < written.missing.size(); ++n) {
+                if (n) file << ',';
+                const auto& missing = written.missing[n];
+                file << "{\"frame\":" << missing.frame << ",\"reason\":\"" << AbsenceName(missing.reason) << "\"}";
+            }
+            file << ']';
+        }
+        if (!written.origins.empty()) {
+            file << ",\"origins\":[";
+            for (size_t n = 0; n < written.origins.size(); ++n) {
+                if (n) file << ',';
+                const auto& origin = written.origins[n];
+                file << "{\"frame\":" << origin.frame;
+                if (origin.produced_frame != INT64_MIN) file << ",\"produced_frame\":" << origin.produced_frame;
+                if (i == kMirror && origin.produced_frame >= 0)
+                    file << ",\"age_updates\":" << origin.frame - uint64_t(origin.produced_frame);
+                if (origin.stage != Stage::kUnspecified) file << ",\"stage\":\"" << StageName(origin.stage) << '"';
+                if (origin.depth_grid == DepthGrid::kRotating) file << ",\"phase\":" << origin.depth_phase;
+                if (origin.renderer_age != UINT64_MAX) file << ",\"renderer_age\":" << origin.renderer_age;
+                file << '}';
+            }
+            file << ']';
+        }
         if (kAtmosphereMask & (1u << i)) {
             const auto& plane = written.plane;
             file << ",\"domain\":\"atmosphere-light-v1\",\"source_w\":" << plane.width

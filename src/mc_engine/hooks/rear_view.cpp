@@ -124,6 +124,7 @@
 #include "gpu/mirror_draws.h"
 #include "gpu/mirror_view_link.h"
 #include "mc_engine/camera/camera_look.h"
+#include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/input/adaptive_triggers.h"
 #include "rear_view_cheap.h"
@@ -247,8 +248,7 @@ namespace cheap = larecomp::rearview_cheap;
 // main view's and must never see the mirror's radius, so the "inside the mirror's phase" flag is per thread).
 static thread_local bool g_in_mirror_phase = false;   // between the begin of the mirror's phase and its end, on the phase loop's thread
 static std::atomic<uint64_t> g_city_radius_cuts{0};   // sectors whose hi detail radius the hook cut
-static cheap::Cadence g_cadence;
-static cheap::RefreshClock g_refresh_clock;
+static cheap::RefreshCadence g_refresh_cadence;
 static uint32_t g_masked_renderer = 0;                // the renderer whose +364 lost the mirror's bit on a held frame (put back at the phase's end)
 static float g_last_eye[3] = {0.0f, 0.0f, 0.0f};
 static bool g_have_last_eye = false;
@@ -897,8 +897,7 @@ static void RearViewCadenceStep(PPCRegister& r17, PPCRegister& r21, PPCRegister&
     const shared::Mode mode = CurrentMode();
     const auto request = vlink::CurrentRequest();
     if (!mode.shared || !request.redirect || (r21.u32 & kMirrorPhase) == 0 || !shared::PhaseWanted(mode) || !MirrorConsumerActive(base)) {
-        g_cadence.Reset();
-        g_refresh_clock.Reset();
+        g_refresh_cadence.Reset();
         g_have_last_eye = false;
         return;
     }
@@ -924,8 +923,11 @@ static void RearViewCadenceStep(PPCRegister& r17, PPCRegister& r21, PPCRegister&
     g_have_last_eye = have_eye;
 
     const int hz = larecomp::settings::rearview_refresh_hz.Get();
-    const bool draw = hz > 0 ? g_refresh_clock.Draw(cheap::RefreshClock::Clock::now(), hz, cut)
-                             : g_cadence.Decide(larecomp::settings::rearview_every.Get(), cut);
+    const int every = larecomp::settings::rearview_every.Get();
+    const bool capture_take = mc::cinematic::CaptureTakeActive();
+    const std::optional<uint64_t> capture_step = capture_take ? std::optional(mc::cinematic::FixedStepTicks()) : std::nullopt;
+    const auto now = !capture_take && hz > 0 ? cheap::RefreshClock::Clock::now() : cheap::RefreshClock::Clock::time_point{};
+    const bool draw = g_refresh_cadence.Draw(now, hz, every, cut, capture_step);
     ++g_stats.frames;
     if (draw && cut) ++g_stats.cut_draws;
     if (!draw) ++g_stats.held;

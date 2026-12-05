@@ -7,7 +7,8 @@
 // (mirror_view_rules.h UvForMirrorPixel, exact for what is the assumed distance beyond the glass: mcla_gpu_mirror_view_t0, 20 m; the error for nearer things is the design's section 2.3 table).
 //
 //   WHEN     Scene::OnResolve, at the first copy of the main colour after the phase's end marker, right AFTER the HUD stamp (frame_order.h kMirrorGlass), from MirrorView::OverlayArmed: a whole picture, drawn this
-//            frame or held (at most mirror_view::kMaxHeldMs old), in the play view. The decision is mirror_overlay_rules.h Decide: the setting (mirror_setting.h Current().overlay: the SIDE MIRRORS row's view, or the debug switch mcla_gpu_mirror_overlay), the picture, the glass and the projection.
+//            frame or held, in the play view. In play a held picture can be up to mirror_view::kMaxHeldMs old. A take follows the requested held updates. The decision is mirror_overlay_rules.h Decide: the setting
+//            (mirror_setting.h Current().overlay: the SIDE MIRRORS row's view, or the debug switch mcla_gpu_mirror_overlay), the picture, the glass and the projection.
 //   WHAT     for each needed glass, one draw of the glass patch's own triangles (the host geometry its game draw read: CarFrame's Draw, as the car shadow map redraws the car), vertex stage
 //            hlsl/mirror_overlay_vs.hlsl, pixel stage hlsl/mirror_overlay_ps.hlsl (the arithmetic is hlsl/mirror_overlay.hlsli), into the main colour with the main depth bound: the glass draw's own depth test
 //            repeated with the equal case allowed (GREATER_EQUAL in the game's reverse-Z scene), the depth written never, the overlay pulled a few millimetres towards the eye along the view ray so that it lands on
@@ -23,6 +24,7 @@
 // Threading: render thread only. Initialize and Shutdown on the lifecycle thread. The pipelines are made on the host builder thread.
 // ===========================================================================
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -36,7 +38,9 @@
 #include "cabin_mask.h"
 #include "car_frame.h"
 #include "edram.h"
+#include "frame.h"
 #include "host_passes.h"
+#include "mirror_capture_resources.h"
 #include "mirror_overlay_rules.h"
 
 namespace mcla::gpu {
@@ -74,7 +78,7 @@ class MirrorOverlay {
   struct Inputs {
     const car_frame::Frame* frame = nullptr;  // this frame's camera and the player's draws
     MirrorGlass* glass = nullptr;             // the finder's pair
-    const MirrorView* view = nullptr;         // the picture
+    MirrorView* view = nullptr;               // the picture
     bool play_view = true;
     UploadRing* upload = nullptr;
     uint32_t slot = 0;
@@ -99,8 +103,9 @@ class MirrorOverlay {
   void ListBase(bool at_start, const std::string& note);
   static uint64_t PrecacheKey(uint32_t variant);
   std::string VariantName(uint32_t variant, mirror_overlay::RasterBias bias = {}) const;
-  std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant, mirror_overlay::RasterBias bias = {});
+  std::unique_ptr<plume::RenderPipeline> MakePipeline(uint32_t variant, mirror_overlay::RasterBias bias = {}, bool coverage = false);
   plume::RenderPipeline* Pipeline(uint32_t id, uint32_t variant, mirror_overlay::RasterBias bias, bool* pending);
+  plume::RenderPipeline* CoveragePipeline(uint32_t id, uint32_t variant, mirror_overlay::RasterBias bias);
   void FlushListing();
   void Count(mirror_overlay::Why why);
   void Census(bool force);
@@ -119,6 +124,13 @@ class MirrorOverlay {
   bool shaders_failed_ = false;
   bool base_listed_ = false;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines_;
+  struct Coverage {
+    std::array<std::unique_ptr<plume::RenderQueryPool>, kFramesInFlight> queries;
+    std::unique_ptr<plume::RenderShader> shader;
+    bool shader_attempted = false;
+    std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
+  };
+  mirror_overlay::CaptureResources<Coverage> coverage_;
   std::unordered_set<uint32_t> listed_;
   std::unordered_set<uint32_t> failed_;
   mirror_overlay::BiasedVariants biased_variants_;
