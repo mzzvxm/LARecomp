@@ -279,7 +279,7 @@ void TestScene() {
     const SpotTable t = SampleTable();
     ParseOptions o;
     o.spots = &t;
-    o.path = "C:\\mcv\\larecomp\\ports\\scripts\\scenes\\recipes\\x.scene";
+    o.path = "C:\\Games\\LARecomp\\scenes\\recipes\\x.scene";
     const ParseResult r = ParseScene(
         "scene s\n"
         "at 0.5 car p1 spawn vp_lam_murcielago_06 at spot:hw-street@-1.5,0,0 heading spot:hw-street\n"
@@ -313,7 +313,7 @@ void TestScene() {
     CheckEq(WordsOf(r, Track::kCamera, 1), "yaw 332 pitch -5 pos 1 2 3", "a camera's yaw");
     CheckEq(WordsOf(r, Track::kStart), "warp 819.6 17.6 -808.4", "the preamble");
     CheckEq(r.scene.source_path, o.path, "the scene remembers the file it came from");
-    CheckEq(r.scene.source_dir, "C:\\mcv\\larecomp\\ports\\scripts\\scenes\\recipes", "...and its folder");
+    CheckEq(r.scene.source_dir, "C:\\Games\\LARecomp\\scenes\\recipes", "...and its folder");
     CheckEq(ParseScene("scene a\nend 1\n", ParseOptions{nullptr, "a/b/c.scene"}).scene.source_dir, "a/b", "a forward slash path");
     CheckEq(ParseScene("scene a\nend 1\n", ParseOptions{nullptr, "c.scene"}).scene.source_dir, "", "a bare name has no folder");
     CheckEq(ParseScene("scene a\nend 1\n").scene.source_path, "", "with no options the scene's file is not known");
