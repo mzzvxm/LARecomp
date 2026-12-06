@@ -39,7 +39,7 @@ struct GpuFacts {
   std::optional<std::string> latency, denoiser, dlss_rr, ray_regen;
   std::optional<bool> latency_auto, pcss;
   std::optional<uint32_t> paper_white, peak_nits;
-  std::optional<bool> gi_update, fidelityfx_files, streamline_files;
+  std::optional<bool> gi_update, fidelityfx_files, dlss_files;
   bool d3d12_compiled = false, vulkan_compiled = false, ray_regen_built = false;
   bool pending = false;
 };

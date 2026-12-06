@@ -37,5 +37,5 @@
   },
   "cpu": { "threads": 8, "level": "x86-64-v3" },
   "build": { "rt_gi_update_built": true },
-  "install": { "portuguese_text": false, "fidelityfx_files": true, "streamline_files": false, "city_pack": "missing", "city_hit": "missing", "shader_pack": "current" }
+  "install": { "portuguese_text": false, "fidelityfx_files": true, "dlss_files": false, "streamline_files": false, "city_pack": "missing", "city_hit": "missing", "shader_pack": "current" }
 }
