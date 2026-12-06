@@ -1491,7 +1491,7 @@ else()
             "NVIDIA Streamline SDK (the folder holding include/ and bin/x64/); empty builds without DLSS")
         set(LARECOMP_STREAMLINE_ZIP "" CACHE FILEPATH
             "A local copy of streamline-sdk-v2.14.16.zip, used instead of the download")
-        option(LARECOMP_DLSS_FETCH "Fetch the pinned Streamline SDK 2.14.16 files when LARECOMP_STREAMLINE_DIR is unset" ON)
+        option(LARECOMP_DLSS_FETCH "Fetch the pinned DLSS SDK files (Streamline on Windows, NGX on Linux)" ON)
         # As FidelityFX's above: checked at every configure; a fetched folder left in the cache counts as unset.
         string(FIND "${LARECOMP_STREAMLINE_DIR}" "${CMAKE_BINARY_DIR}/_deps/" _larecomp_sl_fetched_before)
         if(_larecomp_sl_fetched_before EQUAL 0)
@@ -1552,6 +1552,12 @@ else()
                 message(STATUS "larecomp: the Streamline folder lacks the Ray Reconstruction files: building DLSS without Ray Reconstruction")
             endif()
             unset(_larecomp_sl_rr_ok)
+        endif()
+        # Linux DLSS uses the pinned x86-64 NGX kit.
+        set(LARECOMP_DLSS_LINUX_KIT "")
+        if(LARECOMP_DLSS_FETCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+           CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDlssLinux.cmake")
         endif()
         add_subdirectory(src/gpu)
         # MF machine facts use the renderer's backend headers and provider build flags.
@@ -2078,6 +2084,14 @@ else()
                     SOURCE "${LARECOMP_STREAMLINE_KIT}/${_larecomp_sl_from}" LICENCE_FOR "${_larecomp_sl_licence_for}")
             endif()
         endforeach()
+    endif()
+
+    # NGX searches the executable folder for the Linux runtime.
+    if(LARECOMP_DLSS_LINUX_KIT)
+        cmake_path(GET LARECOMP_DLSS_LINUX_RUNTIME FILENAME _larecomp_dlss_runtime_name)
+        larecomp_stage(larecomp "${_larecomp_dlss_runtime_name}" dll SOURCE "${LARECOMP_DLSS_LINUX_RUNTIME}")
+        larecomp_stage(larecomp nvidia_dlss_license.txt licence LICENCE_FOR "${_larecomp_dlss_runtime_name}"
+            SOURCE "${LARECOMP_DLSS_LINUX_KIT}/LICENSE.txt")
     endif()
 
     if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12")
