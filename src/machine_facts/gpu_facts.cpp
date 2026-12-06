@@ -255,16 +255,16 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   out.fidelityfx_files = Present(folder / loader) && Present(folder / upscaler);
 #if defined(LARECOMP_DLSS_NGX)
   // Linux: NGX directly; the DLSS snippet library sits next to the game (temporal_dlss_ngx.cpp).
-  out.streamline_files = false;
+  out.dlss_files = false;
   std::error_code dir_error;
   for (const auto& entry : std::filesystem::directory_iterator(folder, dir_error)) {
     if (entry.path().filename().string().starts_with("libnvidia-ngx-dlss.so")) {
-      out.streamline_files = true;
+      out.dlss_files = true;
       break;
     }
   }
 #else
-  out.streamline_files = Present(folder / "sl.interposer.dll") && Present(folder / "sl.common.dll") &&
+  out.dlss_files = Present(folder / "sl.interposer.dll") && Present(folder / "sl.common.dll") &&
                          Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
 #endif
   if (!probe || !out.selected || out.api.empty()) return;
@@ -282,7 +282,7 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   if (!out.rtx.value_or(false) || !kDlssBuilt) {
     out.dlss = "no";
     out.dlss_fg = false;
-  } else if (!*out.streamline_files) {
+  } else if (!*out.dlss_files) {
     out.dlss = "needs_setup";
     out.dlss_fg = false;
   } else if (!dlss::NameLooksLikeFrameGeneration(out.adapters[*out.selected].name) ||
