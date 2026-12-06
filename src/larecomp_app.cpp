@@ -24,6 +24,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include <rex/app/app.h>
 #if defined(__linux__)
 #include <rex/kernel/runtime_settings.h>
+#include <SDL3/SDL_video.h>
 #endif
 #include <rex/kernel/title_paths.h>
 #include <rex/kernel/title_runtime.h>
@@ -1441,6 +1442,11 @@ void LarecompApp::OnRun() {
     const auto paths = CurrentPaths();
     machine_facts_.Tick(&paths);
     while (RunFrame()) {
+#if defined(LARECOMP_HAS_GPU) && defined(__linux__)
+      const auto window = GetUI().GetNativeWindow();
+      mcla::gpu::SetFrameGenerationWindowHidden(window && window->sdl &&
+          (SDL_GetWindowFlags(static_cast<SDL_Window*>(window->sdl)) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)));
+#endif
       machine_facts_.Tick();
       if (title_ && title_->IsLoaded()) larecomp::title_memory::Tick(*title_);
     }

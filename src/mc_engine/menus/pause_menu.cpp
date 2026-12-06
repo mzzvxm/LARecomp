@@ -968,6 +968,10 @@ void CvarSet(const char* name, const char* value) {
     // the log was whatever came before the click.
     MC_INFO("[pause-menu] cvar '{}' -> '{}'", name, value);
     larecomp::cvar::SetFlagByName(name, value);
+#if defined(LARECOMP_HAS_GPU) && defined(__linux__)
+    if (std::string_view(name) == "mcla_gpu_frame_generation" && std::string_view(value) == "off")
+        mcla::gpu::ResetFrameGenerationRecovery();
+#endif
     MC_INFO("[pause-menu] cvar '{}' applied", name);
 }
 
@@ -2351,7 +2355,7 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.dlss_frame_generation_listed") return Value::Bool(dlss.listed);
             if (path == "live.frame_generation_multiplier_listed") return Value::Bool(dlss.listed && dlss.multiplier_choice);
             if (path == "live.fsr_frame_generation_state")
-                return text(fsr.failed ? "failed" : fsr.no_room ? "no_room" : "ok");
+                return text(fsr.failed ? "failed" : fsr.no_room ? "no_room" : fsr.recovering ? "recovering" : "ok");
             if (path == "live.frame_generation_half_display") {
                 if (CvarGet("mcla_gpu_frame_generation") != "dlss") return Value::Number(fsr.half_display);
                 const uint32_t multiplier = gpu::DlssFrameGenerationMultiplier();

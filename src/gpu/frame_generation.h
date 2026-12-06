@@ -189,6 +189,8 @@
 
 namespace mcla::gpu {
 
+bool FrameGenerationWindowHidden();
+
 class Device;
 class FrameLayers;
 class FrameRing;
@@ -272,7 +274,10 @@ class FrameGeneration {
   // the swap chain. No-ops while it does not run. Pause is also the wait that makes Recreate safe.
   bool PausePacer();
   void ResumePacer();
-  bool PresentationBlocked() const { return active_ && pacer_timed_out_.load(); }
+  bool PresentationBlocked() const {
+    return active_ && (pacer_timed_out_.load() || FrameGenerationWindowHidden() || recovery_.window_pause);
+  }
+  void NoteRealPresent(bool ok);
   // The pacer is paused for the life of the scope.
   class PauseScope {
    public:
@@ -347,6 +352,7 @@ class FrameGeneration {
   bool WantedBySetting() const;
   void UpdateDisplayRefresh();
   void Publish(bool wanted);
+  void UpdateRecovery(bool selected);
   void ReleaseResources(const char* why);
   // Nothing was generated for this guest frame; after kReleaseAfterFrames in a row the context and
   // the generation images go.
@@ -473,6 +479,7 @@ class FrameGeneration {
   bool busy_ = false;           // the pacer is processing an item
   bool running_ = false;        // the thread exists
   std::atomic<bool> pacer_timed_out_{false};
+  ffx_fg::PacerRecovery recovery_;
   // The pacer's own state (its thread only).
   int64_t last_present_us_ = 0;
   int64_t last_handed_us_ = 0;
