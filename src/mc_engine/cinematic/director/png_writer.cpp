@@ -1,6 +1,7 @@
 // A PNG writer for the Director's stills: see png_writer.h.
 
 #include "png_writer.h"
+#include "png_publication.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -124,46 +125,19 @@ bool EncodePng(const uint8_t* pixels, uint32_t width, uint32_t height, size_t st
     return true;
 }
 
-bool WritePngFile(const std::string& path_utf8, const uint8_t* pixels, uint32_t width, uint32_t height, size_t stride, bool bgra, std::string* error) {
+bool WritePngFile(const std::string& path_utf8, const uint8_t* pixels, uint32_t width, uint32_t height, size_t stride, bool bgra, std::string* error,
+                  const larecomp::os::MoveHooks& hooks) {
     std::vector<uint8_t> png;
     if (!EncodePng(pixels, width, height, stride, bgra, &png)) {
         if (error) *error = "the picture has no usable size (" + std::to_string(width) + "x" + std::to_string(height) + ")";
         return false;
     }
     const std::filesystem::path final_path(std::u8string(path_utf8.begin(), path_utf8.end()));
-    std::error_code ec;
-    if (final_path.has_parent_path()) std::filesystem::create_directories(final_path.parent_path(), ec);
-    std::filesystem::path tmp = final_path;
-    tmp += ".tmp";
-    bool wrote = false;
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            if (error) *error = "cannot write " + path_utf8;
-            return false;
-        }
-        f.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-        f.flush();
-        wrote = static_cast<bool>(f);
-    }
-    if (!wrote) {
-        std::filesystem::remove(tmp, ec);
-        if (error) *error = "the disk did not take " + path_utf8;
-        return false;
-    }
-    std::filesystem::rename(tmp, final_path, ec);
-    if (ec) {
-        // rename over an existing file can fail on some systems: replace it
-        std::filesystem::remove(final_path, ec);
-        std::error_code ec2;
-        std::filesystem::rename(tmp, final_path, ec2);
-        if (ec2) {
-            std::filesystem::remove(tmp, ec);
-            if (error) *error = "cannot replace " + path_utf8 + ": " + ec2.message();
-            return false;
-        }
-    }
-    return true;
+    return PublishPng(final_path, png, error, hooks);
+}
+
+bool WritePngFile(const std::string& path_utf8, const uint8_t* pixels, uint32_t width, uint32_t height, size_t stride, bool bgra, std::string* error) {
+    return WritePngFile(path_utf8, pixels, width, height, stride, bgra, error, {});
 }
 
 bool DecodeStoredPng(const std::vector<uint8_t>& png, uint32_t* width, uint32_t* height, std::vector<uint8_t>* rgb) {

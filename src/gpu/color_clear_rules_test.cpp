@@ -3,7 +3,6 @@
 //
 //   cmake --build <build dir> --target larecomp_color_clear_rules_test      (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_color_clear_rules_test [<src/gpu dir>]
-// or by hand: unit-test.ps1 -Test <this file>
 //
 // The console's 7e3 target (k_2_10_10_10_FLOAT) stores the colour times 2^exp_bias in 0 to 31.875 for red, green and blue and nothing else: no NaN, no
 // infinity, no negative number (Xenia UnclampedFloat32To7e3). The host's R16G16B16A16_FLOAT holds all of those, and a NaN left in it ruins every blend after it

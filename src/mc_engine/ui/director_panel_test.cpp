@@ -9,7 +9,7 @@
 // the keys of a real parsed scene become the lanes and markers; the projection of the gizmos agrees with the Director's own camera maths and with the present's frame
 // (frame_fit.h) in a 16:9, an ultrawide and a tall window.
 //
-// The compile by hand (the msvc-target clang of labuild; ws2_32 on Windows) is the target's own source list in CMakeLists.txt.
+// The compile by hand (the MSVC-targeting clang++; ws2_32 on Windows) is the target's own source list in CMakeLists.txt.
 
 #include <algorithm>
 #include <atomic>
