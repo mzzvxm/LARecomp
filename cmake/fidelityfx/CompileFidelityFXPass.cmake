@@ -28,6 +28,7 @@ foreach(key RANGE ${last})
         list(APPEND defines "-D${option}=${value}")
         math(EXPR bit "${bit} + 1")
     endforeach()
+    # The accessor build checks the SDK bitfield order separately from these DXC defines.
     if(NOT compiled_key EQUAL key)
         message(FATAL_ERROR "FidelityFX: permutation ${key} has option bits for ${compiled_key}")
     endif()

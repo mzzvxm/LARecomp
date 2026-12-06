@@ -249,13 +249,12 @@ bool Present(const std::filesystem::path& path) {
 void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   const bool d3d = out.api == "d3d12";
   const auto loader = d3d ? "amd_fidelityfx_loader_dx12.dll" : "amd_fidelityfx_loader_vk.dll";
+#ifdef __linux__
+  out.fidelityfx_files = Present(folder / "liblarecomp_ffx_vk.so");
+#else
   const auto upscaler = d3d ? "amd_fidelityfx_upscaler_dx12.dll" : "amd_fidelityfx_upscaler_vk.dll";
   const auto fg = d3d ? "amd_fidelityfx_framegeneration_dx12.dll"
                       : "amd_fidelityfx_framegeneration_vk.dll";
-#ifdef __linux__
-  (void)upscaler;
-  out.fidelityfx_files = Present(folder / "liblarecomp_ffx_vk.so");
-#else
   out.fidelityfx_files = Present(folder / loader) && Present(folder / upscaler);
 #endif
 #if defined(LARECOMP_DLSS_NGX)
@@ -278,15 +277,19 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   // The installed FSR 3.1 provider is listed on non-AMD cards from the same device and file
   // checks as the renderer's lazy path. AMD provider versions need a runtime query.
 #ifdef __linux__
-  if (out.fsr31 != false) out.fsr31 = kFfxBuilt && *out.fidelityfx_files;
+  if (out.fsr31.value_or(true)) out.fsr31 = kFfxBuilt && *out.fidelityfx_files;
   out.fsr4 = false;
 #else
   if (!out.fsr31 && out.adapters[*out.selected].vendor_id != gc::kVendorAmd) out.fsr31 = true;
 #endif
-#if defined(LARECOMP_HAS_FFX_FG)
+#if defined(LARECOMP_HAS_FFX_FG) && defined(__linux__)
+  out.fsr31_fg = out.fsr31.value_or(false);
+#elif defined(LARECOMP_HAS_FFX_FG)
   if (!Present(folder / loader) || !Present(folder / fg)) out.fsr31_fg = false;
 #else
+#ifndef __linux__
   (void)fg;
+#endif
   out.fsr31_fg = false;
 #endif
   if (!out.rtx.value_or(false) || !kDlssBuilt) {

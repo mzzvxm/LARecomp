@@ -583,7 +583,7 @@ include("{rules}/BuildFidelityFXShaders.cmake")
                 for i in range(10) for s in ('', '_wave64', '_16bit', '_wave64_16bit')]
     for data in (families[:-1], families[4:] + families[4:8]):
         write(accessor, options + ''.join(data))
-        run(configure, error='unexpected upscaler permutation lookup')
+        run(configure, error='unexpected fsr3upscaler permutation lookup')
     write(accessor, options + ''.join(families[:-1] + [families[0]]))
     run(configure, error='SDK lookup is missing a shader family')
 
@@ -604,16 +604,18 @@ add_custom_target(larecomp_ffx_linux_shaders)
     write(source / 'src/gpu/CMakeLists.txt', '''
 add_library(larecomp_gpu OBJECT dummy.cpp)
 ''' + '#' + ffx + '''
-set_target_properties(larecomp_gpu larecomp_ffx_shader_tables_test PROPERTIES LINKER_LANGUAGE CXX)
+set_target_properties(larecomp_gpu larecomp_ffx_shader_tables_test larecomp_ffx_frame_generation_rules_test
+    PROPERTIES LINKER_LANGUAGE CXX)
 if(TARGET larecomp_ffx_vk)
-    set_target_properties(larecomp_ffx_vk larecomp_ffx_lookup_check PROPERTIES LINKER_LANGUAGE CXX)
+    set_target_properties(larecomp_ffx_vk larecomp_ffx_fsr3upscaler_lookup_check
+        larecomp_ffx_opticalflow_lookup_check larecomp_ffx_frameinterpolation_lookup_check PROPERTIES LINKER_LANGUAGE CXX)
 endif()
 get_target_property(deps larecomp_gpu MANUALLY_ADDED_DEPENDENCIES)
 file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
 ''')
     for name in ('src/gpu/dummy.cpp', 'src/gpu/temporal_ffx.cpp', 'src/gpu/temporal_ffx_vk.cpp',
                  'cmake/fidelityfx/ffx_shader_tables_test.cpp', 'cmake/fidelityfx/ffx_shader_tables.cpp',
-                 'cmake/fidelityfx/ffx_linux.cpp'):
+                 'cmake/fidelityfx/ffx_linux.cpp', 'src/gpu/frame_generation_ffx.cpp', 'src/gpu/frame_generation_ffx_rules_test.cpp'):
         write(source / name)
     vendor = source / 'ffx-kit'
     sdk_files = {
@@ -626,6 +628,12 @@ file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
             '(bool)shaderFloat18Int8Features.shaderFloat16', 'if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT',
         )),
     }
+    for effect in ('frameinterpolation', 'opticalflow'):
+        sdk_files[f'framegeneration/fsr3/include/ffx_{effect}.h'] = '(FFX_SDK_DEFAULT_CONTEXT_SIZE)'
+        for source_file in (f'ffx_{effect}.cpp', f'ffx_{effect}_shaderblobs.cpp'):
+            sdk_files[f'framegeneration/fsr3/internal/{source_file}'] = '// fixture source'
+    sdk_files['framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp'] = '1ui64 L"%s%d"'
+    sdk_files['framegeneration/fsr3/internal/ffx_frameinterpolation.cpp'] = 'return abs(value)'
     for name in ('api/internal/ffx_assert.cpp', 'api/internal/ffx_message.cpp', 'api/internal/ffx_object_management.cpp',
                  'upscalers/fsr3/internal/ffx_fsr3upscaler.cpp', 'upscalers/fsr3/internal/ffx_fsr3upscaler_shaderblobs.cpp'):
         sdk_files[name] = '// fixture source'
@@ -652,9 +660,11 @@ file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
         targets = (out / 'build.ninja').read_text(encoding='utf-8')
         assert ('build larecomp_ffx_vk:' in targets) == enabled, case
         assert ('larecomp_ffx_vk' in (out / 'ffx-deps.txt').read_text(encoding='utf-8').split(';')) == enabled, case
-        assert set(manifest['features']) & {'fidelityfx', 'fidelityfx_frame_generation', 'ray_regeneration'} == (
-            {'fidelityfx'} if enabled else set()), (case, manifest['features'])
-        assert not {'install.fidelityfx_frame_generation', 'install.fidelityfx_ray_regeneration'} & manifest['facts'].keys(), case
+        features = {name for name in manifest['features'] if name.startswith('fidelityfx') or name == 'ray_regeneration'}
+        assert features == (
+            {'fidelityfx', 'fidelityfx_frame_generation'} if enabled else set()), (case, manifest['features'])
+        assert 'install.fidelityfx_ray_regeneration' not in manifest['facts'], case
+        assert manifest['facts'].get('install.fidelityfx_frame_generation') == ({'all_of': [module]} if enabled else None), case
         assert (module in stage) == (licence in stage) == (probe in manifest['facts']) == enabled, case
         assert copy.is_file() == enabled, case
         if enabled:
