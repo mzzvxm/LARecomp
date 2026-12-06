@@ -33,7 +33,65 @@ function(larecomp_fetch_fidelityfx_linux)
         api/internal/gpu/ffx_core_portability.h
         backend/vk/ffx_vk.cpp backend/vk/ffx_vk.h
         docs/license.md
+        framegeneration/fsr3/include/ffx_frameinterpolation.h
+        framegeneration/fsr3/include/ffx_opticalflow.h
+        framegeneration/fsr3/include/ffx_provider_fsr3framegeneration.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_hlsl.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_common.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_debug_view.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_inpainting.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
         framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_resources.h
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_setup.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_callbacks_hlsl.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_common.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_filter_optical_flow_v5.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_generate_scd_histogram.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_prepare_luma.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_resources.h
+        framegeneration/fsr3/include/gpu/opticalflow/ffx_opticalflow_scale_optical_flow_advanced_v5.h
+        framegeneration/fsr3/include/gpu/spd/ffx_spd.h
+        framegeneration/fsr3/internal/ffx_frameinterpolation.cpp
+        framegeneration/fsr3/internal/ffx_frameinterpolation_private.h
+        framegeneration/fsr3/internal/ffx_frameinterpolation_shaderblobs.cpp
+        framegeneration/fsr3/internal/ffx_frameinterpolation_shaderblobs.h
+        framegeneration/fsr3/internal/ffx_opticalflow.cpp
+        framegeneration/fsr3/internal/ffx_opticalflow_private.h
+        framegeneration/fsr3/internal/ffx_opticalflow_shaderblobs.cpp
+        framegeneration/fsr3/internal/ffx_opticalflow_shaderblobs.h
+        framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_compute_inpainting_pyramid_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_debug_view_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_disocclusion_mask_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_game_motion_vector_field_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_inpainting_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_optical_flow_vector_field_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_reconstruct_and_dilate_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_reconstruct_previous_depth_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_frameinterpolation_setup_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_compute_luminance_pyramid_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_compute_optical_flow_advanced_pass_v5.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_compute_scd_divergence_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_filter_optical_flow_pass_v5.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_generate_scd_histogram_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_prepare_luma_pass.hlsl
+        framegeneration/fsr3/internal/shaders/ffx_opticalflow_scale_optical_flow_advanced_pass_v5.hlsl
+        framegeneration/include/ffx_framegeneration.h
+        framegeneration/include/ffx_framegeneration.hpp
+        framegeneration/include/ffx_framegeneration_api_types.h
+        framegeneration/internal/ffx_framegeneration_internal.h
         framegeneration/include/vk/ffx_api_framegeneration_vk.h
         upscalers/fsr3/include/ffx_fsr3upscaler.h
         upscalers/fsr3/include/ffx_provider_fsr3upscale.h
