@@ -118,13 +118,11 @@ LARecomp needs no GTK. Where it asks for a file (the ISO of the first-run setup,
 
 #### DLSS and DLAA on Linux
 
-NVIDIA Streamline, which the Windows build's DLSS goes through, is Windows only. On Linux a separate backend calls NVIDIA NGX directly over Vulkan (`src/gpu/temporal_dlss_ngx.cpp`): DLSS Super Resolution in every mode, DLAA included. Frame generation, Ray Reconstruction and Reflex stay Windows only. It needs an RTX card with NVIDIA's proprietary driver, and is only built when CMake is pointed at NVIDIA's DLSS SDK.
+On Linux, LARecomp uses NVIDIA NGX with Vulkan for DLSS Super Resolution and DLAA. It requires an RTX card with NVIDIA's proprietary driver. Frame generation, Ray Reconstruction and Reflex are available on Windows.
 
-1. Get NVIDIA's DLSS SDK (it has Git LFS files): `git lfs install && git clone https://github.com/NVIDIA/DLSS`
-2. Configure with it: `cmake --preset linux-amd64-release -DLARECOMP_NGX_DIR=/path/to/DLSS`, then build as above. The build copies `libnvidia-ngx-dlss.so.*` next to `larecomp`.
-3. In the pause menu choose DLSS under Upscaling (or set `mcla_gpu_upscaler = "dlss"` and `mcla_gpu_dlss_mode = "dlaa"` in `larecomp.toml`).
+CMake fetches and verifies the pinned NVIDIA DLSS SDK during configuration. The build copies the DLSS runtime and its licence next to `larecomp`. Without a network connection or a verified copy in the build folder, CMake builds without DLSS.
 
-The log says `[gpu] dlss (ngx): NGX started on '...'` when it runs. Environment variables: `LARECOMP_DLSS_PRESET` (a preset letter, or `0` for NVIDIA's defaults; K by default), `LARECOMP_NGX_LOG=1` (NGX's own log lines), `LARECOMP_DLSS_BIAS_MASK=1` (feed the reactive mask to DLSS as its bias-current-colour mask; off by default).
+In the pause menu, choose DLSS under Upscaling. To use DLAA, choose it as the DLSS mode. The game log reports `[gpu] dlss (ngx): NGX started on '...'` when the backend starts.
 
 Online play is not available on Linux yet. The ONLINE row of the SYSTEM LINK menu is greyed out and says so, the server browser (F6) does not open, and `mcla_online_enable` is ignored.
 
@@ -180,7 +178,7 @@ Fixes made directly in LARecomp:
 
 **[ReXGlue Team](https://github.com/rexglue/rexglue)**, for the Xbox 360 static recompilation toolkit and runtime.
 
-**NVIDIA DLSS** and **NVIDIA Reflex**. LARecomp uses NVIDIA DLSS Super Resolution through NVIDIA Streamline, and NVIDIA Reflex, on NVIDIA RTX graphics cards. NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA's files stay under NVIDIA's licences, which are copied next to the exe with them (`nvngx_dlss_license.txt`, `reflex_license.txt`, `streamline_license.txt`, `streamline_third_party_licenses.md`).
+**NVIDIA DLSS** and **NVIDIA Reflex**. LARecomp uses NVIDIA DLSS Super Resolution through Streamline on Windows and NGX on Linux, and NVIDIA Reflex through Streamline on Windows. NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA's licences are copied next to the executable with the runtime files (`nvngx_dlss_license.txt`, `reflex_license.txt`, `streamline_license.txt`, `streamline_third_party_licenses.md` on Windows and `nvidia_dlss_license.txt` on Linux).
 
 **AMD FidelityFX** and **AMD Anti-Lag 2**. LARecomp uses FidelityFX Super Resolution (FSR 1, FSR 3.1, FSR 4) and CAS for upscaling and sharpening, and AMD Anti-Lag 2. The FidelityFX SDK is under the MIT licence, copied next to the exe with its files (`amd_fidelityfx_license.md`). AMD FidelityFX, FSR and Radeon are trademarks of Advanced Micro Devices, Inc.
 
