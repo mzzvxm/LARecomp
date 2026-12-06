@@ -449,6 +449,92 @@ def check_pipeline_key_export(cmake, source, out):
         write(path, original)
 
 
+def check_fidelityfx_linux(cmake, fixture):
+    source = fixture / 'source'
+    vendor = fixture / 'local SDK'
+    deps = read(ROOT / 'cmake/deps.json')
+    assert 'fidelityfx_linux' not in deps['kits']
+    kit = deps['local_kits']['fidelityfx_linux']
+    kit['url'] = vendor.as_uri()
+    pins = kit['files']
+    notice = 'Kits/FidelityFX/docs/license.md'
+    for pin in pins:
+        file = vendor / pin['path']
+        write(file, f'fixture for {pin["path"]}\n')
+        pin['sha256'] = hashlib.sha256(file.read_bytes()).hexdigest()
+    for cmake_file in ('ReadDeps.cmake', 'FetchFidelityFXLinux.cmake'):
+        write(source / cmake_file, (ROOT / 'cmake' / cmake_file).read_text(encoding='utf-8'))
+    deps_file = source / 'deps.json'
+    write(deps_file, json.dumps(deps))
+    write(source / 'CMakeLists.txt', '''
+cmake_minimum_required(VERSION 3.25)
+project(FidelityFXFixture NONE)
+include(FetchFidelityFXLinux.cmake)
+file(WRITE "${CMAKE_BINARY_DIR}/kit.txt" "${LARECOMP_FFX_LINUX_KIT}")
+''')
+
+    def check(case, *, enabled=False, error=None, diagnostic=None, options=()):
+        out = fixture / case
+        log = run([cmake, '-S', str(source), '-B', str(out), *options], error=error)
+        if diagnostic:
+            assert diagnostic in ' '.join(log.split()), log
+        cache = out / '_deps' / f'fidelityfx-linux-{kit["version"]}'
+        assert not list(cache.rglob('*.part')), case
+        if error is None:
+            expected = (cache / 'Kits/FidelityFX').as_posix() if enabled else ''
+            assert (out / 'kit.txt').read_text(encoding='utf-8') == expected, log
+            if enabled:
+                for pin in pins:
+                    assert hashlib.sha256((cache / pin['path']).read_bytes()).hexdigest() == pin['sha256']
+        return cache
+
+    cached = check('warm', enabled=True)
+    source_notice = vendor / notice
+    good_notice = source_notice.read_bytes()
+    changed = bytes([good_notice[0] ^ 1]) + good_notice[1:]
+    source_notice.write_bytes(changed)
+    cold = check('corrupt download', error='does not match its SHA-256')
+    assert not (cold / notice).exists()
+    source_notice.write_bytes(good_notice)
+    check('corrupt download', enabled=True)
+    (cached / notice).write_bytes(changed)
+    check('warm', error='does not match its SHA-256')
+    assert not (cached / notice).exists()
+    check('warm', enabled=True)
+
+    source_notice.unlink()
+    partial = check('interrupted', diagnostic='could not fetch')
+    assert (partial / pins[0]['path']).is_file()
+    assert not (partial / notice).exists()
+    write(partial / f'{notice}.part', 'incomplete')
+    source_notice.write_bytes(good_notice)
+    check('interrupted', enabled=True)
+
+    overrides = (f'-DLARECOMP_FFX_LINUX_DIR={vendor}', '-DLARECOMP_FFX_LINUX_FETCH=OFF')
+    write(vendor / 'Kits/FidelityFX/extra.h', 'not part of the kit')
+    override_cache = check('override', enabled=True, options=overrides)
+    assert not (override_cache / 'Kits/FidelityFX/extra.h').exists()
+    source_notice.write_bytes(changed)
+    check('override', error='does not match its SHA-256', options=overrides)
+    source_notice.unlink()
+    check('override', diagnostic='local Linux kit has no', options=overrides)
+    source_notice.mkdir()
+    check('override', diagnostic='local Linux kit has no', options=overrides)
+    source_notice.rmdir()
+    source_notice.write_bytes(good_notice)
+    check('override', enabled=True, options=overrides)
+    check('warm', enabled=True, options=('-DLARECOMP_FFX_LINUX_FETCH=OFF',))
+    check('off', diagnostic='fetch disabled',
+          options=('-DLARECOMP_FFX_LINUX_FETCH=OFF', f'-DLARECOMP_FFX_LINUX_KIT={vendor}'))
+
+    kit['files'] = [pin for pin in pins if pin['path'] != notice]
+    write(deps_file, json.dumps(deps))
+    check('warm', diagnostic='incomplete Linux file pins')
+    kit['files'].append(pins[0])
+    write(deps_file, json.dumps(deps))
+    check('warm', diagnostic='invalid Linux pin')
+
+
 def check_dlss_linux(cmake, fixture):
     source = fixture / 'source'
     upstream = fixture / 'vendor'
@@ -807,6 +893,8 @@ def main():
         print('10 DXC host configure cases checked')
         check_dlss_linux(args.cmake, temp / 'dlss-linux')
         print('Linux DLSS verified downloads, hash failures, offline fallback and retry, missing pins, fetch gates and runtime/licence staging checked')
+        check_fidelityfx_linux(args.cmake, temp / 'fidelityfx-linux')
+        print('Linux FidelityFX pin completeness, hash failures, offline inputs and retry checked')
 
 
 if __name__ == '__main__':
