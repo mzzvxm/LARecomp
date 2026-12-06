@@ -1553,6 +1553,7 @@ larecomp_gpu_host_shader(mirror_view_stamp_ps ps_6_0 SOURCE mirror_view_ps DEFIN
 # The side mirrors' glass overlay (mirror_overlay.h): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
 larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)
 larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)
+larecomp_gpu_host_shader(mirror_overlay_coverage_ps ps_6_0 SOURCE mirror_overlay_ps DEFINES MIRROR_OVERLAY_COVERAGE=1)
 # A car's light effects (vehicle_fx_pass.h): triangles projected on the CPU, added to the HDR scene.
 larecomp_gpu_host_shader(vehicle_fx_vs vs_6_0)
 larecomp_gpu_host_shader(vehicle_fx_ps ps_6_0)

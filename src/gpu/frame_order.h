@@ -339,7 +339,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
              "AO's apply, so the occlusion darkens it (HP11) and the bounce light's colour chain sees it"},
     {.step = Step::kDrawMirrorView, .phase = Phase::kDraws, .kind = Kind::kScanned, .name = "the rear view mirror's phase draws into the view (mcla_gpu_mirror_view)", .call = "mirror_view_->BeginPhase(mirror_draws::Current(), mirror_view::UnpackPhaseField(tag), bucket == mirror_view::kMarkerBegin)",
      .label_file = "mirror_view.cpp", .label = "mirror view", .more_labels = {{"mirror view resolve"}}, .closing_label = "after mirror view", .makes = data::kMirrorView,
-     .note = "MIRROR-VIEW MV1 (mirror_view.h, perf/MIRROR-VIEW.md): between the guest's two markers (Scene::OnMirrorMarker) the draws and the begin clear of the mirror's phase go into the view's own colour and depth, "
+     .note = "Mirror view (mirror_view.h): between the guest's two markers (Scene::OnMirrorMarker) the draws and the begin clear of the mirror's phase go into the view's own colour and depth, "
              "never into the main target: no G-buffer planes, none of the main view's effects hear of them (Scene::RecordMirrorDraw, OnClear). The end marker closes the pass and averages the samples into the picture. "
              "It stands late in the draws (the phase runs after the world and the cars), before the trigger's resolve or after it: the game's own order decides, the stamp below waits for the copy of the colour. "
              "Debug only (mcla_gpu_mirror_view, off by default); the labels 'mirror view' (the pass) and 'mirror view resolve' are its own time, 'after mirror view' closes the span"},
@@ -382,13 +382,13 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .reads_previous = data::kLightHistory, .makes = data::kColourChain,
      .note = "The quarter trace builds its own guides before capturing colour. The main colour is captured before the apply. GI-BOUNCE-SS: its level 0 also takes what the deferred light pass added in the LAST frame "
              "(the pair of captures the last frame left: kLightHistory), reprojected with the AO's camera motion and depth history under the same cap, so neon, headlights and street lamps bounce; the lights of THIS "
-             "frame come after the apply and are in the next frame's chain (perf/GI-BOUNCE.md). With no usable history (the first frame, a cut, a frame after one without a light pass) the chain is what it always was"},
+             "frame come after the apply and are in the next frame's chain. With no usable history (the first frame, a cut, a frame after one without a light pass) the chain is what it always was"},
     {.step = Step::kCarRtAo, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "ray traced occlusion and sun term of the cars", .file = "ao.cpp",
        .call = "rt = rt_ao_->Record(list, in);", .label_file = "car_rt_ao.cpp", .label = "ao rt", .reads = data::kAoDepth, .soft_reads = data::kCarStructures, .makes = data::kRtOcclusion,
        .note = "an RTAO frame traces the sun term only"},
       {.step = Step::kRtAoTrace, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "RTAO: ray traced ambient occlusion of the city and the cars", .file = "ao.cpp",
        .call = "rtao_->RecordTrace(list, rtao_in)", .label_file = "rtao.cpp", .label = "rtao trace", .more_labels = {{"rtao denoise", "rtao compose"}}, .closing_label = "after rtao", .reads = data::kAoDepth, .soft_reads = data::kAoNormal | data::kCarStructures, .makes = data::kRtAoSignal,
-       .note = "RTAO (perf/RTAO.md): ONLY in a frame whose AO level is rt, the pass is ready and the frame has its top level (the car structures' step built it: a soft read, the pass says why it did not run). "
+       .note = "Ray-traced ambient occlusion: ONLY in a frame whose AO level is rt, the pass is ready and the frame has its top level (the car structures' step built it: a soft read, the pass says why it did not run). "
                "Half size, one ray a pixel, against the city's structures and the cars (mask 0x9D). Its sun-term sibling (kCarRtAo) is the car's alone."},
       {.step = Step::kRtAoFilter, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "RTAO: the denoiser (ours, or Ray Regeneration's dispatch; none in a Ray Reconstruction raw frame)", .file = "ao.cpp",
        .call = "rtao_->RecordFilter(list, rtao_filter_in)", .label_file = "rtao.cpp", .label = "rtao denoise", .reads = data::kRtAoSignal,
@@ -538,7 +538,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .label_file = "mirror_overlay.cpp", .label = "mirror overlay", .closing_label = "after mirror overlay", .reads = data::kMirrorView,
      .deps = {{{Step::kMirrorStamp, "the glass is drawn after the HUD stamp: the two readers of the view's picture, the stamp first, then the side mirrors' glass over the main colour"},
                {Step::kAtmosphereComposite, "the haze and the shafts' light are composited first: they do not lie over the mirror's picture"}}},
-     .note = "MIRROR-VIEW MV4 (mirror_overlay.h, perf/MIRROR-VIEW.md): at the same copy, the glass patches of the player's car (MirrorGlass::Current: the pair found by shape, a glass on the picture and wide enough) are drawn again "
+     .note = "Mirror overlay (mirror_overlay.h): at the same copy, the glass patches of the player's car (MirrorGlass::Current: the pair found by shape, a glass on the picture and wide enough) are drawn again "
              "from their own host geometry into the main colour with the main depth bound (the glass draw's own depth test with the equal case allowed, nothing written, a few millimetres towards the eye along the view "
              "ray), the pixel shader reflecting the eye's ray off the glass plane and reading the shared view's picture where the reflected ray goes (the planar lookup, the assumed distance beyond the glass), blended with "
              "the edge fade. Where the ray traced side mirrors are on they win and this is not recorded. Scanned, not noted: it runs only while mcla_gpu_mirror_overlay is on, with a picture, a pair and a pose. "

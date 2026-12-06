@@ -6,7 +6,7 @@
 //   * the text is there whole, the box holds everything, the buttons do not overlap, all are of one height;
 //   * the answers: the action button and Enter give 0, the way-out button, Esc and the X (WM_CLOSE) give 1;
 //   * the same at 100 %, and with a long refusal text as in the real box (the box grows, nothing is cut).
-// Build (the msvc-target clang of labuild, from the source folder):
+// Build (the MSVC-targeting clang++, from the source folder):
 //   clang++ -std=c++23 -Isrc/gpu src/gpu/choice_box_test.cpp src/gpu/choice_box.cpp -luser32 -lgdi32 -o choice_box_test.exe
 // `--aware` makes the process per-monitor DPI aware first (as the game is). With `--shot <folder>` it also writes the dialog as a picture (<folder>\two-button-box-<n>.bmp, from WM_PRINT: nothing shows on screen).
 // Exit 0 = passed. Not Windows: it passes without checking anything.
