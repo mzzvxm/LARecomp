@@ -11,6 +11,7 @@
 #include "temporal_dlss.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -44,6 +45,7 @@ namespace mcla::gpu {
 namespace {
 
 constexpr const char* kPrefix = "[gpu] dlss (ngx):";
+constexpr uint32_t kMaxNgxLogLines = 200;
 // The project's own id (temporal_dlss.cpp's): DLSS needs no NVIDIA application id for a custom engine.
 constexpr const char* kProjectId = "ee04879d-28bc-46b8-a12d-8a0bdff650dc";
 constexpr const char* kEngineVersion = "1.0.0";
@@ -96,7 +98,16 @@ void NVSDK_CONV NgxLog(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_F
   if (!message) {
     return;
   }
+  static std::atomic<uint32_t> lines{0};
+  const uint32_t count = lines.fetch_add(1, std::memory_order_relaxed);
+  if (count > kMaxNgxLogLines) {
+    return;
+  }
   try {
+    if (count == kMaxNgxLogLines) {
+      REXLOG_WARN("{} further NGX log messages suppressed after {} lines", kPrefix, kMaxNgxLogLines);
+      return;
+    }
     std::string text(message);
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
       text.pop_back();
