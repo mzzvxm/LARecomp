@@ -455,21 +455,34 @@ def check_dlss_linux(cmake, fixture):
         return cache
 
     cached = check('verified', enabled=True, diagnostic='for Linux fetched and verified')
-    # Downloaded bytes must match the pin before a file can enter the cache.
-    vendor_runtime = upstream / runtime
-    good_runtime = vendor_runtime.read_bytes()
-    vendor_runtime.write_bytes(b'wrong bytes')
-    bad_download = check('bad-download', error=f'{runtime} does not match its SHA-256')
-    assert not (bad_download / runtime).exists()
-    vendor_runtime.write_bytes(good_runtime)
-    check('bad-download', enabled=True)
+    interrupted = fixture / 'interrupted' / '_deps' / cached.name
+    for member in pins:
+        write(interrupted / f'{member["path"]}.part', 'junk from an earlier download')
+    check('interrupted', enabled=True)
+
+    for i, member in enumerate(pins):
+        path = member['path']
+        vendor_file = upstream / path
+        cached_file = cached / path
+        good_bytes = vendor_file.read_bytes()
+        bad_bytes = bytes([good_bytes[0] ^ 1]) + good_bytes[1:]
+        error = f'{path} does not match its SHA-256'
+        vendor_file.write_bytes(bad_bytes)
+        bad_download = check(f'bad-download-{i}', error=error)
+        assert not (bad_download / path).exists()
+        vendor_file.write_bytes(good_bytes)
+        check(f'bad-download-{i}', enabled=True)
+
+        cached_file.write_bytes(bad_bytes)
+        check('verified', error=error)
+        cached_file.write_bytes(good_bytes)
 
     # A failed final fetch is harmless, and a second configure can reuse the verified files.
     notice = upstream / 'LICENSE.txt'
     good_notice = notice.read_bytes()
     notice.unlink()
     partial = check('offline-retry', diagnostic='could not fetch LICENSE.txt')
-    assert (partial / runtime).read_bytes() == good_runtime
+    assert (partial / runtime).read_bytes() == (upstream / runtime).read_bytes()
     assert not (partial / 'LICENSE.txt').exists()
     notice.write_bytes(good_notice)
     check('offline-retry', enabled=True)
@@ -480,8 +493,6 @@ def check_dlss_linux(cmake, fixture):
     check('verified', extra=('-DLARECOMP_DLSS_FETCH=OFF',))
     assert not check('windows', windows=True).exists()
     assert not check('arm', processor='aarch64').exists()
-    (cached / runtime).write_bytes(b'corrupt cache')
-    check('verified', extra=('-DLARECOMP_DLSS_FETCH=ON',), error=f'{runtime} does not match its SHA-256')
 
     (fixture / 'offline').rename(upstream)
     for i, member in enumerate(pins):
