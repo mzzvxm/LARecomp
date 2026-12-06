@@ -88,7 +88,7 @@ constexpr float ProbeWeight(uint32_t state, bool in_range) {
   const float w = float(StateUpdates(state)) / kWeightRampUpdates;
   return w < 0.0f ? 0.0f : w > 1.0f ? 1.0f : w;
 }
-// The probe is inside the range the structures stand in (M1's SafeRange from the camera): a probe farther than this has weight 0, a safe range of 0 is no field. Float arithmetic as the
+// A probe beyond the acceleration structures' SafeRange from the camera has weight 0. A safe range of 0 disables the field. Float arithmetic as the
 // weights pass does it.
 inline bool ProbeInRange(const gi::Vec3& probe, const gi::Vec3& camera, float safe_range_m) {
   if (!(safe_range_m > 0.0f)) return false;
@@ -460,7 +460,7 @@ enum class CutKind : uint8_t { kNone, kTeleport, kRelight };
 constexpr CutKind CutFor(bool game_cut, bool hour_jump = false) { return game_cut ? CutKind::kTeleport : hour_jump ? CutKind::kRelight : CutKind::kNone; }
 
 // ---------------------------------------------------------------------------
-// the hour jump (CITY-RT-REVIEW M4)
+// Detecting jumps in the game's clock.
 // ---------------------------------------------------------------------------
 // When the time of day jumps (the Director's hour, a mission start that sets it, a skip, the settings' hour slider) every probe holds the light of the old hour. The signal needs two
 // witnesses, because each alone fails in a way that cannot be told from here:
