@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "ffx_shader_tables.h"
+
 namespace {
 
 constexpr std::array kResources = {
@@ -179,7 +181,7 @@ Bindings Reflect(std::span<const uint32_t> words) {
 }
 
 void EmitType(std::ostream& out) {
-    out << "#pragma once\n#include <cstdint>\n\n"
+    out << "#pragma once\n#include <bit>\n#include <cstdint>\n\n"
            "#ifndef LARECOMP_FFX_SHADER_INFO\n#define LARECOMP_FFX_SHADER_INFO\n"
            "struct FfxLinuxPermutationInfo {\n"
            "    const uint8_t* blobData;\n    uint32_t blobSize;\n    const char* entryName;\n";
@@ -244,6 +246,8 @@ void EmitBlob(std::ostream& out, const std::string& name, std::span<const uint32
     out << "};\n\n";
 }
 
+}  // namespace
+
 void WriteHeader(const std::filesystem::path& output, std::string_view name,
                  const std::filesystem::path& directory, std::span<char*> flags) {
     Require(IsIdentifier(name) && flags.size() <= 8, "invalid permutation name or option count");
@@ -256,6 +260,14 @@ void WriteHeader(const std::filesystem::path& output, std::string_view name,
         out << "        uint32_t " << flag << " : 1;\n";
     }
     out << "    };\n};\n\n";
+    out << "static_assert(sizeof(" << name << "_PermutationKey) == 4);\n"
+        << "inline bool " << name << "_CheckKey() {\n";
+    size_t bit = 0;
+    for (const auto* flag : flags) {
+        out << "    { " << name << "_PermutationKey key{}; key.index = 0; key." << flag
+            << " = 1; if (std::bit_cast<uint32_t>(key) != " << (1u << bit++) << ") return false; }\n";
+    }
+    out << "    return true;\n}\n\n";
 
     const size_t count = size_t{1} << flags.size();
     std::map<std::vector<uint32_t>, size_t> unique;
@@ -286,8 +298,7 @@ void WriteHeader(const std::filesystem::path& output, std::string_view name,
     out.close();
 }
 
-}  // namespace
-
+#ifndef LARECOMP_FFX_TABLE_TEST
 int main(int argc, char* argv[]) {
     try {
         Require(argc >= 5, "expected output, table name, SPIR-V directory and permutation options");
@@ -297,3 +308,4 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 }
+#endif

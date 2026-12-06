@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.25)
 set(arguments -spirv -fspv-target-env=vulkan1.2 -fvk-use-dx-layout -fspv-use-unknown-image-format
     -fvk-u-shift 128 all -fvk-b-shift 256 all -fvk-s-shift 320 all -T cs_6_6 -E CS
     -DFFX_GPU=1 -DFFX_HLSL=1 -DFFX_HLSL_SM=66 "-DFFX_HALF=${precision}"
+    -DFFX_SPD_NO_WAVE_OPERATIONS=1
     -DFFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2
     -DFFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1)
 if(precision)
@@ -20,11 +21,16 @@ math(EXPR last "(1 << ${option_count}) - 1")
 foreach(key RANGE ${last})
     set(defines "")
     set(bit 0)
+    set(compiled_key 0)
     foreach(option IN LISTS options)
         math(EXPR value "(${key} >> ${bit}) & 1")
+        math(EXPR compiled_key "${compiled_key} | (${value} << ${bit})")
         list(APPEND defines "-D${option}=${value}")
         math(EXPR bit "${bit} + 1")
     endforeach()
+    if(NOT compiled_key EQUAL key)
+        message(FATAL_ERROR "FidelityFX: permutation ${key} has option bits for ${compiled_key}")
+    endif()
     set(spv "${work}/${key}.spv")
     execute_process(COMMAND ${compiler} ${arguments} ${defines} -Fo "${spv}" "${shader}"
         RESULT_VARIABLE status)
