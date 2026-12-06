@@ -161,9 +161,11 @@ class BiasedVariants {
 };
 
 struct Facts {
+  explicit constexpr Facts(mv::PictureAge age) : picture_age(age) {}
+
+  mv::PictureAge picture_age;
   bool setting_on = false;       // mirror_setting::Current().overlay: the SIDE MIRRORS row's view runs, or mcla_gpu_mirror_overlay is on
   bool picture_whole = false;    // MirrorView holds a finished picture
-  uint32_t picture_age = 0;      // milliseconds since the picture was drawn (0: this frame)
   bool play_view = false;        // the main colour is the play view's
   bool glass_found = false;      // MirrorGlass found a pair
   uint32_t needed_mask = 0;      // bit k: glass k is on the picture and wide enough
@@ -175,7 +177,7 @@ struct Facts {
 inline Why Decide(const Facts& f) {
   if (!f.setting_on) return Why::kSettingOff;
   if (!f.picture_whole) return Why::kNoPicture;
-  if (f.picture_age > mv::kMaxHeldMs) return Why::kStalePicture;
+  if (!f.picture_age.Current()) return Why::kStalePicture;
   if (!f.play_view) return Why::kNotPlayView;
   if (!f.glass_found) return Why::kNoGlass;
   if ((f.needed_mask & 7u) == 0) return Why::kNotNeeded;

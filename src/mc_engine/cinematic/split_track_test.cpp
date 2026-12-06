@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_split_track_test      (CMakeLists.txt)
 //   <build dir>/larecomp_split_track_test
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 -Wall -Wextra src/mc_engine/cinematic/split_track_test.cpp src/mc_engine/cinematic/scene.cpp -o split_track_test.exe
 
 #include <cmath>

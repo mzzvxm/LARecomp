@@ -18,9 +18,9 @@
 // (dxc.exe with dxil.dll beside it): without either it says SKIPPED and exits 0 (a build machine with neither is not a failure of the
 // resolve).
 //
-//   <test exe> [<src/gpu dir>] [<dir of dxc.exe>]       defaults: the folder of this file, $LARECOMP_DXC_DIR, the repo's download
+//   <test exe> [<src/gpu dir>] [<dir of dxc.exe>]       defaults: the folder of this file, then $LARECOMP_DXC_DIR; without a DXC folder it skips
 //
-// by hand: unit-test.ps1 -Test <this file>  (clang++ -std=c++23; the pragmas below link d3d12 and dxgi)
+// Build the CMake target larecomp_resolve_range_warp_test (the source links d3d12 and dxgi).
 
 #include "../os/environment.h"
 
@@ -453,8 +453,10 @@ int main(int argc, char** argv) {
     dxc_dir = argv[2];
   } else if (const auto env = larecomp::os::ReadEnvironment("LARECOMP_DXC_DIR")) {
     dxc_dir = *env;
-  } else {
-    dxc_dir = "C:\\mcv\\larecomp\\downloads\\dxc-v1.9.2609\\x\\bin\\x64";
+  }
+  if (dxc_dir.empty()) {
+    std::printf("SKIPPED: no dxc folder (argument 2 or LARECOMP_DXC_DIR)\n");
+    return 0;
   }
   const fs::path dxc = dxc_dir / "dxc.exe";
   if (!fs::exists(dxc) || !fs::exists(src_dir / "hlsl" / "resolve_ps.hlsl")) {

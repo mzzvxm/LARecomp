@@ -679,6 +679,10 @@ add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)
+find_package(Threads)
+if (Threads_FOUND)
+    target_link_libraries(larecomp_capture_visual_test PRIVATE Threads::Threads)
+endif()
 # A take's sound (src/mc_engine/cinematic/capture_audio_core.h): the samples a number of video frames owns, the mixer frames that cover them, the books of what
 # was released, arrived, given up and written, and the WAV file. A check that needs no game:
 #   cmake --build <build dir> --target larecomp_capture_audio_test, then run <build dir>/larecomp_capture_audio_test (exit 0 = passed).
@@ -1052,6 +1056,7 @@ target_include_directories(larecomp_preset_track_test PRIVATE src)
 # loopback sockets, the camera projection, the route reducer, the path rule, the PNG writer) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_test, then run <build dir>/larecomp_director_test (exit 0 = passed).
 add_executable(larecomp_director_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/cinematic/director/director_test.cpp
     src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/json.cpp
@@ -1085,6 +1090,7 @@ target_include_directories(larecomp_scene_edit_test PRIVATE src src/mc_engine/ci
 # have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_panel_test, then run <build dir>/larecomp_director_panel_test (exit 0 = passed).
 add_executable(larecomp_director_panel_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/ui/director_panel_test.cpp
     src/mc_engine/ui/director_timeline.cpp
     src/mc_engine/ui/director_gizmos.cpp
@@ -1486,7 +1492,7 @@ else()
             "NVIDIA Streamline SDK (the folder holding include/ and bin/x64/); empty builds without DLSS")
         set(LARECOMP_STREAMLINE_ZIP "" CACHE FILEPATH
             "A local copy of streamline-sdk-v2.14.16.zip, used instead of the download")
-        option(LARECOMP_DLSS_FETCH "Fetch the pinned Streamline SDK 2.14.16 files when LARECOMP_STREAMLINE_DIR is unset" ON)
+        option(LARECOMP_DLSS_FETCH "Fetch the pinned DLSS SDK files (Streamline on Windows, NGX on Linux)" ON)
         # As FidelityFX's above: checked at every configure; a fetched folder left in the cache counts as unset.
         string(FIND "${LARECOMP_STREAMLINE_DIR}" "${CMAKE_BINARY_DIR}/_deps/" _larecomp_sl_fetched_before)
         if(_larecomp_sl_fetched_before EQUAL 0)
@@ -1547,6 +1553,12 @@ else()
                 message(STATUS "larecomp: the Streamline folder lacks the Ray Reconstruction files: building DLSS without Ray Reconstruction")
             endif()
             unset(_larecomp_sl_rr_ok)
+        endif()
+        # Linux DLSS uses the pinned x86-64 NGX kit.
+        set(LARECOMP_DLSS_LINUX_KIT "")
+        if(LARECOMP_DLSS_FETCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+           CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDlssLinux.cmake")
         endif()
         add_subdirectory(src/gpu)
         # MF machine facts use the renderer's backend headers and provider build flags.
@@ -2073,6 +2085,14 @@ else()
                     SOURCE "${LARECOMP_STREAMLINE_KIT}/${_larecomp_sl_from}" LICENCE_FOR "${_larecomp_sl_licence_for}")
             endif()
         endforeach()
+    endif()
+
+    # NGX searches the executable folder for the Linux runtime.
+    if(LARECOMP_DLSS_LINUX_KIT)
+        cmake_path(GET LARECOMP_DLSS_LINUX_RUNTIME FILENAME _larecomp_dlss_runtime_name)
+        larecomp_stage(larecomp "${_larecomp_dlss_runtime_name}" dll SOURCE "${LARECOMP_DLSS_LINUX_RUNTIME}")
+        larecomp_stage(larecomp nvidia_dlss_license.txt licence LICENCE_FOR "${_larecomp_dlss_runtime_name}"
+            SOURCE "${LARECOMP_DLSS_LINUX_KIT}/LICENSE.txt")
     endif()
 
     if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12")

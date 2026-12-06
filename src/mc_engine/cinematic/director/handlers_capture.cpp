@@ -23,6 +23,7 @@
 #include "larecomp_log.h"
 #include "preset_command.h"
 #include "session_settle.h"
+#include "still_name.h"
 #include "settings/larecomp_settings.h"
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gfx_preset_apply.h"
@@ -409,8 +410,7 @@ void TickCaptureHandlers() {
             const double want = g_sched.times[g_sched.next];
             // The still's frame shows the scene time after this update's step: ask when the next update is the one nearest to `want`.
             if (tr.t + step >= want - 0.5 * step) {
-                char name[48];
-                std::snprintf(name, sizeof(name), "t%06lld.png", static_cast<long long>(std::llround(want * 1000.0)));
+                const std::string name = ScheduledStillName(want, g_sched.next + 1);
                 StillRequest sr;
                 sr.id = ++g_still_ids;
                 sr.path = Utf8(g_sched.dir / name);
