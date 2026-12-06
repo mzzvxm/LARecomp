@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/hooks/part_menu.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/input/menu_mouse.h"
 #include "pause_menu.h"
@@ -52,6 +53,8 @@ constexpr uint32_t kInstAlpha       = 79;   // u8, 255 = opaque, 0 = hidden
 constexpr uint32_t kInstMatrixDirty = 81;   // draw rebuilds the matrix from _x/_xscale...
 constexpr uint32_t kInstPropX       = 116;  // float _x, from the timeline base (+92)
 constexpr uint32_t kInstPropY       = 120;  // float _y, from the timeline base (+96)
+constexpr uint32_t kInstPropYScale  = 112;  // float _yscale, percent; +82 with +81 when written
+constexpr uint32_t kInstScaleDirty  = 82;
 constexpr uint32_t kInstDepth       = 166;
 constexpr uint32_t kInstDrawn       = 177;
 constexpr uint32_t kInstPlacedBy    = 180;  // the timeline command that placed it
@@ -221,6 +224,31 @@ void SetY(uint8_t* base, uint32_t inst, float y) {
     base[inst + kInstMatrixDirty] = 1;
 }
 
+float GetY(const uint8_t* base, uint32_t inst) { return ReadGuestF32(base, inst + kInstPropY); }
+
+float GetYScale(const uint8_t* base, uint32_t inst) {
+    return ReadGuestF32(base, inst + kInstPropYScale);
+}
+
+void SetYScale(uint8_t* base, uint32_t inst, float percent) {
+    WriteGuestF32(base, inst + kInstPropYScale, percent);
+    base[inst + kInstScaleDirty] = 1;
+    base[inst + kInstMatrixDirty] = 1;
+}
+
+uint8_t GetAlpha(const uint8_t* base, uint32_t inst) { return base[inst + kInstAlpha]; }
+
+uint32_t FindParentOf(const uint8_t* base, uint32_t root, const char* a, const char* b,
+                      int levels) {
+    if (!Plausible(root)) return 0;
+    if (FindChild(base, root, a) && FindChild(base, root, b)) return root;
+    if (levels <= 0) return 0;
+    for (uint32_t c = ReadGuestU32(base, root + kInstFirstChild), guard = 0;
+         Plausible(c) && guard < 4096; c = ReadGuestU32(base, c + kInstNext), ++guard)
+        if (const uint32_t found = FindParentOf(base, c, a, b, levels - 1)) return found;
+    return 0;
+}
+
 void SetTint(uint8_t* base, uint32_t inst, uint32_t rgb) {
     base[inst + kInstTint + 0] = uint8_t(rgb >> 16);
     base[inst + kInstTint + 1] = uint8_t(rgb >> 8);
@@ -275,6 +303,7 @@ extern "C" REX_FUNC(rex_sub_821FC588) {
     const uint64_t r3 = ctx.r3.u64;
     PauseMenuFormsTick();
     larecomp::UiPaletteTick(base);
+    PartMenu_ScrollTick(base);  // the garage part list's scrollbar (hooks/part_menu.cpp)
     larecomp::MenuMouseTick(base);  // the mouse in the menus: the pointer's hover / clicks / wheel (input/menu_mouse.cpp)
     ctx.r3.u64 = r3;
 }
