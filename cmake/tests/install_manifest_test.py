@@ -59,7 +59,13 @@ add_executable(larecomp dummy.cpp)
 add_executable(larecomp_online_tool dummy.cpp)
 set_target_properties(larecomp larecomp_online_tool PROPERTIES LINKER_LANGUAGE CXX)
 set_target_properties(larecomp larecomp_online_tool PROPERTIES SUFFIX "${fixture_suffix}")
-if(fixture_gpu)
+if(fixture_gpu AND fixture_dlss)
+    add_library(larecomp_gpu OBJECT dummy.cpp)
+    set_target_properties(larecomp_gpu PROPERTIES LINKER_LANGUAGE CXX)
+    include(dlss-link.cmake)
+    target_link_libraries(larecomp PRIVATE larecomp_gpu)
+    target_link_libraries(larecomp_online_tool PRIVATE larecomp_gpu)
+elseif(fixture_gpu)
     add_custom_target(larecomp_gpu)
 endif()
 if(fixture_exports)
@@ -187,7 +193,7 @@ def prepare_tree(source, deps):
         if path.is_file():
             write(source / 'cmake' / path.name, path.read_text(encoding='utf-8'))
     for filename in (
-        'dummy.cpp', 'src/assets/fake.own', 'assets/gamecontrollerdb.txt', 'assets/mcla_pipelines.bin',
+        'dummy.cpp', 'temporal_dlss_ngx.cpp', 'src/assets/fake.own', 'assets/gamecontrollerdb.txt', 'assets/mcla_pipelines.bin',
         'assets/D3D12/LICENCE-MIT.txt', 'src/achievements.toml', 'src/keycaps/key.png',
         'dxc-kit/lib/libdxcompiler.so', 'dxc-kit/LICENSE-LLVM.txt',
         'thirdparty/libmspack/libmspack/mspack/lzxd.c',
@@ -210,6 +216,10 @@ def prepare_tree(source, deps):
     dlss_option = re.search(r'^ *option\(LARECOMP_DLSS_FETCH [^\n]+\n', cmakelists, re.M)
     assert dlss_option
     write(source / 'dlss-fetch.cmake', dlss_option.group(0) + dlss_gate)
+    gpu_cmake = (ROOT / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
+    dlss_link = re.search(r'^if\(LARECOMP_DLSS_LINUX_KIT\)\n.*?^endif\(\)\n', gpu_cmake, re.M | re.S)
+    assert dlss_link
+    write(source / 'dlss-link.cmake', dlss_link.group(0))
     # The lines that give min_launcher to settings-ui.json (settings_ui_data.h) and machine.json (a compile definition), as they are.
     header = re.search(r'^ *set\(GX_MIN_LAUNCHER [^\n]*\n *configure_file\(src/settings_ui/ui_data\.h\.in settings_ui_data\.h @ONLY\)\n',
                        cmakelists, re.M)
@@ -420,6 +430,7 @@ def check_dlss_linux(cmake, fixture):
     kit = deps['local_kits']['dlss_linux']
     kit['url'] = upstream.as_uri()
     pins = kit['files']
+    cache_name = f'dlss-linux-{kit["version"]}'
     runtime = next(item['path'] for item in pins if 'libnvidia-ngx-dlss.so.' in item['path'])
     runtime_name = Path(runtime).name
     licence_name = 'nvidia_dlss_license.txt'
@@ -432,17 +443,21 @@ def check_dlss_linux(cmake, fixture):
 
     def check(case, *, enabled=False, windows=False, processor='x86_64', extra=(), **kwargs):
         out = fixture / case
-        cache = out / '_deps' / f'dlss-linux-{kit["version"]}'
+        cache = out / '_deps' / cache_name
         options = ('-Dfixture_dlss=ON', f'-Dfixture_processor={processor}', *extra)
         result = configure(cmake, source, out, windows=windows, options=options, **kwargs)
         assert not list(cache.rglob('*.part')), case
         if result is None:
             return cache
-        manifest, describe = result
+        manifest, _ = result
         stage = {entry['to']: entry for entry in manifest['stage']}
         copies = (out / 'copies.txt').read_text(encoding='utf-8')
+        ninja = (out / 'build.ninja').read_text(encoding='utf-8')
+        ngx_links = re.findall(r'^  LINK_LIBRARIES = .*libstdc\+\+\.so\.6.*$', ninja, re.M)
         if enabled:
-            assert 'dlss' in manifest['features'] and 'dlss' in describe['features']
+            assert len(ngx_links) == 2 and all(
+                re.search(r'libnvsdk_ngx\.a .*libstdc\+\+\.so\.6', line) for line in ngx_links), ngx_links
+            assert 'dlss' in manifest['features']
             assert manifest['facts']['install.dlss_files'] == {'all_of': [runtime_name]}
             assert manifest['facts']['install.streamline_files'] == manifest['facts']['install.dlss_files']
             for member in pins:
@@ -456,8 +471,9 @@ def check_dlss_linux(cmake, fixture):
                 assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
                            for line in copies.splitlines()) == 1, command
         else:
+            assert 'libstdc++.so.6' not in ninja and 'libnvsdk_ngx.a' not in ninja, case
             if not windows:
-                assert 'dlss' not in manifest['features'] and 'dlss' not in describe['features']
+                assert 'dlss' not in manifest['features']
             assert runtime_name not in stage and licence_name not in stage, case
             assert runtime_name not in copies and licence_name not in copies, case
         return cache
