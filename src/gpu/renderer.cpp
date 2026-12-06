@@ -736,7 +736,10 @@ void Renderer::Shutdown(bool fast_exit) {
   env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
   // The pacer drains what it holds and ends before anything waits the GPU idle or goes.
   clock.Stage("the frame generation pacer's stop");
-  fg_.StopPacer();
+  if (!fg_.StopPacer()) {
+    clock.Done();  // The pacer still owns the window's GPU resources, which stay alive until exit.
+    return;
+  }
   clock.Stage("the final reports and the first idle wait");
   ReportDroppedPresents(present_drops_.TakePending());
   if (release_early_) {
@@ -1436,6 +1439,7 @@ plume::RenderCommandList* Renderer::OpenFrameList() {
     // The HUD fade, after the output is settled: it asks for the layers and the compose.
     ApplyUiFade();
   }
+  if (fg_.PresentationBlocked()) return nullptr;
   plume::RenderCommandList* list = frames_.Begin();
   if (!list) {
     return nullptr;
@@ -1482,7 +1486,14 @@ void Renderer::MaybeFlushBatch() {
 
 void Renderer::SubmitFrameWithoutPresent() {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kEndOfList);
+  fg_.NoteRealPresent(false);
   if (!frames_.is_open()) {
+    return;
+  }
+  if (fg_.PresentationBlocked()) {
+    scene_.EndFrame(nullptr);
+    frames_.Abandon();
+    markers_.Drop();
     return;
   }
   plume::RenderCommandList* list = frames_.list();
@@ -1555,6 +1566,7 @@ bool Renderer::RebuildSwapChain() {
   // With frame generation the pacer presents: it stops first, and the present queue's work (every
   // image it copied or presented) is waited for.
   const FrameGeneration::PauseScope pause(fg_);
+  if (!pause) return false;
   // The back buffers are about to be released (and on D3D12 Release()d by
   // Plume's resize): nothing in flight may still write them.
   frames_.WaitIdle();
@@ -1621,6 +1633,7 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   const auto card_session = performance::ActiveSession();
   int64_t present_at = 0;
   const PresentResult result = swap_chain_.Present(image, path, card_session ? &present_at : nullptr);
+  fg_.NoteRealPresent(result == PresentResult::kPresented);
   latency::OnPresentEnd(latency_frame);
   if (path != PresentPath::kDefault) {
     ReportDroppedPresents(present_drops_.OnPresent(result, PresentDrops::Clock::now()));
@@ -1707,6 +1720,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
 
 
 bool Renderer::ApplyHdrSetting() {
+  if (FrameGenerationWindowHidden() || fg_.PresentationBlocked()) return false;
   if (swap_chain_.lost()) {
     // A switch left the window without a chain (nothing could be made, not even the old format):
     // try again each second, in the format the passes use.
@@ -1716,6 +1730,7 @@ bool Renderer::ApplyHdrSetting() {
     }
     swap_chain_retry_ = now;
     const FrameGeneration::PauseScope pause(fg_);
+    if (!pause) return false;
     frames_.WaitIdle();
     SwapChain::Recreated result;
     {
@@ -1798,9 +1813,6 @@ void Renderer::AdoptSwapChain() {
 //
 //
 bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
-  // A held present (deferred_) names a back buffer of the chain about to be made again: it goes
-  // out first, at its time.
-  FlushDeferredPresent(/*wait=*/true);
   using Clock = std::chrono::steady_clock;
   const auto millis = [](Clock::time_point from, Clock::time_point to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
@@ -1809,7 +1821,16 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   const char* const to_name = to_hdr ? "HDR10" : "SDR";
   const bool from_hdr = swap_chain_.hdr();
   const auto begin = Clock::now();
-  REXLOG_INFO("[gpu] hdr: switching {} -> {} ({})", from_name, to_name, why);
+#ifdef _WIN32
+  constexpr bool parked = true;  // Windows pauses after preparing the passes.
+#else
+  const FrameGeneration::PauseScope fg_pause(fg_);
+  const bool parked = bool(fg_pause);
+#endif
+  if (!ffx_fg::BeginParkedSwitch(parked, [&] {
+    FlushDeferredPresent(/*wait=*/true);
+    REXLOG_INFO("[gpu] hdr: switching {} -> {} ({})", from_name, to_name, why);
+  })) return false;
 
   // 1. What can fail without leaving a trace comes first, while the old chain still runs: the
   //    passes that draw into the new back buffer's format. A set that could not be made leaves
@@ -1832,7 +1853,9 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   // 2. The swap chain, in the other format: nothing in flight may name the back buffers, and the
   //    latency reducer's calls that name the chain wait until the new one is in. With frame
   //    generation the pacer is paused for it (the new chain stays on the present queue).
+#ifdef _WIN32
   const FrameGeneration::PauseScope fg_pause(fg_);
+#endif
   frames_.WaitIdle();
   SwapChain::Recreated result;
   {
@@ -1959,6 +1982,11 @@ void Renderer::ExecutePresent(PresentSource source) {
     ApplyHdrSetting();
     ApplyFrameGenerationSetting();
   }
+  if (fg_.PresentationBlocked()) {
+    SubmitFrameWithoutPresent();
+    ++skipped_;
+    return;
+  }
   struct PresentingScope {
     explicit PresentingScope(bool& flag) : flag_(flag) { flag_ = true; }
     ~PresentingScope() { flag_ = false; }
@@ -1998,7 +2026,8 @@ void Renderer::ExecutePresent(PresentSource source) {
   // Retail defaults to the topology fix. Only the unlocked debug menu can turn it off.
   const bool enabled = !larecomp::settings::debug_menu.Get() ||
                        larecomp::settings::mcla_gpu_cross_adapter_present.Get();
-  const auto path = ChoosePresentPath(swap_chain_.present_topology(), {
+  const auto path = FrameGenerationWindowHidden() ? PresentPath::kVulkanTryAcquire
+      : ChoosePresentPath(swap_chain_.present_topology(), {
       .d3d12 = ActiveBackend() == Backend::kD3D12,
       .enabled = enabled,
       .vsync = vsync,
@@ -2018,7 +2047,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     ExecutePresentGenerated(source);
     return;
   }
-  if (!dlssg_.active()) {
+  if (!dlssg_.active() && !FrameGenerationWindowHidden()) {
     // Streamline's pacer owns the chain's frame latency while DLSS frame generation runs (the
     // game's Reflex sleep paces the frames instead); the waitable object is not waited on.
     swap_chain_.WaitForPresentSlot();
@@ -2128,6 +2157,9 @@ void Renderer::ExecutePresent(PresentSource source) {
 
 bool Renderer::ApplyFrameGenerationSetting() {
   const FrameGeneration::Change change = fg_.Poll();
+#ifndef _WIN32
+  if (change == FrameGeneration::Change::kOn && swap_chain_.empty()) return false;
+#endif
   if (change != FrameGeneration::Change::kNone) {
     return SwitchFrameGeneration(change);
   }
@@ -2220,17 +2252,18 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
 //
 //
 bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
-  // A held present (deferred_) names a back buffer of the chain about to be made again: it goes
-  // out first, at its time.
-  FlushDeferredPresent(/*wait=*/true);
   using Clock = std::chrono::steady_clock;
   const bool on = change == FrameGeneration::Change::kOn;
   const auto begin = Clock::now();
-  REXLOG_INFO("[gpu] frame generation: switching {} (the swap chain is made again on the {} queue)",
-              on ? "on" : "off", on ? "present" : "render");
-  if (on && !fg_.PrepareSwitchOn(swap_chain_.format())) {
-    return false;  // logged; frame generation stays off for the session
-  }
+  const auto begin_switch = [&] {
+    FlushDeferredPresent(/*wait=*/true);
+    REXLOG_INFO("[gpu] frame generation: switching {} (the swap chain is made again on the {} queue)",
+                on ? "on" : "off", on ? "present" : "render");
+  };
+#ifdef _WIN32
+  begin_switch();
+  if (on && !fg_.PrepareSwitchOn(swap_chain_.format())) return false;
+#endif
   // The swap chain on the other queue: nothing in flight may name the back buffers (on the render
   // queue by WaitIdle, on the present queue by the pacer's pause), and the latency reducer's calls
   // that name the chain wait until the new one is in.
@@ -2238,6 +2271,10 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
   bool ok = true;
   {
     const FrameGeneration::PauseScope pause(fg_);
+#ifndef _WIN32
+    if (!ffx_fg::BeginParkedSwitch(bool(pause), begin_switch)) return false;
+    if (on && !fg_.PrepareSwitchOn(swap_chain_.format())) return false;
+#endif
     frames_.WaitIdle();
     SwapChain::Recreated result;
     {
