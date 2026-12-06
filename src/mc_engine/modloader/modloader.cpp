@@ -1,4 +1,5 @@
 #include "modloader.h"
+#include "../hooks/part_menu.h"
 #include "settings/immortal.h"
 
 #include "settings/larecomp_settings.h"
@@ -4103,13 +4104,37 @@ size_t ShipGarageLines(const Rpf3Reader& archive, Rpf3Writer& writer, const Vehi
         return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
     };
     size_t added = 0;
-    for (const auto& [section, entries] : plan.garage_lines) {
+    // The part list has part_menu::kRows lines; one past it stops the game, so
+    // the lines that do not fit are left out.
+    auto fit = [&](const std::string& section, std::vector<std::array<std::string, 4>> entries,
+                   int count) {
+        const int room = std::max(0, static_cast<int>(part_menu::kRows) - count);
+        if (static_cast<int>(entries.size()) > room) {
+            LARECOMP_APP_WARN("[mods] {}/vehicles/{}: the {} list holds {} lines, {} left out",
+                              vehicle.mod_name, vehicle.car, section, part_menu::kRows,
+                              static_cast<int>(entries.size()) - room);
+            entries.resize(static_cast<size_t>(room));
+        }
+        for (const auto& entry : entries) {
+            if (std::atoi(entry[3].c_str()) >= static_cast<int>(part_menu::kRememberedVariants) &&
+                std::atoi(entry[2].c_str()) > 0)
+                LARECOMP_APP_WARN("[mods] {}/vehicles/{}: the save does not remember a bought {} "
+                                  "variant {}; give that line price 0",
+                                  vehicle.mod_name, vehicle.car, section, entry[3]);
+        }
+        return entries;
+    };
+    for (const auto& [section, wanted] : plan.garage_lines) {
         const std::string header = "<!-- " + section + " -->";
         size_t at = 0;
         while (at < lines.size() && trimmed(lines[at]) != header) ++at;
         std::vector<std::string> fresh;
-        for (const auto& entry : entries) fresh.insert(fresh.end(), entry.begin(), entry.end());
+        auto flatten = [&](const std::vector<std::array<std::string, 4>>& entries) {
+            for (const auto& entry : entries) fresh.insert(fresh.end(), entry.begin(), entry.end());
+        };
         if (at == lines.size()) {
+            const auto entries = fit(section, wanted, 0);
+            flatten(entries);
             if (!lines.empty() && !trimmed(lines.back()).empty()) lines.push_back("");
             lines.push_back(header);
             lines.push_back(std::to_string(entries.size()));
@@ -4122,6 +4147,8 @@ size_t ShipGarageLines(const Rpf3Reader& archive, Rpf3Writer& writer, const Vehi
         while (count_at < lines.size() && trimmed(lines[count_at]).empty()) ++count_at;
         if (count_at == lines.size()) continue;
         const int count = std::atoi(trimmed(lines[count_at]).c_str());
+        const auto entries = fit(section, wanted, count);
+        flatten(entries);
         size_t after = count_at + 1;
         for (int seen = 0; after < lines.size() && seen < count * 4; ++after) {
             if (!trimmed(lines[after]).empty()) ++seen;
