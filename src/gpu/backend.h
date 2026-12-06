@@ -324,6 +324,8 @@ struct NativeDevice {
   void* device = nullptr;                // D3D12: ID3D12Device*; Vulkan: VkDevice
   void* physical_device = nullptr;       // Vulkan: VkPhysicalDevice
   void* get_device_proc_addr = nullptr;  // Vulkan: PFN_vkGetDeviceProcAddr
+  void* instance = nullptr;              // Vulkan: VkInstance
+  void* get_instance_proc_addr = nullptr;  // Vulkan: PFN_vkGetInstanceProcAddr
   uint64_t adapter_luid = 0;             // Win32 adapter LUID (LowPart | HighPart << 32), if known
 };
 NativeDevice NativeDeviceOf(plume::RenderDevice* device);

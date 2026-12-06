@@ -157,6 +157,7 @@
   "install": {
     "portuguese_text": false,
     "fidelityfx_files": true,
+    "dlss_files": true,
     "streamline_files": true,
     "city_pack": "current",
     "city_hit": "current",

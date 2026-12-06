@@ -19,6 +19,7 @@
   ],
   "facts": {
     "install.fidelityfx_files": { "any_of": ["amd_fidelityfx_*.dll"] },
+    "install.dlss_files": { "all_of": ["sl.interposer.dll", "sl.common.dll"] },
     "install.streamline_files": { "all_of": ["sl.interposer.dll", "sl.common.dll"] },
     "install.streamline_frame_generation": { "all_of": ["sl.dlss_g.dll", "nvngx_dlssg.dll", "sl.reflex.dll", "sl.pcl.dll"] }
   },
