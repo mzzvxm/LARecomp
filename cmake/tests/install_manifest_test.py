@@ -41,6 +41,15 @@ set(CMAKE_CXX_COMPILE_OBJECT "${CMAKE_COMMAND} -E touch <OBJECT>")
 set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_COMMAND} -E touch <TARGET>")
 set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${CMAKE_COMMAND} -E touch <TARGET>")
 set(WIN32 ${fixture_windows})
+if(fixture_dlss)
+    if(WIN32)
+        set(CMAKE_SYSTEM_NAME Windows)
+    else()
+        set(CMAKE_SYSTEM_NAME Linux)
+    endif()
+    set(CMAKE_SYSTEM_PROCESSOR "${fixture_processor}")
+    include(dlss-fetch.cmake)
+endif()
 set(CMAKE_EXECUTABLE_SUFFIX "${fixture_suffix}")
 set(CMAKE_SHARED_LIBRARY_PREFIX "${fixture_lib_prefix}")
 set(CMAKE_SHARED_LIBRARY_SUFFIX "${fixture_lib_suffix}")
@@ -116,11 +125,16 @@ def write(path, contents='fixture\n'):
     path.write_text(contents, encoding='utf-8', newline='\n')
 
 
-def check_deps():
+def load_validator():
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location('validate_contract', VALIDATOR)
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
+    return validator
+
+
+def check_deps():
+    validator = load_validator()
     schema = read(CONTRACT / 'schemas/deps.schema.json')
     assert validator.schema_keywords(schema) <= validator.SUPPORTED_KEYWORDS
     for path in (ROOT / 'cmake/deps.json', CONTRACT / 'examples/deps/deps.example.json'):
@@ -191,6 +205,11 @@ def prepare_tree(source, deps):
     stage = cmakelists.split('    # BS-G game runtime staging.', 1)[1].split('    # Floating-point contraction', 1)[0]
     write(source / 'setup-stage.cmake', '#' + setup + '#' + mspack)
     write(source / 'game-stage.cmake', '#' + stage)
+    dlss_gate = cmakelists.split('        # Linux DLSS uses the pinned x86-64 NGX kit.\n', 1)[1]
+    dlss_gate = dlss_gate.split('        add_subdirectory(src/gpu)', 1)[0]
+    dlss_option = re.search(r'^ *option\(LARECOMP_DLSS_FETCH [^\n]+\n', cmakelists, re.M)
+    assert dlss_option
+    write(source / 'dlss-fetch.cmake', dlss_option.group(0) + dlss_gate)
     # The lines that give min_launcher to settings-ui.json (settings_ui_data.h) and machine.json (a compile definition), as they are.
     header = re.search(r'^ *set\(GX_MIN_LAUNCHER [^\n]*\n *configure_file\(src/settings_ui/ui_data\.h\.in settings_ui_data\.h @ONLY\)\n',
                        cmakelists, re.M)
@@ -201,17 +220,20 @@ def prepare_tree(source, deps):
     write(source / 'CMakeLists.txt', FIXTURE)
 
 
-def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=False, exports=False, error=None):
+def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=False, exports=False,
+              options=(), diagnostic=None, error=None):
     write(output / 'runtime/assets/default.xex', 'synthetic codegen input')
     write(output / 'copies.txt', '')
-    run([cmake, '-S', str(source), '-B', str(output), '-G', 'Ninja',
-         f'-Dfixture_windows={int(windows)}', f'-Dfixture_gpu={int(gpu)}',
-         f'-Dfixture_full={int(full)}', f'-Dfixture_exports={int(exports)}',
-         '-Dfixture_suffix=' + ('.exe' if windows else ''),
-         '-Dfixture_lib_prefix=' + ('lib' if mingw or not windows else ''),
-         '-Dfixture_lib_suffix=' + ('.dll' if windows else '.so')], error=error)
+    log = run([cmake, '-S', str(source), '-B', str(output), '-G', 'Ninja',
+               f'-Dfixture_windows={int(windows)}', f'-Dfixture_gpu={int(gpu)}',
+               f'-Dfixture_full={int(full)}', f'-Dfixture_exports={int(exports)}',
+               '-Dfixture_suffix=' + ('.exe' if windows else ''),
+               '-Dfixture_lib_prefix=' + ('lib' if mingw or not windows else ''),
+               '-Dfixture_lib_suffix=' + ('.dll' if windows else '.so'), *options], error=error)
     if error is not None:
         return None
+    if diagnostic is not None:
+        assert diagnostic in ' '.join(log.split()), log
     path = output / 'runtime/install-manifest.json'
     describe = output / 'describe.json'
     embedded = (output / 'lfg/describe_json.cpp').read_text(encoding='utf-8')
@@ -385,6 +407,102 @@ def check_pipeline_key_export(cmake, source, out):
         assert manifest['pipeline_key_settings'] == pipeline_key_settings(ROOT) + ['fixture_setting']
     finally:
         write(path, original)
+
+
+def check_dlss_linux(cmake, fixture):
+    source = fixture / 'source'
+    upstream = fixture / 'vendor'
+    deps = read(ROOT / 'cmake/deps.json')
+    prepare_tree(source, deps)
+    kit = deps['local_kits']['dlss_linux']
+    kit['url'] = upstream.as_uri()
+    pins = kit['files']
+    runtime = next(item['path'] for item in pins if 'libnvidia-ngx-dlss.so.' in item['path'])
+    runtime_name = Path(runtime).name
+    licence_name = 'nvidia_dlss_license.txt'
+    for member in pins:
+        path = upstream / member['path']
+        write(path, f'fixture for {member["path"]}\n')
+        member['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    deps_file = source / 'cmake/deps.json'
+    write(deps_file, json.dumps(deps))
+
+    def check(case, *, enabled=False, windows=False, processor='x86_64', extra=(), **kwargs):
+        out = fixture / case
+        cache = out / '_deps' / f'dlss-linux-{kit["version"]}'
+        options = ('-Dfixture_dlss=ON', f'-Dfixture_processor={processor}', *extra)
+        result = configure(cmake, source, out, windows=windows, options=options, **kwargs)
+        assert not list(cache.rglob('*.part')), case
+        if result is None:
+            return cache
+        manifest, _ = result
+        stage = {entry['to']: entry for entry in manifest['stage']}
+        copies = (out / 'copies.txt').read_text(encoding='utf-8')
+        if enabled:
+            for member in pins:
+                path = cache / member['path']
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == member['sha256'], path
+            assert stage[runtime_name] == {'from': runtime_name, 'to': runtime_name, 'kind': 'dll', 'required': True}
+            assert stage[licence_name] == {'from': licence_name, 'to': licence_name, 'kind': 'licence',
+                                           'required': True, 'licence_for': runtime_name}
+            for member, name in ((runtime, runtime_name), ('LICENSE.txt', licence_name)):
+                command = f'copy_if_different;{(cache / member).as_posix()};$<TARGET_FILE_DIR:larecomp>/{name};'
+                assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
+                           for line in copies.splitlines()) == 1, command
+        else:
+            assert runtime_name not in stage and licence_name not in stage, case
+            assert runtime_name not in copies and licence_name not in copies, case
+        return cache
+
+    cached = check('verified', enabled=True, diagnostic='for Linux fetched and verified')
+    # Downloaded bytes must match the pin before a file can enter the cache.
+    vendor_runtime = upstream / runtime
+    good_runtime = vendor_runtime.read_bytes()
+    vendor_runtime.write_bytes(b'wrong bytes')
+    bad_download = check('bad-download', error=f'{runtime} does not match its SHA-256')
+    assert not (bad_download / runtime).exists()
+    vendor_runtime.write_bytes(good_runtime)
+    check('bad-download', enabled=True)
+
+    # A failed final fetch is harmless, and a second configure can reuse the verified files.
+    notice = upstream / 'LICENSE.txt'
+    good_notice = notice.read_bytes()
+    notice.unlink()
+    partial = check('offline-retry', diagnostic='could not fetch LICENSE.txt')
+    assert (partial / runtime).read_bytes() == good_runtime
+    assert not (partial / 'LICENSE.txt').exists()
+    notice.write_bytes(good_notice)
+    check('offline-retry', enabled=True)
+
+    upstream.rename(fixture / 'offline')
+    check('offline', diagnostic='could not fetch include/nvsdk_ngx.h')
+    check('verified', enabled=True)
+    check('verified', extra=('-DLARECOMP_DLSS_FETCH=OFF',))
+    assert not check('windows', windows=True).exists()
+    assert not check('arm', processor='aarch64').exists()
+    (cached / runtime).write_bytes(b'corrupt cache')
+    check('verified', extra=('-DLARECOMP_DLSS_FETCH=ON',), error=f'{runtime} does not match its SHA-256')
+
+    (fixture / 'offline').rename(upstream)
+    for i, member in enumerate(pins):
+        kit['files'] = pins[:i] + pins[i + 1:]
+        write(deps_file, json.dumps(deps))
+        assert not check('missing-pin', diagnostic='incomplete file pins').exists(), member['path']
+    kit['files'] = [*pins[:-1], pins[0]]
+    write(deps_file, json.dumps(deps))
+    assert not check('duplicate-pin', diagnostic='invalid pin').exists()
+    kit['files'] = [*pins[:-1], {**pins[-1], 'sha256': ''}]
+    write(deps_file, json.dumps(deps))
+    assert not check('empty-hash', diagnostic='invalid pin for LICENSE.txt').exists()
+
+    recipe = read(source / 'launcher-recipe.json')
+    switch, = [option for option in recipe['options'] if option['name'] == 'LARECOMP_DLSS_FETCH']
+    validator = load_validator()
+    condition = validator.parse_expr(switch['when']).root
+    assert switch['value'] == 'OFF'
+    for os_name in recipe['presets']:
+        for vendor in ('nvidia', 'amd', 'intel'):
+            assert validator.recipe_option_condition(condition, os_name, vendor) == (vendor != 'nvidia')
 
 
 def check_fetchers(cmake, source, out, deps):
@@ -604,6 +722,8 @@ def main():
         print('3 kit caches checked, 2 dependency files and recipe validated')
         check_dxc_host(args.cmake, source, temp / 'dxc-host', deps)
         print('10 DXC host configure cases checked')
+        check_dlss_linux(args.cmake, temp / 'dlss-linux')
+        print('Linux DLSS verified downloads, hash failures, offline fallback and retry, missing pins, fetch gates and runtime/licence staging checked')
 
 
 if __name__ == '__main__':

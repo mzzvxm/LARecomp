@@ -1117,11 +1117,11 @@ if(LARECOMP_STREAMLINE_KIT)
     endif()
 endif()
 # Linux: DLSS and DLAA through NGX directly (temporal_dlss_ngx.cpp; the top-level CMake found the SDK).
-if(LARECOMP_NGX_KIT AND NOT LARECOMP_STREAMLINE_KIT)
+if(LARECOMP_DLSS_LINUX_KIT)
     target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
-    target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_NGX_KIT}/include")
+    target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1)
-    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_NGX_LIB}" ${CMAKE_DL_LIBS})
+    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_DLSS_LINUX_LIB}" ${CMAKE_DL_LIBS})
 endif()
 # Plume's creation hooks for Streamline on Vulkan and the usage flags it keeps of an image
 # (Plume's larecomp branch: PR #10 and PR #8, both in the pin): a Plume without them leaves DLSS out

@@ -1,7 +1,6 @@
 // DLSS Super Resolution and DLAA on Linux through NVIDIA NGX directly (no Streamline, which is
-// Windows only): the same DlssBackend (temporal_dlss.h) the temporal system drives, built when
-// LARECOMP_NGX_DIR names NVIDIA's DLSS SDK (include/, lib/Linux_x86_64 libnvsdk_ngx.a and the
-// libnvidia-ngx-dlss.so.* snippet, which is copied next to the executable).
+// Windows only): the same DlssBackend (temporal_dlss.h) the temporal system drives, built with
+// the pinned NVIDIA DLSS SDK and with its runtime library next to the executable.
 //
 // Simple by design: NGX starts on the render thread at Probe (the device already has NGX's
 // extensions, plume_vulkan.cpp), the feature is made in the frame's own command buffer at the
