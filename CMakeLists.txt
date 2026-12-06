@@ -1557,7 +1557,7 @@ else()
         set(LARECOMP_DLSS_LINUX_KIT "")
         if(LARECOMP_DLSS_FETCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
            CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
-            include(cmake/FetchDlssLinux.cmake)
+            include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDlssLinux.cmake")
         endif()
         add_subdirectory(src/gpu)
         # MF machine facts use the renderer's backend headers and provider build flags.
