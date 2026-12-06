@@ -2,7 +2,7 @@
 // on the OS this is built for, what the calls really do to a thread. No game, no SDK.
 //
 //   cmake --build <dir> --target larecomp_thread_priority_test, then run it (exit 0 = passed).
-//   Or by hand:  clang++ -std=c++23 -I src src/os/thread_priority_test.cpp src/os/thread_priority.cpp -pthread
+//   Or by hand:  clang++ -std=c++23 -DLARECOMP_THREAD_PRIORITY_TEST -I src src/os/thread_priority_test.cpp src/os/thread_priority.cpp -pthread
 //
 // The test checks successful changes and refusals, and confirms that an allowed priority change
 // is applied while a refusal leaves the priority alone and is
@@ -18,6 +18,7 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -42,6 +43,38 @@ namespace os = larecomp::os;
 using os::Lowering;
 using os::PlanFor;
 using os::ThreadIntent;
+
+#if defined(_WIN32)
+namespace {
+
+using SchedulerCall = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+SchedulerCall g_scheduler_call = nullptr;
+
+struct SchedulerRequest {
+  unsigned count = 0;
+  std::wstring_view task;
+  int priority_before = THREAD_PRIORITY_ERROR_RETURN;
+};
+thread_local SchedulerRequest t_scheduler_request;
+
+HANDLE WINAPI RecordSchedulerRequest(LPCWSTR task, LPDWORD index) {
+  ++t_scheduler_request.count;
+  t_scheduler_request.task = task ? std::wstring_view(task) : std::wstring_view{};
+  t_scheduler_request.priority_before = GetThreadPriority(GetCurrentThread());
+  return g_scheduler_call(task, index);
+}
+
+}  // namespace
+
+namespace larecomp::os {
+
+SchedulerCall ObserveSchedulerCall(SchedulerCall call) {
+  g_scheduler_call = call;
+  return RecordSchedulerRequest;
+}
+
+}  // namespace larecomp::os
+#endif
 
 namespace {
 
@@ -165,19 +198,22 @@ void TestLiveWindows() {
     CHECK(r.Text(true).find("multimedia scheduler not asked (error 0)") != std::string::npos);
   });
   OnNewThread([] {
-    // MMCSS chooses a priority based on its task and scheduling policy. Check that the readback
-    // succeeds, and require the HIGHEST fallback when the scheduler refuses registration.
+    // Check the task at the API call. MMCSS may choose a different boost on another system.
     const os::ThreadResult r = os::SetCurrentThreadIntent(ThreadIntent::kAudio);
     CHECK(r.set);
     const int observed = GetThreadPriority(GetCurrentThread());
-    const bool audio_priority_ok = r.scheduler_ok
-        ? r.now != THREAD_PRIORITY_ERROR_RETURN && observed != THREAD_PRIORITY_ERROR_RETURN
-        : r.now == THREAD_PRIORITY_HIGHEST && observed == THREAD_PRIORITY_HIGHEST;
+    const bool audio_priority_ok = r.now == observed && observed != THREAD_PRIORITY_ERROR_RETURN &&
+        (r.scheduler_ok ? observed > THREAD_PRIORITY_HIGHEST : observed == THREAD_PRIORITY_HIGHEST);
     if (!audio_priority_ok) {
-      std::printf("  audio: now=%d scheduler_ok=%d scheduler_error=%u process_priority_class=0x%lx\n",
-                  r.now, int(r.scheduler_ok), r.scheduler_error, GetPriorityClass(GetCurrentProcess()));
+      std::printf("  audio: now=%d observed=%d scheduler_ok=%d scheduler_error=%u process_priority_class=0x%lx\n",
+                  r.now, observed, int(r.scheduler_ok), r.scheduler_error, GetPriorityClass(GetCurrentProcess()));
     }
     CHECK(audio_priority_ok);
+    CHECK(t_scheduler_request.count == 1 || (t_scheduler_request.count == 0 && !r.scheduler_ok));
+    if (t_scheduler_request.count != 0) {
+      CHECK(t_scheduler_request.task == L"Pro Audio");
+      CHECK_EQ(t_scheduler_request.priority_before, THREAD_PRIORITY_HIGHEST);
+    }
     CHECK(r.scheduler_asked);
     CHECK(r.scheduler_ok == (r.scheduler_error == 0));
     CHECK(r.Text(true).find("multimedia scheduler ") != std::string::npos);
