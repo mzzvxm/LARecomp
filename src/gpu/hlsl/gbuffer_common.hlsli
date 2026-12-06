@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the G-buffer's shared HLSL: THE FROZEN INTERFACE (package IF of perf/GBUFFER-SURVEY.md 7.2).
+// MCLA GPU renderer -- shared HLSL interface for the G-buffer's producers and consumers.
 //
 // One include for everything that writes or reads the G-buffer: the G-buffer variants of the game's lit pixel shaders (the pack builder
 // pastes this text before `void main(`, shaderpack/variants/gbuffer.cpp), the debug view and every consumer pass (hlsl/*.hlsl, `#include

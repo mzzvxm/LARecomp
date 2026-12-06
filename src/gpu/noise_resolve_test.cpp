@@ -402,7 +402,7 @@ void TestContactGhost() {
 }
 
 // ---------------------------------------------------------------------------
-// when the contact history is planned (noise_resolve.h ContactHistoryRuns): stack review F6 against noise review S6, the three situations
+// When the contact history is planned (noise_resolve.h ContactHistoryRuns), these are the three cases.
 // ---------------------------------------------------------------------------
 
 // What one frame of the contact image is told: whether the history is wanted (Plan::contact_history before Run's decision), whether its pass can be recorded (its pipeline is made), and whether the pass starts over
@@ -461,7 +461,7 @@ void TestContactHistoryPlan() {
   const auto always = [](bool planned) { return [planned](int) { return FramePlan{planned, true, false}; }; };
   const Run clean_fixed = RunContactPlanned(vis, truth, true, frames, always(false));
   const Run clean_resolved = RunContactPlanned(vis, truth, true, frames, always(true));
-  // 1. NO STENCIL PLANE AT ALL, every frame. F6 cleared the plan (the fixed pattern for as long as the plane is missing); the rule leaves it (the pass reads no vehicle: AoVehicleId is 0). The frozen pattern is
+  // 1. NO STENCIL PLANE AT ALL, every frame. The active history pass reads no vehicle (AoVehicleId is 0). Compare it with the fixed pattern that clearing the history plan would leave. The frozen pattern is
   // the stale picture the owner does not want, the moving noise with no pass would be the grain: only the pass leaves less error than the one and less boil than the other.
   const Metrics frozen = Compare(RunContactPlanned(vis, truth, false, frames, always(false)), clean_fixed, false);
   const Metrics resolved = Compare(RunContactPlanned(vis, truth, false, frames, always(true)), clean_resolved, false);
@@ -699,7 +699,7 @@ void TestShaftsHistoryGate() {
   const float after = sized.weight_last;
   g_check(had && zero_after_size && sized.keep_last && std::fabs(after - 0.5f) < 1e-6f,
           nc::Num("a size change of the shafts' image forces weight 0 on the next frame (the history had %.2f before), and the frame after it starts again at the mean of two (%.2f)", double(nr::kShaftsHistoryWeight), double(after)));
-  // what the gate alone would do: the same sequence WITHOUT the invalidation reads the new, never-written image at the cap's weight (the bug the review found)
+  // Without invalidation, the gate alone reads the new, never-written image at the cap's weight.
   ShaftsHost bug;
   bug.Frame(960, 540, 0.5f, 0.2f, false);
   bug.Frame(960, 540, 0.5f, 0.2f, false);
@@ -1211,8 +1211,8 @@ void TestSources(const std::string& dir) {
   }
   g_check(nr::ResolveOn(true, true) && !nr::ResolveOn(true, false) && !nr::ResolveOn(false, true) && !nr::ResolveOn(false, false),
           "ResolveOn: an effect resolves only while the master switch and its own are both on (the master off wins: OFF is still every effect's fixed pattern)");
-  // REVIEW F6 against fix/noise-all-review 5d0c0cfc (S6), reconciled (7315e407): a missing stencil plane view does NOT stop the contact history (the pass reads no vehicle then); only a pass that cannot be recorded does,
-  // and the noise holds on exactly those frames. Run's decision and the shaders' empty-slot answers are pinned in the block below (the first form of F6's clear, `plan.contact_history && summary.stencil_slot == kNoSlot`, is gone).
+  // With no stencil plane view the history pass reads no vehicle. The noise holds only when the pass cannot be recorded.
+  // Check Run's decision and the shaders' empty-slot answers below.
   g_check(!nr::Varies(false, false) && nr::FrameTerm(false, false, 77, 1023) == 0u && nr::FrameTerm(false, true, 77, 1023) == 77u && nr::FrameTerm(true, false, 77, 1023) == 77u,
           "the noise of an effect with its own history moves while the history runs, holds while it does not (Varies)");
   // The march uses the contact history. The traced sun also has its own v2 visibility filter.
@@ -1280,7 +1280,7 @@ void TestSources(const std::string& dir) {
               nc::Has(shafts_ps, "return float4(lerp(current, held, kept), 0.0f, 0.0f, 0.0f);") && nc::Has(cmake, "larecomp_gpu_host_shader(shafts_temporal_ps ps_6_0)") &&
               nc::Has(host_shaders, "default: return MCLA_GPU_HOST_SHADER_BLOB(shafts_temporal_ps);") && nc::Has(host_shaders, "#include \"shafts_temporal_ps.hlsl.dxil.h\"") && nc::Has(host_shaders, "#include \"shafts_temporal_ps.hlsl.spirv.h\""),
           "shafts_temporal_ps reads the history at the sun's shift, clamps it to the 3x3 range and blends at the weight; registered in CMake and host_shaders.h");
-  // REVIEW F1: EnsureImages clears the history's counters when it makes an image again (or gives it back), before RecordTemporal decides, and the gate is the one TestShaftsHistoryGate's twin transcribes;
+  // EnsureImages clears the history's counters when it allocates or releases an image, before RecordTemporal decides. TestShaftsHistoryGate mirrors that decision so
   // the pass never reads an image that has not been drawn into
   const size_t ensure_at = shafts.find("bool SunShafts::EnsureImages(");
   const size_t invalidate_at = shafts.find("if (hist_[0].texture.get() != hist_before[0] || hist_[1].texture.get() != hist_before[1]) {\n    hist_valid_ = false;\n    hist_frames_ = 0;\n  }");

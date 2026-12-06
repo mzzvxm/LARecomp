@@ -1,4 +1,4 @@
-// Check of the guest frame's once-only state (guest_frame.h; LIGHT-STACK-REVIEW F2). A program of its own: no renderer, no ReXGlue, no GPU; exits 0 when every check holds.
+// Check of the guest frame's once-only state (guest_frame.h). This standalone test exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_guest_frame_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_guest_frame_test [<src/gpu dir>]
@@ -131,7 +131,7 @@ void TestSsrFrame() {
   normal.Trigger();
   normal.Present();
   Check(normal.history_valid && normal.frames == 2, "one list a guest frame: the history stays and two frames count two");
-  // the review's frame: the trigger in list 1, a second list before the present
+  // The trigger records in the first list, then a second list opens before present.
   SsrFrame lost;
   lost.gated = false;
   lost.BeginFrame();

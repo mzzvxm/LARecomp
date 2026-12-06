@@ -426,7 +426,7 @@ bool SunShafts::EnsureImages(const Pending& plan) {
   const bool hist_held = hist_[0].texture || hist_[1].texture;
   const bool hist_size_ok = hist_[0].width == plan.image[0] && hist_[0].height == plan.image[1] && hist_[1].width == plan.image[0] && hist_[1].height == plan.image[1];
   const noise_resolve::HistoryImages hist_keep = hist_life_.Frame(plan.history, plan.history_gap, hist_held, hist_size_ok);
-  // (review F1: the texture pointers before the images are made, to see a remake below)
+  // Save the texture pointers before allocation to detect a replacement below.
   const plume::RenderTexture* hist_before[2] = {hist_[0].texture.get(), hist_[1].texture.get()};
   if (ok && plan.history) {
     ok = passes_->EnsureImage(hist_[0], plan.image[0], plan.image[1], kImageFormat, "shafts history 0") &&
@@ -437,7 +437,7 @@ bool SunShafts::EnsureImages(const Pending& plan) {
     hist_valid_ = false;
   }
   // A history image that was made again (a new size: the render scale, the window, an upscaler switch; or one that could not be made) holds nothing, and the counters below still describe the old
-  // images: RecordTemporal's size test cannot see it (the images already have the new size), so the next frame would read a never-written image with up to kShaftsHistoryWeight (review F1). The texture
+  // images: RecordTemporal's size test cannot see it (the images already have the new size), so the next frame would read a never-written image with up to kShaftsHistoryWeight. The texture
   // pointer compare is what ssr.cpp's EnsureImages does.
   if (hist_[0].texture.get() != hist_before[0] || hist_[1].texture.get() != hist_before[1]) {
     hist_valid_ = false;
@@ -1289,7 +1289,7 @@ const HostImage* SunShafts::RecordTemporal(plume::RenderCommandList* list, const
     return nullptr;
   }
   // The history is the frame before's (the same kind of view, the same size) and the sun has not moved too far for the picture to be the same one. The image the pass would read must also have been
-  // drawn into since it was made (its layout is no longer unknown): the belt to EnsureImages' braces (review F1).
+  // drawn into since it was made (its layout is no longer unknown). This also checks that the history image is ready to read after EnsureImages.
   const bool pause = pause_view_;
   const float shift_u = hist_sun_[0] - plan.sun_uv[0];
   const float shift_v = hist_sun_[1] - plan.sun_uv[1];
