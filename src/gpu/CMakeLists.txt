@@ -1116,7 +1116,7 @@ if(LARECOMP_STREAMLINE_KIT)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_RR=1)
     endif()
 endif()
-# Linux: DLSS and DLAA through NGX directly (temporal_dlss_ngx.cpp; the top-level CMake found the SDK).
+# Linux: DLSS and DLAA use the verified NGX kit from FetchDlssLinux.cmake.
 if(LARECOMP_DLSS_LINUX_KIT)
     target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
     target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
