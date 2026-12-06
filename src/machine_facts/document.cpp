@@ -317,7 +317,8 @@ std::string Serialize(const Facts& facts, bool probe, std::string_view written_u
   out.EndObject().Key("install").BeginObject();
   Field(out, "portuguese_text", facts.portuguese_text);
   Field(out, "fidelityfx_files", gpu.fidelityfx_files);
-  Field(out, "streamline_files", gpu.streamline_files);
+  Field(out, "dlss_files", gpu.dlss_files);
+  Field(out, "streamline_files", gpu.dlss_files);  // Compatibility alias for version 1 launchers.
   Field(out, "city_pack", facts.city_pack);
   Field(out, "city_hit", facts.city_hit);
   Field(out, "shader_pack", facts.shader_pack);
