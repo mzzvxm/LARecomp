@@ -1116,11 +1116,13 @@ if(LARECOMP_STREAMLINE_KIT)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_RR=1)
     endif()
 endif()
-# Linux: DLSS and DLAA use the verified NGX kit from FetchDlssLinux.cmake.
+# Linux: Super Resolution, DLAA and Ray Reconstruction use the verified NGX kit.
 if(LARECOMP_DLSS_LINUX_KIT)
     target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
     target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
-    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1)
+    cmake_path(GET LARECOMP_DLSS_LINUX_RR_RUNTIME FILENAME _larecomp_ngx_rr_runtime)
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1
+        LARECOMP_NGX_RR_RUNTIME="${_larecomp_ngx_rr_runtime}")
     # The compiler adds its implicit libraries after our link items. Keep the
     # LLVM C++ runtime first in the ELF lookup order on libc++ toolchains.
     set(_larecomp_ngx_cxx_runtime "")
