@@ -17,13 +17,10 @@
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32
+#include <rex/platform/dynlib.h>
+#include <rex/platform/file.h>
 #endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 
 #include <ffx_api.h>
 #include <ffx_api_types.h>
@@ -62,10 +59,7 @@ constexpr uint32_t kTrialWidth = 1280;
 constexpr uint32_t kTrialHeight = 720;
 
 // The helpers the frame generation backend uses too (ffx_common.h).
-using ffx_common::ExeDirectory;
-using ffx_common::FileExists;
 using ffx_common::FillBackend;
-using ffx_common::LoadByFullPath;
 using ffx_common::MakeResource;
 using ffx_common::NewerThan;
 using ffx_common::ParseVersion;
@@ -73,22 +67,45 @@ using ffx_common::ReturnName;
 using ffx_common::Utf8;
 using ffx_common::Version;
 
+#ifdef _WIN32
+using ffx_common::ExeDirectory;
+using ffx_common::FileExists;
+using ffx_common::LoadByFullPath;
+using ModulePath = std::wstring;
+using Module = HMODULE;
+
 const wchar_t* UpscalerDllSuffix() {
   return ActiveBackend() == Backend::kD3D12 ? L"dx12" : L"vk";
 }
+#else
+using ModulePath = std::filesystem::path;
+constexpr uint64_t kAnalyticalProvider = 0xF5A5CA1E00C01006;
+#endif
 
 struct UpscalerFiles {
-  std::wstring loader;
-  std::wstring upscaler;
-  bool Found() const { return !loader.empty() && FileExists(loader) && FileExists(upscaler); }
+  ModulePath loader;
+  ModulePath upscaler;
+  bool Found() const {
+#ifdef _WIN32
+    return !loader.empty() && FileExists(loader) && FileExists(upscaler);
+#else
+    std::error_code error;
+    return loader.is_absolute() && std::filesystem::is_regular_file(loader, error);
+#endif
+  }
 };
 
 UpscalerFiles FindUpscalerFiles() {
+#ifdef _WIN32
   const std::wstring dir = ExeDirectory();
   if (dir.empty()) return {};
   const wchar_t* suffix = UpscalerDllSuffix();
   return {dir + L"amd_fidelityfx_loader_" + suffix + L".dll",
           dir + L"amd_fidelityfx_upscaler_" + suffix + L".dll"};
+#else
+  return {std::filesystem::path(rex::platform::GetExecutablePath()).parent_path() /
+              "liblarecomp_ffx_vk.so", {}};
+#endif
 }
 
 // The flags a context is made with, and a size query for it is asked with (the runtime's figure
@@ -140,8 +157,8 @@ struct FfxBackend::Impl {
   FrameRing* frames = nullptr;
   Backend api = Backend::kD3D12;
   backend::NativeDevice native;
-  std::wstring loader_path;
-  std::wstring upscaler_path;
+  ModulePath loader_path;
+  ModulePath upscaler_path;
   bool probe_started = false;
   // Lazy loading (upscaler_load_policy.h DecideFfxLoad): the probe checked what needs no runtime and
   // published FSR 3.1 as listed; the worker, and with it the runtime, starts when an FSR is first
@@ -150,8 +167,12 @@ struct FfxBackend::Impl {
   upscaler_load::LazyRuntime lazy;
 
   // ---- the runtime (worker thread only, once loaded; the render thread reads `fn` after Ready)
-  HMODULE loader = nullptr;
-  HMODULE upscaler = nullptr;
+#ifdef _WIN32
+  Module loader = nullptr;
+  Module upscaler = nullptr;
+#else
+  rex::platform::DynamicLibrary loader;
+#endif
   PfnFfxCreateContext create = nullptr;
   PfnFfxDestroyContext destroy = nullptr;
   PfnFfxConfigure configure = nullptr;
@@ -277,12 +298,18 @@ void FfxBackend::Probe(Device& device, FrameRing& frames) {
     return;
   }
   UpscalerFiles files = FindUpscalerFiles();
+#ifdef _WIN32
   const wchar_t* suffix = UpscalerDllSuffix();
+#endif
   if (!files.Found()) {
+#ifdef _WIN32
     const std::string reason = std::format(
         "AMD's FidelityFX files for {} (amd_fidelityfx_loader_{}.dll and "
         "amd_fidelityfx_upscaler_{}.dll) are not next to the game's exe",
         BackendName(i.api), Utf8(suffix), Utf8(suffix));
+#else
+    const std::string reason = "liblarecomp_ffx_vk.so is missing beside the game";
+#endif
     REXLOG_WARN("{} the upscalers are off: {}. Run the game's setup again to get them.", kPrefix,
                 reason);
     i.SetStatus(BackendState::kUnavailable, false, false, reason);
@@ -295,7 +322,9 @@ void FfxBackend::Probe(Device& device, FrameRing& frames) {
   const Upscaler saved = ReadUpscalerSettings().upscaler;
   upscaler_load::FfxLoadInputs load;
   load.lazy_enabled = UpscalerLazyLoad();
+#ifdef _WIN32
   load.vendor = uint32_t(device.description().vendor);
+#endif
   load.fsr_saved = saved == Upscaler::kFsr31 || saved == Upscaler::kFsr4;
   i.lazy_mode = upscaler_load::DecideFfxLoad(load) == upscaler_load::FfxLoad::kOnFirstUse;
   {
@@ -307,11 +336,15 @@ void FfxBackend::Probe(Device& device, FrameRing& frames) {
     // 6.2. This GPU is not an AMD one, so FSR 4 is never offered here and nothing needs the runtime's
     // list of versions. If the runtime then cannot be opened or offers no 3.1 provider, the first use
     // finds out, says so, and the entry goes (the same end as a failed context: off for the session).
+#ifdef _WIN32
     REXLOG_INFO("{} device can run FidelityFX ({}); FSR 3.1 is listed and the runtime "
                 "(amd_fidelityfx_loader_{}.dll and amd_fidelityfx_upscaler_{}.dll) is opened when an "
                 "FSR is first asked for, not now (FSR 4 is not offered on a GPU that is not an AMD "
                 "one)",
                 kPrefix, support.detail, Utf8(suffix), Utf8(suffix));
+#else
+    REXLOG_INFO("{} FSR 3.1 is listed and the Vulkan runtime opens on first use", kPrefix);
+#endif
     i.SetStatus(BackendState::kAvailable, true, false, {});
     return;
   }
@@ -333,6 +366,7 @@ void FfxBackend::Impl::StartLazyWorkerLocked() {
 }
 
 bool FfxBackend::Impl::LoadRuntime(std::string* why) {
+#ifdef _WIN32
   DWORD error = 0;
   loader = LoadByFullPath(loader_path, &error);
   if (!loader) {
@@ -346,12 +380,25 @@ bool FfxBackend::Impl::LoadRuntime(std::string* why) {
     *why = std::format("the FidelityFX upscaler could not be opened (Windows error {})", error);
     return false;
   }
-  create = reinterpret_cast<PfnFfxCreateContext>(GetProcAddress(loader, "ffxCreateContext"));
-  destroy = reinterpret_cast<PfnFfxDestroyContext>(GetProcAddress(loader, "ffxDestroyContext"));
-  configure = reinterpret_cast<PfnFfxConfigure>(GetProcAddress(loader, "ffxConfigure"));
-  query = reinterpret_cast<PfnFfxQuery>(GetProcAddress(loader, "ffxQuery"));
-  dispatch = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(loader, "ffxDispatch"));
+  auto symbol = [this](const char* name) { return GetProcAddress(loader, name); };
+#else
+  if (!loader.Load(loader_path, rex::platform::SymbolResolution::kImmediate)) {
+    *why = loader.GetLastError();
+    return false;
+  }
+  auto symbol = [this](const char* name) { return loader.GetRawSymbol(name); };
+#endif
+  create = reinterpret_cast<PfnFfxCreateContext>(symbol("ffxCreateContext"));
+  destroy = reinterpret_cast<PfnFfxDestroyContext>(symbol("ffxDestroyContext"));
+  configure = reinterpret_cast<PfnFfxConfigure>(symbol("ffxConfigure"));
+  query = reinterpret_cast<PfnFfxQuery>(symbol("ffxQuery"));
+  dispatch = reinterpret_cast<PfnFfxDispatch>(symbol("ffxDispatch"));
+#ifndef _WIN32
+  if (!create || !destroy || !configure || !query || !dispatch) {
+    loader.Close();
+#else
   if (!create || !destroy || !query || !dispatch) {
+#endif
     *why = "the FidelityFX loader lacks the ffx functions";
     return false;
   }
@@ -430,12 +477,16 @@ void FfxBackend::Impl::ProbeRuntime() {
     if (!v.parsed) {
       continue;
     }
+#ifndef _WIN32
+    if (v.id == kAnalyticalProvider && v.major == 3 && v.minor == 1) best31 = &v;
+#else
     if (v.major == 3 && v.minor == 1 && (!best31 || NewerThan(v, *best31))) {
       best31 = &v;
     }
     if (v.major >= 4 && (!best4 || NewerThan(v, *best4))) {
       best4 = &v;
     }
+#endif
   }
   REXLOG_INFO("{} the runtime offers these upscaler versions: {}", kPrefix, listing);
   id31 = best31 ? best31->id : 0;
@@ -1077,11 +1128,15 @@ void FfxBackend::Shutdown() {
     i.ctx.reset();
     i.next_ctx.reset();
   }
+#ifdef _WIN32
   if (i.upscaler) {
     // The modules stay loaded to the end of the process: the loader may hold the upscaler.
     i.upscaler = nullptr;
   }
   i.loader = nullptr;
+#else
+  i.loader.Close();
+#endif
   i.frames = nullptr;
   i.probe_started = false;
 }

@@ -2013,6 +2013,10 @@ else()
     endif()
 
     # The signed FidelityFX runtime for the APIs built here, and its licence.
+    if(TARGET larecomp_ffx_vk)
+        larecomp_stage(larecomp liblarecomp_ffx_vk.so dll)
+        larecomp_stage(larecomp amd_fidelityfx_license.md licence LICENCE_FOR liblarecomp_ffx_vk.so)
+    endif()
     if(LARECOMP_FFX_KIT)
         set(_larecomp_ffx_groups core)
         if(LARECOMP_FFX_HAS_FRAMEGENERATION)
