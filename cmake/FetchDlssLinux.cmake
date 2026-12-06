@@ -13,18 +13,22 @@ function(larecomp_fetch_dlss_linux)
 
     set(lib "lib/Linux_x86_64/libnvsdk_ngx.a")
     set(runtime "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.${version}")
-    # Include transitive headers and both sidecars in the kit's completeness check.
+    set(rr_runtime "lib/Linux_x86_64/rel/libnvidia-ngx-dlssd.so.${version}")
+    # Include transitive headers, both runtimes and their licence.
     set(required
         include/nvsdk_ngx.h
         include/nvsdk_ngx_defs.h
+        include/nvsdk_ngx_defs_dlssd.h
         include/nvsdk_ngx_defs_vk.h
         include/nvsdk_ngx_helpers.h
         include/nvsdk_ngx_helpers_cuda.h
         include/nvsdk_ngx_helpers_d3d.h
+        include/nvsdk_ngx_helpers_dlssd_vk.h
         include/nvsdk_ngx_helpers_vk.h
         include/nvsdk_ngx_params.h
+        include/nvsdk_ngx_params_dlssd.h
         include/nvsdk_ngx_vk.h
-        "${lib}" "${runtime}" LICENSE.txt)
+        "${lib}" "${runtime}" "${rr_runtime}" LICENSE.txt)
     list(LENGTH required required_count)
     if(NOT count EQUAL required_count)
         message(WARNING "DLSS (NGX): incomplete file pins; building without DLSS")
@@ -77,6 +81,7 @@ function(larecomp_fetch_dlss_linux)
     set(LARECOMP_DLSS_LINUX_KIT "${root}" PARENT_SCOPE)
     set(LARECOMP_DLSS_LINUX_LIB "${root}/${lib}" PARENT_SCOPE)
     set(LARECOMP_DLSS_LINUX_RUNTIME "${root}/${runtime}" PARENT_SCOPE)
+    set(LARECOMP_DLSS_LINUX_RR_RUNTIME "${root}/${rr_runtime}" PARENT_SCOPE)
     message(STATUS "larecomp: DLSS SDK ${version} for Linux fetched and verified in ${root}")
 endfunction()
 
