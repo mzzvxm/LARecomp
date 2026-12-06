@@ -265,7 +265,7 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   }
 #else
   out.dlss_files = Present(folder / "sl.interposer.dll") && Present(folder / "sl.common.dll") &&
-                         Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
+                   Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
 #endif
   if (!probe || !out.selected || out.api.empty()) return;
 
