@@ -33,6 +33,7 @@
 #include <cctype>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -679,6 +680,28 @@ std::string StatementAt(const std::string& text, size_t at) {
   return text.substr(at, end == std::string::npos ? std::string::npos : end - at);
 }
 
+struct ContactCalls {
+  size_t expected_at = std::string::npos;
+  size_t count = 0;
+};
+
+ContactCalls ScanContactCalls(const std::string& ao) {
+  // Skip comments, literals and the definition. Count calls even when they use other arguments
+  // or don't bind the result, and keep the position of the call with the expected inputs.
+  const std::regex contact(R"cpp(//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\bAmbientOcclusion::RecordContact\s*\([^;{}]*\)\s*\{|\b(RecordContact)\s*\()cpp");
+  const char* expected = fo::RowOf(Step::kContact).call;
+  ContactCalls calls;
+  for (auto it = std::sregex_iterator(ao.begin(), ao.end(), contact); it != std::sregex_iterator(); ++it) {
+    if (!(*it)[1].matched) continue;
+    ++calls.count;
+    const size_t at = size_t(it->position());
+    if (calls.expected_at == std::string::npos && ao.compare(at, std::strlen(expected), expected) == 0) {
+      calls.expected_at = at;
+    }
+  }
+  return calls;
+}
+
 void CheckSources(const std::string& gpu) {
   std::map<std::string, std::string> files;
   auto text_of = [&](const std::string& name) -> const std::string& {
@@ -695,12 +718,14 @@ void CheckSources(const std::string& gpu) {
   const std::string& scene_h = text_of("scene.h");
   const std::string& ao = text_of("ao.cpp");
   if (scene.empty() || ao.empty()) return;
+  const ContactCalls contact = ScanContactCalls(ao);
   const auto ao_call = [&](Step step) { return At(ao, fo::RowOf(step).call); };
-  Check(ao_call(Step::kCarRtAo) < ao_call(Step::kRtAoTrace) &&
+  Check(contact.expected_at != std::string::npos &&
+        ao_call(Step::kCarRtAo) < ao_call(Step::kRtAoTrace) &&
         ao_call(Step::kRtAoTrace) < ao_call(Step::kRtAoFilter) &&
         ao_call(Step::kRtAoFilter) < ao_call(Step::kAoVisibility) &&
         ao_call(Step::kAoVisibility) < ao_call(Step::kRtAoCompose) &&
-        ao_call(Step::kRtAoCompose) < ao_call(Step::kContact), "the RTAO calls bracket visibility before contact");
+        ao_call(Step::kRtAoCompose) < contact.expected_at, "the RTAO calls bracket visibility before contact");
   const size_t body = ao_call(Step::kCarBodyShadows);
   const size_t body_gate = ao.rfind("if (plan.body_shadow &&", body);
   Check(body != std::string::npos && body_gate != std::string::npos &&
@@ -717,28 +742,30 @@ void CheckSources(const std::string& gpu) {
   for (size_t i = 0; i < N; ++i) {
     const Row& r = Rows()[i];
     const std::string& text = text_of(r.file);
-    pos[i] = At(text, r.call);
+    pos[i] = r.step == Step::kContact ? contact.expected_at : At(text, r.call);
+    const size_t count = r.step == Step::kContact ? contact.count : Count(text, r.call);
     Check(pos[i] != std::string::npos, std::string(r.name) + ": '" + r.call + "' stands in " + r.file);
-    Check(Count(text, r.call) == 1, std::string(r.name) + ": '" + r.call + "' stands once in " + r.file + ", stands " + std::to_string(Count(text, r.call)) + " times");
+    Check(count == 1, std::string(r.name) + ": '" + r.call + "' stands once in " + r.file + ", stands " + std::to_string(count) + " times");
   }
   // the order of the calls, phase by phase, in the table's order
   auto ascending = [&](Phase phase, const char* file, const std::string& what) {
     size_t last = 0;
     bool first = true;
-    bool ok = true;
-    std::string bad;
     for (size_t i = 0; i < N; ++i) {
       const Row& r = Rows()[i];
       if (r.phase != phase || std::strcmp(r.file, file) != 0) continue;
-      if (pos[i] == std::string::npos) continue;
+      if (pos[i] == std::string::npos) {
+        Check(false, what + ": '" + r.name + "' is missing");
+        return;
+      }
       if (!first && pos[i] <= last) {
-        ok = false;
-        bad = r.name;
+        Check(false, what + ": '" + r.name + "' stands before the step the table puts earlier");
+        return;
       }
       first = false;
       last = pos[i];
     }
-    Check(ok, what + (ok ? "" : ": '" + bad + "' stands before the step the table puts earlier"));
+    Check(true, what);
   };
   ascending(Phase::kBegin, "scene.cpp", "the frame's start calls stand in scene.cpp in the table's order");
   ascending(Phase::kTrigger, "scene.cpp", "the trigger's calls stand in scene.cpp in the table's order");
