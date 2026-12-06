@@ -17,6 +17,7 @@
 #include <format>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include <unistd.h>
 
@@ -80,15 +81,30 @@ NVSDK_NGX_PerfQuality_Value NgxMode(UpscaleMode mode) {
   }
 }
 
-void NVSDK_CONV NgxLog(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
+// The archive uses libstdc++, while the game can use libc++. Pass only C ABI
+// values and keep a vendor exception from escaping into the renderer.
+template <typename Function, typename... Args>
+NVSDK_NGX_Result CallNgx(Function call, Args&&... args) noexcept {
+  try {
+    return call(std::forward<Args>(args)...);
+  } catch (...) {
+    return NVSDK_NGX_Result_FAIL_PlatformError;
+  }
+}
+
+void NVSDK_CONV NgxLog(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) noexcept {
   if (!message) {
     return;
   }
-  std::string text(message);
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
-    text.pop_back();
+  try {
+    std::string text(message);
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
+      text.pop_back();
+    }
+    REXLOG_INFO("{} ngx: {}", kPrefix, text);
+  } catch (...) {
+    // Logging must not unwind into NGX.
   }
-  REXLOG_INFO("{} ngx: {}", kPrefix, text);
 }
 
 NVSDK_NGX_Resource_VK Resource(const TemporalImage& image, const backend::NativeImage& native,
@@ -143,7 +159,7 @@ struct DlssBackend::Impl {
 
   void RetireFeature() {
     if (feature) {
-      frames->RetireAction([old = feature] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
+      frames->RetireAction([old = feature] { CallNgx(NVSDK_NGX_VULKAN_ReleaseFeature, old); });
       feature = nullptr;
     }
     feature_dispatched = false;
@@ -182,8 +198,8 @@ bool DlssBackend::Impl::Init(std::string* why) {
   info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
   info.LoggingInfo.DisableOtherLoggingSinks = true;
 
-  NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID(
-      kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, kEngineVersion, data_dir_w.c_str(),
+  NVSDK_NGX_Result r = CallNgx(
+      NVSDK_NGX_VULKAN_Init_with_ProjectID, kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, kEngineVersion, data_dir_w.c_str(),
       VkInstance(native.instance), VkPhysicalDevice(native.physical_device), vk_device,
       reinterpret_cast<PFN_vkGetInstanceProcAddr>(native.get_instance_proc_addr),
       reinterpret_cast<PFN_vkGetDeviceProcAddr>(native.get_device_proc_addr), &info,
@@ -195,7 +211,7 @@ bool DlssBackend::Impl::Init(std::string* why) {
   ngx_up = true;
 
   NVSDK_NGX_Parameter* caps = nullptr;
-  r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&caps);
+  r = CallNgx(NVSDK_NGX_VULKAN_GetCapabilityParameters, &caps);
   if (NVSDK_NGX_FAILED(r) || !caps) {
     *why = "NGX gave no capabilities: " + ResultText(r);
     return false;
@@ -204,21 +220,21 @@ bool DlssBackend::Impl::Init(std::string* why) {
   int needs_driver = 0;
   unsigned major = 0;
   unsigned minor = 0;
-  NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
-  NVSDK_NGX_Parameter_GetUI(caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &major);
-  NVSDK_NGX_Parameter_GetUI(caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minor);
-  NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_Available, &available);
+  CallNgx(NVSDK_NGX_Parameter_GetI, caps, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needs_driver);
+  CallNgx(NVSDK_NGX_Parameter_GetUI, caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &major);
+  CallNgx(NVSDK_NGX_Parameter_GetUI, caps, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minor);
+  CallNgx(NVSDK_NGX_Parameter_GetI, caps, NVSDK_NGX_Parameter_SuperSampling_Available, &available);
   if (!available) {
     int init = 0;
-    NVSDK_NGX_Parameter_GetI(caps, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init);
-    NVSDK_NGX_VULKAN_DestroyParameters(caps);
+    CallNgx(NVSDK_NGX_Parameter_GetI, caps, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &init);
+    CallNgx(NVSDK_NGX_VULKAN_DestroyParameters, caps);
     *why = needs_driver ? std::format("the driver is too old (DLSS needs {}.{} or newer)", major, minor)
                         : "DLSS is not available on this GPU: " + ResultText(NVSDK_NGX_Result(init)) +
                               " (is libnvidia-ngx-dlss.so.* next to the game?)";
     return false;
   }
-  NVSDK_NGX_VULKAN_DestroyParameters(caps);
-  r = NVSDK_NGX_VULKAN_AllocateParameters(&params);
+  CallNgx(NVSDK_NGX_VULKAN_DestroyParameters, caps);
+  r = CallNgx(NVSDK_NGX_VULKAN_AllocateParameters, &params);
   if (NVSDK_NGX_FAILED(r) || !params) {
     *why = "NGX could not allocate parameters: " + ResultText(r);
     return false;
@@ -358,7 +374,7 @@ bool DlssBackend::Impl::MakeFeature(VkCommandBuffer cmd, const TemporalInputs& i
                             NVSDK_NGX_DLSS_Feature_Flags_DepthInverted | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
   cp.InEnableOutputSubrects = false;
   const auto began = Clock::now();
-  const NVSDK_NGX_Result r = NGX_VULKAN_CREATE_DLSS_EXT(cmd, 1, 1, &feature, params, &cp);
+  const NVSDK_NGX_Result r = CallNgx(NGX_VULKAN_CREATE_DLSS_EXT, cmd, 1u, 1u, &feature, params, &cp);
   const double ms = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
   if (NVSDK_NGX_FAILED(r) || !feature) {
     feature = nullptr;
@@ -446,7 +462,7 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
       ep.pInBiasCurrentColorMask = &mask_res;
     }
   }
-  const NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(cmd, i.feature, i.params, &ep);
+  const NVSDK_NGX_Result r = CallNgx(NGX_VULKAN_EVALUATE_DLSS_EXT, cmd, i.feature, i.params, &ep);
   if (NVSDK_NGX_FAILED(r)) {
     return fail("the DLSS evaluation failed: " + ResultText(r));
   }
@@ -482,14 +498,14 @@ void DlssBackend::Shutdown() {
   }
   // The renderer has drained the frame ring, including its NGX release actions.
   if (i.feature) {
-    NVSDK_NGX_VULKAN_ReleaseFeature(i.feature);
+    CallNgx(NVSDK_NGX_VULKAN_ReleaseFeature, i.feature);
     i.feature = nullptr;
   }
   if (i.params) {
-    NVSDK_NGX_VULKAN_DestroyParameters(i.params);
+    CallNgx(NVSDK_NGX_VULKAN_DestroyParameters, i.params);
     i.params = nullptr;
   }
-  NVSDK_NGX_VULKAN_Shutdown1(i.vk_device);
+  CallNgx(NVSDK_NGX_VULKAN_Shutdown1, i.vk_device);
   i.ngx_up = false;
   REXLOG_INFO("{} NGX shut down ({} feature(s) made, {} dispatches)", kPrefix, i.features_made, i.dispatches);
 }

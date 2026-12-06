@@ -1121,7 +1121,9 @@ if(LARECOMP_DLSS_LINUX_KIT)
     target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
     target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1)
-    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_DLSS_LINUX_LIB}" ${CMAKE_DL_LIBS})
+    # NGX's archive uses the GCC C++ ABI. The game keeps the toolchain's
+    # libc++; only the NGX link needs libstdc++ and its versioned runtime.
+    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_DLSS_LINUX_LIB}" -l:libstdc++.so.6 ${CMAKE_DL_LIBS})
 endif()
 # Plume's creation hooks for Streamline on Vulkan and the usage flags it keeps of an image
 # (Plume's larecomp branch: PR #10 and PR #8, both in the pin): a Plume without them leaves DLSS out
