@@ -13,7 +13,7 @@
 // lists. The expected rows, formats and numbers are written out again here on purpose, as in gpu_class_test.cpp: a row
 // added to or changed in the table fails this program until the test says so too.
 //
-// The program includes format.cpp, so that the one source file builds standalone (unit-test.ps1 compiles one file).
+// The program includes format.cpp, so that the one source file builds standalone.
 // With the src/gpu folder as its argument it also checks that the mode numbers are the shader's (hlsl/resolve_common.hlsli)
 // and that resolve.cpp takes its list and its conversion from the header and keeps no table of its own.
 

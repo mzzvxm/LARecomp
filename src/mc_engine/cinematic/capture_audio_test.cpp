@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_capture_audio_test      (CMakeLists.txt)
 //   <build dir>/larecomp_capture_audio_test
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 -D_CRT_SECURE_NO_WARNINGS src/mc_engine/cinematic/capture_audio_test.cpp src/mc_engine/cinematic/capture_audio_core.cpp -o capture_audio_test.exe
 //
 // The part that matters is TestTake: a take of video frames is replayed against a mixer that answers a credit with a frame, the way the

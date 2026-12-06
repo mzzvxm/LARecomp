@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_path_test      (CMakeLists.txt)
 //   <build dir>/larecomp_path_test [route files ...]          (with files: each is parsed and summarised; exit 1 for one the game would refuse)
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 -Wall -Wextra src/mc_engine/cinematic/path_follow_test.cpp src/mc_engine/cinematic/path_follow.cpp -o path_test.exe
 
 #include <algorithm>

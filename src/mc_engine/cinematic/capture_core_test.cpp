@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_capture_test      (CMakeLists.txt)
 //   <build dir>/larecomp_capture_test
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/capture_core_test.cpp src/mc_engine/cinematic/capture_core.cpp -o capture_core_test.exe
 //
 // The part that matters is TestPipeline: the two threads of the game and the render thread's one-frame lead, replayed as an

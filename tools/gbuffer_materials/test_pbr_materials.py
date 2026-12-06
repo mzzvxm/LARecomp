@@ -1,4 +1,4 @@
-"""Tests of the PBR-2 additions to the G-buffer material tools (perf/PBR.md section 2): the confidence of the rules and the review list (author_materials.py), the classifier on a made-up list of
+"""Tests of the G-buffer material tools: the confidence of the rules and the review list (author_materials.py), the classifier on a made-up list of
 texture names with the real rules file (material_rules.txt), the city name list (census_merge.py --names), and the emitter of the compiled-in rows (emit_rows.py).
 
     python -I tools/gbuffer_materials/test_pbr_materials.py

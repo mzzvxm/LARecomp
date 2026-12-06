@@ -1,11 +1,14 @@
 #include "capture_visual.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <thread>
 
 #include "../../gpu/gbuffer_types.h"
 
@@ -50,6 +53,178 @@ std::string Read(const fs::path& path) {
 }
 
 void Options() {
+    vis::FrameMasks frame_masks;
+    const uint32_t wanted = vis::Bit(vis::kDepth) | vis::Bit(vis::kMirror);
+    Check(vis::FrameMask(true, 40, 40, 3, wanted) == wanted &&
+          vis::FrameMask(false, 40, 40, 3, wanted) == 0 &&
+          vis::FrameMask(true, 41, 40, 3, wanted) == 0 &&
+          vis::FrameMask(true, 39, 40, 3, wanted) == 0 &&
+          vis::FrameMask(true, 40, 40, 0, wanted) == 0 &&
+          vis::FrameMask(true, 40, 40, 3, 0) == 0,
+          "only selected take frames expose their requested streams");
+    Check(frame_masks.Get(0).mask == 0 && !frame_masks.Get(0).tagged, "unstamped frame has no snapshots");
+    for (uint64_t frame = 0; frame != 8; ++frame) {
+        frame_masks.Put(frame, {vis::FrameMask(true, frame + 40, 40, 3, wanted), 40, frame + 40, true});
+        Check(frame_masks.Get(frame).mask == (frame % 3 == 0 ? wanted : 0), "only selected frames have snapshots");
+        const auto stamp = frame_masks.Get(frame);
+        Check(stamp.tagged && stamp.first == 40 && stamp.update == frame + 40,
+              "reopened list keeps its take update even when not selected");
+    }
+    frame_masks.Put(256, {wanted, 40, 296, true});
+    Check(frame_masks.Get(0).mask == 0 && frame_masks.Get(256).mask == wanted && frame_masks.Get(512).mask == 0,
+          "ring wrap cannot return another frame's mask");
+    frame_masks.Put(257, {});
+    Check(frame_masks.Get(1).mask == 0 && !frame_masks.Get(257).tagged, "unselected wrap clears the old mask");
+    vis::FrameMasks concurrent_masks;
+    std::atomic<bool> mismatch{false};
+    std::atomic<bool> observed{false};
+    std::atomic<bool> finished{false};
+    std::atomic<uint32_t> published{0};
+    std::thread writer([&] {
+        concurrent_masks.Put(256, {1, 1, 1, true});
+        published.store(1);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!observed.load() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        if (!observed.load()) {
+            finished.store(true);
+            return;
+        }
+        for (uint32_t i = 2; i != 100001; ++i) {
+            concurrent_masks.Put(uint64_t(i) * 256, {i, 1, i, true});
+            published.store(i);
+        }
+        finished.store(true);
+    });
+    std::thread reader([&] {
+        while (!finished.load()) {
+            const uint32_t i = published.load();
+            if (!i) continue;
+            const auto stamp = concurrent_masks.Get(uint64_t(i) * 256);
+            if (stamp.tagged && (stamp.mask != i || stamp.update != i)) mismatch.store(true, std::memory_order_relaxed);
+            if (stamp.tagged) observed.store(true);
+        }
+    });
+    writer.join();
+    reader.join();
+    Check(observed.load() && !mismatch.load(std::memory_order_relaxed),
+          "overlapping slot reuse never returns another frame's mask");
+    enum class Format { R8G8B8A8_UNORM, R16G16_FLOAT, R16_FLOAT, R32_FLOAT, R16G16B16A16_FLOAT, Other };
+    Check(vis::CaptureFormatMatches(vis::kShadowMask, Format::R8G8B8A8_UNORM) &&
+          !vis::CaptureFormatMatches(vis::kShadowMask, Format::Other) &&
+          vis::CaptureFormatMatches(vis::kShadowCar, Format::R16G16_FLOAT) &&
+          !vis::CaptureFormatMatches(vis::kShadowCar, Format::R16_FLOAT) &&
+          vis::CaptureFormatMatches(vis::kShadowRtSun, Format::R8G8B8A8_UNORM) &&
+          !vis::CaptureFormatMatches(vis::kShadowRtSun, Format::Other) &&
+          vis::CaptureFormatMatches(vis::kShadowContact, Format::R16_FLOAT) &&
+          vis::CaptureFormatMatches(vis::kShadowContact, Format::R16G16_FLOAT) &&
+          !vis::CaptureFormatMatches(vis::kShadowContact, Format::R32_FLOAT) &&
+          vis::CaptureFormatMatches(vis::kDepth, Format::R32_FLOAT) &&
+          !vis::CaptureFormatMatches(vis::kDepth, Format::R16_FLOAT) &&
+          vis::CaptureFormatMatches(vis::kMirror, Format::R16G16B16A16_FLOAT) &&
+          !vis::CaptureFormatMatches(vis::kMirror, Format::Other), "capture format gates");
+    Check(vis::CaptureChannel(vis::kShadowMask, 3) == 3 && vis::CaptureChannel(vis::kShadowCar, 0) == 2 &&
+          vis::CaptureChannel(vis::kShadowRtSun, 0) == 1 && vis::CaptureChannel(vis::kShadowContact, 3) == 0,
+          "capture channels");
+    Check(vis::CapturePending(vis::Bit(vis::kShadowMask), 0, vis::kShadowMask) &&
+          !vis::CapturePending(0, 0, vis::kShadowMask) &&
+          !vis::CapturePending(vis::Bit(vis::kShadowMask), vis::Bit(vis::kShadowMask), vis::kShadowMask),
+          "only requested uncopied masks are captured");
+    Check(vis::ContactSampling(true, true, true) == vis::Sampling::kBilateral &&
+          vis::ContactSampling(false, false, true) == vis::Sampling::kDepthAware &&
+          vis::ContactSampling(false, true, true) == vis::Sampling::kPoint &&
+          vis::ContactSampling(false, false, false) == vis::Sampling::kPoint, "contact sampling");
+    Check(vis::TermSampling(vis::kShadowCar) == vis::Sampling::kPoint &&
+          vis::TermSampling(vis::kShadowRtSun) == vis::Sampling::kLinear, "shadow input sampling");
+    Check(vis::MaskSampling(1, false, false) == vis::Sampling::kAnisotropic &&
+          vis::MaskSampling(0, false, false) == vis::Sampling::kPoint &&
+          vis::MaskSampling(0, true, true) == vis::Sampling::kLinear &&
+          vis::MaskSampling(0, false, true) == vis::Sampling::kMinLinear &&
+          vis::MaskSampling(0, true, false) == vis::Sampling::kMagLinear, "native mask sampling");
+    Check(vis::MaskProductReadable(true, false, false, true) &&
+          !vis::MaskProductReadable(false, false, false, true) &&
+          !vis::MaskProductReadable(true, true, false, true) &&
+          !vis::MaskProductReadable(true, false, true, true) &&
+          !vis::MaskProductReadable(true, false, false, false), "native mask product gate");
+    Check(vis::MaskReducedFresh(true, 7, 7) && !vis::MaskReducedFresh(false, 7, 7) &&
+          !vis::MaskReducedFresh(true, 6, 7) && vis::MaskSlotMatches(4, 4) &&
+          !vis::MaskSlotMatches(4, 5) && vis::MaskChannelValid(3) && !vis::MaskChannelValid(4),
+          "native mask bound image and channel");
+    Check(vis::SameFrame(5, 5) && !vis::SameFrame(4, 5) &&
+          vis::MaskProvenance(true, true) && !vis::MaskProvenance(false, true) &&
+          !vis::MaskProvenance(true, false) && vis::RendererAge(10, 7) == 3,
+          "mask frame identity and mirror renderer age");
+    Check(vis::MirrorProducedFrame({0, 40, 42, true}, 40, 45, 3) == 2 &&
+          vis::MirrorProducedFrame({0, 40, 45, true}, 40, 45, 3) == 5 &&
+          vis::MirrorProducedFrame({0, 39, 42, true}, 40, 45, 3) == INT64_MIN &&
+          vis::MirrorProducedFrame({0, 40, 46, true}, 40, 45, 3) == INT64_MIN &&
+          vis::MirrorProducedFrame({}, 40, 45, 0) == 5 &&
+          vis::MirrorProducedFrame({}, 40, 45, 1) == INT64_MIN,
+          "mirror origin uses the take's update counter or is unknown");
+    Check(vis::TermAbsence(false, false) == vis::Absence::kOff &&
+          vis::TermAbsence(true, false) == vis::Absence::kNotUsed &&
+          vis::TermAbsence(true, true) == vis::Absence::kUnavailable, "absence reasons");
+    vis::Frame mirror{};
+    uint64_t samples = 1;
+    mirror.planes[vis::kMirror].pixel_bytes = 8;
+    vis::VerifyMirrorOverlay(mirror, &samples);
+    Check(mirror.planes[vis::kMirror].pixel_bytes == 8 && mirror.absent[vis::kMirror] == vis::Absence::kNone,
+          "one contributing glass sample confirms the snapshot");
+    samples = 0;
+    vis::VerifyMirrorOverlay(mirror, &samples);
+    Check(!mirror.planes[vis::kMirror].pixel_bytes && mirror.absent[vis::kMirror] == vis::Absence::kNotUsed,
+          "a submitted glass draw with no contributing samples is unread");
+    mirror = {};
+    samples = 1;
+    vis::VerifyMirrorOverlay(mirror, &samples);
+    Check(mirror.absent[vis::kMirror] == vis::Absence::kUnavailable, "a contributing glass draw without a snapshot is unavailable");
+    mirror = {};
+    mirror.planes[vis::kMirror].pixel_bytes = 8;
+    vis::VerifyMirrorOverlay(mirror, nullptr);
+    Check(!mirror.planes[vis::kMirror].pixel_bytes && mirror.absent[vis::kMirror] == vis::Absence::kUnavailable,
+          "failed coverage cannot confirm the snapshot");
+    samples = 0;
+    int reads = 0;
+    const auto read_zero = [&] { ++reads; return &samples; };
+    mirror = {};
+    mirror.planes[vis::kMirror].pixel_bytes = 8;
+    vis::ReadMirrorOverlay(mirror, false, read_zero);
+    Check(reads == 0 && !mirror.planes[vis::kMirror].pixel_bytes && mirror.absent[vis::kMirror] == vis::Absence::kUnavailable,
+          "an unfinished or discarded frame cannot turn an unread query into a measured zero");
+    mirror = {};
+    mirror.planes[vis::kMirror].pixel_bytes = 8;
+    vis::ReadMirrorOverlay(mirror, true, read_zero);
+    Check(reads == 1 && !mirror.planes[vis::kMirror].pixel_bytes && mirror.absent[vis::kMirror] == vis::Absence::kNotUsed,
+          "the completed frame measures zero coverage");
+    samples = 1;
+    mirror = {};
+    mirror.planes[vis::kMirror].pixel_bytes = 8;
+    vis::ReadMirrorOverlay(mirror, true, read_zero);
+    Check(reads == 2 && mirror.planes[vis::kMirror].pixel_bytes == 8 && mirror.absent[vis::kMirror] == vis::Absence::kNone,
+          "a completed positive measurement retains the snapshot");
+    Check(vis::MaskAbsence(false) == vis::Absence::kNotUsed &&
+          vis::MaskAbsence(true) == vis::Absence::kUnavailable, "unread mask versus unreadable mask");
+    Check(vis::ContactAbsence(false, false, true) == vis::Absence::kOff &&
+          vis::ContactAbsence(true, true, false) == vis::Absence::kOff &&
+          vis::ContactAbsence(true, false, false) == vis::Absence::kNotUsed &&
+          vis::ContactAbsence(true, false, true) == vis::Absence::kUnavailable, "gated contact is off");
+    const auto mirror_crop = vis::StreamCrop(vis::kMirror, {8, 16, 12, 20}, 128, 72, 64, 20);
+    const auto screen_crop = vis::StreamCrop(vis::kDepth, {8, 16, 12, 20}, 128, 72, 64, 36);
+    Check(mirror_crop.x == 0 && mirror_crop.y == 0 && mirror_crop.width == 64 && mirror_crop.height == 20 &&
+          screen_crop.x == 4 && screen_crop.y == 8 && screen_crop.width == 6 && screen_crop.height == 10,
+          "a screen region crops screen depth and preserves the whole mirror");
+    Check(vis::DepthTagMask(false, 8) == 7 && vis::DepthTagMask(true, 8) == 15, "depth tag mask");
+    Check(vis::DepthGridFor(true, true) == vis::DepthGrid::kFull &&
+          vis::DepthGridFor(false, true) == vis::DepthGrid::kRotating &&
+          vis::DepthGridFor(false, false) == vis::DepthGrid::kReduced, "depth grid choice");
+    Check(vis::ProducedFrame(vis::kMirror, true, 3, 0) == 3 &&
+          vis::ProducedFrame(vis::kMirror, true, 3, 1) == INT64_MIN &&
+          vis::ProducedFrame(vis::kShadowMask, false, 3, 0) == INT64_MIN &&
+          vis::ProducedFrame(vis::kShadowContact, true, 3, 1) == 2, "source age units");
+    Check(vis::IsNativeShadowMask(true, vis::kMaskPage, vis::kMaskFormat, vis::kMaskMinWidth) &&
+          !vis::IsNativeShadowMask(false, vis::kMaskPage, vis::kMaskFormat, vis::kMaskMinWidth) &&
+          !vis::IsNativeShadowMask(true, vis::kMaskPage + 1, vis::kMaskFormat, vis::kMaskMinWidth) &&
+          !vis::IsNativeShadowMask(true, vis::kMaskPage, vis::kMaskFormat + 1, vis::kMaskMinWidth) &&
+          !vis::IsNativeShadowMask(true, vis::kMaskPage, vis::kMaskFormat, vis::kMaskMinWidth - 1), "mask identity");
     uint32_t mask = 0;
     Check(vis::ParseBuffers("", mask) && !mask, "default disabled");
     Check(vis::ParseBuffers("off", mask) && !mask, "explicit off");
@@ -57,6 +232,25 @@ void Options() {
     Check(vis::ParseBuffers("reflhit", mask) && mask == vis::Bit(vis::kReflHit), "hit stream alone");
     Check(vis::ParseBuffers("roadrefl", mask) && mask == vis::Bit(vis::kRoadRefl), "road reflection stream alone");
     Check(vis::ParseBuffers("vol,shafts", mask) && mask == vis::kAtmosphereMask, "atmosphere streams alone");
+    Check(vis::ParseBuffers("shadow_mask,shadow_car,shadow_rt_sun,shadow_contact,depth,mirror", mask) &&
+          mask == (vis::Bit(vis::kShadowMask) | vis::Bit(vis::kShadowCar) | vis::Bit(vis::kShadowRtSun) |
+                   vis::Bit(vis::kShadowContact) | vis::Bit(vis::kDepth) | vis::Bit(vis::kMirror)), "new streams are individually selectable");
+    struct ExpectedStream { vis::Buffer id; const char* name; const char* encoding; const char* space; uint32_t channels, bytes; };
+    const ExpectedStream expected[] = {
+        {vis::kShadowMask, "shadow_mask", "f32le", "visibility", 1, 4},
+        {vis::kShadowCar, "shadow_car", "f16le", "visibility", 1, 2},
+        {vis::kShadowRtSun, "shadow_rt_sun", "u8", "visibility", 1, 1},
+        {vis::kShadowContact, "shadow_contact", "f16le", "visibility", 1, 2},
+        {vis::kDepth, "depth", "f32le", "view-depth-metres", 1, 4},
+        {vis::kMirror, "mirror", "f16le", "linear-scene", 3, 2},
+    };
+    for (const auto& e : expected) {
+        const auto& s = vis::kStreams[e.id];
+        Check(std::string_view(s.name) == e.name && std::string_view(s.encoding) == e.encoding &&
+              std::string_view(s.space) == e.space && s.channels == e.channels && s.channel_bytes == e.bytes,
+              "capture stream format");
+        Check(vis::ParseBuffers(e.name, mask) && mask == vis::Bit(e.id), "capture stream available by name");
+    }
     Check(vis::ParseBuffers("class,hdr", mask) && mask == (vis::Bit(vis::kClass) | vis::Bit(vis::kHdr)), "named subset");
     for (auto bad : {"motion,motion", "final,", ",class", "unknown"}) {
         Check(!vis::ParseBuffers(bad, mask), "invalid list");
@@ -141,9 +335,29 @@ void Writers(const fs::path& take) {
     uint64_t end = 0;
     for (size_t i = 0; i < vis::kCount; ++i) {
         frame.planes[i] = vis::Place({2, 1, 2, 2}, 8, 4, vis::kStreams[i].max_source_bytes,
-                                    i == vis::kGi ? 2 : 0, i == vis::kFinal, end);
+                                    (i == vis::kGi || i == vis::kShadowCar) ? 2 : i == vis::kShadowRtSun ? 1 : 0,
+                                    i == vis::kFinal, end);
+        if (i >= vis::kShadowMask && i <= vis::kShadowContact) {
+            frame.planes[i].sampling = i == vis::kShadowCar ? vis::Sampling::kPoint : vis::Sampling::kLinear;
+            frame.planes[i].frame_width = 16;
+            frame.planes[i].frame_height = 8;
+        }
+        if (i == vis::kDepth) {
+            frame.planes[i].frame_width = 16;
+            frame.planes[i].frame_height = 8;
+            frame.planes[i].render_width = 16;
+            frame.planes[i].render_height = 8;
+            frame.planes[i].depth_grid = vis::DepthGrid::kRotating;
+            frame.planes[i].depth_phase = 1;
+            frame.planes[i].produced_frame = 0;
+        }
+        if (i == vis::kMirror) {
+            frame.planes[i].produced_frame = 0;
+            frame.planes[i].frame_width = 16;
+            frame.planes[i].frame_height = 8;
+        }
     }
-    Check(frame.planes[vis::kHdr].offset == 512 && end == 5632, "D3D12 placement alignment");
+    Check(frame.planes[vis::kHdr].offset == 512 && end == 8704, "D3D12 placement alignment");
     uint64_t odd_end = 1;
     const auto odd = vis::Place({0, 0, 257, 1}, 257, 1, 1, 0, false, odd_end);
     Check(odd.offset == 512 && odd.row_pitch == 512 && odd_end == 1024, "unaligned footprint");
@@ -163,8 +377,19 @@ void Writers(const fs::path& take) {
         const size_t offset = hit_plane.offset + i / 2 * hit_plane.row_pitch + i % 2 * sizeof(uint32_t);
         for (size_t b = 0; b < sizeof(uint32_t); ++b) bytes[offset + b] = uint8_t(hit_words[i] >> (8 * b));
     }
+    const auto& mask_plane = frame.planes[vis::kShadowMask];
+    const auto& depth_plane = frame.planes[vis::kDepth];
+    const uint8_t masks[] = {0, 64, 128, 255};
+    for (size_t i = 0; i < 4; ++i) {
+        bytes[mask_plane.offset + i / 2 * mask_plane.row_pitch + i % 2 * mask_plane.pixel_bytes] = masks[i];
+        const uint32_t tagged_depth = 0x41200007u;  // 10 metres with all depth tags set
+        std::memcpy(bytes.data() + depth_plane.offset + i / 2 * depth_plane.row_pitch + i % 2 * depth_plane.pixel_bytes,
+                    &tagged_depth, sizeof(tagged_depth));
+    }
     Check(writer.Write(frame, bytes, why), "write every visual stream");
     frame.index = 4;
+    frame.planes[vis::kDepth].depth_phase = 3;
+    frame.planes[vis::kDepth].produced_frame = 4;
     frame.planes[vis::kFinal].swap_rb = false;
     frame.planes[vis::kRefl] = {};
     frame.planes[vis::kShafts] = {};
@@ -172,10 +397,33 @@ void Writers(const fs::path& take) {
     Check(writer.Write(frame, bytes, why) && writer.Finish(why), "publish sparse metadata");
     const auto root = take / "buffers";
     Check(Read(root / "final/frame_0.bin") == std::string("\3\2\1\13\12\11\43\42\41\53\52\51", 12), "BGRA to RGB, row padding stripped");
+    Check(Read(root / "final/meta.json").contains("\"source_grid\":{\"source_w\":8,\"source_h\":4,\"x\":2,\"y\":1}"), "final records its source crop");
     Check(Read(root / "final/frame_4.bin") == std::string("\1\2\3\11\12\13\41\42\43\51\52\53", 12), "RGBA to RGB");
     Check(Read(root / "hdr/frame_0.bin").substr(0, 12) == std::string("\1\2\3\4\5\6\11\12\13\14\15\16", 12), "HDR half byte order and channels");
     Check(Read(root / "ao/frame_0.bin") == std::string("\1\2\11\12\41\42\51\52", 8), "AO first half channel");
     Check(Read(root / "gi/frame_0.bin").substr(0, 6) == std::string("\3\4\5\6\7\10", 6), "GI extracts yzw");
+    const auto shadow_mask = Read(root / "shadow_mask/frame_0.bin");
+    float mask_values[4]{};
+    if (shadow_mask.size() == sizeof(mask_values)) std::memcpy(mask_values, shadow_mask.data(), sizeof(mask_values));
+    Check(shadow_mask.size() == sizeof(mask_values) && mask_values[0] == 0.0f &&
+          std::abs(mask_values[1] - 128.0f / 255.0f) < 1e-6f && mask_values[2] == 1.0f && mask_values[3] == 1.0f &&
+          Read(root / "shadow_mask/meta.json").contains("\"transform\":\"clamp(stored * 2, 0, 1)\""), "native shadow mask is normalized");
+    Check(Read(root / "shadow_mask/meta.json").contains("\"sampling\":{\"filter\":\"linear\",\"frame_w\":16,\"frame_h\":8,\"source_w\":8,\"source_h\":4,\"x\":2,\"y\":1,\"scale_x\":[8,16],\"scale_y\":[4,8]}") &&
+          Read(root / "shadow_car/meta.json").contains("\"filter\":\"point\""), "native-size shadow publishes filter and scale");
+    const auto depth = Read(root / "depth/frame_0.bin");
+    float depth_value = 0;
+    if (depth.size() >= sizeof(depth_value)) std::memcpy(&depth_value, depth.data(), sizeof(depth_value));
+    Check(depth.size() == 16 && depth_value == 10.0f && Read(root / "depth/meta.json").contains("\"transform\":\"strip-depth-tags\""), "depth strips the tags and writes metres");
+    Check(Read(root / "depth/meta.json").contains("\"rule\":\"rotating-2x2\",\"frame_w\":16,\"frame_h\":8,\"render_w\":16,\"render_h\":8,\"block\":2,\"source_w\":8,\"source_h\":4,\"x\":2,\"y\":1") &&
+          Read(root / "depth/meta.json").contains("\"frame\":0,\"produced_frame\":0,\"phase\":1") &&
+          Read(root / "depth/meta.json").contains("\"frame\":4,\"produced_frame\":4,\"phase\":3"), "depth records its grid and per-frame phase");
+    Check(Read(root / "mirror/meta.json").contains("\"source_grid\":{\"source_w\":8,\"source_h\":4,\"x\":2,\"y\":1,\"frame_w\":16,\"frame_h\":8,\"mapping\":\"independent-target\"}"), "mirror records its source crop");
+    Check(Read(root / "mirror/meta.json").contains("\"frame\":4,\"produced_frame\":0,\"age_updates\":4"),
+          "mirror age and produced frame use take updates");
+    Check(Read(root / "shadow_car/frame_0.bin") == std::string("\3\4\13\14\43\44\53\54", 8) &&
+          Read(root / "shadow_rt_sun/frame_0.bin") == std::string("\2\12\42\52", 4) &&
+          Read(root / "shadow_contact/frame_0.bin").size() == 8 && Read(root / "mirror/frame_0.bin").size() == 24,
+          "car, RT sun, contact and mirror formats extract their channels");
     Check(Read(root / "class/frame_0.bin") == std::string("\1\11\41\51", 4), "packed class bytes");
     Check(Read(root / "motion/frame_0.bin").substr(0, 8) == std::string("\1\2\3\4\11\12\13\14", 8), "packed two-channel motion");
     Check(Read(root / "roadrefl/frame_0.bin").size() == 16 &&
@@ -216,6 +464,120 @@ void Writers(const fs::path& take) {
     Check(writer.Write(gated, {}, why) && !writer.Write(gated, {}, why), "gated frame is written once");
     Check(writer.Finish(why) && Read(take / "empty/buffers/shafts/meta.json").contains(
           "{\"w\":0,\"h\":0,\"channels\":3,\"encoding\":\"f16le\",\"space\":\"linear-scene\",\"frames\":[]"), "all-gated stream has metadata");
+    writer.Reset(take / "provenance");
+    vis::Frame origin{};
+    origin.index = 3;
+    origin.planes[vis::kShadowContact] = frame.planes[vis::kShadowContact];
+    origin.planes[vis::kShadowContact].produced_frame = -2;
+    origin.planes[vis::kShadowContact].stage = vis::Stage::kHistory;
+    Check(writer.Write(origin, bytes, why), "write a frame with its source frame and stage");
+    origin.index = 4;
+    origin.planes[vis::kShadowContact] = {};
+    origin.absent[vis::kShadowContact] = vis::Absence::kOff;
+    Check(writer.Write(origin, {}, why) && !writer.Write(origin, {}, why), "missing frame is indexed once");
+    Check(writer.Finish(why) &&
+          Read(take / "provenance/buffers/shadow_contact/meta.json").contains("\"absent\":[{\"frame\":4,\"reason\":\"off\"}]") &&
+          Read(take / "provenance/buffers/shadow_contact/meta.json").contains("\"origins\":[{\"frame\":3,\"produced_frame\":-2,\"stage\":\"history\"}]") &&
+          !fs::exists(take / "provenance/buffers/shadow_contact/frame_4.bin"), "publish source provenance and absence reason");
+    writer.Reset(take / "future");
+    origin.planes[vis::kShadowContact] = frame.planes[vis::kShadowContact];
+    origin.planes[vis::kShadowContact].produced_frame = 5;
+    origin.absent[vis::kShadowContact] = vis::Absence::kNone;
+    Check(!writer.Write(origin, bytes, why), "a source frame cannot be in the future");
+
+    writer.Reset(take / "cabin-depth");
+    vis::Frame cabin{};
+    cabin.planes[vis::kDepth] = frame.planes[vis::kDepth];
+    cabin.planes[vis::kDepth].produced_frame = 0;
+    cabin.planes[vis::kDepth].depth_tag_mask = 15;
+    const uint32_t cabin_tagged_depth = 0x4120000fu;
+    std::memcpy(bytes.data() + cabin.planes[vis::kDepth].offset, &cabin_tagged_depth, sizeof(cabin_tagged_depth));
+    const bool wrote_cabin = writer.Write(cabin, bytes, why) && writer.Finish(why);
+    const auto cabin_depth = Read(take / "cabin-depth/buffers/depth/frame_0.bin");
+    float cabin_value = 0;
+    if (cabin_depth.size() >= sizeof(cabin_value)) std::memcpy(&cabin_value, cabin_depth.data(), sizeof(cabin_value));
+    Check(wrote_cabin && cabin_value == 10.0f, "depth strips the cabin tag when that tag is in use");
+
+    writer.Reset(take / "retry");
+    vis::Frame retry{};
+    retry.planes[vis::kFinal] = frame.planes[vis::kFinal];
+    retry.planes[vis::kShadowMask] = frame.planes[vis::kShadowMask];
+    retry.planes[vis::kShadowMask].sampling = vis::Sampling::kUnspecified;
+    Check(!writer.Write(retry, bytes, why), "missing shadow sampling is refused");
+    Check(!std::filesystem::exists(take / "retry/buffers/final/frame_0.bin"), "failed frame rolls back earlier streams");
+    Check(!fs::exists(take / "retry/buffers"), "failed frame removes its newly created folders");
+    retry.planes[vis::kShadowMask].sampling = vis::Sampling::kLinear;
+    Check(writer.Write(retry, bytes, why) && writer.Finish(why), "retry after a refused frame succeeds without cleanup");
+
+    const auto existing = take / "existing/buffers/final";
+    fs::create_directories(existing);
+    { std::ofstream keep(existing / "keep.txt"); keep << "unchanged"; }
+    writer.Reset(take / "existing");
+    retry.planes[vis::kShadowMask].sampling = vis::Sampling::kUnspecified;
+    Check(!writer.Write(retry, bytes, why) && Read(existing / "keep.txt") == "unchanged" &&
+          !fs::exists(existing / "frame_0.bin"), "rollback preserves pre-existing folders and files");
+    { std::ofstream keep(existing / "frame_0.bin"); keep << "previous"; }
+    retry.planes[vis::kShadowMask].sampling = vis::Sampling::kLinear;
+    Check(!writer.Write(retry, bytes, why) && Read(existing / "frame_0.bin") == "previous",
+          "a pre-existing frame is not overwritten");
+
+    writer.Reset(take / "invalid-shadow");
+    vis::Frame bad{};
+    bad.planes[vis::kShadowMask] = frame.planes[vis::kShadowMask];
+    bad.planes[vis::kShadowMask].frame_width = 0;
+    Check(!writer.Write(bad, bytes, why), "shadow frame width must be known");
+    bad.planes[vis::kShadowMask].frame_width = 16;
+    bad.planes[vis::kShadowMask].frame_height = 0;
+    Check(!writer.Write(bad, bytes, why), "shadow frame height must be known");
+    bad.planes[vis::kShadowMask].frame_height = 8;
+    bad.planes[vis::kShadowMask].stage = static_cast<vis::Stage>(255);
+    Check(!writer.Write(bad, bytes, why), "invalid stage is refused");
+    bad.planes[vis::kShadowMask].stage = vis::Stage::kUnspecified;
+    bad.absent[vis::kShadowMask] = vis::Absence::kOff;
+    Check(!writer.Write(bad, bytes, why), "present and absent cannot describe the same frame");
+    bad.absent[vis::kShadowMask] = vis::Absence::kNone;
+    Check(writer.Write(bad, bytes, why), "valid shadow after refused inputs");
+    bad.index = 1;
+    bad.planes[vis::kShadowMask].sampling = vis::Sampling::kPoint;
+    Check(!writer.Write(bad, bytes, why), "sampling cannot change during a take");
+    bad.planes[vis::kShadowMask].sampling = vis::Sampling::kLinear;
+    ++bad.planes[vis::kShadowMask].frame_width;
+    Check(!writer.Write(bad, bytes, why), "frame scale cannot change during a take");
+
+    writer.Reset(take / "invalid-depth");
+    vis::Frame bad_depth{};
+    bad_depth.planes[vis::kDepth] = frame.planes[vis::kDepth];
+    bad_depth.planes[vis::kDepth].produced_frame = 0;
+    bad_depth.planes[vis::kDepth].render_width = 0;
+    Check(!writer.Write(bad_depth, bytes, why), "depth render width must be known");
+    bad_depth.planes[vis::kDepth].render_width = 16;
+    bad_depth.planes[vis::kDepth].render_height = 0;
+    Check(!writer.Write(bad_depth, bytes, why), "depth render height must be known");
+    bad_depth.planes[vis::kDepth].render_height = 8;
+    bad_depth.planes[vis::kDepth].depth_grid = static_cast<vis::DepthGrid>(255);
+    Check(!writer.Write(bad_depth, bytes, why), "unknown depth grid is refused");
+    bad_depth.planes[vis::kDepth].depth_grid = vis::DepthGrid::kRotating;
+    bad_depth.planes[vis::kDepth].depth_phase = 4;
+    Check(!writer.Write(bad_depth, bytes, why), "rotating phase outside the four samples is refused");
+    bad_depth.planes[vis::kDepth].depth_phase = 2;
+    Check(writer.Write(bad_depth, bytes, why), "depth retry accepts a valid phase");
+    bad_depth.index = 1;
+    bad_depth.planes[vis::kDepth].depth_grid = vis::DepthGrid::kReduced;
+    Check(!writer.Write(bad_depth, bytes, why), "depth grid cannot change during a take");
+    bad_depth.planes[vis::kDepth].depth_grid = vis::DepthGrid::kRotating;
+    ++bad_depth.planes[vis::kDepth].render_width;
+    Check(!writer.Write(bad_depth, bytes, why), "depth render size cannot change during a take");
+    bad_depth.planes[vis::kDepth].render_width = 16;
+    Check(writer.Write(bad_depth, bytes, why) && writer.Finish(why), "depth retry accepts the original grid");
+
+    writer.Reset(take / "invalid-mirror");
+    vis::Frame bad_mirror{};
+    bad_mirror.planes[vis::kMirror] = frame.planes[vis::kMirror];
+    bad_mirror.planes[vis::kMirror].frame_width = 0;
+    Check(!writer.Write(bad_mirror, bytes, why), "mirror frame width must be known");
+    bad_mirror.planes[vis::kMirror].frame_width = 16;
+    bad_mirror.planes[vis::kMirror].frame_height = 0;
+    Check(!writer.Write(bad_mirror, bytes, why), "mirror frame height must be known");
 }
 }  // namespace
 
