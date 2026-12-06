@@ -78,32 +78,14 @@ constexpr uint64_t kHealthyUs = 30'000'000;
 constexpr uint32_t kRearmPasses = 8;
 constexpr uint64_t kRearmMinUs = 250'000;
 
-struct Want {
-  bool on = false;
-  bool boost = false;
-};
-
 // What mcla_gpu_low_latency asks for, for this reducer.
 // DLSS frame generation runs and the reducer is Streamline's (UseStreamline).
 std::atomic<bool> g_streamline_on{false};
 
 Want ReadWant(const Reducer& reducer) {
-  const std::string mode = larecomp::settings::mcla_gpu_low_latency.Get();
-  if (FrameGenerationRunning() || g_streamline_on.load(std::memory_order_relaxed)) {
-    // Forced on while frame generation runs; Reflex's boost where it is asked for.
-    return {true, mode == "boost" && reducer.SupportsBoost()};
-  }
-  if (mode == "off") {
-    return {};
-  }
-  if (mode == "on") {
-    return {true, false};
-  }
-  if (mode == "boost") {
-    return {true, reducer.SupportsBoost()};
-  }
-  // auto, and anything that is not a mode.
-  return {reducer.OnByDefault(), false};
+  return ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), reducer.OnByDefault(),
+                    reducer.SupportsBoost(),
+                    FrameGenerationRunning() || g_streamline_on.load(std::memory_order_relaxed));
 }
 
 // The update thread's own state.

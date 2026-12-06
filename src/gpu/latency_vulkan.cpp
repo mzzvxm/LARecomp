@@ -47,7 +47,8 @@ class VulkanReducer final : public Reducer {
   static std::shared_ptr<VulkanReducer> Create(plume::VulkanDevice* device,
                                                plume::VulkanSwapChain* swap_chain,
                                                std::string& why) {
-    if (!device->nvLowLatency && !device->amdAntiLag) {
+    const Kind kind = VulkanKind(device->nvLowLatency, device->amdAntiLag);
+    if (kind == Kind::kNone) {
       switch (device->getDescription().vendor) {
         case plume::RenderDeviceVendor::NVIDIA:
           why = "the device has no VK_NV_low_latency2 with its features (a newer NVIDIA driver has it)";
@@ -62,7 +63,7 @@ class VulkanReducer final : public Reducer {
       return nullptr;
     }
     std::shared_ptr<VulkanReducer> reducer(new VulkanReducer(device, swap_chain));
-    if (device->nvLowLatency) {
+    if (kind == Kind::kReflex) {
       reducer->nvidia_ = true;
       if (swap_chain->desc.enablePresentWait) {
         // Plume numbers the presents itself then (mcla_gpu_present_wait), and the markers' ids
