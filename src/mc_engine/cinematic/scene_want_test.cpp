@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_scene_want_test      (CMakeLists.txt)
 //   <build dir>/larecomp_scene_want_test                              the checks
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/scene_want_test.cpp -o scene_want_test.exe
 
 #include <atomic>

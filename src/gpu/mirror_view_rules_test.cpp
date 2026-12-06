@@ -547,21 +547,26 @@ void TestPlanForRect() {
 
 void TestLifetime() {
   Lifetime l;
-  Check(!l.ShouldDrop(0) && !l.ShouldDrop(1000000), "nothing held, nothing to drop");
+  Check(!l.ShouldDrop(0, false) && !l.ShouldDrop(1000000, false), "nothing held, nothing to drop");
   l.held = true;
-  Check(l.ShouldDrop(0), "images that nobody ever asked for (a view made and never wanted) go at once");
+  Check(l.ShouldDrop(0, false), "images that nobody ever asked for (a view made and never wanted) go at once");
   l.Wanted(1000);
-  Check(!l.ShouldDrop(1000) && !l.ShouldDrop(1000 + kIdleDropMs), "kept for the idle time after the last wish");
-  Check(l.ShouldDrop(1000 + kIdleDropMs + 1), "dropped once the idle time has passed");
+  Check(!l.ShouldDrop(1000, false) && !l.ShouldDrop(1000 + kIdleDropMs, false), "kept for the idle time after the last wish");
+  Check(l.ShouldDrop(1000 + kIdleDropMs + 1, false), "dropped once the idle time has passed");
+  Check(!l.ShouldDrop(1000 + kIdleDropMs + 1, true), "a slow take keeps its mirror allocation");
   l.Wanted(1000 + kIdleDropMs);
-  Check(!l.ShouldDrop(1000 + kIdleDropMs + 1), "a new wish starts the time again");
+  Check(!l.ShouldDrop(1000 + kIdleDropMs + 1, false), "a new wish starts the time again");
   l.held = false;
-  Check(!l.ShouldDrop(1000000), "once dropped there is nothing to drop again");
+  Check(!l.ShouldDrop(1000000, false), "once dropped there is nothing to drop again");
   Check(kIdleDropMs >= 2000 && kIdleDropMs <= 5000, "about 3 seconds: long enough for a mirror that flickers on and off, short enough to give the memory back");
   // the stamp: a whole picture, a rectangle up, not older than the cadence holds it
-  Check(StampDue(true, 0, true, true) && StampDue(true, kMaxHeldMs, true, true), "a fresh or a held picture is stamped");
-  Check(!StampDue(true, kMaxHeldMs + 1, true, true), "a picture older than the cadence can hold is not stamped");
-  Check(!StampDue(false, 0, true, true) && !StampDue(true, 0, false, true) && !StampDue(true, 0, true, false), "no picture, no rectangle, or a view the side mirrors alone asked for: no stamp");
+  Check(StampDue(true, {0, false}, true, true) && StampDue(true, {kMaxHeldMs, false}, true, true), "a fresh or a held picture is stamped");
+  Check(!StampDue(true, {kMaxHeldMs + 1, false}, true, true), "a picture older than the cadence can hold is not stamped");
+  Check(StampDue(true, {5000, true}, true, true), "a take stamps the requested picture after a long readback");
+  Check(!StampDue(false, {5000, true}, true, true) && !StampDue(true, {5000, true}, false, true) &&
+            !StampDue(true, {5000, true}, true, false),
+        "a take still needs a whole picture, a rectangle and a stamp request");
+  Check(!StampDue(false, {0, false}, true, true) && !StampDue(true, {0, false}, false, true) && !StampDue(true, {0, false}, true, false), "no picture, no rectangle, or a view the side mirrors alone asked for: no stamp");
 }
 
 void TestMaps() {

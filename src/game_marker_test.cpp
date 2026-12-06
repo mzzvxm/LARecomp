@@ -41,7 +41,7 @@ void TestWindowsKeys() {
     CHECK(KeyOfPath("C:/Games/LARecomp/game/larecomp.exe", true) == "549b7e4a06308e95");
     CHECK(KeyOfPath("\\\\?\\C:\\Games\\LARecomp\\game\\larecomp.exe", true) == "549b7e4a06308e95");
     // Another folder, another key.
-    CHECK(KeyOfPath("C:\\mcv\\larecomp\\build\\larecomp.exe", true) == "1e6df9da91dddc1e");
+    CHECK(KeyOfPath("C:\\Games\\LARecomp\\build\\larecomp.exe", true) == "b5d8c72ce785071f");
     // Only A-Z fold: the U-umlaut is kept as UTF-8 (C3 9C) and is not lower-cased.
     CHECK(KeyOfPath("D:\\Spiele\\\xC3\x9C" "ber\\larecomp.exe", true) == "dadb5d53d40c8b6a");
     CHECK(NormalizePath("D:\\Spiele\\\xC3\x9C" "ber\\larecomp.exe", true) == "d:\\spiele\\\xC3\x9C" "ber\\larecomp.exe");
