@@ -62,6 +62,7 @@ set_target_properties(larecomp larecomp_online_tool PROPERTIES SUFFIX "${fixture
 if(fixture_gpu AND fixture_dlss)
     add_library(larecomp_gpu OBJECT dummy.cpp)
     set_target_properties(larecomp_gpu PROPERTIES LINKER_LANGUAGE CXX)
+    set(CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "${fixture_cxx_library}")
     include(dlss-link.cmake)
     target_link_libraries(larecomp PRIVATE larecomp_gpu)
     target_link_libraries(larecomp_online_tool PRIVATE larecomp_gpu)
@@ -186,6 +187,34 @@ def check_gpu_names(kit):
             assert applies == vector[answers[group]], (group, pattern, vector['name'])
 
 
+def dlss_link_block(cmake_source):
+    block = re.search(r'^if\(LARECOMP_DLSS_LINUX_KIT\)\n.*?^endif\(\)\n', cmake_source, re.M | re.S)
+    assert block, 'missing Linux NGX link block'
+    return block
+
+
+def check_dlss_link_scope(root=ROOT):
+    # The configure fixture only executes the NGX block. Scan the production
+    # commands too so a second libstdc++ link elsewhere cannot escape the test.
+    commands = load_validator().cmake_commands
+    gpu = root / 'src/gpu/CMakeLists.txt'
+    paths = [root / 'CMakeLists.txt', *(root / 'src').rglob('CMakeLists.txt'),
+             *(root / 'src').rglob('*.cmake'), *(root / 'cmake').rglob('*.cmake')]
+    links = []
+    for path in paths:
+        source = path.read_text(encoding='utf-8-sig')
+        for name, args, line in commands(source):
+            if not any('stdc++' in value for _, value in args):
+                continue
+            assert path == gpu, f'{path}:{line}: libstdc++ must be linked inside the Linux NGX block'
+            block = dlss_link_block(source)
+            first = source.count('\n', 0, block.start()) + 1
+            last = source.count('\n', 0, block.end())
+            assert first < line < last and name == 'target_link_libraries', (path, line, name)
+            links.append((path, line))
+    assert len(links) == 1, links
+
+
 def prepare_tree(source, deps):
     for filename in CONSTANT_SOURCES:
         write(source / filename, (ROOT / filename).read_text(encoding='utf-8'))
@@ -217,9 +246,7 @@ def prepare_tree(source, deps):
     assert dlss_option
     write(source / 'dlss-fetch.cmake', dlss_option.group(0) + dlss_gate)
     gpu_cmake = (ROOT / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
-    dlss_link = re.search(r'^if\(LARECOMP_DLSS_LINUX_KIT\)\n.*?^endif\(\)\n', gpu_cmake, re.M | re.S)
-    assert dlss_link
-    write(source / 'dlss-link.cmake', dlss_link.group(0))
+    write(source / 'dlss-link.cmake', dlss_link_block(gpu_cmake).group(0))
     # The lines that give min_launcher to settings-ui.json (settings_ui_data.h) and machine.json (a compile definition), as they are.
     header = re.search(r'^ *set\(GX_MIN_LAUNCHER [^\n]*\n *configure_file\(src/settings_ui/ui_data\.h\.in settings_ui_data\.h @ONLY\)\n',
                        cmakelists, re.M)
@@ -441,10 +468,11 @@ def check_dlss_linux(cmake, fixture):
     deps_file = source / 'cmake/deps.json'
     write(deps_file, json.dumps(deps))
 
-    def check(case, *, enabled=False, windows=False, processor='x86_64', extra=(), **kwargs):
+    def check(case, *, enabled=False, windows=False, processor='x86_64', cxx_library='c++', extra=(), **kwargs):
         out = fixture / case
         cache = out / '_deps' / cache_name
-        options = ('-Dfixture_dlss=ON', f'-Dfixture_processor={processor}', *extra)
+        options = ('-Dfixture_dlss=ON', f'-Dfixture_processor={processor}',
+                   f'-Dfixture_cxx_library={cxx_library}', *extra)
         result = configure(cmake, source, out, windows=windows, options=options, **kwargs)
         assert not list(cache.rglob('*.part')), case
         if result is None:
@@ -455,8 +483,14 @@ def check_dlss_linux(cmake, fixture):
         ninja = (out / 'build.ninja').read_text(encoding='utf-8')
         ngx_links = re.findall(r'^  LINK_LIBRARIES = .*libstdc\+\+\.so\.6.*$', ninja, re.M)
         if enabled:
-            assert len(ngx_links) == 2 and all(
-                re.search(r'libnvsdk_ngx\.a .*libstdc\+\+\.so\.6', line) for line in ngx_links), ngx_links
+            expected = ['-lc++', '-l:libc++abi.so.1'] if cxx_library == 'c++' else []
+            expected.append('-l:libstdc++.so.6')
+            assert len(ngx_links) == 2, ngx_links
+            for line in ngx_links:
+                _, archive, after_archive = line.partition('libnvsdk_ngx.a')
+                assert archive and after_archive.split()[:len(expected)] == expected, line
+                assert [item for item in line.split() if item in
+                        {'-lc++', '-l:libc++abi.so.1', '-l:libstdc++.so.6'}] == expected, line
             assert 'dlss' in manifest['features']
             assert manifest['facts']['install.dlss_files'] == {'all_of': [runtime_name]}
             assert manifest['facts']['install.streamline_files'] == manifest['facts']['install.dlss_files']
@@ -471,7 +505,7 @@ def check_dlss_linux(cmake, fixture):
                 assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
                            for line in copies.splitlines()) == 1, command
         else:
-            assert 'libstdc++.so.6' not in ninja and 'libnvsdk_ngx.a' not in ninja, case
+            assert 'stdc++' not in ninja and 'libnvsdk_ngx.a' not in ninja, case
             if not windows:
                 assert 'dlss' not in manifest['features']
             assert runtime_name not in stage and licence_name not in stage, case
@@ -479,6 +513,7 @@ def check_dlss_linux(cmake, fixture):
         return cache
 
     cached = check('verified', enabled=True, diagnostic='for Linux fetched and verified')
+    check('gnu-toolchain', enabled=True, cxx_library='stdc++')
     interrupted = fixture / 'interrupted' / '_deps' / cached.name
     for member in pins:
         write(interrupted / f'{member["path"]}.part', 'junk from an earlier download')
@@ -720,6 +755,7 @@ def main():
     parser.add_argument('--mutations', action='store_true')
     args = parser.parse_args()
     deps = check_deps()
+    check_dlss_link_scope()
     run([sys.executable, '-I', str(VALIDATOR), '--strict', str(ROOT / 'launcher-recipe.json')])
     cases = (
         dict(windows=True, full=True, exports=True),
