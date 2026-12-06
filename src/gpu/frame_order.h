@@ -405,7 +405,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .soft_reads = data::kPlanes | data::kRtOcclusion, .makes = data::kBodyVisibility,
      .note = "The contact march leaves the under-vehicle heuristic out where the body visibility covers the road. The apply combines the box and raster sun."},
     {.step = Step::kContact, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "contact shadows' march", .file = "ao.cpp",
-     .call = "contact_slot = RecordContact(list, plan, base, contact_mask, body_shadow_slot);", .label_file = "ao.cpp", .label = "ao contact", .reads = data::kAoDepth,
+     .call = "RecordContact(list, plan, base, contact_mask, body_shadow_slot)", .label_file = "ao.cpp", .label = "ao contact", .reads = data::kAoDepth,
      .soft_reads = data::kAoNormal | data::kCarSunMap | data::kRtOcclusion | data::kBodyVisibility, .makes = data::kContactTerm},
     {.step = Step::kAoApply, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kAo, .name = "apply onto the main colour (multiplies)", .file = "ao.cpp",
      .call = "applied = RecordApply(list, summary, plan, push);", .label_file = "ao.cpp", .label = "ao apply", .reads = data::kAoDepth,

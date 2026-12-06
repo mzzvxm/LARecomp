@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <iterator>
+#include <regex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,6 +49,21 @@ namespace {
 nc::Checks g_check;
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kN = 64;  // the pictures are kN x kN texels (a power of two for the spectra)
+
+// The AO definitions end at an unindented closing brace. Ignore comments and literals inside
+// each definition so they cannot stand in for a guard, call or return.
+std::string AoFunction(const std::string& ao, const char* signature) {
+  const size_t start = ao.find(signature);
+  const size_t end = ao.find("\n}", start);
+  if (end == std::string::npos) return {};
+  static const std::regex non_code(R"cpp(//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')cpp");
+  static const std::regex whitespace(R"(\s+)");
+  return std::regex_replace(std::regex_replace(ao.substr(start, end - start), non_code, " "), whitespace, " ");
+}
+
+size_t Matches(const std::string& text, const std::regex& pattern) {
+  return size_t(std::distance(std::sregex_iterator(text.begin(), text.end(), pattern), std::sregex_iterator()));
+}
 
 // ---------------------------------------------------------------------------
 // the images
@@ -1207,22 +1224,40 @@ void TestSources(const std::string& dir) {
   g_check(nc::Has(ao, "plan.contact_history = contact && !upscaler_running && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_contact.Get()) &&\n                         larecomp::settings::mcla_gpu_ao_history.Get() >= 2 &&") &&
               nc::Has(ao_h, "bool ContactFilterInApply() const { return !contact_history && ao_size::ContactFilterInApply(contact.fast, SizeChoice()); }"),
           "the contact history runs only with no temporal upscaler, the switch on, the occlusion's history length 2 or more and no contact debug picture; the filter is a pass of its own then");
-  g_check(nc::Has(ao, "uint32_t AmbientOcclusion::RecordContactHistory(") && nc::Has(ao, "plume::RenderPipeline* accumulate = Pipeline(stencil_ms_ ? kVTemporalMs : kVTemporal);") &&
-              nc::Has(ao, "const uint32_t slot = RecordContactHistory(list, plan, base, contact_dn, contact_depth);") && nc::Has(ao, "constexpr uint32_t kContactHistoryFlag = 1u << 22;"),
-          "the contact image's history is the occlusion's own temporal pass (the same pipeline, ao_temporal_ps) over the contact filter's result, in the flag mode of bit 22");
-  // stack review F6 against noise review S6, reconciled: the plan keeps the history exactly when its pass can run (the pipeline is made); a depth target with no stencil plane view is no reason, because the pass
-  // reads no vehicle then. Run decides before EnsureImages with ContactHistoryRuns, nothing in it or in the pass's own guard looks at the stencil slot, and the shaders answer "no vehicle" for the empty slot.
   {
-    const size_t run_at = ao.find("bool AmbientOcclusion::Run(const ResolveCache::Summary& summary");
-    const size_t decide_at = ao.find("plan.contact_history = noise_resolve::ContactHistoryRuns(plan.contact_history, Pipeline(ms ? kVTemporalMs : kVTemporal) != nullptr);", run_at);
-    const size_t ensure_at = ao.find("if (!EnsureImages(plan)) {", run_at);
-    const size_t record_at = ao.find("uint32_t AmbientOcclusion::RecordContactHistory(");
-    const size_t guard_at = ao.find("if (!accumulate || !h.image[0].texture || !h.image[1].texture) {", record_at);
-    const std::string run_text = run_at != std::string::npos && ensure_at != std::string::npos ? ao.substr(run_at, ensure_at - run_at) : std::string();
-    const std::string depth_ps = nc::ReadFile(dir + "/hlsl/ao_depth_ps.hlsl");
-    g_check(run_at != std::string::npos && decide_at != std::string::npos && ensure_at != std::string::npos && decide_at < ensure_at && !nc::Has(run_text, "plan.contact_history = false;") &&
-                !nc::Has(run_text, "summary.stencil_slot == kNoSlot") && record_at != std::string::npos && guard_at != std::string::npos && nc::Has(ao, "push.slots2[3] = stencil_slot_;"),
+    const std::string march = AoFunction(ao, "AmbientOcclusion::RecordContact(");
+    const std::string history = AoFunction(ao, "AmbientOcclusion::RecordContactHistory(");
+    const size_t filter = march.find("DrawPass(list, contact_dn, denoise, push);");
+    const size_t call = march.find("RecordContactHistory(list, plan, base, contact_dn, contact_depth);");
+    g_check(filter < call && call != std::string::npos &&
+                nc::Has(history, "accumulate = Pipeline(stencil_ms_ ? kVTemporalMs : kVTemporal);") &&
+                nc::Has(history, "push.slots[2] = filtered.slot;") &&
+                nc::Has(history, "push.slots2[2] |= (use.on ? kHistoryFlag : 0u) | (trigger_pause_ ? kVehiclesAsWorldFlag : 0u) | kContactHistoryFlag;") &&
+                nc::Has(history, "DrawPass(list, history_out, accumulate, push);") &&
+                nc::Has(ao, "constexpr uint32_t kContactHistoryFlag = 1u << 22;"),
+            "the contact image's history is the occlusion's own temporal pass (the same pipeline, ao_temporal_ps) over the contact filter's result, in the flag mode of bit 22");
+
+    std::string run = AoFunction(ao, "AmbientOcclusion::Run(const ResolveCache::Summary& summary");
+    const size_t decide = run.find("plan.contact_history = noise_resolve::ContactHistoryRuns(plan.contact_history, Pipeline(ms ? kVTemporalMs : kVTemporal) != nullptr);");
+    const size_t ensure = run.find("EnsureImages(plan)");
+    // The cabin hint needs stencil IDs. The optional stencil input elsewhere is passed as data.
+    const std::string cabin = "if ((contact || match_gi_samples) && car_frame_ && summary.stencil_slot != kNoSlot)";
+    const size_t cabin_at = run.find(cabin);
+    if (cabin_at != std::string::npos) run.erase(cabin_at, cabin.size());
+    const std::regex stencil_test(R"(\b(if|while|return)\b[^;{}]*\bstencil_slot_?\b|\bstencil_slot_?\b\s*(==|!=)|(==|!=)\s*(summary\.)?\bstencil_slot_?\b)");
+    const bool gated_call = nc::Has(march, "if (plan.contact_history) { if (const HostImage* history = RecordContactHistory(") &&
+                            Matches(march, std::regex(R"(\bRecordContactHistory\s*\()")) == 1;
+    const bool stencil_input = nc::Has(history, "push.slots2[3] = stencil_slot_;") &&
+                               Matches(history, std::regex(R"(\bstencil_slot_?\b)")) == 1;
+    const bool history_returns = nc::Has(history, "if (!accumulate || !h.image[0].texture || !h.image[1].texture) { return nullptr; }") &&
+                                 nc::Has(history, "return &history_out;") &&
+                                 Matches(history, std::regex(R"(\breturn\b)")) == 3;  // includes the motion lambda
+    g_check(decide < ensure && ensure != std::string::npos &&
+                Matches(run, std::regex(R"(\bplan\.contact_history\s*(?:[&|^]?=(?!=)))")) == 1 &&
+                !std::regex_search(run, stencil_test) && gated_call && stencil_input && history_returns,
             "ao.cpp: Run keeps the contact history exactly when its pass is made (ContactHistoryRuns, before EnsureImages) and neither it nor RecordContactHistory gives up for a missing stencil plane view");
+
+    const std::string depth_ps = nc::ReadFile(dir + "/hlsl/ao_depth_ps.hlsl");
     g_check(nc::Has(temporal_cs, "const uint slot = g_push.slots2.w;\n  if (slot == kNoSlot) {\n    return 0u;\n  }") &&
                 nc::Has(depth_ps, "uint DepthVehicleId(int2 p) {\n  const uint slot = g_push.slots.z;\n  if (slot == 0xFFFFFFFFu) {\n    return 0u;\n  }"),
             "the passes answer \"no vehicle\" for an empty stencil slot (ao_temporal_ps AoVehicleId, ao_depth_ps DepthVehicleId): the history's pass and the depth chain run without the plane");
