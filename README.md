@@ -116,6 +116,14 @@ The GLIBCXX number in that line can differ. Update the system to a version in th
 
 LARecomp needs no GTK. Where it asks for a file (the ISO of the first-run setup, a save to import) it opens the system's file chooser (the desktop portal, or zenity) and, on a system that has neither, shows a box to type the path in.
 
+#### DLSS and DLAA on Linux
+
+On Linux, LARecomp uses NVIDIA NGX with Vulkan for DLSS Super Resolution and DLAA. It requires an RTX card with NVIDIA's proprietary driver. Frame generation, Ray Reconstruction and Reflex are available on Windows.
+
+CMake fetches and verifies the pinned NVIDIA DLSS SDK during configuration. The build copies the DLSS runtime and its licence next to `larecomp`. Without a network connection or a verified copy in the build folder, CMake builds without DLSS.
+
+In the pause menu, choose DLSS under Upscaling. To use DLAA, choose it as the DLSS mode. The game log reports `[gpu] dlss (ngx): NGX started on '...'` when the backend starts.
+
 Online play is not available on Linux yet. The ONLINE row of the SYSTEM LINK menu is greyed out and says so, the server browser (F6) does not open, and `mcla_online_enable` is ignored.
 
 ---
@@ -170,7 +178,7 @@ Fixes made directly in LARecomp:
 
 **[ReXGlue Team](https://github.com/rexglue/rexglue)**, for the Xbox 360 static recompilation toolkit and runtime.
 
-**NVIDIA DLSS** and **NVIDIA Reflex**. LARecomp uses NVIDIA DLSS Super Resolution through NVIDIA Streamline, and NVIDIA Reflex, on NVIDIA RTX graphics cards. NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA's files stay under NVIDIA's licences, which are copied next to the exe with them (`nvngx_dlss_license.txt`, `reflex_license.txt`, `streamline_license.txt`, `streamline_third_party_licenses.md`).
+**NVIDIA DLSS** and **NVIDIA Reflex**. LARecomp uses NVIDIA DLSS Super Resolution through Streamline on Windows and NGX on Linux, and NVIDIA Reflex through Streamline on Windows. NVIDIA, NVIDIA RTX, DLSS and Reflex are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries. NVIDIA's licences are copied next to the executable with the runtime files (`nvngx_dlss_license.txt`, `reflex_license.txt`, `streamline_license.txt`, `streamline_third_party_licenses.md` on Windows and `nvidia_dlss_license.txt` on Linux).
 
 **AMD FidelityFX** and **AMD Anti-Lag 2**. LARecomp uses FidelityFX Super Resolution (FSR 1, FSR 3.1, FSR 4) and CAS for upscaling and sharpening, and AMD Anti-Lag 2. The FidelityFX SDK is under the MIT licence, copied next to the exe with its files (`amd_fidelityfx_license.md`). AMD FidelityFX, FSR and Radeon are trademarks of Advanced Micro Devices, Inc.
 

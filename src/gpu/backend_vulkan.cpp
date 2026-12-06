@@ -762,6 +762,10 @@ NativeDevice NativeDeviceOf(plume::RenderDevice* device) {
     out.device = reinterpret_cast<void*>(dev->vk);
     out.physical_device = reinterpret_cast<void*>(dev->physicalDevice);
     out.get_device_proc_addr = reinterpret_cast<void*>(vkGetDeviceProcAddr);
+    out.get_instance_proc_addr = reinterpret_cast<void*>(vkGetInstanceProcAddr);
+    if (dev->renderInterface) {
+      out.instance = reinterpret_cast<void*>(dev->renderInterface->instance);
+    }
 #if defined(_WIN32)
     if (dev->physicalDevice && vkGetPhysicalDeviceProperties2) {
       VkPhysicalDeviceIDProperties id{};
