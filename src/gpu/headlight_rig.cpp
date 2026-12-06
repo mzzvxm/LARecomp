@@ -93,7 +93,7 @@ bool VariantSelected() {
 larecomp::gpu::headlight_pass::Route CurrentRoute() { return larecomp::gpu::headlight_pass::Route(g_route.load(std::memory_order_relaxed)); }
 
 // The route's setting, read through LiveText (another thread writes the cvar's string: the debug menu's row) ONCE for the frame; the light pass (LocalLights::BeginFrame, before the rig in the Scene's
-// frame start) and the rig both take the route from CurrentRoute() after it, so that a toggle in between cannot give one frame both lights or none (review F3).
+// frame start) and the rig both take the route from CurrentRoute() after it, so that a toggle in between cannot give one frame both lights or none.
 larecomp::gpu::headlight_pass::Route SampleRoute(bool rt_lights) {
   namespace hp = larecomp::gpu::headlight_pass;
   const hp::Route route = hp::RouteForRtLights(hp::ParseRoute(light_text::HeadlightPass().Get()), rt_lights);

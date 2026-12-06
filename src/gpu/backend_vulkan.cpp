@@ -540,9 +540,8 @@ std::string DescribeVideoMemory(plume::RenderDevice* device) {
 
 namespace {
 
-// VulkanDevice::deviceFaultSupported exists only in a Plume that enables VK_EXT_device_fault
-// (Plume branch fix/vulkan-device-fault). This file builds against the pinned Plume with or
-// without it: without, the fault report is left out and the log line says so.
+// VulkanDevice::deviceFaultSupported is available in Plume builds that enable VK_EXT_device_fault.
+// With a Plume build lacking the extension, the log explains why the fault report is unavailable.
 template <class T>
 concept HasDeviceFaultFlag = requires(const T& device) {
   { device.deviceFaultSupported } -> std::convertible_to<bool>;

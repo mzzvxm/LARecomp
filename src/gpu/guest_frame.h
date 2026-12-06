@@ -5,8 +5,8 @@
 // Scene::BeginFrame runs once for every command list the renderer opens, and the renderer also opens one for a present that had no scene records (an idle present, a legal screen:
 // Renderer::ExecutePresent), after Scene::OnPresent has run. The owners whose per-frame state is made at a trigger in the middle of the frame and used again at the present (the screen
 // space reflections' once-a-frame trigger and its `ran` mark, the shared screen products' published frame, colour capture and history trade) must not forget that state when a SECOND list is
-// opened before the present (LIGHT-STACK-REVIEW F2: the trigger recorded in the first list, `ran_` false at the present, so the reflections' history is dropped and the colour_post history
-// trade skipped). The light manager does it with `begun_` (light_manager.cpp BeginLights); the begun flag alone would also take the empty list of an idle present for the frame, so this
+// opened before the present. Clearing `ran_` after the first list recorded would drop the reflections' history and skip the colour_post history trade.
+// The light manager tracks `begun_` (light_manager.cpp BeginLights). The begun flag alone would also take the empty list of an idle present for the frame, so this
 // gate asks whether the frame has DONE its work (a trigger ran, a frame was published): a list that opened before any work starts the frame afresh, whatever lists came before it.
 //
 //   Begin()    at the owner's BeginFrame. True: start the frame (reset the per-frame state, as before). False: the frame already did its work in an earlier list; keep the state and count it.

@@ -40,7 +40,7 @@ constexpr uint32_t FrameTerm(bool temporal_upscaler, bool own_history, uint64_t 
 constexpr bool ResolveOn(bool master, bool effect) { return master && effect; }
 
 // ---------------------------------------------------------------------------
-// the contact image's history: when its noise may move (stack review F6 against noise review S6, reconciled)
+// When noise can advance for the contact image's history.
 // ---------------------------------------------------------------------------
 // The contact march's and the traced sun rays' noise moves on a frame only when something averages it, and the history pass is what averages it without an upscaler (Varies). A frame whose noise moved and whose
 // pass did not run shows grain. If noise stops advancing while a history is active, the fixed pattern persists until
@@ -49,7 +49,7 @@ constexpr bool ResolveOn(bool master, bool effect) { return master && effect; }
 //   * the depth target has NO STENCIL PLANE view: not a reason. The pass reads no vehicle then (hlsl/ao_temporal_ps.hlsl AoVehicleId and ao_depth_ps.hlsl IsVehiclePixel answer "no vehicle" for the empty slot, as the
 //     occlusion's own pass does, and car_selfrefl.cpp's error line says the state is understood), so a car's own pixels are followed with the world's motion, which is what any surface that moved gets: the
 //     clamp bounds the ghost (noise_resolve_test.cpp, the moving shadow edge). Without the plane the alternatives are all worse: the fixed pattern for as long as the plane is missing (stale), or the moving noise
-//     with no history (grain). Stack review F6 cleared the plan for it, and that clear goes where the two branches meet;
+//     with no history (grain). Keep the history active so it can average the moving noise;
 //   * the first frame, a frame gap, a cut, a view switch, a size change (the images are made again at the new size): the pass RUNS with its history switched off (weight 0: the frame as it is, ChooseContactHistory),
 //     so the noise moves, one frame is as noisy as the fixed pattern was, and no old image is read.
 // `planned`: the plan asked for the history (no upscaler, the switch on, a history of 2 frames or more, no contact debug picture). `pass_made`: the temporal pass's pipeline exists.

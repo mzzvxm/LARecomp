@@ -237,8 +237,8 @@ inline FindResult FindRoom(const std::vector<RoomInfo>& rooms, std::string_view 
 // join ran out of time. Every join that started with no message box up searched and hosted within 20 ms of the goto (four runs: the
 // goto returned 1, the game registered with the relay and hosted). A player cannot start a search under that box either: the box
 // takes the input first. So --join_server waits until none has been up for a short while.
-// RESULT (opjrev-pcli, 2026-11-22, with this wait in): the join began 10 s after Start, the box was long gone (it held the join back for
-// 2.5 s) and the join failed the same way: goto(QuickMatchSearching) 0, then 1 on the retry, no socket, reason=no_session. So the box
+// In a loopback run with this wait, the join began 10 s after Start. The box was gone after holding the join back for
+// 2.5 s, but the join still failed: goto(QuickMatchSearching) 0, then 1 on the retry, no socket, reason=no_session. So the box
 // was not the cause; SearchGate below is the next step.
 //
 // The clock is handed in, so the test needs no game.
@@ -276,13 +276,13 @@ private:
 
 // ------------------------------------------------------------------------------------ can the game start a search now ---
 //
-// WHY. The loopback runs of 2026-11-21/22 split cleanly: every join that began 8 to 10 s after Start (all of the --join_server runs:
-// ojold-cli, ojnew-cli, opjold-pcli, opjnew-pcli, and opjrev-pcli even with the message box gone) was dropped by the game: goto(LAN) 1,
+// In loopback tests, every join that began 8 to 10 s after Start was dropped by the game, even after the message box closed.
+// goto(LAN) returned 1, followed by
 // goto(QuickMatchSearching) 0 with no search command, a retry that returned 1 and showed the SEARCHING panel, and no socket ever bound
 // (no "[mcla-online] peer registered (port N)" after the goto, so the relay never heard the game). Every join that began about 45 s or more
 // after Start (the pause-menu scenes) bound its search socket 17 ms after the goto and hosted.
 //
-// What the game's own search start asks (read in the generated code of native\tree-t11: sub_8226C038, the net manager's quick match, >
+// What the game's own search start asks (sub_8226C038, the net manager's quick match, >
 // sub_82298F60 > sub_824FD470; the net manager is *0x8286D800). The start returns 0 without a socket, and without a word to anyone, when
 //   - the search manager's busy word (*(netmgr+4292)+0) is set, or
 //   - the search object (that manager + 528) reports a search in progress (sub_824FBD50: *(object+1436) is a record whose first word is 1), or
@@ -391,7 +391,7 @@ private:
 
 // ------------------------------------------------------------------------------------------- the pause menu comes first ---
 //
-// WHY (opjrev-pcli against opjrev-ps-lan and opjrev-ps-live, 2026-11-22, one exe: fix/online-review 043ea9e3). The search gate opened at once
+// WHY. In a loopback join launched without opening the pause menu, the search gate opened at once
 // (search_flag 0, busy 0, signed in 1, ready 1), goto(LAN) returned 1 and set net_mode 1, and goto(QuickMatchSearching) still returned 0; the
 // retry returned 1 and posted the search panel (flash command E51), and the game never started the search (no socket, no REGISTER at the
 // relay, no_session after 45 s). The joins that worked, from the same exe, began with the pause screen, the paused flag and the pause movie

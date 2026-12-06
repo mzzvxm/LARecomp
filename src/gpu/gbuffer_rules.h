@@ -312,9 +312,9 @@ constexpr bool SidecarAffordable(uint32_t planes, uint32_t width, uint32_t heigh
 
 // A draw of the main view that does NOT write the sidecar (a blended draw, one whose shader has no variant yet) can only bind it harmlessly when each colour
 // target has a write mask of its own: Vulkan has it (Plume enables every feature the device has, among them independentBlend, and fills colorWriteMask and the blend
-// state per attachment). Plume's D3D12 back end builds the pipeline state from RenderTarget[0] alone (IndependentBlendEnable is never set, plume_d3d12.cpp), so there
-// RT1 would take RT0's mask and blend, and such a draw, whose pixel shader writes no SV_Target1, would put undefined values into the normal plane. The fix is Plume
-// 5d60b70 (fix/d3d12-independent-blend, its own PR to mzzvxm/plume: PR #15, open, NOT in the pin 502978a9); flip this when the pin has it. Until then on D3D12 only the draws that
+// state per attachment). In a Plume D3D12 build without independent blending, the pipeline state comes from RenderTarget[0] alone, so
+// RT1 would take RT0's mask and blend, and a pixel shader that writes no SV_Target1 would put undefined values into the normal plane.
+// With a Plume build that lacks independent blending, only the D3D12 draws that
 // write the sidecar bind it, and the pixels of the others keep what an earlier draw of the window wrote there (see Why and PlaneMode: that is the one inexactness of the writers only way).
 //
 // WHAT THAT MEANS FOR THE THREE PLANES (RT3 is the stage's third plane): with one blend state, every sidecar target takes RT0's blend and RT0's write mask, so (1) a writer is

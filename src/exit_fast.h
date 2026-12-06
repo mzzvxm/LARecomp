@@ -227,7 +227,7 @@ struct HangShared {
 }
 
 // What main does with the SDK's exit code: the process ends here when the switch is on, and the code comes back when it is off.
-// The flush hooks run in both cases (EXIT-REVIEW): the exe's global objects are made immortal (immortal.h) whatever the switch says, so their
+// The flush hooks run in both cases: the exe's global objects are made immortal (immortal.h) whatever the switch says, so their
 // destructors never run, not even through the C runtime's exit of the "off" path, and a writer that finished its file there (the state log's
 // trailer, the free camera's recording) depends on its hook in both.
 inline int Finish(int code) {
