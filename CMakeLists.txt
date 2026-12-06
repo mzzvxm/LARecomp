@@ -1547,6 +1547,27 @@ else()
             endif()
             unset(_larecomp_sl_rr_ok)
         endif()
+        # Linux: DLSS and DLAA through NVIDIA NGX directly (src/gpu/temporal_dlss_ngx.cpp), from NVIDIA's
+        # DLSS SDK (include/nvsdk_ngx_vk.h, lib/libnvsdk_ngx.a or lib/Linux_x86_64/libnvsdk_ngx.a, and the
+        # libnvidia-ngx-dlss.so.* snippet in runtime/ or lib/Linux_x86_64/rel/). Empty builds without DLSS.
+        set(LARECOMP_NGX_DIR "" CACHE PATH "NVIDIA DLSS SDK for the Linux NGX backend; empty builds without DLSS")
+        set(LARECOMP_NGX_KIT "")
+        if(LARECOMP_NGX_DIR AND NOT WIN32 AND NOT LARECOMP_STREAMLINE_KIT)
+            find_file(_larecomp_ngx_lib libnvsdk_ngx.a
+                PATHS "${LARECOMP_NGX_DIR}/lib" "${LARECOMP_NGX_DIR}/lib/Linux_x86_64" NO_DEFAULT_PATH NO_CACHE)
+            file(GLOB _larecomp_ngx_snippet
+                "${LARECOMP_NGX_DIR}/runtime/libnvidia-ngx-dlss.so.*"
+                "${LARECOMP_NGX_DIR}/lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.*")
+            if(EXISTS "${LARECOMP_NGX_DIR}/include/nvsdk_ngx_vk.h" AND _larecomp_ngx_lib AND _larecomp_ngx_snippet)
+                set(LARECOMP_NGX_KIT "${LARECOMP_NGX_DIR}")
+                set(LARECOMP_NGX_LIB "${_larecomp_ngx_lib}")
+                list(GET _larecomp_ngx_snippet 0 LARECOMP_NGX_SNIPPET)
+                message(STATUS "larecomp: DLSS (NGX, Linux) from ${LARECOMP_NGX_KIT} (${LARECOMP_NGX_SNIPPET})")
+            else()
+                message(WARNING "LARECOMP_NGX_DIR=${LARECOMP_NGX_DIR} lacks include/nvsdk_ngx_vk.h, libnvsdk_ngx.a "
+                                "or libnvidia-ngx-dlss.so.*: building without DLSS")
+            endif()
+        endif()
         add_subdirectory(src/gpu)
         # MF machine facts use the renderer's backend headers and provider build flags.
         target_sources(larecomp_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/machine_facts/gpu_facts.cpp")
@@ -2072,6 +2093,16 @@ else()
                     SOURCE "${LARECOMP_STREAMLINE_KIT}/${_larecomp_sl_from}" LICENCE_FOR "${_larecomp_sl_licence_for}")
             endif()
         endforeach()
+    endif()
+
+    # Linux NGX: NVIDIA's DLSS snippet next to the executable (NGX looks in the application folder).
+    if(LARECOMP_NGX_KIT)
+        cmake_path(GET LARECOMP_NGX_SNIPPET FILENAME _larecomp_ngx_snippet_name)
+        larecomp_stage(larecomp "${_larecomp_ngx_snippet_name}" dll OPTIONAL SOURCE "${LARECOMP_NGX_SNIPPET}")
+        if(EXISTS "${LARECOMP_NGX_KIT}/LICENSE.txt")
+            larecomp_stage(larecomp nvidia_dlss_license.txt licence OPTIONAL LICENCE_FOR "${_larecomp_ngx_snippet_name}"
+                SOURCE "${LARECOMP_NGX_KIT}/LICENSE.txt")
+        endif()
     endif()
 
     if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12")
