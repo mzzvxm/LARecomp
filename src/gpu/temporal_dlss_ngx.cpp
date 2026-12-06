@@ -1,22 +1,21 @@
-// DLSS Super Resolution and DLAA on Linux through NVIDIA NGX directly (no Streamline, which is
-// Windows only): the same DlssBackend (temporal_dlss.h) the temporal system drives, built with
-// the pinned NVIDIA DLSS SDK and with its runtime library next to the executable.
+// DLSS Super Resolution, DLAA and Ray Reconstruction on Linux through NVIDIA NGX.
 //
 // Simple by design: NGX starts on the render thread at Probe (the device already has NGX's
 // extensions, plume_vulkan.cpp), the feature is made in the frame's own command buffer at the
 // first dispatch of a request (a short pause at a switch), and the frame ring releases old features
-// once the GPU is done with them. Frame generation, Reflex and Ray Reconstruction are
-// not offered (Streamline-only here).
+// once the GPU is done with them. Ray Reconstruction has its own feature beside Super Resolution.
 
 #include "temporal_dlss.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -27,8 +26,10 @@
 
 #include "backend.h"
 #include "device.h"
+#include "dlss_rr_ngx.h"
 #include "frame.h"
 #include "settings/larecomp_settings.h"
+#include "settings/immortal.h"
 #include "spdlog_console.h"  // LarecompLogFolder()
 
 #define VK_NO_PROTOTYPES
@@ -37,6 +38,7 @@
 #include <nvsdk_ngx_defs.h>
 #include <nvsdk_ngx_helpers.h>
 #include <nvsdk_ngx_helpers_vk.h>
+#include <nvsdk_ngx_helpers_dlssd_vk.h>
 #include <nvsdk_ngx_params.h>
 #include <nvsdk_ngx_vk.h>
 
@@ -121,8 +123,58 @@ void NVSDK_CONV NgxLog(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_F
 NVSDK_NGX_Resource_VK Resource(const TemporalImage& image, const backend::NativeImage& native,
                                bool write) {
   return NVSDK_NGX_Create_ImageView_Resource_VK(
-      VkImageView(native.view), VkImage(native.resource), {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+      VkImageView(native.view), VkImage(native.resource), {image.format == plume::RenderFormat::D32_FLOAT
+          ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
       VkFormat(native.native_format), image.width, image.height, write);
+}
+
+struct RrSupport {
+  std::mutex mutex;
+  dlss::RayReconstructionFacts facts;
+};
+
+RrSupport& RaySupport() {
+  static auto& support = larecomp::Leak<RrSupport>();
+  return support;
+}
+
+rr::Format GuideFormat(plume::RenderFormat format) {
+  switch (format) {
+    case plume::RenderFormat::R16G16B16A16_FLOAT: return rr::Format::kRgba16Float;
+    case plume::RenderFormat::R32G32B32A32_FLOAT: return rr::Format::kRgba32Float;
+    case plume::RenderFormat::R8G8B8A8_UNORM: return rr::Format::kRgba8Unorm;
+    case plume::RenderFormat::R8G8B8A8_SNORM: return rr::Format::kRgba8Snorm;
+    case plume::RenderFormat::R10G10B10A2_UNORM: return rr::Format::kRgb10A2Unorm;
+    case plume::RenderFormat::R16G16_FLOAT: return rr::Format::kRg16Float;
+    case plume::RenderFormat::R32G32_FLOAT: return rr::Format::kRg32Float;
+    case plume::RenderFormat::R32_FLOAT: return rr::Format::kR32Float;
+    case plume::RenderFormat::D32_FLOAT: return rr::Format::kD32Float;
+    case plume::RenderFormat::R16_FLOAT: return rr::Format::kR16Float;
+    case plume::RenderFormat::R8_UNORM: return rr::Format::kR8Unorm;
+    case plume::RenderFormat::R8_SNORM: return rr::Format::kR8Snorm;
+    default: return rr::Format::kUnknown;
+  }
+}
+
+using GuideImages = std::array<const TemporalImage*, size_t(rr::Buffer::kCount)>;
+
+rr::TagPlan PlanGuides(const TemporalInputs& in, const GuideImages& images) {
+  const auto describe = [&](rr::Buffer name) {
+    const auto& image = *images[size_t(name)];
+    return rr::Image{image.texture != nullptr, image.width, image.height, GuideFormat(image.format)};
+  };
+  using enum rr::Buffer;
+  rr::Inputs inputs{
+      .color = describe(kColorIn), .depth = describe(kDepth), .motion = describe(kMotion),
+      .output = describe(kColorOut), .diffuse_albedo = describe(kDiffuseAlbedo),
+      .specular_albedo = describe(kSpecularAlbedo), .normal_roughness = describe(kNormalRoughness),
+      .normals = describe(kNormals), .roughness = describe(kRoughness),
+      .specular_motion = describe(kSpecularMotion), .specular_hit_distance = describe(kSpecularHitDistance),
+      .responsivity = describe(kResponsivity), .color_before_transparency = describe(kColorBeforeTransparency),
+      .render_size = {in.render_size[0], in.render_size[1]},
+      .output_size = {in.output_size[0], in.output_size[1]},
+      .have_view_matrices = true};
+  return rr::PlanTags(inputs);
 }
 
 }  // namespace
@@ -149,6 +201,13 @@ struct DlssBackend::Impl {
   bool feature_dispatched = false;
   uint64_t dispatches = 0;
   uint64_t features_made = 0;
+  NVSDK_NGX_Parameter* rr_params = nullptr;
+  NVSDK_NGX_Handle* rr_feature = nullptr;
+  std::optional<BackendRequest> rr_request;
+  rr::NormalRoughnessMode rr_packing = rr::NormalRoughnessMode::kPacked;
+  rr::FailureBook rr_failures;
+  bool last_used_rr = false;
+  bool rr_refused = false;
 
   bool Usable() const {
     std::lock_guard lock(mu);
@@ -178,6 +237,11 @@ struct DlssBackend::Impl {
 
   bool Init(std::string* why);
   bool MakeFeature(VkCommandBuffer cmd, const TemporalInputs& in, std::string* why);
+  void ProbeRr(NVSDK_NGX_Parameter* caps);
+  bool MakeRr(VkCommandBuffer cmd, rr::NormalRoughnessMode packing);
+  bool UpscaleRr(VkCommandBuffer cmd, const TemporalInputs& in, bool previous_rr);
+  void RetireRr();
+  void DropRr(const std::string& why);
 };
 
 DlssBackend::DlssBackend() : impl_(std::make_unique<Impl>()) {}
@@ -227,6 +291,7 @@ bool DlssBackend::Impl::Init(std::string* why) {
     *why = "NGX gave no capabilities: " + ResultText(r);
     return false;
   }
+  ProbeRr(caps);
   int available = 0;
   int needs_driver = 0;
   unsigned major = 0;
@@ -257,6 +322,13 @@ void DlssBackend::Probe(Device& device, FrameRing& frames) {
   Impl& i = *impl_;
   i.device = &device;
   i.frames = &frames;
+  {
+    auto& rr = RaySupport();
+    std::lock_guard lock(rr.mutex);
+    rr.facts = {};
+    rr.facts.built = true;
+    rr.facts.files_ok = dlss::NgxRayReconstructionFilesPresent(ExeDirectory());
+  }
   {
     std::lock_guard lock(i.mu);
     i.status.state = BackendState::kProbing;
@@ -336,6 +408,7 @@ void DlssBackend::Release() {
   Impl& i = *impl_;
   i.RetireFeature();
   i.has_request = false;
+  ReleaseCompanion();
 }
 
 void DlssBackend::Fail(const std::string& reason) {
@@ -351,6 +424,7 @@ void DlssBackend::Fail(const std::string& reason) {
     REXLOG_WARN("{} DLSS is off for this session: {}", kPrefix, reason);
   }
   i.RetireFeature();
+  ReleaseCompanion();
   PublishDlssAvailability(true, false, false, false);
 }
 
@@ -363,6 +437,130 @@ bool DlssBackend::PrewarmNext(UpscaleMode*) {
 }
 
 void DlssBackend::Prewarm(const BackendRequest&) {}
+
+void DlssBackend::Impl::ProbeRr(NVSDK_NGX_Parameter* caps) {
+  dlss::RayReconstructionFacts facts;
+  facts.files_ok = dlss::NgxRayReconstructionFilesPresent(ExeDirectory());
+  facts.queried = true;
+  int available = 0;
+  if (!facts.files_ok) {
+    facts.why = "the DLSS Ray Reconstruction library is missing";
+  } else if (NVSDK_NGX_FAILED(CallNgx(NVSDK_NGX_Parameter_GetI, caps,
+                                      NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &available)) ||
+             !available) {
+    int result = int(NVSDK_NGX_Result_FAIL_FeatureNotSupported);
+    CallNgx(NVSDK_NGX_Parameter_GetI, caps,
+            NVSDK_NGX_Parameter_SuperSamplingDenoising_FeatureInitResult, &result);
+    facts.why = ResultText(NVSDK_NGX_Result(result));
+  } else {
+    const auto result = CallNgx(NVSDK_NGX_VULKAN_AllocateParameters, &rr_params);
+    facts.supported = NVSDK_NGX_SUCCEED(result) && rr_params;
+    if (!facts.supported) facts.why = "NGX could not allocate Ray Reconstruction parameters";
+  }
+  REXLOG_INFO("{} Ray Reconstruction: {}", kPrefix, facts.supported ? "supported" : facts.why);
+  auto& support = RaySupport();
+  std::lock_guard lock(support.mutex);
+  support.facts = std::move(facts);
+}
+
+void DlssBackend::Impl::RetireRr() {
+  if (auto* old = std::exchange(rr_feature, nullptr)) {
+    frames->RetireAction([old] { CallNgx(NVSDK_NGX_VULKAN_ReleaseFeature, old); });
+  }
+}
+
+void DlssBackend::Impl::DropRr(const std::string& why) {
+  rr_failures.Drop();
+  RetireRr();
+  auto& support = RaySupport();
+  std::lock_guard lock(support.mutex);
+  support.facts.failed = true;
+  support.facts.failed_why = why;
+}
+
+bool DlssBackend::Impl::MakeRr(VkCommandBuffer cmd, rr::NormalRoughnessMode packing) {
+  RetireRr();
+  const BackendRequest& requested = *rr_request;
+  NVSDK_NGX_DLSSD_Create_Params cp{};
+  cp.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
+  cp.InRoughnessMode = packing == rr::NormalRoughnessMode::kPacked
+      ? NVSDK_NGX_DLSS_Roughness_Mode_Packed : NVSDK_NGX_DLSS_Roughness_Mode_Unpacked;
+  cp.InUseHWDepth = NVSDK_NGX_DLSS_Depth_Type_HW;
+  cp.InWidth = requested.render_size[0];
+  cp.InHeight = requested.render_size[1];
+  cp.InTargetWidth = requested.output_size[0];
+  cp.InTargetHeight = requested.output_size[1];
+  cp.InPerfQualityValue = NgxMode(requested.mode);
+  cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR |
+      NVSDK_NGX_DLSS_Feature_Flags_DepthInverted | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+  const auto result = CallNgx(NGX_VULKAN_CREATE_DLSSD_EXT1, vk_device, cmd, 1u, 1u, &rr_feature, rr_params, &cp);
+  if (NVSDK_NGX_FAILED(result) || !rr_feature) {
+    DropRr("NGX could not create its feature: " + ResultText(result));
+    return false;
+  }
+  rr_packing = packing;
+  return true;
+}
+
+bool DlssBackend::Impl::UpscaleRr(VkCommandBuffer cmd, const TemporalInputs& in, bool previous_rr) {
+  if (!rr_feature || !in.ray_reconstruction ||
+      !rr::NgxFrameFits(in.render_size, in.output_size, rr_request->render_size, rr_request->output_size)) {
+    return false;
+  }
+  const auto images = rr::NgxGuideImages(in);
+  const rr::TagPlan plan = PlanGuides(in, images);
+  NVSDK_NGX_VK_DLSSD_Eval_Params ep{};
+  std::array<NVSDK_NGX_Resource_VK, rr::kMaxTags> resources{};
+  size_t count = 0;
+  const bool bound = rr::BindNgxGuides(ep, plan, [&](rr::Buffer source, bool write) -> NVSDK_NGX_Resource_VK* {
+    const TemporalImage& image = *images[size_t(source)];
+    const auto native = backend::NativeImageOf(image.texture, write ? backend::ImageUse::kStorage
+                                                                  : backend::ImageUse::kComputeRead);
+    if (!native.resource || !native.view) return nullptr;
+    auto& resource = resources[count++];
+    resource = Resource(image, native, write);
+    return &resource;
+  });
+  if (!bound) {
+    if (!std::exchange(rr_refused, true)) {
+      REXLOG_WARN("{} Ray Reconstruction refused the frame's guides ({}). Super Resolution takes this frame",
+                  kPrefix, plan.verdict == rr::Verdict::kOk ? "missing native image" : rr::VerdictText(plan.verdict));
+    }
+    rr_failures.Note(rr::FailureBook::Event::kRefused);
+    return false;
+  }
+  rr_refused = false;
+  const bool recreate = rr_packing != plan.normal_roughness;
+  if (recreate && !MakeRr(cmd, plan.normal_roughness)) return false;
+  rr::Camera camera;
+  std::copy_n(in.camera_position, 3, camera.position);
+  std::copy_n(in.camera_right, 3, camera.right);
+  std::copy_n(in.camera_up, 3, camera.up);
+  std::copy_n(in.camera_forward, 3, camera.forward);
+  auto world_to_view = rr::WorldToCameraView(rr::MatrixCamera(camera, true));
+  float view_to_clip[16];
+  std::copy_n(in.view_to_clip, 16, view_to_clip);
+  ep.pInWorldToViewMatrix = world_to_view.m;
+  ep.pInViewToClipMatrix = view_to_clip;
+  ep.InJitterOffsetX = in.jitter[0];
+  ep.InJitterOffsetY = in.jitter[1];
+  ep.InRenderSubrectDimensions = {in.render_size[0], in.render_size[1]};
+  ep.InMVScaleX = in.motion_scale[0];
+  ep.InMVScaleY = in.motion_scale[1];
+  ep.InPreExposure = ep.InExposureScale = 1.0f;
+  ep.InFrameTimeDeltaInMsec = in.frame_time_ms;
+  ep.InReset = in.reset || !previous_rr || recreate;
+  const auto result = in.test_rr_error ? NVSDK_NGX_Result_FAIL_PlatformError
+      : CallNgx(NGX_VULKAN_EVALUATE_DLSSD_EXT, cmd, rr_feature, rr_params, &ep);
+  if (NVSDK_NGX_FAILED(result)) {
+    if (rr_failures.Note(rr::FailureBook::Event::kError)) DropRr(ResultText(result));
+    REXLOG_WARN("{} Ray Reconstruction evaluation failed ({}), {} in a row. Super Resolution takes this frame",
+                kPrefix, ResultText(result), rr_failures.errors_in_row());
+    return false;
+  }
+  rr_failures.Note(rr::FailureBook::Event::kRan);
+  return true;
+}
 
 bool DlssBackend::Impl::MakeFeature(VkCommandBuffer cmd, const TemporalInputs& in, std::string* why) {
   RetireFeature();
@@ -408,6 +606,7 @@ bool DlssBackend::Impl::MakeFeature(VkCommandBuffer cmd, const TemporalInputs& i
 
 bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& in) {
   Impl& i = *impl_;
+  const bool previous_rr = std::exchange(i.last_used_rr, false);
   const auto fail = [this](const std::string& why) {
     Fail(why);
     return false;
@@ -418,6 +617,14 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
   const VkCommandBuffer cmd = VkCommandBuffer(backend::NativeListHandle(list));
   if (!cmd) {
     return fail("the command list has no native object");
+  }
+  if (i.UpscaleRr(cmd, in, previous_rr)) {
+    i.last_used_rr = true;
+    return true;
+  }
+  if (i.rr_request && !i.rr_feature && !i.rr_failures.dropped()) {
+    // This frame is Super Resolution's. The guide pass packs normals and roughness.
+    i.MakeRr(cmd, rr::NormalRoughnessMode::kPacked);
   }
   const backend::NativeImage color = backend::NativeImageOf(in.color.texture, backend::ImageUse::kComputeRead);
   const backend::NativeImage depth = backend::NativeImageOf(in.depth.texture, backend::ImageUse::kComputeRead);
@@ -456,7 +663,7 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
   ep.InJitterOffsetX = in.jitter[0];
   ep.InJitterOffsetY = in.jitter[1];
   ep.InRenderSubrectDimensions = {in.render_size[0], in.render_size[1]};
-  const bool reset = in.reset || !i.feature_dispatched;
+  const bool reset = in.reset || !i.feature_dispatched || previous_rr;
   ep.InReset = reset ? 1 : 0;
   // Previous minus current in render pixels: times the scale they are pixels.
   ep.InMVScaleX = in.motion_scale[0];
@@ -486,16 +693,25 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
   return true;
 }
 
-void DlssBackend::RequestCompanion(const BackendRequest&) {}
-void DlssBackend::ReleaseCompanion() {}
-bool DlssBackend::CompanionReady(const BackendRequest&) const {
-  return false;
+void DlssBackend::RequestCompanion(const BackendRequest& request) {
+  Impl& i = *impl_;
+  if (!i.rr_params || i.rr_failures.dropped() || i.rr_request == request) return;
+  i.RetireRr();
+  i.rr_request = request;
+}
+void DlssBackend::ReleaseCompanion() {
+  impl_->RetireRr();
+  impl_->rr_request.reset();
+}
+bool DlssBackend::CompanionReady(const BackendRequest& request) const {
+  return impl_->rr_feature && impl_->rr_request == request;
 }
 bool DlssBackend::LastUpscaleUsedCompanion() const {
-  return false;
+  return impl_->last_used_rr;
 }
 std::string DlssBackend::CompanionSummary() const {
-  return "Ray Reconstruction is not offered by the NGX backend";
+  const auto facts = dlss::GetRayReconstructionFacts();
+  return facts.failed ? facts.failed_why : facts.why;
 }
 
 void DlssBackend::Shutdown() {
@@ -515,6 +731,14 @@ void DlssBackend::Shutdown() {
   if (i.params) {
     CallNgx(NVSDK_NGX_VULKAN_DestroyParameters, i.params);
     i.params = nullptr;
+  }
+  if (i.rr_feature) {
+    CallNgx(NVSDK_NGX_VULKAN_ReleaseFeature, i.rr_feature);
+    i.rr_feature = nullptr;
+  }
+  if (i.rr_params) {
+    CallNgx(NVSDK_NGX_VULKAN_DestroyParameters, i.rr_params);
+    i.rr_params = nullptr;
   }
   CallNgx(NVSDK_NGX_VULKAN_Shutdown1, i.vk_device);
   i.ngx_up = false;
@@ -542,10 +766,18 @@ bool UpgradeSwapChain(void**) {
 }
 void SwapChainRecreated() {}
 
+bool NgxRayReconstructionFilesPresent(const std::filesystem::path& folder) {
+  std::error_code error;
+  return std::filesystem::is_regular_file(folder / LARECOMP_NGX_RR_RUNTIME, error);
+}
 RayReconstructionFacts GetRayReconstructionFacts() {
-  RayReconstructionFacts facts;
-  facts.queried = true;
-  facts.why = "the NGX backend (Linux) has no Ray Reconstruction";
+  auto& support = RaySupport();
+  std::lock_guard lock(support.mutex);
+  auto facts = support.facts;
+  const auto probe = rr::NgxProbeFacts(facts.files_ok, facts.queried, facts.supported, facts.failed);
+  facts.built = probe.build_has_rr;
+  facts.asked = probe.asked;
+  facts.loadable = probe.loadable;
   return facts;
 }
 FrameGenerationFacts GetFrameGenerationFacts() {

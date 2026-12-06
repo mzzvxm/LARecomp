@@ -2304,9 +2304,7 @@ class PauseRuleEnv final : public expr::Env {
             }
         }
         if (path == "features.latency.kind") {
-            using Kind = gpu::latency::Kind;
-            const auto kind = gpu::latency::AvailableKind();
-            return text(kind == Kind::kReflex ? "reflex" : kind == Kind::kAntiLag ? "antilag2" : "none");
+            return text(gpu::latency::KindFact(gpu::latency::AvailableKind()));
         }
         if (path == "features.latency.auto_on") return Value::Bool(gpu::latency::AutoIsOn());
         if (path == "live.latency_health") {
