@@ -54,6 +54,9 @@ set(CMAKE_EXECUTABLE_SUFFIX "${fixture_suffix}")
 set(CMAKE_SHARED_LIBRARY_PREFIX "${fixture_lib_prefix}")
 set(CMAKE_SHARED_LIBRARY_SUFFIX "${fixture_lib_suffix}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime")
+if(fixture_fidelityfx)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 add_executable(larecomp dummy.cpp)
 add_executable(larecomp_online_tool dummy.cpp)
@@ -79,7 +82,19 @@ endfunction()
 # Capture the copy rules without building the fixture targets.
 function(add_custom_command)
     file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/copies.txt" "${ARGV}\n")
+    if(fixture_fidelityfx AND ARGV0 STREQUAL "TARGET" AND ARGV1 STREQUAL "larecomp_ffx_vk")
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/ffx-copy.txt" CONTENT "${ARGV}")
+    endif()
 endfunction()
+if(fixture_fidelityfx)
+    set(CMAKE_SYSTEM_NAME Linux)
+    set(LARECOMP_FFX_HAS_FRAMEGENERATION TRUE)
+    set(LARECOMP_FFX_HAS_DENOISER TRUE)
+    set(LARECOMP_GPU_BACKENDS D3D12 VULKAN)
+    function(target_compile_features)
+    endfunction()
+    add_subdirectory(src/gpu)
+endif()
 if(fixture_windows AND fixture_gpu)
     set(LARECOMP_FFX_KIT "${CMAKE_CURRENT_SOURCE_DIR}/kit/Kits/FidelityFX")
     set(LARECOMP_STREAMLINE_KIT "${CMAKE_CURRENT_SOURCE_DIR}/kit")
@@ -258,8 +273,8 @@ def prepare_tree(source, deps):
 
 
 def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=False, exports=False,
-              options=(), diagnostic=None, error=None):
-    write(output / 'runtime/assets/default.xex', 'synthetic codegen input')
+              options=(), diagnostic=None, error=None, runtime='runtime'):
+    write(output / runtime / 'assets/default.xex', 'synthetic codegen input')
     write(output / 'copies.txt', '')
     log = run([cmake, '-S', str(source), '-B', str(output), '-G', 'Ninja',
                f'-Dfixture_windows={int(windows)}', f'-Dfixture_gpu={int(gpu)}',
@@ -271,7 +286,7 @@ def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=Fal
         return None
     if diagnostic is not None:
         assert diagnostic in ' '.join(log.split()), log
-    path = output / 'runtime/install-manifest.json'
+    path = output / runtime / 'install-manifest.json'
     describe = output / 'describe.json'
     embedded = (output / 'lfg/describe_json.cpp').read_text(encoding='utf-8')
     write(describe, embedded.split('R"lfg(', 1)[1].split(')lfg"', 1)[0])
@@ -559,7 +574,10 @@ include("{rules}/BuildFidelityFXShaders.cmake")
     write(callbacks, atoms)
     configure = [cmake, '-S', str(fixture), '-B', str(fixture / 'build')]
     run(configure, error='expected two typed atomic UAV declarations')
-    write(callbacks, atoms + 'RWTexture2D<FfxUInt32> rw_spd_global_atomic :\n')
+    atoms += 'RWTexture2D<FfxUInt32> rw_spd_global_atomic :\n'
+    write(callbacks, atoms)
+    run(configure, error='expected the SDK core include')
+    write(callbacks, atoms + '#include "../../../../../api/internal/gpu/ffx_core.h"\n')
     options = ''.join(f'key.FFX_FSR3UPSCALER_OPTION_B{i}\n' for i in range(6))
     families = [f'#include <ffx_fsr3upscaler_p{i}_pass{s}_permutations.h>\n'
                 for i in range(10) for s in ('', '_wave64', '_16bit', '_wave64_16bit')]
@@ -568,6 +586,99 @@ include("{rules}/BuildFidelityFXShaders.cmake")
         run(configure, error='unexpected upscaler permutation lookup')
     write(accessor, options + ''.join(families[:-1] + [families[0]]))
     run(configure, error='SDK lookup is missing a shader family')
+
+
+def check_fidelityfx_linux_staging(cmake, fixture):
+    source = fixture / 'source'
+    prepare_tree(source, read(ROOT / 'cmake/deps.json'))
+    rules = ROOT / 'cmake/fidelityfx'
+    write(source / 'cmake/fidelityfx/BuildFidelityFXLinux.cmake', (rules / 'BuildFidelityFXLinux.cmake').read_text(encoding='utf-8'))
+    write(source / 'cmake/fidelityfx/BuildFidelityFXShaders.cmake', '''
+set(ffx_output "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(ffx_vendor "${LARECOMP_FFX_LINUX_KIT}")
+set(ffx_internal "${ffx_vendor}/upscalers/fsr3/internal")
+add_custom_target(larecomp_ffx_linux_shaders)
+''')
+    gpu = (ROOT / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
+    ffx = gpu.split('# The temporal upscaler\'s FidelityFX backend', 1)[1].split('if(LARECOMP_FFX_KIT)', 1)[0]
+    write(source / 'src/gpu/CMakeLists.txt', '''
+add_library(larecomp_gpu OBJECT dummy.cpp)
+''' + '#' + ffx + '''
+set_target_properties(larecomp_gpu larecomp_ffx_shader_tables_test PROPERTIES LINKER_LANGUAGE CXX)
+if(TARGET larecomp_ffx_vk)
+    set_target_properties(larecomp_ffx_vk larecomp_ffx_lookup_check PROPERTIES LINKER_LANGUAGE CXX)
+endif()
+get_target_property(deps larecomp_gpu MANUALLY_ADDED_DEPENDENCIES)
+file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
+''')
+    for name in ('src/gpu/dummy.cpp', 'src/gpu/temporal_ffx.cpp', 'src/gpu/temporal_ffx_vk.cpp',
+                 'cmake/fidelityfx/ffx_shader_tables_test.cpp', 'cmake/fidelityfx/ffx_shader_tables.cpp',
+                 'cmake/fidelityfx/ffx_linux.cpp'):
+        write(source / name)
+    vendor = source / 'ffx-kit'
+    sdk_files = {
+        'api/internal/ffx_provider.h': 'ffxProvider* GetProvider(',
+        'upscalers/fsr3/include/ffx_fsr3upscaler.h': '(FFX_SDK_DEFAULT_CONTEXT_SIZE)',
+        'upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp': '1ui64',
+        'backend/vk/ffx_vk.cpp': '\n'.join((
+            'vkCreateImage(', '= vkGetDeviceProcAddr;', '#include "../../api/internal/ffx_blob_decompress.h"',
+            'ffxDecompressShaderBlob(pShaderBlob->data, pShaderBlob->size, shaderCodeScratch, &shaderCodeData, &shaderCodeSize);',
+            '(bool)shaderFloat18Int8Features.shaderFloat16', 'if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT',
+        )),
+    }
+    for name in ('api/internal/ffx_assert.cpp', 'api/internal/ffx_message.cpp', 'api/internal/ffx_object_management.cpp',
+                 'upscalers/fsr3/internal/ffx_fsr3upscaler.cpp', 'upscalers/fsr3/internal/ffx_fsr3upscaler_shaderblobs.cpp'):
+        sdk_files[name] = '// fixture source'
+    for name, data in sdk_files.items():
+        write(vendor / name, data)
+    notice = vendor / 'docs/license.md'
+    write(notice)
+    notice.write_bytes(b'Binary terms\r\n\r\nMIT terms\nFinal notice line')
+    module = 'liblarecomp_ffx_vk.so'
+    licence = 'amd_fidelityfx_license.md'
+    probe = 'install.fidelityfx_files'
+    common = ('-Dfixture_fidelityfx=ON', '-DLARECOMP_DXC_HOST_TOOL=fallback-dxc',
+              '-DLARECOMP_FFX_LINUX_PINNED_FILES=' + ';'.join('Kits/FidelityFX/' + name for name in sdk_files))
+    for case, kit, dxc in (('enabled', vendor, 'pinned'), ('no-kit', '', 'pinned'),
+                           ('fallback', vendor, ''), ('warm-fallback', vendor, '')):
+        out = fixture / ('enabled' if case == 'warm-fallback' else case)
+        copy = out / 'ffx-copy.txt'
+        copy.unlink(missing_ok=True)
+        log = 'pinned Linux DXC unavailable, building without FSR' if kit and not dxc else None
+        manifest, _ = configure(cmake, source, out, windows=False, gpu=False, runtime='.', diagnostic=log,
+                                options=(*common, f'-DLARECOMP_FFX_LINUX_KIT={kit}', f'-DLARECOMP_DXC_LINUX_TOOL_SHA256={dxc}'))
+        enabled = bool(kit and dxc)
+        stage = {entry['to']: entry for entry in manifest['stage']}
+        targets = (out / 'build.ninja').read_text(encoding='utf-8')
+        assert ('build larecomp_ffx_vk:' in targets) == enabled, case
+        assert ('larecomp_ffx_vk' in (out / 'ffx-deps.txt').read_text(encoding='utf-8').split(';')) == enabled, case
+        assert set(manifest['features']) & {'fidelityfx', 'fidelityfx_frame_generation', 'ray_regeneration'} == (
+            {'fidelityfx'} if enabled else set()), (case, manifest['features'])
+        assert not {'install.fidelityfx_frame_generation', 'install.fidelityfx_ray_regeneration'} & manifest['facts'].keys(), case
+        assert (module in stage) == (licence in stage) == (probe in manifest['facts']) == enabled, case
+        assert copy.is_file() == enabled, case
+        if enabled:
+            assert stage[module] == {'from': module, 'to': module, 'kind': 'dll', 'required': True}
+            assert stage[licence] == {'from': licence, 'to': licence, 'kind': 'licence', 'required': True, 'licence_for': module}
+            assert manifest['facts'][probe] == {'all_of': [module]}
+            command = copy.read_text(encoding='utf-8').split(';')
+            assert command[:4] == ['TARGET', 'larecomp_ffx_vk', 'POST_BUILD', 'COMMAND'] and command[-1] == 'VERBATIM', command
+            assert command[5:7] == ['-E', 'copy_if_different'], command
+            assert list(map(Path, command[7:-1])) == [notice, out / licence], command
+            run(command[4:-1])
+            assert (out / licence).read_bytes() == notice.read_bytes()
+
+    options = (*common, f'-DLARECOMP_FFX_LINUX_KIT={vendor}', '-DLARECOMP_DXC_LINUX_TOOL_SHA256=pinned')
+    diagnostics = ('expected the SDK provider registry', 'context_header overlay expected', 'provider overlay expected')
+    for index, (name, data) in enumerate(list(sdk_files.items())[:4]):
+        for fragment in data.splitlines():
+            diagnostic = (diagnostics[index] if index < len(diagnostics) else
+                          'expected Vulkan calls' if fragment == 'vkCreateImage(' else 'backend overlay expected')
+            write(vendor / name, data.replace(fragment, '', 1))
+            configure(cmake, source, fixture / 'enabled', windows=False, gpu=False, runtime='.', options=options,
+                      error=diagnostic)
+        write(vendor / name, data)
+    configure(cmake, source, fixture / 'enabled', windows=False, gpu=False, runtime='.', options=options)
 
 
 def check_dlss_linux(cmake, fixture):
@@ -929,6 +1040,8 @@ def main():
         check_dlss_linux(args.cmake, temp / 'dlss-linux')
         print('Linux DLSS verified downloads, hash failures, offline fallback and retry, missing pins, fetch gates and runtime/licence staging checked')
         check_fidelityfx_linux(args.cmake, temp / 'fidelityfx-linux')
+        check_fidelityfx_linux_staging(args.cmake, temp / 'fidelityfx-linux-staging')
+        print('Linux FidelityFX module, whole notice, features and probes checked with and without the kit and pinned compiler')
         check_fidelityfx_shader_rules(args.cmake, temp / 'fidelityfx-shader-rules')
         print('Linux FidelityFX pin completeness, hash failures, offline inputs and retry checked')
 
