@@ -78,6 +78,10 @@ The rules:
 
 Which place the newer launcher comes from is not part of the contract; the launcher shows its own.
 
+`install.dlss_files` is the preferred name for the presence of the DLSS runtime. The install manifest and machine document
+also write `install.streamline_files` with the same probe or value so version 1 launchers can keep using it. Launchers that
+know both names prefer `install.dlss_files` and fall back to the older name for older game builds.
+
 ## SDK pin and prebuilt kit
 
 `launcher-recipe.json` can name the exact LAR-RXSDK revision in `sdk.commit`. Use 40 lowercase hexadecimal digits and match
