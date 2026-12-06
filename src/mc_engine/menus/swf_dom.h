@@ -32,6 +32,11 @@ bool FindMovie(const uint8_t* base, const char* name, Movie& out);
 // Direct child of `parent` whose instance name (+196) is `name`; 0 if none.
 uint32_t FindChild(const uint8_t* base, uint32_t parent, const char* name);
 
+// The first instance at or under `root`, at most `levels` down, that has direct
+// children named `a` and `b`; 0 if none.
+uint32_t FindParentOf(const uint8_t* base, uint32_t root, const char* a, const char* b,
+                      int levels);
+
 // Direct child of `parent` at `depth`; 0 if none.
 uint32_t ChildAtDepth(const uint8_t* base, uint32_t parent, uint16_t depth);
 
@@ -93,6 +98,13 @@ void SetAlphaPercent(uint8_t* base, uint32_t inst, int percent);
 // next draw rebuilds the matrix from them (+81, sub_825F8C70).
 void SetX(uint8_t* base, uint32_t inst, float x);
 void SetY(uint8_t* base, uint32_t inst, float y);
+// _y and _yscale as the script reads them back.
+float GetY(const uint8_t* base, uint32_t inst);
+float GetYScale(const uint8_t* base, uint32_t inst);
+// _yscale, in percent.
+void SetYScale(uint8_t* base, uint32_t inst, float percent);
+// _alpha as the draw holds it, 255 = opaque.
+uint8_t GetAlpha(const uint8_t* base, uint32_t inst);
 // Color.setRGB (0xRRGGBB): the tint +76..+78 the instance's children are drawn
 // with (sub_825FB348 hands it to each child's color).
 void SetTint(uint8_t* base, uint32_t inst, uint32_t rgb);
