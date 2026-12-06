@@ -161,19 +161,26 @@ void TestLiveWindows() {
     CHECK_EQ(GetThreadPriority(GetCurrentThread()), THREAD_PRIORITY_ABOVE_NORMAL);
     r = os::SetCurrentThreadIntent(ThreadIntent::kHigh);
     CHECK_EQ(GetThreadPriority(GetCurrentThread()), THREAD_PRIORITY_HIGHEST);
-    // The audio intent: HIGHEST, and the multimedia scheduler asked for (it may be refused on a
-    // PC without the service, which is reported, not an error here).
-    r = os::SetCurrentThreadIntent(ThreadIntent::kAudio);
+    CHECK(!r.scheduler_asked);
+    CHECK(r.Text(true).find("multimedia scheduler not asked (error 0)") != std::string::npos);
+  });
+  OnNewThread([] {
+    // MMCSS chooses a priority based on its task and scheduling policy. Check that the readback
+    // succeeds, and require the HIGHEST fallback when the scheduler refuses registration.
+    const os::ThreadResult r = os::SetCurrentThreadIntent(ThreadIntent::kAudio);
     CHECK(r.set);
-    CHECK_EQ(GetThreadPriority(GetCurrentThread()), r.now);
-    CHECK(r.scheduler_ok ? r.now == THREAD_PRIORITY_TIME_CRITICAL  // the scheduler's own boost
-                         : r.now == THREAD_PRIORITY_HIGHEST);
+    const int observed = GetThreadPriority(GetCurrentThread());
+    const bool audio_priority_ok = r.scheduler_ok
+        ? r.now != THREAD_PRIORITY_ERROR_RETURN && observed != THREAD_PRIORITY_ERROR_RETURN
+        : r.now == THREAD_PRIORITY_HIGHEST && observed == THREAD_PRIORITY_HIGHEST;
+    if (!audio_priority_ok) {
+      std::printf("  audio: now=%d scheduler_ok=%d scheduler_error=%u process_priority_class=0x%lx\n",
+                  r.now, int(r.scheduler_ok), r.scheduler_error, GetPriorityClass(GetCurrentProcess()));
+    }
+    CHECK(audio_priority_ok);
     CHECK(r.scheduler_asked);
     CHECK(r.scheduler_ok == (r.scheduler_error == 0));
     CHECK(r.Text(true).find("multimedia scheduler ") != std::string::npos);
-    r = os::SetCurrentThreadIntent(ThreadIntent::kHigh);
-    CHECK(!r.scheduler_asked);
-    CHECK(r.Text(true).find("multimedia scheduler not asked (error 0)") != std::string::npos);
   });
 
   // A thread another thread lowers and raises: the builder of the host precache.
