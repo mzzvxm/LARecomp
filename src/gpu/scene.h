@@ -433,7 +433,7 @@ class Scene {
   bool RecordMirrorStamp(const ResolveRecord& record, plume::RenderCommandList* list);
   // The main colour target a copy of the game view's colour reads (the stamp's and the glass overlay's target): null with *other_copy true when the copy is not the game view's (the reader waits for the one that
   // is), null with it false when the target is not there; `key` is the colour's identity (the depth's samples). Creates nothing but a grown copy of the target (EdramTargets::Get).
-  EdramTargets::Target* MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key);
+  EdramTargets::Target* MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key, bool allow_pause_view = false);
   // The same copy, after the stamp: the side mirrors' glass drawn again into the main colour with the main depth bound (mirror_overlay.h). True when it recorded.
   bool RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandList* list);
   bool RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list);  // vehicle_fx_pass.h
