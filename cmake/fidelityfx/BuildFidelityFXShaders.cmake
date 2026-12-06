@@ -6,6 +6,7 @@ set(ffx_internal "${ffx_vendor}/upscalers/fsr3/internal")
 set(ffx_accessor "${ffx_internal}/ffx_fsr3upscaler_shaderblobs.cpp")
 set(ffx_callbacks "${ffx_gpu}/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h")
 set(ffx_script "${CMAKE_CURRENT_LIST_DIR}/CompileFidelityFXPass.cmake")
+get_filename_component(ffx_dxc_lib "${LARECOMP_DXC_LINUX_LIB}" DIRECTORY)
 
 # The HLSL uses formatless UAVs except the two R32_UINT resources used by image atomics.
 # Give DXC their formats in a build-tree copy. The SDK's source cache stays intact.
@@ -68,7 +69,7 @@ foreach(pass IN LISTS passes)
         list(APPEND ffx_headers "${header}" "${wave_header}")
         add_custom_command(OUTPUT "${header}" "${wave_header}"
             COMMAND "${CMAKE_COMMAND}"
-                "-Dcompiler=${CMAKE_COMMAND};-E;env;${LARECOMP_DXC_HOST_TOOL}" "-Dshader=${shader}"
+                "-Dcompiler=${CMAKE_COMMAND};-E;env;LD_LIBRARY_PATH=${ffx_dxc_lib};${LARECOMP_DXC_LINUX_TOOL}" "-Dshader=${shader}"
                 "-Dincludes=${ffx_overlay};${ffx_gpu};${ffx_gpu}/fsr3upscaler;${ffx_vendor}/api/internal/gpu"
                 "-Dgenerator=$<TARGET_FILE:larecomp_ffx_shader_tables>"
                 "-Doptions=${options}" "-Dprecision=${precision}" "-Dname=${name}"

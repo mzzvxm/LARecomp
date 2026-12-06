@@ -16,14 +16,30 @@ function(larecomp_fetch_fidelityfx_linux)
     endif()
 
     set(required
+        api/include/ffx_api.h api/include/ffx_api.hpp
+        api/include/ffx_api_types.h api/include/vk/ffx_api_vk.h
+        api/internal/ffx_api_helper.h api/internal/ffx_backends.h
+        api/internal/ffx_assert.cpp api/internal/ffx_assert.h
+        api/internal/ffx_error.h api/internal/ffx_interface.h api/internal/ffx_internal_types.h
+        api/internal/ffx_message.cpp api/internal/ffx_message.h
+        api/internal/ffx_object_management.cpp api/internal/ffx_object_management.h
+        api/internal/ffx_provider.h api/internal/ffx_util.h
         api/internal/gpu/ffx_common_types.h
         api/internal/gpu/ffx_core.h
+        api/internal/gpu/ffx_core_cpu.h
         api/internal/gpu/ffx_core_gpu_common.h
         api/internal/gpu/ffx_core_gpu_common_half.h
         api/internal/gpu/ffx_core_hlsl.h
         api/internal/gpu/ffx_core_portability.h
+        backend/vk/ffx_vk.cpp backend/vk/ffx_vk.h
         docs/license.md
+        framegeneration/fsr3/include/gpu/frameinterpolation/ffx_frameinterpolation_resources.h
+        framegeneration/include/vk/ffx_api_framegeneration_vk.h
+        upscalers/fsr3/include/ffx_fsr3upscaler.h
+        upscalers/fsr3/include/ffx_provider_fsr3upscale.h
         upscalers/fsr3/include/gpu/fsr1/ffx_fsr1.h
+        upscalers/fsr3/include/gpu/fsr2/ffx_fsr2_resources.h
+        upscalers/fsr3/include/gpu/fsr3/ffx_fsr3_resources.h
         upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h
         upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h
         upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h
@@ -40,7 +56,11 @@ function(larecomp_fetch_fidelityfx_linux)
         upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h
         upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h
         upscalers/fsr3/include/gpu/spd/ffx_spd.h
+        upscalers/fsr3/internal/ffx_fsr3upscaler.cpp
+        upscalers/fsr3/internal/ffx_fsr3upscaler_private.h
         upscalers/fsr3/internal/ffx_fsr3upscaler_shaderblobs.cpp
+        upscalers/fsr3/internal/ffx_fsr3upscaler_shaderblobs.h
+        upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp
         upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_accumulate_pass.hlsl
         upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_autogen_reactive_pass.hlsl
         upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_debug_view_pass.hlsl
@@ -50,7 +70,8 @@ function(larecomp_fetch_fidelityfx_linux)
         upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_prepare_reactivity_pass.hlsl
         upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_rcas_pass.hlsl
         upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_shading_change_pass.hlsl
-        upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_shading_change_pyramid_pass.hlsl)
+        upscalers/fsr3/internal/shaders/ffx_fsr3upscaler_shading_change_pyramid_pass.hlsl
+        upscalers/include/ffx_upscale.h upscalers/include/ffx_upscale.hpp)
     list(LENGTH required required_count)
     if(NOT count EQUAL required_count)
         message(WARNING "FidelityFX: incomplete Linux file pins, building without FSR")
@@ -135,6 +156,7 @@ function(larecomp_fetch_fidelityfx_linux)
     list(FILTER dependencies INCLUDE REGEX "\\.h$")
     set(LARECOMP_FFX_LINUX_KIT "${root}/Kits/FidelityFX" PARENT_SCOPE)
     set(LARECOMP_FFX_LINUX_SHADER_HEADERS "${dependencies}" PARENT_SCOPE)
+    set(LARECOMP_FFX_LINUX_PINNED_FILES "${paths}" PARENT_SCOPE)
     message(STATUS "larecomp: FidelityFX SDK ${version} for Linux fetched and verified in ${root}")
 endfunction()
 
