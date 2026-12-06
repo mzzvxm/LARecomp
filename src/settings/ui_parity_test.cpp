@@ -7,6 +7,7 @@
 #include "gpu/city_rt_rules.h"
 #include "gpu/denoiser_setting.h"
 #include "gpu/gi_setting.h"
+#include "gpu/latency.h"
 #include "gpu/ray_regen_rules.h"
 #include "gpu/rtao_setting.h"
 #include "gpu/upscale_modes.h"
@@ -427,6 +428,27 @@ void FrameGenerationAndLatency(Fixture& f) {
             }
 }
 
+// Vulkan exposes the same enabled features to the renderer on both platforms.
+void VulkanLatency(Fixture& f) {
+    namespace latency = mcla::gpu::latency;
+    f.F("live.latency_health", "ok");
+    for (bool nv : flags) for (bool amd : flags) {
+        const auto kind = latency::VulkanKind(nv, amd);
+        f.F("features.latency.kind", latency::KindFact(kind));
+        Check(f.Row("PM_RxGpuReflex").IsListed() == nv, "Vulkan Reflex", "listed");
+        Check(f.Row("PM_RxGpuAntiLag").IsListed() == (!nv && amd), "Vulkan Anti-Lag 2", "listed");
+        for (bool generated : flags) for (bool default_on : flags) {
+            const bool boost = kind == latency::Kind::kReflex;
+            Check(latency::ModeWanted("off", default_on, boost, generated).on == generated,
+                  "Vulkan latency", "frame generation forces off setting on");
+            Check(latency::ModeWanted("auto", default_on, boost, generated).on == (generated || default_on),
+                  "Vulkan latency", "auto mode");
+            Check(latency::ModeWanted("boost", default_on, boost, generated).boost == nv,
+                  "Vulkan latency", "Reflex boost");
+        }
+    }
+}
+
 void CityCoverageWarning(Fixture& f) {
     namespace rt = mcla::gpu::city_rt;
     using enum rt::CoveragePressure;
@@ -543,6 +565,7 @@ int main(int argc, char** argv) {
     Display(fixture);
     Upscaling(fixture);
     FrameGenerationAndLatency(fixture);
+    VulkanLatency(fixture);
     Denoiser(fixture);
     CityCoverageWarning(fixture);
     std::printf("pause menu parity: %d checks, %d failed\n", checks, failures);
