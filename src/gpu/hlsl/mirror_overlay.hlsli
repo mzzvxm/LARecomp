@@ -99,4 +99,14 @@ float MirrorOverlayEdgeFade(float2 uv) {
   return saturate(e / kMirrorOverlayEdgeFade);
 }
 
+// Only this portion of the composite comes from the rear view. A cabin
+// aperture can contribute its own colour even where the reflection is absent.
+float MirrorOverlayWeight(float3 uv, float coverage) {
+  return uv.z > 0.0f ? MirrorOverlayEdgeFade(float2(uv.x, uv.y)) * (1.0f - coverage) : 0.0f;
+}
+
+float MirrorOverlayCoverageClip(float reflection_weight) {
+  return reflection_weight > 0.0f ? 1.0f : -1.0f;
+}
+
 #endif  // MCLA_GPU_MIRROR_OVERLAY_HLSLI
