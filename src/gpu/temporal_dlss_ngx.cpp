@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <mutex>
@@ -95,35 +94,11 @@ NVSDK_NGX_PerfQuality_Value NgxMode(UpscaleMode mode) {
   }
 }
 
-// LARECOMP_DLSS_PRESET: a letter (A..O) for every mode, or 0 for NVIDIA's defaults. K (the
-// transformer model) by default.
-unsigned PresetFromEnv() {
-  const char* text = std::getenv("LARECOMP_DLSS_PRESET");
-  if (!text || !*text) {
-    return NVSDK_NGX_DLSS_Hint_Render_Preset_K;
-  }
-  const char c = char(std::toupper(static_cast<unsigned char>(text[0])));
-  if (c == '0') {
-    return NVSDK_NGX_DLSS_Hint_Render_Preset_Default;
-  }
-  if (c >= 'A' && c <= 'O') {
-    return unsigned(c - 'A' + 1);
-  }
-  return NVSDK_NGX_DLSS_Hint_Render_Preset_K;
-}
-
-char PresetLetter(unsigned preset) {
-  return preset == 0 ? '-' : char('A' + preset - 1);
-}
-
-// LARECOMP_NGX_LOG=1: NGX's own lines go to the game's log (and NGX writes its files under logs/ngx).
-bool g_ngx_verbose = false;
-
 void NVSDK_CONV NgxLog(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_Feature) {
-  if (!g_ngx_verbose) {
+  if (!message) {
     return;
   }
-  std::string text(message ? message : "");
+  std::string text(message);
   while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) {
     text.pop_back();
   }
@@ -164,7 +139,6 @@ struct DlssBackend::Impl {
   uint32_t feature_in[2] = {};
   uint32_t feature_out[2] = {};
   bool feature_dispatched = false;
-  unsigned preset = NVSDK_NGX_DLSS_Hint_Render_Preset_K;
   uint64_t dispatches = 0;
   uint64_t features_made = 0;
   std::vector<Retired> retired;
@@ -236,13 +210,9 @@ bool DlssBackend::Impl::Init(std::string* why) {
   NVSDK_NGX_FeatureCommonInfo info{};
   info.PathListInfo.Path = paths;
   info.PathListInfo.Length = 1;
-  const char* log_env = std::getenv("LARECOMP_NGX_LOG");
-  g_ngx_verbose = log_env && *log_env && *log_env != '0';
-  // (NGX refuses a start that disables its other sinks without a callback: the callback is always
-  // given, and drops the lines unless asked for)
   info.LoggingInfo.LoggingCallback = NgxLog;
-  info.LoggingInfo.MinimumLoggingLevel = g_ngx_verbose ? NVSDK_NGX_LOGGING_LEVEL_ON : NVSDK_NGX_LOGGING_LEVEL_OFF;
-  info.LoggingInfo.DisableOtherLoggingSinks = !g_ngx_verbose;
+  info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
+  info.LoggingInfo.DisableOtherLoggingSinks = true;
 
   NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_Init_with_ProjectID(
       kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, kEngineVersion, data_dir_w.c_str(),
@@ -285,7 +255,6 @@ bool DlssBackend::Impl::Init(std::string* why) {
     *why = "NGX could not allocate parameters: " + ResultText(r);
     return false;
   }
-  preset = PresetFromEnv();
   return true;
 }
 
@@ -318,9 +287,7 @@ void DlssBackend::Probe(Device& device, FrameRing&) {
     return;
   }
   const double ms = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
-  REXLOG_INFO("{} NGX started on '{}' in {:.0f} ms: DLSS and DLAA can run (preset {}, "
-              "LARECOMP_DLSS_PRESET changes it)",
-              kPrefix, desc.name, ms, PresetLetter(i.preset));
+  REXLOG_INFO("{} NGX started on '{}' in {:.0f} ms: DLSS and DLAA can run", kPrefix, desc.name, ms);
   i.Settle(BackendState::kAvailable, true, {});
 }
 
@@ -410,14 +377,7 @@ bool DlssBackend::Impl::MakeFeature(VkCommandBuffer cmd, const TemporalInputs& i
   for (int axis = 0; axis < 2; ++axis) {
     in_size[axis] = std::max(in.render_size[axis], has_request ? request.render_size[axis] : 0u);
   }
-  for (const char* key : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality}) {
-    NVSDK_NGX_Parameter_SetUI(params, key, preset);
-  }
+  // Leave the render preset hints unset so NVIDIA selects the defaults for each mode.
   NVSDK_NGX_DLSS_Create_Params cp{};
   cp.Feature.InWidth = in_size[0];
   cp.Feature.InHeight = in_size[1];
@@ -445,9 +405,9 @@ bool DlssBackend::Impl::MakeFeature(VkCommandBuffer cmd, const TemporalInputs& i
   feature_out[1] = in.output_size[1];
   feature_dispatched = false;
   ++features_made;
-  REXLOG_INFO("{} feature {} made in {:.0f} ms: {} {}x{} to {}x{}, preset {}", kPrefix, features_made, ms,
+  REXLOG_INFO("{} feature {} made in {:.0f} ms: {} {}x{} to {}x{}", kPrefix, features_made, ms,
               ModeInfoOf(Upscaler::kDlss, mode).name, in_size[0], in_size[1], in.output_size[0],
-              in.output_size[1], PresetLetter(preset));
+              in.output_size[1]);
   return true;
 }
 
@@ -508,16 +468,10 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
   ep.InMVScaleY = in.motion_scale[1];
   ep.InPreExposure = 1.0f;
   ep.InExposureScale = 1.0f;
-  // The reactive mask (upscaler_masks.h: shadow decals, particles, light volumes) as NGX's
-  // bias-current-colour mask only when LARECOMP_DLSS_BIAS_MASK=1: where it is 1 DLSS drops the
-  // history, so those surfaces show the raw jittered scene and shimmer at the upscaled modes.
+  // The first mask tag sends the reactive mask as the bias-current-colour input, as in Streamline.
   NVSDK_NGX_Resource_VK mask_res{};
-  static const bool bias_mask = [] {
-    const char* text = std::getenv("LARECOMP_DLSS_BIAS_MASK");
-    return text && *text && *text != '0';
-  }();
   const uint32_t tag_bits = uint32_t(larecomp::settings::mcla_gpu_dlss_mask_tags.Get());
-  if (bias_mask && in.mask.texture && (tag_bits & 1u) != 0) {
+  if (in.mask.texture && (tag_bits & 1u) != 0) {
     const backend::NativeImage mask = backend::NativeImageOf(in.mask.texture, backend::ImageUse::kComputeRead);
     if (mask.resource && mask.view) {
       mask_res = Resource(in.mask, mask, false);
