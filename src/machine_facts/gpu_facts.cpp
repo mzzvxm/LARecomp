@@ -378,11 +378,7 @@ void RefreshGpuFacts(GpuFacts& out) {
     if (dlss_fg.listed) out.dlss_multiplier = dlss_fg.max_multiplier;
     else out.dlss_multiplier.reset();
   }
-  switch (latency::AvailableKind()) {
-    case latency::Kind::kNone: out.latency = "none"; break;
-    case latency::Kind::kReflex: out.latency = "reflex"; break;
-    case latency::Kind::kAntiLag: out.latency = "antilag2"; break;
-  }
+  out.latency = latency::KindFact(latency::AvailableKind());
   out.latency_auto = latency::AutoIsOn();
 
   const auto rr = dlss::GetRayReconstructionFacts();
