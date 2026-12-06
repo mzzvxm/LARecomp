@@ -678,6 +678,10 @@ add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)
+find_package(Threads)
+if (Threads_FOUND)
+    target_link_libraries(larecomp_capture_visual_test PRIVATE Threads::Threads)
+endif()
 # A take's sound (src/mc_engine/cinematic/capture_audio_core.h): the samples a number of video frames owns, the mixer frames that cover them, the books of what
 # was released, arrived, given up and written, and the WAV file. A check that needs no game:
 #   cmake --build <build dir> --target larecomp_capture_audio_test, then run <build dir>/larecomp_capture_audio_test (exit 0 = passed).
@@ -1051,6 +1055,7 @@ target_include_directories(larecomp_preset_track_test PRIVATE src)
 # loopback sockets, the camera projection, the route reducer, the path rule, the PNG writer) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_test, then run <build dir>/larecomp_director_test (exit 0 = passed).
 add_executable(larecomp_director_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/cinematic/director/director_test.cpp
     src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/json.cpp
@@ -1084,6 +1089,7 @@ target_include_directories(larecomp_scene_edit_test PRIVATE src src/mc_engine/ci
 # have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_panel_test, then run <build dir>/larecomp_director_panel_test (exit 0 = passed).
 add_executable(larecomp_director_panel_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/ui/director_panel_test.cpp
     src/mc_engine/ui/director_timeline.cpp
     src/mc_engine/ui/director_gizmos.cpp

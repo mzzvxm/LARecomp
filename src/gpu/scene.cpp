@@ -3657,6 +3657,26 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
   if (composite_census_.after()) {
     composite_census_.OnDrawAfter(CompositeTarget(last_color0_), r.ps_identity);
   }
+  // Copy the native mask at the game's lighting draw, including when the AO
+  // passes are off. The memo is the binding prepared for this actual draw.
+  if (ao_ && ao_->CaptureMaskPending() && d.ps && d.key.color_count &&
+      temporal::MatchMainView(&color_keys[0], nullptr).color) {
+    for (uint32_t fetches = d.ps->texture_fetch_mask; fetches && ao_->CaptureMaskPending(); fetches &= fetches - 1) {
+      const uint32_t slot = uint32_t(std::countr_zero(fetches));
+      const auto* binding = last_fetch_[slot];
+      if (!binding || !binding->is_texture) continue;
+      uint32_t words[6];
+      if (fetch_memo_raw_) {
+        for (uint32_t i = 0; i < 6; ++i) words[i] = LoadBe32(binding->key.bytes.data() + 4 * i);
+      } else {
+        std::memcpy(words, binding->key.bytes.data(), sizeof(words));
+      }
+      const TextureFetch fetch = ReadTextureFetch(words);
+      if (!vis::IsNativeShadowMask(fetch.is_texture, fetch.image_base_page, fetch.key.format, fetch.key.width)) continue;
+      BindFramebuffer(list, nullptr);
+      ao_->CaptureGameMask(list, words, binding->texture);
+    }
+  }
   BindFramebuffer(list, framebuffer);
   Lap(Stage::kTargets);
 
@@ -4961,6 +4981,35 @@ void Scene::CollectVisualSources(VisualSources& sources) const {
   if (ao_) {
     sources.images[vis::kAo] = VisualSource::Image(ao_->CaptureAo());
     sources.images[vis::kGi] = VisualSource::Image(ao_->CaptureBounce(), 2);
+    sources.images[vis::kShadowMask] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowMask), vis::CaptureChannel(vis::kShadowMask, ao_->CaptureMaskChannel()));
+    sources.images[vis::kShadowMask].sampling = ao_->CaptureMaskSampling();
+    sources.images[vis::kShadowMask].age_known = ao_->CaptureMaskCurrent();
+    sources.images[vis::kShadowCar] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowCar), vis::CaptureChannel(vis::kShadowCar, 0));
+    sources.images[vis::kShadowCar].sampling = vis::TermSampling(vis::kShadowCar);
+    sources.images[vis::kShadowRtSun] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowRtSun), vis::CaptureChannel(vis::kShadowRtSun, 0));
+    sources.images[vis::kShadowRtSun].sampling = vis::TermSampling(vis::kShadowRtSun);
+    sources.images[vis::kShadowContact] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowContact));
+    sources.images[vis::kShadowContact].stage = ao_->CaptureContactStage();
+    sources.images[vis::kShadowContact].sampling = ao_->CaptureContactSampling();
+    sources.images[vis::kDepth] = VisualSource::Image(ao_->CaptureTerm(vis::kDepth));
+    sources.images[vis::kDepth].depth_tag_mask = ao_->CaptureDepthTagMask();
+    sources.images[vis::kDepth].depth_grid = ao_->CaptureDepthGrid();
+    sources.images[vis::kDepth].depth_phase = ao_->CaptureDepthPhase();
+    sources.images[vis::kDepth].render_width = ao_->CaptureDepthRenderWidth();
+    sources.images[vis::kDepth].render_height = ao_->CaptureDepthRenderHeight();
+    for (uint32_t i = vis::kShadowMask; i <= vis::kDepth; ++i) {
+      if ((visual_mask_ & (1u << i)) && !sources.images[i].texture)
+        sources.absent[i] = ao_->CaptureTermAbsence(static_cast<vis::Buffer>(i));
+    }
+  }
+  if (mirror_view_ && (visual_mask_ & vis::Bit(vis::kMirror))) {
+    sources.mirror_needs_coverage = mirror_view_->CaptureNeedsCoverage();
+    sources.mirror_coverage = mirror_view_->CaptureCoverage();
+    sources.images[vis::kMirror] = VisualSource::Image(mirror_view_->CaptureImage());
+    sources.images[vis::kMirror].age_frames = mirror_view_->CaptureAgeFrames();
+    sources.images[vis::kMirror].origin = mirror_view_->CaptureOrigin();
+    if (!sources.images[vis::kMirror].texture)
+      sources.absent[vis::kMirror] = mirror_view_->CaptureAbsence();
   }
   if (vpl_ && vpl_->Capture()) {
     // The GI stream carries the irradiance when the virtual pass ran.

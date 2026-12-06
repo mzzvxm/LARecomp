@@ -176,7 +176,7 @@ bool ScreenShared::CaptureLightsAfter(const ResolveRecord& record, const Resolve
   if (!lights_first_logged_) {
     lights_first_logged_ = true;
     REXLOG_INFO("{} the first lights capture for the bounce light: {}x{} RGBA16F, the colour before and after the deferred light pass ({:.1f} MiB for the two; the next frame's colour chain adds the difference "
-                "where it reprojects into it, perf/GI-BOUNCE.md)",
+                "where it reprojects into it)",
                 kLightsPrefix, lights_pre_.width, lights_pre_.height, double(2 * TextureBytes(lights_pre_.width, lights_pre_.height, 1, lights_pre_.format)) / (1024.0 * 1024.0));
   }
   return true;

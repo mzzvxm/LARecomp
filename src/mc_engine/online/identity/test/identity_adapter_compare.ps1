@@ -11,18 +11,23 @@
 #
 #   powershell -NoProfile -File identity_adapter_compare.ps1 [-OldRef 4364d9ca] [-Clang <clang++.exe>] [-Work <folder>] [-Scenarios a,b,...]
 #
-# Needs git and tar on the PATH and a clang++ that targets Windows. Pass its path with -Clang.
+# Needs git and tar on the PATH and a clang++ that targets Windows. Pass its path with -Clang or LARECOMP_CLANG; otherwise clang++ is found on PATH.
 # No game, SDK or live server is needed. The test uses 127.0.0.1. Exit code 0 means both builds passed and agreed.
 
 param(
     [string]$OldRef = '4364d9ca',
-    [string]$Clang = 'C:\mcv\larecomp\labuild\tools\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin\clang++.exe',
+    [string]$Clang,
     [string]$Work = (Join-Path $env:TEMP 'identity-adapter-compare'),
     # All of them by default. 'client' is the one that talks to a fake relay and the nick registry on 127.0.0.1; the rest open no socket.
     [string[]]$Scenarios = @('fresh', 'existing', 'unreadable', 'legacy', 'legacyxuid', 'ops', 'client', 'setaside2', 'importkeeps', 'locked')
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $Clang) { $Clang = $env:LARECOMP_CLANG }
+if (-not $Clang) { $Clang = 'clang++' }
+$foundClang = Get-Command $Clang -ErrorAction SilentlyContinue
+if (-not $foundClang) { throw "clang++ not found: $Clang; specify -Clang or LARECOMP_CLANG" }
+$Clang = $foundClang.Source
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..\..')).Path
 
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }

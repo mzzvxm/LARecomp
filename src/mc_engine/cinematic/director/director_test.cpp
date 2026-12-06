@@ -44,8 +44,12 @@
 #include "mc_engine/input/synthetic_start.h"
 #include "path_follow.h"
 #include "png_writer.h"
+#include "png_publication.h"
+#include "settings_ui/sha256.h"
 #include "scene.h"
 #include "scene_edit.h"
+#include "scene_publication.h"
+#include "still_name.h"
 #include "session_settle.h"
 
 using namespace mc::cinematic;
@@ -760,24 +764,120 @@ void TestPng() {
     broken[broken.size() - 20] ^= 0x55;
     Check(!DecodeStoredPng(broken, &w, &h, &rgb), "a corrupted file does not decode");
     // the file
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "larecomp_director_test_png";
-    std::filesystem::remove_all(dir);
+    const std::filesystem::path dir = larecomp::os::UniqueTempPath(std::filesystem::temp_directory_path() / "larecomp_director_test_png");
     std::string err;
     const std::string path = (dir / "sub" / "a.png").string();
     const bool wrote1 = WritePngFile(path, px, 3, 2, 0, true, &err);
     Check(wrote1, "write the file: " + err);
+    const auto no_temps = [&] {
+        std::error_code ec;
+        std::filesystem::directory_iterator it(dir / "sub", ec), end;
+        if (ec) return false;
+        for (; it != end; it.increment(ec)) {
+            if (ec || larecomp::os::IsTempNameOf(it->path().filename().string(), "a.png")) return false;
+        }
+        return !ec;
+    };
+    Check(no_temps(), "no PNG temporary files after success");
     std::vector<uint8_t> disk;
     {
         std::ifstream in(path, std::ios::binary);
         disk.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
     Check(DecodeStoredPng(disk, &w, &h, &rgb), "the file on disk decodes");
-    Check(!std::filesystem::exists(path + ".tmp"), "no temporary file is left");
+    std::vector<uint8_t> expected;
+    Check(EncodePng(px, 3, 2, 0, true, &expected), "encode file comparison");
+    const auto hash = [](const std::vector<uint8_t>& data) {
+        return larecomp::settings_ui::Sha256(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
+    };
+    Check(hash(disk) == hash(expected), "written PNG SHA-256 matches encoded bytes");
+    larecomp::os::MoveHooks fail;
+    fail.try_move = [](const auto&, const auto&, std::string* why) {
+        *why = "injected interruption before replacement";
+        return larecomp::os::MoveError::kOther;
+    };
+    Check(!WritePngFile(path, px, 3, 2, 0, false, &err, fail), "failed PNG replacement reports failure");
+    std::ifstream after(path, std::ios::binary);
+    std::vector<uint8_t> preserved((std::istreambuf_iterator<char>(after)), std::istreambuf_iterator<char>());
+    after.close();
+    Check(preserved == disk, "failed PNG replacement preserves all previous bytes");
+    Check(no_temps(), "no PNG temporary files after failure");
     const bool wrote2 = WritePngFile(path, px, 3, 2, 0, false, &err);
     Check(wrote2, "overwrite it: " + err);
     const bool wrote3 = WritePngFile(path, px, 0, 2, 0, false, &err);
     Check(!wrote3 && !err.empty(), "a refused picture says why");
     std::filesystem::remove_all(dir);
+}
+
+void TestScenePublication() {
+    const auto dir = larecomp::os::UniqueTempPath(std::filesystem::temp_directory_path() / "larecomp_director_scene");
+    const auto scene = dir / "scene.scene";
+    const auto backup = dir / "scene.scene.bak-20261204-120000";
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    std::string error;
+    Check(PublishSceneText(scene, "original", &error), "write original scene");
+    const auto named = dir / std::filesystem::path(u8"caf\u00e9.scene");
+    Check(PublishSceneText(named, "named", &error), "write Unicode-named scene");
+    Check(!scene_publication::WriteExclusive(named, "other", &error) && error.find("caf\xc3\xa9.scene") != std::string::npos,
+          "create failure identifies the UTF-8 path");
+    const auto from = dir / "move-source";
+    const auto target = dir / "move-target";
+    Check(scene_publication::WriteExclusive(from, "moved", &error), "prepare no-replace move");
+    const auto moved = scene_publication::MoveNoReplace(from, target, &error);
+    Check(moved == scene_publication::NoReplaceResult::kMoved && !std::filesystem::exists(from) && read(target) == "moved",
+          "no-replace move publishes a new file and removes its source");
+    if (!std::filesystem::exists(target)) { std::ofstream f(target, std::ios::binary); f << "moved"; }
+    if (std::filesystem::exists(from)) std::filesystem::remove(from);
+    Check(scene_publication::WriteExclusive(from, "new", &error), "prepare no-replace collision");
+    const auto collision = scene_publication::MoveNoReplace(from, target, &error);
+    Check(collision == scene_publication::NoReplaceResult::kFailed && read(target) == "moved" && std::filesystem::exists(from) &&
+              error.find("move-target") != std::string::npos,
+          "no-replace collision preserves destination and names it");
+    std::filesystem::remove(from);
+    Check(PublishSceneText(scene, "current", &error) && read(scene) == "current", "replace scene successfully");
+    larecomp::os::MoveHooks fail;
+    fail.try_move = [](const auto&, const auto&, std::string*) { return larecomp::os::MoveError::kOther; };
+    Check(!PublishSceneText(scene, "proposal", &error, fail) && read(scene) == "current", "failed scene replace keeps current bytes");
+    Check(WriteSceneBackup(backup, "older backup", &error), "create backup");
+    bool called = false;
+    const auto write = [&] { called = true; PublishSceneText(scene, "proposal", &error); };
+    const bool backup_ok = BackupThenWriteScene(backup, "current", write, &error);
+    Check(!backup_ok && !called && read(backup) == "older backup" && read(scene) == "current", "backup collision stops acceptance and preserves both files");
+    const auto other = dir / "other.bak";
+    const auto no_other_temps = [&] {
+        std::error_code ec;
+        std::filesystem::directory_iterator it(dir, ec), end;
+        if (ec) return false;
+        for (; it != end; it.increment(ec)) {
+            if (ec || larecomp::os::IsTempNameOf(it->path().filename().string(), "other.bak")) return false;
+        }
+        return !ec;
+    };
+    scene_publication::BackupHooks failed;
+    failed.move = [](const auto&, const auto&, std::string*) { return scene_publication::NoReplaceResult::kFailed; };
+    const bool failed_backup = BackupThenWriteScene(other, "current", write, &error, failed);
+    Check(!failed_backup && !called && !std::filesystem::exists(other) && read(scene) == "current", "failed backup stops acceptance");
+    Check(no_other_temps(), "failed backup leaves no temporary file");
+    scene_publication::BackupHooks unsupported;
+    unsupported.move = [](const auto&, const auto&, std::string*) { return scene_publication::NoReplaceResult::kUnsupported; };
+    Check(BackupThenWriteScene(other, "current", write, &error, unsupported) && called && read(other) == "current" && read(scene) == "proposal",
+          "exclusive-create backup fallback writes the scene after the backup");
+    Check(no_other_temps(), "backup fallback leaves no temporary file");
+    called = false;
+    Check(!BackupThenWriteScene(other, "proposal", write, &error, unsupported) && !called && read(other) == "current" && read(scene) == "proposal",
+          "exclusive-create fallback never replaces a backup");
+    Check(no_other_temps(), "failed fallback leaves no temporary file");
+    std::filesystem::remove_all(dir);
+}
+
+void TestStillNames() {
+    CheckEq(ScheduledStillName(1.234, 1), "t001234-0001.png", "first scheduled still name");
+    CheckEq(ScheduledStillName(1.234, 2), "t001234-0002.png", "duplicate time gets the next name");
+    CheckEq(ScheduledStillName(1.2344, 3), "t001234-0003.png", "same millisecond gets the next name");
+    CheckEq(ScheduledStillName(1.234, 1), "t001234-0001.png", "repeating a schedule reuses names");
 }
 
 // ---------------------------------------------------------------------------------------------------------------- sockets
@@ -1088,6 +1188,8 @@ int main() {
     TestWire();
     TestMath();
     TestPng();
+    TestScenePublication();
+    TestStillNames();
     TestServer();
     mc::cinematic::director::SessionSettle settle;
     Check(!settle.Observe(false, 100, 8), "unready frames do not start settling");

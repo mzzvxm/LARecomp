@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_cars_test      (CMakeLists.txt)
 //   <build dir>/larecomp_cars_test
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 -Wall -Wextra src/mc_engine/cinematic/cars_test.cpp src/mc_engine/cinematic/car_registry.cpp \
 //       src/mc_engine/cinematic/car_spawn.cpp src/mc_engine/cinematic/ambient_car.cpp src/mc_engine/cinematic/path_follow.cpp -o cars_test.exe
 
