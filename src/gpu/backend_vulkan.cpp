@@ -733,6 +733,14 @@ bool QueryPresentStatistics(plume::RenderSwapChain*, PresentStatistics&) {
   return false;
 }
 
+#ifndef _WIN32
+bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout_ns) {
+  const auto* native = static_cast<const plume::VulkanCommandFence*>(fence);
+  return vkWaitForFences(native->device->vk, 1, &native->vk, VK_TRUE, timeout_ns) == VK_SUCCESS &&
+         vkResetFences(native->device->vk, 1, &native->vk) == VK_SUCCESS;
+}
+#endif
+
 AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
                               plume::RenderCommandSemaphore* signal, uint32_t* image) {
   const auto* chain = static_cast<const plume::VulkanSwapChain*>(swap_chain);

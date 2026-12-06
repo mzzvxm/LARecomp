@@ -183,6 +183,7 @@
 #include <plume_render_interface.h>
 
 #include "frame_generation_ffx.h"
+#include "frame_generation_ffx_rules.h"
 #include "host_passes.h"
 #include "textures.h"
 
@@ -242,7 +243,7 @@ class FrameGeneration {
   void Shutdown();
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
-  void StopPacer();
+  bool StopPacer();
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };
@@ -269,18 +270,21 @@ class FrameGeneration {
   // The pacer waits until its present queue is idle (every present image copied and presented to the
   // driver) and stops presenting until ResumePacer; the render thread then may recreate or resize
   // the swap chain. No-ops while it does not run. Pause is also the wait that makes Recreate safe.
-  void PausePacer();
+  bool PausePacer();
   void ResumePacer();
+  bool PresentationBlocked() const { return active_ && pacer_timed_out_.load(); }
   // The pacer is paused for the life of the scope.
   class PauseScope {
    public:
-    explicit PauseScope(FrameGeneration& fg) : fg_(fg) { fg_.PausePacer(); }
-    ~PauseScope() { fg_.ResumePacer(); }
+    explicit PauseScope(FrameGeneration& fg) : fg_(fg), parked_(fg.PausePacer()) {}
+    ~PauseScope() { if (parked_) fg_.ResumePacer(); }
+    explicit operator bool() const { return parked_; }
     PauseScope(const PauseScope&) = delete;
     PauseScope& operator=(const PauseScope&) = delete;
 
    private:
     FrameGeneration& fg_;
+    bool parked_;
   };
   // After the swap chain was made again (`ok`: it exists on the queue asked for): kOn starts the
   // pacer, kOff stops it and releases what frame generation held; a failure leaves it off for the
@@ -374,12 +378,25 @@ class FrameGeneration {
   // ---- the pacer
   bool MakeQueue(plume::RenderFormat format);
   void PacerMain();
+  template <class Ready>
+  void WaitForWork(std::unique_lock<std::mutex>& lock, Ready ready) {
+#ifdef _WIN32
+    cv_.wait(lock, ready);
+#else
+    cv_.wait_for(lock, ffx_fg::WaitLimit(ffx_fg::PacerWait::kPause), ready);
+#endif
+  }
   void Process(const Item& item);
   // One present image: acquire, copy, wait for the copy, wait for the time it is due, present.
   // `due`: the earliest time (steady microseconds) it may be presented at; returns when it was.
   int64_t PresentImage(HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
                        bool* ok);
   void DrainPresentQueue();
+#ifndef _WIN32
+  bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind);
+  void PacerTimedOut(const char* wait);
+  plume::RenderCommandFence* pending_pacer_fence_ = nullptr;
+#endif
   void WaitUntil(int64_t target_us);
   static int64_t NowUs();
 
@@ -455,6 +472,7 @@ class FrameGeneration {
   bool idle_ = false;           // the pacer is parked for a pause
   bool busy_ = false;           // the pacer is processing an item
   bool running_ = false;        // the thread exists
+  std::atomic<bool> pacer_timed_out_{false};
   // The pacer's own state (its thread only).
   int64_t last_present_us_ = 0;
   int64_t last_handed_us_ = 0;
