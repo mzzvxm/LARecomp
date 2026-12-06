@@ -11,12 +11,13 @@ endfunction()
 set(ffx_host "${ffx_output}/host/Kits/FidelityFX")
 foreach(path IN LISTS LARECOMP_FFX_LINUX_PINNED_FILES)
     string(REGEX REPLACE "^Kits/FidelityFX/" "" rel "${path}")
-    if(NOT rel MATCHES "^(backend/vk/ffx_vk.cpp|upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp|api/internal/ffx_provider.h|upscalers/fsr3/include/ffx_fsr3upscaler.h)$")
+    if(NOT rel MATCHES "^(backend/vk/ffx_vk.cpp|api/internal/ffx_provider.h|.*/ffx_provider_fsr3(upscale|framegeneration).cpp|.*/ffx_frameinterpolation.cpp|.*/ffx_(fsr3upscaler|frameinterpolation|opticalflow).h)$")
         configure_file("${ffx_vendor}/${rel}" "${ffx_host}/${rel}" COPYONLY)
     endif()
 endforeach()
 set(ffx_backend "${ffx_host}/backend/vk")
 set(ffx_effect "${ffx_host}/upscalers/fsr3/internal")
+set(ffx_fg "${ffx_host}/framegeneration/fsr3/internal")
 file(READ "${ffx_vendor}/api/internal/ffx_provider.h" provider_header)
 # The Linux module supplies its own registry and does not link the SDK dispatcher.
 string(FIND "${provider_header}" "ffxProvider* GetProvider(" registry)
@@ -25,10 +26,13 @@ if(registry EQUAL -1)
 endif()
 string(SUBSTRING "${provider_header}" 0 "${registry}" provider_header)
 file(CONFIGURE OUTPUT "${ffx_host}/api/internal/ffx_provider.h" CONTENT "${provider_header}" @ONLY)
-file(READ "${ffx_vendor}/upscalers/fsr3/include/ffx_fsr3upscaler.h" context_header)
 # Linux wchar_t increases the size of AMD's internal resource records.
-ffx_replace(context_header "(FFX_SDK_DEFAULT_CONTEXT_SIZE)" "(2 * FFX_SDK_DEFAULT_CONTEXT_SIZE)")
-file(CONFIGURE OUTPUT "${ffx_effect}/../include/ffx_fsr3upscaler.h" CONTENT "${context_header}" @ONLY)
+foreach(header IN ITEMS upscalers/fsr3/include/ffx_fsr3upscaler.h
+        framegeneration/fsr3/include/ffx_frameinterpolation.h framegeneration/fsr3/include/ffx_opticalflow.h)
+    file(READ "${ffx_vendor}/${header}" context_header)
+    ffx_replace(context_header "(FFX_SDK_DEFAULT_CONTEXT_SIZE)" "(2 * FFX_SDK_DEFAULT_CONTEXT_SIZE)")
+    file(CONFIGURE OUTPUT "${ffx_host}/${header}" CONTENT "${context_header}" @ONLY)
+endforeach()
 file(READ "${ffx_vendor}/backend/vk/ffx_vk.cpp" backend)
 # Resolve Vulkan loader functions privately because the game exports volk's function pointers.
 string(REGEX REPLACE "(^|[^.>a-zA-Z_])(vk[A-Z][a-zA-Z0-9]+)\\(" "\\1FFX_VK(\\2)(" patched_backend "${backend}")
@@ -50,15 +54,29 @@ ffx_replace(backend "if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_
                     "if (bestCandidate != UINT32_MAX && requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT")
 file(CONFIGURE OUTPUT "${ffx_backend}/ffx_vk.cpp" CONTENT "${backend}" @ONLY)
 
-file(READ "${ffx_internal}/ffx_provider_fsr3upscale.cpp" provider)
 # Use the portable unsigned 64-bit literal suffix for the provider ID.
-ffx_replace(provider "ui64" "ull")
-file(CONFIGURE OUTPUT "${ffx_effect}/ffx_provider_fsr3upscale.cpp" CONTENT "${provider}" @ONLY)
+foreach(path IN ITEMS upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp
+        framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp)
+    file(READ "${ffx_vendor}/${path}" provider)
+    ffx_replace(provider "ui64" "ull")
+    if(path MATCHES "framegeneration.cpp$")
+        # POSIX wide printf needs the explicit wide-string length modifier.
+        ffx_replace(provider "L\"%s%d\"" "L\"%ls%d\"")
+    endif()
+    file(CONFIGURE OUTPUT "${ffx_host}/${path}" CONTENT "${provider}" @ONLY)
+endforeach()
+# Select the floating-point overload for the interpolation filter's CPU-side LUT.
+file(READ "${ffx_vendor}/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp" interpolation)
+ffx_replace(interpolation "return abs(value)" "return std::abs(value)")
+file(CONFIGURE OUTPUT "${ffx_fg}/ffx_frameinterpolation.cpp" CONTENT "${interpolation}" @ONLY)
 file(CONFIGURE OUTPUT "${ffx_host}/git_hash_branch.h" CONTENT "#pragma once\n" @ONLY)
 
 add_library(larecomp_ffx_vk SHARED "${CMAKE_CURRENT_LIST_DIR}/ffx_linux.cpp"
     "${ffx_backend}/ffx_vk.cpp" "${ffx_effect}/ffx_provider_fsr3upscale.cpp"
     "${ffx_effect}/ffx_fsr3upscaler.cpp" "${ffx_effect}/ffx_fsr3upscaler_shaderblobs.cpp"
+    "${ffx_fg}/ffx_provider_fsr3framegeneration.cpp" "${ffx_fg}/ffx_frameinterpolation.cpp"
+    "${ffx_fg}/ffx_frameinterpolation_shaderblobs.cpp" "${ffx_fg}/ffx_opticalflow.cpp"
+    "${ffx_fg}/ffx_opticalflow_shaderblobs.cpp"
     "${ffx_host}/api/internal/ffx_assert.cpp" "${ffx_host}/api/internal/ffx_message.cpp"
     "${ffx_host}/api/internal/ffx_object_management.cpp")
 target_include_directories(larecomp_ffx_vk PRIVATE "${ffx_host}" "${ffx_output}"
@@ -70,25 +88,49 @@ target_link_libraries(larecomp_ffx_vk PRIVATE ${CMAKE_DL_LIBS})
 set_target_properties(larecomp_ffx_vk PROPERTIES CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_dependencies(larecomp_ffx_vk larecomp_ffx_linux_shaders)
-set(cases "")
-foreach(row IN ITEMS "PREPARE_INPUTS prepare_inputs 0" "LUMA_PYRAMID luma_pyramid 0"
-        "SHADING_CHANGE_PYRAMID shading_change_pyramid 0" "SHADING_CHANGE shading_change 1"
-        "PREPARE_REACTIVITY prepare_reactivity 1" "LUMA_INSTABILITY luma_instability 0"
-        "ACCUMULATE accumulate 1" "ACCUMULATE_SHARPEN accumulate 1" "RCAS rcas 0"
-        "DEBUG_VIEW debug_view 0" "GENERATE_REACTIVE autogen_reactive 1")
-    string(REGEX REPLACE "^([^ ]+) ([^ ]+) (.)$" "CHECK_FFX(\\1, ffx_fsr3upscaler_\\2_pass, \\3)\n" row "${row}")
-    string(APPEND cases "${row}")
-endforeach()
-file(CONFIGURE OUTPUT "${ffx_output}/ffx_lookup_cases.h" CONTENT "${cases}" @ONLY)
-file(CONFIGURE OUTPUT "${ffx_output}/lookup_check.cpp" CONTENT
-    "#include \"${ffx_effect}/ffx_fsr3upscaler_shaderblobs.cpp\"\n#include \"${CMAKE_CURRENT_LIST_DIR}/ffx_lookup_check.inc\"\n" @ONLY)
-add_executable(larecomp_ffx_lookup_check "${ffx_output}/lookup_check.cpp")
-target_include_directories(larecomp_ffx_lookup_check PRIVATE "${ffx_output}")
-target_compile_features(larecomp_ffx_lookup_check PRIVATE cxx_std_20)
-target_compile_options(larecomp_ffx_lookup_check PRIVATE "-D__declspec(x)=")
-add_dependencies(larecomp_ffx_lookup_check larecomp_ffx_linux_shaders)
-add_custom_command(TARGET larecomp_ffx_lookup_check POST_BUILD COMMAND larecomp_ffx_lookup_check)
-add_dependencies(larecomp_ffx_vk larecomp_ffx_lookup_check)
+function(larecomp_ffx_check_lookups effect dir accessor prefix key_count key_shift)
+    set(target "larecomp_ffx_${effect}_lookup_check")
+    set(cases "")
+    foreach(row IN LISTS ARGN)
+        string(REGEX REPLACE "^([^ ]+) ([^ ]+) (.)$" "CHECK_FFX(FFX_${prefix}_PASS_\\1, ffx_${effect}\\2, \\3)\n" row "${row}")
+        string(APPEND cases "${row}")
+    endforeach()
+    file(CONFIGURE OUTPUT "${ffx_output}/${target}.cpp" CONTENT
+"#include \"${dir}/ffx_${effect}_shaderblobs.cpp\"
+#define FFX_LOOKUP ${accessor}
+#define FFX_KEY_COUNT ${key_count}
+#define FFX_KEY_SHIFT ${key_shift}
+#define FFX_HALF_FLAG ${prefix}_SHADER_PERMUTATION_ALLOW_FP16
+#define FFX_WAVE_FLAG ${prefix}_SHADER_PERMUTATION_FORCE_WAVE64
+#define FFX_CASES \"${target}.h\"
+#include \"${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ffx_lookup_check.inc\"
+" @ONLY)
+    file(CONFIGURE OUTPUT "${ffx_output}/${target}.h" CONTENT "${cases}" @ONLY)
+    add_executable(${target} "${ffx_output}/${target}.cpp")
+    target_include_directories(${target} PRIVATE "${ffx_output}")
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_compile_options(${target} PRIVATE "-D__declspec(x)=")
+    add_dependencies(${target} larecomp_ffx_linux_shaders)
+    add_custom_command(TARGET ${target} POST_BUILD COMMAND ${target})
+    add_dependencies(larecomp_ffx_vk ${target})
+endfunction()
+larecomp_ffx_check_lookups(fsr3upscaler "${ffx_effect}" fsr3UpscalerGetPermutationBlobByIndex FSR3UPSCALER 64 0
+    "PREPARE_INPUTS _prepare_inputs_pass 0" "LUMA_PYRAMID _luma_pyramid_pass 0"
+    "SHADING_CHANGE_PYRAMID _shading_change_pyramid_pass 0" "SHADING_CHANGE _shading_change_pass 1"
+    "PREPARE_REACTIVITY _prepare_reactivity_pass 1" "LUMA_INSTABILITY _luma_instability_pass 0"
+    "ACCUMULATE _accumulate_pass 1" "ACCUMULATE_SHARPEN _accumulate_pass 1" "RCAS _rcas_pass 0"
+    "DEBUG_VIEW _debug_view_pass 0" "GENERATE_REACTIVE _autogen_reactive_pass 1")
+larecomp_ffx_check_lookups(opticalflow "${ffx_fg}" opticalflowGetPermutationBlobByIndex OPTICALFLOW 2 2
+    "PREPARE_LUMA _prepare_luma_pass 0" "GENERATE_OPTICAL_FLOW_INPUT_PYRAMID _compute_luminance_pyramid_pass 0"
+    "GENERATE_SCD_HISTOGRAM _generate_scd_histogram_pass 0" "COMPUTE_SCD_DIVERGENCE _compute_scd_divergence_pass 0"
+    "COMPUTE_OPTICAL_FLOW_ADVANCED_V5 _compute_optical_flow_advanced_pass_v5 0"
+    "FILTER_OPTICAL_FLOW_V5 _filter_optical_flow_pass_v5 0" "SCALE_OPTICAL_FLOW_ADVANCED_V5 _scale_optical_flow_advanced_pass_v5 0")
+larecomp_ffx_check_lookups(frameinterpolation "${ffx_fg}" frameInterpolationGetPermutationBlobByIndex FRAMEINTERPOLATION 8 0
+    "RECONSTRUCT_AND_DILATE _reconstruct_and_dilate_pass 0" "SETUP _setup_pass 0"
+    "RECONSTRUCT_PREV_DEPTH _reconstruct_previous_depth_pass 0" "GAME_MOTION_VECTOR_FIELD _game_motion_vector_field_pass 0"
+    "OPTICAL_FLOW_VECTOR_FIELD _optical_flow_vector_field_pass 0" "DISOCCLUSION_MASK _disocclusion_mask_pass 0"
+    "INTERPOLATION _pass 0" "INPAINTING_PYRAMID _compute_inpainting_pyramid_pass 0" "INPAINTING _inpainting_pass 0"
+    "GAME_VECTOR_FIELD_INPAINTING_PYRAMID _compute_game_vector_field_inpainting_pyramid_pass 0" "DEBUG_VIEW _debug_view_pass 0")
 add_custom_command(TARGET larecomp_ffx_vk POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ffx_vendor}/docs/license.md"
             "$<TARGET_FILE_DIR:larecomp_ffx_vk>/amd_fidelityfx_license.md" VERBATIM)

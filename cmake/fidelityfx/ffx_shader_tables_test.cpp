@@ -10,15 +10,20 @@ using Words = std::vector<uint32_t>;
 
 static Words Module(uint32_t srv = 1, uint32_t uav = 129, uint32_t cb = 256,
                     uint32_t sampler = 320, uint32_t set = 0, uint32_t count = 3,
-                    uint32_t entry = 0x5343, uint32_t name = 's') {
+                    uint32_t entry = 0x5343, uint32_t name = 's', bool buffers = false) {
     Words words{0x07230203, 0x00010500, 0, 30, 0};
     auto add = [&](uint32_t op, std::initializer_list<uint32_t> args) {
         words.push_back((static_cast<uint32_t>(args.size() + 1) << 16) | op);
         words.insert(words.end(), args);
     };
     add(15, {5, 1, entry});
-    add(25, {2, 0, 0, 0, 0, 0, 1, 0});
-    add(25, {3, 0, 0, 0, 0, 0, 2, 0});
+    if (buffers) {
+        add(30, {2});
+        add(30, {3});
+    } else {
+        add(25, {2, 0, 0, 0, 0, 0, 1, 0});
+        add(25, {3, 0, 0, 0, 0, 0, 2, 0});
+    }
     add(26, {4});
     add(30, {5});
     add(43, {0, 6, count});
@@ -75,6 +80,14 @@ int main() try {
         if (table.find(expected) == table.npos) throw std::runtime_error(std::string(expected));
     }
     if (table.find("test_2_words") != table.npos) throw std::runtime_error("duplicate blob");
+    generate(Module(1, 129, 256, 320, 0, 3, 0x5343, 's', true));
+    std::ifstream buffer_input(output);
+    const std::string buffer_table{std::istreambuf_iterator<char>(buffer_input), {}};
+    buffer_input.close();
+    for (std::string_view expected : {"SRVBuffersBindings[] = {1,", "SRVBuffersCounts[] = {3,",
+                                     "UAVBuffersBindings[] = {129,", "UAVBuffersNames[] = {\"u\""}) {
+        if (buffer_table.find(expected) == buffer_table.npos) throw std::runtime_error(std::string(expected));
+    }
     auto magic = valid, truncated = valid, no_entry = valid;
     magic[0] = 0;
     truncated.push_back(0x00020005);

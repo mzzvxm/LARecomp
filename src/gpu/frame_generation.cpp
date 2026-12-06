@@ -8,6 +8,7 @@
 // Vulkan frame generation, written by the same author (patches/rexglue-frame-generation.patch).
 
 #include "frame_generation.h"
+#include "frame_generation_ffx_rules.h"
 #include "settings/immortal.h"
 
 #include <algorithm>
@@ -208,6 +209,7 @@ void FrameGeneration::StopPacer() {
     }
     stop_ = true;
     cv_.notify_all();
+#ifdef _WIN32
     // The thread drains what it was handed, then ends. A present blocked in the driver is the one
     // thing that could keep it: given a few seconds, then left behind (the renderer is never deleted).
     cv_.wait_for(lock, std::chrono::seconds(3), [this] { return !running_; });
@@ -217,6 +219,9 @@ void FrameGeneration::StopPacer() {
       thread_.detach();
       return;
     }
+#else
+    cv_.wait(lock, [this] { return !running_; });
+#endif
     thread = std::move(thread_);
   }
   thread.join();
@@ -1027,12 +1032,16 @@ void FrameGeneration::PausePacer() {
     }
     pause_ = true;
     cv_.notify_all();
+#ifdef _WIN32
     const bool parked =
         cv_.wait_for(lock, std::chrono::seconds(5), [this] { return !running_ || (idle_ && queue_.empty()); });
     if (!parked) {
       REXLOG_WARN("[gpu] frame generation: the pacer did not stop presenting in 5 s; the swap chain "
                   "is changed under it");
     }
+#else
+    cv_.wait(lock, [this] { return !running_ || (idle_ && queue_.empty()); });
+#endif
   }
   DrainPresentQueue();
 }
@@ -1235,9 +1244,17 @@ void FrameGeneration::Process(const Item& item) {
     // delay; the real one that after it.
     shown_at = PresentImage(slot.generated, 0, recent ? last_present_us_ + delay_us : now, 0, &ok);
     std::lock_guard lock(mu_);
+#ifdef _WIN32
     ++pacer_stats_.generated_presents;
+#else
+    if (ok) ++pacer_stats_.generated_presents;
+#endif
   }
-  const int64_t real_due = (item.has_generated && shown_at != 0) ? shown_at + delay_us : now;
+#ifdef _WIN32
+  const int64_t real_due = ffx_fg::RealPresentDeadline(item.has_generated, shown_at, delay_us, now);
+#else
+  const int64_t real_due = ffx_fg::RealPresentDeadline(item.has_generated && ok, shown_at, delay_us, now);
+#endif
   PresentImage(slot.real, 1, real_due, item.latency_frame, &ok);
 }
 
@@ -1260,7 +1277,18 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   Lane& lane = lanes_[lane_index];
   uint32_t back = 0;
   const int64_t acquire_begin_us = NowUs();
-  if (swap_chain_->Acquire(lane.acquire.get(), &back) != AcquireResult::kAcquired) {
+#ifdef _WIN32
+  const auto acquired = swap_chain_->Acquire(lane.acquire.get(), &back);
+#else
+  // A suspended compositor may have no image. Resize and shutdown must be able to park the pacer.
+  AcquireResult acquired;
+  while ((acquired = swap_chain_->Acquire(lane.acquire.get(), &back, PresentPath::kVulkanTryAcquire)) ==
+         AcquireResult::kUnavailable) {
+    std::unique_lock lock(mu_);
+    if (cv_.wait_for(lock, std::chrono::milliseconds(1), [this] { return stop_ || pause_; })) return 0;
+  }
+#endif
+  if (acquired != AcquireResult::kAcquired) {
     return fail();  // out of date: the render thread rebuilds the chain
   }
   const int64_t record_begin_us = NowUs();
