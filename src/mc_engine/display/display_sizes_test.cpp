@@ -471,7 +471,7 @@ void CheckRefreshRates() {
 }
 
 
-// ── The choice FULLSCREEN makes, and the sequences around it (fix/fullscreen-native-res-2) ─────
+// ── The resolution FULLSCREEN selects and the transitions around it ─────
 
 // a 1080p monitor: BORDERLESS showed "RESOLUTION (1920X1080)"; DISPLAY MODE to FULLSCREEN
 // then showed 1280X720 (and the picture was 1280x720): the display was switched to the size of

@@ -74,11 +74,15 @@ static_assert(THREAD_PRIORITY_BELOW_NORMAL == -1 && THREAD_PRIORITY_NORMAL == 0 
                   THREAD_PRIORITY_ABOVE_NORMAL == 1 && THREAD_PRIORITY_HIGHEST == 2,
               "ThreadPlan::windows_priority holds THREAD_PRIORITY_* values");
 
-namespace {
-
 // AvSetMmThreadCharacteristicsW, looked up when first needed so that the program that uses this
 // file need not link avrt (the shader pack tool does not). The same call, the same DLL.
 using AvSetMmThreadCharacteristicsFn = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+
+#if defined(LARECOMP_THREAD_PRIORITY_TEST)
+AvSetMmThreadCharacteristicsFn ObserveSchedulerCall(AvSetMmThreadCharacteristicsFn call);
+#endif
+
+namespace {
 
 AvSetMmThreadCharacteristicsFn FindSchedulerCall(DWORD* error) {
   static DWORD load_error = 0;
@@ -92,7 +96,11 @@ AvSetMmThreadCharacteristicsFn FindSchedulerCall(DWORD* error) {
         reinterpret_cast<void*>(GetProcAddress(module, "AvSetMmThreadCharacteristicsW")));
     if (!found) {
       load_error = GetLastError();
+      return AvSetMmThreadCharacteristicsFn{};
     }
+#if defined(LARECOMP_THREAD_PRIORITY_TEST)
+    found = ObserveSchedulerCall(found);
+#endif
     return found;
   }();
   *error = load_error;

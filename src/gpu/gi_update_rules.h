@@ -82,7 +82,7 @@ inline constexpr uint32_t kProbeRetestInside = 4;
 inline constexpr uint32_t kProbeFlagsShift = 2;
 inline constexpr uint32_t kProbeIndexShift = 6;
 
-// The rays' reach: how far a probe's ray goes before it counts as escaped (the sky): the safe range, so that what is beyond M1's structures is not looked for, between these.
+// Clamp the acceleration structures' safe range to bound how far a probe ray travels before it counts as escaped to the sky.
 inline constexpr float kRayReachMinM = 64.0f;
 inline constexpr float kRayReachMaxM = 1000.0f;
 inline float RayReachM(float safe_range_m) { return std::clamp(safe_range_m, kRayReachMinM, kRayReachMaxM); }
@@ -300,7 +300,7 @@ inline Ray UnpackRay(const RayWords& w) {
 // The record of the trace's closest hit (hlsl gi_update_trace_cs.hlsl): a hit whose data decoded is a hit (the flags, its distance, its class in `extra`); a ray that hit nothing is a miss (no flag, the ray's
 // `reach` as the distance, no light); and a hit with NO DATA (a geometry-only sector: its hit data blob is bad or missing, CityHitDecode says not valid) is a miss too, as the reflections and the pixel
 // pass take it. It is not a black occluder: a black hit adds no light AND no sky to its direction (it reads as full shadow, where an unbuilt sector is open sky), and the blend would darken the probes
-// beside every such sector (CITY-RT-REVIEW M5).
+// beside every such sector.
 inline Ray HitRecord(bool geometry_hit, bool data_decoded, float t, float reach, gi::Vec3 radiance, bool back, bool lod, uint32_t cls) {
   Ray r;
   r.distance = reach;
@@ -427,7 +427,7 @@ constexpr Budget BudgetOf(const gi::Budget& g) {
 
 struct PlanInputs {
   double camera[3] = {0, 0, 0};  // the play camera, world metres
-  float safe_range_m = 0.0f;     // M1's SafeRange: a probe beyond it is not traced
+  float safe_range_m = 0.0f;     // Range covered by the acceleration structures. Probes beyond it are skipped.
   float warmup_scale = 1.0f;     // gi_field_rules.h FieldState::BudgetScale
   bool reuse_coarse = false;
   bool phased = false;
