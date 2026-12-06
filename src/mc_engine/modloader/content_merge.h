@@ -33,6 +33,41 @@ bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error);
 // the one of `under` with the same name and mod.
 bool MergeSampleList(const Bytes& under, const Bytes& over, Bytes& out, std::string& error);
 
+// A wheel list (tune/vehicle/wheel_models[000N].list) that lost its path to
+// another mod's. The game reads eight of them in order and numbers rims and
+// tire brands as they come, so what `extra` adds goes to the end of `tail`, the
+// last list: nothing already in the catalog moves. `catalog` is the lists the
+// game will read; a rim, brake, tire or tire brand that they or `tail` already
+// name is not added again. `added` counts the new names. `tail` may start empty.
+bool AppendWheelEntries(const std::vector<Bytes>& catalog, const Bytes& extra, Bytes& tail,
+                        size_t& added, std::string& error);
+
+// The names in the top-level "rims" block of a wheel list, in order. A name
+// followed by braces of its own is a group, not a rim.
+std::vector<std::string> RimNames(const Bytes& list);
+
+// `in` with the names of its "rims" block replaced by `rims`, one per line;
+// every other byte stays. False when the list has no closed rims block.
+bool ReplaceRims(const Bytes& in, const std::vector<std::string>& rims, Bytes& out,
+                 std::string& error);
+
+// A car stores its rim as a position in the catalog, and the game numbers the
+// rims as the lists come, each name once (sub_8239A128 skips a name it already
+// has). Keeping a previous run's order keeps every saved car's rim:
+//   remembered  the previous order, then every installed name it lacks, in the
+//               order installed; what to remember for the next run
+//   catalog     remembered, cut after its last installed name
+//   absent      the names in catalog that no installed list has any more
+// `installed` is the catalog the game would build this run. Names compare
+// exactly, as the game compares them.
+struct RimOrder {
+    std::vector<std::string> remembered;
+    std::vector<std::string> catalog;
+    std::vector<std::string> absent;
+};
+RimOrder KeepRimOrder(const std::vector<std::string>& remembered,
+                      const std::vector<std::string>& installed);
+
 enum class Kind { kNone, kStringTable, kSampleList };
 
 // What can merge the file at this archive path.

@@ -34,6 +34,7 @@ class CinematicSettings final : public rex::SettingOwner {
     "with a frame of silence for each that has not come (counted in the audio summary; three in a row stop the waiting for the take).", rex::Range{50, 60000}, rex::kDebugOnly);
 
   REX_SETTING(f64, mcla_capture_delay_ms, 0.0, "TRAILER TOOLKIT capture mode: the readback of each frame sleeps this long (a slow writer, in milliseconds).", rex::Range{0.0, 5000.0}, rex::kDebugOnly);
+  REX_SETTING(i32, mcla_gpu_mirror_debug_lookup, 0, "Debug glass lookup on sampled glass-only mirror captures. 0 uses the normal lookup, 1 samples the centre, 2 samples outside the rear image, 3 fills the cabin mask and samples the centre through it.", rex::Range{0, 3}, rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_capture_dir, "captures", "TRAILER TOOLKIT capture mode: the folder the take folders go in (a relative path is relative to the game's folder). Read when a "
     "take starts.", rex::kDebugOnly);
@@ -62,7 +63,7 @@ class CinematicSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, mcla_capture_luma, "", "RT noise capture: replace the PNG sequence with lossless luma for full or x,y,width,height and three color previews. Empty keeps the PNG sink.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_capture_buffers, "", "Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts. Empty or off disables buffer capture.", rex::kDebugOnly);
+  REX_SETTING(std::string, mcla_capture_buffers, "", "Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts,shadow_mask,shadow_car,shadow_rt_sun,shadow_contact,depth,mirror. Empty or off disables buffer capture.", rex::kDebugOnly);
   REX_SETTING(i32, mcla_capture_buffer_every, 1, "Visual comparison buffers: record the first take frame and every Nth frame after it.", rex::Range{1, 10000}, rex::kDebugOnly);
   REX_SETTING(std::string, mcla_capture_buffer_region, "full", "Visual comparison buffers: full or rects (the bounding rectangle of the scene capture key's rects option).", rex::kDebugOnly);
 
@@ -166,6 +167,7 @@ constinit inline auto& mcla_capture_audio = g_cinematic.mcla_capture_audio;
 constinit inline auto& mcla_capture_audio_surround = g_cinematic.mcla_capture_audio_surround;
 constinit inline auto& mcla_capture_audio_timeout_ms = g_cinematic.mcla_capture_audio_timeout_ms;
 constinit inline auto& mcla_capture_delay_ms = g_cinematic.mcla_capture_delay_ms;
+constinit inline auto& mcla_gpu_mirror_debug_lookup = g_cinematic.mcla_gpu_mirror_debug_lookup;
 constinit inline auto& mcla_capture_dir = g_cinematic.mcla_capture_dir;
 constinit inline auto& mcla_capture_ffmpeg = g_cinematic.mcla_capture_ffmpeg;
 constinit inline auto& mcla_capture_ffmpeg_args = g_cinematic.mcla_capture_ffmpeg_args;

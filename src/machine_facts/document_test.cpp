@@ -110,11 +110,19 @@ int main(int argc, char** argv) {
   gpu.dxr_1_1 = gpu.ray_query = gpu.car_rt = gpu.city_rt_shadows = true;
   gpu.fsr1 = gpu.fsr31 = true;
   gpu.fsr4 = false;
-  gpu.fidelityfx_files = gpu.streamline_files = true;
+  gpu.fidelityfx_files = gpu.dlss_files = true;
   gpu.pending = true;
 
   constexpr std::string_view kUtc = "2026-11-24T18:02:00Z";
   const std::string probe = machine::Serialize(facts, true, kUtc);
+  for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
+    gpu.dlss_files = value;
+    const auto doc = Parse(machine::Serialize(facts, true, kUtc));
+    for (const auto name : {"install.dlss_files", "install.streamline_files"}) {
+      const auto* field = doc.Path(name);
+      Check(field && (value ? field->IsBool() && field->b == *value : field->IsNull()), name);
+    }
+  }
   const auto contains = [](std::string_view body, std::string_view field) {
     return body.find(field) != std::string_view::npos;
   };
@@ -216,7 +224,7 @@ int main(int argc, char** argv) {
   Check(!machine::SelectProbeAdapter(offline.adapters, adapter.name), "duplicate hardware names stay ambiguous");
   offline.adapters.pop_back();
   offline.d3d12_compiled = offline.vulkan_compiled = offline.ray_regen_built = true;
-  offline.streamline_files = offline.dlss_fg = false;
+  offline.dlss_files = offline.dlss_fg = false;
   const auto offline_doc = Parse(machine::Serialize(device_free, true));
   CheckDlssCard(offline_doc, true);
   CheckApi(offline_doc, "d3d12", std::nullopt, nullptr, nullptr);

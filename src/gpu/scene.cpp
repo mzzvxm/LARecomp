@@ -43,6 +43,7 @@
 #include "car_selfrefl.h"
 #include "car_shadow_map.h"
 #include "mirror_overlay.h"
+#include "vehicle_fx_pass.h"
 #include "mirror_view.h"
 #include "cut_request.h"
 #include "gfx_preset_apply.h"
@@ -933,6 +934,9 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   }
   if (mirror_glass_) {
     mirror_glass_->BeginFrame();  // the side mirrors' glass finder (mirror_glass.h): reads its setting and asks CarFrame for the next frame's draws; BEFORE CarFrame::BeginFrame, which starts a requested frame
+  }
+  if (vehicle_fx_ && vehicle_fx_->BeginFrame() && car_frame_) {
+    car_frame_->Request();  // a car's light effects are placed by this frame's own draws (vehicle_fx_pass.h); BEFORE CarFrame::BeginFrame
   }
   if (car_frame_) {
     car_frame_->BeginFrame();
@@ -3654,6 +3658,26 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
   if (composite_census_.after()) {
     composite_census_.OnDrawAfter(CompositeTarget(last_color0_), r.ps_identity);
   }
+  // Copy the native mask at the game's lighting draw, including when the AO
+  // passes are off. The memo is the binding prepared for this actual draw.
+  if (ao_ && ao_->CaptureMaskPending() && d.ps && d.key.color_count &&
+      temporal::MatchMainView(&color_keys[0], nullptr).color) {
+    for (uint32_t fetches = d.ps->texture_fetch_mask; fetches && ao_->CaptureMaskPending(); fetches &= fetches - 1) {
+      const uint32_t slot = uint32_t(std::countr_zero(fetches));
+      const auto* binding = last_fetch_[slot];
+      if (!binding || !binding->is_texture) continue;
+      uint32_t words[6];
+      if (fetch_memo_raw_) {
+        for (uint32_t i = 0; i < 6; ++i) words[i] = LoadBe32(binding->key.bytes.data() + 4 * i);
+      } else {
+        std::memcpy(words, binding->key.bytes.data(), sizeof(words));
+      }
+      const TextureFetch fetch = ReadTextureFetch(words);
+      if (!vis::IsNativeShadowMask(fetch.is_texture, fetch.image_base_page, fetch.key.format, fetch.key.width)) continue;
+      BindFramebuffer(list, nullptr);
+      ao_->CaptureGameMask(list, words, binding->texture);
+    }
+  }
   BindFramebuffer(list, framebuffer);
   Lap(Stage::kTargets);
 
@@ -4113,6 +4137,37 @@ bool Scene::RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandL
   return mirror_overlay_->Record(list, in, colour, depth);
 }
 
+bool Scene::RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list) {
+  bool other_copy = false;
+  EdramKey colour_key;
+  EdramTargets::Target* colour = MirrorCopyColour(record, list, &other_copy, &colour_key);
+  if (other_copy) {
+    return false;  // not the game view's colour: the effects wait for the copy that is
+  }
+  EdramTargets::Target* depth = nullptr;
+  if (colour) {
+    EdramKey depth_key;
+    depth_key.base_tiles = temporal::kMainDepthBase;
+    depth_key.pitch = temporal::kMainPitch;
+    depth_key.depth = 1;
+    depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);
+    depth_key.samples = colour_key.samples;
+    const EdramTargets::Target* found = edram_->Find(depth_key);
+    if (found && found->texture) {
+      bool unset = false;
+      depth = edram_->Get(depth_key, found->height, found->scale, 0, list, &unset);
+    }
+  }
+  VehicleFxPass::Inputs in;
+  in.frame = car_frame_ ? &car_frame_->Current() : nullptr;
+  in.upload = upload_;
+  in.slot = slot_;
+  if (temporal_) {
+    temporal_->FrameJitter(in.jitter);
+  }
+  return vehicle_fx_->Record(list, in, colour, depth);
+}
+
 void Scene::OnClear(const ClearRecord& record, plume::RenderCommandList* list) {
   picture_copy_target_.reset();
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kClear);
@@ -4460,6 +4515,10 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     ResetListState();
     marked_framebuffer_ = nullptr;
   }
+  if (vehicle_fx_ && vehicle_fx_->Armed() && list && RecordVehicleFx(record, list)) {
+    ResetListState();  // its own layout, pipeline, viewport and framebuffer (vehicle_fx_pass.h)
+    marked_framebuffer_ = nullptr;
+  }
   // A frame that can carry the HDR float scene keeps the range of a 7e3 colour (resolve.h).
   const bool float_scene =
       hdr_tone_ && hdr_tone_->FloatSceneLikely(temporal_ && temporal_->HoldsAaOff(false));
@@ -4475,6 +4534,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     copied_picture_ = PictureVersionOf(capture.product);
   }
   picture_copy_target_.reset();
+  if (vehicle_fx_) {
+    vehicle_fx_->OnResolve(summary);  // the mid-scene depth copy arms the car effects for the copy that follows
+  }
   if (sample && capture.product) {
     title_puddle_capture_->RecordResolve(*list, record, capture);
   }
@@ -4920,6 +4982,35 @@ void Scene::CollectVisualSources(VisualSources& sources) const {
   if (ao_) {
     sources.images[vis::kAo] = VisualSource::Image(ao_->CaptureAo());
     sources.images[vis::kGi] = VisualSource::Image(ao_->CaptureBounce(), 2);
+    sources.images[vis::kShadowMask] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowMask), vis::CaptureChannel(vis::kShadowMask, ao_->CaptureMaskChannel()));
+    sources.images[vis::kShadowMask].sampling = ao_->CaptureMaskSampling();
+    sources.images[vis::kShadowMask].age_known = ao_->CaptureMaskCurrent();
+    sources.images[vis::kShadowCar] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowCar), vis::CaptureChannel(vis::kShadowCar, 0));
+    sources.images[vis::kShadowCar].sampling = vis::TermSampling(vis::kShadowCar);
+    sources.images[vis::kShadowRtSun] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowRtSun), vis::CaptureChannel(vis::kShadowRtSun, 0));
+    sources.images[vis::kShadowRtSun].sampling = vis::TermSampling(vis::kShadowRtSun);
+    sources.images[vis::kShadowContact] = VisualSource::Image(ao_->CaptureTerm(vis::kShadowContact));
+    sources.images[vis::kShadowContact].stage = ao_->CaptureContactStage();
+    sources.images[vis::kShadowContact].sampling = ao_->CaptureContactSampling();
+    sources.images[vis::kDepth] = VisualSource::Image(ao_->CaptureTerm(vis::kDepth));
+    sources.images[vis::kDepth].depth_tag_mask = ao_->CaptureDepthTagMask();
+    sources.images[vis::kDepth].depth_grid = ao_->CaptureDepthGrid();
+    sources.images[vis::kDepth].depth_phase = ao_->CaptureDepthPhase();
+    sources.images[vis::kDepth].render_width = ao_->CaptureDepthRenderWidth();
+    sources.images[vis::kDepth].render_height = ao_->CaptureDepthRenderHeight();
+    for (uint32_t i = vis::kShadowMask; i <= vis::kDepth; ++i) {
+      if ((visual_mask_ & (1u << i)) && !sources.images[i].texture)
+        sources.absent[i] = ao_->CaptureTermAbsence(static_cast<vis::Buffer>(i));
+    }
+  }
+  if (mirror_view_ && (visual_mask_ & vis::Bit(vis::kMirror))) {
+    sources.mirror_needs_coverage = mirror_view_->CaptureNeedsCoverage();
+    sources.mirror_coverage = mirror_view_->CaptureCoverage();
+    sources.images[vis::kMirror] = VisualSource::Image(mirror_view_->CaptureImage());
+    sources.images[vis::kMirror].age_frames = mirror_view_->CaptureAgeFrames();
+    sources.images[vis::kMirror].origin = mirror_view_->CaptureOrigin();
+    if (!sources.images[vis::kMirror].texture)
+      sources.absent[vis::kMirror] = mirror_view_->CaptureAbsence();
   }
   if (vpl_ && vpl_->Capture()) {
     // The GI stream carries the irradiance when the virtual pass ran.

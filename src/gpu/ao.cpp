@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- screen-space ambient occlusion. See ao.h.
 
 #include "ao.h"
+#include <rex/xenos/texture.h>
 #include "gfx_preset_apply.h"
 
 #include "cpu_timing.h"
@@ -21,10 +22,13 @@
 #include <rex/logging/log_category.h>
 
 #include "ao_fast.h"
+#include "aniso_rules.h"
 #include "ao_halo.h"
 #include "ao_paint.h"
 #include "ao_rate_rules.h"
 #include "car_frame.h"
+#include "capture_readback.h"
+#include "mc_engine/cinematic/capture_mode.h"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
@@ -174,9 +178,7 @@ constexpr uint32_t kVehicleView = 12;
 
 // Contact shadows. The game's shadow mask: the page of the resolve that makes it (the 1280x720
 // k_8_8_8_8 collector output, resolved at the main view's phase 0x4000), a texture key's base page.
-constexpr uint32_t kMaskPage = 0x06ACD000u >> 12;
-constexpr uint8_t kTextureFormat8888 = 6;  // xenos::TextureFormat::k_8_8_8_8
-constexpr uint32_t kMaskMinWidth = 640;
+constexpr uint8_t kTextureFormat8888 = vis::kMaskFormat;  // xenos::TextureFormat::k_8_8_8_8
 // The game's car sun image (contact_trace.h "a car's own sun visibility"): the page the day's 256x256 k_8_8_8_8 top-down image is resolved into
 // (the same page holds a 512x512 k_8 shadow at night, which the format tells apart), a square image of 128 to 1024 texels.
 constexpr uint32_t kCarSunPage = 0x0329E000u >> 12;
@@ -700,6 +702,7 @@ void AmbientOcclusion::Shutdown() {
   probe_buffer_.reset();
   probe_busy_ = false;
   raw_ = HostImage{};
+  for (HostImage& image : capture_terms_) image = HostImage{};
   denoised_ = HostImage{};
   contact_raw_ = HostImage{};
   contact_dn_ = HostImage{};
@@ -1127,6 +1130,25 @@ plume::RenderPipeline* AmbientOcclusion::Pipeline(uint32_t variant) {
 }
 
 void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
+  constexpr uint32_t terms = (vis::Bit(vis::kDepth) << 1) - vis::Bit(vis::kShadowMask);
+  capture_copy_mask_ = vis::CurrentFrameStamp(terms).mask;
+  capture_terms_valid_ = 0;
+  capture_terms_read_ = 0;
+  capture_contact_stage_ = vis::Stage::kUnspecified;
+  capture_mask_sampling_ = capture_contact_sampling_ = vis::Sampling::kUnspecified;
+  capture_mask_channel_ = 0;
+  capture_mask_current_ = false;
+  capture_depth_grid_ = vis::DepthGrid::kUnspecified;
+  capture_depth_phase_ = 0;
+  capture_depth_render_width_ = capture_depth_render_height_ = 0;
+  capture_mask_read_ = false;
+  if (passes_) {
+    const uint32_t requested = mc::cinematic::CaptureVisualMask();
+    for (uint32_t i = 0; i < capture_terms_.size(); ++i) {
+      HostImage& image = capture_terms_[i];
+      if (image.texture && !(requested & (vis::Bit(vis::kShadowMask) << i))) passes_->ReleaseImage(image);
+    }
+  }
   body_shadow_.BeginFrame(rt_ao_ && rt_ao_->available());
   shadow_fit_wanted_ = cascade_fit::depth_wanted.load(std::memory_order_acquire);
   if (gbuffer::PauseFxCameraChanged(previous_pause_, pause_fx_, pause_fx)) {
@@ -3068,6 +3090,12 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     }
   }
   base.slots[3] = 0u;
+  capture_depth_tag_mask_ = vis::DepthTagMask(depth_base.slots[3] != 0, cabin_shadow::kCabinDepthBit);
+  capture_depth_grid_ = vis::DepthGridFor(plan.SplitContact() || !plan.low, plan.rotating);
+  capture_depth_phase_ = plan.phase;
+  capture_depth_render_width_ = plan.render[0];
+  capture_depth_render_height_ = plan.render[1];
+  CaptureTermNow(list, vis::kDepth, VisualSource::Image(plan.SplitContact() ? &DepthFull() : &Depth(0)));
   if (normals_.on) {
     if (extract) {
       screen_->RecordNormals(list, chain, depth_base, NormalRecipeFor(normals_));
@@ -3094,6 +3122,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   // against this frame's top level structure (built before these passes: scene.cpp OnResolve calls CarRtScene::OnResolve first), into an image the
   // visibility pass (the plain one and the bounce light's) and the contact march read. Nothing recorded: they are as they were.
   CarRtAo::Result rt;
+  const HostImage* rt_contact_image = nullptr;
   RtDenoise::VisibilityFrame visibility_motion;
   const bool denoise_visibility = RtDenoise::V2Enabled();
   if (denoise_visibility && ((rt_ao_ && rt_ao_->wanted()) || (city_shadow_ && city_shadow_->wanted() && contact))) {
@@ -3132,6 +3161,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     rt = rt_ao_->Record(list, in);
     if (rt.recorded && rt.contact) {
       rt_contact_slot_ = rt.slot;
+      rt_contact_image = rt.image;
     }
   };
   record_car(plan.rtao.on);
@@ -3155,6 +3185,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     const CityRtShadow::Result city = city_shadow_->Record(list, city_in);
     if (city.recorded) {
       rt_contact_slot_ = city.slot;
+      rt_contact_image = city.image;
     }
     if (city.receiver_range > kContactFadeEnd) {
       // CHECK: Read both ranges in the shadow coverage ledger during sector transitions.
@@ -3578,9 +3609,12 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       denoise_pipeline = plan.cheap ? nullptr : Pipeline(kVDenoise);
       if (main_pipeline && temporal_pipeline && (plan.cheap || denoise_pipeline) && EnsureImages(plan)) {
         const uint32_t city_sun = rt_contact_slot_;
+        const HostImage* city_image = rt_contact_image;
         record_car(false);
-        if (city_sun != kNoSlot)
+        if (city_sun != kNoSlot) {
           rt_contact_slot_ = city_sun;
+          rt_contact_image = city_image;
+        }
         record_visibility();
       }
     }
@@ -3635,16 +3669,23 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (contact) {
     // The game's sun shadow mask is found first: with mcla_gpu_contact_shadows_fast the march leaves out the pixels
     // under it that the apply cannot use (RecordContact). The apply gets the very same slot.
-    const uint32_t contact_mask = plan.contact.indoor ? kNoSlot : FindMaskSlot();
-    contact_slot = RecordContact(list, plan, base, contact_mask, body_shadow_slot);
-    if (contact_slot != kNoSlot) {
+    const uint32_t contact_mask = plan.contact.indoor ? kNoSlot : FindMaskSlot(list);
+    if (rt_contact_slot_ != kNoSlot) CaptureTermNow(list, vis::kShadowRtSun, VisualSource::Image(rt_contact_image));
+    if (body_shadow_slot != kNoSlot) CaptureTermNow(list, vis::kShadowCar, VisualSource::Image(body_shadow_.Image()));
+    const auto contact_source = RecordContact(list, plan, base, contact_mask, body_shadow_slot);
+    if (contact_source.image && contact_source.image->slot != kNoSlot) {
+      contact_slot = contact_source.image->slot;
       mask_slot = contact_mask;
+      if (CaptureTermNow(list, vis::kShadowContact, VisualSource::Image(contact_source.image))) {
+        capture_contact_stage_ = contact_source.stage;
+        capture_contact_sampling_ = contact_source.sampling;
+      }
     }
   }
   if (mask_slot == kNoSlot && plan.gi.apply && !menu_world::GarageFxRuns(trigger_world_, pause_fx_)) {
-    mask_slot = FindMaskSlot();  // the bounce light's albedo estimate takes the sun's shadow into account
+    mask_slot = FindMaskSlot(list);  // the bounce light's albedo estimate takes the sun's shadow into account
   }
-  if (mask_slot == kNoSlot && body_shadow_slot != kNoSlot) mask_slot = FindMaskSlot();
+  if (mask_slot == kNoSlot && body_shadow_slot != kNoSlot) mask_slot = FindMaskSlot(list);
   const bool contact_applied = contact_slot != kNoSlot;
   // The game's car sun image, for the apply's vehicle pixels (contact_trace.h "a car's own sun visibility"): the image's slot and the lookup that takes a
   // view-space point to its place in it. A frame without the image (night, rain, 6 h, 18 h), without a pose or with the setting at 0 leaves
@@ -3776,6 +3817,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                                                      : kGiViewRgb;
       // The weight is shown at full white for 1 (the other pictures at 0.3 of their value).
       push.shape[0] = plan.gi.view_gain * (v == 9 ? 1.0f / kGiViewScale : 1.0f);
+    }
+    if (!contact && body_shadow_slot != kNoSlot && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
+      CaptureTermNow(list, vis::kShadowCar, VisualSource::Image(body_shadow_.Image()));
     }
     applied = RecordApply(list, summary, plan, push);
     body_shadow_.Applied(applied && body_shadow_slot != kNoSlot && plan.gi.view == 0u && plan.gi.apply_view == 0u);
@@ -4211,15 +4255,94 @@ void AmbientOcclusion::NoteMaskResolve(const ResolveRecord& record) {
     dwords[i] = LoadBe32(record.dest_header + guest::kTextureFetchOffset + 4 * i);
   }
   const TextureFetch dest = ReadTextureFetch(dwords);
-  if (!dest.is_texture || dest.key.base_page != kMaskPage ||
-      dest.key.format != kTextureFormat8888 || dest.key.width < kMaskMinWidth) {
+  if (!vis::IsNativeShadowMask(dest.is_texture, dest.key.base_page, dest.key.format, dest.key.width)) {
     return;
   }
   mask_key_ = dest.key;
   mask_frame_ = frame_;
 }
 
-uint32_t AmbientOcclusion::FindMaskSlot() {
+bool AmbientOcclusion::CaptureTermNow(plume::RenderCommandList* list, vis::Buffer buffer, const VisualSource& source) {
+  if (!(capture_copy_mask_ & vis::Bit(buffer)) || !passes_) return false;
+  capture_terms_read_ |= vis::Bit(buffer);
+  if (buffer == vis::kShadowMask && (capture_terms_valid_ & vis::Bit(buffer))) return true;
+  const auto i = uint32_t(buffer) - uint32_t(vis::kShadowMask);
+  if (i >= capture_terms_.size() || !SnapshotVisualSource(list, *passes_, source, capture_terms_[i])) return false;
+  capture_terms_valid_ |= vis::Bit(buffer);
+  if (buffer == vis::kShadowMask) {
+    capture_mask_channel_ = source.channel_offset;
+    capture_mask_current_ = vis::SameFrame(mask_frame_, frame_);
+  }
+  return true;
+}
+
+bool AmbientOcclusion::CaptureMaskPending() const {
+  return vis::CapturePending(capture_copy_mask_, capture_terms_valid_, vis::kShadowMask);
+}
+
+void AmbientOcclusion::CaptureGameMask(plume::RenderCommandList* list, const uint32_t dwords[6], uint32_t bound_slot) {
+  if (!CaptureMaskPending()) return;
+  capture_mask_read_ = true;
+  if (!resolve_ || !device_ || !heap_) return;
+  const TextureFetch fetch = ReadTextureFetch(dwords);
+  auto* product = resolve_->Find(fetch.key, fetch.image_base_page);
+  const auto host = format::TextureHost(fetch.key.format);
+  if (!product || !vis::MaskProductReadable(bool(product->texture), product->depth_source, fetch.gamma,
+      host.status == format::Status::kOk && product->format == plume::RenderFormat::R8G8B8A8_UNORM)) return;
+  const uint16_t swizzle = GuestToHostSwizzle(fetch.swizzle, host.host_swizzle);
+  const uint32_t channel = swizzle & 7u;
+  if (!vis::MaskChannelValid(channel)) return;
+  xe::TextureFetch raw;
+  std::memcpy(&raw, dwords, sizeof(raw));
+  const bool mag = raw.mag_filter == xe::TextureFilter::kLinear;
+  const bool min = raw.min_filter == xe::TextureFilter::kLinear;
+  const bool mip = raw.mip_filter == xe::TextureFilter::kLinear;
+  const bool eligible = aniso::Eligible(fetch.mip_min, fetch.mip_max,
+                                        raw.mip_filter == xe::TextureFilter::kBaseMap, mag, min, mip);
+  const uint32_t game_aniso = uint32_t(std::min(raw.aniso_filter, xe::AnisoFilter::kMax161));
+  const auto aniso_level = aniso::Effective(aniso::ParseText(larecomp::settings::mcla_gpu_anisotropy.Get()),
+                                            eligible, game_aniso);
+  const auto sampling = vis::MaskSampling(aniso_level, mag, min);
+  const auto capture = [&](plume::RenderTexture* texture, plume::RenderFormat format,
+                           plume::RenderTextureLayout layout, uint32_t width, uint32_t height) {
+    if (CaptureTermNow(list, vis::kShadowMask, {texture, format, layout, width, height, channel})) {
+      capture_mask_sampling_ = sampling;
+      capture_mask_current_ = vis::MaskProvenance(capture_mask_current_, fetch.key == mask_key_);
+    }
+  };
+  const uint32_t product_slot = product->views.Slot(*device_, *heap_, *product->texture, product->format,
+                                                    fetch.key.levels(), swizzle, "visual mask product view");
+  if (vis::MaskSlotMatches(product_slot, bound_slot)) {
+    capture(product->texture.get(), product->format, product->layout,
+            product->scale.Edge(fetch.key.width), product->scale.Edge(fetch.key.height));
+    return;
+  }
+  for (const auto& reduced : product->reduced) {
+    if (!reduced || !vis::MaskReducedFresh(bool(reduced->image.texture), reduced->made_from, product->writes)) continue;
+    const uint32_t slot = reduced->views.Slot(*device_, *heap_, *reduced->image.texture, reduced->image.format,
+                                              fetch.key.levels(), swizzle, "visual mask reduced view");
+    if (vis::MaskSlotMatches(slot, bound_slot)) {
+      capture(reduced->image.texture.get(), reduced->image.format, reduced->image.layout,
+              reduced->image.width, reduced->image.height);
+      return;
+    }
+  }
+}
+
+vis::Absence AmbientOcclusion::CaptureTermAbsence(vis::Buffer buffer) const {
+  const bool read = (capture_terms_read_ & vis::Bit(buffer)) != 0;
+  switch (buffer) {
+  case vis::kShadowMask: return vis::MaskAbsence(read || capture_mask_read_);
+  case vis::kShadowCar: return vis::TermAbsence(body_shadow_.active(), read);
+  case vis::kShadowRtSun:
+    return vis::TermAbsence((city_shadow_ && city_shadow_->wanted()) || (rt_ao_ && rt_ao_->wanted()), read);
+  case vis::kShadowContact:
+    return vis::ContactAbsence(contact_mode_ != Mode::kOff, ContactGated(), read);
+  default: return vis::TermAbsence(true, read);
+  }
+}
+
+uint32_t AmbientOcclusion::FindMaskSlot(plume::RenderCommandList* list) {
   // Only a resolve of this frame made the mask: at night, at 6 h and 18 h and in rain none comes,
   // and the page then holds the last frame's depth copy (the same key, a depth source), which is
   // not a mask. The game's sun shadow is then not there to leave out: the visibility is 1.
@@ -4246,6 +4369,13 @@ uint32_t AmbientOcclusion::FindMaskSlot() {
   // The product is made at the host scale of the targets its resolve read: the picture's size at a render scale (3840x2160 at 3x).
   mask_dims_[0] = product->scale.Edge(mask_key_.width);
   mask_dims_[1] = product->scale.Edge(mask_key_.height);
+  if (slot != kInvalidBindlessSlot) {
+    capture_mask_read_ = true;
+    CaptureTermNow(list, vis::kShadowMask, {product->texture.get(), product->format, product->layout,
+                                            mask_dims_[0], mask_dims_[1]});
+    if (capture_mask_sampling_ == vis::Sampling::kUnspecified && (capture_terms_valid_ & vis::Bit(vis::kShadowMask)))
+      capture_mask_sampling_ = vis::Sampling::kLinear;
+  }
   return slot == kInvalidBindlessSlot ? kNoSlot : slot;
 }
 
@@ -4398,11 +4528,11 @@ uint32_t AmbientOcclusion::RecordCarSunLookup(plume::RenderCommandList* list, co
   return image.slot == kInvalidBindlessSlot ? kNoSlot : image.slot;
 }
 
-uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const Plan& plan,
-                                         const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot) {
+vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
+    plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot) {
   HostPasses* const passes = passes_;
   if (!list || !passes || !pass_timing_) {
-    return kNoSlot;
+    return {};
   }
   //
   plume::RenderPipeline* march = Pipeline(kVContact);
@@ -4410,12 +4540,13 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   const bool in_apply = plan.ContactFilterInApply();
   plume::RenderPipeline* denoise = in_apply ? nullptr : Pipeline(kVDenoise);
   if (!march || (!in_apply && !denoise)) {
-    return kNoSlot;
+    return {};
   }
   const ContactPlan& c = plan.contact;
   // Beside a half size occlusion the contact shadows have a full size depth and images of their own (Plan::SplitContact);
   // otherwise they read the occlusion's depth and use its scratch images, which it has finished with by now.
   const bool split = plan.SplitContact();
+  const auto sampling = vis::ContactSampling(in_apply, split, plan.low);
   const HostImage& contact_depth = split ? DepthFull() : Depth(0);
   HostImage& contact_raw = split ? contact_raw_ : raw_;
   HostImage& contact_dn = split ? contact_dn_ : denoised_;
@@ -4480,7 +4611,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
     const uint32_t block_w = uint32_t(contact_trace::SkipBlockCount(int(mask_w)));
     const uint32_t block_h = uint32_t(contact_trace::SkipBlockCount(int(mask_h)));
     if (!passes->EnsureImage(contact_skip_, block_w, block_h, plume::RenderFormat::R16_FLOAT, "ao contact skip blocks")) {
-      return kNoSlot;
+      return {};
     }
     // The block pass: slots2.w the mask's slot, shape.w the limit, extra.x and extra.z one over the mask's size.
     pass_timing_->Mark(list, "ao contact skip");
@@ -4583,7 +4714,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
       passes->ReleaseImage(contact_stat_);
     }
     // The apply pass reads the march's own image and does the 3x3 filter itself (flag bit 25 there, ao_apply_ps).
-    return contact_raw.slot;
+    return {&contact_raw, vis::Stage::kRaw, sampling};
   }
   // The filter: one 3x3 pass of the occlusion's denoise shader in its contact mode, whose weights also
   // fall with the difference of the visibility: the noise of the ray's start goes, the edges of the
@@ -4597,12 +4728,12 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   DrawPass(list, contact_dn, denoise, push);
   if (plan.contact_history) {
     // per-frame noise filtering: the history over the filtered image (the apply then does no filter of its own: Plan::ContactFilterInApply).
-    const uint32_t slot = RecordContactHistory(list, plan, base, contact_dn, contact_depth);
-    if (slot != kNoSlot) {
-      return slot;
+    if (const HostImage* history = RecordContactHistory(list, plan, base, contact_dn, contact_depth);
+        history && history->slot != kNoSlot) {
+      return {history, vis::Stage::kHistory, sampling};
     }
   }
-  return contact_dn.slot;
+  return {&contact_dn, vis::Stage::kFiltered, sampling};
 }
 
 // ---------------------------------------------------------------------------
@@ -4641,13 +4772,13 @@ AmbientOcclusion::HistoryUse AmbientOcclusion::ChooseContactHistory(const Plan& 
   return use;
 }
 
-uint32_t AmbientOcclusion::RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth) {
+const HostImage* AmbientOcclusion::RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth) {
   plume::RenderPipeline* accumulate = Pipeline(stencil_ms_ ? kVTemporalMs : kVTemporal);
   ContactHistory& h = contact_hist_;
   // A depth target with no stencil plane (stencil_slot_ == kNoSlot) is not a reason to go without: the pass reads no vehicle then (hlsl/ao_temporal_ps.hlsl AoVehicleId, as the occlusion's own pass does), and the frame's noise has
   // already moved (Plan::contact_history), so a frame with no history would show it as grain.
   if (!accumulate || !h.image[0].texture || !h.image[1].texture) {
-    return kNoSlot;  // the frame goes on with the filter's own image (Run asked for the pipeline before the plan was used; the images are EnsureImages')
+    return nullptr;  // the frame goes on with the filter's own image (Run asked for the pipeline before the plan was used; the images are EnsureImages')
   }
   const HistoryUse use = ChooseContactHistory(plan);
   if (use.on) {
@@ -4715,7 +4846,7 @@ uint32_t AmbientOcclusion::RecordContactHistory(plume::RenderCommandList* list, 
   h.tan[0] = base.lens[0];
   h.tan[1] = base.lens[1];
   h.age = use.on ? std::min(use.age + 1, use.cap) : 0u;
-  return history_out.slot;
+  return &history_out;
 }
 
 // ---------------------------------------------------------------------------
