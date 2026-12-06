@@ -265,7 +265,7 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   }
 #else
   out.dlss_files = Present(folder / "sl.interposer.dll") && Present(folder / "sl.common.dll") &&
-                         Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
+                   Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
 #endif
   if (!probe || !out.selected || out.api.empty()) return;
 
@@ -290,6 +290,11 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
     out.dlss_fg = false;
   }
   if (out.denoiser != "nvidia") out.dlss_rr = "no";
+#if defined(LARECOMP_DLSS_NGX)
+  else if (!*out.dlss_files || !dlss::NgxRayReconstructionFilesPresent(folder)) {
+    out.dlss_rr = "needs_setup";
+  }
+#endif
   if (out.denoiser != "amd") out.ray_regen = "no";
   else if (!rayregen::BuildHas() || !d3d || !out.rx9000.value_or(false)) out.ray_regen = "unsupported";
   else if (!Present(folder / loader) || !Present(folder / "amd_fidelityfx_denoiser_dx12.dll")) {
@@ -378,11 +383,7 @@ void RefreshGpuFacts(GpuFacts& out) {
     if (dlss_fg.listed) out.dlss_multiplier = dlss_fg.max_multiplier;
     else out.dlss_multiplier.reset();
   }
-  switch (latency::AvailableKind()) {
-    case latency::Kind::kNone: out.latency = "none"; break;
-    case latency::Kind::kReflex: out.latency = "reflex"; break;
-    case latency::Kind::kAntiLag: out.latency = "antilag2"; break;
-  }
+  out.latency = latency::KindFact(latency::AvailableKind());
   out.latency_auto = latency::AutoIsOn();
 
   const auto rr = dlss::GetRayReconstructionFacts();
