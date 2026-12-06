@@ -154,7 +154,7 @@ class PatchesSettings final : public rex::SettingOwner {
   REX_SETTING(bool, owned_cars_keep_all_generations, false, "Keep every set-aside owned-car file, also those a later load proved the save on disk "
     "does not use.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(i32, owned_cars_limit, 30, "How many cars a save can own (30 to 255). 30 = the game's own limit and its own storage; "
+  REX_SETTING(i32, owned_cars_limit, 255, "How many cars a save can own (30 to 255). 30 = the game's own limit and its own storage; "
     "above 30 the cars past the 30th are kept in mc4_owned_cars.bin beside the save, "
     "and a build without this option shows only the first 30. Saving while it is 30 (or with "
     "a build without it) leaves the cars past the 30th out of that save; they stay on disk "
