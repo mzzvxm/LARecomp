@@ -855,7 +855,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   const bool capture_reflhit = (visual_mask_ & vis::Bit(vis::kReflHit)) != 0;
   const bool capture_roadrefl = (visual_mask_ & vis::Bit(vis::kRoadRefl)) != 0;
   if (rt_world_) {
-    rt_world_->BeginFrame(frame_serial_);  // CITY-RT FRAME: the world frame's inputs of the last frame are forgotten (rt_world_frame.h)
+    rt_world_->BeginFrame(frame_serial_);  // Discard the previous frame's world inputs (rt_world_frame.h).
   }
   //
   //
@@ -865,7 +865,7 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   const bool menu_atmosphere = larecomp::settings::mcla_gpu_atmosphere_menu_views.Get();
   const auto menu = larecomp::keyboard::CurrentMenuState();
   const auto pause_fx_candidate = gbuffer::PauseFxViewOf(pause_world_fx, menu, garage_lighting, garage_fx);
-  headlight_rig::SampleRoute(local_lights_ != nullptr && local_lights_->SampleRtLights());  // the headlight route's setting, read once for this frame (LiveText): the light pass just below and the rig further down both take it from headlight_rig::CurrentRoute() (review F3)
+  headlight_rig::SampleRoute(local_lights_ != nullptr && local_lights_->SampleRtLights());  // Sample the live route once so the light pass and the rig use the same value this frame.
   if (local_lights_) {
     local_lights_->BeginFrame(pause_fx_candidate);  // reads its settings and makes its wants of the G-buffer, the shared products and the light manager, which read them at their own BeginFrame
   }
@@ -3425,7 +3425,7 @@ void Scene::CountSkip(Skip skip, const DrawRecord& r, const std::string& detail)
 }
 
 // ---------------------------------------------------------------------------
-// clears, resolves, tiling (M4.5 and M4.6 execute them)
+// Clears, resolves, and tiling.
 // ---------------------------------------------------------------------------
 
 Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCommandList* list,
@@ -4599,14 +4599,14 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     double world_to_sun[3];
     car_rt_->SetWorldSun(ao_ && ao_->SunDirection(world_to_sun) ? world_to_sun : nullptr);
     if (rt_world_) {
-      rt_world_->SetSunCascades(cascades);  // the world frame's hit rows hold the same cascades (CITY-RT FRAME)
+      rt_world_->SetSunCascades(cascades);  // The world frame's hit rows use these same cascades.
     }
     // The car ray tracing structures (car_rt_scene.h): the new meshes' bottom level structures and this frame's top level, with the other cars. FIRST, before everything that traces: the
     // occlusion's ray traced term and sun ray (car_rt_ao.h) run inside the occlusion's own passes, and the self-reflection's trace (car_selfrefl.h) after them, both in this top level.
     const bool car_structures = car_rt_->OnResolve(record, summary, list, slot_);
     order_.Note(frame_order::Step::kCarStructures, car_structures);
     if (rt_world_) {
-      // CITY-RT FRAME: the top level's view space is known now (the builder said it, with or without the player's car): the world's light, the clock, the lamps, written into the slot's buffers. No GPU
+      // The builder has established the top level's view space, with or without the player's car. Write the world's light, clock and lamps into the slot's buffers. No GPU
       // command and no pass of the frame order: host visible memory the passes below read through the car scene's set (rt_world_frame.h).
       rt_world_->OnTrigger(slot_);
     }

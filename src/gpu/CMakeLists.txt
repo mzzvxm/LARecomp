@@ -266,8 +266,8 @@ add_executable(larecomp_setting_source_test EXCLUDE_FROM_ALL setting_source_test
 #   cmake --build <dir> --target larecomp_variant_wait_test, then run src/gpu/larecomp_variant_wait_test (exit 0 = passed).
 add_executable(larecomp_variant_wait_test EXCLUDE_FROM_ALL variant_wait_test.cpp)
 target_include_directories(larecomp_variant_wait_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The guest frame's once-only state (guest_frame.h; LIGHT-STACK-REVIEW F2: Scene::BeginFrame runs for every list, the reflections' trigger mark and the shared screen products' published frame must
-# survive a second list of one guest frame), the two owners' frames as twins and their sources:
+# The guest frame's once-only state (guest_frame.h): Scene::BeginFrame runs for every list, so the reflections' trigger mark and the shared screen products' published frame must
+# survive a second list of one guest frame. The test checks both owners' frame rules and their sources.
 #   cmake --build <dir> --target larecomp_guest_frame_test, then run src/gpu/larecomp_guest_frame_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_guest_frame_test EXCLUDE_FROM_ALL guest_frame_test.cpp)
 target_include_directories(larecomp_guest_frame_test PRIVATE ${CMAKE_SOURCE_DIR}/src)

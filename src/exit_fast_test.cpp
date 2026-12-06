@@ -10,14 +10,14 @@
 //   * THE CODE: the exit status is the code given (42), with the process ended by Finish.
 //   * THE ORDER: the flush hooks run in the order they were added, a hook that throws does not stop the next one, then the note hook (the
 //     "Process exiting normally" line) runs, then the process ends.
-//   * THE OFF SWITCH STILL FLUSHES (EXIT-REVIEW): with mcla_fast_exit off Finish returns the code and main returns, but the flush hooks have run:
+//   * THE OFF SWITCH STILL FLUSHES: with mcla_fast_exit off Finish returns the code and main returns, but the flush hooks have run:
 //     the exe's statics are immortal in both modes, so a writer that finished its file in its destructor needs its hook there too.
 //   * A WRITE QUEUED JUST BEFORE THE EXIT LANDS: a writer thread that writes what it is given every 3 s (a log's flush interval) is given five
 //     lines and the process exits at once. With its flush hook registered all five are in the file; without the hook none is (the control: the
 //     queue is lost when the process ends without running the destructors, which is what the hooks are for).
 //   * STDIO: a FILE* written with fprintf and never flushed is complete after Finish (fflush(nullptr)); after EndProcessNow alone it is not.
-//   * THE WATCHDOG (EXIT-SMALL M5): EndAfterHang, what the 5 s close watchdog calls when the shutdown hung. The hooks that have not run do run (on a helper
-//     thread; the hook the hung thread is inside is neither run again nor waited for), the "before" and "after" lines come in order, the note hook does not
+//   * THE WATCHDOG: The 5 s close watchdog calls EndAfterHang when shutdown stalls. Hooks that have not run execute on a helper
+//     thread. The stalled hook is skipped. The "before" and "after" lines come in order, the note hook does not
 //     run, and the status is kWatchdogExitCode (not 0). When the helper itself is stuck (a hook that never returns) the process still ends within the bound.
 //   * THE TABLE: AddFlush keeps a function once, refuses a null hook and the 33rd one, RunFlushes runs each hook once.
 // The straggler's table says "destroyed" through a flag instead of reading freed memory, so the control is a clean status, not an access violation.
