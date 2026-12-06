@@ -1,6 +1,8 @@
 r"""check_lfg_xcheck.py: the game's side of the launcher-follows-the-game gate, in one run  (dev only; builds only small standalone programs, never the game)
 
-  python -I tools\check_lfg_xcheck.py [--out <dir>] [--skip-build]
+  python -I tools\check_lfg_xcheck.py [--out <dir>] [--clang <file>] [--sdk <dir>] [--sdk-source <dir>] [--skip-build]
+
+--sdk and --sdk-source fall back to LARECOMP_SDK_INSTALL and LARECOMP_SDK_SOURCE.
 
 Runs, in order, and prints one line each (exit 1 when any fails; every step runs whatever the one before said):
   1. the static lints that read the menu sources and the rules: check_settings_exposure, check_menu_rows, check_row_tags, check_live_readers, src/settings/ui_rules_lint;
@@ -11,18 +13,20 @@ Runs, in order, and prints one line each (exit 1 when any fails; every step runs
   6. the drift report (tools/lfg_drift.py: every setting the menu tables name is in the dump);
   7. the fleet: fleet_test makes the machine.json files with the game's own writer and rules, the contract validator accepts them, and they are the files in documentation/contract/examples/fleet;
   8. the cross-check vectors: ui_xcheck_vectors_test runs every expression of the dump through the game's evaluator over the fleet and writes <out>\xcheck-vectors.json for the launcher's tests.
-The programs are built with clang from the labuild tools into <out> (default C:\mcv\larecomp\perf\lfg-xcheck\bin). --skip-build reuses them.
+The programs are built with clang into <out> (default: a folder under the system temp folder). --skip-build reuses them.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-CLANG = r"C:\mcv\larecomp\labuild\tools\clang+llvm-20.1.8-x86_64-pc-windows-msvc\bin\clang++.exe"
-TOML = r"C:\mcv\larecomp\native\tree-t11\thirdparty\tomlplusplus\include"
-DUMP_DIR = r"C:\mcv\larecomp\perf\lfg-xcheck\dump"
+
+TOML = os.path.join(ROOT, "thirdparty", "tomlplusplus", "include")
+DUMP_DIR = os.path.join(tempfile.gettempdir(), "larecomp-settings-dump")
 ONLINE = ["src/mc_engine/online/server_browser/browser_query.cpp", "src/mc_engine/online/relay_info.cpp", "src/mc_engine/online/rate_my_ride/rmr_net.cpp",
           "src/mc_engine/online/rate_my_ride/rmr_protocol.cpp"]
 
@@ -48,19 +52,41 @@ def last_line(text):
 def compile_run(name, sources, out, args, extra=(), run_args=()):
     exe = os.path.join(out, name + ".exe")
     if not args.skip_build:
-        cmd = [CLANG, "-fuse-ld=lld", "-std=c++23", "-Isrc", "-isystem", TOML, *sources, *extra, "-o", exe]
+        cmd = [args.clang, "-fuse-ld=lld", "-std=c++23", "-Isrc", "-isystem", TOML, *sources, *extra, "-o", exe]
         code, text = run(cmd)
         if code:
             return code, "does not build: " + last_line(text)
     return run([exe, *run_args])
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=r"C:\mcv\larecomp\perf\lfg-xcheck\bin")
+    ap.add_argument("--out", default=os.path.join(tempfile.gettempdir(), "larecomp-lfg-xcheck", "bin"))
+    ap.add_argument("--clang", help="clang++ executable (or LARECOMP_CLANG, then PATH)")
+    ap.add_argument("--sdk", help="SDK install folder (or LARECOMP_SDK_INSTALL)")
+    ap.add_argument("--sdk-source", help="SDK source tree (or LARECOMP_SDK_SOURCE)")
     ap.add_argument("--skip-build", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    args.clang = args.clang if args.clang is not None else (os.environ.get("LARECOMP_CLANG") or shutil.which("clang++"))
+    args.sdk = args.sdk or os.environ.get("LARECOMP_SDK_INSTALL")
+    args.sdk_source = args.sdk_source or os.environ.get("LARECOMP_SDK_SOURCE")
+    if not args.skip_build and (not args.clang or not shutil.which(args.clang)):
+        ap.error("clang++ not found; specify --clang or LARECOMP_CLANG")
+    return args
+
+
+def main():
+    args = parse_args()
     out = os.path.abspath(args.out)
+    if args.skip_build:
+        required = [os.path.join(out, name + ".exe") for name in
+                    ("ui_expr_test", "export_test", "fleet_test", "ui_xcheck_vectors")]
+        required.append(os.path.join(DUMP_DIR, "fixture.exe"))
+        missing = [path for path in required if not os.path.isfile(path)]
+        if missing:
+            print("--skip-build needs a previous build; missing " + ", ".join(missing) +
+                  "; run without --skip-build", file=sys.stderr)
+            return 2
     os.makedirs(out, exist_ok=True)
     py = [sys.executable, "-I"]
 
@@ -77,7 +103,7 @@ def main():
                              run_args=[os.path.join(out, "export_test.json")])
     step("the exporter's test", code == 0 and "0 failed" in text, last_line(text))
 
-    code, text = run(py + [os.path.join("tools", "check_settings_dump.py"), "--out", DUMP_DIR] + (["--no-build"] if args.skip_build else []))
+    code, text = run(py + [os.path.join("tools", "check_settings_dump.py"), "--out", DUMP_DIR] + (["--clang", args.clang] if args.clang else []) + (["--sdk", args.sdk] if args.sdk else []) + (["--sdk-source", args.sdk_source] if args.sdk_source else []) + (["--no-build"] if args.skip_build else []))
     step("the real dump: made twice with the same bytes, the contract validator and the width and vocabulary lints clean, every row of the tables in it", code == 0, last_line(text))
     for l in text.splitlines():
         if l.startswith("FAIL"):

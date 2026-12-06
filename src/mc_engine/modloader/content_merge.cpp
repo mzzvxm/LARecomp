@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -241,6 +242,273 @@ bool FillEmptyPortuguese(const Bytes& in, Bytes& out, std::string& error) {
     table.languages[kPortuguese] = table.languages[kEnglish];
     out = Build(table);
     return true;
+}
+
+namespace {
+
+// A wheel list: names, some of them followed by a braced block of more names.
+struct ListNode {
+    std::string name;
+    bool block = false;
+    std::vector<ListNode> children;
+};
+
+std::string LowerName(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+bool ParseWheelList(const Bytes& in, std::vector<ListNode>& out, std::string& error) {
+    out.clear();
+    std::vector<ListNode> open{ListNode{}};  // the root, then each open block
+    for (size_t at = 0; at < in.size();) {
+        const char c = static_cast<char>(in[at]);
+        if (c == '\0' || std::isspace(static_cast<unsigned char>(c))) {
+            ++at;
+        } else if (c == '{') {
+            std::vector<ListNode>& names = open.back().children;
+            if (names.empty() || names.back().block) {
+                error = "a block without a name";
+                return false;
+            }
+            ListNode block = std::move(names.back());
+            names.pop_back();
+            block.block = true;
+            open.push_back(std::move(block));
+            ++at;
+        } else if (c == '}') {
+            if (open.size() == 1) {
+                error = "a closing brace too many";
+                return false;
+            }
+            ListNode done = std::move(open.back());
+            open.pop_back();
+            open.back().children.push_back(std::move(done));
+            ++at;
+        } else {
+            std::string name;
+            while (at < in.size() && in[at] != 0 && in[at] != '{' && in[at] != '}' &&
+                   !std::isspace(static_cast<unsigned char>(in[at]))) {
+                name.push_back(static_cast<char>(in[at++]));
+            }
+            open.back().children.push_back(ListNode{std::move(name), false, {}});
+        }
+    }
+    if (open.size() != 1) {
+        error = "a block is not closed";
+        return false;
+    }
+    out = std::move(open.front().children);
+    return true;
+}
+
+ListNode* FindNode(std::vector<ListNode>& nodes, const std::string& name) {
+    const std::string wanted = LowerName(name);
+    for (ListNode& node : nodes)
+        if (LowerName(node.name) == wanted) return &node;
+    return nullptr;
+}
+
+void WriteNodes(const std::vector<ListNode>& nodes, size_t depth, std::string& out) {
+    for (const ListNode& node : nodes) {
+        out.append(depth, '\t').append(node.name).append("\r\n");
+        if (!node.block) continue;
+        out.append(depth, '\t').append("{\r\n");
+        WriteNodes(node.children, depth + 1, out);
+        out.append(depth, '\t').append("}\r\n");
+    }
+}
+
+}  // namespace
+
+bool AppendWheelEntries(const std::vector<Bytes>& catalog, const Bytes& extra, Bytes& tail,
+                        size_t& added, std::string& error) {
+    added = 0;
+    std::vector<ListNode> incoming, last;
+    if (!ParseWheelList(extra, incoming, error) || !ParseWheelList(tail, last, error))
+        return false;
+
+    // What is named already: "section/name", and "section/name/child".
+    std::set<std::string> known;
+    const auto learn = [&known](std::vector<ListNode>& sections) {
+        for (ListNode& section : sections) {
+            for (const ListNode& entry : section.children) {
+                const std::string path = LowerName(section.name) + "/" + LowerName(entry.name);
+                known.insert(path);
+                for (const ListNode& child : entry.children)
+                    known.insert(path + "/" + LowerName(child.name));
+            }
+        }
+    };
+    for (const Bytes& list : catalog) {
+        std::vector<ListNode> sections;
+        std::string ignored;  // a list nobody can parse names nothing
+        if (ParseWheelList(list, sections, ignored)) learn(sections);
+    }
+    learn(last);
+
+    // The game reads the three sections in this order and expects all of them.
+    std::vector<ListNode> result;
+    for (const char* name : {"tires", "rims", "brakes"}) {
+        ListNode* have = FindNode(last, name);
+        result.push_back(have ? std::move(*have) : ListNode{name, true, {}});
+        result.back().block = true;
+    }
+
+    for (const ListNode& section : incoming) {
+        ListNode* target = FindNode(result, section.name);
+        if (!target) continue;
+        for (const ListNode& entry : section.children) {
+            const std::string path = LowerName(section.name) + "/" + LowerName(entry.name);
+            const bool fresh = !known.contains(path);
+            ListNode addition{entry.name, entry.block, {}};
+            for (const ListNode& child : entry.children) {
+                if (!known.insert(path + "/" + LowerName(child.name)).second) continue;
+                addition.children.push_back(child);
+                ++added;
+            }
+            if (!fresh && addition.children.empty()) continue;
+            if (fresh) {
+                known.insert(path);
+                ++added;
+            }
+            ListNode* same = FindNode(target->children, entry.name);
+            if (!same) {
+                target->children.push_back(std::move(addition));
+            } else {
+                same->block = same->block || addition.block;
+                for (ListNode& child : addition.children)
+                    same->children.push_back(std::move(child));
+            }
+        }
+    }
+
+    std::string text;
+    WriteNodes(result, 0, text);
+    tail.assign(text.begin(), text.end());
+    return true;
+}
+
+namespace {
+
+// A word or a brace of a wheel list, and where it is.
+struct ListToken {
+    size_t at = 0;
+    size_t end = 0;
+    std::string text;
+};
+
+std::vector<ListToken> ListTokens(const Bytes& in) {
+    std::vector<ListToken> tokens;
+    for (size_t at = 0; at < in.size();) {
+        const char c = static_cast<char>(in[at]);
+        if (c == '\0' || std::isspace(static_cast<unsigned char>(c))) {
+            ++at;
+        } else if (c == '{' || c == '}') {
+            tokens.push_back(ListToken{at, at + 1, std::string(1, c)});
+            ++at;
+        } else {
+            size_t end = at;
+            while (end < in.size() && in[end] != 0 && in[end] != '{' && in[end] != '}' &&
+                   !std::isspace(static_cast<unsigned char>(in[end]))) {
+                ++end;
+            }
+            tokens.push_back(ListToken{at, end, std::string(in.begin() + at, in.begin() + end)});
+            at = end;
+        }
+    }
+    return tokens;
+}
+
+// The tokens of the top-level "rims" block: [open brace, close brace]. False
+// when the list has none, or does not close it.
+bool FindRimsBlock(const std::vector<ListToken>& tokens, size_t& open, size_t& close) {
+    int depth = 0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const std::string& token = tokens[i].text;
+        if (token == "{") {
+            ++depth;
+        } else if (token == "}") {
+            --depth;
+        } else if (depth == 0 && token == "rims" && i + 1 < tokens.size() &&
+                   tokens[i + 1].text == "{") {
+            open = i + 1;
+            int inner = 0;
+            for (size_t j = open; j < tokens.size(); ++j) {
+                if (tokens[j].text == "{") {
+                    ++inner;
+                } else if (tokens[j].text == "}" && --inner == 0) {
+                    close = j;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<std::string> RimNames(const Bytes& list) {
+    std::vector<std::string> rims;
+    const std::vector<ListToken> tokens = ListTokens(list);
+    size_t open = 0, close = 0;
+    if (!FindRimsBlock(tokens, open, close)) return rims;
+    int depth = 0;
+    for (size_t i = open + 1; i < close; ++i) {
+        const std::string& token = tokens[i].text;
+        if (token == "{") {
+            ++depth;
+        } else if (token == "}") {
+            --depth;
+        } else if (depth == 0 && !(i + 1 < close && tokens[i + 1].text == "{")) {
+            rims.push_back(token);
+        }
+    }
+    return rims;
+}
+
+bool ReplaceRims(const Bytes& in, const std::vector<std::string>& rims, Bytes& out,
+                 std::string& error) {
+    const std::vector<ListToken> tokens = ListTokens(in);
+    size_t open = 0, close = 0;
+    if (!FindRimsBlock(tokens, open, close)) {
+        error = "no rims block";
+        return false;
+    }
+    const bool crlf = std::search(in.begin(), in.end(), std::begin("\r\n"),
+                                  std::end("\r\n") - 1) != in.end();
+    const std::string newline = crlf ? "\r\n" : "\n";
+    std::string block = newline;
+    for (const std::string& rim : rims) block.append("\t").append(rim).append(newline);
+
+    out.assign(in.begin(), in.begin() + tokens[open].end);
+    out.insert(out.end(), block.begin(), block.end());
+    out.insert(out.end(), in.begin() + tokens[close].at, in.end());
+    return true;
+}
+
+RimOrder KeepRimOrder(const std::vector<std::string>& remembered,
+                      const std::vector<std::string>& installed) {
+    RimOrder order;
+    const std::set<std::string> have(installed.begin(), installed.end());
+    std::set<std::string> seen;
+    for (const std::string& name : remembered)
+        if (!name.empty() && seen.insert(name).second) order.remembered.push_back(name);
+    for (const std::string& name : installed)
+        if (seen.insert(name).second) order.remembered.push_back(name);
+
+    // Past the last installed name the catalog simply ends: a car whose rim
+    // lies there asks for one past the count, which the game takes as the car's
+    // own rim.
+    size_t end = order.remembered.size();
+    while (end > 0 && !have.contains(order.remembered[end - 1])) --end;
+    order.catalog.assign(order.remembered.begin(),
+                         order.remembered.begin() + static_cast<std::ptrdiff_t>(end));
+    for (const std::string& name : order.catalog)
+        if (!have.contains(name)) order.absent.push_back(name);
+    return order;
 }
 
 Kind KindOf(const std::string& archive_path) {

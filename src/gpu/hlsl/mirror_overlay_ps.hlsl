@@ -21,18 +21,28 @@ ConstantBuffer<MirrorOverlayDraw> g_draw : register(b0, space4);
 float4 main(MirrorOverlayVaryings input) : SV_Target {
   const MirrorOverlayDraw draw = g_draw;
   const MirrorOverlayPush p = draw.mirror;
-  const float3 uv = MirrorOverlayUv(p, input.view_pos);
-  float alpha = 0.0;
-  if (uv.z > 0.0) {
-    alpha = MirrorOverlayEdgeFade(uv.xy);
+  float3 uv = MirrorOverlayUv(p, input.view_pos);
+  if (draw.mask_meta.w != 0.0) {
+    const bool outside = draw.mask_meta.w == 2.0 || (draw.mask_meta.w == 3.0 && draw.mask_meta.z == 0.0);
+    uv = float3(outside ? 2.0 : 0.5, 0.5, 1.0);
   }
+  float coverage = 0.0;
+  if (draw.mask_meta.z > 0.0) {
+    coverage = g_textures[asuint(draw.mask_meta.x)].SampleLevel(g_samplers[kSamplerLinearClamp], input.mask_uv, 0.0).r;
+  }
+  const float open = MirrorOverlayWeight(uv, coverage);
+#if MIRROR_OVERLAY_COVERAGE
+  // The replay writes no colour or depth. Its occlusion query counts only
+  // samples that contributed the mirror image in the actual draw.
+  clip(MirrorOverlayCoverageClip(open));
+  return 0.0;
+#else
   const float4 colour = g_textures[asuint(p.delta.w)].SampleLevel(g_samplers[kSamplerLinearClamp], uv.xy, 0.0);
   float3 rgb = NgFinite3(colour.rgb);
+  const float alpha = open + coverage;
   if (draw.mask_meta.z > 0.0) {
-    const float coverage = g_textures[asuint(draw.mask_meta.x)].SampleLevel(g_samplers[kSamplerLinearClamp], input.mask_uv, 0.0).r;
-    const float open = alpha * (1.0 - coverage);
-    alpha = open + coverage;
     rgb = (rgb * open + draw.mask_meta.y.xxx * coverage) / max(alpha, 1e-6);
   }
   return float4(rgb, alpha);
+#endif
 }
