@@ -508,6 +508,13 @@ def check_dlss_linux(cmake, fixture):
     assert not check('arm', processor='aarch64').exists()
 
     (fixture / 'offline').rename(upstream)
+    local_kits = deps['local_kits']
+    for key in ('dlss_linux', 'version', 'url', 'files'):
+        owner = local_kits if key == 'dlss_linux' else kit
+        value = owner.pop(key)
+        write(deps_file, json.dumps(deps))
+        assert not check(f'missing-{key}', diagnostic='missing kit pins').exists()
+        owner[key] = value
     for i, member in enumerate(pins):
         kit['files'] = pins[:i] + pins[i + 1:]
         write(deps_file, json.dumps(deps))
