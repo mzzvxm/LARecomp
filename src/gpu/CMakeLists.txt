@@ -1068,6 +1068,9 @@ endif()
 # the SDK (LARECOMP_FFX_SDK_DIR); LARECOMP_FFX_KIT is its Kits/FidelityFX folder. Without it
 # temporal_backend.cpp makes no backend and none of this is compiled. The D3D12 and Vulkan headers
 # of AMD's API cannot share a translation unit, so each API has its own small file.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LARECOMP_FFX_LINUX_KIT)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/fidelityfx/BuildFidelityFXShaders.cmake")
+endif()
 if(LARECOMP_FFX_KIT)
     target_sources(larecomp_gpu PRIVATE temporal_ffx.cpp)
     if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
