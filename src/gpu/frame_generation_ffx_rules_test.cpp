@@ -44,5 +44,57 @@ int main() {
       return 1;
     }
   }
-  std::puts("FidelityFX frame generation descriptor chain, timing and wait limits passed");
+  const auto check = [](bool passed, const char* name) {
+    if (!passed) std::fprintf(stderr, "frame generation recovery: %s\n", name);
+    return passed;
+  };
+  int logs = 0;
+  bool hdr_pending = true;
+  const auto begin = [&] { ++logs; hdr_pending = false; };
+  for (int frame = 0; frame < 8; ++frame) BeginParkedSwitch(false, begin);
+  if (!check(logs == 0 && hdr_pending && BeginParkedSwitch(true, begin) && logs == 1 && !hdr_pending,
+             "deferred switch logged or consumed HDR before parking")) return 1;
+
+  std::atomic<bool> timeout{false};
+  PacerRecovery recovery;
+  recovery.Update(true, true, true, false);
+  if (!check(!MarkPacerTimeout(true, timeout) && !timeout && !recovery.CanGenerate(true, false),
+             "hidden window timed out or generated frames")) return 1;
+  recovery.Update(true, false, true, false);
+  if (!check(!recovery.CanGenerate(false, false), "restore bypassed pending park")) return 1;
+  recovery.Update(true, false, false, false);
+  if (!check(recovery.CanGenerate(false, false), "restored window stayed paused")) return 1;
+
+  const auto healthy = [](PacerRecovery& state, int64_t from, int64_t until) {
+    for (auto now = from; now <= until; now += 500'000) state.RealPresent(true, now);
+  };
+  for (int incident = 1; incident <= 3; ++incident) {
+    if (!check(MarkPacerTimeout(false, timeout) && !MarkPacerTimeout(false, timeout),
+               "timeout logged twice")) return 1;
+    if (!check(recovery.Update(true, false, true, timeout) == (incident == 3) &&
+               !recovery.Update(true, false, true, timeout) && !recovery.CanGenerate(false, timeout),
+               "timeout counted twice or frame generation continued")) return 1;
+    timeout = false;
+    recovery.Update(true, false, false, timeout);
+    healthy(recovery, 0, 4'500'000);
+    if (!check(!recovery.CanGenerate(false, false), "recovered before five seconds")) return 1;
+    recovery.RealPresent(false, 4'750'000);
+    healthy(recovery, 5'000'000, 6'000'000);
+    if (!check(!recovery.CanGenerate(false, false), "failed real present kept recovery credit")) return 1;
+    healthy(recovery, 7'000'000, 11'500'000);
+    if (!check(!recovery.CanGenerate(false, false), "gap in real presents kept recovery credit")) return 1;
+    recovery.RealPresent(true, 12'000'000);
+    if (!check(!recovery.CanGenerate(false, true) && recovery.CanGenerate(false, false) == (incident < 3),
+               "five-second recovery or three-timeout latch is wrong")) return 1;
+    recovery.Update(true, true, false, false);
+    recovery.Update(true, false, false, false);
+    if (!check(!recovery.CanGenerate(false, false), "hidden time retained recovery credit")) return 1;
+  }
+  recovery.Update(false, false, true, true);
+  recovery.Update(true, false, true, true);
+  if (!check(!recovery.CanGenerate(false, true), "off/on bypassed outstanding timeout")) return 1;
+  recovery.Update(true, false, false, false);
+  if (!check(!recovery.Latched() && recovery.CanGenerate(false, false),
+             "off/on did not reset timeout count")) return 1;
+  std::puts("FidelityFX frame generation descriptor chain, timing, wait limits and recovery passed");
 }

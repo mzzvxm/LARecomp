@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 
@@ -54,5 +55,57 @@ bool WaitOrFallBack(PacerWait kind, Wait wait, FallBack fall_back) {
   fall_back();
   return false;
 }
+
+template <class Begin>
+bool BeginParkedSwitch(bool parked, Begin begin) {
+  if (!parked) return false;
+  begin();
+  return true;
+}
+
+inline bool MarkPacerTimeout(bool hidden, std::atomic<bool>& timed_out) {
+  return !hidden && !timed_out.exchange(true);
+}
+
+struct PacerRecovery {
+  bool Update(bool selected, bool hidden, bool active, bool timed_out) {
+    window_pause = active && (hidden || window_pause);
+    const bool new_timeout = timed_out && !seen_timeout;
+    seen_timeout = timed_out;
+    if (!selected) {
+      timeouts = 0;
+      retrying = false;
+    } else if (new_timeout) {
+      ++timeouts;
+      retrying = true;
+    }
+    if (!selected || hidden || new_timeout) first = last = -1;
+    return selected && new_timeout && Latched();
+  }
+
+  bool Latched() const { return timeouts >= 3; }
+  bool CanGenerate(bool hidden, bool timed_out) const {
+    return !hidden && !window_pause && !timed_out &&
+           (!retrying || (!Latched() && first >= 0 && last - first >= 5'000'000));
+  }
+
+  void RealPresent(bool ok, int64_t now) {
+    if (!retrying) return;
+    if (!ok) {
+      first = last = -1;
+      return;
+    }
+    if (first < 0 || now - last >= 1'000'000) first = now;
+    last = now;
+  }
+
+  bool window_pause = false;
+  bool retrying = false;
+
+ private:
+  int64_t first = -1, last = -1;
+  unsigned timeouts = 0;
+  bool seen_timeout = false;
+};
 
 }  // namespace mcla::gpu::ffx_fg
