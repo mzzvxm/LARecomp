@@ -116,6 +116,16 @@ The GLIBCXX number in that line can differ. Update the system to a version in th
 
 LARecomp needs no GTK. Where it asks for a file (the ISO of the first-run setup, a save to import) it opens the system's file chooser (the desktop portal, or zenity) and, on a system that has neither, shows a box to type the path in.
 
+#### DLSS and DLAA on Linux
+
+NVIDIA Streamline, which the Windows build's DLSS goes through, is Windows only. On Linux a separate backend calls NVIDIA NGX directly over Vulkan (`src/gpu/temporal_dlss_ngx.cpp`): DLSS Super Resolution in every mode, DLAA included. Frame generation, Ray Reconstruction and Reflex stay Windows only. It needs an RTX card with NVIDIA's proprietary driver, and is only built when CMake is pointed at NVIDIA's DLSS SDK.
+
+1. Get NVIDIA's DLSS SDK (it has Git LFS files): `git lfs install && git clone https://github.com/NVIDIA/DLSS`
+2. Configure with it: `cmake --preset linux-amd64-release -DLARECOMP_NGX_DIR=/path/to/DLSS`, then build as above. The build copies `libnvidia-ngx-dlss.so.*` next to `larecomp`.
+3. In the pause menu choose DLSS under Upscaling (or set `mcla_gpu_upscaler = "dlss"` and `mcla_gpu_dlss_mode = "dlaa"` in `larecomp.toml`).
+
+The log says `[gpu] dlss (ngx): NGX started on '...'` when it runs. Environment variables: `LARECOMP_DLSS_PRESET` (a preset letter, or `0` for NVIDIA's defaults; K by default), `LARECOMP_NGX_LOG=1` (NGX's own log lines), `LARECOMP_DLSS_BIAS_MASK=1` (feed the reactive mask to DLSS as its bias-current-colour mask; off by default).
+
 Online play is not available on Linux yet. The ONLINE row of the SYSTEM LINK menu is greyed out and says so, the server browser (F6) does not open, and `mcla_online_enable` is ignored.
 
 ---
