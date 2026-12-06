@@ -262,6 +262,31 @@ int main(int argc, char** argv) {
               "rim order: names compare exactly and once");
     }
 
+    {
+        // The streamables list: new names before the closing brace, none twice.
+        const std::string base =
+            "Resources \r\n{ \r\nbinka0 \r\ngarage\\dyntextures\\showroom\\sh_a \r\n} \r\n";
+        Bytes out;
+        size_t added = 0;
+        std::string error;
+        const bool ok = merge::AddStreamableNames(
+            Bytes(base.begin(), base.end()),
+            {"garage\\dyntextures\\showroom\\sh_b", "garage\\dyntextures\\showroom\\SH_A"}, out, added,
+            error);
+        const std::string got(out.begin(), out.end());
+        Check(ok && added == 1, "streamables: one new name, a listed one not repeated");
+        Check(got == "Resources \r\n{ \r\nbinka0 \r\ngarage\\dyntextures\\showroom\\sh_a \r\n"
+                     "garage\\dyntextures\\showroom\\sh_b \r\n} \r\n",
+              "streamables: inserted before the brace, in the file's own style");
+        Bytes again;
+        merge::AddStreamableNames(out, {"garage\\dyntextures\\showroom\\sh_b"}, again, added, error);
+        Check(added == 0 && again == out, "streamables: adding twice changes nothing");
+        const std::string unclosed = "Resources\n{\nx\n";
+        Check(!merge::AddStreamableNames(Bytes(unclosed.begin(), unclosed.end()), {"y"}, out, added,
+                                         error),
+              "streamables: a list with no closing brace is refused");
+    }
+
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
           "kind samples");
