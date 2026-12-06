@@ -175,7 +175,7 @@ class ScreenReflections {
   void OnMainDraw(const temporal::MainMatch& match, const ConstantBanks::Banks& banks);
   // The trigger's colour capture was just recorded (ScreenShared::CapturePost returned true): runs the passes. True when passes were recorded (the caller's list state is gone). Once a frame.
   // raw_requested: Ray Reconstruction takes the frame and enables this effect (TemporalSystem::RawModes().Ssr()). DecideRaw checks whether the frame can run raw.
-  // `upscaler_running` (SSR-NOISE review): a temporal upscaler works on this frame (the accumulation then takes no floor for its clip: hlsl/ssr_common.hlsli SsrClipKeepFor); a raw frame has no accumulation.
+  // With `upscaler_running`, accumulation uses no clip floor (hlsl/ssr_common.hlsli SsrClipKeepFor). A raw frame has no accumulation.
   // regen: AMD FSR Ray Regeneration takes the frame (TemporalSystem::RegenAsk()). If rgd::DecideRegen declines it, use the built-in filter.
   bool OnTrigger(const ResolveCache::Summary& summary, plume::RenderCommandList* list, bool raw_requested = false, bool upscaler_running = false, const RegenAsk& regen = RegenAsk{});
   // This frame's hit distance image (R16_FLOAT, the picture's size, readable) when the frame ran RAW and wrote it, else null. Valid until the next frame's trigger.
@@ -346,7 +346,7 @@ class ScreenReflections {
   uint32_t idle_frames_ = 0;          // frames since the effect last ran (the images go back after a while)
   uint64_t images_generation_ = 0;    // bumped when the images are made again (the history is gone)
 
-  // the frame (the guest frame: BeginFrame runs for every list, so the resets are gated by `guest_`, guest_frame.h: a second list of a frame that already ran keeps the state, review F2)
+  // BeginFrame runs for every list. guest_ prevents a second list from resetting a frame that already ran.
   guest_frame::Gate guest_;
   bool trigger_done_ = false;
   bool ran_ = false;                  // this frame recorded the passes
