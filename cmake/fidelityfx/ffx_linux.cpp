@@ -18,6 +18,7 @@ VkDeviceContext* Backend(const ffxApiHeader* desc) {
 
 bool Supported(const VkDeviceContext& vk) {
     if (!vk.vkDevice || !vk.vkPhysicalDevice || !vk.vkDeviceProcAddr || !FfxVulkanLoader()) return false;
+    // Plume enables every supported core feature on the logical device.
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     FFX_VK(vkGetPhysicalDeviceFeatures2)(vk.vkPhysicalDevice, &features);
     return features.features.shaderStorageImageReadWithoutFormat &&

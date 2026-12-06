@@ -1,6 +1,8 @@
 #include "ffx_shader_tables.h"
 #include <fstream>
 #include <iostream>
+#include <random>
+#include <stdexcept>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -32,9 +34,21 @@ static Words Module(uint32_t srv = 1, uint32_t uav = 129, uint32_t cb = 256,
     return words;
 }
 
+struct TempFolder {
+    fs::path path = fs::temp_directory_path() / ("ffx-shader-table-" + std::to_string(std::random_device{}()));
+    TempFolder() {
+        if (!fs::create_directory(path)) throw std::runtime_error("shader fixture folder already exists");
+    }
+    ~TempFolder() {
+        std::error_code ignored;
+        fs::remove_all(path, ignored);
+    }
+};
+
 int main() try {
-    const fs::path dir = "ffx-shader-table-fixture", output = dir / "result.h";
-    fs::create_directories(dir);
+    const TempFolder fixture;
+    const auto& dir = fixture.path;
+    const auto output = dir / "result.h";
     auto save = [&](uint32_t key, const Words& words) {
         std::ofstream out(dir / (std::to_string(key) + ".spv"), std::ios::binary);
         out.exceptions(std::ios::failbit | std::ios::badbit);
@@ -65,6 +79,15 @@ int main() try {
     magic[0] = 0;
     truncated.push_back(0x00020005);
     no_entry.erase(no_entry.begin() + 5, no_entry.begin() + 9);
+    auto reject = [&](const Words& words, std::string_view why) {
+        try {
+            generate(words);
+        } catch (const std::exception& e) {
+            if (std::string_view(e.what()).find(why) != std::string_view::npos) return;
+            throw;
+        }
+        throw std::runtime_error("accepted " + std::string(why));
+    };
     using Bad = std::pair<Words, std::string_view>;
     for (const auto& [words, why] : {
             Bad{{1, 2, 3}, "file size"}, Bad{magic, "header"}, Bad{truncated, "truncated"},
@@ -74,15 +97,16 @@ int main() try {
             Bad{Module(1, 129, 256, 320, 0, 0), "no fixed size"}, Bad{Module(128), "binding range"},
             Bad{Module(1, 127), "binding range"}, Bad{Module(1, 129, 320, 321), "binding range"},
             Bad{Module(1, 129, 256, 319), "binding range"}}) {
-        try {
-            generate(words);
-        } catch (const std::exception& e) {
-            if (std::string_view(e.what()).find(why) != std::string_view::npos) continue;
-            throw;
-        }
-        throw std::runtime_error("accepted " + std::string(why));
+        reject(words, why);
+    }
+    for (uint32_t capability : {61, 62, 63, 64, 65, 66, 67, 68, 5019, 5288, 5350}) {
+        auto unsupported = valid;
+        unsupported.insert(unsupported.begin() + 5, {0x00020011, capability});
+        reject(unsupported, "unsupported subgroup or compute derivative capability");
     }
     generate(valid);
+    fs::remove_all(dir);
+    std::cout << "FidelityFX shader table generation passed\n";
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
