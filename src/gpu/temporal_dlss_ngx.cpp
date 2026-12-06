@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include <rex/logging/log_category.h>
+#include <rex/string/text.h>
 
 #include "backend.h"
 #include "device.h"
@@ -46,15 +47,6 @@ constexpr const char* kPrefix = "[gpu] dlss (ngx):";
 constexpr const char* kProjectId = "ee04879d-28bc-46b8-a12d-8a0bdff650dc";
 constexpr const char* kEngineVersion = "1.0.0";
 using Clock = std::chrono::steady_clock;
-
-std::wstring Widen(const std::string& s) {
-  std::wstring out;
-  out.reserve(s.size());
-  for (unsigned char c : s) {
-    out.push_back(wchar_t(c));
-  }
-  return out;
-}
 
 std::filesystem::path ExeDirectory() {
   std::error_code ec;
@@ -179,8 +171,8 @@ bool DlssBackend::Impl::Init(std::string* why) {
   std::error_code ec;
   const std::filesystem::path data_dir = LarecompLogFolder() / "ngx";
   std::filesystem::create_directories(data_dir, ec);
-  const std::wstring exe_dir_w = Widen(exe_dir.string());
-  const std::wstring data_dir_w = Widen((ec ? exe_dir : data_dir).string());
+  const std::wstring exe_dir_w = rex::string::ToWideString(exe_dir.string());
+  const std::wstring data_dir_w = rex::string::ToWideString((ec ? exe_dir : data_dir).string());
   const wchar_t* paths[] = {exe_dir_w.c_str()};
 
   NVSDK_NGX_FeatureCommonInfo info{};
