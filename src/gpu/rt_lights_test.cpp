@@ -1558,7 +1558,7 @@ void TestSelectionAndBuffer() {
     std::memcpy(&row, bytes.data() + ll::kLightsOffset, sizeof(row));
     const lg::Light back = lg::UnpackGpuLight(row);
     CHECK((back.flags & lg::kLightFlagRtVisibility) != 0 && back.shadow.mask_channel == 4);
-    // a channel past the images, no flag on any light, no mask frame, an invalid one: no table and the flag clear and the region zero
+    // Each unusable mask leaves the RT table clear and the neon stencil slot empty.
     ll::Selection past = sel;
     past.lights[0].shadow.mask_channel = 6;
     ll::Selection unflagged = sel;
@@ -1573,15 +1573,19 @@ void TestSelectionAndBuffer() {
     for (const auto& c : none) {
       ll::PassInputs in2 = in;
       in2.rt_mask = c.f;
+      in2.neon_stencil_slot = 713;  // A slot supplied without neon bodies must be ignored.
       std::vector<uint8_t> b2(ll::kBufferAlloc, 0xCD);
       ll::BuildBuffer(in2, *c.s, b2.data());
       ll::PassHeader h2;
       std::memcpy(&h2, b2.data(), sizeof(h2));
-      bool zero = true;
-      for (uint32_t i = ll::kRtOffset; i < ll::kBufferAlloc; ++i) {
-        zero = zero && b2[i] == 0;
-      }
-      Check((h2.flags & ll::kFlagRtMask) == 0 && zero, std::string("no ray traced table: ") + c.what);
+      uint32_t stencil_slot;
+      std::memcpy(&stencil_slot, b2.data() + ll::kNeonStencilOffset, sizeof(stencil_slot));
+      const auto is_zero = [](uint8_t byte) { return byte == 0; };
+      const bool region_zero =
+          std::all_of(b2.begin() + ll::kRtOffset, b2.begin() + ll::kNeonStencilOffset, is_zero) &&
+          std::all_of(b2.begin() + ll::kNeonStencilOffset + sizeof(stencil_slot), b2.end(), is_zero);
+      Check((h2.flags & ll::kFlagRtMask) == 0 && stencil_slot == lg::kNoLightSlot && region_zero,
+            std::string("no ray traced table and only the empty neon stencil slot is nonzero: ") + c.what);
     }
     // the other tables' regions are untouched by the new one
     ll::PassInputs in3 = in;
