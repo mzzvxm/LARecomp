@@ -27,11 +27,13 @@ enum class Resource : size_t { Constant, SrvTexture, UavTexture, SrvBuffer, UavB
 enum class Type { Other, Image, Sampler, Array, Struct, Pointer };
 enum Op : uint32_t {
     Name = 5, EntryPoint = 15, TypeImage = 25, TypeSampler = 26, TypeArray = 28,
-    TypeStruct = 30, TypePointer = 32, Constant = 43, Variable = 59, Decorate = 71,
+    Capability = 17, TypeStruct = 30, TypePointer = 32, Constant = 43, Variable = 59, Decorate = 71,
 };
 constexpr uint32_t kComputeEntry = 5;
 constexpr uint32_t kBindingDecoration = 33;
 constexpr uint32_t kDescriptorSetDecoration = 34;
+constexpr uint32_t kComputeDerivativeGroupQuads = 5288;
+constexpr uint32_t kComputeDerivativeGroupLinear = 5350;
 
 struct Id {
     std::string name;
@@ -100,6 +102,13 @@ Bindings Reflect(std::span<const uint32_t> words) {
             Require(op.size() >= 3 && op[0] == kComputeEntry && Text(op.subspan(2)) == "CS" && !found_compute,
                     "expected one compute entry named CS");
             found_compute = true;
+            break;
+        case Capability:
+            Require(op.size() == 1, "invalid OpCapability");
+            // The shared-memory SPD path requires neither group operations nor compute derivatives.
+            Require((op[0] < 61 || op[0] > 68) && op[0] != 5019 &&
+                    op[0] != kComputeDerivativeGroupQuads && op[0] != kComputeDerivativeGroupLinear,
+                    "unsupported subgroup or compute derivative capability");
             break;
         case TypeImage:
             Require(op.size() >= 8, "invalid OpTypeImage");
