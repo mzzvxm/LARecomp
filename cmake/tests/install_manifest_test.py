@@ -435,10 +435,12 @@ def check_dlss_linux(cmake, fixture):
         assert not list(cache.rglob('*.part')), case
         if result is None:
             return cache
-        manifest, _ = result
+        manifest, describe = result
         stage = {entry['to']: entry for entry in manifest['stage']}
         copies = (out / 'copies.txt').read_text(encoding='utf-8')
         if enabled:
+            assert 'dlss' in manifest['features'] and 'dlss' in describe['features']
+            assert manifest['facts']['install.streamline_files'] == {'all_of': [runtime_name]}
             for member in pins:
                 path = cache / member['path']
                 assert hashlib.sha256(path.read_bytes()).hexdigest() == member['sha256'], path
@@ -450,6 +452,8 @@ def check_dlss_linux(cmake, fixture):
                 assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
                            for line in copies.splitlines()) == 1, command
         else:
+            if not windows:
+                assert 'dlss' not in manifest['features'] and 'dlss' not in describe['features']
             assert runtime_name not in stage and licence_name not in stage, case
             assert runtime_name not in copies and licence_name not in copies, case
         return cache
