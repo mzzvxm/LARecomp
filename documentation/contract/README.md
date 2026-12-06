@@ -21,7 +21,7 @@ contract example, including the dependency example and the machine fleet.
 ## Local dependency kits
 
 The launcher's dependency kit reader uses `kits`. CMake reads `local_kits` for local
-builds. The NRD source entries pin each input at a full commit with a SHA-256 for
+builds. The NRD and `fidelityfx_linux` source entries pin each input at a full commit with a SHA-256 for
 each file. Linux DXC uses an archive hash and extracted file hashes shared by the
 game shader compiler setup and the NRD build. The optional build checks the
 Windows DXC notices against the same archive used by the Windows host compiler.
