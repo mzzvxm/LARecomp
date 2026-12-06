@@ -38,6 +38,16 @@ class RefreshClock {
   std::optional<Clock::time_point> last_;
 };
 
+// Convert a timed refresh into a whole number of fixed capture updates. A still draws
+// at once. When timing is disabled the authored update interval applies as in play.
+inline int CaptureEvery(int hz, int every, uint64_t step_ticks) {
+  if (!step_ticks) return 1;
+  if (hz <= 0) return every;
+  constexpr uint64_t ticks_per_second = 49'875'000;  // the fixed capture step's timebase
+  const uint64_t refresh_ticks = 1 + (ticks_per_second - 1) / uint64_t(hz);
+  return int(1 + (refresh_ticks - 1) / step_ticks);
+}
+
 inline constexpr float kMinFarMetres = 20.0f;        // a far plane under this would show nothing: the setting is raised to it
 inline constexpr double kMinFovScale = 0.1;          // the setting's own range
 inline constexpr float kCutMetres = 20.0f;           // the eye moved more than this between two frames: a camera cut
@@ -158,6 +168,26 @@ struct Cadence {
     ++skipped;
     return false;
   }
+};
+
+class RefreshCadence {
+ public:
+  bool Draw(RefreshClock::Clock::time_point now, int hz, int every, bool cut, std::optional<uint64_t> capture_step) {
+    if (capture_step) return capture_.Decide(CaptureEvery(hz, every, *capture_step), cut);
+    capture_.Reset();
+    return hz > 0 ? timed_.Draw(now, hz, cut) : play_.Decide(every, cut);
+  }
+
+  void Reset() {
+    play_.Reset();
+    capture_.Reset();
+    timed_.Reset();
+  }
+
+ private:
+  Cadence play_;
+  Cadence capture_;
+  RefreshClock timed_;
 };
 
 }  // namespace larecomp::rearview_cheap

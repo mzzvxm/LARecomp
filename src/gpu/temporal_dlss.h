@@ -169,7 +169,11 @@ class DlssBackend final : public TemporalBackend {
   DlssBackend();
   ~DlssBackend() override;
 
+#if defined(LARECOMP_DLSS_NGX)
+  const char* Name() const override { return "DLSS (NGX)"; }
+#else
   const char* Name() const override { return "DLSS (Streamline)"; }
+#endif
   void Probe(Device& device, FrameRing& frames) override;
   BackendStatus Status() const override;
   void Request(const BackendRequest& request) override;

@@ -13,6 +13,8 @@
 
 #include "descriptors.h"
 #include "device.h"
+#include "capture_readback.h"
+#include "mc_engine/cinematic/capture_mode.h"
 #include "frame.h"
 #include "gpu.h"
 #include "mirror_glass_need.h"
@@ -113,6 +115,7 @@ void MirrorView::Shutdown() {
   // The GPU is idle and the heap goes later: the slots are not handed back (CarShadowMap::Shutdown).
   colour_ = HostImage{};
   resolved_ = HostImage{};
+  capture_ = HostImage{};
   framebuffer_.reset();
   depth_.reset();
   // The host builder's functions name this object's shaders: stop it first (CarShadowMap::Shutdown).
@@ -176,6 +179,10 @@ bool MirrorView::MakeShaders() {
 
 void MirrorView::BeginFrame() {
   ++frame_;
+  capture_take_ = mc::cinematic::CaptureTakeActive();
+  capture_valid_ = capture_stamp_ = capture_overlay_ = false;
+  capture_coverage_ = nullptr;
+  if (!(mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kMirror)) && capture_.texture && passes_) passes_->ReleaseImage(capture_);
   const mirror_setting::Result setting = mirror_setting::Current();  // the SIDE MIRRORS row and the debug switches under it, once a frame (mirror_setting.h); the guest reads the same answer through MirrorViewMode()
   mirror_setting::LogIfChanged(setting);
   mode_ = setting.mode != 0 ? setting.mode : int(larecomp::settings::rearview.Get());
@@ -203,7 +210,7 @@ void MirrorView::BeginFrame() {
   failed_phase_ = false;
   stamp_armed_ = false;
   overlay_armed_ = false;
-  if (life_.ShouldDrop(NowMs())) {
+  if (life_.ShouldDrop(NowMs(), capture_take_)) {
     REXLOG_INFO("{} no phase asked for the view for {} ms: its images ({:.1f} MiB) are given back", kPrefix, mirror_view::kIdleDropMs, Mib(HeldBytes()));
     ReleaseImages();
   }
@@ -367,11 +374,10 @@ bool MirrorView::EndPhase(plume::RenderCommandList* list) {
   }
   ++stats_.completed;
   if (!was_used || failed) {
-    // A phase with no draw and no clear (the guest's held frame sends the two markers back to back) or one whose images failed: the picture of the phase before stays, and the frame's stamp is drawn
-    // from it (StampDue holds the age).
-    const uint32_t age = CurrentPicture().age;
+    // The empty phase asks both readers to reuse the picture. Play applies the wall-clock age limit. A take follows the update cadence.
+    const auto age = CurrentPicture().age;
     stamp_armed_ = !failed && mirror_view::StampDue(whole_, age, rect_.valid(), phase_hud_stamp_);
-    overlay_armed_ = whole_ && !failed && age <= mirror_view::kMaxHeldMs;
+    overlay_armed_ = whole_ && !failed && age.Current();
     return false;
   }
   if (!list) {
@@ -381,8 +387,7 @@ bool MirrorView::EndPhase(plume::RenderCommandList* list) {
     ++stats_.phases_without_clear;
     if (!no_clear_logged_) {
       no_clear_logged_ = true;
-      REXLOG_WARN("{} a phase ended with no clear redirected into the view: the colour was cleared to black at its start, the depth keeps what the last frame left (reported once; CHECK 2 of perf/MIRROR-VIEW.md: "
-                  "which of the guest's two clears of the rectangle is the phase's)",
+      REXLOG_WARN("{} a phase ended with no clear redirected into the view: the colour was cleared to black at its start, the depth keeps what the last frame left (reported once)",
                   kPrefix);
     }
   }
@@ -413,7 +418,9 @@ bool MirrorView::EndPhase(plume::RenderCommandList* list) {
     picture_plan_ = plan_;
     picture_field_ = phase_field_;
     picture_ms_ = NowMs();
-    stamp_armed_ = mirror_view::StampDue(whole_, 0, rect_.valid(), phase_hud_stamp_);
+    picture_frame_ = frame_;
+    picture_origin_ = vis::CurrentFrameStamp(vis::Bit(vis::kMirror));
+    stamp_armed_ = mirror_view::StampDue(whole_, {0, capture_take_}, rect_.valid(), phase_hud_stamp_);
     overlay_armed_ = true;
   }
   return true;
@@ -459,6 +466,7 @@ bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Targe
   const StampPush push = {{slot, 0, 0, 0},
                           {float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)},
                           {float(crop.u0), float(crop.v0), float(crop.u1), float(crop.v1)}};
+  CaptureBeforeRead(list);
   pass_timing_->Mark(list, "mirror stamp");
   list->setFramebuffer(framebuffer);
   const plume::RenderViewport viewport{float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)};
@@ -472,7 +480,34 @@ bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Targe
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after mirror stamp");
   ++stats_.stamps;
+  capture_stamp_ = true;
   return true;
+}
+
+bool MirrorView::CaptureRequested() const {
+  return (vis::CurrentFrameStamp(vis::Bit(vis::kMirror)).mask & vis::Bit(vis::kMirror)) != 0;
+}
+
+bool MirrorView::CaptureOverlayWanted() const {
+  return !capture_stamp_ && CaptureRequested();
+}
+
+void MirrorView::CaptureOverlay(plume::RenderCommandList* list, plume::RenderQueryPool* coverage) {
+  capture_overlay_ = true;
+  capture_coverage_ = coverage;
+  if (coverage) CaptureBeforeRead(list);
+}
+
+void MirrorView::CaptureBeforeRead(plume::RenderCommandList* list) {
+  if (!CaptureRequested() || !whole_ || !passes_) return;
+  const HostImage* source = samples_ > 1 ? &resolved_ : &colour_;
+  if (source->format != plume::RenderFormat::R16G16B16A16_FLOAT) return;
+  list->setFramebuffer(nullptr);
+  capture_valid_ = SnapshotVisualSource(list, *passes_, VisualSource::Image(source), capture_);
+  if (capture_valid_) {
+    capture_age_frames_ = vis::RendererAge(frame_, picture_frame_);
+    capture_origin_ = picture_origin_;
+  }
 }
 
 // The variants of the host precache's list: the colour format in the high bits, bit 7 for the stamp, the sample count's index (1, 2, 4, 8 -> 0 to 3) for the stamp.
@@ -583,10 +618,9 @@ bool MirrorView::PictureField(float* hfov_deg, float* vfov_deg) const {
 }
 
 MirrorView::Picture MirrorView::CurrentPicture() const {
-  Picture p;
+  Picture p{{uint32_t(std::min<uint64_t>(NowMs() - picture_ms_, 0xFFFFFFFFu)), capture_take_}};
   p.whole = whole_ && (samples_ > 1 ? resolved_.texture != nullptr : colour_.texture != nullptr);
   p.slot = PictureSlot();
-  p.age = uint32_t(std::min<uint64_t>(NowMs() - picture_ms_, 0xFFFFFFFFu));
   p.width = colour_.width;
   p.height = colour_.height;
   return p;

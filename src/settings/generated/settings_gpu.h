@@ -738,51 +738,51 @@ class GPUSettings final : public rex::SettingOwner {
     "and needs no restart (AMD's runtime is opened when the setting asks for it). Live; only the plugin is chosen when Streamline starts (the debug setting mcla_gpu_dlss_rr overrides it).", rex::kDebugOnly, rex::Allowed("row", "auto", "rr", "ours"));
 
   REX_SETTING(std::string, mcla_gpu_dlss_rr, "auto", "Debug (A/B): overrides the DLSS RAY RECONSTRUCTION row (mcla_gpu_vendor_denoiser, and the debug chooser mcla_gpu_denoiser) for NVIDIA DLSS Ray Reconstruction (RR), a denoiser and upscaler in one that replaces DLSS "
-    "Super Resolution where our effects leave noise it can clean (perf/DLSS-RR.md). auto (the default): the row decides. off: nothing of it exists whatever the row says: the plugin is not asked for and nothing changes. probe: Streamline is started with the RR plugin (an RTX "
+    "Super Resolution where our effects leave noise it can clean. auto (the default): the row decides. off: nothing of it exists whatever the row says: the plugin is not asked for and nothing changes. probe: Streamline is started with the RR plugin (an RTX "
     "card, sl.dlss_d.dll and nvngx_dlssd.dll next to the exe) and the log says whether this card and driver support it and which sizes it takes, but no frame uses it. on: RR is chosen as the row turned on would choose it, "
     "and without the row's rule that an effect it can clean is on (RR over a frame with nothing to denoise, for the A/B and cost runs), which the log says each time the choice changes and why not. While it is chosen, Ray Reconstruction's context is made in the background beside Super Resolution's, which keeps upscaling the frames meanwhile and every frame "
     "Ray Reconstruction cannot take (the pause, garage and map worlds, cutscenes, frames without guides); the switch between them is live and never restarts. Read at the start (Streamline's plugins are chosen when "
     "it starts; on Vulkan only when DLSS is the saved upscaler).", rex::kDebugOnly, rex::kRequiresRestart, rex::Allowed("auto", "off", "probe", "on"));
 
-  REX_SETTING(std::string, mcla_gpu_ray_regen, "auto", "Debug (AMD FSR Ray Regeneration, perf/RAY-REGEN.md, RG-1): whether AMD's denoiser runtime is opened and asked at the start. auto (the default): only when an effect that can hand it a signal exists (the screen-space reflections do, and the AMD FSR RAY REGENERATION row is on: nothing is opened while it is off, and a row that is turned on opens it live). off: never. probe: on a Radeon RX 9000 series card on Direct3D 12 (never on any other PC) amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_denoiser_dx12.dll are opened on a worker thread, the runtime's providers are listed and a small trial context is made: the log's '[gpu] ray regen:' lines say whether this card and driver take it and what a context costs, and no frame uses it. on: the AMD FSR RAY REGENERATION row on, with the rule that an effect it can clean is on lifted (the A/B and cost runs). Read at the start.", rex::kDebugOnly, rex::kRequiresRestart, rex::Allowed("auto", "off", "probe", "on"));
+  REX_SETTING(std::string, mcla_gpu_ray_regen, "auto", "Debug (AMD FSR Ray Regeneration): whether AMD's denoiser runtime is opened and asked at the start. auto (the default): only when an effect that can hand it a signal exists (the screen-space reflections do, and the AMD FSR RAY REGENERATION row is on: nothing is opened while it is off, and a row that is turned on opens it live). off: never. probe: on a Radeon RX 9000 series card on Direct3D 12 (never on any other PC) amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_denoiser_dx12.dll are opened on a worker thread, the runtime's providers are listed and a small trial context is made: the log's '[gpu] ray regen:' lines say whether this card and driver take it and what a context costs, and no frame uses it. on: the AMD FSR RAY REGENERATION row on, with the rule that an effect it can clean is on lifted (the A/B and cost runs). Read at the start.", rex::kDebugOnly, rex::kRequiresRestart, rex::Allowed("auto", "off", "probe", "on"));
 
-  REX_SETTING(i32, mcla_gpu_ray_regen_ssr, 1, "Debug (A/B, AMD FSR Ray Regeneration, perf/RAY-REGEN.md, RG-3): what the screen-space reflections do while AMD FSR Ray Regeneration takes the frame. 1 (the default): the trace is the signal it denoises (radiance at the trace's half size with the ray's hit distance, next to guides in AMD's formats) and the reflections' resolve reads its output, with no accumulation over frames of their own. 0: they keep their own accumulation even then (the picture to compare with). With AMD FSR Ray Regeneration not the choice (every PC but a Radeon RX 9000 series card on Direct3D 12 with the AMD FSR RAY REGENERATION row on) nothing changes, whatever this says. Live.",
+  REX_SETTING(i32, mcla_gpu_ray_regen_ssr, 1, "Debug (A/B, AMD FSR Ray Regeneration): what the screen-space reflections do while AMD FSR Ray Regeneration takes the frame. 1 (the default): the trace is the signal it denoises (radiance at the trace's half size with the ray's hit distance, next to guides in AMD's formats) and the reflections' resolve reads its output, with no accumulation over frames of their own. 0: they keep their own accumulation even then (the picture to compare with). With AMD FSR Ray Regeneration not the choice (every PC but a Radeon RX 9000 series card on Direct3D 12 with the AMD FSR RAY REGENERATION row on) nothing changes, whatever this says. Live.",
     rex::kDebugOnly, rex::Range{0, 1});
 
   REX_SETTING(i32, mcla_gpu_dlss_rr_view, 0, "Debug (Ray Reconstruction guides): draws one of the images the DLSS Ray Reconstruction guide pass makes from the G-buffer over the upscaler's output "
-    "(perf/DLSS-RR.md, RR-2): 1 the diffuse albedo, 2 the normal (0.5 + 0.5 n), 3 the roughness, 4 the specular albedo, 5 the hit distance (black on a "
+    ": 1 the diffuse albedo, 2 the normal (0.5 + 0.5 n), 3 the roughness, 4 the specular albedo, 5 the hit distance (black on a "
     "surface, blue in the sky), 6 the responsivity. The guide pass runs while mcla_gpu_dlss_rr is on (DLSS, an RTX card that supports Ray Reconstruction) "
     "or, for a view, whenever an upscaler runs; the G-buffer planes it reads are made from the frame after it is asked for. The game's tone map and UI are "
     "drawn over the view as usual. A frame with no G-buffer (the pause menu, the garage, the map, a cutscene) shows the upscaler's own picture. 0: off. "
     "Live.",
     rex::kDebugOnly, rex::Range{0, 6});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_test, 0, "Debug (Ray Reconstruction fallbacks, perf/DLSS-RR.md, RR-3): makes the frames Ray Reconstruction cannot take happen on purpose, to see that Super Resolution takes them and the switch back needs no rebuild of the context. "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_test, 0, "Debug (Ray Reconstruction fallbacks): makes the frames Ray Reconstruction cannot take happen on purpose, to see that Super Resolution takes them and the switch back needs no rebuild of the context. "
     "0: off. 1: the guide images are withheld from the upscaler for 30 frames in every 60 (the frames are Super Resolution's, the plan says the guides are missing, the context stays). "
     "2: in the same frames the dispatch carries no diffuse albedo, so the rules refuse the guides and Super Resolution takes the frame in the same call (the census counts them). "
     "3: Ray Reconstruction's evaluation fails three frames in a row, once: it is dropped for the session and Super Resolution goes on (the log says so; DLSS stays on). "
     "Only while Ray Reconstruction is the plan (mcla_gpu_dlss_rr on). Live.",
     rex::kDebugOnly, rex::Range{0, 3});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_ssr, 1, "Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, RR-4a): what the screen-space reflections do while Ray Reconstruction takes the frame. "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_ssr, 1, "Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. "
     "1 (the default): they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into "
     "its hit distance guide. 0: they keep their own accumulation even then (the picture to compare with). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, "
     "whatever this says. Live.",
     rex::kDebugOnly, rex::Range{0, 1});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_car_refl, 1, "Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, RR-4b): what the ray traced reflections of the cars do while Ray Reconstruction takes the frame. "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_car_refl, 1, "Debug (A/B, Ray Reconstruction): what the ray traced reflections of the cars do while Ray Reconstruction takes the frame. "
     "1 (the default): the paint reads the trace's raw image (the filter that takes the cone's grain out, mcla_gpu_car_selfrefl_rt_denoise, is skipped: Ray Reconstruction is the denoiser) and the distance of "
     "each reflection's hits is written into its hit distance guide. 0: the filter runs even then (the picture to compare with). With Ray Reconstruction not the plan nothing changes, whatever "
     "this says. Live.",
     rex::kDebugOnly, rex::Range{0, 1});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_rt_gi, 1, "Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, CITY-RT G6): what the ray traced bounce light's per-pixel pass (ULTRA on a strong ray tracing card) does while Ray Reconstruction takes the frame. "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_rt_gi, 1, "Debug (A/B, Ray Reconstruction): what the ray traced bounce light's per-pixel pass (ULTRA on a strong ray tracing card) does while Ray Reconstruction takes the frame. "
     "1 (the default): it hands Ray Reconstruction its raw one-ray-a-pixel diffuse light (no filter of its own: Ray Reconstruction is the denoiser) and the length of each ray as the hit distance guide where no reflection gave one. "
     "2: the same, but without the hit distance (NVIDIA's guide asks for it of the specular only). 0: it keeps its own filter even then (the picture to compare with). With Ray Reconstruction not the plan "
     "(Super Resolution, FSR, no upscaler) nothing changes, whatever this says. Live.",
     rex::kDebugOnly, rex::Range{0, 2});
 
-  REX_SETTING(i32, mcla_gpu_dlss_rr_rt_lights, 1, "Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, RT-LIGHTS-D1 part 2): what the ray traced light visibility (mcla_gpu_rt_lights) does while Ray Reconstruction takes the frame. 1 (the default): the filter "
+  REX_SETTING(i32, mcla_gpu_dlss_rr_rt_lights, 1, "Debug (A/B, Ray Reconstruction): what the ray traced light visibility (mcla_gpu_rt_lights) does while Ray Reconstruction takes the frame. 1 (the default): the filter "
     "does not run (Ray Reconstruction is the denoiser: it cleans the picture the light pass draws with the one-ray-a-pixel visibility in it), and the light pass reads the unfiltered visibility. 0: the effect keeps its own filter even then (the picture to compare with). "
     "With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, whatever this says. Live.",
     rex::kDebugOnly, rex::Range{0, 1});
@@ -927,7 +927,7 @@ class GPUSettings final : public rex::SettingOwner {
     "own default is restored. Passed to the context once it exists and again when it changes. Debug "
     "only. Live.", rex::kDebugOnly, rex::Range{-1.0, 1.0});
 
-  REX_SETTING(std::string, mcla_gpu_gbuffer, "auto", "Diagnostic (G-buffer, perf/GBUFFER-SURVEY.md): which planes of the G-buffer the main view's lit shaders write beside the "
+  REX_SETTING(std::string, mcla_gpu_gbuffer, "auto", "Diagnostic (G-buffer): which planes of the G-buffer the main view's lit shaders write beside the "
     "game's colour. off: none, and the game's own shaders draw, bit for bit. normals: the world normal of the surfaces whose shader has the G-buffer variant, "
     "into a second render target the main view's draws carry, cleared with the game's own clear of the main colour. full: the same, the other planes are not "
     "written yet. auto: what the effects that are on ask for (the ambient occlusion, the contact shadows and the bounce light ask for the normal while mcla_gpu_ao_gbuffer_normals is on; none on: no image is made and no shader changes). The colour of the picture "
@@ -1159,25 +1159,25 @@ class GPUSettings final : public rex::SettingOwner {
     "and log every 600 frames what that cache would upload ("
     "24.21). Diagnostic: it write-protects guest pages.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(bool, mcla_gpu_mirror_class, false, "Debug, the cheap mirror (perf/MIRRORS-SURVEY.md A): the rear view mirror's draws (the ones whose viewport is the mirror's rectangle, "
+  REX_SETTING(bool, mcla_gpu_mirror_class, false, "Debug, the rear view mirror: the rear view mirror's draws (the ones whose viewport is the mirror's rectangle, "
     "rearview_window_*) are their own class: they skip the per-draw work of the main view's effects (ambient occlusion, contact shadows, "
     "sun shafts, volumetric light, car reflections, the car dump and frame, the headlights, the light shadows), which would otherwise see "
     "a second camera's draws. Use mcla_gpu_mirror_census to count and time the draws even when classification is off. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_mirror_glass, false, "Debug, the side mirrors without ray tracing (perf/MIRROR-VIEW.md MV3 and MV6): runs the glass finder on any card, whatever the SIDE MIRRORS row says (the row runs it by itself "
+  REX_SETTING(bool, mcla_gpu_mirror_glass, false, "Debug, the side mirrors without ray tracing: runs the glass finder on any card, whatever the SIDE MIRRORS row says (the row runs it by itself "
     "while its view runs). It finds the car's two mirror glasses among its draws by their shape (a small flat patch, a pair across the car at one height facing back and inward, as the ray traced side "
     "mirrors do) and publishes whether a side mirror is on the picture and wide enough to be worth a view. Nothing is drawn by it. While it is off and the row's view is not running nothing is read and nothing "
     "is published. Live.", rex::kDebugOnly);
 
   REX_SETTING(i32, mcla_gpu_mirror_view, 0, "Debug: force the shared rear view. 0 follows MIRRORS, 1 uses the production size, 2 to 4 choose the legacy test sizes, and 5 and 6 use 1280 or 2560 pixels. Live.", rex::kDebugOnly, rex::Range{0, 6});
 
-  REX_SETTING(bool, mcla_gpu_mirror_overlay, false, "Debug, MIRROR-VIEW (perf/MIRROR-VIEW.md, package MV4): the car's two side mirror glasses are drawn again at the end of the scene, after the HUD "
+  REX_SETTING(bool, mcla_gpu_mirror_overlay, false, "Debug, mirror overlay: the car's two side mirror glasses are drawn again at the end of the scene, after the HUD "
     "mirror, showing the shared rear view where each pixel's reflected ray goes: a mirror that shows the street behind on a graphics card that cannot ray "
     "trace. The MIRRORS row turns this on by itself while its view runs; this switch is for a forced view (mcla_gpu_mirror_view 1 to 4, which otherwise leave "
     "the overlay to it). Off (the default): the row decides. Needs the view and mcla_gpu_mirror_glass on (the row runs both) and the guest half of the shared "
     "view (the mirror camera's field of view); where the ray traced side mirrors are on they win and this does nothing. Live.", rex::kDebugOnly);
 
-  REX_SETTING(f64, mcla_gpu_mirror_view_t0, 20.0, "Debug, MIRROR-VIEW (perf/MIRROR-VIEW.md, section 2.3): the distance in metres beyond the mirror glass at which the glass overlay's lookup is exact "
+  REX_SETTING(f64, mcla_gpu_mirror_view_t0, 20.0, "Debug, mirror overlay distance: the distance in metres beyond the mirror glass at which the glass overlay's lookup is exact "
     "(the glass is ahead of the eye the rear view is drawn from, so what is nearer or farther than this is shifted: 20 is the design's). Between 3 and 200. "
     "Live.", rex::kDebugOnly, rex::Range{3.0, 200.0});
 
@@ -1868,13 +1868,13 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(i32, mcla_gpu_lamp_shadows_cache, 1, "Diagnostic (the street lamps' shadows): 1 (the default) gives each lamp two tiles, a static one for the world that does not move (drawn when the lamp takes its tile and added to, kept) and a live one "
     "for the cars and people (drawn every frame), which costs one more tile of video memory a lamp and saves the world's draws. 0: one tile a lamp, everything drawn every frame. Live.", rex::kDebugOnly, rex::Range{0, 1});
 
-  REX_SETTING(bool, mcla_gpu_gi_bounce_headlights, true, "Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the frame's surface lights (the headlight rig's lights of the cars it lights) and the head lamps of the cars it does not also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_gi_bounce_headlights, true, "Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the frame's surface lights (the headlight rig's lights of the cars it lights) and the head lamps of the cars it does not also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_gi_bounce_neon, true, "Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the cars' neon underglow tubes (it also needs NEON LIGHT on, which is what makes the game's neon table fill) also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_gi_bounce_neon, true, "Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the cars' neon underglow tubes (it also needs NEON LIGHT on, which is what makes the game's neon table fill) also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_gi_bounce_rear, true, "Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the cars' brake, tail, turn signal and reverse lamps also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_gi_bounce_rear, true, "Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the cars' brake, tail, turn signal and reverse lamps also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_gi_bounce_other, true, "Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the police light bars and the mods' lamps outside their grid also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_gi_bounce_other, true, "Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the police light bars and the mods' lamps outside their grid also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_gpu_headlight_pass, "forward", "Diagnostic (the forward headlight stage against the deferred local light pass, GB-H2, the A/B): which of the two lights the cars' headlights. forward (the default): the lit shaders' headlight variant lights, as the game has always had it. "
     "pass: the deferred local light pass lights the headlights of the same cars with their shadows from the atlas (it also reaches the lit shaders the variant leaves out, the cars' paint and the pedestrians; needs the G-buffer's planes, which it asks for while HEADLIGHTS is on, and runs whatever mcla_gpu_local_lights says), and the variant stays only on the draws the pass does not light (mcla_gpu_headlight_pass_keep_forward). "

@@ -1116,6 +1116,21 @@ if(LARECOMP_STREAMLINE_KIT)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_RR=1)
     endif()
 endif()
+# Linux: DLSS and DLAA use the verified NGX kit from FetchDlssLinux.cmake.
+if(LARECOMP_DLSS_LINUX_KIT)
+    target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
+    target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1)
+    # The compiler adds its implicit libraries after our link items. Keep the
+    # LLVM C++ runtime first in the ELF lookup order on libc++ toolchains.
+    set(_larecomp_ngx_cxx_runtime "")
+    if("c++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+        set(_larecomp_ngx_cxx_runtime -lc++ -l:libc++abi.so.1)
+    endif()
+    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_DLSS_LINUX_LIB}"
+        ${_larecomp_ngx_cxx_runtime} -l:libstdc++.so.6 ${CMAKE_DL_LIBS})
+    unset(_larecomp_ngx_cxx_runtime)
+endif()
 # Plume's creation hooks for Streamline on Vulkan and the usage flags it keeps of an image
 # (Plume's larecomp branch: PR #10 and PR #8, both in the pin): a Plume without them leaves DLSS out
 # of the Vulkan backend (D3D12 needs neither).
@@ -1546,6 +1561,7 @@ larecomp_gpu_host_shader(mirror_view_stamp_ps ps_6_0 SOURCE mirror_view_ps DEFIN
 # The side mirrors' glass overlay (mirror_overlay.h): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
 larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)
 larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)
+larecomp_gpu_host_shader(mirror_overlay_coverage_ps ps_6_0 SOURCE mirror_overlay_ps DEFINES MIRROR_OVERLAY_COVERAGE=1)
 # A car's light effects (vehicle_fx_pass.h): triangles projected on the CPU, added to the HDR scene.
 larecomp_gpu_host_shader(vehicle_fx_vs vs_6_0)
 larecomp_gpu_host_shader(vehicle_fx_ps ps_6_0)
