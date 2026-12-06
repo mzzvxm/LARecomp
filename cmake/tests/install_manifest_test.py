@@ -478,12 +478,14 @@ def check_dlss_linux(cmake, fixture):
         vendor_file.write_bytes(bad_bytes)
         bad_download = check(f'bad-download-{i}', error=error)
         assert not (bad_download / path).exists()
+        cached_file.write_bytes(bad_bytes)
+        check('verified', error=error)
+        assert not cached_file.exists()
         vendor_file.write_bytes(good_bytes)
         check(f'bad-download-{i}', enabled=True)
 
         cached_file.write_bytes(bad_bytes)
-        check('verified', error=error)
-        cached_file.write_bytes(good_bytes)
+        check('verified', enabled=True)
 
     # A failed final fetch is harmless, and a second configure can reuse the verified files.
     notice = upstream / 'LICENSE.txt'
@@ -498,6 +500,9 @@ def check_dlss_linux(cmake, fixture):
     upstream.rename(fixture / 'offline')
     check('offline', diagnostic='could not fetch include/nvsdk_ngx.h')
     check('verified', enabled=True)
+    (cached / runtime).write_bytes(b'corrupt cache')
+    check('verified', diagnostic=f'could not fetch {runtime}')
+    assert not (cached / runtime).exists()
     check('verified', extra=('-DLARECOMP_DLSS_FETCH=OFF',))
     assert not check('windows', windows=True).exists()
     assert not check('arm', processor='aarch64').exists()
