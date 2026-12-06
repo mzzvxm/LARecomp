@@ -523,7 +523,13 @@ file(WRITE "${CMAKE_BINARY_DIR}/kit.txt" "${LARECOMP_FFX_LINUX_KIT}")
     source_notice.rmdir()
     source_notice.write_bytes(good_notice)
     check('override', enabled=True, options=overrides)
+    write(cached / f'{notice}.part', 'stale beside a complete cached file')
     check('warm', enabled=True, options=('-DLARECOMP_FFX_LINUX_FETCH=OFF',))
+    (cached / notice).unlink()
+    (cached / notice).mkdir()
+    check('warm', diagnostic='is a directory')
+    (cached / notice).rmdir()
+    check('warm', enabled=True, options=('-DLARECOMP_FFX_LINUX_FETCH=ON',))
     check('off', diagnostic='fetch disabled',
           options=('-DLARECOMP_FFX_LINUX_FETCH=OFF', f'-DLARECOMP_FFX_LINUX_KIT={vendor}'))
 
@@ -533,6 +539,35 @@ file(WRITE "${CMAKE_BINARY_DIR}/kit.txt" "${LARECOMP_FFX_LINUX_KIT}")
     kit['files'].append(pins[0])
     write(deps_file, json.dumps(deps))
     check('warm', diagnostic='invalid Linux pin')
+    for override in ({'path': pins[0]['path'].removeprefix('Kits/FidelityFX/')}, {'sha256': 'X' * 64}):
+        kit['files'] = [pins[0] | override, *pins[1:]]
+        write(deps_file, json.dumps(deps))
+        check('warm', diagnostic='invalid Linux pin')
+
+
+def check_fidelityfx_shader_rules(cmake, fixture):
+    rules = (ROOT / 'cmake/fidelityfx').as_posix()
+    vendor = fixture / 'sdk/upscalers/fsr3'
+    callbacks = vendor / 'include/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h'
+    accessor = vendor / 'internal/ffx_fsr3upscaler_shaderblobs.cpp'
+    write(fixture / 'CMakeLists.txt', f'''cmake_minimum_required(VERSION 3.25)
+project(ShaderRules NONE)
+set(LARECOMP_FFX_LINUX_KIT "${{CMAKE_CURRENT_SOURCE_DIR}}/sdk")
+include("{rules}/BuildFidelityFXShaders.cmake")
+''')
+    atoms = 'RWTexture2D<FfxUInt32> rw_reconstructed_previous_nearest_depth :\n'
+    write(callbacks, atoms)
+    configure = [cmake, '-S', str(fixture), '-B', str(fixture / 'build')]
+    run(configure, error='expected two typed atomic UAV declarations')
+    write(callbacks, atoms + 'RWTexture2D<FfxUInt32> rw_spd_global_atomic :\n')
+    options = ''.join(f'key.FFX_FSR3UPSCALER_OPTION_B{i}\n' for i in range(6))
+    families = [f'#include <ffx_fsr3upscaler_p{i}_pass{s}_permutations.h>\n'
+                for i in range(10) for s in ('', '_wave64', '_16bit', '_wave64_16bit')]
+    for data in (families[:-1], families[4:] + families[4:8]):
+        write(accessor, options + ''.join(data))
+        run(configure, error='unexpected upscaler permutation lookup')
+    write(accessor, options + ''.join(families[:-1] + [families[0]]))
+    run(configure, error='SDK lookup is missing a shader family')
 
 
 def check_dlss_linux(cmake, fixture):
@@ -894,6 +929,7 @@ def main():
         check_dlss_linux(args.cmake, temp / 'dlss-linux')
         print('Linux DLSS verified downloads, hash failures, offline fallback and retry, missing pins, fetch gates and runtime/licence staging checked')
         check_fidelityfx_linux(args.cmake, temp / 'fidelityfx-linux')
+        check_fidelityfx_shader_rules(args.cmake, temp / 'fidelityfx-shader-rules')
         print('Linux FidelityFX pin completeness, hash failures, offline inputs and retry checked')
 
 
