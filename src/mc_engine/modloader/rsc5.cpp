@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <bit>
 #include <iterator>
 #include <functional>
 #include <limits>
@@ -4213,6 +4214,42 @@ bool RoundVirtualToBlock(Rsc5Resource& resource, std::string& error) {
                               error);
 }
 
+uint32_t PhysicalBlockSize(const Rsc5Resource& resource) {
+    return 4096u << ((resource.flag >> 26) & 0xFu);
+}
+
+bool RoundPhysicalToBlock(Rsc5Resource& resource, std::string& error) {
+    const uint32_t block = PhysicalBlockSize(resource);
+    if (resource.physical_size % block == 0) return true;
+    const uint64_t rounded = (uint64_t(resource.physical_size) / block + 1) * block;
+    if (rounded > 0xFFFFFFFFull) {
+        error = "rounding the physical segment to a whole block overflows";
+        return false;
+    }
+    return GrowPhysicalSegment(resource, static_cast<uint32_t>(rounded) - resource.physical_size,
+                               error);
+}
+
+bool SetPhysicalPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error) {
+    if (shift > 15 || resource.physical_size == 0) {
+        error = "no physical segment to restate at page shift " + std::to_string(shift);
+        return false;
+    }
+    const uint32_t unit = 256u << shift;
+    const uint64_t pages = (uint64_t(resource.physical_size) + unit - 1) / unit;
+    if (pages > 0x7FF) {
+        error = "a page of " + std::to_string(unit) + " cannot express " +
+                std::to_string(resource.physical_size) + " bytes";
+        return false;
+    }
+    const uint32_t encoded = static_cast<uint32_t>(pages) * unit;
+    resource.data.resize(static_cast<size_t>(resource.virtual_size) + encoded, 0);
+    resource.physical_size = encoded;
+    resource.flag = (resource.flag & ~0x3FFF8000u) | (shift << 26) |
+                    (static_cast<uint32_t>(pages) << 15);
+    return true;
+}
+
 bool SetVirtualPageShift(Rsc5Resource& resource, uint32_t shift, std::string& error) {
     if (shift > 15) {
         error = "page shift " + std::to_string(shift) + " is past the four bits the flag has";
@@ -4318,6 +4355,85 @@ bool PadResourceTail(Rsc5Resource& resource, uint32_t want, std::string& error,
         return false;
     }
     if (out_room) *out_room = static_cast<uint32_t>(resource.virtual_size - virtual_end);
+    return true;
+}
+
+bool StretchTireInPlace(Rsc5Resource& resource, float tread_scale, uint32_t& moved,
+                        std::string& error) {
+    moved = 0;
+    Rsc5View view(resource.data, resource.virtual_size);
+    DrawableLayout drawable;
+    if (!ResolveDrawable(view, resource.type, drawable)) {
+        error = "resource is not a drawable";
+        return false;
+    }
+
+    struct Span {
+        size_t at;
+        uint32_t stride;
+        uint32_t count;
+    };
+    std::vector<Span> spans;
+    for (uint32_t slot = 0; slot < drawable.lod_slots; ++slot) {
+        uint32_t lod = 0, model_array = 0;
+        uint16_t model_count = 0;
+        if (!view.U32(drawable.drawable + drawable.lod_field + slot * 4, lod) || lod == 0) continue;
+        if (!view.U32(lod, model_array) || !view.U16(lod + 4, model_count)) continue;
+        for (uint16_t m = 0; m < model_count; ++m) {
+            uint32_t model = 0, geometry_array = 0;
+            uint16_t geometry_count = 0;
+            if (!view.U32(model_array + m * 4, model) || model == 0) continue;
+            if (!view.U32(model + 4, geometry_array) || !view.U16(model + 8, geometry_count)) continue;
+            for (uint16_t g = 0; g < geometry_count; ++g) {
+                uint32_t geometry = 0, buffer = 0, stride = 0, pointer = 0;
+                uint16_t vertex_count = 0;
+                if (!view.U32(geometry_array + g * 4, geometry) || geometry == 0) continue;
+                if (!view.U16(geometry + 52, vertex_count) || vertex_count == 0) continue;
+                if (!view.U32(geometry + 12, buffer) || buffer == 0) continue;
+                if (!view.U32(buffer + 12, stride) || stride < 12) continue;
+                if (!view.U32(buffer + 24, pointer) || pointer == 0) continue;
+                size_t at = 0;
+                if (!view.Offset(pointer, size_t(vertex_count) * stride, at)) continue;
+                // A buffer two geometries share is moved once.
+                if (std::any_of(spans.begin(), spans.end(),
+                                [&](const Span& span) { return span.at == at; }))
+                    continue;
+                spans.push_back({at, stride, vertex_count});
+            }
+        }
+    }
+    if (spans.empty()) {
+        error = "the tire has no vertex buffer that can be read";
+        return false;
+    }
+
+    auto read = [&](size_t at) {
+        return std::bit_cast<float>(LoadBE32(resource.data.data() + at));
+    };
+    float low = 1e30f, high = 0.0f;
+    for (const Span& span : spans) {
+        for (uint32_t i = 0; i < span.count; ++i) {
+            const size_t at = span.at + size_t(i) * span.stride;
+            const float radius = std::hypot(read(at + 4), read(at + 8));
+            low = std::min(low, radius);
+            high = std::max(high, radius);
+        }
+    }
+    if (!(high > low)) {
+        error = "the tire has no radial extent";
+        return false;
+    }
+
+    for (const Span& span : spans) {
+        for (uint32_t i = 0; i < span.count; ++i) {
+            const size_t at = span.at + size_t(i) * span.stride;
+            const float radius = std::hypot(read(at + 4), read(at + 8));
+            const float along = std::clamp((radius - low) / (high - low), 0.0f, 1.0f);
+            const float x = read(at) * (1.0f - (1.0f - tread_scale) * along);
+            StoreBE32(resource.data.data() + at, std::bit_cast<uint32_t>(x));
+            ++moved;
+        }
+    }
     return true;
 }
 

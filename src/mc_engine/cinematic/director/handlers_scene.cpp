@@ -17,6 +17,7 @@
 #include "../spots.h"
 #include "director_internal.h"
 #include "director_math.h"
+#include "scene_publication.h"
 #include "larecomp_log.h"
 #include "mc_engine/gameplay/time_of_day.h"
 #include "settings/larecomp_settings.h"
@@ -256,8 +257,10 @@ void RegisterScene() {
             const ParseResult parsed = ParseSceneWithSpots(text, d.path);
             if (!parsed.Ok()) return r.Fail(ErrorCode::kFailed, "the proposal does not parse (" + std::to_string(parsed.ErrorCount()) + " error(s)): it is not accepted");
             std::string err;
-            internal::WriteTextFileAtomic(internal::FromUtf8(d.path + ".bak-" + Stamp()), d.text, &err);  // the old scene, beside it
-            const EditOutcome o = internal::ReplaceSceneText(text, "accept", true);
+            EditOutcome o;
+            if (!BackupThenWriteScene(internal::FromUtf8(d.path + ".bak-" + Stamp()), d.text,
+                                      [&] { o = internal::ReplaceSceneText(text, "accept", true); }, &err))
+                return r.Fail(ErrorCode::kFailed, err);
             if (!o.ok) return FailFrom(r, o);
             d.proposal_path.clear();
             d.proposal_note.clear();

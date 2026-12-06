@@ -27,6 +27,15 @@ struct Json {
   std::vector<Json> a;
   std::vector<std::pair<std::string, Json>> o;
 
+  // Special members are defined after the class: libstdc++ 16 rejects instantiating
+  // ~vector<pair<string, Json>> while Json is still incomplete.
+  Json();
+  Json(const Json&);
+  Json(Json&&) noexcept;
+  Json& operator=(const Json&);
+  Json& operator=(Json&&) noexcept;
+  ~Json();
+
   bool IsNull() const { return type == Type::kNull; }
   bool IsBool() const { return type == Type::kBool; }
   bool IsNumber() const { return type == Type::kNumber; }
@@ -70,6 +79,13 @@ struct Json {
     return v && v->IsNumber() ? v->n : fallback;
   }
 };
+
+inline Json::Json() = default;
+inline Json::Json(const Json&) = default;
+inline Json::Json(Json&&) noexcept = default;
+inline Json& Json::operator=(const Json&) = default;
+inline Json& Json::operator=(Json&&) noexcept = default;
+inline Json::~Json() = default;
 
 namespace detail {
 

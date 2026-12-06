@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_config_save_test      (CMakeLists.txt)
 //   <build dir>/larecomp_config_save_test
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine):
 //   clang++ -std=c++23 -Isrc/mc_engine src/mc_engine/core/config_save_test.cpp -o config_save_test.exe
 
 #include <cstdio>

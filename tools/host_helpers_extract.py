@@ -4,7 +4,7 @@ r"""host_helpers_extract.py: copy the recompiled originals that host_helpers_tes
 
 The unit test of the native helpers (src/mc_engine/hooks/host_helpers_test.cpp) proves them against the game's own recompiled functions. Those are the game's code
 translated by the SDK, so they never go into a commit: this script copies them from a generated folder on the dev PC (for example
-C:\mcv\larecomp\mingw011\src\generated, a rexglue 0.11 codegen run of the project) into <out dir>\hh_originals.inc, which the test compiles in with
+<generated folder>, a rexglue 0.11 codegen run of the project) into <out dir>\hh_originals.inc, which the test compiles in with
 -DHH_WITH_ORIGINALS -I <out dir>. Without that define the test still runs, against its plain reference models only.
 
 The include file holds, for each function of FUNCS, its definition under the name `orig_<name>` (the generated `DEFINE_REX_FUNC(name)` is rewritten to a plain function
