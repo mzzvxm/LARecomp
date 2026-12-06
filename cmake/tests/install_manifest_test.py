@@ -460,6 +460,8 @@ def check_dlss_linux(cmake, fixture):
     cache_name = f'dlss-linux-{kit["version"]}'
     runtime = next(item['path'] for item in pins if 'libnvidia-ngx-dlss.so.' in item['path'])
     runtime_name = Path(runtime).name
+    rr_runtime = next(item['path'] for item in pins if 'libnvidia-ngx-dlssd.so.' in item['path'])
+    rr_name = Path(rr_runtime).name
     licence_name = 'nvidia_dlss_license.txt'
     for member in pins:
         path = upstream / member['path']
@@ -492,15 +494,18 @@ def check_dlss_linux(cmake, fixture):
                 assert [item for item in line.split() if item in
                         {'-lc++', '-l:libc++abi.so.1', '-l:libstdc++.so.6'}] == expected, line
             assert 'dlss' in manifest['features']
+            assert 'dlss_ray_reconstruction' in manifest['features']
+            assert manifest['facts']['install.streamline_ray_reconstruction'] == {'all_of': [rr_name]}
             assert manifest['facts']['install.dlss_files'] == {'all_of': [runtime_name]}
             assert manifest['facts']['install.streamline_files'] == manifest['facts']['install.dlss_files']
             for member in pins:
                 path = cache / member['path']
                 assert hashlib.sha256(path.read_bytes()).hexdigest() == member['sha256'], path
             assert stage[runtime_name] == {'from': runtime_name, 'to': runtime_name, 'kind': 'dll', 'required': True}
+            assert stage[rr_name] == {'from': rr_name, 'to': rr_name, 'kind': 'dll', 'required': True}
             assert stage[licence_name] == {'from': licence_name, 'to': licence_name, 'kind': 'licence',
                                            'required': True, 'licence_for': runtime_name}
-            for member, name in ((runtime, runtime_name), ('LICENSE.txt', licence_name)):
+            for member, name in ((runtime, runtime_name), (rr_runtime, rr_name), ('LICENSE.txt', licence_name)):
                 command = f'copy_if_different;{(cache / member).as_posix()};$<TARGET_FILE_DIR:larecomp>/{name};'
                 assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
                            for line in copies.splitlines()) == 1, command
@@ -508,8 +513,9 @@ def check_dlss_linux(cmake, fixture):
             assert 'stdc++' not in ninja and 'libnvsdk_ngx.a' not in ninja, case
             if not windows:
                 assert 'dlss' not in manifest['features']
-            assert runtime_name not in stage and licence_name not in stage, case
-            assert runtime_name not in copies and licence_name not in copies, case
+                assert 'dlss_ray_reconstruction' not in manifest['features']
+            assert all(name not in stage and name not in copies
+                       for name in (runtime_name, rr_name, licence_name)), case
         return cache
 
     cached = check('verified', enabled=True, diagnostic='for Linux fetched and verified')

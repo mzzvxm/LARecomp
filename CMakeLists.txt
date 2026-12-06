@@ -2096,6 +2096,8 @@ else()
     if(LARECOMP_DLSS_LINUX_KIT)
         cmake_path(GET LARECOMP_DLSS_LINUX_RUNTIME FILENAME _larecomp_dlss_runtime_name)
         larecomp_stage(larecomp "${_larecomp_dlss_runtime_name}" dll SOURCE "${LARECOMP_DLSS_LINUX_RUNTIME}")
+        cmake_path(GET LARECOMP_DLSS_LINUX_RR_RUNTIME FILENAME _larecomp_dlss_rr_runtime_name)
+        larecomp_stage(larecomp "${_larecomp_dlss_rr_runtime_name}" dll SOURCE "${LARECOMP_DLSS_LINUX_RR_RUNTIME}")
         larecomp_stage(larecomp nvidia_dlss_license.txt licence LICENCE_FOR "${_larecomp_dlss_runtime_name}"
             SOURCE "${LARECOMP_DLSS_LINUX_KIT}/LICENSE.txt")
     endif()
