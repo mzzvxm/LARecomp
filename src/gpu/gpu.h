@@ -562,6 +562,7 @@ struct FrameGenerationAvailability {
   // seconds, and `why` says how much it needs and how much is in use. Not a failure: the row stays.
   bool no_room = false;
   bool running = false;    // on: the swap chain is on the pacer's queue (the cap and the reducer follow)
+  bool recovering = false; // waiting for ordinary presents before restarting after a timeout
   uint32_t refresh_hz = 0; // the display the window is on (its highest mode), 0 until read
   // HALF DISPLAY's cap in rendered frames a second (the floor of 97% of half the refresh rate), 0 where
   // it is not offered (a display under 100 Hz, or an unknown one): the player's own cap applies there.
@@ -569,6 +570,8 @@ struct FrameGenerationAvailability {
   std::string why;         // not available, failed or no room: one plain sentence for the log and the launcher
 };
 FrameGenerationAvailability GetFrameGenerationAvailability();
+void SetFrameGenerationWindowHidden(bool hidden);
+void ResetFrameGenerationRecovery();
 // Whether frame generation runs now (the swap chain is on the pacer's queue).
 bool FrameGenerationRunning();
 // The frame limiter's cap now: `player_limit` (fps_limit) normally, the frame generation cap
