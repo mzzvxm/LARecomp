@@ -365,6 +365,9 @@ def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=Fa
     assert set(manifest['facts']['install.streamline_frame_generation']['all_of']) == {
         'sl.dlss_g.dll', 'nvngx_dlssg.dll', 'sl.reflex.dll', 'sl.pcl.dll',
     }
+    if windows:
+        probe = {'all_of': ['sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'nvngx_dlss.dll']}
+        assert manifest['facts']['install.dlss_files'] == manifest['facts']['install.streamline_files'] == probe
     assert action['build_shader_packs']['when'] == ('true' if gpu else 'false')
     assert action['build_shader_packs']['args'] == [manifest['launch']['game_root']]
     assert action['build_city_pack']['when'] == ("true" if gpu else "false") + " && gpu.rt_tier != 'none'"
@@ -440,7 +443,8 @@ def check_dlss_linux(cmake, fixture):
         copies = (out / 'copies.txt').read_text(encoding='utf-8')
         if enabled:
             assert 'dlss' in manifest['features'] and 'dlss' in describe['features']
-            assert manifest['facts']['install.streamline_files'] == {'all_of': [runtime_name]}
+            assert manifest['facts']['install.dlss_files'] == {'all_of': [runtime_name]}
+            assert manifest['facts']['install.streamline_files'] == manifest['facts']['install.dlss_files']
             for member in pins:
                 path = cache / member['path']
                 assert hashlib.sha256(path.read_bytes()).hexdigest() == member['sha256'], path
