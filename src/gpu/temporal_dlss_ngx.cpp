@@ -4,8 +4,8 @@
 //
 // Simple by design: NGX starts on the render thread at Probe (the device already has NGX's
 // extensions, plume_vulkan.cpp), the feature is made in the frame's own command buffer at the
-// first dispatch of a request (a short pause at a switch), and old features are released a while
-// later, once the GPU is surely done with them. Frame generation, Reflex and Ray Reconstruction are
+// first dispatch of a request (a short pause at a switch), and the frame ring releases old features
+// once the GPU is done with them. Frame generation, Reflex and Ray Reconstruction are
 // not offered (Streamline-only here).
 
 #include "temporal_dlss.h"
@@ -17,7 +17,6 @@
 #include <format>
 #include <mutex>
 #include <string>
-#include <vector>
 
 #include <unistd.h>
 
@@ -46,11 +45,6 @@ constexpr const char* kPrefix = "[gpu] dlss (ngx):";
 // The project's own id (temporal_dlss.cpp's): DLSS needs no NVIDIA application id for a custom engine.
 constexpr const char* kProjectId = "ee04879d-28bc-46b8-a12d-8a0bdff650dc";
 constexpr const char* kEngineVersion = "1.0.0";
-// An old feature is released once this many dispatches and this much time have passed after it
-// was retired: the frames that used it have long finished on the GPU by then.
-constexpr uint64_t kRetireDispatches = 8;
-constexpr auto kRetireAge = std::chrono::seconds(2);
-
 using Clock = std::chrono::steady_clock;
 
 std::wstring Widen(const std::string& s) {
@@ -112,16 +106,11 @@ NVSDK_NGX_Resource_VK Resource(const TemporalImage& image, const backend::Native
       VkFormat(native.native_format), image.width, image.height, write);
 }
 
-struct Retired {
-  NVSDK_NGX_Handle* feature = nullptr;
-  uint64_t dispatch = 0;
-  Clock::time_point at{};
-};
-
 }  // namespace
 
 struct DlssBackend::Impl {
   Device* device = nullptr;
+  FrameRing* frames = nullptr;
   VkDevice vk_device = VK_NULL_HANDLE;
 
   mutable std::mutex mu;  // `status` (read by the menu's thread)
@@ -141,7 +130,6 @@ struct DlssBackend::Impl {
   bool feature_dispatched = false;
   uint64_t dispatches = 0;
   uint64_t features_made = 0;
-  std::vector<Retired> retired;
 
   bool Usable() const {
     std::lock_guard lock(mu);
@@ -163,22 +151,10 @@ struct DlssBackend::Impl {
 
   void RetireFeature() {
     if (feature) {
-      retired.push_back({feature, dispatches, Clock::now()});
+      frames->RetireAction([old = feature] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
       feature = nullptr;
     }
     feature_dispatched = false;
-  }
-
-  void ReleaseRetired(bool all) {
-    const auto now = Clock::now();
-    std::erase_if(retired, [&](const Retired& r) {
-      if (all || (dispatches >= r.dispatch + kRetireDispatches && now - r.at >= kRetireAge) ||
-          now - r.at >= 4 * kRetireAge) {
-        NVSDK_NGX_VULKAN_ReleaseFeature(r.feature);
-        return true;
-      }
-      return false;
-    });
   }
 
   bool Init(std::string* why);
@@ -258,9 +234,10 @@ bool DlssBackend::Impl::Init(std::string* why) {
   return true;
 }
 
-void DlssBackend::Probe(Device& device, FrameRing&) {
+void DlssBackend::Probe(Device& device, FrameRing& frames) {
   Impl& i = *impl_;
   i.device = &device;
+  i.frames = &frames;
   {
     std::lock_guard lock(i.mu);
     i.status.state = BackendState::kProbing;
@@ -340,7 +317,6 @@ void DlssBackend::Release() {
   Impl& i = *impl_;
   i.RetireFeature();
   i.has_request = false;
-  i.ReleaseRetired(false);
 }
 
 void DlssBackend::Fail(const std::string& reason) {
@@ -488,7 +464,6 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
                 in.render_size[0], in.render_size[1], in.output_size[0], in.output_size[1], in.jitter[0],
                 in.jitter[1], reset ? "yes" : "no");
   }
-  i.ReleaseRetired(false);
   return true;
 }
 
@@ -513,9 +488,11 @@ void DlssBackend::Shutdown() {
   if (!i.ngx_up) {
     return;
   }
-  // The GPU is idle at shutdown (TemporalSystem::Shutdown).
-  i.RetireFeature();
-  i.ReleaseRetired(true);
+  // The renderer has drained the frame ring, including its NGX release actions.
+  if (i.feature) {
+    NVSDK_NGX_VULKAN_ReleaseFeature(i.feature);
+    i.feature = nullptr;
+  }
   if (i.params) {
     NVSDK_NGX_VULKAN_DestroyParameters(i.params);
     i.params = nullptr;
