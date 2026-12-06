@@ -429,8 +429,11 @@ void FrameGenerationAndLatency(Fixture& f) {
 }
 
 // Vulkan exposes the same enabled features to the renderer on both platforms.
-void VulkanLatency(Fixture& f) {
+void VulkanLatency(const RuleBook& rules) {
     namespace latency = mcla::gpu::latency;
+    Fixture f(rules);
+    f.F("os.name", "linux");
+    f.F("api.name", "vulkan");
     f.F("live.latency_health", "ok");
     for (bool nv : flags) for (bool amd : flags) {
         const auto kind = latency::VulkanKind(nv, amd);
@@ -565,7 +568,7 @@ int main(int argc, char** argv) {
     Display(fixture);
     Upscaling(fixture);
     FrameGenerationAndLatency(fixture);
-    VulkanLatency(fixture);
+    VulkanLatency(rules);
     Denoiser(fixture);
     CityCoverageWarning(fixture);
     std::printf("pause menu parity: %d checks, %d failed\n", checks, failures);
