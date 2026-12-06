@@ -165,6 +165,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vehicle_records.cpp
     src/mc_engine/hooks/showroom.cpp
     src/mc_engine/hooks/rim_index.cpp
+    src/mc_engine/hooks/tire_choice.cpp
     src/mc_engine/hooks/player_limits.cpp
     src/mc_engine/hooks/owned_cars.cpp
     src/mc_engine/hooks/owned_cars_ui.cpp
@@ -185,6 +186,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/vibration.cpp
     src/mc_engine/hooks/stick_deadzone.cpp
     src/mc_engine/hooks/warper.cpp
+    src/mc_engine/hooks/ui_state_trace.cpp
+    src/mc_engine/hooks/ui_transitions.cpp
     src/mc_engine/hooks/photo_album.cpp
     src/mc_engine/hooks/photo_export.cpp
     src/mc_engine/hooks/rear_view.cpp
@@ -302,6 +305,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/gameplay/garage_fixes.cpp
     src/mc_engine/gameplay/garage_fixes_open.cpp
     src/mc_engine/gameplay/garage_part_unlock.cpp
+    src/mc_engine/gameplay/borrowed_part_slots.cpp
     src/mc_engine/gameplay/car_mesh_fixes.cpp
     src/mc_engine/gameplay/tire_camber.cpp
     src/mc_engine/gameplay/tire_offset.cpp
@@ -353,6 +357,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/modloader/features/mod_breakables.cpp
     src/mc_engine/modloader/features/mod_lights.cpp
     src/mc_engine/modloader/features/mod_bodykits.cpp
+    src/mc_engine/modloader/features/mod_rig.cpp
 
     # Online (split out of hooks.cpp): tournament / System Link / Xbox LIVE
     src/mc_engine/online/online_common.cpp
@@ -517,6 +522,12 @@ target_include_directories(larecomp_hud_track_test PRIVATE src src/mc_engine/cin
 add_executable(larecomp_mod_path_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/modsbrowser/mod_path_rules_test.cpp)
 target_include_directories(larecomp_mod_path_rules_test PRIVATE src/mc_engine/modloader/modsbrowser)
+# The mod rig's expressions, smoothing and bone math (src/mc_engine/modloader/features/mod_rig_rules.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_mod_rig_rules_test, then run <build dir>/larecomp_mod_rig_rules_test (exit 0 = passed).
+add_executable(larecomp_mod_rig_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/modloader/features/mod_rig_rules_test.cpp)
+target_include_directories(larecomp_mod_rig_rules_test PRIVATE src/mc_engine/modloader/features)
+target_compile_features(larecomp_mod_rig_rules_test PRIVATE cxx_std_23)
 # The rules of the string table bridge (src/mc_engine/menus/string_table_rules.h: the guest maps, which replacements are safe) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_string_table_rules_test, then run <build dir>/larecomp_string_table_rules_test (exit 0 = passed).
 add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
@@ -673,6 +684,10 @@ add_executable(larecomp_capture_luma_test EXCLUDE_FROM_ALL
 add_executable(larecomp_capture_visual_test EXCLUDE_FROM_ALL
     src/mc_engine/cinematic/capture_visual_test.cpp
     src/mc_engine/cinematic/capture_visual.cpp)
+find_package(Threads)
+if (Threads_FOUND)
+    target_link_libraries(larecomp_capture_visual_test PRIVATE Threads::Threads)
+endif()
 # A take's sound (src/mc_engine/cinematic/capture_audio_core.h): the samples a number of video frames owns, the mixer frames that cover them, the books of what
 # was released, arrived, given up and written, and the WAV file. A check that needs no game:
 #   cmake --build <build dir> --target larecomp_capture_audio_test, then run <build dir>/larecomp_capture_audio_test (exit 0 = passed).
@@ -1046,6 +1061,7 @@ target_include_directories(larecomp_preset_track_test PRIVATE src)
 # loopback sockets, the camera projection, the route reducer, the path rule, the PNG writer) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_test, then run <build dir>/larecomp_director_test (exit 0 = passed).
 add_executable(larecomp_director_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/cinematic/director/director_test.cpp
     src/mc_engine/cinematic/director/handlers_input.cpp
     src/mc_engine/cinematic/director/json.cpp
@@ -1079,6 +1095,7 @@ target_include_directories(larecomp_scene_edit_test PRIVATE src src/mc_engine/ci
 # have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_director_panel_test, then run <build dir>/larecomp_director_panel_test (exit 0 = passed).
 add_executable(larecomp_director_panel_test EXCLUDE_FROM_ALL
+    src/os/file_replace.cpp
     src/mc_engine/ui/director_panel_test.cpp
     src/mc_engine/ui/director_timeline.cpp
     src/mc_engine/ui/director_gizmos.cpp
@@ -1480,7 +1497,7 @@ else()
             "NVIDIA Streamline SDK (the folder holding include/ and bin/x64/); empty builds without DLSS")
         set(LARECOMP_STREAMLINE_ZIP "" CACHE FILEPATH
             "A local copy of streamline-sdk-v2.14.16.zip, used instead of the download")
-        option(LARECOMP_DLSS_FETCH "Fetch the pinned Streamline SDK 2.14.16 files when LARECOMP_STREAMLINE_DIR is unset" ON)
+        option(LARECOMP_DLSS_FETCH "Fetch the pinned DLSS SDK files (Streamline on Windows, NGX on Linux)" ON)
         # As FidelityFX's above: checked at every configure; a fetched folder left in the cache counts as unset.
         string(FIND "${LARECOMP_STREAMLINE_DIR}" "${CMAKE_BINARY_DIR}/_deps/" _larecomp_sl_fetched_before)
         if(_larecomp_sl_fetched_before EQUAL 0)
@@ -1541,6 +1558,12 @@ else()
                 message(STATUS "larecomp: the Streamline folder lacks the Ray Reconstruction files: building DLSS without Ray Reconstruction")
             endif()
             unset(_larecomp_sl_rr_ok)
+        endif()
+        # Linux DLSS uses the pinned x86-64 NGX kit.
+        set(LARECOMP_DLSS_LINUX_KIT "")
+        if(LARECOMP_DLSS_FETCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+           CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+            include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDlssLinux.cmake")
         endif()
         add_subdirectory(src/gpu)
         # MF machine facts use the renderer's backend headers and provider build flags.
@@ -2067,6 +2090,14 @@ else()
                     SOURCE "${LARECOMP_STREAMLINE_KIT}/${_larecomp_sl_from}" LICENCE_FOR "${_larecomp_sl_licence_for}")
             endif()
         endforeach()
+    endif()
+
+    # NGX searches the executable folder for the Linux runtime.
+    if(LARECOMP_DLSS_LINUX_KIT)
+        cmake_path(GET LARECOMP_DLSS_LINUX_RUNTIME FILENAME _larecomp_dlss_runtime_name)
+        larecomp_stage(larecomp "${_larecomp_dlss_runtime_name}" dll SOURCE "${LARECOMP_DLSS_LINUX_RUNTIME}")
+        larecomp_stage(larecomp nvidia_dlss_license.txt licence LICENCE_FOR "${_larecomp_dlss_runtime_name}"
+            SOURCE "${LARECOMP_DLSS_LINUX_KIT}/LICENSE.txt")
     endif()
 
     if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12")

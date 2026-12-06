@@ -6,7 +6,7 @@
 //   <build dir>/larecomp_scene_test a.scene b.scene              no checks: parses each file and prints what the game would
 //                                                                say about it (exit 1 when one has an error)
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/scene_test.cpp src/mc_engine/cinematic/scene.cpp -o scene_test.exe
 
 #include <cmath>

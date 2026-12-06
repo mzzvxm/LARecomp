@@ -10,7 +10,7 @@
 //                                                                 evaluates the scene's camera track with the real rig at every sample's time and
 //                                                                 says how far it is from the raw track (exit 1 over a bound): the replay follows the flight
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 freecam_test.cpp freecam.cpp camera.cpp scene.cpp path_follow.cpp -o freecam_test.exe
 
 #include <algorithm>

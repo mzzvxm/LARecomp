@@ -282,7 +282,7 @@ machine::Facts MakeFacts(const Spec& s, std::string* class_name, std::string* ti
   gpu.pcss = true;
   gpu.gi_update = true;
   gpu.fidelityfx_files = true;
-  gpu.streamline_files = s.vendor_id == 0x10DE;
+  gpu.dlss_files = s.vendor_id == 0x10DE;
   facts.hdr_capable = s.hdr;
   facts.portuguese_text = false;
   facts.city_pack = "current";

@@ -36,6 +36,7 @@ add_library(larecomp_gpu OBJECT
     cabin_mask.cpp
     mirror_view.cpp
     mirror_overlay.cpp
+    vehicle_fx_pass.cpp
     local_shadow.cpp
     car_rt_refl.cpp
     car_rt_denoise_v2.cpp
@@ -983,6 +984,9 @@ add_executable(larecomp_mirror_overlay_rules_test EXCLUDE_FROM_ALL mirror_overla
 # The HUD fade's alpha clamp and ramp (ui_fade.h) have a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_ui_fade_test, then run src/gpu/larecomp_ui_fade_test (exit 0 = passed).
 add_executable(larecomp_ui_fade_test EXCLUDE_FROM_ALL ui_fade_test.cpp)
+# The geometry and hand-off of a car's light effects (vehicle_fx.h) likewise:
+#   cmake --build <dir> --target larecomp_vehicle_fx_test, then run src/gpu/larecomp_vehicle_fx_test (exit 0 = passed).
+add_executable(larecomp_vehicle_fx_test EXCLUDE_FROM_ALL vehicle_fx_test.cpp)
 # The UI sharpening's rules (ui_sharp.h: the strength, the constants, which draws take the variant, the census) likewise:
 #   cmake --build <dir> --target larecomp_ui_sharp_rules_test, then run src/gpu/larecomp_ui_sharp_rules_test (exit 0 = passed).
 add_executable(larecomp_ui_sharp_rules_test EXCLUDE_FROM_ALL ui_sharp_test.cpp)
@@ -1119,6 +1123,21 @@ if(LARECOMP_STREAMLINE_KIT)
     if(LARECOMP_STREAMLINE_HAS_RR)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_RR=1)
     endif()
+endif()
+# Linux: DLSS and DLAA use the verified NGX kit from FetchDlssLinux.cmake.
+if(LARECOMP_DLSS_LINUX_KIT)
+    target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
+    target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1)
+    # The compiler adds its implicit libraries after our link items. Keep the
+    # LLVM C++ runtime first in the ELF lookup order on libc++ toolchains.
+    set(_larecomp_ngx_cxx_runtime "")
+    if("c++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+        set(_larecomp_ngx_cxx_runtime -lc++ -l:libc++abi.so.1)
+    endif()
+    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_DLSS_LINUX_LIB}"
+        ${_larecomp_ngx_cxx_runtime} -l:libstdc++.so.6 ${CMAKE_DL_LIBS})
+    unset(_larecomp_ngx_cxx_runtime)
 endif()
 # Plume's creation hooks for Streamline on Vulkan and the usage flags it keeps of an image
 # (Plume's larecomp branch: PR #10 and PR #8, both in the pin): a Plume without them leaves DLSS out
@@ -1550,6 +1569,10 @@ larecomp_gpu_host_shader(mirror_view_stamp_ps ps_6_0 SOURCE mirror_view_ps DEFIN
 # The side mirrors' glass overlay (mirror_overlay.h): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
 larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)
 larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)
+larecomp_gpu_host_shader(mirror_overlay_coverage_ps ps_6_0 SOURCE mirror_overlay_ps DEFINES MIRROR_OVERLAY_COVERAGE=1)
+# A car's light effects (vehicle_fx_pass.h): triangles projected on the CPU, added to the HDR scene.
+larecomp_gpu_host_shader(vehicle_fx_vs vs_6_0)
+larecomp_gpu_host_shader(vehicle_fx_ps ps_6_0)
 # The headlight shadow atlas's debug view (local_shadow.h): the atlas in a rectangle of the picture. The replay itself uses the game's own shaders.
 larecomp_gpu_host_shader(local_shadow_view_ps ps_6_0)
 # The player's car as ray tracing structures (car_rt_scene.h): the check pass (inline ray queries, Shader Model 6.5; SPIR-V 1.5 on Vulkan) and
