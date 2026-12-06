@@ -126,15 +126,19 @@
       "files": [
         { "path": "include/nvsdk_ngx.h", "sha256": "dc38e7467cf415379c9d12ae1b6e4a494c453ed92720fb53e92aecb523e7b848", "group": "core" },
         { "path": "include/nvsdk_ngx_defs.h", "sha256": "ea23f33497cd274860d1c25a97644fce807dcb0037c594547203343103fad03e", "group": "core" },
+        { "path": "include/nvsdk_ngx_defs_dlssd.h", "sha256": "2e97fe1595b1334f71b51724f2cb67496e8c296a7a2eec5606da53055882e716", "group": "core" },
         { "path": "include/nvsdk_ngx_defs_vk.h", "sha256": "0a24d0861ace7d6b9362a67b7f08bea1b33ea123c5ce730b19133de8a891d031", "group": "core" },
         { "path": "include/nvsdk_ngx_helpers.h", "sha256": "5bcbadfe7478b802cf6d3aca4dc5ddd7d0889b99726e69c63f9e9bd555f44471", "group": "core" },
         { "path": "include/nvsdk_ngx_helpers_cuda.h", "sha256": "f2851a76107bdf4fbcb7b261f3c35573c312d8ecb4bc18fb02d9e2cec7705042", "group": "core" },
         { "path": "include/nvsdk_ngx_helpers_d3d.h", "sha256": "ec75224f36ed6580baaf250fa83620405ad81a1d98c2c436654a0c9cf6a6b8ba", "group": "core" },
+        { "path": "include/nvsdk_ngx_helpers_dlssd_vk.h", "sha256": "11df8fbda532a97fe867c8ef2b40058b49b7898183710f3468e55b1eedb8f40b", "group": "core" },
         { "path": "include/nvsdk_ngx_helpers_vk.h", "sha256": "c192bff72138f12f770db48e12c1d8f712dfc81ea0e8e055ebb27d8dd1b31623", "group": "core" },
         { "path": "include/nvsdk_ngx_params.h", "sha256": "943bc8cc5cdae03b6303016fbad3183636f2335ae27a2d18776798c3b4efabbc", "group": "core" },
+        { "path": "include/nvsdk_ngx_params_dlssd.h", "sha256": "d41e3ba8f1d72583b55273092c99bf426dc4a0d46de827229e25d5b1325a370e", "group": "core" },
         { "path": "include/nvsdk_ngx_vk.h", "sha256": "2d364ce7132881eb669e9498fd570d74cba563b1fbebc82c235f8e1ad2dd8b6d", "group": "core" },
         { "path": "lib/Linux_x86_64/libnvsdk_ngx.a", "sha256": "d3c50bb0d9624fc35e502a8e929b8fc1e2b505017ebdb84c0d5b627e11a235df", "group": "core" },
         { "path": "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16", "sha256": "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6", "group": "core" },
+        { "path": "lib/Linux_x86_64/rel/libnvidia-ngx-dlssd.so.310.9.16", "sha256": "a5d59de18841f15779039dda567a15dd723ba737915f489271fdb5f109fbfb96", "group": "core" },
         { "path": "LICENSE.txt", "sha256": "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0", "group": "core" }
       ]
     },

@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "dlss_rr_rules.h"
+#include "dlss_rr_ngx.h"
+#include "denoiser_setting.h"
 #include "upscaler_mask_plan.h"
 #include "upscaler_math.h"
 
@@ -59,6 +61,118 @@ Inputs FullInputs() {
   in.output.height = in.output_size[1];
   in.output.format = Format::kRgba16Float;
   return in;
+}
+
+// Each field is a distinct SDK input slot. The fake native resources carry their source identity.
+struct NgxParams {
+  const int *pInColor{}, *pInOutput{}, *pInDepth{}, *pInMotionVectors{}, *pInDiffuseAlbedo{},
+      *pInSpecularAlbedo{}, *pInNormals{}, *pInRoughness{}, *pInMotionVectorsReflections{},
+      *pInSpecularHitDistance{}, *pInResponsivityMask{}, *pInColorBeforeTransparency{};
+};
+
+void CheckNgxGuides() {
+  using enum Buffer;
+  struct {
+    int color, output, depth, motion;
+    struct {
+      int diffuse_albedo, specular_albedo, normal_roughness, normals, roughness, specular_motion,
+          specular_hit_distance, responsivity, color_before_transparency;
+    } guides;
+  } frame{};
+  const auto images = NgxGuideImages(frame);
+  const auto& g = frame.guides;
+  const std::array<const int*, size_t(kCount)> expected{&frame.color, &frame.output, &frame.depth, &frame.motion,
+      &g.diffuse_albedo, &g.specular_albedo, &g.normal_roughness, &g.normals, &g.roughness,
+      &g.specular_motion, &g.specular_hit_distance, &g.responsivity, &g.color_before_transparency};
+  const auto image_of = [&](Buffer source, bool storage) {
+    Check(storage == (source == kColorOut), "DLSSD output is the only storage image");
+    return images[size_t(source)];
+  };
+  const auto at = [&](Buffer source) { return expected[size_t(source)]; };
+  const auto render = [](Format f) { return Image{true, 1920, 1080, f}; };
+  Inputs inputs = FullInputs();
+  inputs.responsivity = render(Format::kR16Float);
+  inputs.color_before_transparency = inputs.color;
+  for (bool packed : {false, true}) for (auto specular : {kMotion, kSpecularMotion, kSpecularHitDistance}) {
+    inputs.normal_roughness = packed ? render(Format::kRgba16Float) : Image{};
+    inputs.normals = render(Format::kRgba16Float);
+    inputs.roughness = render(Format::kR16Float);
+    inputs.specular_motion = specular == kSpecularMotion ? inputs.motion : Image{};
+    inputs.specular_hit_distance = specular == kSpecularHitDistance ? render(Format::kR16Float) : Image{};
+    inputs.have_view_matrices = true;
+    const auto plan = PlanTags(inputs);
+    NgxParams params{};
+    Check(BindNgxGuides(params, plan, image_of), "valid DLSSD tags are bound");
+    Check(params.pInColor == at(kColorIn), "DLSSD input color slot");
+    Check(params.pInOutput == at(kColorOut), "DLSSD output slot");
+    Check(params.pInDepth == at(kDepth), "DLSSD depth slot");
+    Check(params.pInMotionVectors == at(kMotion), "DLSSD primary motion slot");
+    Check(params.pInDiffuseAlbedo == at(kDiffuseAlbedo), "DLSSD diffuse albedo slot");
+    Check(params.pInSpecularAlbedo == at(kSpecularAlbedo), "DLSSD specular albedo slot");
+    Check(params.pInNormals == at(packed ? kNormalRoughness : kNormals), "DLSSD normal slot");
+    Check(params.pInRoughness == (packed ? nullptr : at(kRoughness)), "DLSSD separate roughness slot");
+    Check(params.pInMotionVectorsReflections == (specular == kSpecularHitDistance ? nullptr : at(specular)),
+          "DLSSD reflected motion slot and primary motion alias");
+    Check(params.pInSpecularHitDistance == (specular == kSpecularHitDistance ? at(specular) : nullptr),
+          "DLSSD specular hit distance slot");
+    Check(params.pInResponsivityMask == at(kResponsivity), "DLSSD responsivity slot");
+    Check(params.pInColorBeforeTransparency == at(kColorBeforeTransparency), "DLSSD color before transparency slot");
+    for (uint32_t tag = 0; tag < plan.count; ++tag) {
+      const auto missing = plan.tags[tag].source;
+      Check(!BindNgxGuides(params, plan, [&](Buffer source, bool) {
+        return source == missing ? nullptr : at(source);
+      }), std::string("DLSSD falls back without a native ") + InfoOf(missing).name);
+    }
+  }
+  NgxParams params{};
+  Check(BindNgxGuides(params, PlanTags(FullInputs()), image_of) &&
+        !params.pInResponsivityMask && !params.pInColorBeforeTransparency,
+        "DLSSD optional inputs stay null when absent");
+  for (auto verdict : {Verdict::kMissing, Verdict::kNeedsViewMatrices, Verdict::kBadSize, Verdict::kBadFormat}) {
+    bool called = false;
+    TagPlan invalid{.verdict = verdict};
+    Check(!BindNgxGuides(params, invalid, [&](Buffer, bool) { called = true; return images[0]; })
+          && !called, "DLSSD rejects an invalid plan before touching its images");
+  }
+  Check(NgxFrameFits(inputs.render_size, inputs.output_size, inputs.render_size, inputs.output_size),
+        "DLSSD accepts the matching feature size");
+  for (int axis = 0; axis < 2; ++axis) {
+    auto changed = inputs;
+    ++changed.render_size[axis];
+    Check(!NgxFrameFits(changed.render_size, changed.output_size, inputs.render_size, inputs.output_size),
+          "DLSSD falls back at a changed render size");
+    changed = inputs;
+    ++changed.output_size[axis];
+    Check(!NgxFrameFits(changed.render_size, changed.output_size, inputs.render_size, inputs.output_size),
+          "DLSSD falls back at a changed output size");
+  }
+}
+
+void CheckNgxRow() {
+  namespace denoiser = mcla::gpu::denoiser;
+  using denoiser::Gate;
+  denoiser::MenuInputs menu;
+  menu.dlss_listed = menu.dlss_chosen = true;
+  menu.setting = Denoiser::kRr;
+  menu.consumers_on = kAllConsumers;
+  menu.facts = NgxProbeFacts(true, false, false, false);
+  Check(denoiser::GateOf(menu) == Gate::kStarting, "DLSSD probe pending");
+  menu.facts = NgxProbeFacts(false, true, false, false);
+  Check(denoiser::GateOf(menu) == Gate::kSetup, "DLSSD runtime missing");
+  menu.facts = NgxProbeFacts(true, true, false, false);
+  Check(denoiser::GateOf(menu) == Gate::kNotAvailable, "DLSSD driver or GPU unsupported");
+  menu.facts = NgxProbeFacts(true, true, true, true);
+  Check(denoiser::GateOf(menu) == Gate::kFailed, "DLSSD session failure");
+  menu.facts = NgxProbeFacts(true, true, true, false);
+  Check(denoiser::GateOf(menu) == Gate::kRuns, "DLSSD can turn on live without a restart");
+  menu.context_making = true;
+  Check(denoiser::GateOf(menu) == Gate::kApplying, "DLSSD companion being created");
+  menu.consumers_on = 0;
+  Check(denoiser::GateOf(menu) == Gate::kNotNeeded, "DLSSD has no active consumer");
+  menu.dlss_chosen = false;
+  Check(denoiser::GateOf(menu) == Gate::kNeedsDlss, "DLSSD needs DLSS upscaling");
+  menu.dlss_listed = false;
+  Check(denoiser::GateOf(menu) == Gate::kHidden, "DLSSD row hidden on non-RTX cards");
 }
 
 void CheckIds() {
@@ -1360,6 +1474,8 @@ void CheckAutoRawModes() {
 }
 
 int main() {
+  CheckNgxGuides();
+  CheckNgxRow();
   CheckRawModes();
   CheckAutoRawModes();
   CheckIds();

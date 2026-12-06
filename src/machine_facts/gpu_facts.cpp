@@ -290,6 +290,11 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
     out.dlss_fg = false;
   }
   if (out.denoiser != "nvidia") out.dlss_rr = "no";
+#if defined(LARECOMP_DLSS_NGX)
+  else if (!*out.dlss_files || !dlss::NgxRayReconstructionFilesPresent(folder)) {
+    out.dlss_rr = "needs_setup";
+  }
+#endif
   if (out.denoiser != "amd") out.ray_regen = "no";
   else if (!rayregen::BuildHas() || !d3d || !out.rx9000.value_or(false)) out.ray_regen = "unsupported";
   else if (!Present(folder / loader) || !Present(folder / "amd_fidelityfx_denoiser_dx12.dll")) {
