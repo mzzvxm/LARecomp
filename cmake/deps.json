@@ -97,6 +97,33 @@
         { "path": "3rd-party-licenses.md", "sha256": "cb251639994465f31d2178c16acedf1ff4f9cef1c370a09782ed36d4c86c1dca", "group": "core" }
       ]
     },
+    "xess": {
+      "version": "3.0.2",
+      "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+      "zip_sha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990",
+      "zip_size": 76839749,
+      "groups": {
+        "sr": { "when": "os.name == 'windows'" },
+        "low_latency": { "when": "os.name == 'windows'" },
+        "frame_generation": { "when": "os.name == 'windows'" },
+        "notices": { "when": "os.name == 'windows'" }
+      },
+      "files": [
+        { "path": "bin/libxess.dll", "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7", "group": "sr", "runtime_version": "2.0.2" },
+        { "path": "inc/xess/xess.h", "sha256": "98dc435f5aed252d83a161fc1f86223f20c67eb863214fe3b5cb215a3f6e3319", "group": "sr" },
+        { "path": "inc/xess/xess_d3d12.h", "sha256": "a582a60c3e39ee6fd6aa4871e23082cfb5ec510f98a19fc04acf7a7edb2f6b6c", "group": "sr" },
+        { "path": "inc/xess/xess_vk.h", "sha256": "859086df3c531ceccab628b287f69bd9a4528045bcbdd8c639589082dcbf8977", "group": "sr" },
+        { "path": "bin/libxell.dll", "sha256": "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7", "group": "low_latency", "runtime_version": "1.3.2" },
+        { "path": "inc/xell/xell.h", "sha256": "0a65a677001edf473156e6ed1d6cf97150fa12ff9930811bbaf4613b080c11b2", "group": "low_latency" },
+        { "path": "inc/xell/xell_d3d12.h", "sha256": "e3b07f2f3adc317416a6aaa2343ae9b56c7707a34bb0e56fbefea14463a76bce", "group": "low_latency" },
+        { "path": "bin/libxess_fg.dll", "sha256": "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27", "group": "frame_generation", "runtime_version": "1.3.1" },
+        { "path": "inc/xess_fg/xefg_swapchain.h", "sha256": "39f20fc1eef0b5d3fd41e25a2c5c04734d1a2cbdcf3f3da1c86cefef181ce976", "group": "frame_generation" },
+        { "path": "inc/xess_fg/xefg_swapchain_d3d12.h", "sha256": "1aa9a1c31214aaefb2c4ca4fd3bce29a166c8384148466d69f679ea554cf2dbc", "group": "frame_generation" },
+        { "path": "inc/xess_fg/xefg_swapchain_debug.h", "sha256": "3600f2698fc747810948deb6fe568f105a8f40c003c73b6940262ae311f33aeb", "group": "frame_generation" },
+        { "path": "LICENSE.txt", "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df", "group": "notices" },
+        { "path": "third-party-programs.txt", "sha256": "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c", "group": "notices" }
+      ]
+    },
     "dxc_host": {
       "version": "1.9.2609",
       "url": "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip",
