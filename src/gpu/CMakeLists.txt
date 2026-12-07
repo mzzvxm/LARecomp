@@ -1225,6 +1225,26 @@ endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
 target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+add_library(larecomp_xess_loader STATIC xess_loader.cpp)
+target_compile_features(larecomp_xess_loader PRIVATE cxx_std_23)
+target_link_libraries(larecomp_gpu PRIVATE larecomp_xess_loader)
+# Build larecomp_xess_loader_test and run the resulting executable. With the
+# Windows kit enabled, pass the staged game directory and a new scratch directory.
+# The archive and pin cases are run with:
+# cmake -Darchive=<official ZIP> -Doutput=<new scratch directory> -P src/gpu/xess_pins_test.cmake
+add_executable(larecomp_xess_loader_test EXCLUDE_FROM_ALL xess_loader_test.cpp)
+target_compile_features(larecomp_xess_loader_test PRIVATE cxx_std_23)
+target_link_libraries(larecomp_xess_loader_test PRIVATE larecomp_xess_loader)
+if(LARECOMP_XESS_KIT)
+    configure_file(xess_pins.h.in xess_pins.h @ONLY)
+    target_compile_definitions(larecomp_xess_loader PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_compile_definitions(larecomp_xess_loader_test PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_include_directories(larecomp_xess_loader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    # Use the same Vulkan headers as the renderer.
+    target_include_directories(larecomp_xess_loader SYSTEM PRIVATE
+        "${LARECOMP_XESS_KIT}/inc" "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_xess_loader PRIVATE bcrypt)
+endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
 endforeach()
