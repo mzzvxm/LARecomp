@@ -511,6 +511,53 @@ RimOrder KeepRimOrder(const std::vector<std::string>& remembered,
     return order;
 }
 
+bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names, Bytes& out,
+                        size_t& added, std::string& error) {
+    added = 0;
+    const std::string text(base.begin(), base.end());
+    // The closing brace: the last line that starts with one.
+    size_t close = std::string::npos;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        size_t first = at;
+        while (first < end && (text[first] == ' ' || text[first] == '\t')) ++first;
+        if (first < end && text[first] == '}') close = at;
+        at = end + 1;
+    }
+    if (close == std::string::npos) {
+        error = "the list has no closing brace";
+        return false;
+    }
+
+    const auto trimmed = [](std::string line) {
+        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
+        size_t first = 0;
+        while (first < line.size() && std::isspace(static_cast<unsigned char>(line[first]))) ++first;
+        return line.substr(first);
+    };
+    std::set<std::string> listed;
+    for (size_t at = 0; at < close;) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos || end > close) end = close;
+        listed.insert(Lower(trimmed(text.substr(at, end - at))));
+        at = end + 1;
+    }
+
+    // The file's own line ending, and its space after the name.
+    const bool crlf = text.find("\r\n") != std::string::npos;
+    std::string insert;
+    for (const std::string& name : names) {
+        const std::string key = Lower(name);
+        if (key.empty() || !listed.insert(key).second) continue;
+        insert += name + " " + (crlf ? "\r\n" : "\n");
+        ++added;
+    }
+    const std::string result = text.substr(0, close) + insert + text.substr(close);
+    out.assign(result.begin(), result.end());
+    return true;
+}
+
 Kind KindOf(const std::string& archive_path) {
     const std::string path = Lower(archive_path);
     if (path.starts_with("ui/") && path.ends_with(".strtbl")) return Kind::kStringTable;
