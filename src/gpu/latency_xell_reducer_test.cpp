@@ -46,6 +46,7 @@ void PairAcrossDelayedPresent() {
   RecordingReducer reducer;
   Check(!ids.Start(kEpoch), "no frame before attachment");
   Check(ids.Attach() && !ids.Attach(), "one attachment");
+  Check(!ids.Quiesced(), "an attached tracker is open even without calls in flight");
   const auto delayed = ids.Start(kEpoch);
   Check(delayed.value == 1 && delayed.epoch == kEpoch, "first token carries sequence and epoch");
   Check(!reducer.Send(ids, delayed, Phase::kSimulationStart), "sleep before simulation");
@@ -95,16 +96,73 @@ void RejectOldOrFailedFrames() {
   ids.Discard(FrameId{fresh.value, kEpoch});
   Check(reducer.Send(ids, fresh, Phase::kSleep, kEpoch + 1), "old epoch cannot discard a new frame");
   Check(!reducer.Send(ids, fresh, Phase::kSimulationStart, kEpoch + 1, false), "driver refusal is returned");
-  Check(!reducer.Send(ids, fresh, Phase::kInputSample, kEpoch + 1), "driver refusal retires the frame");
+  Check(ids.HeldCount() == 0 && !reducer.Send(ids, fresh, Phase::kSimulationStart, kEpoch + 1),
+        "driver refusal erases the frame and prevents retry of the same phase");
   const auto aborted = ids.Start(kEpoch + 1);
   try {
     ids.Advance(aborted, kEpoch + 1, Phase::kSleep, []() -> bool { throw std::runtime_error("abort"); });
     Check(false, "exception reached the caller");
   } catch (const std::runtime_error&) {
-    Check(!reducer.Send(ids, aborted, Phase::kSimulationStart, kEpoch + 1), "unwind retires the frame");
+    Check(ids.HeldCount() == 0 && !reducer.Send(ids, aborted, Phase::kSleep, kEpoch + 1),
+          "unwind erases the frame and prevents retry of the same phase");
   }
   ids.Detach();
   Check(ids.Quiesced() && ids.Attach(), "unwind releases the in-flight claim");
+}
+
+void RetireCompletedAndDiscardedFrames() {
+  FrameIds ids;
+  RecordingReducer reducer;
+  Check(ids.Attach(), "attach before a sequence of frames");
+  bool exactly_one_held = true;
+  bool presented_frames_retired = true;
+  bool discarded_frames_retired = true;
+  for (int i = 0; i < 128; ++i) {
+    const auto id = ids.Start(kEpoch);
+    reducer.Submit(ids, id);
+    const auto held = ids.HeldCount();
+    exactly_one_held &= held == 1;
+    if (i % 2 == 0) {
+      Check(reducer.Send(ids, id, Phase::kPresentStart) && reducer.Send(ids, id, Phase::kPresentEnd),
+            "complete a presented frame");
+      presented_frames_retired &= ids.HeldCount() + 1 == held;
+    } else {
+      ids.Discard(id);
+      discarded_frames_retired &= ids.HeldCount() + 1 == held;
+    }
+  }
+  Check(exactly_one_held, "held tokens stay bounded across successive frames");
+  Check(presented_frames_retired, "completed presents erase their tokens");
+  Check(discarded_frames_retired, "discarded submissions erase their tokens");
+}
+
+void SupersedeUpdateWhileSleeping() {
+  FrameIds ids;
+  RecordingReducer reducer;
+  Check(ids.Attach(), "attach before superseding an in-flight update");
+  const auto old = ids.Start(kEpoch);
+  std::latch entered(1), release(1);
+  bool completed = false;
+  std::thread sleeper([&] {
+    bool called = false;
+    completed = ids.Advance(old, kEpoch, Phase::kSleep, [&] {
+      called = true;
+      entered.count_down();
+      release.wait();
+      return true;
+    });
+    if (!called) entered.count_down();
+  });
+  entered.wait();
+  const auto replacement = ids.Start(kEpoch);
+  Check(replacement.value == old.value + 1 && ids.HeldCount() == 1,
+        "a new update retires an unhanded token even during its callback");
+  release.count_down();
+  sleeper.join();
+  Check(completed && !reducer.Send(ids, old, Phase::kSimulationStart),
+        "the old callback can finish but cannot revive its token");
+  Check(ids.HeldCount() == 1 && reducer.Send(ids, replacement, Phase::kSleep),
+        "the replacement keeps its own first phase");
 }
 
 void ResetOnlyAfterWrap() {
@@ -172,6 +230,8 @@ void DetachWhileSleeping() {
 int main() {
   PairAcrossDelayedPresent();
   RejectOldOrFailedFrames();
+  RetireCompletedAndDiscardedFrames();
+  SupersedeUpdateWhileSleeping();
   ResetOnlyAfterWrap();
   DetachWhileSleeping();
   std::printf("XeLL frame IDs: %d failure(s)\n", failures);
