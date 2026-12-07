@@ -7,6 +7,7 @@
 //   build         builds the packs into a folder (the stamp too; a second run says "up to date"); the guest
 //                 image comes from default.xex (--xex) or from a flat dump of it (--image)
 //   xex-image     decodes default.xex to the guest image, as larecomp.exe --build_shader_packs does
+//   rpf-export    writes the Shaders folder of xarchive_cache.rpf to a new directory
 //   check-inputs  reads the RPF's Shaders folder and scans the image, compares with the Python tools' files
 //   dxc-selftest  compiles translated .hlsl files with the in-process dxc and compares with an existing pack
 //   validate      the renderer's own checks on a pack, plus the magic and FNV of every blob
@@ -152,6 +153,8 @@ void Usage() {
       "                Decodes the image of default.xex (AES-128 and basic compression, no runtime), writes\n"
       "                it to --out and/or checks it byte for byte against a flat image (native\\work\\image.bin).\n"
       "                Runs the AES self test first.\n"
+      "  rpf-export    --game <dir> --out <new directory>\n"
+      "                Exports the Shaders folder of xarchive_cache.rpf for translation.\n"
       "  check-inputs  --game <dir> [--image <flat image>] [--rpf-ref <dir>] [--xex-ref <dir>]\n"
       "                Reads the Shaders folder / scans the image and compares with the files the\n"
       "                Python tools wrote (native\\work\\rpf_shaders, native\\work\\xex_containers).\n"
@@ -346,6 +349,23 @@ int CommandXexImage(const Args& args) {
 }
 
 // ---------------------------------------------------------------------------
+// rpf-export
+// ---------------------------------------------------------------------------
+
+int CommandRpfExport(const Args& args) {
+  if (!Require(args, {"--game", "--out"})) return 2;
+  sp::RpfShaders shaders;
+  const auto read = sp::ReadRpfShaders(args.Path("--game"), shaders);
+  const std::string error = read.ok() ? sp::ExportRpfShaders(shaders, args.Path("--out")) : read.message;
+  if (!error.empty()) {
+    std::fprintf(stderr, "RPF export failed: %s\n", error.c_str());
+    return 1;
+  }
+  std::printf("Exported %zu archive shader files to %s\n", shaders.files.size(), args.Get("--out").c_str());
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
 // check-inputs
 // ---------------------------------------------------------------------------
 
@@ -472,6 +492,7 @@ int main(int argc, char** argv) {
   }
   if (args.command == "build") return CommandBuild(args);
   if (args.command == "xex-image") return CommandXexImage(args);
+  if (args.command == "rpf-export") return CommandRpfExport(args);
   if (args.command == "check-inputs") return CommandCheckInputs(args);
   if (args.command == "dxc-selftest") return CommandDxcSelfTest(args);
   if (args.command == "validate") return CommandValidate(args);
