@@ -25,6 +25,7 @@
 #include "swap_chain_rules.h"
 #include "temporal_dlss.h"
 #include "uma_budget.h"
+#include "vulkan_creation_loader.h"
 
 namespace mcla::gpu::backend::vulkan {
 
@@ -50,6 +51,24 @@ void ReportLiveObjects(void*) {}
 void ReleaseDebugDevice(void*) {}
 
 namespace {
+
+CreationCallbacks creation_callbacks;
+
+void ReportCreation(const char* operation, const char* loader, std::string_view detail,
+                    VkResult result) {
+  REXLOG_INFO("[gpu] Vulkan {} through the {} loader, game requirements: {} (result {})",
+              operation, loader, detail, static_cast<int>(result));
+}
+
+PFN_vkGetInstanceProcAddr SystemCreationProcAddr() {
+  static PFN_vkGetInstanceProcAddr proc = nullptr;
+  if (!proc && volkInitialize() == VK_SUCCESS) {
+    // Volk opens and retains the system module. Capture its entry point before
+    // volkInitializeCustom replaces the global dispatch with the composed loader.
+    proc = vkGetInstanceProcAddr;
+  }
+  return proc;
+}
 
 VKAPI_ATTR VkBool32 VKAPI_CALL OnPipelineDebugMessage(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
@@ -96,12 +115,29 @@ class VulkanInterfaceWithPipelineDebug final : public plume::VulkanInterface {
 
 }  // namespace
 
+void SetCreationCallbacks(CreationCallbacks callbacks) {
+  creation_callbacks = callbacks;
+}
+
 std::unique_ptr<plume::RenderInterface> CreateInterface() {
   plume::VulkanInterfaceHooks hooks;
 #if defined(LARECOMP_PLUME_STREAMLINE)
   // Streamline supplies the Vulkan entry points when it owns device creation.
   hooks.getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlss::VulkanInstanceProcAddr());
 #endif
+  const char* loader = hooks.getInstanceProcAddr ? "Streamline" : "system";
+  if (creation_callbacks && !hooks.getInstanceProcAddr) {
+    hooks.getInstanceProcAddr = SystemCreationProcAddr();
+  }
+  hooks.getInstanceProcAddr = CreationLoader::Begin(hooks.getInstanceProcAddr, creation_callbacks,
+                                                   loader, &ReportCreation);
+  if (!creation_callbacks) {
+    REXLOG_INFO("[gpu] Vulkan creation through the {} loader, game requirements: none", loader);
+  } else if (!hooks.getInstanceProcAddr) {
+    REXLOG_ERROR("[gpu] Vulkan creation through the {} loader failed before game requirements: "
+                 "vkGetInstanceProcAddr is unavailable", loader);
+    return nullptr;
+  }
   auto interface = std::make_unique<VulkanInterfaceWithPipelineDebug>(hooks);
   if (!interface->isValid()) {
     return nullptr;
