@@ -921,6 +921,47 @@ void TestProduction() {
   const cw::PartEntry* debug_interior = FindEntry(w, 44, 0, 1);
   Check(debug_interior && !debug_interior->in_use, "the debug walk lists the interior's entry but it is not in use while the loop is cut to 44 (the 73 percent car's missing geometries)");
 
+  // a part variant from 10 up: part 6 at variant 10 is the variant 1 of the slot 17, drawn with part 6's matrices; variant 19 is the variant 1 of the slot 18
+  for (const auto& [worn, lender] : {std::pair<uint32_t, uint32_t>{10, 17}, {19, 18}}) {
+    FakeMemory mb;
+    Car carb = MakeCar(mb, 1, 1);  // body and parts at lod 1, where the entry is
+    FixDeclarations(mb, carb);
+    GeometrySpec bumper;
+    bumper.vertices = 4;
+    const uint32_t bumper_entry = MakeEntry(mb, MakeDrawable(mb, {{MakeGeometry(mb, bumper, &carb)}}, {0}));
+    SetEntry(mb, carb.set, lender, 1, 1, bumper_entry);
+    const uint32_t bumper_item = mb.Alloc(64);
+    const uint32_t bumper_matrices = mb.Alloc(64 * 4);
+    mb.P32(bumper_item + 20, bumper_matrices);
+    mb.P32(carb.vehicle + 6960 + 4 * 6, bumper_item);
+    mb.P8(carb.custom + 2144 + 6, worn);
+    cw::Options o = MakeOptions();
+    o.production = true;
+    o.validate = false;
+    o.min_lod = 1;
+    cw::CarWalk wb;
+    cw::WalkVehicle(mb, carb.vehicle, o, &wb);
+    const cw::PartEntry* borrowed = FindEntry(wb, 6, worn, 1);
+    Check(borrowed && borrowed->in_use && borrowed->valid && borrowed->geometries == 1 && borrowed->matrices == bumper_matrices, "production: the borrowed variant is walked as part 6's");
+    cw::Options all = MakeOptions();
+    cw::WalkVehicle(mb, carb.vehicle, all, &wb);
+    borrowed = FindEntry(wb, 6, worn, 1);
+    Check(borrowed && borrowed->in_use && borrowed->matrices == bumper_matrices, "debug: the borrowed variant is listed under part 6, in use");
+  }
+  {
+    // a part with no lender slots: variant 10 and up is nothing
+    FakeMemory mn;
+    Car carn = MakeCar(mn, 1, 0, 12);
+    FixDeclarations(mn, carn);
+    cw::Options o = MakeOptions();
+    o.production = true;
+    o.validate = false;
+    o.min_lod = 1;
+    cw::CarWalk wn;
+    cw::WalkVehicle(mn, carn.vehicle, o, &wn);
+    Check(wn.ok && wn.parts.size() == 1, "the hood has no lender: variant 12 walks only the body");
+  }
+
   // THE CHAIN: walk -> picks -> the matrices of the bones -> the poses -> the mesh. The hood's rigid geometry is in model 0 of its lod-1 drawable (bone 4).
   FakeMemory mc;
   Car carc = MakeCar(mc, 1, 0);

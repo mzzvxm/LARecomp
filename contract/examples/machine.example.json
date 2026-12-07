@@ -41,7 +41,7 @@
   },
   "cpu": { "threads": 16, "level": "x86-64-v3" },
   "build": { "rt_gi_update_built": true },
-  "install": { "portuguese_text": false, "fidelityfx_files": true, "streamline_files": true, "city_pack": "current", "city_hit": "current", "shader_pack": "current" },
+  "install": { "portuguese_text": false, "fidelityfx_files": true, "dlss_files": true, "streamline_files": true, "city_pack": "current", "city_hit": "current", "shader_pack": "current" },
   "paths": {
     "game_folder": "C:\\Games\\Midnight Club Los Angeles\\LARecomp", "config_file": "C:\\Games\\Midnight Club Los Angeles\\LARecomp\\larecomp.toml",
     "user_root": "C:\\Users\\player\\Documents\\LARecomp", "saves_root": "C:\\Users\\player\\Documents\\LARecomp\\content", "cache_root": "C:\\Users\\player\\Documents\\LARecomp\\cache",

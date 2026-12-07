@@ -110,6 +110,8 @@ bool CaptureTakeActive();
 
 // Scene seconds for this update of a take, or -1. The optional frame index is relative to the start of the take. Game thread.
 double CapturePinnedSceneTime(uint64_t* frame = nullptr);
+double CaptureStepPinnedScene(bool paused, bool interrupted);
+void CaptureStartScenePause(unsigned updates);
 // A running scene was stopped, replaced, or could not apply its pinned update. Game thread.
 void CaptureSceneInterrupted();
 

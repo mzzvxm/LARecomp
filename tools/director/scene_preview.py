@@ -388,10 +388,12 @@ class Gather:
         while len(got) < len(times) and time.time() < deadline:
             ev = ch.wait_event("shot.done", timeout=min(5.0, max(0.1, deadline - time.time())))
             if ev is not None and ev.get("ok", True):
-                got[round(float(ev.get("t", -1)), 3)] = ev
+                index = ev.get("index")
+                if type(index) is int and 1 <= index <= len(times):
+                    got[index] = ev
         shots = []
         for i, it in enumerate(times, 1):
-            ev = got.get(round(it["t"], 3))
+            ev = got.get(i)
             base = {"n": i, "t": it["t"], "kind": it["kind"], "line": it["line"], "text": it["text"], "camera": {}, "subject": {"id": ""}, "cars": [], "streaming_ready": None,
                     "ground_clearance_m": None, "scrubbable": False}
             if ev is None:

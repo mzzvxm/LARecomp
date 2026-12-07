@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- screen-space ambient occlusion. See ao.h.
 
 #include "ao.h"
+#include <rex/xenos/texture.h>
 #include "gfx_preset_apply.h"
 
 #include "cpu_timing.h"
@@ -21,10 +22,13 @@
 #include <rex/logging/log_category.h>
 
 #include "ao_fast.h"
+#include "aniso_rules.h"
 #include "ao_halo.h"
 #include "ao_paint.h"
 #include "ao_rate_rules.h"
 #include "car_frame.h"
+#include "capture_readback.h"
+#include "mc_engine/cinematic/capture_mode.h"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
@@ -174,9 +178,7 @@ constexpr uint32_t kVehicleView = 12;
 
 // Contact shadows. The game's shadow mask: the page of the resolve that makes it (the 1280x720
 // k_8_8_8_8 collector output, resolved at the main view's phase 0x4000), a texture key's base page.
-constexpr uint32_t kMaskPage = 0x06ACD000u >> 12;
-constexpr uint8_t kTextureFormat8888 = 6;  // xenos::TextureFormat::k_8_8_8_8
-constexpr uint32_t kMaskMinWidth = 640;
+constexpr uint8_t kTextureFormat8888 = vis::kMaskFormat;  // xenos::TextureFormat::k_8_8_8_8
 // The game's car sun image (contact_trace.h "a car's own sun visibility"): the page the day's 256x256 k_8_8_8_8 top-down image is resolved into
 // (the same page holds a 512x512 k_8 shadow at night, which the format tells apart), a square image of 128 to 1024 texels.
 constexpr uint32_t kCarSunPage = 0x0329E000u >> 12;
@@ -700,6 +702,7 @@ void AmbientOcclusion::Shutdown() {
   probe_buffer_.reset();
   probe_busy_ = false;
   raw_ = HostImage{};
+  for (HostImage& image : capture_terms_) image = HostImage{};
   denoised_ = HostImage{};
   contact_raw_ = HostImage{};
   contact_dn_ = HostImage{};
@@ -1127,6 +1130,25 @@ plume::RenderPipeline* AmbientOcclusion::Pipeline(uint32_t variant) {
 }
 
 void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
+  constexpr uint32_t terms = (vis::Bit(vis::kDepth) << 1) - vis::Bit(vis::kShadowMask);
+  capture_copy_mask_ = vis::CurrentFrameStamp(terms).mask;
+  capture_terms_valid_ = 0;
+  capture_terms_read_ = 0;
+  capture_contact_stage_ = vis::Stage::kUnspecified;
+  capture_mask_sampling_ = capture_contact_sampling_ = vis::Sampling::kUnspecified;
+  capture_mask_channel_ = 0;
+  capture_mask_current_ = false;
+  capture_depth_grid_ = vis::DepthGrid::kUnspecified;
+  capture_depth_phase_ = 0;
+  capture_depth_render_width_ = capture_depth_render_height_ = 0;
+  capture_mask_read_ = false;
+  if (passes_) {
+    const uint32_t requested = mc::cinematic::CaptureVisualMask();
+    for (uint32_t i = 0; i < capture_terms_.size(); ++i) {
+      HostImage& image = capture_terms_[i];
+      if (image.texture && !(requested & (vis::Bit(vis::kShadowMask) << i))) passes_->ReleaseImage(image);
+    }
+  }
   body_shadow_.BeginFrame(rt_ao_ && rt_ao_->available());
   shadow_fit_wanted_ = cascade_fit::depth_wanted.load(std::memory_order_acquire);
   if (gbuffer::PauseFxCameraChanged(previous_pause_, pause_fx_, pause_fx)) {
@@ -1450,6 +1472,18 @@ void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Ban
     }
   }
   ++vs_view_inverse_draws_;
+  vs_view_samples_ = draw.match.samples;
+  if (draw.match.depth && draw.writes_depth &&
+      trigger_cameras_.NeedsObservation(frame_, draw.match.samples, vs_view_inverse_)) {
+    float bank[64] = {};
+    for (uint32_t reg : {0u, 8u}) {
+      for (uint32_t i = reg * 4; i < reg * 4 + 16; ++i) {
+        bank[i] = BankFloat(vs, i / 4, i % 4);
+      }
+    }
+    std::copy_n(vs_view_inverse_, 16, bank + 48);
+    trigger_cameras_.Observe(frame_, draw.match.samples, bank);
+  }
   if (light_draws_ == 0) {
     first_light_ = light;
   }
@@ -1520,7 +1554,6 @@ void AmbientOcclusion::OnAnchor(const ConstantBanks::Banks& banks, bool requeste
   anchor_seen_ = true;
   have_camera_ = false;
   vehicle_motion_.valid = 0;  // read again below, once this frame gives a camera
-  lens_step_valid_ = false;
   vs_compare_valid_ = false;
   // The play view's camera and the pause/map world's (4x samples) are kept apart: the lens differs
   // (a field of view of 25 to 54 degrees), and the anchor draw runs in the 4x frames too with a
@@ -1561,8 +1594,7 @@ void AmbientOcclusion::OnAnchor(const ConstantBanks::Banks& banks, bool requeste
     }
     return;
   }
-  // The lens the previous frame's camera gave the trigger, against this frame's own (the trigger
-  // works with the previous frame's lens, which is this frame's outside cuts).
+  // Compare consecutive anchors for the temporal history and the census.
   lens_delta_valid_ = have_previous_ && previous_frame_ + 1 == frame_ && previous_pause_ == pause;
   if (lens_delta_valid_) {
     const auto rel = [](double a, double b) {
@@ -1581,10 +1613,6 @@ void AmbientOcclusion::OnAnchor(const ConstantBanks::Banks& banks, bool requeste
     }
     lens_delta_[4] = std::sqrt(dx);
     lens_delta_[5] = dot;
-    // The next frame's trigger uses this camera's lens: how fast the lens was moving is the best
-    // guess of how far it is from that frame's own (a pause/map view only: see OnResolve).
-    lens_step_ = std::max({lens_delta_[0], lens_delta_[1], lens_delta_[2], lens_delta_[3]});
-    lens_step_valid_ = std::isfinite(lens_step_);
   }
   // The camera's motion from the frame before to this one, for the occlusion's history in the next
   // frame (FrameMotion): that frame is guessed to move the same way. A cut starts the history
@@ -1824,14 +1852,15 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
   // The trigger. The depth chain also runs, with the occlusion off, at the census's frames: its
   // statistic shows whether the depth convention holds (1 near, 0 far).
   trigger_pause_ = pause;
-  // The world the trigger is in: the previous frame's camera of this kind of view is all there is (the anchor
-  // comes after), and without one (the first frame of a spell) the frame has no effects anyway.
+  const auto* camera = trigger_cameras_.Find(frame_, temporal::MainDepthSamples(summary.source_key));
+  trigger_camera_valid_ = camera != nullptr;
+  if (camera) {
+    trigger_camera_ = *camera;
+  }
   trigger_world_ =
-      pause ? menu_world::Classify(true,
-                                   menu_world::LensOf(have_previous_ && previous_pause_ ? &previous_ : nullptr),
+      pause ? menu_world::Classify(true, menu_world::LensOf(camera),
                                    menu_world::GarageLighting())
             : menu_world::World::kPlay;
-  trigger_camera_valid_ = false;
   outcome_ = Outcome::kIdle;
   Plan plan;
   plan.mode = mode_;
@@ -1895,50 +1924,21 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
     plan.phase = 0;
   }
   // (The size of the passes is decided once the picture's size is known, below: ao_size.h.)
-  // The lens is the previous frame's (the camera exists at the anchor, after this), of the same
-  // kind of view: none, no occlusion this frame (a cut's first frame, the first frame after
-  // turning it on, the first frame of a pause spell: the play view's lens is not the pause
-  // camera's).
-  if (!have_previous_ || previous_frame_ + 1 != frame_ || previous_pause_ != pause) {
+  if (!trigger_camera_valid_) {
     ++skipped_no_lens_;
     outcome_ = Outcome::kNoCamera;
     if (pause) {
       ++pause_skipped_no_lens_;
       if (!no_lens_pause_logged_) {
         no_lens_pause_logged_ = true;
-        REXLOG_INFO("[gpu] ao: no occlusion in a pause/map frame that has no previous pause/map "
-                    "frame's camera (the first frame of a pause spell, a frame after one whose "
-                    "anchor draw gave no camera); counted, logged once");
+        REXLOG_INFO("[gpu] ao: no occlusion in a pause/map frame whose main draws gave no camera; counted, logged once");
       }
     } else if (!no_lens_logged_) {
       no_lens_logged_ = true;
-      REXLOG_INFO("[gpu] ao: no occlusion in a frame that has no previous frame's camera (the "
-                  "first frame, a cut, a frame whose anchor draw gave no camera); counted, "
-                  "logged once");
+      REXLOG_INFO("[gpu] ao: no occlusion in a play frame whose main draws gave no camera; counted, logged once");
     }
     return false;
   }
-  // A pause/map view whose lens was changing fast between the last two frames (the pause camera's
-  // swing when the menu opens, the map's zoom), or whose rate of change is not known yet (the
-  // second frame of a spell, the second after the setting was turned on): this frame's lens may be
-  // as far from the previous one's, and a wrong lens is worse than none for a frame, so no
-  // occlusion until it is known to be steady. The play view keeps its rule: its lens moves by
-  // about 1e-4 a frame.
-  trigger_lens_step_ = lens_step_valid_ ? lens_step_ : 0.0;
-  if (pause && (!lens_step_valid_ || lens_step_ > temporal::kCutFov)) {
-    ++pause_skipped_lens_;
-    outcome_ = lens_step_valid_ ? Outcome::kLensChanging : Outcome::kLensUnknown;
-    if (!lens_step_logged_) {
-      lens_step_logged_ = true;
-      REXLOG_INFO("[gpu] ao: no occlusion in a pause/map frame whose lens is not known to be "
-                  "steady (the second frame of a spell, or a change of more than {:.0f}% between "
-                  "the last two frames: the pause camera's swing, the map); counted, logged once",
-                  100.0 * temporal::kCutFov);
-    }
-    return false;
-  }
-  trigger_camera_ = previous_;
-  trigger_camera_valid_ = true;
   // The whole picture, not the tile this resolve copies (the game resolves it in two: the rows
   // 0-512 and 512-720), at the source's own host scale (the render scale, an upscaler's render
   // size): the target is complete now, so the occlusion covers all of it and the lens's field of
@@ -2269,10 +2269,10 @@ void AmbientOcclusion::FillPush(Push* push, const ResolveCache::Summary& summary
   push->slots2[2] = plan.view | (slices << 8) | (steps << 12) | ((low ? 1u : 0u) << 16) |
                     (denoise_radius << 17);
 
-  // The lens: the previous frame's projection (row vectors, view space to clip, the camera looking
+  // The lens: the trigger's projection (row vectors, view space to clip, the camera looking
   // down -z): tan of the half field of view from its x and y scales, the depth rows for the
   // linearisation (t = (P32 - ndc P33) / (P22 - ndc P23), ndc = 1 - stored depth).
-  const temporal::Mat4& p = previous_.projection;
+  const temporal::Mat4& p = trigger_camera_.projection;
   const float radius = look_.radius * (plan.SharedGi() ? plan.gi.radius : 1.0f);
   const float fade_end = float(std::clamp(larecomp::settings::mcla_gpu_ao_fade_end.Get(), 20.0, 1000.0));
   push->lens[0] = float(1.0 / std::max(std::fabs(p.m[0][0]), 1e-9));
@@ -2303,7 +2303,7 @@ void AmbientOcclusion::FillPush(Push* push, const ResolveCache::Summary& summary
     double view[3] = {};
     for (int j = 0; j < 3; ++j) {
       for (int i = 0; i < 3; ++i) {
-        view[j] += double(std::isfinite(dir[i]) ? dir[i] : 0.0f) * previous_.view.m[i][j];
+        view[j] += double(std::isfinite(dir[i]) ? dir[i] : 0.0f) * trigger_camera_.view.m[i][j];
       }
     }
     view[2] = -view[2];
@@ -2342,12 +2342,24 @@ const char* AmbientOcclusion::PoseName(Pose pose) {
   return "?";
 }
 
-bool AmbientOcclusion::FrameMotion(temporal::Mat4* motion, Pose* source, bool* cut) const {
+bool AmbientOcclusion::FrameMotion(temporal::Mat4* motion, Pose* source, bool* cut, uint32_t samples) const {
   *cut = false;
+  const bool pause = samples ? samples == temporal::kPauseSamples : trigger_pause_;
+  const auto* draw = samples ? trigger_cameras_.Find(frame_, samples) :
+                    (trigger_camera_valid_ ? &trigger_camera_ : nullptr);
+  if (draw) {
+    if (!have_previous_ || previous_frame_ + 1 != frame_ || previous_pause_ != pause) {
+      return false;
+    }
+    *motion = temporal::Mul(draw->view_inverse, previous_.view);
+    *source = Pose::kVertexBank;
+    *cut = temporal::TestCut(*draw, previous_, have_last_step_ ? last_step_ : nullptr).fires;
+    return temporal::Finite(*motion);
+  }
   // The frame's own camera, from the vertex constants of the draws before the trigger, once it is
   // known that they hold it (OnAnchor): the motion is exact then, as in any renderer with a
   // camera of its own. v_history = v_world * V_history, v_world = v_now * W_now.
-  if (vs_pose_trusted_ && vs_view_inverse_draws_ != 0) {
+  if (vs_pose_trusted_ && vs_view_inverse_draws_ != 0 && (!samples || vs_view_samples_ == samples)) {
     temporal::Mat4 world;
     for (int r = 0; r < 4; ++r) {
       for (int c = 0; c < 4; ++c) {
@@ -2383,10 +2395,11 @@ bool AmbientOcclusion::FrameMotion(temporal::Mat4* motion, Pose* source, bool* c
   return true;
 }
 
-bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out) const {
+bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out, uint32_t samples) const {
   *out = FrameCameraOut{};
+  if (!temporal::IsMainSamples(samples)) return false;
   ao_gbuffer::Rows rows;
-  const ao_gbuffer::Camera camera = FrameCameraRows(&rows);
+  const ao_gbuffer::Camera camera = FrameCameraRows(&rows, samples);
   if (camera == ao_gbuffer::Camera::kVertexBank || camera == ao_gbuffer::Camera::kPrevious) {
     out->have_rows = true;
     for (int i = 0; i < 3; ++i) {
@@ -2395,11 +2408,11 @@ bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out) const {
       out->forward[i] = rows.z[i];
     }
   }
-  if (have_previous_ && previous_pause_ == trigger_pause_) {
+  if (have_previous_ && previous_pause_ == (samples == temporal::kPauseSamples)) {
     temporal::Mat4 motion;
     Pose pose = Pose::kStill;
     bool cut = false;
-    if (FrameMotion(&motion, &pose, &cut) && !cut) {
+    if (FrameMotion(&motion, &pose, &cut, samples) && !cut) {
       // The same three rows ChooseHistory's caller hands the accumulation pass (FillPush): in this renderer's view space the game's motion is S G S, S = diag(1, 1, -1, 1), and the shader's row r is
       // column r of it.
       for (int r = 0; r < 3; ++r) {
@@ -2631,11 +2644,18 @@ void AmbientOcclusion::LogVehicleSummary() {
 // the G-buffer's normals (ao_gbuffer.h, hlsl/ao_normal_ps.hlsl)
 // ---------------------------------------------------------------------------
 
-ao_gbuffer::Camera AmbientOcclusion::FrameCameraRows(ao_gbuffer::Rows* rows) const {
+ao_gbuffer::Camera AmbientOcclusion::FrameCameraRows(ao_gbuffer::Rows* rows, uint32_t samples) const {
+  const auto* draw = samples ? trigger_cameras_.Find(frame_, samples) :
+                    (trigger_camera_valid_ ? &trigger_camera_ : nullptr);
+  if (draw) {
+    return ao_gbuffer::RowsFromViewInverse(draw->view_inverse.m, rows)
+               ? ao_gbuffer::Camera::kVertexBank : ao_gbuffer::Camera::kNone;
+  }
   ao_gbuffer::CameraFacts facts;
-  facts.have_previous = have_previous_ && previous_pause_ == trigger_pause_;
+  const bool pause = samples ? samples == temporal::kPauseSamples : trigger_pause_;
+  facts.have_previous = have_previous_ && previous_pause_ == pause;
   temporal::Mat4 bank;
-  if (vs_view_inverse_draws_ != 0) {
+  if (vs_view_inverse_draws_ != 0 && (!samples || vs_view_samples_ == samples)) {
     for (int r = 0; r < 4; ++r) {
       for (int c = 0; c < 4; ++c) {
         bank.m[r][c] = double(vs_view_inverse_[r * 4 + c]);
@@ -3068,6 +3088,12 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     }
   }
   base.slots[3] = 0u;
+  capture_depth_tag_mask_ = vis::DepthTagMask(depth_base.slots[3] != 0, cabin_shadow::kCabinDepthBit);
+  capture_depth_grid_ = vis::DepthGridFor(plan.SplitContact() || !plan.low, plan.rotating);
+  capture_depth_phase_ = plan.phase;
+  capture_depth_render_width_ = plan.render[0];
+  capture_depth_render_height_ = plan.render[1];
+  CaptureTermNow(list, vis::kDepth, VisualSource::Image(plan.SplitContact() ? &DepthFull() : &Depth(0)));
   if (normals_.on) {
     if (extract) {
       screen_->RecordNormals(list, chain, depth_base, NormalRecipeFor(normals_));
@@ -3094,11 +3120,12 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   // against this frame's top level structure (built before these passes: scene.cpp OnResolve calls CarRtScene::OnResolve first), into an image the
   // visibility pass (the plain one and the bounce light's) and the contact march read. Nothing recorded: they are as they were.
   CarRtAo::Result rt;
+  const HostImage* rt_contact_image = nullptr;
   RtDenoise::VisibilityFrame visibility_motion;
   const bool denoise_visibility = RtDenoise::V2Enabled();
   if (denoise_visibility && ((rt_ao_ && rt_ao_->wanted()) || (city_shadow_ && city_shadow_->wanted() && contact))) {
     FrameCameraOut camera;
-    FrameCameraNow(&camera);
+    FrameCameraNow(&camera, temporal::MainDepthSamples(summary.source_key));
     visibility_motion.motion_valid = camera.have_motion;
     std::copy_n(camera.motion, 12, visibility_motion.motion.begin());
   }
@@ -3132,6 +3159,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     rt = rt_ao_->Record(list, in);
     if (rt.recorded && rt.contact) {
       rt_contact_slot_ = rt.slot;
+      rt_contact_image = rt.image;
     }
   };
   record_car(plan.rtao.on);
@@ -3155,6 +3183,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     const CityRtShadow::Result city = city_shadow_->Record(list, city_in);
     if (city.recorded) {
       rt_contact_slot_ = city.slot;
+      rt_contact_image = city.image;
     }
     if (city.receiver_range > kContactFadeEnd) {
       // CHECK: Read both ranges in the shadow coverage ledger during sector transitions.
@@ -3210,7 +3239,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     RtAo::FilterInputs rtao_filter_in;
     rtao_filter_in.ours = !rtao_->raw_frame() && !shared;
     if (rtao_filter_in.ours) {
-      FrameCameraNow(&rtao_filter_in.camera);
+      FrameCameraNow(&rtao_filter_in.camera, temporal::MainDepthSamples(summary.source_key));
       HistoryUse motion;
       motion.on = FrameMotion(&motion.motion, &motion.pose, &rtao_filter_in.cut) && !rtao_filter_in.cut;
       if (motion.on) {
@@ -3578,9 +3607,12 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       denoise_pipeline = plan.cheap ? nullptr : Pipeline(kVDenoise);
       if (main_pipeline && temporal_pipeline && (plan.cheap || denoise_pipeline) && EnsureImages(plan)) {
         const uint32_t city_sun = rt_contact_slot_;
+        const HostImage* city_image = rt_contact_image;
         record_car(false);
-        if (city_sun != kNoSlot)
+        if (city_sun != kNoSlot) {
           rt_contact_slot_ = city_sun;
+          rt_contact_image = city_image;
+        }
         record_visibility();
       }
     }
@@ -3606,7 +3638,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (plan.body_shadow && rt.recorded && rt.contact && rt.slot != kNoSlot && rtao_scene_ &&
       !plan.contact.indoor && plan.view == 0u && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
     float inverse[16];
-    if (TriggerViewInverse(inverse, nullptr)) {
+    if (TriggerViewInverse(temporal::MainDepthSamples(summary.source_key), inverse)) {
       temporal::Mat4 camera;
       for (int r = 0; r < 4; ++r) {
         for (int c = 0; c < 4; ++c) camera.m[r][c] = inverse[r * 4 + c];
@@ -3635,16 +3667,23 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (contact) {
     // The game's sun shadow mask is found first: with mcla_gpu_contact_shadows_fast the march leaves out the pixels
     // under it that the apply cannot use (RecordContact). The apply gets the very same slot.
-    const uint32_t contact_mask = plan.contact.indoor ? kNoSlot : FindMaskSlot();
-    contact_slot = RecordContact(list, plan, base, contact_mask, body_shadow_slot);
-    if (contact_slot != kNoSlot) {
+    const uint32_t contact_mask = plan.contact.indoor ? kNoSlot : FindMaskSlot(list);
+    if (rt_contact_slot_ != kNoSlot) CaptureTermNow(list, vis::kShadowRtSun, VisualSource::Image(rt_contact_image));
+    if (body_shadow_slot != kNoSlot) CaptureTermNow(list, vis::kShadowCar, VisualSource::Image(body_shadow_.Image()));
+    const auto contact_source = RecordContact(list, plan, base, contact_mask, body_shadow_slot);
+    if (contact_source.image && contact_source.image->slot != kNoSlot) {
+      contact_slot = contact_source.image->slot;
       mask_slot = contact_mask;
+      if (CaptureTermNow(list, vis::kShadowContact, VisualSource::Image(contact_source.image))) {
+        capture_contact_stage_ = contact_source.stage;
+        capture_contact_sampling_ = contact_source.sampling;
+      }
     }
   }
   if (mask_slot == kNoSlot && plan.gi.apply && !menu_world::GarageFxRuns(trigger_world_, pause_fx_)) {
-    mask_slot = FindMaskSlot();  // the bounce light's albedo estimate takes the sun's shadow into account
+    mask_slot = FindMaskSlot(list);  // the bounce light's albedo estimate takes the sun's shadow into account
   }
-  if (mask_slot == kNoSlot && body_shadow_slot != kNoSlot) mask_slot = FindMaskSlot();
+  if (mask_slot == kNoSlot && body_shadow_slot != kNoSlot) mask_slot = FindMaskSlot(list);
   const bool contact_applied = contact_slot != kNoSlot;
   // The game's car sun image, for the apply's vehicle pixels (contact_trace.h "a car's own sun visibility"): the image's slot and the lookup that takes a
   // view-space point to its place in it. A frame without the image (night, rain, 6 h, 18 h), without a pose or with the setting at 0 leaves
@@ -3777,6 +3816,9 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
       // The weight is shown at full white for 1 (the other pictures at 0.3 of their value).
       push.shape[0] = plan.gi.view_gain * (v == 9 ? 1.0f / kGiViewScale : 1.0f);
     }
+    if (!contact && body_shadow_slot != kNoSlot && plan.gi.view == 0u && plan.gi.apply_view == 0u) {
+      CaptureTermNow(list, vis::kShadowCar, VisualSource::Image(body_shadow_.Image()));
+    }
     applied = RecordApply(list, summary, plan, push);
     body_shadow_.Applied(applied && body_shadow_slot != kNoSlot && plan.gi.view == 0u && plan.gi.apply_view == 0u);
     applied_this_frame_ = applied;
@@ -3849,7 +3891,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                   "top-down image every car shader reads; the lookup from {} pose; mcla_gpu_contact_shadows_car_sun 1, view 6 shows it): a car in a "
                   "building's shade gets no sun contact shadow; a frame without the image takes 1 (reported once)",
                   car_sun_key_.width, car_sun_key_.height, car_sun_key_.base_page << 12,
-                  vs_pose_trusted_ && vs_view_inverse_draws_ != 0 ? "the frame's own" : "the last frame's");
+                  "the frame's own");
     }
     if (contact_runs_ == 0) {
       REXLOG_INFO("[gpu] contact shadows: the first frame: {} at {}x{} (images {}x{}), {} steps over "
@@ -3861,7 +3903,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
                   100.0f * plan.contact.end_fade_start, plan.contact.strength,
                   contact_mask_ ? "found" : "not found",
                   plan.occlusion ? "with the occlusion" : "without the occlusion");
-      const contact_trace::Vec3 up = contact_trace::UpInView(previous_.view.m);
+      const contact_trace::Vec3 up = contact_trace::UpInView(trigger_camera_.view.m);
       REXLOG_INFO("[gpu] contact shadows: the ground under a car {} (strength {:.2f}, "
                   "mcla_gpu_contact_shadows_vehicles; the world's up in view space {:+.2f} {:+.2f} {:+.2f}, "
                   "the cars' pixels from the depth pass's vehicle bit; it stands aside for the player's car and "
@@ -3954,10 +3996,10 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     ++runs_;
     if (trigger_pause_) {
       if (pause_runs_ == 0) {
-        const temporal::Camera& c = previous_;
+        const temporal::Camera& c = trigger_camera_;
         REXLOG_INFO("[gpu] ao: the first occlusion pass in a pause/map view: {} at {}x{} "
                     "(visibility {}x{}), {} host samples of the depth (guest sample 0 = host "
-                    "sample {}), the lens of the previous pause/map frame's anchor draw: vertical "
+                    "sample {}), the lens from the current main draws: vertical "
                     "field of view {:.3f} deg, aspect {:.4f}, near {:.4f}, far {:.1f}",
                     ModeName(plan.mode), plan.render[0], plan.render[1], plan.ao[0], plan.ao[1],
                     depth_target.host_samples, summary.host_sample,
@@ -3988,7 +4030,7 @@ void AmbientOcclusion::PublishScreen(plume::RenderCommandList* list, const Resol
   adopted.sample0 = summary.host_sample;
   adopted.pause_view = trigger_pause_;
   adopted.owner_generation = generation_;
-  // The lens is the previous frame's anchor camera, the one this trigger's passes were made with (FillPush).
+  // Publish the same camera the passes used (FillPush).
   screen::ScreenCamera& camera = adopted.camera;
   camera.tan_half_fov[0] = base.lens[0];
   camera.tan_half_fov[1] = base.lens[1];
@@ -4211,15 +4253,94 @@ void AmbientOcclusion::NoteMaskResolve(const ResolveRecord& record) {
     dwords[i] = LoadBe32(record.dest_header + guest::kTextureFetchOffset + 4 * i);
   }
   const TextureFetch dest = ReadTextureFetch(dwords);
-  if (!dest.is_texture || dest.key.base_page != kMaskPage ||
-      dest.key.format != kTextureFormat8888 || dest.key.width < kMaskMinWidth) {
+  if (!vis::IsNativeShadowMask(dest.is_texture, dest.key.base_page, dest.key.format, dest.key.width)) {
     return;
   }
   mask_key_ = dest.key;
   mask_frame_ = frame_;
 }
 
-uint32_t AmbientOcclusion::FindMaskSlot() {
+bool AmbientOcclusion::CaptureTermNow(plume::RenderCommandList* list, vis::Buffer buffer, const VisualSource& source) {
+  if (!(capture_copy_mask_ & vis::Bit(buffer)) || !passes_) return false;
+  capture_terms_read_ |= vis::Bit(buffer);
+  if (buffer == vis::kShadowMask && (capture_terms_valid_ & vis::Bit(buffer))) return true;
+  const auto i = uint32_t(buffer) - uint32_t(vis::kShadowMask);
+  if (i >= capture_terms_.size() || !SnapshotVisualSource(list, *passes_, source, capture_terms_[i])) return false;
+  capture_terms_valid_ |= vis::Bit(buffer);
+  if (buffer == vis::kShadowMask) {
+    capture_mask_channel_ = source.channel_offset;
+    capture_mask_current_ = vis::SameFrame(mask_frame_, frame_);
+  }
+  return true;
+}
+
+bool AmbientOcclusion::CaptureMaskPending() const {
+  return vis::CapturePending(capture_copy_mask_, capture_terms_valid_, vis::kShadowMask);
+}
+
+void AmbientOcclusion::CaptureGameMask(plume::RenderCommandList* list, const uint32_t dwords[6], uint32_t bound_slot) {
+  if (!CaptureMaskPending()) return;
+  capture_mask_read_ = true;
+  if (!resolve_ || !device_ || !heap_) return;
+  const TextureFetch fetch = ReadTextureFetch(dwords);
+  auto* product = resolve_->Find(fetch.key, fetch.image_base_page);
+  const auto host = format::TextureHost(fetch.key.format);
+  if (!product || !vis::MaskProductReadable(bool(product->texture), product->depth_source, fetch.gamma,
+      host.status == format::Status::kOk && product->format == plume::RenderFormat::R8G8B8A8_UNORM)) return;
+  const uint16_t swizzle = GuestToHostSwizzle(fetch.swizzle, host.host_swizzle);
+  const uint32_t channel = swizzle & 7u;
+  if (!vis::MaskChannelValid(channel)) return;
+  xe::TextureFetch raw;
+  std::memcpy(&raw, dwords, sizeof(raw));
+  const bool mag = raw.mag_filter == xe::TextureFilter::kLinear;
+  const bool min = raw.min_filter == xe::TextureFilter::kLinear;
+  const bool mip = raw.mip_filter == xe::TextureFilter::kLinear;
+  const bool eligible = aniso::Eligible(fetch.mip_min, fetch.mip_max,
+                                        raw.mip_filter == xe::TextureFilter::kBaseMap, mag, min, mip);
+  const uint32_t game_aniso = uint32_t(std::min(raw.aniso_filter, xe::AnisoFilter::kMax161));
+  const auto aniso_level = aniso::Effective(aniso::ParseText(larecomp::settings::mcla_gpu_anisotropy.Get()),
+                                            eligible, game_aniso);
+  const auto sampling = vis::MaskSampling(aniso_level, mag, min);
+  const auto capture = [&](plume::RenderTexture* texture, plume::RenderFormat format,
+                           plume::RenderTextureLayout layout, uint32_t width, uint32_t height) {
+    if (CaptureTermNow(list, vis::kShadowMask, {texture, format, layout, width, height, channel})) {
+      capture_mask_sampling_ = sampling;
+      capture_mask_current_ = vis::MaskProvenance(capture_mask_current_, fetch.key == mask_key_);
+    }
+  };
+  const uint32_t product_slot = product->views.Slot(*device_, *heap_, *product->texture, product->format,
+                                                    fetch.key.levels(), swizzle, "visual mask product view");
+  if (vis::MaskSlotMatches(product_slot, bound_slot)) {
+    capture(product->texture.get(), product->format, product->layout,
+            product->scale.Edge(fetch.key.width), product->scale.Edge(fetch.key.height));
+    return;
+  }
+  for (const auto& reduced : product->reduced) {
+    if (!reduced || !vis::MaskReducedFresh(bool(reduced->image.texture), reduced->made_from, product->writes)) continue;
+    const uint32_t slot = reduced->views.Slot(*device_, *heap_, *reduced->image.texture, reduced->image.format,
+                                              fetch.key.levels(), swizzle, "visual mask reduced view");
+    if (vis::MaskSlotMatches(slot, bound_slot)) {
+      capture(reduced->image.texture.get(), reduced->image.format, reduced->image.layout,
+              reduced->image.width, reduced->image.height);
+      return;
+    }
+  }
+}
+
+vis::Absence AmbientOcclusion::CaptureTermAbsence(vis::Buffer buffer) const {
+  const bool read = (capture_terms_read_ & vis::Bit(buffer)) != 0;
+  switch (buffer) {
+  case vis::kShadowMask: return vis::MaskAbsence(read || capture_mask_read_);
+  case vis::kShadowCar: return vis::TermAbsence(body_shadow_.active(), read);
+  case vis::kShadowRtSun:
+    return vis::TermAbsence((city_shadow_ && city_shadow_->wanted()) || (rt_ao_ && rt_ao_->wanted()), read);
+  case vis::kShadowContact:
+    return vis::ContactAbsence(contact_mode_ != Mode::kOff, ContactGated(), read);
+  default: return vis::TermAbsence(true, read);
+  }
+}
+
+uint32_t AmbientOcclusion::FindMaskSlot(plume::RenderCommandList* list) {
   // Only a resolve of this frame made the mask: at night, at 6 h and 18 h and in rain none comes,
   // and the page then holds the last frame's depth copy (the same key, a depth source), which is
   // not a mask. The game's sun shadow is then not there to leave out: the visibility is 1.
@@ -4246,6 +4367,13 @@ uint32_t AmbientOcclusion::FindMaskSlot() {
   // The product is made at the host scale of the targets its resolve read: the picture's size at a render scale (3840x2160 at 3x).
   mask_dims_[0] = product->scale.Edge(mask_key_.width);
   mask_dims_[1] = product->scale.Edge(mask_key_.height);
+  if (slot != kInvalidBindlessSlot) {
+    capture_mask_read_ = true;
+    CaptureTermNow(list, vis::kShadowMask, {product->texture.get(), product->format, product->layout,
+                                            mask_dims_[0], mask_dims_[1]});
+    if (capture_mask_sampling_ == vis::Sampling::kUnspecified && (capture_terms_valid_ & vis::Bit(vis::kShadowMask)))
+      capture_mask_sampling_ = vis::Sampling::kLinear;
+  }
   return slot == kInvalidBindlessSlot ? kNoSlot : slot;
 }
 
@@ -4296,55 +4424,12 @@ uint32_t AmbientOcclusion::FindCarSunSlot() {
   return slot == kInvalidBindlessSlot ? kNoSlot : slot;
 }
 
-bool AmbientOcclusion::TriggerViewInverse(float out[16], bool* frames_own) const {
-  // The same choice CarSunLookupColumns makes: this frame's own pose where the vertex constants are trusted for it, else the last frame's camera.
-  temporal::Mat4 world = previous_.view_inverse;
-  bool own_pose = false;
-  if (vs_pose_trusted_ && vs_view_inverse_draws_ != 0) {
-    temporal::Mat4 own;
-    for (int r = 0; r < 4; ++r) {
-      for (int c = 0; c < 4; ++c) {
-        own.m[r][c] = double(vs_view_inverse_[r * 4 + c]);
-      }
-    }
-    if (PoseSane(own)) {
-      world = own;
-      own_pose = true;
-    }
-  }
-  if (!own_pose && !trigger_camera_valid_) {
-    return false;  // no camera of the last frame to fall back on
-  }
-  if (!PoseSane(world)) {
-    return false;
-  }
-  for (int r = 0; r < 4; ++r) {
-    for (int c = 0; c < 4; ++c) {
-      out[r * 4 + c] = float(world.m[r][c]);
-    }
-  }
-  if (frames_own != nullptr) {
-    *frames_own = own_pose;
-  }
-  return true;
+bool AmbientOcclusion::TriggerViewInverse(uint32_t samples, float out[16]) const {
+  return trigger_cameras_.ViewInverse(frame_, samples, out);
 }
 
 bool AmbientOcclusion::CarSunLookupColumns(float columns[12]) const {
-  // The pose the world's x and z of a pixel are worked out with: the frame's own view inverse when the vertex constants of this frame's draws are trusted
-  // for it (FrameMotion's rule), else the last frame's camera (previous_). The game's own lookup truncates the camera's position of this frame, so
-  // the frame's own pose is worth having: a metre of error is a texel of the image.
-  temporal::Mat4 world = previous_.view_inverse;
-  if (vs_pose_trusted_ && vs_view_inverse_draws_ != 0) {
-    temporal::Mat4 own;
-    for (int r = 0; r < 4; ++r) {
-      for (int c = 0; c < 4; ++c) {
-        own.m[r][c] = double(vs_view_inverse_[r * 4 + c]);
-      }
-    }
-    if (PoseSane(own)) {
-      world = own;
-    }
-  }
+  const auto& world = trigger_camera_.view_inverse;
   if (!PoseSane(world)) {
     return false;
   }
@@ -4398,11 +4483,11 @@ uint32_t AmbientOcclusion::RecordCarSunLookup(plume::RenderCommandList* list, co
   return image.slot == kInvalidBindlessSlot ? kNoSlot : image.slot;
 }
 
-uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const Plan& plan,
-                                         const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot) {
+vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
+    plume::RenderCommandList* list, const Plan& plan, const Push& base, uint32_t mask_slot, uint32_t body_shadow_slot) {
   HostPasses* const passes = passes_;
   if (!list || !passes || !pass_timing_) {
-    return kNoSlot;
+    return {};
   }
   //
   plume::RenderPipeline* march = Pipeline(kVContact);
@@ -4410,12 +4495,13 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   const bool in_apply = plan.ContactFilterInApply();
   plume::RenderPipeline* denoise = in_apply ? nullptr : Pipeline(kVDenoise);
   if (!march || (!in_apply && !denoise)) {
-    return kNoSlot;
+    return {};
   }
   const ContactPlan& c = plan.contact;
   // Beside a half size occlusion the contact shadows have a full size depth and images of their own (Plan::SplitContact);
   // otherwise they read the occlusion's depth and use its scratch images, which it has finished with by now.
   const bool split = plan.SplitContact();
+  const auto sampling = vis::ContactSampling(in_apply, split, plan.low);
   const HostImage& contact_depth = split ? DepthFull() : Depth(0);
   HostImage& contact_raw = split ? contact_raw_ : raw_;
   HostImage& contact_dn = split ? contact_dn_ : denoised_;
@@ -4438,7 +4524,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   // it shadows in lin.w. The march does not read the depth rows that lin holds in the other passes (the
   // filter below does not either). No usable up (a camera the sun's arrangement cannot read) or a strength
   // of 0: lin.w is 0 and the pass is as it was.
-  const contact_trace::Vec3 up = contact_trace::UpInView(previous_.view.m);
+  const contact_trace::Vec3 up = contact_trace::UpInView(trigger_camera_.view.m);
   const bool under = c.under_vehicle > 0.0f && contact_trace::Dot(up, up) > 0.5f;
   push.lin[0] = under ? up.x : 0.0f;
   push.lin[1] = under ? up.y : 0.0f;
@@ -4480,7 +4566,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
     const uint32_t block_w = uint32_t(contact_trace::SkipBlockCount(int(mask_w)));
     const uint32_t block_h = uint32_t(contact_trace::SkipBlockCount(int(mask_h)));
     if (!passes->EnsureImage(contact_skip_, block_w, block_h, plume::RenderFormat::R16_FLOAT, "ao contact skip blocks")) {
-      return kNoSlot;
+      return {};
     }
     // The block pass: slots2.w the mask's slot, shape.w the limit, extra.x and extra.z one over the mask's size.
     pass_timing_->Mark(list, "ao contact skip");
@@ -4583,7 +4669,7 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
       passes->ReleaseImage(contact_stat_);
     }
     // The apply pass reads the march's own image and does the 3x3 filter itself (flag bit 25 there, ao_apply_ps).
-    return contact_raw.slot;
+    return {&contact_raw, vis::Stage::kRaw, sampling};
   }
   // The filter: one 3x3 pass of the occlusion's denoise shader in its contact mode, whose weights also
   // fall with the difference of the visibility: the noise of the ray's start goes, the edges of the
@@ -4597,12 +4683,12 @@ uint32_t AmbientOcclusion::RecordContact(plume::RenderCommandList* list, const P
   DrawPass(list, contact_dn, denoise, push);
   if (plan.contact_history) {
     // per-frame noise filtering: the history over the filtered image (the apply then does no filter of its own: Plan::ContactFilterInApply).
-    const uint32_t slot = RecordContactHistory(list, plan, base, contact_dn, contact_depth);
-    if (slot != kNoSlot) {
-      return slot;
+    if (const HostImage* history = RecordContactHistory(list, plan, base, contact_dn, contact_depth);
+        history && history->slot != kNoSlot) {
+      return {history, vis::Stage::kHistory, sampling};
     }
   }
-  return contact_dn.slot;
+  return {&contact_dn, vis::Stage::kFiltered, sampling};
 }
 
 // ---------------------------------------------------------------------------
@@ -4641,13 +4727,13 @@ AmbientOcclusion::HistoryUse AmbientOcclusion::ChooseContactHistory(const Plan& 
   return use;
 }
 
-uint32_t AmbientOcclusion::RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth) {
+const HostImage* AmbientOcclusion::RecordContactHistory(plume::RenderCommandList* list, const Plan& plan, const Push& base, const HostImage& filtered, const HostImage& depth) {
   plume::RenderPipeline* accumulate = Pipeline(stencil_ms_ ? kVTemporalMs : kVTemporal);
   ContactHistory& h = contact_hist_;
   // A depth target with no stencil plane (stencil_slot_ == kNoSlot) is not a reason to go without: the pass reads no vehicle then (hlsl/ao_temporal_ps.hlsl AoVehicleId, as the occlusion's own pass does), and the frame's noise has
   // already moved (Plan::contact_history), so a frame with no history would show it as grain.
   if (!accumulate || !h.image[0].texture || !h.image[1].texture) {
-    return kNoSlot;  // the frame goes on with the filter's own image (Run asked for the pipeline before the plan was used; the images are EnsureImages')
+    return nullptr;  // the frame goes on with the filter's own image (Run asked for the pipeline before the plan was used; the images are EnsureImages')
   }
   const HistoryUse use = ChooseContactHistory(plan);
   if (use.on) {
@@ -4715,7 +4801,7 @@ uint32_t AmbientOcclusion::RecordContactHistory(plume::RenderCommandList* list, 
   h.tan[0] = base.lens[0];
   h.tan[1] = base.lens[1];
   h.age = use.on ? std::min(use.age + 1, use.cap) : 0u;
-  return history_out.slot;
+  return &history_out;
 }
 
 // ---------------------------------------------------------------------------
@@ -5728,16 +5814,7 @@ std::string AmbientOcclusion::TriggerText() const {
     case Outcome::kIdle:
       return "a trigger, with the occlusion off and no depth statistic due: nothing recorded";
     case Outcome::kNoCamera:
-      return std::format("a {} trigger, but no previous frame's camera of a {} view (the frame "
-                         "before was not a consecutive {} frame with a camera): no occlusion",
-                         kind, kind, kind);
-    case Outcome::kLensUnknown:
-      return "a pause/map trigger in the second frame of a spell (or of the setting being on): the "
-             "lens' rate of change is not known yet, no occlusion for this frame";
-    case Outcome::kLensChanging:
-      return std::format("a pause/map trigger, but the lens changed by {:.1f}% between the last "
-                         "two frames (limit {:.0f}%): no occlusion until it settles",
-                         100.0 * trigger_lens_step_, 100.0 * temporal::kCutFov);
+      return std::format("a {} trigger, but no current camera from the main draws: no occlusion", kind);
     case Outcome::kTooSmall:
       return std::format("a {} trigger, but the picture is smaller than {} pixels: no occlusion",
                          kind, kMinRenderSize);
@@ -5756,11 +5833,10 @@ std::string AmbientOcclusion::TriggerText() const {
     return std::format("a {} trigger, {}", kind, done);
   }
   const temporal::Camera& c = trigger_camera_;
-  return std::format("a {} trigger, {} with the lens of the PREVIOUS frame's motion blur draw "
-                     "(frame {}, a {} view, the step from the frame before {:.2e}): vertical field "
+  return std::format("a {} trigger, {} with the current main draw camera (frame {}): vertical field "
                      "of view {:.3f} deg, aspect {:.4f}, near {:.4f}, far {:.1f}, camera at "
-                     "({:.1f}, {:.1f}, {:.1f}); the sun direction uses that frame's view rotation",
-                     kind, done, c.frame, kind, trigger_lens_step_,
+                     "({:.1f}, {:.1f}, {:.1f}); the sun direction uses the same view rotation",
+                     kind, done, c.frame,
                      c.fov_y * 180.0 / 3.14159265358979323846, c.aspect, c.near_plane, c.far_plane,
                      c.position[0], c.position[1], c.position[2]);
 }
@@ -5859,20 +5935,38 @@ void AmbientOcclusion::Census() {
                 c.far_plane, c.width, c.height, c.position[0], c.position[1], c.position[2],
                 c.forward[0], c.forward[1], c.forward[2]);
     if (lens_delta_valid_) {
-      REXLOG_INFO("{}   the previous frame's lens (what the trigger uses) against this one's: "
+      REXLOG_INFO("{}   the previous anchor's lens against this one's: "
                   "relative change fov {:.2e}, aspect {:.2e}, near {:.2e}, far {:.2e}; camera moved "
                   "{:.3f}, cosine of the turn {:.6f}",
                   kPrefix, lens_delta_[0], lens_delta_[1], lens_delta_[2], lens_delta_[3],
                   lens_delta_[4], lens_delta_[5]);
     } else {
       REXLOG_INFO("{}   no previous frame's camera of this kind of view (the frame before was "
-                  "not a consecutive {} frame with a camera): the trigger gives no occlusion this "
-                  "frame",
+                  "not a consecutive {} frame with a camera): no camera history",
                   kPrefix, pause_view_ ? "pause/map" : "play");
     }
   } else {
     REXLOG_INFO("{}   no camera this frame ({})", kPrefix,
                 anchor_seen_ ? temporal::RejectName(reject_) : "no anchor draw");
+  }
+  if (have_camera_ && trigger_camera_valid_) {
+    const auto& draw = trigger_camera_;
+    double distance_sq = 0.0;
+    for (int axis = 0; axis < 3; ++axis) {
+      const double delta = draw.position[axis] - camera_.position[axis];
+      distance_sq += delta * delta;
+    }
+    REXLOG_INFO("{}   trigger vs anchor: fov {:.6g} deg, aspect {:.6g}, near {:.6g} m, far {:.6g} m, "
+                "position {:.6g} m, rotation max entry {:.6g}",
+                kPrefix, std::fabs(draw.fov_y - camera_.fov_y) * 180.0 / 3.14159265358979323846,
+                std::fabs(draw.aspect - camera_.aspect), std::fabs(draw.near_plane - camera_.near_plane),
+                std::fabs(draw.far_plane - camera_.far_plane), std::sqrt(distance_sq),
+                ao_gbuffer::RotationDifference(draw.view_inverse.m, camera_.view_inverse.m));
+  }
+  if (pause_view_) {
+    REXLOG_INFO("{}   4x main draws: camera {}, qualifying resolves {}", kPrefix,
+                trigger_cameras_.Find(frame_, temporal::kPauseSamples) ? "available" : "missing",
+                qualifying_resolves_);
   }
   if (vs_compare_valid_) {
     REXLOG_INFO("{}   vertex bank: VS c12-c15 of the last colour draw before the trigger "
@@ -5905,11 +5999,11 @@ void AmbientOcclusion::Census() {
               kPrefix, stencil_ids_ & ~1u, vehicle_motion_frame_,
               vehicle_motion_.valid, vehicles_.table_rows, vehicles_.table_frames);
   REXLOG_INFO("{}   occlusion: {} (mcla_gpu_ao), passes {} this frame, {} runs in all, {} frames "
-              "without a previous frame's camera; pause/map view: {} runs, {} triggers without "
-              "a pause/map camera, {} held back for the lens (second frame or a sweep); the depth "
+              "without a current camera; pause/map view: {} runs, {} triggers without "
+              "a pause/map camera; the depth "
               "statistic follows when the GPU has run its copy",
               kPrefix, ModeName(mode_), ran_this_frame_ ? "recorded" : "not recorded", runs_,
-              skipped_no_lens_, pause_runs_, pause_skipped_no_lens_, pause_skipped_lens_);
+              skipped_no_lens_, pause_runs_, pause_skipped_no_lens_);
   if (contact_mode_ != Mode::kOff) {
     float wet = 0.0f;
     const bool have_wet = PickWet(&wet);

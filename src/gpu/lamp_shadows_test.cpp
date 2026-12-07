@@ -1418,14 +1418,18 @@ void TestPass(const std::string& gpu_dir) {
             (back.flags & lg::kLightFlagGameLit) != 0 && back.shadow.weight == sub.shadow.weight,
         "the GPU row carries the lamp, its entries, its weight and the game's flag");
   in.lamp_shadow = nullptr;
+  in.neon_stencil_slot = 713;  // A slot supplied without neon bodies must be ignored.
   std::vector<uint8_t> bare(lp::kBufferAlloc, 0xCD);
   lp::BuildBuffer(in, selection, bare.data());
   std::memcpy(&h, bare.data(), sizeof(h));
-  bool region_zero = true;
-  for (uint32_t i = lp::kShadowOffset; i < lp::kBufferAlloc; ++i) {
-    region_zero = region_zero && bare[i] == 0;
-  }
-  Check((h.flags & lp::kFlagLampShadow) == 0 && region_zero, "without a lamp frame the flag is clear and the tables' region is zero");
+  uint32_t stencil_slot;
+  std::memcpy(&stencil_slot, bare.data() + lp::kNeonStencilOffset, sizeof(stencil_slot));
+  const auto is_zero = [](uint8_t byte) { return byte == 0; };
+  const bool region_zero =
+      std::all_of(bare.begin() + lp::kShadowOffset, bare.begin() + lp::kNeonStencilOffset, is_zero) &&
+      std::all_of(bare.begin() + lp::kNeonStencilOffset + sizeof(stencil_slot), bare.end(), is_zero);
+  Check((h.flags & lp::kFlagLampShadow) == 0 && stencil_slot == lg::kNoLightSlot && region_zero,
+        "without a lamp frame the flag is clear and the tables are zero except for the empty neon stencil slot");
 
   // the shader's text keeps to what the twin says
   const std::string ps = ReadAll(gpu_dir + "/hlsl/local_light_ps.hlsl");

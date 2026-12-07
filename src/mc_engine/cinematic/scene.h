@@ -40,6 +40,7 @@
 //   at T preset_label on|off                              show the preset in the Director overlay
 //   at T label "<text>" [side <s>] [fade <s>] [for <s>]   an on-screen label: DATA for the compositor, never drawn in game
 //   at T mark <name>                                      a named instant, logged
+//   at T input pause <updates>                            pause and resume during a pinned take
 //   at T capture fps <n> [step 1/<n>] [name <take>] [sink <s>] [statelog on|off]
 //                                                         a take: from this key the game steps by exactly 1/n a second and every
 //                                                         frame is read back (capture mode, M2a); one capture rate in a scene.
@@ -124,6 +125,7 @@ enum class Track : uint8_t {
     kCapture,  // `capture fps <n>` (state 1, fps in `to`) and `capture off` (state 0)
     kScenery,
     kRacers,
+    kInput,
     kCount,  // keep last: the number of tracks
 };
 const char* TrackName(Track track);
@@ -211,6 +213,7 @@ ParseResult ParseScene(std::string_view text, const ParseOptions& options);
 
 // "12 events: hour 2, weather 1, set 3 ...; ends at 24.0 s" for the log.
 std::string Summarize(const Scene& scene);
+bool HasAuthoredPause(const Scene& scene, double from, double to);
 
 // Weather names, in the game's index order (time_of_day.cpp): nice cloudy stormy foggy.
 int WeatherIndexFromName(std::string_view name);  // -1 when it is not one of the four
