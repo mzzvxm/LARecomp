@@ -96,6 +96,7 @@ add_library(larecomp_gpu OBJECT
     headlight_rig.cpp
     input_layout.cpp
     latency.cpp
+    latency_frame_ids.cpp
     lamp_shadows.cpp
     latency_streamline.cpp
     layout.cpp
@@ -1069,6 +1070,10 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
     target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
+
+add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
+    latency_xell_reducer_test.cpp latency_frame_ids.cpp)
+target_link_libraries(larecomp_latency_xell_reducer_test PRIVATE Threads::Threads)
 
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
