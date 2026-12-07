@@ -517,6 +517,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     // Some cabin meshes use the general vehicle materials. The tube's own box limits the test to its car.
     cabin_material = vehicle || surface_class == uint(GB_CLASS_SKIN) || surface_class == uint(GB_CLASS_INTERIOR);
     mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
+    mat.has_lamp_grid = GbRt3HasLampGrid(rt3.xy);
   }
 
   // The position, in the old order: after the planes.

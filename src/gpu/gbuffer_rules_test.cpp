@@ -1192,6 +1192,7 @@ void HlslDefinesChecks(const std::string& text) {
       {"GB_CLASS_SKIN", long(gb::SurfaceClass::kSkin)},         {"GB_CLASS_EMISSIVE", long(gb::SurfaceClass::kEmissive)},
       {"GB_CLASS_INTERIOR", long(gb::SurfaceClass::kInterior)}, {"GB_CLASS_WATER", long(gb::SurfaceClass::kWater)},
       {"GB_CLASS_GARAGE_FLOOR", long(gb::SurfaceClass::kGarageFloor)},
+      {"GB_CLASS_PAINT_WITHOUT_LAMP_GRID", long(gb::kPaintWithoutLampGrid)},
       {"GB_CLASS_MASK", long(gb::kClassMask)},                  {"GB_FLAG_SSR", long(gb::kMaterialFlagSsr)},
       {"GB_FLAG_ALPHA_COVERED", long(gb::kMaterialFlagAlphaCovered)}, {"GB_FLAG_VEHICLE", long(gb::kMaterialFlagVehicle)},
       {"GB_MATERIAL_CLASS_SHIFT", long(gb::kMaterialClassShift)}, {"GB_MATERIAL_FLAGS_SHIFT", long(gb::kMaterialFlagsShift)},
@@ -1263,6 +1264,19 @@ void HlslAgainstTwinChecks() {
   Check(albedo_mismatch == 0, "GbAlbedoEncode and GbAlbedoDecode equal the twin");
   Check(word_mismatch == 0, "GbMaterialWord equals the twin");
   Check(rt3_mismatch == 0, "GbMaterialRt3, GbMaterialLit and the RT3 readers equal the twin and decode what was packed");
+  const uint32_t paint = g::MaterialWord(0.8f, g::SurfaceClass::kPaint, g::kMaterialFlagVehicle, 1.0f);
+  const uint32_t marked_word = g::MarkPaintWithoutLampGrid(paint, true);
+  const float4 marked_paint = GbMaterialRt3(marked_word);
+  const float2 marked_rt3(marked_paint.x, marked_paint.y);
+  Check(g::MaterialClassOf(marked_word) == g::SurfaceClass::kPaint &&
+            GbRt3Class(marked_rt3) == GB_CLASS_PAINT && GbRt3Flags(marked_rt3) == GB_FLAG_VEHICLE &&
+            !GbRt3HasLampGrid(marked_rt3),
+        "environment-map paint keeps its material class and has no lamp grid to subtract");
+  const auto ordinary_paint = GbMaterialRt3(g::MarkPaintWithoutLampGrid(paint, false));
+  Check(GbRt3HasLampGrid(float2(ordinary_paint.x, ordinary_paint.y)) &&
+            g::MarkPaintWithoutLampGrid(g::MaterialWord(1.0f, g::SurfaceClass::kRoad, 0, 1.0f), true) ==
+                g::MaterialWord(1.0f, g::SurfaceClass::kRoad, 0, 1.0f),
+        "paint without the environment-map technique and road keep the lamp grid");
   const uint32_t floor = g::MaterialWord(0.7f, g::SurfaceClass::kGarageFloor, 7, 1.0f);
   const float4 lo = GbMaterialRt3(g::MaterialWordWithMetal(floor, 127.0f / 255.0f));
   const float4 hi = GbMaterialRt3(g::MaterialWordWithMetal(floor, 128.0f / 255.0f));
