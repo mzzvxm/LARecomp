@@ -1,5 +1,7 @@
 #ifndef MCLA_GPU_SSR_HANDOFF_HLSLI
 #define MCLA_GPU_SSR_HANDOFF_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #include "env_fallback.hlsli"
 #include "spec_occlusion.hlsli"
@@ -70,7 +72,7 @@ SsrFallback SsrSurfaceFallback(uint cls, int2 texel, float3 pc, float3 normal, f
   const uint ao_slot = SsrLo(ao_word);
   if (SsrHasSlot(ao_slot) && (result.has_planar || result.has_env)) {
     const int2 ao_texel = texel >> int(SsrHi(ao_word));
-    const float ao = g_textures[ao_slot].Load(int3(ao_texel, 0)).x;
+    const float ao = g_textures[BindlessTexture2DIndex(ao_slot)].Load(int3(ao_texel, 0)).x;
     result.visibility = SpecularOcclusion(dot(normal, to_camera), ao, SsrAlpha(smoothness, SsrPbr()));
     // Subtract the original guest contribution even when the replacement is darker.
     result.planar *= result.visibility;

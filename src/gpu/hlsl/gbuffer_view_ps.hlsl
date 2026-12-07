@@ -41,18 +41,18 @@ ConstantBuffer<GBufferViewPush> g_push : register(b0, space4);
 
 float4 LoadPlane(uint slot, int2 p) {
 #if GB_VIEW_MS
-  return g_textures_ms[slot].Load(p, g_push.info.x);
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.x);
 #else
-  return g_textures[slot].Load(int3(p, 0));
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
 // The main view's stored depth at `p` (the same samples and size as the planes; the guest's depth is 1 near, 0 far).
 float LoadDepth(int2 p) {
 #if GB_VIEW_MS
-  return g_textures_ms[g_push.info.z].Load(p, g_push.info.x).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.info.z)].Load(p, g_push.info.x).r;
 #else
-  return g_textures[g_push.info.z].Load(int3(p, 0)).r;
+  return g_textures[BindlessTexture2DIndex(g_push.info.z)].Load(int3(p, 0)).r;
 #endif
 }
 
@@ -72,10 +72,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (view == 0x100u) {  // capture class IDs into a single-sample R8_UNORM target
     const uint material = uint(LoadPlane(g_push.slots.z, p).y * 255.0f + 0.5f);
     const bool sky = g_push.info.z != 0xFFFFFFFFu &&
-                     g_textures[g_push.info.z].Load(int3(p, 0)).x == 0.0f;
+                     g_textures[BindlessTexture2DIndex(g_push.info.z)].Load(int3(p, 0)).x == 0.0f;
     const int gap = int(g_push.info.y);
     const bool ui = g_push.info.w != 0xFFFFFFFFu &&
-                    g_textures[g_push.info.w].Load(int3(max(p, int2(gap, gap)), 0)).a > 0.0f;
+                    g_textures[BindlessTexture2DIndex(g_push.info.w)].Load(int3(max(p, int2(gap, gap)), 0)).a > 0.0f;
     return float4(float(VisualClass(material, sky, ui)) / 255.0f, 0.0f, 0.0f, 1.0f);
   }
   const bool have_normal = (g_push.info.y & 1u) != 0u;

@@ -209,7 +209,7 @@ void RunNegatives() {
   Check(def.name == "car_chrome" && def.needs_rpf && def.pixel_shaders.size() == 1 && def.pixel_shaders[0].key == 0x2D8CA0430FF88ED7ull,
         "the definition: one shader, the identity of xChrome::PS_Chrome");
   Check(def.name != sp::MakeCarSelfReflVariant().name, "the chrome's name is not the paint's (the stamp lines are by name)");
-  Check(sp::kCarChromeVariantVersion == 3, "the variant's version is 3 (the stamp builds the pack's chrome)");
+  Check(sp::kCarChromeVariantVersion == 4, "the variant's version is 4 (the stamp builds the pack's chrome)");
   const std::vector<sp::VariantTarget> entries = {{"car_selfrefl", sp::kCarPaint.key}, {"car_chrome", sp::kChrome.key}};
   Check(sp::FindVariantOverlaps(entries).empty(), "the paint and the chrome are in one variant each");
 }

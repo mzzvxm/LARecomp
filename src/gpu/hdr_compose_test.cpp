@@ -438,7 +438,7 @@ void CheckShaderText(const std::string& dir) {
   Check(!present.empty() && !layers.empty() && !shared.empty(), "the three shader files are read from " + dir);
   Check(shared.find("float3 ComposeLayers(float3 scene, float4 ui, float fade)") != std::string::npos,
         "ComposeLayers takes the fade");
-  Check(present.find("ComposeLayers(texel, g_textures[g_push.ui].Load(where), g_push.ui_alpha)") != std::string::npos,
+  Check(present.find("ComposeLayers(texel, g_textures[BindlessTexture2DIndex(g_push.ui)].Load(where), g_push.ui_alpha)") != std::string::npos,
         "the present hands its push's ui_alpha to ComposeLayers");
   Check(layers.find("ComposeLayers(underlay.rgb, ui, g_push.ui_alpha)") != std::string::npos,
         "the compose pass hands its push's ui_alpha to ComposeLayers");

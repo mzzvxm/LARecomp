@@ -16,6 +16,8 @@
 
 #ifndef MCLA_GPU_SSR_DENOISE_CONSUMER_HLSLI
 #define MCLA_GPU_SSR_DENOISE_CONSUMER_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #include "ssr_pass.hlsli"
 #include "rt_denoise_common.hlsli"
@@ -28,7 +30,7 @@
 int2 RtDnSize() { return SsrSize(); }
 uint RtDnIteration() { return SsrW(SSRDN_W_ITERATION) & 15u; }
 float RtDnPixelAngle() { return 2.0f * SsrF(SSR_W_TAN_Y) / float(max(SsrSize().y, 1)); }
-float4 RtDnSignal(int2 p) { return g_textures[SsrLo(SsrW(SSR_W_SRC))].Load(int3(p, 0)); }
+float4 RtDnSignal(int2 p) { return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_SRC)))].Load(int3(p, 0)); }
 float4 RtDnColourAt(int2 p) {
   const float4 s = RtDnSignal(p);
   return float4(s.x, s.y, s.z, s.w > 0.0f ? 1.0f : 0.0f);
@@ -66,8 +68,8 @@ RtDnPixel RtDnLoad(int2 pix) {
   } else {
     n = SsrDepthNormal(SsrHz(), pix.x, pix.y, ssr.x, ssr.y, signal.w, pc, tan_x, tan_y);
   }
-  const float4 trace = g_textures[SsrHi(SsrW(SSR_W_SRC))].Load(int3(pix, 0));
-  const float2 conf = g_textures[SsrLo(SsrW(SSRDN_W_CONF))].Load(int3(pix, 0)).xy;
+  const float4 trace = g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_SRC)))].Load(int3(pix, 0));
+  const float2 conf = g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSRDN_W_CONF)))].Load(int3(pix, 0)).xy;
   const uint group = uint(conf.x * 3.0f + 0.5f);
   r.ok = true;
   r.colour = signal.xyz;
