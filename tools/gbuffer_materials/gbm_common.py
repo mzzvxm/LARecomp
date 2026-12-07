@@ -90,7 +90,7 @@ def load_class_defaults(header=None):
 
 
 def load_class_metal(header=None):
-    """DefaultMetal of every class as an unorm8 list (PBR-2), read from src/gpu/gbuffer_material.h like the smoothness: a row with a class and no metal= takes it."""
+    """Read each class's default metalness as an unorm8 value for rows without metal=."""
     path = Path(header) if header else REPO / "src" / "gpu" / "gbuffer_material.h"
     text = path.read_text(encoding="utf-8", errors="replace")
     start = text.index("constexpr float DefaultMetal")
@@ -259,7 +259,7 @@ _METAL_DEFAULTS = []
 
 
 def apply_row(word, fields, smooth_defaults, lit_defaults, metal_defaults=None):
-    """gbuffer_materials.h ApplyTextureRow on a word (an int). A row with a class and no metal= takes the class's metalness (PBR-2): metal_defaults, else the header's."""
+    """Apply a texture row to a packed word. A class without metal= uses its default metalness."""
     if metal_defaults is None:
         if not _METAL_DEFAULTS:
             _METAL_DEFAULTS.extend(load_class_metal())

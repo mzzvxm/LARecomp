@@ -691,12 +691,12 @@ size_t CountOf(const std::string& text, const std::string& needle) {
 }
 
 void SourceChecks() {
-  std::string trace, common, apply_ps, apply_cpp, apply_h, host_h, host_cpp, cmake, shaders_h, order_h, renderer_cpp, renderer_h, precache_h, rr_rules, gi_common, frame_h, rules_h, denoise_ps, denoise_pt;
+  std::string trace, common, apply_ps, apply_cpp, apply_h, host_h, host_cpp, cmake, shaders_h, order_h, renderer_cpp, renderer_h, precache_h, rr_rules, gi_common, frame_h, denoise_ps, denoise_pt;
   const bool read = Slurp(g_dir + "/hlsl/gi_pixel_trace_cs.hlsl", &trace) && Slurp(g_dir + "/hlsl/gi_pixel_common.hlsli", &common) && Slurp(g_dir + "/hlsl/gi_apply_ps.hlsl", &apply_ps) &&
                     Slurp(g_dir + "/gi_apply.cpp", &apply_cpp) && Slurp(g_dir + "/gi_apply.h", &apply_h) && Slurp(g_dir + "/gi_pixel.h", &host_h) && Slurp(g_dir + "/gi_pixel.cpp", &host_cpp) &&
                     Slurp(g_dir + "/CMakeLists.txt", &cmake) && Slurp(g_dir + "/host_shaders.h", &shaders_h) && Slurp(g_dir + "/frame_order.h", &order_h) && Slurp(g_dir + "/renderer.cpp", &renderer_cpp) &&
                     Slurp(g_dir + "/renderer.h", &renderer_h) && Slurp(g_dir + "/host_precache.h", &precache_h) && Slurp(g_dir + "/dlss_rr_rules.h", &rr_rules) && Slurp(g_dir + "/hlsl/gi_common.hlsli", &gi_common) &&
-                    Slurp(g_dir + "/gi_frame.h", &frame_h) && Slurp(g_dir + "/gi_pixel_rules.h", &rules_h) && Slurp(g_dir + "/hlsl/rt_denoise_plain_spatial_cs.hlsl", &denoise_ps) &&
+                    Slurp(g_dir + "/gi_frame.h", &frame_h) && Slurp(g_dir + "/hlsl/rt_denoise_plain_spatial_cs.hlsl", &denoise_ps) &&
                     Slurp(g_dir + "/hlsl/rt_denoise_plain_temporal_cs.hlsl", &denoise_pt);
   Check(read, "SOURCES: every file the checks read could be read (run with the src/gpu folder as the argument)");
   if (!read) return;
@@ -735,7 +735,7 @@ void SourceChecks() {
         "SHADER: a miss carries the field's irradiance, a car's hit a neutral diffuse");
   Check(Has(trace, "g_signal[p] = float4(radiance, 0.0f)") && Has(trace, "g_depth[p] = t;") && Has(trace, "g_normal[p] = float4(nv, 1.0f)") && Has(trace, "g_hit[p] = float2(GipHitDistance(true, anyHit, hit.t), 1.0f)"),
         "SHADER: the signal and the three guides are written (roughness 1, the hit distance as Ray Reconstruction's raw mode wants it, the share 1)");
-  Check(!Has(trace, "CityHitResolve(") && !Has(trace, "CITY_HIT_P_SCREEN") && Has(rules_h, "G5-c"), "SHADER: the picture's colour (ResolveHit's screen term) is not read: the checked limitation G5-c");
+  Check(!Has(trace, "CityHitResolve(") && !Has(trace, "CITY_HIT_P_SCREEN"), "The trace skips the screen-colour term");
 
   // the apply
   Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 3 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
@@ -794,7 +794,7 @@ void SourceChecks() {
                 Has(scene_cpp, "temporal_->NoteRrBounceHit(gi_apply_ && rr::BounceHitWanted(int(larecomp::settings::mcla_gpu_dlss_rr_rt_gi.Get())) ? gi_apply_->RawHitImage() : nullptr);") &&
                 At(scene_cpp, "const bool raw_gi") < At(scene_cpp, "temporal_->NoteRrBounceHit(") && At(scene_cpp, "temporal_->NoteRrHit(") < At(scene_cpp, "temporal_->NoteRrBounceHit("),
             "RAW: the Scene asks the temporal system for a raw frame only while the pass is wanted, calls the apply with it, and hands the hit image over after the trigger's passes (the switch's value 2 leaves it out)");
-      Check(Has(temporal_cpp, "in.bounce_hit = rr_bounce_hit_;") && Has(temporal_cpp, "rr_bounce_hit_ = nullptr;           // ... nor the bounce light's (CITY-RT G6)") && Has(temporal_h, "void NoteRrBounceHit(const HostImage* bounce) { rr_bounce_hit_ = bounce; }") &&
+      Check(Has(temporal_cpp, "in.bounce_hit = rr_bounce_hit_;") && Has(temporal_cpp, "rr_bounce_hit_ = nullptr;") && Has(temporal_h, "void NoteRrBounceHit(const HostImage* bounce) { rr_bounce_hit_ = bounce; }") &&
                 Has(temporal_cpp, "rr::RawSwitchOn(int(larecomp::settings::mcla_gpu_dlss_rr_rt_gi.Get()))") && Has(temporal_cpp, "window_.rr_raw_frames[size_t(rr::RawEffect::kRtGi)] += modes.RtGi() ? 1 : 0;") &&
                 Has(temporal_cpp, "frame_.raw_any = frame_.raw_any || modes.Ssr() || modes.CarRefl() || modes.RtGi() || modes.RtLights();"),   // Ray-traced light visibility is included in the combined raw-mode flag.
             "RAW: the temporal system hands the guide pass the image and forgets it at the next boundary, reads the third switch, counts the frames asked and counts a raw GI frame among the ones Super Resolution may have upscaled after all");

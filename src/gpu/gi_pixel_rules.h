@@ -35,7 +35,7 @@
 //
 //
 //
-// The pass runs before scene colour is captured, so it omits ResolveHit's screen term (source-test marker G5-c).
+// The pass runs before scene colour is captured, so it omits ResolveHit's screen term.
 //
 //
 //

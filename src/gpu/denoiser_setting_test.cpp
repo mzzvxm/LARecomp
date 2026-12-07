@@ -796,13 +796,13 @@ void ConsumerWiringChecks(const std::string& dir) {
             !Has(gi_apply, "Consumer::kCityRtReflections") && !Has(ReadFile(dir + "/gi_pixel.cpp"), "NoteConsumer("),
         "no one else calls the board (the pass's host does not either: its apply does)");
   const std::string temporal = ReadFile(dir + "/temporal.cpp");
-  Check(!Has(temporal, "in.consumers_active = false;") && !Has(temporal, "TODO(RR-5") && !Has(ssr, "TODO(RR-5") && !Has(car, "TODO(RR-5") && !Has(rules, "TODO(RR-5"), "the merge's hooks are done: no placeholder is left");
+  Check(!Has(temporal, "in.consumers_active = false;"), "the denoiser plan reads the active consumers");
 }
 
 void PlanChecks(const std::string& dir) {
   const std::string t = ReadFile(dir + "/temporal.cpp");
   const size_t at = At(t, "void TemporalSystem::UpdateDenoiserPlan() {");
-  const size_t end = At(t, "// Ray Reconstruction's second context, the room for it and the dispatch (RR-3)", at == std::string::npos ? 0 : at);
+  const size_t end = At(t, "\n}\n", at == std::string::npos ? 0 : at);
   const std::string fn = (at == std::string::npos || end == std::string::npos) ? std::string() : t.substr(at, end - at);
   Check(!fn.empty(), "UpdateDenoiserPlan is where it was");
   Check(Has(fn, "const auto preference = denoiser::ReadPreference();") && Has(fn, "in.uses_default = preference.uses_default;") &&

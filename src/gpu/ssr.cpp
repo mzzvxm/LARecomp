@@ -1325,7 +1325,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   // The apply: the main colour as a colour target in the middle of the frame (the occlusion's way: no depth, the next draw of the game moves things back itself).
   ssr::Push apply = push;
   if (raw) {
-    // RR-4a: the resolve reads the trace itself (both halves of the source word); the Hi-Z words stay as pushed (the debug view that borrows the first one is never on in a raw frame).
+    // The raw resolve reads the trace in both halves of the source word. The Hi-Z words keep their values.
     apply.Set(pk::kSrc, ssr::PackSlots(trace_.slot, trace_.slot));
   } else if (regen_ok) {
     // The same resolve over the DENOISED image (rgb the runtime's radiance, alpha the hit distance it preserved: not 0 where a ray was traced, which is all the resolve asks of the alpha).
