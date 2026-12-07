@@ -45,25 +45,17 @@
 
 #include <plume_render_interface.h>
 
+#include "bindless_texture_slots.h"
+
 namespace mcla::gpu {
 
 class Device;
 class FrameRing;
 
-inline constexpr uint32_t kBindlessTextureCount = 32768;
 inline constexpr uint32_t kBindlessSamplerCount = 512;
 inline constexpr uint32_t kInvalidBindlessSlot = 0xFFFFFFFFu;
 
 enum class TextureDimension : uint8_t { k2D, k3D, kCube };
-
-// Reserved texture slots.
-inline constexpr uint32_t kNullTexture2DSlot = 0;
-inline constexpr uint32_t kNullTexture3DSlot = 1;
-inline constexpr uint32_t kNullTextureCubeSlot = 2;
-inline constexpr uint32_t kNullUintTexture2DSlot = 3;
-inline constexpr uint32_t kNullTextureMSSlot = 4;
-inline constexpr uint32_t kNullUintTextureMSSlot = 5;
-inline constexpr uint32_t kFirstAllocatableTextureSlot = 6;
 
 // Reserved sampler slots.
 inline constexpr uint32_t kSamplerLinearClamp = 0;
