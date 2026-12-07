@@ -623,7 +623,7 @@ void SourceChecks(const std::string& src) {
         "the variant is asked for when the rig has a light AND the route keeps the forward stage (in `pass`: with the A/B switch on)");
   Check(Has(rig, "g_keep_in_pass.store(s::mcla_gpu_headlight_pass_keep_forward.Get(), std::memory_order_relaxed);") && Has(rig, "std::atomic<bool> g_keep_in_pass{true};"),
         "the rig reads the A/B switch once a frame, in its BeginFrame, and keeps the stage by default");
-  // LIGHT-STACK-REVIEW F3: the route's string setting is read ONCE a frame through LiveText (the debug menu's thread writes the cvar), at the Scene's frame start (headlight_rig::SampleRoute, before the light pass's
+  // The route's string setting is read once a frame through LiveText (the debug menu's thread writes the cvar), at the Scene's frame start (headlight_rig::SampleRoute, before the light pass's
   // BeginFrame and the rig's), and both take it from CurrentRoute()
   const std::string scene = ReadFile(gpu + "scene.cpp");
   Check(Has(rig, "larecomp::gpu::headlight_pass::Route SampleRoute(bool rt_lights) {") &&
@@ -703,7 +703,7 @@ void SourceChecks(const std::string& src) {
     const std::string text = at == std::string::npos ? std::string() : settings.substr(at, end - at);
     Check(Has(text, "rex::kDebugOnly") && Has(text, "rex::Allowed(\"forward\", \"pass\", \"both\")") && !Has(text, "rex::kRequiresRestart"), "the route is debug only, live, and one of the three words");
   }
-  // the hidden debug menu's row (the only place a player-invisible off switch of a fix goes: SETTINGS-REVIEW 7.1) and no row in a player page
+  // The route switch belongs on the hidden debug menu so it stays out of player settings.
   Check(Has(menu, "Str(\"PM_RxDbgHeadlightVia\", \"mcla_gpu_headlight_pass\", \"HEADLIGHTS VIA: \",") && Has(menu, "kHeadlightRouteVals[]  = {\"forward\", \"pass\", \"both\"};"), "the debug rendering page has the HEADLIGHTS VIA row with the three words");
   const std::string pause = ReadFile(src + "/mc_engine/menus/pause_menu.cpp");
   Check(!pause.empty() && !Has(pause, "mcla_gpu_headlight_pass"), "no player page has a row for it");

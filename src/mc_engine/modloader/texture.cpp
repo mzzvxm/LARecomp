@@ -898,6 +898,12 @@ bool InflateRaw(const uint8_t* data, size_t size, size_t expected, std::vector<u
     return true;
 }
 
+Image DecodePicture(const std::vector<uint8_t>& encoded) {
+    Image out;
+    out.rgba = DecodeImage(encoded, out.width, out.height);
+    return out;
+}
+
 std::vector<uint8_t> DecodeImageRGBA(const uint8_t* data, size_t size, int& width, int& height) {
     width = 0;
     height = 0;

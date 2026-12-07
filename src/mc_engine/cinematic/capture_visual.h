@@ -4,6 +4,8 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -13,8 +15,15 @@
 
 namespace mc::cinematic::capture::visual {
 
-enum Buffer : uint8_t { kFinal, kHdr, kAo, kRefl, kGi, kClass, kMotion, kReflHit, kRoadRefl, kVol, kShafts, kCount };
+enum Buffer : uint8_t { kFinal, kHdr, kAo, kRefl, kGi, kClass, kMotion, kReflHit, kRoadRefl, kVol, kShafts,
+                        kShadowMask, kShadowCar, kShadowRtSun, kShadowContact, kDepth, kMirror, kCount };
 constexpr uint32_t Bit(Buffer buffer) { return 1u << buffer; }
+inline constexpr uint32_t kMaskPage = 0x06ACD000u >> 12;
+inline constexpr uint32_t kMaskFormat = 6;
+inline constexpr uint32_t kMaskMinWidth = 640;
+constexpr bool IsNativeShadowMask(bool is_texture, uint32_t page, uint32_t format, uint32_t width) {
+    return is_texture && page == kMaskPage && format == kMaskFormat && width >= kMaskMinWidth;
+}
 inline constexpr uint32_t kAtmosphereMask = Bit(kVol) | Bit(kShafts);
 
 struct Stream {
@@ -37,6 +46,12 @@ inline constexpr std::array<Stream, kCount> kStreams = {{
     {"roadrefl", "f16le", "linear-scene", 2, 2, 4},
     {"vol", "f16le", "linear-scene", 3, 2, 8},
     {"shafts", "f16le", "linear-scene", 3, 2, 8},
+    {"shadow_mask", "f32le", "visibility", 1, 4, 4},
+    {"shadow_car", "f16le", "visibility", 1, 2, 4},
+    {"shadow_rt_sun", "u8", "visibility", 1, 1, 4},
+    {"shadow_contact", "f16le", "visibility", 1, 2, 4},
+    {"depth", "f32le", "view-depth-metres", 1, 4, 4},
+    {"mirror", "f16le", "linear-scene", 3, 2, 8},
 }};
 
 bool ParseBuffers(std::string_view text, uint32_t& mask);
@@ -60,11 +75,124 @@ inline bool ParseRects(std::string_view text, LumaCrop& bounds) {
 }
 LumaCrop ScaleCrop(LumaCrop crop, uint32_t from_w, uint32_t from_h,
                    uint32_t to_w, uint32_t to_h);
+inline LumaCrop StreamCrop(uint32_t stream, LumaCrop crop, uint32_t frame_w, uint32_t frame_h,
+                           uint32_t source_w, uint32_t source_h) {
+    return stream == kMirror ? LumaCrop{0, 0, source_w, source_h}
+                             : ScaleCrop(crop, frame_w, frame_h, source_w, source_h);
+}
 constexpr bool Selected(uint64_t update, uint64_t first, uint32_t every) {
     return update >= first && every && (update - first) % every == 0;
 }
+constexpr uint32_t FrameMask(bool take_frame, uint64_t update, uint64_t first, uint32_t every, uint32_t mask) {
+    return take_frame && Selected(update, first, every) ? mask : 0;
+}
+
+// Pairs a hand-over with the present which closes its guest frame. A second
+// command list in the same frame reads the same slot; a stale slot is never
+// treated as the current frame.
+struct FrameStamp {
+    uint32_t mask = 0;
+    uint64_t first = 0;
+    uint64_t update = 0;
+    bool tagged = false;
+};
+class FrameMasks {
+    static constexpr uint64_t kNone = ~uint64_t{0};
+    struct Entry {
+        uint64_t frame = kNone;
+        FrameStamp stamp;
+    };
+    mutable std::mutex mutex_;
+    std::array<Entry, 256> entries_{};
+public:
+    void Put(uint64_t frame, FrameStamp stamp) {
+        const std::lock_guard lock(mutex_);
+        auto& entry = entries_[frame % entries_.size()];
+        entry = {frame, stamp};
+    }
+    FrameStamp Get(uint64_t frame) const {
+        const std::lock_guard lock(mutex_);
+        const auto& entry = entries_[frame % entries_.size()];
+        return entry.frame == frame ? entry.stamp : FrameStamp{};
+    }
+};
+// The stamp paired with the guest frame being recorded, or an untagged stamp.
+// The mask selects copies. A skipped frame still has a stamp for provenance.
+FrameStamp CurrentFrameStamp(uint32_t required_mask);
 constexpr uint64_t Align(uint64_t size, uint32_t alignment) {
     return (size + alignment - 1) / alignment * alignment;
+}
+
+enum class Absence : uint8_t { kNone, kOff, kNotUsed, kUnavailable };
+enum class Stage : uint8_t { kUnspecified, kRaw, kFiltered, kHistory };
+enum class Sampling : uint8_t { kUnspecified, kPoint, kLinear, kMinLinear, kMagLinear, kAnisotropic, kDepthAware, kBilateral };
+enum class DepthGrid : uint8_t { kUnspecified, kFull, kReduced, kRotating };
+
+template <typename Format>
+constexpr bool CaptureFormatMatches(uint32_t stream, Format format) {
+    using F = Format;
+    switch (stream) {
+    case kShadowMask: case kShadowRtSun: return format == F::R8G8B8A8_UNORM;
+    case kShadowCar: return format == F::R16G16_FLOAT;
+    case kShadowContact: return format == F::R16_FLOAT || format == F::R16G16_FLOAT;
+    case kDepth: return format == F::R32_FLOAT;
+    case kMirror: return format == F::R16G16B16A16_FLOAT;
+    default: return true;
+    }
+}
+constexpr uint32_t CaptureChannel(Buffer buffer, uint32_t mask_channel) {
+    return buffer == kShadowMask ? mask_channel : buffer == kShadowCar ? 2u : buffer == kShadowRtSun ? 1u : 0u;
+}
+template <typename Image>
+struct ContactSource {
+    const Image* image;
+    Stage stage;
+    Sampling sampling;
+};
+constexpr bool CapturePending(uint32_t requested, uint32_t valid, Buffer buffer) {
+    return (requested & Bit(buffer)) && !(valid & Bit(buffer));
+}
+constexpr Sampling ContactSampling(bool bilateral, bool split, bool low) {
+    return bilateral ? Sampling::kBilateral : !split && low ? Sampling::kDepthAware : Sampling::kPoint;
+}
+constexpr Sampling TermSampling(Buffer buffer) {
+    return buffer == kShadowCar ? Sampling::kPoint : buffer == kShadowRtSun ? Sampling::kLinear : Sampling::kUnspecified;
+}
+constexpr Sampling MaskSampling(uint32_t aniso, bool mag, bool min) {
+    return aniso ? Sampling::kAnisotropic : mag != min ? (min ? Sampling::kMinLinear : Sampling::kMagLinear)
+         : mag ? Sampling::kLinear : Sampling::kPoint;
+}
+constexpr bool MaskProductReadable(bool texture, bool depth, bool gamma, bool format) {
+    return texture && !depth && !gamma && format;
+}
+constexpr bool MaskReducedFresh(bool texture, uint64_t made_from, uint64_t writes) {
+    return texture && made_from == writes;
+}
+constexpr bool MaskSlotMatches(uint32_t slot, uint32_t bound) { return slot == bound; }
+constexpr bool MaskChannelValid(uint32_t channel) { return channel < 4; }
+constexpr bool SameFrame(uint64_t made, uint64_t current) { return made == current; }
+constexpr bool MaskProvenance(bool same_frame, bool same_key) { return same_frame && same_key; }
+constexpr uint64_t RendererAge(uint64_t current, uint64_t made) { return current - made; }
+constexpr Absence TermAbsence(bool enabled, bool read) {
+    return !enabled ? Absence::kOff : read ? Absence::kUnavailable : Absence::kNotUsed;
+}
+constexpr Absence MaskAbsence(bool read) { return TermAbsence(true, read); }
+constexpr Absence ContactAbsence(bool enabled, bool gated, bool read) {
+    return TermAbsence(enabled && !gated, read);
+}
+constexpr uint32_t DepthTagMask(bool cabin, uint32_t cabin_bit) { return 7u | (cabin ? cabin_bit : 0u); }
+constexpr DepthGrid DepthGridFor(bool full, bool rotating) {
+    return full ? DepthGrid::kFull : rotating ? DepthGrid::kRotating : DepthGrid::kReduced;
+}
+constexpr int64_t ProducedFrame(Buffer buffer, bool age_known, uint64_t frame, uint64_t age) {
+    return !age_known || (buffer == kMirror && age != 0) ? INT64_MIN : int64_t(frame) - int64_t(age);
+}
+constexpr int64_t MirrorProducedFrame(FrameStamp origin, uint64_t take_first, uint64_t update, uint64_t renderer_age) {
+    if (origin.tagged && origin.first == take_first && origin.update >= take_first && origin.update <= update &&
+        origin.update - take_first <= uint64_t(INT64_MAX)) return int64_t(origin.update - take_first);
+    if (renderer_age == 0 && update >= take_first && update - take_first <= uint64_t(INT64_MAX))
+        return int64_t(update - take_first);
+    return INT64_MIN;
 }
 
 struct Plane {
@@ -74,12 +202,48 @@ struct Plane {
     uint64_t offset = 0;            // from the start of the packed readback
     bool swap_rb = false;
     bool alternate = false;       // an alternate renderer target with different signal semantics
+    int64_t produced_frame = INT64_MIN;  // relative to the take; may predate frame zero
+    Stage stage = Stage::kUnspecified;
+    uint32_t depth_tag_mask = 7;
+    Sampling sampling = Sampling::kUnspecified;
+    uint32_t frame_width = 0, frame_height = 0;
+    DepthGrid depth_grid = DepthGrid::kUnspecified;
+    uint32_t depth_phase = 0;
+    uint32_t render_width = 0, render_height = 0;
+    uint64_t renderer_age = UINT64_MAX;
 };
 struct Frame {
     uint64_t index = 0;
     uint32_t empty = 0;  // explicitly gated streams, distinct from missing readbacks
     std::array<Plane, kCount> planes{};
+    std::array<Absence, kCount> absent{};
 };
+
+constexpr void RecordUnavailable(Frame& frame, uint32_t requested) {
+    for (size_t i = kFinal + 1; i < kCount; ++i) {
+        const auto bit = Bit(static_cast<Buffer>(i));
+        if ((requested & bit) && !(frame.empty & bit) && !frame.planes[i].crop.width &&
+            frame.absent[i] == Absence::kNone) {
+            frame.absent[i] = Absence::kUnavailable;
+        }
+    }
+}
+
+// An overlay-only snapshot is provisional until a sample with positive
+// reflection weight survives the frame's depth test.
+constexpr void VerifyMirrorOverlay(Frame& frame, const uint64_t* covered_samples) {
+    auto& plane = frame.planes[kMirror];
+    if (covered_samples && *covered_samples != 0 && plane.pixel_bytes) return;
+    plane = {};
+    frame.absent[kMirror] = covered_samples && *covered_samples == 0 ? Absence::kNotUsed : Absence::kUnavailable;
+}
+
+// A backend can return a zero for a query it never ran. Read it only
+// when the frame fence proves that the measurement ran.
+constexpr void ReadMirrorOverlay(Frame& frame, bool frame_completed, auto read) {
+    VerifyMirrorOverlay(frame, frame_completed ? read() : nullptr);
+}
+
 Plane Place(LumaCrop crop, uint32_t width, uint32_t height, uint32_t pixel_bytes,
             uint32_t channel_offset, bool swap_rb, uint64_t& end);
 
@@ -91,9 +255,13 @@ public:
 
 private:
     struct Written {
+        struct Missing { uint64_t frame; Absence reason; };
+        struct Origin { uint64_t frame; int64_t produced_frame; Stage stage; DepthGrid depth_grid; uint32_t depth_phase; uint64_t renderer_age; };
         Plane plane;
         std::vector<uint64_t> frames;
         std::vector<uint64_t> empty_frames;
+        std::vector<Missing> missing;
+        std::vector<Origin> origins;
     };
     std::filesystem::path root_;
     std::array<Written, kCount> streams_;

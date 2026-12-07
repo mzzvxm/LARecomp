@@ -59,6 +59,14 @@ std::vector<DlcContent::Version> DlcContent::Versions(std::string_view path) con
     return out;
 }
 
+bool DlcContent::Has(std::string_view path) const {
+    for (const auto& archive : archives_) {
+        Rpf3Entry entry;
+        if (archive->reader.Find(path, entry) && !entry.is_directory()) return true;
+    }
+    return false;
+}
+
 const DlcContent& InstalledDlc() {
     static DlcContent& content = *[] {
         auto* opened = &larecomp::Leak<DlcContent>();

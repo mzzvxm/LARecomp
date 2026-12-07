@@ -21,7 +21,7 @@ contract example, including the dependency example and the machine fleet.
 ## Local dependency kits
 
 The launcher's dependency kit reader uses `kits`. CMake reads `local_kits` for local
-builds. The NRD source entries pin each input at a full commit with a SHA-256 for
+builds. The NRD and `fidelityfx_linux` source entries pin each input at a full commit with a SHA-256 for
 each file. Linux DXC uses an archive hash and extracted file hashes shared by the
 game shader compiler setup and the NRD build. The optional build checks the
 Windows DXC notices against the same archive used by the Windows host compiler.
@@ -78,6 +78,10 @@ The rules:
 
 Which place the newer launcher comes from is not part of the contract; the launcher shows its own.
 
+`install.dlss_files` is the preferred name for the presence of the DLSS runtime. The install manifest and machine document
+also write `install.streamline_files` with the same probe or value so version 1 launchers can keep using it. Launchers that
+know both names prefer `install.dlss_files` and fall back to the older name for older game builds.
+
 ## SDK pin and prebuilt kit
 
 `launcher-recipe.json` can name the exact LAR-RXSDK revision in `sdk.commit`. Use 40 lowercase hexadecimal digits and match
@@ -126,12 +130,13 @@ and the quarter-size bounce row carry debug metadata.
 
 ### Check a tester-drop export
 
-From the public source checkout, set `$SdkInstall` to the prepared SDK kit for the pinned game, `$ReceiptDir` to an
-existing evidence directory and `$SettingsUiTest` to the standalone `larecomp_settings_ui_test` executable.
+From the public source checkout, set `$SdkInstall` to the prepared SDK kit, `$SdkSource` to its source tree,
+`$Clang` to clang++, `$ReceiptDir` to an existing evidence directory and `$SettingsUiTest` to the standalone
+`larecomp_settings_ui_test` executable.
 
 ```powershell
 $sourceDump = Join-Path $ReceiptDir 'source'
-python -I -B tools/check_settings_dump.py --sdk $SdkInstall --out $sourceDump
+python -I -B tools/check_settings_dump.py --clang $Clang --sdk $SdkInstall --sdk-source $SdkSource --out $sourceDump
 if ($LASTEXITCODE -ne 0) { throw 'Source settings UI export failed' }
 & $SettingsUiTest --bounce-export (Join-Path $sourceDump 'settings-ui.json') documentation/contract/examples
 if ($LASTEXITCODE -ne 0) { throw 'Source bounce settings contract failed' }

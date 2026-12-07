@@ -196,6 +196,7 @@
 {"mcla_capture_audio_surround", "MCLA/Cinematic"},
 {"mcla_capture_audio_timeout_ms", "MCLA/Cinematic"},
 {"mcla_capture_delay_ms", "MCLA/Cinematic"},
+{"mcla_gpu_mirror_debug_lookup", "MCLA/Cinematic"},
 {"mcla_capture_dir", "MCLA/Cinematic"},
 {"mcla_capture_ffmpeg", "MCLA/Cinematic"},
 {"mcla_capture_ffmpeg_args", "MCLA/Cinematic"},

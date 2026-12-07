@@ -41,7 +41,7 @@
 // picture); not in the map (the camera 9 km up sees no car to speak of: RulesFor(kMap).car_refl). The history is made from the
 // camera of the frame before it, of the same kind of view, and a frame after a change of kind (the pause menu opening, the map)
 // has none. In the pause view the vehicles are taken as still: the game's per-vehicle slots of a 4x frame are not trusted
-// (temporal_menu.h UseGameVehicleMotion, fix/garage-view 11062cb2: the IDs are handed out in draw order across the three tiles,
+// (temporal_menu.h UseGameVehicleMotion: the IDs are handed out in draw order across the three tiles,
 // a slot may hold another car's matrix), and a car in the garage or under the pause menu does not move by itself.
 //
 // THE HISTORY: at the game's mid-scene depth copy (into 078B0000: the ambient occlusion's trigger, ao.h), after the AO's

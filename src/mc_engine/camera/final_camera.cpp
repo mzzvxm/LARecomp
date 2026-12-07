@@ -10,6 +10,7 @@
 #include "camera_look.h"
 #include "larecomp_guest.h"
 #include "mc_engine/hooks/hooks_internal.h"
+#include "mc_engine/modloader/features/mod_rig.h"
 #include "native_gfx/guest/guest_resources.h"
 #include "player_car_view_rules.h"
 #include "settings/immortal.h"
@@ -169,6 +170,8 @@ REX_EXTERN(__imp__rex_sub_8239FE08);
 extern "C" REX_FUNC(rex_sub_8235CA60) {
   const uint32_t vehicle = ctx.r3.u32;
   __imp__rex_sub_8235CA60(ctx, base);
+  // After the game's copy: the rig poses the render's matrices, which this call has just refilled.
+  mc::modrig::PoseCar(vehicle, base);
   const auto view = mc::final_camera::CurrentPlayerCarView();
   if (view == mc::final_camera::PlayerCarView::kGame ||
       vehicle != ReadGuestU32(base, mc::final_camera::kPlayerVehicle)) return;
