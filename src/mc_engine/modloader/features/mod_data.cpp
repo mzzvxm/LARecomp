@@ -48,3 +48,30 @@ std::vector<ModDataFile> FindModDataFiles(const char* name) {
     }
     return out;
 }
+
+std::vector<ModDataFile> FindModDataFolderFiles(const char* folder, const char* extension) {
+    std::vector<ModDataFile> out;
+    std::error_code ec;
+    const std::filesystem::path models = ModelsDir();
+    if (!std::filesystem::is_directory(models, ec)) return out;
+    std::vector<std::filesystem::path> mods;
+    for (const auto& entry : std::filesystem::directory_iterator(models, ec)) {
+        if (entry.is_directory(ec) &&
+            !mc::modloader::IsReservedModFolder(entry.path().filename().string()))
+            mods.push_back(entry.path());
+    }
+    std::sort(mods.begin(), mods.end());
+    for (size_t i = 0; i < mods.size(); ++i) {
+        const std::filesystem::path dir = mc::modloader::FindDirNoCase(mods[i], folder);
+        if (!std::filesystem::is_directory(dir, ec)) continue;
+        std::vector<std::filesystem::path> files;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (entry.is_regular_file(ec) &&
+                mc::modloader::EqualsNoCase(entry.path().extension().string(), extension))
+                files.push_back(entry.path());
+        }
+        std::sort(files.begin(), files.end());
+        for (auto& file : files) out.push_back({int(i), mods[i].filename().string(), file});
+    }
+    return out;
+}

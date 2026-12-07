@@ -5,7 +5,7 @@
 // The case of 2026-11-18: gpu.driver = d3d12 / vulkan ran the boot build of the shader packs, because the test of the day (the
 // old mcla_gpu setting, true by default) said "Plume".
 //
-// The compile by hand (the msvc-target clang of labuild, from the source folder):
+// The compile by hand (the MSVC-targeting clang++, from the source folder):
 //   clang++ -std=c++23 -Isrc/gpu -Isrc/profile src/gpu/renderer_choice_test.cpp src/profile/larecomp_profile_store.cpp -o renderer_choice_test.exe
 
 #include <algorithm>

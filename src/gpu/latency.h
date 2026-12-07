@@ -82,6 +82,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace mcla::gpu {
 
@@ -128,6 +129,25 @@ SleepStats TakeSleepStats();
 // Which vendor's reducer the renderer found on its device; kNone where there is
 // none (no row, nothing happens).
 enum class Kind : uint8_t { kNone, kReflex, kAntiLag };
+// Plume has already checked and enabled the Vulkan device features.
+constexpr Kind VulkanKind(bool nv_low_latency, bool amd_anti_lag) {
+  return nv_low_latency ? Kind::kReflex : amd_anti_lag ? Kind::kAntiLag : Kind::kNone;
+}
+constexpr const char* KindFact(Kind kind) {
+  return kind == Kind::kReflex ? "reflex" : kind == Kind::kAntiLag ? "antilag2" : "none";
+}
+
+struct Want {
+  bool on = false;
+  bool boost = false;
+};
+constexpr Want ModeWanted(std::string_view mode, bool default_on, bool supports_boost,
+                          bool frame_generation) {
+  const bool boost = mode == "boost";
+  const bool on = frame_generation || mode == "on" || boost || (mode != "off" && default_on);
+  return {on, boost && supports_boost};
+}
+
 Kind AvailableKind();
 // What mcla_gpu_low_latency = auto comes to on this GPU.
 bool AutoIsOn();

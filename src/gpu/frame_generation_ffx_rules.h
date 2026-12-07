@@ -1,0 +1,111 @@
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+
+namespace mcla::gpu::ffx_fg {
+
+template <class Header>
+constexpr void LinkDescriptors(Header& create, Header& version, Header& backend, Header& override_id) {
+  create.pNext = &version;
+  version.pNext = &backend;
+  backend.pNext = &override_id;
+  override_id.pNext = nullptr;
+}
+
+struct PairTiming {
+  int64_t real_due;
+  bool count_generated;
+};
+
+constexpr PairTiming RealPresentTiming(bool has_generated, bool generated_presented,
+                                      int64_t shown_at, int64_t delay, int64_t now) {
+  const bool count = has_generated && generated_presented;
+  return {count && shown_at != 0 ? shown_at + delay : now, count};
+}
+
+// Windows historically paces from the attempted present, even on a failed call.
+template <bool CountAttempts, class PresentGenerated>
+constexpr PairTiming PresentPair(bool has_generated, int64_t delay, int64_t now,
+                                 PresentGenerated present_generated) {
+  bool presented = false;
+  const int64_t shown_at = has_generated ? present_generated(&presented) : 0;
+  return RealPresentTiming(has_generated, CountAttempts || presented, shown_at, delay, now);
+}
+
+enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kStop };
+
+constexpr std::chrono::seconds WaitLimit(PacerWait kind) {
+  switch (kind) {
+    case PacerWait::kPause: return std::chrono::seconds(5);
+    case PacerWait::kStop: return std::chrono::seconds(3);
+    default: return std::chrono::seconds(1);  // the existing free-slot stall budget
+  }
+}
+
+template <class Time>
+constexpr bool WaitExpired(PacerWait kind, Time start, Time now) {
+  return now - start >= WaitLimit(kind);
+}
+
+template <class Wait, class FallBack>
+bool WaitOrFallBack(PacerWait kind, Wait wait, FallBack fall_back) {
+  if (wait(WaitLimit(kind))) return true;
+  fall_back();
+  return false;
+}
+
+template <class Begin>
+bool BeginParkedSwitch(bool parked, Begin begin) {
+  if (!parked) return false;
+  begin();
+  return true;
+}
+
+inline bool MarkPacerTimeout(bool hidden, std::atomic<bool>& timed_out) {
+  return !hidden && !timed_out.exchange(true);
+}
+
+struct PacerRecovery {
+  bool Update(bool selected, bool hidden, bool active, bool timed_out) {
+    window_pause = active && (hidden || window_pause);
+    const bool new_timeout = timed_out && !seen_timeout;
+    seen_timeout = timed_out;
+    if (!selected) {
+      timeouts = 0;
+      retrying = false;
+    } else if (new_timeout) {
+      ++timeouts;
+      retrying = true;
+    }
+    if (!selected || hidden || new_timeout) first = last = -1;
+    return selected && new_timeout && Latched();
+  }
+
+  bool Latched() const { return timeouts >= 3; }
+  bool CanGenerate(bool hidden, bool timed_out) const {
+    return !hidden && !window_pause && !timed_out &&
+           (!retrying || (!Latched() && first >= 0 && last - first >= 5'000'000));
+  }
+
+  void RealPresent(bool ok, int64_t now) {
+    if (!retrying) return;
+    if (!ok) {
+      first = last = -1;
+      return;
+    }
+    if (first < 0 || now - last >= 1'000'000) first = now;
+    last = now;
+  }
+
+  bool window_pause = false;
+  bool retrying = false;
+
+ private:
+  int64_t first = -1, last = -1;
+  unsigned timeouts = 0;
+  bool seen_timeout = false;
+};
+
+}  // namespace mcla::gpu::ffx_fg

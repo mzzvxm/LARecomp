@@ -214,6 +214,31 @@ void TestTimedRefresh() {
   refresh.Reset();
   CHECK(refresh.Draw(t + 71ms, 45, false));
   CHECK(refresh.Draw(t + 94ms, 45, false));
+  CHECK(CaptureEvery(30, 7, 831250) == 2);
+  CHECK(CaptureEvery(30, 7, 831249) == 3);
+  CHECK(CaptureEvery(30, 7, 831251) == 2);
+  CHECK(CaptureEvery(30, 7, 4987500) == 1);
+  CHECK(CaptureEvery(24, 7, 831250) == 3);
+  CHECK(CaptureEvery(1, 7, 831250) == 60);
+  CHECK(CaptureEvery(0, 3, 4987500) == 3);
+  CHECK(CaptureEvery(0, 3, 0) == 1);
+  CHECK(CaptureEvery(30, 3, 0) == 1);
+
+  RefreshCadence cadence;
+  constexpr uint64_t step = 831250;
+  CHECK(cadence.Draw(t, 30, 9, false, step));
+  CHECK(!cadence.Draw(t + 150ms, 30, 9, false, step));
+  CHECK(cadence.Draw(t + 450ms, 30, 9, false, step));
+  CHECK(cadence.Draw(t + 451ms, 30, 9, false, std::nullopt));
+  CHECK(!cadence.Draw(t + 452ms, 30, 9, false, std::nullopt));
+  CHECK(cadence.Draw(t + 453ms, 30, 9, false, step));
+  CHECK(cadence.Draw(t + 454ms, 30, 9, true, step));
+  CHECK(!cadence.Draw(t + 455ms, 30, 9, false, step));
+  cadence.Reset();
+  CHECK(cadence.Draw(t + 456ms, 0, 3, false, step));
+  CHECK(!cadence.Draw(t + 457ms, 0, 3, false, step));
+  cadence.Reset();
+  CHECK(cadence.Draw(t + 458ms, 0, 3, false, step));
 }
 
 void TestRacerRanking() {

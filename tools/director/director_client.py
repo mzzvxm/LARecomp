@@ -120,18 +120,20 @@ class DirectorClient:
             obj["id"] = rid
             ev, box = threading.Event(), {}
             self._waiters[rid] = (ev, box)
-        data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-        if len(data) > MAX_LINE:
-            raise DirectorError("bad_args", "request longer than 1 MiB")
         try:
-            self._sock.sendall(data)
-        except OSError as e:
-            raise DirectorError("failed", f"send failed: {e}")
-        if not ev.wait(timeout):
+            data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+            if len(data) > MAX_LINE:
+                raise DirectorError("bad_args", "request longer than 1 MiB")
+            try:
+                self._sock.sendall(data)
+            except OSError as e:
+                raise DirectorError("failed", f"send failed: {e}") from e
+            if not ev.wait(timeout):
+                raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
+            return box
+        finally:
             with self._lock:
                 self._waiters.pop(rid, None)
-            raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
-        return box
 
     def request(self, cmd, args=None, wait=None, timeout_s=None, timeout=None):
         """The raw reply object ({"id", "ok", "result" | "error"}); never raises for an error reply."""
@@ -1361,7 +1363,7 @@ class MockServer:
         if not self.fixed and a["times"]:
             return self._err("not_ready", "shot.schedule needs the fixed step: call transport.mode {fixed:true} first (the stills must fall on the take's frames)")
         times = sorted(float(t) for t in a["times"])
-        self.schedule = [(t, base / f"t{int(round(t * 1000)):06d}.png", i + 1, len(times)) for i, t in enumerate(times)]
+        self.schedule = [(t, base / f"t{int(t * 1000 + 0.5):06d}-{i + 1:04d}.png", i + 1, len(times)) for i, t in enumerate(times)]
         return self._ok({"count": len(times), "dir": str(base)})
 
     def _cmd_take_render(self, a, ctx):

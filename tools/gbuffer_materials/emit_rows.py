@@ -1,4 +1,4 @@
-r"""The emitter of the compiled-in texture rows (package PBR-2, perf/PBR.md section 2).
+r"""The emitter of the compiled-in texture rows.
 
   python -I emit_rows.py --table <fixture_table.txt> [--table more ...] [--overrides fixture_overrides.txt] --out <local-output.inc> [--label text]
 

@@ -52,6 +52,16 @@
       "type": "object",
       "description": "Inputs selected directly by CMake for local builds.",
       "properties": {
+        "dlss_linux": {
+          "type": "object",
+          "required": ["version", "url", "groups", "files"],
+          "properties": {
+            "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+            "url": { "type": "string", "pattern": "^https://[^ ]+/[0-9a-f]{40}$" },
+            "groups": { "type": "object", "minProperties": 1 },
+            "files": { "$ref": "#/$defs/pinnedFiles" }
+          }
+        },
         "nrd": { "$ref": "#/$defs/sourceKit" },
         "nrd_shadermake": { "$ref": "#/$defs/sourceKit" },
         "nrd_mathlib": { "$ref": "#/$defs/sourceKit" },

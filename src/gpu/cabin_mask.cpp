@@ -135,7 +135,8 @@ plume::RenderPipeline* CabinMask::Pipeline(uint32_t variant) {
 }
 
 CabinMask::Result CabinMask::Record(plume::RenderCommandList& list, Device& device, HostPasses& passes, PassTiming& timing,
-                                  const car_frame::Frame& frame, const car_frame::Draw& mirror, const mirror_glass::Result& glass) {
+                                    const car_frame::Frame& frame, const car_frame::Draw& mirror, const mirror_glass::Result& glass,
+                                    bool force_covered) {
   temporal::Mat4 view_to_world, world_to_mirror;
   if (!temporal::Inverse(frame.view, &view_to_world) || !temporal::Inverse(mirror.model_to_world, &world_to_mirror)) {
     return {kInvalidBindlessSlot, "mask transform unavailable"};
@@ -170,7 +171,7 @@ CabinMask::Result CabinMask::Record(plume::RenderCommandList& list, Device& devi
   const auto now = std::chrono::steady_clock::now();
   const bool valid = last_glass_ == mirror.mesh_key && image_.slot != kInvalidBindlessSlot;
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - updated_).count();
-  if (!cab::Refresh(valid, changed, motion, elapsed)) return {image_.slot, nullptr};
+  if (!force_covered && !cab::Refresh(valid, changed, motion, elapsed)) return {image_.slot, nullptr};
 
   if (!Prepare(device, passes)) return {kInvalidBindlessSlot, "mask shaders or layout unavailable"};
   bool pending = false;
@@ -192,7 +193,7 @@ CabinMask::Result CabinMask::Record(plume::RenderCommandList& list, Device& devi
                 plume::RenderTextureBarrier(image_.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
   image_.layout = plume::RenderTextureLayout::COLOR_WRITE;
   list.setFramebuffer(image_.framebuffer.get());
-  list.clearColor(0, plume::RenderColor(0, 0, 0, 0));
+  list.clearColor(0, plume::RenderColor(force_covered ? 1.0f : 0.0f, 0, 0, 0));
   const plume::RenderViewport viewport(0, 0, float(cab::kMaskWidth), float(cab::kMaskHeight));
   const plume::RenderRect scissor(0, 0, int32_t(cab::kMaskWidth), int32_t(cab::kMaskHeight));
   list.setViewports(&viewport, 1);
@@ -231,7 +232,7 @@ CabinMask::Result CabinMask::Record(plume::RenderCommandList& list, Device& devi
   image_.layout = plume::RenderTextureLayout::SHADER_READ;
   timing.Mark(&list, "after cabin mask");
   if (!valid || changed) REXLOG_INFO("[cabin mask] refreshed {} x {} from {} rigid draws", cab::kMaskWidth, cab::kMaskHeight, parts_.size());
-  last_glass_ = mirror.mesh_key;
+  last_glass_ = force_covered ? 0 : mirror.mesh_key;
   last_eye_ = eye;
   updated_ = now;
   cached_parts_.swap(parts_);

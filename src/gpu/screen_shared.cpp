@@ -162,7 +162,7 @@ float ScreenShared::ExposureFactor() const {
 
 void ScreenShared::BeginFrame(uint64_t frame_serial) {
   // Once for every command buffer the Scene opens: a second one of a guest frame that was already published (its capture, its chain and the history trade wait for the present) keeps the frame
-  // as it is, and the number of such repeats is logged (guest_frame.h, review F2). A buffer that opens before the frame was published (the empty one of an idle present) starts it afresh.
+  // as it is, and the number of such repeats is logged (guest_frame.h). A buffer that opens before the frame was published (the empty one of an idle present) starts it afresh.
   if (!guest_.Begin()) {
     if (guest_frame::LogDue(guest_.repeats())) {
       REXLOG_INFO("{} BeginFrame ran twice in one guest frame ({} times so far: opened again after the frame was published; the published frame, the capture and the history trade are kept)", kPrefix,

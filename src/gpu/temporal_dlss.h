@@ -155,6 +155,7 @@
 
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -169,7 +170,11 @@ class DlssBackend final : public TemporalBackend {
   DlssBackend();
   ~DlssBackend() override;
 
+#if defined(LARECOMP_DLSS_NGX)
+  const char* Name() const override { return "DLSS (NGX)"; }
+#else
   const char* Name() const override { return "DLSS (Streamline)"; }
+#endif
   void Probe(Device& device, FrameRing& frames) override;
   BackendStatus Status() const override;
   void Request(const BackendRequest& request) override;
@@ -361,7 +366,7 @@ enum class ReflexMarker : uint8_t {
 // again soon; kRefused is Streamline saying no (`why` has its answer).
 enum class ReflexModeResult : uint8_t { kDone, kBusy, kRefused };
 
-// What Streamline said about Ray Reconstruction (any thread, never waits for a feature's creation).
+// Ray Reconstruction support and context status (any thread).
 struct RayReconstructionFacts {
   bool built = false;      // this build has it (LARECOMP_HAS_DLSS_RR: the plugin's header and its two files were fetched)
   bool asked = false;      // Streamline was started with the Ray Reconstruction plugin
@@ -381,6 +386,9 @@ struct RayReconstructionFacts {
 
 #if defined(LARECOMP_HAS_DLSS)
 RayReconstructionFacts GetRayReconstructionFacts();
+#if defined(LARECOMP_DLSS_NGX)
+bool NgxRayReconstructionFilesPresent(const std::filesystem::path& folder);
+#endif
 FrameGenerationFacts GetFrameGenerationFacts();
 bool FrameGenerationFilesPresent(std::string* missing);
 LoadResult LoadFrameGeneration(bool loaded, std::string* why);

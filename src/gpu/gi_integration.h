@@ -92,7 +92,7 @@ class GiIntegration {
   bool idle_by_watchdog(uint64_t frame) const { return frame < idle_until_; }
 
  private:
-  void LatchPoseAndLight();
+  void LatchPoseAndLight(uint32_t samples);
   void LogDecision(const gi_setting::Decision& decision);
 
   GiField* field_ = nullptr;
