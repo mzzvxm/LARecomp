@@ -8,8 +8,8 @@
 //     is the point the validator's latch stood for. See larecomp_app_settings.h.
 //   * frame_step_cap: "adaptive" or a number of milliseconds. This class carries it.
 //
-// HOW. SettingBase is the untyped part the registry, the console and the settings panel use. The typed part is four
-// virtual functions (rexglue with the settings thread model: Commit, Render, RenderDefault, WaitForCommit); this is
+// HOW. SettingBase is the untyped part the registry, the console and the settings panel use. The typed part provides
+// Commit, Render, RenderDefault, ReadEntry and WaitForCommit. This is
 // the same as Setting<std::string> with one more test in Commit. A refused text stores nothing and Commit says so with
 // the SDK's own "did not store" error (the reason goes to the log from here). Check() (the pre-test of SetText) is not
 // virtual and does not run the validator: only a commit does.
@@ -125,8 +125,9 @@ class ValidatedString final : public rex::SettingBase {
         return admitted;
       }
       const bool changed = staged_ != text;
+      const bool differs = active_ != text;
       staged_ = std::string(text);
-      published = FinishCommit(layer, kind, changed);
+      published = FinishCommit(layer, kind, changed, differs);
       if (published) {
         active_ = staged_;
         AdvanceGeneration();
@@ -142,6 +143,10 @@ class ValidatedString final : public rex::SettingBase {
     return staged_;
   }
   std::string RenderDefault() const override { return default_; }
+  rex::SettingEntry ReadEntry() const override {
+    std::lock_guard lock(mutex_);
+    return {GetLayer(), staged_};
+  }
   void WaitForCommit() const override { std::lock_guard lock(mutex_); }
 
   Validator validator_;

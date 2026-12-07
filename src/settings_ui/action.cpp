@@ -37,6 +37,8 @@ constexpr struct Alias {
 // The system modules need app information during Connect even for metadata collection.
 class CatalogAppInfo final : public rex::IModule, private rex::IAppInfo {
 public:
+    REX_MODULE_SERVES(::rex::IAppInfo)
+
     std::string_view GetName() const override { return "settings-ui"; }
     rex::Result<void> Connect(rex::IInterfaceFactory&) override { return rex::Ok(); }
     void Disconnect() override {}
