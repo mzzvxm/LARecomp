@@ -23,7 +23,7 @@ SIDES = ("left", "right", "center", "top", "bottom")
 WORLD_KEYS = ("hour", "weather", "scenery", "traffic", "peds", "parked", "police", "racers", "timescale")
 TOGGLES = ("traffic", "peds", "parked", "police", "racers")
 OPAQUE = ("cam", "cut", "hud", "car", "start")
-VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
+VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, input, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
 MIN_CAPTURE_FPS = 10.0
 CAPTURE_SINKS = ("none", "ffmpeg", "png", "raw")  # capture_core.h SinkKind (M2b)
 TAKE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")  # a take's folder name (scene.cpp IsTakeName)
@@ -1341,6 +1341,11 @@ class Parser:
             return self.label(n, t, a)
         if verb == "mark":
             return self.mark(n, t, a)
+        if verb == "input":
+            if (t <= 0 or len(a) != 2 or a[0].lower() != "pause"
+                    or not re.fullmatch(r"[0-9]{1,3}", a[1]) or not 1 <= int(a[1]) <= 600):
+                return self.err(n, "input pause <updates> needs a time after zero and 1 to 600 whole updates")
+            return self.add(Ev(t, n, verb, state=int(a[1])))
         if verb == "preset":
             if len(a) != 1 or a[0] not in ("vanilla", "enhanced", "enhanced_rt", "custom"):
                 return self.err(n, "preset needs vanilla, enhanced, enhanced_rt or custom")
@@ -2075,6 +2080,8 @@ def describe(e):
         return f'label "{e.text}"' + (f" side {e.side}" if e.side else "") + (f" for {fmt(e.over)} s" if e.over > 0 else "")
     if e.track == "mark":
         return f"mark {e.name}"
+    if e.track == "input":
+        return f"input pause {e.state}"
     if e.track in ("preset", "preset_label"):
         return f"{e.track} {e.text}"
     if e.track == "split":
@@ -2087,6 +2094,12 @@ def describe(e):
             extra += f' rects "{e.capture_rects}"'
         return f"capture fps {fmt(e.to)}{extra}"
     return e.track + " " + " ".join(e.words)
+
+
+def pinned_pause_note(scene):
+    if any(event.track == "input" for event in scene.events):
+        return "input pause acts only during a pinned take"
+    return ""
 
 
 def main(argv=None):
@@ -2152,6 +2165,8 @@ def main(argv=None):
         else:
             for x in order:
                 print(x.text(p.name))
+            if note := pinned_pause_note(sc):
+                print(f"{p.name}: note: {note}")
             if args.list:
                 for e in sc.sorted_events():
                     print(f"  t={e.t:8.2f}  line {e.line:<4} {describe(e)}")
@@ -2277,6 +2292,12 @@ def selftest():
            "reject an unknown scenery clock")
     check_(has(lint("world scenery\nend 3\n", FAKE_SRC), "error", 1, "'scenery' needs a value"),
            "require a scenery clock value")
+
+    pause = lint("at 2 input pause 36\nend 5\n", FAKE_SRC)
+    check_(not pause.diags and [(e.track, e.t, e.state) for e in pause.events] == [("input", 2, 36)],
+           "a timed pause keeps its scene time and update count")
+    for key in ("input pause 36", "at 2 input pause 12.5", "at 2 input pause 601", "at 2 input start 36"):
+        check_(has(lint(key + "\n", FAKE_SRC), "error", 1, "input pause <updates>"), f"reject {key}")
 
     pr = lint("scene s\npreset vanilla\nat 3 preset enhanced\nat 6 preset enhanced_rt\nat 6 preset_label on\nend 9\n", FAKE_SRC)
     check_(not pr.diags and len(pr.events) == 4, "preset names and a label key parse")

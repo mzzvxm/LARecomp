@@ -18,6 +18,7 @@
 #include <ffx_api.h>
 #include <ffx_api_types.h>
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -25,6 +26,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <codecvt>
+#include <locale>
+#endif
 
 #include "backend.h"
 #include "temporal_backend.h"
@@ -50,6 +55,7 @@ inline std::string Utf8(const wchar_t* text) {
   if (!text) {
     return {};
   }
+#ifdef _WIN32
   const int bytes = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
   if (bytes <= 1) {
     return {};
@@ -57,8 +63,12 @@ inline std::string Utf8(const wchar_t* text) {
   std::string out(size_t(bytes) - 1, '\0');
   WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), bytes, nullptr, nullptr);
   return out;
+#else
+  return std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.to_bytes(text);
+#endif
 }
 
+#ifdef _WIN32
 // The folder of the running exe, with a trailing separator; empty when it cannot be had.
 inline std::wstring ExeDirectory() {
   wchar_t path[MAX_PATH * 2];
@@ -84,6 +94,7 @@ inline HMODULE LoadByFullPath(const std::wstring& path, DWORD* error) {
   *error = module ? 0 : GetLastError();
   return module;
 }
+#endif
 
 struct Version {
   uint64_t id = 0;

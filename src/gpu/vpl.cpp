@@ -495,9 +495,9 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
       !summary.source || !summary.source->texture || summary.sample_slot == kNoSlot) return false;
   AmbientOcclusion::FrameCameraOut axes;
   float view[16];
-  bool own;
+  const uint32_t guest_samples = temporal::MainDepthSamples(summary.source_key);
   const bool bounce = enabled_ && menu_world::RulesFor(ao_->FrameWorld()).bounce &&
-                      ao_->FrameCameraNow(&axes) && axes.have_rows && ao_->TriggerViewInverse(view, &own);
+                      ao_->FrameCameraNow(&axes, guest_samples) && axes.have_rows && ao_->TriggerViewInverse(guest_samples, view);
   if (!bounce && !has_direct && !gi_buffer) return false;
   if (!bounce) {
     std::memcpy(view, sf.camera.view_inverse, sizeof(view));
