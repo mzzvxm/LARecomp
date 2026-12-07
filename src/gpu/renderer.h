@@ -182,6 +182,7 @@ class Renderer final : public RenderThread::Executor {
 
   // Any thread.
   void BeginShutdown();
+  static bool ShuttingDown() { return shutting_down_.load(std::memory_order_acquire); }
   // Lifecycle thread. Implies BeginShutdown. Pass fast_exit only for the process-lifetime renderer.
   void Shutdown(bool fast_exit = false);
 
@@ -424,7 +425,8 @@ class Renderer final : public RenderThread::Executor {
   RenderThread thread_;
 
   std::shared_ptr<OverlayHost> overlay_host_;
-  std::atomic<bool> shutting_down_{false};
+  // The native renderer lives for the process. Capture waits also read this flag.
+  inline static std::atomic<bool> shutting_down_{false};
   std::atomic<uint8_t> resize_requests_{0};  // ResizeSource bits since the last present
   bool initialized_ = false;
   bool validate_ = false;       // mcla_gpu_validate, read at Initialize

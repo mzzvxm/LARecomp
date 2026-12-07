@@ -104,6 +104,7 @@ struct Frame {
 class TakeWriter {
  public:
   bool Open(const TakeSpec& spec, const DeviceInfo& device);
+  bool CheckSpace(uintmax_t first_frame_bytes);
   bool Append(const Frame& frame);
   bool Finish();
   const std::string& error() const { return error_; }
