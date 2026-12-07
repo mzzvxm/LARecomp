@@ -114,6 +114,7 @@ void VehicleFxPass::Shutdown() {
   }
   pictures_ = {};
   car_ = {};
+  held_ = {};
   pipelines_.clear();
   listed_.clear();
   vertex_shader_.reset();
@@ -129,14 +130,36 @@ void VehicleFxPass::Shutdown() {
 
 bool VehicleFxPass::BeginFrame() {
   armed_ = false;
+  // The pause view (photo mode) holds the last published state: the game clock is stopped, so what the car
+  // shows is what it showed. Only while the previous frame was a pause view's; the play view is as before.
+  const bool pause = pause_seen_;
+  pause_seen_ = false;
   wanted_ = layout_ && fx::Global().Take(&car_);
-  if (!wanted_) car_ = {};
+  if (wanted_) {
+    held_ = car_;
+  } else if (layout_ && pause && held_.asset) {
+    car_ = held_;
+    wanted_ = true;
+  } else {
+    car_ = {};
+    held_ = {};
+  }
   return wanted_;
 }
 
 void VehicleFxPass::OnResolve(const ResolveCache::Summary& summary) {
-  if (wanted_ && summary.depth_copy && summary.dest_address == kTriggerDestination &&
-      temporal::IsPlaySamples(temporal::MainDepthSamples(summary.source_key))) {
+  if (!wanted_ || !summary.depth_copy) return;
+  const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
+  if (samples == temporal::kPauseSamples) {
+    // Photo mode and the pause menu draw the world at 4 samples. Its mid-scene depth copy is not known to
+    // land at the play view's destination: any copy of the main depth arms, and the first one is logged.
+    pause_seen_ = true;
+    armed_ = true;
+    if (!pause_logged_) {
+      pause_logged_ = true;
+      REXLOG_INFO("{} pause view: main depth copy to {:#x}", kPrefix, summary.dest_address);
+    }
+  } else if (summary.dest_address == kTriggerDestination && temporal::IsPlaySamples(samples)) {
     armed_ = true;
   }
 }

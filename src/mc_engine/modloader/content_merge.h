@@ -68,6 +68,16 @@ struct RimOrder {
 RimOrder KeepRimOrder(const std::vector<std::string>& remembered,
                       const std::vector<std::string>& installed);
 
+// The game's list of the texture dictionaries it may stream (resources/ui/
+// textures/streamables.xlist, one "folder\name " per line between "{" and
+// "}"): sub_82213398 reads it at boot and looks a picture up by name in what it
+// found, so a garage picture that is not listed is never loaded, whatever the
+// archive holds. `names` are in that form ("garage\dyntextures\showroom\sh_x");
+// the ones `base` already lists are not added twice. `added` counts the new
+// lines. False, with `error`, when the list has no closing brace.
+bool AddStreamableNames(const Bytes& base, const std::vector<std::string>& names, Bytes& out,
+                        size_t& added, std::string& error);
+
 enum class Kind { kNone, kStringTable, kSampleList };
 
 // What can merge the file at this archive path.

@@ -6349,6 +6349,63 @@ void Init() {
         }
     }
 
+    // A garage picture the archive holds is not enough: sub_82213398 reads
+    // resources/ui/textures/streamables.xlist at boot and the game finds a
+    // picture only by a name listed there, so the photos of a mod's car (showroom,
+    // mini showroom, my rides, reward) stayed blank. List them here, over the
+    // game's own copy of the list.
+    {
+        constexpr std::string_view kList = "resources/ui/textures/streamables.xlist";
+        constexpr std::string_view kTextures = "resources/ui/textures/";
+        constexpr std::string_view kPictures = "resources/ui/textures/garage/dyntextures/";
+        std::vector<std::string> names;
+        bool own_list = false;
+        for (const std::string& path : taken_paths) {
+            if (path == kList) own_list = true;
+            if (path.starts_with(kPictures) && path.ends_with(".xtd")) {
+                std::string name = path.substr(kTextures.size());  // "garage/..."
+                name.resize(name.size() - 4);
+                std::replace(name.begin(), name.end(), '/', '\\');
+                names.push_back(std::move(name));
+            }
+        }
+        if (!names.empty() && own_list) {
+            LARECOMP_APP_WARN("[mods] {} ships its own list of streamable pictures: the {} garage "
+                              "picture(s) of the mods are not added to it", kList, names.size());
+        } else if (!names.empty()) {
+            std::vector<uint8_t> base;
+            const std::vector<DlcContent::Version> content =
+                InstalledDlc().Versions(std::string(kList));
+            Rpf3Reader game_archive;
+            Rpf3Entry entry;
+            bool have_base = false;
+            if (!content.empty()) {
+                base = content.back().data;
+                have_base = true;
+            } else {
+                have_base = game_archive.Open(source_archive) && game_archive.Find(kList, entry) &&
+                            game_archive.ReadPlainFile(entry, base);
+            }
+            std::vector<uint8_t> listed;
+            size_t added = 0;
+            std::string error;
+            if (!have_base) {
+                LARECOMP_APP_ERROR("[mods] cannot read the game's {}: the garage pictures of the "
+                                   "mods will not show", kList);
+            } else if (!merge::AddStreamableNames(base, names, listed, added, error)) {
+                LARECOMP_APP_ERROR("[mods] cannot add the garage pictures to {}: {}", kList,
+                                   error);
+            } else {
+                const uint32_t listed_size = static_cast<uint32_t>(listed.size());
+                writer.Add(std::string(kList), std::move(listed), listed_size, 0);
+                taken_paths.push_back(std::string(kList));
+                taken_sources.emplace_back();
+                LARECOMP_APP_INFO("[mods] {}: {} garage picture(s) of mods listed ({} bytes)",
+                                  kList, added, listed_size);
+            }
+        }
+    }
+
     if (!raw_files.empty()) boot::EndPhase();
 
     if (!larecomp::settings::model_mods_cache.Get()) {
