@@ -720,6 +720,7 @@ void Renderer::Shutdown(bool fast_exit) {
   if (!initialized_) {
     return;
   }
+  latency::StopXellFrames();
   initialized_ = false;
   ShutdownClock clock;
   // 1. No more recording: the render thread finishes the command it is on and
@@ -776,6 +777,7 @@ void Renderer::Shutdown(bool fast_exit) {
   //    while all the components they name are still alive. Skipped by
   //    FrameRing when the device is lost.
   frames_.WaitIdle();
+  latency::ReleaseXell();
   for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) ReadCityTiming(slot);
   // 3. Reverse creation order; the GPU is idle, so components destroy their
   //    objects directly. Ordered teardown rather than reblue's deliberate leak:
@@ -1496,6 +1498,8 @@ void Renderer::SubmitFrameWithoutPresent() {
     markers_.Drop();
     return;
   }
+  const auto xell_frame = latency::XellPresentRecord(thread_.stream());
+  latency::MarkXell(xell_frame, latency::FramePhase::kRenderSubmitStart);
   plume::RenderCommandList* list = frames_.list();
   const uint32_t slot = frames_.slot();
   markers_.Pop(list, PerfMarkers::kPhase);  // Scene
@@ -1509,6 +1513,7 @@ void Renderer::SubmitFrameWithoutPresent() {
     pass_timing_.OnSubmitted(slot);
     occlusion_.OnSubmitted(slot);
     latency::OnRenderSubmitted();
+    latency::MarkXell(xell_frame, latency::FramePhase::kRenderSubmitEnd);
   }
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
@@ -1609,7 +1614,7 @@ void Renderer::UpdateComposedPresentCeiling() {
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                           int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                          PresentPath path, int64_t prior_deadline_wait) {
+                          latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
 #if defined(_WIN32)
   const uint32_t ceiling = composed_present_ceiling();
@@ -1632,7 +1637,10 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
 #endif
   const auto card_session = performance::ActiveSession();
   int64_t present_at = 0;
+  latency::MarkXell(xell_frame, latency::FramePhase::kPresentStart);
   const PresentResult result = swap_chain_.Present(image, path, card_session ? &present_at : nullptr);
+  latency::MarkXell(xell_frame, latency::FramePhase::kPresentEnd);
+  latency::DiscardXell(xell_frame);
   fg_.NoteRealPresent(result == PresentResult::kPresented);
   latency::OnPresentEnd(latency_frame);
   if (path != PresentPath::kDefault) {
@@ -1714,7 +1722,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.path, d.prior_deadline_wait);
+             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait);
   return deadline_wait;
 }
 
@@ -1962,6 +1970,10 @@ void Renderer::ExecutePresent(PresentSource source) {
   const int64_t prior_deadline_wait = FlushDeferredPresent(/*wait=*/true, measure_deadline_wait);
   tail_open_ = false;
   const latency::IdlePresentScope idle_scope(source == PresentSource::kIdle);
+  struct XellPacket {
+    latency::FrameId id;
+    ~XellPacket() { latency::DiscardXell(id); }
+  } xell{latency::XellPresentRecord(thread_.stream())};
   if (device_.IsLost()) {
     ReportDeviceLost();
     // Nothing recorded will run: drop the guest frame being recorded.
@@ -1972,6 +1984,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     }
     return;
   }
+  latency::PollXellReset(device_);
   if (source == PresentSource::kGuest) {
     guest_has_presented_ = true;
     last_guest_present_ = std::chrono::steady_clock::now();
@@ -2082,6 +2095,8 @@ void Renderer::ExecutePresent(PresentSource source) {
     backend::ForgetImageContents(swap_chain_.texture(image));
   }
 
+  // The present record identifies the exact submission even if replay opened its list earlier.
+  latency::MarkXell(xell.id, latency::FramePhase::kRenderSubmitStart);
   // Already open when the guest frame had scene records.
   plume::RenderCommandList* list = OpenFrameList();
   if (!list) {
@@ -2111,6 +2126,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   pass_timing_.OnSubmitted(slot);
   occlusion_.OnSubmitted(slot);
   latency::OnRenderSubmitted();
+  latency::MarkXell(xell.id, latency::FramePhase::kRenderSubmitEnd);
 
   // A scheduled guest frame (gpu.h SetNextPresentTarget) goes to the screen at
   // its time: submitted now, presented by the render thread loop when the time
@@ -2128,10 +2144,10 @@ void Renderer::ExecutePresent(PresentSource source) {
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
-                 latency_frame, path, prior_deadline_wait};
+                 latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait};
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, path, prior_deadline_wait);
+               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait);
   }
   capture_.OnPresented();
   AdvanceFrame();
@@ -2630,6 +2646,7 @@ void Renderer::ReportDeviceLost() {
     return;
   }
   device_lost_reported_ = true;
+  latency::StopXellFrames();
   // What the renderer does about it is what it already did on D3D12: nothing more is submitted or
   // presented (Device::IsLost stops every creation, submit and wait), the guest runs on.
   std::vector<std::string> lines;
