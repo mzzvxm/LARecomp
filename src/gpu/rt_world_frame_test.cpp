@@ -21,9 +21,11 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "hlsl_cpp_shim.h"
@@ -1421,6 +1423,32 @@ size_t CountOf(const std::string& text, const std::string& needle) {
   return n;
 }
 
+std::string_view SceneBlock(std::string_view code, size_t start) {
+  const size_t open = code.find('{', start);
+  if (open == std::string_view::npos) return {};
+  int depth = 1;
+  for (size_t i = open + 1; i < code.size(); ++i) {
+    if (code[i] == '{') ++depth;
+    if (code[i] == '}' && --depth == 0) return code.substr(open + 1, i - open - 1);
+  }
+  return {};
+}
+
+bool WorldViewFollowsBindings(std::string_view block, std::string_view top_level, std::string_view hit_bind,
+                              std::string_view world_publish) {
+  const size_t top = block.find(top_level);
+  const size_t hit = block.find(hit_bind);
+  const size_t world = block.find(world_publish);
+  if (top == block.npos || hit == block.npos || world == block.npos || !(top < hit && hit < world)) return false;
+
+  const auto at_block_scope = [block](size_t at) {
+    const auto prefix = block.substr(0, at);
+    const bool statement_start = prefix.empty() || prefix.back() == ';' || prefix.back() == '}';
+    return statement_start && std::count(prefix.begin(), prefix.end(), '{') == std::count(prefix.begin(), prefix.end(), '}');
+  };
+  return at_block_scope(top) && at_block_scope(hit) && at_block_scope(world);
+}
+
 void TestSources(const std::string& src) {
   const std::string hlsl_dir = src + "/gpu/hlsl/";
   const std::string probe = ReadFile(hlsl_dir + "rt_world_probe_cs.hlsl");
@@ -1474,12 +1502,29 @@ void TestSources(const std::string& src) {
     CHECK(Has(line, "6 + CityHitScene::kBindingCount + RtWorldFrame::kBindingCount, 0, \"car rt set\""));
     CHECK(direct + hit_bindings + rw::kBindingCount == 12);
   }
-  // the two top level paths tell the world frame the view and bind its buffers, and the order is: the hit data, then the world's
+  // Both top level paths publish the view after the hit bindings. The car
+  // scene also publishes it when only other cars or the city were drawn.
   {
-    CHECK(CountOf(scene, "world_->NoteView(") == 2 && CountOf(scene, "world_->Bind(res.set.get(), world_bindings_, slot);") == 2);
-    CHECK(Has(scene, "world_->NoteView(frame.view, flip_z, /*car=*/true);") && Has(scene, "world_->NoteView(view, flip_z, /*car=*/false);"));
-    const size_t first = scene.find("world_->NoteView(frame.view");
-    CHECK(scene.rfind("hit_->Bind(res.set.get(), hit_bindings_, slot);", first) != std::string::npos);
+    const std::regex non_code(R"cpp(//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')cpp");
+    const std::string code = std::regex_replace(std::regex_replace(scene, non_code, ""), std::regex(R"(\s+)"), "");
+    const auto car = SceneBlock(code, code.find("boolCarRtScene::OnResolve("));
+    const auto city = SceneBlock(code, code.find("boolCarRtScene::OnResolveCityOnly("));
+    const std::string_view car_top = "if(!RecordTopLevel(res,list,tlas_info,reused_top,true)){returnrecorded;}";
+    const size_t car_top_pos = car.find(car_top);
+    const size_t car_pass = car_top_pos == car.npos ? car.npos : car.rfind("if(count!=0){", car_top_pos);
+
+    Check(CountOf(code, "world_->NoteView(") == 2 && CountOf(code, "world_->Bind(res.set.get(),world_bindings_,slot);") == 2,
+          "the car scene and city-only path each publish one world view and bind it");
+    const size_t player_drawn = car.find("constboolplayer_drawn=frame.valid&&!frame.draws.empty();");
+    Check(player_drawn != car.npos && player_drawn < car_pass,
+          "the car scene marks the player drawn only for a valid frame with draws");
+    Check(WorldViewFollowsBindings(SceneBlock(car, car_pass), car_top, "if(hit_){hit_->Bind(res.set.get(),hit_bindings_,slot);",
+                                   "if(world_){world_->NoteView(frame.view,flip_z,player_drawn);world_->Bind(res.set.get(),world_bindings_,slot);}"),
+          "the car scene publishes its view and player-drawn flag after the top level and hit bindings, even without the player");
+    Check(WorldViewFollowsBindings(city, "if(!RecordTopLevel(res,list,tlas_info,reused_top,false)){returnrecorded;}",
+                                   "hit_->Bind(res.set.get(),hit_bindings_,slot);",
+                                   "if(world_){world_->NoteView(view,flip_z,false);world_->Bind(res.set.get(),world_bindings_,slot);}"),
+          "the city-only path publishes the predicted view without the car flag after the top level and hit bindings");
   }
   // the scene: the frame's start, the cascades, the fill right after the top level, before the probe field
   {

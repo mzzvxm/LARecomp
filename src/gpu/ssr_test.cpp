@@ -523,6 +523,24 @@ void TestPush() {
     Check(!sr::SameCamera(a, b), "a camera that moved half a unit is not");
     b[12] = std::nanf("");
     Check(!sr::SameCamera(a, b), "a NaN is not a camera");
+    b[12] = a[12];
+    sr::HistoryKey previous, now;
+    previous.valid = now.valid = true;
+    previous.frame = 41;
+    now.frame = 42;
+    previous.pause_fx = now.pause_fx = gb::PauseFxView::kGarage;
+    Check(sr::SameHistoryCamera(previous, now, a, b), "a held garage uses the last reflection's camera");
+    b[0] += 0.1f;
+    Check(!sr::SameHistoryCamera(previous, now, a, b), "a lens change breaks the held floor history");
+    b[0] = a[0];
+    ++now.frame;
+    Check(!sr::SameHistoryCamera(previous, now, a, b), "a missed update breaks the held floor history");
+    --now.frame;
+    now.pause_fx = gb::PauseFxView::kNone;
+    Check(!sr::SameHistoryCamera(previous, now, a, b), "changing views breaks the held floor history");
+    now.pause_fx = previous.pause_fx;
+    previous.valid = false;
+    Check(!sr::SameHistoryCamera(previous, now, a, b), "a discarded reflection supplies no history camera");
   }
   Check(sr::CapFor(16.0f) == 64.0f && sr::CapFor(0.0f) == sr::kCapSceneWhites * sr::kDefaultExposure, "the cap is a number of white walls in the target's units");
   Check(sr::ViewFromSetting(0) == sr::View::kOff && sr::ViewFromSetting(4) == sr::View::kHit && sr::ViewFromSetting(7) == sr::View::kOff && sr::ViewFromSetting(-1) == sr::View::kOff, "the debug views");
@@ -2622,7 +2640,7 @@ void TestSources(const std::string& dir) {
   Check(off_return != std::string::npos && off_return < first_command, "OnTrigger returns before recording anything while the effect is off");
   Check(Has(FunctionText(cpp, "void ScreenReflections::OnMainDraw("), "std::max(level_, garage_level_) == ssr::Level::kOff") && Has(cpp, "bool wants_draws() const") == false && Has(header, "bool wants_draws() const { return level_ != ssr::Level::kOff || garage_level_ != ssr::Level::kOff; }"),
         "the wetness hook does nothing while off");
-  Check(Has(trigger, "trigger_done_ = true;") && Has(trigger, "ssr::Decide(facts)") && Has(trigger, "ssr::HistoryUsable(") && Has(trigger, "ao_->FrameCameraNow(&cam)"), "once a frame, by the rules' decision, with the history's rule and the AO's camera");
+  Check(Has(trigger, "trigger_done_ = true;") && Has(trigger, "ssr::Decide(facts)") && Has(trigger, "ssr::HistoryUsable(") && Has(trigger, "ao_->FrameCameraNow(&cam, temporal::MainDepthSamples(summary.source_key))"), "once a frame, by the rules' decision, with the history's rule and the AO's camera");
   Check(Has(trigger, "facts.has_rt3 = gbuffer_current && gf.Has(gbuffer::kPlaneMaterial) && !force_stub_"), "RT3 is used where the frame has it; the stub where not (or by the debug setting)");
 
   // the order at the trigger: the capture, then the reflections, then the car's history
@@ -2719,8 +2737,8 @@ void TestSources(const std::string& dir) {
   }
 
   // the AO's accessor is a read and nothing else
-  const std::string accessor = FunctionText(ao_cpp, "bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out) const {");
-  Check(!accessor.empty() && Has(ao_h, "bool FrameCameraNow(FrameCameraOut* out) const;") && Has(accessor, "FrameCameraRows(&rows)") && Has(accessor, "FrameMotion(&motion, &pose, &cut)") && Has(accessor, "((k == 2) != (r == 2)) ? -1.0 : 1.0"),
+  const std::string accessor = FunctionText(ao_cpp, "bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out, uint32_t samples) const {");
+  Check(!accessor.empty() && Has(ao_h, "bool FrameCameraNow(FrameCameraOut* out, uint32_t samples) const;") && Has(accessor, "FrameCameraRows(&rows, samples)") && Has(accessor, "FrameMotion(&motion, &pose, &cut, samples)") && Has(accessor, "((k == 2) != (r == 2)) ? -1.0 : 1.0"),
         "ao.h / ao.cpp: the camera accessor is const, uses the AO's own camera and motion, and turns the motion into this renderer's view space as FillPush does");
   // The AO's vehicle table accessor is a read and nothing else, and the effect asks for it only for its vehicles
   const std::string table_accessor = FunctionText(ao_cpp, "bool AmbientOcclusion::VehicleTableNow(VehicleTableOut* out) const {");

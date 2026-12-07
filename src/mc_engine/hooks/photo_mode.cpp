@@ -85,7 +85,7 @@ static void ArmPhotoFrontBufferReadback() {
     if (!rt) return;
     auto* mem = larecomp::guest::AddressSpace(rt);
     // 0.11: the graphics system is an interface of the running app (0.10: rt->graphics_system()); LAR-RXSDK gives it
-    // RequestResolveReadback again (4244ef59), and a refusal falls back to the global readback window below.
+    // RequestResolveReadback again. A refusal falls back to the global readback window below.
     auto* gfx = REX_INTERFACE(rex::gpu::IGraphicsSystem);
     if (!mem || !gfx) return;
 

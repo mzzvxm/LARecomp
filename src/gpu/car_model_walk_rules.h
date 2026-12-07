@@ -61,6 +61,7 @@
 #include <utility>
 #include <vector>
 
+#include "../mc_engine/gameplay/borrowed_part_slots.h"
 #include "car_dump_rules.h"
 #include "temporal_math.h"
 
@@ -1062,12 +1063,16 @@ void WalkVehicle(const Mem& mem, uint32_t vehicle, const Options& options, CarWa
     const uint32_t world_matrices = worlds ? Be32(worlds + 4u * p) : 0u;
     const bool draws_part = (!options.tables_read || draws[p] != 0) && PartDrawn(p, out->flags);
     const int32_t lod_of_part = options.all_parts_at_part_lod ? part_lod : PartLodOf(p, body_lod, part_lod);
-    const uint32_t in_use_flat = (lod_of_part >= 0 && chosen < kVariants) ? FlatIndex(p, chosen, uint32_t(lod_of_part)) : 0xFFFFFFFFu;
+    // Variant 10 and up of a part lives in a slot that lends its own variants (borrowed_part_slots.h, which the game's accessors go through): the entry, its state and
+    // its count are the lender's, everything else of the draw stays part p's.
+    const auto worn = larecomp::borrowed_parts::Resolve(p, chosen);
+    const bool reachable = worn.variant < kVariants;
+    const uint32_t in_use_flat = (lod_of_part >= 0 && reachable) ? FlatIndex(worn.slot, worn.variant, uint32_t(lod_of_part)) : 0xFFFFFFFFu;
     int32_t pick = -1;  // production: the lod of the chosen variant's entry the scene takes
-    if (options.production && Plausible(item) && draws_part && chosen < kVariants && Be32(set + 4u * (kSetCounts + 10u * p + chosen)) != 0) {
+    if (options.production && Plausible(item) && draws_part && reachable && Be32(set + 4u * (kSetCounts + 10u * worn.slot + worn.variant)) != 0) {
       const int32_t wanted = std::clamp<int32_t>(std::max<int32_t>(lod_of_part, options.min_lod), 0, int32_t(kLods) - 1);
       for (const int32_t candidate : LodOrder(wanted)) {
-        const uint32_t flat = FlatIndex(p, chosen, uint32_t(candidate));
+        const uint32_t flat = FlatIndex(worn.slot, worn.variant, uint32_t(candidate));
         const uint32_t address = Be32(set + 4u * (kSetEntries + flat));
         uint32_t flags = 0;
         if (address != 0 && Be32(set + 4u * (kSetStates + flat)) == kStateLoaded && mem.Word(address + kEntryFlags, &flags) && (flags & kPlacedMask) == kPlacedMask) {
@@ -1081,16 +1086,20 @@ void WalkVehicle(const Mem& mem, uint32_t vehicle, const Options& options, CarWa
     } else if (options.production) {
       continue;
     }
-    for (uint32_t v = 0; v < kVariants && !out->truncated; ++v) {
+    // the part's own variants, then the borrowed one when it wears one
+    const uint32_t variants = kVariants + (reachable && chosen >= kVariants ? 1u : 0u);
+    for (uint32_t k = 0; k < variants && !out->truncated; ++k) {
+      const uint32_t v = k < kVariants ? k : chosen;
       if (options.production && v != chosen) {
         continue;
       }
-      const uint32_t count = Be32(set + 4u * (kSetCounts + 10u * p + v));
+      const auto at = larecomp::borrowed_parts::Resolve(p, v);
+      const uint32_t count = Be32(set + 4u * (kSetCounts + 10u * at.slot + at.variant));
       for (uint32_t lod = 0; lod < kLods && !out->truncated; ++lod) {
         if (options.production && int32_t(lod) != pick) {
           continue;
         }
-        const uint32_t flat = FlatIndex(p, v, lod);
+        const uint32_t flat = FlatIndex(at.slot, at.variant, lod);
         const uint32_t entry_address = Be32(set + 4u * (kSetEntries + flat));
         if (entry_address == 0) {
           continue;

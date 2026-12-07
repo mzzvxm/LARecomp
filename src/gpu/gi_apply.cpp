@@ -365,7 +365,7 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     return false;
   }
 
-  // The camera: the lens and the projection's depth rows from the shared products' camera, the pose from the occlusion's trigger pose where it trusts the vertex constants, else the last frame's.
+  // The shared products carry the lens and depth rows. Use the main draw's pose when available.
   const screen::ScreenFrame& sf = screen_->Frame();
   const bool pause = (sf.flags & screen::kFramePause) != 0;
   const auto view = gbuffer_->published_pause_fx();
@@ -376,8 +376,8 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     return false;
   }
   float pose[16];
-  bool own_pose = false;
-  if (ao_ == nullptr || !ao_->TriggerViewInverse(pose, &own_pose)) {
+  const bool own_pose = ao_ && ao_->TriggerViewInverse(temporal::MainDepthSamples(summary.source_key), pose);
+  if (!own_pose) {
     std::memcpy(pose, sf.camera.view_inverse, sizeof(pose));
   }
   ga::Frame fr;
