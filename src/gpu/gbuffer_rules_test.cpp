@@ -1192,7 +1192,7 @@ void HlslDefinesChecks(const std::string& text) {
       {"GB_CLASS_SKIN", long(gb::SurfaceClass::kSkin)},         {"GB_CLASS_EMISSIVE", long(gb::SurfaceClass::kEmissive)},
       {"GB_CLASS_INTERIOR", long(gb::SurfaceClass::kInterior)}, {"GB_CLASS_WATER", long(gb::SurfaceClass::kWater)},
       {"GB_CLASS_GARAGE_FLOOR", long(gb::SurfaceClass::kGarageFloor)},
-      {"GB_CLASS_PAINT_WITHOUT_LAMP_GRID", long(gb::kPaintWithoutLampGrid)},
+      {"GB_MODE_VEHICLE_LAMP_GRID", long(gb::kModeVehicleLampGrid)},
       {"GB_CLASS_MASK", long(gb::kClassMask)},                  {"GB_FLAG_SSR", long(gb::kMaterialFlagSsr)},
       {"GB_FLAG_ALPHA_COVERED", long(gb::kMaterialFlagAlphaCovered)}, {"GB_FLAG_VEHICLE", long(gb::kMaterialFlagVehicle)},
       {"GB_MATERIAL_CLASS_SHIFT", long(gb::kMaterialClassShift)}, {"GB_MATERIAL_FLAGS_SHIFT", long(gb::kMaterialFlagsShift)},
@@ -1254,7 +1254,7 @@ void HlslAgainstTwinChecks() {
     const uint32_t hw = GbMaterialWord(s, cls, flags, lit);
     const uint32_t tw = g::MaterialWord(s, cls, flags, lit);
     if (hw != tw) ++word_mismatch;
-    const float4 packed = GbMaterialRt3(tw);
+    const float4 packed = GbMaterialRt3(tw, 0u);
     const float2 rt3(packed.x, packed.y);
     if (MaxAbs(rt3.x, float(g::MaterialRt3Smoothness(tw)) / 255.0f) > 1e-6f || MaxAbs(rt3.y, float(g::MaterialRt3ClassAndFlags(tw)) / 255.0f) > 1e-6f ||
         GbRt3Class(rt3) != cls || GbRt3Flags(rt3) != flags || MaxAbs(GbMaterialLit(tw), float(g::MaterialLitByte(tw)) / 255.0f) > 1e-6f) {
@@ -1264,22 +1264,30 @@ void HlslAgainstTwinChecks() {
   Check(albedo_mismatch == 0, "GbAlbedoEncode and GbAlbedoDecode equal the twin");
   Check(word_mismatch == 0, "GbMaterialWord equals the twin");
   Check(rt3_mismatch == 0, "GbMaterialRt3, GbMaterialLit and the RT3 readers equal the twin and decode what was packed");
-  const uint32_t paint = g::MaterialWord(0.8f, g::SurfaceClass::kPaint, g::kMaterialFlagVehicle, 1.0f);
-  const uint32_t marked_word = g::MarkPaintWithoutLampGrid(paint, true);
-  const float4 marked_paint = GbMaterialRt3(marked_word);
-  const float2 marked_rt3(marked_paint.x, marked_paint.y);
-  Check(g::MaterialClassOf(marked_word) == g::SurfaceClass::kPaint &&
-            GbRt3Class(marked_rt3) == GB_CLASS_PAINT && GbRt3Flags(marked_rt3) == GB_FLAG_VEHICLE &&
-            !GbRt3HasLampGrid(marked_rt3),
-        "environment-map paint keeps its material class and has no lamp grid to subtract");
-  const auto ordinary_paint = GbMaterialRt3(g::MarkPaintWithoutLampGrid(paint, false));
-  Check(GbRt3HasLampGrid(float2(ordinary_paint.x, ordinary_paint.y)) &&
-            g::MarkPaintWithoutLampGrid(g::MaterialWord(1.0f, g::SurfaceClass::kRoad, 0, 1.0f), true) ==
-                g::MaterialWord(1.0f, g::SurfaceClass::kRoad, 0, 1.0f),
-        "paint without the environment-map technique and road keep the lamp grid");
+  const uint32_t street_grid = g::VehicleLampGridMode(0xFC6118250A283237ull);
+  Check(street_grid == g::kModeVehicleLampGrid &&
+            g::VehicleLampGridMode(0x439B193A3F675533ull) == 0u &&
+            g::VehicleLampGridMode(0x9A6BE351ED46662Dull) == 0u &&
+            g::VehicleLampGridMode(0x62AAACC73460BCB0ull) == 0u &&
+            g::VehicleLampGridMode(0x9EDA29926C0DEE64ull) == 0u &&
+            g::VehicleLampGridMode(0xFC6118250A283236ull) == 0u &&
+            g::VehicleLampGridMode(0u) == 0u,
+        "only the audited vehicle street-grid pixel shader sets the mode");
+  for (uint32_t cls = 0; cls < uint32_t(g::SurfaceClass::kCount); ++cls) {
+    const uint32_t word = g::MaterialWord(0.8f, cls, g::kMaterialFlagVehicle | g::kMaterialFlagSsr, 1.0f);
+    const auto no_grid = GbMaterialRt3(word, 0u);
+    const auto grid = GbMaterialRt3(word, street_grid);
+    Check(no_grid.x == grid.x && no_grid.y == grid.y && no_grid.z == grid.z &&
+              GbRt3Class(float2(grid.x, grid.y)) == cls &&
+              GbRt3Flags(float2(grid.x, grid.y)) == (GB_FLAG_VEHICLE | GB_FLAG_SSR) &&
+              !GbRt3HasLampGrid(no_grid) && GbRt3HasLampGrid(grid),
+          "the vehicle grid bit round trips without changing any class, flag or material channel");
+  }
+  Check(GbRt3HasLampGrid(GbMaterialRt3(g::MaterialWord(1.0f, g::SurfaceClass::kRoad, 0, 1.0f), 0u)),
+        "world street-lamp receivers keep their existing subtraction");
   const uint32_t floor = g::MaterialWord(0.7f, g::SurfaceClass::kGarageFloor, 7, 1.0f);
-  const float4 lo = GbMaterialRt3(g::MaterialWordWithMetal(floor, 127.0f / 255.0f));
-  const float4 hi = GbMaterialRt3(g::MaterialWordWithMetal(floor, 128.0f / 255.0f));
+  const float4 lo = GbMaterialRt3(g::MaterialWordWithMetal(floor, 127.0f / 255.0f), 0u);
+  const float4 hi = GbMaterialRt3(g::MaterialWordWithMetal(floor, 128.0f / 255.0f), 0u);
   Check(!GbRt3MetalFlag(float3(lo.x, lo.y, lo.z)) && GbRt3MetalFlag(float3(hi.x, hi.y, hi.z)) && lo.y == hi.y && lo.w == 0.0f && hi.w == 0.0f &&
             GbRt3Class(float2(hi.x, hi.y)) == GB_CLASS_GARAGE_FLOOR && GbRt3Flags(float2(hi.x, hi.y)) == 7u,
         "RT3.b independently crosses the metal threshold while RT3.g keeps garage floor and all its flags");
@@ -1303,11 +1311,11 @@ void HlslAgainstTwinChecks() {
       const uint32_t with_h = GbMaterialWithMetal(word, metal);
       const uint32_t with_t = g::MaterialWordWithMetal(word, metal);
       if (with_h != with_t || MaxAbs(GbMaterialMetal(with_t), float(g::MaterialMetalByte(with_t)) / 255.0f) > 1e-6f) ++metal_mismatch;
-      const float4 metal_rt3 = GbMaterialRt3(with_t);
+      const float4 metal_rt3 = GbMaterialRt3(with_t, 0u);
       if (MaxAbs(metal_rt3.z, float(g::MaterialMetalByte(with_t)) / 255.0f) > 1e-6f || metal_rt3.w != 0.0f ||
           GbRt3MetalFlag(float3(metal_rt3.x, metal_rt3.y, metal_rt3.z)) != (g::MaterialMetalByte(with_t) >= 128u)) ++metal_mismatch;
-      if ((with_t & 0x00FFFFFFu) != (word & 0x00FFFFFFu) || GbMaterialLit(with_t) != GbMaterialLit(word) || GbMaterialRt3(with_t).x != GbMaterialRt3(word).x ||
-          GbMaterialRt3(with_t).y != GbMaterialRt3(word).y) {
+      if ((with_t & 0x00FFFFFFu) != (word & 0x00FFFFFFu) || GbMaterialLit(with_t) != GbMaterialLit(word) || GbMaterialRt3(with_t, 0u).x != GbMaterialRt3(word, 0u).x ||
+          GbMaterialRt3(with_t, 0u).y != GbMaterialRt3(word, 0u).y) {
         ++metal_keeps;
       }
     }

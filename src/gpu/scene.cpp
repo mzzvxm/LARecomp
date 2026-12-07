@@ -2897,9 +2897,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       block.material = gbuffer_materials_.WordFor(d.ps ? d.ps->key : 0, d.vs ? d.vs->key : 0, banks.ps, banks.vs, sp::chain::SpecOf(d.key.ps_variant) != 0);
       // The texture's row on top of it (gbuffer_materials.h): a texture that says it is glass, chrome or wet asphalt, or how rough it is; the census counts the draw.
       block.material = gbuffer_texmat_.Finish(block.material, d.gbuffer_texture, d.ps ? d.ps->key : 0, d.geometry.count);
-      // The paint techniques with the environment-map stage do not draw the per-pixel street-lamp grid.
-      const bool environment_paint = d.ps && (d.ps->features & sp::chain::FeatureBit(sp::kFeatureCarSelfRefl)) != 0;
-      block.material = gbuffer::MarkPaintWithoutLampGrid(block.material, environment_paint);
+      block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
       block.frame = uint32_t(frame_serial_);
       std::memcpy(out, &block, sizeof(block));
       return;

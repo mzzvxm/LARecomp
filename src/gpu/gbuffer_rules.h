@@ -154,18 +154,13 @@ inline uint32_t MaterialWord(float smoothness, SurfaceClass cls, uint32_t flags,
 inline uint32_t MaterialRt3Smoothness(uint32_t word) { return word & 255u; }
 inline uint32_t MaterialRt3ClassAndFlags(uint32_t word) { return (word >> kMaterialClassShift) & 255u; }
 
-inline uint32_t MarkPaintWithoutLampGrid(uint32_t word, bool paint_shader) {
-  const uint32_t cls = MaterialRt3ClassAndFlags(word) & kClassMask;
-  return paint_shader && cls == uint32_t(SurfaceClass::kPaint)
-             ? word ^ ((cls ^ kPaintWithoutLampGrid) << kMaterialClassShift)
-             : word;
+// The retail pack's xAmbientVehicle::PSMultiLight is the sole vehicle pixel shader that sums the street-lamp grid.
+constexpr uint32_t VehicleLampGridMode(uint64_t pixel_key) {
+  return pixel_key == 0xFC6118250A283237ull ? kModeVehicleLampGrid : 0u;
 }
 inline uint32_t MaterialLitByte(uint32_t word) { return (word >> kMaterialLitShift) & 255u; }
 // The consumer's side, from the stored bytes.
-inline SurfaceClass ClassOfByte(uint32_t class_and_flags) {
-  const uint32_t cls = class_and_flags & kClassMask;
-  return cls == kPaintWithoutLampGrid ? SurfaceClass::kPaint : SurfaceClass(cls);
-}
+inline SurfaceClass ClassOfByte(uint32_t class_and_flags) { return SurfaceClass(class_and_flags & kClassMask); }
 inline uint32_t FlagsOfByte(uint32_t class_and_flags) { return (class_and_flags >> 5) & 7u; }
 
 // GbQuatRotate.

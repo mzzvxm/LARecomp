@@ -24,7 +24,6 @@ using uint = uint32_t;
 #define GB_CLASS_INTERIOR uint(SurfaceClass::kInterior)
 #define GB_CLASS_GLASS uint(SurfaceClass::kGlass)
 #define GB_CLASS_PAINT uint(SurfaceClass::kPaint)
-#define GB_CLASS_PAINT_WITHOUT_LAMP_GRID mcla::gpu::gbuffer::kPaintWithoutLampGrid
 #define GB_CLASS_CHROME uint(SurfaceClass::kChrome)
 #define GB_CLASS_METAL uint(SurfaceClass::kMetal)
 #define GB_CLASS_EMISSIVE uint(SurfaceClass::kEmissive)
@@ -275,7 +274,7 @@ void Classes() {
     for (uint32_t material = 0; material < 256; ++material) {
         const auto& lut = (material & 128) ? vehicle : world;
         const uint32_t cls = material % 32;
-        const uint32_t expected = cls < lut.size() ? lut[cls] : cls == GB_CLASS_PAINT_WITHOUT_LAMP_GRID ? 2 : 255;
+        const uint32_t expected = cls < lut.size() ? lut[cls] : 255;
         Check(VisualClass(material, false, false) == expected, "material classification");
         Check(VisualClass(material, true, false) == (cls == 0 ? 0 : expected), "sky only for clear material");
         Check(VisualClass(material, true, true) == 7, "UI overrides scene class");
