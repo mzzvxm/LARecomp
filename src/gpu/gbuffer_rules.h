@@ -153,9 +153,19 @@ inline uint32_t MaterialWord(float smoothness, SurfaceClass cls, uint32_t flags,
 // The two bytes of RT3 for a word.
 inline uint32_t MaterialRt3Smoothness(uint32_t word) { return word & 255u; }
 inline uint32_t MaterialRt3ClassAndFlags(uint32_t word) { return (word >> kMaterialClassShift) & 255u; }
+
+inline uint32_t MarkPaintWithoutLampGrid(uint32_t word, bool paint_shader) {
+  const uint32_t cls = MaterialRt3ClassAndFlags(word) & kClassMask;
+  return paint_shader && cls == uint32_t(SurfaceClass::kPaint)
+             ? word ^ ((cls ^ kPaintWithoutLampGrid) << kMaterialClassShift)
+             : word;
+}
 inline uint32_t MaterialLitByte(uint32_t word) { return (word >> kMaterialLitShift) & 255u; }
 // The consumer's side, from the stored bytes.
-inline SurfaceClass ClassOfByte(uint32_t class_and_flags) { return SurfaceClass(class_and_flags & kClassMask); }
+inline SurfaceClass ClassOfByte(uint32_t class_and_flags) {
+  const uint32_t cls = class_and_flags & kClassMask;
+  return cls == kPaintWithoutLampGrid ? SurfaceClass::kPaint : SurfaceClass(cls);
+}
 inline uint32_t FlagsOfByte(uint32_t class_and_flags) { return (class_and_flags >> 5) & 7u; }
 
 // GbQuatRotate.
