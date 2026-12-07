@@ -12,6 +12,7 @@
 #include "settings/immortal.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -29,6 +30,7 @@
 #include "device.h"
 #include "gpu.h"
 #include "latency_backend.h"
+#include "mc_engine/cinematic/capture_mode.h"
 #include "stream.h"
 #include "swap_chain.h"
 
@@ -179,7 +181,12 @@ bool SendXell(FrameId id, FramePhase phase) {
   auto& m = M();
   return id && m.xell_ids.Advance(id, m.epoch.load(std::memory_order_acquire), phase, [&] {
     const auto reducer = RetainXell();
-    return reducer && reducer->Emit(id, phase);
+    if (!reducer || !reducer->Emit(id, phase)) return false;
+    constexpr std::array names{"sleep", "simulation-start", "input-sample", "simulation-end",
+                               "render-submit-start", "render-submit-end", "present-start", "present-end"};
+    REXLOG_INFO("[gpu] XeLL frame: game={} id={} xell={} epoch={} phase={}", id.game_frame,
+                id.value, XellFrameId(id), id.epoch, names[static_cast<std::size_t>(phase)]);
+    return true;
   });
 }
 
@@ -447,7 +454,8 @@ void XellFrameStart() {
   auto& m = M();
   if (!m.xell_active.load(std::memory_order_acquire)) return;
   DiscardXell(std::exchange(xell_update, {}));
-  const FrameId id = m.xell_ids.Start(m.epoch.load(std::memory_order_acquire));
+  const FrameId id = m.xell_ids.Start(m.epoch.load(std::memory_order_acquire),
+                                      mc::cinematic::UpdateCount());
   if (SendXell(id, FramePhase::kSleep) && SendXell(id, FramePhase::kSimulationStart) &&
       SendXell(id, FramePhase::kInputSample)) {
     xell_update = id;
