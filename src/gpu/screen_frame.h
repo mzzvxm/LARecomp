@@ -174,9 +174,8 @@ class Wants {
 
 // --- the frame ----------------------------------------------------------------------------------------------------------------------------
 
-// The camera the products were made with. The AO's lens is the PREVIOUS frame's anchor camera (the camera exists only at the game's motion blur draw, which comes after the
-// trigger); a consumer that needs this frame's own matrices reads the draws' constants as before. Matrices are row-major, row vectors (the game's and temporal::Mat4's
-// convention), single precision.
+// The camera the products were made with, from the current main draws at the AO trigger.
+// Matrices are single-precision, row-major and use row vectors.
 inline constexpr uint32_t kCameraValid = 1u << 0;         // the lens and matrices below hold a camera
 inline constexpr uint32_t kCameraHasPrevious = 1u << 1;   // prev_view_projection holds the matrix of the frame before
 

@@ -540,9 +540,8 @@ std::string DescribeVideoMemory(plume::RenderDevice* device) {
 
 namespace {
 
-// VulkanDevice::deviceFaultSupported exists only in a Plume that enables VK_EXT_device_fault
-// (Plume branch fix/vulkan-device-fault). This file builds against the pinned Plume with or
-// without it: without, the fault report is left out and the log line says so.
+// VulkanDevice::deviceFaultSupported is available in Plume builds that enable VK_EXT_device_fault.
+// With a Plume build lacking the extension, the log explains why the fault report is unavailable.
 template <class T>
 concept HasDeviceFaultFlag = requires(const T& device) {
   { device.deviceFaultSupported } -> std::convertible_to<bool>;
@@ -737,6 +736,14 @@ bool QueryPresentStatistics(plume::RenderSwapChain*, PresentStatistics&) {
   return false;
 }
 
+#ifndef _WIN32
+bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout_ns) {
+  const auto* native = static_cast<const plume::VulkanCommandFence*>(fence);
+  return vkWaitForFences(native->device->vk, 1, &native->vk, VK_TRUE, timeout_ns) == VK_SUCCESS &&
+         vkResetFences(native->device->vk, 1, &native->vk) == VK_SUCCESS;
+}
+#endif
+
 AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
                               plume::RenderCommandSemaphore* signal, uint32_t* image) {
   const auto* chain = static_cast<const plume::VulkanSwapChain*>(swap_chain);
@@ -766,6 +773,10 @@ NativeDevice NativeDeviceOf(plume::RenderDevice* device) {
     out.device = reinterpret_cast<void*>(dev->vk);
     out.physical_device = reinterpret_cast<void*>(dev->physicalDevice);
     out.get_device_proc_addr = reinterpret_cast<void*>(vkGetDeviceProcAddr);
+    out.get_instance_proc_addr = reinterpret_cast<void*>(vkGetInstanceProcAddr);
+    if (dev->renderInterface) {
+      out.instance = reinterpret_cast<void*>(dev->renderInterface->instance);
+    }
 #if defined(_WIN32)
     if (dev->physicalDevice && vkGetPhysicalDeviceProperties2) {
       VkPhysicalDeviceIDProperties id{};

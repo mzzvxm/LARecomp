@@ -21,3 +21,6 @@ struct ModDataFile {
 
 // Every <exe>/models/<mod>/<name> that exists, in mod-name order.
 std::vector<ModDataFile> FindModDataFiles(const char* name);
+
+// Every <exe>/models/<mod>/<folder>/*<extension>, in mod-name order and then file-name order.
+std::vector<ModDataFile> FindModDataFolderFiles(const char* folder, const char* extension);

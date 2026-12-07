@@ -1031,7 +1031,7 @@ void RulesChecks(const std::string& gpu) {
       Check(Has(source, "ready_ = true;") && Has(source, "guides_.specular_hit_distance") && Has(source, "guides_.normal_roughness") && Has(source, "guides_.responsivity") && Has(source, "guides_.diffuse_albedo") &&
                 Has(source, "guides_.specular_albedo"),
             "Record fills the TemporalGuides RR-3 tags: all five guides");
-      Check(!Has(At(source, "bool RrGuides::Record") != std::string::npos ? source.substr(At(source, "bool RrGuides::Record")) : std::string(), "NoteRrGuides"), "the guide pass does not hand its images to the plan itself (RR-3's one call): the gate of perf/DLSS-RR.md");
+      Check(!Has(At(source, "bool RrGuides::Record") != std::string::npos ? source.substr(At(source, "bool RrGuides::Record")) : std::string(), "NoteRrGuides"), "the guide pass does not hand its images to the plan itself");
     }
   }
   // the pipelines' registrations: CMake lines, the blobs, the precache owner (a number of its own)

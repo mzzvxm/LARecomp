@@ -542,7 +542,7 @@ void TestCutsAndWarmup() {
   state.RequestCut(gf::CutKind::kTeleport);
   r = state.Move(camera);
   Check(r.cut && r.moved == 0 && r.exposed == gi::BudgetProbes(b) && state.TotalDirty() == gi::BudgetProbes(b), "a requested teleport clears everything though the camera did not move");
-  // a camera cut the game asked for (the integration's CutFor, CITY-RT-REVIEW M4): a shot that starts 50 m away is a cut though the step is under kCutMetres; no request is no cut
+  // CutFor honors the game's camera cut request. A shot that starts 50 m away is a cut even below kCutMetres, while an unrequested move is not.
   static_assert(gf::CutFor(true) == gf::CutKind::kTeleport && gf::CutFor(false) == gf::CutKind::kNone);
   for (uint32_t c = 0; c < b.cascade_count; ++c) state.TakeDirty(c, 16384, {0, 0, 0}, out.data());
   for (int i = 0; i < 20; ++i) state.Move(camera);
@@ -597,7 +597,7 @@ void TestCutsAndWarmup() {
 }
 
 // ---------------------------------------------------------------------------
-// the hour jump (CITY-RT-REVIEW M4): the clock's step test (world_clock.h) and the detector that pairs it with the sun's step (gi_field_rules.h RelightDetector)
+// Clock jumps (world_clock.h) and their combination with changes in sun direction (gi_field_rules.h RelightDetector).
 // ---------------------------------------------------------------------------
 namespace {
 

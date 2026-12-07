@@ -1459,8 +1459,10 @@ def cmd_lint(a):
             lines.append(f"{p.name}:{d['line']}: {d['severity']}: {d['message']}" if d["line"] > 0 else f"{p.name}: {d['severity']}: {d['message']}")
             if d["severity"] == "error" and d["source"].strip():
                 lines.append(f"  {d['line']:>4} | {d['source'].strip()[:160]}")
+        sc = scene_check_module()
+        if note := sc.pinned_pause_note(scene):
+            lines.append(f"{p.name}: note: {note}")
         if a.list:
-            sc = scene_check_module()
             for e in scene.sorted_events():
                 lines.append(f"  t={e.t:8.2f}  line {e.line:<4} {sc.describe(e)}")
         lines.append(f"{p.name}: {r['errors']} error(s), {r['warnings']} warning(s); {r['keys']} keys; " + (f"ends at {fmt(r['end'])} s" if r["end"] is not None else "no end"))

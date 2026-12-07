@@ -78,18 +78,17 @@ void GiIntegration::LogDecision(const gi_setting::Decision& d) {
               *why ? ", the row is grey:" : "", why, d.level == gi::Level::kOff ? "everywhere" : "except where the field stands");
 }
 
-void GiIntegration::LatchPoseAndLight() {
+void GiIntegration::LatchPoseAndLight(uint32_t samples) {
   if (ao_ == nullptr) {
     return;
   }
-  // This frame's own pose where the vertex constants are trusted for it, else the last frame's camera; the light of the frame's draws so far: the units the apply and the baseline are in (gi_apply.h G3h).
+  // The main draws supply this frame's camera and light before the AO resolve.
   float pose[16];
-  bool own_pose = false;
-  if (ao_->TriggerViewInverse(pose, &own_pose)) {
+  have_camera_ = ao_->TriggerViewInverse(samples, pose);
+  if (have_camera_) {
     for (int i = 0; i < 3; ++i) {
       camera_[i] = double(pose[12 + i]);
     }
-    have_camera_ = true;
   }
   float ambient[3] = {}, sun[3] = {};
   double to_sun[3] = {};
@@ -181,10 +180,10 @@ bool GiIntegration::OnResolve(const ResolveCache::Summary& summary, plume::Rende
     have_light_ = false;
     return false;
   }
-  LatchPoseAndLight();
+  LatchPoseAndLight(samples);
 
   //
-  if (!has_planes || !field_->running()) {
+  if (!have_camera_ || !has_planes || !field_->running()) {
     return false;
   }
   // RecordMaintenance, the probe update, RecordFinish (gi_field.h THE FRAME): outside any render pass (the caller closed it), BEFORE the occlusion plans its frame and asks for the screen-space bounce light's share.

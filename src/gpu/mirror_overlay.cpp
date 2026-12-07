@@ -18,6 +18,7 @@
 #include "descriptors.h"
 #include "device.h"
 #include "frame.h"
+#include "mc_engine/cinematic/capture_mode.h"
 #include "mirror_glass.h"
 #include "mirror_setting.h"
 #include "mirror_view.h"
@@ -29,10 +30,12 @@
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include "mirror_overlay_vs.hlsl.dxil.h"
 #include "mirror_overlay_ps.hlsl.dxil.h"
+#include "mirror_overlay_coverage_ps.hlsl.dxil.h"
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include "mirror_overlay_vs.hlsl.spirv.h"
 #include "mirror_overlay_ps.hlsl.spirv.h"
+#include "mirror_overlay_coverage_ps.hlsl.spirv.h"
 #endif
 #include "host_shaders.h"
 
@@ -172,6 +175,7 @@ void MirrorOverlay::Shutdown() {
   to_list_.clear();
   vertex_shader_.reset();
   pixel_shader_.reset();
+  coverage_.Shutdown();
   layout_.reset();
   ready_ = false;
   pose_ = rules::ViewPose{};
@@ -199,7 +203,7 @@ std::string MirrorOverlay::VariantName(uint32_t variant, rules::RasterBias bias)
   return name;
 }
 
-std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t variant, rules::RasterBias bias) {
+std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t variant, rules::RasterBias bias, bool coverage) {
   if (!device_ || !ready_) {
     return nullptr;
   }
@@ -216,11 +220,11 @@ std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t vari
   blend.srcBlendAlpha = plume::RenderBlend::ZERO;
   blend.dstBlendAlpha = plume::RenderBlend::ONE;
   blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
-  blend.renderTargetWriteMask = kWriteRgb;
+  blend.renderTargetWriteMask = coverage ? 0 : kWriteRgb;
   plume::RenderGraphicsPipelineDesc desc;
   desc.pipelineLayout = layout_.get();
   desc.vertexShader = vertex_shader_.get();
-  desc.pixelShader = pixel_shader_.get();
+  desc.pixelShader = coverage ? coverage_.Get().shader.get() : pixel_shader_.get();
   desc.inputSlots = &slot;
   desc.inputSlotsCount = 1;
   desc.inputElements = &element;
@@ -241,8 +245,22 @@ std::unique_ptr<plume::RenderPipeline> MirrorOverlay::MakePipeline(uint32_t vari
   desc.renderTargetFormat[0] = kColourFormat;
   desc.renderTargetBlend[0] = blend;
   desc.renderTargetCount = 1;
-  const std::string name = VariantName(variant, bias);
+  const std::string name = VariantName(variant, bias) + (coverage ? " capture coverage" : "");
   return device_->CreateGraphicsPipeline(desc, name.c_str());
+}
+
+plume::RenderPipeline* MirrorOverlay::CoveragePipeline(uint32_t id, uint32_t variant, rules::RasterBias bias) {
+  // A failed shader or pipeline stays failed until the next take.
+  auto& cache = coverage_.Get();
+  auto [entry, first] = cache.pipelines.try_emplace(id);
+  if (!first) return entry->second.get();
+  if (!cache.shader_attempted) {
+    cache.shader_attempted = true;
+    const HostShaderBlob shader = MCLA_GPU_HOST_SHADER_BLOB(mirror_overlay_coverage_ps);
+    cache.shader = device_->CreateShader(shader.data, shader.size, "main", shader.name);
+  }
+  if (cache.shader) entry->second = MakePipeline(variant, bias, true);
+  return entry->second.get();
 }
 
 // The known strides of the player's car meshes at 1, 2 and 4 host samples with the game's reverse-Z test (stored depth 1 near): what the first frames of a session with the setting on need. A variant outside
@@ -323,6 +341,7 @@ plume::RenderPipeline* MirrorOverlay::Pipeline(uint32_t id, uint32_t variant, ru
 void MirrorOverlay::BeginFrame() {
   cabin_drawn_ = false;
   ++frame_;
+  if (coverage_ && !mc::cinematic::CaptureTakeActive()) coverage_.Retire(*frames_);
   on_ = mirror_setting::Current().overlay;  // the row's view or the debug switch (mirror_setting.h); the rules still decide per frame whether a picture, a pair and a pose are there
   distance_ = rules::ClampDistance(larecomp::settings::mcla_gpu_mirror_view_t0.Get());
   if (on_ && ready_ && !base_listed_ && passes_) {
@@ -421,10 +440,9 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
   const bool cabin_needed = (glass.need.mask & cab::kReader) != 0;
   const bool scripted_cabin = mc::final_camera::CurrentPlayerCarView() == mc::final_camera::PlayerCarView::kCabin;
   if (!cabin_needed) LogCabin(0, {});
-  rules::Facts facts;
+  rules::Facts facts(picture.age);
   facts.setting_on = on_;
   facts.picture_whole = picture.whole && picture.slot != kInvalidBindlessSlot;
-  facts.picture_age = picture.age;
   facts.play_view = in.play_view;
   facts.glass_found = glass.found || glass.cabin_found;
   facts.needed_mask = glass.need.mask;
@@ -457,11 +475,15 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
   struct Item {
     const car_frame::Draw* draw = nullptr;
     plume::RenderPipeline* pipeline = nullptr;
+    plume::RenderPipeline* coverage = nullptr;
     UploadSpan constants;
     plume::RenderViewport viewport;
     bool cabin = false;
   };
   Item items[3];
+  const bool capture = in.view->CaptureOverlayWanted();
+  const int probe = capture ? larecomp::settings::mcla_gpu_mirror_debug_lookup.Get() : 0;
+  bool can_measure = capture && device_->capabilities().occlusionQueries;
   size_t count = 0;
   bool pending = false;
   rules::Why last = rules::Why::kGeometry;
@@ -539,8 +561,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
       if (cabin) cabin_failure = rules::WhyName(last);
       if (made == rules::PushResult::kProjection && !projection_logged_) {
         projection_logged_ = true;
-        REXLOG_WARN("{} the frame's camera has a projection that is not a perspective of the main view space (the game's clip space is not sparse there): no overlay (reported once; CHECK 'projection' of "
-                    "perf/MIRROR-VIEW.md section 11)",
+        REXLOG_WARN("{} the frame's camera has a projection that is not a perspective of the main view space (the game's clip space is not sparse there): no overlay (reported once)",
                     kPrefix);
       }
       continue;
@@ -549,7 +570,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     if (cabin) cabin_failure = "overlay constants unavailable";
     if (!span || !span.cpu) continue;
     if (cabin) {
-      const auto mask = cabin_mask_.Record(*list, *device_, *passes_, *pass_timing_, *in.frame, *d, glass);
+      const auto mask = cabin_mask_.Record(*list, *device_, *passes_, *pass_timing_, *in.frame, *d, glass, probe == 3);
       cabin_failure = mask.reason;
       if (mask.slot == kInvalidBindlessSlot) continue;
       const auto& a = glass.aperture;
@@ -568,11 +589,16 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
       constants.mask_meta[1] = car_rt_material::ClassAmbient(car_rt_material::Class::kInterior) * (0.065f - 0.055f * night) + 0.002f * night;
       constants.mask_meta[2] = 1.0f;
     }
+    constants.mask_meta[3] = float(probe);
     std::memcpy(span.cpu, &constants, sizeof(constants));
     items[count].constants = span;
     items[count].cabin = cabin;
     items[count].draw = d;
     items[count].pipeline = pipeline;
+    if (can_measure) {
+      items[count].coverage = CoveragePipeline(choice.id, variant, bias);
+      can_measure = items[count].coverage != nullptr;
+    }
     items[count].viewport = d->viewport.viewport;
     ++count;
   }
@@ -599,6 +625,17 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     Count(rules::Why::kTargets);
     return true;  // the layouts were recorded: the caller's list state is gone
   }
+  plume::RenderQueryPool* coverage = nullptr;
+  if (can_measure) {
+    auto& slot = coverage_.Get().queries[in.slot];
+    if (!slot) slot = device_->CreateQueryPool(1, "mirror capture coverage", plume::RenderQueryType::OCCLUSION);
+    coverage = slot.get();
+  }
+  if (capture) {
+    list->setFramebuffer(nullptr);
+    if (coverage) list->resetQueryPool(coverage, 0, 1);
+    in.view->CaptureOverlay(list, coverage);
+  }
   pass_timing_->Mark(list, "mirror overlay");
   list->setFramebuffer(framebuffer);
   const plume::RenderRect scissor(0, 0, int32_t(colour->scale.Edge(colour->width)), int32_t(colour->scale.Edge(colour->height)));
@@ -608,12 +645,11 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     list->setGraphicsDescriptorSet(heap_->texture_set(), set);
   }
   list->setGraphicsDescriptorSet(heap_->sampler_set(), 4);
-  for (size_t i = 0; i < count; ++i) {
-    const Item& item = items[i];
+  const auto draw = [&](const Item& item, plume::RenderPipeline* pipeline) {
     const car_frame::Draw& d = *item.draw;
     const DrawGeometry& geo = d.geometry;
     list->setViewports(&item.viewport, 1);
-    list->setPipeline(item.pipeline);
+    list->setPipeline(pipeline);
     if (ActiveBackend() == Backend::kD3D12) {
       list->setGraphicsRootDescriptor(item.constants.reference(), 0);
     } else {
@@ -631,8 +667,17 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     } else {
       list->drawInstanced(geo.count, 1, geo.first, 0);
     }
-    //
-    cabin_drawn_ |= item.cabin;
+  };
+  for (size_t i = 0; i < count; ++i) {
+    draw(items[i], items[i].pipeline);
+    cabin_drawn_ |= items[i].cabin;
+  }
+  if (coverage) {
+    // Replay the same geometry and depth test without writes. The capture
+    // shader excludes fragments whose reflection weight was zero.
+    list->beginOcclusionQuery(coverage, 0);
+    for (size_t i = 0; i < count; ++i) draw(items[i], items[i].coverage);
+    list->endOcclusionQuery(coverage, 0);
   }
   if (cabin_drawn_) LogCabin(cabin_key, "draw recorded");
   list->setFramebuffer(nullptr);
@@ -652,7 +697,7 @@ void MirrorOverlay::LogFirst(const Inputs& in, uint32_t drawn) {
   const mirror_glass::Result& r = in.glass->Current();
   REXLOG_INFO("{} the first glass drawn, frame {}: {} glasses (needed mask {}), the picture {}x{} drawn {} frames ago from the eye ({:.2f}, {:.2f}, {:.2f}) with a field of {:.1f} x {:.1f} degrees "
               "(across, up), the lookup's distance {:.1f} m, the overlay {:.1f} mm towards the eye; glass widths on a 1080 line picture {} and {} px (timed as 'mirror overlay')",
-              kPrefix, frame_, drawn, r.need.mask, picture.width, picture.height, picture.age, pose_.eye[0], pose_.eye[1], pose_.eye[2], double(field_h_), double(field_v_), distance_,
+              kPrefix, frame_, drawn, r.need.mask, picture.width, picture.height, picture.age.Milliseconds(), pose_.eye[0], pose_.eye[1], pose_.eye[2], double(field_h_), double(field_v_), distance_,
               rules::kBiasMetres * 1000.0, r.glass[0].px_wide, r.glass[1].px_wide);
 }
 

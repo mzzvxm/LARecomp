@@ -616,7 +616,7 @@ uint64_t ScreenReflections::HeldBytes() const {
 
 void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
   // Once for every list the Scene opens: a second list of a guest frame whose trigger already ran must not forget that it did (`ran_` is what OnPresent keeps the history for), nor count the frame twice
-  // (guest_frame.h, review F2). A list that opens before the trigger (the empty list of an idle present) starts the frame afresh as it always did.
+  // (guest_frame.h). A list that opens before the trigger (the empty list of an idle present) starts the frame afresh.
   if (guest_.Begin()) {
     trigger_done_ = false;
     ran_ = false;
@@ -850,9 +850,9 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     return false;
   }
 
-  // The camera: the occlusion's (the frame's own axes, the motion into the last frame), else the last frame's anchor camera for the axes and no history.
+  // AO provides the axes and motion. The published screen camera can also supply the axes.
   AmbientOcclusion::FrameCameraOut cam;
-  const bool have_camera = ao_ && ao_->FrameCameraNow(&cam);
+  const bool have_camera = ao_ && ao_->FrameCameraNow(&cam, temporal::MainDepthSamples(summary.source_key));
   ssr::CameraAxes axes;
   bool rows_from_ao = false;
   if (have_camera && cam.have_rows) {
@@ -871,10 +871,6 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
       axes = ssr::AxesFromRows(rows.x, rows.y, rows.z);
     }
   }
-  // The motion is the occlusion's (a vertex constants' camera, or the last step repeated). Its identity fallback (nothing known) is right for a camera that does not move and wrong for one that
-  // does, and the frames' anchor cameras can tell which: a still motion is taken only when the last two anchors are the same camera.
-  const bool camera_still = (sf.camera.flags & screen::kCameraHasPrevious) != 0 && ssr::SameCamera(sf.camera.view_projection, sf.camera.prev_view_projection);
-  const bool motion_known = have_camera && cam.have_motion && (!cam.motion_still || camera_still);
   ssr::HistoryKey now;
   now.valid = true;
   now.frame = screen_->frame_count();
@@ -882,6 +878,11 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   now.size[1] = height;
   now.generation = facts.pause_view ? gf.generation : sf.generation;
   now.pause_fx = facts.pause_fx;
+  // Check stillness with the cameras that made the reflection history.
+  // The shared anchor pair can use a different projection from the draw camera.
+  const auto& camera_key = last_key_.valid ? last_key_ : regen_key_;
+  const bool camera_still = ssr::SameHistoryCamera(camera_key, now, last_view_projection_, sf.camera.view_projection);
+  const bool motion_known = have_camera && cam.have_motion && (!cam.motion_still || camera_still);
   // CHECK: on D3D12 and Vulkan at 1x and 2x host MSAA, hold and slowly pan
   // the photo camera, then cut back to the menu and check for stale reflections.
   const float history_weight = history_override_ >= 0.0f ? history_override_ : numbers.history_weight;
@@ -912,7 +913,7 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   if (!camera_logged_) {
     camera_logged_ = true;
     REXLOG_INFO("{} the camera's axes come from {}; the history {}", kPrefix,
-                rows_from_ao ? "the occlusion's own (the frame's view inverse where the vertex constants are trusted)" : (axes.ok ? "the last frame's anchor camera (the occlusion's gave none)" : "nowhere: the depth's normals are used"),
+                rows_from_ao ? "the occlusion's camera" : (axes.ok ? "the published screen camera" : "nowhere: the depth's normals are used"),
                 motion_known ? "uses the occlusion's camera motion" : "is off until the occlusion gives a camera motion (it is off, has no previous frame, or the camera cut)");
   }
 
@@ -1417,6 +1418,9 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
     last_tan_[1] = sf.camera.tan_half_fov[1];
   } else {
     regen_key_.valid = false;   // the next regen frame starts the runtime's history again
+  }
+  if (last_key_.valid || regen_key_.valid) {
+    std::copy_n(sf.camera.view_projection, 16, last_view_projection_);
   }
   last_handoff_enabled_ = handoff_enabled_;
   last_specular_ao_ = specular_ao;

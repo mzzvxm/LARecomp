@@ -178,6 +178,115 @@ int main(int argc, char** argv) {
               "junk is reported");
     }
 
+    {
+        const Bytes stock = Text("tires { tir_car { a b } tir_bike { c } } rims { r1 } brakes { }");
+        const Bytes first = Text("tires { } rims { m1 } brakes { }");
+        const Bytes second =
+            Text("tires { tir_car { a z } tir_car_stretch { } } rims { r1 m2 M1 } brakes { k }");
+        Bytes tail = Text("tires\n{\n}\nrims\n{\n\tt1\n}\n");
+        const std::vector<Bytes> catalog{stock, first, tail};
+        std::string why;
+        size_t added = 0;
+        const bool ran = merge::AppendWheelEntries(catalog, second, tail, added, why);
+        const std::string out(tail.begin(), tail.end());
+        Check(ran && added == 4, "wheel list: brand z, tire, rim m2, brake k");
+        Check(out ==
+                  "tires\r\n{\r\n\ttir_car\r\n\t{\r\n\t\tz\r\n\t}\r\n\ttir_car_stretch\r\n"
+                  "\t{\r\n\t}\r\n}\r\nrims\r\n{\r\n\tt1\r\n\tm2\r\n}\r\nbrakes\r\n{\r\n"
+                  "\tk\r\n}\r\n",
+              "wheel list: new names at the end, in the game's section order");
+        const Bytes before = tail;
+        Check(merge::AppendWheelEntries(catalog, second, tail, added, why) && added == 0 &&
+                  tail == before,
+              "wheel list: nothing is added twice");
+        Bytes empty;
+        Check(merge::AppendWheelEntries({}, first, empty, added, why) && added == 1,
+              "wheel list: an empty tail");
+        Check(!merge::AppendWheelEntries({}, Text("rims { x"), empty, added, why) && !why.empty(),
+              "wheel list: an open block is reported");
+    }
+
+    {
+        const Bytes list = Text(
+            "tires\r\n{\r\n\ttir_car\r\n\t{\r\n\t\trims\r\n\t}\r\n}\r\nrims\r\n{\r\n\ta\r\n"
+            "\tgroup { x }\r\n\tb \r\n}\r\nbrakes\r\n{\r\n\tk\r\n}\r\nutility\r\n{\r\n}\r\n");
+        const std::vector<std::string> names = merge::RimNames(list);
+        Check(names == std::vector<std::string>{"a", "b"},
+              "rim names: the top-level block only, groups skipped");
+        Bytes out;
+        std::string why;
+        Check(merge::ReplaceRims(list, {"b", "c"}, out, why) &&
+                  std::string(out.begin(), out.end()) ==
+                      "tires\r\n{\r\n\ttir_car\r\n\t{\r\n\t\trims\r\n\t}\r\n}\r\nrims\r\n{\r\n"
+                      "\tb\r\n\tc\r\n}\r\nbrakes\r\n{\r\n\tk\r\n}\r\nutility\r\n{\r\n}\r\n",
+              "rim names: replaced in place, the rest byte for byte");
+        Check(merge::ReplaceRims(Text("rims\n{\n a\n}\n"), {}, out, why) &&
+                  std::string(out.begin(), out.end()) == "rims\n{\n}\n",
+              "rim names: emptied, the list's own line ends");
+        Check(!merge::ReplaceRims(Text("tires { } rims { a"), {}, out, why) && !why.empty(),
+              "rim names: an open block is reported");
+        Check(merge::RimNames(Text("tires { }")).empty(), "rim names: none");
+    }
+
+    {
+        using Names = std::vector<std::string>;
+        // First run: nothing remembered, nothing moves.
+        merge::RimOrder first = merge::KeepRimOrder({}, {"s1", "s2", "m1"});
+        Check(first.catalog == Names{"s1", "s2", "m1"} && first.remembered == first.catalog &&
+                  first.absent.empty(),
+              "rim order: the first run keeps the game's order");
+        // A mod taking an earlier list: its rim goes to the end.
+        merge::RimOrder added = merge::KeepRimOrder(first.remembered, {"s1", "s2", "e1", "m1"});
+        Check(added.catalog == Names{"s1", "s2", "m1", "e1"} && added.absent.empty(),
+              "rim order: a new rim goes after the known ones");
+        // Removed in the middle: the place stays, absent.
+        merge::RimOrder removed = merge::KeepRimOrder(added.remembered, {"s1", "s2", "e1"});
+        Check(removed.catalog == Names{"s1", "s2", "m1", "e1"} &&
+                  removed.absent == Names{"m1"} && removed.remembered == added.remembered,
+              "rim order: a removed rim keeps its place");
+        // Removed at the end: the catalog ends before it, the name is kept.
+        merge::RimOrder tail = merge::KeepRimOrder(added.remembered, {"s1", "s2", "m1"});
+        Check(tail.catalog == Names{"s1", "s2", "m1"} && tail.absent.empty() &&
+                  tail.remembered == added.remembered,
+              "rim order: a removed last rim ends the catalog");
+        // Reinstalled: back in its own place.
+        merge::RimOrder back = merge::KeepRimOrder(tail.remembered, {"s1", "e1", "s2", "m1"});
+        Check(back.catalog == Names{"s1", "s2", "m1", "e1"} && back.absent.empty(),
+              "rim order: a reinstalled rim takes its old place");
+        // After a removed last rim, a new one goes after it, not into its place.
+        merge::RimOrder later = merge::KeepRimOrder(tail.remembered, {"s1", "s2", "m1", "n1"});
+        Check(later.catalog == Names{"s1", "s2", "m1", "e1", "n1"} &&
+                  later.absent == Names{"e1"},
+              "rim order: a place is never handed to another rim");
+        Check(merge::KeepRimOrder({"a", "a", ""}, {"A", "a"}).catalog == Names{"a", "A"},
+              "rim order: names compare exactly and once");
+    }
+
+    {
+        // The streamables list: new names before the closing brace, none twice.
+        const std::string base =
+            "Resources \r\n{ \r\nbinka0 \r\ngarage\\dyntextures\\showroom\\sh_a \r\n} \r\n";
+        Bytes out;
+        size_t added = 0;
+        std::string error;
+        const bool ok = merge::AddStreamableNames(
+            Bytes(base.begin(), base.end()),
+            {"garage\\dyntextures\\showroom\\sh_b", "garage\\dyntextures\\showroom\\SH_A"}, out, added,
+            error);
+        const std::string got(out.begin(), out.end());
+        Check(ok && added == 1, "streamables: one new name, a listed one not repeated");
+        Check(got == "Resources \r\n{ \r\nbinka0 \r\ngarage\\dyntextures\\showroom\\sh_a \r\n"
+                     "garage\\dyntextures\\showroom\\sh_b \r\n} \r\n",
+              "streamables: inserted before the brace, in the file's own style");
+        Bytes again;
+        merge::AddStreamableNames(out, {"garage\\dyntextures\\showroom\\sh_b"}, again, added, error);
+        Check(added == 0 && again == out, "streamables: adding twice changes nothing");
+        const std::string unclosed = "Resources\n{\nx\n";
+        Check(!merge::AddStreamableNames(Bytes(unclosed.begin(), unclosed.end()), {"y"}, out, added,
+                                         error),
+              "streamables: a list with no closing brace is refused");
+    }
+
     Check(merge::KindOf("UI/mc4stringtable.strtbl") == merge::Kind::kStringTable, "kind strtbl");
     Check(merge::KindOf("tune/vehicle/car_performance_sample_3.lst") == merge::Kind::kSampleList,
           "kind samples");
