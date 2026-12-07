@@ -42,7 +42,9 @@ class FrameIds {
   // and this tracker alive until Quiesced, then finish GPU work before destroying it.
   bool Attach();
   void Detach();
+  // An attached tracker can still accept calls even when it holds no frames.
   bool Quiesced() const;
+  std::size_t HeldCount() const;
   bool NeedsReset() const;
   bool ReadyToReset() const;
 
