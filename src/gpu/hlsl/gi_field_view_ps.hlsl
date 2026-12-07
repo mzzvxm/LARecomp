@@ -15,6 +15,8 @@
 // Layout (gi_field.cpp, the view layout): set 0 (space0) the bindless texture set (Texture2D<float4>[]), set 1 (space1) the samplers (SamplerState[]: 0 linear clamp), set 2 (space2) the
 // view's set: t0 the frame rows (ByteAddressBuffer), t1 the state buffer (ByteAddressBuffer); push constants at (b0, space3), 96 bytes. Blend: SRC_ALPHA, INV_SRC_ALPHA on the colour.
 
+#include "bindless_slots.hlsli"
+
 Texture2D<float4> g_textures[] : register(t0, space0);
 SamplerState g_samplers[] : register(s0, space1);
 ByteAddressBuffer g_rows : register(t0, space2);
@@ -37,9 +39,9 @@ ConstantBuffer<GiFieldViewPush> g_push : register(b0, space3);
 #endif
 
 #define GI_FRAME_ROW(i) g_rows.Load4((i) * 16u)
-#define GI_SAMPLE_IRRADIANCE(uv) g_textures[GiSlot(GI_PRODUCT_IRRADIANCE)].SampleLevel(g_samplers[0], (uv), 0.0f)
-#define GI_SAMPLE_MOMENTS(uv) g_textures[GiSlot(GI_PRODUCT_MOMENTS)].SampleLevel(g_samplers[0], (uv), 0.0f).xy
-#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[GiSlot(GI_PRODUCT_PROBE_WEIGHT)].Load(int3((int)(px), (int)(py), 0)).x
+#define GI_SAMPLE_IRRADIANCE(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_IRRADIANCE))].SampleLevel(g_samplers[0], (uv), 0.0f)
+#define GI_SAMPLE_MOMENTS(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_MOMENTS))].SampleLevel(g_samplers[0], (uv), 0.0f).xy
+#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_PROBE_WEIGHT))].Load(int3((int)(px), (int)(py), 0)).x
 #include "gi_common.hlsli"
 #define GIF_RESET_WORD(i) 0u
 #include "gi_field_common.hlsli"
@@ -82,7 +84,7 @@ float4 main(float4 position : SV_Position) : SV_Target
     {
         float2 depthSize = float2((float)g_push.info.w, (float)g_push.size.z);
         int2 dp = int2(position.xy * (depthSize / size));
-        float z = asfloat(asuint(g_textures[g_push.info.z].Load(int3(dp, 0)).x) & 0xFFFFFFFEu);
+        float z = asfloat(asuint(g_textures[BindlessTexture2DIndex(g_push.info.z)].Load(int3(dp, 0)).x) & 0xFFFFFFFEu);
         if (z > 0.0f && z < kSkyDepth)
         {
             limit = min(limit, z * rayLength);

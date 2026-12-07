@@ -71,6 +71,8 @@
 
 #ifndef MCLA_CITY_HIT_SHADE_HLSLI
 #define MCLA_CITY_HIT_SHADE_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #include "city_hit_common.hlsli"
 #include "rt_hit_common.hlsli"
@@ -282,7 +284,7 @@ float3 CityHitViewNormal(CityHit h, CityHitInstance i, float3 direction)
 
 #ifndef CITY_HIT_SHADE_NO_RAYQUERY
 #ifndef CITY_HIT_ALPHA_TEXEL
-#define CITY_HIT_ALPHA_TEXEL(slot, texel, level) g_textures[NonUniformResourceIndex((slot) & 0x7FFFFFFFu)].Load(int3(texel, int(level))).w
+#define CITY_HIT_ALPHA_TEXEL(slot, texel, level) g_textures[NonUniformResourceIndex(BindlessTexture2DIndex((slot) & 0x7FFFFFFFu))].Load(int3(texel, int(level))).w
 #endif
 #include "city_hit_alpha.hlsli"
 

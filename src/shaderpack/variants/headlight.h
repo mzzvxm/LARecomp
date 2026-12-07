@@ -71,7 +71,7 @@ namespace larecomp::shaderpack {
 // 5: the shadow lookup is four Gathers of the 4 x 4 footprint compared at the receiver's plane, a contact hardening box and a fade at the view's border, instead of the 3 x 3 box
 // with its four-tap shortcut that lost every shadow thinner than a box: a new helper text (HeadlightShadow takes the surface's normal); the
 // block of constants is the same 1072 bytes.
-inline constexpr uint32_t kHeadlightVariantVersion = 5;
+inline constexpr uint32_t kHeadlightVariantVersion = 6;
 
 // The pixel shaders, found by name: every one of the lit family.
 inline constexpr std::string_view kHeadlightSuffixes[] = {"__PSMultiLight", "__PSMultiLightEnv", "__PSMultiLightInterior", "__PSMultiLightDebug",

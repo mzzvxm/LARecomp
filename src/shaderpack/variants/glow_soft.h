@@ -66,7 +66,7 @@
 namespace larecomp::shaderpack {
 
 // Bump when a change to the transform requires existing shader packs to be rebuilt.
-inline constexpr uint32_t kGlowSoftVariantVersion = 3;
+inline constexpr uint32_t kGlowSoftVariantVersion = 4;
 
 // The glow shaders' identities on the retail game (the runtime's own: FNV-1a 64 of the microcode; the
 // names are the translator's HLSL files, group__entry).

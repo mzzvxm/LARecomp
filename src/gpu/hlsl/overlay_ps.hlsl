@@ -8,6 +8,8 @@
 // SDR code values the SDK drew; its last step is hdr_output.hlsli's HdrFromSdr, which puts the UI
 // at paper white. The blend then mixes HDR10 code values, as SDR mixes its encoded ones.
 
+#include "bindless_slots.hlsli"
+
 #include "overlay_common.hlsli"
 #if OVERLAY_HDR
 #include "hdr_output.hlsli"
@@ -19,7 +21,7 @@ SamplerState g_samplers[] : register(s0, space1);
 float4 main(OverlayVaryings input) : SV_Target {
   float4 color = input.color;
   if (g_push.texture != kOverlayNoTexture) {
-    color *= g_textures[g_push.texture].SampleLevel(g_samplers[g_push.sampler_index],
+    color *= g_textures[BindlessTexture2DIndex(g_push.texture)].SampleLevel(g_samplers[BindlessSamplerIndex(g_push.sampler_index)],
                                                     input.texcoord, 0.0f);
   }
 #if OVERLAY_HDR

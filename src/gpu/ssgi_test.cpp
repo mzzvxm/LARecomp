@@ -633,7 +633,7 @@ void ShaderConstantsMatch(const std::string& dir) {
   Check(apply.find("dot(gi_colour.rgb * bounce, kLuma)") != std::string::npos, "the apply's added light is the colour times the bounce, in luma");
   Check(apply.find("float3 bounce = (gi_strength * fade * surface * diffuse_share / max(light_t, luma_c)) * gi_image.yzw;") != std::string::npos &&
             apply.find("diffuse_share = PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy),") != std::string::npos &&
-            apply.find("uint(g_textures[slot].Load(int3(2, 0, 0)).x) : slot") != std::string::npos &&
+            apply.find("uint(g_textures[BindlessTexture2DIndex(slot)].Load(int3(2, 0, 0)).x) : slot") != std::string::npos &&
             apply.find("const uint gi_slot = g_push.slots.z >> 16;") != std::string::npos &&
             apply.find("float diffuse_share = 1.0f;") != std::string::npos && apply.find("if (material_code != 0u)") != std::string::npos,
         "PBR shares the material slot through the car-sun lookup when present and preserves the separate quarter GI slot");

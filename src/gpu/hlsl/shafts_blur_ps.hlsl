@@ -2,6 +2,8 @@
 // the sun, and the second combines eight segments of the remaining ray.
 // With an offscreen sun the segment endpoint is the ray's screen-edge hit.
 
+#include "bindless_slots.hlsli"
+
 #include "shafts_common.hlsli"
 #include "shafts_noise.hlsli"
 #include "host_pass_samplers.hlsli"
@@ -49,7 +51,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   [loop] for (uint i = 0u; i < steps; ++i) {
     at += step_uv;
     const float shine =
-        g_textures[g_push.slots.y].SampleLevel(g_samplers[kSamplerLinearClamp], at, 0).x;
+        g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(g_samplers[kSamplerLinearClamp], at, 0).x;
     const float2 q = (at - sun) * float2(aspect, 1.0f);
     sum += shine * weight / (1.0f + dot(q, q) * inv_range2);
     weight *= g_push.sun.w;
@@ -67,7 +69,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   [unroll] for (uint i = 0u; i < kTaps; ++i) {
     const float2 at = uv + ray * (1.0f - remaining);
     const float weight = i < 4u ? near_weights[i & 3u] : far_weights[i & 3u];
-    sum += weight * g_textures[g_push.slots.y].SampleLevel(g_samplers[kSamplerLinearClamp], at, 0).x;
+    sum += weight * g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(g_samplers[kSamplerLinearClamp], at, 0).x;
     remaining *= ratio;
   }
 #else
@@ -76,7 +78,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   [unroll] for (uint i = 0u; i < kTaps; ++i) {
     const float2 at = uv + step_uv * (float(i) + noise);
     const float2 q = (at - sun) * float2(aspect, 1.0f);
-    const float shine = g_textures[g_push.slots.y].SampleLevel(g_samplers[kSamplerLinearClamp], at, 0).x;
+    const float shine = g_textures[BindlessTexture2DIndex(g_push.slots.y)].SampleLevel(g_samplers[kSamplerLinearClamp], at, 0).x;
     sum += shine / (1.0f + dot(q, q) / (kRadialRange * kRadialRange));
   }
   sum /= float(kTaps);

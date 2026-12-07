@@ -79,11 +79,11 @@ float LinearDistance(float stored) {
 // The depth plane's value at the pixel (the guest's sample 0 of a multisampled plane).
 float ReadStored(int2 p) {
 #if CAR_HISTORY_MS == 2
-  return g_textures_ms[g_push.slots.x].Load(p, g_push.slots2.x).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots2.x).r;
 #elif CAR_HISTORY_MS
-  return g_textures_ms[g_push.slots.x].Load(p, g_push.slots2.x).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots2.x).r;
 #else
-  return g_textures[g_push.slots.x].Load(int3(p, 0)).r;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).r;
 #endif
 }
 
@@ -92,16 +92,16 @@ float3 ReadColour(int2 p) {
 #if CAR_HISTORY_MS == 2
   // The depth and stencil planes are multisampled, the colour is the shared screen products' colour_post at the picture's size (screen_shared.h; hlsl/screen_colour_ps.hlsl made it with the
   // loop below, in the same order): one load of the pixel.
-  return g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;
 #elif CAR_HISTORY_MS
   const uint samples = max(g_push.slots.w, 1u);
   float3 sum = float3(0.0f, 0.0f, 0.0f);
   [loop] for (uint s = 0u; s < samples; ++s) {
-    sum += g_textures_ms[g_push.slots.y].Load(p, s).rgb;
+    sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.y)].Load(p, s).rgb;
   }
   return sum / float(samples);
 #else
-  return g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;
 #endif
 }
 
@@ -114,9 +114,9 @@ uint VehicleId(int2 p) {
   uint id = 0u;
   if (g_push.slots.z != kNoSlot) {
 #if CAR_HISTORY_MS
-    id = StencilOf(g_utextures_ms[g_push.slots.z].Load(p, g_push.slots2.x)) >> 2;
+    id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(g_push.slots.z)].Load(p, g_push.slots2.x)) >> 2;
 #else
-    id = StencilOf(g_utextures[g_push.slots.z].Load(int3(p, 0))) >> 2;
+    id = StencilOf(g_utextures[BindlessUintTexture2DIndex(g_push.slots.z)].Load(int3(p, 0))) >> 2;
 #endif
   }
   return id;

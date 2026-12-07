@@ -13,6 +13,7 @@
 
 #include "shaderpack/pack_format.h"
 #include "shaderpack/variants/stage_constants.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -142,10 +143,10 @@ float ShadowFilterLookup(uint resourceDescriptorIndex, uint samplerDescriptorInd
 {
     if (gather)
     {
-        Texture2D<float4> shadowMap = g_Texture2DDescriptorHeap[TFETCH_INDEX(resourceDescriptorIndex)];
+        Texture2D<float4> shadowMap = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(resourceDescriptorIndex))];
         float2 dimensions = float2(getTexture2DDimensions(shadowMap));
         float2 weight = frac(uv * dimensions - 0.5);
-        float4 stored = shadowMap.GatherRed(g_SamplerDescriptorHeap[samplerDescriptorIndex], uv);
+        float4 stored = shadowMap.GatherRed(g_SamplerDescriptorHeap[BindlessSamplerIndex(samplerDescriptorIndex)], uv);
         // Gather returns (x, y, z, w) = the texels (0, 1), (1, 1), (1, 0), (0, 0) from the lower left one: their
         // centres are (0, 1, 1, 0) - weight.x and (1, 1, 0, 0) - weight.y texels from the tap.
         float2 perTexel = slope / dimensions;
@@ -666,7 +667,7 @@ VariantTransformResult TransformLookup(const VariantShader& shader, std::string_
     return Failed(shader, std::move(error));
   }
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
+                   [](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(kHelper) + "\n" + std::string(group); }, &error)) {
     return Failed(shader, std::move(error));
   }
 

@@ -77,9 +77,9 @@ int2 SsrHiz0Size() { return SsrFlag(SSR_FLAG_HZ) ? SsrRender() : SsrSize(); }
 float SsrStoredAt(int2 p) {
   const uint slot = SsrLo(SsrW(SSR_W_DEPTH_RT1));
 #if SSR_MS
-  return g_textures_ms[slot].Load(p, SsrSample0()).r;
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, SsrSample0()).r;
 #else
-  return g_textures[slot].Load(int3(p, 0)).r;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).r;
 #endif
 }
 float SsrLinearAt(int2 p) {
@@ -88,9 +88,9 @@ float SsrLinearAt(int2 p) {
 float2 SsrRt1At(int2 p) {
   const uint slot = SsrHi(SsrW(SSR_W_DEPTH_RT1));
 #if SSR_MS
-  return g_textures_ms[slot].Load(p, SsrSample0()).xyz;
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, SsrSample0()).xyz;
 #else
-  return g_textures[slot].Load(int3(p, 0)).xyz;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).xyz;
 #endif
 }
 float4 SsrRt2At(int2 p) {
@@ -99,38 +99,38 @@ float4 SsrRt2At(int2 p) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
   }
 #if SSR_MS
-  return g_textures_ms[slot].Load(p, SsrSample0());
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, SsrSample0());
 #else
-  return g_textures[slot].Load(int3(p, 0));
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 float3 SsrRt3At(int2 p) {
   const uint slot = SsrHi(SsrW(SSR_W_RT2_RT3));
 #if SSR_MS
-  return g_textures_ms[slot].Load(p, SsrSample0()).xyz;
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, SsrSample0()).xyz;
 #else
-  return g_textures[slot].Load(int3(p, 0)).xyz;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).xyz;
 #endif
 }
 
 // ---- the Hi-Z (the trace's hook) ---------------------------------------------------------------------------------------------------------------------------------------------------------
 float SsrHizAt(uint level, int cx, int cy) {
   if (level == 0u) {
-    return g_textures[SsrLo(SsrW(SSR_W_HIZ01))].Load(int3(cx, cy, 0)).x;
+    return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_HIZ01)))].Load(int3(cx, cy, 0)).x;
   }
   if (level == 1u) {
-    return g_textures[SsrHi(SsrW(SSR_W_HIZ01))].Load(int3(cx, cy, 0)).x;
+    return g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_HIZ01)))].Load(int3(cx, cy, 0)).x;
   }
   if (level == 2u) {
-    return g_textures[SsrLo(SsrW(SSR_W_HIZ23))].Load(int3(cx, cy, 0)).x;
+    return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_HIZ23)))].Load(int3(cx, cy, 0)).x;
   }
   if (level == 3u) {
-    return g_textures[SsrHi(SsrW(SSR_W_HIZ23))].Load(int3(cx, cy, 0)).x;
+    return g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_HIZ23)))].Load(int3(cx, cy, 0)).x;
   }
   if (level == 4u) {
-    return g_textures[SsrLo(SsrW(SSR_W_HIZ45))].Load(int3(cx, cy, 0)).x;
+    return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_HIZ45)))].Load(int3(cx, cy, 0)).x;
   }
-  return g_textures[SsrHi(SsrW(SSR_W_HIZ45))].Load(int3(cx, cy, 0)).x;
+  return g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_HIZ45)))].Load(int3(cx, cy, 0)).x;
 }
 
 // The depth chain's level 0 (the vehicle mark is its lowest bit: ao_common.hlsli AoIsVehicle) at a texel of the Hi-Z's level 0.
@@ -139,7 +139,7 @@ bool SsrVehicleAt(int cx, int cy) {
   if (!SsrHasSlot(slot)) {
     return false;
   }
-  return (asuint(g_textures[slot].Load(int3(cx, cy, 0)).x) & 1u) != 0u;
+  return (asuint(g_textures[BindlessTexture2DIndex(slot)].Load(int3(cx, cy, 0)).x) & 1u) != 0u;
 }
 
 // The vehicle (stencil ID 1 to 23: the byte >> 2 the main view's draws write) on a texel of the Hi-Z's level 0, 0 where there is none or the stencil plane is not in the push. Where level 0 is
@@ -147,9 +147,9 @@ bool SsrVehicleAt(int cx, int cy) {
 // ao_temporal_ps.hlsl AoVehicleId: on a silhouette the block's first sample can be the other surface).
 uint SsrStencilId(uint slot, int2 p) {
 #if SSR_MS
-  const uint id = StencilOf(g_utextures_ms[slot].Load(p, SsrSample0())) >> 2;
+  const uint id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, SsrSample0())) >> 2;
 #else
-  const uint id = StencilOf(g_utextures[slot].Load(int3(p, 0))) >> 2;
+  const uint id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))) >> 2;
 #endif
   return (id >= 1u && id <= 23u) ? id : 0u;
 }
@@ -177,11 +177,11 @@ uint SsrVehicleIdAt(int cx, int cy) {
 float3 SsrRoadViewTexel(uint slot, uint samples, int side, int2 p) {
   const int2 q = clamp(p, int2(0, 0), int2(side - 1, side - 1));
   if (samples <= 1u) {
-    return g_textures[slot].Load(int3(q, 0)).rgb;
+    return g_textures[BindlessTexture2DIndex(slot)].Load(int3(q, 0)).rgb;
   }
   float3 sum = float3(0.0f, 0.0f, 0.0f);
   [loop] for (uint s = 0u; s < samples; ++s) {
-    sum += g_textures_ms[slot].Load(q, s).rgb;
+    sum += g_textures_ms[BindlessTextureMSIndex(slot)].Load(q, s).rgb;
   }
   return sum * (1.0f / float(samples));
 }
@@ -205,15 +205,15 @@ float3 SsrRoadViewAt(uint word, float2 uv) {
 // ---- the colour (colour_post and its mips) ---------------------------------------------------------------------------------------------------------------------------------------------
 float3 SsrColourLevel(uint level, float2 uv) {
   if (level == 0u) {
-    return g_textures[SsrLo(SsrW(SSR_W_COL01))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
+    return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_COL01)))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
   }
   if (level == 1u) {
-    return g_textures[SsrHi(SsrW(SSR_W_COL01))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
+    return g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_COL01)))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
   }
   if (level == 2u) {
-    return g_textures[SsrLo(SsrW(SSR_W_COL23))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
+    return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_COL23)))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
   }
-  return g_textures[SsrHi(SsrW(SSR_W_COL23))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
+  return g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_COL23)))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb;
 }
 // The colour at `lod` (a level of the chain, blended between the two it falls between), 0 where the chain is not there.
 float3 SsrColour(float2 uv, float lod) {

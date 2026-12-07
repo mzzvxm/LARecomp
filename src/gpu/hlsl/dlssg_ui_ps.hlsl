@@ -44,9 +44,9 @@ ConstantBuffer<UiPush> g_push : register(b0, space4);
 #endif
 
 float3 RampAt(uint3 index) {
-  return float3(g_textures[g_push.ramp].Load(int3(index.r, 0, 0)).r,
-                g_textures[g_push.ramp].Load(int3(index.g, 0, 0)).g,
-                g_textures[g_push.ramp].Load(int3(index.b, 0, 0)).b);
+  return float3(g_textures[BindlessTexture2DIndex(g_push.ramp)].Load(int3(index.r, 0, 0)).r,
+                g_textures[BindlessTexture2DIndex(g_push.ramp)].Load(int3(index.g, 0, 0)).g,
+                g_textures[BindlessTexture2DIndex(g_push.ramp)].Load(int3(index.b, 0, 0)).b);
 }
 
 // One layer texel as the back buffer would hold it: colour through the table (and the HDR10 output
@@ -58,7 +58,7 @@ float4 UiTexel(int2 at) {
   // The HUD fade scales the premultiplied colour and the coverage alike: the hint then matches the
   // back buffer, whose UI the present composed at the same alpha (hdr_compose_ps).
   const float4 texel =
-      g_textures[g_push.ui].Load(int3(clamp(at, first, limit), 0)) * saturate(g_push.ui_alpha);
+      g_textures[BindlessTexture2DIndex(g_push.ui)].Load(int3(clamp(at, first, limit), 0)) * saturate(g_push.ui_alpha);
   if (texel.a <= 0.0f) {
     return float4(0.0f, 0.0f, 0.0f, 0.0f);
   }

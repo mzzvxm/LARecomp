@@ -1,6 +1,8 @@
 // The old full-size evaluators supply the probe field and the vehicle
 // branch. The half-size pass carries separate direct and indirect terms so
 // only bounce receives the AO multiplier.
+#include "bindless_slots.hlsli"
+
 #include "vpl.hlsl"
 #include "light_composite_common.hlsli"
 
@@ -133,7 +135,7 @@ float3 DirectApply(View v, float4 position) {
   float3 total = 0.0f;
   [unroll] for (uint i = 0u; i < 4u; ++i) {
     const int2 at = min(base + int2(i & 1u, i >> 1u), int2(v.sizes.zw) - 1);
-    taps[i] = g_textures[v.apply.w].Load(int3(at, 0));
+    taps[i] = g_textures[BindlessTexture2DIndex(v.apply.w)].Load(int3(at, 0));
     total += taps[i].rgb;
   }
   if (!any(total > 0.0f) && taps[0].a > 0.0f && taps[1].a > 0.0f && taps[2].a > 0.0f && taps[3].a > 0.0f) return 0.0f;

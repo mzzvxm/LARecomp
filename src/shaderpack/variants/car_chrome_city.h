@@ -47,7 +47,7 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_car_chrome_city_version).
-inline constexpr uint32_t kCarChromeCityVariantVersion = 1;  // 1: the chrome reads the image's colour for the city and the cars beside
+inline constexpr uint32_t kCarChromeCityVariantVersion = 2;  // 1: the chrome reads the image's colour for the city and the cars beside
 
 VariantDef MakeCarChromeCityVariant();
 

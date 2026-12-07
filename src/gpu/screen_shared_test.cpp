@@ -1044,8 +1044,8 @@ void SourceChecksSs1(const std::string& gpu) {
 
   // THE ARITHMETIC: the capture at the picture's size is the car history pass's own colour, operation for operation (the twin above is the C++ of these lines)
   Check(Has(colour_ps, "static const float kMaxColour = 60000.0f;") && Has(car_ps, "static const float kMaxColour = 60000.0f;"), "both clamp to 60000");
-  Check(Has(colour_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n        sum += g_textures_ms[g_push.slots.x].Load(p, s).rgb;\n      }") &&
-            Has(car_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n    sum += g_textures_ms[g_push.slots.y].Load(p, s).rgb;\n  }"),
+  Check(Has(colour_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n        sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, s).rgb;\n      }") &&
+            Has(car_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n    sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.y)].Load(p, s).rgb;\n  }"),
         "both add the host samples one by one in order");
   Check(Has(colour_ps, "total += sum / float(samples);") && Has(car_ps, "return sum / float(samples);"), "both divide the sum by the sample count as a float");
   const std::string held = "float HeldChannel(float v) {\n  return ((asuint(v) & 0x7FFFFFFFu) <= 0x7F800000u) ? min(max(v, 0.0f), kMaxColour) : 0.0f;\n}\n"
@@ -1055,12 +1055,12 @@ void SourceChecksSs1(const std::string& gpu) {
         "both clamp with the same HeldColour (a NaN black by the bits, else min(max(c, 0), kMaxColour)), the capture after dividing by 1 at the picture's size");
   Check(Has(colour_ps, "const uint samples = max(g_push.slots.y, 1u);") && Has(car_ps, "const uint samples = max(g_push.slots.w, 1u);"), "both take at least one sample");
   // the car history's variants: 0 and 1 keep their text, 2 reads one load
-  Check(Has(car_ps, "#if CAR_HISTORY_MS == 2") && Has(car_ps, "return g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;\n#elif CAR_HISTORY_MS") && Count(car_ps, "#if CAR_HISTORY_MS\n") == 1,
+  Check(Has(car_ps, "#if CAR_HISTORY_MS == 2") && Has(car_ps, "return g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;\n#elif CAR_HISTORY_MS") && Count(car_ps, "#if CAR_HISTORY_MS\n") == 1,
         "the car history shader's third variant reads the colour from one single sample image, the first two keep their code");
-  Check(Has(car_ps, "id = StencilOf(g_utextures_ms[g_push.slots.z].Load(p, g_push.slots2.x)) >> 2;"), "... and the stencil and depth planes are still the multisampled ones in it");
+  Check(Has(car_ps, "id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(g_push.slots.z)].Load(p, g_push.slots2.x)) >> 2;"), "... and the stencil and depth planes are still the multisampled ones in it");
 
   // the view shader knows the two new views
-  Check(Has(view_ps, "view == 6u || view == 7u") && Has(view_ps, "g_textures[g_push.slots.y].Load(int3(clamp(int2(uv * float2(size)), int2(0, 0), size - 1), 0)).rgb"), "the view shader shows colour_post and the history");
+  Check(Has(view_ps, "view == 6u || view == 7u") && Has(view_ps, "g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(clamp(int2(uv * float2(size)), int2(0, 0), size - 1), 0)).rgb"), "the view shader shows colour_post and the history");
 
   // THE OWNER: the order of the Scene's calls
   Check(Before(scene_cpp, "screen_->OnAnchor(banks);", "ao_->OnAnchor(banks, anchor_cut_);") && Before(scene_cpp, "screen_->OnAnchor(banks);", "car_refl_->OnAnchor(banks, anchor_cut_);"),

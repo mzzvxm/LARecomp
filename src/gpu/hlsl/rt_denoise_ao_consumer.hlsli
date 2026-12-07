@@ -28,10 +28,10 @@ bool RtDnHasHistory() { return (RtDnW(4) & (1u << 8u)) != 0u; }
 bool RtAoSpatialResolve() { return RtDnW(27) != 0u; }
 float RtDnPixelAngle() { return 2.0f * RtDnF(6) / float(RtDnSize().y); }
 bool RtAoVehicle(float depth) { return (asuint(depth) & 1u) != 0u; }
-float RtDnDepthAt(int2 p) { return g_textures[RtDnHi(RtDnW(0))].Load(int3(p, 0)).x; }
-float2 RtAoIdShare(int2 p) { return g_textures[RtDnHi(RtDnW(1))].Load(int3(p, 0)).xy; }
-float4 RtAoRawAt(int2 p) { return g_textures[RtDnW(26)].Load(int3(p, 0)); }
-float4 RtDnSignal(int2 p) { return g_textures[RtDnLo(RtDnW(0))].Load(int3(p, 0)); }
+float RtDnDepthAt(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnHi(RtDnW(0)))].Load(int3(p, 0)).x; }
+float2 RtAoIdShare(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnHi(RtDnW(1)))].Load(int3(p, 0)).xy; }
+float4 RtAoRawAt(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnW(26))].Load(int3(p, 0)); }
+float4 RtDnSignal(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(0)))].Load(int3(p, 0)); }
 float3 RtAoPosition(float2 pixel, float depth, float2 lens) {
   const float2 ndc = (pixel + 0.5f) / float2(RtDnSize()) * 2.0f - 1.0f;
   return float3(ndc * float2(lens.x, -lens.y) * depth, depth);
@@ -68,7 +68,7 @@ RtDnPixel RtDnLoad(int2 p) {
     c.colour = s.xxx;
     c.length = s.a;
     c.pos = RtAoPosition(float2(p), depth, float2(RtDnF(5), RtDnF(6)));
-    c.n = g_textures[RtDnLo(RtDnW(1))].Load(int3(p, 0)).xyz;
+    c.n = g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(1)))].Load(int3(p, 0)).xyz;
     // An invalid normal cannot seed a history texel.
     c.ok = dot(c.n, c.n) > 1.0e-6f;
   }

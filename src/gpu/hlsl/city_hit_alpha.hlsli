@@ -17,7 +17,7 @@
 //
 // The includer defines CITY_HIT_ALPHA_TEXEL(slot, texel, level) before including: the alpha (0..1) of the texel `texel` (an int2, inside the level) of level `level` (0 = the first
 // resident level) of the bindless texture `slot` (bit 31 of a slot is the gamma bit, which the alpha does not care for; the macro masks it). The shadow pass's is
-//   g_textures[NonUniformResourceIndex((slot) & 0x7FFFFFFFu)].Load(int3(texel, int(level))).w
+//   g_textures[NonUniformResourceIndex(BindlessTexture2DIndex((slot) & 0x7FFFFFFFu))].Load(int3(texel, int(level))).w
 // and the test's reads a fake texture set. src/gpu/city_hit_alpha_rules_test.cpp compiles THIS FILE as C++ (a shim of the HLSL types, as city_hit_format_test.cpp does for the decode) and
 // checks it against the twin; that is why the text keeps to scalars and vectors, .x .y .z .w, no out parameters and only floor, log2, min, max, abs, sqrt (and the common file's).
 

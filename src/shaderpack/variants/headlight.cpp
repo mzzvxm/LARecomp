@@ -13,6 +13,7 @@
 
 #include "shaderpack/pack_format.h"
 #include "shaderpack/variants/stage_constants.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -71,8 +72,8 @@ float HeadlightShadowWide(float2 c, float2 t, float depth, float2 slope, float l
     float2 first = floor(c - 0.5) - float(gathers - 1);
     float2 corner = (first + 1.0) * t;
     uint4 atlas = g_HlAtlas;
-    Texture2D<float4> map = g_Texture2DDescriptorHeap[TFETCH_INDEX(atlas.x)];
-    SamplerState mapSampler = g_SamplerDescriptorHeap[atlas.y];
+    Texture2D<float4> map = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(atlas.x))];
+    SamplerState mapSampler = g_SamplerDescriptorHeap[BindlessSamplerIndex(atlas.y)];
     float2 o0 = first + 0.5 - c;  // the point's offset from the centre of the first texel
     float stored[64];  // the footprint, row by row (rows from the lowest), `side` columns
     float lit[64];
@@ -191,8 +192,8 @@ float HeadlightShadow(uint view, float3 world, float3 normal)
     float2 first = floor(c - 0.5) - 1.0;
     float2 corner = (first + 1.0) * t;
     uint4 atlas = g_HlAtlas;
-    Texture2D<float4> map = g_Texture2DDescriptorHeap[TFETCH_INDEX(atlas.x)];
-    SamplerState mapSampler = g_SamplerDescriptorHeap[atlas.y];
+    Texture2D<float4> map = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(atlas.x))];
+    SamplerState mapSampler = g_SamplerDescriptorHeap[BindlessSamplerIndex(atlas.y)];
     float4 q00 = map.GatherRed(mapSampler, corner);
     float4 q10 = map.GatherRed(mapSampler, corner + float2(2.0 * t.x, 0.0));
     float4 q01 = map.GatherRed(mapSampler, corner + float2(0.0, 2.0 * t.y));
@@ -603,7 +604,7 @@ VariantTransformResult TransformHeadlightHlsl(const VariantShader& shader, std::
     return Failed(shader, std::move(error));
   }
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
+                   [](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(kHelper) + "\n" + std::string(group); }, &error)) {
     return Failed(shader, std::move(error));
   }
 

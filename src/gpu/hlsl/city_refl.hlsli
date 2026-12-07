@@ -30,6 +30,8 @@
 
 #ifndef MCLA_CITY_REFL_HLSLI
 #define MCLA_CITY_REFL_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #define CAR_RT_MASK_CITY 0x80
 
@@ -176,7 +178,7 @@ void CityStat(uint word, uint value)
 float CityReflDepth(int2 texel)
 {
     const CityReflFrame c = CityReflFrameNow();
-    return g_textures[NonUniformResourceIndex(c.depthSlot)].Load(int3(texel, 0)).x;
+    return g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(c.depthSlot))].Load(int3(texel, 0)).x;
 }
 
 // A vehicle's pixel (the mark in the depth's lowest bit) is not the answer for a ray from a vehicle's paint.
@@ -212,7 +214,7 @@ float3 CityReflColourLevel(CityReflFrame c, uint level, float2 uv)
         const int2 offset = int2(k & 1, k >> 1);
         const int2 texel = clamp(base + offset, int2(0, 0), last);
         const float w = (offset.x != 0 ? fr.x : 1.0 - fr.x) * (offset.y != 0 ? fr.y : 1.0 - fr.y);
-        sum += w * g_textures[NonUniformResourceIndex(slot)].Load(int3(texel, 0)).rgb;
+        sum += w * g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(slot))].Load(int3(texel, 0)).rgb;
     }
     return sum;
 }

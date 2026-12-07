@@ -31,7 +31,7 @@ ConstantBuffer<FxaaPush> g_push : register(b0, space4);
 float4 main(float4 position : SV_Position) : SV_Target {
   FxaaTex image;
   image.smpl = g_samplers[kSamplerLinearClamp];
-  image.tex = g_textures[g_push.source];
+  image.tex = g_textures[BindlessTexture2DIndex(g_push.source)];
   const float2 rcp = g_push.rcp_frame;
   // SV_Position is the pixel's centre: its texture coordinate as is. The
   // console arguments are unused on the PC path; given as Xenia gives them.

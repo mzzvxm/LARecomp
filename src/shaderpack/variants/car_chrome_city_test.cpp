@@ -8,7 +8,7 @@
 // text there for a compile with dxc (-T ps_6_0 -E main -HV 2021 -DXENOS_SPEC_CONSTANTS=0 -all-resources-bound -spirv -fvk-use-dx-layout, and without -spirv for DXIL; the game's text is
 // never committed, only read).
 //
-// THE POINT OF THE STAGE IS THAT IT TOUCHES NOTHING OF THE CHROME'S OWN WORDS: the checks below hold the chrome's text (variant version 3) apart from the composition's, byte for byte, and the
+// THE POINT OF THE STAGE IS THAT IT TOUCHES NOTHING OF THE CHROME'S OWN WORDS: the checks below hold the chrome's text (variant version 4) apart from the composition's, byte for byte, and the
 // composition's text to the chrome's plus two insertions (the helper, before main, and one call replaced).
 
 #include <cstdio>
@@ -117,7 +117,7 @@ void RunOnText(const std::string& game, const std::string& label, bool expect_nu
   const sp::VariantTransformResult chain_chrome = sp::ComposeStages(defs, kChromeBit, sp::kChrome, game);
   Check(chain_chrome.ok && chain_chrome.hlsl == chrome_alone.hlsl, label + ": the chrome's word in the chain is the chrome stage's own text, byte for byte");
   Check(!Contains(chrome_alone.hlsl, "CarChromeCity") && !Contains(chrome_alone.hlsl, "car_chrome_city"), label + ": the chrome's own text knows nothing of this stage");
-  Check(sp::kCarChromeVariantVersion == 3, label + ": the chrome's own version is still 3 (its stamp, its golden hashes)");
+  Check(sp::kCarChromeVariantVersion == 4, label + ": the chrome's own version is 4 (its stamp, its golden hashes)");
 
   // The stage alone: nothing to rewrite, the game's text (the pack's entry the compositions are built from).
   const sp::VariantTransformResult alone = sp::ComposeStages(defs, kCityBit, sp::kChrome, game);
@@ -192,7 +192,7 @@ void RunNegatives() {
   Check(def.name == "car_chrome_city" && def.needs_rpf && def.pixel_shaders.size() == 1 && def.pixel_shaders[0].key == sp::kChrome.key && def.pixel_shaders[0].name == sp::kChrome.name,
         "the definition: one shader, the chrome's identity");
   Check(def.name != sp::MakeCarChromeVariant().name, "its name is not the chrome's (the stamp lines are by name)");
-  Check(def.version == sp::kCarChromeCityVariantVersion && sp::kCarChromeCityVariantVersion == 1, "the variant's version is 1");
+  Check(def.version == sp::kCarChromeCityVariantVersion && sp::kCarChromeCityVariantVersion == 2, "the variant's version is 2");
   // Two stages of one shader that the table composes are not an overlap the builder warns about as a mistake: the table lists the pair (the step builds the composition).
   Check(chain::CanCompose(kChromeBit | kCityBit), "the table composes the chrome's stage and this one");
   const std::vector<sp::VariantTarget> entries = {{"car_chrome", sp::kChrome.key}, {"car_chrome_city", sp::kChrome.key}};

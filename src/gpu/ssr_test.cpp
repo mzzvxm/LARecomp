@@ -2714,7 +2714,7 @@ void TestSources(const std::string& dir) {
   Check(Has(pass, "struct SsrPush {\n  uint4 r[8];") && Has(cpp, "builder.addPushConstant(0, 4, sizeof(ssr::Push)"), "the shaders' push block is 8 x uint4 = 128 bytes, the layout's push range the host struct's");
   Check(!Has(pass, "NonUniformResourceIndex(") && !Has(trace_ps, "NonUniformResourceIndex(") && !Has(temporal_ps, "NonUniformResourceIndex(") && !Has(apply_ps, "NonUniformResourceIndex("),
         "no shader needs the device's non uniform descriptor indexing: every slot read is a value of the push block");
-  Check(Has(pass, "float SsrHizAt(uint level, int cx, int cy) {\n  if (level == 0u) {\n    return g_textures[SsrLo(SsrW(SSR_W_HIZ01))]"), "the Hi-Z is read through a chain of branches on the level, one push-block slot each");
+  Check(Has(pass, "float SsrHizAt(uint level, int cx, int cy) {\n  if (level == 0u) {\n    return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_HIZ01)))]"), "the Hi-Z is read through a chain of branches on the level, one push-block slot each");
   Check(Has(trace_ps, "#include \"ssr_reuse.hlsli\"") && Has(Read(dir, "hlsl/ssr_reuse.hlsli"), "#include \"ssr_trace.hlsli\"") && Has(pass, "#define SSR_LOOP [loop]") && Has(trace_h, "SSR_LOOP for (; i < p.max_iter; ++i)"), "the march's loop is [loop] in the shader and plain C++ in the test");
   // the pass's inputs: the trace reads the class gate before any walk
   const size_t gate_at = trace_ps.find("SsrReceiverGain(surface.cls, surface.flags, SsrW(SSR_W_FRAME))");
@@ -2796,7 +2796,7 @@ void TestSources(const std::string& dir) {
             Has(trigger, "last_specular_ao_ == specular_ao") && Has(trigger, "last_specular_ao_ = specular_ao;"),
         "the fallback uses current AO and changing its availability invalidates the reflection history");
   Check(Has(apply_ps, "if (trace_slot != accum_slot && t.w != 0.0f)") &&
-            Has(apply_ps, "radiance += min(g_textures[trace_slot].Load(int3(q, 0)).xyz, 0.0f);") &&
+            Has(apply_ps, "radiance += min(g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz, 0.0f);") &&
             Has(apply_ps, "sum += radiance * w;"),
         "Ray Regeneration preserves subtractive deltas without adding the raw positive radiance back");
   const std::string guided = FunctionText(temporal_ps, "SsrHistoryOutput SsrAccumulate(");

@@ -124,9 +124,9 @@ static const float kAoSky = 60000.0f;
 // The depth plane's stored value at `p` (the guest's sample 0 when multisampled).
 float AoLoadStored(int2 p) {
 #if AO_DEPTH_MS
-  return g_textures_ms[g_push.slots.x].Load(p, g_push.slots.y).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots.y).r;
 #else
-  return g_textures[g_push.slots.x].Load(int3(p, 0)).r;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).r;
 #endif
 }
 
@@ -164,7 +164,7 @@ float3 AoViewPosInv(float2 centre, float2 clip_scale, float t) {
 
 // A linear depth image (R32_FLOAT or R16_FLOAT, bindless slot `slot`) at `p`.
 float AoLoadLinear(uint slot, int2 p) {
-  return g_textures[slot].Load(int3(p, 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).x;
 }
 
 // WHICH PIXELS ARE VEHICLES. The depth pass (ao_depth_ps) writes one more bit into each level-0 depth: the
@@ -212,7 +212,7 @@ float3 AoNormalAt(uint normal_slot, uint depth_slot, int2 p, int2 size, float tc
   if (normal_slot == 0u) {
     return AoNormalFromImage(depth_slot, p, size, tc, pc);
   }
-  return GbOctDecode(g_textures[normal_slot].Load(int3(p, 0)).xy);
+  return GbOctDecode(g_textures[BindlessTexture2DIndex(normal_slot)].Load(int3(p, 0)).xy);
 }
 
 // Interleaved gradient noise (Jimenez 2014) of a pixel position. The first version's per-pixel noise, kept for mcla_gpu_ao_blue_noise false. It is a lattice (a linear
@@ -282,7 +282,7 @@ float AoBilateralEdge(uint vis_slot, uint depth_slot, int2 pixel, int2 isize, fl
   const float2 size = float2(isize);
   const float footprint = 2.0f * g_push.lens.y / size.y * tc;
   const float plane_sigma = kEdgePlaneFloor + kEdgePlanePixels * footprint;
-  const float centre_stored = g_textures[vis_slot].Load(int3(pixel, 0)).x;
+  const float centre_stored = g_textures[BindlessTexture2DIndex(vis_slot)].Load(int3(pixel, 0)).x;
   const bool centre_marked = AoIsMarked(centre_stored);
   const float centre = AoUnmarked(centre_stored);
   float sum = centre;
@@ -299,7 +299,7 @@ float AoBilateralEdge(uint vis_slot, uint depth_slot, int2 pixel, int2 isize, fl
       const float w_depth = exp(-0.5f * off_plane * off_plane);
       const float w_space =
           exp(-0.5f * float(dx * dx + dy * dy) / (kEdgeSpatialSigma * kEdgeSpatialSigma));
-      const float stored = g_textures[vis_slot].Load(int3(q, 0)).x;
+      const float stored = g_textures[BindlessTexture2DIndex(vis_slot)].Load(int3(q, 0)).x;
       const bool marked = AoIsMarked(stored);
       const float value = AoUnmarked(stored);
       const float off_range = (centre_marked && marked) ? 0.0f : (value - centre) / kEdgeRangeSigma;
@@ -321,7 +321,7 @@ float AoBilateralEdgeFolded(uint vis_slot, uint depth_slot, int2 pixel, int2 isi
   const float2 size = float2(isize);
   const float footprint = 2.0f * g_push.lens.y / size.y * tc;
   const float plane_sigma = kEdgePlaneFloor + kEdgePlanePixels * footprint;
-  const float centre_stored = g_textures[vis_slot].Load(int3(pixel, 0)).x;
+  const float centre_stored = g_textures[BindlessTexture2DIndex(vis_slot)].Load(int3(pixel, 0)).x;
   const bool centre_marked = AoIsMarked(centre_stored);
   const float centre = AoUnmarked(centre_stored);
   float sum = centre;
@@ -345,7 +345,7 @@ float AoBilateralEdgeFolded(uint vis_slot, uint depth_slot, int2 pixel, int2 isi
       const float w_depth = exp(-0.5f * off_plane * off_plane);
       const float w_space =
           exp(-0.5f * float(dx * dx + dy * dy) / (kEdgeSpatialSigma * kEdgeSpatialSigma));
-      const float stored = g_textures[vis_slot].Load(int3(q, 0)).x;
+      const float stored = g_textures[BindlessTexture2DIndex(vis_slot)].Load(int3(q, 0)).x;
       const bool marked = AoIsMarked(stored);
       const float value = AoUnmarked(stored);
       const float off_range = (centre_marked && marked) ? 0.0f : (value - centre) / kEdgeRangeSigma;
@@ -387,7 +387,7 @@ float AoBilateral(uint vis_slot, uint depth_slot, int2 pixel, int2 isize, float 
       const float3 pq = AoViewPosInv(float2(q) + 0.5f, clip_scale, tq);
       const float off_plane = dot(normal, pq - pc) * inv_plane_sigma;
       const float w = exp2(kAoNegHalfLog2e * (off_plane * off_plane + float(dx * dx + dy * dy) * inv_spatial_sq));
-      sum += g_textures[vis_slot].Load(int3(q, 0)).x * w;
+      sum += g_textures[BindlessTexture2DIndex(vis_slot)].Load(int3(q, 0)).x * w;
       weights += w;
     }
   }
@@ -415,7 +415,7 @@ float4 AoBilateral4(uint src_slot, uint depth_slot, int2 pixel, int2 isize, floa
       const float3 pq = AoViewPosInv(float2(q) + 0.5f, clip_scale, tq);
       const float off_plane = dot(normal, pq - pc) * inv_plane_sigma;
       const float w = exp2(kAoNegHalfLog2e * (off_plane * off_plane + float(dx * dx + dy * dy) * inv_spatial_sq));
-      sum += g_textures[src_slot].Load(int3(q, 0)) * w;
+      sum += g_textures[BindlessTexture2DIndex(src_slot)].Load(int3(q, 0)) * w;
       weights += w;
     }
   }

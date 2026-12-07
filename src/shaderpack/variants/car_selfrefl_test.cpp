@@ -105,7 +105,7 @@ void RunOnFixture() {
         "the local result follows the cube map data");
   // The ray of version 4 (src/gpu/car_selfrefl_rules.h has the same arithmetic, which car_selfrefl_rules_test.cpp checks): the
   // numbers in the helper are the ones of that header. Version 5 adds the host's ray traced image in front of the march, version 6 reads it with a 3x3 B-spline.
-  Check(sp::kCarSelfReflVariantVersion == 12, "the stamp rebuilds the variant for paint specular occlusion");
+  Check(sp::kCarSelfReflVariantVersion == 13, "the stamp rebuilds the variant for safe descriptor indices");
   // Version 10 (RT-PARKED-PAINT): a draw with the flag bit 2 reads the history's distance as abs(a) in the self-test and in the lookup of the ray traced image, and nothing else changes
   // (src/gpu/car_selfrefl_rules.h PaintHistoryDistance is the same arithmetic).
   Check(Contains(text, "const float ownDistance = ((slots.w & 4u) != 0u) ? abs(own.a) : own.a;") && Contains(text, "if (!(ownDistance > 0.0) || agreement <= 0.0)") &&
@@ -156,7 +156,7 @@ void RunOnFixture() {
             Contains(text, "const float2 nearest = floor(f + 0.5);") && !Contains(text, "const int2 offset = int2(k & 1, k >> 1);"),
         "version 6: the image is read with the quadratic B-spline of the 3x3 texels around the nearest one (car_rt_refl_rules.h BSplineWeights), "
         "not the 2x2 bilinear taps");
-  Check(Contains(text, "if ((slots.w & 1u) != 0u)") && Contains(text, "g_Texture2DDescriptorHeap[TFETCH_INDEX(slot)]") &&
+  Check(Contains(text, "if ((slots.w & 1u) != 0u)") && Contains(text, "g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slot))]") &&
             Contains(text, "slots.z, slots.w);") && Contains(text, "result.hit = rt.weight * agreement;"),
         "the image is read only where the constants' flag says the frame has one (the slot in c.z, the flag in c.w), with the self-test's "
         "agreement; without the flag version 4's march is the whole answer");

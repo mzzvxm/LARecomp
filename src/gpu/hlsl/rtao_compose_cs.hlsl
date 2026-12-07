@@ -41,9 +41,9 @@ uint StencilId(int2 p) {
   const uint params = g_push.stencil.z;
   uint id;
   if ((params & 0x100u) != 0u) {
-    id = StencilOf(g_utextures_ms[slot].Load(p, params & 0xFFu)) >> 2u;
+    id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, params & 0xFFu)) >> 2u;
   } else {
-    id = StencilOf(g_utextures[slot].Load(int3(p, 0))) >> 2u;
+    id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))) >> 2u;
   }
   return id <= 23u ? id : 0u;
 }
@@ -66,7 +66,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 
   const int2 p = int2(id.xy);
   const int3 px = int3(p, 0);
-  const float z = g_textures[g_push.terms.z].Load(px).x;
+  const float z = g_textures[BindlessTexture2DIndex(g_push.terms.z)].Load(px).x;
   const bool vehicle = RtAoIsVehicle(z);
   const bool compare_id = vehicle && g_push.guides.z != kMissing && g_push.guides.w != kMissing;
   const uint receiver_id = compare_id ? ReceiverId(p) : 0u;
@@ -81,14 +81,14 @@ void main(uint3 id : SV_DispatchThreadID) {
       const int3 tap = int3(clamp(base + int2(x, y), 0, int2(g_push.sizes.xy) - 1), 0);
       const float bilinear = (x == 0 ? 1.0f - f.x : f.x) * (y == 0 ? 1.0f - f.y : f.y);
       if (bilinear <= 0.0f) continue;
-      const float depth = g_textures[g_push.terms.y].Load(tap).x;
+      const float depth = g_textures[BindlessTexture2DIndex(g_push.terms.y)].Load(tap).x;
       if (!(z > 0.0f) || !(depth > 0.0f)) continue;
       const bool same_vehicle = RtAoIsVehicle(depth) == vehicle;
-      const bool same_id = !compare_id || uint(g_textures[g_push.guides.z].Load(tap).x) == receiver_id;
+      const bool same_id = !compare_id || uint(g_textures[BindlessTexture2DIndex(g_push.guides.z)].Load(tap).x) == receiver_id;
       const float w = RtAoUpsampleWeight(bilinear, depth, z, same_vehicle && same_id);
       if (w <= 0.0f) continue;
-      const float4 signal = g_textures[g_push.terms.x].Load(tap);
-      const float4 raw = g_push.guides.y == kMissing ? signal : g_textures[g_push.guides.y].Load(tap);
+      const float4 signal = g_textures[BindlessTexture2DIndex(g_push.terms.x)].Load(tap);
+      const float4 raw = g_push.guides.y == kMissing ? signal : g_textures[BindlessTexture2DIndex(g_push.guides.y)].Load(tap);
       const float valid = saturate(raw.g);
       const float covered = w * valid;
       open_sum += signal.r * covered;
@@ -101,7 +101,7 @@ void main(uint3 id : SV_DispatchThreadID) {
       }
       if (g_push.view == 5u) debug_sum += raw.b * covered;
       if (g_push.view == 6u && g_push.guides.z != kMissing) {
-        debug_sum += g_textures[g_push.guides.z].Load(tap).x * (covered / 23.0f);
+        debug_sum += g_textures[BindlessTexture2DIndex(g_push.guides.z)].Load(tap).x * (covered / 23.0f);
       }
     }
   }
@@ -109,10 +109,10 @@ void main(uint3 id : SV_DispatchThreadID) {
   // Estimate the traced term from judged taps. Coverage mixes in the
   // screen-space term once, where those taps do not cover the receiver.
   const float open = judged > 1.0e-8f ? saturate(open_sum / judged) : 1.0f;
-  const float screen = g_push.terms.w == kMissing ? 1.0f : g_textures[g_push.terms.w].Load(px).x;
+  const float screen = g_push.terms.w == kMissing ? 1.0f : g_textures[BindlessTexture2DIndex(g_push.terms.w)].Load(px).x;
   float rt = RtAoVisibility(open, g_push.power, g_push.floor_);
   if (vehicle && g_push.stencil.w != kMissing) {
-    const float car_open = g_textures[g_push.stencil.w].Load(px).x;
+    const float car_open = g_textures[BindlessTexture2DIndex(g_push.stencil.w)].Load(px).x;
     rt = min(rt, RtAoVisibility(car_open, g_push.power, g_push.floor_));
   }
   // A safe, judged receiver can still miss a blocker absent from the packed city
@@ -127,7 +127,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     term = judged > 1.0e-8f ? saturate(debug_sum / judged) : 0.0f;
   }
 #if RTAO_GI
-  g_term[p] = RtAoWithBounce(term, g_textures[g_push.guides.x].Load(px));
+  g_term[p] = RtAoWithBounce(term, g_textures[BindlessTexture2DIndex(g_push.guides.x)].Load(px));
 #else
   g_term[p] = term;
 #endif

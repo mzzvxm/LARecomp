@@ -1,4 +1,5 @@
-// Static audit of every Plume descriptor set the renderer makes (tools/check_descriptor_counts.py is its Python twin: the two print the same lines).
+// Static audit of every Plume descriptor set the renderer makes. The set and
+// binding count checks have a Python twin in tools/check_descriptor_counts.py.
 //
 // Why: Device::CreateDescriptorSet(builder, views, samplers, name) takes the counts the caller says its builder describes and compares them with what the
 // backend allocated. D3D12 allocates one view for every descriptor of every range (a sampler range: samplers) and throws a set away whose count differs;
@@ -7,7 +8,7 @@
 // way round: a descriptor index past the set's ranges writes into another set's slots of the shared D3D12 heap, a buffer written into a texture range
 // asserts (or is garbage in a release build), a structured buffer without its structure view reads a null pointer.
 //
-// What it reads (every .cpp / .h under the folder it is given, never a *_test.cpp; give it the repo's src folder or src/gpu):
+// What it reads (every .cpp / .h under the repo's src folder, never a *_test.cpp):
 //   * every builder: `X.begin(); X.addTexture(..); for (..) X.addReadWriteTexture(i); Helper(X); X.end(boundless, size);`
 //   * every `->CreateDescriptorSet(builder, views, samplers, name)` call: the counts are evaluated (literals, constexpr names, enumerators, casts, sums,
 //     ternaries, `rules::kName` through namespace aliases) and compared with the builder's ranges as D3D12 counts them. A builder that is a parameter
@@ -15,6 +16,7 @@
 //   * every setTexture / setBuffer / setSampler / setAccelerationStructure call on a created set: the descriptor index is inside the set, the range there
 //     has the type the call fills, a structured buffer gets its structure view; a range of the set that nothing in the file writes is a WARN.
 // Anything it cannot evaluate is an UNJUDGED line naming the file and line (never silently passed).
+// It also checks bindless index calls in the host shaders, probes and shader-pack HLSL.
 //
 // A program of its own (standard library only): it needs no renderer, no ReXGlue and no GPU. It first runs its own cases on made-up sources (the city
 // shadow's mistake as it was, one mutation of each rule), then reads the folder. Exit 0 when nothing is an ERROR.
@@ -39,9 +41,15 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
+
+using uint = uint32_t;
+#define MCLA_BINDLESS_COMMON_CODE(...) __VA_ARGS__
+#define MCLA_BINDLESS_HOST_CODE(...) __VA_ARGS__
+#include "hlsl/bindless_slots.hlsli"
 
 namespace {
 
@@ -88,7 +96,10 @@ int CountNewlines(const std::string& text, size_t from, size_t to) {
   return n;
 }
 
-void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes) {
+using ShaderSnippets = std::vector<std::pair<int, std::string>>;
+
+void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes,
+         bool shader = false, ShaderSnippets* snippets = nullptr) {
   size_t i = 0;
   const size_t n = text.size();
   int line = 1;
@@ -116,7 +127,7 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
       i = j + 2;
       continue;
     }
-    if (c == '#' && line_start) {
+    if (c == '#' && line_start && !shader) {
       size_t j = i;
       size_t k;
       while (true) {
@@ -158,6 +169,9 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
         size_t e = text.find(")" + delim + "\"", d);
         if (e == std::string::npos) e = n - 1;
         const size_t end = e + delim.size() + 2;
+        if (snippets) {
+          snippets->emplace_back(line + CountNewlines(text, i, d + 1), text.substr(d + 1, e - d - 1));
+        }
         toks->push_back({K::Str, "", line});
         line += CountNewlines(text, i, end);
         i = end;
@@ -182,11 +196,15 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
       continue;
     }
     if (c == '"' || c == '\'') {
+      const int first_line = line;
       size_t j = i + 1;
       while (j < n && text[j] != c) {
         if (text[j] == '\\') ++j;
         if (j < n && text[j] == '\n') ++line;
         ++j;
+      }
+      if (snippets && c == '"') {
+        snippets->emplace_back(first_line, text.substr(i + 1, j - i - 1));
       }
       toks->push_back({K::Str, "", line});
       i = j + 1;
@@ -1856,6 +1874,162 @@ std::string ReadFile(const std::filesystem::path& p) {
   return ss.str();
 }
 
+size_t ClosingToken(const Toks& toks, size_t open, std::string_view left, std::string_view right) {
+  int depth = 0;
+  for (size_t i = open; i < toks.size(); ++i) {
+    if (toks[i].text == left) ++depth;
+    if (toks[i].text == right && --depth == 0) return i;
+  }
+  return toks.size();
+}
+
+bool IsWholeCall(const Toks& toks, size_t begin, size_t end, std::string_view function) {
+  return begin + 3 < end && toks[begin].text == function && toks[begin + 1].text == "(" &&
+         ClosingToken(toks, begin + 1, "(", ")") == end - 1;
+}
+
+bool IsShaderResourceArray(const Toks& toks, size_t name) {
+  if (name == 0) return false;
+  size_t type = name - 1;
+  if (toks[type].text == ">") {
+    while (type > 0 && toks[type].text != "<") --type;
+    if (type == 0) return false;
+    --type;
+  }
+  std::string_view word = toks[type].text;
+  if (word.starts_with("RW")) word.remove_prefix(2);
+  return word.starts_with("Texture") || word.starts_with("Sampler") || word.ends_with("Buffer") ||
+         word == "RaytracingAccelerationStructure";
+}
+
+struct BindlessAudit {
+  const std::map<std::string, std::string> helpers = {
+      {"g_textures", "BindlessTexture2DIndex"},
+      {"gLinearDepth", "BindlessTexture2DIndex"},
+      {"g_textures_ms", "BindlessTextureMSIndex"},
+      {"g_utextures", "BindlessUintTexture2DIndex"},
+      {"g_utextures_ms", "BindlessUintTextureMSIndex"},
+      {"g_samplers", "BindlessSamplerIndex"},
+      {"g_Texture2DDescriptorHeap", "BindlessTexture2DIndex"},
+      {"g_SamplerDescriptorHeap", "BindlessSamplerIndex"},
+      {"g_Texture3DDescriptorHeap", ""},
+      {"g_TextureCubeDescriptorHeap", ""},
+      {"ResourceDescriptorHeap", ""},
+      {"SamplerDescriptorHeap", ""},
+  };
+  int wrapped = 0, fixed = 0, errors = 0;
+
+  void Inspect(std::string_view path, const std::string& shader, int first_line, bool show) {
+    Toks toks;
+    Lex(shader, &toks, nullptr, true);
+    for (size_t i = 0; i < toks.size(); ++i) {
+      if (toks[i].kind != K::Id) continue;
+      const auto helper = helpers.find(toks[i].text);
+      const bool subscript = i + 1 < toks.size() && toks[i + 1].text == "[";
+      if (!subscript) {
+        if (helper == helpers.end()) continue;
+        ++errors;
+        std::printf("%.*s:%d: %s must be indexed directly so its slot can be audited\n",
+                    static_cast<int>(path.size()), path.data(), first_line + toks[i].line - 1,
+                    toks[i].text.c_str());
+        continue;
+      }
+      const size_t begin = i + 2;
+      const size_t end = ClosingToken(toks, i + 1, "[", "]");
+      const bool declaration = IsShaderResourceArray(toks, i) &&
+          (begin == end || (end + 2 < toks.size() && toks[end + 1].text == ":" && toks[end + 2].text == "register"));
+      if (helper == helpers.end() && !declaration) continue;
+      const auto where = std::string(path) + ":" + std::to_string(first_line + toks[i].line - 1);
+      if (declaration && helper != helpers.end()) continue;
+      const std::string index = Jt(toks, begin, end);
+      size_t slot_begin = begin, slot_end = end;
+      if (IsWholeCall(toks, begin, end, "NonUniformResourceIndex")) {
+        slot_begin += 2;
+        --slot_end;
+      }
+      if (helper != helpers.end() && !helper->second.empty() &&
+          IsWholeCall(toks, slot_begin, slot_end, helper->second)) {
+        ++wrapped;
+        if (show) std::printf("%s: wrapped %s[%s]\n", where.c_str(), toks[i].text.c_str(), index.c_str());
+        continue;
+      }
+      if (toks[i].text == "g_samplers" &&
+          (index == "0" || index == "kSamplerLinearClamp" || index == "kSamplerPointClamp")) {
+        ++fixed;
+        if (show) std::printf("%s: fixed %s[%s]\n", where.c_str(), toks[i].text.c_str(), index.c_str());
+        continue;
+      }
+      ++errors;
+      if (helper == helpers.end() || helper->second.empty()) {
+        std::printf("%s: no bindless index rule for %s\n", where.c_str(), toks[i].text.c_str());
+      } else {
+        std::printf("%s: %s[%s] needs %s around the descriptor index\n",
+                    where.c_str(), toks[i].text.c_str(), index.c_str(), helper->second.c_str());
+      }
+    }
+  }
+};
+
+int AuditBindlessSources(const std::filesystem::path& root, const std::vector<std::string>& names,
+                         bool show) {
+  BindlessAudit audit;
+  size_t shader_files = 0;
+  for (const auto& name : names) {
+    const bool shader = name.ends_with(".hlsl") || name.ends_with(".hlsli");
+    const bool variant = name.starts_with("shaderpack/variants/") &&
+        !name.ends_with("_test.cpp") && (name.ends_with(".cpp") || name.ends_with(".h"));
+    if (!shader && !variant) continue;
+    std::ifstream input(root / name, std::ios::binary);
+    if (!input) {
+      std::printf("bindless index audit could not read %s\n", name.c_str());
+      ++audit.errors;
+      continue;
+    }
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    if (shader) {
+      ++shader_files;
+      audit.Inspect(name, contents.str(), 1, show);
+    } else {
+      Toks tokens;
+      std::vector<std::string> includes;
+      ShaderSnippets snippets;
+      Lex(contents.str(), &tokens, &includes, false, &snippets);
+      for (const auto& [line, shader] : snippets) audit.Inspect(name, shader, line, show);
+    }
+  }
+  if (shader_files == 0 || audit.wrapped == 0) {
+    std::printf("bindless index audit did not find the shader sources\n");
+    ++audit.errors;
+  }
+  std::printf("bindless index audit: %zu shader files, %d wrapped, %d fixed, %d errors\n",
+              shader_files, audit.wrapped, audit.fixed, audit.errors);
+  return audit.errors;
+}
+
+int CheckBindlessRules() {
+  const struct Test {
+    uint (*index)(uint);
+    uint count;
+    uint fallback;
+  } tests[] = {
+      {BindlessTexture2DIndex, 32768u, 0u},
+      {BindlessSamplerIndex, 512u, 0u},
+      {BindlessUintTexture2DIndex, 32768u, 3u},
+      {BindlessTextureMSIndex, 32768u, 4u},
+      {BindlessUintTextureMSIndex, 32768u, 5u},
+  };
+  int errors = 0;
+  for (const auto& test : tests) {
+    for (uint slot = 0; slot < test.count; ++slot) errors += test.index(slot) != slot;
+    for (uint slot : {test.count, test.count + 1u, 0xFFFFu, 0xFFFFFFu, 0x7FFFFFFFu, 0xFFFFFFFFu}) {
+      errors += test.index(slot) != test.fallback;
+    }
+  }
+  std::printf("bindless index rules: %d errors\n", errors);
+  return errors;
+}
+
 // A folder on disk.
 bool AuditDirectory(const std::string& dir, bool show, bool strict, int* errors, int* unjudged) {
   namespace fs = std::filesystem;
@@ -1863,16 +2037,20 @@ bool AuditDirectory(const std::string& dir, bool show, bool strict, int* errors,
   if (!fs::is_directory(dir, ec)) return false;
   std::vector<std::string> names;
   const fs::path root(dir);
-  for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    if (ec) break;
+  for (auto it = fs::recursive_directory_iterator(root, ec);
+       !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
     const fs::path& p = it->path();
     if (it->is_directory(ec)) {
       const std::string n = p.filename().string();
       if (n == ".git" || n == "thirdparty" || n == "build" || n == "out") it.disable_recursion_pending();
       continue;
     }
-    std::string rel = fs::relative(p, root, ec).generic_string();
-    names.push_back(rel);
+    if (ec) break;
+    names.push_back(p.lexically_relative(root).generic_string());
+  }
+  if (ec) {
+    std::printf("descriptor_count_test: could not enumerate %s: %s\n", dir.c_str(), ec.message().c_str());
+    return false;
   }
   Tree tree;
   tree.read = [&](const std::string& rel) { return ReadFile(root / rel); };
@@ -1880,7 +2058,7 @@ bool AuditDirectory(const std::string& dir, bool show, bool strict, int* errors,
   Audit audit(tree);
   audit.Run();
   for (const std::string& line : audit.Report(show)) std::printf("%s\n", line.c_str());
-  *errors = audit.errors_n;
+  *errors = audit.errors_n + AuditBindlessSources(root, names, show);
   *unjudged = audit.unjudged_n;
   (void)strict;
   return true;
@@ -2046,19 +2224,23 @@ int main(int argc, char** argv) {
     else if (std::strcmp(argv[i], "--selftest-only") == 0) selftest_only = true;
     else dir = argv[i];
   }
-  const int fails = RunSelfTest();
+  const int fails = RunSelfTest() + CheckBindlessRules();
   if (fails != 0) return 1;
-  if (selftest_only || dir.empty()) {
-    if (dir.empty()) std::printf("(no source folder given: only the made-up sources were checked)\n");
-    return 0;
-  }
+  if (selftest_only) return 0;
+  namespace fs = std::filesystem;
+  fs::path root = dir.empty() ? fs::path(__FILE__).parent_path().parent_path() : fs::path(dir);
+  if (root.filename().empty() && root.has_relative_path()) root = root.parent_path();
+  std::error_code ec;
+  if (fs::is_directory(root / "src" / "gpu" / "hlsl", ec)) root /= "src";
+  if (root.filename() == "gpu") root = root.parent_path();
+  dir = root.string();
   int errors = 0, unjudged = 0;
   if (!AuditDirectory(dir, show, strict, &errors, &unjudged)) {
     std::printf("descriptor_count_test: %s is not a folder\n", dir.c_str());
     return 2;
   }
   if (errors != 0) {
-    std::printf("descriptor_count_test: %d descriptor set mismatches\n", errors);
+    std::printf("descriptor_count_test: %d descriptor errors\n", errors);
     return 1;
   }
   if (strict && unjudged != 0) {

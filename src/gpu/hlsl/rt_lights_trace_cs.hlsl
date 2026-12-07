@@ -15,6 +15,8 @@
 // u5 the normal and share guide, u6 the counters; set 2 (space2) the ray tracing set (the car scene's t0..t3, the world frame's t10 and t11: CAR_RT_SPACE 2); the push block at (b0, space3).
 // Shader Model 6.5 (DXIL), SPIR-V 1.5 for Vulkan 1.2 (VK_KHR_ray_query). Wave intrinsics (SM 6.0) add the counters a wave at a time.
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 2
 #define RT_WORLD_SPACE 2
 #include "car_rt_common.hlsli"
@@ -95,7 +97,7 @@ float2 PixelNoise(uint2 pixel, uint sampleIndex, uint flags)
 
 float LoadDepthRaw(int2 p)
 {
-    return g_textures[g_push.slots.x].Load(int3(p, 0)).x;
+    return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).x;
 }
 
 float LoadDepth(int2 p)

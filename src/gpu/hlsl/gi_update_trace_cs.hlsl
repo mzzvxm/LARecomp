@@ -17,6 +17,8 @@
 // counters (u3 and u4, the blend's two textures, are in the same set and not used here); set 3 (space3) the ray tracing set (the car scene's t0..t5, the hit data's t6..t9, the world frame's t10, t11:
 // CAR_RT_SPACE 3); the push block at (b0, space4). Shader Model 6.5, SPIR-V 1.5 for Vulkan 1.2.
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 3
 #define RT_WORLD_SPACE 3
 #define CITY_HIT_SPACE 3
@@ -49,9 +51,9 @@ ConstantBuffer<GiuPush> g_push : register(b0, space4);
 #endif
 
 #define GI_FRAME_ROW(i) g_rows.Load4((i) * 16u)
-#define GI_SAMPLE_IRRADIANCE(uv) g_textures[GiSlot(GI_PRODUCT_IRRADIANCE)].SampleLevel(g_samplers[0], (uv), 0.0f)
-#define GI_SAMPLE_MOMENTS(uv) g_textures[GiSlot(GI_PRODUCT_MOMENTS)].SampleLevel(g_samplers[0], (uv), 0.0f).xy
-#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[GiSlot(GI_PRODUCT_PROBE_WEIGHT)].Load(int3((int)(px), (int)(py), 0)).x
+#define GI_SAMPLE_IRRADIANCE(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_IRRADIANCE))].SampleLevel(g_samplers[0], (uv), 0.0f)
+#define GI_SAMPLE_MOMENTS(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_MOMENTS))].SampleLevel(g_samplers[0], (uv), 0.0f).xy
+#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_PROBE_WEIGHT))].Load(int3((int)(px), (int)(py), 0)).x
 #include "gi_common.hlsli"
 #define GIF_RESET_WORD(i) 0u
 #include "gi_field_common.hlsli"
