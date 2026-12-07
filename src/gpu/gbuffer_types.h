@@ -22,7 +22,7 @@
 //                                 lights, 0: emissive or unlit; the deferred lights add nothing where it is 0). Cleared to 0. The night stage multiplies the draw's weight
 //                                 by the shader's own baked occlusion where the game multiplies its lights by it (the vertex alpha iColor1.w: shaderpack/variants/
 //                                 gbuffer_night_albedo.h). A weight of 0 means no deferred light.
-//   RT3  material  R8G8B8A8_UNORM r = smoothness, g = five class bits and three flags, b = metalness, a = reserved. Cleared to 0.
+//   RT3  material  R8G8B8A8_UNORM r = smoothness, g = five class bits and three flags, b = metalness, a = vehicle street-lamp grid. Cleared to 0.
 //
 // Phase 1 has RT1 only; RT2 and RT3 are in the interface so the encodings are settled once.
 //
@@ -100,8 +100,6 @@ enum class SurfaceClass : uint8_t {
 };
 inline constexpr uint32_t kClassBits = 5;
 inline constexpr uint32_t kClassMask = (1u << kClassBits) - 1;
-// Packed paint variant whose colour has no per-pixel street-lamp grid term.
-inline constexpr uint32_t kPaintWithoutLampGrid = uint32_t(SurfaceClass::kCount);
 
 // The three flags that ride with the class in RT3.g (bits 5, 6 and 7 of the byte) and in the material word (bits 13, 14 and 15).
 inline constexpr uint32_t kMaterialFlagSsr = 1u;           // eligible for screen-space reflections
@@ -131,6 +129,7 @@ inline constexpr uint32_t kModeWriteAlbedo = 1u << 1;
 inline constexpr uint32_t kModeWriteMaterial = 1u << 2;
 inline constexpr uint32_t kModeFlipBackface = 1u << 3;     // a back face's normal is turned to face the viewer (two-sided leaves, fences)
 inline constexpr uint32_t kModeDerivativeNormal = 1u << 4;  // the shader has no normal of its own: take it from the derivatives of the fragment's position
+inline constexpr uint32_t kModeVehicleLampGrid = 1u << 5;  // the vehicle pixel shader adds the street-lamp grid
 
 // The block a G-buffer variant reads after the 608 bytes of SharedConstants (constants.h kGBufferConstantsOffset): three 16-byte rows, c38 to c40 of the
 // block, 48 bytes. It is uploaded by the draws that take a G-buffer variant, SharedConstants followed by this (Scene::FillVariantBlock). When

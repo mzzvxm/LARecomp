@@ -35,7 +35,7 @@
 //        oC2 = float4(0, 0, 0, 0);
 //        if ((g_GBufferMode.x & GB_MODE_WRITE_ALBEDO) != 0) oC2 = float4(GbAlbedoEncode(<the shader's diffuse texel>), GbMaterialLit(g_GBufferMode.y));
 //        oC3 = float4(0, 0, 0, 0);
-//        if ((g_GBufferMode.x & GB_MODE_WRITE_MATERIAL) != 0) oC3 = GbMaterialRt3(g_GBufferMode.y);
+//        if ((g_GBufferMode.x & GB_MODE_WRITE_MATERIAL) != 0) oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);
 //      the normal as the game's lighting has it (the encode divides by the L1 norm, so it need not be normalised); the albedo line only where the shader has a DiffuseSampler texel
 //      (gbuffer_albedo.h), the lit weight from the draw's material word; the material line in every shader (gbuffer_material_plane.h: the word's smoothness, class and flags bytes)
 //   5. where a value must outlive the register the game keeps it in, one line right after the statement that makes it captures it (`float3 gbNormal = r10.xyz;`,

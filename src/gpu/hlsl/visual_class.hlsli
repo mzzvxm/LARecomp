@@ -8,7 +8,6 @@ uint VisualClass(uint material, bool sky, bool ui) {
   if (cls == GB_CLASS_FOLIAGE) return 6u;
   if (cls == GB_CLASS_INTERIOR) return vehicle ? 4u : 5u;
   if (vehicle && cls == GB_CLASS_GLASS) return 3u;
-  if (cls == GB_CLASS_PAINT || cls == GB_CLASS_PAINT_WITHOUT_LAMP_GRID ||
-      (vehicle && (cls == GB_CLASS_CHROME || cls == GB_CLASS_METAL))) return 2u;
+  if (cls == GB_CLASS_PAINT || (vehicle && (cls == GB_CLASS_CHROME || cls == GB_CLASS_METAL))) return 2u;
   return 255u;
 }
