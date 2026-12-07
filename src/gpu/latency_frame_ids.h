@@ -44,6 +44,7 @@ class FrameIds {
   void Detach();
   bool Quiesced() const;
   bool NeedsReset() const;
+  bool ReadyToReset() const;
 
   FrameId Start(uint32_t epoch);
   void Discard(FrameId id);

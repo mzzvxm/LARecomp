@@ -27,6 +27,11 @@ bool FrameIds::NeedsReset() const {
   return needs_reset_;
 }
 
+bool FrameIds::ReadyToReset() const {
+  std::lock_guard lock(mutex_);
+  return attached_ && needs_reset_ && frames_.empty() && in_flight_ == 0;
+}
+
 FrameId FrameIds::Start(uint32_t epoch) {
   std::lock_guard lock(mutex_);
   if (!attached_ || needs_reset_ || last_ == UINT64_MAX) return {};
