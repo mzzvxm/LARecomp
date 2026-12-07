@@ -6,6 +6,7 @@
 // windows, offsets and event set here are this game's; no code was copied.
 
 #include "guest_capture.h"
+#include "latency.h"
 #include "car_body_decal_link.h"
 #include "hud_map_hold.h"
 
@@ -1385,7 +1386,9 @@ void GuestCapture::AfterEndTiling(const GuestCallToken& token, const uint8_t* ba
 
 void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_buffer,
                            int64_t target_qpc, uint64_t tag) {
+  const auto xell_frame = latency::TakeXellHandOver();
   if (!enabled()) {
+    latency::DiscardXell(xell_frame);
     return;
   }
   static thread_local uint64_t last_swap = 0;
@@ -1406,6 +1409,7 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       r->front_buffer = front_buffer;
       r->target_qpc = target_qpc;
       r->tag = tag;
+      r->xell_frame = xell_frame;
       r->hitch = {last_swap && swap >= last_swap ? swap - last_swap : 0, previous_present_wait,
                   step.fence_wait_ns, step.stream_wait_cycles, step.step_ms, step.capped_ms};
       if (front_buffer != 0 &&
@@ -1433,6 +1437,7 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       state->check_next = true;
     }
   }
+  if (!sequence) latency::DiscardXell(xell_frame);
   last_swap = swap;
   const uint64_t wait_start = cycles::Now();
   const gt::Scope timing(gt::Section::kPresentWait);

@@ -115,10 +115,12 @@ void ResetOnlyAfterWrap() {
   Check(XellFrameId(before) == UINT32_MAX - 1 && !ids.NeedsReset(), "penultimate sdk id");
   const auto last = ids.Start(kEpoch);
   Check(XellFrameId(last) == UINT32_MAX && ids.NeedsReset(), "last sdk id requires reset");
+  Check(!ids.ReadyToReset(), "wrap cannot start while the last frame is live");
   Check(!ids.Start(kEpoch) && !ids.Attach(), "no new token or reset while attached at wrap");
   reducer.Submit(ids, last);
   Check(reducer.Send(ids, last, Phase::kPresentStart) && reducer.Send(ids, last, Phase::kPresentEnd),
         "last id still completes before reset");
+  Check(ids.ReadyToReset(), "wrap can fence the queue after the last present");
   ids.Detach();
   Check(ids.Quiesced() && ids.Attach(), "quiesce before replacing the session");
   const auto first = ids.Start(kEpoch);
