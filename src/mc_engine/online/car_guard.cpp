@@ -79,12 +79,15 @@
 //   - inside mcCarConfig::Import, right after the bitstream read (0x82390984):
 //     every car that comes from outside -- another player's (sub_8229B4F0),
 //     a Rate My Ride ride (sub_826B1C88) -- passes there before the game uses it;
-//   - on the garage when the save is read (vehicle_records.cpp).
+//   - on the garage, only while online is on (mcla_online_enable): when the save
+//     is read (vehicle_records.cpp), or at the moment online is switched on if
+//     the save was read offline.
 //
 // The import check is the one that protects a session, and it is always on: it
 // runs on the machine that RECEIVES the car, so a sender who builds the game
 // without it still cannot get a broken car into anyone else's game. The garage
-// check only spares the player their own crashes and tells them why.
+// check only spares the player their own crashes and tells them why; offline the
+// save is the player's own business and is left exactly as it is.
 //
 // The player is told through one of the game's own message boxes,
 // "UnsupportedGamerChars" (tune/ui/net/dialog.sc.xml: title msg_ol_warning,
@@ -254,6 +257,9 @@ struct Pending {
   std::string vehicle, display, plate;
   Report report;
 };
+
+// A save was read and its garage has not been checked yet (online was off).
+std::atomic<bool> g_garage_unchecked{false};
 
 std::mutex g_mutex;
 std::vector<Pending>& g_garage = larecomp::Leak<std::vector<Pending>>();      // under g_mutex
@@ -656,11 +662,12 @@ bool TakeCurrentCarReport(GuestMemory* mem, Pending& out) {
   return false;
 }
 
-}  // namespace
-
-void AfterSaveLoad(uint8_t* /*base*/) {
-  auto* mem = Mem();
-  if (!mem) return;
+// Fixes the garage of the save that was last read, once, and only while online
+// is on.
+void CheckGarageIfOnline(GuestMemory* mem) {
+  if (!g_garage_unchecked.load()) return;
+  if (larecomp::cvar::GetFlagByName("mcla_online_enable") != "true") return;
+  if (!g_garage_unchecked.exchange(false)) return;
   std::vector<Pending> found;
   const uint32_t slots = owned_cars::Cap();
   for (uint32_t i = 0; i < slots; ++i) {
@@ -680,7 +687,21 @@ void AfterSaveLoad(uint8_t* /*base*/) {
     found.push_back(std::move(p));
   }
   std::lock_guard<std::mutex> lock(g_mutex);
-  g_garage = std::move(found);  // a save read again replaces what the last one found
+  g_garage = std::move(found);
+}
+
+}  // namespace
+
+void AfterSaveLoad(uint8_t* /*base*/) {
+  auto* mem = Mem();
+  if (!mem) return;
+  {
+    // A save read again replaces what the last one found.
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_garage.clear();
+  }
+  g_garage_unchecked.store(true);
+  CheckGarageIfOnline(mem);
 }
 
 void Tick() {
@@ -691,6 +712,7 @@ void Tick() {
   frames = 0;
   auto* mem = Mem();
   if (!mem) return;
+  CheckGarageIfOnline(mem);  // online switched on after the save was read
   if (g_show.active) {
     const bool up = OpenMessageBoxes(mem) != 0;
     if (up && !g_show.seen) {
