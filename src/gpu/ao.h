@@ -40,20 +40,13 @@
 //            paint's colour is mostly the reflection of the sky, which only a blocker on the mirror
 //            ray takes away, and the multiply took it away like a diffuse term (a
 //            black car's wing uprights and the boot lid under the wing went almost black)
-// The lens (the projection) is the previous frame's: the camera exists only at the game's motion blur
-// draw, which comes after the trigger (OnAnchor keeps each frame's). A frame without a previous
-// frame's camera has no occlusion.
+// The lens and pose come from the main view draws before the trigger. The motion blur draw
+// supplies the next frame's history camera. A frame without a current camera has no occlusion.
 //
 // The pause menu's, the race pause's, the garage's and the map's world (the same main view identities at 4x
 // samples, drawn once a frame like the play view, resolved in three tiles; menu_world.h says which is which and
 // what runs in each) is handled the same way,
-// with its own camera: its motion blur draw runs in every one of those frames with a valid camera
-// (918 of 918 frames in a recorded pause and map session), so the camera kept is the previous
-// frame's of a pause/map view, never the play view's (the pause camera has another field of view,
-// 53.75 degrees against 25). The first two frames of a pause spell have none (the second has no
-// rate of change of the lens yet), and neither has a frame after a sweep of the lens (the camera's
-// swing when the pause opens, the map): a change of the setting in the pause menu shows a couple of
-// frames later, which looks immediate, without closing the menu. The trigger there is the same
+// using the camera from the draws of that sample count. The trigger there is the same
 // resolve (into 078B0000, the first of the frame); the host draws the 4x target once, so it is
 // whole at the first tile.
 //
@@ -64,15 +57,10 @@
 // the camera alone (a vehicle's pixels also with the vehicle's own motion, below), and the history is
 // trusted only where it is the same surface: the plane test and the depth test of the shader, a
 // clamp to this frame's neighbourhood against ghosts. What it cannot trust gets the wide blur of
-// this frame in its place. The
-// camera of the trigger's own frame is not known when it fires (the anchor draw comes later), so
-// the motion into the last frame is either the frame's own view inverse read from the vertex
-// constants of its draws (c12-c15: trusted only once it matched the anchor's camera in a frame the
-// camera moved in) or the last step repeated (the constant velocity guess); FrameMotion. In a 45
-// second drive the vertex constants were trusted in 3610 of 4736 history frames, and the rest used
-// the last step. The history starts again after a cut (the temporal system's own rule on the
+// this frame in its place. FrameMotion combines the current draw camera's view inverse with
+// the preceding anchor's view matrix. The history starts again after a cut (the temporal system's own rule on the
 // camera), a gap of frames, the pause/map view switching and a new image size. One history serves
-// both views: switching is a reset (the pause view's first frame has no occlusion anyway).
+// both views: switching resets it.
 //
 // THE VEHICLES (vehicle_motion.h): what moves by itself cannot be found again from the camera, and
 // a car's own pixels (the stencil ID 1 to 23 of the depth target) used to get no history at all, only
@@ -348,9 +336,8 @@
 //     effects off (the Low class), no image is made and no draw of the game changes;
 //   - in a frame that published the plane (Scene::OnResolve runs the G-buffer's publish before this) one pass after the depth chain, "ao normals" (hlsl/ao_normal_ps.hlsl), makes a
 //     NORMAL IMAGE: R16G16_UNORM, the unit view-space normal of every pixel as an octahedral code, at the traced size (and one at the picture's size where the contact shadows keep it beside
-//     a half size occlusion: Plan::SplitContact). A pixel takes RT1's normal turned into view space with the camera's rotation (the frame's own view inverse from the vertex constants
-//     where they are trusted, else the last frame's camera; a frame that cannot tell, an untrusted bank that differs from the last camera by more than a turn of 3 degrees, takes
-//     none) when it faces the camera (a normal that faces away by more than a margin is stale or wrong), and the depth's normal, the very function the passes used, otherwise. At half
+//     a half size occlusion: Plan::SplitContact). A pixel takes RT1's normal turned into view space with the current draw camera when it faces the camera
+//     (a normal that faces away by more than a margin is stale or wrong), and the depth's normal otherwise. At half
 //     size the depth pass leaves the number of the block's sample it took in the two bits above the vehicle mark (the vehicle mark's bit and every value read from the depth are as
 //     before, to a few units in the last place), and the normal pass reads RT1 at that sample, so that across a depth edge the normal is of the surface the depth is of;
 //   - the passes load the image where they took the depth's normal (AoNormalAt: the main pass plain and bounce light, the denoise, the accumulation, the a-trous filter, the contact
@@ -484,9 +471,7 @@ class AmbientOcclusion {
   enum class Outcome : uint8_t {
     kNoTrigger,      // no resolve of the frame was the trigger
     kIdle,           // the trigger, with the occlusion off and no depth statistic due
-    kNoCamera,       // no previous frame's camera of this kind of view
-    kLensUnknown,    // a pause/map view's second frame: the lens' rate of change is not known yet
-    kLensChanging,   // a pause/map view whose lens was still sweeping
+    kNoCamera,       // the main draws did not supply a camera for this depth
     kTooSmall,       // the picture is smaller than the passes are worth
     kNotRecorded,    // a pipeline or an image could not be made
     kRecorded,       // the passes were recorded
@@ -633,10 +618,8 @@ class AmbientOcclusion {
   // The world-space unit vector toward the sun of this frame so far: -c16 of the light most main-view draws carried (the
   // world's light; a car's own draws carry a light of their own, which is not the sun). False when no draw had one.
   bool SunDirection(double to_sun[3]) const;
-  // The camera's view inverse a pass at the trigger turns a view-space point into a world one with (row vectors: row 0 right, row 1 up, row 2 back, row 3 position; the game's), as
-  // `float[16]`: the frame's OWN when the vertex constants of this frame's main draws are trusted for it (the pose the car sun lookup uses), else the last frame's camera (a frame behind a
-  // moving one). `frames_own` says which. False when there is neither (no camera yet, or the pose is not a camera's). The deferred local lights (local_lights.h) use it.
-  bool TriggerViewInverse(float out[16], bool* frames_own) const;
+  // The current view inverse for this main depth's guest sample count. Available once a draw supplies it.
+  bool TriggerViewInverse(uint32_t samples, float out[16]) const;
   // The contact shadows were gated off in the last frame the AO judged (a low sun or a wet road): a pass made only for them can skip.
   bool ContactGated() const { return contact_state_ == ContactState::kGated; }
   // The contact shadows' strength of the last frame that planned them: the setting times the sun's elevation gate times the wetness
@@ -651,7 +634,7 @@ class AmbientOcclusion {
   };
   bool FrameLinearDepth(LinearDepthView* out) const;
   // The frame's camera for another consumer of the trigger (the screen-space reflections, ssr.h), as this class works it out: the camera's right, up and forward axes in world space (the rows of
-  // ao_gbuffer.h Rows: the G-buffer's normals are WORLD normals) from the frame's own view inverse where the vertex constants are trusted, else the last frame's camera; and, when the last
+  // ao_gbuffer.h Rows: the G-buffer's normals are WORLD normals) from the requested main depth's draw camera when present; and, when the last
   // frame had a camera of the same kind of view and this frame's is no cut, the motion that takes a point of this frame's view space into the last frame's: three rows of four floats in this
   // renderer's view space (x right, y up, z forward; the rows the accumulation pass takes in AoPush lin, shape and light, the game's motion with the z axis turned). Valid at the trigger, after
   // OnResolve. True when either part is there.
@@ -664,7 +647,7 @@ class AmbientOcclusion {
     bool motion_still = false;   // the motion is the identity because nothing better was known (the vertex constants are not trusted yet, no last step): right only for a camera that does not move
     float motion[12] = {};
   };
-  bool FrameCameraNow(FrameCameraOut* out) const;
+  bool FrameCameraNow(FrameCameraOut* out, uint32_t samples) const;
   // The vehicles' motion table of this frame for another consumer of the trigger (the screen-space reflections' temporal pass, ssr.h): the image RecordVehicleTable drew for the occlusion's own history,
   // 4 x 24 RGBA32F texels in the shader read layout, a row an ID 1 to 23: texels 0 to 2 the three rows of the 3x4 that takes a point of this frame's view space (this renderer's: x right, y up, z forward) into
   // the last frame's with that vehicle's own step on top of the camera's, texel 3 x > 0.5 where the row is usable. `ids` has bit k for each ID that got a row. True only in a frame whose history pass drew
@@ -1056,7 +1039,7 @@ class AmbientOcclusion {
   // sun visibility of 1).
   uint32_t FindCarSunSlot();
   // The 12 floats of the lookup image's three columns (contact_trace.h CarSunLookup: texel 0 ax, ox; texel 1 az, oz; texel 2 carries the PBR material slot when used by the apply): the
-  // pose of the frame's own camera when the main view's vertex constants are trusted for it, else the last frame's. False when no sane pose exists.
+  // pose of the current main draw camera. False when the pose is invalid.
   bool CarSunLookupColumns(float columns[12]) const;
   // Draws those 12 floats into the 4x1 image car_sun_lookup_ with the vehicle table's pass (outside a render pass); returns its slot, kNoSlot where it
   // cannot be made.
@@ -1121,8 +1104,8 @@ class AmbientOcclusion {
   ao_gbuffer::Why PlanNormals(const ResolveCache::Summary& summary, const Plan& plan, NormalPlan* out);
   // What the owner's normal pass takes of the decision (screen_extract.h NormalRecipe): the plane's slot, samples and size and the camera's rows.
   screen::extract::NormalRecipe NormalRecipeFor(const NormalPlan& normals) const;
-  // The camera's world to view rotation for the frame (ao_gbuffer.h ChooseCamera): the vertex constants' view inverse where they are trusted, else the last frame's camera.
-  ao_gbuffer::Camera FrameCameraRows(ao_gbuffer::Rows* rows) const;
+  // The camera's world-to-view axes for this depth. Zero samples selects the active AO trigger.
+  ao_gbuffer::Camera FrameCameraRows(ao_gbuffer::Rows* rows, uint32_t samples = 0) const;
   // The normal pass's shader (made on first use, on the render thread: a short call) and whether its pipeline is made; the first call lists it with the host precache and the frame
   // goes without until it is ready.
   bool EnsureNormalShader(bool multisampled);
@@ -1181,7 +1164,7 @@ class AmbientOcclusion {
   HistoryUse ChooseContactHistory(const Plan& plan) const;
   // The motion of the trigger's frame's camera into the previous frame's (true unless the
   // matrix is not finite); *cut says that the frame's own camera jumped (vertex bank only).
-  bool FrameMotion(temporal::Mat4* motion, Pose* source, bool* cut) const;
+  bool FrameMotion(temporal::Mat4* motion, Pose* source, bool* cut, uint32_t samples = 0) const;
   // Counts what ChooseHistory decided (the census says it) and logs the first use.
   void NoteHistory(const HistoryUse& use);
   // --- the vehicles' history (hlsl/ao_temporal_ps.hlsl, vehicle_motion.h) ---
@@ -1217,7 +1200,7 @@ class AmbientOcclusion {
   bool play_view_ = false;            // the frame had main view draws at the play samples
   bool pause_view_ = false;           // ... at the pause/map samples (4x)
   gbuffer::PauseFxView pause_fx_ = gbuffer::PauseFxView::kNone;
-  uint32_t pause_spell_ = 0;          // consecutive pause/map frames up to this one
+  uint32_t pause_spell_ = 0;          // consecutive pause/map frames through the last presented frame
   uint32_t qualifying_resolves_ = 0;  // resolves that passed every test but "the first"
   // The picture the frame's first qualifying resolve covered, and how many resolves of its other
   // tiles followed (they are not triggers, and not counted as qualifying).
@@ -1275,26 +1258,16 @@ class AmbientOcclusion {
   bool have_previous_ = false;
   bool previous_pause_ = false;
   uint64_t previous_frame_ = 0;
-  // The trigger's own lens (the camera of the frame before it), kept for the census: previous_
-  // is replaced by this frame's camera at the anchor.
+  // The current main draw camera the depth resolve used, kept for the census.
+  ao_gbuffer::TriggerCameras trigger_cameras_;
   temporal::Camera trigger_camera_;
   bool trigger_camera_valid_ = false;
-  bool trigger_pause_ = false;        // the frame's trigger was a pause/map view's
-  // The world the frame's trigger was in (menu_world.h): by the previous frame's camera of the same kind of
-  // view, which is all that exists at the trigger. It gates the bounce light (RulesFor).
+  bool trigger_pause_ = false;
   menu_world::World trigger_world_ = menu_world::World::kNone;
   Outcome outcome_ = Outcome::kNoTrigger;
-  // How much the lens changed from the camera before the previous to the previous one (the same
-  // kind of view, consecutive frames): the largest relative change of fov, aspect, near and far.
-  // A pause/map view whose lens is sweeping (the pause camera's swing, the map), or whose rate of
-  // change is not known yet (its second frame), has no occlusion: the previous frame's lens may
-  // then be too far from this frame's.
-  bool lens_step_valid_ = false;
-  double lens_step_ = 0.0;
-  double trigger_lens_step_ = 0.0;    // lens_step_ as the frame's trigger saw it
   temporal::Reject reject_ = temporal::Reject::kNone;
   uint32_t rejects_logged_ = 0;
-  // The previous frame's lens against this frame's: relative change of the vertical field of view,
+  // The preceding anchor's lens against this frame's anchor: relative change of the vertical field of view,
   // the aspect, near and far, then the distance the camera moved and the cosine between the two
   // forward vectors.
   bool lens_delta_valid_ = false;
@@ -1304,6 +1277,7 @@ class AmbientOcclusion {
   // against the view inverse the anchor reads (PS c12-c15), per kind of view.
   float vs_view_inverse_[16] = {};
   uint32_t vs_view_inverse_draws_ = 0;
+  uint32_t vs_view_samples_ = 0;
   bool vs_compare_valid_ = false;
   double vs_compare_diff_ = 0.0;
   uint32_t vs_compared_[2] = {};      // frames compared (play, pause/map)
@@ -1591,7 +1565,6 @@ class AmbientOcclusion {
   // What the log has said once.
   bool no_lens_logged_ = false;
   bool no_lens_pause_logged_ = false;
-  bool lens_step_logged_ = false;
   bool pause_destination_logged_ = false;
   bool refused_target_logged_ = false;
   uint32_t last_mode_logged_ = ~0u;
@@ -1600,7 +1573,6 @@ class AmbientOcclusion {
   uint64_t skipped_no_lens_ = 0;
   uint64_t pause_runs_ = 0;                // occlusion passes recorded in pause/map frames
   uint64_t pause_skipped_no_lens_ = 0;     // pause/map triggers without a camera of their kind
-  uint64_t pause_skipped_lens_ = 0;        // ... held back for the lens (unknown or sweeping)
 };
 
 }  // namespace mcla::gpu

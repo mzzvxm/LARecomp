@@ -363,6 +363,7 @@ class ScreenReflections {
   ssr::HistoryKey last_key_;          // the last frame that ran
   bool last_denoise_v2_ = false;
   float last_tan_[2] = {0.0f, 0.0f};  // the lens it ran with
+  float last_view_projection_[16] = {};
   uint64_t frames_ = 0;
   uint64_t frames_run_ = 0;
   uint32_t why_logged_ = ~0u;

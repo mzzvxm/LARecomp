@@ -424,7 +424,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     return false;
   }
 
-  // The camera: the frame's own pose where the AO trusts the vertex constants for it, else the last frame's; the lens and the projection's depth rows from the shared products' camera.
+  // The shared products carry the lens and depth rows. Use the main draw's pose when available.
   const screen::ScreenFrame& sf = screen_->Frame();
   const bool pause = (sf.flags & screen::kFramePause) != 0;
   const gbuffer::PauseFxView pause_fx = gbuffer_->published_pause_fx();
@@ -437,8 +437,8 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     return false;
   }
   float pose[16];
-  bool own_pose = false;
-  if (ao_ == nullptr || !ao_->TriggerViewInverse(pose, &own_pose)) {
+  const bool own_pose = ao_ && ao_->TriggerViewInverse(temporal::MainDepthSamples(summary.source_key), pose);
+  if (!own_pose) {
     std::memcpy(pose, sf.camera.view_inverse, sizeof(pose));
   }
   ll::Rows rows;
