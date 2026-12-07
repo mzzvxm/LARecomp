@@ -774,8 +774,7 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
     }
   }
   if (raw) {
-    // RR-4b: how far each reflection went, into the image the guide pass reads as the hit distance (hlsl/car_rt_refl_hit_cs.hlsl): from the aux image the trace wrote (this frame's, the opponents'
-    // cars included: they wrote into it too).
+    // Write the guide pass's hit distances from the current trace's aux image, including the opponents' cars.
     HitPush hit_push = {};
     hit_push.slots[0] = aux_.slot;
     hit_push.image[0] = float(info.render_width);

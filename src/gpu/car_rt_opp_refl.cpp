@@ -289,7 +289,7 @@ bool CarRtOppRefl::Record(const Frame& f) {
     const double n = double(w.passes);
     REXLOG_INFO("{} opponents, frames {}..{}: {} passes ({} dispatches, {:.1f} cars admitted of {:.1f} with a rectangle, {:.2f} over the budget), rectangles counted {:.0f} texels, covered {:.0f} "
                 "(most {}); frames at 4 / 2 / 1 rays: {} / {} / {}; frames not run: no paint instance {}, boxes off the picture {}, pipeline not ready {}, off or no budget {}; budget {} texels; "
-                "traffic cars a pass (RT-TRAFFIC-REFL): {:.2f} with a rectangle, {:.2f} admitted ({:.0f} texels), {:.2f} too far or small, {:.2f} over the share",
+                "traffic cars per reflection pass: {:.2f} with a rectangle, {:.2f} admitted ({:.0f} texels), {:.2f} too far or small, {:.2f} over the share",
                 kPrefix, w.first_frame, f.frame, w.passes, w.dispatches, double(w.admitted) / n, double(w.cars) / n, double(w.skipped) / n, double(w.counted) / n,
                 double(w.covered) / n, w.most_covered, w.frames_at_rays[0], w.frames_at_rays[1], w.frames_at_rays[2], w.no_paint, w.no_rect, w.not_ready, w.off, budget,
                 double(w.traffic_cars) / n, double(w.traffic_admitted) / n, double(w.traffic_texels) / n, double(w.traffic_far) / n, double(w.traffic_over) / n);

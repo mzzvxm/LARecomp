@@ -434,13 +434,13 @@ void RawChecks(const std::string& dir) {
         "both V2 car filters defer to the existing RR request");
   const size_t trace_at = cpp.find("for (const paint::PaintRect& rect : trace_regions)");
   const size_t opp_at = cpp.find("opp_.Record(opponents);");
-  const size_t hit_at = cpp.find("  if (raw) {\n    // RR-4b: how far each reflection went");
+  const size_t hit_at = cpp.find("  if (raw) {\n    // Write the guide pass's hit distances");
   const size_t closing_at = cpp.find("pass_timing_->Mark(list, \"after car rt refl\");");
   const size_t hit_mark = cpp.find("pass_timing_->Mark(list, \"car rt hit\");");
   Check(trace_at != std::string::npos && opp_at != std::string::npos && hit_at != std::string::npos && closing_at != std::string::npos && trace_at < opp_at && opp_at < hit_at && hit_at < hit_mark && hit_mark < closing_at &&
             Has(cpp, "transition(Stage::COMPUTE, {{&aux_, Layout::SHADER_READ}, {&hit_, Layout::GENERAL}});") && Has(cpp, "transition(Stage::GRAPHICS_AND_COMPUTE, {{&hit_, Layout::SHADER_READ}});") &&
             Has(cpp, "list->setPipeline(hit_pipeline_.get());") && Has(cpp, "hit_ready_ = true;"),
-        "RR-4b: in a raw frame the hit pass follows the trace and the opponents' trace (the aux image holds both) and comes before the closing mark; the aux is read, the hit image written, then readable");
+        "The raw hit pass reads both traces from the aux image and makes the hit image readable before the closing mark");
   Check(Has(FunctionOf(cpp, "void CarRtRefl::BeginFrame(bool reflection_on, bool garage) {"), "hit_ready_ = false;") && Has(FunctionOf(cpp, "void CarRtRefl::ReleaseImage() {"), "passes_->ReleaseImage(hit_);") &&
             Has(FunctionOf(cpp, "uint64_t CarRtRefl::HeldBytes() const {"), "&hit_"),
         "RR-4b: the hit image is announced for the frame that wrote it only, released with the others and counted in the memory line");
