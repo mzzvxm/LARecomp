@@ -73,6 +73,8 @@
 //
 
 #include "capture_mode.h"
+#include "mc_engine/input/synthetic_start.h"
+#include "mc_engine/keyboard_native.h"
 #include "os/environment.h"
 #include "settings/immortal.h"
 
@@ -216,6 +218,8 @@ struct Take {
     double step_ms = 16.666;
     uint64_t first_update = 0;
     core::TakeSceneClock scene_clock;
+    core::TakePause pause;  // game thread
+    bool record_unavailable = false;
     double end_scene_t = -1.0;  // the Director's exclusive end, when present
     double luma_scene_duration = -1.0;
     bool scene_running = false;
@@ -608,6 +612,10 @@ bool WriteFrame(uint64_t row, const uint8_t* data, uint64_t bytes) {
         const uint64_t at = s.frame_bytes + sizeof(frame);
         if (data && at <= bytes) {
             std::memcpy(&frame, data + s.frame_bytes, sizeof(frame));
+            if (g_take.record_unavailable) {
+                const auto& visual = g_take.visual;
+                core::visual::RecordUnavailable(frame, core::visual::FrameMask(true, frame.index, 0, visual.every, visual.mask));
+            }
             std::string why;
             ok = s.visual.Write(frame, std::span(data + at, size_t(bytes - at)), why);
             if (!ok) TakeFail(why);
@@ -931,7 +939,7 @@ void WriteFramesCsv(const Take& t) {
     for (size_t k = 0; k < t.rows.size(); ++k) {
         const Row& r = t.rows[k];
         const double gate = k < t.gate_ms.size() ? t.gate_ms[k] : -1.0;
-        const double scene_t = t.scene_running ? t.scene_clock.Time(r.update - t.first_update) : -1.0;
+        const double scene_t = t.scene_running ? t.scene_clock.Time(t.pause.SceneFrame(r.update - t.first_update)) : -1.0;
         std::snprintf(line, sizeof line, "%zu,%llu,%.17g,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%u,%.1f,%d\n", k, static_cast<unsigned long long>(r.update),
                       scene_t, r.t_ms, gate, r.c.record_ms, r.c.gpu_ms, r.c.copy_ms, r.c.stall_ms, r.write_ms, r.ring_fill, r.c.vram_mb,
                       r.lost ? 1 : 0);
@@ -1328,6 +1336,7 @@ void BeginTake(uint64_t u0, double fps) {
     CopySceneFile(t);
     t.cvars = SnapshotCvars();
     const Scene* loaded = t.scene_running ? LoadedScene() : nullptr;
+    t.record_unavailable = loaded && HasAuthoredPause(*loaded, t.scene_clock.t0, t.end_scene_t);
     t.state_log = spec.state_log || (loaded && loaded->statelog) || larecomp::settings::mcla_capture_statelog.Get();
     g_state_rows = 0;
     if (t.state_log) {
@@ -1616,7 +1625,8 @@ void GateInTake(uint64_t u, double want_fps) {
     }
     const bool failed = g_take_failed.load(std::memory_order_acquire);
     const double duration = t.scene_running ? GetSceneTransport().duration : -1.0;
-    const bool at_end = t.scene_running && t.scene_clock.PastEnd(u - t.first_update, t.end_scene_t, duration);
+    const bool at_end = t.scene_running && !t.pause.Active() &&
+                        t.scene_clock.PastEnd(t.pause.SceneFrame(u - t.first_update), t.end_scene_t, duration);
     const bool ending = t.still || !(want_fps > 0.0) || failed || at_end;
     if (ending && t.visual.mask) g_visual_drain.store(true, std::memory_order_release);
     if (!ending && std::fabs(want_fps - t.fps) > 1e-9 && !t.announced_rate_change) {
@@ -1782,7 +1792,45 @@ double CapturePinnedSceneTime(uint64_t* frame) {
     if (!g_take_active.load(std::memory_order_acquire) || g_take.still || !g_take.scene_running) return -1.0;
     const uint64_t index = g_updates.load(std::memory_order_relaxed) - g_take.first_update;
     if (frame) *frame = index;
-    return g_take.scene_clock.Time(index);
+    return g_take.scene_clock.Time(g_take.pause.SceneFrame(index));
+}
+
+double CaptureStepPinnedScene(bool paused, bool interrupted) {
+    uint64_t frame = 0;
+    const double time = CapturePinnedSceneTime(&frame);
+    if (time < 0.0) return time;
+    char movie[32] = {};
+    if (g_take.pause.Active()) larecomp::keyboard::CurrentMovieName(movie, sizeof(movie));
+    auto& pad = larecomp::input::Synthetic();
+    using Step = core::TakePause::Step;
+    switch (g_take.pause.Update(frame, paused, std::strcmp(movie, "PAUSEMOVIE") == 0, interrupted, !pad.Pending())) {
+        case Step::kInterrupted:
+            CaptureSceneInterrupted();
+            break;
+        case Step::kTimeout:
+            TakeFail("the authored pause did not open or close within its update limit");
+            break;
+        case Step::kSendB:
+            if (!pad.TryRequest(larecomp::input::SyntheticNowMs(), 75, {.buttons = larecomp::input::kXInputB})) {
+                TakeFail("the controller refused B during the authored pause");
+            }
+            break;
+        case Step::kAdvance:
+        case Step::kHold:
+            break;
+    }
+    return CapturePinnedSceneTime();
+}
+
+void CaptureStartScenePause(unsigned updates) {
+    uint64_t frame = 0;
+    if (CapturePinnedSceneTime(&frame) < 0.0 || g_take_failed.load(std::memory_order_acquire)) return;
+    auto& pad = larecomp::input::Synthetic();
+    const bool accepted = !g_take.pause.Active() &&
+                          pad.TryRequest(larecomp::input::SyntheticNowMs(), 70, {.buttons = larecomp::input::kXInputStart});
+    if (!g_take.pause.Begin(frame, updates, static_cast<unsigned>(3 * g_take.fps), accepted)) {
+        TakeFail("the controller refused Start for the authored pause");
+    }
 }
 
 void CaptureSceneInterrupted() {
@@ -2238,6 +2286,8 @@ void CaptureOnHandOver() {}
 void CaptureOnSwap() {}
 bool CaptureTakeActive() { return false; }
 double CapturePinnedSceneTime(uint64_t*) { return -1.0; }
+double CaptureStepPinnedScene(bool, bool) { return -1.0; }
+void CaptureStartScenePause(unsigned) {}
 void CaptureSceneInterrupted() {}
 void CaptureSceneRequest(double) {}
 void CaptureSceneSpec(const CaptureSpec&) {}

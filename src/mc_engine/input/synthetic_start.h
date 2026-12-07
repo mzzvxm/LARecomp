@@ -19,6 +19,7 @@
 namespace larecomp::input {
 
 constexpr uint16_t kXInputStart = 0x0010;  // XINPUT_GAMEPAD_START
+constexpr uint16_t kXInputB = 0x2000;      // XINPUT_GAMEPAD_B
 
 struct SyntheticPadState {
     uint16_t buttons = 0;
