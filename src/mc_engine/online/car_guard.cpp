@@ -48,6 +48,12 @@
 //   +59        EstimatedModValue (mcRacer::GetEsitmatedModValue): 0..100 once the
 //              garage worked it out, -1 before that (the constructor
 //              sub_82398118 and every stock config).
+//   +60        signed byte, performance override: -1 (the constructor, every
+//              stock config) lets the parts decide. Any other value / 100 goes to
+//              sub_823618E8 as how upgraded the car is, and sub_82361988 is
+//              skipped (sub_82331050, sub_82331300, sub_82332440; also read by
+//              mcCarConfig::GetPerformanceValue, sub_8238EFE8). 127 is 127% of a
+//              fully upgraded car: the "top speed" save code.
 //   +61/62/63  signed byte / 100 multiplying the tires' grip and one more
 //              factor (sub_82361988's tail). Only the constructor writes them,
 //              with 100; -1, -112 or 36 come from a save editor (negative grip =
@@ -144,6 +150,8 @@ constexpr uint32_t kCarPlate = 64 + 2055;      // char[7]
 constexpr uint32_t kPartStates = 28;
 constexpr uint8_t kPartStateMax = 2;
 constexpr uint32_t kEstimatedModValue = 59;
+constexpr uint32_t kPerfOverride = 60;
+constexpr uint8_t kPerfFromParts = 0xFF;  // -1
 constexpr uint32_t kGripFactors = 61;  // 61, 62, 63
 constexpr uint8_t kGripDefault = 100;
 constexpr uint32_t kWheels = 64 + 2032;
@@ -396,6 +404,13 @@ void ScrubTuning(GuestMemory* mem, uint32_t cfg, Report& r) {
       const int8_t fixed = v < 0 ? -1 : 100;
       *p = static_cast<uint8_t>(fixed);
       r.Add("mod value", Num(int(v)), Num(int(fixed)));
+    }
+  }
+  {
+    uint8_t* p = mem->TranslateVirtual<uint8_t*>(cfg + kPerfOverride);
+    if (*p != kPerfFromParts) {
+      r.Add("performance boost", Num(int(static_cast<int8_t>(*p))) + "%", "off");
+      *p = kPerfFromParts;
     }
   }
   for (uint32_t k = 0; k < 3; ++k) {
