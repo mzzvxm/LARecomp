@@ -6,7 +6,7 @@
 //   <build dir>/larecomp_camera_test a.scene b.scene             no checks: reads the camera keys of each scene file and says what
 //                                                                the game would say (exit 1 when one has an error)
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 camera_test.cpp camera.cpp scene.cpp spots.cpp path_follow.cpp -o camera_test.exe
 
 #include <algorithm>

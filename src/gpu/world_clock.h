@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the game's clock and sky, handed to the renderer (CITY-RT package FRAME)
+// MCLA GPU renderer -- the game's clock and sky, handed to the renderer.
 // ===========================================================================
 // The ray tracing world frame (rt_world_frame.h) needs the world's hour (the lamps' on hours and the night curve) and the sky's index (the weather): the renderer has no read of the guest's
 // lighting manager, so the time of day hook (src/mc_engine/gameplay/time_of_day.cpp Hook_TimeOfDay, which runs once a frame before the lighting update) publishes them here, the way it
@@ -8,7 +8,7 @@
 // frame's lighting update, after any requested hour was applied before the guest evaluated fog.
 // An unset clock (no hook yet, the XEO3 build) reads -1 and -1: the consumers then fall back to the world's sun colour.
 //
-// THE HOUR'S JUMPS (CITY-RT-REVIEW M4): the same call also tells a jump of the hour from its normal advance, for the probe field of the bounce light (gi_field_rules.h RelightDetector), which
+// The same call distinguishes clock jumps from normal advance for the bounce light's probe field (gi_field_rules.h RelightDetector), which
 // must be relit when the light of the whole world changes at once. The pre-fog hook applies the Director's scene, a menu shot, the settings' hold or the real clock. The game's own mission
 // starts, skips and garage changes can also move the hour. The next publish sees a large step from the previous frame and counts it (HourJumps).
 //

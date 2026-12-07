@@ -296,7 +296,7 @@ void SceneChecks(const std::string& dir) {
   Check(Count(scene, "gi_integration_->") == 4 && !Has(scene, "void SetGiIntegration") &&
             preset_cut < preset_end && preset_end < begin_frame && begin_frame != std::string::npos,
         "scene.cpp notifies GI of a preset switch before starting the frame, calls GI at the trigger, and reports a cut at the anchor");
-  // THE ANCHOR: a camera cut the game asked for (Scene::NoteAnchorCut sets anchor_cut_ first) goes to the field as a teleport at the next frame's start (CITY-RT-REVIEW M4)
+  // A camera cut caught by Scene::NoteAnchorCut goes to the field as a teleport at the next frame's start.
   Check(Before(scene, "NoteAnchorCut(banks);", "if (gi_integration_ && anchor_cut_) {\n      gi_integration_->NoteRequestedCut();"),
         "ORDER: the anchor's requested cut is read (NoteAnchorCut) before the integration is told, and only when there is one");
   const std::string header = ReadFile(dir + "/scene.h");
@@ -306,13 +306,16 @@ void SceneChecks(const std::string& dir) {
 void IntegrationChecks(const std::string& dir) {
   const std::string cpp = ReadFile(dir + "/gi_integration.cpp");
   // inside the trigger: maintenance, the update, the weights, in the field's own order (gi_field.h THE FRAME)
+  const char* camera_guard = "if (!have_camera_ || !has_planes || !field_->running())";
   const size_t maint = At(cpp, "field_->RecordMaintenance(list, frame_slot)");
   const size_t update = At(cpp, "update_(list, frame_slot, field_->update_frame());");
   const size_t finish = At(cpp, "field_->RecordFinish(list, frame_slot)");
   Check(maint != std::string::npos && update != std::string::npos && finish != std::string::npos && maint < update && update < finish, "ORDER: RecordMaintenance, the probe update, RecordFinish");
-  // Every view needs a main-depth trigger. A menu can use the city field if the current sidecar can consume it.
-  Check(Has(cpp, "temporal::MainDepthSamples(summary.source_key)") && Has(cpp, "trigger_frame_ == frame_") && Has(cpp, "gbuffer::SupportsCityEffects(samples == temporal::kPauseSamples, view)") && Has(cpp, "if (!has_planes || !field_->running())"),
-        "the main depth trigger publishes the field only for an eligible view with the apply planes");
+  // Every view needs a main-depth trigger and a current camera before the field records work.
+  Check(Has(cpp, "temporal::MainDepthSamples(summary.source_key)") && Has(cpp, "trigger_frame_ == frame_") &&
+            Has(cpp, "gbuffer::SupportsCityEffects(samples == temporal::kPauseSamples, view)") &&
+            Before(cpp, "LatchPoseAndLight(samples);", camera_guard) && Before(cpp, camera_guard, "field_->RecordMaintenance(list, frame_slot)"),
+        "the main depth trigger requires the current view camera and apply planes before updating the field");
   // BeginFrame: the published frame is read for the hint BEFORE the field's own BeginFrame empties it; the watchdog; the Inputs
   Check(Before(cpp, "gi_setting::NoteReplaced(gi_setting::ReplacedBy(field_->frame()));", "field_->BeginFrame(in);"), "ORDER: the hint is read from the last frame's published field before the field starts a new frame");
   Check(Has(cpp, "apply_->Starved()") && Has(cpp, "apply_->ClearStarved()") && Has(cpp, "frame >= idle_until_") && Has(cpp, "kStarvedHoldFrames"), "the watchdog idles the field and clears the count");
@@ -326,11 +329,11 @@ void IntegrationChecks(const std::string& dir) {
   Check(Has(ReadFile(dir + "/gi_integration.h"), "void NoteRequestedCut() { cut_pending_ = true; }") &&
             Has(ReadFile(dir + "/gi_field_rules.h"), "constexpr CutKind CutFor(bool game_cut, bool hour_jump = false) { return game_cut ? CutKind::kTeleport : hour_jump ? CutKind::kRelight : CutKind::kNone; }"),
         "the integration takes the request and the rule maps it to a teleport (a game's cut wins over an hour jump's relight)");
-  // THE HOUR JUMP (CITY-RT-REVIEW M4, G4g): the clock's count and the sun's step are tested at the play view's trigger, the relight is handed over with the next frame's Inputs and kept until a frame with a world
+  // Clock jumps and changes in sun direction are tested at the play view's trigger. The relight goes with the next frame's inputs and waits for a frame with a world.
   Check(Has(cpp, "if (relight_.Observe(frame_, mcla::gpu::world_clock::HourJumps(), light_ok, to_sun)) {") && Has(cpp, "relight_pending_ = true;") && Has(cpp, "#include \"world_clock.h\"") &&
             Has(cpp, "if (in.world_ok) {\n    relight_pending_ = false;") && Has(cpp, "relight_.Reset();") && Has(cpp, "light_ok = true;"),
         "the integration pairs the clock's hour jumps with the sun's step at the play view's trigger, hands the relight to the next frame's Inputs and spends it where the field has a world");
-  Check(Before(cpp, "LatchPoseAndLight();", "return field_->RecordFinish(list, frame_slot);") && Has(ReadFile(dir + "/gi_integration.h"), "gi_field::RelightDetector relight_;") && Has(ReadFile(dir + "/gi_integration.h"), "bool relight_pending_ = false;"),
+  Check(Before(cpp, "LatchPoseAndLight(samples);", "return field_->RecordFinish(list, frame_slot);") && Has(ReadFile(dir + "/gi_integration.h"), "gi_field::RelightDetector relight_;") && Has(ReadFile(dir + "/gi_integration.h"), "bool relight_pending_ = false;"),
         "the detector and the pending flag are the integration's");
   {
     const std::string field = ReadFile(dir + "/gi_field.cpp");

@@ -23,7 +23,8 @@ class CabinMask {
     const char* reason;
   };
   Result Record(plume::RenderCommandList& list, Device& device, HostPasses& passes, PassTiming& timing,
-                const car_frame::Frame& frame, const car_frame::Draw& mirror, const mirror_glass::Result& glass);
+                const car_frame::Frame& frame, const car_frame::Draw& mirror, const mirror_glass::Result& glass,
+                bool force_covered);
 
  private:
   struct Part {

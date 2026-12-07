@@ -355,7 +355,7 @@ void RunNegatives() {
         "its chain row says 112 bytes of constants");
   Check(def.name == "car_selfrefl" && def.needs_rpf && def.pixel_shaders.size() == 2, "the definition: two pixel shaders");
   Check(def.pixel_shaders[0].key == 0x439B193A3F675533ull, "the identity of the paint");
-  Check(def.pixel_shaders[1].key == 0x9A6BE351ED46662Dull && def.pixel_shaders[1].name == "xAmbientCarPaint__PSAmbientCarPaint", "the identity of the traffic paint (the runtime's own, perf/out/night-probe-ids.txt)");
+  Check(def.pixel_shaders[1].key == 0x9A6BE351ED46662Dull && def.pixel_shaders[1].name == "xAmbientCarPaint__PSAmbientCarPaint", "the identity of the traffic paint");
   {
     // the definition's transform picks the text edit by the shader's identity
     const sp::VariantTransformResult by_def_paint = def.transform(sp::kCarPaint, Fixture(), sp::SoloContext(sp::kFeatureCarSelfRefl));
