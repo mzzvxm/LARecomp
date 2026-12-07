@@ -45,8 +45,8 @@ inline constexpr uint64_t kMiB = 1ull << 20;
 // the bindless slots
 // ---------------------------------------------------------------------------
 
-// descriptors.h: kBindlessTextureCount (32,768) less kFirstAllocatableTextureSlot (3). city_texture_set.cpp static_asserts the two are the same number.
-inline constexpr uint32_t kSlotCapacity = 32768 - 3;
+// The bindless heap's 32,768 slots less its six reserved descriptors.
+inline constexpr uint32_t kSlotCapacity = 32768 - 6;
 // The slots the city set leaves to everything else: the game's textures (1,000 to 3,000 measured), the targets, the passes and the overlay, and the room a world entry's burst needs.
 inline constexpr uint32_t kSlotReserve = 12288;
 // The most slots the set may hold whatever is free: every picture of the retail set at full scope (8,342, with room for the builds that come), a few hundred cut-outs at the alpha scope.

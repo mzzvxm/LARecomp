@@ -20,6 +20,8 @@
 // (b0, space4); set 5 this pass's own (u0 the trace image, u1 the control and statistics words, u2 the list); set 6 the car scene's ray tracing set (CAR_RT_SPACE 6: the top level t0, the hit data t6..t9,
 // the world rows t10 and the lamps t11); set 7 the shared handoff frame. Shader Model 6.5 (DXIL), SPIR-V 1.5 for Vulkan 1.2 (VK_KHR_ray_query). Compilations: SSR_MS 0 / 1 (ssr_rt_trace_cs, ssr_rt_trace_ms_cs).
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 6
 #define RT_WORLD_SPACE 6
 #define CITY_HIT_SPACE 6
@@ -50,7 +52,7 @@ RWTexture2D<uint> g_reflhit : register(u4, space5);
 // The library's hooks (hlsl/city_hit_shade.hlsli lists them): the top level, the picture (lin_depth level 0 and colour_post's mip chain, the trace's own images), the class gains, the calibration's counters.
 // Car hits use a bounded walk of the world lamp grid.
 #define RT_HIT_TLAS gCarRtTlas
-#define CITY_HIT_SCREEN_DEPTH(texel) g_textures[SsrLo(SsrW(SSR_W_LIN0))].Load(int3(texel, 0)).x
+#define CITY_HIT_SCREEN_DEPTH(texel) g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_LIN0)))].Load(int3(texel, 0)).x
 #define CITY_HIT_SCREEN_COLOUR(uv, mip) SsrColour(uv, max((mip) - (SsrFlag(SSR_FLAG_COL_HALF) ? 1.0f : 0.0f), 0.0f))
 #define CITY_HIT_GAIN(cls) RtWorldClassGain(cls)
 #define CITY_HIT_STAT_ADD(word, value) g_ctl.InterlockedAdd((SSR_RT_STAT_CAL + (word)) * 4u, (value))
@@ -235,7 +237,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   const uint flags = conf_word >> SSR_RT_FLAGS_SHIFT;
   const bool stats = (flags & SSR_RT_FLAG_STATS) != 0u;
-  const float2 conf = g_textures[SsrLo(conf_word)].Load(int3(pix, 0)).xy;
+  const float2 conf = g_textures[BindlessTexture2DIndex(SsrLo(conf_word))].Load(int3(pix, 0)).xy;
   const float confidence = conf.y;
   const float4 current = g_trace[pix];
   if (current.w == 0.0f) {

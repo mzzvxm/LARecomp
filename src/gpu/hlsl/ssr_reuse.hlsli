@@ -1,16 +1,18 @@
 #ifndef MCLA_GPU_SSR_REUSE_HLSLI
 #define MCLA_GPU_SSR_REUSE_HLSLI
+#include "bindless_slots.hlsli"
+
 
 float SsrPreviousHizAt(uint level, int cx, int cy) {
   // The chosen mip can differ between lanes. At each binding access the
   // slot itself is frame-uniform, as in SsrHizAt.
   const int3 texel = int3(cx, cy, 0);
-  if (level == 0u) return g_textures[g_handoff.Load(24u)].Load(texel).x;
-  if (level == 1u) return g_textures[g_handoff.Load(28u)].Load(texel).x;
-  if (level == 2u) return g_textures[g_handoff.Load(32u)].Load(texel).x;
-  if (level == 3u) return g_textures[g_handoff.Load(36u)].Load(texel).x;
-  if (level == 4u) return g_textures[g_handoff.Load(40u)].Load(texel).x;
-  return g_textures[g_handoff.Load(44u)].Load(texel).x;
+  if (level == 0u) return g_textures[BindlessTexture2DIndex(g_handoff.Load(24u))].Load(texel).x;
+  if (level == 1u) return g_textures[BindlessTexture2DIndex(g_handoff.Load(28u))].Load(texel).x;
+  if (level == 2u) return g_textures[BindlessTexture2DIndex(g_handoff.Load(32u))].Load(texel).x;
+  if (level == 3u) return g_textures[BindlessTexture2DIndex(g_handoff.Load(36u))].Load(texel).x;
+  if (level == 4u) return g_textures[BindlessTexture2DIndex(g_handoff.Load(40u))].Load(texel).x;
+  return g_textures[BindlessTexture2DIndex(g_handoff.Load(44u))].Load(texel).x;
 }
 
 #define SSR_PREVIOUS_TRACE
@@ -89,7 +91,7 @@ SsrReusedHit SsrReuse(SsrTraceParams p, float3 origin, float3 direction, SsrHit 
   }
   if (result.confidence > 0.0f) {
     const uint colour = g_handoff.Load(16u);
-    result.colour = NgFinite3(g_textures[colour].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb * lens.w);
+    result.colour = NgFinite3(g_textures[BindlessTexture2DIndex(colour)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).rgb * lens.w);
     result.distance = distance;
   }
   return result;

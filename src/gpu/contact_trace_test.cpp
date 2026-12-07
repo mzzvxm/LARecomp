@@ -4205,7 +4205,7 @@ void ShaderConstantsMatch(const std::string& dir) {
             contact.find("static const uint kSideFlag = 1u << 27;") != std::string::npos && kSideFlag == (1u << 27),
         "the shader's skip, statistics and block pass flags are the header's (bits 24, 26, 27)");
   // The shader's skip is the twin's, line for line where it matters: the block of the centre, the range in blocks, the groups.
-  Check(contact.find("g_textures[slot].Load(int3(int2(position * scale), 0)).x > 0.5f") != std::string::npos &&
+  Check(contact.find("g_textures[BindlessTexture2DIndex(slot)].Load(int3(int2(position * scale), 0)).x > 0.5f") != std::string::npos &&
             contact.find("const float2 lo = (position - 1.0f) * scale - (0.5f + kSkipTexelMargin) * (1.0f / kSkipBlock);") != std::string::npos &&
             contact.find("const float2 end = floor(lo + (2.0f * scale + (2.0f * kSkipTexelMargin + 1.0f) * (1.0f / kSkipBlock)));") != std::string::npos &&
             contact.find("for (float y = first.y; y <= end.y; y += 2.0f)") != std::string::npos &&
@@ -4304,16 +4304,16 @@ void ShaderConstantsMatch(const std::string& dir) {
   // slots from the high halves of slots.x and slots.y (ao.cpp kCarSunOnFlag, kCarSunSlotShift).
   Check(apply.find("const float2 uv = float2(dot(a.xyz, pc) + a.w, dot(b.xyz, pc) + b.w) * (1.0f / 256.0f) + 0.5f;") != std::string::npos &&
             apply.find("return min(saturate(s - 0.25f) * 1.3333325f, 1.0f);") != std::string::npos &&
-            apply.find("g_textures[g_push.slots.x >> 16].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;") != std::string::npos &&
+            apply.find("g_textures[BindlessTexture2DIndex(g_push.slots.x >> 16)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;") != std::string::npos &&
             apply.find("const uint lookup = g_push.slots.y >> 16;") != std::string::npos &&
-            apply.find("g_textures[lookup].Load(int3(0, 0, 0))") != std::string::npos && apply.find("g_textures[lookup].Load(int3(1, 0, 0))") != std::string::npos &&
+            apply.find("g_textures[BindlessTexture2DIndex(lookup)].Load(int3(0, 0, 0))") != std::string::npos && apply.find("g_textures[BindlessTexture2DIndex(lookup)].Load(int3(1, 0, 0))") != std::string::npos &&
             apply.find("bool CarSunOn() { return (g_push.slots.y & 0x100u) != 0u; }") != std::string::npos &&
             apply.find("return CarSunOn() ? CarSunVisibility(pc) : 1.0f;") != std::string::npos &&
             apply.find("sun_vis_used = CarAwareSunVisibility(sun_vis_used, PixelIsVehicle(pixel), pc);") != std::string::npos &&
             apply.find("const uint receiver_vehicle = quarter ? QuarterReceiverVehicle(pixel) : 0u;") != std::string::npos &&
             apply.find("gi_sun_vis = CarAwareSunVisibility(gi_sun_vis, quarter ? receiver_vehicle != 0u : PixelIsVehicle(pixel), pc);") != std::string::npos &&
-            apply.find("g_textures_ms[g_push.slots.x & 0xFFFFu].Load(p, g_push.slots.y & 0xFFu).r") != std::string::npos &&
-            apply.find("g_textures[g_push.slots.x & 0xFFFFu].Load(int3(p, 0)).r") != std::string::npos &&
+            apply.find("g_textures_ms[BindlessTextureMSIndex(g_push.slots.x & 0xFFFFu)].Load(p, g_push.slots.y & 0xFFu).r") != std::string::npos &&
+            apply.find("g_textures[BindlessTexture2DIndex(g_push.slots.x & 0xFFFFu)].Load(int3(p, 0)).r") != std::string::npos &&
             apply.find("} else if (view == 13u) {") != std::string::npos,
         "the apply's car sun image lookup is the twin's (CarSunUv, CarSunFromImage, CarAwareSunVisibility), in the contact share and in the bounce light's T, with the slots' packing");
   Check(kCarSunWindow == 256.0f && kCarSunFloor == 0.25f && Num("%.7f", double(kCarSunGain)) == "1.3333325",

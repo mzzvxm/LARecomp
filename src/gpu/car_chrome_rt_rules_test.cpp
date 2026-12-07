@@ -590,8 +590,8 @@ int main(int argc, char** argv) {
       Check(Has(scene, "car_rt_instances::ViewVector(frame.view, flip_z, world_up, view_.up)"), "the scene gives the view the world's up");
       Check(Has(variant, "if (t.r < -0.5)") && Has(variant, "saturate(-t.r - 1.0)") && Has(variant, "saturate(code - 1.0)") && Has(variant, "s.state = 6.0;"),
             "the chrome variant reads the texel by the header's rule (red under -0.5 is another car's chrome, the sky weight is -red - 1)");
-      Check(Has(variant_h, "0x2D8CA0430FF88ED7ull") && Has(variant_h, "kCarChromeVariantVersion = 3"),
-            "the chrome variant's identity is the header's kChromePs, and its version is 3");
+      Check(Has(variant_h, "0x2D8CA0430FF88ED7ull") && Has(variant_h, "kCarChromeVariantVersion = 4"),
+            "the chrome variant's identity is the header's kChromePs, and its version is 4");
       // the city stage's text holds the rules' arithmetic
       const std::string city_variant = ReadFile(src + "/shaderpack/variants/car_chrome_city.cpp");
       const std::string city_variant_h = ReadFile(src + "/shaderpack/variants/car_chrome_city.h");
@@ -608,7 +608,7 @@ int main(int argc, char** argv) {
               "the city stage's split is the rules' ChromeCityEnv");
         Check(Has(city_variant, "if (s.state < 4.5 || s.state > 5.5 || g_CarReflA.x < kCarChrCityModeMin)") && Has(city_variant, "return CarChromeEnv(env, s);"),
               "the city stage keeps the chrome's own line outside the image's answer for the player's texel and the reflection level");
-        Check(Has(city_variant_h, "kCarChromeCityVariantVersion = 1"), "the city stage's version is 1");
+        Check(Has(city_variant_h, "kCarChromeCityVariantVersion = 2"), "the city stage's version is 2");
       }
     }
   }

@@ -9,9 +9,9 @@
 // free slot, and nothing is ever rebound per draw.
 //
 //   textures: kBindlessTextureCount slots, one boundless range at binding 0.
-//             Slots 0..2 hold null 2D/3D/Cube views (R8, swizzle 0000); every
-//             released slot is rewritten to the null of its dimension, so a
-//             stale index reads zeros instead of a destroyed resource.
+//             Slots 0..2 hold null 2D/3D/Cube views (R8, swizzle 0000).
+//             Slots 3..5 are typed fallback views for guarded host fetches.
+//             Every released slot is rewritten to the null of its dimension.
 //   samplers: kBindlessSamplerCount slots. Slots 0..3 are the four fixed
 //             samplers (linear/point x clamp/wrap) the overlay asks for, as
 //             the SDK's D3D12 immediate drawer does. Samplers built from guest
@@ -60,7 +60,10 @@ enum class TextureDimension : uint8_t { k2D, k3D, kCube };
 inline constexpr uint32_t kNullTexture2DSlot = 0;
 inline constexpr uint32_t kNullTexture3DSlot = 1;
 inline constexpr uint32_t kNullTextureCubeSlot = 2;
-inline constexpr uint32_t kFirstAllocatableTextureSlot = 3;
+inline constexpr uint32_t kNullUintTexture2DSlot = 3;
+inline constexpr uint32_t kNullTextureMSSlot = 4;
+inline constexpr uint32_t kNullUintTextureMSSlot = 5;
+inline constexpr uint32_t kFirstAllocatableTextureSlot = 6;
 
 // Reserved sampler slots.
 inline constexpr uint32_t kSamplerLinearClamp = 0;
@@ -112,6 +115,7 @@ class BindlessHeap {
 
  private:
   bool CreateNullTextures();
+  bool CreateFallbackViews();
   bool CreateFixedSamplers();
   void WriteNull(uint32_t slot, TextureDimension dimension);
 
@@ -121,9 +125,9 @@ class BindlessHeap {
   plume::RenderDescriptorSetBuilder sampler_builder_;
   std::unique_ptr<plume::RenderDescriptorSet> texture_set_;
   std::unique_ptr<plume::RenderDescriptorSet> sampler_set_;
-  // Indexed by TextureDimension.
-  std::unique_ptr<plume::RenderTexture> null_textures_[3];
-  std::unique_ptr<plume::RenderTextureView> null_views_[3];
+  // Indexed by reserved slot. The first three also follow TextureDimension.
+  std::unique_ptr<plume::RenderTexture> null_textures_[kFirstAllocatableTextureSlot];
+  std::unique_ptr<plume::RenderTextureView> null_views_[kFirstAllocatableTextureSlot];
   std::unique_ptr<plume::RenderSampler> fixed_samplers_[kFixedSamplerCount];
   std::vector<uint32_t> free_texture_slots_;  // stack; back() is the next slot handed out
   std::vector<uint8_t> slot_in_use_;          // per slot; catches a double release

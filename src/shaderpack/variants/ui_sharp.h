@@ -73,7 +73,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_ui_sharp_version). 2: the six "ui" category shaders of the
 // census, the per-slot helper and the alpha test twin (id 11).
-inline constexpr uint32_t kUiSharpVariantVersion = 2;
+inline constexpr uint32_t kUiSharpVariantVersion = 3;
 
 // Verified on the retail game (the runtime's identity, FNV-1a 64 of the microcode): the pause menu's panel, the Flash player's bitmaps and text.
 inline constexpr VariantShader kUiSharpTextured = {"xrage_im__PS_Textured", 0x5CA2EECD341441FFull};

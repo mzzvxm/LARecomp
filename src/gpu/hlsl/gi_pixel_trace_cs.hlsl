@@ -28,6 +28,7 @@
 #define RT_WORLD_SPACE 4
 #endif
 #define CITY_HIT_SPACE 4
+#include "bindless_slots.hlsli"
 #include "car_rt_common.hlsli"
 
 #ifndef GIP_MS
@@ -87,9 +88,9 @@ uint4 GipReferenceRow(uint i)
 #else
 #define GI_FRAME_ROW(i) g_rows.Load4((i) * 16u)
 #endif
-#define GI_SAMPLE_IRRADIANCE(uv) g_textures[GiSlot(GI_PRODUCT_IRRADIANCE)].SampleLevel(g_samplers[0], (uv), 0.0f)
-#define GI_SAMPLE_MOMENTS(uv) g_textures[GiSlot(GI_PRODUCT_MOMENTS)].SampleLevel(g_samplers[0], (uv), 0.0f).xy
-#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[GiSlot(GI_PRODUCT_PROBE_WEIGHT)].Load(int3((int)(px), (int)(py), 0)).x
+#define GI_SAMPLE_IRRADIANCE(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_IRRADIANCE))].SampleLevel(g_samplers[0], (uv), 0.0f)
+#define GI_SAMPLE_MOMENTS(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_MOMENTS))].SampleLevel(g_samplers[0], (uv), 0.0f).xy
+#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_PROBE_WEIGHT))].Load(int3((int)(px), (int)(py), 0)).x
 #include "gbuffer_common.hlsli"
 #include "gi_common.hlsli"
 #include "gi_apply_common.hlsli"
@@ -128,9 +129,9 @@ static uint g_reference_shadow_rays;
 float4 GipLoadPlane(uint slot, int2 p)
 {
 #if GIP_MS
-    return g_textures_ms[slot].Load(p, g_push.info.z);
+    return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z);
 #else
-    return g_textures[slot].Load(int3(p, 0));
+    return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
@@ -197,7 +198,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (signal)
     {
         // a vehicle's pixel (the depth pass marks it in the lowest bit of the traced linear depth) takes the field's value: no ray (a car's own surface is in the top level)
-        signal = (asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x) & 1u) == 0u;
+        signal = (asuint(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(tex, 0)).x) & 1u) == 0u;
     }
 #if GIP_REFERENCE
     // Record the receiver inputs, including the albedo/lighting weight test
@@ -205,7 +206,7 @@ void main(uint3 id : SV_DispatchThreadID)
     const uint flags = signal ? 1u : 0u;
     const uint receiver = pixel * GIP_RECEIVER_BYTES;
     const uint4 surface = uint4(asuint(rt1), asuint(t),
-        asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x));
+        asuint(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(tex, 0)).x));
     if (g_push.probes.w == 0u)
     {
         g_reference.Store4(receiver, surface);

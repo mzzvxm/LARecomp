@@ -9,6 +9,7 @@
 
 #include "shaderpack/pack_format.h"
 #include "shaderpack/variants/stage_constants.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -371,7 +372,7 @@ float CarChrProbe(Texture2D<float4> history, CarChrState s, float3 direction, in
 // w = the sky probe's weight (else 0).
 float4 CarChrRtRead(Texture2D<float4> history, float2 size, float2 uv, float depth, float tolerance, uint slot)
 {
-    Texture2D<float4> image = g_Texture2DDescriptorHeap[TFETCH_INDEX(slot)];
+    Texture2D<float4> image = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slot))];
     const float2 f = uv * size - 0.5;
     const float2 nearest = floor(f + 0.5);
     const float2 d = f - nearest;
@@ -478,7 +479,7 @@ CarChrState CarChrSetup(float3 world, float3 normal, float3 viewVector)
     s.ray.m2 = g_CarReflM2;
     s.ray.m3 = g_CarReflM3;
     s.ray.world = world;
-    Texture2D<float4> history = g_Texture2DDescriptorHeap[TFETCH_INDEX(slots.x)];
+    Texture2D<float4> history = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slots.x))];
     s.ray.size = float2(getTexture2DDimensions(history));
 
     // 1. Is the shaded point in the history, at the distance it has now? A disocclusion, a wrong guess of the car's motion or a cut puts it
@@ -568,7 +569,7 @@ float3 CarChromeAmbient(float3 ambient, inout CarChrState s, float blend)
         return ambient * (1.0 - kCarChrDark * saturate(s.skyHit * g_CarReflA.w));
     }
     const uint4 slots = g_CarReflC;
-    Texture2D<float4> history = g_Texture2DDescriptorHeap[TFETCH_INDEX(slots.x)];
+    Texture2D<float4> history = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slots.x))];
     float3 sky = s.n + float3(0.0, 1.0, 0.0);
     const float skyLength = length(sky);
     sky = (skyLength < 0.2) ? float3(0.0, 1.0, 0.0) : sky / skyLength;
@@ -662,7 +663,7 @@ VariantTransformResult TransformCarChromeHlsl(const VariantShader& shader, std::
     return result;
   }
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
+                   [](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(kHelper) + "\n" + std::string(group); }, &error)) {
     result.error = std::string(shader.name) + ": " + error;
     return result;
   }

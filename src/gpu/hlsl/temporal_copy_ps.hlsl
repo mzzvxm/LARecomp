@@ -19,6 +19,6 @@ ConstantBuffer<CopyPush> g_push : register(b0, space4);
 
 float4 main(float4 position : SV_Position) : SV_Target {
   const int3 at = int3(int2(position.xy), 0);
-  const float4 texel = g_textures[g_push.source & 0x7FFFFFFFu].Load(at);
+  const float4 texel = g_textures[BindlessTexture2DIndex(g_push.source & 0x7FFFFFFFu)].Load(at);
   return float4(texel.x, 0.0f, 0.0f, 0.0f);
 }

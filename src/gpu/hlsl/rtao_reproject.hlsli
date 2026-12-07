@@ -1,5 +1,7 @@
 #ifndef MCLA_RTAO_REPROJECT_HLSLI
 #define MCLA_RTAO_REPROJECT_HLSLI
+#include "bindless_slots.hlsli"
+
 
 // Guide-only reprojection shared by the temporal pass and the optional boost
 // pre-pass. The previous normal travels with the length in the history image.
@@ -18,10 +20,10 @@ RtAoHistory RtAoReproject(int2 p, RtDnPixel c) {
     const uint id = c.vehicle - 1u;
     if (id == 0u || id > 23u || ((RtDnW(23) >> 8u) & (1u << id)) == 0u) return r;
     const uint table = (RtDnW(23) & 0xFFu) | (RtDnW(24) << 8u);
-    if (g_textures[table].Load(int3(3, id, 0)).x <= 0.5f) return r;
-    m0 = g_textures[table].Load(int3(0, id, 0));
-    m1 = g_textures[table].Load(int3(1, id, 0));
-    m2 = g_textures[table].Load(int3(2, id, 0));
+    if (g_textures[BindlessTexture2DIndex(table)].Load(int3(3, id, 0)).x <= 0.5f) return r;
+    m0 = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, id, 0));
+    m1 = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, id, 0));
+    m2 = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, id, 0));
   } else {
     m0 = float4(RtDnF(9), RtDnF(10), RtDnF(11), RtDnF(12));
     m1 = float4(RtDnF(13), RtDnF(14), RtDnF(15), RtDnF(16));
@@ -47,9 +49,9 @@ RtAoHistory RtAoReproject(int2 p, RtDnPixel c) {
     [unroll] for (int x = 0; x < 2; ++x) {
       const int2 q = base + int2(x, y);
       if (any(q < 0) || any(q >= RtDnSize())) continue;
-      const float depth = g_textures[RtDnHi(RtDnW(2))].Load(int3(q, 0)).x;
+      const float depth = g_textures[BindlessTexture2DIndex(RtDnHi(RtDnW(2)))].Load(int3(q, 0)).x;
       if (!(depth > 0.0f) || !RtDnIsNumber(depth)) continue;
-      const float4 h = g_textures[RtDnLo(RtDnW(2))].Load(int3(q, 0));
+      const float4 h = g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(2)))].Load(int3(q, 0));
       if (!(h.a > 0.0f) || !RtDnIsNumber(h.a) || !RtDnIsNumber3(h.rgb)) continue;
       const bool same_vehicle = RtAoVehicle(depth) == (c.vehicle != 0u);
       if (!RtAoAcceptTap(depth, prev.z, same_vehicle, dot(prev_normal, GbOctDecode(h.gb)))) continue;

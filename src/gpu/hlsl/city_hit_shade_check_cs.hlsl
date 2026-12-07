@@ -10,6 +10,8 @@
 // u0 the output image, u1 the calibration's counters), set 2 the car RT set (CAR_RT_SPACE 2: the top level, the car's tables, the hit data's t6..t9), the push block at (b0, space3).
 // Shader Model 6.5 (DXIL), SPIR-V 1.5 for Vulkan 1.2 (VK_KHR_ray_query).
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
 
@@ -46,8 +48,8 @@ ConstantBuffer<CityHitCheckPush> g_push : register(b0, space3);
 #define CITY_HIT_SPACE 2
 #define RT_HIT_FRAME_ROW(i) g_frame[i]
 #define RT_HIT_TLAS gCarRtTlas
-#define CITY_HIT_SCREEN_DEPTH(texel) g_textures[g_push.slots.x].Load(int3(texel, 0)).x
-#define CITY_HIT_SCREEN_COLOUR(uv, mip) g_textures[g_push.slots.y].Load(int3(int2(uv * g_push.lens.zw), int(mip))).rgb
+#define CITY_HIT_SCREEN_DEPTH(texel) g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(texel, 0)).x
+#define CITY_HIT_SCREEN_COLOUR(uv, mip) g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(int2(uv * g_push.lens.zw), int(mip))).rgb
 #define CITY_HIT_GAIN(cls) g_gains[cls]
 #define CITY_HIT_STAT_ADD(word, value) g_stats.InterlockedAdd((word) * 4u, (value))
 #define CITY_HIT_LAMP_LOAD(i) CityHitLampFromRows(g_lamps[(i) * 3u], g_lamps[(i) * 3u + 1u], g_lamps[(i) * 3u + 2u])

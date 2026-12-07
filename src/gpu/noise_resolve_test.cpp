@@ -1319,7 +1319,7 @@ void TestSources(const std::string& dir) {
               nc::Has(cone, "stable_resolve_paint_ = resolve_paint;\n      stable_one_ray_ = one_ray;"),
           "the lifetime rule keeps inactive cone images across upscaler gaps; reuse requires consecutive frames in the same paint mode and respects one-ray resets");
   g_check(nc::Has(cone, "DispatchDenoise(list, denoise, history.slot, finished, stable_set_[out], 2, history.width, history.height, float(info.tan_y), length, tan_half,\n                      stable_regions, false, keep, stable_[stable_index_].slot, one_ray);") &&
-              nc::Has(denoise, "if (g_push.slots.w == 2u)") && nc::Has(denoise, "static const float kTemporalMargin = 0.05;") && nc::Has(denoise, "const float4 last = g_textures[uint(g_push.image.w + 0.5)].Load(int3(centre, 0));") &&
+              nc::Has(denoise, "if (g_push.slots.w == 2u)") && nc::Has(denoise, "static const float kTemporalMargin = 0.05;") && nc::Has(denoise, "const float4 last = g_textures[BindlessTexture2DIndex(uint(g_push.image.w + 0.5))].Load(int3(centre, 0));") &&
               nc::Has(denoise, "before.weight = clamp(before.weight, lo.weight - kTemporalMargin, hi.weight + kTemporalMargin);") &&
               nc::Has(cone, "const HostImage& result = result_in_stable_ ? stable_[stable_index_] : (result_in_scratch_ ? scratch_ : image_);"),
           "the denoise shader's third pass averages the finished image with the last result (slot in image.w), clamped to its 3x3 neighbourhood; the paint reads the history's image");

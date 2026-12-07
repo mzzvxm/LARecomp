@@ -1,13 +1,15 @@
 // The vehicle snap and surface frame follow car_rt_ao_cs.hlsl.
 #ifndef MCLA_GPU_RTAO_SURFACE_HLSLI
 #define MCLA_GPU_RTAO_SURFACE_HLSLI
+#include "bindless_slots.hlsli"
+
 
 static const float kSelfCos = 0.85;
 static const float kSnapFootprint = 0.75;
 
 float LoadDepth(int2 p)
 {
-    const float raw = g_textures[g_push.slots.x].Load(int3(p, 0)).x;
+    const float raw = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).x;
     return asfloat(asuint(raw) & ~7u);
 }
 
