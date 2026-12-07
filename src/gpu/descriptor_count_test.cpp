@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -98,14 +99,68 @@ int CountNewlines(const std::string& text, size_t from, size_t to) {
 
 using ShaderSnippets = std::vector<std::pair<int, std::string>>;
 
-void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes,
-         bool shader = false, ShaderSnippets* snippets = nullptr) {
+enum class LexMode { kSource, kShader, kSourceWithSnippets };
+
+struct LexResult {
+  Toks toks;
+  std::vector<std::string> includes;
+  ShaderSnippets snippets;
+};
+
+std::string DecodeShaderLiteral(std::string_view text) {
+  std::string decoded;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != '\\' || i + 1 == text.size()) {
+      decoded += text[i];
+      continue;
+    }
+    const char escape = text[++i];
+    if (escape == 'x' || (escape >= '0' && escape <= '7')) {
+      const bool hex = escape == 'x';
+      const auto* begin = text.data() + i + (hex ? 1 : 0);
+      const auto* end = hex ? text.data() + text.size() : text.data() + std::min(i + 3, text.size());
+      unsigned value = 0;
+      const auto [next, err] = std::from_chars(begin, end, value, hex ? 16 : 8);
+      if (err == std::errc{}) {
+        decoded += static_cast<char>(value);
+        i = static_cast<size_t>(next - text.data() - 1);
+        continue;
+      }
+    }
+    switch (escape) {
+      case 'n': decoded += '\n'; break;
+      case 'r': decoded += '\r'; break;
+      case 't': decoded += '\t'; break;
+      case 'f': decoded += '\f'; break;
+      case 'v': decoded += '\v'; break;
+      case '\n': break;  // C++ line continuation.
+      case '\r':
+        if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+        break;
+      default: decoded += escape; break;
+    }
+  }
+  return decoded;
+}
+
+LexResult Lex(const std::string& text, LexMode mode = LexMode::kSource) {
+  LexResult result;
+  size_t after_snippet = 0;
+  auto append_snippet = [&](int first_line, std::string snippet) {
+    // C++ joins consecutive literal tokens, including across comments.
+    if (!result.snippets.empty() && after_snippet == result.toks.size()) {
+      result.snippets.back().second += snippet;
+    } else {
+      result.snippets.emplace_back(first_line, std::move(snippet));
+    }
+    after_snippet = result.toks.size() + 1;
+  };
   size_t i = 0;
   const size_t n = text.size();
   int line = 1;
   bool line_start = true;
   while (i < n) {
-    const char c = text[i];
+    char c = text[i];
     if (c == '\n') {
       ++line;
       ++i;
@@ -127,7 +182,7 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
       i = j + 2;
       continue;
     }
-    if (c == '#' && line_start && !shader) {
+    if (c == '#' && line_start && mode == LexMode::kSource) {
       size_t j = i;
       size_t k;
       while (true) {
@@ -152,7 +207,7 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
         if (!rest.empty() && (rest[0] == '"' || rest[0] == '<')) {
           const char close = rest[0] == '"' ? '"' : '>';
           const size_t e = rest.find(close, 1);
-          if (e != std::string::npos && e > 0) includes->push_back(rest.substr(1, e - 1));
+          if (e != std::string::npos && e > 0) result.includes.push_back(rest.substr(1, e - 1));
         }
       }
       i = k;
@@ -165,21 +220,28 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
       const std::string word = text.substr(i, j - i);
       if (j < n && text[j] == '"' && In(word, {"R", "u8R", "uR", "UR", "LR"})) {
         const size_t d = text.find('(', j);
+        if (d == std::string::npos) break;
         const std::string delim = text.substr(j + 1, d - (j + 1));
-        size_t e = text.find(")" + delim + "\"", d);
-        if (e == std::string::npos) e = n - 1;
+        const size_t e = text.find(")" + delim + "\"", d);
+        if (e == std::string::npos) break;
         const size_t end = e + delim.size() + 2;
-        if (snippets) {
-          snippets->emplace_back(line + CountNewlines(text, i, d + 1), text.substr(d + 1, e - d - 1));
+        if (mode == LexMode::kSourceWithSnippets) {
+          append_snippet(line, text.substr(d + 1, e - d - 1));
         }
-        toks->push_back({K::Str, "", line});
+        result.toks.push_back({K::Str, "", line});
         line += CountNewlines(text, i, end);
         i = end;
         continue;
       }
-      toks->push_back({K::Id, word, line});
-      i = j;
-      continue;
+      if (mode == LexMode::kSourceWithSnippets && j < n && text[j] == '"' &&
+          In(word, {"u8", "u", "U", "L"})) {
+        i = j;
+        c = '"';
+      } else {
+        result.toks.push_back({K::Id, word, line});
+        i = j;
+        continue;
+      }
     }
     if (IsDigit(c) || (c == '.' && i + 1 < n && IsDigit(text[i + 1]))) {
       size_t j = i + 1;
@@ -191,7 +253,7 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
         }
         ++j;
       }
-      toks->push_back({K::Num, text.substr(i, j - i), line});
+      result.toks.push_back({K::Num, text.substr(i, j - i), line});
       i = j;
       continue;
     }
@@ -203,26 +265,27 @@ void Lex(const std::string& text, Toks* toks, std::vector<std::string>* includes
         if (j < n && text[j] == '\n') ++line;
         ++j;
       }
-      if (snippets && c == '"') {
-        snippets->emplace_back(first_line, text.substr(i + 1, j - i - 1));
+      if (mode == LexMode::kSourceWithSnippets && c == '"') {
+        append_snippet(first_line, DecodeShaderLiteral(std::string_view(text).substr(i + 1, j - i - 1)));
       }
-      toks->push_back({K::Str, "", line});
+      result.toks.push_back({K::Str, "", line});
       i = j + 1;
       continue;
     }
     const std::string three = text.substr(i, 3);
     const std::string two = text.substr(i, 2);
     if (IsMulti3(three)) {
-      toks->push_back({K::P, three, line});
+      result.toks.push_back({K::P, three, line});
       i += 3;
     } else if (IsMulti2(two)) {
-      toks->push_back({K::P, two, line});
+      result.toks.push_back({K::P, two, line});
       i += 2;
     } else {
-      toks->push_back({K::P, std::string(1, c), line});
+      result.toks.push_back({K::P, std::string(1, c), line});
       ++i;
     }
   }
+  return result;
 }
 
 // The integer a literal spells, or nothing (a float, junk).
@@ -342,7 +405,9 @@ struct SrcFile {
   std::deque<Def> defs;
 
   SrcFile(std::string p, const std::string& text) : path(std::move(p)) {
-    Lex(text, &toks, &includes);
+    auto result = Lex(text);
+    toks = std::move(result.toks);
+    includes = std::move(result.includes);
     pair.assign(toks.size(), -1);
     std::vector<int> stack;
     for (int i = 0; i < static_cast<int>(toks.size()); ++i) {
@@ -1920,8 +1985,7 @@ struct BindlessAudit {
   int wrapped = 0, fixed = 0, errors = 0;
 
   void Inspect(std::string_view path, const std::string& shader, int first_line, bool show) {
-    Toks toks;
-    Lex(shader, &toks, nullptr, true);
+    const Toks toks = Lex(shader, LexMode::kShader).toks;
     for (size_t i = 0; i < toks.size(); ++i) {
       if (toks[i].kind != K::Id) continue;
       const auto helper = helpers.find(toks[i].text);
@@ -1941,6 +2005,11 @@ struct BindlessAudit {
       if (helper == helpers.end() && !declaration) continue;
       const auto where = std::string(path) + ":" + std::to_string(first_line + toks[i].line - 1);
       if (declaration && helper != helpers.end()) continue;
+      if (end == toks.size()) {
+        ++errors;
+        std::printf("%s: %s has an incomplete descriptor index\n", where.c_str(), toks[i].text.c_str());
+        continue;
+      }
       const std::string index = Jt(toks, begin, end);
       size_t slot_begin = begin, slot_end = end;
       if (IsWholeCall(toks, begin, end, "NonUniformResourceIndex")) {
@@ -1975,10 +2044,11 @@ int AuditBindlessSources(const std::filesystem::path& root, const std::vector<st
   BindlessAudit audit;
   size_t shader_files = 0;
   for (const auto& name : names) {
-    const bool shader = name.ends_with(".hlsl") || name.ends_with(".hlsli");
+    const bool shader_file = name.ends_with(".hlsl") || name.ends_with(".hlsli");
     const bool variant = name.starts_with("shaderpack/variants/") &&
-        !name.ends_with("_test.cpp") && (name.ends_with(".cpp") || name.ends_with(".h"));
-    if (!shader && !variant) continue;
+        !name.ends_with("_test.cpp") &&
+        (name.ends_with(".cpp") || name.ends_with(".h") || name.ends_with(".hpp") || name.ends_with(".inl"));
+    if (!shader_file && !variant) continue;
     std::ifstream input(root / name, std::ios::binary);
     if (!input) {
       std::printf("bindless index audit could not read %s\n", name.c_str());
@@ -1987,15 +2057,12 @@ int AuditBindlessSources(const std::filesystem::path& root, const std::vector<st
     }
     std::ostringstream contents;
     contents << input.rdbuf();
-    if (shader) {
+    if (shader_file) {
       ++shader_files;
       audit.Inspect(name, contents.str(), 1, show);
     } else {
-      Toks tokens;
-      std::vector<std::string> includes;
-      ShaderSnippets snippets;
-      Lex(contents.str(), &tokens, &includes, false, &snippets);
-      for (const auto& [line, shader] : snippets) audit.Inspect(name, shader, line, show);
+      const auto result = Lex(contents.str(), LexMode::kSourceWithSnippets);
+      for (const auto& [line, snippet] : result.snippets) audit.Inspect(name, snippet, line, show);
     }
   }
   if (shader_files == 0 || audit.wrapped == 0) {
