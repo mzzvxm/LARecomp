@@ -19,7 +19,13 @@ void FrameIds::Detach() {
 
 bool FrameIds::Quiesced() const {
   std::lock_guard lock(mutex_);
-  return !attached_ && in_flight_ == 0;
+  if (attached_) return false;
+  return in_flight_ == 0;
+}
+
+std::size_t FrameIds::HeldCount() const {
+  std::lock_guard lock(mutex_);
+  return frames_.size();
 }
 
 bool FrameIds::NeedsReset() const {
