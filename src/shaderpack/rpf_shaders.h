@@ -6,7 +6,7 @@
 // walk finds 2214 shader containers inside them. The other half is inside
 // default.xex (image_scan.h).
 //
-// Nothing is written to disk. The archive is opened read-only through
+// The archive is opened read-only through
 // mc::modloader::Rpf3Reader (same TOC key as the mod loader), the folder is
 // found by the hash of its name, and every file below it comes back as bytes.
 //
@@ -81,5 +81,9 @@ RpfShadersResult ReadRpfShaders(const std::filesystem::path& game_root, RpfShade
 // The same for an archive that is already open (another archive, or a test).
 RpfShadersResult ReadRpfShadersFromArchive(const mc::modloader::Rpf3Reader& archive, RpfShaders& out,
                                            const RpfProgress& progress = {});
+
+// Writes the reader's relative paths and inflated bytes under a new directory.
+// The parent must exist. Returns an empty string on success or an error message.
+std::string ExportRpfShaders(const RpfShaders& shaders, const std::filesystem::path& directory);
 
 }  // namespace larecomp::shaderpack
