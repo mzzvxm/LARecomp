@@ -4048,7 +4048,7 @@ void Scene::ClearMirrorView(plume::RenderCommandList* list, uint32_t flags, cons
   ++window_.clears_color;
 }
 
-EdramTargets::Target* Scene::MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key_out) {
+EdramTargets::Target* Scene::MirrorCopyColour(const ResolveRecord& record, plume::RenderCommandList* list, bool* other_copy, EdramKey* key_out, bool allow_pause_view) {
   // The first copy of the main colour at the play view's samples (as the volumetric light finds its second point): colour 0, not a clear alone.
   // This copy follows the effects that wrote the main colour at the scene trigger.
   EdramKey key;
@@ -4070,7 +4070,8 @@ EdramTargets::Target* Scene::MirrorCopyColour(const ResolveRecord& record, plume
   key.base_tiles = uint16_t(color_info.color_base | (color_info.color_base_bit_11 << 11));
   key.depth = 0;
   key.format = uint8_t(FoldColorFormat(uint32_t(color_info.color_format)));
-  if (temporal::MainColorSamples(key) == 0 || temporal::ViewOfSamples(key.samples) != temporal::View::kPlay) {
+  if (temporal::MainColorSamples(key) == 0 ||
+      (!allow_pause_view && temporal::ViewOfSamples(key.samples) != temporal::View::kPlay)) {
     return nullptr;  // not a copy of the game view's colour: the readers wait for the one that is
   }
   *other_copy = false;
@@ -4140,7 +4141,8 @@ bool Scene::RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandL
 bool Scene::RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list) {
   bool other_copy = false;
   EdramKey colour_key;
-  EdramTargets::Target* colour = MirrorCopyColour(record, list, &other_copy, &colour_key);
+  // The pause view (photo mode, pause menu) too: the car's effects are held there (vehicle_fx_pass.h).
+  EdramTargets::Target* colour = MirrorCopyColour(record, list, &other_copy, &colour_key, true);
   if (other_copy) {
     return false;  // not the game view's colour: the effects wait for the copy that is
   }
