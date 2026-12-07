@@ -59,6 +59,8 @@ void TestStoreAndRefuse() {
   CHECK(base.SetText(rex::SettingLayer::kRuntime, "50"));
   CHECK(owner.cap.Get() == "50" && base.GetText() == "50" && base.GetLayer() == rex::SettingLayer::kRuntime);
   CHECK(base.GetGeneration() > generation);
+  const auto entry = base.GetEntry();
+  CHECK(entry.text == "50" && entry.layer == rex::SettingLayer::kRuntime);
 
   CHECK(!base.SetText(rex::SettingLayer::kRuntime, "fast"));  // refused by the validator
   CHECK(owner.cap.Get() == "50" && base.GetText() == "50");   // the value stays
