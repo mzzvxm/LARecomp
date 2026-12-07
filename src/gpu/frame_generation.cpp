@@ -58,6 +58,12 @@
 
 namespace mcla::gpu {
 
+#ifndef _WIN32
+namespace backend::vulkan {
+bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout_ns);
+}
+#endif
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -68,8 +74,11 @@ constexpr uint32_t kBitAvailable = 1u << 1;
 constexpr uint32_t kBitFailed = 1u << 2;
 constexpr uint32_t kBitRunning = 1u << 3;
 constexpr uint32_t kBitNoRoom = 1u << 4;
+constexpr uint32_t kBitRecovering = 1u << 5;
 std::atomic<uint32_t> g_bits{0};
 std::atomic<uint32_t> g_refresh_hz{0};
+std::atomic<bool> g_window_hidden{false};
+std::atomic<bool> g_reset_recovery{false};
 std::mutex g_why_mutex;
 std::string& g_why = larecomp::Leak<std::string>();
 
@@ -128,6 +137,7 @@ FrameGenerationAvailability GetFrameGenerationAvailability() {
   a.available = (bits & kBitAvailable) != 0;
   a.failed = (bits & kBitFailed) != 0;
   a.no_room = (bits & kBitNoRoom) != 0;
+  a.recovering = (bits & kBitRecovering) != 0;
   a.running = (bits & kBitRunning) != 0;
   a.refresh_hz = g_refresh_hz.load(std::memory_order_relaxed);
   a.half_display = HalfDisplayCap(a.refresh_hz);
@@ -164,7 +174,24 @@ int32_t FrameGenerationFpsLimit(int32_t player_limit) {
 FrameGeneration::FrameGeneration() = default;
 
 FrameGeneration::~FrameGeneration() {
-  StopPacer();
+  if (!StopPacer() && !pacer_timed_out_.exchange(true))
+    REXLOG_ERROR("[gpu] frame generation: the pacer still owns resources at destruction");
+}
+
+void SetFrameGenerationWindowHidden(bool hidden) { g_window_hidden.store(hidden); }
+bool FrameGenerationWindowHidden() { return g_window_hidden.load(); }
+void ResetFrameGenerationRecovery() { g_reset_recovery.store(true); }
+
+void FrameGeneration::UpdateRecovery(bool selected) {
+  const bool hidden = FrameGenerationWindowHidden(), timed_out = pacer_timed_out_.load();
+  if (g_reset_recovery.exchange(false)) recovery_.Update(false, hidden, active_, timed_out);
+  if (recovery_.Update(selected, hidden, active_, timed_out))
+    REXLOG_WARN("[gpu] frame generation: three timeouts; select Off then FSR 3.1 to try again");
+}
+
+void FrameGeneration::NoteRealPresent(bool ok) {
+  if (!active_ && recovery_.retrying)
+    recovery_.RealPresent(ok && !FrameGenerationWindowHidden(), NowUs());
 }
 
 int64_t FrameGeneration::NowUs() {
@@ -200,15 +227,16 @@ void FrameGeneration::Initialize(Device& device, FrameRing& frames, HostPasses& 
   UpdateDisplayRefresh();
 }
 
-void FrameGeneration::StopPacer() {
+bool FrameGeneration::StopPacer() {
   std::thread thread;
   {
     std::unique_lock lock(mu_);
     if (!thread_.joinable()) {
-      return;
+      return true;
     }
     stop_ = true;
     cv_.notify_all();
+#ifdef _WIN32
     // The thread drains what it was handed, then ends. A present blocked in the driver is the one
     // thing that could keep it: given a few seconds, then left behind (the renderer is never deleted).
     cv_.wait_for(lock, std::chrono::seconds(3), [this] { return !running_; });
@@ -216,18 +244,26 @@ void FrameGeneration::StopPacer() {
       REXLOG_ERROR("[gpu] frame generation: the pacer thread did not stop in 3 s (a present or an "
                    "acquire is stuck in the driver); it is left running");
       thread_.detach();
-      return;
+      return true;
     }
+#else
+    if (!ffx_fg::WaitOrFallBack(ffx_fg::PacerWait::kStop,
+        [&](auto limit) { return cv_.wait_for(lock, limit, [this] { return !running_; }); },
+        [&] { PacerTimedOut("stop"); })) return false;
+#endif
     thread = std::move(thread_);
   }
   thread.join();
   // The presents the thread made are still queued on the present queue: the swap chain may go (or be
   // made again) only after they were handed to the driver.
+#ifdef _WIN32
   DrainPresentQueue();
+#endif
+  return true;
 }
 
 void FrameGeneration::Shutdown() {
-  StopPacer();
+  if (!StopPacer()) return;
   if (backend_) {
     backend_->Shutdown();
     backend_.reset();
@@ -304,7 +340,7 @@ void FrameGeneration::Publish(bool setting) {
   } else {
     const FgBackendStatus st = backend_->Status();
     const bool probed = st.state == FgBackendState::kAvailable || st.state == FgBackendState::kUnavailable;
-    const bool failed = st.failed || failed_;
+    const bool failed = st.failed || failed_ || recovery_.Latched();
     if (probed) bits |= kBitProbed;
     if (st.state == FgBackendState::kAvailable && !failed) bits |= kBitAvailable;
     if (failed) bits |= kBitFailed;
@@ -312,7 +348,12 @@ void FrameGeneration::Publish(bool setting) {
       why = st.reason.empty() ? std::string("frame generation could not be switched on") : st.reason;
     }
   }
-  if (active_) bits |= kBitRunning;
+  if (active_ && !PresentationBlocked()) bits |= kBitRunning;
+  if (recovery_.retrying) {
+    if (!recovery_.Latched()) bits |= kBitRecovering;
+    why = recovery_.Latched() ? "select Off then FSR 3.1 to try again"
+                              : "waiting for five seconds of normal real-frame presentation";
+  }
   if (memory_blocked_) {
     bits |= kBitNoRoom;
     if (why.empty()) {
@@ -333,12 +374,14 @@ FrameGeneration::Change FrameGeneration::Poll() {
   }
   UpdateDisplayRefresh();
   const bool setting = WantedBySetting();
+  UpdateRecovery(setting);
   FgBackendStatus st;
   if (backend_) {
     st = backend_->Status();
   }
   const bool can_run = backend_ && st.state == FgBackendState::kAvailable && !st.failed && !failed_;
-  bool wanted = setting && can_run;
+  bool wanted = setting && can_run &&
+      recovery_.CanGenerate(FrameGenerationWindowHidden(), pacer_timed_out_.load());
   if (!wanted) {
     ClearMemoryBlock();  // a setting that is off, or cannot run, has nothing to wait for
   } else {
@@ -605,6 +648,7 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
       return;
     }
     active_ = true;
+    recovery_.retrying = false;
     {
       std::lock_guard lock(mu_);
       stop_ = false;
@@ -640,7 +684,9 @@ void FrameGeneration::CompleteSwitch(Change change, bool ok) {
     return;
   }
   // Off: the swap chain is back on the render queue (or could not be made at all).
-  StopPacer();
+  if (!StopPacer()) return;
+  UpdateRecovery(WantedBySetting());
+  pacer_timed_out_.store(false);
   active_ = false;
   switching_on_ = false;
   last_source_[0] = last_source_[1] = 0;  // the next switch on is estimated from the window
@@ -689,6 +735,7 @@ bool FrameGeneration::AcquireSlot(uint32_t width, uint32_t height, plume::Render
   const uint32_t index = slot_cursor_;
   {
     std::unique_lock lock(mu_);
+    if (PresentationBlocked()) return false;
     if (!slot_free_[index]) {
       if (stalled_) {
         ++stats_.dropped;
@@ -697,19 +744,23 @@ bool FrameGeneration::AcquireSlot(uint32_t width, uint32_t height, plume::Render
       const auto begin = Clock::now();
       ++stats_.slot_waits;
       const ScopedGpuWait gpu_wait;  // the render thread waits for the pacer, which waits for the GPU
-      cv_.wait_for(lock, kStallTimeout, [&] { return slot_free_[index] || stop_; });
+      cv_.wait_for(lock, kStallTimeout, [&] { return slot_free_[index] || stop_ || PresentationBlocked(); });
       const auto waited = Clock::now() - begin;
       stats_.slot_wait_ms += std::chrono::duration<double, std::milli>(waited).count();
       // The pacer's own doing: left out of the rendered interval it paces from (Process).
       pending_slot_wait_us_ +=
           std::chrono::duration_cast<std::chrono::microseconds>(waited).count();
-      if (!slot_free_[index]) {
+      if (!slot_free_[index] || PresentationBlocked()) {
         stalled_ = true;
         ++stats_.dropped;
+#ifdef _WIN32
         REXLOG_WARN("[gpu] frame generation: the pacer took no pair for {} ms; it is called stalled "
                     "and frames are dropped until it takes one (a present or an acquire is stuck "
                     "in the driver, or the window is hidden)",
                     kStallTimeout.count());
+#else
+        PacerTimedOut("free present slot");
+#endif
         return false;
       }
     }
@@ -1020,22 +1071,33 @@ std::string FrameGeneration::TakeSummary() {
 // the pacer
 // ---------------------------------------------------------------------------
 
-void FrameGeneration::PausePacer() {
+bool FrameGeneration::PausePacer() {
   {
     std::unique_lock lock(mu_);
     if (!running_) {
-      return;
+      return true;
     }
     pause_ = true;
     cv_.notify_all();
+#ifdef _WIN32
     const bool parked =
         cv_.wait_for(lock, std::chrono::seconds(5), [this] { return !running_ || (idle_ && queue_.empty()); });
     if (!parked) {
       REXLOG_WARN("[gpu] frame generation: the pacer did not stop presenting in 5 s; the swap chain "
                   "is changed under it");
     }
+#else
+    const auto parked = [this] { return !running_ || (idle_ && queue_.empty()); };
+    // Once timed out, poll on later frames while the pacer retains the swap chain.
+    if (!parked() && (FrameGenerationWindowHidden() || pacer_timed_out_.load() || !ffx_fg::WaitOrFallBack(ffx_fg::PacerWait::kPause,
+        [&](auto limit) { return cv_.wait_for(lock, limit, parked); },
+        [&] { PacerTimedOut("pause"); }))) return false;
+#endif
   }
+#ifdef _WIN32
   DrainPresentQueue();
+#endif
+  return true;
 }
 
 void FrameGeneration::ResumePacer() {
@@ -1054,8 +1116,30 @@ void FrameGeneration::DrainPresentQueue() {
   idle_list_->end();
   const plume::RenderCommandList* lists[] = {idle_list_.get()};
   present_queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, idle_fence_.get());
+#ifdef _WIN32
   present_queue_->waitForCommandFence(idle_fence_.get());
+#else
+  WaitFence(idle_fence_.get(), ffx_fg::PacerWait::kDrainFence);
+#endif
 }
+
+#ifndef _WIN32
+void FrameGeneration::PacerTimedOut(const char* wait) {
+  if (ffx_fg::MarkPacerTimeout(FrameGenerationWindowHidden(), pacer_timed_out_)) {
+    REXLOG_WARN("[gpu] frame generation: {} timed out; switching to real frames when the queue drains", wait);
+    cv_.notify_all();
+  }
+}
+
+bool FrameGeneration::WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind) {
+  const bool ready = ffx_fg::WaitOrFallBack(kind, [&](auto limit) {
+    return backend::vulkan::WaitFrameGenerationFence(fence,
+        std::chrono::duration_cast<std::chrono::nanoseconds>(limit).count());
+  }, [&] { PacerTimedOut("GPU fence"); });
+  pending_pacer_fence_ = ready ? nullptr : fence;
+  return ready;
+}
+#endif
 
 void FrameGeneration::WaitUntil(int64_t target_us) {
 #if defined(_WIN32)
@@ -1101,8 +1185,7 @@ void FrameGeneration::WaitUntil(int64_t target_us) {
 
 void FrameGeneration::PacerMain() {
   // Well ahead of the game's threads: the pacer's wake-ups set the spacing of the frames. On
-  // Linux this is a raise, which needs RLIMIT_NICE or CAP_SYS_NICE and is skipped without
-  // (os/thread_priority.h); frame generation is not offered there yet.
+  // Linux only raises the priority with RLIMIT_NICE or CAP_SYS_NICE (os/thread_priority.h).
   larecomp::os::SetCurrentThreadIntent(larecomp::os::ThreadIntent::kHigh);
   // thread_qos 2: HighQoS too (os/thread_qos.h; nothing when the setting is lower).
   if (const std::string qos_line = larecomp::os::TagCurrentThreadHighQos("frame generation pacer"); !qos_line.empty()) {
@@ -1113,12 +1196,37 @@ void FrameGeneration::PacerMain() {
                                   TIMER_ALL_ACCESS);
 #endif
   int64_t idle_since_us = NowUs();
+#ifndef _WIN32
+  bool drain_submitted = false;
+#endif
   for (;;) {
     Item item;
     {
       std::unique_lock lock(mu_);
       for (;;) {
+#ifndef _WIN32
+        // The driver call and its resources stay with this thread across a timeout.
+        if (pending_pacer_fence_) {
+          lock.unlock();
+          if (!WaitFence(pending_pacer_fence_, ffx_fg::PacerWait::kDrainFence)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+          lock.lock();
+          continue;
+        }
+        if ((stop_ || pause_) && queue_.empty() && !drain_submitted) {
+          lock.unlock();
+          DrainPresentQueue();
+          drain_submitted = true;
+          lock.lock();
+          continue;
+        }
+#endif
         if (!queue_.empty()) {
+#ifndef _WIN32
+          idle_ = false;
+          drain_submitted = false;
+#endif
           item = queue_.front();
           queue_.pop_front();
           busy_ = true;
@@ -1139,11 +1247,11 @@ void FrameGeneration::PacerMain() {
         if (pause_) {
           idle_ = true;
           cv_.notify_all();
-          cv_.wait(lock, [this] { return !pause_ || stop_ || !queue_.empty(); });
+          WaitForWork(lock, [this] { return !pause_ || stop_ || !queue_.empty(); });
           idle_ = false;
           continue;
         }
-        cv_.wait(lock, [this] { return stop_ || pause_ || !queue_.empty(); });
+        WaitForWork(lock, [this] { return stop_ || pause_ || !queue_.empty(); });
       }
       pacer_stats_.wait_frame_ms += double(NowUs() - idle_since_us) / 1000.0;
     }
@@ -1151,7 +1259,11 @@ void FrameGeneration::PacerMain() {
     {
       std::lock_guard lock(mu_);
       busy_ = false;
+#ifdef _WIN32
       slot_free_[item.slot] = true;
+#else
+      slot_free_[item.slot] = pending_pacer_fence_ == nullptr;
+#endif
       stalled_ = false;
       cv_.notify_all();
     }
@@ -1163,7 +1275,16 @@ void FrameGeneration::Process(const Item& item) {
   Slot& slot = slots_[item.slot];
   // The frame's work (and so both present images) is complete when its fence is.
   const int64_t fence_begin_us = NowUs();
+#ifdef _WIN32
   present_queue_->waitForCommandFence(slot.frame_done.get());
+#else
+  if (!WaitFence(slot.frame_done.get(), ffx_fg::PacerWait::kFrameFence) ||
+      pacer_timed_out_.load() || FrameGenerationWindowHidden()) return;
+  {
+    std::lock_guard lock(mu_);
+    if (stop_ || pause_) return;
+  }
+#endif
   const double fence_ms = double(NowUs() - fence_begin_us) / 1000.0;
 
   // The rendered interval as the pacer sees it: the time between the hand-overs of the last ten guest
@@ -1227,24 +1348,28 @@ void FrameGeneration::Process(const Item& item) {
     }
   }
 
-  bool ok = true;
   const int64_t now = NowUs();
   const bool recent = last_present_us_ != 0 && now - last_present_us_ < 500'000;
-  int64_t shown_at = 0;
-  if (item.has_generated) {
-    // The generated image goes as soon as it is ready but not before the last present plus the
-    // delay; the real one that after it.
-    shown_at = PresentImage(slot.generated, 0, recent ? last_present_us_ + delay_us : now, 0, &ok);
+#ifdef _WIN32
+  constexpr bool count_attempts = true;
+#else
+  constexpr bool count_attempts = false;
+#endif
+  const auto timing = ffx_fg::PresentPair<count_attempts>(item.has_generated, delay_us, now, [&](bool* ok) {
+    return PresentImage(slot.generated, 0, recent ? last_present_us_ + delay_us : now, 0, ok);
+  });
+  {
     std::lock_guard lock(mu_);
-    ++pacer_stats_.generated_presents;
+    pacer_stats_.generated_presents += timing.count_generated;
   }
-  const int64_t real_due = (item.has_generated && shown_at != 0) ? shown_at + delay_us : now;
-  PresentImage(slot.real, 1, real_due, item.latency_frame, &ok);
+  bool real_presented;
+  PresentImage(slot.real, 1, timing.real_due, item.latency_frame, &real_presented);
 }
 
 int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int64_t due_us,
                                       uint64_t latency_frame, bool* ok) {
   *ok = false;
+  if (pacer_timed_out_.load() || FrameGenerationWindowHidden()) return 0;
   const auto fail = [&]() {
     std::lock_guard lock(mu_);
     ++pacer_stats_.failed;
@@ -1261,7 +1386,24 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   Lane& lane = lanes_[lane_index];
   uint32_t back = 0;
   const int64_t acquire_begin_us = NowUs();
-  if (swap_chain_->Acquire(lane.acquire.get(), &back) != AcquireResult::kAcquired) {
+#ifdef _WIN32
+  const auto acquired = swap_chain_->Acquire(lane.acquire.get(), &back);
+#else
+  // A suspended compositor may have no image. Resize and shutdown must be able to park the pacer.
+  const auto acquire_start = Clock::now();
+  AcquireResult acquired;
+  while ((acquired = swap_chain_->Acquire(lane.acquire.get(), &back, PresentPath::kVulkanTryAcquire)) ==
+         AcquireResult::kUnavailable) {
+    if (ffx_fg::WaitExpired(ffx_fg::PacerWait::kAcquire, acquire_start, Clock::now())) {
+      PacerTimedOut("image acquisition");
+      return fail();
+    }
+    std::unique_lock lock(mu_);
+    if (cv_.wait_for(lock, std::chrono::milliseconds(1),
+        [this] { return stop_ || pause_ || FrameGenerationWindowHidden(); })) return 0;
+  }
+#endif
+  if (acquired != AcquireResult::kAcquired) {
     return fail();  // out of date: the render thread rebuilds the chain
   }
   const int64_t record_begin_us = NowUs();
@@ -1291,7 +1433,11 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   const plume::RenderCommandList* lists[] = {list};
   present_queue_->executeCommandLists(lists, 1, waits, 1, signals, 1, lane.fence.get());
   const int64_t fence_begin_us = NowUs();
+#ifdef _WIN32
   present_queue_->waitForCommandFence(lane.fence.get());
+#else
+  if (!WaitFence(lane.fence.get(), ffx_fg::PacerWait::kCopyFence)) return fail();
+#endif
   const int64_t wait_begin_us = NowUs();
 
   WaitUntil(due_us);

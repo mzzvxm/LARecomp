@@ -6,6 +6,7 @@
 // is current at a time (a change of size retires it and makes another), and the per-frame calls.
 
 #include "frame_generation_ffx.h"
+#include "frame_generation_ffx_rules.h"
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +23,10 @@
 
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
+#ifndef _WIN32
+#include <rex/platform/dynlib.h>
+#include <rex/platform/file.h>
+#endif
 
 #include <ffx_api.h>
 #include <ffx_api_types.h>
@@ -43,10 +48,14 @@ constexpr uint32_t kMaxMessageLines = 24;
 constexpr uint32_t kTrialWidth = 1280;
 constexpr uint32_t kTrialHeight = 720;
 
-using ffx_common::FileExists;
 using ffx_common::MakeResource;
 using ffx_common::ReturnName;
 using ffx_common::Utf8;
+#ifdef _WIN32
+using ffx_common::FileExists;
+#else
+constexpr uint64_t kAnalyticalFgProvider = 0xF600000000C01006;
+#endif
 
 // The runtime's messages, from whatever thread it is on.
 void FfxMessage(uint32_t type, const wchar_t* message) {
@@ -131,13 +140,18 @@ class FfxFrameGeneration final : public FrameGenerationBackend {
   FrameRing* frames_ = nullptr;
   Backend api_ = Backend::kD3D12;
   backend::NativeDevice native_;
-  std::wstring loader_path_;
-  std::wstring effect_path_;
   bool probe_started_ = false;
 
   // The runtime (worker thread only, once loaded; the render thread reads the functions after Ready).
+#ifdef _WIN32
+  std::wstring loader_path_;
+  std::wstring effect_path_;
   HMODULE loader_ = nullptr;
   HMODULE effect_ = nullptr;
+#else
+  std::filesystem::path loader_path_;
+  rex::platform::DynamicLibrary loader_;
+#endif
   PfnFfxCreateContext create_ = nullptr;
   PfnFfxDestroyContext destroy_ = nullptr;
   PfnFfxConfigure configure_ = nullptr;
@@ -191,6 +205,7 @@ void FfxFrameGeneration::Probe(Device& device, FrameRing& frames) {
     SetStatus(FgBackendState::kUnavailable, support.reason);
     return;
   }
+#ifdef _WIN32
   const std::wstring dir = ffx_common::ExeDirectory();
   const wchar_t* suffix = api_ == Backend::kD3D12 ? L"dx12" : L"vk";
   loader_path_ = dir + L"amd_fidelityfx_loader_" + suffix + L".dll";
@@ -205,14 +220,28 @@ void FfxFrameGeneration::Probe(Device& device, FrameRing& frames) {
     SetStatus(FgBackendState::kUnavailable, reason);
     return;
   }
+#else
+  loader_path_ = std::filesystem::path(rex::platform::GetExecutablePath()).parent_path() / "liblarecomp_ffx_vk.so";
+  std::error_code error;
+  if (!loader_path_.is_absolute() || !std::filesystem::is_regular_file(loader_path_, error)) {
+    REXLOG_WARN("{} frame generation is off: liblarecomp_ffx_vk.so is missing beside the game", kPrefix);
+    SetStatus(FgBackendState::kUnavailable, "the FidelityFX module is missing beside the game");
+    return;
+  }
+#endif
+#ifdef _WIN32
   REXLOG_INFO("{} device can run FidelityFX ({}); loading the runtime on a worker thread", kPrefix,
               support.detail);
   SetStatus(FgBackendState::kProbing, {});
   worker_ = std::thread([this] { WorkerMain(); });
   device_->VendorWorkerStarted();
+#else
+  SetStatus(FgBackendState::kAvailable, {});
+#endif
 }
 
 bool FfxFrameGeneration::LoadRuntime(std::string* why) {
+#ifdef _WIN32
   DWORD error = 0;
   loader_ = ffx_common::LoadByFullPath(loader_path_, &error);
   if (!loader_) {
@@ -227,11 +256,19 @@ bool FfxFrameGeneration::LoadRuntime(std::string* why) {
                        error);
     return false;
   }
-  create_ = reinterpret_cast<PfnFfxCreateContext>(GetProcAddress(loader_, "ffxCreateContext"));
-  destroy_ = reinterpret_cast<PfnFfxDestroyContext>(GetProcAddress(loader_, "ffxDestroyContext"));
-  configure_ = reinterpret_cast<PfnFfxConfigure>(GetProcAddress(loader_, "ffxConfigure"));
-  query_ = reinterpret_cast<PfnFfxQuery>(GetProcAddress(loader_, "ffxQuery"));
-  dispatch_ = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(loader_, "ffxDispatch"));
+  auto symbol = [this](const char* name) { return GetProcAddress(loader_, name); };
+#else
+  if (!loader_.Load(loader_path_, rex::platform::SymbolResolution::kImmediate)) {
+    *why = loader_.GetLastError();
+    return false;
+  }
+  auto symbol = [this](const char* name) { return loader_.GetRawSymbol(name); };
+#endif
+  create_ = reinterpret_cast<PfnFfxCreateContext>(symbol("ffxCreateContext"));
+  destroy_ = reinterpret_cast<PfnFfxDestroyContext>(symbol("ffxDestroyContext"));
+  configure_ = reinterpret_cast<PfnFfxConfigure>(symbol("ffxConfigure"));
+  query_ = reinterpret_cast<PfnFfxQuery>(symbol("ffxQuery"));
+  dispatch_ = reinterpret_cast<PfnFfxDispatch>(symbol("ffxDispatch"));
   if (!create_ || !destroy_ || !configure_ || !query_ || !dispatch_) {
     *why = "the FidelityFX loader lacks the ffx functions";
     return false;
@@ -280,6 +317,9 @@ bool FfxFrameGeneration::QueryVersions(std::string* why) {
   }
   for (const ffx_common::Version& v : versions) {
     listing += std::format("{}{} (id {:#x})", listing.empty() ? "" : ", ", v.name, v.id);
+#ifndef _WIN32
+    if (v.id != kAnalyticalFgProvider) continue;
+#endif
     if (v.parsed && v.major == 3 && v.minor == 1 && (!best || ffx_common::NewerThan(v, *best))) {
       best = &v;
     }
@@ -356,10 +396,8 @@ std::shared_ptr<Context> FfxFrameGeneration::CreateContext(const FgContextReques
   context->version.version = FFX_FRAMEGENERATION_VERSION;
   context->override_version.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
   context->override_version.versionId = id31_;
-  context->create.header.pNext = &context->version.header;
-  context->version.header.pNext = context->backend.header;
-  context->backend.header->pNext = &context->override_version.header;
-  context->override_version.header.pNext = nullptr;
+  ffx_fg::LinkDescriptors(context->create.header, context->version.header, *context->backend.header,
+                           context->override_version.header);
 
   const auto begin = std::chrono::steady_clock::now();
   const ffxReturnCode_t rc = create_(&context->handle, &context->create.header, nullptr);
@@ -550,6 +588,13 @@ void FfxFrameGeneration::Request(const FgContextRequest& request) {
     want_ = true;
     want_request_ = request;
   }
+#ifndef _WIN32
+  // The upscaler and frame generation share the ELF. Leave it closed until either feature is wanted.
+  if (!worker_.joinable()) {
+    worker_ = std::thread([this] { WorkerMain(); });
+    device_->VendorWorkerStarted();
+  }
+#endif
   cv_.notify_all();
   RetireOutside(retire);
 }
@@ -728,9 +773,13 @@ void FfxFrameGeneration::Shutdown() {
     std::lock_guard lock(mu_);
     ctx_.reset();
   }
+#ifdef _WIN32
   // The modules stay loaded to the end of the process: the loader may hold the effect.
   effect_ = nullptr;
   loader_ = nullptr;
+#else
+  loader_.Close();
+#endif
   frames_ = nullptr;
   probe_started_ = false;
 }

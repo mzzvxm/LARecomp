@@ -2,19 +2,13 @@
 // ===========================================================================
 // MCLA GPU renderer -- the shared screen products: the camera history, the one place the frames' cameras are kept (pure, no GPU)
 // ===========================================================================
-// The shared camera record holds the camera and history. The game's motion blur draw (the anchor) supplies the current camera after the mid-scene depth copy where every
-// screen pass runs, so a pass at the trigger of frame N works with the camera of frame N-1 (its lens, its view-projection) and learns frame N's own at the anchor. What a consumer asks of the
-// history is answered by the shared camera record.
-// The history tests use the anchor's lens. AO keeps its own cut logic.
+// The shared camera record keeps the game's motion blur cameras (anchors).
+// AO reads its trigger camera from the main draws before the anchor and keeps its own cut logic.
 //
-//   Previous(frame, pause)   the camera of the frame before `frame` when it was of the same kind of view (the play view's, or the pause menu's / garage's / map's 4x view, whose lenses differ by
-//                            25 to 54 degrees: never mixed): the lens the passes at the trigger of `frame` linearise the depth with. Null: none (the frame before had no usable anchor, was of the
-//                            other kind or is not the frame before: a cut, a skipped frame, a pause).
-//   Before(frame, pause)     the camera of the frame before THAT one, when it too was the frame before it and of the same kind: with Previous, the pair a reprojection needs (the products'
-//                            camera: view_projection and prev_view_projection).
+//   Previous(frame, pause)   the anchor from the immediately preceding frame of the same view kind.
+//   Before(frame, pause)     the earlier anchor in a consecutive pair of that view kind.
 //   Current(frame)           the camera of `frame`'s own anchor, after the anchor. Null before it or when the anchor gave none.
-//   LensAgrees(frame)        whether `frame`'s own lens equals the one the trigger worked with (Previous) within kLensTolerance on the vertical field of view, the aspect, the near and the far
-//                            plane: an image made at the trigger with that lens belongs to this camera only when they agree (a pause view's zoom, a sweep: it does not).
+//   LensAgrees(frame)        whether the current and preceding anchors agree on FOV, aspect, near and far planes.
 //
 // A frame gives a camera to OnAnchor or none: a frame with draws of both kinds of view or of neither, a size c62 does not say, constants that are not a camera (temporal::Reject) pass null and
 // the history starts again. The frame numbers are the caller's own count of guest presents; every consumer counts the same ones.
@@ -77,7 +71,7 @@ class CameraHistory {
       return;
     }
     const bool follows = last_.valid && last_.frame + 1 == frame && last_.pause == pause;
-    // The trigger of this frame worked with the lens of last_ (Previous), so that is the lens this frame's own is held against.
+    // Compare the lenses of consecutive anchors in the same view.
     lens_known_ = follows;
     lens_agrees_ = follows && LensesAgree(*camera, last_.camera);
     lens_frame_ = frame;

@@ -189,7 +189,7 @@ std::vector<std::string> SplitWords(std::string_view line, bool* unterminated) {
 }
 
 constexpr const char* kVerbList =
-    "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
+    "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, input, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog";
 
 // The slowest and fastest step a capture can take: the engine timer clamps the scaled step to 0.0001 .. 0.1 s.
 constexpr double kMinCaptureFps = 10.0;
@@ -346,6 +346,7 @@ class Parser {
         if (verb == "set") return SetCvar(line, t, a);
         if (verb == "label") return Label(line, t, a);
         if (verb == "mark") return Mark(line, t, a);
+        if (verb == "input") return Input(line, t, a);
         if (verb == "capture") return Capture(line, t, a);
         if (verb == "preset" || verb == "preset_label") return PresetKey(line, t, a, verb == "preset_label");
         if (verb == "split") return Split(line, t, a);
@@ -651,6 +652,25 @@ class Parser {
         e.line = line;
         e.track = Track::kMark;
         e.name = a[0];
+        Add(std::move(e));
+    }
+
+    void Input(int line, double t, const Args& a) {
+        constexpr const char* syntax = "input pause <updates> needs a time after zero and 1 to 600 whole updates";
+        if (t <= 0.0 || a.size() != 2 || Lower(a[0]) != "pause" || a[1].size() > 3) {
+            return Error(line, syntax);
+        }
+        int updates = 0;
+        const auto end = a[1].data() + a[1].size();
+        const auto parsed = std::from_chars(a[1].data(), end, updates);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || updates < 1 || updates > 600) {
+            return Error(line, syntax);
+        }
+        Event e;
+        e.line = line;
+        e.t = t;
+        e.track = Track::kInput;
+        e.state = updates;
         Add(std::move(e));
     }
 
@@ -1103,6 +1123,7 @@ const char* TrackName(Track track) {
         case Track::kCvar: return "set";
         case Track::kLabel: return "label";
         case Track::kMark: return "mark";
+        case Track::kInput: return "input";
         case Track::kSplit: return "split";
         case Track::kPreset: return "preset";
         case Track::kPresetLabel: return "preset_label";
@@ -1132,6 +1153,7 @@ bool IsWorldTrack(Track track) {
         case Track::kCvar:
         case Track::kLabel:
         case Track::kMark:
+        case Track::kInput:
         case Track::kSplit:
         case Track::kCamera:
         case Track::kCut:
@@ -1256,7 +1278,7 @@ std::string Summarize(const Scene& scene) {
     constexpr Track kOrder[] = {Track::kHour,   Track::kWeather, Track::kTraffic, Track::kPeds,   Track::kParked,
                                 Track::kPolice, Track::kRacers, Track::kTimeScale, Track::kCvar, Track::kLabel, Track::kMark,
                                 Track::kSplit,  Track::kCapture, Track::kCamera,  Track::kCut,     Track::kHud,     Track::kCar,
-                                Track::kStart, Track::kPreset, Track::kPresetLabel, Track::kScenery};
+                                Track::kStart, Track::kPreset, Track::kPresetLabel, Track::kScenery, Track::kInput};
     std::string out = std::to_string(scene.events.size()) + (scene.events.size() == 1 ? " event" : " events");
     std::string parts;
     for (const Track track : kOrder) {
@@ -1270,6 +1292,12 @@ std::string Summarize(const Scene& scene) {
     out += scene.end >= 0.0 ? "; ends at " + Num(scene.end) + " s" : "; no end";
     if (scene.statelog) out += "; state log on" + (scene.statelog_dir.empty() ? std::string() : " (dir " + scene.statelog_dir + ")");
     return out;
+}
+
+bool HasAuthoredPause(const Scene& scene, double from, double to) {
+    return std::any_of(scene.events.begin(), scene.events.end(), [=](const Event& key) {
+        return key.track == Track::kInput && key.t >= from && (to < 0.0 || key.t < to);
+    });
 }
 
 WorldState EvaluateWorld(const Scene& scene, double t) {

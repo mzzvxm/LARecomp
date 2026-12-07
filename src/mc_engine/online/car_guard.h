@@ -8,9 +8,10 @@
 
 namespace larecomp::car_guard {
 
-// After the save is read into the garage (sub_822D2258): fixes every car the
-// profile holds and keeps what was changed, so the player is told once they
-// drive that car.
+// After the save is read into the garage (sub_822D2258): with online on, fixes
+// every car the profile holds and keeps what was changed, so the player is told
+// once they drive that car. With online off the garage is left alone until
+// online is switched on (Tick).
 void AfterSaveLoad(uint8_t* base);
 
 // Per-frame, game thread: shows a queued warning once the world is up (another
