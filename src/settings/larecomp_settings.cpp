@@ -492,9 +492,7 @@ mcla::gpu::gfx_preset::FileFacts ApplyPlayerConfig(rex::ISettingsRegistry& regis
     put_title("larecomp.mcla_gpu_preset", std::string(gp::Id(gp::Preset::kCustom)));
   }
   if (refused > 0) {
-    REXLOG_WARN("larecomp.toml: {} value(s) refused; every other line was applied. The SDK will report the file as not "
-                "used and keep {}.unreadable.bak: that is the same refusal, not a second problem",
-                refused, file.filename().string());
+    REXLOG_WARN("larecomp.toml: {} value(s) refused; valid settings are still applied", refused);
   }
   return preset_facts;
 }

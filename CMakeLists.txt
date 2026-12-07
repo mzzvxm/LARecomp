@@ -34,7 +34,7 @@ endif()
 if(REXSDK_DIR)
     add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 else()
-    find_package(rexglue 0.12.0 REQUIRED CONFIG)
+    find_package(rexglue 0.13.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
 rexglue_project(larecomp OUTPUT_DIR generated)
@@ -825,6 +825,11 @@ add_executable(larecomp_runtime_defaults_test EXCLUDE_FROM_ALL
 target_include_directories(larecomp_runtime_defaults_test PRIVATE src)
 target_link_libraries(larecomp_runtime_defaults_test PRIVATE rex::base)
 rexglue_link_host_allocator(larecomp_runtime_defaults_test)
+
+add_executable(larecomp_sdk_config_test EXCLUDE_FROM_ALL src/settings/sdk_config_test.cpp)
+target_include_directories(larecomp_sdk_config_test PRIVATE src)
+target_link_libraries(larecomp_sdk_config_test PRIVATE rex::base)
+rexglue_link_host_allocator(larecomp_sdk_config_test)
 
 # LARecomp's log categories (larecomp_app, larecomp_crash, mc) are added to the process logger before their first line (spdlog_console.h: AddLarecompLogCategories; the
 # 2026-11-22 runs ended with "log category larecomp_crash is not registered": the old call in OnConfigure never ran, the SDK's interface factory is not published yet there).
