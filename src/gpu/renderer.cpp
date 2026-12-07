@@ -1712,6 +1712,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   const DeferredPresent d = deferred_;
   deferred_ = {};
   if (device_.IsLost()) {
+    latency::DiscardXell(d.xell_frame);
     return 0;
   }
   int64_t deadline_wait = 0;
