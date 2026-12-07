@@ -57,6 +57,7 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | `car <id> path <route> [speed 12\|x1.5] [mode kinematic\|brain]`, `stop`, `delete`, `car player profile N`, `car player at <place>` | a route (kinematic = put on the route every update: exact; brain = the game's AI drives: not exact); the id is what `car:<id>` names |
 | `cam <T> <keys>`, `cut <T>` | the camera (next section); `cut` = no interpolation across T, the renderer's histories restart |
 | `capture fps <n> [name x] [sink none\|ffmpeg\|png\|raw] [statelog on]`, `capture off` | a take |
+| `at <T> input pause <updates>` | During a pinned take, press Start to open the pause menu and B to close it after the requested number of updates. Scene time holds while the take keeps recording. |
 | `statelog on` | the per-update state log (take_diff.py) |
 | `end <T>` | the end; without it the scene never finishes |
 

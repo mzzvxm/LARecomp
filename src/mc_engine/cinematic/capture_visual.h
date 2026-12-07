@@ -219,6 +219,16 @@ struct Frame {
     std::array<Absence, kCount> absent{};
 };
 
+constexpr void RecordUnavailable(Frame& frame, uint32_t requested) {
+    for (size_t i = kFinal + 1; i < kCount; ++i) {
+        const auto bit = Bit(static_cast<Buffer>(i));
+        if ((requested & bit) && !(frame.empty & bit) && !frame.planes[i].crop.width &&
+            frame.absent[i] == Absence::kNone) {
+            frame.absent[i] = Absence::kUnavailable;
+        }
+    }
+}
+
 // An overlay-only snapshot is provisional until a sample with positive
 // reflection weight survives the frame's depth test.
 constexpr void VerifyMirrorOverlay(Frame& frame, const uint64_t* covered_samples) {

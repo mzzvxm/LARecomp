@@ -68,6 +68,63 @@ TakeSceneClock PlanTakeSceneClock(double request_time, double fps, double reques
 // Limit an ordinary scene update so it visits the authored capture key before the take's first update.
 double StepToTakeKey(double scene_t, double dt, double key, bool ready_opened);
 
+// The capture clock always advances. Scene time excludes the updates spent on the requested menu cycle.
+class TakePause {
+public:
+    enum class Step { kAdvance, kHold, kSendB, kInterrupted, kTimeout };
+
+    bool Active() const { return phase_ != Phase::kIdle; }
+
+    bool Begin(uint64_t frame, unsigned hold, unsigned timeout, bool accepted) {
+        if (Active() || !accepted) return false;
+        phase_ = Phase::kOpening;
+        hold_ = hold;
+        timeout_ = timeout;
+        started_ = frame;
+        deadline_ = frame + timeout;
+        return true;
+    }
+
+    Step Update(uint64_t frame, bool paused, bool movie, bool interrupted, bool pad_idle) {
+        if (interrupted || (!Active() && paused)) return Step::kInterrupted;
+        if (!Active() || frame == started_) return Step::kAdvance;
+        if (frame >= deadline_) return Step::kTimeout;
+        if (phase_ == Phase::kOpening && paused && movie) {
+            phase_ = Phase::kHolding;
+            resume_at_ = frame + hold_;
+            deadline_ = resume_at_ + timeout_;
+        }
+        if (phase_ == Phase::kHolding && (!paused || !movie)) return Step::kInterrupted;
+        if (held_.empty() || held_.back().last + 1 < frame) held_.push_back({frame, frame});
+        else held_.back().last = frame;
+        // Keep the first clear frame at the held time. The next gate can then honor an exclusive end.
+        if (phase_ == Phase::kClosing && !paused && !movie) phase_ = Phase::kIdle;
+        if (phase_ == Phase::kHolding && frame >= resume_at_ && pad_idle) {
+            phase_ = Phase::kClosing;
+            deadline_ = frame + timeout_;
+            return Step::kSendB;
+        }
+        return Step::kHold;
+    }
+
+    uint64_t SceneFrame(uint64_t frame) const {
+        uint64_t held = 0;
+        for (const auto& span : held_) {
+            if (span.first > frame) break;
+            held += std::min(span.last, frame) - span.first + 1;
+        }
+        return frame - held;
+    }
+
+private:
+    enum class Phase { kIdle, kOpening, kHolding, kClosing };
+    struct Span { uint64_t first, last; };
+    Phase phase_ = Phase::kIdle;
+    unsigned hold_ = 0, timeout_ = 0;
+    uint64_t started_ = 0, deadline_ = 0, resume_at_ = 0;
+    std::vector<Span> held_;
+};
+
 // ---------------------------------------------------------------------------------------------------------------- the tag
 
 // A frame's tag, handed from the swap thread to the present record: the update the frame shows in the low 62 bits, and
