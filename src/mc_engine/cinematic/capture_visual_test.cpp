@@ -578,6 +578,23 @@ void Writers(const fs::path& take) {
     bad_mirror.planes[vis::kMirror].frame_width = 16;
     bad_mirror.planes[vis::kMirror].frame_height = 0;
     Check(!writer.Write(bad_mirror, bytes, why), "mirror frame height must be known");
+
+    vis::Frame pause{};
+    pause.planes[vis::kAo].crop.width = 1;
+    pause.absent[vis::kShadowRtSun] = vis::Absence::kNotUsed;
+    pause.empty = vis::Bit(vis::kVol);
+    const auto mask = vis::Bit(vis::kFinal) | vis::Bit(vis::kGi) | vis::Bit(vis::kAo) |
+                      vis::Bit(vis::kShadowRtSun) | vis::Bit(vis::kVol);
+    vis::RecordUnavailable(pause, vis::FrameMask(true, 1, 0, 2, mask));
+    Check(pause.absent[vis::kGi] == vis::Absence::kNone, "a skipped sampling update gains no absence");
+    vis::RecordUnavailable(pause, vis::FrameMask(true, 2, 0, 2, mask));
+    Check(pause.absent[vis::kGi] == vis::Absence::kUnavailable &&
+          pause.absent[vis::kFinal] == vis::Absence::kNone &&
+          pause.absent[vis::kAo] == vis::Absence::kNone &&
+          pause.absent[vis::kRefl] == vis::Absence::kNone &&
+          pause.absent[vis::kVol] == vis::Absence::kNone &&
+          pause.absent[vis::kShadowRtSun] == vis::Absence::kNotUsed,
+          "only missing requested auxiliary samples gain an unavailable record");
 }
 }  // namespace
 
