@@ -16,7 +16,7 @@ constexpr struct {
     std::string_view name;
     uint16_t bit;
 } kButtons[] = {
-    {"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000},
+    {"a", 0x1000}, {"b", larecomp::input::kXInputB}, {"x", 0x4000}, {"y", 0x8000},
     {"dpad_up", 0x0001}, {"dpad_down", 0x0002}, {"dpad_left", 0x0004}, {"dpad_right", 0x0008},
     {"start", larecomp::input::kXInputStart}, {"back", 0x0020},
     {"left_thumb", 0x0040}, {"right_thumb", 0x0080},

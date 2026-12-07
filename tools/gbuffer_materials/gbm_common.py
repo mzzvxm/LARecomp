@@ -1,4 +1,4 @@
-"""Shared pieces of the G-buffer material tools (package GB-F2 of perf/LIGHT-UNIFY.md 11.2).
+"""Shared pieces of the G-buffer material tools.
 
 The renderer side is src/gpu/gbuffer_materials.h (the text format of the table, what a row does to a material word, the census lines) and src/gpu/gbuffer_material.h (the class
 defaults). This module is their Python twin: the census line reader, the shader names file, the table text parser and writer, and the row's arithmetic. The tests

@@ -357,6 +357,7 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   result.recorded = true;
   result.slot = image_.slot;
   result.raw_slot = image_.slot;
+  result.image = &image_;
   if (RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "car rt ao denoise");
     const uint32_t key = (terms.occlusion ? 1u : 0u) | (sun ? 2u : 0u) | (in.cabin_sun ? 4u : 0u) | (rays << 3);
@@ -364,6 +365,7 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
     denoise.bounds = {rect.x0, rect.y0, rect.x1, rect.y1};
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, denoise, in.frame, in.tan_x, in.tan_y, in.fade_end, key)) {
       result.slot = filtered->slot;
+      result.image = filtered;
     }
   }
   result.occlusion = terms.occlusion;

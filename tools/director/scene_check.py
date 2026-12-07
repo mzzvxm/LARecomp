@@ -23,7 +23,7 @@ SIDES = ("left", "right", "center", "top", "bottom")
 WORLD_KEYS = ("hour", "weather", "scenery", "traffic", "peds", "parked", "police", "racers", "timescale")
 TOGGLES = ("traffic", "peds", "parked", "police", "racers")
 OPAQUE = ("cam", "cut", "hud", "car", "start")
-VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
+VERB_LIST = "hour, weather, scenery, traffic, peds, parked, police, racers, timescale, set, label, mark, input, split, preset, preset_label, capture, cam, cut, hud, car, start, world, end, statelog"
 MIN_CAPTURE_FPS = 10.0
 CAPTURE_SINKS = ("none", "ffmpeg", "png", "raw")  # capture_core.h SinkKind (M2b)
 TAKE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")  # a take's folder name (scene.cpp IsTakeName)
@@ -1100,6 +1100,21 @@ class Diag:
         return f"{head}: {self.severity}: {self.message}"
 
 
+def valid_capture_rects(text):
+    # Match capture::visual::ParseRects and its uint32_t coordinates.
+    limit = (1 << 32) - 1
+    for rect in text.split(";"):
+        if not re.fullmatch(r"[0-9]+(?:,[0-9]+){3}", rect):
+            return False
+        fields = [field.lstrip("0") or "0" for field in rect.split(",")]
+        if any(len(field) > 10 for field in fields):
+            return False
+        x, y, w, h = map(int, fields)
+        if not (0 < w <= limit - x and 0 < h <= limit - y):
+            return False
+    return True
+
+
 @dataclass
 class Ev:
     t: float
@@ -1117,6 +1132,7 @@ class Ev:
     side: str = ""
     fade: float = 0.0
     words: list = field(default_factory=list)
+    capture_rects: str = ""
 
     def end_time(self):
         if self.track == "hud" and self.words[:1] == ["fade"] and len(self.words) >= 2:
@@ -1325,6 +1341,11 @@ class Parser:
             return self.label(n, t, a)
         if verb == "mark":
             return self.mark(n, t, a)
+        if verb == "input":
+            if (t <= 0 or len(a) != 2 or a[0].lower() != "pause"
+                    or not re.fullmatch(r"[0-9]{1,3}", a[1]) or not 1 <= int(a[1]) <= 600):
+                return self.err(n, "input pause <updates> needs a time after zero and 1 to 600 whole updates")
+            return self.add(Ev(t, n, verb, state=int(a[1])))
         if verb == "preset":
             if len(a) != 1 or a[0] not in ("vanilla", "enhanced", "enhanced_rt", "custom"):
                 return self.err(n, "preset needs vanilla, enhanced, enhanced_rt or custom")
@@ -1589,7 +1610,13 @@ class Parser:
                     return False
                 e.index = 1 if value.lower() == "on" else 0
                 return True
-            self.err(n, f"capture: unknown option '{key}' (fps, step, name, sink, statelog)")
+            if key == "rects":
+                if not valid_capture_rects(value):
+                    self.err(n, "capture rects needs x,y,width,height or a semicolon-separated list")
+                    return False
+                e.capture_rects = value
+                return True
+            self.err(n, f"capture: unknown option '{key}' (fps, step, name, sink, statelog, rects)")
             return False
 
         if not self.pairs(n, "capture", a, 0, on):
@@ -2053,6 +2080,8 @@ def describe(e):
         return f'label "{e.text}"' + (f" side {e.side}" if e.side else "") + (f" for {fmt(e.over)} s" if e.over > 0 else "")
     if e.track == "mark":
         return f"mark {e.name}"
+    if e.track == "input":
+        return f"input pause {e.state}"
     if e.track in ("preset", "preset_label"):
         return f"{e.track} {e.text}"
     if e.track == "split":
@@ -2061,8 +2090,16 @@ def describe(e):
         if not e.state:
             return "capture off"
         extra = (f" name {e.name}" if e.name else "") + (f" sink {e.text}" if e.text else "") + (f" statelog {'on' if e.index else 'off'}" if e.index >= 0 else "")
+        if e.capture_rects:
+            extra += f' rects "{e.capture_rects}"'
         return f"capture fps {fmt(e.to)}{extra}"
     return e.track + " " + " ".join(e.words)
+
+
+def pinned_pause_note(scene):
+    if any(event.track == "input" for event in scene.events):
+        return "input pause acts only during a pinned take"
+    return ""
 
 
 def main(argv=None):
@@ -2128,6 +2165,8 @@ def main(argv=None):
         else:
             for x in order:
                 print(x.text(p.name))
+            if note := pinned_pause_note(sc):
+                print(f"{p.name}: note: {note}")
             if args.list:
                 for e in sc.sorted_events():
                     print(f"  t={e.t:8.2f}  line {e.line:<4} {describe(e)}")
@@ -2254,6 +2293,12 @@ def selftest():
     check_(has(lint("world scenery\nend 3\n", FAKE_SRC), "error", 1, "'scenery' needs a value"),
            "require a scenery clock value")
 
+    pause = lint("at 2 input pause 36\nend 5\n", FAKE_SRC)
+    check_(not pause.diags and [(e.track, e.t, e.state) for e in pause.events] == [("input", 2, 36)],
+           "a timed pause keeps its scene time and update count")
+    for key in ("input pause 36", "at 2 input pause 12.5", "at 2 input pause 601", "at 2 input start 36"):
+        check_(has(lint(key + "\n", FAKE_SRC), "error", 1, "input pause <updates>"), f"reject {key}")
+
     pr = lint("scene s\npreset vanilla\nat 3 preset enhanced\nat 6 preset enhanced_rt\nat 6 preset_label on\nend 9\n", FAKE_SRC)
     check_(not pr.diags and len(pr.events) == 4, "preset names and a label key parse")
     check_(has(lint("preset unknown\n", FAKE_SRC), "error", 1, "preset needs"), "reject an unknown preset")
@@ -2290,6 +2335,17 @@ def selftest():
     check_(describe(ev) == f"capture fps {fmt(60)} name my_take.v2 sink png statelog on", f"describe says them: {describe(ev)}")
     sc = lint("scene a\nat 0 capture fps 30 statelog off\nend 5\n")
     check_(not sc.diags and describe([e for e in sc.sorted_events() if e.track == "capture"][0]) == f"capture fps {fmt(30)} statelog off", "statelog off")
+    for rects in ("0,0,1,1", "1,2,3,4;4,5,6,7", "4294967294,0,1,4294967295",
+                  f"{'0' * 5000}1,002,003,004"):
+        sc = lint(f'scene a\nat 0 capture fps 30 rects "{rects}"\nend 5\n')
+        event = next((e for e in sc.events if e.track == "capture"), None)
+        check_(not sc.diags and event is not None and event.capture_rects == rects
+               and describe(event).endswith(f' rects "{rects}"'), "capture keeps valid rects")
+    for rects in ("", "full", "0,0,0,1", "0,0,1,0", "4294967295,0,1,1", "0,4294967295,1,1",
+                  "0,0,4294967296,1", "10000000000,0,1,1", "0,0,1,1;", "0,0,1,1;;0,0,1,1",
+                  "+0,0,1,1", "-1,0,1,1", "0, 0,1,1", "0,0,1,1,2", "٠,0,1,1"):
+        sc = lint(f'scene a\nat 0 capture fps 30 rects "{rects}"\nend 5\n')
+        check_(has(sc, "error", 2, "capture rects needs"), f"capture refuses invalid rects {rects!r}")
 
     # the state log option of the whole scene (M3a)
     for text, part in (("at 2 statelog on", "an option of the whole scene"), ("statelog", "nothing after 'statelog'"), ("statelog maybe", "'maybe' is neither"),

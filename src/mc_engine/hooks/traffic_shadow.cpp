@@ -26,7 +26,7 @@
 // ([0x82839704]) is the cascade's own, about 100 m from the cars, so both routes measure from the eye of the main
 // viewport, [[0x8287E064] + 180 + 4 * buffer], the one the game's own LOD tests use (gpu/traffic_shadow.h).
 //
-// 3. The turn of the shadow (fix/traffic-shadow-rotation, gpu/traffic_shadow_pose.h): the shadow technique of every ambient
+// 3. The turn of the shadow (gpu/traffic_shadow_pose.h): the shadow technique of every ambient
 //    shader group is rigid (no bone matrices) and the game's World matrix for the item's body draw is a translation, so a
 //    raised traffic car was drawn into the cascades at its position but never turned. The hook at 0x827917C0 (the `bl
 //    sub_8217D918` that sets the World matrix in sub_827914B8; r3 = the four rows at r1+144, r18 = the item's block, r27 =

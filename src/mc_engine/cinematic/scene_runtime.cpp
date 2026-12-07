@@ -262,6 +262,8 @@ std::string Describe(const Event& e) {
             return out + " (data for the compositor: nothing is drawn in the game)";
         case Track::kMark:
             return out + e.name;
+        case Track::kInput:
+            return out + "pause " + std::to_string(e.state) + " updates";
         case Track::kPreset:
         case Track::kPresetLabel:
             return out + e.text;
@@ -900,6 +902,9 @@ void RunAt(double t, uint8_t* base) {
             case Track::kMark:
                 statelog::NoteMark(e->name);  // the state log's next row carries it (a no-op when no log is open)
                 break;
+            case Track::kInput:
+                CaptureStartScenePause(static_cast<unsigned>(e->state));
+                break;
             default:
                 if (!HandledByApplier(e->track)) ++g.unapplied[static_cast<int>(e->track)];
                 break;
@@ -1131,9 +1136,8 @@ void Step(uint8_t* base) {
         }
     }
     SceneClock::Step st;
-    const double take_t = CapturePinnedSceneTime();
+    const double take_t = CaptureStepPinnedScene(paused, !ready || hold_clock || gate_wait);
     if (take_t >= 0.0) {
-        if (!ready || paused || hold_clock || gate_wait) CaptureSceneInterrupted();
         // The gate ends the take before it would step past the scene. Keep the last sampled update live through its hand-over.
         // The scene clock is exact. Game time can differ because the world runs while a take is waiting to start.
         g.clock.SetTime(take_t, -1.0);

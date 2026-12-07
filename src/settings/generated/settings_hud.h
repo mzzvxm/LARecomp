@@ -40,11 +40,11 @@ class HUDSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, rearview_hide_with_interior, true, "Hide the HUD rear view while the cabin mirror is drawn. Live.", rex::kDebugOnly);
 
-  REX_SETTING(f64, rearview_fov_scale, 1.0, "Debug, the cheap mirror (perf/MIRRORS-SURVEY.md B): a multiple of the mirror camera's field of view (the stamp is 5.2:1, so the "
+  REX_SETTING(f64, rearview_fov_scale, 1.0, "Debug, the rear view mirror: a multiple of the mirror camera's field of view (the stamp is 5.2:1, so the "
     "game's own is very wide). 1.0 (the default) leaves it; 0.5 shows roughly half the angle, so the game's own culling keeps fewer draws. "
     "Only narrows (0.1 to 1.0); the picture changes. Live.", rex::Range{0.1, 1.0}, rex::kDebugOnly);
 
-  REX_SETTING(f64, rearview_lod_distance, 0.0, "Debug, the cheap mirror (perf/MIRRORS-SURVEY.md C): while the mirror's phase runs, a city sector is drawn in detail only within "
+  REX_SETTING(f64, rearview_lod_distance, 0.0, "Debug, the rear view mirror: while the mirror's phase runs, a city sector is drawn in detail only within "
     "this many metres (the game's own radius is 300 m times lod_city_scale); the rest is the coarse one-model-a-sector city. 0 (the default) leaves it. "
     "Only ever shrinks the radius. CHECK: it works only if the game walks the city's sectors inside the mirror's phase (rearview_diag and the log's "
     "mirror draw count say). Live.", rex::Range{0.0, 2000.0}, rex::kDebugOnly);

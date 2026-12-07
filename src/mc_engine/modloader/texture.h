@@ -113,6 +113,9 @@ Image LampNormalMap(const Image& picture, float strength = 2.0f);
 // bright as a stock car's. 0.55 brings the mean back to the donor's.
 Image LampGlowMap(const Image& picture, float scale = 0.55f);
 
+// A PNG, anything else stb reads, or a .dds, as tightly packed RGBA8; empty on failure.
+Image DecodePicture(const std::vector<uint8_t>& encoded);
+
 // Inflates a raw deflate stream (no zlib header), the shape a compressed plain
 // file takes in an RPF3 archive. `expected` is the inflated size the entry
 // states; the result is empty on failure. It lives here because this is the

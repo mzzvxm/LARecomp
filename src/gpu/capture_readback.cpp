@@ -15,6 +15,7 @@
 #include "device.h"
 #include "frame_layers.h"
 #include "gbuffer.h"
+#include "host_passes.h"
 #include "mc_engine/cinematic/capture_core.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "pass_timing.h"
@@ -50,6 +51,25 @@ void CopyPlane(plume::RenderCommandList& list, const VisualSource& image,
 VisualSource VisualSource::Image(const HostImage* image, uint32_t channel_offset) {
   if (!image || !image->texture || image->samples != 1) return {};
   return {image->texture.get(), image->format, image->layout, image->width, image->height, channel_offset};
+}
+
+bool SnapshotVisualSource(plume::RenderCommandList* list, HostPasses& passes,
+                          const VisualSource& source, HostImage& snapshot) {
+  if (!list || !source.texture || !source.width || !source.height ||
+      source.layout == plume::RenderTextureLayout::UNKNOWN ||
+      !passes.EnsureImage(snapshot, source.width, source.height, source.format, "visual capture snapshot")) return false;
+  const plume::RenderTextureBarrier before[] = {
+      plume::RenderTextureBarrier(source.texture, plume::RenderTextureLayout::COPY_SOURCE),
+      plume::RenderTextureBarrier(snapshot.texture.get(), plume::RenderTextureLayout::COPY_DEST)};
+  list->barriers(plume::RenderBarrierStage::COPY, before, 2);
+  list->copyTextureRegion(plume::RenderTextureCopyLocation::Subresource(snapshot.texture.get()),
+                          plume::RenderTextureCopyLocation::Subresource(source.texture));
+  const plume::RenderTextureBarrier after[] = {
+      plume::RenderTextureBarrier(source.texture, source.layout),
+      plume::RenderTextureBarrier(snapshot.texture.get(), plume::RenderTextureLayout::SHADER_READ)};
+  list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE, after, 2);
+  snapshot.layout = plume::RenderTextureLayout::SHADER_READ;
+  return true;
 }
 
 void CaptureReadback::Initialize(Device& device, FrameRing& frames, PassTiming& pass_timing,
@@ -227,6 +247,12 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     if ((config.mask & vis::Bit(vis::kReflHit)) && visual_sources_.native_reflection_fallback) {
       scratch += uint64_t(max_width) * max_height * vis::kStreams[vis::kReflHit].max_source_bytes;
     }
+    // A requested input can first appear after the take starts. Reserve its
+    // snapshot even when this first frame has no source for it yet.
+    for (uint32_t i = vis::kShadowMask; i < vis::kCount; ++i) {
+      if (config.mask & (1u << i))
+        scratch += uint64_t(max_width) * max_height * vis::kStreams[i].max_source_bytes;
+    }
     if (final && !config.legacy) scratch += uint64_t(width) * height * 4;
     const auto& road = visual_sources_.images[vis::kRoadRefl];
     capacity = 0;
@@ -234,7 +260,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
       if (config.mask & (1u << i)) {
         const uint32_t stream_width = i == vis::kRoadRefl ? std::max(road.width, (max_width + 1) / 2) : max_width;
         const uint32_t stream_height = i == vis::kRoadRefl ? std::max(road.height, (max_height + 1) / 2) : max_height;
-        vis::Place(vis::ScaleCrop(config.crop, width, height, stream_width, stream_height),
+        vis::Place(vis::StreamCrop(i, config.crop, width, height, stream_width, stream_height),
                    stream_width, stream_height, vis::kStreams[i].max_source_bytes, 0, false, capacity);
         if (vis::kAtmosphereMask & (1u << i)) {
           scratch += uint64_t(stream_width) * stream_height * vis::kStreams[i].max_source_bytes;
@@ -314,8 +340,10 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
       if (!(config.mask & bit) || (visual_frame.empty & bit)) continue;
       const auto& src = visual_sources_.images[i];
       const uint32_t pixel_bytes = plume::RenderFormatSize(src.format);
-      if (!src.texture || !src.width || !src.height || !pixel_bytes ||
+      if (!src.texture || !src.width || !src.height || !pixel_bytes || !vis::CaptureFormatMatches(i, src.format) ||
           src.layout == plume::RenderTextureLayout::UNKNOWN) {
+        if (i >= vis::kShadowMask) visual_frame.absent[i] = visual_sources_.absent[i] == vis::Absence::kNone
+                                                              ? vis::Absence::kUnavailable : visual_sources_.absent[i];
         if (!(missing_streams_ & bit)) {
           REXLOG_WARN("[cap] {} has no readable target for update {} (omitted)", vis::kStreams[i].name, update);
           missing_streams_ |= bit;
@@ -323,9 +351,24 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
         continue;
       }
       uint64_t next = visual_used;
-      auto plane = vis::Place(vis::ScaleCrop(config.crop, width, height, src.width, src.height),
+      auto plane = vis::Place(vis::StreamCrop(i, config.crop, width, height, src.width, src.height),
                               src.width, src.height, pixel_bytes, src.channel_offset, src.swap_rb, next);
       plane.alternate = src.alternate;
+      if (i >= vis::kShadowMask) {
+        plane.produced_frame = i == vis::kMirror
+            ? vis::MirrorProducedFrame(src.origin, config.first, update, src.age_frames)
+            : vis::ProducedFrame(static_cast<vis::Buffer>(i), src.age_known, visual_frame.index, src.age_frames);
+        if (i == vis::kMirror) plane.renderer_age = src.age_frames;
+        plane.stage = src.stage;
+        plane.depth_tag_mask = src.depth_tag_mask;
+        plane.sampling = src.sampling;
+        plane.depth_grid = src.depth_grid;
+        plane.depth_phase = src.depth_phase;
+        plane.render_width = src.render_width;
+        plane.render_height = src.render_height;
+        plane.frame_width = width;
+        plane.frame_height = height;
+      }
       if (next > visual_capacity_) {
         mc::cinematic::CaptureVisualFail("a visual target outgrew the take's readback reservation");
         break;
@@ -348,8 +391,13 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   handled_ = true;
   const double record_ms = MillisSince(t0);
   const uint64_t generation = generation_;
-  frames_->RetireAction([this, index, update, generation, record_ms, visual_frame, visual_used] {
-    Process(index, update, generation, record_ms, visual_frame, visual_used);
+  const bool mirror_needs_coverage = sample && visual_sources_.mirror_needs_coverage;
+  auto* mirror_coverage = mirror_needs_coverage ? visual_sources_.mirror_coverage : nullptr;
+  const FrameWork coverage_work = mirror_coverage ? frames_->TrackWork() : FrameWork{};
+  frames_->RetireAction([this, index, update, generation, record_ms, visual_frame, visual_used,
+                         mirror_needs_coverage, mirror_coverage, coverage_work] {
+    Process(index, update, generation, record_ms, visual_frame, visual_used, mirror_needs_coverage,
+            mirror_coverage, coverage_work);
   });
   sync_pending_ = mc::cinematic::CaptureSyncReadback(update);
 }
@@ -370,7 +418,9 @@ void CaptureReadback::AfterAdvance() {
 }
 
 void CaptureReadback::Process(uint32_t readback, uint64_t update, uint64_t generation,
-                              double record_ms, const vis::Frame& visual_frame, uint64_t visual_used) {
+                              double record_ms, vis::Frame visual_frame, uint64_t visual_used,
+                              bool mirror_needs_coverage, plume::RenderQueryPool* mirror_coverage,
+                              const FrameWork& coverage_work) {
   if (shut_down_ || !device_) {
     return;  // the renderer is going away (the ring's last clean-up runs the action)
   }
@@ -384,6 +434,10 @@ void CaptureReadback::Process(uint32_t readback, uint64_t update, uint64_t gener
   if (device_->IsLost()) {
     mc::cinematic::CaptureFrameLost(update, "device lost before the readback completed");
     return;
+  }
+  if (mirror_needs_coverage) {
+    vis::ReadMirrorOverlay(visual_frame, FrameWorkCompleted(coverage_work),
+                           [&] { return device_->ReadQueryResults(mirror_coverage); });
   }
   const bool needs_map = legacy_ || visual_used != 0;
   const auto* mapped = needs_map && r.buffer ? static_cast<const uint8_t*>(r.buffer->map()) : nullptr;

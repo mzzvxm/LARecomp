@@ -47,6 +47,7 @@
 #include "hooks_internal.h"
 #include "larecomp_log.h"
 #include "owned_cars.h"
+#include "part_menu.h"
 #include "larecomp_guest.h"
 
 REX_EXTERN(__imp__rex_sub_826A9D58);  // mcGarage::ListShowroomVehicles
@@ -373,6 +374,7 @@ void ShowroomRows_8269381C(PPCRegister& r1) {
     auto* rt = REX_RUNTIME();
     uint8_t* b = rt ? rt->GetMembase().GetBase() : nullptr;
     if (b && OwnedCarsUi_RaiseIncludeCount(b, kIncludeSrc, r1.u32 + kCountLocal)) return;
+    if (b && PartMenu_RaiseIncludeCount(b, kIncludeSrc, r1.u32 + kCountLocal)) return;
     if (!Enabled()) return;
     if (!b || !IsShowroomTemplate(b)) return;
     const uint32_t at = r1.u32 + kCountLocal;

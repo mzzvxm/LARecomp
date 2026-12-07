@@ -47,6 +47,7 @@
 #include "command.h"
 #include "director_game.h"
 #include "director_internal.h"
+#include "scene_publication.h"
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gfx_preset_apply.h"
 #endif
@@ -318,36 +319,7 @@ bool ReadTextFile(const std::filesystem::path& path, std::string* out) {
 }
 
 bool WriteTextFileAtomic(const std::filesystem::path& path, const std::string& text, std::string* error) {
-    std::error_code ec;
-    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    std::filesystem::path tmp = path;
-    tmp += ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) {
-            if (error) *error = "cannot write " + Utf8(path);
-            return false;
-        }
-        f.write(text.data(), static_cast<std::streamsize>(text.size()));
-        f.flush();
-        if (!f) {
-            std::filesystem::remove(tmp, ec);
-            if (error) *error = "the disk did not take " + Utf8(path);
-            return false;
-        }
-    }
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec);
-        std::error_code ec2;
-        std::filesystem::rename(tmp, path, ec2);
-        if (ec2) {
-            std::filesystem::remove(tmp, ec);
-            if (error) *error = "cannot replace " + Utf8(path) + ": " + ec2.message();
-            return false;
-        }
-    }
-    return true;
+    return PublishSceneText(path, text, error);
 }
 
 std::filesystem::path WriteRoot() {
@@ -500,7 +472,7 @@ static void KeepRevisionFile(const SceneDoc& d, int64_t rev, const std::string& 
     const std::filesystem::path dir = std::filesystem::absolute(scene, ec).parent_path() / ".director" / scene.stem();
     std::filesystem::create_directories(dir, ec);
     std::string err;
-    WriteTextFileAtomic(dir / ("rev-" + std::to_string(rev) + ".scene"), text, &err);
+    if (!WriteTextFileAtomic(dir / ("rev-" + std::to_string(rev) + ".scene"), text, &err)) LARECOMP_APP_ERROR("[dir] {}", err);
 }
 
 EditOutcome ReplaceSceneText(const std::string& text, const char* by, bool push_undo) {

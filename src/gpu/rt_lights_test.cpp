@@ -310,7 +310,7 @@ void TestSelection() {
     CHECK(rl::SelectTopK(v.data(), uint32_t(v.size()), eye, nullptr, 0, 4).count == 4);
     CHECK(rl::SelectTopK(v.data(), 0, eye, nullptr, 0, 4).count == 0);
   }
-  // REVIEW S2 (RTL-D1-REVIEW, mcla_gpu_rt_lights_lamp_slot): class first ranking leaves the street lamps with no ray when traffic fills K; the A/B arm reserves the last channel for the strongest lamp.
+  // Class-first ranking leaves street lamps with no ray when traffic fills K. The comparison setting reserves the last channel for the strongest lamp.
   // Default (the argument left out, or false) = today's pick.
   {
     std::vector<lg::Light> v;
@@ -412,7 +412,7 @@ void TestSelection() {
     }
     const rl::Pick b = rl::SelectTopK(shuffled.data(), n, eye, held.data(), uint32_t(held.size()), k);
     CHECK(a.count == b.count && std::equal(a.id.begin(), a.id.begin() + a.count, b.id.begin()));
-    // the lamp slot arm (S2): the same count and class order; any input order gives the same pick; all but the last pick are today's; with a lamp among the lights and K >= 2 the pick holds the
+    // Reserving a lamp slot keeps the count and class order. The pick is independent of input order and preserves all earlier choices. With a lamp available and K >= 2 the pick holds the
     // strongest one (score with its keep bonus, then id), and with no change to make it IS today's pick
     const rl::Pick ar = rl::SelectTopK(v.data(), n, eye, held.data(), uint32_t(held.size()), k, true);
     const rl::Pick br = rl::SelectTopK(shuffled.data(), n, eye, held.data(), uint32_t(held.size()), k, true);
@@ -1558,7 +1558,7 @@ void TestSelectionAndBuffer() {
     std::memcpy(&row, bytes.data() + ll::kLightsOffset, sizeof(row));
     const lg::Light back = lg::UnpackGpuLight(row);
     CHECK((back.flags & lg::kLightFlagRtVisibility) != 0 && back.shadow.mask_channel == 4);
-    // a channel past the images, no flag on any light, no mask frame, an invalid one: no table and the flag clear and the region zero
+    // Each unusable mask leaves the RT table clear and the neon stencil slot empty.
     ll::Selection past = sel;
     past.lights[0].shadow.mask_channel = 6;
     ll::Selection unflagged = sel;
@@ -1573,15 +1573,19 @@ void TestSelectionAndBuffer() {
     for (const auto& c : none) {
       ll::PassInputs in2 = in;
       in2.rt_mask = c.f;
+      in2.neon_stencil_slot = 713;  // A slot supplied without neon bodies must be ignored.
       std::vector<uint8_t> b2(ll::kBufferAlloc, 0xCD);
       ll::BuildBuffer(in2, *c.s, b2.data());
       ll::PassHeader h2;
       std::memcpy(&h2, b2.data(), sizeof(h2));
-      bool zero = true;
-      for (uint32_t i = ll::kRtOffset; i < ll::kBufferAlloc; ++i) {
-        zero = zero && b2[i] == 0;
-      }
-      Check((h2.flags & ll::kFlagRtMask) == 0 && zero, std::string("no ray traced table: ") + c.what);
+      uint32_t stencil_slot;
+      std::memcpy(&stencil_slot, b2.data() + ll::kNeonStencilOffset, sizeof(stencil_slot));
+      const auto is_zero = [](uint8_t byte) { return byte == 0; };
+      const bool region_zero =
+          std::all_of(b2.begin() + ll::kRtOffset, b2.begin() + ll::kNeonStencilOffset, is_zero) &&
+          std::all_of(b2.begin() + ll::kNeonStencilOffset + sizeof(stencil_slot), b2.end(), is_zero);
+      Check((h2.flags & ll::kFlagRtMask) == 0 && stencil_slot == lg::kNoLightSlot && region_zero,
+            std::string("no ray traced table and only the empty neon stencil slot is nonzero: ") + c.what);
     }
     // the other tables' regions are untouched by the new one
     ll::PassInputs in3 = in;
@@ -2036,7 +2040,7 @@ void TestShaderText(const std::string& src) {
   // the formats Vulkan takes from the shader: 8 bit signals, R16F depth, the normal and share in an RGBA8 snorm image (rt_lights.cpp EnsureImages makes them these)
   CHECK(Has(cs, "[[vk::image_format(\"rgba8\")]] RWTexture2D<float4> g_signal0") && Has(cs, "[[vk::image_format(\"rgba8\")]] RWTexture2D<float4> g_signal2") && Has(cs, "[[vk::image_format(\"r16f\")]] RWTexture2D<float> g_depth") &&
         Has(cs, "[[vk::image_format(\"rgba8snorm\")]] RWTexture2D<float4> g_normal") && !Has(cs, "rgba16f") && !Has(cs, "r32f") && !Has(cs, "rg16f"));
-  // REVIEW RC-3: D3D12's table makes a typed UAV STORE to R8G8B8A8_SNORM required hardware support and a typed UAV LOAD from it optional (Vulkan: STORAGE_IMAGE is mandatory for the format, no extended
+  // D3D12 requires typed UAV stores to R8G8B8A8_SNORM and makes typed UAV loads optional (Vulkan requires STORAGE_IMAGE for the format, without an extended
   // format feature needed): the trace only ever stores to the normal and share image (the filter reads it as a texture, where the format's load is required), so no load of the UAV is there
   CHECK(cs.find("g_normal[") != std::string::npos && cs.find("g_normal[") == cs.rfind("g_normal[") && Has(cs, "g_normal[id.xy] = float4(normal, signal ? 1.0 : 0.0);") && !Has(cs, "= g_normal[") && !Has(cs, "g_normal.Load"));
   // the rows' header and a light's row as the host writes them (rt_lights_rules.h): the mask's size, the step and the occlusion's traced size
@@ -2124,7 +2128,7 @@ void TestSources(const std::string& src) {
   const std::string settings = ReadFile(src + "/settings/generated/settings_gpu.h"), meta = ReadFile(src + "/settings/generated/settings_meta.inc"), manifest = ReadFile(src + "/settings/generated/manifest.json");
   CHECK(!host_h.empty() && !host.empty() && !ll_h.empty() && !ll_cpp.empty() && !renderer.empty() && !settings.empty() && !manifest.empty());
 
-  // THE SETTINGS (eight with the review's lamp slot arm), debug only, in the three generated files and the aliases, with the ranges the rules clamp to
+  // Check all eight debug settings, including the lamp reservation, in the generated files and aliases with the ranges the rules clamp to.
   const char* names[] = {"mcla_gpu_rt_lights", "mcla_gpu_rt_lights_k", "mcla_gpu_rt_lights_radius", "mcla_gpu_rt_lights_rays", "mcla_gpu_rt_lights_view", "mcla_gpu_rt_lights_check", "mcla_gpu_rt_lights_scale", "mcla_gpu_rt_lights_lamp_slot"};
   for (const char* name : names) {
     const std::string n = name;
@@ -2144,7 +2148,7 @@ void TestSources(const std::string& src) {
           Count(settings, ", mcla_gpu_dlss_rr_rt_lights, ") == 1);
   }
   {
-    // REVIEW S2: the lamp slot arm is a debug only, live, 0 or 1 setting whose default is today's pick (0), in the three files and the alias; the host reads it every frame and hands it to the pick
+    // The lamp slot setting is debug-only and live, with 0 selecting the default ranking. Check the declaration and alias, and that the host passes it to the picker each frame.
     const size_t ls = At(settings, "REX_" "SETTING(i32, mcla_gpu_rt_lights_lamp_slot, 0,");
     CHECK(ls != std::string::npos && At(settings, "rex::kDebugOnly, rex::Range{0, 1});", ls) < At(settings, "REX_" "SETTING(", ls + 20) && !Has(settings.substr(ls, At(settings, "REX_" "SETTING(", ls + 20) - ls), "kRestart"));
     CHECK(Has(host, "lamp_slot_ = st::mcla_gpu_rt_lights_lamp_slot.Get() != 0;") && Has(host, "held.data(), held_count, k_, lamp_slot_);") && Has(host_h, "bool lamp_slot_ = false;"));
@@ -2207,7 +2211,7 @@ void TestSources(const std::string& src) {
         Has(host, "prev_pause_fx_ = in_.pause_fx;"));
   CHECK(Has(ll_cpp, "if (rt_lights_ != nullptr && rt_lights_->wanted()) {") && Count(ll_cpp, "rt_lights_->wanted()") == 3);   // BeginFrame's two uses and rt_lights_wanted()   // the lamps and the pick only while it is wanted: with it off the pass is what it was
   CHECK(Has(ll_cpp, "pass_timing_->Mark(list, \"rt lights\");") && Has(ll_cpp, "pass_timing_->Mark(list, \"rt lights denoise\");") && Has(ll_cpp, "pass_timing_->Mark(list, \"after rt lights\");"));
-  // REVIEW (RTL-D1-REVIEW M1): the trace moves every signal image the pass set binds (EnsureSlot binds image_groups_ of them) to GENERAL, not only this frame's groups: K 6 -> 3 leaves a bound image in the read state
+  // The trace moves every signal image bound by EnsureSlot to GENERAL. If K drops from 6 to 3, some images stay bound even though the frame uses fewer groups.
   CHECK(Has(host, "for (uint32_t g = 0; g < std::max(groups_, std::min(image_groups_, rt::kMaxImages)); ++g) {\n    writes[write_count++] = plume::RenderTextureBarrier(signal_[g].texture.get(), Layout::GENERAL);") &&
         Has(host, "const HostImage& image = g < image_groups_ ? signal_[g] : signal_[0];"));
   CHECK(Has(ll_cpp, "void LocalLights::OnPresent() {\n  if (rt_lights_ != nullptr) {\n    rt_lights_->OnPresent();"));   // the denoisers' boundary also while the pass is off
@@ -2229,7 +2233,7 @@ void TestSources(const std::string& src) {
     CHECK(Has(plain, "float4(h.x, h.y, h.z, RtDnDecodeLength(h.w))") && Has(plain, "const float2 hs = float2(0.0f, nr.w);") && Has(plain, "r.rough = 1.0f;"));
     // the other consumers' compiles are byte-identical to the part 1 tree's (rt_lights_d1_shaders.py --identity-ref): here the text: every change is under the two macros
     CHECK(Count(plain, "#ifdef RT_DN_VIS") == 4 && Count(engine, "#ifdef RT_DN_OUT_UNORM8") == 5);
-    // REVIEW (RTL-D1-REVIEW B1): a pixel with no usable guides (the sky, a vehicle, beyond the range, no light reaches it) must come out of the visibility's temporal pass as the signal's own value (1: lit, no history),
+    // A pixel with no usable guides (sky, a vehicle, beyond the range, or no light reaches it) leaves the visibility pass at the signal's own value (1: lit, no history),
     // never black: black is a visibility of 0 and the light pass reads every pixel it lights (cars included: their lamp term would be taken away in full, a headlight would not light them). The other consumers
     // (no RT_DN_OUT_UNORM8) keep the black write: one of each, in that order, inside the guides test, before its return.
     {

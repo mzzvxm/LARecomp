@@ -1,6 +1,7 @@
 """Run Director offline checks, including the same protocol on restricted hosts."""
 
 import contextlib
+import concurrent.futures
 import io
 import itertools
 import json
@@ -115,6 +116,75 @@ def session_suite(st, dc):
             with contextlib.redirect_stdout(buf):
                 result = st.main([*map(str, args), "--json"])
             return result, json.loads(buf.getvalue())
+
+        def test_request_waiter_cleanup(self):
+            client = dc.DirectorClient.__new__(dc.DirectorClient)
+            client._lock = dc.threading.Lock()
+            client._next_id = 1
+            client._waiters = {}
+            client._sock = Mock()
+            cases = (
+                ("send", {"cmd": "ping"}, OSError("send failed"), dc.DirectorError),
+                ("wait", {"cmd": "ping"}, KeyboardInterrupt(), KeyboardInterrupt),
+                ("size", {"cmd": "ping", "data": "x" * dc.MAX_LINE}, None, dc.DirectorError),
+            )
+            for name, request, failure, expected in cases:
+                with self.subTest(name=name):
+                    client._waiters.clear()
+                    client._sock.reset_mock(side_effect=True)
+                    client._sock.sendall.side_effect = failure if name == "send" else None
+                    event = Mock()
+                    event.wait.side_effect = failure if name == "wait" else None
+                    with patch.object(dc.threading, "Event", return_value=event):
+                        with self.assertRaises(expected):
+                            client._request(request, timeout=0)
+                    self.assertEqual(client._waiters, {})
+
+        def test_scheduled_still_names_match_game(self):
+            self.mock.fixed = True
+            self.mock._cmd_shot_schedule({"dir": "shots", "times": [1.2344, 1.234, 1.234]}, {})
+            self.assertEqual([path.name for _, path, _, _ in self.mock.schedule],
+                             ["t001234-0001.png", "t001234-0002.png", "t001234-0003.png"])
+
+        def test_preview_duplicate_schedule_times(self):
+            preview = st.load_preview()
+            first, second = self.root / "first.png", self.root / "second.png"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            events = iter([
+                {"event": "shot.done", "index": 2, "t": 1.234, "ok": True, "path": str(second)},
+                {"event": "shot.done", "index": 1, "t": 1.234, "ok": True, "path": str(first)},
+            ])
+            channel = Mock()
+            channel.wait_event.side_effect = lambda *args, **kwargs: next(events, None)
+            model = Mock()
+            model.subject_at.return_value = "car"
+            out = self.root / "preview"
+            gather = preview.Gather(channel, model, None, {}, None, self.root, out / "shots", (1, 1), "duplicates")
+            times = [{"t": 1.234, "kind": "key", "line": 1, "text": "first"},
+                     {"t": 1.234, "kind": "cut", "line": 2, "text": "second"}]
+            shots = gather.schedule_all(times, "", 0.05)
+            self.assertTrue(all(shot["file"] for shot in shots))
+            self.assertEqual([(out / shot["file"]).read_bytes() for shot in shots], [b"first", b"second"])
+
+        def test_request_timeout_cleans_waiter(self):
+            client = dc.DirectorClient.__new__(dc.DirectorClient)
+            client._lock = dc.threading.Lock()
+            client._next_id = 1
+            client._waiters = {}
+            client._sock = Mock()
+            with self.assertRaises(dc.DirectorError) as raised:
+                client._request({"cmd": "ping"}, timeout=0)
+            self.assertEqual(raised.exception.code, "timeout")
+            self.assertEqual(client._waiters, {})
+
+        def test_concurrent_requests_keep_their_replies(self):
+            with dc.DirectorClient("127.0.0.1", self.mock.port, self.mock.token) as client:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    replies = list(pool.map(lambda _: client.request("ping", timeout=5), range(32)))
+                self.assertTrue(all(reply.get("ok") for reply in replies))
+                self.assertEqual(len({reply["id"] for reply in replies}), len(replies))
+                self.assertEqual(client._waiters, {})
 
         def test_find_and_attach(self):
             self.mock.write_info(self.path)

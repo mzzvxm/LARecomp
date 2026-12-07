@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_capture_test      (CMakeLists.txt)
 //   <build dir>/larecomp_capture_test
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/capture_core_test.cpp src/mc_engine/cinematic/capture_core.cpp -o capture_core_test.exe
 //
 // The part that matters is TestPipeline: the two threads of the game and the render thread's one-frame lead, replayed as an
@@ -121,6 +121,50 @@ void TestTakeSceneClock() {
     CheckNum(StepToTakeKey(11.0, 0.033, 12.0, false), 0.033, "ordinary updates before the key keep their step");
     CheckNum(StepToTakeKey(0.0, 0.033, 0.0, true), 0.0, "a capture at zero waits on the key when readiness opens");
     CheckNum(StepToTakeKey(12.0, 0.033, 12.0, false), 0.033, "regular playback can leave a key when no take started");
+}
+
+void TestAuthoredPause() {
+    using Step = TakePause::Step;
+    TakePause pause;
+    Check(pause.Update(1, true, true, false, true) == Step::kInterrupted,
+          "an unauthored guest pause fails the take");
+    Check(!pause.Begin(2, 2, 10, false) && !pause.Active(), "a refused Start cannot arm the pause guard");
+    Check(pause.Begin(2, 2, 10, true) && !pause.Begin(2, 2, 10, true), "only one authored cycle can be active");
+    Check(pause.Update(3, true, false, false, true) == Step::kHold &&
+          pause.Update(4, true, true, false, true) == Step::kHold,
+          "B waits for the pause movie as well as the guest pause");
+    Check(pause.Update(5, true, true, false, true) == Step::kHold &&
+          pause.Update(6, true, true, false, false) == Step::kHold &&
+          pause.Update(7, true, true, false, true) == Step::kSendB, "B waits for the hold and a free pad");
+    Check(pause.Update(8, true, true, false, true) == Step::kHold &&
+          pause.Update(9, false, true, false, true) == Step::kHold &&
+          pause.Update(10, false, false, false, true) == Step::kHold && !pause.Active(),
+          "the first clear frame still holds time and releases the cycle");
+    const TakeSceneClock clock{0, 1};
+    Check(!clock.PastEnd(pause.SceneFrame(10), 3, -1) && clock.PastEnd(pause.SceneFrame(11), 3, -1),
+          "a held scene clock cannot reach the exclusive end early");
+    Check(pause.Begin(11, 1, 10, true) && pause.Update(12, true, true, false, true) == Step::kHold &&
+          pause.Update(12, true, true, false, true) == Step::kHold &&
+          pause.Update(13, true, true, false, true) == Step::kSendB &&
+          pause.Update(14, false, false, false, true) == Step::kHold &&
+          pause.SceneFrame(2) == 2 && pause.SceneFrame(9) == 2 && pause.SceneFrame(11) == 3 &&
+          pause.SceneFrame(13) == 3 && pause.SceneFrame(15) == 4,
+          "two cycles preserve the scene tick before, between and after the held updates");
+    Check(pause.Begin(15, 1, 10, true) &&
+          pause.Update(16, true, true, true, true) == Step::kInterrupted,
+          "an authored pause still fails on world loss or a transport hold");
+    pause = {};
+    Check(pause.Begin(1, 2, 3, true) && pause.Update(4, true, false, false, true) == Step::kTimeout,
+          "the take times out if the menu never opens");
+    pause = {};
+    Check(pause.Begin(1, 2, 3, true) && pause.Update(2, true, true, false, true) == Step::kHold &&
+          pause.Update(3, false, false, false, true) == Step::kInterrupted,
+          "an early menu exit fails before B is sent");
+    pause = {};
+    Check(pause.Begin(1, 1, 3, true) && pause.Update(2, true, true, false, true) == Step::kHold &&
+          pause.Update(3, true, true, false, true) == Step::kSendB &&
+          pause.Update(6, true, true, false, true) == Step::kTimeout,
+          "the take times out if B does not close the menu");
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the tag
@@ -583,6 +627,7 @@ void TestSink() {
 int main() {
     TestStep();
     TestTakeSceneClock();
+    TestAuthoredPause();
     TestTag();
     TestHandOver();
     TestGate();

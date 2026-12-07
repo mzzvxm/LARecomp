@@ -2184,7 +2184,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (G-buffer, perf/GBUFFER-SURVEY.md): which planes of the G-buffer the main view's lit shaders write beside the \"\n    \"game's colour. off: none, and the game's own shaders draw, bit for bit. normals: the world normal of the surfaces whose shader has the G-buffer variant, \"\n    \"into a second render target the main view's draws carry, cleared with the game's own clear of the main colour. full: the same, the other planes are not \"\n    \"written yet. auto: what the effects that are on ask for (the ambient occlusion, the contact shadows and the bounce light ask for the normal while mcla_gpu_ao_gbuffer_normals is on; none on: no image is made and no shader changes). The colour of the picture \"\n    \"is the same with it on. Not in the 4x views behind the pause menu and the map, nor in a cutscene. Live (the first frame with it on builds the extra shaders \"\n    \"and pipelines: a short stutter).\"",
+  "help": "\"Diagnostic (G-buffer): which planes of the G-buffer the main view's lit shaders write beside the \"\n    \"game's colour. off: none, and the game's own shaders draw, bit for bit. normals: the world normal of the surfaces whose shader has the G-buffer variant, \"\n    \"into a second render target the main view's draws carry, cleared with the game's own clear of the main colour. full: the same, the other planes are not \"\n    \"written yet. auto: what the effects that are on ask for (the ambient occlusion, the contact shadows and the bounce light ask for the normal while mcla_gpu_ao_gbuffer_normals is on; none on: no image is made and no shader changes). The colour of the picture \"\n    \"is the same with it on. Not in the 4x views behind the pause menu and the map, nor in a cutscene. Live (the first frame with it on builds the extra shaders \"\n    \"and pipelines: a short stutter).\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Allowed(\"auto\", \"off\", \"normals\", \"full\")"
@@ -4743,7 +4743,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the frame's surface lights (the headlight rig's lights of the cars it lights) and the head lamps of the cars it does not also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
+  "help": "\"Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the frame's surface lights (the headlight rig's lights of the cars it lights) and the head lamps of the cars it does not also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4754,7 +4754,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the cars' neon underglow tubes (it also needs NEON LIGHT on, which is what makes the game's neon table fill) also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
+  "help": "\"Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the cars' neon underglow tubes (it also needs NEON LIGHT on, which is what makes the game's neon table fill) also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4765,7 +4765,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the cars' brake, tail, turn signal and reverse lamps also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
+  "help": "\"Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the cars' brake, tail, turn signal and reverse lamps also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4776,7 +4776,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the ray traced bounce light's emitters, GI-BOUNCE-RT, perf/GI-BOUNCE.md, the A/B of one source group): on (the default) the light of the police light bars and the mods' lamps outside their grid also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
+  "help": "\"Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the police light bars and the mods' lamps outside their grid also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4994,7 +4994,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B): overrides the DLSS RAY RECONSTRUCTION row (mcla_gpu_vendor_denoiser, and the debug chooser mcla_gpu_denoiser) for NVIDIA DLSS Ray Reconstruction (RR), a denoiser and upscaler in one that replaces DLSS \"\n    \"Super Resolution where our effects leave noise it can clean (perf/DLSS-RR.md). auto (the default): the row decides. off: nothing of it exists whatever the row says: the plugin is not asked for and nothing changes. probe: Streamline is started with the RR plugin (an RTX \"\n    \"card, sl.dlss_d.dll and nvngx_dlssd.dll next to the exe) and the log says whether this card and driver support it and which sizes it takes, but no frame uses it. on: RR is chosen as the row turned on would choose it, \"\n    \"and without the row's rule that an effect it can clean is on (RR over a frame with nothing to denoise, for the A/B and cost runs), which the log says each time the choice changes and why not. While it is chosen, Ray Reconstruction's context is made in the background beside Super Resolution's, which keeps upscaling the frames meanwhile and every frame \"\n    \"Ray Reconstruction cannot take (the pause, garage and map worlds, cutscenes, frames without guides); the switch between them is live and never restarts. Read at the start (Streamline's plugins are chosen when \"\n    \"it starts; on Vulkan only when DLSS is the saved upscaler).\"",
+  "help": "\"Debug (A/B): overrides the DLSS RAY RECONSTRUCTION row (mcla_gpu_vendor_denoiser, and the debug chooser mcla_gpu_denoiser) for NVIDIA DLSS Ray Reconstruction (RR), a denoiser and upscaler in one that replaces DLSS \"\n    \"Super Resolution where our effects leave noise it can clean. auto (the default): the row decides. off: nothing of it exists whatever the row says: the plugin is not asked for and nothing changes. probe: Streamline is started with the RR plugin (an RTX \"\n    \"card, sl.dlss_d.dll and nvngx_dlssd.dll next to the exe) and the log says whether this card and driver support it and which sizes it takes, but no frame uses it. on: RR is chosen as the row turned on would choose it, \"\n    \"and without the row's rule that an effect it can clean is on (RR over a frame with nothing to denoise, for the A/B and cost runs), which the log says each time the choice changes and why not. While it is chosen, Ray Reconstruction's context is made in the background beside Super Resolution's, which keeps upscaling the frames meanwhile and every frame \"\n    \"Ray Reconstruction cannot take (the pause, garage and map worlds, cutscenes, frames without guides); the switch between them is live and never restarts. Read at the start (Streamline's plugins are chosen when \"\n    \"it starts; on Vulkan only when DLSS is the saved upscaler).\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart",
@@ -5007,7 +5007,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Debug (AMD FSR Ray Regeneration, perf/RAY-REGEN.md, RG-1): whether AMD's denoiser runtime is opened and asked at the start. auto (the default): only when an effect that can hand it a signal exists (the screen-space reflections do, and the AMD FSR RAY REGENERATION row is on: nothing is opened while it is off, and a row that is turned on opens it live). off: never. probe: on a Radeon RX 9000 series card on Direct3D 12 (never on any other PC) amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_denoiser_dx12.dll are opened on a worker thread, the runtime's providers are listed and a small trial context is made: the log's '[gpu] ray regen:' lines say whether this card and driver take it and what a context costs, and no frame uses it. on: the AMD FSR RAY REGENERATION row on, with the rule that an effect it can clean is on lifted (the A/B and cost runs). Read at the start.\"",
+  "help": "\"Debug (AMD FSR Ray Regeneration): whether AMD's denoiser runtime is opened and asked at the start. auto (the default): only when an effect that can hand it a signal exists (the screen-space reflections do, and the AMD FSR RAY REGENERATION row is on: nothing is opened while it is off, and a row that is turned on opens it live). off: never. probe: on a Radeon RX 9000 series card on Direct3D 12 (never on any other PC) amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_denoiser_dx12.dll are opened on a worker thread, the runtime's providers are listed and a small trial context is made: the log's '[gpu] ray regen:' lines say whether this card and driver take it and what a context costs, and no frame uses it. on: the AMD FSR RAY REGENERATION row on, with the rule that an effect it can clean is on lifted (the A/B and cost runs). Read at the start.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart",
@@ -5020,7 +5020,7 @@
   "type": "i32",
   "default": "1",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, AMD FSR Ray Regeneration, perf/RAY-REGEN.md, RG-3): what the screen-space reflections do while AMD FSR Ray Regeneration takes the frame. 1 (the default): the trace is the signal it denoises (radiance at the trace's half size with the ray's hit distance, next to guides in AMD's formats) and the reflections' resolve reads its output, with no accumulation over frames of their own. 0: they keep their own accumulation even then (the picture to compare with). With AMD FSR Ray Regeneration not the choice (every PC but a Radeon RX 9000 series card on Direct3D 12 with the AMD FSR RAY REGENERATION row on) nothing changes, whatever this says. Live.\"",
+  "help": "\"Debug (A/B, AMD FSR Ray Regeneration): what the screen-space reflections do while AMD FSR Ray Regeneration takes the frame. 1 (the default): the trace is the signal it denoises (radiance at the trace's half size with the ray's hit distance, next to guides in AMD's formats) and the reflections' resolve reads its output, with no accumulation over frames of their own. 0: they keep their own accumulation even then (the picture to compare with). With AMD FSR Ray Regeneration not the choice (every PC but a Radeon RX 9000 series card on Direct3D 12 with the AMD FSR RAY REGENERATION row on) nothing changes, whatever this says. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 1}"
@@ -5032,7 +5032,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Debug (Ray Reconstruction guides): draws one of the images the DLSS Ray Reconstruction guide pass makes from the G-buffer over the upscaler's output \"\n    \"(perf/DLSS-RR.md, RR-2): 1 the diffuse albedo, 2 the normal (0.5 + 0.5 n), 3 the roughness, 4 the specular albedo, 5 the hit distance (black on a \"\n    \"surface, blue in the sky), 6 the responsivity. The guide pass runs while mcla_gpu_dlss_rr is on (DLSS, an RTX card that supports Ray Reconstruction) \"\n    \"or, for a view, whenever an upscaler runs; the G-buffer planes it reads are made from the frame after it is asked for. The game's tone map and UI are \"\n    \"drawn over the view as usual. A frame with no G-buffer (the pause menu, the garage, the map, a cutscene) shows the upscaler's own picture. 0: off. \"\n    \"Live.\"",
+  "help": "\"Debug (Ray Reconstruction guides): draws one of the images the DLSS Ray Reconstruction guide pass makes from the G-buffer over the upscaler's output \"\n    \": 1 the diffuse albedo, 2 the normal (0.5 + 0.5 n), 3 the roughness, 4 the specular albedo, 5 the hit distance (black on a \"\n    \"surface, blue in the sky), 6 the responsivity. The guide pass runs while mcla_gpu_dlss_rr is on (DLSS, an RTX card that supports Ray Reconstruction) \"\n    \"or, for a view, whenever an upscaler runs; the G-buffer planes it reads are made from the frame after it is asked for. The game's tone map and UI are \"\n    \"drawn over the view as usual. A frame with no G-buffer (the pause menu, the garage, the map, a cutscene) shows the upscaler's own picture. 0: off. \"\n    \"Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 6}"
@@ -5044,7 +5044,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Debug (Ray Reconstruction fallbacks, perf/DLSS-RR.md, RR-3): makes the frames Ray Reconstruction cannot take happen on purpose, to see that Super Resolution takes them and the switch back needs no rebuild of the context. \"\n    \"0: off. 1: the guide images are withheld from the upscaler for 30 frames in every 60 (the frames are Super Resolution's, the plan says the guides are missing, the context stays). \"\n    \"2: in the same frames the dispatch carries no diffuse albedo, so the rules refuse the guides and Super Resolution takes the frame in the same call (the census counts them). \"\n    \"3: Ray Reconstruction's evaluation fails three frames in a row, once: it is dropped for the session and Super Resolution goes on (the log says so; DLSS stays on). \"\n    \"Only while Ray Reconstruction is the plan (mcla_gpu_dlss_rr on). Live.\"",
+  "help": "\"Debug (Ray Reconstruction fallbacks): makes the frames Ray Reconstruction cannot take happen on purpose, to see that Super Resolution takes them and the switch back needs no rebuild of the context. \"\n    \"0: off. 1: the guide images are withheld from the upscaler for 30 frames in every 60 (the frames are Super Resolution's, the plan says the guides are missing, the context stays). \"\n    \"2: in the same frames the dispatch carries no diffuse albedo, so the rules refuse the guides and Super Resolution takes the frame in the same call (the census counts them). \"\n    \"3: Ray Reconstruction's evaluation fails three frames in a row, once: it is dropped for the session and Super Resolution goes on (the log says so; DLSS stays on). \"\n    \"Only while Ray Reconstruction is the plan (mcla_gpu_dlss_rr on). Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 3}"
@@ -5056,7 +5056,7 @@
   "type": "i32",
   "default": "1",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, RR-4a): what the screen-space reflections do while Ray Reconstruction takes the frame. \"\n    \"1 (the default): they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into \"\n    \"its hit distance guide. 0: they keep their own accumulation even then (the picture to compare with). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, \"\n    \"whatever this says. Live.\"",
+  "help": "\"Debug (A/B, Ray Reconstruction): what the screen-space reflections do while Ray Reconstruction takes the frame. \"\n    \"1 (the default): they hand it their raw one-ray-a-pixel result straight into the colour (no accumulation over frames of their own: Ray Reconstruction is the denoiser) and write how far each ray went into \"\n    \"its hit distance guide. 0: they keep their own accumulation even then (the picture to compare with). With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, \"\n    \"whatever this says. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 1}"
@@ -5068,7 +5068,7 @@
   "type": "i32",
   "default": "1",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, RR-4b): what the ray traced reflections of the cars do while Ray Reconstruction takes the frame. \"\n    \"1 (the default): the paint reads the trace's raw image (the filter that takes the cone's grain out, mcla_gpu_car_selfrefl_rt_denoise, is skipped: Ray Reconstruction is the denoiser) and the distance of \"\n    \"each reflection's hits is written into its hit distance guide. 0: the filter runs even then (the picture to compare with). With Ray Reconstruction not the plan nothing changes, whatever \"\n    \"this says. Live.\"",
+  "help": "\"Debug (A/B, Ray Reconstruction): what the ray traced reflections of the cars do while Ray Reconstruction takes the frame. \"\n    \"1 (the default): the paint reads the trace's raw image (the filter that takes the cone's grain out, mcla_gpu_car_selfrefl_rt_denoise, is skipped: Ray Reconstruction is the denoiser) and the distance of \"\n    \"each reflection's hits is written into its hit distance guide. 0: the filter runs even then (the picture to compare with). With Ray Reconstruction not the plan nothing changes, whatever \"\n    \"this says. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 1}"
@@ -5080,7 +5080,7 @@
   "type": "i32",
   "default": "1",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, CITY-RT G6): what the ray traced bounce light's per-pixel pass (ULTRA on a strong ray tracing card) does while Ray Reconstruction takes the frame. \"\n    \"1 (the default): it hands Ray Reconstruction its raw one-ray-a-pixel diffuse light (no filter of its own: Ray Reconstruction is the denoiser) and the length of each ray as the hit distance guide where no reflection gave one. \"\n    \"2: the same, but without the hit distance (NVIDIA's guide asks for it of the specular only). 0: it keeps its own filter even then (the picture to compare with). With Ray Reconstruction not the plan \"\n    \"(Super Resolution, FSR, no upscaler) nothing changes, whatever this says. Live.\"",
+  "help": "\"Debug (A/B, Ray Reconstruction): what the ray traced bounce light's per-pixel pass (ULTRA on a strong ray tracing card) does while Ray Reconstruction takes the frame. \"\n    \"1 (the default): it hands Ray Reconstruction its raw one-ray-a-pixel diffuse light (no filter of its own: Ray Reconstruction is the denoiser) and the length of each ray as the hit distance guide where no reflection gave one. \"\n    \"2: the same, but without the hit distance (NVIDIA's guide asks for it of the specular only). 0: it keeps its own filter even then (the picture to compare with). With Ray Reconstruction not the plan \"\n    \"(Super Resolution, FSR, no upscaler) nothing changes, whatever this says. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 2}"
@@ -5092,7 +5092,7 @@
   "type": "i32",
   "default": "1",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, Ray Reconstruction, perf/DLSS-RR.md, RT-LIGHTS-D1 part 2): what the ray traced light visibility (mcla_gpu_rt_lights) does while Ray Reconstruction takes the frame. 1 (the default): the filter \"\\n    \"does not run (Ray Reconstruction is the denoiser: it cleans the picture the light pass draws with the one-ray-a-pixel visibility in it), and the light pass reads the unfiltered visibility. 0: the effect keeps its own filter even then (the picture to compare with). \"\\n    \"With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, whatever this says. Live.\"",
+  "help": "\"Debug (A/B, Ray Reconstruction): what the ray traced light visibility (mcla_gpu_rt_lights) does while Ray Reconstruction takes the frame. 1 (the default): the filter \"\n    \"does not run (Ray Reconstruction is the denoiser: it cleans the picture the light pass draws with the one-ray-a-pixel visibility in it), and the light pass reads the unfiltered visibility. 0: the effect keeps its own filter even then (the picture to compare with). \"\n    \"With Ray Reconstruction not the plan (Super Resolution, FSR, no upscaler) nothing changes, whatever this says. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 1}"
@@ -7286,6 +7286,18 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_mirror_debug_lookup": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Cinematic",
+  "help": "\"Debug glass lookup on sampled glass-only mirror captures. 0 uses the normal lookup, 1 samples the centre, 2 samples outside the rear image, 3 fills the cabin mask and samples the centre through it.\"",
+  "traits": [
+   "rex::Range{0, 3}",
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_capture_log_every": {
   "type": "i32",
   "default": "30",
@@ -7313,7 +7325,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Cinematic",
-  "help": "\"Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts. Empty or off disables buffer capture.\"",
+  "help": "\"Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts,shadow_mask,shadow_car,shadow_rt_sun,shadow_contact,depth,mirror. Empty or off disables buffer capture.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -7936,7 +7948,7 @@
    "// play). It was tagged kRequiresRestart, and its pause row said \"(RESTART)\".",
    "// CHECK: in daylight, FOLIAGE SHADOWS flipped in the pause menu shows after resuming, no restart.",
    "// The row is on LIGHTING AND SHADOWS right after SHADOWS and is grey while SHADOWS is off (the sun's shadow maps are not drawn then).",
-   "// CHECK: the hook only skips the refresh, so flipped to true while playing the silhouettes already baked may stay in use (perf\\LEGACY-GFX-AUDIT.md B9)."
+   "// CHECK: the hook only skips the refresh, so flipped to true while playing the silhouettes already baked may stay in use."
   ],
   "pp_depth": 0
  },
@@ -8269,7 +8281,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/Performance",
-  "help": "\"Windows 10 1709 or later. 0 = off (default). 1 = requests HighQoS for the game process \"\n    \"(execution speed throttling off) while its window has focus. Windows manages process \"\n    \"throttling again when focus is lost and always chooses which cores run the threads. \"\n    \"2 = also requests HighQoS for the render thread, audio threads and frame generation pacer \"\n    \"for the whole session. On hybrid CPUs, level 2 selects Pro Audio when audio_mixer_priority \"\n    \"is automatic (-1). An explicit audio_mixer_priority overrides the Pro Audio choice. \"\n    \"-1 = automatic (level 1 on supported Windows, off elsewhere). \"\n    \"Takes effect at the next start. The [qos] log lines say what was applied. See perf/HYBRID-QOS.md.\"",
+  "help": "\"Windows 10 1709 or later. 0 = off (default). 1 = requests HighQoS for the game process \"\n    \"(execution speed throttling off) while its window has focus. Windows manages process \"\n    \"throttling again when focus is lost and always chooses which cores run the threads. \"\n    \"2 = also requests HighQoS for the render thread, audio threads and frame generation pacer \"\n    \"for the whole session. On hybrid CPUs, level 2 selects Pro Audio when audio_mixer_priority \"\n    \"is automatic (-1). An explicit audio_mixer_priority overrides the Pro Audio choice. \"\n    \"-1 = automatic (level 1 on supported Windows, off elsewhere). \"\n    \"Takes effect at the next start. The [qos] log lines say what was applied.\"",
   "traits": [
    "rex::Range{-1, 2}",
    "rex::kDebugOnly",
@@ -8580,7 +8592,7 @@
   ],
   "comments": [
    "// Live. The one reader of the dev switch is sub_8235FA90, Vehicle::Draw's phase 0x10 / shadow-pass",
-   "// routine (feature-parity/GFX-UPGRADES-DESIGN.md 13.2). The recompiled code reads node+4 with",
+   "// routine. The recompiled code reads node+4 with",
    "// `lwz r11,4(r9)` at 0x8235FB20 on every call and keeps no copy. The routine sets the car up at",
    "// LOD 2 and, only while the switch is OFF, sets it up once more at the forced LOD",
    "// (dword_827E624C, 1) before the draw: with the switch on the car is drawn at LOD 2. (That LOD 2 is",
@@ -8588,8 +8600,8 @@
    "// node+4 equal to this cvar every frame, so a flip reaches the game at the next shadow draw; the",
    "// restart tag and \"applies at the next start\" came from the fork, which listed the switch among",
    "// the options read at start-up (true for TREE IMPOSTORS and SCREEN BLUR, below, not for this one).",
-   "// CHECK: perf/scripts/chain-live3b.ps1 flips it in free roam in daylight and compares the car's",
-   "// shadow before and after. At night the 0x400 phase does not go through this routine, so nothing",
+   "// CHECK: Compare the car's shadow in daylight in free roam before and after a change.",
+   "// At night the 0x400 phase does not go through this routine, so nothing",
    "// changes there."
   ],
   "pp_depth": 0
@@ -12462,7 +12474,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/HUD",
-  "help": "\"Debug, the cheap mirror (perf/MIRRORS-SURVEY.md B): a multiple of the mirror camera's field of view (the stamp is 5.2:1, so the game's own is very wide). 1.0 (the default) leaves it; 0.5 shows roughly half the angle, so the game's own culling keeps fewer draws. Only narrows (0.1 to 1.0); the picture changes. Live.\"",
+  "help": "\"Debug, the rear view mirror: a multiple of the mirror camera's field of view (the stamp is 5.2:1, so the \"\n    \"game's own is very wide). 1.0 (the default) leaves it; 0.5 shows roughly half the angle, so the game's own culling keeps fewer draws. \"\n    \"Only narrows (0.1 to 1.0); the picture changes. Live.\"",
   "traits": [
    "rex::Range{0.1, 1.0}",
    "rex::kDebugOnly"
@@ -12474,7 +12486,7 @@
   "type": "f64",
   "default": "0.0",
   "category": "MCLA/HUD",
-  "help": "\"Debug, the cheap mirror (perf/MIRRORS-SURVEY.md C): while the mirror's phase runs, a city sector is drawn in detail only within this many metres (the game's own radius is 300 m times lod_city_scale); the rest is the coarse one-model-a-sector city. 0 (the default) leaves it. Only ever shrinks the radius. CHECK: it works only if the game walks the city's sectors inside the mirror's phase (rearview_diag and the log's mirror draw count say). Live.\"",
+  "help": "\"Debug, the rear view mirror: while the mirror's phase runs, a city sector is drawn in detail only within \"\n    \"this many metres (the game's own radius is 300 m times lod_city_scale); the rest is the coarse one-model-a-sector city. 0 (the default) leaves it. \"\n    \"Only ever shrinks the radius. CHECK: it works only if the game walks the city's sectors inside the mirror's phase (rearview_diag and the log's \"\n    \"mirror draw count say). Live.\"",
   "traits": [
    "rex::Range{0.0, 2000.0}",
    "rex::kDebugOnly"
@@ -12486,7 +12498,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Debug, the cheap mirror (perf/MIRRORS-SURVEY.md A): the rear view mirror's draws (the ones whose viewport is the mirror's rectangle, rearview_window_*) are their own class: they skip the per-draw work of the main view's effects (ambient occlusion, contact shadows, sun shafts, volumetric light, car reflections, the car dump and frame, the headlights, the light shadows), which would otherwise see a second camera's draws. Use mcla_gpu_mirror_census to count and time the draws even when classification is off. Live.\"",
+  "help": "\"Debug, the rear view mirror: the rear view mirror's draws (the ones whose viewport is the mirror's rectangle, \"\n    \"rearview_window_*) are their own class: they skip the per-draw work of the main view's effects (ambient occlusion, contact shadows, \"\n    \"sun shafts, volumetric light, car reflections, the car dump and frame, the headlights, the light shadows), which would otherwise see \"\n    \"a second camera's draws. Use mcla_gpu_mirror_census to count and time the draws even when classification is off. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -12497,7 +12509,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Debug, the side mirrors without ray tracing (perf/MIRROR-VIEW.md MV3 and MV6): runs the glass finder on any card, whatever the SIDE MIRRORS row says (the row runs it by itself while its view runs). It finds the car's two mirror glasses among its draws by their shape (a small flat patch, a pair across the car at one height facing back and inward, as the ray traced side mirrors do) and publishes whether a side mirror is on the picture and wide enough to be worth a view. Nothing is drawn by it. While it is off and the row's view is not running nothing is read and nothing is published. Live.\"",
+  "help": "\"Debug, the side mirrors without ray tracing: runs the glass finder on any card, whatever the SIDE MIRRORS row says (the row runs it by itself \"\n    \"while its view runs). It finds the car's two mirror glasses among its draws by their shape (a small flat patch, a pair across the car at one height facing back and inward, as the ray traced side \"\n    \"mirrors do) and publishes whether a side mirror is on the picture and wide enough to be worth a view. Nothing is drawn by it. While it is off and the row's view is not running nothing is read and nothing \"\n    \"is published. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -12520,7 +12532,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Debug, MIRROR-VIEW (perf/MIRROR-VIEW.md, package MV4): the car's two side mirror glasses are drawn again at the end of the scene, after the HUD mirror, showing the shared rear view where each pixel's reflected ray goes: a mirror that shows the street behind on a graphics card that cannot ray trace. The SIDE MIRRORS row turns this on by itself while its view runs; this switch is for a forced view (mcla_gpu_mirror_view 1 to 4, which leave the overlay to it). Off (the default): the row decides. Needs the view and mcla_gpu_mirror_glass on (the row runs both) and the guest half of the shared view (the mirror camera's field of view); where the ray traced side mirrors are on they win and this does nothing. Live.\"",
+  "help": "\"Debug, mirror overlay: the car's two side mirror glasses are drawn again at the end of the scene, after the HUD \"\n    \"mirror, showing the shared rear view where each pixel's reflected ray goes: a mirror that shows the street behind on a graphics card that cannot ray \"\n    \"trace. The MIRRORS row turns this on by itself while its view runs; this switch is for a forced view (mcla_gpu_mirror_view 1 to 4, which otherwise leave \"\n    \"the overlay to it). Off (the default): the row decides. Needs the view and mcla_gpu_mirror_glass on (the row runs both) and the guest half of the shared \"\n    \"view (the mirror camera's field of view); where the ray traced side mirrors are on they win and this does nothing. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -12531,7 +12543,7 @@
   "type": "f64",
   "default": "20.0",
   "category": "MCLA/GPU",
-  "help": "\"Debug, MIRROR-VIEW (perf/MIRROR-VIEW.md, section 2.3): the distance in metres beyond the mirror glass at which the glass overlay's lookup is exact (the glass is ahead of the eye the rear view is drawn from, so what is nearer or farther than this is shifted: 20 is the design's). Between 3 and 200. Live.\"",
+  "help": "\"Debug, mirror overlay distance: the distance in metres beyond the mirror glass at which the glass overlay's lookup is exact \"\n    \"(the glass is ahead of the eye the rear view is drawn from, so what is nearer or farther than this is shifted: 20 is the design's). Between 3 and 200. \"\n    \"Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{3.0, 200.0}"
