@@ -35,6 +35,7 @@
 #define GB_CLASS_INTERIOR 14
 #define GB_CLASS_WATER 15
 #define GB_CLASS_GARAGE_FLOOR 16
+#define GB_CLASS_PAINT_WITHOUT_LAMP_GRID 17
 #define GB_CLASS_MASK 31
 
 #define GB_FLAG_SSR 1
@@ -148,9 +149,19 @@ float GbMaterialLit(uint word) {
 float GbRt3Smoothness(float2 rt3) {
   return rt3.x;
 }
-uint GbRt3Class(float2 rt3) {
-  return uint(rt3.y * 255.0f + 0.5f) & uint(GB_CLASS_MASK);
+uint GbMaterialClass(uint class_and_flags) {
+  const uint cls = class_and_flags & uint(GB_CLASS_MASK);
+  return cls == GB_CLASS_PAINT_WITHOUT_LAMP_GRID ? GB_CLASS_PAINT : cls;
 }
+
+uint GbRt3Class(float2 rt3) {
+  return GbMaterialClass(uint(rt3.y * 255.0f + 0.5f));
+}
+
+bool GbRt3HasLampGrid(float2 rt3) {
+  return (uint(rt3.y * 255.0f + 0.5f) & uint(GB_CLASS_MASK)) != GB_CLASS_PAINT_WITHOUT_LAMP_GRID;
+}
+
 uint GbRt3Flags(float2 rt3) {
   return (uint(rt3.y * 255.0f + 0.5f) >> 5u) & 7u;
 }
