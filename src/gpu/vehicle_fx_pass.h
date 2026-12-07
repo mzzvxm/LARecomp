@@ -93,6 +93,9 @@ class VehicleFxPass {
   Pictures pictures_;
   larecomp::gpu::vehicle_fx::Feed::Car car_;
   larecomp::gpu::vehicle_fx::Geometry geometry_;  // kept for its capacity
+  larecomp::gpu::vehicle_fx::Feed::Car held_;  // the last published state, kept through a pause view (BeginFrame)
+  bool pause_seen_ = false;
+  bool pause_logged_ = false;
   bool wanted_ = false;
   bool armed_ = false;
   bool logged_ = false;
