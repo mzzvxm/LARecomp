@@ -2176,6 +2176,20 @@ void SourceChecks(const std::string& src) {
             Has(vpl_shader, "if (v.material_code != 0u)") &&
             Has(vpl_shader, "albedo *= PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy), nv);"),
         "PBR preserves the indirect composite while its direct draws shade the full-size material");
+  Check(Has(scene, "block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);"),
+        "the draw uses the actual pixel shader key for the vehicle grid mode");
+  Check(Has(ps, "const float4 rt3 = LoadPlane(g_push.slots.w, p);") &&
+            Has(ps, "mat.has_lamp_grid = GbRt3HasLampGrid(rt3);"),
+        "the light pass reads the vehicle grid bit from the material plane");
+  Check(Has(cpp, "ll::RenderSize(sf.render, gb.width, gb.height)") &&
+            Has(cpp, "ll::ScissorOfLight(l, rows, tan_x, tan_y, width, height)") &&
+            Has(cpp, "ll::ClipCarLampScissor(l, rows, tan_x, tan_y, width, height, rect)") &&
+            Has(cpp, "rin.render[0] = width;") && Has(cpp, "rin.render[1] = height;") &&
+            Has(cpp, "scissor_of_light(light, rows, tan_x, tan_y, width, height)") &&
+            Has(cpp, "ll::ClipCarLampScissor(light, rows, tan_x, tan_y, width, height, rect)") &&
+            Has(cpp, "in.width = width;") && Has(cpp, "in.height = height;") &&
+            Has(cpp, "RenderViewport viewport{0.0f, 0.0f, float(width), float(height)};"),
+        "light projection, masks, scissors and viewport use the picture extent");
   // The pass reads the neon contact setting live.
   Check(Has(cpp, "const bool contact_on = st::mcla_gpu_neon_contact.Get();") && Has(cpp, "contact_on_ = contact_on;"), "the pass reads mcla_gpu_neon_contact live (the A/B of the contact term)");
   // The pass draws from PlanDraws and reads the cost override live.
