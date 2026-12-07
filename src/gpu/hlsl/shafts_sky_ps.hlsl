@@ -13,6 +13,8 @@
 // the far end: 0). Only a sky shines: everything else is what the rays of the next pass are blocked
 // by. The colour is clamped to what a half float keeps and a NaN counts as black (max(NaN, 0) is 0).
 
+#include "bindless_slots.hlsli"
+
 #include "shafts_common.hlsli"
 
 #ifndef SHAFTS_MS
@@ -24,17 +26,17 @@ static const float3 kLuma = float3(0.2126f, 0.7152f, 0.0722f);
 // The brightness of the sample `s` of the pixel `p` (the plain texture has the one).
 float SampleShine(int2 p, uint s) {
 #if SHAFTS_MS
-  const float depth = g_textures_ms[g_push.slots.x].Load(p, s).r;
+  const float depth = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, s).r;
 #else
-  const float depth = g_textures[g_push.slots.x].Load(int3(p, 0)).r;
+  const float depth = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).r;
 #endif
   if (depth > g_push.sun.x) {
     return 0.0f;
   }
 #if SHAFTS_MS
-  float3 colour = g_textures_ms[g_push.slots.y].Load(p, s).rgb;
+  float3 colour = g_textures_ms[BindlessTextureMSIndex(g_push.slots.y)].Load(p, s).rgb;
 #else
-  float3 colour = g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;
+  float3 colour = g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;
 #endif
   colour = min(max(colour, 0.0f), 64.0f);
   return clamp(dot(colour, kLuma) - g_push.tint.w, 0.0f, g_push.sun.y);

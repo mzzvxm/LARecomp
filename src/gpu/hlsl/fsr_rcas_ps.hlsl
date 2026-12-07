@@ -44,7 +44,7 @@ ConstantBuffer<RcasPush> g_push : register(b0, space4);
 #include "ffx-fsr1/ffx_a.h"
 #define FSR_RCAS_F 1
 AF4 FsrRcasLoadF(ASU2 p) {
-  return AF4(g_textures[g_push.source].Load(int3(clamp(int2(p), int2(0, 0), g_push.input_max),
+  return AF4(g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(clamp(int2(p), int2(0, 0), g_push.input_max),
                                                  0)).rgb,
              1.0f);
 }

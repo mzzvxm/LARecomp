@@ -70,9 +70,9 @@ ConstantBuffer<PresentPush> g_push : register(b0, space4);
 #endif
 
 float3 RampAt(uint3 index) {
-  return float3(g_textures[g_push.ramp].Load(int3(index.r, 0, 0)).r,
-                g_textures[g_push.ramp].Load(int3(index.g, 0, 0)).g,
-                g_textures[g_push.ramp].Load(int3(index.b, 0, 0)).b);
+  return float3(g_textures[BindlessTexture2DIndex(g_push.ramp)].Load(int3(index.r, 0, 0)).r,
+                g_textures[BindlessTexture2DIndex(g_push.ramp)].Load(int3(index.g, 0, 0)).g,
+                g_textures[BindlessTexture2DIndex(g_push.ramp)].Load(int3(index.b, 0, 0)).b);
 }
 
 // hdr_flags bit 2 (hdr.h kHdrFlagExtendedCodes): the source is the HdrScene's float image, whose
@@ -123,12 +123,12 @@ float3 Texel(int2 at) {
   const int2 limit = int2(g_push.source_width, g_push.source_height) - 1;
   const int2 first = int2(int(g_push.gap), int(g_push.gap));
   const int3 where = int3(clamp(at, first, limit), 0);
-  float3 texel = g_textures[g_push.source].Load(where).rgb;
+  float3 texel = g_textures[BindlessTexture2DIndex(g_push.source)].Load(where).rgb;
 #if PRESENT_NO_RAMP
   return texel;
 #else
   if ((g_push.hdr_flags & kComposeLayers) != 0u) {
-    texel = ComposeLayers(texel, g_textures[g_push.ui].Load(where), g_push.ui_alpha);
+    texel = ComposeLayers(texel, g_textures[BindlessTexture2DIndex(g_push.ui)].Load(where), g_push.ui_alpha);
   }
   return Ramp(texel);
 #endif

@@ -722,7 +722,7 @@ void CheckShader(const std::string& dir) {
   double v = 0.0;
   Check(Constant(main_ps, "kRtOcclusionFlag", &v) && uint32_t(v) == ra::kMainFlag, "ao_main_ps.hlsl kRtOcclusionFlag is the header's kMainFlag");
   // The traced image's slot is in lin.x as a number, for the plain pass and the bounce light's alike (the colour chain takes slots.x, slots.y, slots2.w).
-  Check(main_ps.find("g_textures[uint(g_push.lin.x)].Load(int3(pixel, 0)).x") != std::string::npos &&
+  Check(main_ps.find("g_textures[BindlessTexture2DIndex(uint(g_push.lin.x))].Load(int3(pixel, 0)).x") != std::string::npos &&
             main_ps.find("return max(pow(traced, g_push.shape.x), g_push.shape.y);") != std::string::npos,
         "ao_main_ps.hlsl reads the traced image in lin.x and shapes it as CombineVisibility does");
   size_t rule_count = 0;

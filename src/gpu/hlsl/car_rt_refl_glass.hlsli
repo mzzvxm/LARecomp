@@ -23,6 +23,8 @@
 
 #ifndef CAR_RT_REFL_GLASS_HLSLI
 #define CAR_RT_REFL_GLASS_HLSLI
+#include "bindless_slots.hlsli"
+
 
 // car_glass_rules.h: the same numbers
 static const float kGlassF0 = 0.04;            // the reflectance of glass facing the camera
@@ -131,7 +133,7 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    Texture2D<float4> history = g_textures[g_push.slots.x];
+    Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
     float4 guide;
     g_output[texel] = TraceGlassTexel(history, texel, guide);
     if ((g_push.slots.w & kCarDnTraceGuide) != 0u) g_denoiseGuide[texel] = guide;
