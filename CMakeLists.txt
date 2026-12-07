@@ -34,7 +34,7 @@ endif()
 if(REXSDK_DIR)
     add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 else()
-    find_package(rexglue 0.12.0 REQUIRED CONFIG)
+    find_package(rexglue 0.13.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
 rexglue_project(larecomp OUTPUT_DIR generated)
