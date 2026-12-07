@@ -38,7 +38,7 @@ bool FrameIds::ReadyToReset() const {
   return attached_ && needs_reset_ && frames_.empty() && in_flight_ == 0;
 }
 
-FrameId FrameIds::Start(uint32_t epoch) {
+FrameId FrameIds::Start(uint32_t epoch, uint64_t game_frame) {
   std::lock_guard lock(mutex_);
   if (!attached_ || needs_reset_ || last_ == UINT64_MAX) return {};
   if (epoch != epoch_) {
@@ -46,7 +46,7 @@ FrameId FrameIds::Start(uint32_t epoch) {
     epoch_ = epoch;
   }
   frames_.erase(awaiting_handover_);
-  const FrameId id{last_ + 1, epoch};
+  const FrameId id{last_ + 1, epoch, game_frame};
   frames_.try_emplace(id.value);
   last_ = id.value;
   awaiting_handover_ = id.value;
