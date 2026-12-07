@@ -100,6 +100,8 @@ enum class SurfaceClass : uint8_t {
 };
 inline constexpr uint32_t kClassBits = 5;
 inline constexpr uint32_t kClassMask = (1u << kClassBits) - 1;
+// Packed paint variant whose colour has no per-pixel street-lamp grid term.
+inline constexpr uint32_t kPaintWithoutLampGrid = uint32_t(SurfaceClass::kCount);
 
 // The three flags that ride with the class in RT3.g (bits 5, 6 and 7 of the byte) and in the material word (bits 13, 14 and 15).
 inline constexpr uint32_t kMaterialFlagSsr = 1u;           // eligible for screen-space reflections
