@@ -1065,6 +1065,9 @@ if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
 endif()
 if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
     target_sources(larecomp_gpu PRIVATE backend_vulkan.cpp)
+    add_executable(larecomp_vulkan_creation_loader_test EXCLUDE_FROM_ALL vulkan_creation_loader_test.cpp)
+    target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
+        "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
 
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
