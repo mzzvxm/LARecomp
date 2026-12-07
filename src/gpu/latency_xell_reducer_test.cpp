@@ -47,8 +47,9 @@ void PairAcrossDelayedPresent() {
   Check(!ids.Start(kEpoch), "no frame before attachment");
   Check(ids.Attach() && !ids.Attach(), "one attachment");
   Check(!ids.Quiesced(), "an attached tracker is open even without calls in flight");
-  const auto delayed = ids.Start(kEpoch);
-  Check(delayed.value == 1 && delayed.epoch == kEpoch, "first token carries sequence and epoch");
+  const auto delayed = ids.Start(kEpoch, 900);
+  Check(delayed.value == 1 && delayed.epoch == kEpoch && delayed.game_frame == 900,
+        "first token carries its sequence, epoch and game frame");
   Check(!reducer.Send(ids, delayed, Phase::kSimulationStart), "sleep before simulation");
   reducer.Submit(ids, delayed);
   Check(!reducer.Send(ids, delayed, Phase::kSleep), "no duplicate sleep");
@@ -63,7 +64,7 @@ void PairAcrossDelayedPresent() {
   const auto no_present = ids.Start(kEpoch);
   reducer.Submit(ids, no_present);
   ids.Discard(no_present);
-  const auto next = ids.Start(kEpoch);
+  const auto next = ids.Start(kEpoch, 924);
   reducer.Submit(ids, next);
   Check(!reducer.Send(ids, no_present, Phase::kPresentStart), "discarded submission cannot present");
   Check(!reducer.Send(ids, {}, Phase::kPresentStart), "idle present has no id");
