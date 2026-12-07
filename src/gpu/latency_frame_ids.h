@@ -10,6 +10,7 @@ namespace mcla::gpu::latency {
 struct FrameId {
   uint64_t value = 0;
   uint32_t epoch = 0;
+  uint64_t game_frame = 0;
 
   explicit operator bool() const { return value != 0; }
   bool operator==(const FrameId&) const = default;
@@ -48,7 +49,7 @@ class FrameIds {
   bool NeedsReset() const;
   bool ReadyToReset() const;
 
-  FrameId Start(uint32_t epoch);
+  FrameId Start(uint32_t epoch, uint64_t game_frame = 0);
   void Discard(FrameId id);
 
   // The callback runs without the bookkeeping lock. No later phase of this ID
