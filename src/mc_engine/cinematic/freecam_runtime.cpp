@@ -273,7 +273,6 @@ void StopRecording(const char* why) {
     const fc::Stats st = fc::Summarize(g.record);
     LARECOMP_APP_INFO("[fly] recording ended ({}): {} samples over {:.2f} s, {:.1f} m flown, fastest {:.1f} m/s, {} cut mark(s): {}", why, st.samples, st.duration,
                       st.distance, st.max_speed, st.cuts, g.path);
-    LARECOMP_APP_INFO("[fly] to make a scene's camera track of it: python -I ports\\scripts\\scene_cam.py convert {} -o flight.scene", g.path);
     g.record.samples.clear();
     g.pending.clear();
     if (larecomp::settings::mcla_freecam_record.Get()) larecomp::cvar::SetFlagByName("mcla_freecam_record", "false");
