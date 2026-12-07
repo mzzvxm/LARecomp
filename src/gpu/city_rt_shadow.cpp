@@ -392,6 +392,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   if (!check || check_view) {
     result.recorded = true;
     result.slot = image_.slot;
+    result.image = &image_;
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
   const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u);
@@ -399,6 +400,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
       result.slot = filtered->slot;
+      if (result.recorded) result.image = filtered;
     }
   }
   if (!first_logged_ || state != last_state_) {

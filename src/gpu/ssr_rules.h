@@ -526,6 +526,12 @@ inline bool SameCamera(const float a[16], const float b[16], float tolerance = 1
   return worst <= tolerance * largest;
 }
 
+inline bool SameHistoryCamera(const HistoryKey& last, const HistoryKey& now,
+                              const float previous[16], const float current[16]) {
+  return last.valid && now.valid && last.frame + 1 == now.frame && last.pause_fx == now.pause_fx &&
+         SameCamera(previous, current);
+}
+
 // The cap a reflection's colour is held to, in the target's own units.
 constexpr float CapFor(float exposure_factor) { return kCapSceneWhites * (exposure_factor > 0.0f ? exposure_factor : kDefaultExposure); }
 

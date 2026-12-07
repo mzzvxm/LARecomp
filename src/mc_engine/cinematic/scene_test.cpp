@@ -6,7 +6,7 @@
 //   <build dir>/larecomp_scene_test a.scene b.scene              no checks: parses each file and prints what the game would
 //                                                                say about it (exit 1 when one has an error)
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/scene_test.cpp src/mc_engine/cinematic/scene.cpp -o scene_test.exe
 
 #include <cmath>
@@ -744,7 +744,23 @@ int ParseFiles(int argc, char** argv) {
     return rc;
 }
 
-// capture mode (M2a): `capture fps N [step 1/N]`, `capture off`, the take's window
+void TestInput() {
+    const auto parsed = ParseScene("at 2 input pause 36\nend 5\n");
+    const auto* input = First(parsed.scene, Track::kInput);
+    Check(parsed.Ok() && input && input->t == 2 && input->state == 36, "a timed pause keeps its time and updates");
+    Check(Summarize(parsed.scene).find("input 1") != std::string::npos, "scene summary counts input keys");
+    Check(!HasAuthoredPause(ParseScene("at 2 mark resume\nend 5\n").scene, 1, 3), "pause gate ignores a scene without input");
+    Check(!HasAuthoredPause(parsed.scene, 3, 4), "pause gate excludes a key before the start");
+    Check(!HasAuthoredPause(parsed.scene, 1, 2), "pause gate excludes a key at the exclusive end");
+    Check(HasAuthoredPause(parsed.scene, 1, 3), "pause gate includes a key inside the window");
+    Check(HasAuthoredPause(parsed.scene, 2, 3), "pause gate includes a key at the first frame");
+    Check(HasAuthoredPause(parsed.scene, 1, -1), "pause gate accepts a window with no explicit end");
+    for (const char* key : {"input pause 36", "at 2 input pause 12.5", "at 2 input pause 601", "at 2 input start 36"}) {
+        CheckError(key, "input pause <updates>");
+    }
+}
+
+// Capture mode: `capture fps N [step 1/N]`, `capture off`, and the take's window.
 void TestCapture() {
     const ParseResult r = ParseScene(
         "scene cap fps 60 step 1/60\n"
@@ -1067,6 +1083,7 @@ int main(int argc, char** argv) {
     TestClock();
     TestReload();
     TestCapture();
+    TestInput();
     TestCvarRefusal();
     TestCaptureOptions();
     TestAmbientWorld();

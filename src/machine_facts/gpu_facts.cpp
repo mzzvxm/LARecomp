@@ -249,28 +249,53 @@ bool Present(const std::filesystem::path& path) {
 void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
   const bool d3d = out.api == "d3d12";
   const auto loader = d3d ? "amd_fidelityfx_loader_dx12.dll" : "amd_fidelityfx_loader_vk.dll";
+#ifdef __linux__
+  out.fidelityfx_files = Present(folder / "liblarecomp_ffx_vk.so");
+#else
   const auto upscaler = d3d ? "amd_fidelityfx_upscaler_dx12.dll" : "amd_fidelityfx_upscaler_vk.dll";
   const auto fg = d3d ? "amd_fidelityfx_framegeneration_dx12.dll"
                       : "amd_fidelityfx_framegeneration_vk.dll";
   out.fidelityfx_files = Present(folder / loader) && Present(folder / upscaler);
-  out.streamline_files = Present(folder / "sl.interposer.dll") && Present(folder / "sl.common.dll") &&
-                         Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
+#endif
+#if defined(LARECOMP_DLSS_NGX)
+  // Linux: NGX directly; the DLSS snippet library sits next to the game (temporal_dlss_ngx.cpp).
+  out.dlss_files = false;
+  std::error_code dir_error;
+  for (const auto& entry : std::filesystem::directory_iterator(folder, dir_error)) {
+    if (entry.path().filename().string().starts_with("libnvidia-ngx-dlss.so")) {
+      out.dlss_files = true;
+      break;
+    }
+  }
+#else
+  out.dlss_files = Present(folder / "sl.interposer.dll") && Present(folder / "sl.common.dll") &&
+                   Present(folder / "sl.dlss.dll") && Present(folder / "nvngx_dlss.dll");
+#endif
   if (!probe || !out.selected || out.api.empty()) return;
 
   if (!*out.fidelityfx_files) out.fsr31 = out.fsr4 = false;
   // The installed FSR 3.1 provider is listed on non-AMD cards from the same device and file
   // checks as the renderer's lazy path. AMD provider versions need a runtime query.
+#ifdef __linux__
+  if (out.fsr31.value_or(true)) out.fsr31 = kFfxBuilt && *out.fidelityfx_files;
+  out.fsr4 = false;
+#else
   if (!out.fsr31 && out.adapters[*out.selected].vendor_id != gc::kVendorAmd) out.fsr31 = true;
-#if defined(LARECOMP_HAS_FFX_FG)
+#endif
+#if defined(LARECOMP_HAS_FFX_FG) && defined(__linux__)
+  out.fsr31_fg = out.fsr31.value_or(false);
+#elif defined(LARECOMP_HAS_FFX_FG)
   if (!Present(folder / loader) || !Present(folder / fg)) out.fsr31_fg = false;
 #else
+#ifndef __linux__
   (void)fg;
+#endif
   out.fsr31_fg = false;
 #endif
   if (!out.rtx.value_or(false) || !kDlssBuilt) {
     out.dlss = "no";
     out.dlss_fg = false;
-  } else if (!*out.streamline_files) {
+  } else if (!*out.dlss_files) {
     out.dlss = "needs_setup";
     out.dlss_fg = false;
   } else if (!dlss::NameLooksLikeFrameGeneration(out.adapters[*out.selected].name) ||
@@ -278,6 +303,11 @@ void ReadFiles(GpuFacts& out, const std::filesystem::path& folder, bool probe) {
     out.dlss_fg = false;
   }
   if (out.denoiser != "nvidia") out.dlss_rr = "no";
+#if defined(LARECOMP_DLSS_NGX)
+  else if (!*out.dlss_files || !dlss::NgxRayReconstructionFilesPresent(folder)) {
+    out.dlss_rr = "needs_setup";
+  }
+#endif
   if (out.denoiser != "amd") out.ray_regen = "no";
   else if (!rayregen::BuildHas() || !d3d || !out.rx9000.value_or(false)) out.ray_regen = "unsupported";
   else if (!Present(folder / loader) || !Present(folder / "amd_fidelityfx_denoiser_dx12.dll")) {
@@ -366,11 +396,7 @@ void RefreshGpuFacts(GpuFacts& out) {
     if (dlss_fg.listed) out.dlss_multiplier = dlss_fg.max_multiplier;
     else out.dlss_multiplier.reset();
   }
-  switch (latency::AvailableKind()) {
-    case latency::Kind::kNone: out.latency = "none"; break;
-    case latency::Kind::kReflex: out.latency = "reflex"; break;
-    case latency::Kind::kAntiLag: out.latency = "antilag2"; break;
-  }
+  out.latency = latency::KindFact(latency::AvailableKind());
   out.latency_auto = latency::AutoIsOn();
 
   const auto rr = dlss::GetRayReconstructionFacts();

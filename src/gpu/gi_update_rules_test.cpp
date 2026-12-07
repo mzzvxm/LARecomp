@@ -399,7 +399,7 @@ void TestRaySet() {
     Check(mean_err / cnt < 0.02 && worst < (n == 64 ? 0.12 : 0.25), Num("%.0f rays in a closed uniform environment: the irradiance is its radiance (mean error %.3f, worst %.3f)", n, mean_err / cnt, worst));
   }
 
-  // a hit with no data is a miss, not a black occluder (CITY-RT-REVIEW M5): the record of the twin's HitRecord, integrated as the blend does
+  // A hit with no data leaves the sky visible. Integrate the HitRecord result as the blend does.
   {
     const gu::Ray miss = gu::HitRecord(false, false, 0.0f, 120.0f, {}, false, false, 0);
     const gu::Ray nodata = gu::HitRecord(true, false, 7.0f, 120.0f, {}, false, true, 3);
@@ -1065,7 +1065,7 @@ void TestSources(const std::string& dir) {
             Has(trace, "#define CITY_HIT_FEEDBACK(P, N)") && Has(trace, "p.units = 1.0f") && Has(trace, "0x80u"),
         "the trace shades in the library's GI mode: the sun ray, the glow, one stochastic lamp, the field's feedback, the paint's units, the city's instance mask only");
   Check(!Has(trace, "CITY_HIT_AMBIENT") && Has(trace, "GiLookup(") && !Has(trace, "GiAmbientAt("), "the probes' own hits take the field's surfaces only, never AmbientAt (gi_frame.h)");
-  // a hit with no data is a miss (CITY-RT-REVIEW M5): the hit flag, the distance and the LOD flag are set only after CityHitDecode said the data is valid
+  // Set the hit flag, distance and LOD flag only after CityHitDecode reports valid data.
   {
     const size_t decode = At(trace, "const CityHit decoded = CityHitDecode(");
     const size_t valid = At(trace, "if (decoded.valid != 0u)");

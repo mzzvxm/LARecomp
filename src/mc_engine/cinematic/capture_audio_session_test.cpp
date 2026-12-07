@@ -1,7 +1,7 @@
 // Check of a take's sound session (capture_audio_core.h: Session, against a MixerPort): the order of the calls capture mode makes, the
 // tickets, the frames pulled off the queue, the WAV. The mixer is a fake with a thread of its own that makes one frame per ticket (its value
 // says which one it is), has a queue of 8 like the SDK's and a stale queue from before the take. A program of its own: no game, no ReXGlue.
-// It includes capture_audio_core.cpp itself, so one file builds it (tools/unit-test.ps1 or the CMake target larecomp_capture_audio_session_test).
+// It includes capture_audio_core.cpp itself, so one file builds it (the CMake target larecomp_capture_audio_session_test).
 //
 // What it checks:
 //   - the file holds exactly the video's samples after EVERY frame (SamplesThrough), at rates from 10 to 120 fps, stereo and 5.1;

@@ -5,7 +5,7 @@
 //   cmake --build <build dir> --target larecomp_take_test      (CMakeLists.txt)
 //   <build dir>/larecomp_take_test [sample.json]
 //
-// The compile by hand (the msvc-target clang of labuild, include path src/mc_engine/cinematic):
+// The compile by hand (the MSVC-targeting clang++, include path src/mc_engine/cinematic):
 //   clang++ -std=c++23 src/mc_engine/cinematic/take_folder_test.cpp src/mc_engine/cinematic/take_folder.cpp src/mc_engine/cinematic/capture_core.cpp
 //           -o take_folder_test.exe
 //
@@ -762,12 +762,12 @@ TakeReport SampleReport() {
     r.wall_s = 38.25;
     r.has_scene = true;
     r.scene_name = "take-20s";
-    r.scene_source = "C:\\mcv\\larecomp\\ports\\scripts\\scenes\\take-20s.scene";
+    r.scene_source = "C:\\Games\\LARecomp\\scenes\\take-20s.scene";
     r.scene_copy = kSceneCopyName;
     r.scene_fnv64 = Hex64(Fnv1a64("scene text", 10));
     r.first_scene_t = 12.00345678901234;
     r.scene_step_s = 1.0 / 60.0;
-    r.exe_path = "C:\\mcv\\larecomp\\ports\\exe\\b-m2b\\larecomp.exe";
+    r.exe_path = "C:\\Games\\LARecomp\\game\\larecomp.exe";
     r.exe_commit = "3f1755e339dfd8f9b9259c2d0d18514b41e4d4b7";
     r.version = "PATCH 10 - PREVIEW 2";
     r.width = 3840;

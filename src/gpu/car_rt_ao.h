@@ -114,6 +114,7 @@ class CarRtAo {
     bool recorded = false;
     uint32_t slot = kNoSlot;  // the image's bindless slot (a recorded frame)
     uint32_t raw_slot = kNoSlot;  // city sun combines the trace before filtering its mask
+    const HostImage* image = nullptr;  // image at slot, including the selected denoiser output
     bool occlusion = false;   // the image's r channel holds a traced term
     bool contact = false;     // ... its g channel
   };

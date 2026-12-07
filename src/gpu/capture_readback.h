@@ -44,6 +44,7 @@ class Device;
 class FrameLayers;
 class GBuffer;
 class PassTiming;
+class HostPasses;
 class PresentPass;
 struct HostImage;
 
@@ -56,12 +57,27 @@ struct VisualSource {
   uint32_t width = 0, height = 0, channel_offset = 0;
   bool swap_rb = false;
   bool alternate = false;
+  uint64_t age_frames = 0;
+  vis::FrameStamp origin;
+  vis::Stage stage = vis::Stage::kUnspecified;
+  uint32_t depth_tag_mask = 7;
+  vis::Sampling sampling = vis::Sampling::kUnspecified;
+  bool age_known = true;
+  vis::DepthGrid depth_grid = vis::DepthGrid::kUnspecified;
+  uint32_t depth_phase = 0;
+  uint32_t render_width = 0, render_height = 0;
 
   static VisualSource Image(const HostImage* image, uint32_t channel_offset = 0);
 };
+// Copy an input at its read point, before an aliased target can be reused.
+bool SnapshotVisualSource(plume::RenderCommandList* list, HostPasses& passes,
+                          const VisualSource& source, HostImage& snapshot);
 struct VisualSources {
   std::array<VisualSource, vis::kCount> images;
+  std::array<vis::Absence, vis::kCount> absent{};
   uint32_t empty = 0;
+  bool mirror_needs_coverage = false;
+  plume::RenderQueryPool* mirror_coverage = nullptr;
   const HostImage* depth = nullptr;
   bool native_reflection_fallback = false;
   bool road_view_drawn = false;
@@ -110,7 +126,8 @@ class CaptureReadback {
   void Lost(const char* why);
   // A retire action: the copy into `readback` has run.
   void Process(uint32_t readback, uint64_t update, uint64_t generation, double record_ms,
-               const vis::Frame& visual_frame, uint64_t visual_used);
+               vis::Frame visual_frame, uint64_t visual_used, bool mirror_needs_coverage,
+               plume::RenderQueryPool* mirror_coverage, const FrameWork& coverage_work);
 
   Device* device_ = nullptr;
   FrameRing* frames_ = nullptr;

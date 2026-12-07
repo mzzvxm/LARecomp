@@ -327,7 +327,7 @@ void GridCapChecks(Lcg& rng) {
     Check(cs::Luma(twin.light) <= cs::kLampSumCap * 1.0001f, "the dense hit's light is under the sum's cap");
   }
 
-  // 1b. FAR FIRST (CITY-RT-REVIEW S4): 150 lamps that cannot reach the point are first in the cursor's order (a row of cells with lower z), eight that do reach come after: the cap counts only lamps
+  // 1b. FAR FIRST: 150 lamps that cannot reach the point are first in the cursor's order (a row of cells with lower z), eight that do reach come after: the cap counts only lamps
   // that reach, so all eight are in and the light is their plain sum (the count before the reach test took the first 96, all of them far, and lit the hit by none)
   {
     GridWorld w;
@@ -679,7 +679,7 @@ void LampTermTextChecks(const std::string& src) {
   }
   const auto has = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
   CHECK(has(lib, "#if defined(CITY_HIT_LAMP_GRID)") && has(lib, "#elif defined(CITY_HIT_LAMP_LOAD)") && has(lib, "RtLampBegin(w, position, radius)") && has(lib, "kCityHitLampMax") && has(lib, "kCityHitLampSumCap"));
-  // the cap counts the lamps that reach (S4 of CITY-RT-REVIEW): the walk is bounded apart from it, and the pick's replay follows the same walk
+  // The cap counts lamps that reach the hit. The walk has a separate bound, and replay follows the same walk.
   CHECK(has(lib, "kCityHitLampWalkMax") && has(lib, "examined += e.reaches;") && has(lib, "walked < kCityHitLampWalkMax") && has(lib, "replayed < walked") && has(lib, "seen += e.reaches;"));
   CHECK(!has(lib, "examined += 1u;"));
   CHECK(has(lib, "CITY_HIT_GLOW_FACTOR(kind)") && has(lib, "CityHitGlowFactor(p, kind)") && has(lib, "CITY_HIT_CENSUS_ADD(word, value)") && has(lib, "CityHitCensus(p, CITY_HIT_CENSUS_GLOW_NIGHT + kind, 1u)"));
@@ -712,7 +712,7 @@ void LampTermChecks(const City& city, Lcg& rng, const std::string& src) {
     const cs::V3 plain = cs::LampsSum(0.9f, lamps.data(), 14, position, n);
     CHECK(few.examined == 14 && !few.cap_count && few.lit == 14);
     CHECK(cs::Luma(plain) > cs::kLampSumCap && few.cap_sum && Near(cs::Luma(few.light), cs::kLampSumCap, 1e-4) && Near(few.light.y / few.light.x, plain.y / plain.x, 1e-4));
-    // the cap counts the lamps that REACH the hit (CITY-RT-REVIEW S4): lamps that do not take no slot
+    // Only lamps that reach the hit take a slot in the cap.
     std::vector<cs::Lamp> many(200, lamps[0]);
     for (cs::Lamp& l : many) l.intensity = 1.0f;  // the reach is d^2 < 100: nothing at 40 m reaches: all walked, none examined, none lit
     const cs::LampLight dense = cs::LampsCapped(1.0f, many.data(), 200, {40.0f, 0.0f, 0.0f}, n);

@@ -4,7 +4,7 @@
 //   cmake --build <build dir> --target larecomp_split_test      (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_split_test
 //
-// The compile by hand (the msvc-target clang of labuild):
+// The compile by hand (the MSVC-targeting clang++):
 //   clang++ -std=c++23 -Wall -Wextra -I src/gpu src/gpu/split_test.cpp -o split_test.exe
 
 #include <algorithm>

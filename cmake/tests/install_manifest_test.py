@@ -41,16 +41,35 @@ set(CMAKE_CXX_COMPILE_OBJECT "${CMAKE_COMMAND} -E touch <OBJECT>")
 set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_COMMAND} -E touch <TARGET>")
 set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${CMAKE_COMMAND} -E touch <TARGET>")
 set(WIN32 ${fixture_windows})
+if(fixture_dlss)
+    if(WIN32)
+        set(CMAKE_SYSTEM_NAME Windows)
+    else()
+        set(CMAKE_SYSTEM_NAME Linux)
+    endif()
+    set(CMAKE_SYSTEM_PROCESSOR "${fixture_processor}")
+    include(dlss-fetch.cmake)
+endif()
 set(CMAKE_EXECUTABLE_SUFFIX "${fixture_suffix}")
 set(CMAKE_SHARED_LIBRARY_PREFIX "${fixture_lib_prefix}")
 set(CMAKE_SHARED_LIBRARY_SUFFIX "${fixture_lib_suffix}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/runtime")
+if(fixture_fidelityfx)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 add_executable(larecomp dummy.cpp)
 add_executable(larecomp_online_tool dummy.cpp)
 set_target_properties(larecomp larecomp_online_tool PROPERTIES LINKER_LANGUAGE CXX)
 set_target_properties(larecomp larecomp_online_tool PROPERTIES SUFFIX "${fixture_suffix}")
-if(fixture_gpu)
+if(fixture_gpu AND fixture_dlss)
+    add_library(larecomp_gpu OBJECT dummy.cpp)
+    set_target_properties(larecomp_gpu PROPERTIES LINKER_LANGUAGE CXX)
+    set(CMAKE_CXX_IMPLICIT_LINK_LIBRARIES "${fixture_cxx_library}")
+    include(dlss-link.cmake)
+    target_link_libraries(larecomp PRIVATE larecomp_gpu)
+    target_link_libraries(larecomp_online_tool PRIVATE larecomp_gpu)
+elseif(fixture_gpu)
     add_custom_target(larecomp_gpu)
 endif()
 if(fixture_exports)
@@ -63,7 +82,19 @@ endfunction()
 # Capture the copy rules without building the fixture targets.
 function(add_custom_command)
     file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/copies.txt" "${ARGV}\n")
+    if(fixture_fidelityfx AND ARGV0 STREQUAL "TARGET" AND ARGV1 STREQUAL "larecomp_ffx_vk")
+        file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/ffx-copy.txt" CONTENT "${ARGV}")
+    endif()
 endfunction()
+if(fixture_fidelityfx)
+    set(CMAKE_SYSTEM_NAME Linux)
+    set(LARECOMP_FFX_HAS_FRAMEGENERATION TRUE)
+    set(LARECOMP_FFX_HAS_DENOISER TRUE)
+    set(LARECOMP_GPU_BACKENDS D3D12 VULKAN)
+    function(target_compile_features)
+    endfunction()
+    add_subdirectory(src/gpu)
+endif()
 if(fixture_windows AND fixture_gpu)
     set(LARECOMP_FFX_KIT "${CMAKE_CURRENT_SOURCE_DIR}/kit/Kits/FidelityFX")
     set(LARECOMP_STREAMLINE_KIT "${CMAKE_CURRENT_SOURCE_DIR}/kit")
@@ -116,11 +147,16 @@ def write(path, contents='fixture\n'):
     path.write_text(contents, encoding='utf-8', newline='\n')
 
 
-def check_deps():
+def load_validator():
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location('validate_contract', VALIDATOR)
     validator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(validator)
+    return validator
+
+
+def check_deps():
+    validator = load_validator()
     schema = read(CONTRACT / 'schemas/deps.schema.json')
     assert validator.schema_keywords(schema) <= validator.SUPPORTED_KEYWORDS
     for path in (ROOT / 'cmake/deps.json', CONTRACT / 'examples/deps/deps.example.json'):
@@ -166,6 +202,34 @@ def check_gpu_names(kit):
             assert applies == vector[answers[group]], (group, pattern, vector['name'])
 
 
+def dlss_link_block(cmake_source):
+    block = re.search(r'^if\(LARECOMP_DLSS_LINUX_KIT\)\n.*?^endif\(\)\n', cmake_source, re.M | re.S)
+    assert block, 'missing Linux NGX link block'
+    return block
+
+
+def check_dlss_link_scope(root=ROOT):
+    # The configure fixture only executes the NGX block. Scan the production
+    # commands too so a second libstdc++ link elsewhere cannot escape the test.
+    commands = load_validator().cmake_commands
+    gpu = root / 'src/gpu/CMakeLists.txt'
+    paths = [root / 'CMakeLists.txt', *(root / 'src').rglob('CMakeLists.txt'),
+             *(root / 'src').rglob('*.cmake'), *(root / 'cmake').rglob('*.cmake')]
+    links = []
+    for path in paths:
+        source = path.read_text(encoding='utf-8-sig')
+        for name, args, line in commands(source):
+            if not any('stdc++' in value for _, value in args):
+                continue
+            assert path == gpu, f'{path}:{line}: libstdc++ must be linked inside the Linux NGX block'
+            block = dlss_link_block(source)
+            first = source.count('\n', 0, block.start()) + 1
+            last = source.count('\n', 0, block.end())
+            assert first < line < last and name == 'target_link_libraries', (path, line, name)
+            links.append((path, line))
+    assert len(links) == 1, links
+
+
 def prepare_tree(source, deps):
     for filename in CONSTANT_SOURCES:
         write(source / filename, (ROOT / filename).read_text(encoding='utf-8'))
@@ -173,7 +237,7 @@ def prepare_tree(source, deps):
         if path.is_file():
             write(source / 'cmake' / path.name, path.read_text(encoding='utf-8'))
     for filename in (
-        'dummy.cpp', 'src/assets/fake.own', 'assets/gamecontrollerdb.txt', 'assets/mcla_pipelines.bin',
+        'dummy.cpp', 'temporal_dlss_ngx.cpp', 'src/assets/fake.own', 'assets/gamecontrollerdb.txt', 'assets/mcla_pipelines.bin',
         'assets/D3D12/LICENCE-MIT.txt', 'src/achievements.toml', 'src/keycaps/key.png',
         'dxc-kit/lib/libdxcompiler.so', 'dxc-kit/LICENSE-LLVM.txt',
         'thirdparty/libmspack/libmspack/mspack/lzxd.c',
@@ -191,6 +255,13 @@ def prepare_tree(source, deps):
     stage = cmakelists.split('    # BS-G game runtime staging.', 1)[1].split('    # Floating-point contraction', 1)[0]
     write(source / 'setup-stage.cmake', '#' + setup + '#' + mspack)
     write(source / 'game-stage.cmake', '#' + stage)
+    dlss_gate = cmakelists.split('        # Linux DLSS uses the pinned x86-64 NGX kit.\n', 1)[1]
+    dlss_gate = dlss_gate.split('        add_subdirectory(src/gpu)', 1)[0]
+    dlss_option = re.search(r'^ *option\(LARECOMP_DLSS_FETCH [^\n]+\n', cmakelists, re.M)
+    assert dlss_option
+    write(source / 'dlss-fetch.cmake', dlss_option.group(0) + dlss_gate)
+    gpu_cmake = (ROOT / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
+    write(source / 'dlss-link.cmake', dlss_link_block(gpu_cmake).group(0))
     # The lines that give min_launcher to settings-ui.json (settings_ui_data.h) and machine.json (a compile definition), as they are.
     header = re.search(r'^ *set\(GX_MIN_LAUNCHER [^\n]*\n *configure_file\(src/settings_ui/ui_data\.h\.in settings_ui_data\.h @ONLY\)\n',
                        cmakelists, re.M)
@@ -201,18 +272,21 @@ def prepare_tree(source, deps):
     write(source / 'CMakeLists.txt', FIXTURE)
 
 
-def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=False, exports=False, error=None):
-    write(output / 'runtime/assets/default.xex', 'synthetic codegen input')
+def configure(cmake, source, output, *, windows, mingw=False, gpu=True, full=False, exports=False,
+              options=(), diagnostic=None, error=None, runtime='runtime'):
+    write(output / runtime / 'assets/default.xex', 'synthetic codegen input')
     write(output / 'copies.txt', '')
-    run([cmake, '-S', str(source), '-B', str(output), '-G', 'Ninja',
-         f'-Dfixture_windows={int(windows)}', f'-Dfixture_gpu={int(gpu)}',
-         f'-Dfixture_full={int(full)}', f'-Dfixture_exports={int(exports)}',
-         '-Dfixture_suffix=' + ('.exe' if windows else ''),
-         '-Dfixture_lib_prefix=' + ('lib' if mingw or not windows else ''),
-         '-Dfixture_lib_suffix=' + ('.dll' if windows else '.so')], error=error)
+    log = run([cmake, '-S', str(source), '-B', str(output), '-G', 'Ninja',
+               f'-Dfixture_windows={int(windows)}', f'-Dfixture_gpu={int(gpu)}',
+               f'-Dfixture_full={int(full)}', f'-Dfixture_exports={int(exports)}',
+               '-Dfixture_suffix=' + ('.exe' if windows else ''),
+               '-Dfixture_lib_prefix=' + ('lib' if mingw or not windows else ''),
+               '-Dfixture_lib_suffix=' + ('.dll' if windows else '.so'), *options], error=error)
     if error is not None:
         return None
-    path = output / 'runtime/install-manifest.json'
+    if diagnostic is not None:
+        assert diagnostic in ' '.join(log.split()), log
+    path = output / runtime / 'install-manifest.json'
     describe = output / 'describe.json'
     embedded = (output / 'lfg/describe_json.cpp').read_text(encoding='utf-8')
     write(describe, embedded.split('R"lfg(', 1)[1].split(')lfg"', 1)[0])
@@ -343,6 +417,9 @@ def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=Fa
     assert set(manifest['facts']['install.streamline_frame_generation']['all_of']) == {
         'sl.dlss_g.dll', 'nvngx_dlssg.dll', 'sl.reflex.dll', 'sl.pcl.dll',
     }
+    if windows:
+        probe = {'all_of': ['sl.interposer.dll', 'sl.common.dll', 'sl.dlss.dll', 'nvngx_dlss.dll']}
+        assert manifest['facts']['install.dlss_files'] == manifest['facts']['install.streamline_files'] == probe
     assert action['build_shader_packs']['when'] == ('true' if gpu else 'false')
     assert action['build_shader_packs']['args'] == [manifest['launch']['game_root']]
     assert action['build_city_pack']['when'] == ("true" if gpu else "false") + " && gpu.rt_tier != 'none'"
@@ -385,6 +462,377 @@ def check_pipeline_key_export(cmake, source, out):
         assert manifest['pipeline_key_settings'] == pipeline_key_settings(ROOT) + ['fixture_setting']
     finally:
         write(path, original)
+
+
+def check_fidelityfx_linux(cmake, fixture):
+    source = fixture / 'source'
+    vendor = fixture / 'local SDK'
+    deps = read(ROOT / 'cmake/deps.json')
+    assert 'fidelityfx_linux' not in deps['kits']
+    kit = deps['local_kits']['fidelityfx_linux']
+    kit['url'] = vendor.as_uri()
+    pins = kit['files']
+    notice = 'Kits/FidelityFX/docs/license.md'
+    for pin in pins:
+        file = vendor / pin['path']
+        write(file, f'fixture for {pin["path"]}\n')
+        pin['sha256'] = hashlib.sha256(file.read_bytes()).hexdigest()
+    for cmake_file in ('ReadDeps.cmake', 'FetchFidelityFXLinux.cmake'):
+        write(source / cmake_file, (ROOT / 'cmake' / cmake_file).read_text(encoding='utf-8'))
+    deps_file = source / 'deps.json'
+    write(deps_file, json.dumps(deps))
+    write(source / 'CMakeLists.txt', '''
+cmake_minimum_required(VERSION 3.25)
+project(FidelityFXFixture NONE)
+include(FetchFidelityFXLinux.cmake)
+file(WRITE "${CMAKE_BINARY_DIR}/kit.txt" "${LARECOMP_FFX_LINUX_KIT}")
+''')
+
+    def check(case, *, enabled=False, error=None, diagnostic=None, options=()):
+        out = fixture / case
+        log = run([cmake, '-S', str(source), '-B', str(out), *options], error=error)
+        if diagnostic:
+            assert diagnostic in ' '.join(log.split()), log
+        cache = out / '_deps' / f'fidelityfx-linux-{kit["version"]}'
+        assert not list(cache.rglob('*.part')), case
+        if error is None:
+            expected = (cache / 'Kits/FidelityFX').as_posix() if enabled else ''
+            assert (out / 'kit.txt').read_text(encoding='utf-8') == expected, log
+            if enabled:
+                for pin in pins:
+                    assert hashlib.sha256((cache / pin['path']).read_bytes()).hexdigest() == pin['sha256']
+        return cache
+
+    cached = check('warm', enabled=True)
+    source_notice = vendor / notice
+    good_notice = source_notice.read_bytes()
+    changed = bytes([good_notice[0] ^ 1]) + good_notice[1:]
+    source_notice.write_bytes(changed)
+    cold = check('corrupt download', error='does not match its SHA-256')
+    assert not (cold / notice).exists()
+    source_notice.write_bytes(good_notice)
+    check('corrupt download', enabled=True)
+    (cached / notice).write_bytes(changed)
+    check('warm', error='does not match its SHA-256')
+    assert not (cached / notice).exists()
+    check('warm', enabled=True)
+
+    source_notice.unlink()
+    partial = check('interrupted', diagnostic='could not fetch')
+    assert (partial / pins[0]['path']).is_file()
+    assert not (partial / notice).exists()
+    write(partial / f'{notice}.part', 'incomplete')
+    source_notice.write_bytes(good_notice)
+    check('interrupted', enabled=True)
+
+    overrides = (f'-DLARECOMP_FFX_LINUX_DIR={vendor}', '-DLARECOMP_FFX_LINUX_FETCH=OFF')
+    write(vendor / 'Kits/FidelityFX/extra.h', 'not part of the kit')
+    override_cache = check('override', enabled=True, options=overrides)
+    assert not (override_cache / 'Kits/FidelityFX/extra.h').exists()
+    source_notice.write_bytes(changed)
+    check('override', error='does not match its SHA-256', options=overrides)
+    source_notice.unlink()
+    check('override', diagnostic='local Linux kit has no', options=overrides)
+    source_notice.mkdir()
+    check('override', diagnostic='local Linux kit has no', options=overrides)
+    source_notice.rmdir()
+    source_notice.write_bytes(good_notice)
+    check('override', enabled=True, options=overrides)
+    write(cached / f'{notice}.part', 'stale beside a complete cached file')
+    check('warm', enabled=True, options=('-DLARECOMP_FFX_LINUX_FETCH=OFF',))
+    (cached / notice).unlink()
+    (cached / notice).mkdir()
+    check('warm', diagnostic='is a directory')
+    (cached / notice).rmdir()
+    check('warm', enabled=True, options=('-DLARECOMP_FFX_LINUX_FETCH=ON',))
+    check('off', diagnostic='fetch disabled',
+          options=('-DLARECOMP_FFX_LINUX_FETCH=OFF', f'-DLARECOMP_FFX_LINUX_KIT={vendor}'))
+
+    kit['files'] = [pin for pin in pins if pin['path'] != notice]
+    write(deps_file, json.dumps(deps))
+    check('warm', diagnostic='incomplete Linux file pins')
+    kit['files'].append(pins[0])
+    write(deps_file, json.dumps(deps))
+    check('warm', diagnostic='invalid Linux pin')
+    for override in ({'path': pins[0]['path'].removeprefix('Kits/FidelityFX/')}, {'sha256': 'X' * 64}):
+        kit['files'] = [pins[0] | override, *pins[1:]]
+        write(deps_file, json.dumps(deps))
+        check('warm', diagnostic='invalid Linux pin')
+
+
+def check_fidelityfx_shader_rules(cmake, fixture):
+    rules = (ROOT / 'cmake/fidelityfx').as_posix()
+    vendor = fixture / 'sdk/upscalers/fsr3'
+    callbacks = vendor / 'include/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h'
+    accessor = vendor / 'internal/ffx_fsr3upscaler_shaderblobs.cpp'
+    write(fixture / 'CMakeLists.txt', f'''cmake_minimum_required(VERSION 3.25)
+project(ShaderRules NONE)
+set(LARECOMP_FFX_LINUX_KIT "${{CMAKE_CURRENT_SOURCE_DIR}}/sdk")
+include("{rules}/BuildFidelityFXShaders.cmake")
+''')
+    atoms = 'RWTexture2D<FfxUInt32> rw_reconstructed_previous_nearest_depth :\n'
+    write(callbacks, atoms)
+    configure = [cmake, '-S', str(fixture), '-B', str(fixture / 'build')]
+    run(configure, error='expected two typed atomic UAV declarations')
+    atoms += 'RWTexture2D<FfxUInt32> rw_spd_global_atomic :\n'
+    write(callbacks, atoms)
+    run(configure, error='expected the SDK core include')
+    write(callbacks, atoms + '#include "../../../../../api/internal/gpu/ffx_core.h"\n')
+    options = ''.join(f'key.FFX_FSR3UPSCALER_OPTION_B{i}\n' for i in range(6))
+    families = [f'#include <ffx_fsr3upscaler_p{i}_pass{s}_permutations.h>\n'
+                for i in range(10) for s in ('', '_wave64', '_16bit', '_wave64_16bit')]
+    for data in (families[:-1], families[4:] + families[4:8]):
+        write(accessor, options + ''.join(data))
+        run(configure, error='unexpected fsr3upscaler permutation lookup')
+    write(accessor, options + ''.join(families[:-1] + [families[0]]))
+    run(configure, error='SDK lookup is missing a shader family')
+
+
+def check_fidelityfx_linux_staging(cmake, fixture):
+    source = fixture / 'source'
+    prepare_tree(source, read(ROOT / 'cmake/deps.json'))
+    rules = ROOT / 'cmake/fidelityfx'
+    write(source / 'cmake/fidelityfx/BuildFidelityFXLinux.cmake', (rules / 'BuildFidelityFXLinux.cmake').read_text(encoding='utf-8'))
+    write(source / 'cmake/fidelityfx/BuildFidelityFXShaders.cmake', '''
+set(ffx_output "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set(ffx_vendor "${LARECOMP_FFX_LINUX_KIT}")
+set(ffx_internal "${ffx_vendor}/upscalers/fsr3/internal")
+add_custom_target(larecomp_ffx_linux_shaders)
+''')
+    gpu = (ROOT / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
+    ffx = gpu.split('# The temporal upscaler\'s FidelityFX backend', 1)[1].split('if(LARECOMP_FFX_KIT)', 1)[0]
+    write(source / 'src/gpu/CMakeLists.txt', '''
+add_library(larecomp_gpu OBJECT dummy.cpp)
+''' + '#' + ffx + '''
+set_target_properties(larecomp_gpu larecomp_ffx_shader_tables_test larecomp_ffx_frame_generation_rules_test
+    PROPERTIES LINKER_LANGUAGE CXX)
+if(TARGET larecomp_ffx_vk)
+    set_target_properties(larecomp_ffx_vk larecomp_ffx_fsr3upscaler_lookup_check
+        larecomp_ffx_opticalflow_lookup_check larecomp_ffx_frameinterpolation_lookup_check PROPERTIES LINKER_LANGUAGE CXX)
+endif()
+get_target_property(deps larecomp_gpu MANUALLY_ADDED_DEPENDENCIES)
+file(WRITE "${CMAKE_BINARY_DIR}/ffx-deps.txt" "${deps}")
+''')
+    for name in ('src/gpu/dummy.cpp', 'src/gpu/temporal_ffx.cpp', 'src/gpu/temporal_ffx_vk.cpp',
+                 'cmake/fidelityfx/ffx_shader_tables_test.cpp', 'cmake/fidelityfx/ffx_shader_tables.cpp',
+                 'cmake/fidelityfx/ffx_linux.cpp', 'src/gpu/frame_generation_ffx.cpp', 'src/gpu/frame_generation_ffx_rules_test.cpp'):
+        write(source / name)
+    vendor = source / 'ffx-kit'
+    sdk_files = {
+        'api/internal/ffx_provider.h': 'ffxProvider* GetProvider(',
+        'upscalers/fsr3/include/ffx_fsr3upscaler.h': '(FFX_SDK_DEFAULT_CONTEXT_SIZE)',
+        'upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp': '1ui64',
+        'backend/vk/ffx_vk.cpp': '\n'.join((
+            'vkCreateImage(', '= vkGetDeviceProcAddr;', '#include "../../api/internal/ffx_blob_decompress.h"',
+            'ffxDecompressShaderBlob(pShaderBlob->data, pShaderBlob->size, shaderCodeScratch, &shaderCodeData, &shaderCodeSize);',
+            '(bool)shaderFloat18Int8Features.shaderFloat16', 'if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT',
+        )),
+    }
+    for effect in ('frameinterpolation', 'opticalflow'):
+        sdk_files[f'framegeneration/fsr3/include/ffx_{effect}.h'] = '(FFX_SDK_DEFAULT_CONTEXT_SIZE)'
+        for source_file in (f'ffx_{effect}.cpp', f'ffx_{effect}_shaderblobs.cpp'):
+            sdk_files[f'framegeneration/fsr3/internal/{source_file}'] = '// fixture source'
+    sdk_files['framegeneration/fsr3/internal/ffx_provider_fsr3framegeneration.cpp'] = '1ui64 L"%s%d"'
+    sdk_files['framegeneration/fsr3/internal/ffx_frameinterpolation.cpp'] = 'return abs(value)'
+    for name in ('api/internal/ffx_assert.cpp', 'api/internal/ffx_message.cpp', 'api/internal/ffx_object_management.cpp',
+                 'upscalers/fsr3/internal/ffx_fsr3upscaler.cpp', 'upscalers/fsr3/internal/ffx_fsr3upscaler_shaderblobs.cpp'):
+        sdk_files[name] = '// fixture source'
+    for name, data in sdk_files.items():
+        write(vendor / name, data)
+    notice = vendor / 'docs/license.md'
+    write(notice)
+    notice.write_bytes(b'Binary terms\r\n\r\nMIT terms\nFinal notice line')
+    module = 'liblarecomp_ffx_vk.so'
+    licence = 'amd_fidelityfx_license.md'
+    probe = 'install.fidelityfx_files'
+    common = ('-Dfixture_fidelityfx=ON', '-DLARECOMP_DXC_HOST_TOOL=fallback-dxc',
+              '-DLARECOMP_FFX_LINUX_PINNED_FILES=' + ';'.join('Kits/FidelityFX/' + name for name in sdk_files))
+    for case, kit, dxc in (('enabled', vendor, 'pinned'), ('no-kit', '', 'pinned'),
+                           ('fallback', vendor, ''), ('warm-fallback', vendor, '')):
+        out = fixture / ('enabled' if case == 'warm-fallback' else case)
+        copy = out / 'ffx-copy.txt'
+        copy.unlink(missing_ok=True)
+        log = 'pinned Linux DXC unavailable, building without FSR' if kit and not dxc else None
+        manifest, _ = configure(cmake, source, out, windows=False, gpu=False, runtime='.', diagnostic=log,
+                                options=(*common, f'-DLARECOMP_FFX_LINUX_KIT={kit}', f'-DLARECOMP_DXC_LINUX_TOOL_SHA256={dxc}'))
+        enabled = bool(kit and dxc)
+        stage = {entry['to']: entry for entry in manifest['stage']}
+        targets = (out / 'build.ninja').read_text(encoding='utf-8')
+        assert ('build larecomp_ffx_vk:' in targets) == enabled, case
+        assert ('larecomp_ffx_vk' in (out / 'ffx-deps.txt').read_text(encoding='utf-8').split(';')) == enabled, case
+        features = {name for name in manifest['features'] if name.startswith('fidelityfx') or name == 'ray_regeneration'}
+        assert features == (
+            {'fidelityfx', 'fidelityfx_frame_generation'} if enabled else set()), (case, manifest['features'])
+        assert 'install.fidelityfx_ray_regeneration' not in manifest['facts'], case
+        assert manifest['facts'].get('install.fidelityfx_frame_generation') == ({'all_of': [module]} if enabled else None), case
+        assert (module in stage) == (licence in stage) == (probe in manifest['facts']) == enabled, case
+        assert copy.is_file() == enabled, case
+        if enabled:
+            assert stage[module] == {'from': module, 'to': module, 'kind': 'dll', 'required': True}
+            assert stage[licence] == {'from': licence, 'to': licence, 'kind': 'licence', 'required': True, 'licence_for': module}
+            assert manifest['facts'][probe] == {'all_of': [module]}
+            command = copy.read_text(encoding='utf-8').split(';')
+            assert command[:4] == ['TARGET', 'larecomp_ffx_vk', 'POST_BUILD', 'COMMAND'] and command[-1] == 'VERBATIM', command
+            assert command[5:7] == ['-E', 'copy_if_different'], command
+            assert list(map(Path, command[7:-1])) == [notice, out / licence], command
+            run(command[4:-1])
+            assert (out / licence).read_bytes() == notice.read_bytes()
+
+    options = (*common, f'-DLARECOMP_FFX_LINUX_KIT={vendor}', '-DLARECOMP_DXC_LINUX_TOOL_SHA256=pinned')
+    diagnostics = ('expected the SDK provider registry', 'context_header overlay expected', 'provider overlay expected')
+    for index, (name, data) in enumerate(list(sdk_files.items())[:4]):
+        for fragment in data.splitlines():
+            diagnostic = (diagnostics[index] if index < len(diagnostics) else
+                          'expected Vulkan calls' if fragment == 'vkCreateImage(' else 'backend overlay expected')
+            write(vendor / name, data.replace(fragment, '', 1))
+            configure(cmake, source, fixture / 'enabled', windows=False, gpu=False, runtime='.', options=options,
+                      error=diagnostic)
+        write(vendor / name, data)
+    configure(cmake, source, fixture / 'enabled', windows=False, gpu=False, runtime='.', options=options)
+
+
+def check_dlss_linux(cmake, fixture):
+    source = fixture / 'source'
+    upstream = fixture / 'vendor'
+    deps = read(ROOT / 'cmake/deps.json')
+    prepare_tree(source, deps)
+    kit = deps['local_kits']['dlss_linux']
+    kit['url'] = upstream.as_uri()
+    pins = kit['files']
+    cache_name = f'dlss-linux-{kit["version"]}'
+    runtime = next(item['path'] for item in pins if 'libnvidia-ngx-dlss.so.' in item['path'])
+    runtime_name = Path(runtime).name
+    rr_runtime = next(item['path'] for item in pins if 'libnvidia-ngx-dlssd.so.' in item['path'])
+    rr_name = Path(rr_runtime).name
+    licence_name = 'nvidia_dlss_license.txt'
+    for member in pins:
+        path = upstream / member['path']
+        write(path, f'fixture for {member["path"]}\n')
+        member['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    deps_file = source / 'cmake/deps.json'
+    write(deps_file, json.dumps(deps))
+
+    def check(case, *, enabled=False, windows=False, processor='x86_64', cxx_library='c++', extra=(), **kwargs):
+        out = fixture / case
+        cache = out / '_deps' / cache_name
+        options = ('-Dfixture_dlss=ON', f'-Dfixture_processor={processor}',
+                   f'-Dfixture_cxx_library={cxx_library}', *extra)
+        result = configure(cmake, source, out, windows=windows, options=options, **kwargs)
+        assert not list(cache.rglob('*.part')), case
+        if result is None:
+            return cache
+        manifest, _ = result
+        stage = {entry['to']: entry for entry in manifest['stage']}
+        copies = (out / 'copies.txt').read_text(encoding='utf-8')
+        ninja = (out / 'build.ninja').read_text(encoding='utf-8')
+        ngx_links = re.findall(r'^  LINK_LIBRARIES = .*libstdc\+\+\.so\.6.*$', ninja, re.M)
+        if enabled:
+            expected = ['-lc++', '-l:libc++abi.so.1'] if cxx_library == 'c++' else []
+            expected.append('-l:libstdc++.so.6')
+            assert len(ngx_links) == 2, ngx_links
+            for line in ngx_links:
+                _, archive, after_archive = line.partition('libnvsdk_ngx.a')
+                assert archive and after_archive.split()[:len(expected)] == expected, line
+                assert [item for item in line.split() if item in
+                        {'-lc++', '-l:libc++abi.so.1', '-l:libstdc++.so.6'}] == expected, line
+            assert 'dlss' in manifest['features']
+            assert 'dlss_ray_reconstruction' in manifest['features']
+            assert manifest['facts']['install.streamline_ray_reconstruction'] == {'all_of': [rr_name]}
+            assert manifest['facts']['install.dlss_files'] == {'all_of': [runtime_name]}
+            assert manifest['facts']['install.streamline_files'] == manifest['facts']['install.dlss_files']
+            for member in pins:
+                path = cache / member['path']
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == member['sha256'], path
+            assert stage[runtime_name] == {'from': runtime_name, 'to': runtime_name, 'kind': 'dll', 'required': True}
+            assert stage[rr_name] == {'from': rr_name, 'to': rr_name, 'kind': 'dll', 'required': True}
+            assert stage[licence_name] == {'from': licence_name, 'to': licence_name, 'kind': 'licence',
+                                           'required': True, 'licence_for': runtime_name}
+            for member, name in ((runtime, runtime_name), (rr_runtime, rr_name), ('LICENSE.txt', licence_name)):
+                command = f'copy_if_different;{(cache / member).as_posix()};$<TARGET_FILE_DIR:larecomp>/{name};'
+                assert sum(line.startswith('TARGET;larecomp;POST_BUILD;') and command in line
+                           for line in copies.splitlines()) == 1, command
+        else:
+            assert 'stdc++' not in ninja and 'libnvsdk_ngx.a' not in ninja, case
+            if not windows:
+                assert 'dlss' not in manifest['features']
+                assert 'dlss_ray_reconstruction' not in manifest['features']
+            assert all(name not in stage and name not in copies
+                       for name in (runtime_name, rr_name, licence_name)), case
+        return cache
+
+    cached = check('verified', enabled=True, diagnostic='for Linux fetched and verified')
+    check('gnu-toolchain', enabled=True, cxx_library='stdc++')
+    interrupted = fixture / 'interrupted' / '_deps' / cached.name
+    for member in pins:
+        write(interrupted / f'{member["path"]}.part', 'junk from an earlier download')
+    check('interrupted', enabled=True)
+
+    for i, member in enumerate(pins):
+        path = member['path']
+        vendor_file = upstream / path
+        cached_file = cached / path
+        good_bytes = vendor_file.read_bytes()
+        bad_bytes = bytes([good_bytes[0] ^ 1]) + good_bytes[1:]
+        error = f'{path} does not match its SHA-256'
+        vendor_file.write_bytes(bad_bytes)
+        bad_download = check(f'bad-download-{i}', error=error)
+        assert not (bad_download / path).exists()
+        cached_file.write_bytes(bad_bytes)
+        check('verified', error=error)
+        assert not cached_file.exists()
+        vendor_file.write_bytes(good_bytes)
+        check(f'bad-download-{i}', enabled=True)
+
+        cached_file.write_bytes(bad_bytes)
+        check('verified', enabled=True)
+
+    # A failed final fetch is harmless, and a second configure can reuse the verified files.
+    notice = upstream / 'LICENSE.txt'
+    good_notice = notice.read_bytes()
+    notice.unlink()
+    partial = check('offline-retry', diagnostic='could not fetch LICENSE.txt')
+    assert (partial / runtime).read_bytes() == (upstream / runtime).read_bytes()
+    assert not (partial / 'LICENSE.txt').exists()
+    notice.write_bytes(good_notice)
+    check('offline-retry', enabled=True)
+
+    upstream.rename(fixture / 'offline')
+    check('offline', diagnostic='could not fetch include/nvsdk_ngx.h')
+    check('verified', enabled=True)
+    (cached / runtime).write_bytes(b'corrupt cache')
+    check('verified', diagnostic=f'could not fetch {runtime}')
+    assert not (cached / runtime).exists()
+    check('verified', extra=('-DLARECOMP_DLSS_FETCH=OFF',))
+    assert not check('windows', windows=True).exists()
+    assert not check('arm', processor='aarch64').exists()
+
+    (fixture / 'offline').rename(upstream)
+    local_kits = deps['local_kits']
+    for key in ('dlss_linux', 'version', 'url', 'files'):
+        owner = local_kits if key == 'dlss_linux' else kit
+        value = owner.pop(key)
+        write(deps_file, json.dumps(deps))
+        assert not check(f'missing-{key}', diagnostic='missing kit pins').exists()
+        owner[key] = value
+    for i, member in enumerate(pins):
+        kit['files'] = pins[:i] + pins[i + 1:]
+        write(deps_file, json.dumps(deps))
+        assert not check('missing-pin', diagnostic='incomplete file pins').exists(), member['path']
+    kit['files'] = [*pins[:-1], pins[0]]
+    write(deps_file, json.dumps(deps))
+    assert not check('duplicate-pin', diagnostic='invalid pin').exists()
+    kit['files'] = [*pins[:-1], {**pins[-1], 'sha256': ''}]
+    write(deps_file, json.dumps(deps))
+    assert not check('empty-hash', diagnostic='invalid pin for LICENSE.txt').exists()
+
+    recipe = read(source / 'launcher-recipe.json')
+    switch, = [option for option in recipe['options'] if option['name'] == 'LARECOMP_DLSS_FETCH']
+    validator = load_validator()
+    condition = validator.parse_expr(switch['when']).root
+    assert switch['value'] == 'OFF'
+    for os_name in recipe['presets']:
+        for vendor in ('nvidia', 'amd', 'intel'):
+            assert validator.recipe_option_condition(condition, os_name, vendor) == (vendor != 'nvidia')
 
 
 def check_fetchers(cmake, source, out, deps):
@@ -555,6 +1003,7 @@ def main():
     parser.add_argument('--mutations', action='store_true')
     args = parser.parse_args()
     deps = check_deps()
+    check_dlss_link_scope()
     run([sys.executable, '-I', str(VALIDATOR), '--strict', str(ROOT / 'launcher-recipe.json')])
     cases = (
         dict(windows=True, full=True, exports=True),
@@ -604,6 +1053,13 @@ def main():
         print('3 kit caches checked, 2 dependency files and recipe validated')
         check_dxc_host(args.cmake, source, temp / 'dxc-host', deps)
         print('10 DXC host configure cases checked')
+        check_dlss_linux(args.cmake, temp / 'dlss-linux')
+        print('Linux DLSS verified downloads, hash failures, offline fallback and retry, missing pins, fetch gates and runtime/licence staging checked')
+        check_fidelityfx_linux(args.cmake, temp / 'fidelityfx-linux')
+        check_fidelityfx_linux_staging(args.cmake, temp / 'fidelityfx-linux-staging')
+        print('Linux FidelityFX module, whole notice, features and probes checked with and without the kit and pinned compiler')
+        check_fidelityfx_shader_rules(args.cmake, temp / 'fidelityfx-shader-rules')
+        print('Linux FidelityFX pin completeness, hash failures, offline inputs and retry checked')
 
 
 if __name__ == '__main__':

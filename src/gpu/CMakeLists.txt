@@ -36,6 +36,7 @@ add_library(larecomp_gpu OBJECT
     cabin_mask.cpp
     mirror_view.cpp
     mirror_overlay.cpp
+    vehicle_fx_pass.cpp
     local_shadow.cpp
     car_rt_refl.cpp
     car_rt_denoise_v2.cpp
@@ -266,8 +267,8 @@ add_executable(larecomp_setting_source_test EXCLUDE_FROM_ALL setting_source_test
 #   cmake --build <dir> --target larecomp_variant_wait_test, then run src/gpu/larecomp_variant_wait_test (exit 0 = passed).
 add_executable(larecomp_variant_wait_test EXCLUDE_FROM_ALL variant_wait_test.cpp)
 target_include_directories(larecomp_variant_wait_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The guest frame's once-only state (guest_frame.h; LIGHT-STACK-REVIEW F2: Scene::BeginFrame runs for every list, the reflections' trigger mark and the shared screen products' published frame must
-# survive a second list of one guest frame), the two owners' frames as twins and their sources:
+# The guest frame's once-only state (guest_frame.h): Scene::BeginFrame runs for every list, so the reflections' trigger mark and the shared screen products' published frame must
+# survive a second list of one guest frame. The test checks both owners' frame rules and their sources.
 #   cmake --build <dir> --target larecomp_guest_frame_test, then run src/gpu/larecomp_guest_frame_test [<src/gpu dir>] (exit 0 = passed).
 add_executable(larecomp_guest_frame_test EXCLUDE_FROM_ALL guest_frame_test.cpp)
 target_include_directories(larecomp_guest_frame_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -983,6 +984,9 @@ add_executable(larecomp_mirror_overlay_rules_test EXCLUDE_FROM_ALL mirror_overla
 # The HUD fade's alpha clamp and ramp (ui_fade.h) have a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_ui_fade_test, then run src/gpu/larecomp_ui_fade_test (exit 0 = passed).
 add_executable(larecomp_ui_fade_test EXCLUDE_FROM_ALL ui_fade_test.cpp)
+# The geometry and hand-off of a car's light effects (vehicle_fx.h) likewise:
+#   cmake --build <dir> --target larecomp_vehicle_fx_test, then run src/gpu/larecomp_vehicle_fx_test (exit 0 = passed).
+add_executable(larecomp_vehicle_fx_test EXCLUDE_FROM_ALL vehicle_fx_test.cpp)
 # The UI sharpening's rules (ui_sharp.h: the strength, the constants, which draws take the variant, the census) likewise:
 #   cmake --build <dir> --target larecomp_ui_sharp_rules_test, then run src/gpu/larecomp_ui_sharp_rules_test (exit 0 = passed).
 add_executable(larecomp_ui_sharp_rules_test EXCLUDE_FROM_ALL ui_sharp_test.cpp)
@@ -1072,6 +1076,24 @@ endif()
 # the SDK (LARECOMP_FFX_SDK_DIR); LARECOMP_FFX_KIT is its Kits/FidelityFX folder. Without it
 # temporal_backend.cpp makes no backend and none of this is compiled. The D3D12 and Vulkan headers
 # of AMD's API cannot share a translation unit, so each API has its own small file.
+add_executable(larecomp_ffx_shader_tables_test EXCLUDE_FROM_ALL
+    ../../cmake/fidelityfx/ffx_shader_tables_test.cpp ../../cmake/fidelityfx/ffx_shader_tables.cpp)
+target_compile_definitions(larecomp_ffx_shader_tables_test PRIVATE LARECOMP_FFX_TABLE_TEST)
+add_executable(larecomp_ffx_frame_generation_rules_test EXCLUDE_FROM_ALL frame_generation_ffx_rules_test.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LARECOMP_FFX_LINUX_KIT AND LARECOMP_DXC_LINUX_TOOL_SHA256)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/fidelityfx/BuildFidelityFXShaders.cmake")
+    set(LARECOMP_FFX_VULKAN_HEADERS "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/fidelityfx/BuildFidelityFXLinux.cmake")
+    add_dependencies(larecomp_gpu larecomp_ffx_vk)
+    target_sources(larecomp_gpu PRIVATE temporal_ffx.cpp temporal_ffx_vk.cpp frame_generation_ffx.cpp)
+    target_include_directories(larecomp_gpu PRIVATE "${ffx_vendor}/api/include" "${ffx_vendor}/upscalers/include"
+        "${ffx_vendor}/framegeneration/include")
+    set_source_files_properties(temporal_ffx.cpp temporal_ffx_vk.cpp frame_generation_ffx.cpp
+        PROPERTIES COMPILE_OPTIONS "-D__declspec(x)=")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_FFX=1 LARECOMP_HAS_FFX_FG=1)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND LARECOMP_FFX_LINUX_KIT)
+    message(STATUS "FidelityFX: pinned Linux DXC unavailable, building without FSR")
+endif()
 if(LARECOMP_FFX_KIT)
     target_sources(larecomp_gpu PRIVATE temporal_ffx.cpp)
     if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
@@ -1119,6 +1141,23 @@ if(LARECOMP_STREAMLINE_KIT)
     if(LARECOMP_STREAMLINE_HAS_RR)
         target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS_RR=1)
     endif()
+endif()
+# Linux: Super Resolution, DLAA and Ray Reconstruction use the verified NGX kit.
+if(LARECOMP_DLSS_LINUX_KIT)
+    target_sources(larecomp_gpu PRIVATE temporal_dlss_ngx.cpp)
+    target_include_directories(larecomp_gpu SYSTEM PRIVATE "${LARECOMP_DLSS_LINUX_KIT}/include")
+    cmake_path(GET LARECOMP_DLSS_LINUX_RR_RUNTIME FILENAME _larecomp_ngx_rr_runtime)
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_HAS_DLSS=1 LARECOMP_DLSS_NGX=1
+        LARECOMP_NGX_RR_RUNTIME="${_larecomp_ngx_rr_runtime}")
+    # The compiler adds its implicit libraries after our link items. Keep the
+    # LLVM C++ runtime first in the ELF lookup order on libc++ toolchains.
+    set(_larecomp_ngx_cxx_runtime "")
+    if("c++" IN_LIST CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+        set(_larecomp_ngx_cxx_runtime -lc++ -l:libc++abi.so.1)
+    endif()
+    target_link_libraries(larecomp_gpu PRIVATE "${LARECOMP_DLSS_LINUX_LIB}"
+        ${_larecomp_ngx_cxx_runtime} -l:libstdc++.so.6 ${CMAKE_DL_LIBS})
+    unset(_larecomp_ngx_cxx_runtime)
 endif()
 # Plume's creation hooks for Streamline on Vulkan and the usage flags it keeps of an image
 # (Plume's larecomp branch: PR #10 and PR #8, both in the pin): a Plume without them leaves DLSS out
@@ -1570,6 +1609,10 @@ larecomp_gpu_host_shader(mirror_view_stamp_ps ps_6_0 SOURCE mirror_view_ps DEFIN
 # The side mirrors' glass overlay (mirror_overlay.h): the glass patch's triangles drawn again with a lookup into that picture; one vertex stage, one pixel stage, the arithmetic in hlsl/mirror_overlay.hlsli.
 larecomp_gpu_host_shader(mirror_overlay_vs vs_6_0)
 larecomp_gpu_host_shader(mirror_overlay_ps ps_6_0)
+larecomp_gpu_host_shader(mirror_overlay_coverage_ps ps_6_0 SOURCE mirror_overlay_ps DEFINES MIRROR_OVERLAY_COVERAGE=1)
+# A car's light effects (vehicle_fx_pass.h): triangles projected on the CPU, added to the HDR scene.
+larecomp_gpu_host_shader(vehicle_fx_vs vs_6_0)
+larecomp_gpu_host_shader(vehicle_fx_ps ps_6_0)
 # The headlight shadow atlas's debug view (local_shadow.h): the atlas in a rectangle of the picture. The replay itself uses the game's own shaders.
 larecomp_gpu_host_shader(local_shadow_view_ps ps_6_0)
 # The player's car as ray tracing structures (car_rt_scene.h): the check pass (inline ray queries, Shader Model 6.5; SPIR-V 1.5 on Vulkan) and

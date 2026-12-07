@@ -214,6 +214,117 @@ void WatchWarper(PPCContext& ctx, uint8_t* base, uint32_t warper, float dt) {
 
 }  // namespace
 
+// The map left active. A race started from the tournament menu can end up with the
+// pause map's exit transition (Exiting_Map_*) finished, but it and the map scene
+// still enabled and active. The UI camera walk then keeps drawing the map's camera
+// over the car for the whole race: the picture sits on the spot the player left
+// from, with no HUD. This recovers from that state; why the game never closes the
+// two is not known yet.
+//
+// todo: stopgap. ui_transitions.cpp fixes eased exit transitions that never end;
+// whether that also covers this state (transition done, map never closed) is not
+// proven. Once it is, remove this watch and ui_state_trace.cpp (with its
+// CMakeLists.txt line); otherwise find why the UI state change machine
+// (sub_82221DB0) never finishes the exit.
+//
+//   *(0x8286D814)             mcUINavMap (the GPSScene state); +0x608 the map's
+//                             current transition
+//   state +16                 0x20 enabled, 0x80 receives events, 0x100 active
+//   state vfunc 112           deactivate (runs ondeactivate, clears 0x100)
+//   state vfunc 64 (flag)     enable / disable (0x20)
+//   transition +68            done
+//
+// Give the game a second to sort it out before doing it ourselves, through the
+// same virtuals the game uses.
+
+REX_EXTERN(__imp__rex_sub_822294C0);  // UITransition container: deactivate
+REX_EXTERN(__imp__rex_sub_82229558);  // UITransition container: enable / disable
+REX_EXTERN(__imp__rex_sub_82637738);  // UI state: deactivate
+REX_EXTERN(__imp__rex_sub_826375B0);  // UI state: enable / disable
+
+namespace {
+
+constexpr uint32_t kNavMapPtr          = 0x8286D814;
+constexpr uint32_t kNavMapVtable       = 0x82023AF4;
+constexpr uint32_t kNavMapTransition   = 0x608;
+constexpr uint32_t kTransitionDone     = 68;
+constexpr uint32_t kStateEnabled       = 0x20;
+constexpr uint32_t kStateActive        = 0x100;
+constexpr uint32_t kVfuncEnable        = 64;
+constexpr uint32_t kVfuncDeactivate    = 112;
+constexpr float    kStuckMapGrace      = 1.0f;
+// UI logic is *(*(kUiRootPtr) + 52); +263100 is the state change machine's phase.
+constexpr uint32_t kUiRootPtr          = 0x8286D804;
+constexpr uint32_t kUiLogic            = 52;
+constexpr uint32_t kUiPhase            = 263100;
+constexpr uint32_t kNavMapExit         = 1544;
+
+float g_stuck_map_for = 0.0f;
+
+bool LeftActive(uint32_t flags) {
+    return (flags & (kStateEnabled | kTransitionActive | kStateActive)) == (kStateEnabled | kStateActive);
+}
+
+bool HasVirtuals(const uint8_t* base, uint32_t object, uint32_t enable, uint32_t deactivate) {
+    const uint32_t vtable = ReadGuestU32(base, object);
+    return vtable && ReadGuestU32(base, vtable + kVfuncEnable) == enable &&
+           ReadGuestU32(base, vtable + kVfuncDeactivate) == deactivate;
+}
+
+// The map's finished exit transition, when both it and the map were left active; otherwise 0.
+uint32_t StuckMapExit(const uint8_t* base, uint32_t map) {
+    if (!map || ReadGuestU32(base, map) != kNavMapVtable) return 0;
+    if (!LeftActive(ReadGuestU32(base, map + kTransitionFlags))) return 0;
+    const uint32_t transition = ReadGuestU32(base, map + kNavMapTransition);
+    if (!transition || !LeftActive(ReadGuestU32(base, transition + kTransitionFlags))) return 0;
+    if (base[transition + kTransitionDone] != 1) return 0;
+    if (TransitionName(base, transition).rfind("Exiting_Map_", 0) != 0) return 0;
+    if (!HasVirtuals(base, map, 0x826375B0, 0x82637738)) return 0;
+    if (!HasVirtuals(base, transition, 0x82229558, 0x822294C0)) return 0;
+    return transition;
+}
+
+void WatchStuckMap(PPCContext& ctx, uint8_t* base, uint32_t warper, float dt) {
+    if (!larecomp::settings::warp_transition_fix.Get() || ReadGuestU32(base, warper + kWarperState) != kStateIdle) {
+        g_stuck_map_for = 0.0f;
+        return;
+    }
+    const uint32_t map = ReadGuestU32(base, kNavMapPtr);
+    const uint32_t transition = StuckMapExit(base, map);
+    if (!transition) {
+        g_stuck_map_for = 0.0f;
+        return;
+    }
+    g_stuck_map_for += dt;
+    if (g_stuck_map_for < kStuckMapGrace) return;
+    g_stuck_map_for = 0.0f;
+
+    const uint32_t root = ReadGuestU32(base, kUiRootPtr);
+    const uint32_t logic = root ? ReadGuestU32(base, root + kUiLogic) : 0;
+    MC_WARN("[warper] the map was left active after '{}' ({:.3f}s of {:.3f}s, map flags 0x{:X}) -- closing it",
+            TransitionName(base, transition), ReadGuestF32(base, transition + kTransitionTime),
+            ReadGuestF32(base, transition + kTransitionDur), ReadGuestU32(base, map + kTransitionFlags));
+    MC_WARN("[warper] ui phase {}, transition {:08X}, map exit transition {:08X}",
+            logic ? ReadGuestU32(base, logic + kUiPhase) : 0u, transition,
+            ReadGuestU32(base, map + kNavMapExit));
+
+    ctx.r3.u64 = transition;
+    __imp__rex_sub_822294C0(ctx, base);
+    ctx.r3.u64 = map;
+    __imp__rex_sub_82637738(ctx, base);
+    ctx.r3.u64 = transition;
+    ctx.r4.u64 = 0;
+    __imp__rex_sub_82229558(ctx, base);
+    ctx.r3.u64 = map;
+    ctx.r4.u64 = 0;
+    __imp__rex_sub_826375B0(ctx, base);
+
+    MC_INFO("[warper] map closed: map flags 0x{:X}, transition flags 0x{:X}",
+            ReadGuestU32(base, map + kTransitionFlags), ReadGuestU32(base, transition + kTransitionFlags));
+}
+
+}  // namespace
+
 // mcWarper::Update. The game's own state machine runs first; the watch looks at
 // what it left behind.
 extern "C" REX_FUNC(rex_sub_8221BE98) {
@@ -233,7 +344,10 @@ extern "C" REX_FUNC(rex_sub_8221BE98) {
     if (hidden)
         WriteGuestU32(base, hidden + kTransitionFlags,
                       ReadGuestU32(base, hidden + kTransitionFlags) | kTransitionActive);
-    if (warper) WatchWarper(ctx, base, warper, dt);
+    if (warper) {
+        WatchWarper(ctx, base, warper, dt);
+        WatchStuckMap(ctx, base, warper, dt);
+    }
 }
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

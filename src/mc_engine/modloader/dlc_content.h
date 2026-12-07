@@ -31,6 +31,9 @@ class DlcContent {
     // Resources are left out: nothing merges them.
     std::vector<Version> Versions(std::string_view path) const;
 
+    // Whether any package has a file, resource or not, at `path`.
+    bool Has(std::string_view path) const;
+
  private:
     struct Archive {
         std::string package;
