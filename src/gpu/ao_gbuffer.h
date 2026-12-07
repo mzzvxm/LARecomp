@@ -19,12 +19,15 @@
 // Threading: pure functions.
 // ===========================================================================
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
 #include "gbuffer_rules.h"
 #include "gbuffer_types.h"
+#include "local_shadow_rules.h"
+#include "temporal_camera.h"
 
 namespace mcla::gpu::ao_gbuffer {
 
@@ -98,6 +101,79 @@ inline bool RowsFromViewInverse(const double m[4][4], Rows* out) {
   out->x[3] = out->y[3] = out->z[3] = 0.0f;
   return true;
 }
+
+// Cameras read from main depth-writing draws, keyed by guest frame and sample count.
+// The draw's model transform cancels out of world-to-clip, leaving the lens and pose
+// that produced the depth the trigger will read.
+class TriggerCameras {
+ public:
+  const temporal::Camera* Find(uint64_t frame, uint32_t samples) const {
+    if (samples != 1 && samples != 2 && samples != 4) return nullptr;
+    const auto& camera = cameras_[samples - 1];
+    return camera.fov_y > 0.0 && camera.frame == frame ? &camera : nullptr;
+  }
+
+  bool NeedsObservation(uint64_t frame, uint32_t samples, const float* inverse) const {
+    const auto* camera = Find(frame, samples);
+    if (!camera) return true;
+    for (int r = 0; r < 4; ++r) {
+      for (int c = 0; c < 4; ++c) {
+        if (camera->view_inverse.m[r][c] != inverse[r * 4 + c]) return true;
+      }
+    }
+    return false;
+  }
+
+  bool ViewInverse(uint64_t frame, uint32_t samples, float out[16]) const {
+    const auto* camera = Find(frame, samples);
+    if (!camera) return false;
+    for (int r = 0; r < 4; ++r) {
+      for (int c = 0; c < 4; ++c) {
+        out[r * 4 + c] = float(camera->view_inverse.m[r][c]);
+      }
+    }
+    return true;
+  }
+
+  void Observe(uint64_t frame, uint32_t samples, const float* bank) {
+    const auto derived = local_shadow::DeriveCamera(bank);
+    if (!derived.valid || !derived.right_handed) {
+      return;
+    }
+    temporal::Camera camera;
+    camera.view_inverse = local_shadow::BankMatrix(bank, local_shadow::kViewInverseRegister);
+    Rows rows;
+    if (!RowsFromViewInverse(camera.view_inverse.m, &rows) ||
+        !temporal::Inverse(camera.view_inverse, &camera.view)) {
+      return;
+    }
+    camera.frame = frame;
+    camera.view_projection = derived.view_projection;
+    camera.view_projection_inverse = derived.view_projection_inverse;
+    camera.projection = temporal::Mul(camera.view_inverse, camera.view_projection);
+    const auto& p = camera.projection.m;
+    camera.near_plane = p[3][2] / p[2][2];
+    camera.far_plane = (p[3][3] - p[3][2]) / (p[2][3] - p[2][2]);
+    if (!(p[0][0] > 0.0 && p[1][1] > 0.0 && p[2][3] < 0.0 &&
+          camera.near_plane > 0.0 && camera.far_plane > camera.near_plane &&
+          std::isfinite(camera.far_plane))) {
+      return;
+    }
+    camera.fov_y = 2.0 * std::atan(1.0 / p[1][1]);
+    camera.aspect = p[1][1] / p[0][0];
+    for (int axis = 0; axis < 3; ++axis) {
+      camera.right[axis] = camera.view_inverse.m[0][axis];
+      camera.up[axis] = camera.view_inverse.m[1][axis];
+      camera.forward[axis] = -camera.view_inverse.m[2][axis];
+      camera.position[axis] = camera.view_inverse.m[3][axis];
+    }
+    cameras_[samples - 1] = camera;
+  }
+
+ private:
+  // MainMatch reports 1, 2, or 4 samples.
+  std::array<temporal::Camera, 4> cameras_{};
+};
 
 // The rows' choice of the frame: the vertex constants' view inverse when they are trusted (the frame's own camera), else the last frame's camera, which is this frame's
 // when the camera does not move; an untrusted bank that differs from the last frame's camera by more than kPoseStaleDifference leaves no answer (kCameraStale).
