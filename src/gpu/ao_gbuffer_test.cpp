@@ -503,7 +503,89 @@ void ShaderChecks() {
 // ---------------------------------------------------------------------------
 // the decisions
 // ---------------------------------------------------------------------------
+void TriggerCameraChecks() {
+  namespace tp = mcla::gpu::temporal;
+  const auto bank_for = [](const tp::Mat4& pose, double scale) {
+    tp::Mat4 view;
+    tp::Inverse(pose, &view);
+    auto world = tp::Identity();
+    world.m[0][0] = 2.0;
+    world.m[3][0] = 20.0;
+    tp::Mat4 lens;
+    lens.m[0][0] = scale;
+    lens.m[1][1] = scale * 16.0 / 9.0;
+    lens.m[2][2] = -1.0001;
+    lens.m[2][3] = -1.0;
+    lens.m[3][2] = -0.20002;
+    const auto clip = tp::Mul(tp::Mul(world, view), lens);
+    std::array<float, 64> bank{};
+    for (int r = 0; r < 4; ++r) {
+      for (int c = 0; c < 4; ++c) {
+        bank[r * 4 + c] = float(world.m[r][c]);
+        bank[32 + r * 4 + c] = float(clip.m[r][c]);
+        bank[48 + r * 4 + c] = float(pose.m[r][c]);
+      }
+    }
+    return bank;
+  };
+  auto turned = tp::Identity();
+  turned.m[0][0] = turned.m[2][2] = 0.0;
+  turned.m[0][2] = -1.0;
+  turned.m[2][0] = 1.0;
+  turned.m[3][0] = 6.0;
+  const auto still_bank = bank_for(tp::Identity(), 1.0);
+  const auto cut_bank = bank_for(turned, 1.25);
+  const auto check_current = [&](uint64_t tail, const char* name) {
+    ag::TriggerCameras cameras;
+    cameras.Observe(0, 4, still_bank.data());
+    for (uint64_t frame = 1; frame < tail; ++frame) {
+      cameras.Observe(frame, 2, still_bank.data());
+    }
+    cameras.Observe(tail, 2, cut_bank.data());
+    const auto* camera = cameras.Find(tail, 2);
+    Check(camera && camera->position[0] == 6.0 && camera->forward[0] == -1.0 &&
+              std::abs(camera->projection.m[0][0] - 1.25) < 1e-6, name);
+  };
+  check_current(2, "the pause camera in a play-sized tail cannot seed the resume");
+  check_current(3, "a second play-sized pause camera does not delay recovery");
+  check_current(1, "map, photo and garage exits need no previous play camera");
+  ag::TriggerCameras cameras;
+  cameras.Observe(0, 2, still_bank.data());
+  Check(!cameras.Find(1, 2), "a main-view gap cannot reuse the earlier camera");
+  cameras.Observe(2, 2, cut_bank.data());
+  const auto* cut = cameras.Find(2, 2);
+  Check(cut && cut->view.m[0][2] == 1.0 && cut->position[0] == 6.0,
+        "a static tripod cut after a gap has the current view and ray origin");
+  Check(!cameras.Find(2, 4), "another sample count cannot supply the trigger camera");
+  cameras.Observe(3, 2, bank_for(turned, 1.5).data());
+  const auto* lens = cameras.Find(3, 2);
+  Check(lens && std::abs(lens->projection.m[0][0] - 1.5) < 1e-6,
+        "a lens change is visible even when the pose does not move");
+  auto bad = cut_bank;
+  bad[32] = NAN;
+  cameras.Observe(4, 2, bad.data());
+  Check(!cameras.Find(4, 2), "a nonfinite projection cannot revive an earlier camera");
+
+  float pose[16] = {};
+  Check(!cameras.ViewInverse(5, 2, pose), "a reader before the main draw has no current pose");
+  cameras.Observe(5, 2, still_bank.data());
+  Check(cameras.ViewInverse(5, 2, pose) && pose[12] == 0.0f,
+        "a reader after the main draw can read the pose before the AO resolve");
+  if (cameras.NeedsObservation(5, 2, cut_bank.data() + 48)) {
+    cameras.Observe(5, 2, cut_bank.data());
+  }
+  Check(cameras.ViewInverse(5, 2, pose) && pose[12] == 6.0f && pose[2] == -1.0f,
+        "a second depth-writing camera in the same sample count replaces the first pose");
+  cameras.Observe(5, 4, still_bank.data());
+  Check(cameras.ViewInverse(5, 2, pose) && pose[12] == 6.0f &&
+            cameras.ViewInverse(5, 4, pose) && pose[12] == 0.0f,
+        "each reader gets the camera of its own main depth");
+  Check(!cameras.ViewInverse(5, 0, pose) && !cameras.ViewInverse(6, 2, pose),
+        "a non-main depth or a later update cannot read the pose");
+}
+
 void RuleChecks() {
+  TriggerCameraChecks();
   // the camera's choice
   ag::CameraFacts f;
   Check(ag::ChooseCamera(f) == ag::Camera::kNone, "no camera at all: none");
@@ -616,6 +698,11 @@ void SourceChecks(const std::string& gpu) {
     return;
   }
   // the setting: debug-only, live, on by default
+  std::string gi;
+  Check(Slurp(gpu + "/gi_integration.cpp", &gi) &&
+            Has(gi, "have_camera_ = ao_->TriggerViewInverse(samples, pose);") &&
+            Has(cpp, "return trigger_cameras_.ViewInverse(frame_, samples, out);"),
+        "the probe field's pose read uses the main draw store independently of the AO resolve");
   const setting_source::Info setting = setting_source::Find(gpu, cpp, "mcla_gpu_ao_gbuffer_normals");
   Check(setting.found && !setting_source::DefaultIsTrue(setting), "the setting mcla_gpu_ao_gbuffer_normals exists and defaults to false (2026-11-20: the G-buffer stays off by default until a feature that needs it lands; its cost)");
   Check(setting.debug_only && setting.live, "... it is debug-only and live");
