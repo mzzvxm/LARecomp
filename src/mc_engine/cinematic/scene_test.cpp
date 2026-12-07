@@ -744,7 +744,6 @@ int ParseFiles(int argc, char** argv) {
     return rc;
 }
 
-// capture mode (M2a): `capture fps N [step 1/N]`, `capture off`, the take's window
 void TestInput() {
     const auto parsed = ParseScene("at 2 input pause 36\nend 5\n");
     const auto* input = First(parsed.scene, Track::kInput);
@@ -761,6 +760,7 @@ void TestInput() {
     }
 }
 
+// Capture mode: `capture fps N [step 1/N]`, `capture off`, and the take's window.
 void TestCapture() {
     const ParseResult r = ParseScene(
         "scene cap fps 60 step 1/60\n"
