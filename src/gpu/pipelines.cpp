@@ -607,9 +607,9 @@ void Pipelines::Shutdown() {
 
 size_t Pipelines::StopForProcessExit() {
   RequestPrecacheStop();
-  // The render thread is stopped, so no new autosave can begin. An existing
-  // one owns its snapshot and the file until process exit or completion.
-  if (!Autosaving()) FinishSession();
+  // No new autosave can begin after the render thread stops. A driver-cache
+  // read uses a different file. A guest snapshot can still publish to ours.
+  if (CanSaveGuestRecordsAtExit(autosave_.load(std::memory_order_acquire))) FinishSession();
   return size_t(autosave_thread_.joinable()) +
          std::count_if(workers_.begin(), workers_.end(),
                        [](const std::thread& worker) { return worker.joinable(); });
@@ -1687,7 +1687,7 @@ void Pipelines::JoinAutosave() {
 }
 
 void Pipelines::Autosave() {
-  if (!persist_ || autosave_running_.load(std::memory_order_acquire)) {
+  if (!persist_ || Autosaving()) {
     return;
   }
   // A draw can claim the last entry before creating its pipeline. Check at EndFrame
@@ -1713,7 +1713,7 @@ void Pipelines::Autosave() {
   }
   vulkan_cache_after_precache_ |= save_vulkan;
   JoinAutosave();  // finished: only the handle is left
-  autosave_running_.store(true, std::memory_order_release);
+  autosave_.store(PipelineAutosaveFor(!bytes.empty()), std::memory_order_release);
   autosave_thread_ = std::thread(
       [this, save_vulkan, bytes = std::move(bytes), records = records_.size(),
        layouts = stored_layouts_.size()] {
@@ -1722,7 +1722,7 @@ void Pipelines::Autosave() {
           device_->SaveVulkanPipelineCache();
         }
         if (!bytes.empty()) WriteCacheFile(bytes, records, layouts);
-        autosave_running_.store(false, std::memory_order_release);
+        autosave_.store(PipelineAutosave::kIdle, std::memory_order_release);
       });
 }
 
