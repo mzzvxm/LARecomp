@@ -114,7 +114,6 @@
 // view replaces each copy by a pass over the samples and draws the put-back at the target's
 // sample count.
 //
-//
 // Live (mcla_gpu_hdr): Request may also come from the render thread, at a frame boundary (no frame
 // open, so no phase is under way). Taking the last requester away drops the frame kept for the
 // present, releases the images and makes the hooks no-ops again; wanting them again makes the

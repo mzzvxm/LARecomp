@@ -56,7 +56,6 @@ float4 DirectIrradiance(View v, int2 p, uint count) {
   bool vehicle;
   if (!DirectReceiver(DirectClass(pixel, vehicle)) || vehicle) return 0.0f;
 
-  //
   // Use the shared depth on the same surface. A block that straddles a
   // silhouette keeps its anchor's depth and uses the nearest normal samples.
   const float shared_depth = Linear(raw);
@@ -119,7 +118,6 @@ float3 DirectApply(View v, float4 position) {
   const uint material = DirectClass(pixel, vehicle);
   if (!DirectReceiver(material)) return 0.0f;
   // Cabin materials under the cockpit camera take no direct light.
-  //
   if (v.apply.z != 0u && (material == GB_CLASS_INTERIOR || material == GB_CLASS_SKIN)) {
     const LpGlobals g = LpLoadGlobals();
     float3 world;

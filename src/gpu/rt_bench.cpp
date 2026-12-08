@@ -284,7 +284,6 @@ bool ReadCounters(Device& device, Bench& b, uint32_t* rays, uint32_t* hits) {
 }
 
 // The benchmark uses the same resource states and barriers as CarRtScene::Record.
-//
 Measurement Measure(Device& device) {
   Measurement m;
   Bench b;

@@ -2,8 +2,6 @@
 #define MCLA_GPU_ENV_FALLBACK_HLSLI
 
 // The existing four-level dual-paraboloid map. Twins in env_fallback_rules.h.
-//
-//
 static const float kEnvFallbackLastMip = 3.0f;
 static const float kEnvFallbackProxyRadius = 40.0f;
 static const float kEnvFallbackProxyFadeStart = 0.75f;

@@ -62,105 +62,34 @@
 //
 // The module compiles as a stub when the Streamline SDK has no frame generation headers (LARECOMP_HAS_DLSS_G).
 //
-//
-//
-//
 // D3D12 creates the swap chain through Streamline's proxy factory and supplies the native command queue.
-//
-//
-//
-//
 //
 // Frame tagging waits for Reflex to start. Streamline reports the number of presented frames through DLSSGState.
 //
-//
 // SwapChain::MakeChain uses the buffer count as the proxy chain's frame latency to leave room for generated presents.
-//
 //
 // NativeImageOf uses kComputeRead for tagged images. The tags remain valid through the present.
 //
-//
-//
-//
 // The HUD-less colour and UI images are tagged separately. UI recomposition is disabled.
-//
-//
 //
 // HDR10 requires an R10G10B10A2 proxy chain. Switching HDR recreates the swap chain and sends the metadata again.
 //
-//
 // Vulkan uses Streamline's swap chain hooks and the graphics, compute and optical flow queues requested by the plugin.
-//
-//
 //
 // The Vulkan device must be opened through Streamline. Enabling frame generation on a plain device requires a restart.
 //
-//
-//
-//
-//
-//
-//
 // Shutdown releases the proxy swap chain before shutting down Streamline.
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 //
 // VulkanInstanceProcAddr is read at frame boundaries. Its atomic cache lets rendering continue while Streamline creates the DLSS feature.
 //
-//
-//
-//
-//
-//
-//
-//
 // The switch-off path disables generation, lets the proxy chain present through the wind-down, and then unloads the plugin.
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 //
 // DriverStillPaces compares the driver's pacing with the state before frame generation. The wind-down is bounded by kWindDownMax.
 //
-//
-//
-//
 // RearmDriver restores the device's Reflex path after the plain swap chain is active.
-//
-//
-//
-//
-//
-//
 //
 //    The driver sleep-status query reads the multiplier and dynamic-control fields from
 //    NV_GET_SLEEP_STATUS_PARAMS_V1. A zero multiplier leaves the interval check as the remaining signal.
-//
 //
 // ===========================================================================
 

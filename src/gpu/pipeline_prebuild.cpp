@@ -180,30 +180,6 @@ const char* PrebuildStatusName(PrebuildStatus status) {
   return "?";
 }
 
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 PrebuildResult PrebuildPipelines(const PrebuildOptions& options, const PrebuildEvents& events) {
   PrebuildResult result;
   const auto log = [&events](int level, const std::string& text) {

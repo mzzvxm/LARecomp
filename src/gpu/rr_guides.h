@@ -27,10 +27,6 @@
 // kReleaseAfter frames after it stops being wanted (a quick switch back finds them), counted in TemporalSystem::HeldBytes.
 //
 //
-//
-//
-//
-//
 // Threading: render thread only, after Initialize.
 // ===========================================================================
 

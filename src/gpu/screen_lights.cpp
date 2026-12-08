@@ -125,7 +125,6 @@ bool ScreenShared::CaptureLightsInto(HostImage& image, const char* label, const 
   push.slots[1] = depth.host_samples;
   push.slots[2] = (frame_.flags & screen::kFrameHalfTraced) != 0 ? 2u : 1u;
   if (lights_quarter_) {
-    //
     if (lights_quarter_sample_ >= depth.host_samples) {
       return false;
     }

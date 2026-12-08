@@ -102,7 +102,6 @@
 //
 // The occlusion-only and full effects have similar measured costs, so the setting has one enabled level.
 //
-//
 // the history pass is one full-screen pass reading the 2x multisampled colour, depth and stencil planes, the ray is 12 steps of
 // one RGBA16F load for each step on each car pixel. The image uses 8 bytes per
 // pixel (66 MB at 3x, 16 MB at 1080p). All of it only while the setting is on.
@@ -117,11 +116,6 @@
 //   The projection uses the game's c8-c11 rows. The rules test exercises a projection of the same shape.
 //
 // 4. The paint draws have neither alpha test nor alpha to coverage.
-//
-//
-//
-//
-//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipelines are made ahead on the host
 // builder thread (host_precache.h).
