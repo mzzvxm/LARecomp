@@ -246,6 +246,7 @@ class FrameGeneration {
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
   bool StopPacer(std::chrono::milliseconds limit = ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
+  // A stop timed out and the pacer can still use the swap chain.
   bool PacerStopPending();
   void AbandonPacer();
   // After AbandonPacer, verify that no more presents or acquires refer to the window.
