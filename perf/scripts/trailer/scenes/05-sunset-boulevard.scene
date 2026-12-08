@@ -1,4 +1,4 @@
-# CHECK: Westbound sunset-w pose from rtao-wheels-day.scene and the spot list. Check the sun and a palm shadow are both visible.
+# Westbound at sunset. Check the sun and a palm shadow are both visible.
 scene showcase-05-sunset-boulevard fps 30 step 1/30
 world hour 17 hold weather nice traffic off peds off parked off police off timescale 0.01
 hud off

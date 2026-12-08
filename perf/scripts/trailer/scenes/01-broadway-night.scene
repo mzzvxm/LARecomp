@@ -1,4 +1,4 @@
-# CHECK: Broadway composition from showcase3-broadway-rain.scene. Confirm the hero and lit storefronts stay in frame.
+# Broadway at night. Keep the hero car and lit storefronts in frame.
 scene showcase-01-broadway-night fps 30 step 1/30
 world hour 23 hold weather nice traffic off peds off parked off police off timescale 0.01
 hud off
