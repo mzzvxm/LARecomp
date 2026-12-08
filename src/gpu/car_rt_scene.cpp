@@ -1095,7 +1095,7 @@ void CarRtScene::UpdateLamps(const car_frame::Frame& frame, bool others_on) {
     lights_source_.SetEnabled(want);
     if (want && !lamps_logged_) {
       lamps_logged_ = true;
-      REXLOG_INFO("{} the other cars' lenses follow the game's own lamps (the light points of every car, 19 kinds, polled once a frame: LIGHT-UNIFY LU-8); a lens no lamp stands in keeps the night "
+      REXLOG_INFO("{} the other cars' lenses follow the game's own lamps (19 kinds of light points, polled once a frame); a lens no lamp stands in keeps the night "
                   "factor's guess; mcla_gpu_car_rt_lamps (debug) is the switch", kPrefix);
     }
   }
@@ -1478,7 +1478,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
       parked_paint_cars += parked_paint ? 1u : 0u;
       if (parked_logged_ < 8 && parked_seen_.insert(car.vehicle).second) {
         ++parked_logged_;
-        REXLOG_INFO("{} frame {}: parked car {:#010x} ({:.1f} m from the player) is shown by the main view and no draw is its: placed in the top level from its model data, {} of {} parts (RT-PARKED-CARS)", kPrefix,
+        REXLOG_INFO("{} frame {}: parked car {:#010x} ({:.1f} m from the player) is shown by the main view and no draw is its: placed in the top level from its model data, {} of {} parts", kPrefix,
                     frame_, car.vehicle, car.distance, resident, car.parts.size());
       }
     }
@@ -1683,7 +1683,7 @@ void CarRtScene::NoteParkedCars(const car_model_walk::ProofReport& proof, uint32
   if (frame_ >= parked_log_frame_ + 300) {
     const double n = double(std::max<uint64_t>(s.frames, 1));
     const double placed_n = double(std::max<uint64_t>(s.placed_frames, 1));
-    REXLOG_INFO("{} parked cars (RT-PARKED-CARS), frames {}..{}: traffic cars the main view shows {:.2f} a frame (at most {}), of them claimed by a draw {:.2f} (of those {:.2f} by the draw path's car at their place) and UNCLAIMED "
+    REXLOG_INFO("{} parked cars, frames {}..{}: traffic cars the main view shows {:.2f} a frame (at most {}), of them claimed by a draw {:.2f} (of those {:.2f} by the draw path's car at their place) and UNCLAIMED "
                 "{:.2f} (at most {}); unclaimed cars placed in the top level in {} frames ({:.2f} a frame, at most {}, {:.1f} instances a frame); mcla_gpu_car_rt_cars_parked {}",
                 kPrefix, parked_log_frame_, frame_, double(s.shown_sum) / n, s.shown_max, double(s.shown_sum - s.unclaimed_sum) / n, double(s.by_place_sum) / n, double(s.unclaimed_sum) / n, s.unclaimed_max,
                 s.placed_frames, double(s.placed_sum) / placed_n, s.placed_max, double(s.instances_sum) / placed_n, larecomp::settings::mcla_gpu_car_rt_cars_parked.Get() ? "on" : "off");

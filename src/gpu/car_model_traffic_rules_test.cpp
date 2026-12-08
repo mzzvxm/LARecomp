@@ -965,11 +965,10 @@ void ParkedSourceTests() {
         "the scene: the draw path's cars go to Resolve, the flag to the choice of the placed cars, the census after the placing");
   Check(HasText(scene, "if (car.traffic && car.visible) {") && HasText(scene, "++parked_placed;") && HasText(scene, "parked_instances += resident;") && HasText(scene_h, "void NoteParkedCars(const car_model_walk::ProofReport& proof, uint32_t placed, uint32_t instances, uint32_t paint_cars = 0);"),
         "the scene: a placed traffic car the main view shows is counted as an unclaimed car placed");
-  // the log: the words the harness reads
-  Check(HasText(scene, "parked cars (RT-PARKED-CARS), frames {}..{}: traffic cars the main view shows {:.2f} a frame (at most {}), of them claimed by a draw {:.2f}") &&
+  Check(HasText(scene, "parked cars, frames {}..{}: traffic cars the main view shows {:.2f} a frame (at most {}), of them claimed by a draw {:.2f}") &&
             HasText(scene, "(at most {}); unclaimed cars placed in the top level in {} frames ({:.2f} a frame, at most {}, {:.1f} instances a frame); mcla_gpu_car_rt_cars_parked {}"),
-        "the log: the window line of rtnext_post.py's parked rows");
-  Check(HasText(scene, "is shown by the main view and no draw is its: placed in the top level from its model data, {} of {} parts (RT-PARKED-CARS)"), "the log: the line of a car placed for the first time");
+        "the log summarizes parked car placement across frames");
+  Check(HasText(scene, "is shown by the main view and no draw is its: placed in the top level from its model data, {} of {} parts"), "the log reports a car placed for the first time");
   // the switch
   Check(HasText(settings, std::string("REX_SETTING") + "(bool, mcla_gpu_car_rt_cars_parked, true,") && HasText(settings, "left to the draw path, as before. Live.\", rex::kDebugOnly);") &&
             HasText(settings, "inline auto& mcla_gpu_car_rt_cars_parked = g_gpu.mcla_gpu_car_rt_cars_parked;") && HasText(meta, "{\"mcla_gpu_car_rt_cars_parked\", \"MCLA/GPU\"},"),

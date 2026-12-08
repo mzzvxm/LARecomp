@@ -129,8 +129,8 @@ class CinematicSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_freecam_out, "", "TRAILER TOOLKIT: the file the next free camera recording is written to (replaced when it exists). Empty: freecam\\flight-<date>-<time>.cam.csv "
     "next to the game.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_freecam_record, false, "TRAILER TOOLKIT: record the free camera's flight into a raw track file (one sample a game update; ports\\scripts\\scene_cam.py turns it "
-    "into a scene's camera track). On starts a file, off ends it. Back + A on the pad flips it. Only records while the free camera flies.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_freecam_record, false, "TRAILER TOOLKIT: record the free camera's flight into a raw track file (one sample per game update). "
+    "On starts a file, off ends it. Back + A on the pad flips it. Only records while the free camera flies.", rex::kDebugOnly);
 
   REX_SETTING(f64, mcla_freecam_speed, 12.0, "TRAILER TOOLKIT: how fast the free camera flies at a full stick, in metres a second (L3 four times as fast, R3 a quarter, D-pad left and right "
     "step it).", rex::Range{0.5, 500.0}, rex::kDebugOnly);

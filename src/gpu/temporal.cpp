@@ -1639,8 +1639,9 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
 }
 
 void TemporalSystem::UpdateDenoiserPlan() {
-  rr_hit_[0] = rr_hit_[1] = nullptr;  // Last frame's hit distance images are not this frame's
-  rr_bounce_hit_ = nullptr;           // ... nor the bounce light's (CITY-RT G6)
+  // Forget the previous frame's reflection and bounce-light hit distances.
+  rr_hit_[0] = rr_hit_[1] = nullptr;
+  rr_bounce_hit_ = nullptr;
   rr::PlanInputs in;
   // The pause menu's row (DLSS RAY RECONSTRUCTION, mcla_gpu_vendor_denoiser, live) is the master switch (denoiser::Setting: the debug chooser mcla_gpu_denoiser overrides it when it says auto, rr or ours). The debug cvar
   // mcla_gpu_dlss_rr (restart) only overrides that: off takes RR away whatever the row says, probe loads the plugin and logs what it can do, on stands for the row ON with the consumer rule lifted (the A/B
@@ -1730,7 +1731,7 @@ void TemporalSystem::UpdateDenoiserPlan() {
 }
 
 // ---------------------------------------------------------------------------
-// Ray Reconstruction's second context, the room for it and the dispatch (RR-3)
+// Ray Reconstruction's second context, memory checks and dispatch
 // ---------------------------------------------------------------------------
 
 void TemporalSystem::WarnOnRrMemoryPressure() {
@@ -2631,7 +2632,7 @@ void TemporalSystem::Report() {
                 kPrefix, rr_plan_last_.use_rr ? "Ray Reconstruction" : "ours", rr::WhyText(rr_plan_last_.why), w.rr_frames, w.rr_sr_frames[size_t(rr::DispatchWhy::kNoGuides)],
                 w.rr_sr_frames[size_t(rr::DispatchWhy::kContextNotReady)], w.rr_sr_frames[size_t(rr::DispatchWhy::kRrFailed)], w.rr_backend_fallbacks, context,
                 dlss_ ? dlss_->CompanionSummary() : std::string("no DLSS backend"),
-                rr_raw_logged_ ? std::format(" | raw modes (RR-4, CITY-RT G6): frames asked: screen-space reflections {}, the cars' reflections {}, the bounce light's per-pixel pass {}, the ray traced light visibility {}, the ray traced ambient occlusion {}; of the asked frames Super Resolution upscaled {} after all (noise not cleaned)",
+                rr_raw_logged_ ? std::format(" | raw modes: frames requested for screen-space reflections {}, car reflections {}, per-pixel bounce light {}, ray traced light visibility {}, ray traced ambient occlusion {}; frames upscaled by Super Resolution without denoising {}",
                                              w.rr_raw_frames[size_t(rr::RawEffect::kSsr)], w.rr_raw_frames[size_t(rr::RawEffect::kCarRefl)], w.rr_raw_frames[size_t(rr::RawEffect::kRtGi)],
                                              w.rr_raw_frames[size_t(rr::RawEffect::kRtLights)], w.rr_raw_frames[size_t(rr::RawEffect::kRtAo)], w.rr_raw_but_sr)
                                : std::string());

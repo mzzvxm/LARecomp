@@ -23,7 +23,7 @@ THE RULES FILE, one rule per line (blank lines and # comments are free):
     draws>=N  indices>=N  size>=N  size<=N  smooth>=N  smooth<=N    how often it was drawn, the geometry it covered, its larger side in texels, the family's smoothness byte
   fields (the same as the table's): class=<name> rough=<0..1> smooth=<0..1> metal=<0..1> ssr=<0|1> lit=<0..1>, or the word skip, which gives up every field the earlier rules gave
   this texture (a later rule may give new ones).
-  conf=<high|medium|low>   how far the rule's evidence is to be trusted (PBR-2; default medium): a name that says "chrome" and a reviewed list of hashes are high, a keyword that could mean
+  conf=<high|medium|low>   confidence in the rule's evidence (default medium): a name that says "chrome" and a reviewed list of hashes are high, a keyword that could mean
   something else ("light", "paint") is low. A row's confidence is the LOWEST of the rules that gave it a field. A row below --min-confidence (default medium) is NOT written to the table: it is
   listed in <out>.review.tsv for a person to look at (a contact sheet of the textures, the census numbers beside it), and goes into the table only when a rule of high confidence, a hash list
   of the review, or a row of tools/gbuffer_materials/table_overrides.txt (our hand rows, which this tool only reads) says so. Low confidence rows are listed, never guessed.

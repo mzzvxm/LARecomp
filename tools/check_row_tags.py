@@ -3,8 +3,7 @@ r"""check_row_tags.py: do the words on the rows say what the settings do? (dev o
   python tools\check_row_tags.py [--src <src dir>] [--config <toml>] [--catalog <SettingsSchema.cs>] [--selftest] [-v]
 
 A setting is "restart-only" when its definition says kRequiresRestart, kInitOnly or kLockedInGame (the parsers of tools\check_settings_exposure.py,
-which this file imports). Four rules keep the words honest (LIVE-SETTINGS.md section 9; the owner wants settings to apply at once, so a word that
-says RESTART must be true, and a restart that no word admits is a silent dead row):
+which this file imports). These checks compare the displayed restart labels with the setting declarations:
 
   T1  a pause-menu row whose static suffix says RESTART names a restart-only setting (or one of PARTLY_LIVE below).
   T2  a pause-menu row that names a restart-only setting has a suffix: a static one that says RESTART or NEXT START, or a dynamic one (.suffix in

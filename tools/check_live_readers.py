@@ -3,7 +3,7 @@ r"""check_live_readers.py: does every setting that promises to be live have a re
   python -I tools\check_live_readers.py [--src <src dir>] [--config <toml>] [--strict] [-v] [--only a,b]
   python -I tools\check_live_readers.py --selftest
 
-The owner wants settings to apply at once (LIVE-SETTINGS-2.md). A setting that is not tagged restart-only says "a change is seen now": the F4 panel,
+Settings without a restart-only tag are expected to apply during play. The F4 panel,
 the console, the Director and the pause menu write it while the game runs. The tag is a label, not a mechanism: what happens is decided by the code that reads
 the setting. This check looks for that code, so that a new setting that is read once at start (a constructor, a `static const x = ...Get()`, a
 `call_once`) cannot be called live by mistake. It does not decide whether a reader is CORRECT, only that one exists that is not a start-time read.

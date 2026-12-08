@@ -131,7 +131,7 @@ class GPUSettings final : public rex::SettingOwner {
     "comparing the cost and the picture. Live; the first frame after the change makes the other pipeline on the "
     "render thread (a debug switch: a hitch of tens of milliseconds, once).", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_ao_gbuffer_normals, false, "Diagnostic (G-buffer, GB-E; off by default since 2026-11-20: the G-buffer costs 0.04 to 0.2 ms of the graphics card for a small change to these passes, so it stays off until a feature that needs it lands): the ambient occlusion, the contact shadows and the bounce light take each pixel's surface normal from the G-buffer (the "
+  REX_SETTING(bool, mcla_gpu_ao_gbuffer_normals, false, "Diagnostic (G-buffer normals, off by default): the ambient occlusion, the contact shadows and the bounce light take each pixel's surface normal from the G-buffer (the "
     "world normal of the surfaces whose shader has the G-buffer variant, turned into view space) in place of working it out from the depth's neighbours in "
     "every pass: no depth edge bends it, the passes read one image that a normal pass makes once a frame, and the bounce light's facing test reads the "
     "sample's normal instead of a second depth. A pixel the G-buffer holds no data for (impostors, billboards, the shaders no family covers yet) takes the "
@@ -996,11 +996,11 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_rt_gi_quarter_lookup, true, "Debug: Sample the RT bounce field at quarter size in exterior 4K views and use the full field lookup at unsupported edges. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_rt_gi_fast_lookup_apply, true, "Debug: Use the dominant RT bounce probe where it accounts for almost all the light and reuse matching upsample guides. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_rt_gi_dry_run, false, "Diagnostic (ray traced bounce light): lets the probe field run while the probe update (package G2 of the design) is not built into this renderer, to prove the field's owner and the order of the frame. "
+  REX_SETTING(bool, mcla_gpu_rt_gi_dry_run, false, "Diagnostic (ray traced bounce light): lets the probe field run in builds without the probe update, for testing frame order and resource setup. "
     "With RT BOUNCE LIGHT on, the field's textures are made, its reset and weights passes run and the apply is told of it, but nothing traces into the probes, so the field never becomes ready, shows nothing, "
     "and the screen-space bounce light stays the source. The RT BOUNCE LIGHT row is grey with (NOT READY) while the update is missing; this makes it live for a test. Has no effect once the update is built. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_gi_cabin, true, "Diagnostic (ray traced bounce light, the player's cabin, INTERIOR-CAM-FIX, the A/B): on (the default) the probe field's bounce light on the cabin's own surfaces (the driver, the dash, the wheel, the seats: a vehicle's part that is not paint, chrome or glass, inside the car's box) "
+  REX_SETTING(bool, mcla_gpu_gi_cabin, true, "Diagnostic (ray traced bounce light in the player's cabin): on (the default) the probe field's bounce light on the cabin's own surfaces (the driver, the dash, the wheel, the seats: a vehicle's part that is not paint, chrome or glass, inside the car's box) "
     "is cut to 30% while the camera is inside a roofed car, because the probes trace the city only and cannot see the car's roof (the glass's share is left); off is the field's light as it was (the street's irradiance at the cabin, as if the car had no roof). Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_gi_cabin_rig, false, "Debug: restrict the RT GI cabin shield to the rendered cockpit rig. Live.", rex::kDebugOnly);
 
@@ -1204,15 +1204,15 @@ class GPUSettings final : public rex::SettingOwner {
     "are not affected: they are drawn into coverage images with the same samples and averaged, so "
     "the two switches are independent. For A/B. Live (read at start too).", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_noise_resolve_contact, true, "Diagnostic (NOISE-NA6): one effect's share of mcla_gpu_noise_resolve_no_upscaler, for the ghost check's arms: the contact shadows' march and the ray traced sun rays of the car and the city (the occlusion's own history over the contact image). "
+  REX_SETTING(bool, mcla_gpu_noise_resolve_contact, true, "Diagnostic: controls mcla_gpu_noise_resolve_no_upscaler for the contact shadows' march and the ray traced sun rays of the car and the city (the occlusion's own history over the contact image). "
     "True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others "
     "go on as the master switch says. The master switch off wins (nothing varies). Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_noise_resolve_shafts, true, "Diagnostic (NOISE-NA6): one effect's share of mcla_gpu_noise_resolve_no_upscaler, for the ghost check's arms: the sun shafts' ray starts (the blurred image's history). "
+  REX_SETTING(bool, mcla_gpu_noise_resolve_shafts, true, "Diagnostic: controls mcla_gpu_noise_resolve_no_upscaler for the sun shafts' ray starts (the blurred image's history). "
     "True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others "
     "go on as the master switch says. The master switch off wins (nothing varies). Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_noise_resolve_cone, true, "Diagnostic (NOISE-NA6): one effect's share of mcla_gpu_noise_resolve_no_upscaler, for the ghost check's arms: the car reflection cone's turn (the denoise's third pass). "
+  REX_SETTING(bool, mcla_gpu_noise_resolve_cone, true, "Diagnostic: controls mcla_gpu_noise_resolve_no_upscaler for the car reflection cone's turn (the denoise's third pass). "
     "True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others "
     "go on as the master switch says. The master switch off wins (nothing varies). Live.", rex::kDebugOnly);
 
@@ -1265,7 +1265,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(i32, mcla_gpu_rt_lights_scale, 0, "Debug: the size the ray traced light visibility is traced at, for mcla_gpu_rt_lights. 0 (the default): half of the occlusion's traced size on each axis where that is taller than 720 lines, else the "
     "whole of it (the memory: 28 bytes a texel, 14 MiB at 1080p and at 4K, 25 MiB at 1440p); 1: always the whole traced size (about 4 times the rays and the memory at 1080p and 4K: the picture to compare with); 2: half wherever the size allows. Live.", rex::kDebugOnly, rex::Range{0, 2});
 
-  REX_SETTING(i32, mcla_gpu_rt_lights_lamp_slot, 0, "Debug (A/B, RT-LIGHTS-D1 review S2): which lights get a ray for mcla_gpu_rt_lights. 0 (the default): headlights first, then neon, then the nearest street lamps, so three cars with their headlights on "
+  REX_SETTING(i32, mcla_gpu_rt_lights_lamp_slot, 0, "Diagnostic (ray traced light selection): which lights get a ray for mcla_gpu_rt_lights. 0 (the default): headlights first, then neon, then the nearest street lamps, so three cars with their headlights on "
     "(a car's pair is one light) leave no ray for any street lamp. 1: with K of 2 or more and no street lamp among the picked lights, the last channel goes to the strongest street lamp in the light pass's list instead (the headlights and neon above it keep theirs). Live.", rex::kDebugOnly, rex::Range{0, 1});
 
   REX_SETTING(i32, mcla_gpu_rtao_history, 32, "Debug: ray traced ambient occlusion history cap in frames. 1 disables temporal accumulation. Live.", rex::kDebugOnly, rex::Range{1, 64});
@@ -1807,40 +1807,40 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(i32, mcla_gpu_vol_view, 0, "Diagnostic: 1 shows only the light the volumetric light adds, in place of the picture (to see or measure how steady "
     "it is), 2 the same eight times brighter, 3 thirty-two times brighter (for the faint headlights), 0 the picture. The bloom and the tone map still follow it. Live.", rex::kDebugOnly, rex::Range{0, 3});
 
-  REX_SETTING(i32, mcla_gpu_lights_census, 0, "Diagnostic (the one light description, LIGHT-UNIFY U2): every guest frame the light manager collects the headlight rig's lights, the "
+  REX_SETTING(i32, mcla_gpu_lights_census, 0, "Diagnostic (light collection): every guest frame the light manager collects the headlight rig's lights, the "
     "headlight shadow maps and the volumetric light's street lamps into one frame of lights, checks it against what the lit shaders' headlight block and the volumetric "
     "light's inputs hold, and uploads it; nothing reads it, so the picture does not change. Every Nth guest frame one log line says what was collected and how many "
     "checks found a difference. 0: off (the manager is not called). Live.", rex::kDebugOnly, rex::Range{0, 100000});
 
-  REX_SETTING(bool, mcla_gpu_local_lights, false, "Diagnostic (the deferred local light pass, LIGHT-UNIFY GB-H1; off until the lamp A/B is judged): at the game's mid-scene depth copy, after the ambient occlusion, one draw per light adds "
+  REX_SETTING(bool, mcla_gpu_local_lights, false, "Diagnostic (the deferred local light pass, off by default): at the game's mid-scene depth copy, after the ambient occlusion, one draw per light adds "
     "the light to the main colour from the G-buffer's normal, albedo and lit weight and the depth, in the city's units (a lamp here is a lamp of the game's own light grid: "
     "mcla_gpu_local_lights_ab holds one lamp through both to compare them). While it is on the main view's draws also write the G-buffer's normal and albedo (a small cost, paid only then). "
     "Which lights it adds is mcla_gpu_local_lights_sources and mcla_gpu_local_lights_ab; with both at 0 it adds none. Not in the 4x views behind the pause menu and the map, nor in a cutscene. Live.", rex::kDebugOnly);
 
-  REX_SETTING(i32, mcla_gpu_local_lights_sources, 0, "Diagnostic (the deferred local light pass, GB-H1 and GB-H3): which lights it adds besides the lamps mcla_gpu_local_lights_ab hands it. A sum: 1 the lights of the frame that add surface light and "
+  REX_SETTING(i32, mcla_gpu_local_lights_sources, 0, "Diagnostic (the deferred local light pass): which lights it adds besides the lamps mcla_gpu_local_lights_ab hands it. A sum: 1 the lights of the frame that add surface light and "
     "that the game's own shaders do not already light with (today the cars' headlights, which the forward headlight stage lights as well: the two add, so use it with HEADLIGHTS off), "
     "2 a test lamp 8 m ahead of the camera and 4.5 m up, 4 the police light bars (the game's own flash), 8 the headlights of the cars the forward headlight stage does not light, "
     "16 the cars' brake, tail, turn and reverse lamps, 32 the lamps of a mod's lights.bin that the game's grid is not lighting (the camera is outside the mod's rectangle). The cars' and mods' classes "
     "have a budget each that grows with the LIGHT SHADOWS level, 32 lights in all. 0: only the A/B's lamps. Live.", rex::kDebugOnly, rex::Range{0, 63});
 
-  REX_SETTING(i32, mcla_gpu_local_lights_ab, 0, "Diagnostic (the lamp A/B of the deferred local light pass, GB-H1): what happens to the lamps of a mod's lights.bin (mod_lights.cpp; while the camera is over the mod's rectangle the game lights the scene "
+  REX_SETTING(i32, mcla_gpu_local_lights_ab, 0, "Diagnostic (the lamp A/B of the deferred local light pass): what happens to the lamps of a mod's lights.bin (mod_lights.cpp; while the camera is over the mod's rectangle the game lights the scene "
     "with that lamp set alone). 0: the game's own light grid lights them (A). 2: the grid is built with them off and the local light pass adds the same lamps (B; needs mcla_gpu_local_lights). "
     "1: neither (the control: A and B each minus the control are the lamp's own light in each path). Read when the city's lights are loaded: it applies at the next start.", rex::kDebugOnly, rex::kRequiresRestart, rex::Range{0, 2});
 
-  REX_SETTING(f64, mcla_gpu_local_lights_gain, 1.0, "Diagnostic (the deferred local light pass, GB-H1): a multiplier on the light the pass adds (1: the game's units as read: the lamp's colour times the night light intensity and the height factor of the lit "
+  REX_SETTING(f64, mcla_gpu_local_lights_gain, 1.0, "Diagnostic (the deferred local light pass): a multiplier on the light the pass adds (1: the game's units as read: the lamp's colour times the night light intensity and the height factor of the lit "
     "shaders). The lamp A/B says whether 1 is right. Live.", rex::kDebugOnly, rex::Range{0.0, 16.0});
 
-  REX_SETTING(f64, mcla_gpu_local_lights_car_gain, 1.0, "Diagnostic (the deferred local light pass, GB-H3): a multiplier on the look of the cars' lights it adds (the police light bars, the head lamps of the cars the forward headlight stage does not light, "
+  REX_SETTING(f64, mcla_gpu_local_lights_car_gain, 1.0, "Diagnostic (the deferred local light pass): a multiplier on the look of the cars' lights it adds (the police light bars, the head lamps of the cars the forward headlight stage does not light, "
     "the brake, tail, turn and reverse lamps). Their colours and strengths are looks set by eye, not the game's units: this turns them up or down without a build. Live.", rex::kDebugOnly, rex::Range{0.0, 16.0});
 
-  REX_SETTING(f64, mcla_gpu_neon_light_gain, 1.0, "Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-TUNE): a multiplier on the neon's light. 1 is the tuned underglow: the game's neon colour as a hue, its pulse and "
+  REX_SETTING(f64, mcla_gpu_neon_light_gain, 1.0, "Diagnostic (a car's neon underglow in the deferred local light pass): a multiplier on the neon's light. 1 is the tuned underglow: the game's neon colour as a hue, its pulse and "
     "fade as a strength, a radiant intensity of about 2.3 street lamps at 1 m facing the tube, fading to nothing at the reach; 0 puts the light out, 2 is twice as strong. Live.", rex::kDebugOnly, rex::Range{0.0, 4.0});
-  REX_SETTING(f64, mcla_gpu_neon_light_reach, 1.0, "Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-TUNE): a scale on how far the neon's light reaches (1: 5 / 5.5 / 6 m by the LIGHT SHADOWS level; the light fades "
+  REX_SETTING(f64, mcla_gpu_neon_light_reach, 1.0, "Diagnostic (a car's neon underglow in the deferred local light pass): a scale on how far the neon's light reaches (1: 5 / 5.5 / 6 m by the LIGHT SHADOWS level; the light fades "
     "smoothly to nothing there, and the pass's reach test, its draw rectangle and its culling use the same distance). The pictures' softer and stronger arms use 0.8 and 1.3. Live.", rex::kDebugOnly, rex::Range{0.25, 2.0});
-  REX_SETTING(bool, mcla_gpu_neon_light_tuned, true, "Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-TUNE, the A/B): on (the default) the light is the retuned one (the game's colour as a hue and a strength, a "
+  REX_SETTING(bool, mcla_gpu_neon_light_tuned, true, "Diagnostic (a car's neon underglow in the deferred local light pass): on (the default) the light is the retuned one (the game's colour as a hue and a strength, a "
     "smooth falloff, a few metres of reach); off is the look before the retune (the game's HDR colour as the light, a plateau law and a hard cut at 6 / 7 / 8 m). Live.", rex::kDebugOnly);
 
-  REX_SETTING(i32, mcla_gpu_local_lights_cost_off, 0, "Diagnostic (the cost of the deferred local light pass, GB-NEON-COST, the A/B): a sum of the savings to switch OFF so that the pass runs as it did before them. "
+  REX_SETTING(i32, mcla_gpu_local_lights_cost_off, 0, "Diagnostic (the cost of the deferred local light pass): a sum of the savings to switch OFF so that the pass runs as it did before them. "
     "1 the reach test before the planes are read (the pixel shader asks the depth whether any light of the draw reaches the pixel, and leaves the pixels none reaches without reading the G-buffer's three planes), "
     "2 one draw for a car's neon tube (its two to four lights are summed in the shader: one pass over the picture where there were one for each light), "
     "4 the cap of the neon contact term's reads (a pixel of a tube of three or four lights marches the depth for the two strongest lights only, the others take the nearest one's answer: up to 10 depth reads a vehicle pixel where each light marching for itself made up to 20). "
@@ -1854,10 +1854,10 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_pbr, true, "Use physically based shading for added lights, reflections and indirect lighting. Applies live.");
 
-  REX_SETTING(bool, mcla_gpu_neon_contact, true, "Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-BLEED, the A/B): on (the default) a neon light is shut out of the car's own panels on a vehicle pixel: the light's way to the pixel is looked up in the picture's own depth for 0.8 m and a point behind a visible surface by a shell's thickness is inside something, so the vents, the lip, the cabin and the wheels' dish that face the light through a body get none of it. "
+  REX_SETTING(bool, mcla_gpu_neon_contact, true, "Diagnostic (a car's neon underglow in the deferred local light pass): on (the default) a neon light is shut out of the car's own panels on a vehicle pixel: the light's way to the pixel is looked up in the picture's own depth for 0.8 m and a point behind a visible surface by a shell's thickness is inside something, so the vents, the lip, the cabin and the wheels' dish that face the light through a body get none of it. "
     "Off: the law's N.L alone (the neon shows through the other car's panels). Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_neon_cabin_rule_off, false, "Lets a car's underglow reach its own cabin. Live.", rex::kDebugOnly);
-  REX_SETTING(i32, mcla_gpu_lamp_shadows, -1, "Diagnostic (the street lamps' shadows, LAMP-SHADOWS-4): the nearest street lamps get a shadow from the shadow atlas (cars, poles and people on the road under them), drawn by the deferred local light pass "
+  REX_SETTING(i32, mcla_gpu_lamp_shadows, -1, "Diagnostic (the street lamps' shadows): the nearest street lamps get a shadow from the shadow atlas (cars, poles and people on the road under them), drawn by the deferred local light pass "
     "at the mid-scene depth copy with the same lookup as the headlights'. -1 (the default): they follow the LIGHT SHADOWS row - while the deferred local light pass runs for anything else (mcla_gpu_local_lights on, or "
     "mcla_gpu_headlight_pass pass or both) and LIGHT SHADOWS is not off, the lamps have a shadow, how many by its level (medium 2, high 4, ultra 8; Auto: Low off, Mid medium, High ultra). 0: none. 1: on whatever "
     "the pass's own settings say (the pass runs for the lamps). The shadow replay records into the shared atlas while it is on. Live. See mcla_gpu_lamp_shadows_mode for how the pass uses the shadow.", rex::kDebugOnly, rex::Range{-1, 1});
@@ -1883,29 +1883,29 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_gi_bounce_other, true, "Diagnostic (the ray traced bounce light's emitters, the A/B of one source group): on (the default) the light of the police light bars and the mods' lamps outside their grid also bounces: what a ray of the RT bounce light hits (the probe field's rays for the lights that stand still, the per-pixel pass's for all of them, the reflections' city hits) is lit by it, by the same laws and units as the deferred light pass lights the picture with. Off: this group is not gathered and does not bounce through ray tracing. Live.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_headlight_pass, "forward", "Diagnostic (the forward headlight stage against the deferred local light pass, GB-H2, the A/B): which of the two lights the cars' headlights. forward (the default): the lit shaders' headlight variant lights, as the game has always had it. "
+  REX_SETTING(std::string, mcla_gpu_headlight_pass, "forward", "Diagnostic (the forward headlight stage against the deferred local light pass): which of the two lights the cars' headlights. forward (the default): the lit shaders' headlight variant lights, as the game has always had it. "
     "pass: the deferred local light pass lights the headlights of the same cars with their shadows from the atlas (it also reaches the lit shaders the variant leaves out, the cars' paint and the pedestrians; needs the G-buffer's planes, which it asks for while HEADLIGHTS is on, and runs whatever mcla_gpu_local_lights says), and the variant stays only on the draws the pass does not light (mcla_gpu_headlight_pass_keep_forward). "
     "both: the variant lights and the pass adds the same lights again (the sum of the two: for the difference pictures). HEADLIGHTS (mcla_gpu_headlights) stays the master of both. Live.", rex::kDebugOnly, rex::Allowed("forward", "pass", "both"));
 
-  REX_SETTING(bool, mcla_gpu_headlight_pass_keep_forward, true, "Diagnostic (the forward headlight stage against the deferred local light pass, GB-H2, the A/B of the headlight route pass): in the route pass the lit shaders' headlight variant stays on the draws the deferred pass does not light "
+  REX_SETTING(bool, mcla_gpu_headlight_pass_keep_forward, true, "Diagnostic (the forward headlight stage against the deferred local light pass, headlight route comparison): in the route pass the lit shaders' headlight variant stays on the draws the deferred pass does not light "
     "(the neon, the store sign and the lamp glass, which the pass skips as emissive; a draw the G-buffer does not carry, such as a pipeline still being made or a view that is not the main one; a draw that clears the planes), so what is "
     "in the beam is not left dark; the draws the pass does light drop it, so a pixel is lit once. Off: the route pass takes the variant away from every draw, as the first version did (what the pass does not light gets no headlight). No "
     "effect in the routes forward and both. Live.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_light_pick, "unified", "Diagnostic (the one picker of the lights, LIGHT-UNIFY U3): how the lights are picked. unified (the default): the headlight rig's four lights and the "
+  REX_SETTING(std::string, mcla_gpu_light_pick, "unified", "Diagnostic (light selection): how the lights are picked. unified (the default): the headlight rig's four lights and the "
     "cars that get shadow views are picked by one rule (how much of a beam is in the view, the distance, a place kept by the one that holds it), with every "
     "fade, linger and coast counted in seconds of the scene clock, so that a light fades in the same time at 30, 60 and 144 frames a second. legacy: the "
     "first code of the two pickers (frames counted at the game's pace), to compare with: at 60 frames a second the two pick the same lights with the same "
     "weights. Live.", rex::kDebugOnly, rex::Allowed("unified", "legacy"));
 
-  REX_SETTING(std::string, mcla_gpu_light_pick_record, "", "Diagnostic (the one picker of the lights, LIGHT-UNIFY U3): a file path. With it, the headlight rig writes every guest frame's inputs of its tracker "
+  REX_SETTING(std::string, mcla_gpu_light_pick_record, "", "Diagnostic (light selection): a file path. With it, the headlight rig writes every guest frame's inputs of its tracker "
     "(the cars its lens draws showed, the camera's view) to <path>.rig.txt and the headlight shadow replay writes the inputs of its pick of cars (the rig's lights, the cap, the context) to "
     "<path>.views.txt, in the text format of light_pick_record.h, for the unit test light_pick_test to replay through both pickers. Empty: nothing is written. Live; "
     "changing the path starts new files.", rex::kDebugOnly);
 
-  REX_SETTING(i32, mcla_gpu_light_frame, 0, "Diagnostic (the one light description, LIGHT-UNIFY U4, the A/B of the flips): which consumers read the light manager's frame of lights instead of their own producer. "
+  REX_SETTING(i32, mcla_gpu_light_frame, 0, "Diagnostic (light data sources): which consumers read the light manager's frame of lights instead of their own producer. "
     "A bit mask: 1 the lit shaders' headlight block, 2 the volumetric light's street lamps, headlights and shadow views, 4 the lights the headlight shadow maps pick cars "
-    "and make views from; 7 all three; 8 (LIGHT-UNIFY U5) the headlight shadow maps are recorded into the one shared shadow atlas (its layout, clear, the one barrier for the pixel and compute readers, memory fitted to the video memory budget) and the frame's shadow views are read from its published form by light id; 15 all four. 0 (the default until the runs have shown the bytes equal): every consumer reads its own producer, as before. The data a flipped "
+    "and make views from; 7 all three; 8 the headlight shadow maps are recorded into the one shared shadow atlas (its layout, clear, the one barrier for the pixel and compute readers, memory fitted to the video memory budget) and the frame's shadow views are read from its published form by light id; 15 all four. 0 (the default): every consumer reads its own producer, as before. The data a flipped "
     "consumer gets is byte for byte what its own producer made (mcla_gpu_lights_census checks it every frame while it is on, and says so in its line), so the picture "
     "does not change. Live.", rex::kDebugOnly, rex::Range{0, 15});
 
