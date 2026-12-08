@@ -249,9 +249,23 @@ std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::
     notes.push_back(std::string("MCLA_GAME_DATA is set to '") + env +
                     "' but that folder has no default.xex plus xarchive_*.rpf; ignoring it");
   }
-  if (const auto remembered = larecomp::RememberedGameInstall(user_root); !remembered.empty() && IsValidGameRoot(remembered)) {
-    return remembered;
+  std::string remembered_warning;
+  if (const auto remembered = larecomp::RememberedGameInstall(user_root, remembered_warning);
+      !remembered.empty()) {
+    if (IsValidGameRoot(remembered)) return remembered;
+    std::error_code ec;
+    const bool directory = std::filesystem::is_directory(remembered, ec);
+    const auto utf8 = remembered.u8string();
+    remembered_warning = "remembered install directory '" + std::string(utf8.begin(), utf8.end()) + "'";
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      remembered_warning += " is inaccessible (" + ec.message() + ")";
+    } else if (!directory) {
+      remembered_warning += " is missing or is not a directory";
+    } else {
+      remembered_warning += " does not have readable game files";
+    }
   }
+  if (!remembered_warning.empty()) notes.push_back(std::move(remembered_warning));
   const auto exe = rex::platform::GetExecutableFolder();
   for (std::filesystem::path dir = exe; !dir.empty() && dir != dir.parent_path(); dir = dir.parent_path()) {
     for (const char* sub : {"MCLA_Game_Files", "game", "assets"}) {
