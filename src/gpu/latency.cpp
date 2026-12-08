@@ -116,8 +116,8 @@ struct Module {
   // The reducer: set by Initialize, taken by Shutdown.
   std::mutex mutex;
   std::shared_ptr<Reducer> reducer;
-  // A lost-device exit can overlap a latency wait or a vendor call. Keep their
-  // reducers alive without publishing them or calling into the lost device.
+  // A retained exit can overlap a latency wait or a vendor call. Keep their
+  // reducers alive without publishing them or calling into the driver.
   std::shared_ptr<Reducer> retained_reducer;
   std::shared_ptr<Reducer> retained_base;
 
@@ -485,7 +485,7 @@ bool Shutdown(ShutdownMode mode) {
   m.kind.store(Kind::kNone, std::memory_order_relaxed);
   const bool applied = m.mode_applied.exchange(false, std::memory_order_relaxed);
   m.rearm_request.store(false, std::memory_order_relaxed);
-  if (mode == ShutdownMode::kLostWindow) {
+  if (mode == ShutdownMode::kRetainedWindow) {
     const bool reducer_detached = !reducer || reducer->DetachSwapChainForExit();
     const bool base_detached = !base || base->DetachSwapChainForExit();
     // These are process-lifetime owners. For example, a Vulkan sleep may

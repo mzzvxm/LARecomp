@@ -9,11 +9,17 @@
 #include "backend_impl.h"
 
 #include <algorithm>
+#include <chrono>
 #include <concepts>
 #include <cstring>
+#include <exception>
 #include <format>
+#include <future>
 #include <iterator>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <rex/logging/log_category.h>
@@ -770,6 +776,38 @@ bool NeedsSwapChainResize(const plume::RenderSwapChain& swap_chain, bool needs_r
 
 bool QueryPresentStatistics(plume::RenderSwapChain*, PresentStatistics&) {
   return false;
+}
+
+bool DrainRetainedWindowQueues(plume::RenderCommandQueue* render_queue,
+                                plume::RenderSwapChain* swap_chain, std::chrono::milliseconds limit) {
+  if (!render_queue || !swap_chain) return false;
+  auto* render = static_cast<plume::VulkanCommandQueue*>(render_queue);
+  auto* present = static_cast<plume::VulkanSwapChain*>(swap_chain)->commandQueue;
+  if (!present) return false;
+  // A queue wait can enter the driver while another worker is compiling.
+  // On timeout the process-owned renderer keeps both queues and the window's
+  // GPU objects alive. The waiter owns no objects that it could free later.
+  try {
+    std::packaged_task<bool()> drain([render, present] {
+      const auto wait = [](plume::VulkanCommandQueue* queue) {
+        const std::scoped_lock lock(*queue->queue->mutex);
+        return vkQueueWaitIdle(queue->queue->vk);
+      };
+      VkResult result = wait(render);
+      if (result == VK_SUCCESS && render->queue != present->queue) result = wait(present);
+      return result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST;
+    });
+    auto result = drain.get_future();
+    std::thread waiter(std::move(drain));
+    if (result.wait_for(limit) != std::future_status::ready) {
+      waiter.detach();
+      return false;
+    }
+    waiter.join();
+    return result.get();
+  } catch (const std::exception&) {
+    return false;
+  }
 }
 
 #ifndef _WIN32

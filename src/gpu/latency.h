@@ -175,9 +175,9 @@ void OnGuestSwap();
 void Initialize(Device& device, SwapChain& swap_chain);
 // After the render thread stopped, before the swap chain goes: the driver is
 // told to leave the mode and the vendor's objects are released on orderly exit.
-// After loss, stops publishing reducers and returns whether their window
-// references were detached without waiting on a call in progress.
-enum class ShutdownMode { kOrderly, kLostWindow };
+// On a retained exit, stops publishing reducers and returns whether their
+// window references were detached without waiting on a call in progress.
+enum class ShutdownMode { kOrderly, kRetainedWindow };
 bool Shutdown(ShutdownMode mode = ShutdownMode::kOrderly);
 
 // A guest frame's command list was opened (its first scene record, or its
