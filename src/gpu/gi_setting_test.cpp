@@ -343,7 +343,7 @@ void IntegrationChecks(const std::string& dir) {
     Check(Has(tod, "mcla::gpu::world_clock::Publish(ReadF32(base, mgr + kTodCurrent), static_cast<int32_t>(ReadU32(base, kWeatherIndex)));"),
           "the clock's hour jumps are counted in the one call the lighting hook already makes (world_clock.h Publish): the Director's hour, the settings', a mission start's and a skip all pass it");
   }
-  Check(Has(cpp, "SceneClockNowMs(frame)") && Has(cpp, "city_->SafeRange(GameHiRadius())") && Has(cpp, "300.0 * gpu_class::CityLodScale"), "the clock is the scene clock's and the safe range is M1's, asked with the game's hi radius");
+  Check(Has(cpp, "SceneClockNowMs(frame)") && Has(cpp, "city_->SafeRange()"), "the field uses the scene clock and the city's safe receiver range");
   Check(Has(cpp, "update_ = nullptr;") && Has(cpp, "gi_setting::NoteUpdateBuilt(static_cast<bool>(update_))"), "the update's seam says the update exists (the setting's gate) and Shutdown takes it away");
   Check(Before(cpp, "gi_setting::NoteUpdateBuilt(static_cast<bool>(update_) || larecomp::settings::mcla_gpu_rt_gi_dry_run.Get());", "const gi_setting::Decision decision = gi_setting::Current();"),
         "ORDER: the dry run opens the gate before the setting is read each frame");

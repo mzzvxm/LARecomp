@@ -483,6 +483,9 @@ void TestBuildPlan() {
 }
 
 void TestSafeRange() {
+  CHECK(GameHiRadius(0.5) == 150.0f);
+  CHECK(GameHiRadius(1.0) == 300.0f);
+  CHECK(GameHiRadius(2.0) == 600.0f);
   Budget b = BudgetFor(GpuClass::kHigh, Level::kHigh);  // hi radius 300
   Sim sim(Grid(10, 200.0f, 50000, 1000), b);
   PlanInput in;

@@ -2,8 +2,8 @@
 //
 // One thread is one texel of the MASK: the traced pixel (id x step) of the occlusion's TRACED size (its linear depth image, R32F, the vehicle mark in its lowest mantissa bit; step 1, or 2 where that
 // size is taller than 720 lines: rt_lights_rules.h "the memory"). For every light of the frame's top K (the rows: a 64 byte header and up to nine 64 byte lights) that can light the pixel (inside its
-// range and cone, facing it: hlsl/rt_lights_common.hlsli RtvReaches) the thread sends `rays` rays to points of the light's disc against the top level (the city's structures, mask 0x80, and the cars'
-// parts: the first hit ends the search, a non opaque triangle blocks by a coin of the blue noise) and writes the share of them that arrived:
+// range and cone, facing it: hlsl/rt_lights_common.hlsli RtvReaches) the thread sends `rays` rays to points of the light's disc against the top level (the cars' parts and, for receivers within the safe
+// radius, the city's structures). The first hit ends the search and a non opaque triangle blocks by a coin of the blue noise. The thread writes the share of rays that arrived:
 //   the signal images   three RGBA8 images (a light's CHANNEL = image x 3 + component, rgb; the alpha is RtDenoise's): the visibility 0 .. 1, 1 where the light does not reach the pixel or the pixel
 //                       is not a surface to judge (the sky, a vehicle: its light is its own pass's; or beyond the range);
 //   the guides          the denoiser's (hlsl/rt_denoise_plain_consumer.hlsli, RT_DN_VIS): the depth along the view axis (R16F, 0 where not signal), the view space normal facing the camera with the
