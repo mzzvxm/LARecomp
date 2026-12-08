@@ -304,6 +304,7 @@ class Renderer final : public RenderThread::Executor {
   bool ApplySwapChainSettings();
   bool MaybeForceSwapChainLoss();
   bool RecoverSwapChain();
+  // Apply the live mcla_gpu_hdr choice and display support at this frame boundary.
   bool ApplyHdrSetting();
   bool SwitchHdr(bool to_hdr, const std::string& why);
   // After the swap chain was made again (a switch, or recovering a lost chain): the passes use the
