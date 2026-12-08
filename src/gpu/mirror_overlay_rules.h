@@ -66,8 +66,6 @@ struct RasterBias {
   }
 };
 
-constexpr RasterBias ReplayBias(bool cabin, RasterBias original) { return cabin ? original : RasterBias{}; }
-
 // ---------------------------------------------------------------------------
 // what the overlay does this frame
 // ---------------------------------------------------------------------------
@@ -88,8 +86,8 @@ enum class Why : uint8_t {
   kTargets,       // the main colour or depth is not there at the copy
   kGeometry,      // the glass draw's host geometry is not usable
   kNotReady,      // a pipeline is still being made (never waited for)
-  kBiasLimit,     // the cabin's biased pipeline cache is full
-  kBiasCollision, // a different cabin bias already owns the same precache key
+  kBiasLimit,     // the glass replay's biased pipeline cache is full
+  kBiasCollision, // a different glass bias already owns the same precache key
   kCount
 };
 
