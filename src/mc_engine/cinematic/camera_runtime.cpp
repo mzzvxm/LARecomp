@@ -5,8 +5,8 @@
 //
 // WHERE. Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868) is the one place every camera mode's result passes, one instruction
 // before sub_822C0320 copies it to the renderer: the gameplay chase and free-fly cameras, the menu, the cutscene and the replay
-// all end there. E5 put a scripted camera there in every mode and the renderer followed it (the temporal system's camera, the
-// shadows and LOD at the frustum edge, field of view 30 to 110 degrees and roll to 30 degrees); E3 flew it 600 m from the car and
+// all end there. Testing placed a scripted camera there in every mode and the renderer followed it (the temporal system's camera, the
+// shadows and LOD at the frustum edge, field of view 30 to 110 degrees and roll to 30 degrees); a test flew it 600 m from the car and
 // the streamer followed the camera by itself (the sector under the camera loaded, City_DoneStreaming true), so nothing here moves
 // the car or locks the streaming. The slots (sub_822C0320's frame, r1): vertical field of view in degrees at +0x50, far +0x54,
 // near +0x58, a cutscene's horizontal field of view +0x5C (-1.0 = none), rows right, up, BACK at +0x60, +0x70, +0x80 and the
@@ -134,7 +134,7 @@ uint32_t PlayerRacer(const uint8_t* base) {
 }
 
 // The car's live matrix (rows right, up, back, position), or false. CHECK: the rows are the entity's world matrix as the draw reads
-// it (E5 read the position and the facing of the player's car this way and the log agreed with the state log's car pose).
+// it.
 bool CarMatrix(const uint8_t* base, uint32_t racer, float out[16]) {
     const uint32_t ent = R32(base, racer + kRacerEntityAt);
     const uint32_t mtx = ent ? R32(base, ent + kEntityMatrixAt) : 0;
@@ -246,7 +246,7 @@ void WriteCamera(uint8_t* base, uint32_t sp, const cam::View& v) {
     put(kSlotPos, v.position, 1.0f);
     if (v.fov > 0.0) {
         WF(base, sp + kSlotFov, static_cast<float>(v.fov));
-        WF(base, sp + kSlotHFov, -1.0f);  // not a cutscene's horizontal lens: the vertical one of +0x50 (E5)
+        WF(base, sp + kSlotHFov, -1.0f);  // not a cutscene's horizontal lens: the vertical one of +0x50
     }
     if (v.near_plane > 0.0) WF(base, sp + kSlotNear, static_cast<float>(v.near_plane));
     if (v.far_plane > 0.0) WF(base, sp + kSlotFar, static_cast<float>(v.far_plane));

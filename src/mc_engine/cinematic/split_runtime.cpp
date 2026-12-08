@@ -1,4 +1,4 @@
-// The scene's `split` keys on the renderer's before/after split (trailer toolkit, work package M5b on the scene runner of M1a): the
+// The scene's `split` keys on the renderer's before/after split: the
 // TrackApplier that asks the scene's split track (scene.h EvaluateSplit) for the position at the scene's time on every update and puts
 // it in the debug-only cvar mcla_gpu_split (src/gpu/split.h), which the renderer reads when it records the occlusion's apply and the
 // present's dither.
@@ -7,7 +7,7 @@
 //           value of mcla_gpu_split is kept for the end.
 //   apply   (every update while the scene runs) mcla_gpu_split = the track's position, or -1 (off) before the first key and after
 //           `split off`. A value that has not changed is not written. The scene's time is stepped by exactly one frame in a
-//           capture (M2a), so the split's position is a function of the frame, not of the wall clock.
+//           capture, so the split's position is a function of the frame, not of the wall clock.
 //   end     (the scene finishes, is replaced or turned off) mcla_gpu_split goes back to what it was before the scene.
 //
 // Which effects the split cuts is the cvar mcla_gpu_split_effects (ao, dither or all); a scene sets it with an ordinary

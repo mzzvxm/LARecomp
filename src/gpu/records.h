@@ -356,7 +356,7 @@ struct FenceRecord {
 // --- lock --------------------------------------------------------------------------
 
 // D3DResource_Lock (sub_82421CA0) of a range that holds the destination of a
-// resolve the capture recorded (M5.1): the CPU is about to read or
+// resolve the capture recorded: the CPU is about to read or
 // write memory the GPU's image of which lives in a resolve product.
 struct LockRecord {
   uint32_t resource = 0;  // r3
@@ -367,7 +367,7 @@ struct LockRecord {
 
 // --- composite ---------------------------------------------------------------------
 
-// The scene's image is composed (M6c.0): the end of the post chain,
+// The scene's image is composed: the end of the post chain,
 // sub_8260EFD0, returned inside the post object's bucket-28 draw (sub_82307618)
 // -- tone map into the UI target, halos -- before anything copies that target.
 // What the frame draws after it is screen-space. Batched, in order with the

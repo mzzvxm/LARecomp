@@ -77,7 +77,7 @@ inline constexpr uint32_t kDxgiFormatR32Uint = 42;
 // unpack reads only bits 0..29 of value.x -- which are identical for +1.675 and
 // -1.675, the two differing solely in the sign bit. All four corners of every
 // particle then landed on one point, so the quads had zero area and the smoke
-// plume rasterized nothing. Measured in checkpoint.rdc: eid 22007 post-VS gave
+// plume rasterized nothing. Measured in a frame capture: eid 22007 post-VS gave
 // four identical screen positions per sprite, 38 draws in that frame affected.
 //
 // A declaration that mixes a packed normal with a float tangent

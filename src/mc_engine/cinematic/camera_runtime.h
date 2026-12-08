@@ -1,6 +1,6 @@
 #pragma once
 //
-// The scene camera in the game (trailer toolkit, work package M1b): the glue between the camera rig (camera.h) and the game's final
+// The scene camera in the game: the glue between the camera rig (camera.h) and the game's final
 // camera slots. The scene runner (scene_runtime.h) hands the rig the scene time every update through a TrackApplier registered
 // for the `cam` and `cut` tracks; Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868, the last point before the renderer, in every
 // camera mode) calls CinematicCameraApply, which evaluates the rig against the cars as they are AFTER this update's physics and
@@ -19,7 +19,7 @@ bool CinematicCameraApply(uint8_t* base, uint32_t sp, uint32_t mode);
 // True while the scene's camera is the final camera.
 bool CinematicCameraActive();
 
-// Where a scene's `car:<id>` comes from, for every id but `player` (the player's own car is built in): the car package (M4)
+// Where a scene's `car:<id>` comes from, for every id but `player` (the player's own car is built in): the car package
 // installs one. Fills `matrix` with the car's world matrix as the game stores it, row by row: right, up, back, position (16
 // floats), and returns false when the id is not a car that exists. Called on the game thread inside the camera hook.
 using CarResolver = bool (*)(const char* id, float matrix[16]);

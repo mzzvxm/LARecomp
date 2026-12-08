@@ -117,7 +117,7 @@ bool DecodeOf(const TextureKey& key, uint32_t* kind, plume::RenderFormat* format
     return false;
   }
   if (host.decompress != format::TextureDecompress::kNone) {
-    *why = std::format("{} is block-compressed, which the decode does not read (TODO M5.2)",
+    *why = std::format("{} is block-compressed, which the decode does not read",
                        host.guest_name);
     return false;
   }
@@ -143,7 +143,7 @@ bool DecodeOf(const TextureKey& key, uint32_t* kind, plume::RenderFormat* format
       }
       break;
   }
-  *why = std::format("{} ({}) has no decode from the resolve memory (TODO M5.2)", host.guest_name,
+  *why = std::format("{} ({}) has no decode from the resolve memory", host.guest_name,
                      format::PlumeFormatName(host.format));
   return false;
 }

@@ -15,7 +15,7 @@
 //
 // THE GAIN. residual = (picture's mean log - model's mean log) / kLogScale stops over a window with at least Params::min_samples samples; the shader shaded the samples WITH the gain in
 // force, so the residual is what is left to correct: the gain moves Params::rate of the way to cancel it (NextStops), settling where the residual is 0 and following the hour as it
-// changes. The range is Params::min_stops .. max_stops (the car: 1/8 to 8; the city: 0.5 to 3, M2 section 4.2: a model that needs more than that is wrong, not mis-exposed).
+// changes. Params::min_stops and Params::max_stops bound the gain to 1/8 through 8 for cars and 0.5 through 3 for the city.
 //
 // The car's census (car_rt_hit_rules.h census::) keeps its names and numbers and forwards here with the car's parameters: tests/car_rt_hit_rules_test.cpp holds both to the same values.
 // This header includes nothing of the renderer.

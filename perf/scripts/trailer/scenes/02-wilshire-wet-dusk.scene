@@ -1,4 +1,4 @@
-# CHECK: Wilshire positions from showcase3-wilshire-rain.scene. Confirm the dusk sky and that the road wets before capture.
+# Wilshire at dusk. Check that the sky is visible and the road is wet before capture.
 scene showcase-02-wilshire-wet-dusk fps 30 step 1/30
 world hour 18.75 hold weather stormy traffic off peds off parked off police off timescale 0.01
 hud off
