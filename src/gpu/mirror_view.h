@@ -12,7 +12,8 @@
 // THE PHASE (mirror_view_rules.h PhaseTracker): BeginPhase from the begin marker, Use at the first draw or clear (barriers, the begin clear of the colour), the draws and the guest's clear land in the
 // framebuffer through the Scene (scene.cpp RecordMirrorDraw, OnClear), EndPhase from the end marker: the colour to the readable layout, the resolve, the picture whole. A phase never outlives its frame.
 // THE READER (this package): the HUD stamp, one quad into the rectangle of the main colour at the first copy of the main colour after the end marker (a held frame sends an empty phase: the stamp is
-// drawn from the held picture). The second reader, the side mirrors' glass overlay (mirror_overlay.h), takes the same picture (CurrentPicture, OverlayArmed). The two pipelines (the average of the
+// drawn from the held picture). A redirected HUD rectangle without a usable picture gets the rear phase's black clear. The second reader, the side mirrors' glass overlay (mirror_overlay.h), takes
+// the same picture (CurrentPicture, OverlayArmed). The two pipelines (the average of the
 // samples, the stamp) are the host precache's (host_precache.h kMirrorView).
 // LIFETIME: a redirected phase allocates the images. In play they are released after about 3 s without a request. A take keeps them until it ends. The production width is 768 pixels.
 // The debug view can force a test size. The log accounts for held bytes.
@@ -93,13 +94,13 @@ class MirrorView {
   bool EndPhase(plume::RenderCommandList* list);
 
   // ---- the reader --------------------------------------------------------------------------------------------------------------------
-  // A whole picture and a rectangle are up and the end marker of this frame has come: the first copy of the main colour stamps it.
-  bool StampArmed() const { return stamp_armed_; }
+  // The first copy of the main colour after a redirected phase stamps the HUD picture or its clear.
+  bool StampArmed() const { return stamp_ != mirror_view::HudStamp::kNone; }
   // The stamp into `colour` (the main colour target, its host samples as the pipeline needs them) over `host` (the rectangle in the target's host pixels), cut to the HUD's own field when the view is wider
   // (mirror_view::HudCrop: the side mirrors made it so). True when drawn: the list state is gone.
   bool RecordStamp(plume::RenderCommandList* list, EdramTargets::Target& colour, const mirror_view::IRect& host);
   // Said by the Scene when the first copy came and a stamp was not possible: the frame's stamp is given up.
-  void DisarmStamp() { stamp_armed_ = false; }
+  void DisarmStamp() { stamp_ = mirror_view::HudStamp::kNone; }
 
   // The side mirrors' glass overlay (mirror_overlay.h) reads the same picture: whole, with the bindless slot of its single sample image and its age in milliseconds (0: drawn this frame; a held
   // frame sends an empty phase and the picture of the last one stands). Armed, like the stamp, by the end marker of a phase and consumed by the first copy of the main colour after it; unlike the stamp
@@ -214,7 +215,7 @@ class MirrorView {
   bool capture_valid_ = false, capture_stamp_ = false, capture_overlay_ = false;
   plume::RenderQueryPool* capture_coverage_ = nullptr;
   HostImage capture_;
-  bool stamp_armed_ = false;
+  mirror_view::HudStamp stamp_ = mirror_view::HudStamp::kNone;
   bool capture_take_ = false;    // sampled at the start of this renderer frame
   bool overlay_armed_ = false;   // the end marker of this frame came with a whole picture and the overlay's copy has not
   mirror_view::Lifetime life_;
