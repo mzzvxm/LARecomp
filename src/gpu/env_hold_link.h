@@ -28,7 +28,13 @@ class SceneRefresh {
  public:
   uint64_t Request() { return requested_.fetch_add(1, std::memory_order_acq_rel) + 1; }
   uint64_t Current() const { return requested_.load(std::memory_order_acquire); }
-  bool Pending(uint64_t request) const { return (completed_.load(std::memory_order_acquire) >> kResetBits) < request; }
+  bool Pending(uint64_t request) const {
+    return (completed_.load(std::memory_order_acquire) >> kResetBits) < request &&
+           abandoned_.load(std::memory_order_acquire) < request;
+  }
+  void Abandon(uint64_t request) {
+    if (request == Current()) abandoned_.store(request, std::memory_order_release);
+  }
   uint64_t Resets(uint64_t request) const {
     const uint64_t completed = completed_.load(std::memory_order_acquire);
     return (completed >> kResetBits) == request ? completed & ((1u << kResetBits) - 1) : 0;
@@ -44,6 +50,7 @@ class SceneRefresh {
   static constexpr unsigned kResetBits = 3;
   std::atomic<uint64_t> requested_{0};
   std::atomic<uint64_t> completed_{0};
+  std::atomic<uint64_t> abandoned_{0};
 };
 inline SceneRefresh g_scene_refresh;
 
