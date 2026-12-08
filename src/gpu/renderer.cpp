@@ -2410,7 +2410,11 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   latency::OnRenderSubmitted();
   // The present markers are the pacer's: it names the frame around the real image's present.
   const uint64_t latency_frame = latency::DetachRenderFrame();
-  fg_.Submit(pair, has_generated, latency_frame, source == PresentSource::kGuest);
+  if (!fg_.Submit(pair, has_generated, latency_frame, source == PresentSource::kGuest)) {
+    AdvanceFrame();
+    ++skipped_;
+    return;
+  }
   capture_.OnPresented();
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
