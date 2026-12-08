@@ -47,6 +47,9 @@ struct NrdDiffusePlanes {
   NrdPlane radiance_hit_distance;
   // Storage-capable image. REBLUR uses it as scratch before the final pass.
   NrdPlane output;
+  // For REBLUR_DIFFUSE_SH the two preceding radiance planes are SH0.
+  NrdPlane direction;
+  NrdPlane output_direction;  // Storage-capable, like the SH0 output.
 };
 
 struct NrdAllocationBytes {
@@ -132,7 +135,7 @@ class NrdDispatch {
       plume::RenderDevice& device, plume::RenderShaderFormat format, NrdApi api,
       std::shared_ptr<const void> module, uint16_t width, uint16_t height,
       const nrd::ReblurSettings& settings, NrdAllocationProbe probe = {},
-      std::ostream* log = nullptr, InspectShader inspect_shader = nullptr);
+      std::ostream* log = nullptr, InspectShader inspect_shader = nullptr, bool spherical_harmonics = false);
   ~NrdDispatch();
 
   // Failure records no NRD commands and returns no output. The caller owns the

@@ -69,6 +69,7 @@ add_library(larecomp_gpu OBJECT
     gi_apply.cpp
     vpl.cpp
     gi_pixel.cpp
+    nrd_bounce_live.cpp
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
@@ -1257,6 +1258,12 @@ if(LARECOMP_XESS_KIT)
         "${LARECOMP_XESS_KIT}/inc" "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_xess_loader PRIVATE bcrypt)
 endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU"
+   AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    include("${CMAKE_SOURCE_DIR}/cmake/nrd/plume_abi.cmake")
+    larecomp_nrd_plume_abi(nrd_plume_abi "${CMAKE_SOURCE_DIR}/thirdparty/plume")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_NRD_PLUME_ABI="${nrd_plume_abi}")
+endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
 endforeach()
@@ -1297,7 +1304,7 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 # These passes include their own generated arrays.
 set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
-    denoiser_bounce_guides_cs local_shadow_view_ps mirror_overlay_vs
+    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
     mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
@@ -1726,6 +1733,8 @@ larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs
 larecomp_gpu_host_shader_rt(denoiser_reference_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(denoiser_reference_ms_cs cs_6_5 SOURCE denoiser_reference_cs DEFINES GIP_MS=1)
 larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
+larecomp_gpu_host_shader(denoiser_bounce_live_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
+    DEFINES BOUNCE_LIVE_GUIDES=1)
 # The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.
 foreach(ms 0 1)
