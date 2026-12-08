@@ -207,20 +207,26 @@ float3 LpPixelLight(LlLight l, LpGlobals g, float3 world, float3 normal, float3 
 // with no RT3 (no material plane) uses LP_DEFAULT_SMOOTHNESS (gbuffer_material.h DefaultSmoothness(kWorld)) and the class 1 (a world surface: no metal, F0 0.04).
 #define LP_DEFAULT_SMOOTHNESS 0.15f
 #define LP_CLASS_DEFAULT 1
+#define LP_BODY_HEADLIGHT_RESPONSE 0.0625f
 struct LpMaterial {
   float roughness;
   float metalness;
   float f0;
   float on;
+  float headlight_response;
   bool has_lamp_grid;
 };
 
-LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on) {
+LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on, bool vehicle) {
   LpMaterial m;
   m.roughness = PbrRoughnessFromSmoothness(smoothness);
   m.metalness = PbrMetalOfScreen(surface_class, metal_flag);
   m.f0 = PbrF0OfClass(surface_class);
   m.on = pbr_on ? 1.0f : 0.0f;
+  // The forward headlight law was tuned for the world. The deferred path also lights opaque vehicle finishes.
+  // A close beam at the world strength clips these finishes, including the diffuse lobe.
+  m.headlight_response = vehicle && (surface_class == GB_CLASS_PAINT || surface_class == GB_CLASS_CHROME || surface_class == GB_CLASS_METAL)
+                             ? LP_BODY_HEADLIGHT_RESPONSE : 1.0f;
   m.has_lamp_grid = true;
   return m;
 }
@@ -267,6 +273,9 @@ float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 alb
   // Subtracting a game-lit lamp requires a matching term in the receiver's colour.
   if ((l.flags & LL_FLAG_GAME_LIT) != 0u && !mat.has_lamp_grid) {
     return float3(0.0f, 0.0f, 0.0f);
+  }
+  if (l.law == LL_LAW_HEADLIGHT) {
+    lit *= mat.headlight_response;
   }
   if (LpUsesPbr(l, mat)) {
     return LpPixelLightPbr(l, g, world, normal, albedo, lit, mat);

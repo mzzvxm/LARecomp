@@ -34,6 +34,7 @@
 // ---------------------------------------------------------------------------
 #include "hlsl_cpp_shim.h"  // the shared shim (PBR level 1: hlsl/pbr_brdf.hlsli, which local_light.hlsli includes, needs normalize, reflect, lerp, exp2, float2 ...)
 namespace hlsl_shim {
+#include "hlsl/gbuffer_common.hlsli"
 #include "hlsl/local_light.hlsli"
 }  // namespace hlsl_shim
 
@@ -1349,8 +1350,9 @@ void PbrLightChecks() {
     lp::BuildBuffer(in, s, bytes.data());
     const hlsl_shim::LpGlobals g = ShimGlobals(bytes.data());
     const hlsl_shim::LlLight ul = hlsl_shim::LlUnpack(ShimRow(l));
-    const hlsl_shim::LpMaterial hm = hlsl_shim::LpMakeMaterial(smoothness, surface_class, metal_flag, on);
-    const lp::Material tm = lp::MakeMaterial(smoothness, surface_class, metal_flag, on);
+    const bool vehicle = (round % 2) == 0;
+    const hlsl_shim::LpMaterial hm = hlsl_shim::LpMakeMaterial(smoothness, surface_class, metal_flag, on, vehicle);
+    const lp::Material tm = lp::MakeMaterial(smoothness, surface_class, metal_flag, on, vehicle);
     CheckNear(hm.roughness, tm.roughness, 1e-6, "the material's roughness");
     CheckNear(hm.metalness, tm.metalness, 1e-6, "the material's metalness");
     CheckNear(hm.f0, tm.f0, 1e-7, "the material's F0");
@@ -1374,7 +1376,8 @@ void PbrLightChecks() {
     CheckRel(got.z, want[2], 2.0e-4, 1.0e-6, "the model's light, blue");
     if (!(std::isfinite(got.x) && std::isfinite(got.y) && std::isfinite(got.z)) || got.x < 0 || got.y < 0 || got.z < 0) ++finite_bad;
     // the first model where the model is off, and for a lamp the game lights
-    const hlsl_shim::float3 old_light = hlsl_shim::LpPixelLight(ul, g, hw, hn, ha, lit);
+    const float diffuse_lit = ul.law == LL_LAW_HEADLIGHT ? lit * tm.headlight_response : lit;
+    const hlsl_shim::float3 old_light = hlsl_shim::LpPixelLight(ul, g, hw, hn, ha, diffuse_lit);
     if (on && !game_lit) ++pbr_cases;
     if (on && game_lit) ++game_cases;
     if (!on || game_lit) {
@@ -1386,6 +1389,35 @@ void PbrLightChecks() {
   Check(cases == 3000 && finite_bad == 0, Num("every light is finite and not negative, the degenerate ones too (%.0f bad)", finite_bad));
   Check(off_differs == 0, "mcla_gpu_pbr off is exactly the first model (LpPixelLight)");
   Check(game_differs == 0, "a lamp the game lights is exactly the first model even with the model on (the pass only takes its shadowed share away)");
+
+  // A headlight trained on a car's bright finish must still light it in both shading models.
+  // Keep full strength on the road and on non-vehicle receivers, and preserve other sources on the car.
+  hlsl_shim::LpGlobals receiver_globals{};
+  receiver_globals.night = receiver_globals.gain = 1.0f;
+  receiver_globals.exposure = 16.0f;
+  receiver_globals.position = hlsl_shim::float3(0.0f, 2.0f, 2.0f);
+  const hlsl_shim::float3 plate(16.0f, 0.7f, 0.0f), rear(-1.0f, 0.0f, 0.0f), white(1.0f, 1.0f, 1.0f);
+  const auto headlight = hlsl_shim::LlUnpack(ShimRow(HeadlightOf(1, 0.0f)));
+  const float lamp_pos[] = {12.0f, 0.7f, 0.0f};
+  const auto lamp = hlsl_shim::LlUnpack(ShimRow(GameLamp(lamp_pos, 10.0f, false)));
+  for (const bool pbr_on : {false, true}) {
+    for (const uint32_t cls : {GB_CLASS_PAINT, GB_CLASS_CHROME, GB_CLASS_METAL}) {
+      const auto world = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, false);
+      const auto body = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, true);
+      const auto full = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, world);
+      const auto reduced = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, body);
+      Check(full.x > 0.0f && reduced.x > 0.0f, "the close headlight still lights the vehicle finish");
+      CheckRel(reduced.x, full.x * 0.0625, 1.0e-6, 1.0e-7, "the vehicle finish takes the calibrated headlight response");
+      const auto world_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, world);
+      const auto body_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, body);
+      Check(world_lamp.x > 0.0f && body_lamp.x == world_lamp.x, "the finish's headlight response leaves the street lamp alone");
+    }
+    const auto road = hlsl_shim::LpMakeMaterial(0.3f, GB_CLASS_ROAD, false, pbr_on, false);
+    const auto road_lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, road);
+    const auto road_full = pbr_on ? hlsl_shim::LpPixelLightPbr(headlight, receiver_globals, plate, rear, white, 1.0f, road)
+                                 : hlsl_shim::LpPixelLight(headlight, receiver_globals, plate, rear, white, 1.0f);
+    Check(road_full.x > 0.0f && road_lit.x == road_full.x, "the road takes the full headlight term");
+  }
 
   // THE CALIBRATION: a rough dielectric under a lamp or a headlight is the first model's brightness up to the (1 - F) split and a faint highlight; a metal has no diffuse light
   Lcg r2;
