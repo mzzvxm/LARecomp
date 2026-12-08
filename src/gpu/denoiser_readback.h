@@ -24,7 +24,7 @@ class Readback {
   ~Readback();
   bool Active(const std::shared_ptr<const TakeSpec>& spec);
   void RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
-                    const std::array<const HostImage*, 4>& images, GuideView view);
+                    const std::array<const HostImage*, 5>& images, GuideView view);
   void Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& active);
   bool Idle() const;
   void Shutdown();

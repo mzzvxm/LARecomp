@@ -231,7 +231,11 @@ bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
 }
 
 void Readback::RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
-                            const std::array<const HostImage*, 4>& images, GuideView view) {
+                            const std::array<const HostImage*, 5>& images, GuideView view) {
+  if (!images.back()->texture) {
+    Fail("could not record the bounce sample directions");
+    return;
+  }
   if (!guide_pass_) guide_pass_ = std::make_unique<BounceGuidePass>(device_);
   effect.guides = GuideFrame{view, last_guide_view_.value_or(view)};
   if (!guide_pass_->Record(list, frames_, *effect.guides, *images[1], *images[2])) {
@@ -239,7 +243,8 @@ void Readback::RecordBounce(plume::RenderCommandList& list, Frame frame, Effect 
     return;
   }
   const auto& types = BounceGuidePass::PlaneTypes();
-  std::array<const HostImage*, 7> planes{images[0], images[1], images[2], images[3]};
+  std::array<const HostImage*, 8> planes;
+  std::ranges::copy(images, planes.begin());
   for (size_t i = 0; i < types.size(); ++i) {
     effect.planes.push_back({&types[i], effect.resource, effect.valid});
     planes[images.size() + i] = &guide_pass_->images()[i];

@@ -54,13 +54,17 @@ RWTexture2D<float2> g_hit : register(u4, space3);
 #include "denoiser_reference_buffers.hlsli"
 #else
 RWByteAddressBuffer g_stats : register(u5, space3);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> g_direction : register(u6, space3);
 #endif
 
 struct GipPush
 {
     // x the main depth plane's slot, y RT1's, z RT2's, w the occlusion's linear depth (traced size: the vehicle mark)
     uint4 slots;
-    // z the host sample that is the guest's sample 0
+    // x write the sampled direction, z the host sample that is the guest's sample 0
     uint4 info;
 #if GIP_REFERENCE
     uint4 crop;      // x, y, width, height on the original effect grid
@@ -273,6 +277,8 @@ void main(uint3 id : SV_DispatchThreadID)
     if (!signal)
     {
         GipWriteNone(p);
+        if (g_push.info.x != 0u)
+            g_direction[p] = 0.0f;
         skipped = 1u;
     }
     else
@@ -399,6 +405,8 @@ void main(uint3 id : SV_DispatchThreadID)
         g_depth[p] = t;
         g_normal[p] = float4(nv, 1.0f);
         g_hit[p] = float2(GipHitDistance(true, anyHit, hit.t), 1.0f);
+        if (g_push.info.x != 0u)
+            g_direction[p] = float4(dirWorld, counted ? 1.0f : -1.0f);
     }
 
     // the census: one atomic a counter a wave
