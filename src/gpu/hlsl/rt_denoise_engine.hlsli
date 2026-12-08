@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- RtDenoise (CITY-RT package R6; rt_denoise_common.hlsli has the design): the two passes' bodies, written against a CONSUMER's hooks.
+// MCLA GPU renderer -- RtDenoise (rt_denoise_common.hlsli has the design): the two passes' bodies, written against a CONSUMER's hooks.
 //
 // A shader of a consumer is three lines: it defines the pass it wants (RT_DN_PASS_SPATIAL or RT_DN_PASS_TEMPORAL), includes its consumer header (which defines the hooks below, in HLSL, over its own images and
 // push block) and this file, and calls the body from its entry point:

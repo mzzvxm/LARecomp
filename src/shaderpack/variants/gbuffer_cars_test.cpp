@@ -612,8 +612,8 @@ void CheckTable() {
     Check(row.slot < 16, who + ": the slot is an interpolant");
     Check(row.normal == sp::GBufferCarNormal::kInterpolant || (row.normal == sp::GBufferCarNormal::kVertexOrDerivative ? row.slot == sp::kGBufferVsInterpolant : row.slot == 0),
           who + ": a derivative row has no slot, the vertex stage's is TEXCOORD15");
-    Check(!EndsWith(row.name, "__PSMultiLight") && !EndsWith(row.name, "__PSMultiLightEnv") && !EndsWith(row.name, "__PSMultiLightInterior"), who + " is not a night shader (GB-C's stage owns those)");
-    Check(!sp::IsGBufferDayShader(row.name), who + " is not a day shader (GB-D's table)");
+    Check(!EndsWith(row.name, "__PSMultiLight") && !EndsWith(row.name, "__PSMultiLightEnv") && !EndsWith(row.name, "__PSMultiLightInterior"), who + " is not a night shader (the night stage owns those)");
+    Check(!sp::IsGBufferDayShader(row.name), who + " is not a day shader (the day shader table)");
     // the albedo fields fit the source
     switch (row.albedo) {
       case sp::GBufferCarAlbedo::kNone:
@@ -671,7 +671,7 @@ void CheckTable() {
   std::printf("; own smoothness %zu\n", own_smoothness);
   // The stage shares the core plane count and the day stage's position-derivative code.
   Check(sp::kGBufferCarsPlanes == gb::PlaneCount(gb::kStagePlanes) && sp::kGBufferCarsPlanes >= 1 && sp::kGBufferCarsPlanes <= 3, "the stage declares as many planes as the core carries");
-  Check(!sp::GBufferDayDerivativeText().empty(), "GB-D's derivative block is there to share");
+  Check(!sp::GBufferDayDerivativeText().empty(), "the day stage's derivative block is there to share");
   // the pack's names: a shader name of the stage is one the VariantDef finds
   const sp::VariantDef def = sp::MakeGBufferCarsStageFromText(kHelper);
   Check(def.feature == sp::kFeatureGBuffer && def.pixel_name_suffixes.size() == sp::kGBufferCarShaderCount && def.needs_rpf, "the stage's definition lists the table's names, in the RPF");

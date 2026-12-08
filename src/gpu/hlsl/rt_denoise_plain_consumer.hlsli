@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- RtDenoise (CITY-RT package R6; hlsl/rt_denoise_common.hlsli has the design): the PLAIN consumer, for a signal whose guides are plain images at the signal's own size. This is the
+// MCLA GPU renderer -- RtDenoise (hlsl/rt_denoise_common.hlsli has the design): the PLAIN consumer, for a signal whose guides are plain images at the signal's own size. This is the
 // shared entry for the effects that have no guides of their own to read in place (the probe field's per-pixel detail pass, is the first): it makes the guides it has into the
 // four images below, and every pass of this consumer takes them as they are; hlsl/ssr_denoise_consumer.hlsli is the other way (guides read in place from the effect's own planes).
 //

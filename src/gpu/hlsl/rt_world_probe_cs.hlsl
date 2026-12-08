@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the world frame's probe (CITY-RT package FRAME): one thread a point, what the lamp lookup and the world rows say there. NOT WIRED: no host pass records it yet; it is the reference
+// MCLA GPU renderer -- the world frame's probe: one thread a point, what the lamp lookup and the world rows say there. NOT WIRED: no host pass records it yet; it is the reference
 // consumer of hlsl/rt_world_frame.hlsli, so that the file is compiled for DXIL and SPIR-V and validated (spirv-val), and the pass a first run can use to read the buffers back through the real
 // descriptor set and compare them with the host's own copy (rt_world_frame.h RtWorldFrame::Current(): the same rows and the same lamp words, and rt_world_frame_rules.h LampsNear is the twin of
 // the loop below).
