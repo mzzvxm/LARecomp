@@ -30,7 +30,7 @@
 // only add lines, so the colour path is still the game's.
 //
 // RT3, THE SMOOTHNESS, THE CLASS AND THE FLAGS (gbuffer_material_plane.h): every shader of the table declares a fourth output `out float4 oC3 : SV_Target3` and writes after RT2
-// `oC3 = GbMaterialRt3(<the draw's material word>)` under GB_MODE_WRITE_MATERIAL, else the "no data" code. The word is the host's (the class table, the gloss, the per-texture row), so the
+// `oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x)` under GB_MODE_WRITE_MATERIAL, else the "no data" code. The material word is the host's (class table, gloss, per-texture row), so the
 // shaders with no albedo write it too; the cards (kMasked) write the "no data" code in RT3 as in the other planes.
 //
 // The derivative shaders compute the fragment's world position and its two derivatives at the TOP of main, right after the translator's declarations (`CubeMapData cubeMapData = ...;`),
