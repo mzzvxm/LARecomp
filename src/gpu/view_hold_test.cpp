@@ -95,14 +95,24 @@ void RefreshRules() {
 }
 
 void SceneRefreshRules() {
-  mcla::gpu::env_hold::SceneRefresh refresh;
+  using namespace mcla::gpu::env_hold;
+  SceneRefresh refresh;
+  unsigned resets = 0;
+  const auto histories = [&] {
+    ++resets;
+    return kCarReflection | kSsr;
+  };
   Check(!refresh.Pending(refresh.Current()), "normal play has no scene refresh pending");
+  refresh.Complete(0, histories);
   const auto load = refresh.Request();
   const auto settled = refresh.Request();
-  refresh.Complete(load);
-  Check(refresh.Pending(settled), "a buffered draw from before readiness cannot release the settled scene");
-  refresh.Complete(settled);
+  refresh.Complete(load, histories);
+  Check(resets == 0 && refresh.Pending(settled), "an unrequested or stale redraw does not reset the histories");
+  refresh.Complete(settled, histories);
+  refresh.Complete(settled, histories);
   Check(!refresh.Pending(settled), "a resolved draw of the settled scene permits holding again");
+  Check(resets == 1 && refresh.Resets(settled) == (kEnvironment | kCarReflection | kSsr) &&
+        refresh.Resets(load) == 0, "the resolved epoch attests its history resets exactly once");
 }
 
 void MovingAndSettling() {
