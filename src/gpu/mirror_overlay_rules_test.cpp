@@ -239,7 +239,7 @@ std::vector<V3> PatchPoints(const Glass& g) {
 // the decision and the hand-off
 // ---------------------------------------------------------------------------
 
-mo::Facts GoodFacts(mv::PictureAge age = {0, false}) {
+mo::Facts GoodFacts(mv::PictureAge age = {0, 0, false}) {
   mo::Facts f(age);
   f.setting_on = true;
   f.picture_whole = true;
@@ -263,12 +263,14 @@ void TestDecide() {
     mo::Facts f = GoodFacts();
     f.picture_whole = false;
     Check(mo::Decide(f) == W::kNoPicture, "no whole picture");
-    f = GoodFacts({mv::kMaxHeldMs, false});
+    f = GoodFacts({mv::kMaxHeldMs, mv::kHitchHeldFrames + 1, false});
     Check(mo::Decide(f) == W::kDraw, "a picture as old as a held frame may be is drawn from");
-    f = GoodFacts({mv::kMaxHeldMs + 1, false});
-    Check(mo::Decide(f) == W::kStalePicture, "one millisecond older in play: stale");
+    f = GoodFacts({mv::kMaxHeldMs + 1, 1, false});
+    Check(mo::Decide(f) == W::kDraw, "the first queued frame after a hitch still shows the rear picture");
+    f = GoodFacts({mv::kMaxHeldMs + 1, mv::kHitchHeldFrames + 1, false});
+    Check(mo::Decide(f) == W::kStalePicture, "after both limits the game's glass stands");
     for (const uint32_t glass : {1u, 2u, 4u}) {
-      f = GoodFacts({5000, true});
+      f = GoodFacts({5000, mv::kHitchHeldFrames + 1, true});
       f.needed_mask = glass;
       Check(mo::Decide(f) == W::kDraw, "each glass alone draws the requested picture after a slow capture");
     }
