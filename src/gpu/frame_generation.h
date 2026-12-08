@@ -275,16 +275,18 @@ class FrameGeneration {
   bool WantsVsync() const;
   // The pacer parks until ResumePacer. On a live device the present queue drains before the
   // render thread recreates or resizes the swap chain. No-op while the pacer does not run.
-  bool PausePacer();
+  bool PausePacer(bool require_parked = false);
   void ResumePacer();
   bool PresentationBlocked() const {
     return active_ && (pacer_timed_out_.load() || FrameGenerationWindowHidden() || recovery_.window_pause);
   }
   void NoteRealPresent(bool ok);
+  void ReportNextGeneratedPresent();
   // The pacer is paused for the life of the scope.
   class PauseScope {
    public:
-    explicit PauseScope(FrameGeneration& fg) : fg_(fg), parked_(fg.PausePacer()) {}
+    explicit PauseScope(FrameGeneration& fg, bool require_parked = false)
+        : fg_(fg), parked_(fg.PausePacer(require_parked)) {}
     ~PauseScope() { if (parked_) fg_.ResumePacer(); }
     explicit operator bool() const { return parked_; }
     PauseScope(const PauseScope&) = delete;
@@ -400,7 +402,7 @@ class FrameGeneration {
   // Returns when the Present call started, or zero if no call was made or it found device loss.
   int64_t PresentImage(HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
                        bool* ok);
-  void DrainPresentQueue();
+  bool DrainPresentQueue();
   bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
                  const char* before, const char* after);
   void PacerTimedOut(const char* wait);
@@ -539,6 +541,7 @@ class FrameGeneration {
     uint64_t items = 0;               // pairs the pacer took
   };
   PacerStats pacer_stats_;
+  bool report_next_generated_present_ = false;  // under mu_
   std::chrono::steady_clock::time_point summary_begin_{};  // the summary's window starts here (render thread)
 };
 
