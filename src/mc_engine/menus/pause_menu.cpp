@@ -3963,6 +3963,8 @@ namespace mcla_menu {
 
 bool NativeRendererRuns() { return RunningRendererMask() == kRendNative; }
 
+void SetGameText(const char* key, const char* text) { EnsureStringTableText(key, text); }
+
 bool PauseRowListed(const ItemDef& item) {
     const auto* rules = ItemRules(item);
     if (!rules) return true;
