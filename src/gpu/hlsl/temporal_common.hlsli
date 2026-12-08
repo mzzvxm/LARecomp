@@ -32,7 +32,7 @@ uint StencilByte(uint stencil_ref, int3 at) {
   if (channel > 3u) {
     return 0u;
   }
-  const float4 texel = g_textures[stencil_ref & 0x0FFFFFFFu].Load(at);
+  const float4 texel = g_textures[BindlessTexture2DIndex(stencil_ref & 0x0FFFFFFFu)].Load(at);
   return uint(texel[channel] * 255.0f + 0.5f);
 }
 

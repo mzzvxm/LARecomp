@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "shaderpack/pack_format.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -84,7 +85,7 @@ constexpr std::string_view kHelper = R"HLSL(// LARecomp variant env_map (src/sha
 // it is the game's tap.
 float4 EnvReduceTap(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord)
 {
-    float scale = float(getTexture2DDimensions(g_Texture2DDescriptorHeap[TFETCH_INDEX(resourceDescriptorIndex)]).x) * (1.0 / 512.0);
+    float scale = float(getTexture2DDimensions(g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(resourceDescriptorIndex))]).x) * (1.0 / 512.0);
     int count = clamp(int(ceil(scale - 0.01)), 1, 4);
     float spacing = sqrt(2.0 * max(scale * scale - 1.0, 0.0) / float(max(count * count - 1, 1)));
     float4 sum = 0.0;
@@ -117,7 +118,7 @@ VariantTransformResult TransformReduce(const VariantShader& shader, std::string_
   static constexpr Piece kMain[] = {Lit("#ifndef __spirv__"), Ws(0), Lit("[shader(\"pixel\")]"), Ws(0),
                                     Lit("#endif"),            Ws(0), Lit("void main(")};
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); },
+                   [](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(kHelper) + "\n" + std::string(group); },
                    &error)) {
     result.error = std::string(shader.name) + ": " + error;
     return result;

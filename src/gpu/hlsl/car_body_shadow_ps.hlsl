@@ -49,19 +49,19 @@ float2 main(BodyVertex input) : SV_Target {
       local.y < -half_size.y - kBodyReceiverDrop || facing < kReceiverSlopeCosine) discard;
 #if AO_DEPTH_MS
   uint width, height, samples;
-  g_textures_ms[g_push.slots.x].GetDimensions(width, height, samples);
+  g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].GetDimensions(width, height, samples);
   for (uint s = 0; s < samples; ++s) {
-    if (g_push.slots2.x != 0xFFFFFFFFu && !BodyReceiverClass(g_textures_ms[g_push.slots2.x].Load(pixel, s).xy)) discard;
-    if (s != g_push.slots.y && abs(AoLinearDepth(g_textures_ms[g_push.slots.x].Load(pixel, s).r) - t) > sample_depth_tolerance) discard;
+    if (g_push.slots2.x != 0xFFFFFFFFu && !BodyReceiverClass(g_textures_ms[BindlessTextureMSIndex(g_push.slots2.x)].Load(pixel, s).xy)) discard;
+    if (s != g_push.slots.y && abs(AoLinearDepth(g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, s).r) - t) > sample_depth_tolerance) discard;
     if (g_push.slots.z != 0xFFFFFFFFu) {
-      const uint vehicle = StencilOf(g_utextures_ms[g_push.slots.z].Load(pixel, s)) >> 2u;
+      const uint vehicle = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(g_push.slots.z)].Load(pixel, s)) >> 2u;
       if (vehicle > 0u && vehicle < 24u) discard;
     }
   }
 #else
-  if (g_push.slots2.x != 0xFFFFFFFFu && !BodyReceiverClass(g_textures[g_push.slots2.x].Load(int3(pixel, 0)).xy)) discard;
+  if (g_push.slots2.x != 0xFFFFFFFFu && !BodyReceiverClass(g_textures[BindlessTexture2DIndex(g_push.slots2.x)].Load(int3(pixel, 0)).xy)) discard;
   if (g_push.slots.z != 0xFFFFFFFFu) {
-    const uint stencil = StencilOf(g_utextures[g_push.slots.z].Load(int3(pixel, 0)));
+    const uint stencil = StencilOf(g_utextures[BindlessUintTexture2DIndex(g_push.slots.z)].Load(int3(pixel, 0)));
     const uint vehicle = stencil >> 2u;
     if (vehicle > 0u && vehicle < 24u) discard;
   }
@@ -92,7 +92,7 @@ float2 main(BodyVertex input) : SV_Target {
   float sky = BodySkyVisibility(local, half_size);
   if (g_push.slots2.y != 0xFFFFFFFFu && min(sky, direct) < 1.0f) {
     const float2 uv = input.position.xy / g_push.sizes.xy;
-    const float mesh_sun = g_textures[g_push.slots2.y].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).y;
+    const float mesh_sun = g_textures[BindlessTexture2DIndex(g_push.slots2.y)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).y;
     direct = BodyVisibilityWithTrace(direct, mesh_sun);
     // Prefer the mesh sky result where both the sky pass and a car ray hit cover
     // the pixel. A short or disabled sky trace still needs the body's own term.

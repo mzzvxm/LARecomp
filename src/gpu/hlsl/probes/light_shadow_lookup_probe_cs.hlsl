@@ -2,9 +2,11 @@
 // dxc -spirv (Vulkan, then spirv-val), with both modes, a light's ShadowRef and the five seams defined by the includer. Use DXC and DXV from the shader toolchain and spirv-val from the Vulkan SDK.
 //   dxc -T cs_6_0 -E main -I src/gpu/hlsl src/gpu/hlsl/probes/light_shadow_lookup_probe_cs.hlsl -Fo probe.dxil && dxv probe.dxil
 //   dxc -spirv -fspv-target-env=vulkan1.1 -T cs_6_0 -E main -I src/gpu/hlsl src/gpu/hlsl/probes/light_shadow_lookup_probe_cs.hlsl -Fo probe.spv && spirv-val --target-env vulkan1.1 probe.spv
+#include "../bindless_slots.hlsli"
+
 #include "../light_shadow_lookup.hlsli"
 
-Texture2D<float4> g_textures[8] : register(t0, space1);  // the bindless depth atlas (a depth plane read as one float)
+Texture2D<float4> g_textures[] : register(t0, space1);  // the bindless depth atlas (a depth plane read as one float)
 StructuredBuffer<float4> g_views : register(t0, space2); // GpuShadowBuffer's rows: 6 float4 a view (LocalShadowView), the header in the cbuffer below
 cbuffer ProbeConstants : register(b0) {
   float4 g_point;   // world point
@@ -17,17 +19,17 @@ RWStructuredBuffer<float> g_out : register(u0);
 
 float LslTexel(uint slot, int ix, int iy) {
   uint w, h;
-  g_textures[slot].GetDimensions(w, h);
-  return g_textures[slot].Load(int3(clamp(ix, 0, int(w) - 1), clamp(iy, 0, int(h) - 1), 0)).x;
+  g_textures[BindlessTexture2DIndex(slot)].GetDimensions(w, h);
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(ix, 0, int(w) - 1), clamp(iy, 0, int(h) - 1), 0)).x;
 }
 uint LslAtlasWidth(uint slot) {
   uint w, h;
-  g_textures[slot].GetDimensions(w, h);
+  g_textures[BindlessTexture2DIndex(slot)].GetDimensions(w, h);
   return w;
 }
 uint LslAtlasHeight(uint slot) {
   uint w, h;
-  g_textures[slot].GetDimensions(w, h);
+  g_textures[BindlessTexture2DIndex(slot)].GetDimensions(w, h);
   return h;
 }
 LslView LslLoadView(uint entry) {

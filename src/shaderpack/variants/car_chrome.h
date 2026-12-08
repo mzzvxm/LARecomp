@@ -98,7 +98,7 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_car_chrome_version).
-inline constexpr uint32_t kCarChromeVariantVersion = 3;  // 1: reflection and sky probes of centimetre scale, the ray traced image's hook;
+inline constexpr uint32_t kCarChromeVariantVersion = 4;  // 1: reflection and sky probes of centimetre scale, the ray traced image's hook;
                                                           // 2: another car's chrome from the ray traced image (both probes: the sky's weight in the red);
                                                           // 3: the self-test tries the texels round the shaded pixel's own (the rim of a tip)
 

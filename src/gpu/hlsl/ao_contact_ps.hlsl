@@ -334,7 +334,7 @@ float Under(uint depth_slot, float tc, float3 pc, float3 normal, float3 to_sun, 
     const uint box_slot = uint(g_push.shape.w) - 1u;
     const float2 uv = float2(0.5f + 0.5f * pc.x / (pc.z * g_push.lens.x),
                              0.5f - 0.5f * pc.y / (pc.z * g_push.lens.y));
-    const float sky_visibility = g_textures[box_slot].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;
+    const float sky_visibility = g_textures[BindlessTexture2DIndex(box_slot)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;
     // Below the chassis the box blocks most of the sky. A projected or feathered
     // cast outside that region keeps the existing contact shadows.
     if (sky_visibility < kBodyContactHandoff) return 0.0f;
@@ -373,7 +373,7 @@ void CarMapGather(uint slot, float2 tex, float2 centre, float receiver_m, float2
                   out float4 occupied, out float4 blocked, out float4 over, out float4 weight) {
   const float2 base = floor(tex - 0.5f);
   const float2 f = tex - 0.5f - base;
-  const float4 s = g_textures[slot].GatherRed(g_samplers[kSamplerPointClamp], (base + 1.0f) * inv_size);
+  const float4 s = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerPointClamp], (base + 1.0f) * inv_size);
   const float4 dx = float4(base.x, base.x + 1.0f, base.x + 1.0f, base.x) + 0.5f - centre.x;
   const float4 dy = float4(base.y + 1.0f, base.y + 1.0f, base.y, base.y) + 0.5f - centre.y;
   over = receiver_m + gradient.x * dx + gradient.y * dy - s * depth_m;
@@ -387,10 +387,10 @@ void CarMapGather(uint slot, float2 tex, float2 centre, float receiver_m, float2
 float CarMapShadow(float3 pc, float3 normal, float footprint, float noise, out bool covered) {
   covered = false;
   const uint matrix_slot = g_push.slots2.x;
-  const float4 row_u = g_textures[matrix_slot].Load(int3(0, 0, 0));
-  const float4 row_v = g_textures[matrix_slot].Load(int3(1, 0, 0));
-  const float4 row_d = g_textures[matrix_slot].Load(int3(2, 0, 0));
-  const float4 info = g_textures[matrix_slot].Load(int3(3, 0, 0));  // (texel_m, depth_m, size, 1)
+  const float4 row_u = g_textures[BindlessTexture2DIndex(matrix_slot)].Load(int3(0, 0, 0));
+  const float4 row_v = g_textures[BindlessTexture2DIndex(matrix_slot)].Load(int3(1, 0, 0));
+  const float4 row_d = g_textures[BindlessTexture2DIndex(matrix_slot)].Load(int3(2, 0, 0));
+  const float4 info = g_textures[BindlessTexture2DIndex(matrix_slot)].Load(int3(3, 0, 0));  // (texel_m, depth_m, size, 1)
   const float texel_m = info.x;
   const float depth_m = info.y;
   const float size = info.z;
@@ -520,10 +520,10 @@ float4 SkipBlocks(float2 position) {
   const uint slot = g_push.slots2.w;
   const float2 inv_mask = float2(g_push.extra.x, g_push.extra.z);
   const float2 corner = floor(position) * kSkipBlock + 1.0f;
-  const float4 a = g_textures[slot].GatherRed(g_samplers[kSamplerLinearClamp], corner * inv_mask);
-  const float4 b = g_textures[slot].GatherRed(g_samplers[kSamplerLinearClamp], (corner + float2(2.0f, 0.0f)) * inv_mask);
-  const float4 c = g_textures[slot].GatherRed(g_samplers[kSamplerLinearClamp], (corner + float2(0.0f, 2.0f)) * inv_mask);
-  const float4 d = g_textures[slot].GatherRed(g_samplers[kSamplerLinearClamp], (corner + float2(2.0f, 2.0f)) * inv_mask);
+  const float4 a = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerLinearClamp], corner * inv_mask);
+  const float4 b = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerLinearClamp], (corner + float2(2.0f, 0.0f)) * inv_mask);
+  const float4 c = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerLinearClamp], (corner + float2(0.0f, 2.0f)) * inv_mask);
+  const float4 d = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerLinearClamp], (corner + float2(2.0f, 2.0f)) * inv_mask);
   const float4 peak = max(max(a, b), max(c, d));
   return float4(max(max(peak.x, peak.y), max(peak.z, peak.w)) > g_push.shape.w ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 }
@@ -535,7 +535,7 @@ bool MaskCannotLight(float2 position) {
   const uint slot = g_push.slots2.w;
   const float2 scale = g_push.sizes.xy;  // mask texels per pixel over kSkipBlock: block images' texels per pixel
   // (1) The block the pixel's own centre falls in is inside the range below: a 1 there, and the pixel is marched.
-  if (g_textures[slot].Load(int3(int2(position * scale), 0)).x > 0.5f) {
+  if (g_textures[BindlessTexture2DIndex(slot)].Load(int3(int2(position * scale), 0)).x > 0.5f) {
     return false;
   }
   // (2) The range of texels, first to end (SkipTexelRange: (pixel - 0.5) s - 0.5 - margin to (pixel + 1.5) s - 0.5 + margin, the floor
@@ -549,7 +549,7 @@ bool MaskCannotLight(float2 position) {
   [loop] for (float y = first.y; y <= end.y; y += 2.0f) {
     [loop] for (float x = first.x; x <= end.x; x += 2.0f) {
       // (x + 1, y + 1) blocks in is the corner between the group's four blocks: the gather returns x, x + 1 by y, y + 1.
-      const float4 group = g_textures[slot].GatherRed(g_samplers[kSamplerLinearClamp], (float2(x, y) + 1.0f) * inv_block);
+      const float4 group = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerLinearClamp], (float2(x, y) + 1.0f) * inv_block);
       if (any(group > 0.5f)) {
         return false;
       }
@@ -577,7 +577,7 @@ float4 SkipStat(float2 position) {
   }
   const float3 to_sun = g_push.light.xyz;
   const float facing = dot(normal, to_sun);
-  const float stored = g_textures[g_push.slots.x].Load(int3(int2(position * (g_push.sizes.xy * kSkipBlock)), 0)).x;
+  const float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(int2(position * (g_push.sizes.xy * kSkipBlock)), 0)).x;
   return float4(((facing <= 0.0f || dot(to_sun, to_sun) < 0.5f) ? kStatBack : kStatMarch) + stored, 0.0f, 0.0f, 0.0f);
 }
 
@@ -635,7 +635,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const bool traced = (flags & kRtContactFlag) != 0u;
   float traced_shadow = 0.0f;
   if (traced) {
-    traced_shadow = 1.0f - g_textures[g_push.slots.x].SampleLevel(g_samplers[kSamplerLinearClamp], (float2(pixel) + 0.5f) / size, 0).y;
+    traced_shadow = 1.0f - g_textures[BindlessTexture2DIndex(g_push.slots.x)].SampleLevel(g_samplers[kSamplerLinearClamp], (float2(pixel) + 0.5f) / size, 0).y;
     if ((flags & kRtContactViewFlag) != 0u) {
       // The debug view: the traced term alone.
       return float4(1.0f - traced_shadow * smoothstep(kSunFacingLow, kSunFacingHigh, facing), 0.0f, 0.0f, 0.0f);

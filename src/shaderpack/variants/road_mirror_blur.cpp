@@ -6,6 +6,7 @@
 #include <sstream>
 
 #include "shaderpack/hash.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -61,7 +62,7 @@ VariantTransformResult Transform(const VariantShader& shader, std::string_view h
       !ReplaceAllExactly(text, row->mix, row->faded_mix, 1, "planar reflection blend", &result.error) ||
       !ReplaceAllExactly(text, locals, params, 1, "road shader locals", &result.error) ||
       !ReplaceOnce(text, main, 0, 6, "pixel shader main",
-                   [&](std::string_view anchor) { return std::string(helper) + "\n" + std::string(anchor); }, &result.error)) {
+                   [&](std::string_view anchor) { return std::string(kBindlessIndexHlsl) + std::string(helper) + "\n" + std::string(anchor); }, &result.error)) {
     result.error = std::string(shader.name) + ": " + result.error;
     return result;
   }

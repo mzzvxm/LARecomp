@@ -39,6 +39,8 @@
 // Shader Model 6.5, inline ray queries (DXR tier 1.1). The layout (car_rt_ao.cpp): set 0 the bindless Texture2D<float4> set (space 0: the depth image),
 // set 1 the output (u0, space 1), set 2 the car's acceleration structures (CAR_RT_SPACE 2), the push block (b0, space 3; a push constant on Vulkan).
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
 #include "car_rt_refl_common.hlsli"
@@ -112,7 +114,7 @@ float2 NoiseShift()
 
 float LoadDepth(int2 p)
 {
-    return g_textures[g_push.slots.x].Load(int3(p, 0)).x;
+    return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).x;
 }
 
 // The view-space position of the pixel centre `centre` (in pixels of an image `size` wide and high) at distance t (ao_common.hlsli AoViewPos).

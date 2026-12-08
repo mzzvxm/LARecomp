@@ -54,6 +54,8 @@
 //            bounce cleaned by a 5x5 mean), shape.x the display gain (the other views write the value
 //            times 0.3 so that 1.0 reads below the tone map's white; the gain multiplies that)
 
+#include "bindless_slots.hlsli"
+
 #include "ao_common.hlsli"
 #include "ssgi_quarter.hlsli"
 #include "ao_gbuffer_normal.hlsli"
@@ -83,9 +85,9 @@ static const float kViewScale = 0.3f;
 // it); w is how much of a source of light it is, 0 to 1 (its own luma against where a source starts).
 float4 TakeColour(int2 p, uint s) {
 #if AO_COLOR_MS
-  float3 colour = g_textures_ms[g_push.slots.x].Load(p, s).rgb;
+  float3 colour = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, s).rgb;
 #else
-  float3 colour = g_textures[g_push.slots.x].Load(int3(p, 0)).rgb;
+  float3 colour = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).rgb;
 #endif
   colour = NgHeld3(colour, kColourMax);  // a NaN is black, decided by the bits (nan_guard.hlsli): max(NaN, 0) is 0 on D3D12 only
   const float luma = dot(colour, kLuma);
@@ -151,8 +153,8 @@ float3 LightsHistory(int2 pixel) {
       float w = exp(-0.5f * off_plane * off_plane);
       w *= abs(texel_depth - pe.z) < kSsgiLightsDepthShare * pe.z + kSsgiLightsDepthFloor ? 1.0f : 0.0f;
       w *= (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
-      const float3 post = g_textures[post_slot].Load(int3(t, 0)).rgb;
-      const float3 pre = g_textures[pre_slot].Load(int3(t, 0)).rgb;
+      const float3 post = g_textures[BindlessTexture2DIndex(post_slot)].Load(int3(t, 0)).rgb;
+      const float3 pre = g_textures[BindlessTexture2DIndex(pre_slot)].Load(int3(t, 0)).rgb;
       sum += max(post - pre, 0.0f) * w;
       weight += w;
     }
@@ -210,10 +212,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 pixel = int2(position.xy);
   const int2 last = int2(g_push.sizes.zw) - 1;
   const uint slot = g_push.slots.z;
-  float3 sum = g_textures[slot].Load(int3(min(pixel * 2 + int2(0, 0), last), 0)).rgb;
-  sum += g_textures[slot].Load(int3(min(pixel * 2 + int2(1, 0), last), 0)).rgb;
-  sum += g_textures[slot].Load(int3(min(pixel * 2 + int2(0, 1), last), 0)).rgb;
-  sum += g_textures[slot].Load(int3(min(pixel * 2 + int2(1, 1), last), 0)).rgb;
+  float3 sum = g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(0, 0), last), 0)).rgb;
+  sum += g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(1, 0), last), 0)).rgb;
+  sum += g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(0, 1), last), 0)).rgb;
+  sum += g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(1, 1), last), 0)).rgb;
   return float4(sum * 0.25f, 1.0f);
 }
 
@@ -223,7 +225,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint view = AoView();
   const float2 uv = position.xy / g_push.sizes.xy;
   const uint slot = g_push.slots.z;
-  float4 texel = g_textures[slot].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f);
+  float4 texel = g_textures[BindlessTexture2DIndex(slot)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f);
   float3 shown = texel.rgb;
   if (view == 2u) {
     shown = texel.yzw;
@@ -235,7 +237,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     float3 sum = float3(0.0f, 0.0f, 0.0f);
     for (int j = -2; j <= 2; ++j) {
       for (int i = -2; i <= 2; ++i) {
-        sum += g_textures[slot].SampleLevel(g_samplers[kSamplerLinearClamp],
+        sum += g_textures[BindlessTexture2DIndex(slot)].SampleLevel(g_samplers[kSamplerLinearClamp],
                                             uv + float2(i, j) / g_push.sizes.zw, 0.0f).yzw;
       }
     }

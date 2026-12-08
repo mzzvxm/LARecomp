@@ -11,6 +11,8 @@
 
 #ifndef MCLA_RT_HIT_SAMPLE_HLSLI
 #define MCLA_RT_HIT_SAMPLE_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #include "rt_hit_frame.hlsli"
 
@@ -91,7 +93,7 @@ float4 RtHitBilinear(Texture2D<float4> tex, float2 uv, uint mip, int2 size0, boo
 // A texture read at mip level `lod` (a float: two levels blended), by the bindless slot (bit 31 the gamma bit).
 float4 RtHitSample(uint slot, float2 uv, float lod, bool wrap)
 {
-    Texture2D<float4> tex = g_textures[NonUniformResourceIndex(slot & 0x7FFFFFFFu)];
+    Texture2D<float4> tex = g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(slot & 0x7FFFFFFFu))];
     uint w;
     uint h;
     uint levels;
@@ -171,7 +173,7 @@ float RtHitCascadeLit(float3 p)
     const float u = dot(p, float3(r0.x, r1.x, r2.x)) + r3.x;
     const float v = dot(p, float3(r0.y, r1.y, r2.y)) + r3.y;
     const float depth = (dot(p, float3(r0.z, r1.z, r2.z)) + r3.z) * (dot(p, float3(r0.w, r1.w, r2.w)) + r3.w) + asfloat(header.z);
-    Texture2D<float4> atlas = g_textures[header.x];
+    Texture2D<float4> atlas = g_textures[BindlessTexture2DIndex(header.x)];
     uint w;
     uint h;
     uint levels;

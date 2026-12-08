@@ -13,6 +13,8 @@
 // Layout (ssr_rt.cpp): the SSR host pass layout (sets 0 to 3 the bindless texture set bound four times, set 4 the samplers, the push block at b0 space4: ssr_pass.hlsli), set 5 this pass's own
 // (u0 the trace image, unused here; u1 the control and statistics words; u2 the list), set 6 the ray tracing set (unused here), set 7 the handoff and compacted tiles. Shader Model 6.0: no rays.
 
+#include "bindless_slots.hlsli"
+
 #include "ssr_pass.hlsli"
 #include "ssr_rt_common.hlsli"
 #define SSR_HANDOFF_RT 1
@@ -171,7 +173,7 @@ void main(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex) {
   bool candidate = false;
   bool kept = false;
   if (pix.x < ssr.x && pix.y < ssr.y) {
-    const float2 conf = g_textures[SsrLo(conf_word)].Load(int3(pix, 0)).xy;
+    const float2 conf = g_textures[BindlessTexture2DIndex(SsrLo(conf_word))].Load(int3(pix, 0)).xy;
     candidate = SsrRtCandidate(SsrRtGroupIn(conf.x), conf.y, (conf_word >> SSR_RT_CONF_MASK_SHIFT) & 15u, SsrF(SSR_W_RT_THRESHOLD));
     if (classified) {
       const uint mode = SsrTileClass(uint(gs_history.w));

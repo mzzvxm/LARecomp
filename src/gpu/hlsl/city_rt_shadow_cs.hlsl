@@ -35,6 +35,8 @@
 // (u0 the image, u1 the counters, space1), set 2 the car RT set (hlsl/car_rt_common.hlsli, CAR_RT_SPACE 2), the push range at (b0, space3; a Vulkan push constant block).
 // Shader Model 6.5 (DXIL), SPIR-V 1.5 for Vulkan 1.2 (VK_KHR_ray_query).
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
 #include "cabin_shadow_rules.hlsli"
@@ -47,7 +49,7 @@ Texture2D<float4> g_textures[] : register(t0, space0);
 // The hit data (the car scene's set at registers t6..t9: the pool, the sector, material and texture tables) and the cut-outs' alpha through the bindless textures. A slot differs from a
 // lane to a lane (each ray meets its own fence), so the index is non uniform.
 #define CITY_HIT_SPACE 2
-#define CITY_HIT_ALPHA_TEXEL(slot, texel, level) g_textures[NonUniformResourceIndex((slot) & 0x7FFFFFFFu)].Load(int3(texel, int(level))).w
+#define CITY_HIT_ALPHA_TEXEL(slot, texel, level) g_textures[NonUniformResourceIndex(BindlessTexture2DIndex((slot) & 0x7FFFFFFFu))].Load(int3(texel, int(level))).w
 #include "city_hit_alpha.hlsli"
 #include "city_rt_shadow_noise.hlsli"
 #ifdef __spirv__
@@ -138,7 +140,7 @@ float Hash01(uint x, uint y, uint primitive, uint frame)
 
 float LoadDepth(int2 p)
 {
-    return g_textures[g_push.slots.x].Load(int3(p, 0)).x;
+    return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).x;
 }
 
 // The view-space position of the pixel centre `centre` (in pixels of an image `size` wide and high) at distance t (ao_common.hlsli AoViewPos).
@@ -390,7 +392,7 @@ void main(uint3 id : SV_DispatchThreadID)
     float car_g = 1.0;
     if ((flags & kFlagCarImage) != 0u)
     {
-        car_g = g_textures[g_push.noise.w].Load(int3(int2(id.xy), 0)).y;
+        car_g = g_textures[BindlessTexture2DIndex(g_push.noise.w)].Load(int3(int2(id.xy), 0)).y;
     }
     float4 result = float4(1.0, car_g, 0.0, 1.0);
 
