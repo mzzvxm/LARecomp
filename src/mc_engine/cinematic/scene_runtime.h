@@ -21,6 +21,9 @@ namespace mc::cinematic {
 // Once per game update on the game thread (Patch_DeltaTimePre). One string test when no scene is armed.
 void TickScene();
 
+// Request a scene file on the game thread. A held load starts at zero with the world still updating.
+void SceneRequestFile(const std::string& path, bool hold_at_start);
+
 // Where the runner is. kPending: armed, the file not read yet. kWaiting: read, waiting for a car on the road. kRunning:
 // scene time moves. kFinished: reached its `end` and handed everything back. kFailed: the file is missing or has an error and
 // no earlier version is loaded.
@@ -100,6 +103,11 @@ struct SceneTransport {
     uint64_t updates = 0;            // updates run with a scene loaded
 };
 SceneTransport GetSceneTransport();
+
+// Only a staged load can finish waiting for the world while the scene clock is held.
+constexpr bool SceneHoldPausesClock(SceneClock::State state, bool staged_load) {
+    return !staged_load || state != SceneClock::State::kWaiting;
+}
 
 // Hold the scene clock and optionally freeze the world. Play releases both and drops a seek's pin.
 void SceneHold(bool hold, bool freeze_world = true);

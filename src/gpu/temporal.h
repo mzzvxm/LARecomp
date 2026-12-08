@@ -98,7 +98,7 @@
 //
 // The upscaler renders the scene below the output resolution. With an upscaler in a
 // mode below 100% the main view's colour and depth are made at a scale of their own (edram.h
-// SceneScale: the images of the screen's over the mode's ratio, render_scale.h ChooseSceneScale).
+// SceneScale: the sizing solver's scale for the mode (upscale_sizes.h SolveUpscaleSize).
 // The render size is that scale over the guest's size, the output size the anchor's (an image of
 // the screen), the jitter sequence follows the ratio and the scene's textures are sampled sharper
 // (scene.cpp SceneBias).
@@ -147,7 +147,7 @@
 //     change is asked again after a few seconds, then less often (a failed creation also asks the
 //     video memory budget to release what is idle).
 //   - DLSS takes one render size per mode for an output size, and the scene is drawn on the scale grid
-//     (render_scale.h ChooseSceneScale: multiples of 1/20 of the guest's 1280x720, 0.5x at the least),
+//     (upscale_sizes.h SolveUpscaleSize: multiples of 1/20 of the guest's 1280x720, 0.5x at the least),
 //     so a mode can be unable to run at an output: Ultra Performance at 1280x720 or 2560x1440. That
 //     is not a failure of DLSS. The backend says which modes cannot run at the output the path is made
 //     for (TemporalBackend::AskModes and Modes; the pause menu's DLSS mode row marks them "(N/A)"), and
@@ -437,6 +437,10 @@ class TemporalSystem {
   // render scale change is waiting or being made (UpdatePath has said so this frame), so the targets
   // may be remade for the level without meeting the path's own remake. Render thread.
   bool UpscalerNext() const { return next_ != Upscaler::kOff; }
+  Upscaler SceneUpscaler() const { return effective_; }
+  // On render-thread exit, after recording stops and the GPU work drains.
+  bool HasXeSSBackend() const { return xess_ != nullptr; }
+  void ShutdownXeSSOnRenderThread();
   bool PathSettled() const { return path_adopted_ && !change_pending_ && !stage_.active; }
   // D8: whether FXAA and SMAA are held off this frame (an upscaler is chosen and can run). Logs
   // once per change when `aa_asked` (mcla_gpu_aa is not off).
@@ -670,9 +674,10 @@ class TemporalSystem {
   // for the guest's frame size and kPrewarmDelay after it was first known, so that the first seconds
   // of the game's own start-up are left alone, then issues one step at a time.
   void PrewarmDlss();
+  void UpdateXeSSProbe(const UpscalerSettings& settings);
   void AdoptStartPath();
   bool SwitchPath(plume::RenderCommandList* list, Upscaler to, UpscaleMode mode,
-                  const BackendRequest* request, Scale output);
+                  const BackendRequest* request, Scale output, const uint32_t guest[2]);
   void CancelStage(const char* why);
   // The guest's frame size: the last accepted anchor's, else the game's screen; false until known.
   // `quiet`: a poll (PrewarmDlss) that must not log the game's unset screen size as an error.
@@ -740,7 +745,10 @@ class TemporalSystem {
   // FSR 4, Streamline for DLSS. Both are probed; the chosen one runs.
   std::unique_ptr<TemporalBackend> ffx_;
   std::unique_ptr<TemporalBackend> dlss_;
+  std::unique_ptr<TemporalBackend> xess_;
+  bool xess_probe_enabled_ = false;
   TemporalBackend* BackendFor(Upscaler upscaler) const {
+    if (upscaler == Upscaler::kXeSS) return xess_.get();
     return upscaler == Upscaler::kDlss ? dlss_.get()
            : (upscaler == Upscaler::kFsr31 || upscaler == Upscaler::kFsr4) ? ffx_.get()
                                                                            : nullptr;

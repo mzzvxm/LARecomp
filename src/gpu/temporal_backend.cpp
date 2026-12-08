@@ -30,6 +30,7 @@ namespace {
 std::atomic<uint32_t> g_availability{0};
 // DLSS: bit 0 probed, 1 dlss, 2 needs setup, 3 after restart.
 std::atomic<uint32_t> g_dlss_availability{0};
+std::atomic<uint32_t> g_xess_probe{0};  // bit 0 enabled, bit 1 ended
 // DLSS: the modes that cannot run at the output size (bit i = UpscaleMode i).
 std::atomic<uint32_t> g_dlss_refused{0};
 std::atomic<Upscaler> g_running{Upscaler::kOff};
@@ -102,6 +103,10 @@ void PublishDlssRefusedModes(uint32_t refused) {
   g_dlss_refused.store(refused, std::memory_order_relaxed);
 }
 
+void PublishXeSSProbe(bool enabled, bool probed) {
+  g_xess_probe.store(uint32_t(enabled) | uint32_t(probed) << 1, std::memory_order_release);
+}
+
 void PublishRunningUpscaler(Upscaler running) {
   g_running.store(running, std::memory_order_relaxed);
 }
@@ -129,6 +134,9 @@ UpscalerAvailability GetUpscalerAvailability() {
   a.dlss = (d & 2u) != 0;
   a.dlss_needs_setup = (d & 4u) != 0;
   a.dlss_after_restart = (d & 8u) != 0;
+  const uint32_t xess = g_xess_probe.load(std::memory_order_acquire);
+  a.xess_probe_enabled = (xess & 1u) != 0;
+  a.xess_probed = (xess & 2u) != 0;
   a.dlss_modes_refused = g_dlss_refused.load(std::memory_order_relaxed);
   a.running = g_running.load(std::memory_order_relaxed);
   a.kept = g_kept.load(std::memory_order_relaxed);
@@ -172,7 +180,8 @@ void DecideStartUpscale() {
   ParseUpscaler(larecomp::settings::mcla_gpu_upscaler.Get(), &chosen);
   bool probed = false;
   bool runs = false;
-  if (upscale_modes::HasStartupPath(chosen)) {
+  const bool xess_probe = GetUpscalerAvailability().xess_probe_enabled;
+  if (upscale_modes::HasStartupPath(chosen, xess_probe)) {
     // Whether this PC can run it is known once the probe of its backend ends. The probes are
     // started with the renderer (before the game runs) and take well under a second. DLSS's
     // answer does not wait for Streamline's own start (slInit and NGX: from 2 s to over 10 s on a
@@ -185,7 +194,6 @@ void DecideStartUpscale() {
     // the "[gpu] ffx: ready" line, or for DLSS the "[gpu] dlss: ... counts as able to run" line,
     // comes before "[gpu] upscaler at start:"); if not, the start is decided as not able to run
     // and logged so.
-#if defined(LARECOMP_HAS_FFX) || defined(LARECOMP_HAS_DLSS)
 #if defined(LARECOMP_HAS_FFX)
     constexpr bool kHasFfx = true;
 #else
@@ -196,14 +204,14 @@ void DecideStartUpscale() {
 #else
     constexpr bool kHasDlss = false;
 #endif
-    const bool has_backend = chosen == Upscaler::kDlss ? kHasDlss : kHasFfx;
+    const bool has_backend = chosen == Upscaler::kXeSS ? xess_probe
+                             : chosen == Upscaler::kDlss ? kHasDlss : kHasFfx;
     constexpr auto kProbeWait = std::chrono::seconds(4);  // the game's thread, at its renderer's creation
     const auto give_up = std::chrono::steady_clock::now() + kProbeWait;
     while (has_backend && !GetUpscalerAvailability().ProbeEnded(chosen) &&
            std::chrono::steady_clock::now() < give_up) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-#endif
     const UpscalerAvailability a = GetUpscalerAvailability();
     probed = a.ProbeEnded(chosen);
     runs = probed && a.CanRun(chosen);
@@ -223,7 +231,7 @@ void DecideStartUpscale() {
     } else {
       const char* reason = "its probe has not ended (or this build has no upscaler runtime)";
       if (chosen == Upscaler::kXeSS) {
-        reason = "this build has no XeSS runtime";
+        reason = xess_probe ? "XeSS-SR is not ready" : "this build has no XeSS runtime";
       } else if (probed) {
         reason = "this PC cannot run it";
       } else if (chosen == Upscaler::kDlss) {

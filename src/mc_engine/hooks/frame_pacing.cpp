@@ -86,6 +86,7 @@
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/gpu.h"
 #include "gpu/scene_noise.h"
+#include "gpu/latency.h"
 #endif
 
 
@@ -291,6 +292,7 @@ extern "C" REX_FUNC(rex_sub_82305B38) {
     // A running scene's repeatable noise (gpu/scene_noise.h): the frame is tagged with the scene update that just ran, here, for the same reason: the swap that
     // follows is too late (the renderer opens the frame's list at its first draw) and counting the renderer's lists drifts (idle presents, flushes).
     mcla::gpu::scene_noise::OnHandOver();
+    mcla::gpu::latency::XellHandOver();
 #endif
     __imp__rex_sub_82305B38(ctx, base);
 }

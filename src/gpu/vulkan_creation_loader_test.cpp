@@ -1,4 +1,5 @@
 #include "vulkan_creation_loader.h"
+#include "xess_vulkan_features.h"
 
 #include <cstdio>
 
@@ -243,9 +244,49 @@ void TryDevice(PFN_vkGetInstanceProcAddr get_proc, int adapter, VkResult expecte
   Check(result == expected && device_output == &device_handle, "return device result and output");
 }
 
+void CheckXeSSFeatureCopies() {
+  using mcla::gpu::xess::VulkanFeatures;
+  VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT sdk{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT, nullptr, VK_TRUE};
+  VkPhysicalDeviceShaderFloat16Int8Features plume{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, &sdk, VK_TRUE, VK_FALSE};
+  VulkanFeatures writable;
+  Check(writable.Copy(&plume), "copy the Plume and SDK feature nodes");
+  auto* copy = static_cast<VkPhysicalDeviceShaderFloat16Int8Features*>(writable.core.pNext);
+  auto* tail = copy ? static_cast<VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT*>(copy->pNext) : nullptr;
+  Check(copy && copy != &plume && copy->shaderFloat16 && tail && tail != &sdk &&
+            tail->mutableDescriptorType && !tail->pNext, "preserve feature values in independent nodes");
+  if (copy && tail) {
+    copy->shaderInt8 = VK_TRUE;
+    tail->mutableDescriptorType = VK_FALSE;
+  }
+  Check(!plume.shaderInt8 && sdk.mutableDescriptorType, "a downstream layer cannot patch the original nodes");
+  VkPhysicalDeviceFeatures2 core_copy{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &plume};
+  core_copy.features.robustBufferAccess = VK_TRUE;
+  VkPhysicalDeviceVulkan12Features aggregate{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &core_copy};
+  aggregate.shaderInt8 = VK_TRUE;
+  VulkanFeatures merged;
+  Check(merged.Copy(&aggregate) && merged.has_core && merged.core.features.robustBufferAccess,
+        "retain core features when the SDK prepends a feature node");
+  const auto* first = static_cast<const VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT*>(merged.core.pNext);
+  const auto* promoted = first && first->sType == sdk.sType
+      ? static_cast<const VkPhysicalDeviceVulkan12Features*>(first->pNext) : nullptr;
+  Check(promoted && promoted != &aggregate && promoted->sType == aggregate.sType &&
+            promoted->shaderFloat16 && promoted->shaderInt8 && !promoted->pNext,
+        "merge promoted feature bits without forwarding the overlapping node");
+  auto duplicate = plume;
+  duplicate.pNext = &plume;
+  VulkanFeatures duplicated;
+  Check(!duplicated.Copy(&duplicate), "decline duplicate feature types");
+  VkBaseInStructure unknown{VK_STRUCTURE_TYPE_MAX_ENUM, nullptr};
+  VulkanFeatures unrecognized;
+  Check(!unrecognized.Copy(&unknown), "decline a feature whose structure cannot be copied");
+}
+
 }  // namespace
 
 int main() {
+  CheckXeSSFeatureCopies();
   application.apiVersion = VK_API_VERSION_1_2;
   instance_info.pApplicationInfo = &application;
   instance_info.enabledExtensionCount = 1;

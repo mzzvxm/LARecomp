@@ -1,0 +1,6 @@
+function(larecomp_nrd_plume_abi output plume)
+    file(SHA256 "${plume}/plume_render_interface.h" interface)
+    file(SHA256 "${plume}/plume_render_interface_types.h" types)
+    string(SHA256 abi "${CMAKE_SYSTEM_NAME};${CMAKE_SIZEOF_VOID_P};${CMAKE_CXX_COMPILER_FRONTEND_VARIANT};${interface};${types}")
+    set(${output} "${abi}" PARENT_SCOPE)
+endfunction()

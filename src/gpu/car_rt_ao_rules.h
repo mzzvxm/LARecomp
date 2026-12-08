@@ -258,18 +258,13 @@ inline constexpr double kFallbackRadius = 3.2;
 // may not be in them.
 inline constexpr float kBoxMargin = 0.15f;
 
-// The player's car's box in the view space the top level structure is in. `view` is the frame's world-to-view matrix (row vectors,
-// car_frame::Frame::view); the camera's z is forward in the occlusion's view space and the matrix may carry the game's own (looking down -z):
-// which one is found as car_rt_scene.cpp finds it (ViewZSign of the car's position: it is in front of the camera), and with no answer
-// (the car within half a metre of the camera's plane) there is no box. `has_bounds` / `world_min` / `world_max` are the frame's world box
-// of the car; without them a cube of kFallbackRadius round `position`. The result is grown by `margin` on every side.
-inline bool ViewBoxFor(const temporal::Mat4& view, const double position[3], bool has_bounds, const double world_min[3],
+// Transform the car's world box with the top level's camera and Z convention. A car straddling the camera plane keeps both sides.
+// Without world bounds, use a cube of kFallbackRadius around the car's position. Add margin to every side.
+inline bool ViewBoxFor(const temporal::Mat4& view, bool flip_z, const double position[3], bool has_bounds, const double world_min[3],
                        const double world_max[3], float margin, Box* out) {
-  const int sign = car_rt_rules::ViewZSign(view, position);
-  if (sign == 0) {
+  if (!(std::fabs(view.m[3][3] - 1.0) < 1e-4)) {
     return false;
   }
-  const bool flip_z = sign < 0;
   double lo[3], hi[3];
   for (int c = 0; c < 3; ++c) {
     if (has_bounds) {
