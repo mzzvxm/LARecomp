@@ -31,6 +31,7 @@
 #include "rt_denoise_v2_rules.h"
 #include "rt_scene_service.h"
 #include "rt_world_frame.h"
+#include "scene_noise.h"
 #include "vol_lamp_list.h"
 
 namespace mcla::gpu {
@@ -581,8 +582,10 @@ bool RtLights::Plan(const Inputs& in, ll::Selection* selection) {
   header.tan_x = in.tan_x;
   header.tan_y = in.tan_y;
   header.max_range = rt::kMaxRangeMetres;
-  const float game_hi_radius = float(300.0 * gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get()));
-  header.city_safe_range = service_->SafeCityReceiverRange(game_hi_radius);
+  header.city_safe_range = service_->SafeCityReceiverRange();
+  if (const int64_t update = scene_noise::CurrentUpdate(); update >= 0) {
+    REXLOG_DEBUG("{} frame {} scene update {}: safe city receiver range {:.3f} m", kPrefix, in.frame, update, header.city_safe_range);
+  }
   std::array<uint8_t, rt::kRowsAlloc> bytes = {};
   std::memcpy(bytes.data(), &header, sizeof(header));
   std::memcpy(bytes.data() + rt::kRowsHeaderBytes, rows_.data(), size_t(light_count_) * sizeof(rt::GpuRtLight));

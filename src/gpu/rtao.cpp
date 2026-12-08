@@ -245,8 +245,7 @@ rtao::Plan RtAo::PlanFrame(const Inputs& in, const CarRtView& top_level, bool bo
     facts.pipelines = trace_ready && compose_ready && filter_ready;
     facts.top_level = top_level.scene_valid && top_level.set;
     if (facts.pipelines && facts.top_level && city_ && city_->pack_ready()) {
-      const float game_hi_radius = float(300.0 * gpu_class::CityLodScale(settings::lod_city_scale.Get()));
-      facts.range = std::min({rtao::kMaxRange, city_->SafeRange(game_hi_radius), in.fade_end});
+      facts.range = std::min({rtao::kMaxRange, city_->SafeRange(), in.fade_end});
       if (range_override_ > 0.0f)
         facts.range = std::min(facts.range, range_override_);
       facts.city = city_->stats().instances > 0 && facts.range > 0.0f;
