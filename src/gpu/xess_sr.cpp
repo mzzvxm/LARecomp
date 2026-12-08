@@ -3,6 +3,7 @@
 #include "temporal_backend.h"
 
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
@@ -18,6 +19,8 @@
 
 #include "backend.h"
 #include "device.h"
+#include "frame.h"
+#include "vram_room.h"
 #include "xess_api.h"
 #include "xess_loader.h"
 #endif
@@ -102,13 +105,14 @@ class XeSSSrBackend final : public TemporalBackend {
  public:
   ~XeSSSrBackend() override { Shutdown(); }
   const char* Name() const override { return "XeSS-SR"; }
-  void Probe(Device& device, FrameRing&) override {
+  void Probe(Device& device, FrameRing& frames) override {
     {
       std::lock_guard lock(mutex_);
       status_.state = BackendState::kProbing;
     }
     PublishXeSSProbe(true, false);
     device_ = &device;
+    frames_ = &frames;
     native_ = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
     worker_ = std::jthread([this](std::stop_token stop) { Run(stop); });
   }
@@ -116,30 +120,32 @@ class XeSSSrBackend final : public TemporalBackend {
     std::lock_guard lock(mutex_);
     return status_;
   }
-  void Request(const BackendRequest& request) override { Prepare(request); }
+  void Request(const BackendRequest& request) override {
+    if (!preparing_) PrepareContext(request);
+  }
   void Prepare(const BackendRequest& request) override {
-    const SizeQuery query{request.xess_output_scale,
-                          {request.xess_guest_size[0], request.xess_guest_size[1]}};
-    if (query.scale.none() || !query.guest.width || !query.guest.height) return;
-    if (!HasLimitsTable(query.output())) {
-      {
-        std::lock_guard lock(mutex_);
-        pending_ = query;
-      }
-      wake_.notify_one();
-      return;
-    }
-    if (Status().state != BackendState::kAvailable || !SizeMatches(request)) return;
-    Advance(request);
+    preparing_ = true;
+    PrepareContext(request);
   }
   bool Ready(const BackendRequest& request) const override {
     std::lock_guard lock(mutex_);
     return !status_.failed && ready_ && *ready_ == request;
   }
   bool PreparedReady(const BackendRequest& request) const override { return Ready(request); }
-  bool Commit(const BackendRequest& request) override { return Ready(request); }
-  void CancelPrepared() override {}
-  void Release() override {}
+  bool Commit(const BackendRequest& request) override {
+    preparing_ = false;
+    return Ready(request);
+  }
+  void CancelPrepared() override { preparing_ = false; }
+  void Release() override {
+    preparing_ = false;
+    RetireContext();
+  }
+  bool NoRoom(const BackendRequest& request) const override {
+    std::lock_guard lock(mutex_);
+    return no_room_ && *no_room_ == request;
+  }
+
   void Fail(const std::string& reason) override {
     if (device_->IsLost()) return;
     REXLOG_WARN("[gpu] xess-sr: {}", reason);
@@ -156,6 +162,9 @@ class XeSSSrBackend final : public TemporalBackend {
         [](const plume::RenderTexture* texture) {
           return static_cast<ID3D12Resource*>(backend::NativeTextureHandle(texture));
         });
+    auto work = frames_->TrackWork();
+    if (!work) return false;
+    work_[frames_->slot()] = std::move(work);
     if (!Succeeded("xessD3D12Execute", SdkCall(*device_, [&] {
           return api_->xessD3D12Execute(context_, native, &params);
         }))) return false;
@@ -174,6 +183,22 @@ class XeSSSrBackend final : public TemporalBackend {
   }
 
  private:
+  void PrepareContext(const BackendRequest& request) {
+    const SizeQuery query{request.xess_output_scale,
+                          {request.xess_guest_size[0], request.xess_guest_size[1]}};
+    if (query.scale.none() || !query.guest.width || !query.guest.height) return;
+    if (!HasLimitsTable(query.output())) {
+      {
+        std::lock_guard lock(mutex_);
+        pending_ = query;
+      }
+      wake_.notify_one();
+      return;
+    }
+    if (Status().state != BackendState::kAvailable || !SizeMatches(request)) return;
+    Advance(request);
+  }
+
   static bool SizeMatches(const BackendRequest& request) {
     if (request.upscaler != Upscaler::kXeSS) return false;
     const UpscaleExtent output{request.output_size[0], request.output_size[1]};
@@ -183,6 +208,23 @@ class XeSSSrBackend final : public TemporalBackend {
     return sizing.verdict == UpscaleSizeVerdict::kReady &&
            output == UpscaleSizeAt(request.xess_output_scale, guest) &&
            sizing.render == UpscaleExtent{request.render_size[0], request.render_size[1]};
+  }
+  bool RetireContext() {
+    if (!context_) return true;
+    {
+      std::lock_guard lock(mutex_);
+      ready_.reset();
+      no_room_.reset();
+    }
+    if (!device_->IsLost() && !std::ranges::all_of(work_, FrameWorkSettled)) return false;
+    const auto code = SdkCall(*device_, [&] { return api_->xessDestroyContext(context_); });
+    context_ = nullptr;
+    work_ = {};
+    {
+      std::lock_guard lock(mutex_);
+      status_.context_bytes = 0;
+    }
+    return Succeeded("xessDestroyContext", code);
   }
   bool Succeeded(const char* call, xess_result_t result) {
     if (result == XESS_RESULT_SUCCESS) return true;
@@ -194,17 +236,30 @@ class XeSSSrBackend final : public TemporalBackend {
 
   void Advance(const BackendRequest& request) {
     if (Status().failed || device_->IsLost() || Ready(request)) return;
-    if (context_ && !(request_ == request)) return;
+    if (context_ && !(request_ == request) && !RetireContext()) return;
     if (!context_) {
       request_ = request;
       dispatched_ = false;
+      initialized_ = false;
+      temporary_bytes_.reset();
+      retry_room_at_ = {};
       if (!Succeeded("xessD3D12CreateContext", SdkCall(*device_, [&] {
             return api_->xessD3D12CreateContext(native_, &context_);
           }))) return;
+      if (!context_) {
+        Fail("xessD3D12CreateContext failed: 0 (no context)");
+        return;
+      }
       if (!Succeeded("xessD3D12BuildPipelines", SdkCall(*device_, [&] {
             return api_->xessD3D12BuildPipelines(context_, nullptr, false, kInitFlags);
           }))) return;
     }
+    if (initialized_) {
+      std::lock_guard lock(mutex_);
+      ready_ = request;
+      return;
+    }
+    if (std::chrono::steady_clock::now() < retry_room_at_) return;
     const auto code = SdkCall(*device_, [&] { return api_->xessGetPipelineBuildStatus(context_); });
     if (code == XESS_RESULT_ERROR_OPERATION_IN_PROGRESS ||
         !Succeeded("xessGetPipelineBuildStatus", code)) return;
@@ -212,16 +267,51 @@ class XeSSSrBackend final : public TemporalBackend {
     params.outputResolution = {request.output_size[0], request.output_size[1]};
     params.qualitySetting = kXeSSQuality[size_t(request.mode)];
     params.initFlags = kInitFlags;
+    if (!temporary_bytes_) {
+      xess_properties_t properties{};
+      const auto code = SdkCall(*device_, [&] {
+        return api_->xessGetProperties(context_, &params.outputResolution, &properties);
+      });
+      if (device_->IsLost()) return;
+      temporary_bytes_ = properties.tempBufferHeapSize + properties.tempTextureHeapSize;
+      if (code != XESS_RESULT_SUCCESS) {
+        REXLOG_WARN("[gpu] xess-sr: xessGetProperties returned {}", int(code));
+        temporary_bytes_ = 0;
+      }
+    }
+    const uint64_t pixels = uint64_t(request.output_size[0]) * request.output_size[1];
+    const uint64_t estimate = *temporary_bytes_ +
+        vram_room::ScaledEstimate(persistent_bytes_, measured_pixels_, pixels);
+    const auto before = device_->QueryVideoMemory();
+    if (!vram_room::HasRoom(before.used, before.budget,
+                            vram_room::UpscalerNeed(estimate, request.output_size[0], request.output_size[1]))) {
+      retry_room_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      std::lock_guard lock(mutex_);
+      if (!no_room_) REXLOG_INFO("[gpu] xess-sr: not ready: no room in local video memory");
+      no_room_ = request;
+      return;
+    }
     const auto began = std::chrono::steady_clock::now();
     const auto init = SdkCall(*device_, [&] { return api_->xessD3D12Init(context_, &params); });
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began);
     if (ms.count() > 50) REXLOG_WARN("[gpu] xess-sr: Init held the render thread for {:.1f} ms", ms.count());
     if (!Succeeded("xessD3D12Init", init)) return;
+    initialized_ = true;
+    const auto after = device_->QueryVideoMemory();
+    const uint64_t delta = after.used > before.used ? after.used - before.used : 0;
+    persistent_bytes_ = delta > *temporary_bytes_ ? delta - *temporary_bytes_ : 0;
+    if (!measured_pixels_) {
+      REXLOG_INFO("[gpu] xess-sr: Init local memory {} -> {} bytes ({} temporary, {} persistent)",
+                  before.used, after.used, *temporary_bytes_, persistent_bytes_);
+    }
+    measured_pixels_ = pixels;
     REXLOG_INFO("[gpu] xess-sr: context for {} at {}x{} to {}x{}",
                 ModeInfoOf(request.upscaler, request.mode).name, request.render_size[0],
                 request.render_size[1], request.output_size[0], request.output_size[1]);
     std::lock_guard lock(mutex_);
     ready_ = request;
+    no_room_.reset();
+    status_.context_bytes = persistent_bytes_ + *temporary_bytes_;
   }
 
   void EndProbe(std::string reason) {
@@ -245,6 +335,7 @@ class XeSSSrBackend final : public TemporalBackend {
       if (device.IsLost()) return;
       api_ = xess::GetSrApi();
     }
+    REXLOG_INFO("[gpu] {}", xess::Describe(xess::StartupStatus()));
     if (!api_) {
       EndProbe(xess::StartupStatus()[0].detail);
       return;
@@ -252,7 +343,7 @@ class XeSSSrBackend final : public TemporalBackend {
     xess_context_handle_t context = nullptr;
     const auto code = SdkCall(device, [&] { return api_->xessD3D12CreateContext(native_, &context); });
     if (code != XESS_RESULT_SUCCESS || !context) {
-      EndProbe("xessD3D12CreateContext returned " + std::to_string(int(code)) +
+      EndProbe("xessD3D12CreateContext failed: " + std::to_string(int(code)) +
                (context ? "" : " without a context"));
       return;
     }
@@ -297,13 +388,22 @@ class XeSSSrBackend final : public TemporalBackend {
   std::optional<SizeQuery> pending_;
   BackendStatus status_;
   std::optional<BackendRequest> ready_;
+  std::optional<BackendRequest> no_room_;
   std::jthread worker_;
   Device* device_ = nullptr;
+  FrameRing* frames_ = nullptr;
   ID3D12Device* native_ = nullptr;
   const xess::SrApi* api_ = nullptr;
   xess_context_handle_t context_ = nullptr;
   BackendRequest request_;
+  std::array<FrameWork, kFramesInFlight> work_;
+  std::optional<uint64_t> temporary_bytes_;
+  uint64_t persistent_bytes_ = 0;
+  uint64_t measured_pixels_ = 0;
+  std::chrono::steady_clock::time_point retry_room_at_;
+  bool preparing_ = false;
   bool dispatched_ = false;
+  bool initialized_ = false;
 };
 
 }  // namespace

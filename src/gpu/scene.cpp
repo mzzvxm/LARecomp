@@ -2591,7 +2591,7 @@ int32_t Scene::SceneBias() {
     scene_bias_serial_ = frame_serial_;
     scene_bias_ = 0;
     const bool xess = temporal_ && temporal_->SceneUpscaler() == Upscaler::kXeSS;
-    const float extra = larecomp::settings::mcla_gpu_scene_extra_bias.Get();
+    const auto extra = larecomp::settings::mcla_gpu_scene_extra_bias.Get();
     if (edram_->SceneApart()) {
       // The scene's textures pick their mip levels from a picture smaller than the output: the
       // levels the output's size would have picked are log2(render / output) lower. One more

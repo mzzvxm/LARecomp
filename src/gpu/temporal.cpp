@@ -21,6 +21,7 @@
 #include "device.h"
 #include "format.h"
 #include "frame.h"
+#include "hdr.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "pass_timing.h"
 #include "records.h"
@@ -424,6 +425,7 @@ uint64_t TemporalSystem::HeldBytes() const {
     const BackendStatus status = dlss_->Status();
     bytes += status.context_bytes + status.companion_bytes;  // Super Resolution's context, and Ray Reconstruction's beside it
   }
+  if (xess_) bytes += xess_->Status().context_bytes;
   if (rr_pass_) {
     bytes += rr_pass_->HeldBytes();  // Ray Reconstruction's guide images (rr_guides.h)
   }
@@ -460,7 +462,7 @@ bool TemporalSystem::HoldsAaOff(bool aa_asked) {
 bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& available) const {
   if (upscaler == Upscaler::kXeSS && xess_) {
     const auto status = xess_->Status();
-    return status.state == BackendState::kAvailable && !status.failed;
+    return status.state == BackendState::kAvailable && !status.failed && !hdr::Active();
   }
   return BackendFor(upscaler) && available.CanRun(upscaler);
 }
@@ -506,7 +508,7 @@ void TemporalSystem::ReadUpscalerChoice() {
         REXLOG_INFO("{} upscaling: {} ({} {}%), sharpness {:.2f}", kPrefix, UpscalerName(effective),
                     ModeInfoOf(effective, settings_.mode).name,
                     ModeInfoOf(effective, settings_.mode).percent,
-                    effective == Upscaler::kDlss ? 0.0f : settings_.sharpness);
+                    effective == Upscaler::kDlss || effective == Upscaler::kXeSS ? 0.0f : settings_.sharpness);
       } else if (!chosen_backend) {
         REXLOG_INFO("{} {} is chosen but this build has no runtime for it: treated as off", kPrefix,
                     UpscalerName(settings_.upscaler));
@@ -862,6 +864,20 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
     return;  // the game has not set its screen size yet
   }
   const BackendRequest request = RequestFor(to, to_mode, guest, to_output);
+  if (to == Upscaler::kXeSS) {
+    const UpscaleExtent extent{guest[0], guest[1]};
+    const auto limits = ReadXeSSInputLimits(UpscaleSizeAt(to_output, extent), to_mode);
+    if (SolveUpscaleSize(to_output, extent, to, to_mode, limits).verdict == UpscaleSizeVerdict::kRefused) {
+      CancelStage(nullptr);
+      if (effective_ == Upscaler::kXeSS) {
+        SwitchPath(list, Upscaler::kOff, UpscaleMode::kNativeAa, nullptr, to_output, nullptr);
+      }
+      next_ = effective_;
+      change_pending_ = false;
+      PublishUpscalerSwitching(false);
+      return;
+    }
+  }
   if (!stage_.active || stage_.upscaler != to || stage_.mode != to_mode ||
       stage_.output != to_output || !(stage_.request == request)) {
     CancelStage(nullptr);
@@ -883,6 +899,7 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   // Every frame while it is wanted (the same request again does nothing; DLSS's first use starts
   // Streamline here, a step at a time).
   backend->Prepare(request);
+  if (to == Upscaler::kXeSS) PublishUpscalerNoRoom(backend->NoRoom(request));
   if (backend->PreparedReady(request)) {
     SwitchPath(list, to, to_mode, &request, to_output, guest);
     PublishUpscalerSwitching(change_pending_ && Clock::now() >= retry_after_);
@@ -1557,6 +1574,10 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
     // between frames, here, before the frame's first draw.
     UpdateDenoiserPlan();
     UpdatePath(list);
+    if (xess_ && effective_ != Upscaler::kXeSS && (!stage_.active || stage_.upscaler != Upscaler::kXeSS)) {
+      xess_->Release();
+      PublishUpscalerNoRoom(false);
+    }
     PrewarmDlss();
     SyncVectors();
   }
