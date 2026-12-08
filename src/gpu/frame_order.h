@@ -531,9 +531,9 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
     {.step = Step::kMirrorStamp, .phase = Phase::kEndOfScene, .kind = Kind::kScanned, .name = "the rear view mirror's picture stamped into the HUD's rectangle", .call = "mirror_view_->StampArmed() && list && RecordMirrorStamp(record, list)",
      .label_file = "mirror_view.cpp", .label = "mirror stamp", .closing_label = "after mirror stamp", .reads = data::kMirrorView,
      .deps = {{{Step::kAtmosphereComposite, "the haze and the shafts' light are composited first: they do not lie over the stamp (it is the picture of another camera)"}}},
-     .note = "MIRROR-VIEW MV1: one quad into the rectangle of the main colour at the first copy of the main colour after the phase's end marker (Scene::RecordMirrorStamp), before that copy reads the colour; a held frame "
-             "(the guest's every-Nth-frame cadence sends the two markers with no draws between) stamps the held picture. Scanned, not noted: it runs only while the view is on and a picture is whole. "
-             "CHECK (run): that the first copy of the main colour after the end marker is the end-of-scene copy (the effects of the trigger have run by then), CHECK 4 of the design"},
+     .note = "At the first main colour copy after the phase ends, Scene::RecordMirrorStamp fills the requested HUD rectangle before the copy reads it. "
+             "A fresh or usable held picture is stamped with a quad. An unavailable picture clears the rectangle to black. "
+             "Check that the first main colour copy after the end marker is the end-of-scene copy, after the effects have run."},
     {.step = Step::kMirrorGlass, .phase = Phase::kEndOfScene, .kind = Kind::kScanned, .name = "the car's mirror glass drawn again with a lookup into the rear view's picture", .call = "RecordMirrorGlass(record, list)",
      .label_file = "mirror_overlay.cpp", .label = "mirror overlay", .closing_label = "after mirror overlay", .reads = data::kMirrorView,
      .deps = {{{Step::kMirrorStamp, "the glass is drawn after the HUD stamp: the two readers of the view's picture, the stamp first, then the side mirrors' glass over the main colour"},
