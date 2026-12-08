@@ -126,12 +126,7 @@ void RegisterScene() {
         [](const Request& req, const Responder& r) {
             const std::string path = req.args.StringOr("path", "");
             if (path.empty()) return r.Fail(ErrorCode::kBadArgs, "scene.load: 'path' is empty");
-            const std::string current = larecomp::cvar::GetFlagByName("mcla_scene");
-            if (current == path && CurrentSceneState() != SceneState::kOff) {
-                larecomp::cvar::SetFlagByName("mcla_scene_restart", std::to_string(larecomp::settings::mcla_scene_restart.Get() + 1));  // the same scene: run it again
-            } else {
-                larecomp::cvar::SetFlagByName("mcla_scene", path);
-            }
+            SceneRequestFile(path, req.args.BoolOr("hold", false));
             Json res = Json::Object();
             res.Set("path", path);
             res.Set("state", "pending");
@@ -150,7 +145,8 @@ void RegisterScene() {
             });
         },
         MakeSchema("scene", "arm a scene file (a path, or a name looked up next to the game and in scenes); with wait:settled, answers when it runs",
-                   {Arg("path", ArgType::kString, true, "the scene file")}, "{path, state}"));
+                   {Arg("path", ArgType::kString, true, "the scene file"),
+                    Arg("hold", ArgType::kBool, false, "hold the scene at zero while the world updates")}, "{path, state}"));
 
     RegisterCommand(
         "scene.get",
