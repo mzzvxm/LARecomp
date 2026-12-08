@@ -19,6 +19,31 @@
 #include <vector>
 
 #include "upscaler_math.h"
+#include "xess_sr.h"
+namespace {
+struct XeSSParams {
+  int pColorTexture, pVelocityTexture, pDepthTexture, pOutputTexture;
+  float jitterOffsetX, jitterOffsetY, exposureScale;
+  unsigned resetHistory, inputWidth, inputHeight;
+};
+struct XeSSInputs {
+  struct Image { int texture; };
+  Image color{1}, motion{2}, depth{3}, output{4};
+  float jitter[2]{-0.25f, 0.375f};
+  unsigned render_size[2]{768, 432};
+  bool reset;
+};
+constexpr auto NativeTexture = [](int texture) { return texture; };
+constexpr auto kXeSSFirst =
+    mcla::gpu::XeSSExecuteParams<XeSSParams>(XeSSInputs{.reset = false}, true, NativeTexture);
+static_assert(kXeSSFirst.pColorTexture == 1 && kXeSSFirst.pDepthTexture == 3 &&
+              kXeSSFirst.pVelocityTexture == 2 && kXeSSFirst.pOutputTexture == 4);
+static_assert(kXeSSFirst.jitterOffsetX == -0.25f && kXeSSFirst.jitterOffsetY == 0.375f &&
+              kXeSSFirst.inputWidth == 768 && kXeSSFirst.inputHeight == 432);
+static_assert(kXeSSFirst.resetHistory == 1 &&
+    mcla::gpu::XeSSExecuteParams<XeSSParams>(XeSSInputs{.reset = false}, false, NativeTexture).resetHistory == 0 &&
+    mcla::gpu::XeSSExecuteParams<XeSSParams>(XeSSInputs{.reset = true}, false, NativeTexture).resetHistory == 1);
+}  // namespace
 
 // With the SDK's include folder (FidelityFX Kits/FidelityFX/upscalers/include) on the path, the lever
 // key numbers are also compared with the SDK's own enum; without it the test still builds.
@@ -195,6 +220,7 @@ void TestMipBias() {
   // The levers: no extra, half a level, and one more than the guide.
   CheckEq(SceneMipBias(0.5, 1.0, 0.0), -32, "Performance with no extra bias: -1 level");
   CheckEq(SceneMipBias(0.5, 1.0, -0.5), -48, "Performance with -0.5 extra: -1.5 levels");
+  CheckEq(SceneMipBias(0.5, 1.0, -0.5, true), -32, "XeSS uses the scene's ratio without extra bias");
   CheckEq(SceneMipBias(0.5, 1.0, -2.0), -96, "Performance with -2 extra: -3 levels");
   // Only the ratio counts, not the units: 640/1280 and 960/1920 and 0.5/1 are one bias.
   CheckEq(SceneMipBias(640.0, 1280.0, -1.0), SceneMipBias(960.0, 1920.0, -1.0), "the bias depends on the ratio only");
