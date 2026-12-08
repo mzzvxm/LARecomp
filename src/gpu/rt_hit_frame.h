@@ -8,7 +8,6 @@
 // The car-specific rules in car_rt_material_rules.h reuse these declarations.
 // The matching shader code is in hlsl/rt_hit_common.hlsli. rt_hit_frame_test.cpp checks the shared layout and constants.
 //
-//
 // holds their numbers.
 //
 // The frame's rows (binding 5 of the car scene's set: kFrameRows rows of four words before the instances' rows; any other pass of a pure city consumer has them in a buffer of its own,

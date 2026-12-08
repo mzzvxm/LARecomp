@@ -38,8 +38,6 @@
 // The pass binds t0 and u1 in space 3 and the push block in space 4. The lamp counters are stored in the u1 buffer.
 //
 //
-//
-//
 // Threading: the render thread; Initialize and Shutdown on the lifecycle thread.
 // ===========================================================================
 

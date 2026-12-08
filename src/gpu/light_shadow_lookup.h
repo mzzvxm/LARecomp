@@ -17,7 +17,6 @@
 // C++ and compares it with this on random views and atlases, and holds this file to light_shadow_filter.h ViewLit (the variant's CPU twin, itself held to the variant's text) and to a port of
 // the volume's HeadlightLit. The volume's inject pass has its own copy of the lookup.
 //
-//
 // WHAT A MODE FIXES:
 //   kSurface  light_shadow_filter.h ViewLit: four gathers (here: sixteen texel reads) of the 4 x 4 footprint, each texel compared with the receiver's depth AT ITS OWN PLANE (the slope from the
 //             unit normal `n` and the view's matrix, so a road seen at a grazing angle needs no bias margin), a box of 1 to 3 texels by contact hardening, a fade over the last 5 percent of

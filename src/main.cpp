@@ -95,7 +95,6 @@ static int ReXTitleEntry(const rex::CLIArgList& args) {
     ConfigureWindowlessCrashPolicy(larecomp::crash::HasWindowlessAction(
         [&args](std::string_view name) { return args.Has(name); }));
     if (args.Has("describe")) {
-        //
         return std::fputs(larecomp::kDescribeJson, stdout) >= 0 && std::fflush(stdout) == 0 ? 0 : 1;
     }
     constexpr auto dump_flag = larecomp::cli::kDumpSettingsUi;

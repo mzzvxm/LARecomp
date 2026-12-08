@@ -33,10 +33,6 @@
 // The pure numbers and the arithmetic are mirrored in src/gpu/car_chrome_rt_rules.h (ReadForChromeCity, ChromeCityEnv: the same function as plain code, with its test, which also checks
 // that this text holds each of them). Change one, change the other.
 //
-//
-//
-//
-//
 // ===========================================================================
 
 #include <string_view>

@@ -437,7 +437,6 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     Count(ga::Skip::kNoBuffer);
     return false;
   }
-  //
   // The quarter-size grid is for the field alone. AO and vehicle weights keep
   // their half-size guides, and poorly supported pixels look up the field directly.
   const bool field_only = gi::BudgetOf(gf.layout).pixel_rays_per_pixel == 0;
@@ -479,7 +478,6 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
     fr.paint_power = ov.paint_power;
   }
   // The probes and the pixel rays use units=1. Limit the daylight correction to the main colour target's usual conversion (bias 4).
-  //
   fr.scene_units = std::clamp(sf.camera.exposure_bias, 1.0f, 16.0f);
   fr.daylight_recovery = float(larecomp::settings::mcla_gpu_rt_gi_daylight_recovery.Get());
   // THE CABIN (gi_cabin_rules.h): the camera inside a roofed car shields the cabin's own surfaces from the street the probes see through the roof. Off (share 1) unless the setting is on, the car's box is

@@ -53,11 +53,6 @@
 // Everything that decides something is a pure function in this header (no Plume, no ReXGlue): rt_tier_test.cpp checks the tables' every row, the
 // detection's order, the benchmark's decision with synthetic rates, the rungs, the cells and the labels. rt_tier.cpp adds the process's state.
 //
-//
-//
-//
-//
-//
 // ===========================================================================
 
 #include <cstdint>
