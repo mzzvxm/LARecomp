@@ -6,6 +6,7 @@ cr_as_local = true
 xer_as_local = true
 ctr_as_local = true
 reserved_as_local = true
+non_volatile_as_local = true
 
 # rexglue 0.11: the 0xE0000000 view is mapped at its exact 4 KB offset by the SDK itself (placeholders
 # at a page aligned offset, Windows 10 1803 or later), so the old exact_e0_view option is gone.
@@ -117,11 +118,11 @@ vexptefp = "exact"
 0x82133F50 = { name = "rex_sub_82133F50", size = 0x360 }
 0x821342B8 = { name = "rex_sub_821342B8", size = 0x5A0 }
 0x82134860 = { name = "rex_sub_82134860", size = 0x89C }
-0x821350FC = { name = "rex_sub_821350FC", size = 0x48 }
+0x821350FC = { name = "rex_sub_821350FC", size = 0x48, share_registers = true }
 0x82135150 = { name = "rex_sub_82135150", size = 0x2A0 }
-0x821353F0 = { name = "rex_sub_821353F0", size = 0x48 }
+0x821353F0 = { name = "rex_sub_821353F0", size = 0x48, share_registers = true }
 0x82135440 = { name = "rex_sub_82135440", size = 0x870 }
-0x82135CB0 = { name = "rex_sub_82135CB0", size = 0x44 }
+0x82135CB0 = { name = "rex_sub_82135CB0", size = 0x44, share_registers = true }
 0x82135D28 = { name = "rex_sub_82135D28", size = 0xC }
 0x82135D38 = { name = "rex_sub_82135D38", size = 0x4 }
 0x82135D40 = { name = "rex_sub_82135D40", size = 0x18 }
@@ -9046,7 +9047,8 @@ vexptefp = "exact"
 0x82391E48 = { name = "rex_sub_82391E48", size = 0x18 }
 0x82391E60 = { name = "rex_sub_82391E60", size = 0x14 }
 0x82391E78 = { name = "rex_sub_82391E78", size = 0x2C }
-0x82391EA8 = { name = "rex_sub_82391EA8", size = 0x34 }
+# The native bodykit hook reads the line index from its caller's r20.
+0x82391EA8 = { name = "rex_sub_82391EA8", size = 0x34, share_registers = true }
 0x82391EE0 = { name = "rex_sub_82391EE0", size = 0x64 }
 0x82391F48 = { name = "rex_sub_82391F48", size = 0x2C }
 0x82391F78 = { name = "rex_sub_82391F78", size = 0x40 }
@@ -10174,7 +10176,7 @@ vexptefp = "exact"
 0x823DAED8 = { name = "rex_sub_823DAED8", size = 0x8 }
 0x823DAEE0 = { name = "rex_sub_823DAEE0", size = 0x58 }
 0x823DAF40 = { name = "rex_sub_823DAF40", size = 0x120 }
-0x823DB060 = { name = "rex_sub_823DB060", size = 0x40 }
+0x823DB060 = { name = "rex_sub_823DB060", size = 0x40, share_registers = true }
 0x823DB0A0 = { name = "rex_sub_823DB0A0", size = 0xC }
 0x823DB0B0 = { name = "rex_sub_823DB0B0", size = 0xC }
 0x823DB0C0 = { name = "rex_sub_823DB0C0", size = 0x10 }
@@ -10318,7 +10320,7 @@ vexptefp = "exact"
 0x823E2838 = { name = "rex_sub_823E2838", size = 0x6C }
 0x823E28A8 = { name = "rex_sub_823E28A8", size = 0x14 }
 0x823E28C8 = { name = "rex_sub_823E28C8", size = 0x110 }
-0x823E29D8 = { name = "rex_sub_823E29D8", size = 0x2C }
+0x823E29D8 = { name = "rex_sub_823E29D8", size = 0x2C, share_registers = true }
 0x823E2A08 = { name = "rex_sub_823E2A08", size = 0x60 }
 0x823E2A70 = { name = "rex_sub_823E2A70", size = 0x58 }
 0x823E2AC8 = { name = "rex_sub_823E2AC8", size = 0x14 }
@@ -10371,7 +10373,8 @@ vexptefp = "exact"
 0x823E6170 = { name = "rex_sub_823E6170", size = 0x94 }
 0x823E6208 = { name = "rex_sub_823E6208", size = 0x78 }
 0x823E6288 = { name = "rex_sub_823E6288", size = 0x174 }
-0x823E63FC = { name = "rex_sub_823E63FC", size = 0x64 }
+# The cleanup helper reads r28 and r29 from its caller before restoring them.
+0x823E63FC = { name = "rex_sub_823E63FC", size = 0x64, share_registers = true }
 0x823E6460 = { name = "rex_sub_823E6460", size = 0x8 }
 0x823E6468 = { name = "rex_sub_823E6468", size = 0x11C }
 0x823E6588 = { name = "rex_sub_823E6588", size = 0x8 }
@@ -10379,10 +10382,10 @@ vexptefp = "exact"
 0x823E6640 = { name = "rex_sub_823E6640", size = 0x30 }
 0x823E6670 = { name = "rex_sub_823E6670", size = 0xC4 }
 0x823E6740 = { name = "rex_sub_823E6740", size = 0x158 }
-0x823E6898 = { name = "rex_sub_823E6898", size = 0x38 }
+0x823E6898 = { name = "rex_sub_823E6898", size = 0x38, share_registers = true }
 0x823E68D0 = { name = "rex_sub_823E68D0", size = 0x24C }
 0x823E6B28 = { name = "rex_sub_823E6B28", size = 0x154 }
-0x823E6C7C = { name = "rex_sub_823E6C7C", size = 0x38 }
+0x823E6C7C = { name = "rex_sub_823E6C7C", size = 0x38, share_registers = true }
 0x823E6CB8 = { name = "rex_sub_823E6CB8", size = 0x88 }
 0x823E6D40 = { name = "rex_sub_823E6D40", size = 0x1D4 }
 0x823E6F18 = { name = "rex_sub_823E6F18", size = 0x1BC }
@@ -10394,19 +10397,20 @@ vexptefp = "exact"
 0x823E8378 = { name = "rex_sub_823E8378", size = 0xC78 }
 0x823E8FF0 = { name = "rex_sub_823E8FF0", size = 0xB0 }
 0x823E90A8 = { name = "rex_sub_823E90A8", size = 0xE0 }
-0x823E9188 = { name = "rex_sub_823E9188", size = 0x38 }
+0x823E9188 = { name = "rex_sub_823E9188", size = 0x38, share_registers = true }
 0x823E91C8 = { name = "rex_sub_823E91C8", size = 0x148 }
-0x823E9310 = { name = "rex_sub_823E9310", size = 0x38 }
+0x823E9310 = { name = "rex_sub_823E9310", size = 0x38, share_registers = true }
 0x823E9348 = { name = "rex_sub_823E9348", size = 0x94 }
 0x823E93E0 = { name = "rex_sub_823E93E0", size = 0xC4 }
-0x823E94B0 = { name = "rex_sub_823E94B0", size = 0xF4 }
+0x823E94B0 = { name = "rex_sub_823E94B0", size = 0xC0 }
+0x823E9570 = { size = 0x34, share_registers = true }
 0x823E95A8 = { name = "rex_sub_823E95A8", size = 0x24 }
 0x823E95D0 = { name = "rex_sub_823E95D0", size = 0x638 }
 0x823E9C10 = { name = "rex_sub_823E9C10", size = 0x184 }
-0x823E9D94 = { name = "rex_sub_823E9D94", size = 0x38 }
+0x823E9D94 = { name = "rex_sub_823E9D94", size = 0x38, share_registers = true }
 0x823E9DD0 = { name = "rex_sub_823E9DD0", size = 0xD8 }
 0x823E9EB0 = { name = "rex_sub_823E9EB0", size = 0x138 }
-0x823E9FE8 = { name = "rex_sub_823E9FE8", size = 0x38 }
+0x823E9FE8 = { name = "rex_sub_823E9FE8", size = 0x38, share_registers = true }
 0x823EA020 = { name = "rex_sub_823EA020", size = 0x68 }
 0x823EA088 = { name = "rex_sub_823EA088", size = 0x4C }
 0x823EA0D8 = { name = "rex_sub_823EA0D8", size = 0x64 }
@@ -22827,7 +22831,7 @@ vexptefp = "exact"
 0x8274B030 = { name = "rex_sub_8274B030", size = 0xB0 }
 0x8274B0E0 = { name = "rex_sub_8274B0E0", size = 0xC }
 0x8274B0F8 = { name = "rex_sub_8274B0F8", size = 0x2C0 }
-0x8274B3B8 = { name = "rex_sub_8274B3B8", size = 0x40 }
+0x8274B3B8 = { name = "rex_sub_8274B3B8", size = 0x40, share_registers = true }
 0x8274B3F8 = { name = "rex_sub_8274B3F8", size = 0x48 }
 0x8274B440 = { name = "rex_sub_8274B440", size = 0x1AC }
 0x8274B5F0 = { name = "rex_sub_8274B5F0", size = 0xB8 }
