@@ -402,8 +402,8 @@ class FrameGeneration {
   void DrainPresentQueue();
   bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
                  const char* before, const char* after);
-#ifndef _WIN32
   void PacerTimedOut(const char* wait);
+#ifndef _WIN32
   plume::RenderCommandFence* pending_pacer_fence_ = nullptr;
 #endif
   void WaitUntil(int64_t target_us);
