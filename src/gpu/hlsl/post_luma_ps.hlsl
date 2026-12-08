@@ -21,6 +21,6 @@ ConstantBuffer<LumaPush> g_push : register(b0, space4);
 
 float4 main(float4 position : SV_Position) : SV_Target {
   // The pass covers the image from the target's origin: the same pixel.
-  const float3 rgb = g_textures[g_push.source].Load(int3(int2(position.xy), 0)).rgb;
+  const float3 rgb = g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(int2(position.xy), 0)).rgb;
   return float4(rgb, dot(rgb, float3(0.299f, 0.587f, 0.114f)));
 }

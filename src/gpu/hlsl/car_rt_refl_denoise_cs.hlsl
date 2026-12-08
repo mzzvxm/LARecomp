@@ -33,6 +33,8 @@
 // Shader Model 6.0. The layout (car_rt_refl.cpp): set 0 the bindless Texture2D<float4> set (space 0), set 1 the output (u0, space 1), the push
 // block (b0, space 2).
 
+#include "bindless_slots.hlsli"
+
 #include "car_rt_refl_common.hlsli"
 
 Texture2D<float4> g_textures[] : register(t0, space0);
@@ -90,7 +92,7 @@ Decoded Decode(float4 texel)
 // The pass's third mode: the finished image averaged with the last frame's result, texel for texel.
 void Temporal(int2 centre, int2 size)
 {
-    Texture2D<float4> input = g_textures[g_push.slots.y];
+    Texture2D<float4> input = g_textures[BindlessTexture2DIndex(g_push.slots.y)];
     const float4 own = input.Load(int3(centre, 0));
     const float strength = g_push.image.z;
     if (!(abs(own.a) >= kMinCode) || !(strength > 0.0))
@@ -98,14 +100,14 @@ void Temporal(int2 centre, int2 size)
         g_output[centre] = own;
         return;
     }
-    const float4 last = g_textures[uint(g_push.image.w + 0.5)].Load(int3(centre, 0));
+    const float4 last = g_textures[BindlessTexture2DIndex(uint(g_push.image.w + 0.5))].Load(int3(centre, 0));
     if (!(abs(last.a) >= kMinCode))
     {
         g_output[centre] = own;  // the history holds no car here
         return;
     }
     // the clear coat's mirror share (the aux image's w, EncodeAuxSharp) is not noise: left as it is
-    const float4 ownAux = g_textures[g_push.slots.z].Load(int3(centre, 0));
+    const float4 ownAux = g_textures[BindlessTexture2DIndex(g_push.slots.z)].Load(int3(centre, 0));
     const float sharp = ownAux.w > 0.5 ? saturate((1.0 - ownAux.w) / kAuxSharpScale) : 0.0;
     const bool oneRay = g_push.region.z != 0u;
     if (oneRay && !(ownAux.w > 0.5))
@@ -114,7 +116,7 @@ void Temporal(int2 centre, int2 size)
         return;
     }
     const float keep = strength * (1.0 - sharp);
-    Texture2D<float4> history = g_textures[g_push.slots.x];
+    Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
     const float centreDepth = HistoryDistance(history.Load(int3(centre, 0)).a);
     const float pixelMetres = PixelMeters(centreDepth, g_push.lens.x, float(size.y));
     // the range of the neighbourhood's decoded values, the texels that hold data
@@ -136,7 +138,7 @@ void Temporal(int2 centre, int2 size)
         }
         if (oneRay)
         {
-            const float4 tapAux = g_textures[g_push.slots.z].Load(int3(at, 0));
+            const float4 tapAux = g_textures[BindlessTexture2DIndex(g_push.slots.z)].Load(int3(at, 0));
             const float depth = HistoryDistance(history.Load(int3(at, 0)).a);
             if (tapAux.w <= 0.5 || tapAux.y != ownAux.y ||
                 !(MatchWeight(depth, centreDepth, Tolerance(centreDepth, pixelMetres, 1.414214, ownAux.z)) > 0.0))
@@ -195,7 +197,7 @@ void main(uint3 id : SV_DispatchThreadID)
         Temporal(centre, size);
         return;
     }
-    Texture2D<float4> input = g_textures[g_push.slots.y];
+    Texture2D<float4> input = g_textures[BindlessTexture2DIndex(g_push.slots.y)];
     const float4 own = input.Load(int3(centre, 0));
     // Most of the image is no vehicle (no data): one read and one write.
     if (!(abs(own.a) >= kMinCode))
@@ -203,8 +205,8 @@ void main(uint3 id : SV_DispatchThreadID)
         g_output[centre] = own;
         return;
     }
-    Texture2D<float4> history = g_textures[g_push.slots.x];
-    Texture2D<float4> aux = g_textures[g_push.slots.z];
+    Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
+    Texture2D<float4> aux = g_textures[BindlessTexture2DIndex(g_push.slots.z)];
     const float t = HistoryDistance(history.Load(int3(centre, 0)).a);  // RT-PARKED-PAINT: a parked car's texel holds the negated distance
     const float4 ownAux = aux.Load(int3(centre, 0));
     if (!(t > 0.0) || !(ownAux.w > 0.5))

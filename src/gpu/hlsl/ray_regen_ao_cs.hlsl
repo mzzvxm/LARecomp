@@ -42,10 +42,10 @@ float4 Motion(float2 uv, float depth, uint vehicle, bool on_vehicle) {
   if (on_vehicle) {
     const uint slot = g_push.gbuffer.w;
     if (vehicle == 0u || vehicle > 23u || (g_push.vehicle_ids & (1u << vehicle)) == 0u ||
-        g_textures[slot].Load(int3(3, vehicle, 0)).x <= 0.5f) return 0.0f;
-    m0 = g_textures[slot].Load(int3(0, vehicle, 0));
-    m1 = g_textures[slot].Load(int3(1, vehicle, 0));
-    m2 = g_textures[slot].Load(int3(2, vehicle, 0));
+        g_textures[BindlessTexture2DIndex(slot)].Load(int3(3, vehicle, 0)).x <= 0.5f) return 0.0f;
+    m0 = g_textures[BindlessTexture2DIndex(slot)].Load(int3(0, vehicle, 0));
+    m1 = g_textures[BindlessTexture2DIndex(slot)].Load(int3(1, vehicle, 0));
+    m2 = g_textures[BindlessTexture2DIndex(slot)].Load(int3(2, vehicle, 0));
   }
   const float2 xy = (uv * 2.0f - 1.0f) * float2(g_push.lens.x, -g_push.lens.y) * depth;
   const float4 p = float4(xy, depth, 1.0f);
@@ -61,10 +61,10 @@ void main(uint3 id : SV_DispatchThreadID) {
   if (any(id.xy >= g_push.sizes.xy)) return;
   const int2 p = int2(id.xy);
   const int3 tap = int3(p, 0);
-  const float4 signal = g_textures[g_push.inputs.x].Load(tap);
-  const float depth = g_textures[g_push.inputs.y].Load(tap).x;
-  const float4 guide = g_textures[g_push.inputs.z].Load(tap);
-  const float2 vehicle_share = g_textures[g_push.inputs.w].Load(tap).xy;
+  const float4 signal = g_textures[BindlessTexture2DIndex(g_push.inputs.x)].Load(tap);
+  const float depth = g_textures[BindlessTexture2DIndex(g_push.inputs.y)].Load(tap).x;
+  const float4 guide = g_textures[BindlessTexture2DIndex(g_push.inputs.z)].Load(tap);
+  const float2 vehicle_share = g_textures[BindlessTexture2DIndex(g_push.inputs.w)].Load(tap).xy;
   const bool judged = signal.g > 0.5f && depth > 0.0f && depth < kRgNoDepth && vehicle_share.y > 0.0f;
   g_signal[p] = judged ? saturate(signal.r) : 1.0f;
   g_depth[p] = RgDepthTexel(judged, depth, g_push.depth_sign);
@@ -75,14 +75,14 @@ void main(uint3 id : SV_DispatchThreadID) {
 
   const float2 uv = (float2(p) + 0.5f) / float2(g_push.sizes.xy);
   const int3 gb = int3(min(int2(uv * float2(g_push.sizes.zw)), int2(g_push.sizes.zw) - 1), 0);
-  const float2 normal = g_textures[g_push.gbuffer.x].Load(gb).xy;
-  const float3 material = g_textures[g_push.gbuffer.z].Load(gb).xyz;
+  const float2 normal = g_textures[BindlessTexture2DIndex(g_push.gbuffer.x)].Load(gb).xy;
+  const float3 material = g_textures[BindlessTexture2DIndex(g_push.gbuffer.z)].Load(gb).xyz;
   const uint cls = GbRt3Class(material.xy);
   const float smoothness = GbRt3Smoothness(material.xy);
   const bool pbr = (g_push.vehicle_ids & (1u << 31)) != 0u && cls != GB_CLASS_NONE;
   const float roughness = cls == GB_CLASS_NONE ? guide.w : (pbr ? PbrRoughnessFromSmoothness(smoothness) : 1.0f - smoothness);
   const float3 world_normal = GbRt1Valid(normal) ? GbRt1Decode(normal) : float3(0.0f, 1.0f, 0.0f);
-  const float3 stored_albedo = g_textures[g_push.gbuffer.y].Load(gb).xyz;
+  const float3 stored_albedo = g_textures[BindlessTexture2DIndex(g_push.gbuffer.y)].Load(gb).xyz;
   float3 specular = cls == GB_CLASS_METAL ? GbAlbedoDecode(stored_albedo) : float3(0.04f, 0.04f, 0.04f);
   if (pbr) {
     const float f0 = PbrF0OfClass(cls);

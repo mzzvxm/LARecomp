@@ -44,11 +44,11 @@ void main(uint3 id : SV_DispatchThreadID)
     // the render pixel under the output pixel's centre
     const float2 uv = (float2(p) + 0.5f) / float2(output);
     const int2 q = clamp(int2(uv * float2(render)), int2(0, 0), render - int2(1, 1));
-    const float4 diffuse = g_textures[g_push.slots.x].Load(int3(q, 0));
-    const float4 normal_roughness = g_textures[g_push.slots.y].Load(int3(q, 0));
-    const float4 specular = g_textures[g_push.slots.z].Load(int3(q, 0));
-    const float hit = g_textures[g_push.slots.w].Load(int3(q, 0)).x;
-    const float responsivity = g_textures[g_push.slots2.x].Load(int3(q, 0)).x;
+    const float4 diffuse = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(q, 0));
+    const float4 normal_roughness = g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(q, 0));
+    const float4 specular = g_textures[BindlessTexture2DIndex(g_push.slots.z)].Load(int3(q, 0));
+    const float hit = g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(q, 0)).x;
+    const float responsivity = g_textures[BindlessTexture2DIndex(g_push.slots2.x)].Load(int3(q, 0)).x;
     const float3 colour = RrViewColour(g_push.slots2.y, diffuse.xyz, normal_roughness, specular.xyz, hit, responsivity);
     g_output[p] = float4(colour, 1.0f);
 }

@@ -90,7 +90,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line
 // variants_shadow_filter_version).
-inline constexpr uint32_t kShadowFilterVariantVersion = 6;  // receivers outside the four cascades are lit
+inline constexpr uint32_t kShadowFilterVariantVersion = 7;  // receivers outside the four cascades are lit
 
 // The collector's pixel shaders, found by name (the entry points of the .updb path; the identities differ
 // per material and the pack records each one's own).

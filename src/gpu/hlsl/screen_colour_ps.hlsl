@@ -57,12 +57,12 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 last = int2(g_push.sizes.zw) - 1;
   if (ratio == 4) {
     const int2 pixel = int2(position.xy);
-    const float depth = g_textures[g_push.slots.w].Load(int3(pixel, 0)).r;
+    const float depth = g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(pixel, 0)).r;
     const int2 p = SsgiQuarterSource(pixel, AoGbSourceOf(depth), last);
 #if SCREEN_COLOUR_MS
-    const float3 colour = g_textures_ms[g_push.slots.x].Load(p, g_push.slots.y).rgb;
+    const float3 colour = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots.y).rgb;
 #else
-    const float3 colour = g_textures[g_push.slots.x].Load(int3(p, 0)).rgb;
+    const float3 colour = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).rgb;
 #endif
     return float4(HeldColour(colour), 1.0f);
   }
@@ -76,11 +76,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
 #if SCREEN_COLOUR_MS
       float3 sum = float3(0.0f, 0.0f, 0.0f);
       [loop] for (uint s = 0u; s < samples; ++s) {
-        sum += g_textures_ms[g_push.slots.x].Load(p, s).rgb;
+        sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, s).rgb;
       }
       total += sum / float(samples);
 #else
-      total += g_textures[g_push.slots.x].Load(int3(p, 0)).rgb;
+      total += g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).rgb;
 #endif
     }
   }
@@ -94,10 +94,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 pixel = int2(position.xy);
   const int2 last = int2(g_push.sizes.zw) - 1;
   const uint slot = g_push.slots.x;
-  float3 sum = g_textures[slot].Load(int3(min(pixel * 2 + int2(0, 0), last), 0)).rgb;
-  sum += g_textures[slot].Load(int3(min(pixel * 2 + int2(1, 0), last), 0)).rgb;
-  sum += g_textures[slot].Load(int3(min(pixel * 2 + int2(0, 1), last), 0)).rgb;
-  sum += g_textures[slot].Load(int3(min(pixel * 2 + int2(1, 1), last), 0)).rgb;
+  float3 sum = g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(0, 0), last), 0)).rgb;
+  sum += g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(1, 0), last), 0)).rgb;
+  sum += g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(0, 1), last), 0)).rgb;
+  sum += g_textures[BindlessTexture2DIndex(slot)].Load(int3(min(pixel * 2 + int2(1, 1), last), 0)).rgb;
   return float4(sum * 0.25f, 1.0f);
 }
 

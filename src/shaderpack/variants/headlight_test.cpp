@@ -306,7 +306,7 @@ void CheckHelper() {
             Contains(helper, "corner + float2(0.0, 2.0 * t.y)") && Contains(helper, "corner + 2.0 * t"),
         "four gathers, at the corners of the four quads of the footprint (and the wide footprint's one, in its loop)");
   Check(Contains(helper, "float2 first = floor(c - 0.5) - 1.0;") && Contains(helper, "float2 corner = (first + 1.0) * t;"), "the footprint starts one texel before the bilinear footprint, the quads' corner is a texel in");
-  Check(Contains(helper, "Texture2D<float4> map = g_Texture2DDescriptorHeap[TFETCH_INDEX(atlas.x)];") && Contains(helper, "SamplerState mapSampler = g_SamplerDescriptorHeap[atlas.y];"),
+  Check(Contains(helper, "Texture2D<float4> map = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(atlas.x))];") && Contains(helper, "SamplerState mapSampler = g_SamplerDescriptorHeap[BindlessSamplerIndex(atlas.y)];"),
         "the atlas is read through the guest's heaps, as tfetch2DLod does");
   Check(!Contains(helper, "HeadlightShadowTexel") && !Contains(helper, "corners == 0.0") && !Contains(helper, "kHlShadowKernel"), "the 3 x 3 box and its four tap shortcut are gone");
   // The plane: the Jacobians of u, v and z in the world point, the receiver's slope over one texel from the normal, its limit and the degenerate case.
@@ -384,6 +384,10 @@ void CheckHelper() {
   const sp::VariantTransformResult result = sp::TransformHeadlightHlsl(kShader, Fixture(kDefault));
   Check(result.ok, "the fixture transforms for the layout check");
   const std::string& out = result.hlsl;
+  Check(Count(out, "uint BindlessTexture2DIndex(") == 1 &&
+            Count(out, "uint BindlessSamplerIndex(") == 1 &&
+            out.find("uint BindlessTexture2DIndex(") < out.find("float4 HeadlightLight("),
+        "the transform embeds the shared index helpers before the headlight helper");
   const struct {
     const char* spirv;
     const char* dxil;

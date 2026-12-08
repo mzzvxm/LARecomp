@@ -567,7 +567,11 @@ void CheckSources(const std::string& dir) {
   }
   Check(formats, "the five UAVs' Vulkan formats are the ones SpecOf names (RGBA16F, R32F, RGBA16F x 3)");
   Check(spaces, "the five UAVs are u0 to u4 in space 5 (the output set after the texture sets and the sampler set)");
-  Check(Has(cs, "#define SSR_REGEN_EXTRA 1\n#include \"ssr_pass.hlsli\"\n#include \"ray_regen_common.hlsli\"") && Has(cs, "[numthreads(8, 8, 1)]") && gd::Groups(960) == 120 && gd::Groups(961) == 121,
+  const size_t extra_words = cs.find("#define SSR_REGEN_EXTRA 1\n");
+  const size_t ssr_pass = cs.find("#include \"ssr_pass.hlsli\"");
+  const size_t regen_common = cs.find("#include \"ray_regen_common.hlsli\"");
+  Check(regen_common != std::string::npos && extra_words < ssr_pass && ssr_pass < regen_common &&
+            Has(cs, "[numthreads(8, 8, 1)]") && gd::Groups(960) == 120 && gd::Groups(961) == 121,
         "the shader takes the extra words, runs 8 x 8 threads, and the host's groups round up");
   Check(Has(cs, "RgSignalTexel(trace.xyz, SsrHitDistance(trace.w), true)") && Has(cs, "RgDepthTexel(true, z_block, depth_sign)") && Has(cs, "RgNormalsTexel(n_world, roughness, 0u)") &&
             Has(cs, "SsrFresnel(surface.cls, surface.metal, albedo, have_albedo, smoothness, nov, pbr)") && Has(cs, "RgMotionTexel(cur, previous.u, previous.v, previous.z, t_texel, previous.z > 1.0e-3f, depth_sign)"),

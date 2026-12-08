@@ -1008,21 +1008,21 @@ void RulesChecks(const std::string& gpu) {
       Check(Has(cs, "g_responsivity[p] = sky ? 0.0f") && Has(cs, "g_hit[p] = RrHitDistance(sky, source)") && Has(cs, "const bool sky = !(stored > 0.0f);") && Has(cs, "g_normal[p] = float4(px.normal, px.roughness)") &&
                 Has(cs, "g_diffuse[p] = float4(px.diffuse, 1.0f)") && Has(cs, "g_specular[p] = float4(px.specular, 1.0f)"),
             "the pass writes every guide in every pixel: the sky is stored depth 0, the normal's alpha is the roughness, the albedos' alpha is 1");
-      Check(Has(cs, "if (g_push.slots2.z != kNone)") && Has(cs, "source = g_textures[g_push.slots2.z].Load(int3(p, 0)).x;") && Has(cs, "if (g_push.slots2.w != kNone)") && Has(cs, "source = NgMax(source, g_textures[g_push.slots2.w].Load(int3(p, 0)).x);") &&
+      Check(Has(cs, "if (g_push.slots2.z != kNone)") && Has(cs, "source = g_textures[BindlessTexture2DIndex(g_push.slots2.z)].Load(int3(p, 0)).x;") && Has(cs, "if (g_push.slots2.w != kNone)") && Has(cs, "source = NgMax(source, g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(p, 0)).x);") &&
                 Has(source, "push.slots2[2] = hit_used[0] ? hit_used[0]->slot : rr_guides::kNoSlot;") && Has(source, "push.slots2[3] = hit_used[1] ? hit_used[1]->slot : rr_guides::kNoSlot;") &&
                 Has(source, "plume::RenderTextureBarrier reads[9];") && Has(source, "hit->format == plume::RenderFormat::R16_FLOAT") && Has(source, "hit->width == width && hit->height == height") &&
                 Has(header, "const HostImage* hit[2] = {nullptr, nullptr};") && !Has(header, "hit_slot") && !Has(source, "hit_slot"),
             "RR-4: the pass reads up to two hit distance writers' images (R16_FLOAT at the render size, each in the read state, the larger distance wins), and the old single slot is gone");
-      Check(Has(cs, "if (g_push.info.w != kNone && !(source > 0.0f))") && Has(cs, "g_textures[g_push.info.w].GetDimensions(hitWidth, hitHeight);") && Has(cs, "RrBounceTexel(uint(p.x), uint(size.x), hitWidth)") &&
-                Has(cs, "RrBounceTexel(uint(p.y), uint(size.y), hitHeight)") && Has(cs, "source = RrWithBounce(source, g_textures[g_push.info.w].Load(int3(q, 0)).x);") &&
+      Check(Has(cs, "if (g_push.info.w != kNone && !(source > 0.0f))") && Has(cs, "g_textures[BindlessTexture2DIndex(g_push.info.w)].GetDimensions(hitWidth, hitHeight);") && Has(cs, "RrBounceTexel(uint(p.x), uint(size.x), hitWidth)") &&
+                Has(cs, "RrBounceTexel(uint(p.y), uint(size.y), hitHeight)") && Has(cs, "source = RrWithBounce(source, g_textures[BindlessTexture2DIndex(g_push.info.w)].Load(int3(q, 0)).x);") &&
                 Has(source, "push.info[3] = bounce_used ? bounce_used->slot : rr_guides::kNoSlot;") && Has(source, "in.bounce_hit->format == plume::RenderFormat::R16G16_FLOAT") && Has(source, "in.bounce_hit->width != 0 && in.bounce_hit->height != 0") &&
                 Has(source, "reads[reads_count++] = plume::RenderTextureBarrier(bounce_used->texture.get(), Layout::SHADER_READ);") && Has(source, "bounce_hits_used_ += bounce_used ? 1u : 0u;") &&
                 Has(header, "const HostImage* bounce_hit = nullptr;"),
             "CITY-RT G6: the bounce light's hit image (RG16F, any size above 0) is the LAST choice of the hit distance, read at the texel under the pixel, only where no reflection wrote one; the slot goes in info.w (none: kNone), it is put in the read state and counted");
-      Check(Has(cs, "g_hit[p] = RrHitDistance(sky, source)") && At(cs, "source = RrWithBounce(") > At(cs, "source = NgMax(source, g_textures[g_push.slots2.w]") && At(cs, "source = RrWithBounce(") < At(cs, "g_hit[p] = RrHitDistance(sky, source)"),
+      Check(Has(cs, "g_hit[p] = RrHitDistance(sky, source)") && At(cs, "source = RrWithBounce(") > At(cs, "source = NgMax(source, g_textures[BindlessTexture2DIndex(g_push.slots2.w)]") && At(cs, "source = RrWithBounce(") < At(cs, "g_hit[p] = RrHitDistance(sky, source)"),
             "CITY-RT G6: the bounce light's distance comes after both reflection writers' and before the guide's value is made of the source");
       Check(Has(source, "push.info[3] = ") && !Has(source, "push.info[3] = 0;"), "CITY-RT G6: info.w is no longer unused (the old 0 would read as slot 0)");
-      Check(Has(cs, "g_textures_ms[slot].Load(p, g_push.info.z)") && Has(cs, "#if RR_MS"), "the multisampled variant reads the host sample that is the guest's sample 0 (info.z)");
+      Check(Has(cs, "g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z)") && Has(cs, "#if RR_MS"), "the multisampled variant reads the host sample that is the guest's sample 0 (info.z)");
       Check(Has(source, "push.info[2] = frame.sample0;") && Has(source, "frame.host_samples > 1"), "the host picks the variant by the planes' sample count and passes the guest's sample 0");
       // the pass is Want-driven and gated
       Check(Has(source, "gbuffer_->Want(gbuffer::Consumer::kRayReconstruction, wanted_ ? rr_guides::kWantedPlanes : 0u);") && rg::kWantedPlanes == 7, "BeginFrame asks the G-buffer for all three planes while wanted, none otherwise");
