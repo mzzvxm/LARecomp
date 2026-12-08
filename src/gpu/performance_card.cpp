@@ -143,7 +143,7 @@ Slow Intervals::Tail(int64_t now) const {
 
 void Intervals::Graph(int64_t now, std::vector<float>& values) const {
   values.clear();
-  if (previous_ <= now - kRateWindow) {
+  if (previous_ <= now - kSecond) {
     return;
   }
   const size_t first = samples_.size() > kGraphSize ? samples_.size() - kGraphSize : 0;
@@ -169,14 +169,16 @@ void DlssRate::Push(DlssCount batch) {
 }
 
 Rate DlssRate::Read(int64_t now) const {
-  if (batches_.empty() || now - batches_.back().to >= kRateWindow) {
-    return {};
-  }
   Rate rate;
-  rate.from = batches_.front().from;
   for (const DlssCount& batch : batches_) {
+    if (batch.from < now - kRateWindow) {
+      continue;
+    }
     if (batch.to > now) {
       break;
+    }
+    if (rate.to == 0) {
+      rate.from = batch.from;
     }
     rate.count += batch.count;
     rate.to = batch.to;

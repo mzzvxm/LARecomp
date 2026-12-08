@@ -108,19 +108,25 @@ struct MclaDebugOverlayDialog::Stats {
   performance::Intervals rendered;
   performance::Intervals fsr;
   performance::DlssRate dlss;
-  performance::VideoMemory vram;
+  performance::VideoMemory latest_vram;
   std::deque<performance::GpuFrame> gpu_frames;
   std::vector<float> graph;
+  float graph_peak = 0;
+  const char* graph_title = "PRESENT INTERVAL";
 
+  performance::Mode figures_mode = performance::Mode::kNative;
   performance::Rate rendered_rate;
   performance::Rate shown_rate;
   performance::Slow slow;
+  performance::VideoMemory vram;
+  size_t gpu_count = 0;
+  size_t sampled_graph_count = 0;
+  float sampled_graph_peak = 0;
   double gpu_ms = 0;
   double overlay_gpu_ms = 0;
   double pace_latency = 0;
   double pace_step = 0;
   bool pacing = false;
-  const char* graph_title = "PRESENT INTERVAL";
   const char* graph_source = "present";
   ProcessSample process;
   double threads = -1;
@@ -131,20 +137,11 @@ struct MclaDebugOverlayDialog::Stats {
   int64_t process_at = 0;
   int64_t logged = 0;
 
-  void Refresh(int64_t now, bool log);
+  void Refresh(bool log);
   void Log(int64_t now);
 };
 
-void MclaDebugOverlayDialog::Stats::Refresh(int64_t now, bool log) {
-  if (refreshed && now - refreshed < kRefresh) {
-    return;
-  }
-  refreshed = now;
-#if defined(LARECOMP_HAS_GPU)
-  sampled_qpc = log ? gpu::QpcNow() : 0;
-#else
-  (void)log;
-#endif
+void MclaDebugOverlayDialog::Stats::Refresh(bool log) {
   if (!performance::Drain(session, events)) {
     rendered.Reset();
     fsr.Reset();
@@ -171,38 +168,57 @@ void MclaDebugOverlayDialog::Stats::Refresh(int64_t now, bool log) {
     } else if (const auto* gpu = std::get_if<performance::GpuFrame>(&event)) {
       gpu_frames.push_back(*gpu);
     } else if (const auto* memory = std::get_if<performance::VideoMemory>(&event)) {
-      vram = *memory;
+      latest_vram = *memory;
     }
   }
+
+  const int64_t now = performance::NowNs();
+  if (mode == performance::Mode::kFsr) {
+    fsr.Graph(now, graph);
+    graph_title = "PACER PRESENT INTERVAL";
+  } else {
+    rendered.Graph(now, graph);
+    graph_title = mode == performance::Mode::kDlss ? "RENDERED INTERVAL (DLSS)" : "PRESENT INTERVAL";
+  }
+  graph_peak = graph.empty() ? 0 : *std::max_element(graph.begin(), graph.end());
+
+  if (refreshed && now - refreshed < kRefresh) {
+    return;
+  }
+  refreshed = now;
+#if defined(LARECOMP_HAS_GPU)
+  sampled_qpc = log ? gpu::QpcNow() : 0;
+#else
+  (void)log;
+#endif
+  figures_mode = mode;
+  vram = latest_vram;
+  sampled_graph_count = graph.size();
+  sampled_graph_peak = graph_peak;
   rendered_rate = rendered.Mean(now);
   slow = rendered.Tail(now);
   shown_rate = {};
   if (mode == performance::Mode::kFsr) {
     shown_rate = fsr.Mean(now);
-    fsr.Graph(now, graph);
-    graph_title = "PACER PRESENT INTERVAL";
     graph_source = "pacer";
   } else if (mode == performance::Mode::kDlss) {
     shown_rate = dlss.Read(now);
-    rendered.Graph(now, graph);
-    graph_title = "RENDERED INTERVAL (DLSS)";
     graph_source = "rendered";
   } else {
-    rendered.Graph(now, graph);
-    graph_title = "PRESENT INTERVAL";
     graph_source = "present";
   }
   while (!gpu_frames.empty() && gpu_frames.front().at <= now - performance::kRateWindow) {
     gpu_frames.pop_front();
   }
+  gpu_count = gpu_frames.size();
   gpu_ms = overlay_gpu_ms = 0;
-  if (!gpu_frames.empty()) {
+  if (gpu_count) {
     for (const auto& frame : gpu_frames) {
       gpu_ms += double(frame.frame_ns);
       overlay_gpu_ms += double(frame.overlay_ns);
     }
-    gpu_ms /= double(gpu_frames.size()) * 1e6;
-    overlay_gpu_ms /= double(gpu_frames.size()) * 1e6;
+    gpu_ms /= double(gpu_count) * 1e6;
+    overlay_gpu_ms /= double(gpu_count) * 1e6;
   }
   pacing = mc::pacing::ReadPerformancePlan(pace_latency, pace_step);
 
@@ -222,10 +238,9 @@ void MclaDebugOverlayDialog::Stats::Log(int64_t now) {
     return;
   }
   logged = now;
-  const char* source = mode == performance::Mode::kFsr ? "fsr" :
-                       mode == performance::Mode::kDlss ? "dlss" : "native";
+  const char* source = figures_mode == performance::Mode::kFsr ? "fsr" :
+                       figures_mode == performance::Mode::kDlss ? "dlss" : "native";
   const double gpu_share = rendered_rate.mean_ms > 0 ? 100 * gpu_ms / rendered_rate.mean_ms : 0;
-  const double graph_peak = graph.empty() ? 0 : *std::max_element(graph.begin(), graph.end());
   REXLOG_INFO("[performance] sample_ns={} qpc={} mode={} rendered_n={} rendered_from_ns={} "
               "rendered_to_ns={} rendered_fps={:.3f} frame_ms={:.4f} tail_n={} "
               "low_fps={:.3f} p99_ms={:.4f} shown_n={} shown_from_ns={} shown_to_ns={} "
@@ -236,7 +251,7 @@ void MclaDebugOverlayDialog::Stats::Log(int64_t now) {
               refreshed, sampled_qpc, source, rendered_rate.count, rendered_rate.from,
               rendered_rate.to, rendered_rate.fps, rendered_rate.mean_ms, slow.count,
               slow.low_fps, slow.p99_ms, shown_rate.count, shown_rate.from, shown_rate.to,
-              shown_rate.fps, graph_source, graph.size(), graph_peak, gpu_frames.size(),
+              shown_rate.fps, graph_source, sampled_graph_count, sampled_graph_peak, gpu_count,
               gpu_ms, gpu_share, overlay_gpu_ms, draws ? double(draw_ns) / draws / 1e6 : 0,
               draws, threads, process.logical, process.resident, vram.used, vram.budget,
               pacing ? pace_latency : 0, pacing ? pace_step : 0);
@@ -272,7 +287,7 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
   performance::NoteCardDraw();
   const bool log = larecomp::settings::mcla_performance_card_log.Get();
   Stats& stats = *stats_;
-  stats.Refresh(began, log);
+  stats.Refresh(log);
   ImGui::SetNextWindowPos(ImVec2(24.0f, 24.0f), ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowContentSize(ImVec2(kContentWidth, 0.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 4.0f));
@@ -288,11 +303,11 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
                  prompts, 28.0f)) {
     char line[96];
     const auto& rendered = stats.rendered_rate;
-    if (stats.mode == performance::Mode::kNative) {
+    if (stats.figures_mode == performance::Mode::kNative) {
       if (rendered.count) {
         std::snprintf(line, sizeof(line), "%.1f FPS / %.2f MS", rendered.fps, rendered.mean_ms);
       }
-      StatRow("RENDERED (1 S)", rendered.count ? line : "--");
+      StatRow("RENDERED (0.5 S)", rendered.count ? line : "--");
     } else {
       char rendered_text[24] = "--";
       char shown_text[24] = "--";
@@ -303,11 +318,11 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
         std::snprintf(shown_text, sizeof(shown_text), "%.1f", stats.shown_rate.fps);
       }
       std::snprintf(line, sizeof(line), "%s / %s FPS", rendered_text, shown_text);
-      StatRow("RENDERED / SHOWN (1 S)", line);
+      StatRow("RENDERED / SHOWN (0.5 S)", line);
       if (rendered.count) {
         std::snprintf(line, sizeof(line), "%.2f MS", rendered.mean_ms);
       }
-      StatRow("RENDERED FRAME (1 S)", rendered.count ? line : "--");
+      StatRow("RENDERED FRAME (0.5 S)", rendered.count ? line : "--");
     }
     if (stats.slow.count) {
       std::snprintf(line, sizeof(line), "%.1f FPS / %.2f MS", stats.slow.low_fps, stats.slow.p99_ms);
@@ -315,8 +330,7 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
     StatRow("1% LOW / P99 (5 S)", stats.slow.count ? line : "--");
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
-    const float peak = stats.graph.empty() ? 0 : *std::max_element(stats.graph.begin(), stats.graph.end());
-    const float scale = std::max(10.0f, std::ceil(peak / 5.0f) * 5.0f);
+    const float scale = std::max(10.0f, std::ceil(stats.graph_peak / 5.0f) * 5.0f);
     std::snprintf(line, sizeof(line), "0-%.0f MS", scale);
     StatRow(stats.graph_title, line);
     if (stats.graph.size() >= 2) {
@@ -335,7 +349,7 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
     } else {
       std::snprintf(line, sizeof(line), "--");
     }
-    StatRow("GPU FRAME SPAN", line);
+    StatRow("GPU FRAME SPAN (0.5 S)", line);
     if (stats.threads >= 0 && stats.process.logical) {
       std::snprintf(line, sizeof(line), "%.1f / %u", stats.threads, stats.process.logical);
     }
