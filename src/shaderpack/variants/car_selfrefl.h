@@ -99,7 +99,6 @@
 //                 clear coat (bit 1), and parked paint (bit 2)
 // Mode 0 returns the original paint colour, including on frames with no usable history.
 //
-//
 // Edits (anchors that must each be found the number of times said, or the variant is not built):
 //   `r10.xyz = tfetch2DGrad(dpFrontSampler_...).xyz;`  (once)     the sharp read, followed by the trace and the apply
 //   `r13.xyz = tfetch2D(dpSpecFrontSampler_...).xyz;`  (once)     the blurred read, followed by the apply at half weight
@@ -108,8 +107,6 @@
 //   (SPIR-V and DXIL, once each) get the constants after them;  `void main(` (once) gets the helper before it
 //
 // Draws using alpha test or alpha to coverage keep the game's shader.
-//
-//
 //
 // ===========================================================================
 
