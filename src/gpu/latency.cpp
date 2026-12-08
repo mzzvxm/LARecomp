@@ -486,6 +486,9 @@ bool Shutdown(ShutdownMode mode) {
   const bool applied = m.mode_applied.exchange(false, std::memory_order_relaxed);
   m.rearm_request.store(false, std::memory_order_relaxed);
   if (mode == ShutdownMode::kRetainedWindow) {
+    // Skip SetMode(false, false). It calls the driver while a worker may
+    // still be there or the device may be lost. Vulkan's latency mode belongs
+    // to the swap chain and ends when the chain is destroyed.
     const bool reducer_detached = !reducer || reducer->DetachSwapChainForExit();
     const bool base_detached = !base || base->DetachSwapChainForExit();
     // These are process-lifetime owners. For example, a Vulkan sleep may
