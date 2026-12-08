@@ -92,7 +92,6 @@
 // pass and of the collecting on the render thread (CPU). And, from the first frame that has a car in it and then every 1800 frames, a line that counts the
 // vehicle draws grouped by vertex shader identity. VehicleCensus in local_shadow_rules.h reports successful and skipped draws.
 //
-//
 // THE GLUE. After the maps of a frame are recorded (and whenever they are given up) HandOver() tells headlight_rig::SetLocalShadows the views and the
 // atlas's bindless slot with the fixed point/clamp sampler (kSamplerPointClamp): the lit shaders of the headlight variant compare the texels themselves, as the
 // share of a kernel of 1 to 3 texels that is lit, read by four gathers of the 4 x 4 footprint and compared at the receiver's own plane, with a penumbra that is sharp at a

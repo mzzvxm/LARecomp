@@ -27,14 +27,6 @@
 //
 // The update traces against the current scene and then blends the results into the probe field.
 //
-//
-//
-//
-//
-//
-//
-//
-//
 // ===========================================================================
 
 #include <array>

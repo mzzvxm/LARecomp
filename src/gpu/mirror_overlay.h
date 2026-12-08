@@ -14,7 +14,7 @@
 //            repeated with the equal case allowed (GREATER_EQUAL in the game's reverse-Z scene), the depth written never, the overlay pulled a few millimetres towards the eye along the view ray so that it lands on
 //            the glass the game drew; blend SRC_ALPHA / INV_SRC_ALPHA on the colour channels (the alpha is the edge fade: the game's own glass shows where the lookup runs out of picture).
 //   POSE     The lookup needs the camera the picture was drawn from (a held picture's camera has moved on) and the field it was built with. NoteViewDrawn, from the end marker of a phase that drew a fresh picture,
-//            keeps the frame's camera (CarFrame's Frame::view) and the field of the phase's own camera (the begin marker's tag, MirrorView::PictureField: MV-J2; unknown = nothing is drawn).
+//            keeps the frame's camera (CarFrame's Frame::view) and the field of the phase's own camera (the begin marker's tag, MirrorView::PictureField; unknown = nothing is drawn).
 //   PIPELINES one per vertex format (position kind, topology, stride: car_shadow_map_rules.h VariantKey), main colour sample count (1, 2, 4, 8) and depth test (mirror_overlay_rules.h Variant), listed with the
 //            host precache at the start where the setting is on (the known strides, 1, 2 and 4 samples, the game's reverse-Z test) and made in the background otherwise or for a variant nobody listed (AddLive): a frame
 //            whose draws need a pipeline that is not made yet draws no overlay, it never waits for a compile.
@@ -70,7 +70,7 @@ class MirrorOverlay {
   void BeginFrame();
   bool wanted() const { return on_; }
 
-  // The end marker of a phase that drew a FRESH picture (MirrorView::EndPhase true): the camera the picture was drawn from, with the field of THAT phase's camera (the begin marker's tag, MV-J2:
+  // The end marker of a phase that drew a FRESH picture (MirrorView::EndPhase true): the camera the picture was drawn from, with the field of THAT phase's camera (the begin marker's tag,
   // MirrorView::PictureField; `field_known` false = no camera had been built when the phase began: the overlay then draws nothing). `frame` is CarFrame's frame of this guest frame.
   void NoteViewDrawn(const car_frame::Frame& frame, uint64_t guest_frame, bool field_known, float field_h, float field_v, uint32_t cabin_offset);
   void OnPresent();

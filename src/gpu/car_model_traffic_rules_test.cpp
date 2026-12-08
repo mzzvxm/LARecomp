@@ -1,4 +1,4 @@
-// Check of the traffic and the parked cars as walk sources (car_model_traffic_rules.h, car_model_parts_rt_rules.h; RT-MODEL-PARTS): the items of the renderer's ambient client (its
+// Check of the traffic and the parked cars as walk sources (car_model_traffic_rules.h, car_model_parts_rt_rules.h): the items of the renderer's ambient client (its
 // vtable, the list's TWO levels (the client's model nodes, each with its items), the links, a cycle, the caps, a flat list, a foreign node), an item's car and model and the gates the draw's own tests make, the walk of the model's drawable at a lod (the order of the fallbacks),
 // the raw palette colour, the pose block's root and bones by the render buffer, the hypotheses for a bone's placement (the transposed rows, the root, the bone alone, the car's own
 // matrix) and the calibration against the draws, the traffic's count, and the racers' and the traffic's cars chosen apart and merged. The memory is made up. A program of its own: it

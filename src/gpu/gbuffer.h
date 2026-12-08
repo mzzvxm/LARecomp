@@ -26,7 +26,6 @@
 // identity in the log either way).
 //
 //
-//
 // THE FRAME (gbuffer_rules.h Window):
 //   - the guest's clear of the main colour is mirrored: the planes are cleared to 0 ("no data") with the same rectangle, at the target's scale. A day frame has two (the
 //     guest clears again after the sun shadow collector, which draws into the same target), both mirrored; the collector's shaders have no variant, so with the

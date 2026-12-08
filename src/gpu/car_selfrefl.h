@@ -102,7 +102,6 @@
 //
 // The occlusion-only and full effects have similar measured costs, so the setting has one enabled level.
 //
-//
 // the history pass is one full-screen pass reading the 2x multisampled colour, depth and stencil planes, the ray is 12 steps of
 // one RGBA16F load for each step on each car pixel. The image uses 8 bytes per
 // pixel (66 MB at 3x, 16 MB at 1080p). All of it only while the setting is on.
@@ -117,11 +116,6 @@
 //   The projection uses the game's c8-c11 rows. The rules test exercises a projection of the same shape.
 //
 // 4. The paint draws have neither alpha test nor alpha to coverage.
-//
-//
-//
-//
-//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipelines are made ahead on the host
 // builder thread (host_precache.h).
@@ -240,7 +234,7 @@ class CarSelfRefl {
   // The push block of the pass (hlsl/car_history_ps.hlsl CarHistoryPush), 64 bytes: the host pass layout's push range.
   struct Push {
     uint32_t slots[4];   // depth plane, colour plane, stencil plane (0xFFFFFFFF: none), host samples
-    uint32_t slots2[4];  // the host sample that is the guest's sample 0; 1: the mark draw of a parked car (RT-PARKED-PAINT); its near and far view distance as float bits
+    uint32_t slots2[4];  // the host sample that is the guest's sample 0; 1: the mark draw of a parked car; its near and far view distance as float bits
     float sizes[4];      // the picture in host pixels
     float lin[4];        // the projection's rows P22, P23, P32, P33 (ao_common.hlsli AoLinearDepth)
   };
@@ -258,7 +252,7 @@ class CarSelfRefl {
   void FillCityScreen(CityRefl::ScreenIn* out) const;
   EdramTargets::Target* ColourTarget(const EdramKey& key, plume::RenderCommandList* list);
   bool RecordHistory(const ResolveCache::Summary& summary, plume::RenderCommandList* list);
-  // RT-PARKED-PAINT: after the history pass, one draw of the same pass per mark (the parked cars the opponents' pass will trace), scissored to the car's rectangle, writing the texels the stencil gives no ID
+  // after the history pass, one draw of the same pass per mark (the parked cars the opponents' pass will trace), scissored to the car's rectangle, writing the texels the stencil gives no ID
   // that lie at the car's distance with the negated distance (hlsl/car_history_ps.hlsl, the mark mode; car_rt_parked_paint_rules.h).
   void RecordMarks(plume::RenderCommandList* list, plume::RenderPipeline* pipeline, const Push& base, const std::vector<car_rt_parked_paint::Mark>& marks);
   void MakeTileLayout();
@@ -360,7 +354,7 @@ class CarSelfRefl {
   uint64_t paint_draws_ = 0;
   uint64_t paint_with_history_ = 0;
   uint64_t paint_no_id_ = 0;
-  uint64_t paint_parked_ = 0;     // RT-PARKED-PAINT: traffic paint draws with no vehicle stencil ID given the constants of a still car ...
+  uint64_t paint_parked_ = 0;     // traffic paint draws with no vehicle stencil ID given the constants of a still car ...
   uint64_t paint_parked_rt_ = 0;  // ... of them with the ray traced image
   uint64_t mark_frames_ = 0;      // frames the history pass made marks, the marks and the texels of their rectangles
   uint64_t marks_made_ = 0;

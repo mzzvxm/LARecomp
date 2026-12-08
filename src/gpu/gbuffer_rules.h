@@ -327,7 +327,6 @@ constexpr bool SidecarAffordable(uint32_t planes, uint32_t width, uint32_t heigh
 // with an RGB mask are left to the game's own shader (Why::kMaskedNarrowMask) and keep the planes' old data under them; (2) the draws that must not write the sidecar (blended glass, a
 // shader with no variant) cannot bind it at all. With #15 each plane has its own mask (BlendFor(mode, plane): RT1 R and G, RT2 and RT3 RGBA), the narrow mask rule goes away
 // and the clears and masks work as on Vulkan: the kMaskedNarrowMask count falls to 0 and `attach=auto` carries the non writers.
-//
 inline constexpr bool kD3d12PerTargetBlend = true;   // the pin has Plume #15 (5d60b70, merged as 2998422): per-target blend + mask on D3D12
 struct Caps {
   bool per_target_blend = false;

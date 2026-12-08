@@ -1,4 +1,4 @@
-// Check of the wheels of a walked car (car_model_wheel_rules.h, car_model_parts_rt_rules.h; RT-MODEL-PARTS): the wheel manager's tyre and rim by the game's accessors (the id's range,
+// Check of the wheels of a walked car (car_model_wheel_rules.h, car_model_parts_rt_rules.h): the wheel manager's tyre and rim by the game's accessors (the id's range,
 // the use count, the error word, the placed bits, the pack), the wheel draw's own flags (the tyre's, the rim's, the hidden object, the wheels the vehicle draws), the geometries the
 // walk adds to a vehicle's walk (parts kTyrePart and kRimPart, in use by the flags, bones as the drawable says, counted in the tallies), the four hypotheses for where a wheel stands,
 // the calibration that picks one against the draws of the cars the camera sees (per kind), one placement per wheel the vehicle draws, and the kinds of what a car brings. The memory is

@@ -111,7 +111,6 @@ inline float ConeHistoryWeight(uint32_t frames) { return std::min(kConeHistoryWe
 // give the images back at once, as before. Each effect holds one HistoryLifetime and asks it once a frame, in the place that makes the images.
 inline constexpr uint32_t kHistoryKeepFrames = 1200;   // 20 s at 60 fps, 5 s at 240 fps: the pause menu's toggles and the map are seconds apart, a long drive with an upscaler on is minutes
 // Image retention avoids repeated history allocations when temporal upscaling stops briefly.
-//
 enum class HistoryImages : uint8_t {
   kMake,     // the resolve runs this frame: make the images (or keep them if they are the size the plan wants)
   kKeep,     // it does not, only because a temporal upscaler runs: leave the images as they are

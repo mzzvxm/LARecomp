@@ -142,8 +142,6 @@
 // by TemporalSystem::HoldsAaOff for either.
 // On Vulkan, Plume enables the latency reducers' extensions and their feature structs. The interposer also adds its own.
 //
-//
-//
 // (validation, sl.log), the swap chain made through the interposer with the latency mode in its
 // pNext and the HDR10 colour space (R10G10B10A2), the presents with VkPresentIdKHR and
 // VkLatencySubmissionPresentIdNV through the interposer's vkQueuePresentKHR, and the lock the
