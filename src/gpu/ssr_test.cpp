@@ -635,7 +635,7 @@ void TestGate() {
         "the class and flag numbers are the interface's");
   // the RT3 texel's decode into the gate (r smoothness, g class | flags << 5)
   const uint32_t word = (200u) | (uint32_t(gb::SurfaceClass::kRoad) << 8) | (uint32_t(gb::kMaterialFlagSsr) << 13);
-  const hs::float4 packed = hs::GbMaterialRt3(word);
+  const hs::float4 packed = hs::GbMaterialRt3(word, 0u);
   const hs::float2 rt3(packed.x, packed.y);
   Check(hs::GbRt3Class(rt3) == uint32_t(gb::SurfaceClass::kRoad) && (hs::GbRt3Flags(rt3) & 1u) != 0 && Near(hs::GbRt3Smoothness(rt3), 200.0 / 255.0, 1e-5), "RT3 of a road: the class, the flag and the smoothness");
   // the stub: a world normal up is a road, a wall is nothing
