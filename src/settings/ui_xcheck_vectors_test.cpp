@@ -1,4 +1,4 @@
-// Cross-check vectors for the launcher (LAUNCHER-FOLLOWS-GAME section 6, agent XT).
+// Shared test vectors for the game and launcher condition evaluators.
 //
 //   clang++ -std=c++23 -Isrc src/settings/ui_xcheck_vectors_test.cpp -o ui_xcheck_vectors
 //   ui_xcheck_vectors <settings-ui.json> <fleet folder> <vectors.json>

@@ -42,7 +42,7 @@
 // emitter system was given (below).
 //
 // The listener. The game loop calls sub_8272A130(emitter manager, position) once a frame with a pointer to three floats: the player car's
-// matrix + 48, or the camera ring's current matrix + 240 (E7's reading of the generated code). It is the only place in the loop where
+// matrix + 48, or the camera ring's current matrix + 240. It is the only place in the loop where
 // a listener position reaches the audio code that was found [I]; whether the mixer's panning uses the same copy is not known (CHECK):
 // the CSV has the pointer and the position per frame so that a run with a camera away from the car decides it.
 //

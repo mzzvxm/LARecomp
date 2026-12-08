@@ -1,7 +1,7 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
 // The Director on the game thread: the tick that runs the queued commands, the scene document (the text, its revision, undo), the
-// observer the scene runner tells about loads and keys, the snapshot the panel reads, the listener for agents, the camera as the hook sees it, and the few commands
+// observer the scene runner tells about loads and keys, the snapshot the panel reads, the listener for clients, the camera as the hook sees it, and the few commands
 // that belong to no group (log.tail, ui.open, ui.select, quit).
 //
 // Everything is inert unless the debug setting mcla_director is on: Tick reads the setting and returns. Switching it on starts the listener (127.0.0.1, a random

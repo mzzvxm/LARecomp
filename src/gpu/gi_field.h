@@ -87,7 +87,7 @@ class GiField {
     bool world_ok = false;               // the frame is the play view's: false for the pause menu's world, the garage, the map, a cutscene (the field idles and fades out)
     double camera[3] = {0, 0, 0};        // the play camera's position, world metres
     double time_s = 0.0;                 // the scene clock (the fade's and the retry's seconds)
-    float safe_range_m = 0.0f;           // M1's SafeRange from the camera: 0 = no structures stand (no field)
+    float safe_range_m = 0.0f;           // City SafeRange from the camera: 0 = no structures stand (no field)
     float strength = 1.0f;               // the BOUNCE LIGHT level's strength (ssgi_level.h)
     float bounce_weight = gi::kBounceWeightDefault;  // probe feedback weight, published with the frame for readers
     float sun_rgb[3] = {0, 0, 0};        // the frame's colours the baseline needs (the car hit's frame rows: c39 with its exposure, c26 up, c57 down)

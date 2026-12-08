@@ -1432,7 +1432,7 @@ void EdramTargets::EndTiling(const EdramTile* tiles, uint32_t count) {
     if (!tiling_mismatch_logged_) {
       tiling_mismatch_logged_ = true;
       REXLOG_ERROR("[gpu] edram: a tiled section ended without tiles; its {} accesses are noted "
-                   "in surface pixels, as if untiled (TODO M5.2d; reported once)",
+                   "in surface pixels, as if untiled (reported once)",
                    pending_.size());
     }
     for (const Pending& p : pending_) {
@@ -1527,7 +1527,7 @@ void EdramTargets::Report(const Target& t, const Accesses& access, const Inherit
     const char* how = access.aspect[found.aspect] == Access::kRead ? "reads" : "keeps or blends";
     REXLOG_ERROR("[gpu] edram: {} {} the {} of {} aspect-tiles {} wrote last{}: on the console "
                  "it sees that identity's bytes, which the host does not carry over between "
-                 "EDRAM identities (TODO M5.2d; pair reported once) -- {}",
+                 "EDRAM identities (pair reported once) -- {}",
                  DescribeEdramKey(t.key), how, aspect, found.tiles,
                  DescribeEdramKey(*found.from), where, what);
     RequestCapture(access.aspect[found.aspect] == Access::kRead ? kCaptureReadPair
@@ -1536,7 +1536,7 @@ void EdramTargets::Report(const Target& t, const Accesses& access, const Inherit
   if (found.tainted_new) {
     REXLOG_ERROR("[gpu] edram: {} reads {} aspect-tiles of its own that hold another identity's "
                  "bytes (a write kept or blended them, or a test of them decided it){}: on the "
-                 "console the result carries those bytes (TODO M5.2d; reported once per "
+                 "console the result carries those bytes (reported once per "
                  "identity) -- {}",
                  DescribeEdramKey(t.key), found.tainted, where, what);
   }
@@ -1560,7 +1560,7 @@ void EdramTargets::NoteReach(Reach kind, uint64_t id, const std::function<std::s
     static const char* const kWhat[] = {"a fetch", "a texture decoded from the resolve memory",
                                         "a CPU lock"};
     REXLOG_ERROR("[gpu] edram: inherited bytes reach {}: {} -- on the console they are another "
-                 "EDRAM identity's, which the host does not carry over (TODO M5.2d; reported "
+                 "EDRAM identity's, which the host does not carry over (reported "
                  "once)",
                  kWhat[size_t(kind)], describe());
   }
@@ -1674,8 +1674,8 @@ void EdramTargets::HarvestCoverage(uint32_t slot) {
       REXLOG_ERROR(
           "[gpu] edram: an opaque draw on {} took {} aspect-tiles of {} as if it covered its "
           "scissor, and wrote {} of its {} samples: on the console what it left keeps that "
-          "identity's bytes, which the host does not carry over between EDRAM identities (TODO "
-          "M5.2d; pair reported once) -- {} {} n={}, scissor ({}, {})-({}, {}), VS {:016X} PS "
+          "identity's bytes, which the host does not carry over between EDRAM identities ("
+          "pair reported once) -- {} {} n={}, scissor ({}, {})-({}, {}), VS {:016X} PS "
           "{:016X}",
           DescribeEdramKey(owner_keys_[c.target]), c.taken,
           DescribeEdramKey(owner_keys_[c.taken_owner]), passed[i], c.expected, e.draw_kind,

@@ -2,7 +2,7 @@
 //
 // The Director's camera commands (DIRECTOR-PROTOCOL.md "camera"): get, set, look_at, mode, and the camera keys of the scene (key.add writes a `cam` line from the
 // camera as it is, key.list reads them). The free camera is the command target for placing a camera (camera.set); it is the same flight the pad flies
-// (freecam_runtime.h), so an agent and a human can take turns.
+// (freecam_runtime.h), so a client and a human can take turns.
 //
 
 #include <algorithm>

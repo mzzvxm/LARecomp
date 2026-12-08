@@ -1254,7 +1254,7 @@ endforeach()
 
 set(LARECOMP_GPU_HLSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/hlsl")
 file(GLOB LARECOMP_GPU_HLSL_INCLUDES CONFIGURE_DEPENDS "${LARECOMP_GPU_HLSL_DIR}/*.hlsli")
-# M6c: the vendored post-processing sources the host shaders
+# Vendored post-processing headers that the host shaders
 # include by their directory -- "ffx-fsr1/ffx_a.h", "smaa/SMAA.hlsl",
 # "fxaa/FXAA3_11.h" -- unchanged, each with its licence.
 set(LARECOMP_GPU_THIRDPARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty")
@@ -1361,7 +1361,7 @@ endfunction()
 
 larecomp_gpu_host_shader(overlay_vs vs_6_0)
 larecomp_gpu_host_shader(overlay_ps ps_6_0)
-# M4.6: full-screen passes -- resolve conversions, present.
+# full-screen passes -- resolve conversions, present.
 larecomp_gpu_host_shader(fullscreen_vs vs_6_0)
 larecomp_gpu_host_shader(resolve_color_ps ps_6_0 SOURCE resolve_ps
                          DEFINES RESOLVE_DEPTH=0 RESOLVE_MSAA=0)
@@ -1385,7 +1385,7 @@ larecomp_gpu_host_shader(resolve_depth_ms_fused_frac_ps ps_6_0 SOURCE resolve_ps
                          DEFINES RESOLVE_DEPTH=1 RESOLVE_MSAA=1 RESOLVE_FUSED=2)
 larecomp_gpu_host_shader(present_ps ps_6_0)
 larecomp_gpu_host_shader(reduce_ps ps_6_0)
-# M6c.1: FSR1 on the present -- EASU passes, RCAS, and the
+# FSR1 on the present -- EASU passes, RCAS, and the
 # present's bilinear stretch without the gamma table (it was applied first).
 larecomp_gpu_host_shader(fsr_easu_ps ps_6_0 HLSL_VERSION 2018)
 larecomp_gpu_host_shader(fsr_rcas_ps ps_6_0 HLSL_VERSION 2018)
@@ -1416,7 +1416,7 @@ larecomp_gpu_host_shader(hdr_compose_ps ps_6_0 SOURCE frame_layers_ps DEFINES LA
 # each pixel averaged into a single-sampled image.
 larecomp_gpu_host_shader(layers_resolve_ps ps_6_0 SOURCE frame_layers_ps
                          DEFINES LAYERS_COMPOSE=0 LAYERS_RESOLVE=1)
-# M6c.2/M6c.3: the scene's anti-aliasing before the UI -- the copy
+# the scene's anti-aliasing before the UI -- the copy
 # (luma in alpha), FXAA 3.11, SMAA 1x's three passes.
 larecomp_gpu_host_shader(post_luma_ps ps_6_0)
 larecomp_gpu_host_shader(fxaa_ps ps_6_0)
@@ -1718,7 +1718,7 @@ larecomp_gpu_host_shader(gi_apply_up_ms_ps ps_6_0 SOURCE gi_apply_ps DEFINES GIA
 # The ray tracing benchmark's trace (rt_bench.h, rt_bench_rules.h): random rays through a synthetic city, run once on the first start with a card to move it between
 # the weak and the strong ray tracing tier (rt_tier.h). Shader Model 6.5 and SPIR-V 1.5 like the car passes.
 larecomp_gpu_host_shader_rt(rt_bench_cs cs_6_5)
-# M5.2b: the resolve memory -- a resolve's bytes (colour from the
+# the resolve memory -- a resolve's bytes (colour from the
 # product, depth from the EDRAM) and a texture decoded from them.
 larecomp_gpu_host_shader(resolve_memory_color_cs cs_6_0 SOURCE resolve_memory_cs
                          DEFINES RESOLVE_DEPTH=0 RESOLVE_MSAA=0)

@@ -1,6 +1,6 @@
 #pragma once
 
-// MCLA GPU renderer -- the internal resolution scale (M6e): n/20 host pixels
+// MCLA GPU renderer -- the internal resolution scale: n/20 host pixels
 // per guest pixel, kept exact.
 //
 // Twentieths because 20 is the greatest common divisor of the game's images

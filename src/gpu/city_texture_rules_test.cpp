@@ -236,7 +236,7 @@ void TestBudgets() {
       }
     }
   }
-  // M2 section 8's caps for the reflections' scope: 128 on a Mid card, 256 at High, the full size at ultra
+  // Texture-size caps for the reflections' scope: 128 on a Mid card, 256 at High, the full size at ultra
   CHECK(BudgetFor(GpuClass::kMid, Level::kHigh, TextureScope::kAll).cap_px == 256 && BudgetFor(GpuClass::kHigh, Level::kHigh, TextureScope::kAll).cap_px == 256 &&
         BudgetFor(GpuClass::kHigh, Level::kUltra, TextureScope::kAll).cap_px == 0);
   // the cut-outs keep the shape, not the detail

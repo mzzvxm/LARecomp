@@ -228,7 +228,7 @@ int main() {
     }
     // ---- the track is a function of scene time alone: a pause (time standing still), a scrub back, a reload of the scene and
     //      the same ask twice all give the value in force at that time: the track keeps no state, so nothing that happens
-    //      between two updates can lose a key. The keys are the nine alpha sets of the M1c check's tour (tours/cin-hud.tour).
+    //      between two updates can lose a key. This test samples nine HUD alpha sets.
     {
         HudTrack t;
         HudKey k;

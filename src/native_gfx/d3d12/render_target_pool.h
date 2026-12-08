@@ -398,7 +398,7 @@ class RenderTargetPool : public RenderTargetLookup {
     // And a SECOND packed copy, R8G8B8A8_UNORM, for the other guest format the
     // same depth resolve is read through. MCLA resolves the depth buffer to a
     // separate address and samples THAT as a plain k_8_8_8_8 colour texture to
-    // recover the stencil byte -- measured in blur.rdc as addr 0x06ACD000,
+    // recover the stencil byte -- measured in a frame capture as addr 0x06ACD000,
     // 1280x720, format 6, swizzle 0x60A, endian 2, produced by a resolve whose
     // source index is 4 (depth). Its components reproduce the post-endian
     // fetch: (stencil, D[7:0], D[15:8], D[23:16]).

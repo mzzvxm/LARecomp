@@ -4,7 +4,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- the resolve memory: what resolves write, as guest bytes
 // ===========================================================================
-// (M5.2b). On the console a resolve
+//. On the console a resolve
 // writes guest memory, and any later fetch of those bytes -- with the
 // destination's own shape or another one -- reads what the resolve left. The
 // resolve bridge (resolve.h) keeps each destination as a host texture keyed by

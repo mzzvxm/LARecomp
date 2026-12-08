@@ -4,7 +4,7 @@
 // ===========================================================================
 // WHY. city_hit_format.h writes the corners of a blob raw (8 bytes a corner) or delta coded against the corner before (the plan's estimate was 2.5 bytes a corner). Measured on
 // the retail game's 22.2 M triangles (67.9 M corners) the delta coding gives 7.2 bytes a corner, 457 MiB: the vertex colour (the baked ambient occlusion) differs from corner to
-// corner, and a triangle list's corner has the previous corner's attributes only by chance. The owner's budget is 200 to 300 MB for the hit pack and the textures together. What the
+// corner, and a triangle list's corner has the previous corner's attributes only by chance. The size budget is 200 to 300 MB for the hit pack and the textures together. What the
 // data does have is REPETITION: a source vertex is used by about 3.3 corners of the triangle list (20.4 M distinct (uv, colour) pairs for 67.9 M corners), and the repeats are
 // close: 82 percent of them within 8 corners of the last equal one.
 //

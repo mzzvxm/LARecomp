@@ -136,7 +136,7 @@
 // found before the march and the apply gets the same slot; the gain and the strength it is given are the apply's.
 // It saves what the shadow's stored value being 0 lets it: CHECK that a pixel the game shadows stores 0 (view 10 black does not say:
 // 1/255 is black there too; the statistics below do). The first version of the test measured slower than the plain march in the game
-// (PLAY4: 0.306 against 0.285 ms at 3840x2160): it cost about 90 instructions on every pixel in the sun and 25 texel reads in shade; now a
+// (0.306 against 0.285 ms at 3840x2160): it cost about 90 instructions on every pixel in the sun and 25 texel reads in shade; now a
 // small BLOCK PASS (ao contact skip: an image of the mask's size over 4, 1 where any texel of a 4 x 4 block is above the limit) lets the
 // march test with one load (the pixel in the sun: 17 instructions) or one gather (in shade: the pixel ends at about 106 in all).
 // THE SKIP STATISTICS (mcla_gpu_contact_skip_stat, debug, live: N > 0 = every N frames): a second march pass into a scratch image

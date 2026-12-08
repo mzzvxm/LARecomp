@@ -640,7 +640,7 @@ void Pipelines::FinishSession() {
 }
 
 // ---------------------------------------------------------------------------
-// persistence (M5.3a)
+// persistence
 // ---------------------------------------------------------------------------
 
 void Pipelines::SerializeLayout(const plume::RenderInputElement* elements, size_t element_count,
@@ -730,7 +730,7 @@ void Pipelines::RecordStored(const PipelineKey& key, uint32_t index) {
 }
 
 // ---------------------------------------------------------------------------
-// precache (M5.3b)
+// precache
 // ---------------------------------------------------------------------------
 
 // The logical processors this process may run on: its affinity mask where

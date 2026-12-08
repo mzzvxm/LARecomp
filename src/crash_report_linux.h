@@ -33,9 +33,6 @@
 // The lines match the Windows handler's (crash_handler.cpp): the same headlines and the same
 // Portuguese words, in the log's own line format, so the log tools and triage scripts find them.
 //
-// CHECK: written on Windows without a Linux compiler or glibc headers: see the report of agent
-// LX-CRASH for what was and was not checked.
-
 #if !defined(__linux__)
 #error "crash_report_linux.h is for Linux only"
 #endif
