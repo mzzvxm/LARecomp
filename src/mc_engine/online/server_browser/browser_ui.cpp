@@ -30,6 +30,7 @@
 #include "../../modloader/modsbrowser/mod_browser_ui.h"
 #include "../../modloader/modsbrowser/mod_download.h"
 #include "../identity/identity_ui.h"
+#include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/ui/overlay_support.h"
 #include "mc_engine/input/input_state.h"
@@ -950,7 +951,8 @@ void ServerBrowserKeyPressed() {
 void ServerBrowserOpen() { g_open_asked.store(true); }
 
 bool ServerBrowserCapturesInput() {
-    return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput();
+    return g_open.load(std::memory_order_relaxed) || ModBrowserCapturesInput() || IdentityCapturesInput() ||
+           VehicleRenameCapturesInput();
 }
 
 bool FeedBrowserGamepad(ImGuiIO& io, bool* b_pressed) { return FeedGamepad(io, b_pressed); }
