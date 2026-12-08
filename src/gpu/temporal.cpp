@@ -31,6 +31,7 @@
 #include "texture_bytes.h"
 #include "textures.h"
 #include "topology.h"
+#include "upscale_sizes.h"
 #include "upscaler_load_policy.h"
 #include "upscaler_math.h"
 #include "vram_room.h"
@@ -521,8 +522,9 @@ bool TemporalSystem::GuestFrameSize(uint32_t out[2], bool quiet) const {
 
 BackendRequest TemporalSystem::RequestFor(Upscaler upscaler, UpscaleMode mode,
                                           const uint32_t guest[2], Scale output) const {
-  const double ratio = upscaler != Upscaler::kOff ? ModeInfoOf(upscaler, mode).ratio : 1.0;
-  const Scale scene = ChooseSceneScale(output, ratio).scale;
+  const UpscaleExtent extent{guest[0], guest[1]};
+  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, upscaler, mode);
+  const UpscaleExtent target = UpscaleSizeAt(output, extent);
   BackendRequest request;
   request.upscaler = upscaler;
   request.mode = mode;
@@ -535,10 +537,10 @@ BackendRequest TemporalSystem::RequestFor(Upscaler upscaler, UpscaleMode mode,
   // CHECK: that the sizes of the first frame after a switch are these ("live change ... ran its
   // first upscaled frame (frame N, WxH to WxH)" in the log): a different size makes BeginFrame ask
   // for another context, which is plain frames until it is made (the old behaviour of a size change).
-  for (int axis = 0; axis < 2; ++axis) {
-    request.render_size[axis] = scene.Edge(guest[axis]);
-    request.output_size[axis] = output.Edge(guest[axis]);
-  }
+  request.render_size[0] = sizing.render.width;
+  request.render_size[1] = sizing.render.height;
+  request.output_size[0] = target.width;
+  request.output_size[1] = target.height;
   return request;
 }
 
@@ -546,15 +548,14 @@ ModeSizes TemporalSystem::DlssModeSizes(const uint32_t guest[2], Scale output) c
   // The same sizes RequestFor makes a context for: the scene's render size per mode on the scale
   // grid, and the output's.
   ModeSizes sizes;
-  for (int axis = 0; axis < 2; ++axis) {
-    sizes.output[axis] = output.Edge(guest[axis]);
-  }
+  const UpscaleExtent extent{guest[0], guest[1]};
+  const UpscaleExtent target = UpscaleSizeAt(output, extent);
+  sizes.output[0] = target.width;
+  sizes.output[1] = target.height;
   for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
-    const Scale scene =
-        ChooseSceneScale(output, ModeInfoOf(Upscaler::kDlss, UpscaleMode(mode)).ratio).scale;
-    for (int axis = 0; axis < 2; ++axis) {
-      sizes.render[mode][axis] = scene.Edge(guest[axis]);
-    }
+    const UpscaleSizing sizing = SolveUpscaleSize(output, extent, Upscaler::kDlss, UpscaleMode(mode));
+    sizes.render[mode][0] = sizing.render.width;
+    sizes.render[mode][1] = sizing.render.height;
   }
   return sizes;
 }
@@ -820,7 +821,7 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   if (to == Upscaler::kOff) {
     // No context to wait for: the scene goes back to the images of the screen's scale now.
     CancelStage(nullptr);
-    SwitchPath(list, Upscaler::kOff, UpscaleMode::kNativeAa, nullptr, to_output);
+    SwitchPath(list, Upscaler::kOff, UpscaleMode::kNativeAa, nullptr, to_output, nullptr);
     PublishUpscalerSwitching(change_pending_ && Clock::now() >= retry_after_);
     return;
   }
@@ -852,7 +853,7 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   // Streamline here, a step at a time).
   backend->Prepare(request);
   if (backend->PreparedReady(request)) {
-    SwitchPath(list, to, to_mode, &request, to_output);
+    SwitchPath(list, to, to_mode, &request, to_output, guest);
     PublishUpscalerSwitching(change_pending_ && Clock::now() >= retry_after_);
   }
 }
@@ -906,13 +907,15 @@ void TemporalSystem::PrewarmDlss() {
 }
 
 bool TemporalSystem::SwitchPath(plume::RenderCommandList* list, Upscaler to, UpscaleMode mode,
-                                const BackendRequest* request, Scale output) {
+                                const BackendRequest* request, Scale output, const uint32_t guest[2]) {
   const Clock::time_point began = Clock::now();
   const Upscaler from = effective_;
   const UpscaleMode from_mode = mode_in_use_;
   const Scale output_before = edram_->resolution_scale();
-  const double ratio = to != Upscaler::kOff ? ModeInfoOf(to, mode).ratio : 1.0;
-  const SceneScaleChoice choice = ChooseSceneScale(output, ratio);
+  const UpscaleExtent extent = guest ? UpscaleExtent{guest[0], guest[1]} : UpscaleExtent{};
+  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, to, mode);
+  if (sizing.verdict != UpscaleSizeVerdict::kReady) return false;
+  const SceneScaleChoice& choice = sizing.scene;
   const Scale scene_before = edram_->SceneScale();
   // The targets first (the scene's, and with a new render scale every image of the screen): the one
   // step that can fail (video memory), and then nothing has changed and the old path runs on.
