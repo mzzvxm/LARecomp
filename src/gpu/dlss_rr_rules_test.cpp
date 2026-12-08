@@ -1127,6 +1127,12 @@ void CheckContextNeed() {
   Check(mcla::gpu::vram_room::NextWaitMs(0) == 5000 && mcla::gpu::vram_room::NextWaitMs(5000) == 10000 && mcla::gpu::vram_room::NextWaitMs(60000) == 60000, "the refusal's wait is the shared one");
 }
 
+void CheckWarmupPublication() {
+  Check(CanPublishWarmupResult(true, false), "a live device can publish its warm-up result");
+  Check(!CanPublishWarmupResult(true, true), "a lost device discards its warm-up result");
+  Check(!CanPublishWarmupResult(false, false), "a warm-up result needs a device");
+}
+
 void CheckFailureBook() {
   FailureBook b;
   Check(!b.dropped() && b.errors_in_row() == 0, "fresh");
@@ -1493,6 +1499,7 @@ int main() {
   CheckDispatch();
   CheckContextKeeper();
   CheckContextNeed();
+  CheckWarmupPublication();
   CheckFailureBook();
   CheckTestLever();
   CheckLiveSwitch();
