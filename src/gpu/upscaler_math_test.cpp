@@ -43,6 +43,28 @@ static_assert(kXeSSFirst.jitterOffsetX == -0.25f && kXeSSFirst.jitterOffsetY == 
 static_assert(kXeSSFirst.resetHistory == 1 &&
     mcla::gpu::XeSSExecuteParams<XeSSParams>(XeSSInputs{.reset = false}, false, NativeTexture).resetHistory == 0 &&
     mcla::gpu::XeSSExecuteParams<XeSSParams>(XeSSInputs{.reset = true}, false, NativeTexture).resetHistory == 1);
+
+struct XeSSVulkanParams {
+  struct Image { int view; bool storage; };
+  Image colorTexture, velocityTexture, depthTexture, outputTexture;
+  float jitterOffsetX, jitterOffsetY, exposureScale;
+  unsigned resetHistory, inputWidth, inputHeight;
+};
+constexpr auto NativeVulkanImage = [](const XeSSInputs::Image& image, bool output) {
+  return XeSSVulkanParams::Image{image.texture, output};
+};
+constexpr auto kVkXeSSFirst = mcla::gpu::XeSSVulkanExecuteParams<XeSSVulkanParams>(
+    XeSSInputs{.reset = false}, true, NativeVulkanImage);
+static_assert(kVkXeSSFirst.colorTexture.view == 1 && !kVkXeSSFirst.colorTexture.storage &&
+              kVkXeSSFirst.velocityTexture.view == 2 && !kVkXeSSFirst.velocityTexture.storage &&
+              kVkXeSSFirst.depthTexture.view == 3 && !kVkXeSSFirst.depthTexture.storage &&
+              kVkXeSSFirst.outputTexture.view == 4 && kVkXeSSFirst.outputTexture.storage);
+static_assert(kVkXeSSFirst.jitterOffsetX == kXeSSFirst.jitterOffsetX &&
+              kVkXeSSFirst.jitterOffsetY == kXeSSFirst.jitterOffsetY &&
+              kVkXeSSFirst.exposureScale == kXeSSFirst.exposureScale &&
+              kVkXeSSFirst.resetHistory == kXeSSFirst.resetHistory &&
+              kVkXeSSFirst.inputWidth == kXeSSFirst.inputWidth &&
+              kVkXeSSFirst.inputHeight == kXeSSFirst.inputHeight);
 }  // namespace
 
 // With the SDK's include folder (FidelityFX Kits/FidelityFX/upscalers/include) on the path, the lever
