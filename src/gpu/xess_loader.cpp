@@ -19,6 +19,12 @@
 #endif
 
 namespace mcla::gpu::xess {
+
+std::mutex& SrMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
 namespace {
 
 constexpr const char* kNames[] = {"libxess.dll", "libxell.dll", "libxess_fg.dll"};

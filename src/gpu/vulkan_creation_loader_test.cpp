@@ -1,4 +1,5 @@
 #include "vulkan_creation_loader.h"
+#include "xess_vulkan_features.h"
 
 #include <cstdio>
 
@@ -148,6 +149,12 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Next(VkInstance instance, const char* n
   if (symbol == "vkCreateDevice" && instance == &instances[Layer]) {
     return reinterpret_cast<PFN_vkVoidFunction>(Layer ? LayerDevice : FinalDevice);
   }
+  if (Layer && symbol == "vkCreateInstance" && instance == &instances[1]) {
+    return reinterpret_cast<PFN_vkVoidFunction>(LayerInstance);
+  }
+  if (Layer && symbol == "vkCreateDevice" && !instance) {
+    return reinterpret_cast<PFN_vkVoidFunction>(LayerDevice);
+  }
   if (Layer && symbol == "vkEnumerateInstanceVersion" && !instance) {
     return reinterpret_cast<PFN_vkVoidFunction>(ApiVersion);
   }
@@ -234,7 +241,8 @@ void TryDevice(PFN_vkGetInstanceProcAddr get_proc, int adapter, VkResult expecte
   const auto instance = &instances[layered];
   const auto create = reinterpret_cast<PFN_vkCreateDevice>(get_proc(instance, "vkCreateDevice"));
   Check(create && create != FinalDevice && create != LayerDevice, "wrap the live device lookup");
-  Check(!get_proc(VK_NULL_HANDLE, "vkCreateDevice") &&
+  const auto global = layered ? reinterpret_cast<PFN_vkVoidFunction>(LayerDevice) : nullptr;
+  Check(get_proc(VK_NULL_HANDLE, "vkCreateDevice") == global &&
             !get_proc(&instances[!layered], "vkCreateDevice") && !get_proc(instance, "vkMissing"),
         "unavailable lookups stay null and preserve the valid binding");
   Check(get_proc(instance, "vkGetDeviceProcAddr") == reinterpret_cast<PFN_vkVoidFunction>(DeviceProc) &&
@@ -243,9 +251,39 @@ void TryDevice(PFN_vkGetInstanceProcAddr get_proc, int adapter, VkResult expecte
   Check(result == expected && device_output == &device_handle, "return device result and output");
 }
 
+void CheckXeSSFeatureCopies() {
+  using mcla::gpu::xess::VulkanFeatures;
+  VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT sdk{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT, nullptr, VK_TRUE};
+  VkPhysicalDeviceShaderFloat16Int8Features plume{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES, &sdk, VK_TRUE, VK_FALSE};
+  VulkanFeatures writable;
+  Check(writable.Copy(&plume), "copy the Plume and SDK feature nodes");
+  auto* copy = static_cast<VkPhysicalDeviceShaderFloat16Int8Features*>(writable.core.pNext);
+  auto* tail = copy ? static_cast<VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT*>(copy->pNext) : nullptr;
+  Check(copy && copy != &plume && copy->shaderFloat16 && tail && tail != &sdk &&
+            tail->mutableDescriptorType && !tail->pNext, "preserve feature values in independent nodes");
+  if (copy && tail) {
+    copy->shaderInt8 = VK_TRUE;
+    tail->mutableDescriptorType = VK_FALSE;
+  }
+  Check(!plume.shaderInt8 && sdk.mutableDescriptorType, "a downstream layer cannot patch the original nodes");
+  VkPhysicalDeviceVulkan12Features aggregate{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &plume};
+  VulkanFeatures overlapping;
+  Check(!overlapping.Copy(&aggregate), "decline overlapping aggregate and individual features");
+  auto duplicate = plume;
+  duplicate.pNext = &plume;
+  VulkanFeatures duplicated;
+  Check(!duplicated.Copy(&duplicate), "decline duplicate feature types");
+  VkBaseInStructure unknown{VK_STRUCTURE_TYPE_MAX_ENUM, nullptr};
+  VulkanFeatures unrecognized;
+  Check(!unrecognized.Copy(&unknown), "decline a feature whose structure cannot be copied");
+}
+
 }  // namespace
 
 int main() {
+  CheckXeSSFeatureCopies();
   application.apiVersion = VK_API_VERSION_1_2;
   instance_info.pApplicationInfo = &application;
   instance_info.enabledExtensionCount = 1;
@@ -278,6 +316,8 @@ int main() {
   layered = true;
   const auto interposer = CreationLoader::Begin(Next<true>, {AddInstance, AddDevice}, "interposer", Report);
   TryInstance(interposer, VK_SUCCESS);
+  Check(interposer(&instances[1], "vkCreateInstance") == reinterpret_cast<PFN_vkVoidFunction>(LayerInstance),
+        "forward a live-instance create-instance lookup unchanged");
   TryDevice(interposer, 1, VK_SUCCESS);
   TryDevice(interposer, 0, VK_ERROR_DEVICE_LOST);
   Check(instances_created == 3 && devices_created == 4 && reports == 5, "one call and report per attempt");

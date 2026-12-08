@@ -14,6 +14,9 @@
 #endif
 #include "vulkan_pipeline_cache.h"
 #include "windows_floor.h"
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+#include "xess_sr_vulkan.h"
+#endif
 
 #include <fstream>
 #include <mutex>
@@ -176,6 +179,12 @@ bool Device::Initialize(const Options& options) {
     if (Open(options)) {
       return true;
     }
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+    if (backend == Backend::kVulkan && xess::RetryVulkanWithoutXeSS()) {
+      REXLOG_WARN("[gpu] XeSS-SR Vulkan requirements were refused; retrying Vulkan without them");
+      if (Open(options)) return true;
+    }
+#endif
     // A Vulkan interface or device that was made through NVIDIA Streamline's hook (DLSS is the
     // choice, temporal_dlss.h) and could not be made: once more without it, before another
     // backend is tried. DLSS is then off for the rest of the process.
