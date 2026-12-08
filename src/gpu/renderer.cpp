@@ -640,6 +640,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     return false;
   }
   initialized_ = true;
+  device_.CompleteGameStartup();
   REXLOG_INFO("[gpu] renderer up: {} frames in flight, render thread running (idle tick {} ms), "
               "validator {}, {}, present release {}",
               kFramesInFlight, kIdlePeriod.count(), validate_ ? "on" : "off",

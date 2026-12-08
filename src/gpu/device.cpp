@@ -136,6 +136,8 @@ bool Device::Initialize(const Options& options) {
   if (device_) {
     return true;
   }
+  loss_report_path_.clear();
+  loss_marker_path_.clear();
   if (options.game_session) {
     loss_report_path_ = LarecompLogFile();
     const std::filesystem::path log_dir = loss_report_path_.empty()
@@ -145,12 +147,16 @@ bool Device::Initialize(const Options& options) {
       loss_report_path_ = log_dir / "larecomp.log";
     }
     loss_report_path_.replace_extension(".gpu-crash.txt");
-    std::error_code marker_error;
-    // CHECK: after a real loss, Auto enables capture for exactly one clean restart.
-    const bool previous_loss = device_fault::ConsumeLossMarker(loss_marker_path_, marker_error);
+  }
+  std::error_code marker_error;
+  startup_loss_marker_ =
+      device_fault::ObserveLossMarker(options.game_session, loss_marker_path_, marker_error);
+  crash_diagnostics_requested_ = false;
+  if (options.game_session) {
     if (marker_error) {
-      REXLOG_WARN("[gpu] could not consume device-loss marker: {}", marker_error.message());
+      REXLOG_WARN("[gpu] could not read device-loss marker: {}", marker_error.message());
     }
+    const bool previous_loss = startup_loss_marker_.has_value();
     const std::string mode = larecomp::settings::mcla_gpu_crash_diag.Get();
     crash_diagnostics_requested_ = device_fault::CrashDiagnosticsEnabled(mode, previous_loss);
     REXLOG_INFO("[gpu] crash diagnostics: {} -> {} (previous device loss: {})", mode,
@@ -189,6 +195,18 @@ bool Device::Initialize(const Options& options) {
   }
   REXLOG_ERROR("[gpu] no graphics backend could be started");
   return false;
+}
+
+void Device::CompleteGameStartup() {
+  if (!startup_loss_marker_) {
+    return;
+  }
+  const std::lock_guard lock(loss_report_mutex_);
+  std::error_code marker_error;
+  device_fault::RetireLossMarker(loss_marker_path_, startup_loss_marker_, IsLost(), marker_error);
+  if (marker_error) {
+    REXLOG_WARN("[gpu] could not consume device-loss marker: {}", marker_error.message());
+  }
 }
 
 bool Device::Open(const Options& options) {
@@ -680,12 +698,8 @@ bool Device::CheckLost(const char* context) {
   if (!lost_.exchange(true, std::memory_order_acq_rel)) {
     // Persist the loss before asking the driver for details. The renderer can
     // append its own trail later, even if another thread first detected loss.
-    if (!loss_marker_path_.empty()) {
-      std::ofstream marker(loss_marker_path_, std::ios::binary);
-      marker.close();
-      if (!marker) {
-        REXLOG_WARN("[gpu] could not write device-loss marker");
-      }
+    if (!device_fault::WriteLossMarker(loss_marker_path_)) {
+      REXLOG_WARN("[gpu] could not write device-loss marker");
     }
     const std::string summary = std::format(
         "device lost, noticed at {}: reason {} (frame {}, {} on {})",
