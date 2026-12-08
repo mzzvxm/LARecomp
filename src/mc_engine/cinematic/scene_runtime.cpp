@@ -373,6 +373,7 @@ struct Runner {
     // The Director's handles (SceneHold, SceneSeekTo, ... in scene_runtime.h). Reset with the rest when a scene is armed.
     bool dir_held = false;      // the transport holds the clock (a pause or a seek)
     bool dir_frozen = false;    // ... and the world is held at the engine's time scale floor
+    bool dir_staged_start = false;
     double dir_pin = -1.0;      // >= 0: the clock is put at this time every update (a seek; it stays until play, pause or another seek)
     int dir_steps = 0;          // updates still to run of a step: the clock moves and the world runs for them, then the hold is back
     bool dir_override_on = false;
@@ -834,6 +835,7 @@ void ReleaseEvents() {
 }
 
 void BeginScene(const char* why) {
+    g.dir_staged_start = false;
     g.cursor.Reset();
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
@@ -1104,7 +1106,7 @@ void Restart(const char* why, bool world_ready) {
 }
 
 // One update of a loaded scene.
-void Step(uint8_t* base) {
+void Step(uint8_t* base, bool staged_load) {
     if (g.state == SceneState::kFinished && g.restart_seen == larecomp::settings::mcla_scene_restart.Get()) return;  // handed back; nothing more to do
     const bool ready = WorldReady(base);
     const bool paused = GamePaused(base);
@@ -1113,6 +1115,7 @@ void Step(uint8_t* base) {
 
     if (g.restart_seen != larecomp::settings::mcla_scene_restart.Get()) {
         g.restart_seen = larecomp::settings::mcla_scene_restart.Get();
+        g.dir_staged_start = staged_load;
         Restart("restart requested", ready);
     }
 
@@ -1149,9 +1152,9 @@ void Step(uint8_t* base) {
         if (g.scene.capture_fps > 0.0) {
             scene_dt = capture::StepToTakeKey(g.clock.time(), scene_dt, g.scene.capture_from, !was_ready && g.ready_open);
         }
-        // A held timeline can finish startup while the game runs. A paused world cannot.
-        const bool clock_paused = paused || (hold_clock && g.dir_frozen) || gate_wait || warming;
-        st = g.clock.Advance(ready, clock_paused, hold_clock ? 0.0 : scene_dt, duration);
+        const bool clock_paused = paused || gate_wait || warming ||
+                                  (hold_clock && SceneHoldPausesClock(g.clock.state(), g.dir_staged_start));
+        st = g.clock.Advance(ready, clock_paused, scene_dt, duration);
         double still = larecomp::settings::mcla_scene_t.Get();
         if (still < 0.0) still = g.dir_pin;
         if (still >= 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(still, duration);
@@ -1237,15 +1240,18 @@ void TickScene() {
     uint8_t* base = Membase();
     if (!base) return;
     if (!g.armed || want != g.requested) Arm(want);
+    bool staged_load = false;
     if (!g_hold_load.empty()) {
-        if (want == g_hold_load) {
+        staged_load = want == g_hold_load;
+        if (staged_load) {
             SceneHold(true, false);
+            g.dir_staged_start = true;
             g.dir_pin = -1.0;
         }
         g_hold_load.clear();
     }
     PollFile();
-    if (g.have_scene) Step(base);
+    if (g.have_scene) Step(base, staged_load);
     if (g_racer_hold.releasing) ApplyRacers(-1, base);
 }
 
@@ -1353,6 +1359,7 @@ SceneTransport GetSceneTransport() {
 void SceneHold(bool hold, bool freeze_world) {
     if (!g.armed) return;
     g.dir_steps = 0;
+    g.dir_staged_start = false;
     if (hold) {
         g.dir_held = true;
         g.dir_frozen = freeze_world;
@@ -1374,6 +1381,7 @@ void SceneSeekTo(double t, bool freeze_world) {
     }
     g.dir_held = true;
     g.dir_frozen = freeze_world;
+    g.dir_staged_start = false;
     g.dir_pin = t;
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
@@ -1385,6 +1393,7 @@ void SceneSeekTo(double t, bool freeze_world) {
 void SceneStepUpdates(int updates) {
     if (!g.armed || !g.have_scene || updates < 1) return;
     g.dir_steps = std::min(updates, 100000);
+    g.dir_staged_start = false;
     g.dir_pin = -1.0;
 }
 
@@ -1392,6 +1401,7 @@ void SceneRestartAt(double t) {
     if (!g.armed || !g.have_scene) return;
     uint8_t* base = Membase();
     g.dir_steps = 0;
+    g.dir_staged_start = false;
 #if defined(LARECOMP_HAS_GPU)
     g.preset.preview.reset();
 #endif
