@@ -333,7 +333,7 @@ void TestSideMirrorsField() {
 }
 
 
-// MV-J2: the view's size follows the field the camera of THIS phase was built with (the begin marker's tag), nothing else.
+// the view's size follows the field the camera of THIS phase was built with (the begin marker's tag), nothing else.
 void TestReaderField() {
   RequestFacts f;
   f.enabled = true;

@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced scene's walked cars: wheels, traffic and the kinds of what a car brings (RT-MODEL-PARTS): the rules that need no renderer
+// MCLA GPU renderer -- the ray traced scene's walked cars: wheels, traffic and the kinds of what a car brings: the rules that need no renderer
 // ===========================================================================
-// RT-MODEL-CARS (car_model_rt_rules.h) builds the body and the model set's parts of the racers the camera does not draw. This is the rest:
+// The model set walk (car_model_rt_rules.h) builds the body and the model set's parts of the racers the camera does not draw. This is the rest:
 //
 //   - THE WHEELS (car_model_wheel_rules.h: the manager's tyre and rim, the vehicle's four wheel matrices). WheelCalibration checks the hypotheses for where a wheel geometry
 //     stands against the draws of the cars the camera sees (the player's wheels at least), kind by kind (tyre, rim), exactly as PoseCalibration does for the parts: a wheel of a

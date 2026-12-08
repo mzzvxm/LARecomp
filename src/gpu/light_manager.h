@@ -23,7 +23,6 @@
 // would do, and the camera in the block is overwritten per draw). Collecting preserves the volume's lamp selection. The manager picks the other two roles through light_pick.h and holds the picker of the
 // rig's four headlights and the cars that get shadow views. Pickers() applies the same budget regardless of whether the census runs.
 //
-//
 // THE FLIPS (shared light sources, mcla_gpu_light_frame, debug only, a bit mask, default 0). The consumers can read the frame instead of their own producers, one at a time, with
 // the SAME BYTES (light_project.h: each consumer's builder run over the frame's data, and the checks that compare the two byte for byte):
 //   bit 1  4a  the lit shaders' headlight block (HeadlightBlock(): Scene::FillVariantBlock reads it instead of HeadlightRig::Block())
@@ -53,19 +52,8 @@
 //
 // larecomp_light_manager_test and larecomp_light_frame_test cover shared light records and projections.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
 // The unit tests verify that collecting and checking data leaves the producer data unchanged, including the rig's set and
 //      block, the volume's inputs, the lamp list or the replay's maps (every producer's data is compared before and after).
-//
-//
 //
 // HeadlightRig::Block rebuilds lazily when replay maps change. When the manager reads it at frame start before the first
 // lit draw, that draw still writes its own camera if c15 is valid. The

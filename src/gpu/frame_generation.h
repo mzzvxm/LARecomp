@@ -245,8 +245,10 @@ class FrameGeneration {
   void Shutdown();
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
-  bool StopPacer();
+  bool StopPacer(std::chrono::milliseconds limit = ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
   void AbandonPacer();
+  // After AbandonPacer, verify that no more presents or acquires refer to the window.
+  bool WaitForAbandonedPacer(std::chrono::milliseconds limit);
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };
@@ -400,8 +402,8 @@ class FrameGeneration {
   void DrainPresentQueue();
   bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
                  const char* before, const char* after);
-#ifndef _WIN32
   void PacerTimedOut(const char* wait);
+#ifndef _WIN32
   plume::RenderCommandFence* pending_pacer_fence_ = nullptr;
 #endif
   void WaitUntil(int64_t target_us);

@@ -763,7 +763,7 @@ void SourceChecks() {
         "CAPTURE: preparation and recording consume the same take snapshot when the guest starts mid-frame");
   Check(Has(host_cpp, "facts.raw = in.raw;") && !Has(host_cpp, "facts.raw = false;") && !Has(host_cpp, "NoteConsumer(") && !Has(host_cpp, "kRtGi") && Has(host_h, "bool raw = false;") && Has(host_h, "RawModes().RtGi()"),
         "RAW: the host takes the frame's raw flag from its caller (GiApply) and does not register the consumer itself");
-  Check(Has(rr_rules, "{\"ray traced bounce light\", true, false}") && !Has(rr_rules, "{\"ray traced bounce light\", false"), "RAW: the Ray Reconstruction table's bounce light has raw_mode_built = true and AUTO does not trust RR with it (CITY-RT G6)");
+  Check(Has(rr_rules, "{\"ray traced bounce light\", true, false}") && !Has(rr_rules, "{\"ray traced bounce light\", false"), "RAW: the Ray Reconstruction table's bounce light has raw_mode_built = true and AUTO does not trust RR with it");
   {
     // the host's raw branch: the signal is the result, both images go to the read state of the stages that read them, the denoiser's history is not kept, the params carry the flag, a change is logged
     const size_t at_else = At(host_cpp, "} else if (plan_.raw) {");

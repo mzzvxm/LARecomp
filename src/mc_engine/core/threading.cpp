@@ -112,7 +112,6 @@ void LimitLogicalProcessors(unsigned requested) {
     }
     // Linux applies affinity per thread. The startup thread's future children inherit its mask.
     // Set it on existing SDK threads too, including any children they start during this pass.
-    //
     std::set<pid_t> seen;
     std::error_code scan_error;
     int affinity_error = 0;
@@ -277,8 +276,6 @@ REX_HOOK(mc_Sleep, Sleep_hook);
 //     (KernelThread::CheckStop). A suspend the SDK could not carry out at once on a POSIX thread
 //     is taken at the thread's next check, and a thread that only polls with Sleep would never
 //     reach another one.
-//
-//
 u32 Sleep_hook(u32 ms) {
     if (ms == 0) {
         larecomp::os::YieldThread();
