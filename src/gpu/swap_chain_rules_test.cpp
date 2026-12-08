@@ -106,6 +106,7 @@ int main(int argc, char** argv) {
   const auto idle = FunctionBody(source, "void Renderer::OnIdle()");
   const auto present = FunctionBody(source, "void Renderer::ExecutePresent(PresentSource");
   const auto recover = FunctionBody(source, "bool Renderer::RecoverSwapChain()");
+  const auto force_loss = FunctionBody(source, "bool Renderer::MaybeForceSwapChainLoss()");
   check(Before(open, "ApplySwapChainSettings();", "frames_.Begin()"), "frame open applies settings");
   check(Before(idle, "ApplySwapChainSettings();", "ExecutePresent(PresentSource::kIdle)"),
         "idle applies settings before its present");
@@ -115,8 +116,21 @@ int main(int argc, char** argv) {
   check(Before(recover, "FrameGenerationWindowHidden()", "FrameGeneration::PauseScope") &&
             Before(recover, "fg_.PacerStopPending()", "FrameGeneration::PauseScope"),
         "recovery checks window visibility and a pending pacer stop before parking");
-  check(Before(recover, "latency_change.Replaced(swap_chain_);", "if (result == SwapChain::Recreated::kLost)"),
-        "recovery reports the replacement before handling a failed creation");
+  const auto recreate = recover.find("swap_chain_.Recreate(");
+  const auto recreate_end = recover.find(';', recreate);
+  const auto replaced = recover.find("latency_change.Replaced(swap_chain_);");
+  check(recreate_end != std::string_view::npos && replaced != std::string_view::npos &&
+            recreate_end < replaced &&
+            recover.find_first_not_of(" \t\r\n", recreate_end + 1) == replaced,
+        "recovery reports every recreation result to latency, including a missing chain");
+  constexpr std::string_view park = "FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);";
+  check(Before(recover, park, "if (!pause)") && Before(recover, "if (!pause)", "swap_chain_.Recreate("),
+        "recovery requires the pacer to park before recreating the chain");
+  check(Before(force_loss, park, "if (!pause)") &&
+            Before(force_loss, "if (!pause)", "swap_chain_.ReleaseNativeChain()"),
+        "forced loss requires the pacer to park before releasing the chain");
+  check(Before(force_loss, "if (dlssg_.active())", "swap_chain_.ReleaseNativeChain()"),
+        "forced loss skips the DLSS frame-generation proxy chain");
 
   std::printf("swap chain rules: %d checks, %d failed\n", checks, failed);
   return failed != 0;

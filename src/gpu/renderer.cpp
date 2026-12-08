@@ -1803,6 +1803,10 @@ bool Renderer::MaybeForceSwapChainLoss() {
     return false;
   }
   forced_swap_chain_loss_ = true;
+  if (dlssg_.active()) {
+    REXLOG_WARN("[gpu] forced swap chain loss skipped: DLSS frame generation owns the swap chain");
+    return false;
+  }
   FlushDeferredPresent(/*wait=*/true);
   const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
   if (!pause) {
