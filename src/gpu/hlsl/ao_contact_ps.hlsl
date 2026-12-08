@@ -648,8 +648,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const bool map_owns = (flags & (1u << 23)) != 0u;  // ao.cpp kContactCarMapWorld
   const bool map_view = (flags & kCarMapViewFlag) != 0u;
   const bool vehicle = AoIsVehicle(tc);
-  const bool skip_car_map = CabinSkipMap(cabin_mode, asuint(tc), (flags & kCarMapViewFlag) != 0u) ||
-                            (!map_owns && !vehicle && !map_view);
+  const bool skip_car_map = CabinSkipMap(cabin_mode, asuint(tc), (flags & kCarMapViewFlag) != 0u);
   const bool car_map = (flags & kCarMapFlag) != 0u && !skip_car_map;
   float car_shadow = 0.0f;
   if (car_map) {
@@ -660,6 +659,16 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (map_view) {
       // The debug view: the map's term alone.
       return float4(1.0f - car_shadow * smoothstep(kSunFacingLow, kSunFacingHigh, facing), 0.0f, 0.0f, 0.0f);
+    }
+    if (!map_owns && !vehicle && car_shadow > 0.0f) {
+      // Refine the guest's existing penumbra. The collector stores half visibility, with one code of rounding.
+      const uint mask = uint(g_push.light.w);
+      float visibility = 0.5f;
+      if (mask != 0u) {
+        visibility = g_textures[BindlessTexture2DIndex(mask - 1u)].SampleLevel(
+            g_samplers[kSamplerLinearClamp], (float2(pixel) + 0.5f) / size, 0.0f).x;
+      }
+      car_shadow = visibility < 0.5f - 1.0f / 255.0f ? car_shadow : 0.0f;
     }
     if (covered && AoIsVehicle(tc) && (flags & kCarMapKeepMarchFlag) == 0u) {
       steps = 0u;  // the map holds the car's own parts exactly: the short vehicle march has nothing to add on this pixel
