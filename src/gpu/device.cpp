@@ -414,7 +414,9 @@ bool Device::Open(const Options& options) {
 void Device::Shutdown(const std::function<void(const char*)>& part) {
   if (vulkan_pipeline_cache_) {
     if (part) part("the Vulkan pipeline cache");
-    SaveVulkanPipelineCache();
+    // The caller has stopped all workers. The final save owns the cache and
+    // still runs if the renderer closed admission for background reads.
+    vulkan_pipeline_cache_->Save(*device_, IsLost());
     vulkan_pipeline_cache_->LogSummary();
     vulkan_pipeline_cache_.reset();
   }

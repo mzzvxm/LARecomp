@@ -338,7 +338,7 @@ float UiAlpha();
 // stops the render thread (with a deadline), drains the GPU and releases its objects,
 // then hands the retired fence back to the vblank thread. With fast_exit and the
 // opt-in setting, the process-lifetime renderer keeps its final GPU objects for OS cleanup.
-// Returns true when a lost device and its workers were retained and the process must exit
+// Returns true when the renderer and its workers were retained and the process must exit
 // without running driver DLL finalizers. Safe to call more than once.
 bool Shutdown(bool fast_exit = false);
 

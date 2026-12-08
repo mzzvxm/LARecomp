@@ -347,7 +347,7 @@ void CheckDeviceTeardown() {
         CHECK(PlanDeviceTeardown(true, skip_enabled, fast_exit, diagnostics) ==
               DeviceTeardown::kRetainLostDevice);
         CHECK(PlanDeviceTeardown(false, skip_enabled, fast_exit, diagnostics) ==
-              (skip_enabled && fast_exit && !diagnostics ? DeviceTeardown::kCheckFastExitWork
+              (skip_enabled && fast_exit && !diagnostics ? DeviceTeardown::kLeaveFinalObjects
                                                          : DeviceTeardown::kOrderly));
       }
     }
@@ -356,8 +356,13 @@ void CheckDeviceTeardown() {
 
 void CheckPipelineBuildGate() {
   using Gate = mcla::gpu::PipelineBuildGate;
+  using mcla::gpu::RetainRendererAtExit;
   Gate idle;
-  CHECK(idle.Close() == 0);
+  const uint32_t no_work = idle.Close();
+  CHECK(no_work == 0);
+  CHECK(!RetainRendererAtExit(false, no_work, false));
+  CHECK(RetainRendererAtExit(false, no_work, true));  // autosave can still be writing its file
+  CHECK(RetainRendererAtExit(true, no_work, false));
   CHECK(!Gate::Attempt(idle));
 
   Gate busy;
@@ -367,7 +372,9 @@ void CheckPipelineBuildGate() {
     {
       const Gate::Attempt compute(busy);
       CHECK(bool(compute));
-      CHECK(busy.Close() == 2);
+      const uint32_t admitted = busy.Close();
+      CHECK(admitted == 2);
+      CHECK(RetainRendererAtExit(false, admitted, false));
       CHECK(!Gate::Attempt(busy));
     }
     CHECK(busy.Close() == 1);

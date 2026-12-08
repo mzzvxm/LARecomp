@@ -607,14 +607,9 @@ void Pipelines::Shutdown() {
 
 size_t Pipelines::StopForProcessExit() {
   RequestPrecacheStop();
-  {
-    // The Vulkan driver cache read can wait for a compile. Only serialize
-    // the guest record file writes, which never hold this mutex in the driver.
-    // A still-running autosave must not replace the final records later.
-    std::lock_guard lock(autosave_publish_mutex_);
-    autosave_publish_ = false;
-  }
-  FinishSession();
+  // The render thread is stopped, so no new autosave can begin. An existing
+  // one owns its snapshot and the file until process exit or completion.
+  if (!Autosaving()) FinishSession();
   return size_t(autosave_thread_.joinable()) +
          std::count_if(workers_.begin(), workers_.end(),
                        [](const std::thread& worker) { return worker.joinable(); });
@@ -1726,10 +1721,7 @@ void Pipelines::Autosave() {
         if (save_vulkan) {
           device_->SaveVulkanPipelineCache();
         }
-        if (!bytes.empty()) {
-          std::lock_guard lock(autosave_publish_mutex_);
-          if (autosave_publish_) WriteCacheFile(bytes, records, layouts);
-        }
+        if (!bytes.empty()) WriteCacheFile(bytes, records, layouts);
         autosave_running_.store(false, std::memory_order_release);
       });
 }
