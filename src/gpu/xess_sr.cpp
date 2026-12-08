@@ -418,9 +418,15 @@ std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent output, Upscale
   if (found == g_limits.end() || size_t(mode) >= found->second.size()) return {};
   return found->second[size_t(mode)];
 }
+
+void ClearXeSSGraphicsBindings(plume::RenderCommandList* list) {
+  auto* native = static_cast<ID3D12GraphicsCommandList*>(backend::NativeListHandle(list));
+  if (native) native->SetGraphicsRootSignature(nullptr);
+}
 #else
 std::unique_ptr<TemporalBackend> MakeXeSSSrBackend() { return {}; }
 std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent, UpscaleMode) { return {}; }
+void ClearXeSSGraphicsBindings(plume::RenderCommandList*) {}
 #endif
 
 }  // namespace mcla::gpu

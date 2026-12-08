@@ -1442,6 +1442,8 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
                                                               plume::RenderTextureLayout::GENERAL));
   const bool ok = backend->Upscale(list, in);
   const bool used_rr = ok && backend->LastUpscaleUsedCompanion();
+  // Drop XeSS's native graphics root tables before the game's next draw.
+  if (frame_.upscaler == Upscaler::kXeSS && !device_->IsLost()) ClearXeSSGraphicsBindings(list);
   backend::InvalidateAfterExternalWork(list);
   list->barriers(graphics_and_compute,
                  plume::RenderTextureBarrier(product->texture.get(),
