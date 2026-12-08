@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <format>
 #include <functional>
 #include <string>
@@ -85,8 +86,18 @@ struct StageCompile {
   StageBlobs blobs;
   std::string error;
   CompileVerdict verdict = CompileVerdict::kFailed;
-  bool threw = false;
+  std::exception_ptr exception{};
 };
+
+using StageCompiler = std::function<CompileVerdict(StageCompile&, const std::function<bool()>&)>;
+using StartStageCompiler = std::function<StageCompiler(DxcStatus*)>;
+
+namespace variant_pack_detail {
+// Compiler and translator substitutes for testing the full variant step.
+std::unique_ptr<VariantStep> CreateVariantStep(std::vector<VariantDef> variants,
+                                               decltype(StageHooks::translate) translate,
+                                               StartStageCompiler start);
+}
 
 inline constexpr size_t kNoStageCompile = size_t(-1);
 
@@ -235,8 +246,7 @@ inline bool BuildStageShaders(const StagePlan& plan, const std::vector<StageComp
     }
     if (verdict == CompileVerdict::kFailed) {
       // The edited text of THIS shader does not compile: it keeps the game's own shader, one warning with dxc's first error line, and the stage goes on (local light replay-DXC).
-      const std::string why = "its edited text did not compile: " +
-                              (result.threw ? "exception while compiling " + result.label : FirstErrorLine(result.error));
+      const std::string why = "its edited text did not compile: " + FirstErrorLine(result.error);
       made.fates.CompileFailed(source->name, key_hex, why);
       hooks.warn(FailedShaderLine(def.name, source->name, key_hex, why));
       sink.Step(source->name);

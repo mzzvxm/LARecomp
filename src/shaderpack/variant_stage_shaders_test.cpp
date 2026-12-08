@@ -1,18 +1,29 @@
 #include "shaderpack/variant_stage_shaders.h"
+#include "os/file_replace.h"
+#include "shaderpack/xex_image.h"
+
+#include <algorithm>
 #include <iostream>
+#include <stdexcept>
+#include <thread>
 
 namespace sp = larecomp::shaderpack;
+namespace fs = std::filesystem;
 
 class Sink final : public sp::ProgressSink {
  public:
   void BeginPhase(const std::string&, int) override {}
   void Step(const std::string& name) override { steps.push_back(name); }
-  void Log(sp::LogLevel, const std::string&) override {}
-  bool Cancelled() const override { return false; }
+  void Log(sp::LogLevel level, const std::string& text) override {
+    if (level == sp::LogLevel::kWarn) warnings.push_back(text);
+  }
+  bool Cancelled() const override { return cancel_after_step && !steps.empty(); }
   std::vector<std::string> steps;
+  std::vector<std::string> warnings;
+  bool cancel_after_step = false;
 };
 
-int main() {
+bool CheckOrder(bool reverse) {
   const sp::VariantDef first{.feature = sp::kFeatureGBuffer, .name = "first"};
   const sp::VariantDef middle{.feature = sp::kFeatureHeadlight, .name = "middle"};
   const sp::VariantDef last{.feature = sp::kFeatureGBuffer, .name = "last"};
@@ -29,12 +40,16 @@ int main() {
   }
   // Publish every outcome in reverse order before the waiting caller resumes.
   size_t pending = jobs.size();
-  const auto wait = [&](size_t) {
-    while (pending != 0) {
-      const size_t i = --pending;
-      jobs[i].error = sources[i].name;
-      jobs[i].verdict = i == 1 ? sp::CompileVerdict::kFailed :
-                        i == 3 || i == 4 ? sp::CompileVerdict::kStop : sp::CompileVerdict::kOk;
+  const auto complete = [&](size_t i) {
+    jobs[i].error = sources[i].name;
+    jobs[i].verdict = i == 1 ? sp::CompileVerdict::kFailed :
+                      i == 3 || i == 4 ? sp::CompileVerdict::kStop : sp::CompileVerdict::kOk;
+  };
+  const auto wait = [&](size_t index) {
+    if (reverse) {
+      while (pending != 0) complete(--pending);
+    } else {
+      complete(index);
     }
     return true;
   };
@@ -53,7 +68,162 @@ int main() {
   });
   if (stages == std::vector<std::string>{"first", "4", "last"} && entries == std::vector<uint64_t>{1, 3, 6} &&
       solos == entries && sink.steps == std::vector<std::string>{"1", "2", "3", "6"} && warnings.size() == 1 &&
-      warnings.front().find("did not compile: 2") != std::string::npos) return 0;
+      warnings.front().find("did not compile: 2") != std::string::npos) return true;
   std::cerr << "Expected variant and target order, including the first stop and the failed target's warning\n";
-  return 1;
+  return false;
+}
+
+// The optional pack fixture exercises the main builder's real on-disk stamp
+// after the same injected outcomes. The synthetic shaders still go through the
+// normal variant planning, compile and pack-writing paths.
+struct SyntheticStep final : sp::VariantStep {
+  sp::VariantStep& step;
+  const sp::ContainerSet& shaders;
+  sp::VariantStepResult result;
+  SyntheticStep(sp::VariantStep& step, const sp::ContainerSet& shaders) : step(step), shaders(shaders) {}
+  bool NeedsRpfShaders() const override { return false; }
+  std::vector<sp::StampLine> ExpectedStampLines() const override { return step.ExpectedStampLines(); }
+  sp::VariantStepResult Build(const sp::VariantStepInput& input) override {
+    auto test_input = input;
+    test_input.containers = &shaders;
+    return result = step.Build(test_input);
+  }
+};
+
+enum class Fault { kException, kRejected, kCancel, kExtraStart, kNoCompiles };
+
+bool CheckBuild(unsigned threads, bool composition, Fault fault, const sp::BuildRequest* fixture, const fs::path& seed) {
+  Sink sink;
+  sink.cancel_after_step = fault == Fault::kCancel;
+  const fs::path dir = larecomp::os::UniqueTempPath(fs::temp_directory_path() / "shader-variant-test");
+  fs::create_directory(dir);
+  sp::ContainerSet shaders;
+  shaders.shaders = {{.key = 1, .name = "first"}, {.key = 2, .name = "second"}};
+  std::vector<sp::VariantDef> defs;
+  for (auto feature : {sp::kFeatureGBuffer, sp::kFeatureHeadlight}) {
+    auto& def = defs.emplace_back();
+    def.name = sp::chain::Find(feature)->name;
+    def.feature = feature;
+    def.version = 999;
+    def.pixel_shaders = {{"first", 1}, {"second", 2}};
+    def.transform = [fault, feature](const auto&, std::string_view text, const auto&) {
+      if (fault == Fault::kNoCompiles) return sp::VariantTransformResult{.skip = true};
+      return sp::VariantTransformResult{.ok = true, .hlsl = std::string(text) + std::to_string(feature)};
+    };
+    if (!composition) break;
+  }
+  const auto caller = std::this_thread::get_id();
+  std::atomic<unsigned> compiles{0};
+  std::atomic<bool> ran_on_expected_thread{false};
+  unsigned starts = 0;
+  const auto make_compiler = [&](sp::DxcStatus* status) -> sp::StageCompiler {
+    if (++starts > 1 && fault == Fault::kExtraStart) {
+      status->message = "fake start failure";
+      return {};
+    }
+    return [&](sp::StageCompile& job, const auto&) {
+      ++compiles;
+      if (job.label.starts_with("first [") && (job.label.contains("features") == composition)) {
+        ran_on_expected_thread = (std::this_thread::get_id() == caller) == (threads == 1);
+        if (fault == Fault::kException) {
+          if (threads == 1) throw std::runtime_error("fake compile exception");
+          throw 1;  // A non-standard exception must also reach the step.
+        }
+        if (fault == Fault::kRejected) {
+          job.error = "error: bad HLSL";
+          return sp::CompileVerdict::kFailed;
+        }
+      }
+      job.blobs.spirv = {3, 2, 35, 7};
+      return sp::CompileVerdict::kOk;
+    };
+  };
+  auto step = sp::variant_pack_detail::CreateVariantStep(std::move(defs),
+      [](const auto& source, auto* out, auto*) {
+        out->stage = sp::ShaderStage::kPixel;
+        out->hlsl = source.name;
+        return true;
+      }, make_compiler);
+  sp::VariantStepResult result;
+  bool disk_ok = true;
+  const bool should_build = fault != Fault::kException && fault != Fault::kCancel;
+  if (fixture) {
+    for (const char* file : {sp::kPackFileName, sp::kStampFileName}) fs::copy_file(seed / file, dir / file);
+    SyntheticStep synthetic(*step, shaders);
+    auto request = *fixture;
+    request.out_dir = dir;
+    request.sink = &sink;
+    request.variant_step = &synthetic;
+    request.threads = threads;
+    const auto build = sp::BuildShaderPacks(request);
+    result = std::move(synthetic.result);
+    sp::Stamp stamp;
+    std::string error;
+    disk_ok = build.ok() && build.variants_only && sp::Stamp::Read(dir / sp::kStampFileName, &stamp, &error);
+    disk_ok &= std::any_of(stamp.lines().begin(), stamp.lines().end(), [](const auto& line) {
+      return line.key.starts_with(sp::kStampVariantsPrefix);
+    }) == should_build;
+    const auto current = sp::CheckStamp(dir, fixture->formats, {fixture->game_root, fixture->dxc_dir}, &synthetic);
+    disk_ok &= current.main_ok && current.variants_ok == should_build;
+  } else {
+    auto previous_log = sp::SetLogCallback([&](auto level, const auto& text) { sink.Log(level, text); });
+    result = step->Build({.containers = &shaders, .out_dir = dir, .formats = sp::kSpirv, .threads = threads, .sink = &sink});
+    sp::SetLogCallback(std::move(previous_log));
+  }
+  const bool has_pack = fs::exists(dir / sp::kVariantPackFileName);
+  fs::remove_all(dir);
+  bool ok = disk_ok && result.built == should_build && has_pack == should_build && (result.stamp_lines.empty() == !should_build);
+  if (fault == Fault::kException) {
+    ok &= ran_on_expected_thread && result.message.contains(threads == 1 ? "fake compile exception" : "unknown exception");
+  }
+  if (fault == Fault::kRejected) {
+    const auto key = composition ? "variants_composed_left_out" : "variants_gbuffer_failed_shaders";
+    ok &= ran_on_expected_thread && std::any_of(result.stamp_lines.begin(), result.stamp_lines.end(), [&](const auto& line) {
+      return line.key == key && line.value.contains("bad HLSL");
+    });
+  }
+  if (fault == Fault::kCancel) ok &= sink.steps.size() == 1 && result.message.contains("cancelled");
+  if (fault == Fault::kExtraStart) {
+    ok &= starts == 2 && compiles == 2 && std::count_if(sink.warnings.begin(), sink.warnings.end(), [](const auto& line) {
+      return line.contains("fake start failure");
+    }) == 1;
+  }
+  if (fault == Fault::kNoCompiles) ok &= starts == 1 && compiles == 0;
+  if (!ok) std::cerr << "Unexpected build result with " << threads << " threads, composition "
+                     << composition << ", fault " << int(fault) << ": " << result.message << '\n';
+  return ok;
+}
+
+int main(int argc, char** argv) {
+  bool ok = CheckOrder(true) && CheckOrder(false);
+  sp::BuildRequest fixture;
+  sp::XexImage image;
+  if (argc == 4) {
+    fixture.game_root = argv[1];
+    fixture.dxc_dir = argv[2];
+    fixture.formats = sp::kDxil | sp::kSpirv;
+    std::string error;
+    if (!sp::LoadXexImage(fixture.game_root / "default.xex", &image, &error)) {
+      std::cerr << error << '\n';
+      return 1;
+    }
+    image.data.resize(sp::kGuestImageSize, 0);
+    fixture.image = {image.data.data(), image.data.size()};
+  } else if (argc != 1) {
+    std::cerr << "Pass game, compiler and seed pack folders for the on-disk stamp check\n";
+    return 1;
+  }
+  for (bool composition : {false, true}) {
+    for (unsigned threads : {1u, 2u}) {
+      for (auto fault : {Fault::kException, Fault::kRejected}) {
+        ok &= CheckBuild(threads, composition, fault, argc == 4 ? &fixture : nullptr, argc == 4 ? argv[3] : "");
+      }
+    }
+  }
+  if (argc == 1) {
+    for (auto fault : {Fault::kCancel, Fault::kExtraStart, Fault::kNoCompiles}) {
+      ok &= CheckBuild(2, false, fault, nullptr, {});
+    }
+  }
+  return ok ? 0 : 1;
 }
