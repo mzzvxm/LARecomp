@@ -4,10 +4,17 @@ Texture2D<float4> g_view_normal : register(t1);
 [[vk::image_format("rgba16f")]]
 #endif
 RWTexture2D<float4> g_motion : register(u2);
+#if BOUNCE_LIVE_GUIDES
+#ifdef __spirv__
+[[vk::image_format("rgb10_a2")]]
+#endif
+RWTexture2D<float4> g_normal_roughness : register(u3);
+#else
 #ifdef __spirv__
 [[vk::image_format("r32ui")]]
 #endif
 RWTexture2D<uint> g_normal_roughness : register(u3);
+#endif
 #ifdef __spirv__
 [[vk::image_format("r32f")]]
 #endif
@@ -27,7 +34,7 @@ struct GuidePush
 ConstantBuffer<GuidePush> g_push : register(b0, space1);
 #endif
 
-uint PackGuide(float3 normal, float roughness)
+void StoreNormalGuide(uint2 p, float3 normal, float roughness)
 {
     // Project onto the unit octahedron. Rotate its equatorial diamond so
     // the two stored coordinates independently span the UNORM square.
@@ -40,7 +47,11 @@ uint PackGuide(float3 normal, float roughness)
     const float hemisphere = normal.z < 0.0 ? -1.0 : 1.0;
     const float z = 0.5 + 0.5 * hemisphere * max(half_bin_guard, roughness);
     const uint3 q = uint3(round(saturate(float3(xy, z)) * 1023.0));
-    return q.x | (q.y << 10) | (q.z << 20);
+#if BOUNCE_LIVE_GUIDES
+    g_normal_roughness[p] = float4(float3(q) / 1023.0, 0.0);
+#else
+    g_normal_roughness[p] = q.x | (q.y << 10) | (q.z << 20);
+#endif
 }
 
 [numthreads(8, 8, 1)]
@@ -55,7 +66,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (!(depth > 0.0) || !isfinite(depth))
     {
         g_motion[p] = 0.0;
-        g_normal_roughness[p] = PackGuide(float3(0.0, 1.0, 0.0), 1.0);
+        StoreNormalGuide(p, float3(0.0, 1.0, 0.0), 1.0);
         g_view_z[p] = 65504.0;
         return;
     }
@@ -81,5 +92,5 @@ void main(uint3 id : SV_DispatchThreadID)
     const float4 guide = g_view_normal.Load(int3(p, 0));
     const float3 world_normal = guide.x * g_push.world_axes[0].xyz + guide.y * g_push.world_axes[1].xyz +
                                 guide.z * g_push.world_axes[2].xyz;
-    g_normal_roughness[p] = PackGuide(world_normal, saturate(guide.w));
+    StoreNormalGuide(p, world_normal, saturate(guide.w));
 }
