@@ -94,6 +94,10 @@ inline constexpr uint32_t kFlagOcclusion = 1u << 1;   // OcclusionInfo was read:
 inline constexpr uint32_t kFlagShadow = 1u << 2;      // Local light replay: the shadow view table is in the buffer and its atlas is there: a light with views of the atlas is shadowed
 inline constexpr uint32_t kFlagLampShadow = 1u << 3;  // Street lamp shadows: the street lamps' table is in the buffer and its atlas is there: a lamp's light with views is shadowed (or, for a lamp the game lights, its shadowed share taken away)
 inline constexpr uint32_t kFlagRtMask = 1u << 4;      // Local light ray tracing: the ray traced visibility's table is in the buffer and its images are this frame's: a light with a channel reads it
+// The camera projects the picture, which can be smaller than the tiled plane.
+inline constexpr std::array<uint32_t, 2> RenderSize(std::array<uint32_t, 2> picture, uint32_t plane_width, uint32_t plane_height) {
+  return {picture[0] <= plane_width ? picture[0] : 0u, picture[1] <= plane_height ? picture[1] : 0u};
+}
 
 // PassHeader::debug: what the pass draws for a street lamp's light instead of the light (mcla_gpu_lamp_shadows_view): 0 the light, 1 the shadow's own picture (red where the lamp's shadow takes
 // light, green where it is lit), 2 the lamp's table row (a colour for each lamp, brighter in the shadow), 3 REMOVE: the lamp's whole term taken away whatever the shadow (a game lamp: -term; an owned

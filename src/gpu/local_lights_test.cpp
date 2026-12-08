@@ -795,6 +795,15 @@ void DepthBoundChecks() {
 // ---------------------------------------------------------------------------
 
 void BufferChecks() {
+  constexpr std::array<uint32_t, 2> picture{1920, 1080};
+  Check(lp::RenderSize(picture, 1920, 1104) == picture,
+        "the light buffer keeps the camera's picture height when the planes are padded");
+  Check(lp::RenderSize(picture, 1920, 1080) == picture,
+        "the light buffer keeps the full picture when it fills the planes");
+  Check(lp::RenderSize(picture, 1920, 1072)[1] == 0,
+        "the light pass cannot address a picture taller than its planes");
+  Check(lp::RenderSize({1920, 0}, 1920, 1104)[1] == 0,
+        "the light pass needs a known picture before it can project pixels");
   Lcg rng;
   float vi[16];
   lp::Rows rows;
@@ -1348,6 +1357,16 @@ void PbrLightChecks() {
     Check((hm.on > 0.5f) == tm.on, "the material's switch");
     const hlsl_shim::float3 hw(wc[0], wc[1], wc[2]), hn(n[0], n[1], n[2]), ha(albedo[0], albedo[1], albedo[2]);
     const hlsl_shim::float3 got = hlsl_shim::LpLightAt(ul, g, hw, hn, ha, lit, hm);
+    hlsl_shim::LpMaterial without_grid = hm;
+    without_grid.has_lamp_grid = false;
+    const auto no_grid_light = hlsl_shim::LpLightAt(ul, g, hw, hn, ha, lit, without_grid);
+    if (game_lit) {
+      Check(no_grid_light.x == 0 && no_grid_light.y == 0 && no_grid_light.z == 0,
+            "a receiver without the game's lamp grid cannot lose its lamp term");
+    } else {
+      Check(no_grid_light.x == got.x && no_grid_light.y == got.y && no_grid_light.z == got.z,
+            "a receiver without the game's lamp grid still takes the lights we own");
+    }
     float want[3];
     lp::LightAt(l, in.units, rows.position, wc, n, albedo, lit, tm, want);
     CheckRel(got.x, want[0], 2.0e-4, 1.0e-6, Num("the model's light, red (round %.0f)", round));
@@ -2157,6 +2176,20 @@ void SourceChecks(const std::string& src) {
             Has(vpl_shader, "if (v.material_code != 0u)") &&
             Has(vpl_shader, "albedo *= PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy), nv);"),
         "PBR preserves the indirect composite while its direct draws shade the full-size material");
+  Check(Has(scene, "block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);"),
+        "the draw uses the actual pixel shader key for the vehicle grid mode");
+  Check(Has(ps, "const float4 rt3 = LoadPlane(g_push.slots.w, p);") &&
+            Has(ps, "mat.has_lamp_grid = GbRt3HasLampGrid(rt3);"),
+        "the light pass reads the vehicle grid bit from the material plane");
+  Check(Has(cpp, "ll::RenderSize(sf.render, gb.width, gb.height)") &&
+            Has(cpp, "ll::ScissorOfLight(l, rows, tan_x, tan_y, width, height)") &&
+            Has(cpp, "ll::ClipCarLampScissor(l, rows, tan_x, tan_y, width, height, rect)") &&
+            Has(cpp, "rin.render[0] = width;") && Has(cpp, "rin.render[1] = height;") &&
+            Has(cpp, "scissor_of_light(light, rows, tan_x, tan_y, width, height)") &&
+            Has(cpp, "ll::ClipCarLampScissor(light, rows, tan_x, tan_y, width, height, rect)") &&
+            Has(cpp, "in.width = width;") && Has(cpp, "in.height = height;") &&
+            Has(cpp, "RenderViewport viewport{0.0f, 0.0f, float(width), float(height)};"),
+        "light projection, masks, scissors and viewport use the picture extent");
   // The pass reads the neon contact setting live.
   Check(Has(cpp, "const bool contact_on = st::mcla_gpu_neon_contact.Get();") && Has(cpp, "contact_on_ = contact_on;"), "the pass reads mcla_gpu_neon_contact live (the A/B of the contact term)");
   // The pass draws from PlanDraws and reads the cost override live.
