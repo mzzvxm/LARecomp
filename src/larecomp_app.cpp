@@ -242,7 +242,9 @@ bool IsValidGameRoot(const std::filesystem::path& p) {
 
 // The game files: MCLA_GAME_DATA, the folder the installer remembered, then a walk up from the exe (MCLA_Game_Files/,
 // game/, assets/, the folder itself). Empty when nothing is found (the installer wizard then runs).
-std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::vector<std::string>& notes) {
+std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::vector<std::string>& notes,
+                                  bool& remembered_install_rejected) {
+  remembered_install_rejected = false;
   if (const char* env = std::getenv("MCLA_GAME_DATA"); env && *env) {
     std::filesystem::path p(env);
     if (IsValidGameRoot(p)) return p;
@@ -252,11 +254,15 @@ std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::
   std::string remembered_warning;
   if (const auto remembered = larecomp::RememberedGameInstall(user_root, remembered_warning);
       !remembered.empty()) {
-    if (IsValidGameRoot(remembered)) return remembered;
+    const auto utf8 = remembered.u8string();
+    const std::string remembered_text(utf8.begin(), utf8.end());
+    if (IsValidGameRoot(remembered)) {
+      LARECOMP_APP_INFO("Game data: using remembered install directory '{}'", remembered_text);
+      return remembered;
+    }
     std::error_code ec;
     const bool directory = std::filesystem::is_directory(remembered, ec);
-    const auto utf8 = remembered.u8string();
-    remembered_warning = "remembered install directory '" + std::string(utf8.begin(), utf8.end()) + "'";
+    remembered_warning = "remembered install directory '" + remembered_text + "'";
     if (ec && ec != std::errc::no_such_file_or_directory) {
       remembered_warning += " is inaccessible (" + ec.message() + ")";
     } else if (!directory) {
@@ -265,7 +271,8 @@ std::filesystem::path FindGameRoot(const std::filesystem::path& user_root, std::
       remembered_warning += " does not have readable game files";
     }
   }
-  if (!remembered_warning.empty()) notes.push_back(std::move(remembered_warning));
+  remembered_install_rejected = !remembered_warning.empty();
+  if (remembered_install_rejected) notes.push_back(std::move(remembered_warning));
   const auto exe = rex::platform::GetExecutableFolder();
   for (std::filesystem::path dir = exe; !dir.empty() && dir != dir.parent_path(); dir = dir.parent_path()) {
     for (const char* sub : {"MCLA_Game_Files", "game", "assets"}) {
@@ -761,7 +768,9 @@ rex::Result<void> LarecompApp::OnInit() {
   rex::kernel::TitlePaths& tp = GetTitleRuntime().GetTitlePaths();
   if (!IsValidGameRoot(tp.game_root.Get())) {
     std::vector<std::string> notes;
-    if (auto found = FindGameRoot(rex::GetPathSettings().user_root.Get(), notes); !found.empty()) {
+    if (auto found = FindGameRoot(rex::GetPathSettings().user_root.Get(), notes, remembered_install_rejected_);
+        !found.empty()) {
+      LARECOMP_APP_INFO("Game data: startup search found the game files");
       (void)tp.game_root.Set(found);
     } else if (tp.game_root.Get().empty()) {
       (void)tp.game_root.Set(rex::platform::GetExecutableFolder() / "assets");  // the historical default: IsGameInstalled fails there
@@ -1000,13 +1009,14 @@ bool LarecompApp::RunSetupFrame() {
           } else {
             // The folder the player installed to becomes the game root (title.game_root is kLockedInGame: writable until
             // LaunchTitle); the next step and the SDK's LaunchTitle read it from there.
-            larecomp::ShowRexglueIsoInstallWizard(ui, paths, [this](larecomp::Paths installed) {
-              if (auto set = GetTitleRuntime().GetTitlePaths().game_root.Set(installed.game_root); !set) {
-                LARECOMP_APP_WARN("Game install: title.game_root could not be set to '{}': {}", installed.game_root.string(),
-                                  set.error().GetDescription());
-              }
-              step_done_ = true;
-            });
+            larecomp::ShowRexglueIsoInstallWizard(
+                ui, paths, remembered_install_rejected_, [this](larecomp::Paths installed) {
+                  if (auto set = GetTitleRuntime().GetTitlePaths().game_root.Set(installed.game_root); !set) {
+                    LARECOMP_APP_WARN("Game install: title.game_root could not be set to '{}': {}",
+                                      installed.game_root.string(), set.error().GetDescription());
+                  }
+                  step_done_ = true;
+                });
           }
         }
       }
