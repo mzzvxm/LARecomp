@@ -97,6 +97,7 @@ add_library(larecomp_gpu OBJECT
     headlight_rig.cpp
     input_layout.cpp
     latency.cpp
+    latency_frame_ids.cpp
     lamp_shadows.cpp
     latency_streamline.cpp
     layout.cpp
@@ -153,6 +154,7 @@ add_library(larecomp_gpu OBJECT
     sync_builds.cpp
     temporal.cpp
     temporal_backend.cpp
+    xess_sr.cpp
     temporal_camera.cpp
     temporal_cut.cpp
     temporal_mv.cpp
@@ -1072,6 +1074,10 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
 
+add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
+    latency_xell_reducer_test.cpp latency_frame_ids.cpp)
+target_link_libraries(larecomp_latency_xell_reducer_test PRIVATE Threads::Threads)
+
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
     target_sources(larecomp_gpu PRIVATE latency_d3d12.cpp)
@@ -1227,6 +1233,30 @@ endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
 target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+add_library(larecomp_xess_loader STATIC xess_loader.cpp)
+target_compile_features(larecomp_xess_loader PRIVATE cxx_std_23)
+target_link_libraries(larecomp_gpu PRIVATE larecomp_xess_loader)
+# Build larecomp_xess_loader_test and run the resulting executable. With the
+# Windows kit enabled, pass the staged game directory and a new scratch directory.
+# The archive and pin cases are run with:
+# cmake -Darchive=<official ZIP> -Doutput=<new scratch directory> -P src/gpu/xess_pins_test.cmake
+add_executable(larecomp_xess_loader_test EXCLUDE_FROM_ALL xess_loader_test.cpp)
+target_compile_features(larecomp_xess_loader_test PRIVATE cxx_std_23)
+target_link_libraries(larecomp_xess_loader_test PRIVATE larecomp_xess_loader)
+if(LARECOMP_XESS_KIT)
+    configure_file(xess_pins.h.in xess_pins.h @ONLY)
+    set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    target_compile_definitions(larecomp_xess_loader PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_compile_definitions(larecomp_xess_loader_test PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_include_directories(larecomp_xess_loader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    # Use the same Vulkan headers as the renderer.
+    target_include_directories(larecomp_xess_loader SYSTEM PRIVATE
+        "${LARECOMP_XESS_KIT}/inc" "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_xess_loader PRIVATE bcrypt)
+endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
 endforeach()
