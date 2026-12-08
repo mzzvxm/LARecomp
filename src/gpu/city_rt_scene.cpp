@@ -21,6 +21,7 @@
 #include "city_refl_setting.h"
 #include "device.h"
 #include "gfx_preset.h"
+#include "gpu_class.h"
 #include "hitch.h"
 #include "pass_timing.h"
 #include "rt_tier.h"
@@ -1040,6 +1041,10 @@ void CityRtScene::RefreshTexturePriorities() {
     if (hi) hit_->SetSectorDistance(i, false, distance);
     if (lod) hit_->SetSectorDistance(i, true, distance);
   }
+}
+
+float CityRtScene::SafeRange() const {
+  return SafeRange(city_rt::GameHiRadius(gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get())));
 }
 
 float CityRtScene::SafeRange(float game_hi_radius) const {

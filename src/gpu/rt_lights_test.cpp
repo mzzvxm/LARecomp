@@ -2285,7 +2285,7 @@ void TestSources(const std::string& src) {
   }
   // the shared noise, at the light's own sample, in the rows' flags
   CHECK(Has(host, "(blue_ ? rt::kFlagBlue : 0u)") && Has(host, "header.rays = rays_;") && Has(host, "header.max_range = rt::kMaxRangeMetres;"));
-  CHECK(Has(host, "header.city_safe_range = service_->SafeCityReceiverRange(game_hi_radius);"));
+  CHECK(Has(host, "header.city_safe_range = service_->SafeCityReceiverRange();"));
 }
 
 }  // namespace

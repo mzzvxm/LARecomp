@@ -3,7 +3,7 @@
 // Rules for tracing visibility of the top K local lights.
 // ===========================================================================
 // WHAT IT IS. The deferred light pass (local_lights.h) multiplies a light's term by the visibility the shadow atlas gives it (a raster replay of the main view's draws). This adds the second
-// provider the light frame's `ShadowKind::kRtMask` reserved a place for: ONE ray from every pixel to every light of the top K, against the top level (the city's structures and the cars), traced
+// provider the light frame's `ShadowKind::kRtMask` reserved a place for: ONE ray from every pixel to every light of the top K, against the cars and, within the safe receiver radius, the city, traced
 // at the occlusion's size into a mask image (three lights an image: the filter's alpha is its history length), filtered by RtDenoise (our temporal + a-trous), read by the light pass. This
 // header is everything of it that needs no renderer and no GPU (rt_lights_test.cpp runs it): the settings' words, which lights get a ray and in which channel, the rows the trace reads, the table
 // the light pass reads, and the rule that composes the visibility with the light.
