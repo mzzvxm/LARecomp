@@ -368,6 +368,9 @@ add_executable(larecomp_gbuffer_night_test EXCLUDE_FROM_ALL
     hash.cpp)
 target_compile_features(larecomp_gbuffer_night_test PRIVATE cxx_std_23)
 target_include_directories(larecomp_gbuffer_night_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." "${_larecomp_xxhash_include}")
+
+add_executable(larecomp_variant_stage_shaders_test EXCLUDE_FROM_ALL variant_stage_shaders_test.cpp)
+target_link_libraries(larecomp_variant_stage_shaders_test PRIVATE larecomp_shaderpack)
 # The G-buffer's day families (variants/gbuffer_day.h: 42 pixel shaders with their normal sources, and the vertex stage's three shaders): cmake --build <dir> --target
 # larecomp_gbuffer_day_test, then run it [<src/gpu/hlsl/gbuffer_common.hlsli> [<folder of translated HLSL> [<folder for the transformed texts>]]] (exit 0 = passed).
 add_executable(larecomp_gbuffer_day_test EXCLUDE_FROM_ALL

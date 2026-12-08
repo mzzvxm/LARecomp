@@ -68,7 +68,7 @@ namespace {
 // only), so a second shader of the same name in the RPF makes it fail where the Python would not.
 // The identity lookup comes first and is what decides on the retail game.
 const ShaderSource* ResolveShader(const ContainerSet& set, const VariantShader& target, ShaderStage stage,
-                                  std::string* error) {
+                                  std::string* error, std::vector<std::string>* warnings) {
   if (const ShaderSource* by_key = set.Find(target.key); by_key && by_key->stage == stage) return by_key;
   const ShaderSource* found = nullptr;
   size_t count = 0;
@@ -86,8 +86,10 @@ const ShaderSource* ResolveShader(const ContainerSet& set, const VariantShader& 
     *error = std::format("{} is not {} shader", target.name, stage == ShaderStage::kPixel ? "a pixel" : "a vertex");
     return nullptr;
   }
-  SHADERPACK_LOG_WARN("shader variants: {} was found by its name ({}), not by its known identity {}", target.name,
-                      Hex64(found->key), Hex64(target.key));
+  auto warning = std::format("shader variants: {} was found by its name ({}), not by its known identity {}",
+                             target.name, Hex64(found->key), Hex64(target.key));
+  if (warnings) warnings->push_back(std::move(warning));
+  else SHADERPACK_LOG_WARN("{}", warning);
   return found;
 }
 
@@ -202,6 +204,62 @@ CompileVerdict CompileChecked(DxcWorker& worker, const std::function<bool()>& ca
 
 using Compiled = StageBlobs;  // the blobs of one compile (variant_stage_shaders.h)
 
+bool CompileVariantStages(const VariantStepInput& input, DxcWorker& first_worker, uint32_t formats,
+                          std::vector<StageCompile>& jobs, const auto& merge) {
+  std::vector<std::atomic<bool>> ready(jobs.size());
+  std::atomic<size_t> next{0};
+  std::atomic<bool> stop{false};
+  const std::function<bool()> stopped = [&] { return stop.load(); };
+  const auto compile = [&](DxcWorker& worker, StageCompile& job) {
+    return CompileChecked(worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label,
+                          &job.blobs.dxil, &job.blobs.spirv, &job.error);
+  };
+  const auto work = [&](std::stop_token token, DxcWorker& worker) {
+    while (!token.stop_requested() && !stopped()) {
+      const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+      if (index >= jobs.size()) break;
+      StageCompile& job = jobs[index];
+      try {
+        job.verdict = compile(worker, job);
+      } catch (...) {
+        job.threw = true;
+        job.verdict = CompileVerdict::kFailed;
+      }
+      ready[index].store(true, std::memory_order_release);
+    }
+  };
+  const size_t threads = std::min<size_t>(std::max(1u, input.threads), jobs.size());
+  std::vector<std::jthread> pool;
+  pool.reserve(threads);
+  if (threads) pool.emplace_back(work, std::ref(first_worker));
+  std::string start_failure;
+  try {
+    for (size_t i = 1; i < threads; ++i) {
+      DxcStatus status;
+      auto worker = input.dxc->CreateWorker(&status);
+      if (!worker) {
+        start_failure = status.message;
+        break;
+      }
+      pool.emplace_back([&, worker = std::move(worker)](std::stop_token token) { work(token, *worker); });
+    }
+  } catch (...) {
+    start_failure = "exception starting an extra worker";
+  }
+  if (pool.size() < threads) {
+    SHADERPACK_LOG_WARN("the shader compiler could not start an extra worker: {} (continuing with {})", start_failure, pool.size());
+  }
+  const bool merged = merge([&](size_t index) {
+    while (!input.sink->Cancelled()) {
+      if (ready[index].load(std::memory_order_acquire)) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    return false;
+  });
+  stop.store(true);
+  return merged;
+}
+
 class VariantStepImpl final : public VariantStep {
  public:
   explicit VariantStepImpl(std::vector<VariantDef> variants) : variants_(std::move(variants)) {}
@@ -250,11 +308,11 @@ class VariantStepImpl final : public VariantStep {
   // retail one), then every one whose name ends with one of its suffixes, in key order (the container set
   // is sorted by key), each once. False with *error when a named shader is not there.
   static bool ListTargets(const ContainerSet& set, const VariantDef& def, std::vector<Target>* targets,
-                          std::string* error) {
+                          std::string* error, std::vector<std::string>* warnings = nullptr) {
     targets->clear();
     const ShaderStage stage = def.vertex ? ShaderStage::kVertex : ShaderStage::kPixel;
     for (const VariantShader& named : def.pixel_shaders) {
-      const ShaderSource* pixel = ResolveShader(set, named, stage, error);
+      const ShaderSource* pixel = ResolveShader(set, named, stage, error, warnings);
       if (!pixel) return false;
       targets->push_back({named, pixel});
     }
@@ -273,69 +331,52 @@ class VariantStepImpl final : public VariantStep {
     return true;
   }
 
-  // One stage on its own: its vertex shaders, then each of its shaders translated, edited, compiled for the
-  // formats asked and checked. False with *error (the first thing that went wrong) and nothing of it in
-  // *entries; *note is a few words for the summary line (the compiles, the shaders left out or failed); `solo` gets one
-  // record per shader that was made, for the composition pass. A shader whose text the edits do not fit (the transform says
-  // !ok, not skip) has no variant and costs the stage nothing else (variant_shader_fate.h): one warning each, and *failed
-  // gets its stamp text. The same for a shader whose edited text does not compile (local light replay-DXC: variant_stage_shaders.h). The stage fails only when none of its shaders could be made, or for a cancel or a
-  // compiler that cannot be used at all.
-  bool BuildVariant(const VariantStepInput& input, DxcWorker& worker, const VariantDef& def, uint32_t formats,
-                    std::vector<PackEntry>* entries, std::vector<SoloShader>* solo, std::string* note, std::string* failed_stamp, std::string* error) const {
-    ProgressSink& sink = *input.sink;
-    const std::function<bool()> cancelled = [&sink] { return sink.Cancelled(); };
+  void PlanVariant(const ContainerSet& containers, const StageHooks& hooks, StagePlan* plan, std::vector<StageCompile>* jobs) const {
+    const VariantDef& def = *plan->def;
+    std::string* const error = &plan->error;
     if (!def.transform) {
       *error = "it has no transform";
-      return false;
+      return;
     }
     if (def.pixel_shaders.empty() && def.pixel_name_suffixes.empty()) {
       *error = def.vertex ? "it names no vertex shader" : "it names no pixel shader";
-      return false;
+      return;
     }
     const chain::FeatureInfo* row = chain::Find(def.feature);
     if (!row) {
       *error = std::format("its feature {} has no row in the chain's table (variant_chain.h kFeatures)", def.feature);
-      return false;
+      return;
     }
     if (row->name != def.name || (row->stage == chain::Stage::kVertex) != def.vertex) {
       *error = std::format("its feature {} is the table's {} ({} stage), not {} ({} stage)", def.feature, row->name,
                            row->stage == chain::Stage::kVertex ? "vertex" : "pixel", def.name, def.vertex ? "vertex" : "pixel");
-      return false;
+      return;
     }
     if (def.vertex_shaders.size() > kVariantVertexShaders) {
       *error = std::format("it names {} vertex shaders (at most {})", def.vertex_shaders.size(),
                            kVariantVertexShaders);
-      return false;
+      return;
     }
-    const ShaderStage stage = def.vertex ? ShaderStage::kVertex : ShaderStage::kPixel;
-    const char* const stage_text = def.vertex ? "vertex" : "pixel";
 
     // 1. The vertex shaders the pixel shaders are drawn with.
-    std::array<uint64_t, kVariantVertexShaders> vs_keys{};
     for (size_t i = 0; i < def.vertex_shaders.size(); ++i) {
       const ShaderSource* vertex =
-          ResolveShader(*input.containers, def.vertex_shaders[i], ShaderStage::kVertex, error);
-      if (!vertex) return false;
-      vs_keys[i] = vertex->key;
+          ResolveShader(containers, def.vertex_shaders[i], ShaderStage::kVertex, error, &plan->warnings);
+      if (!vertex) return;
+      plan->vs_keys[i] = vertex->key;
     }
 
-    // 2. Each shader: the translator's own text, the edits, the blobs (variant_stage_shaders.h BuildStageShaders: spec variant 0, no alpha test, the formats of the main pack, the same dxc
-    // arguments as every other shader of the pack, dxc.h). Shaders whose edited text is the same are compiled once (the blobs depend on the text alone). A shader whose edits do not fit
-    // or whose text does not compile loses its own variant only; a cancel or an unusable compiler stops the stage.
     std::vector<Target> targets;
-    if (!ListTargets(*input.containers, def, &targets, error)) return false;
-    StageHooks hooks;
-    hooks.translate = [](const ShaderSource& source, TranslatedShader* out, std::string* why) { return TranslateContainer(source.container, out, why); };
-    hooks.compile = [&](const std::string& hlsl, uint32_t spec, const std::string& label, StageBlobs* blobs, std::string* why) {
-      return CompileChecked(worker, cancelled, formats, stage, hlsl, spec, label, &blobs->dxil, &blobs->spirv, why);
-    };
-    hooks.warn = [](const std::string& line) { SHADERPACK_LOG_WARN("{}", line); };
-    StageShaders stage_shaders;
-    if (!BuildStageShaders(def, *row, vs_keys, targets, sink, hooks, &stage_shaders, error)) return false;
+    if (!ListTargets(containers, def, &targets, error, &plan->warnings)) return;
+    PlanStageShaders(def, *row, targets, hooks, plan, jobs, error);
+  }
+
+  static bool SummarizeVariant(const StagePlan& plan, StageShaders& stage_shaders, std::string* note, std::string* error) {
+    const VariantDef& def = *plan.def;
     ShaderFateTally& fates = stage_shaders.fates;  // what became of each shader: built, left out (by reason), failed (no variant for it)
     std::vector<PackEntry>& made = stage_shaders.made;
     if (made.empty()) {
-      *error = std::format("none of its {} {} shaders is one its edits are for", targets.size(), stage_text);
+      *error = std::format("none of its {} {} shaders is one its edits are for", plan.targets.size(), def.vertex ? "vertex" : "pixel");
       if (fates.any_failed()) *error += std::format(" ({} failed, the first: {})", fates.failed.size(), fates.failed.front());
       return false;
     }
@@ -347,9 +388,6 @@ class VariantStepImpl final : public VariantStep {
       if (stage_shaders.twin_compiles != 0) *note += std::format(", {} of them for spec variant 1", stage_shaders.twin_compiles);
       *note += fates.NoteText();
     }
-    *failed_stamp = fates.StampText();
-    for (PackEntry& entry : made) entries->push_back(std::move(entry));
-    for (SoloShader& s : stage_shaders.solo) solo->push_back(std::move(s));
     return true;
   }
 
@@ -566,12 +604,12 @@ class VariantStepImpl final : public VariantStep {
     std::string left_out_text;
     std::vector<VariantTarget> made_targets;  // every (variant, shader) entry, for the overlap check
     std::vector<SoloShader> solo;             // every shader a stage made alone, for the composition pass
-    for (const VariantDef& def : variants_) {
-      std::string error;
+    const auto accept = [&](const StagePlan& plan, bool ok, StageShaders& stage_shaders, std::string& error) {
+      const VariantDef& def = *plan.def;
       std::string note;
-      std::string failed_stamp;
-      std::vector<PackEntry> made;
-      if (BuildVariant(input, *worker, def, formats, &made, &solo, &note, &failed_stamp, &error)) {
+      if (ok && SummarizeVariant(plan, stage_shaders, &note, &error)) {
+        auto& made = stage_shaders.made;
+        const std::string failed_stamp = stage_shaders.fates.StampText();
         AddVariantLines(def, &variant_lines);
         if (!failed_stamp.empty()) variant_lines.push_back({StampKey(def, "failed_shaders"), failed_stamp});  // informational: shaders whose text the edits did not fit, which keep the game's own
         std::string keys;
@@ -599,9 +637,9 @@ class VariantStepImpl final : public VariantStep {
           made_targets.push_back({def.name, entry.key});
           entries.push_back(std::move(entry));
         }
+        for (SoloShader& shader : stage_shaders.solo) solo.push_back(std::move(shader));
       } else {
-        if (sink.Cancelled()) return fail("The shader build was cancelled.");
-        // A stage that failed has no solo records either (BuildVariant adds them only when it succeeds), so no composition of it is tried.
+        if (sink.Cancelled()) return false;
         SHADERPACK_LOG_WARN("the shader variant {} was not built: {}", def.name, error);
         if (!left_out_text.empty()) left_out_text += "; ";
         left_out_text += def.name + ": " + error;
@@ -610,6 +648,22 @@ class VariantStepImpl final : public VariantStep {
         AddVariantLines(def, &variant_lines);
         AddLeftOutLine(def, error, &variant_lines);
       }
+      return true;
+    };
+    {
+      StageHooks hooks;
+      hooks.translate = [](const ShaderSource& source, TranslatedShader* out, std::string* why) { return TranslateContainer(source.container, out, why); };
+      hooks.warn = [](const std::string& line) { SHADERPACK_LOG_WARN("{}", line); };
+      std::vector<StagePlan> plans;
+      std::vector<StageCompile> jobs;
+      for (const VariantDef& def : variants_) {
+        if (sink.Cancelled()) return fail("The shader build was cancelled.");
+        auto& plan = plans.emplace_back(StagePlan{&def});
+        PlanVariant(*input.containers, hooks, &plan, &jobs);
+      }
+      if (!CompileVariantStages(input, *worker, formats, jobs, [&](const auto& wait) {
+            return MergeVariantStages(plans, jobs, sink, wait, hooks, accept);
+          }) || sink.Cancelled()) return fail("The shader build was cancelled.");
     }
     // When no variant could be made (a game whose shader text none of the edits fit) the pack is written with
     // no entries: the renderer draws the game's own shaders and the stamp is current, instead of every start
