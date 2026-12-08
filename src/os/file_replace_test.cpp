@@ -243,6 +243,23 @@ void TestSweep(const fs::path& dir) {
   CHECK(fs::exists(folder / "y.bin.1.1.tmp"));
   CHECK(SweepStaleTemps(folder / "x.bin", std::chrono::hours(2)) == 0);
   CHECK(SweepStaleTemps(dir / "no-such-folder" / "x.bin", std::chrono::hours(2)) == 0);  // no folder: nothing, no throw
+
+  const fs::path unicode = dir / "sweep-unicode";
+  fs::create_directories(unicode);
+  const fs::path unicode_target = unicode / u8"still-\u8ECA.png";
+  const fs::path unicode_temp = unicode / u8"still-\u8ECA.png.7.1.tmp";
+  const fs::path other_temp = unicode / u8"still-\u99C5.png.7.1.tmp";
+  const fs::path ascii_temp = unicode / "ascii.png.7.1.tmp";
+  for (const auto& temp : {unicode_temp, other_temp, ascii_temp}) {
+    Write(temp, "old");
+    fs::last_write_time(temp, old_time);
+  }
+  CHECK(SweepStaleTemps(unicode_target, std::chrono::hours(2)) == 1);
+  CHECK(!fs::exists(unicode_temp));
+  CHECK(fs::exists(other_temp));
+  CHECK(SweepStaleTemps(unicode / "ascii.png", std::chrono::hours(2)) == 1);
+  CHECK(!fs::exists(ascii_temp));
+  CHECK(fs::exists(other_temp));
 }
 
 void TestSame(const fs::path& dir) {

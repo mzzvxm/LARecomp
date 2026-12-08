@@ -71,14 +71,15 @@ bool IsTempNameOf(const std::string& name, const std::string& base) {
 
 int SweepStaleTemps(const fs::path& target, std::chrono::seconds older_than) {
   const fs::path folder = target.has_parent_path() ? target.parent_path() : fs::path(".");
-  const std::string base = target.filename().string();
+  // Compare both names as UTF-8. The Windows ANSI code page may not represent them.
+  const std::string base = TextOf(target.filename());
   std::error_code ec;
   int removed = 0;
   const auto now = fs::file_time_type::clock::now();
   for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
     std::error_code entry_ec;
     if (!it->is_regular_file(entry_ec) || entry_ec) continue;
-    if (!IsTempNameOf(it->path().filename().string(), base)) continue;
+    if (!IsTempNameOf(TextOf(it->path().filename()), base)) continue;
     const auto written = fs::last_write_time(it->path(), entry_ec);
     if (entry_ec) continue;
     if (now - written < older_than) continue;
