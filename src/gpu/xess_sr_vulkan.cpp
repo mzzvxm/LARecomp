@@ -127,7 +127,7 @@ std::optional<VkResult> Device(PFN_vkGetInstanceProcAddr next, PFN_vkCreateDevic
 
   VulkanFeatures original;
   if (!original.Copy(input->pNext)) {
-    detail = "XeSS-SR cannot copy the original device feature chain";
+    detail = std::format("XeSS-SR cannot copy original Vulkan feature type {}", int(original.refused_type));
     return {};
   }
   if (input->pEnabledFeatures) original.core.features = *input->pEnabledFeatures;
@@ -138,11 +138,15 @@ std::optional<VkResult> Device(PFN_vkGetInstanceProcAddr next, PFN_vkCreateDevic
     return {};
   }
   VulkanFeatures forwarded;
-  if (patched != &original.core || !forwarded.Copy(original.core.pNext)) {
-    detail = "XeSS-SR returned an unsupported or overlapping device feature chain";
+  if (!forwarded.Copy(patched)) {
+    detail = std::format("XeSS-SR returned an unsupported or duplicate Vulkan feature type {}",
+                         int(forwarded.refused_type));
     return {};
   }
-  forwarded.core.features = original.core.features;
+  if (!forwarded.has_core) {
+    detail = "XeSS-SR returned a feature chain without the game's core features";
+    return {};
+  }
   auto info = *input;
   info.pNext = &forwarded.core;
   info.pEnabledFeatures = nullptr;
