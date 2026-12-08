@@ -755,6 +755,12 @@ void SourceChecks() {
   Check(at_depth != std::string::npos && at_pixel_call > at_depth && at_push > at_pixel_call, "APPLY: the main depth is in the shader-read layout before the pixel pass, and the lookup's push block comes after it");
 
   // the host
+  const size_t begin_capture = At(host_cpp, "capture_spec_ = mc::cinematic::DenoiserInputCaptureSpec();", At(host_cpp, "bool GiPixel::Begin("));
+  const size_t prepare_direction = At(host_cpp, "PrepareDirection(route_plan_.try_nrd_after_vendor || capture_spec_);", begin_capture);
+  const size_t record_capture = At(host_cpp, "if (capture_spec_) RecordCapture(*list);", prepare_direction);
+  Check(begin_capture < prepare_direction && prepare_direction < record_capture && record_capture != std::string::npos &&
+            Has(host_cpp, "denoiser_capture_->Active(capture_spec_)"),
+        "CAPTURE: preparation and recording consume the same take snapshot when the guest starts mid-frame");
   Check(Has(host_cpp, "facts.raw = in.raw;") && !Has(host_cpp, "facts.raw = false;") && !Has(host_cpp, "NoteConsumer(") && !Has(host_cpp, "kRtGi") && Has(host_h, "bool raw = false;") && Has(host_h, "RawModes().RtGi()"),
         "RAW: the host takes the frame's raw flag from its caller (GiApply) and does not register the consumer itself");
   Check(Has(rr_rules, "{\"ray traced bounce light\", true, false}") && !Has(rr_rules, "{\"ray traced bounce light\", false"), "RAW: the Ray Reconstruction table's bounce light has raw_mode_built = true and AUTO does not trust RR with it (CITY-RT G6)");
