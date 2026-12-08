@@ -82,12 +82,12 @@ class GPUSettings final : public rex::SettingOwner {
     "clear (white dots on fences and foliage, a white checkerboard on LOD cross-fades; with "
     "MSAA off, whole pixels). Hot reload.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_aa, "off", "Anti-aliasing of the composed scene, before the UI (M6c): off, fxaa (FXAA "
-    "3.11, Xenia's preset) or smaa (SMAA 1x, preset HIGH). The image the game resolves into the "
-    "front buffer includes it (photos too). Live.");
+  REX_SETTING(std::string, mcla_gpu_aa, "off", "Anti-aliasing of the composed scene, before the UI: off, fxaa (FXAA 3.11, Xenia's "
+    "preset) or smaa (SMAA 1x, preset HIGH). The image the game resolves into the front buffer includes it (photos "
+    "too). Live.");
 
-  REX_SETTING(bool, mcla_gpu_ab_interleave, false, "Diagnostic (M6a): alternate the render thread's code under test between its old "
-    "(A) and candidate (B) path every statistics window, and log each window's prepare time "
+  REX_SETTING(bool, mcla_gpu_ab_interleave, false, "Diagnostic (render thread comparison): alternate the render thread's code under "
+    "test between its old (A) and candidate (B) path every statistics window, and log each window's prepare time "
     "under its variant. Off: the candidate path always runs.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(std::string, mcla_gpu_adapter, "", "Adapter name to create the device on. Empty: on D3D12 the adapter Windows' "
@@ -598,8 +598,8 @@ class GPUSettings final : public rex::SettingOwner {
     "guest frame, the draws and vertices recorded with each; per report window, their "
     "distribution. Empty: off.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(bool, mcla_gpu_census_scale, false, "Diagnostic (M6e.0): logs once per case each resolve product a draw at another resolution "
-    "scale reads (with the fetch's filters) and each copy of an image of the screen that lands "
+  REX_SETTING(bool, mcla_gpu_census_scale, false, "Diagnostic (render scale): logs once per case each resolve product a draw at "
+    "another resolution scale reads (with the fetch's filters) and each copy of an image of the screen that lands "
     "away from its source. Off: nothing is checked.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_census_targets, false, "Diagnostic: per report window, every pass the frames drew into (its EDRAM "
@@ -801,10 +801,9 @@ class GPUSettings final : public rex::SettingOwner {
     "says). Live: the scene is drawn at the new size from a frame boundary once the upscaler is "
     "ready for it (several seconds for DLSS), and the old mode works until then.");
 
-  REX_SETTING(bool, mcla_gpu_edram_aliasing, false, "EDRAM inheritance detector (M5.2d): per EDRAM "
-    "tile and aspect, the identity that wrote it last, reporting a draw or a resolve that would "
-    "see another identity's bytes on the console -- which the host does not carry over. Off: "
-    "none of its work is done.", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_gpu_edram_aliasing, false, "EDRAM inheritance detector: per EDRAM tile and aspect, the identity that wrote it "
+    "last, reporting a draw or a resolve that would see another identity's bytes on the console -- which the host "
+    "does not carry over. Off: none of its work is done.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(u32, mcla_gpu_edram_capture, 0, "With mcla_gpu_edram_aliasing: a RenderDoc capture of the frame after the first report of "
     "each kind picked by these bits, 4 at most: 1 a pair met by a write that keeps "
@@ -871,9 +870,8 @@ class GPUSettings final : public rex::SettingOwner {
     "refresh display follows the frames. On presents immediately instead, which tears. Live: read at "
     "every present while frame generation runs.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_fsr, false, "FSR1 on the present (M6c.1): when the window's letterbox is larger than the "
-    "front buffer on both axes, EASU passes (at most 2x per axis each) up to it, then RCAS. "
-    "Otherwise the bilinear present. Live.");
+  REX_SETTING(bool, mcla_gpu_fsr, false, "FSR1 on the present: when the window's letterbox is larger than the front buffer on both "
+    "axes, EASU passes (at most 2x per axis each) up to it, then RCAS. Otherwise the bilinear present. Live.");
 
   REX_SETTING(std::string, mcla_gpu_fsr31_mode, "native_aa", "FSR 3.1's mode, AMD's names and the share of the output the scene is drawn at: native_aa "
     "(100%, only smoothed), quality (67%), balanced (59%), performance (50%) or ultra_performance "
@@ -1161,9 +1159,8 @@ class GPUSettings final : public rex::SettingOwner {
     "or flicker, most at night. This makes each tap average the pixels it stands for. At a render scale "
     "of 1x the picture is the same either way. Off: the game's own taps. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_memory_census, false, "Watch every vertex and index range the executed draws read, the way the buffer cache will, "
-    "and log every 600 frames what that cache would upload ("
-    "24.21). Diagnostic: it write-protects guest pages.", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_gpu_memory_census, false, "Watch every vertex and index range the executed draws read, the way the buffer "
+    "cache will, and log every 600 frames what that cache would upload. Diagnostic: it write-protects guest pages.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_mirror_class, false, "Debug, the rear view mirror: the rear view mirror's draws (the ones whose viewport is the mirror's rectangle, "
     "rearview_window_*) are their own class: they skip the per-draw work of the main view's effects (ambient occlusion, contact shadows, "
@@ -1187,15 +1184,14 @@ class GPUSettings final : public rex::SettingOwner {
     "(the glass is ahead of the eye the rear view is drawn from, so what is nearer or farther than this is shifted: 20 is the design's). Between 3 and 200. "
     "Live.", rex::kDebugOnly, rex::Range{3.0, 200.0});
 
-  REX_SETTING(std::string, mcla_gpu_msaa, "2", "MSAA of the images of the screen the game multisamples (M6d.2): off (1 sample), 2 (the "
-    "console's), 4 or 8 samples on the host. The game itself always draws its own 2 sample "
-    "layout; the host gives its images of the screen the samples chosen here, so its pause menu "
-    "and map world view, which the game draws with 4 samples, get the same as the game view. "
-    "Targets the game does not multisample, or that are not images of the screen, keep the "
-    "game's samples. Live: a change is made between two frames, after the pipelines for the new "
-    "sample count are made. While an upscaler (mcla_gpu_upscaler) runs, MSAA is 1 sample "
-    "whatever this says (the upscaler smooths the picture, and MSAA under it only costs time); "
-    "the choice is kept and comes back when the upscaler is off.");
+  REX_SETTING(std::string, mcla_gpu_msaa, "2", "MSAA of the images of the screen the game multisamples: off (1 sample), 2 (the "
+    "console's), 4 or 8 samples on the host. The game itself always draws its own 2 sample layout; the host gives "
+    "its images of the screen the samples chosen here, so its pause menu and map world view, which the game draws "
+    "with 4 samples, get the same as the game view. Targets the game does not multisample, or that are not images "
+    "of the screen, keep the game's samples. Live: a change is made between two frames, after the pipelines for "
+    "the new sample count are made. While an upscaler (mcla_gpu_upscaler) runs, MSAA is 1 sample whatever this "
+    "says (the upscaler smooths the picture, and MSAA under it only costs time); the choice is kept and comes back "
+    "when the upscaler is off.");
 
   REX_SETTING(bool, mcla_gpu_msaa_with_upscaler, false, "While FSR or DLSS draws the scene, keep the MSAA level of mcla_gpu_msaa (2, 4 or 8 samples) "
     "instead of 1 sample. The upscaler then gets a scene whose edges and alpha tested foliage are "
@@ -1332,10 +1328,9 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, mcla_gpu_ui_sharp_background, true, "Draw with the original UI shader when its pipeline is ready while the sharper one builds. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_pipeline_cache, true, "Keep the pipelines the game asked for across sessions ("
-    "24.35, M5.3): their keys go to cache/mcla_gpu_pipelines_<backend>.bin beside the "
-    "executable on exit, and are read back at start -- the other backend's file too, so what one "
-    "API saw is ready in the other (24.40 V2). Off: nothing is read, recorded or written.", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_gpu_pipeline_cache, true, "Keep the pipelines the game asked for across sessions: their keys go to "
+    "cache/mcla_gpu_pipelines_<backend>.bin beside the executable on exit, and are read back at start -- the other "
+    "backend's file too, so what one API saw is ready in the other. Off: nothing is read, recorded or written.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_vulkan_pipeline_cache, true, "Load and save Plume's compiled Vulkan pipeline cache. "
     "Turn off for timing comparisons with a fresh Plume cache each run. Read when the device opens.",
@@ -1458,9 +1453,9 @@ class GPUSettings final : public rex::SettingOwner {
     "have no reflection pass) and may thin out the other reflections while on; the log (\"[road refl cars]\") "
     "says how many vehicle draws went in.", rex::kDebugOnly, rex::Range{0, 2});
 
-  REX_SETTING(bool, mcla_gpu_scale_depth_bias, true, "With a resolution scale above 1 (M6b.3c): the slope-scaled depth bias times the "
-    "scale of the draw's targets, as Xenia does -- a host pixel is 1/scale of the guest's. Off: "
-    "the guest's factor unchanged (for A/B). Hot reload.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_scale_depth_bias, true, "With a resolution scale above 1: the slope-scaled depth bias times the scale of "
+    "the draw's targets, as Xenia does -- a host pixel is 1/scale of the guest's. Off: the guest's factor "
+    "unchanged (for A/B). Hot reload.", rex::kDebugOnly);
 
   // The scene's extra texture detail bias under an upscaler (Scene::SceneBias): live, for A/B.
   REX_SETTING(f64, mcla_gpu_scene_extra_bias, -1.0, "While an upscaler draws the scene smaller than it is shown, its textures are sampled by "
@@ -1484,8 +1479,8 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_gpu_cpu_timing, false,
     "Log the mean and 95th percentile render-thread time per frame for each section.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_scene_profile, false, "Diagnostic (M6a): the render thread's time per stage of a draw (constant banks, "
-    "state decode, shaders and layout, geometry, pipeline, constants, textures, upload, targets, "
+  REX_SETTING(bool, mcla_gpu_scene_profile, false, "Diagnostic (render thread timing): the render thread's time per stage of a draw "
+    "(constant banks, state decode, shaders and layout, geometry, pipeline, constants, textures, upload, targets, "
     "draw), one line per window of 600 frames. Off: nothing is timed.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_gpu_target_sig, false, "Debug A/B: memoize draw target scale, samples and depth layer using the target signature. Live.", rex::kDebugOnly);
@@ -1909,13 +1904,12 @@ class GPUSettings final : public rex::SettingOwner {
     "consumer gets is byte for byte what its own producer made (mcla_gpu_lights_census checks it every frame while it is on, and says so in its line), so the picture "
     "does not change. Live.", rex::kDebugOnly, rex::Range{0, 15});
 
-  REX_SETTING(bool, mcla_gpu_sync_builds, false, "Trailer toolkit (M2d): while on, nothing is left out for a pipeline that is still being made. "
-    "A draw whose pipeline a builder thread has not finished (\"skipped [pipeline pending ...]\" in "
-    "the scene lines), and the second draws of the HDR scene and the upscaler masks, wait for it "
-    "on the render thread instead, so no frame of a recording misses an object. The frames that "
-    "make a new pipeline are slow while it is on. The log counts the waits and their time "
-    "(\"[gpu] capture sync\"). Capture mode turns the same switch on by itself while it records. "
-    "Off: as before. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_sync_builds, false, "Trailer toolkit (pipeline compilation): while on, nothing is left out for a pipeline "
+    "that is still being made. A draw whose pipeline a builder thread has not finished (\"skipped [pipeline pending "
+    "...]\" in the scene lines), and the second draws of the HDR scene and the upscaler masks, wait for it on the "
+    "render thread instead, so no frame of a recording misses an object. The frames that make a new pipeline are "
+    "slow while it is on. The log counts the waits and their time (\"[gpu] capture sync\"). Capture mode turns the "
+    "same switch on by itself while it records. Off: as before. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_temporal_jitter_hold, true, "Diagnostic: hold the temporal upscalers' sub-pixel jitter at zero while the history restarts in every frame (a "
     "camera the cut rule or the game's previous-matrix test cannot follow): a frame resolved from one frame is "
@@ -1942,9 +1936,8 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(u32, mcla_gpu_trace_count, 1, "How many consecutive frames mcla_gpu_trace_frame writes, one file each.", rex::kDebugOnly);
 
-  REX_SETTING(u64, mcla_gpu_trace_frame, 0, "Write a raw trace of the guest frame that begins after this many guest "
-                      "frames (0 = off) to mcla_gpu_trace_<frame>.txt next to the executable. "
-                      "Decoded by tools/gpu/trace_analyze.py. A 6000-draw frame is tens of MB.", rex::kDebugOnly);
+  REX_SETTING(u64, mcla_gpu_trace_frame, 0, "Write a raw trace of the guest frame that begins after this many guest frames (0 = off) "
+                      "to mcla_gpu_trace_<frame>.txt next to the executable. A 6000-draw frame is tens of MB.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_gpu_traffic_shadows, "auto", "With SUN SHADOWS RT in use, traffic and opponents block sky and sunlight on the road (without it their original shadows are kept). Near draws detailed sun shadows for the nearest few cars. "
     "All draws detailed sun shadows for more cars over a longer distance. Off restores the original body shadows. Live.", rex::Allowed("auto", "off", "near", "all"));
@@ -2032,15 +2025,14 @@ class GPUSettings final : public rex::SettingOwner {
     "no sharper than the render size; a flicker that follows the jitter phase is gone with it, one "
     "that stays is not the jitter's. For A/B. Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_validate, false, "Run the milestone M3 validator on every record besides the replay: per-record counters and "
-    "the mcla_gpu_validation_*.csv files next to the executable. Decodes every draw a second "
-    "time on the render thread (3.5-7 ms/frame measured in M3).", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_gpu_validate, false, "Run the record validator on every record besides the replay: per-record counters and "
+    "the mcla_gpu_validation_*.csv files next to the executable. Decodes every draw a second time on the render "
+    "thread (3.5-7 ms/frame in testing).", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(bool, mcla_gpu_verify_constants, false, "Compare every 64-byte block of both constant banks on every draw, not only the blocks the "
-    "guest's dirty masks name, and send (and count) any that changed without its dirty bit. "
-    "Costs guest CPU per draw. Off by default since M3 measured no block outside the masks; the "
-    "guest's XXH3 of both banks every 32 draws still checks the rebuilt banks "
-    ".", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_gpu_verify_constants, false, "Compare every 64-byte block of both constant banks on every draw, not only the "
+    "blocks the guest's dirty masks name, and send (and count) any that changed without its dirty bit. Costs guest "
+    "CPU per draw. Off by default since testing found no block outside the masks; the guest's XXH3 of both banks "
+    "every 32 draws still checks the rebuilt banks.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(u32, mcla_gpu_vram_budget_mb, 0, "Test (debug): pretend the video memory budget is this many MiB when the adapter's own is larger "
     "(0: the adapter's). Everything that asks the budget sees the smaller number against the real use: "
