@@ -755,12 +755,17 @@ void Device::AppendLossReport(std::span<const std::string> lines) {
 }
 
 void Device::MaybeForceRemoval() {
-  if (force_removal_attempted_ || loss_report_path_.empty() || frame() < 120 ||
+  if (force_removal_attempted_ || loss_report_path_.empty() ||
       !larecomp::settings::mcla_gpu_force_device_removal.Get() || !device_ || IsLost()) {
     return;
   }
+  const uint64_t submitted_frame = frame();
+  if (submitted_frame < static_cast<uint64_t>(larecomp::settings::mcla_gpu_force_device_removal_frame.Get())) {
+    return;
+  }
   force_removal_attempted_ = true;
-  REXLOG_WARN("[gpu] mcla_gpu_force_device_removal: requesting removal after frame submit");
+  REXLOG_WARN("[gpu] mcla_gpu_force_device_removal: requesting removal after frame submit (frame {})",
+              submitted_frame);
   if (!backend::ForceDeviceRemoval(device_.get())) {
     REXLOG_WARN("[gpu] this backend or runtime cannot force device removal");
   }

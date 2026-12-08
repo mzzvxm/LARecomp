@@ -1425,7 +1425,10 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
   larecomp::exitfast::Arm(ls::mcla_fast_exit.Get());
   mcla::ui::SetAchievementManager(nullptr);  // the manager goes with the title
 #if defined(LARECOMP_HAS_GPU)
-  mcla::gpu::Shutdown(ran_title && larecomp::exitfast::Armed());
+  if (mcla::gpu::Shutdown(ran_title && larecomp::exitfast::Armed())) {
+    // The lost renderer still owns its vendor workers and their driver objects.
+    larecomp::exitfast::Arm(true);
+  }
 #endif
 }
 

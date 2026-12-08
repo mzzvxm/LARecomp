@@ -17,6 +17,15 @@ constexpr bool ReleasesDeviceAtExit(bool skip_enabled, bool fast_exit, bool diag
   return !ShouldSkipDeviceTeardown(skip_enabled, fast_exit, diagnostics, [] { return false; });
 }
 
+enum class DeviceTeardown { kOrderly, kCheckFastExitWork, kRetainLostDevice };
+
+constexpr DeviceTeardown PlanDeviceTeardown(bool device_lost, bool skip_enabled, bool fast_exit,
+                                            bool diagnostics) {
+  if (device_lost) return DeviceTeardown::kRetainLostDevice;
+  return ReleasesDeviceAtExit(skip_enabled, fast_exit, diagnostics)
+             ? DeviceTeardown::kOrderly : DeviceTeardown::kCheckFastExitWork;
+}
+
 // Close and build admission use the same atomic word. Once Close sees zero
 // active builds, nobody can enter a driver compile while shutdown joins them.
 class PipelineBuildGate {
