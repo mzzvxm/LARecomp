@@ -104,6 +104,11 @@ struct SceneTransport {
 };
 SceneTransport GetSceneTransport();
 
+// Only a staged load can finish waiting for the world while the scene clock is held.
+constexpr bool SceneHoldPausesClock(SceneClock::State state, bool staged_load) {
+    return !staged_load || state != SceneClock::State::kWaiting;
+}
+
 // Hold the scene clock and optionally freeze the world. Play releases both and drops a seek's pin.
 void SceneHold(bool hold, bool freeze_world = true);
 // Pins the clock at `t` (0 to the scene's end), held and frozen: exact for the camera, kinematic cars, the hour and the other tracks that are functions of the
