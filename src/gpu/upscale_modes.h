@@ -12,7 +12,7 @@
 // percentage and output-to-render ratio. Runs checks whether the provider offers the mode. The
 // backend can further restrict the mode at particular render sizes.
 //
-// ChooseSceneScale (render_scale.h) computes the scene size from the output scale and mode ratio.
+// SolveUpscaleSize (upscale_sizes.h) computes the scene size for the selected provider and mode.
 // upscale_modes_test links ReXGlue for the real settings reader and Plume for the backend
 // interface so it can exercise startup sizing and publication without creating a GPU device.
 // ===========================================================================
@@ -30,9 +30,9 @@
 namespace mcla::gpu::upscale_modes {
 
 // These providers can affect startup sizing before their runtime probe finishes.
-constexpr bool HasStartupPath(Upscaler upscaler) {
+constexpr bool HasStartupPath(Upscaler upscaler, bool xess_probe_enabled = false) {
   return upscaler == Upscaler::kFsr31 || upscaler == Upscaler::kFsr4 ||
-         upscaler == Upscaler::kDlss;
+         upscaler == Upscaler::kDlss || (upscaler == Upscaler::kXeSS && xess_probe_enabled);
 }
 
 // FidelityFX keeps failure and memory estimates separately for its two providers.

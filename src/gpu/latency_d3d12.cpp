@@ -18,6 +18,7 @@
 
 #include "latency_backend.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -39,6 +40,12 @@
 #include <plume_d3d12.h>
 
 #include "amd-antilag2/ffx_antilag2_dx12.h"
+#include "device.h"
+#include "swap_chain.h"
+#ifdef LARECOMP_XESS_ENABLED
+#include "xess_api.h"
+#include "xess_loader.h"
+#endif
 
 namespace mcla::gpu::latency {
 
@@ -384,7 +391,118 @@ class AmdAntiLag2 final : public Reducer {
   bool enabled_ = false;
 };
 
+#ifdef LARECOMP_XESS_ENABLED
+std::string XellFailure(xell_result_t result) {
+  if (result == XELL_RESULT_ERROR_UNSUPPORTED_DEVICE) return "unsupported device";
+  if (result == XELL_RESULT_ERROR_UNSUPPORTED_DRIVER) return "unsupported driver";
+  return "XeLL error " + std::to_string(result);
+}
+
+class D3D12Xell final : public XellReducer {
+ public:
+  D3D12Xell(ID3D12Device* device, const xess::LlApi& api) : device_(device), api_(api) {}
+  ~D3D12Xell() override {
+    if (context_) api_.xellDestroyContext(context_);
+  }
+
+  static std::shared_ptr<XellReducer> Create(ID3D12Device* device, const xess::LlApi& api,
+                                             std::string& why) {
+    auto reducer = std::make_shared<D3D12Xell>(device, api);
+    xell_context_handle_t context = nullptr;
+    const auto result = api.xellD3D12CreateContext(device, &context);
+    if (result != XELL_RESULT_SUCCESS || !context) {
+      why = result == XELL_RESULT_SUCCESS ? "no context returned" : XellFailure(result);
+      return {};
+    }
+    reducer->context_ = context;
+    const auto mode = reducer->ApplyPassThrough();
+    if (mode == XELL_RESULT_SUCCESS) return reducer;
+    why = "pass-through mode refused: " + XellFailure(mode);
+    return {};
+  }
+
+  void* Context() const override { return context_; }
+  bool SetMode(bool on) override { return !on; }
+
+  bool Emit(FrameId id, FramePhase phase) override {
+    constexpr std::array markers{XELL_SIMULATION_START, XELL_INPUT_SAMPLE, XELL_SIMULATION_END,
+                                 XELL_RENDERSUBMIT_START, XELL_RENDERSUBMIT_END,
+                                 XELL_PRESENT_START, XELL_PRESENT_END};
+    const auto result = phase == FramePhase::kSleep
+        ? api_.xellSleep(context_, XellFrameId(id))
+        : api_.xellAddMarkerData(context_, XellFrameId(id), markers[static_cast<size_t>(phase) - 1]);
+    if (result != XELL_RESULT_SUCCESS && !reported_failure_.exchange(true)) {
+      REXLOG_WARN("[gpu] XeLL pass-through call failed: {}", XellFailure(result));
+    }
+    return result == XELL_RESULT_SUCCESS;
+  }
+
+  std::shared_ptr<XellReducer> PollReplacement(plume::RenderCommandQueue* queue) override {
+    if (reset_failed_) return {};
+    if (!drain_) {
+      auto* native = static_cast<plume::D3D12CommandQueue*>(queue);
+      reset_failed_ = !native || !native->d3d || FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                                            IID_PPV_ARGS(&drain_))) ||
+                      FAILED(native->d3d->Signal(drain_.Get(), 1));
+      if (reset_failed_) REXLOG_WARN("[gpu] XeLL could not fence the old frame ID session");
+      return {};
+    }
+    if (drain_->GetCompletedValue() != 1) return {};
+    std::string why;
+    auto next = Create(device_.Get(), api_, why);
+    reset_failed_ = !next;
+    if (!next) REXLOG_WARN("[gpu] XeLL could not reset frame IDs: {}", why);
+    return next;
+  }
+
+ private:
+  xell_result_t ApplyPassThrough() {
+    const xell_sleep_params_t params{};
+    return api_.xellSetSleepMode(context_, &params);
+  }
+
+  Microsoft::WRL::ComPtr<ID3D12Device> device_;
+  const xess::LlApi& api_;
+  xell_context_handle_t context_ = nullptr;
+  Microsoft::WRL::ComPtr<ID3D12Fence> drain_;
+  bool reset_failed_ = false;  // render thread
+  std::atomic<bool> reported_failure_{false};
+};
+#endif
+
 }  // namespace
+
+std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain) {
+#ifdef LARECOMP_XESS_ENABLED
+  const auto* api = xess::GetLlApi();
+  if (!api) {
+    REXLOG_INFO("[gpu] XeLL standalone: {}; pass-through unavailable", xess::StartupStatus()[1].detail);
+    return {};
+  }
+  auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
+  std::string why = "no D3D12 device";
+  auto reducer = native ? D3D12Xell::Create(native, *api, why) : nullptr;
+  std::string_view verdict = "eligible";
+  if (chain.present_topology() != PresentTopology::kSameAdapter) {
+    verdict = chain.present_topology() == PresentTopology::kCrossAdapter
+                  ? "wrong display (cross-adapter)" : "wrong display (topology unknown)";
+  } else if (device.description().vendor != plume::RenderDeviceVendor::INTEL) {
+    verdict = "unsupported device (not Intel)";
+  } else if (std::string_view(device.description().name).find("Arc") == std::string_view::npos) {
+    verdict = "unsupported device (Intel Arc required)";
+  } else if (!reducer) {
+    verdict = why;
+  }
+  REXLOG_INFO("[gpu] XeLL standalone: {}; pass-through: {}", verdict,
+              reducer ? std::string_view("mode off, cap off") : std::string_view(why));
+  return reducer;
+#else
+  (void)device;
+  (void)chain;
+  REXLOG_INFO("[gpu] XeLL standalone: kit unavailable; pass-through unavailable");
+  return {};
+#endif
+}
 
 std::shared_ptr<Reducer> CreateD3D12Reducer(plume::RenderDevice* device, std::string& why) {
   auto* d3d12 = static_cast<plume::D3D12Device*>(device);
