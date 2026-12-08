@@ -7,7 +7,6 @@
 //   <build dir>/src/gpu/larecomp_host_plan_test
 //
 // The test defines expected values independently of the resolver tables and ReadMode helpers.
-//
 
 #include <cstdint>
 #include <cstdio>

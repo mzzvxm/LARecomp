@@ -7,7 +7,6 @@
 // (temporal.cpp, jitter_index_). The number is the renderer's own count of frames since the process started, so the same scene frame carries another
 // noise phase on different runs unless it is tagged with a scene-relative index.
 //
-//
 // While a scene runs (the scene seed's applier, cinematic/scene_seed.cpp), every guest frame is tagged with the number of the scene update it shows, and
 // Index() hands that number to the places above instead of the renderer's count. The same scene frame then gets the same noise, whatever the process had
 // drawn before. Outside a scene nothing changes: Index() returns the fallback it is given.
@@ -27,9 +26,6 @@
 // from Scene::OnPresent). Swap n writes present record n, so the renderer's frame n (the draws between present n-1 and present n) finds the stamp of hand-over n
 // whatever idle presents or extra lists came before, and a flush in the middle of a guest frame (a second BeginFrame) reads the same slot. A frame with no
 // hand-over (the legal screens, the loading loops) has no tag and keeps the renderer's own count.
-//
-//
-//
 //
 //
 // A HELD SCENE KEEPS THE NOISE VARYING. Holding a still in the trailer toolkit tags each rendered frame with the same scene update

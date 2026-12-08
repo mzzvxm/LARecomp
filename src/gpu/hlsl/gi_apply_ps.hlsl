@@ -407,7 +407,6 @@ float4 main(float4 position : SV_Position) : SV_Target
         float vSum = 0.0f;
         float aoSum = 0.0f;
         float wSum = 0.0f;
-        //
         // Gather is only needed on the interior; padded and border pixels use clamped loads.
         bool gather = fast && all(q0 >= 0) && all(q0 + 1 < tsize);
         float4 guideVehicle = 0.0f;

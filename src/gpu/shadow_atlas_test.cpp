@@ -1,6 +1,5 @@
 // Tests the shadow atlas rules and shared lookup (shadow_atlas_rules.h, shadow_provider.h, light_shadow_lookup.h and hlsl/light_shadow_lookup.hlsli).
 //
-//
 //   cmake --build <build dir> --target larecomp_shadow_atlas_test     (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_shadow_atlas_test [<hlsl/light_shadow_lookup.hlsli>]   (exit 0 = passed; the hlsli is found next to this file without an argument)
 // or by hand: clang++ -std=c++23 -I src/gpu src/gpu/shadow_atlas_test.cpp -o shadow_atlas_test

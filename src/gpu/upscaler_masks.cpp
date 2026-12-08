@@ -482,8 +482,6 @@ bool UpscalerMasks::Resolve(plume::RenderCommandList* list, uint32_t render_widt
     prepared[i] = true;
   }
 
-  //
-  //
   const bool paired = upscaler_mask_plan::FuseResolves(lean, prepared[0], prepared[1]) &&
                       PreparePair() &&
                       pair_targets_.Ensure(*passes_, layers_[0].mask, layers_[1].mask,

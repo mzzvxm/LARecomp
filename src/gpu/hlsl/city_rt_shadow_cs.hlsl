@@ -428,7 +428,6 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    //
     if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w)
     {
         const float3 p = ViewPos(float2(id.xy) + 0.5, float2(size), t);

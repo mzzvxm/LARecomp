@@ -35,17 +35,12 @@
 // The G-buffer has a fixed cost in the main view while the planes are requested.
 // Per-tube batching avoids a worst case of four full-screen draws when the chase camera is inside the tube's light range.
 //
-//
 // PlanDraws and hlsl/local_light_ps.hlsl implement the changes below. Local light tests compare the output and draw count.
 // mcla_gpu_local_lights_cost_off disables the reach test with bit 1, tube batching with bit 2 and the donor cap with bit 4.
 //   1. the pixel shader reads the depth and tests whether any light of the draw reaches the pixel BEFORE it reads RT1, RT2 and RT3 (the laws are 0 at and beyond the range, so the pixels it spares
 //      are the ones the planes-first order read three planes of and then discarded; in the chase view about two thirds of the picture, the sky and the far houses among them);
 //   2. a car's neon tube (2 to 4 omni lights of one car) is ONE draw: the pixel reads the planes once and sums the lights, the scissor is the union of their rectangles (each rectangle holds its
 //      light's whole sphere, so the pixels the union adds take nothing from that light): 4 draws, 4 blends a lit pixel, become 1.
-//
-//
-//
-//
 //
 // The neon contact controls use ContactDonors in local_lights_rules.h and LpContactDonors in hlsl/local_light.hlsli.
 // Without the donor cap, every light in the tube marches the depth buffer. With the cap,
@@ -73,29 +68,18 @@
 // The larecomp_local_lights_test target checks the local light rules.
 // RT2 stores albedo before the game's baked occlusion is applied, so deferred lamps can be brighter than the game's grid in creases and under overhangs.
 //
-//
-//
-//
-//
-//
 // The pass uses four texture sets, a raw buffer set at space 4, and a push block at space 5. It reads the main depth
 // after the AO apply.
-//
 //
 // mod_lights.cpp publishes the built lamp sets to the light manager.
 // Neon inputs and coverage:
 // The game supplies the points of each neon tube (neon_light.h).
-//
-//
 //
 // The G-buffer hold uses neon_light.h kHoldFrames. The neon law falls to zero with zero slope at its range.
 // The pass requests G-buffer planes for a lit tube that can reach the previous frame's camera frustum, widened by a quarter.
 // The previous-frame frustum allows a one-frame delay when a tube comes into view.
 // Vehicle lights and mod lamps:
 // A point of kind 8 near a headlamp is excluded from the police-light selection (local_lights_sources.h kPoliceNearHeadlamp).
-//
-//
-//
 //
 // ScissorOfLight uses a full-frame draw when the camera is within a light's reach. The pass caps the total at 32 lights.
 //
@@ -105,7 +89,6 @@
 // The light shadow level words map to Level::kMedium, kHigh and kUltra. Off and medium use the smallest tier.
 // Deferred headlights:
 // The deferred pass multiplies the headlight term by exposure, height factor and gain. The headlight colour already carries the night factor.
-//
 //
 // The replay leaves the atlas readable by the pixel and compute stages (shadow_atlas.h EndRecord).
 // The pass reads depth from the atlas through the bindless texture set.

@@ -48,13 +48,6 @@
 //   The haze's thickness read at a random place of the voxel is not it either: in a simulation of the inject's value noise (50 m features, 0.35 deep) along a drive at 12 m/s the
 //   slice's value after the history jitters 0.02 per cent at 19 m and 0.09 at 97 m (a throwaway simulation, not kept).
 //
-//
-//
-//
-//
-//
-//
-//
 // A light narrower than a depth slice can still pulse as the camera crosses the slice because a surface in the lamp's own
 //   slice (the pole) gets the cumulative light by a ramp across the slice; only a second value per voxel (where in the slice the light is) would take that away.
 //
