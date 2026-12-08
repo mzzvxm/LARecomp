@@ -296,10 +296,6 @@ private:
 // reading that is wrong in some game build cannot keep the join from trying. The search object's handle is logged but not required: the
 // constructor (sub_824FC5A0) stores 0 in it and no store of it was found in the code read, so it may only be set by the page's own entry.
 //
-//
-//
-//
-//
 // The clock is handed in, so the test needs no game.
 struct SearchFacts {
     bool read = false;             // every word below was read
@@ -406,8 +402,6 @@ private:
 // pause gate (browser_join_core.h) gives a menu found open its settle time, closes it, waits for the game to run again, and goes to the net
 // menu and the search from free roam. The press is the pad's Start (input/synthetic_start.h), put into the state of the game's own poll: the
 // same reading the game makes of a player's Start, and the one the test harness's pad uses in the runs that worked.
-//
-//
 //
 // This is the order of those steps, with the clock handed in, so that the test needs no game. Per tick, with what the caller sees:
 //   up         the pause menu is on screen (the pause movie is the UI's current one and a menu screen is up);

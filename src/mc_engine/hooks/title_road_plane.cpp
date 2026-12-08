@@ -220,7 +220,6 @@ void Hook_TitlePlaneW(PPCRegister& f31) {
   f31.f64 = double(s.saved_f31);
 }
 
-//
 // sub_822F3918 stores f3 to c43.x at 0x822F3AA8.
 void Hook_ProbeTitleRoad(PPCRegister& f3) {
   namespace probe = mc::title_puddles;
