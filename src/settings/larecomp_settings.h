@@ -25,12 +25,9 @@
 //     value from the file, the environment or the command line always wins and the old FlagWasConfigured /
 //     NoteStartupCvar bookkeeping is not needed: "did the player choose this" is `layer >= kFile`.
 //
-//   * The file is read TWICE, on purpose. The SDK reads it after OnConfigure (App::Init: settings.Load(file, kFile)) and
-//     that Load stops at the first value a setting refuses (a "low" for an ambient-occlusion setting that is now
-//     off/high/ultra, a number out of range): the keys after it are lost, the whole file is copied to
-//     <file>.unreadable.bak and the start goes on with defaults. A 0.10 file with one stale word must not lose its
-//     other lines, so ApplyPlayerConfig reads it first in OnConfigure, key by key, and keeps every valid value at the
-//     file layer (the SDK's own Load then repeats the same values: harmless, and it adds the "old name" notices).
+//   * ApplyPlayerConfig reads the file in OnConfigure so preset inference and legacy conversions are ready before
+//     startup. The SDK then loads the file at the file layer. It warns about individual refused values and keeps
+//     loading the rest. An unreadable file stays in place and the SDK refuses to overwrite malformed TOML.
 //
 //   * The environment: the SDK reads REX_<SCOPE>_<NAME> (REX_LARECOMP_DEBUG_MENU). The 0.10 names were REX_<NAME>
 //     (REX_DEBUG_MENU, REX_MCLA_GPU_AO): ApplyLegacyEnvironment keeps them working for the LARecomp settings.
