@@ -1906,7 +1906,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Player car shadows: the body blocks sky and sunlight on the road, with a detailed sun shadow on the car and beside it when contact shadows are on. \"\n    \"High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.\"",
+  "help": "\"Player car shadows: with SUN SHADOWS RT in use the body blocks sky and sunlight on the road (without it the original shadow under the car is kept), with a detailed sun shadow on the car and beside it when contact shadows are on. \"\n    \"High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\")"
   ],
@@ -8938,7 +8938,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"Traffic and opponents block sky and sunlight on the road. Near draws detailed sun shadows for the nearest few cars. \"\n    \"All draws detailed sun shadows for more cars over a longer distance. Off restores the original body shadows. Live.\"",
+  "help": "\"With SUN SHADOWS RT in use, traffic and opponents block sky and sunlight on the road (without it their original shadows are kept). Near draws detailed sun shadows for the nearest few cars. \"\n    \"All draws detailed sun shadows for more cars over a longer distance. Off restores the original body shadows. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"off\", \"near\", \"all\")"
   ],
