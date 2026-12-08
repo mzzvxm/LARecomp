@@ -103,7 +103,7 @@ class CityHitScene {
   TextureScope texture_scope() const { return scope_; }
   // The base pack is open (CityRtScene::OpenPack): the sector table's size and the check the hit file is matched to. Null again when the pack is given up.
   void SetBase(const larecomp::citypack::PackReader* base);
-  // The app's say on the hit data's files (CITY-HIT-ACTION; gpu.h CityPackHooks): `probe` says which state the hit file and the texture file beside the pack are in for the player's game files
+  // The app's say on the hit data's files (gpu.h CityPackHooks): `probe` says which state the hit file and the texture file beside the pack are in for the player's game files
   // (stat only; city_pack_state.h), `request_build` is called ONCE per session when they are missing or stale (the app builds them on a thread of its own, in the background, and `probe` answers
   // "being built" until it ends). Asked from OpenFile only, i.e. while a consumer wants the hit data (the level above OFF, the base pack open); null (a build with no app): the files are
   // opened as they are, as before.
