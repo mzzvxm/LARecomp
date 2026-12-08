@@ -670,6 +670,7 @@ class TemporalSystem {
   // for the guest's frame size and kPrewarmDelay after it was first known, so that the first seconds
   // of the game's own start-up are left alone, then issues one step at a time.
   void PrewarmDlss();
+  void UpdateXeSSProbe(const UpscalerSettings& settings);
   void AdoptStartPath();
   bool SwitchPath(plume::RenderCommandList* list, Upscaler to, UpscaleMode mode,
                   const BackendRequest* request, Scale output, const uint32_t guest[2]);
@@ -740,7 +741,10 @@ class TemporalSystem {
   // FSR 4, Streamline for DLSS. Both are probed; the chosen one runs.
   std::unique_ptr<TemporalBackend> ffx_;
   std::unique_ptr<TemporalBackend> dlss_;
+  std::unique_ptr<TemporalBackend> xess_;
+  bool xess_probe_enabled_ = false;
   TemporalBackend* BackendFor(Upscaler upscaler) const {
+    if (upscaler == Upscaler::kXeSS) return xess_.get();
     return upscaler == Upscaler::kDlss ? dlss_.get()
            : (upscaler == Upscaler::kFsr31 || upscaler == Upscaler::kFsr4) ? ffx_.get()
                                                                            : nullptr;

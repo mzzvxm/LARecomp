@@ -30,9 +30,9 @@
 namespace mcla::gpu::upscale_modes {
 
 // These providers can affect startup sizing before their runtime probe finishes.
-constexpr bool HasStartupPath(Upscaler upscaler) {
+constexpr bool HasStartupPath(Upscaler upscaler, bool xess_probe_enabled = false) {
   return upscaler == Upscaler::kFsr31 || upscaler == Upscaler::kFsr4 ||
-         upscaler == Upscaler::kDlss;
+         upscaler == Upscaler::kDlss || (upscaler == Upscaler::kXeSS && xess_probe_enabled);
 }
 
 // FidelityFX keeps failure and memory estimates separately for its two providers.

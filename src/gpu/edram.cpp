@@ -27,6 +27,7 @@
 #include "render_scale.h"
 #include "temporal_identities.h"
 #include "upscale_sizes.h"
+#include "xess_sr.h"
 
 
 namespace mcla::gpu {
@@ -168,7 +169,10 @@ void EdramTargets::DecideScene() {
   const StartUpscale start = GetStartUpscale();
   UpscaleExtent guest{kAssumedScreenWidth, kAssumedScreenHeight};
   if (start.runs) GuestScreen(&guest.width, &guest.height, /*quiet=*/true);
-  const UpscaleSizing sizing = SolveStartUpscaleSize(resolution_scale_, guest, start);
+  const auto limits = start.upscaler == Upscaler::kXeSS
+                          ? ReadXeSSInputLimits(UpscaleSizeAt(resolution_scale_, guest), start.mode)
+                          : std::nullopt;
+  const UpscaleSizing sizing = SolveStartUpscaleSize(resolution_scale_, guest, start, limits);
   const SceneScaleChoice& choice = sizing.scene;
   scene_scale_ = choice.scale;
   const bool runs = start.runs && sizing.verdict == UpscaleSizeVerdict::kReady;
