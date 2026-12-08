@@ -53,6 +53,7 @@ struct Dispatch {
 struct ExternalResource {
   nrd::ResourceType type;
   NrdPlane plane;
+  bool output = false;
 };
 
 const char* ResourceName(nrd::ResourceType type) {
@@ -432,7 +433,7 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::Record(
     RenderCommandList& list, const nrd::CommonSettings& common, const NrdReferencePlanes& planes) {
   if (state_->denoiser != nrd::Denoiser::REFERENCE) return Fail(state_->log, "expected REFERENCE instance");
   const ExternalResource resources[] = {
-      {nrd::ResourceType::IN_SIGNAL, planes.input}, {nrd::ResourceType::OUT_SIGNAL, planes.output}};
+      {nrd::ResourceType::IN_SIGNAL, planes.input}, {nrd::ResourceType::OUT_SIGNAL, planes.output, true}};
   return RecordPasses(list, common, {resources, planes.output}, {});
 }
 
@@ -445,8 +446,8 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
   const ExternalResource resources[] = {
       {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
       {sh ? IN_DIFF_SH0 : IN_DIFF_RADIANCE_HITDIST, planes.radiance_hit_distance},
-      {sh ? OUT_DIFF_SH0 : OUT_DIFF_RADIANCE_HITDIST, planes.output},
-      {IN_DIFF_SH1, planes.direction}, {OUT_DIFF_SH1, planes.output_direction}};
+      {sh ? OUT_DIFF_SH0 : OUT_DIFF_RADIANCE_HITDIST, planes.output, true},
+      {IN_DIFF_SH1, planes.direction}, {OUT_DIFF_SH1, planes.output_direction, true}};
   if (sh && (!planes.direction.texture || !planes.direction.view ||
              !planes.output_direction.texture || !planes.output_direction.view))
     return Fail(state_->log, "missing diffuse SH coefficient plane");
@@ -460,14 +461,18 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
   auto& state = *state_;
   if (state.history == State::History::Discarded) return Fail(state.log, "recording discarded. Recreate dispatcher and clear history");
   if (state.history == State::History::AwaitingSubmission) return Fail(state.log, "previous recording awaits submission");
-  for (const auto& [type, plane] : planes.resources) {
+  for (const auto& [type, plane, output] : planes.resources) {
     if (!plane.texture || !plane.view) {
       if (state.log) *state.log << "NRD: missing " << ResourceName(type) << '\n';
       return {};
     }
   }
-  for (const auto& [type, plane] : planes.resources.first(planes.resources.size() - 1)) {
-    if (plane.texture == planes.output.texture) return Fail(state.log, "input and output alias");
+  for (const auto& output : planes.resources) {
+    if (!output.output) continue;
+    const auto alias = std::ranges::find_if(planes.resources, [&](const ExternalResource& other) {
+      return &output != &other && output.plane.texture == other.plane.texture;
+    });
+    if (alias != planes.resources.end()) return Fail(state.log, "input and output alias");
   }
   if (common.resourceSize[0] != state.width || common.resourceSize[1] != state.height) {
     return Fail(state.log, "resource size changed");
