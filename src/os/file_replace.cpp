@@ -71,14 +71,15 @@ bool IsTempNameOf(const std::string& name, const std::string& base) {
 
 int SweepStaleTemps(const fs::path& target, std::chrono::seconds older_than) {
   const fs::path folder = target.has_parent_path() ? target.parent_path() : fs::path(".");
-  const std::string base = target.filename().string();
+  // Compare both names as UTF-8. The Windows ANSI code page may not represent them.
+  const std::string base = TextOf(target.filename());
   std::error_code ec;
   int removed = 0;
   const auto now = fs::file_time_type::clock::now();
   for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
     std::error_code entry_ec;
     if (!it->is_regular_file(entry_ec) || entry_ec) continue;
-    if (!IsTempNameOf(it->path().filename().string(), base)) continue;
+    if (!IsTempNameOf(TextOf(it->path().filename()), base)) continue;
     const auto written = fs::last_write_time(it->path(), entry_ec);
     if (entry_ec) continue;
     if (now - written < older_than) continue;
@@ -163,12 +164,22 @@ MoveResult WriteFileReplacing(const fs::path& target, const void* data, size_t s
   const fs::path temp = TempPathFor(target);
   {
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    const auto after_step = [&](TempFileStep step) {
+      if (file && hooks.after_temp_file_step) hooks.after_temp_file_step(step, file, temp);
+    };
     if (file && size != 0) file.write(static_cast<const char*>(data), std::streamsize(size));
-    if (file) file.flush();
-    if (!file) {
+    after_step(TempFileStep::kWrite);
+    if (file) {
+      file.flush();
+      after_step(TempFileStep::kFlush);
+    }
+    if (file.is_open()) {
       file.close();
+      after_step(TempFileStep::kClose);
+    }
+    if (!file) {
       fs::remove(temp, ec);
-      if (why) *why = "cannot write " + TextOf(temp) + " (disk full or not writable?)";
+      if (why) *why = "cannot write or close " + TextOf(temp) + " (disk full or not writable?)";
       return MoveResult::kFailed;
     }
   }
