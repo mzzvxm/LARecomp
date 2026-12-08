@@ -22,6 +22,7 @@
 
 #include "install_wizard_dialog.h"
 #include "os/file_pick.h"
+#include "remembered_install_path.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -51,7 +52,6 @@ constexpr std::array<uint64_t, 5> kPossibleGameOffsets = {
     0x00000000ull, 0x0000FB20ull, 0x00020600ull, 0x02080000ull, 0x0FD90000ull};
 constexpr std::string_view kXdvdfsMagic = "MICROSOFT*XBOX*MEDIA";
 constexpr std::string_view kDefaultXex = "default.xex";
-constexpr std::string_view kInstallPathFile = "game_install_path.txt";
 
 uint16_t ReadLe16(const uint8_t* p) {
   return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
@@ -437,16 +437,7 @@ bool IsGameInstalled(const std::filesystem::path& game_root) {
 }
 
 std::filesystem::path RememberedGameInstall(const std::filesystem::path& user_data_root) {
-  std::ifstream input(user_data_root / kInstallPathFile);
-  std::string utf8_path;
-  if (!std::getline(input, utf8_path) || utf8_path.empty()) {
-    return {};
-  }
-  try {
-    return std::filesystem::path(std::u8string(utf8_path.begin(), utf8_path.end()));
-  } catch (const std::filesystem::filesystem_error&) {
-    return {};
-  }
+  return iso_install::ReadRememberedInstallPath(user_data_root);
 }
 
 namespace {
@@ -471,18 +462,11 @@ InstallWizardDialog::InstallCallback MakeIsoInstall(std::filesystem::path user_d
       error = "Installation completed, but game files are missing from the install directory (see the log for which).";
       return false;
     }
-    std::error_code ec;
-    std::filesystem::create_directories(user_data_root, ec);
-    if (!ec) {
-      std::ofstream output(user_data_root / kInstallPathFile, std::ios::trunc);
+    std::string why;
+    if (!iso_install::WriteRememberedInstallPath(user_data_root, game_root, why)) {
       const std::u8string utf8_path = game_root.u8string();
-      output.write(reinterpret_cast<const char*>(utf8_path.data()),
-                   static_cast<std::streamsize>(utf8_path.size()));
-      if (!output) ec = std::make_error_code(std::errc::io_error);
-    }
-    if (ec) {
       REXLOG_WARN("Could not remember game install directory '{}': {}",
-                  game_root.string(), ec.message());
+                  std::string(utf8_path.begin(), utf8_path.end()), why);
     }
     return true;
   };
