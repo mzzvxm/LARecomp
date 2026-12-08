@@ -598,7 +598,11 @@ void RawChecks() {
       if (i == size_t(gi::kRowPixel) * 4 + 3) continue;
       only_the_bit = only_the_bit && plain.words[i] == raw.words[i];
     }
-    Check(plain.words[gi::kRowPixel * 4 + 3] == 0 && raw.words[gi::kRowPixel * 4 + 3] == 1 && only_the_bit, "RAW: row 7's last word is the raw bit (0 in a plain frame, as before G6), and nothing else of the frame's rows moves");
+    Check(plain.words[gi::kRowPixel * 4 + 3] == 0 && raw.words[gi::kRowPixel * 4 + 3] == 1 && only_the_bit, "RAW: row 7 keeps the raw bit at bit zero");
+    shown.pixel.raw = false;
+    shown.pixel.resolved = true;
+    const gi::GpuGiFrame resolved = gi::MakeGpuFrame(shown);
+    Check(resolved.words[gi::kRowPixel * 4 + 3] == 2, "SH: the resolved flag has its own bit");
     gi::GiFrame none;
     none.pixel.raw = true;   // a frame without the pixel image never writes row 7 (raw or not)
     const gi::GpuGiFrame empty = gi::MakeGpuFrame(none);
@@ -738,7 +742,7 @@ void SourceChecks() {
   Check(!Has(trace, "CityHitResolve(") && !Has(trace, "CITY_HIT_P_SCREEN"), "The trace skips the screen-colour term");
 
   // the apply
-  Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 3 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
+  Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 4 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
             Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(pixel, t, n, fr))") && Has(apply_ps, "if (!GiPixelPresent())") && Has(apply_ps, "GipTapWeight(bilinear, d, GiaDepthWeight(t, d), GiaNormalWeight(nv, gn))"),
         "APPLY: the lookup (at the traced size and at the picture's) mixes the pass's term in through GipMix, reading nothing where the frame has no pixel image; the reduced image is read by four taps");
   Check(Has(common, "GipMix(float3 eField, float3 ePixel, float w)") && Has(apply_ps, "GipMix(s.irradiance,"), "APPLY: the mix is the twin's");
@@ -772,8 +776,9 @@ void SourceChecks() {
   {
     // the apply: the raw flag of the row picks the weight, in both reads; the plain weight is untouched
     Check(Has(apply_ps, "row.raw != 0u ? GipRawWeight(d) : GipWeight(e.w, d)") && Has(apply_ps, "(row.raw != 0u ? GipRawWeight(1.0f) : GipWeight(lengthSum / wSum, 1.0f)) * saturate(cover)") &&
-              Has(common, "float GipRawWeight(float depthGuide)") && Has(common, "#define GIP_RAW_WEIGHT 1.0f") && Has(gi_common, "p.raw = r.w & 1u;") && Has(gi_common, "    uint raw;\n};"),
-          "RAW: the apply's two reads (nearest, and the four depth and normal weighted taps) take GipRawWeight where the row says raw, the history weight otherwise; the row's last word is the flag");
+              Has(common, "float GipRawWeight(float depthGuide)") && Has(common, "#define GIP_RAW_WEIGHT 1.0f") &&
+              Has(gi_common, "p.raw = r.w & 1u;") && Has(gi_common, "p.resolved = r.w & 2u;"),
+          "RAW: the nearest and four-tap reads keep the raw weight, and the resolved flag decodes separately");
     Check(Has(apply_cpp, "pixel_in.raw = raw_requested;") &&
               Has(apply_cpp, "OnTriggerImpl(summary, list, gbuffer_published, frame_slot, raw_requested, regen_jitter,") &&
               Has(apply_cpp, "const HostImage* GiApply::RawHitImage() const {") && Has(apply_cpp, "return out.valid && out.frame == frame_ ? out.hit : nullptr;") && Has(apply_h, "bool pixel_pass_wanted() const { return pixel_wanted_; }") &&
