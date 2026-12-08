@@ -85,7 +85,6 @@ void MCLAHeadlightPoint(PPCRegister& r17, PPCRegister& r20, PPCRegister& r26, PP
     if (for_rig) hp::Global().Note(lp::ToHeadlightPoint<hp::Point>(point));
 }
 
-//
 // 0x8237B0C0 is immediately before the branch that selects AddGlow or the
 // call to sub_822FB508. 0x8237B170 advances the point index on both routes.
 bool Hook_ProbeTitleVehicleLight(PPCRegister& r14) {
