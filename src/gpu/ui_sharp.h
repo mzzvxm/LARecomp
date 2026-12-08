@@ -37,9 +37,6 @@
 // It writes the same colour output as the original shader. Other samples, such as point-filtered depth, keep their original sampling.
 // The census logs the first rule that made a draw ineligible for the variant.
 //
-//
-//
-//
 // Settings (live): mcla_ui_sharp, on by default (GRAPHICS > IMAGE QUALITY > SHARP UI; off: nothing changes, no draw picks the variant), and
 // mcla_ui_sharp_strength (debug, 0 to 2, default 1: how hard); mcla_ui_sharp_census logs what the UI draws sample (below).
 //
@@ -52,13 +49,6 @@
 // when the game's hooks know them, the sampler's filters and clamp modes, the target's scale, the fetch slot
 // and whether it is a bitmap the variant sharpens, the key's spec variant, and the number of draws, how many of
 // them magnify and how many took the variant, and the outcomes by reason.
-//
-//
-//
-//
-//
-//
-//
 //
 //
 // This file is the pure half (ui_sharp_test.cpp): the strength's clamp and constants, the per-draw rule and

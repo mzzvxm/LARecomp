@@ -633,8 +633,6 @@ std::atomic<bool> g_building{false};
 // stored it, AbandonVulkanHook cleared it), null otherwise. Read by the render thread at every frame
 // boundary (DlssFrameGeneration::Poll and Publish). The atomic read avoids Runtime::mu, which the worker holds while
 // creating a DLSS feature. Waiting for that lock can stall Vulkan presentation.
-//
-//
 std::atomic<void*> g_vk_instance_proc_addr{nullptr};
 // The swap chain Plume presents on is Streamline's own proxy (frame generation made it through the
 // proxy factory): no wrapper of ours goes over it, and a chain made again is plain until frame
@@ -3764,10 +3762,6 @@ bool SwapChainUpgradePending() {
          g_swap_chain_again.load(std::memory_order_acquire);
 }
 
-//
-//
-//
-//
 void SwapChainRecreated() {
   // Before the first offer the pending flag does it all (Streamline is still starting, or the
   // first present will offer the chain that exists then). A proxy chain of Streamline's own
@@ -4178,8 +4172,6 @@ ReflexModeResult SetMode(bool on, bool boost, std::string* why) {
   if (!LockForFrame(rt, lock)) {
     // If the worker holds the lock while creating a DLSS feature, report a busy result so the latency reducer can retry.
     // Counting contention as a refusal could disable Reflex for the session and leave DLSS frame generation without marked frames.
-    //
-    //
     return ReflexModeResult::kBusy;
   }
   if (!rt.initialized || rt.shut_down || !rt.api.reflex_set_options) {

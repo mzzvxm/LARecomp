@@ -261,7 +261,6 @@ void SampleHudMapTransform(PPCRegister& stack, PPCRegister& zoom) {
     if (!base || !GuestPointer(stack.u32) || !GuestPointer(zoom.u32) ||
         !mcla::native_gfx::IsGuestRangeReadable(stack.u32 + 80, 28) ||
         !mcla::native_gfx::IsGuestRangeReadable(zoom.u32, 12)) return;
-    //
     // sub_82723120 has just fetched the map transform from the movie.
     // Its three Euler angles are on the stack, then its translation. The
     // separate vector at r26 scales the basis of the other output matrix.

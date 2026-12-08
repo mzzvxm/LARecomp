@@ -333,7 +333,6 @@ void CarSelfRefl::BeginFrame(gbuffer::PauseFxView pause_fx) {
   }
   // Reports whether the ray-traced reflections can run this frame to the denoiser setting (denoiser_setting.h). Reflections are a Ray Reconstruction consumer
   // (rr::kConsumers). The temporal system reads the consumer state before this call (frame_order.h kBeginTemporal, kBeginCarRefl), so the plan lags by one frame. This call sets a flag.
-  //
   denoiser::NoteConsumer(rr::Consumer::kCarRtReflections, rt_ && rt_->active());
 }
 
@@ -690,7 +689,6 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
     FillCityScreen(&info.screen);
   }
   pass_timing_->Mark(list, "car history");
-  //
   const bool tiled = tile_pipeline && RecordTiles(list, tile_pipeline, pipeline, push, shared);
   if (!tiled) {
     tile_history_serial_ = 0;
@@ -780,9 +778,6 @@ void CarSelfRefl::FillCityScreen(CityRefl::ScreenIn* out) const {
   out->valid = levels != 0;
 }
 
-//
-//
-//
 const HostImage* CarSelfRefl::SharedColour(uint32_t render_width, uint32_t render_height) const {
   if (source_ == 1 || !screen_ || !screen_->Frame().Has(screen::kColourPost)) {
     return nullptr;

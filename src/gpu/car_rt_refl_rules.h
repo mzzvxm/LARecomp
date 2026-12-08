@@ -451,8 +451,6 @@ inline void SurfaceMean(const SurfaceTap taps[9], float t, float tolerance, floa
 // the lights DL0 to DL6, the ambient, the exposure) hold no base colour, it comes from textures; and the traffic's materials are other shaders with
 // other constants. What the camera sees of a car is the one thing every car has, it needs nothing from the guest, and it costs nine loads for a hit
 // that is not fully visible.
-//
-//
 inline constexpr float kOtherCarSpread = 0.5f;      // radii of the car between the taps
 inline constexpr float kOtherCarDepth = 1.2f;       // radii: the depth window around the centre's distance (full weight within half of it)
 inline constexpr float kOtherCarMaxStep = 24.0f;    // texels between the taps, at most (a car near the camera is wide in the picture)

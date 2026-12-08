@@ -604,7 +604,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // a source starts) is not a surface and gets less, none when it is entirely one.
   const uint receiver_vehicle = quarter ? QuarterReceiverVehicle(pixel) : 0u;
   if (quarter && tc < fade_end) {
-    //
     QuarterGiAt(pixel, tc, pc, normal, receiver_vehicle, gi_image.yzw, gi_colour);
     gi_vehicle = receiver_vehicle != 0u ? 1.0f : 0.0f;
   }

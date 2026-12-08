@@ -146,9 +146,6 @@ void LogSummary(const char* what, const std::wstring* link, const DeviceTable& t
 // the events that change what this module reports reach the listeners.
 // If notifications overlap, a rapid unplug and replug can be handled out of order.
 // The next change for that device refreshes its state.
-//
-//
-//
 DWORD CALLBACK OnNotification(HCMNOTIFICATION, PVOID, CM_NOTIFY_ACTION action, PCM_NOTIFY_EVENT_DATA data, DWORD size) {
     if (!data || data->FilterType != CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE) return ERROR_SUCCESS;
     if (action != CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL && action != CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL) {

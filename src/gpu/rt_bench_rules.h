@@ -22,7 +22,6 @@
 // The band around a cutoff (kBenchThresholds.band) keeps small differences from changing the table's classification.
 // This synthetic scene traces a small structure with no hit shading, so its throughput does not represent a complete renderer pass.
 //
-//
 // ===========================================================================
 
 #include <algorithm>
