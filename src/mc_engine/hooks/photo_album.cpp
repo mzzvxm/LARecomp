@@ -357,6 +357,7 @@ extern "C" REX_FUNC(rex_sub_8221F160) {
         if (!NoisyEvent(ev))
             MC_INFO("[photo-ui] dispatch {} layers={}", ev, LayerFifo(base, machine - 4));
     }
+    if (int8_t(ctx.r7.u8) == 0) VehicleSortOnEvent(ctx, base);
     __imp__rex_sub_8221F160(ctx, base);
 }
 

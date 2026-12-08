@@ -939,6 +939,7 @@
 {"online_race_prop_watch", "MCLA/Multiplayer"},
 {"owned_cars_keep_all_generations", "MCLA/Patches"},
 {"owned_cars_limit", "MCLA/Patches"},
+{"garage_vehicle_sort", "MCLA/Patches"},
 {"owned_cars_poison_static", "MCLA/Patches"},
 {"owned_cars_recover_unmatched", "MCLA/Patches"},
 {"owned_cars_test_fill", "MCLA/Patches"},
