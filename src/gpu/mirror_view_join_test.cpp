@@ -108,7 +108,7 @@ struct Host {
   bool rect_valid = true;
   bool enabled = false;
   bool blocked = false;
-  bool armed = false;  // MirrorView::stamp_armed_: set by an end marker, cleared at the frame's start
+  bool armed = false;  // The end marker arms a picture for the first copy of the main colour.
 
   // Scene::BeginFrame -> MirrorView::BeginFrame
   void BeginFrame(int view_at_frame, bool is_blocked, bool glass_need, const HostFacts& x = HostFacts{}) {
@@ -146,7 +146,7 @@ struct Host {
         whole = true;
         age = 0;
       }
-      armed = mv::StampDue(whole, {age, false}, rect_valid, phase_hud_stamp);
+      armed = mv::HudStampFor(whole, {age, age, false}, rect_valid, phase_hud_stamp) == mv::HudStamp::kPicture;
     }
     return true;
   }
@@ -985,8 +985,8 @@ void TestFiles(const std::string& src) {
   }
   Check(Has(rv, "vlink::SetStampWanted(hud_stamp && !HideHudWithCabin());") && Has(rv, "vlink::SetStampWanted(true);"), "the request builder still reads the HUD stamp flag from TickRearView");
   Check(Has(host, "facts.hud_stamp = hud_stamp;") && Has(host, "phase_hud_stamp_ = hud_stamp;") &&
-            Has(host, "StampDue(whole_, {0, capture_take_}, rect_.valid(), phase_hud_stamp_)") &&
-            Has(host, "StampDue(whole_, age, rect_.valid(), phase_hud_stamp_)"),
+            Has(host, "HudStampFor(whole_, {0, 0, capture_take_}, rect_.valid(), phase_hud_stamp_)") &&
+            Has(host, "HudStampFor(whole_ && !failed, age, rect_.valid(), phase_hud_stamp_)"),
         "both fresh and held pictures use the phase marker for the HUD stamp");
   // the camera step's clear and the hooks' wiring
   Check(Has(rv, "if (mcla::gpu::Enabled() && !HudStampWanted()) return true;") &&
