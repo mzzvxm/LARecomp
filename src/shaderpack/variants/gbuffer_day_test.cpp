@@ -615,7 +615,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
   // the road and the tunnel road (a two lane diffuse), the grass and the terrain (three layers by a channel map), the physics props (a ColorSampler), the grime tints, and the store interior (its
   // fetch is in a branch)
   {
-    std::printf("RT3 class of the edited day shaders (the table of GB-F1 by name):");
+    std::printf("RT3 class of the edited day shaders (the classes by shader name):");
     for (const auto& [cls, n] : day_by_class) std::printf(" %d:%d", cls, n);
     std::printf("%c", 10);
   }

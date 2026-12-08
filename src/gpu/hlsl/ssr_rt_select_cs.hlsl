@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (CITY-RT package R4; ssr_rt.h, ssr_rt_rules.h, hlsl/ssr_rt_common.hlsli), pass 1: the candidates, listed tile by tile.
+// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (ssr_rt.h, ssr_rt_rules.h, hlsl/ssr_rt_common.hlsli), pass 1: the candidates, listed tile by tile.
 //
 // An indirect group visits one compacted 8x8 tile containing current screen
 // holes. It spends the level's cap on whole tiles and samples marginal holes
