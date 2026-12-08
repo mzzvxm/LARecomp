@@ -51,6 +51,7 @@
 #include "rt_bench.h"
 #include "rt_tier.h"
 #include "shutdown_rules.h"
+#include "swap_chain_rules.h"
 #include "side_view_ui_map.h"
 #include "native_window.h"
 #include "performance_card.h"
@@ -771,7 +772,7 @@ bool Renderer::Shutdown(bool fast_exit) {
     textures_.StopDecodeWorkers();
     hdr::Stop();
   };
-  const auto retained_wait = ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence);
+  const auto retained_stop = ffx_fg::WaitLimit(ffx_fg::PacerWait::kRetainedStop);
   const bool vulkan = ActiveBackend() == Backend::kVulkan;
   env_hold::g_ready_renderer.store(0, std::memory_order_release);
   env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
@@ -816,7 +817,7 @@ bool Renderer::Shutdown(bool fast_exit) {
       if (window.drain_queues && latency_detached && swap_chain_.native()) {
         clock.Stage("draining the Vulkan window queues for retained shutdown");
         queues_drained = backend::vulkan::DrainRetainedWindowQueues(
-            device_.queue(), swap_chain_.native(), retained_wait);
+            device_.queue(), swap_chain_.native(), ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence));
       }
 #endif
       if (window.CanReleaseSwapChain(latency_detached, queues_drained) && swap_chain_.native()) {
@@ -853,7 +854,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   clock.Stage("the frame generation pacer's stop");
   const bool stop_pacer = !retain || (vulkan && !lost);
   const bool pacer_stopped = stop_pacer &&
-      fg_.StopPacer(retain ? retained_wait : ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
+      fg_.StopPacer(retain ? retained_stop : ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
   if (!pacer_stopped) fg_.AbandonPacer();
   clock.Stage("the final reports");
   ReportDroppedPresents(present_drops_.TakePending());
@@ -877,10 +878,10 @@ bool Renderer::Shutdown(bool fast_exit) {
   guest_memory_.Shutdown();
   if (retain || !pacer_stopped) {
     const bool lost_at_exit = lost || device_.CheckLost("after stopping the frame generation pacer");
-    // A retained pacer can still be in one Vulkan fence wait. Use its existing
-    // limit to let it park. An earlier orderly stop already spent its budget.
+    // Leave time for the pacer's fence wait to return and for the pacer to
+    // park afterwards. An earlier stop already spent its budget.
     const bool stopped = pacer_stopped ||
-        (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_wait));
+        (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_stop));
     return finish_retained(lost_at_exit, stopped);
   }
   if (retain_if_lost("renderer shutdown")) return true;
@@ -1511,10 +1512,8 @@ plume::RenderCommandList* Renderer::OpenFrameList() {
     // The order of the live changes at a frame boundary: this one first (GPU idle, the swap chain
     // made again, the window's size published again), then Scene::BeginFrame: the render scale and
     // the upscaler path (TemporalSystem::BeginFrame, which reads the size published here), then the
-    // MSAA level (MsaaLevel::BeginFrame, after the path's own change). Frame generation's swap chain
-    // switch comes right after the HDR one (both make the swap chain again).
-    ApplyHdrSetting();
-    ApplyFrameGenerationSetting();
+    // MSAA level (MsaaLevel::BeginFrame, after the path's own change).
+    ApplySwapChainSettings();
     // The HUD fade, after the output is settled: it asks for the layers and the compose.
     ApplyUiFade();
   }
@@ -1619,12 +1618,13 @@ void Renderer::OnIdle() {
   // and present when there is something new to show. No frame is open, so this is a boundary where
   // the HDR setting is applied (and what it changed is shown).
   // (A change of the HUD fade shows at an idle present too.)
-  const bool hdr_changed = ApplyHdrSetting() | ApplyFrameGenerationSetting() | ApplyUiFade();
+  const bool swap_chain_changed = ApplySwapChainSettings();
+  const bool ui_changed = ApplyUiFade();
   overlay_host_->RequestPass();
   const bool first_frame = presented_ == 0;
   const bool resize = resize_requests_.load(std::memory_order_acquire) != 0 ||
                       swap_chain_.recovery_requested();
-  if (first_frame || resize || hdr_changed || overlay_.HasNewContent()) {
+  if (first_frame || resize || swap_chain_changed || ui_changed || overlay_.HasNewContent()) {
     ExecutePresent(PresentSource::kIdle);
   }
 }
@@ -1805,45 +1805,52 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
 }
 
 
-bool Renderer::ApplyHdrSetting() {
-  if (FrameGenerationWindowHidden() || fg_.PresentationBlocked()) return false;
-  if (swap_chain_.lost()) {
-    // A switch left the window without a chain (nothing could be made, not even the old format):
-    // try again each second, in the format the passes use.
-    const auto now = std::chrono::steady_clock::now();
-    if (now - swap_chain_retry_ < std::chrono::seconds(1)) {
-      return false;
-    }
-    swap_chain_retry_ = now;
-    const FrameGeneration::PauseScope pause(fg_);
-    if (!pause) return false;
-    frames_.WaitIdle();
-    SwapChain::Recreated result;
-    {
-      latency::SwapChainChange latency_change;
-      result = swap_chain_.Recreate(present_.hdr_output(), WantsSwapChainVsync());
+bool Renderer::ApplySwapChainSettings() {
+  return ApplySwapChainBoundary([this] { return swap_chain_.lost(); },
+                                [this] { return RecoverSwapChain(); },
+                                [this] { return ApplyHdrSetting(); },
+                                [this] { return ApplyFrameGenerationSetting(); });
+}
+
+bool Renderer::RecoverSwapChain() {
+  if (FrameGenerationWindowHidden() || fg_.PacerStopPending()) return false;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - swap_chain_retry_ < std::chrono::seconds(1)) return false;
+  swap_chain_retry_ = now;
+  // On restore, frame generation can still be paused until a real frame is
+  // presented. The pacer must be parked, but recovery has to make that frame possible.
+  const FrameGeneration::PauseScope pause(fg_);
+  if (!pause) return false;
+  frames_.WaitIdle();
+  SwapChain::Recreated result;
+  {
+    latency::SwapChainChange latency_change;
+    result = swap_chain_.Recreate(present_.hdr_output(), WantsSwapChainVsync());
+    if (result != SwapChain::Recreated::kLost) {
       latency_change.Replaced(swap_chain_);
     }
-    dlss::SwapChainRecreated();
-    if (result != SwapChain::Recreated::kLost) {
-      fg_.OnSwapChainChanged();
-      dlssg_.OnSwapChainChanged();
-    }
-    if (result == SwapChain::Recreated::kLost) {
-      if (!swap_chain_lost_logged_) {
-        swap_chain_lost_logged_ = true;
-        REXLOG_ERROR("[gpu] the window has no swap chain and a new one could not be made; trying "
-                     "again each second (nothing is presented meanwhile)");
-      }
-      return false;
-    }
-    swap_chain_lost_logged_ = false;
-    AdoptSwapChain();
-    hdr::SwitchDone(swap_chain_.hdr(), swap_chain_.hdr());
-    REXLOG_INFO("[gpu] the swap chain was made again after it was lost: {}x{}, {}", swap_chain_.width(),
-                swap_chain_.height(), swap_chain_.hdr() ? "HDR10" : "SDR");
-    return true;
   }
+  if (result == SwapChain::Recreated::kLost) {
+    if (!swap_chain_lost_logged_) {
+      swap_chain_lost_logged_ = true;
+      REXLOG_ERROR("[gpu] the window has no swap chain and a new one could not be made; trying "
+                   "again each second (nothing is presented meanwhile)");
+    }
+    return false;
+  }
+  swap_chain_lost_logged_ = false;
+  dlss::SwapChainRecreated();
+  fg_.OnSwapChainChanged();
+  dlssg_.OnSwapChainChanged();
+  AdoptSwapChain();
+  hdr::SwitchDone(swap_chain_.hdr(), swap_chain_.hdr());
+  REXLOG_INFO("[gpu] the swap chain was made again after it was lost: {}x{}, {}", swap_chain_.width(),
+              swap_chain_.height(), swap_chain_.hdr() ? "HDR10" : "SDR");
+  return true;
+}
+
+bool Renderer::ApplyHdrSetting() {
+  if (FrameGenerationWindowHidden() || fg_.PresentationBlocked()) return false;
   bool to_hdr = false;
   std::string why;
   if (!hdr::SwitchWanted(swap_chain_.hdr(), &to_hdr, &why)) {
@@ -1957,8 +1964,7 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   const auto remade = Clock::now();
 
   if (result == SwapChain::Recreated::kLost) {
-    // Not even the old format could be made. The passes stay as they were; ApplyHdrSetting makes
-    // the chain again each second.
+    // Neither format could be made. The passes keep their format for the next recovery attempt.
     REXLOG_ERROR("[gpu] hdr: switching {} -> {} left the window without a swap chain: neither the "
                  "new format nor the old one could be made; trying again each second",
                  from_name, to_name);
@@ -2067,11 +2073,9 @@ void Renderer::ExecutePresent(PresentSource source) {
     guest_has_presented_ = true;
     last_guest_present_ = std::chrono::steady_clock::now();
   }
-  if (!frames_.is_open()) {
-    // A present with no frame recorded before it: a boundary too (a frame that has scene records
-    // applied the setting when it opened).
-    ApplyHdrSetting();
-    ApplyFrameGenerationSetting();
+  if (StartsSwapChainBoundaryAtPresent(frames_.is_open(), source == PresentSource::kGuest)) {
+    // OnIdle already applied the settings before asking for its present.
+    ApplySwapChainSettings();
   }
   if (fg_.PresentationBlocked()) {
     SubmitFrameWithoutPresent();
