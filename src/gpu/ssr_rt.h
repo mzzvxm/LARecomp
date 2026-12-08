@@ -20,7 +20,6 @@
 // The trace pass reads and writes the RGBA16F trace image, which needs a typed UAV load on D3D12.
 // The compute layout uses seven descriptor sets on Vulkan.
 //
-//
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 // ===========================================================================
 

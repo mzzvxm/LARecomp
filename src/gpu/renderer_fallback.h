@@ -23,7 +23,6 @@
 // 11_0 with shader model 5.1 or 6.0 (its shaders are DXBC 5.1) and binding tier 1 or 2 (bindless resources switch themselves off on
 // tier 1), or Vulkan with independent blend, fragment stores and atomics, geometry shaders, fill mode non-solid and dynamic rendering.
 // It does not need the shader packs. It has no ambient occlusion, HDR, upscalers or frame generation, and a lower frame rate.
-//
 
 #include <atomic>
 #include <filesystem>

@@ -573,7 +573,6 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     Count(Skip::kNoLights);
     return false;
   }
-  //
   const auto scissor_of_light = larecomp::settings::mcla_gpu_local_lights_sphere_scissor.Get() ? ll::SphereScissorOfLight : ll::ScissorOfLight;
   std::array<ll::PixelRect, ll::kMaxPassLights> rects;
   uint32_t visible = 0;
@@ -721,7 +720,6 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
                               ((cost_off_ & ll::kCostOffContactCap) != 0 ? ll::kPushFullContact : 0u) | (contact_on_ ? 0u : ll::kPushNoContact) |
                               (pbr_on_ ? 0u : ll::kPushNoPbr) |
                               (larecomp::settings::mcla_gpu_local_lights_reach_mask.Get() ? ll::kPushReachMask : 0u);
-  //
   const bool use_far_depth = (draw_flags & ll::kPushLateReach) == 0 && larecomp::settings::mcla_gpu_local_lights_depth_bound.Get();
   const auto push_flags = [&](const ll::PassDraw& draw) {
     return draw_flags | (use_far_depth ? ll::FarDepthBits(selection, draw, rows) : 0u);
@@ -730,7 +728,6 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   bool combined = false;
   if (composite && composite->composite_enabled()) {
     VirtualBounce::Direct direct;
-    //
     // The half-size direct composite stores irradiance before it knows the receiver material.
     // Its draws omit the neon body bits because the PBR-off path shows no visible cabin spill.
     if (!pbr_on_ && gb.Has(gbuffer::kPlaneMaterial)) {

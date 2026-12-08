@@ -481,8 +481,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (!LpWorldAtDepth(g, p, far_depth, world)) {
       LP_EMPTY;
     }
-    //
-    //
     if (count > 1u && (g_push.info.w & LP_PUSH_REACH_MASK) != 0u) {
       reach_mask = LpReachMask(first, count, world);
     } else if (!LpAnyReaches(first, count, world)) {

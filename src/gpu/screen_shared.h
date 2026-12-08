@@ -52,7 +52,6 @@
 // precache the first frame they are wanted and the frames go without them until they are made.
 //
 //
-//
 // Threading: render thread only, except Initialize / Shutdown (lifecycle thread, GPU idle).
 // ===========================================================================
 

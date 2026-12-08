@@ -623,8 +623,6 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
   std::memcpy(mapped, &input, sizeof(input));
   slot.input->unmap();
 
-  //
-  //
   edram_->Transition(list, *summary.source, Layout::SHADER_READ);
   if (main_sample != kNoSlot) edram_->Transition(list, *colour, Layout::SHADER_READ);
   if (has_beams) {
@@ -653,8 +651,6 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
     generation_ = sf.generation;
   }
   if (has_beams || has_direct) {
-    //
-    //
     plume::RenderTextureBarrier barriers[] = {
         {irradiance_.texture.get(), Layout::COLOR_WRITE},
         {direct_irradiance_.texture.get(), Layout::COLOR_WRITE},

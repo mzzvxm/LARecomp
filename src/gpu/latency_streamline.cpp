@@ -29,9 +29,6 @@ namespace {
 
 // Log slow Streamline latency calls, at most once per second. The log identifies the call
 // when the render thread stalls waiting for Streamline.
-//
-//
-//
 class SlowCall {
  public:
   explicit SlowCall(const char* name) : name_(name), start_(std::chrono::steady_clock::now()) {}

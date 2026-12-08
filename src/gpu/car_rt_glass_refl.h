@@ -23,8 +23,6 @@
 // The dispatch uses the opponents' descriptor sets and a 112-byte push block. The glass image is GENERAL for the trace and SHADER_READ for the apply.
 // With multisampled colour, one apply invocation writes all samples of a pixel.
 //
-//
-//
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread.
 // ===========================================================================
 

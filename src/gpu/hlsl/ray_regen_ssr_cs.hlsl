@@ -17,9 +17,6 @@
 // the near and distance words, as the accumulation's) plus 16 words (ray_regen_guides_rules.h push::): the camera's motion rows, the jitter, the depth sign and the flags. Layout (ray_regen_guides.cpp):
 // sets 0 to 3 the bindless texture set four times, set 4 the heap's samplers (not read), set 5 the five images, the push block at (b0, space4). Plain planes only (a frame with host MSAA is not taken).
 
-//
-//
-//
 
 #define SSR_REGEN_EXTRA 1
 #include "bindless_slots.hlsli"

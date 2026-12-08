@@ -53,8 +53,6 @@
 // under a hundredth of a millisecond on any card that can run it, Mid class included. The variant's read grows by one class in its 9 taps, only for chrome
 // pixels with a ray-traced frame. The structures are the same. Only the instance mask differs. The pass timing label is "car rt refl".
 //
-//
-//
 // Use D3D12 and Vulkan. Include the Mid class, which traces two cars.
 // Let the scene settle before comparing these settings with automatic self-reflection and ray tracing:
 //   chrome-game    set mcla_gpu_car_chrome_occlusion 0                                    the game's chrome: the opponents' tips glow (the baseline, the complaint)

@@ -38,7 +38,6 @@
 // WHAT IS NOT VERIFIED (nothing here has run): the four placement hypotheses below are what the asm says; the walker CHECKS them against the draws of the cars the camera
 // sees (the player's own wheels at least: car_model_parts_rt_rules.h WheelCalibration) and places no wheel of a car the camera does not draw until one fits within 0.35 m.
 //
-//
 // ===========================================================================
 
 #include <array>

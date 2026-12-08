@@ -136,29 +136,7 @@
 //
 // View 5 and the [car rt refl] logs expose reflection tracing diagnostics.
 //
-//
-//
 // The environment map's sharp sample blurs the player's paint reflection by about 2.5 degrees.
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipeline is made ahead on the host builder
 // thread where the effect is on at the start (host_precache.h), and in the background where it is switched on later: the pass is not

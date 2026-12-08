@@ -336,8 +336,6 @@ uint32_t ScreenShared::RecordHiz(plume::RenderCommandList* list, const HostImage
   if (!EnsureHizImages(depth0.width, depth0.height, &levels)) {
     return 0;
   }
-  //
-  //
   pass_timing_->Mark(list, "screen hiz");
   RecordHizPasses(list, &depth0, 0, levels, pipeline);
   for (uint32_t level = 0; level < levels; ++level) {
@@ -738,9 +736,6 @@ void ScreenShared::ReleaseColourPost() {
 
 bool ScreenShared::CapturePost(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kScreenCapture);
-  //
-  //
-  //
   // At picture size, the capture and car history pass use the same floating-point operations.
   // Both shaders add in sample order and divide by the sample count, which is a power of two at 2, 4 and 8 samples.
   // The unit test compares the CPU reference and shader source.
@@ -849,9 +844,6 @@ bool ScreenShared::CapturePost(const ResolveRecord& record, const ResolveCache::
   }
   // The colour plane is read as a texture (after the resolve it is already there: the call records a barrier only when it is elsewhere); the game's next draws move it back themselves.
   edram_->Transition(list, *colour, plume::RenderTextureLayout::SHADER_READ);
-  //
-  //
-  //
   pass_timing_->Mark(list, "screen colour post");
   ColourPush push;
   push.slots[0] = colour_slot;
@@ -965,7 +957,6 @@ bool ScreenShared::DrawView(const ResolveCache::Summary& summary, plume::RenderC
   if (!found || !found->texture || found->host_samples != summary.source->host_samples || found->scale != summary.source->scale) {
     return false;
   }
-  //
   plume::RenderPipeline* pipeline = ViewPipelineFor(found->format, found->host_samples);
   if (!pipeline) {
     return false;

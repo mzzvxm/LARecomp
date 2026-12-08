@@ -408,7 +408,6 @@ struct Result {
 
 // Enclose the directions the overlay samples, using the bounds of each
 // needed glass in current view space. The rear rig is the main rig spun 180 degrees.
-//
 inline void FitRearField(Result& result) {
   namespace mv = mirror_view;
   mv::Rig rear;

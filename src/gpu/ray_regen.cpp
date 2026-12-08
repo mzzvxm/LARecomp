@@ -775,7 +775,6 @@ void StartIfWanted(Device& device, FrameRing& frames) {
   if (!ProbeWanted(debug, AnySignalBuilt(), setting == rr::Denoiser::kOurs)) {
     return;
   }
-  //
   if (debug == rr::DebugSwitch::kRow && (!RowListed() || ActiveBackend() != Backend::kD3D12)) {
     return;
   }

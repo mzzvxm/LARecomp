@@ -66,8 +66,6 @@
 // The CPU builds the lamp rows in view space (city_hit_shade_rules.h WorldLamp and MakeGpuLamp). CityHitParams::lampFactor gives the schedule.
 //   GI mode with CITY_HIT_AMBIENT and CITY_HIT_FEEDBACK wired to the probe field, CITY_HIT_P_SUN_RAY | LAMPS | EMISSIVE, no screen.
 //
-//
-//
 
 #ifndef MCLA_CITY_HIT_SHADE_HLSLI
 #define MCLA_CITY_HIT_SHADE_HLSLI
@@ -972,7 +970,6 @@ CityHitShaded CityHitShadeHit(CityHitParams p, RtHitFrame f, CityHitRay ray, Cit
     CITY_HIT_BRANCH
     if (pbr)
     {
-        //
         // PBR 1B: the same hit through the shared model. The surface: the material's smoothness as roughness, the metalness of the class or of the material's byte, the class's F0, the albedo by the body's share.
         const PbrSurface surface = PbrMakeSurface(normal, albedo * kCityHitClassBody[cls], PbrRoughnessFromSmoothness(m.smoothness), CityHitPbrMetalness(cls, metal), CityHitPbrF0(cls));
         const float3 toViewer = -ray.direction;

@@ -1225,7 +1225,6 @@ bool LocalShadow::RecordMaps(const ResolveRecord& record, const ResolveCache::Su
       plan.lamp_clears = lamp_plan.clears;
     }
   }
-  //
   const bool needs_record = !banded_ || !lamp_plan.empty() ||
                             std::any_of(plan.view, plan.view + plan.views, [](const Plan::View& view) { return !view.reuse; });
   pass_partial_ = false;

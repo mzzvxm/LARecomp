@@ -30,15 +30,6 @@
 // what is asked instead). A creation the device refuses gives the texture back and tries again later (ResidencyConfig::retry_frames).
 //
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
 // Threading: everything but the worker's file reads is the render thread's.
 // ===========================================================================
 
