@@ -44,7 +44,6 @@
 // that gbuffer_material.h's diffuse table gives (almost every lit shader: slot 0; the windows, tiles and metal props put their reflection maps first; the prop glass reads no other).
 // The table can be inspected with the texture census and dumps, which identify textures by the same content key.
 //
-//
 // ===========================================================================
 
 #include <algorithm>

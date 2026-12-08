@@ -148,7 +148,6 @@ inline constexpr Row kRows[] = {
     {"mcla_gpu_vol_strength", Page::kLighting, {"3", "3", "3"}},
 
     {"mcla_gpu_reflection_resolution", Page::kReflections, {"game", "high", "high"}},
-    //
     {"mcla_gpu_ssr", Page::kReflections, {"off", "high", "ultra"}},
     {"mcla_gpu_ssr_rt", Page::kReflections, {"off", "off", "high"}},
     {"mcla_gpu_env_resolution", Page::kReflections, {"off", "on", "on"}},

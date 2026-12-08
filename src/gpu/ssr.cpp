@@ -674,7 +674,6 @@ void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {
   // without RT3, or when mcla_gpu_ssr_stub forces it). The wants are sticky and the owners read them at their frame start, which comes AFTER this call (Scene::BeginFrame declares the effect before
   // the G-buffer and the screen owner open their frames: frame_order.h kBeginSsr): the planes, the Hi-Z and the capture are there in the very frame the setting changes, and gone in the very frame
   // it is switched off.
-  //
   if (screen_) {
     handoff_enabled_ = larecomp::settings::mcla_gpu_ssr_handoff.Get();
     uint32_t products = ssr::WantedProducts(std::max(level_, garage_level_));
@@ -717,8 +716,6 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   ssr::FrameFacts facts;
   facts.pause_view = (sf.flags & screen::kFramePause) != 0;
   facts.pause_fx = facts.pause_view ? gbuffer_->published_pause_fx() : gbuffer::PauseFxView::kNone;
-  //
-  //
   const bool garage = facts.pause_fx == gbuffer::PauseFxView::kGarage;
   facts.level = garage ? garage_level_ : level_;
   if (facts.level == ssr::Level::kOff) return false;
@@ -949,8 +946,6 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   // the off-screen fallback: the game's own road reflection view (the whole screen drawn with the roads' mirrored geometry into a 256 x 256 target, side_views.h), which the trace reads at the
   // pixel's screen position to take out of the road where it finds a reflection of its own (hlsl/ssr_trace_ps.hlsl). It is the host target of the view's identity, read as it stands at the trigger: the
   // game drew and resolved it before the roads that read it. Found by the identity (ssr_rules.h roadview::), accepted only when the side view classification made it and this frame drew into it.
-  //
-  //
   ssr::RoadViewFacts road;
   road.share = garage ? 0.0f : ssr::FallbackShare(fallback_setting_, wet_strength_);
   const float capture_strength = garage ? 0.0f : ssr::FallbackShare(1.0f, wet_strength_);
@@ -1058,8 +1053,6 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
 
   // The depth plane is read as a texture (after the trigger's copy it already is: the call records a barrier only when it is elsewhere); the game's next draws move it back themselves.
   edram_->Transition(list, depth, plume::RenderTextureLayout::SHADER_READ);
-  //
-  //
   ssr::Push trace_push = push;
   trace_push.Set(pk::kFlags, ssr::PackTraceFlags(flags, resolve && !raw));
   trace_push.Set(pk::kRoadView, road_word);
@@ -1080,10 +1073,6 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   const HostImage* prev_depth = screen_->ReflectionHistoryDepth(0);
   const bool fits = prev_depth && prev_depth->width == width && prev_depth->height == height &&
       reuse_render_ == sf.render && reuse_samples_ == sf.host_samples;
-  //
-  //
-  //
-  //
   const bool classify = classify_enabled_ && !debug_view && !decision.stub && (!rt || rt_.indirect_ready()) && classifier_.Prepare(width, height, rt);
   if (!classify_enabled_) classifier_.Release();
   if (handoff::ReuseHistory(handoff_enabled_ || classify, reuse_key_.valid && reuse_key_.frame + 1 == now.frame,
@@ -1325,14 +1314,13 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
   // The apply: the main colour as a colour target in the middle of the frame (the occlusion's way: no depth, the next draw of the game moves things back itself).
   ssr::Push apply = push;
   if (raw) {
-    // RR-4a: the resolve reads the trace itself (both halves of the source word); the Hi-Z words stay as pushed (the debug view that borrows the first one is never on in a raw frame).
+    // The raw resolve reads the trace in both halves of the source word. The Hi-Z words keep their values.
     apply.Set(pk::kSrc, ssr::PackSlots(trace_.slot, trace_.slot));
   } else if (regen_ok) {
     // The same resolve over the DENOISED image (rgb the runtime's radiance, alpha the hit distance it preserved: not 0 where a ray was traced, which is all the resolve asks of the alpha).
     const uint32_t denoised_slot = regen_pass_.image(rgd::Image::kDenoised).slot;
     // Ray Regeneration clips negative deltas. Keep the original trace for the
     // signed fallback subtraction when AO is active.
-    //
     apply.Set(pk::kSrc, ssr::PackSlots(denoised_slot, specular_ao ? trace_.slot : denoised_slot));
   } else {
     apply.Set(pk::kSrc, ssr::PackSlots(resolve_source->slot, trace_.slot));   // the accumulation, or its filtered image (RtDenoise)
@@ -1499,9 +1487,6 @@ bool ScreenReflections::OnTrigger(const ResolveCache::Summary& summary, plume::R
 // AMD FSR Ray Regeneration's part of a regen frame, after the trace: the guide and signal pass, then the runtime's dispatch at the trace's size. The camera is the occlusion's own of THIS frame (its axes and its
 // motion into the last frame: the game's real camera exists only at the anchor, after the trigger) with the lens of the screen frame (ray_regen_guides_rules.h BuildCamera); the history of the runtime is kept
 // only while the last frame was a regen frame of the same size and the camera motion is known (else the dispatch resets it). False: no image the resolve can read exists, and the frame is the effect's own.
-//
-//
-//
 bool ScreenReflections::RecordRegen(plume::RenderCommandList* list, const ssr::Push& base, const screen::ScreenFrame& sf, const RegenCameraRows* cam, bool motion_usable, const RegenAsk& ask, uint32_t width,
                                     uint32_t height, const ssr::HistoryKey& now) {
   namespace pk = ssr::push;

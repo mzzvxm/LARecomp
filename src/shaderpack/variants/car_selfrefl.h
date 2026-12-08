@@ -99,7 +99,6 @@
 //                 clear coat (bit 1), and parked paint (bit 2)
 // Mode 0 returns the original paint colour, including on frames with no usable history.
 //
-//
 // Edits (anchors that must each be found the number of times said, or the variant is not built):
 //   `r10.xyz = tfetch2DGrad(dpFrontSampler_...).xyz;`  (once)     the sharp read, followed by the trace and the apply
 //   `r13.xyz = tfetch2D(dpSpecFrontSampler_...).xyz;`  (once)     the blurred read, followed by the apply at half weight
@@ -108,8 +107,6 @@
 //   (SPIR-V and DXIL, once each) get the constants after them;  `void main(` (once) gets the helper before it
 //
 // Draws using alpha test or alpha to coverage keep the game's shader.
-//
-//
 //
 // ===========================================================================
 
@@ -120,7 +117,7 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_car_selfrefl_version).
-inline constexpr uint32_t kCarSelfReflVariantVersion = 12;  // 12: baked AO attenuates the customizable paint environment. 11: DXIL avoids double precision so D3D12 devices without it can create the pipeline. 10: parked-car paint can read negated history distances. 9: the traffic paint uses the same trace. 2 through 7 added point reads, coverage weighting and ray-traced reflection lookup and filtering.
+inline constexpr uint32_t kCarSelfReflVariantVersion = 13;  // 12: baked AO attenuates the customizable paint environment. 11: DXIL avoids double precision so D3D12 devices without it can create the pipeline. 10: parked-car paint can read negated history distances. 9: the traffic paint uses the same trace. 2 through 7 added point reads, coverage weighting and ray-traced reflection lookup and filtering.
 
 // The identity on the retail game (the runtime's own: FNV-1a 64 of the microcode) and the name the translator gives it.
 inline constexpr VariantShader kCarPaint = {"xCarPaintCustomizable__PS_CarPaint", 0x439B193A3F675533ull};

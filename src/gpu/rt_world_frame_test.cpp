@@ -1,4 +1,4 @@
-// Check of the ray tracing world frame (CITY-RT package FRAME): rt_world_frame_rules.h and its shader side hlsl/rt_world_frame.hlsli. A program of its own: no renderer, no game files, no GPU.
+// Check of the ray tracing world frame: rt_world_frame_rules.h and its shader side hlsl/rt_world_frame.hlsli. A program of its own: no renderer, no game files, no GPU.
 //
 //   clang++ -std=c++23 -ffp-contract=off -I src -I src/gpu src/gpu/rt_world_frame_test.cpp src/citypack/lamp_merge.cpp src/citypack/lamp_table.cpp src/citypack/city_hit_format.cpp \
 //           src/citypack/pack_format.cpp -o rt_world_frame_test

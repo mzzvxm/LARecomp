@@ -51,6 +51,14 @@ float3 RtvDirToView(float3 dir, float3 axisX, float3 axisY, float3 axisZ)
 
 // ---- which lamp, which pixels ---------------------------------------------------------------------------------------------------------------
 
+// A coarse city mesh can lie above the receiver the game drew and block its own ray.
+// Keep tracing cars while the matching city detail streams in.
+uint RtvOccluderMask(float3 receiver, float cityRange, uint cars, uint city)
+{
+    const bool covered = cityRange > 0.0 && dot(receiver, receiver) < cityRange * cityRange;
+    return cars | (covered ? city : 0u);
+}
+
 // The lamp a ray goes to: the light's place, or, for a pair, one of pos + offset and pos - offset by the noise number `pick` in [0, 1).
 float3 RtvLampPoint(float3 pos, float3 offset, bool pair, float pick)
 {

@@ -56,18 +56,18 @@ float4 main(float4 position : SV_Position) : SV_Target {
 #if SMAA_PASS == 1
   float4 offset[3];
   SMAAEdgeDetectionVS(texcoord, offset);
-  return float4(SMAALumaEdgeDetectionPS(texcoord, offset, g_textures[g_push.source]), 0.0f, 0.0f);
+  return float4(SMAALumaEdgeDetectionPS(texcoord, offset, g_textures[BindlessTexture2DIndex(g_push.source)]), 0.0f, 0.0f);
 #elif SMAA_PASS == 2
   float2 pixcoord;
   float4 offset[3];
   SMAABlendingWeightCalculationVS(texcoord, pixcoord, offset);
-  return SMAABlendingWeightCalculationPS(texcoord, pixcoord, offset, g_textures[g_push.source],
-                                         g_textures[g_push.area], g_textures[g_push.search],
+  return SMAABlendingWeightCalculationPS(texcoord, pixcoord, offset, g_textures[BindlessTexture2DIndex(g_push.source)],
+                                         g_textures[BindlessTexture2DIndex(g_push.area)], g_textures[BindlessTexture2DIndex(g_push.search)],
                                          float4(0.0f, 0.0f, 0.0f, 0.0f));
 #else
   float4 offset;
   SMAANeighborhoodBlendingVS(texcoord, offset);
-  return SMAANeighborhoodBlendingPS(texcoord, offset, g_textures[g_push.source],
-                                    g_textures[g_push.second]);
+  return SMAANeighborhoodBlendingPS(texcoord, offset, g_textures[BindlessTexture2DIndex(g_push.source)],
+                                    g_textures[BindlessTexture2DIndex(g_push.second)]);
 #endif
 }

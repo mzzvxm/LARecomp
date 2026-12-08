@@ -953,14 +953,6 @@ bool VectorOpsMatch(Rng& rng) {
 }
 
 void TestPathTwins(const char* image, long cases, long direct) {
-    static const char* kDefaultImage = "C:\\mcv\\larecomp\\native\\work\\image.bin";
-    if (!image) {
-        FILE* f = std::fopen(kDefaultImage, "rb");
-        if (f) {
-            std::fclose(f);
-            image = kDefaultImage;
-        }
-    }
     if (!image) {
         std::printf("path twins: no image (--image <image.bin>): not run\n");
         return;
@@ -1127,8 +1119,6 @@ void RunTwinBench(void* p) {
 }
 
 void BenchTwins(const char* image) {
-    static const char* kDefaultImage = "C:\\mcv\\larecomp\\native\\work\\image.bin";
-    if (!image) image = kDefaultImage;
     TwinBenchSet s;
     s.a.Commit(kLo, kWorkHi);
     s.a.Commit(TwinBenchSet::kSlot0, TwinBenchSet::kSlot0 + TwinBenchSet::kSlotStride * TwinBenchSet::kCases);
@@ -1372,7 +1362,13 @@ int main(int argc, char** argv) {
 #endif
         if (bench) Bench(base_arena);
 #if RL_HAS_TWIN
-        if (twin_bench) BenchTwins(image);
+        if (twin_bench) {
+            if (!image) {
+                std::fprintf(stderr, "--twin-bench needs --image <image.bin>\n");
+                return 2;
+            }
+            BenchTwins(image);
+        }
 #endif
     }
 #else

@@ -284,3 +284,6 @@ struct TextureArray {
 };
 
 }  // namespace hlsl_shim
+
+#define MCLA_BINDLESS_COMMON_CODE(...) namespace hlsl_shim { __VA_ARGS__ }
+#include "hlsl/bindless_slots.hlsli"

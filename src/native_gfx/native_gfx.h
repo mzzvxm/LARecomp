@@ -125,7 +125,7 @@ void NoteEndVertices(const uint8_t* base, uint32_t dev);
 // The runtime never sees this clear otherwise: it lands in EDRAM through the
 // command processor, which no-CP mode does not run, so the pool's own policy
 // clear paints kClearColor over a surface the game asked to be something else.
-// Measured in "cap_capture.rdc": the ShadowBlend target starts 100% at
+// Measured in a frame capture: the ShadowBlend target starts 100% at
 // kClearColor and only 18% of it is ever drawn, so the far 80% reads as full
 // shadow -- the "lighting turns off at distance". The shadow driver's own
 // clear of that surface is 0xFF7F7F7F, i.e. exactly the 0.5 neutral its draws

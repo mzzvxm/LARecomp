@@ -22,7 +22,7 @@ ByteAddressBuffer g_hit_read : register(t2, space4);
 #define RT_WORLD_SPACE 5
 #include "car_rt_common.hlsli"
 #include "rt_world_frame.hlsli"
-#define CITY_HIT_ALPHA_TEXEL(slot, p, level) g_textures[NonUniformResourceIndex((slot) & 0x7FFFFFFFu)].Load(int3((p), int(level))).w
+#define CITY_HIT_ALPHA_TEXEL(slot, p, level) g_textures[NonUniformResourceIndex(BindlessTexture2DIndex((slot) & 0x7FFFFFFFu))].Load(int3((p), int(level))).w
 #include "city_hit_alpha.hlsli"
 #endif
 
@@ -104,18 +104,18 @@ bool Inside(float2 uv) {
 
 float4 Plane(View v, uint slot, int2 p) {
 #if VPL_MS
-  return g_textures_ms[slot].Load(p, v.counts.w);
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, v.counts.w);
 #else
-  return g_textures[slot].Load(int3(p, 0));
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
 uint Vehicle(View v, int2 p, float raw) {
   if (v.guides.w == kNoSlot) return asuint(raw) & 1u ? 24u : 0u;
 #if VPL_MS
-  uint stencil = StencilOf(g_utextures_ms[v.guides.w].Load(p, v.counts.w));
+  uint stencil = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(v.guides.w)].Load(p, v.counts.w));
 #else
-  uint stencil = StencilOf(g_utextures[v.guides.w].Load(int3(p, 0)));
+  uint stencil = StencilOf(g_utextures[BindlessUintTexture2DIndex(v.guides.w)].Load(int3(p, 0)));
 #endif
   uint id = stencil >> 2u;
   return id <= 23u ? id : 0u;
@@ -136,7 +136,7 @@ float MainDepth(View v, int2 p) {
 float Chain(View v, float2 uv, uint level) {
   int2 size = max(int2(1, 1), (int2(v.counts.xy) + int(1u << level) - 1) >> level);
   int2 p = clamp(int2(uv * size), int2(0, 0), size - 1);
-  return g_textures[v.slots[level]].Load(int3(p, 0)).x;
+  return g_textures[BindlessTexture2DIndex(v.slots[level])].Load(int3(p, 0)).x;
 }
 
 float3 GeometricNormal(View v, int2 p, float z) {
@@ -145,10 +145,10 @@ float3 GeometricNormal(View v, int2 p, float z) {
   float3 pos = AtDepth(v, (float2(p) + 0.5f) / size, z);
   int2 pl = int2(lo.x, p.y), pr = int2(hi.x, p.y);
   int2 pt = int2(p.x, lo.y), pb = int2(p.x, hi.y);
-  float dl = Linear(g_textures[v.slots.x].Load(int3(pl, 0)).x);
-  float dr = Linear(g_textures[v.slots.x].Load(int3(pr, 0)).x);
-  float dt = Linear(g_textures[v.slots.x].Load(int3(pt, 0)).x);
-  float db = Linear(g_textures[v.slots.x].Load(int3(pb, 0)).x);
+  float dl = Linear(g_textures[BindlessTexture2DIndex(v.slots.x)].Load(int3(pl, 0)).x);
+  float dr = Linear(g_textures[BindlessTexture2DIndex(v.slots.x)].Load(int3(pr, 0)).x);
+  float dt = Linear(g_textures[BindlessTexture2DIndex(v.slots.x)].Load(int3(pt, 0)).x);
+  float db = Linear(g_textures[BindlessTexture2DIndex(v.slots.x)].Load(int3(pb, 0)).x);
   float3 dx = abs(dl - z) < abs(dr - z) ? pos - AtDepth(v, (float2(pl) + 0.5f) / size, dl)
                                          : AtDepth(v, (float2(pr) + 0.5f) / size, dr) - pos;
   float3 dy = abs(dt - z) < abs(db - z) ? AtDepth(v, (float2(pt) + 0.5f) / size, dt) - pos
@@ -438,7 +438,7 @@ float4 VplComposite(float4 position) {
   float3 total = 0.0f;
   [unroll] for (int i = 0; i < 4; ++i) {
     int2 p = min(base + int2(i & 1, i >> 1), half_size - 1);
-    taps[i] = g_textures[v.apply.x].Load(int3(p, 0));
+    taps[i] = g_textures[BindlessTexture2DIndex(v.apply.x)].Load(int3(p, 0));
     total += taps[i].rgb;
   }
   if (!any(total > 0.0f)) return 0.0f;
@@ -475,7 +475,7 @@ float4 VplComposite(float4 position) {
   }
   float ao = 1.0f;
   if (v.guides.z != kNoSlot) {
-    float a = g_textures[v.guides.z].Load(int3(int2(uv * v.counts.xy), 0)).x;
+    float a = g_textures[BindlessTexture2DIndex(v.guides.z)].Load(int3(int2(uv * v.counts.xy), 0)).x;
     if (a < -0.5f) a += 2.0f;
     ao = lerp(1.0f, saturate(a), saturate(v.lens.w));
   }

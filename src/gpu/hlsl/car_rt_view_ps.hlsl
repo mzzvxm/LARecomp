@@ -22,5 +22,5 @@ ConstantBuffer<CarRtViewPush> g_push : register(b0, space4);
 float4 main(float4 position : SV_Position) : SV_Target {
   const float2 uv = position.xy / g_push.sizes.zw;
   const int2 p = min(int2(uv * g_push.sizes.xy), int2(g_push.sizes.xy) - 1);
-  return g_textures[g_push.slots.x].Load(int3(p, 0));
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0));
 }

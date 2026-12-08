@@ -29,13 +29,13 @@ ConstantBuffer<EasuPush> g_push : register(b0, space4);
 #include "ffx-fsr1/ffx_a.h"
 #define FSR_EASU_F 1
 AF4 FsrEasuRF(AF2 p) {
-  return g_textures[g_push.source].GatherRed(g_samplers[kSamplerLinearClamp], p);
+  return g_textures[BindlessTexture2DIndex(g_push.source)].GatherRed(g_samplers[kSamplerLinearClamp], p);
 }
 AF4 FsrEasuGF(AF2 p) {
-  return g_textures[g_push.source].GatherGreen(g_samplers[kSamplerLinearClamp], p);
+  return g_textures[BindlessTexture2DIndex(g_push.source)].GatherGreen(g_samplers[kSamplerLinearClamp], p);
 }
 AF4 FsrEasuBF(AF2 p) {
-  return g_textures[g_push.source].GatherBlue(g_samplers[kSamplerLinearClamp], p);
+  return g_textures[BindlessTexture2DIndex(g_push.source)].GatherBlue(g_samplers[kSamplerLinearClamp], p);
 }
 #include "ffx-fsr1/ffx_fsr1.h"
 

@@ -228,16 +228,17 @@ bool TakeReader::Open(const std::filesystem::path& directory) {
         if (!Number(metadata.Get("trace_divisor"), frame.trace_divisor) || !frame.trace_divisor ||
             metadata.Get("reset_reason").AsString() != frame.reset) return Fail("invalid bounce metadata");
         const auto& plane_list = effect.Get("planes");
+        constexpr std::string_view auxiliary[] = {
+            "bounce.guide_motion", "bounce.guide_normal_roughness", "bounce.guide_view_z", "bounce.sample_direction"};
         if (!plane_list.is_array() || plane_list.size() < kPlaneNames.size() ||
-            plane_list.size() > kPlaneNames.size() + 3) return Fail("unsupported bounce plane list");
+            plane_list.size() > kPlaneNames.size() + std::size(auxiliary)) return Fail("unsupported bounce plane list");
         std::vector<std::string_view> seen;
         for (const auto& plane : plane_list.items()) {
           const auto& name = plane.Get("plane_type").AsString();
           if (std::ranges::find(seen, name) != seen.end()) return Fail("duplicated bounce plane");
           seen.emplace_back(name);
           const size_t slot = size_t(std::ranges::find(kPlaneNames, name) - kPlaneNames.begin());
-          if (slot == kPlaneNames.size() && name != "bounce.guide_motion" &&
-              name != "bounce.guide_normal_roughness" && name != "bounce.guide_view_z") {
+          if (slot == kPlaneNames.size() && std::ranges::find(auxiliary, name) == std::end(auxiliary)) {
             return Fail("unsupported bounce plane");
           }
           uint32_t row_bytes, width, height, x, y;

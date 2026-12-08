@@ -40,7 +40,7 @@ float3 Texel(int2 at) {
   // The first `gap` columns and rows are read from the next ones, as the guest's resolve does for the
   // front buffer (frame_layers.h, Frame::gap): the scene holds no picture there.
   const int2 first = int2(int(g_push.gap), int(g_push.gap));
-  const float3 c = g_textures[g_push.scene].Load(int3(clamp(at, first, limit), 0)).rgb;
+  const float3 c = g_textures[BindlessTexture2DIndex(g_push.scene)].Load(int3(clamp(at, first, limit), 0)).rgb;
   // Finite and not negative: a NaN a float16 draw left in the scene is none.
   const uint3 bits = asuint(c) & 0x7FFFFFFFu;
   return float3((bits.x <= 0x7F800000u) ? max(c.x, 0.0f) : 0.0f,

@@ -11,7 +11,7 @@
 //   t8  gCityMaterials  StructuredBuffer<uint4>    two rows a material (HitMaterial::Pack), indexed by a run's material id; material 0 is the default
 //   t9  gCityTextures   StructuredBuffer<uint4>    one row a texture (GpuTextureRow), indexed by a material's texture index
 // The decode of a ray query's committed triangle hit: CityHitDecode(InstanceID, CommittedGeometryIndex, CommittedPrimitiveIndex, CommittedTriangleBarycentrics); inside the candidate
-// loop of an alpha tested geometry the same call takes the Candidate* twins of the four values (the exact alpha of M1c reads the texture's alpha at the decoded uv). The positions it
+// loop of an alpha tested geometry the same call takes the Candidate* twins of the four values (exact alpha testing reads the texture's alpha at the decoded uv). The positions it
 // returns are in the structure's own space (the world: the pack's positions are world positions); the instance's transform (CommittedObjectToWorld3x4) takes them to the frame's
 // view space, the geometric normal likewise (it is the normal of an unscaled rigid transform: rotate it).
 //
@@ -278,7 +278,7 @@ struct CityHitMaterial
     uint layerIndex;    // the second layer's (version 1: always none)
     float3 tint;
     float3 average;     // tint x the diffuse's mean: what a hit shows where the texture is not uploaded (a grey from the red mean where greyInRed)
-    bool greyInRed;     // the diffuse is the road's packing (grey, specular mask): the albedo is its red channel as a grey (RT-GREEN-BAND; the average word's bit 30)
+    bool greyInRed;     // the diffuse is the road's packing (grey, specular mask): the albedo is its red channel as a grey (the average word's bit 30)
     float emissive;     // scale of the glow (0: none)
     uint glowKind;      // CITY_HIT_GLOW_*: what the glow follows (word 2's bits 30..31; 3 reads as the night curve)
 };

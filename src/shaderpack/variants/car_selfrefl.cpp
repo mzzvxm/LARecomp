@@ -9,6 +9,7 @@
 
 #include "shaderpack/pack_format.h"
 #include "shaderpack/variants/stage_constants.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -72,7 +73,7 @@ constexpr std::string_view kTrafficAfterFinalWrite = "\n\t[branch] if (g_CarRefl
 // text (the paint's own helper is untouched): an early return when the frame has no image at all (the constants' flag, before any read of the history), and a return where the march would begin.
 constexpr std::string_view kHelperBeforeSettingsB = "    const float4 more = g_CarReflB;\n";
 constexpr std::string_view kHelperNoImage =
-    "    // The traffic paint (RT-TRAFFIC-REFL, version 9): the host's ray traced image is its only source, a frame without one is the game's paint.\n"
+    "    // The traffic paint (version 9): the host's ray traced image is its only source, a frame without one is the game's paint.\n"
     "    if ((g_CarReflC.w & 1u) == 0u)\n"
     "    {\n"
     "        return result;\n"
@@ -302,7 +303,7 @@ CarReflRtRead CarReflRtLookup(Texture2D<float4> history, float2 size, float2 uv,
 {
     CarReflRtRead r = (CarReflRtRead)0;
     r.state = 1.0;
-    Texture2D<float4> image = g_Texture2DDescriptorHeap[TFETCH_INDEX(slot)];
+    Texture2D<float4> image = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slot))];
     const float2 f = uv * size - 0.5;
     const float2 nearest = floor(f + 0.5);
     const float2 d = f - nearest;
@@ -321,7 +322,7 @@ CarReflRtRead CarReflRtLookup(Texture2D<float4> history, float2 size, float2 uv,
         const int2 texel = clamp(int2(nearest) + offset, int2(0, 0), last);
         const float wb = wx[k % 3] * wy[k / 3];
         const float4 h = history.Load(int3(texel, 0));
-        // Version 10 (RT-PARKED-PAINT): the history holds a PARKED car's texels with the negated distance (flags bit 2: this draw is a parked car's); the others' alpha is read as it is
+        // Version 10: the history holds a PARKED car's texels with the negated distance (flags bit 2: this draw is a parked car's); the others' alpha is read as it is
         const float texelDistance = ((flags & 4u) != 0u) ? abs(h.a) : h.a;
         const float agree = (texelDistance > 0.0) ? 1.0 - smoothstep(0.5 * tolerance, tolerance, abs(texelDistance - depth)) : 0.0;
         const float wg = wb * agree;
@@ -488,7 +489,7 @@ CarReflResult CarReflTrace(float3 world, float3 normal, float3 viewVector)
     ray.m3 = g_CarReflM3;
     ray.world = world;
     ray.direction = 2.0 * nv * n - v;  // the view ray reflected: where the reflection looks
-    Texture2D<float4> history = g_Texture2DDescriptorHeap[TFETCH_INDEX(slots.x)];
+    Texture2D<float4> history = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slots.x))];
     ray.size = float2(getTexture2DDimensions(history));
     ray.thickness = settings.z;
     ray.reach = max(settings.y, 0.05);
@@ -510,7 +511,7 @@ CarReflResult CarReflTrace(float3 world, float3 normal, float3 viewVector)
     ray.slack = CarReflSlack(start.w, ray.size.y, length(float3(ray.m0.y, ray.m1.y, ray.m2.y)), nv);
     ray.shape = CarReflWindowShape(start.w, ray.thickness, ray.slack);
     const float tolerance = 0.06 + 0.02 * start.w + ray.slack;
-    // Version 10 (RT-PARKED-PAINT): the history holds a parked car's texels with the negated distance; the constants' flags bit 2 says this draw is a parked car's (src/gpu/car_selfrefl_rules.h kParkedFlag)
+    // Version 10: the history holds a parked car's texels with the negated distance; the constants' flags bit 2 says this draw is a parked car's (src/gpu/car_selfrefl_rules.h kParkedFlag)
     const float ownDistance = ((slots.w & 4u) != 0u) ? abs(own.a) : own.a;
     const float agreement = 1.0 - smoothstep(0.5 * tolerance, tolerance, abs(ownDistance - start.w));
     if (!(ownDistance > 0.0) || agreement <= 0.0)
@@ -608,7 +609,7 @@ float3 CarReflApply(float3 env, CarReflResult hit, float share)
     return env * (1.0 - kCarReflDark * weight);
 }
 
-// Version 8 (RT-HIT-SHADING-4; car_rt_hit_rules.h CoatLayerFresnel, CoatLayerAmount, CoatLayerMix are the same arithmetic): the clear coat's LAYER over the paint's finished colour. The paint's own
+// Version 8 (car_rt_hit_rules.h CoatLayerFresnel, CoatLayerAmount, CoatLayerMix are the same arithmetic): the clear coat's LAYER over the paint's finished colour. The paint's own
 // reflection of the environment is a few percent of what it reflects at a grazing view (a door seen along its plane); a real clear coat, a dielectric over the paint, reflects a car beside it
 // at its own fresnel (Schlick, F0 0.04, power 5: 0.07 at N.V 0.5, 0.20 at 0.3, 0.36 at 0.2). For the reflection of ANOTHER CAR only (the ray traced image's sign) the layer takes
 // that fresnel of the paint's colour by the hit's weight: lerp(paint, the car's colour, amount). Mode 2 only, and only where the host asks (g_CarReflC.w bit 1: mcla_gpu_car_rt_coat_layer).
@@ -655,7 +656,7 @@ float3 CarReflDebug(CarReflResult hit, float bakedAo)
     }
     if (view == 6u)
     {
-        // RT-HIT-SHADING-6: a script reads the edge's ramp off this picture, and 0.04 to 0.3 at the unit were 8-bit codes 2 to 4 (rthit4)
+        // a script reads the edge's ramp off this picture, and 0.04 to 0.3 at the unit were 8-bit codes 2 to 4 in the capture
         const float amount = CarReflCoatAmount(hit);
         return float3(amount, amount, amount) * (unit * kCarReflAmountViewGain);
     }
@@ -743,7 +744,7 @@ bool AddLocalConstantsAndHelper(std::string& text, const VariantShader& shader, 
     return false;
   }
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [helper](std::string_view group) { return std::string(helper) + "\n" + std::string(group); }, &why)) {
+                   [helper](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(helper) + "\n" + std::string(group); }, &why)) {
     *error = std::string(shader.name) + ": " + why;
     return false;
   }
@@ -803,7 +804,6 @@ VariantTransformResult TransformCarSelfReflHlsl(const VariantShader& shader, std
   }
 
   // 2. The anchored edits: the local result, the constants of both backends and the helper.
-  //
   if (!AddLocalConstantsAndHelper(text, shader, ctx, &error, std::string(kSpecularOcclusionHlsl) + std::string(kHelper))) {
     result.error = error;
     return result;

@@ -64,11 +64,6 @@ uint64_t PipelineKey() { return HostPrecache::Key(HostPrecache::kAmbientOcclusio
 // CityRtShadowsAvailable()'s answer: set once the device can trace and the pass's layout and shader exist (Initialize), false again at Shutdown.
 std::atomic<bool> g_available{false};
 
-float GameHiRadius() {
-  // The game draws a sector at its full detail within 300 m times lod_city_scale of the camera (CITY-RT-SURVEY section 1.2); gpu_class resolves 0 (auto) for this GPU.
-  return float(300.0 * gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get()));
-}
-
 }  // namespace
 
 bool CityRtShadowsAvailable() { return g_available.load(std::memory_order_relaxed); }
@@ -283,7 +278,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     return result;
   }
   // How far the answer holds: where the structures are the hi detail the game drew.
-  float range = std::min(city_scene_->SafeRange(GameHiRadius()), kMaxRange);
+  float range = std::min(city_scene_->SafeRange(), kMaxRange);
   const double override_range = larecomp::settings::mcla_gpu_city_rt_range.Get();
   if (override_range > 0.0) {
     range = std::min(range, float(override_range));

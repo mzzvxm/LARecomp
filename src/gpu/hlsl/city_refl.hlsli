@@ -19,17 +19,16 @@
 // follows the street lamps' schedule, neon, signs and lit windows the fill lights', a traffic signal is always on (CITY_HIT_GLOW_FACTOR = CityReflGlowFactor). The lamp term's counters (the library's census) are
 // words starting at kCityStatLampCensus in the city's counter buffer. Defining CITY_REFL_NO_LAMPS disables world lamps and their glow schedule.
 //
-//
 // THE LIGHT. A wall the paint reflects is lit by the WORLD frame's light (t10's rows 0 to 31: the sun and its direction, the ambient, the sky and the environment map of the main view's draws), when
 // the host's row says so (kCityFlagWorldLight, mcla_gpu_city_refl_world_light) and the world rows are valid and hold a light; else by the constants of the cars' draws, as before (the pass's own frame rows, whose sun
 // direction is a rig of the cars' own: car_shadow_map.h). The census line `[city refl] light` says how the shaded hits fared (sun reached, blocked, facing away, behind the camera, world light taken).
 //
 // The shaded result is multiplied by exp2(exp_bias) to match the units of the reflected image.
-//
-//
 
 #ifndef MCLA_CITY_REFL_HLSLI
 #define MCLA_CITY_REFL_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #define CAR_RT_MASK_CITY 0x80
 
@@ -176,7 +175,7 @@ void CityStat(uint word, uint value)
 float CityReflDepth(int2 texel)
 {
     const CityReflFrame c = CityReflFrameNow();
-    return g_textures[NonUniformResourceIndex(c.depthSlot)].Load(int3(texel, 0)).x;
+    return g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(c.depthSlot))].Load(int3(texel, 0)).x;
 }
 
 // A vehicle's pixel (the mark in the depth's lowest bit) is not the answer for a ray from a vehicle's paint.
@@ -212,7 +211,7 @@ float3 CityReflColourLevel(CityReflFrame c, uint level, float2 uv)
         const int2 offset = int2(k & 1, k >> 1);
         const int2 texel = clamp(base + offset, int2(0, 0), last);
         const float w = (offset.x != 0 ? fr.x : 1.0 - fr.x) * (offset.y != 0 ? fr.y : 1.0 - fr.y);
-        sum += w * g_textures[NonUniformResourceIndex(slot)].Load(int3(texel, 0)).rgb;
+        sum += w * g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(slot))].Load(int3(texel, 0)).rgb;
     }
     return sum;
 }

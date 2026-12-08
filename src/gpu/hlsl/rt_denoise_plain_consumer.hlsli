@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- RtDenoise (CITY-RT package R6; hlsl/rt_denoise_common.hlsli has the design): the PLAIN consumer, for a signal whose guides are plain images at the signal's own size. This is the
+// MCLA GPU renderer -- RtDenoise (hlsl/rt_denoise_common.hlsli has the design): the PLAIN consumer, for a signal whose guides are plain images at the signal's own size. This is the
 // shared entry for the effects that have no guides of their own to read in place (the probe field's per-pixel detail pass, is the first): it makes the guides it has into the
 // four images below, and every pass of this consumer takes them as they are; hlsl/ssr_denoise_consumer.hlsli is the other way (guides read in place from the effect's own planes).
 //
@@ -65,13 +65,13 @@ int2 RtDnSize() { return int2(int(RtDnLo(RtDnW(RTDNP_W_SIZE))), int(RtDnHi(RtDnW
 uint RtDnIteration() { return RtDnW(RTDNP_W_PARAMS) & 15u; }
 bool RtDnHasHistory() { return ((RtDnW(RTDNP_W_PARAMS) >> 8u) & 1u) != 0u; }
 float RtDnPixelAngle() { return 2.0f * RtDnF(RTDNP_W_TAN_Y) / float(max(RtDnSize().y, 1)); }
-float4 RtDnSignal(int2 p) { return g_textures[RtDnLo(RtDnW(RTDNP_W_SIGNAL))].Load(int3(p, 0)); }
-float RtDnDepthAt(int2 p) { return g_textures[RtDnHi(RtDnW(RTDNP_W_SIGNAL))].Load(int3(p, 0)).x; }
+float4 RtDnSignal(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(RTDNP_W_SIGNAL)))].Load(int3(p, 0)); }
+float RtDnDepthAt(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnHi(RtDnW(RTDNP_W_SIGNAL)))].Load(int3(p, 0)).x; }
 float4 RtDnColourAt(int2 p) {
   const float4 s = RtDnSignal(p);
   return float4(s.x, s.y, s.z, RtDnDepthAt(p) > 0.0f ? 1.0f : 0.0f);
 }
-float RtDnHistoryDepthAt(int2 p) { return g_textures[RtDnHi(RtDnW(RTDNP_W_HISTORY))].Load(int3(p, 0)).x; }
+float RtDnHistoryDepthAt(int2 p) { return g_textures[BindlessTexture2DIndex(RtDnHi(RtDnW(RTDNP_W_HISTORY)))].Load(int3(p, 0)).x; }
 #ifdef RT_DN_VIS
 // Three numbers in [0, 1) for the pixel this frame (rt_denoise_unorm8.hlsli RtDnStore8): the shared blue noise tile stepped along the R2 sequence by the frame (blue_noise_frame.hlsli: the pattern stays
 // where it is, nothing slides, every frame's numbers differ), the third channel turned by the golden ratio.
@@ -80,11 +80,11 @@ float3 RtDnDither3(int2 p) {
   return float3(n.x, n.y, frac(n.x + 0.6180339887f));
 }
 float4 RtDnHistoryAt(float2 uv) {
-  const float4 h = g_textures[RtDnLo(RtDnW(RTDNP_W_HISTORY))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f);
+  const float4 h = g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(RTDNP_W_HISTORY)))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f);
   return float4(h.x, h.y, h.z, RtDnDecodeLength(h.w));
 }
 #else
-float4 RtDnHistoryAt(float2 uv) { return g_textures[RtDnLo(RtDnW(RTDNP_W_HISTORY))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f); }
+float4 RtDnHistoryAt(float2 uv) { return g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(RTDNP_W_HISTORY)))].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f); }
 #endif
 
 #ifndef RT_DN_SHADOW
@@ -105,18 +105,18 @@ RtDnPixel RtDnLoad(int2 pix) {
   }
 #ifdef RT_DN_VIS
   const float z = RtDnDepthAt(pix);
-  const float4 nr = g_textures[RtDnLo(RtDnW(RTDNP_W_GUIDES))].Load(int3(pix, 0));
+  const float4 nr = g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(RTDNP_W_GUIDES)))].Load(int3(pix, 0));
   const float2 hs = float2(0.0f, nr.w);   // no hit distance; the share is the normal image's alpha
   if (!(z > 0.0f) || !(hs.y > 0.0f)) {
     return r;
   }
 #else
   const float z = RtDnDepthAt(pix);
-  const float2 hs = g_textures[RtDnHi(RtDnW(RTDNP_W_GUIDES))].Load(int3(pix, 0)).xy;
+  const float2 hs = g_textures[BindlessTexture2DIndex(RtDnHi(RtDnW(RTDNP_W_GUIDES)))].Load(int3(pix, 0)).xy;
   if (!(z > 0.0f) || !(hs.y > 0.0f)) {
     return r;
   }
-  const float4 nr = g_textures[RtDnLo(RtDnW(RTDNP_W_GUIDES))].Load(int3(pix, 0));
+  const float4 nr = g_textures[BindlessTexture2DIndex(RtDnLo(RtDnW(RTDNP_W_GUIDES)))].Load(int3(pix, 0));
 #endif
   const float tan_x = RtDnF(RTDNP_W_TAN_X);
   const float tan_y = RtDnF(RTDNP_W_TAN_Y);

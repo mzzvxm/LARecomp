@@ -34,7 +34,7 @@ endif()
 if(REXSDK_DIR)
     add_subdirectory("${REXSDK_DIR}" rexglue-sdk)
 else()
-    find_package(rexglue 0.12.0 REQUIRED CONFIG)
+    find_package(rexglue 0.13.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
 rexglue_project(larecomp OUTPUT_DIR generated)
@@ -250,7 +250,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/take_file.cpp
     src/mc_engine/cinematic/capture_mode.cpp
 
-    # Trailer toolkit M2c: the take's sound. On rexglue 0.11 a take holds the tap in front of the output device (music/audio_tap.h, made by audio_output.h),
+    # Trailer toolkit: the take's sound. On rexglue 0.11 a take holds the tap in front of the output device (music/audio_tap.h, made by audio_output.h),
     # pulls the SDK's mix itself and gates the game's audio callback (hooks/audio_mixer.cpp); the sample books, the session and the WAV file are in capture_audio_core.
     src/mc_engine/cinematic/capture_audio_core.cpp
     src/mc_engine/cinematic/capture_audio.cpp
@@ -279,7 +279,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/director/atlas_core.cpp
     src/mc_engine/cinematic/director/atlas_answers.cpp
     src/mc_engine/cinematic/director/handlers_world.cpp
-    # The scene's `split` track on the renderer's before/after split (trailer toolkit M5b).
+    # The scene's split track drives the renderer's before-and-after view.
     src/mc_engine/cinematic/split_runtime.cpp
 
     # The Director (documentation/DIRECTOR-PROTOCOL.md) shares one command layer between the panel, scene files and remote clients.
@@ -833,6 +833,11 @@ add_executable(larecomp_runtime_defaults_test EXCLUDE_FROM_ALL
 target_include_directories(larecomp_runtime_defaults_test PRIVATE src)
 target_link_libraries(larecomp_runtime_defaults_test PRIVATE rex::base)
 rexglue_link_host_allocator(larecomp_runtime_defaults_test)
+
+add_executable(larecomp_sdk_config_test EXCLUDE_FROM_ALL src/settings/sdk_config_test.cpp)
+target_include_directories(larecomp_sdk_config_test PRIVATE src)
+target_link_libraries(larecomp_sdk_config_test PRIVATE rex::base)
+rexglue_link_host_allocator(larecomp_sdk_config_test)
 
 # LARecomp's log categories (larecomp_app, larecomp_crash, mc) are added to the process logger before their first line (spdlog_console.h: AddLarecompLogCategories; the
 # 2026-11-22 runs ended with "log category larecomp_crash is not registered": the old call in OnConfigure never ran, the SDK's interface factory is not published yet there).
@@ -1571,6 +1576,22 @@ else()
             endif()
             unset(_larecomp_sl_rr_ok)
         endif()
+        set(LARECOMP_XESS_KIT "")
+        if(WIN32)
+            option(LARECOMP_XESS_FETCH "Build with the pinned Intel XeSS SDK (fetch it when no local ZIP is set)" ON)
+            set(LARECOMP_XESS_ZIP "" CACHE FILEPATH
+                "Official Intel XeSS SDK ZIP to verify and use instead of downloading")
+            if(LARECOMP_XESS_FETCH)
+                include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchXess.cmake")
+                set(_larecomp_xess_zip "${LARECOMP_XESS_ZIP}")
+                if(NOT _larecomp_xess_zip)
+                    # Also support warm build trees whose build driver can only pass environment variables.
+                    set(_larecomp_xess_zip "$ENV{LARECOMP_XESS_ZIP}")
+                endif()
+                larecomp_fetch_xess("${_larecomp_xess_zip}" LARECOMP_XESS_KIT)
+            endif()
+        endif()
+
         # Linux DLSS uses the pinned x86-64 NGX kit.
         set(LARECOMP_DLSS_LINUX_KIT "")
         if(LARECOMP_DLSS_FETCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
@@ -1912,6 +1933,7 @@ else()
     # check that needs no game: cmake --build <dir> --target larecomp_pause_parity_test, then run it
     # (exit 0 = passed).
     add_executable(larecomp_pause_parity_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_parity_rows_test.cpp)
+    add_executable(larecomp_pause_tab_rows_test EXCLUDE_FROM_ALL src/mc_engine/menus/pause_tab_rows_test.cpp)
     # Shared expression vectors, pause-menu rule parity, and native input gates.
     add_executable(larecomp_ui_expr_test EXCLUDE_FROM_ALL src/settings/ui_expr_test.cpp)
     target_include_directories(larecomp_ui_expr_test PRIVATE src)
@@ -2109,6 +2131,34 @@ else()
                     SOURCE "${LARECOMP_STREAMLINE_KIT}/${_larecomp_sl_from}" LICENCE_FOR "${_larecomp_sl_licence_for}")
             endif()
         endforeach()
+    endif()
+
+    if(WIN32 AND TARGET larecomp_gpu)
+        if(LARECOMP_XESS_KIT)
+            # Verify the entire set before any of it is copied to the game folder.
+            add_custom_command(TARGET larecomp POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" "-Dkit_dir=${LARECOMP_XESS_KIT}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyXess.cmake"
+                VERBATIM)
+            foreach(pair "libxess.dll;sr" "libxell.dll;low_latency" "libxess_fg.dll;frame_generation")
+                list(GET pair 0 dll)
+                list(GET pair 1 group)
+                larecomp_stage(larecomp "${dll}" dll GROUP "${group}"
+                    SOURCE "${LARECOMP_XESS_KIT}/bin/${dll}")
+            endforeach()
+            larecomp_stage(larecomp xess_license.txt licence GROUP notices LICENCE_FOR "libxe*.dll"
+                SOURCE "${LARECOMP_XESS_KIT}/LICENSE.txt")
+            larecomp_stage(larecomp xess_third_party_programs.txt licence GROUP notices LICENCE_FOR "libxe*.dll"
+                SOURCE "${LARECOMP_XESS_KIT}/third-party-programs.txt")
+        else()
+            # Switching the kit off in an existing build removes its previously staged files.
+            set(_xess_output "$<TARGET_FILE_DIR:larecomp>")
+            add_custom_command(TARGET larecomp POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E rm -f
+                    "${_xess_output}/libxess.dll" "${_xess_output}/libxell.dll" "${_xess_output}/libxess_fg.dll"
+                    "${_xess_output}/xess_license.txt" "${_xess_output}/xess_third_party_programs.txt"
+                VERBATIM)
+        endif()
     endif()
 
     # NGX searches the executable folder for the Linux runtime.

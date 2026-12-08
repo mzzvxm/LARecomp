@@ -51,7 +51,7 @@ class DrawCensus {
   std::array<uint64_t, kMaxShaders> window_draws_{};
 };
 
-// mcla_gpu_census_targets (for the M6b.2b classes): every report
+// mcla_gpu_census_targets: every report
 // window, each pass the frames drew into -- its EDRAM targets, labelled as
 // PassTiming labels them -- with its draws per frame and the pixel shaders
 // that drew there (identity and draws), to tell the shadow, the reflection,
@@ -85,7 +85,7 @@ class TargetCensus {
   std::unordered_map<std::string, Pass> passes_;
 };
 
-// The scene's composition (M6c.0): every report window, how many
+// The scene's composition: every report window, how many
 // composite markers the guest frames had (none, one, more), the colour target
 // the scene had been composed into at each marker (the last draw's colour 0,
 // and its resolution scale) and what the frames drew after the marker until

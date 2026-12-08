@@ -25,7 +25,7 @@ class UISettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, prompts_live, true, "Button prompts follow the device in use on screens that are already open (the garage, a pop-up, the pause menu). The UI movies are told they run on an Xbox, "
     "and the PlayStation set and the key caps are painted over the Xbox button bitmaps; a screen picks a changed 'platform' flag only when it is built again, "
-    "so the flag cannot do this alone (KBM-P0). Off = the older way: the flag shows the PlayStation set, screens already open keep their glyphs until reopened, "
+    "so the flag cannot do this alone. Off = the older way: the flag shows the PlayStation set, screens already open keep their glyphs until reopened, "
     "and only the keyboard's key caps are painted. A debug switch.", rex::kDebugOnly);
 
   REX_SETTING(bool, ui_advance_on_input, true, "Menus answer a key press on the update it arrives in. A menu movie paced to 30 "

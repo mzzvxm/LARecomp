@@ -49,9 +49,6 @@ constexpr uint32_t kSpinsBeforeSleep = 2000;
 // nobody asleep, which costs the render thread nothing; a sleeping worker costs it a kernel call
 // (about 3 us) per texture. Not on a PC with fewer than 8 usable logical processors, where the
 // worker (the only one, or one of two) would hold a core the game's own threads can use.
-//
-//
-//
 constexpr std::chrono::microseconds kWorkerSpin{100};
 constexpr unsigned kWorkerSpinMinProcessors = 8;
 

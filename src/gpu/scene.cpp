@@ -2,6 +2,7 @@
 
 #include "scene.h"
 #include "denoiser_reference_request.h"
+#include "denoiser_setting.h"
 #include "car_body_decal_link.h"
 
 #include <algorithm>
@@ -300,7 +301,7 @@ uint64_t CompositeTarget(const EdramTargets::Target* target) {
                                target->scale.n);
 }
 
-// mcla_gpu_census_scale (M6e.0): a fetch of a resolve product made at another
+// mcla_gpu_census_scale: a fetch of a resolve product made at another
 // scale than the draw's, logged once per product, scales and filters (the
 // first 64): how the reads across scales sample.
 void NoteScaleRead(std::unordered_set<uint64_t>& logged, const TextureFetch& fetch,
@@ -686,7 +687,7 @@ void Scene::Initialize(UploadRing& upload, Pipelines& pipelines, Samplers& sampl
     base_shared_.sampler[i] = kSamplerLinearWrap;
   }
   // Host targets at the guest's size for now: the pixel position in guest
-  // pixels is the host's (contract v7; M6b.2 sets it per target).
+  // pixels is the host's (contract v7, set per target).
   base_shared_.inv_resolution_scale[0] = 1.0f;
   base_shared_.inv_resolution_scale[1] = 1.0f;
   // The vector bank swap against the scalar one, once.
@@ -1649,7 +1650,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     if (r.flags & kDrawInlineUnterminated) return Skip::kInlineUnterminated;
   }
 
-  // The state: the last draw's when its window R and surfaces repeat (M6a.7).
+  // The state: the last draw's when its window R and surfaces repeat.
   cpu_timing::Scope decode_time(cpu_timing::Section::kDecode);
   StateMemo& memo = state_memo_;
   ++memo_tries_[size_t(Memo::kState)];
@@ -1732,7 +1733,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   Lap(Stage::kDecode);
 
-  // Shaders (the last draw's when the identity repeats, M6a.3).
+  // Shaders (the last draw's when the identity repeats).
   ++memo_tries_[size_t(Memo::kVertexShader)];
   if (vs_memo_ && r.vs_identity == vs_memo_identity_) {
     ++memo_hits_[size_t(Memo::kVertexShader)];
@@ -1827,7 +1828,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   Lap(Stage::kGeometry);
 
   // Pipeline. The key is the last draw's for the same state, shaders, layout
-  // and topology (M6a.7); BuildKey reads nothing else.
+  // and topology; BuildKey reads nothing else.
   PipelineInputs inputs{d.vs, d.ps, d.input_layout};
   const bool polygonal = IsPolygonal(r.primitive);
   KeyResult key_result;
@@ -1866,7 +1867,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   // The scale of the draw's targets (the last draw's for the same state while
   // no target was made or grown since), and the slope-scaled depth
-  // bias in its host pixels (M6b.3c): a host pixel is 1/scale of the guest's,
+  // bias in its host pixels: a host pixel is 1/scale of the guest's,
   // so is the depth slope across it -- Xenia multiplies the slope factor by
   // the scale. The constant part is in depth units and stays.
   const bool has_depth = d.key.depth_format != 0;
@@ -1910,7 +1911,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   inputs.msaa_guest_samples = mirror_redirect ? 0u : target_scale.msaa_guest;  // Pipelines::Get remembers the pipeline for a level change
   d.scale = scale;
   d.scene = target_scale.scene;
-  // The pipeline rasterizes at the targets' host samples (M6d.2).
+  // The pipeline rasterizes at the targets' host samples.
   d.key.sample_count = host_samples;
   // The memo above keeps the packed word. The draw target supplies the actual scale.
   // CHECK: at 1x compare the two bloom paths bit for bit on both APIs.
@@ -1978,7 +1979,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       }
     }
   }
-  // The last draw's pipeline when the key repeats (M6a.3); the key names the
+  // The last draw's pipeline when the key repeats; the key names the
   // shaders, their variants and the input layout.
   ++memo_tries_[size_t(Memo::kPipeline)];
   if (pipeline_memo_ && pipeline_key == pipeline_memo_key_) {
@@ -2590,6 +2591,8 @@ int32_t Scene::SceneBias() {
   if (scene_bias_serial_ != frame_serial_) {
     scene_bias_serial_ = frame_serial_;
     scene_bias_ = 0;
+    const bool xess = temporal_ && temporal_->SceneUpscaler() == Upscaler::kXeSS;
+    const auto extra = larecomp::settings::mcla_gpu_scene_extra_bias.Get();
     if (edram_->SceneApart()) {
       // The scene's textures pick their mip levels from a picture smaller than the output: the
       // levels the output's size would have picked are log2(render / output) lower. One more
@@ -2597,7 +2600,7 @@ int32_t Scene::SceneBias() {
       // constant's own bias is added to it by the sampler.
       scene_bias_ = upscaler_math::SceneMipBias(edram_->SceneScale().value(),
                                                 edram_->resolution_scale().value(),
-                                                larecomp::settings::mcla_gpu_scene_extra_bias.Get());
+                                                extra, xess);
     }
     if (scene_bias_ != scene_bias_logged_) {
       scene_bias_logged_ = scene_bias_;
@@ -2607,7 +2610,7 @@ int32_t Scene::SceneBias() {
                   double(scene_bias_) / 32.0, scene_bias_ == 0 ? "no bias" : "log2(render / output) + extra",
                   edram_->SceneApart() ? edram_->SceneScale().value() : 1.0,
                   edram_->SceneApart() ? edram_->resolution_scale().value() : 1.0,
-                  larecomp::settings::mcla_gpu_scene_extra_bias.Get());
+                  xess ? 0.0f : extra);
     }
   }
   return scene_bias_;
@@ -2633,7 +2636,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
              m.generation == textures_->ProductGeneration(m.page) && m.scale == scale &&
              m.bias == bias && m.key.Matches(key);
     };
-    // The slot's last entry first (M6a.10), then the set.
+    // The slot's last entry first, then the set.
     FetchMemo* hit = nullptr;
     FetchMemo* victim = nullptr;
     if (last_fetch_[slot] && holds(*last_fetch_[slot])) {
@@ -2897,6 +2900,7 @@ void Scene::FillVariantBlock(uint32_t feature, const ConstantBanks::Banks& banks
       block.material = gbuffer_materials_.WordFor(d.ps ? d.ps->key : 0, d.vs ? d.vs->key : 0, banks.ps, banks.vs, sp::chain::SpecOf(d.key.ps_variant) != 0);
       // The texture's row on top of it (gbuffer_materials.h): a texture that says it is glass, chrome or wet asphalt, or how rough it is; the census counts the draw.
       block.material = gbuffer_texmat_.Finish(block.material, d.gbuffer_texture, d.ps ? d.ps->key : 0, d.geometry.count);
+      block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);
       block.frame = uint32_t(frame_serial_);
       std::memcpy(out, &block, sizeof(block));
       return;
@@ -3461,7 +3465,7 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
   if (has_depth) {
     depth_key = DepthKey(d);
   }
-  // The last draw's targets, while nothing they rest on changed (M6a.3).
+  // The last draw's targets, while nothing they rest on changed.
   const TargetsMemo& memo = targets_memo_;
   bool memo_hit = memo.serial != 0 && memo.serial == edram_->change_serial() &&
                   memo.color_count == d.key.color_count && memo.has_depth == has_depth &&
@@ -3550,7 +3554,7 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
     return Skip::kTarget;
   }
   // And one sample count on the host, the one the pipeline was made for: a
-  // framebuffer cannot mix them (M6d.2; the rule gives colour and depth of a
+  // framebuffer cannot mix them (the rule gives colour and depth of a
   // screen image the same).
   bool samples_agree = !depth || depth->host_samples == d.key.sample_count;
   for (uint32_t i = 0; i < d.key.color_count; ++i) {
@@ -4661,11 +4665,13 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // The renderer requests raw mode only when the per-pixel pass is wanted and RawModes().RtGi() is true.
     const bool raw_gi = gi_apply_->pixel_pass_wanted() && temporal_ && temporal_->RawModes().RtGi();
     const bool capture_inputs = mc::cinematic::DenoiserInputCaptureActive() || denoiser_reference::Active();
+    const bool needs_bounce_jitter = capture_inputs || (gi_apply_->pixel_pass_wanted() &&
+        denoiser::ReadOverride().For(denoiser::Site::kBounce) == denoiser::Choice::kNrd);
     float capture_jitter[2];
-    if (capture_inputs && temporal_) temporal_->FrameJitter(capture_jitter);
+    if (needs_bounce_jitter && temporal_) temporal_->FrameJitter(capture_jitter);
     const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi,
         regen_modes.Bounce() ? regen_ask.jitter : nullptr, light_composite,
-        capture_inputs && temporal_ ? capture_jitter : nullptr);
+        needs_bounce_jitter && temporal_ ? capture_jitter : nullptr);
     order_.Note(frame_order::Step::kGiApply, gi_apply_ran);
   }
   bool vpl_ran = false;
@@ -4824,7 +4830,7 @@ void Scene::OnTilingEnd(const TilingEndRecord& record, plume::RenderCommandList*
 
 void Scene::OnComposite(const CompositeRecord&, plume::RenderCommandList* list) {
   // Where the scene was composed -- the frame's last colour target -- counted
-  // against what the frame draws after it (M6c.0).
+  // against what the frame draws after it.
   composite_census_.OnComposite(CompositeTarget(last_color0_));
   scene_marker_seen_ = true;
   ui_after_phone_mesh_ = false;
@@ -4871,7 +4877,7 @@ void Scene::OnComposite(const CompositeRecord&, plume::RenderCommandList* list) 
   if (!last_color0_ || !list || (mode == PostAa::Mode::kOff && !layers)) {
     return;
   }
-  // The anti-aliasing reads and writes that target (M6c.2/M6c.3), and the UI layer split starts
+  // The anti-aliasing reads and writes that target, and the UI layer split starts
   // at it: the scene's render pass ends first.
   if (bound_.framebuffer) {
     list->setFramebuffer(nullptr);
@@ -4899,7 +4905,7 @@ void Scene::OnComposite(const CompositeRecord&, plume::RenderCommandList* list) 
   }
   if (recorded) {
     // It bound its own layout, pipelines, viewport and scissor: the next draw
-    // binds everything again (the M6a caches skip nothing).
+    // binds everything again (the draw caches skip nothing).
     ResetListState();
     marked_framebuffer_ = nullptr;
   }

@@ -48,19 +48,6 @@
 //
 // The apply consumes the published probe frame and ambient occlusion visibility. The lookup and apply passes use the same buffer layout.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 // ===========================================================================
 
 #include <array>

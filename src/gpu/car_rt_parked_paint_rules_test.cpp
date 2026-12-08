@@ -1,4 +1,4 @@
-// Check of the parked cars' own ray traced paint (car_rt_parked_paint_rules.h, RT-PARKED-PAINT): the history's alpha (a vehicle's distance, a parked car's negated one, what each reader makes of it), the rule
+// Check of the parked cars' own ray traced paint (car_rt_parked_paint_rules.h): the history's alpha (a vehicle's distance, a parked car's negated one, what each reader makes of it), the rule
 // that marks a texel (the stencil gives no ID, the distance is inside the car's box's range), the box's depth range, the plan of the marks over the traffic plan's admission (only the parked cars the
 // opponents' pass will trace, nearest first, within the cap), the constants of a still car and the flag that goes with them (and what the paint variant makes of the history's distance with and without it),
 // the paint bit, the record's radius and the box's flags of a parked car in the instance list, and that the history pass, the ray traced passes, the host, the variant and the settings hold the header's
@@ -429,8 +429,8 @@ void WiringTests(const std::string& src) {
   Check(Has(scene, "const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();") && Has(scene, "const bool parked_paint = parked_paint_on && car.traffic && car.visible;") &&
             Has(scene, "other.parked = parked_paint;") && Has(scene, "draw.parked_paint = parked_paint;") && Has(scene, "NoteParkedCars(proof, parked_placed, parked_instances, parked_paint_cars);"),
         "the scene: a placed traffic car the main view shows is a parked car with the paint bit, while the switch is on");
-  Check(Has(scene, "parked paint (RT-PARKED-PAINT), frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed;") &&
-            Has(selfrefl, "parked paint (RT-PARKED-PAINT), frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {}"),
+  Check(Has(scene, "parked paint, frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed;") &&
+            Has(selfrefl, "parked paint, frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {}"),
         "the logs: the words rtnext_post.py reads");
   // the list
   Check(Has(instances, "if (ParkedPaintPart(cars[plan[size_t(slot)]], draw)) {") && Has(instances, "item.mask |= rr::kMaskOtherPaint;") && Has(instances, "item.paint_kind = PaintKind::kTraffic;") && Has(instances, "item.parked = true;") &&
@@ -449,7 +449,7 @@ void WiringTests(const std::string& src) {
   const size_t at = manifest.find("\"mcla_gpu_car_rt_parked_paint\": {");
   Check(at != std::string::npos && manifest.find("\"default\": \"true\"", at) < manifest.find("}", at) && manifest.find("rex::kDebugOnly", at) < manifest.find("}", at), "the manifest holds the switch: default true, debug only");
   // the variant
-  Check(Has(variant_h, "inline constexpr uint32_t kCarSelfReflVariantVersion = 12;") && Has(variant, "const float ownDistance = ((slots.w & 4u) != 0u) ? abs(own.a) : own.a;") &&
+  Check(Has(variant_h, "inline constexpr uint32_t kCarSelfReflVariantVersion = 13;") && Has(variant, "const float ownDistance = ((slots.w & 4u) != 0u) ? abs(own.a) : own.a;") &&
             Has(variant, "const float texelDistance = ((flags & 4u) != 0u) ? abs(h.a) : h.a;") && Has(variant, "slots.z, slots.w);"),
         "the versioned variant keeps the parked flag's absolute depth in both history reads");
   Check(Has(selfrefl_rules, "inline constexpr uint32_t kParkedFlag = 4u;") && Has(selfrefl_rules, "(flags & kParkedFlag) != 0u ? std::fabs(alpha) : alpha"), "the constants' flag is bit 2 in the rules header too");

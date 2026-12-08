@@ -270,7 +270,7 @@ void TestPoses() {
     MatrixForNativeHeading(10.0, pos, m);
     m[14] = INFINITY;
     Check(!PoseFromMatrix(m, &pose), "a matrix with an infinity is no car's");
-    // The w words are not the game's to keep: Racer_Teleport leaves the position row's from the stack (M4c's first run: a car whose matrix "does not read")
+    // The w words are not the game's to keep: Racer_Teleport leaves the position row's from the stack (in testing a car whose matrix "does not read")
     MatrixForNativeHeading(NativeHeadingDeg(62.0), pos, m);
     m[3] = NAN;
     m[7] = INFINITY;
@@ -1297,7 +1297,7 @@ void TestPathKinematic() {
     }
 }
 
-// A car whose matrix stops being read (M4c's first run): the registry keeps its last pose, and the path must not take that for where the car is.
+// A car whose matrix stops being read: the registry keeps its last pose, and the path must not take that for where the car is.
 void TestPathStalePose() {
     const Route straight = RouteOf("100,200,10\n100,300,10\n");
     Director dir;

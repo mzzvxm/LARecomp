@@ -172,7 +172,7 @@ constexpr const char* kHelper =
     "float2 GbRt1Encode(float3 n) { return GbOctEncode(n); }\n"
     "float3 GbAlbedoEncode(float3 albedo) { return albedo; }\n"
     "float GbMaterialLit(uint word) { return 1.0f; }\n"
-    "float4 GbMaterialRt3(uint word) { return float4(0.0f, 0.0f, 0.0f, 0.0f); }\n"
+    "float4 GbMaterialRt3(uint word, uint mode) { return float4(0.0f, 0.0f, 0.0f, 0.0f); }\n"
     "#define GB_MODE_WRITE_ALBEDO 2\n"
     "#define GB_MODE_WRITE_MATERIAL 4\n"
     "float3 GbWorldPoint(float4 ray, float4 q, float px, float py, float w) { return ray.xyz; }\n"
@@ -259,7 +259,7 @@ void CheckPixelFixture() {
     }
     // RT3: the word's bytes for every shader that is not a card (with an albedo or without: the class and the smoothness are the draw's), the no data code for the cards; after RT2's
     {
-      Check(Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);") == 1 && Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y);") == (masked ? 0u : 1u) &&
+      Check(Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);") == 1 && Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);") == (masked ? 0u : 1u) &&
                 r.hlsl.find("oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);") > r.hlsl.find("oC2 = float4(0.0f, 0.0f, 0.0f, 0.0f);"),
             std::string(name) + ": RT3: one output, the no data write, " + (masked ? "no word (a card)" : "the material word's bytes under the mode bit") + ", after RT2's");
     }
@@ -566,7 +566,6 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
       ++day_by_class[int(material.cls)];
       // xPhysics__PSPhysics is the one exception. The day table includes it for physics props with normals in TEXCOORD1, while the material table classifies it with blended effects (class none, so it never
       // written"). A draw of it is blended, which the host masks (Why::kMaskedBlended), so it never writes; if one ever draws opaque it writes class 0 over a normal, which a consumer reads as "no material".
-      //
       const bool exception = row.name == "xPhysics__PSPhysics";
       Check(exception ? material.cls == mcla::gpu::gbuffer::SurfaceClass::kNone : (material.known && material.cls != mcla::gpu::gbuffer::SurfaceClass::kNone),
             std::string(row.name) + ": the material table gives it a class (so RT3 never says 'no data' where the stage wrote the normal; xPhysics is the one listed exception)");
@@ -594,7 +593,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
     }
     // RT3: the output once, the no data write once, the word's bytes in every shader but the cards (with an albedo or without)
     Check(Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);") == 1 &&
-              Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y);") == (row.source == sp::GBufferDaySource::kMasked ? 0u : 1u),
+              Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);") == (row.source == sp::GBufferDaySource::kMasked ? 0u : 1u),
           std::string(row.name) + ": RT3: one output, the no data write, " + (row.source == sp::GBufferDaySource::kMasked ? "no word (a card)" : "the material word's bytes"));
     // the facts the sources stand on, in the retail text
     Check(Count(hlsl.substr(hlsl.rfind("void main(")), "iTexCoord15") == 1, std::string(row.name) + ": TEXCOORD15 is declared and nothing reads it (the translator declares all sixteen)");
@@ -615,7 +614,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
   // the road and the tunnel road (a two lane diffuse), the grass and the terrain (three layers by a channel map), the physics props (a ColorSampler), the grime tints, and the store interior (its
   // fetch is in a branch)
   {
-    std::printf("RT3 class of the edited day shaders (the table of GB-F1 by name):");
+    std::printf("RT3 class of the edited day shaders (the classes by shader name):");
     for (const auto& [cls, n] : day_by_class) std::printf(" %d:%d", cls, n);
     std::printf("%c", 10);
   }

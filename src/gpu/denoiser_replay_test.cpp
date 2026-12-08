@@ -131,6 +131,54 @@ bool Run(const fs::path& root) {
     return false;
   }
   std::cout << "valid two-chunk take with a split signal and pitched copy accepted\n";
+  auto augmented_effect = first.Get("effects").at(0);
+  auto augmented_planes = augmented_effect.Get("planes");
+  const std::string augmented_a = a.substr(0, 192) + std::string(192, 'x');
+  const std::string native_b(192, 'b');
+  auto augmented_manifest = Manifest(augmented_a, native_b);
+  auto augmented_types = augmented_manifest.Get("plane_types");
+  struct AuxiliaryPlane { const char* name; const char* scalar; uint32_t channels; };
+  uint32_t offset = 192;
+  for (const auto& [name, scalar, channels] : {
+           AuxiliaryPlane{"bounce.sample_direction", "f16", 4},
+           AuxiliaryPlane{"bounce.guide_motion", "f16", 4},
+           AuxiliaryPlane{"bounce.guide_normal_roughness", "u32", 1},
+           AuxiliaryPlane{"bounce.guide_view_z", "f32", 1}}) {
+    auto& type = augmented_types.Set(name, Json::Object());
+    type.Set("scalar_format", scalar);
+    auto labels = Json::Array(), units = Json::Array(), spaces = Json::Array();
+    for (uint32_t i = 0; i < channels; ++i) {
+      labels.Push(std::to_string(i));
+      units.Push("1");
+      spaces.Push("none");
+    }
+    type.Set("channels", std::move(labels));
+    type.Set("units", std::move(units));
+    type.Set("coordinate_space", std::move(spaces));
+    type.Set("convention", "test");
+    type.Set("validity", "all");
+    const uint32_t row_bytes = channels == 4 ? 32 : 16;
+    auto plane = augmented_planes.at(3);
+    plane.Set("plane_type", name);
+    plane.Set("row_bytes", row_bytes);
+    auto span = plane.Get("spans").at(0);
+    span.Set("byte_offset", offset);
+    plane.Set("spans", Array({span}));
+    augmented_planes.Push(std::move(plane));
+    offset += 2 * row_bytes;
+  }
+  augmented_manifest.Set("plane_types", std::move(augmented_types));
+  augmented_effect.Set("planes", std::move(augmented_planes));
+  auto augmented_frame = first;
+  augmented_frame.Set("effects", Array({augmented_effect}));
+  if (!Write(chunk_a, augmented_a) || !Write(chunk_b, native_b) ||
+      !prepare(augmented_manifest, augmented_frame, Frame(11, 41, 1)) ||
+      !reader.Open(root) || !reader.CopyPlane(0, 0, output, 40) || output[0] != 'a') {
+    std::cerr << "augmented take refused: " << reader.error() << '\n';
+    return false;
+  }
+  std::cout << "take with guides and sample direction replays the legacy planes\n";
+  if (!Write(chunk_a, a) || !Write(chunk_b, b) || !prepare(base, first, second)) return false;
   const auto footprint_refused = [&](std::span<uint8_t> bytes, uint32_t pitch) {
     if (!reader.Open(root)) return false;
     output.fill(0);

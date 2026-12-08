@@ -46,9 +46,6 @@ inline uint32_t ReadDisplayRefreshHz(plume::RenderWindow window) {
   // 0 and 1 mean the hardware's default.
   return mode.dmDisplayFrequency > 1 ? mode.dmDisplayFrequency : 0u;
 #elif defined(PLUME_SDL_VULKAN_ENABLED)
-  //
-  //
-  //
   if (!window) {
     return 0;
   }

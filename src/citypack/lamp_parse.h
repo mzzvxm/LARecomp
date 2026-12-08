@@ -2,8 +2,7 @@
 // ===========================================================================
 // LARecomp city pack -- reading lights.xlm (the file lights; lamp_table.h says what it holds and what it does not)
 // ===========================================================================
-// resources/city/sc/lights.xlm is an RSC5 resource of type 2018 (LZX, 2 MiB of virtual segment, no physical one). Read from the player's own file (DIRECTOR-ATLAS-NOTES 1.3,
-// checked again byte by byte for this reader; all fields big endian, pointers the resource's own):
+// resources/city/sc/lights.xlm is an RSC5 resource of type 2018 (LZX, 2 MiB of virtual segment, no physical one). Read from the player's own file. All fields are big endian. Pointers use the resource's own encoding.
 //
 //   root +0x50   the light list: u32 pointer to the array, u16 count (15,174), u16 capacity (the same)
 //   the array    count lights of 96 bytes back to back (the first at 0x80):

@@ -28,7 +28,7 @@
 // last front buffer again. The SDK presenter's present_effect does not apply in
 // this mode (logged at startup); the renderer's own FSR1 does:
 //
-// FSR1 (M6c.1; mcla_gpu_fsr, live): when the letterbox is larger
+// FSR1 (mcla_gpu_fsr, live): when the letterbox is larger
 // than the front buffer on both axes, the SDK presenter's chain -- the table
 // applied into an intermediate at the front buffer's size (the present pass
 // itself, 1:1), EASU passes of at most 2x per axis up to the letterbox (at most
@@ -267,7 +267,7 @@ class PresentPass {
   };
   static_assert(sizeof(Push) == 64 && sizeof(Push) <= HostPasses::kPushConstantBytes);
 
-  // FSR1 (M6c.1).
+  // FSR1.
   struct EasuPush {  // hlsl/fsr_easu_ps.hlsl
     uint32_t source;
     uint32_t reserved;

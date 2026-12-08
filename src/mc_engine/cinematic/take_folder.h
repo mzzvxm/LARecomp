@@ -1,6 +1,6 @@
 #pragma once
 //
-// The take folder of the trailer toolkit (work package M2b), the pure half: the names of a take and of its files, the memory a take is
+// The take folder of the trailer toolkit, the pure half: the names of a take and of its files, the memory a take is
 // allowed to hold, the slot pool of the host ring, take.json, the state log's rows, and the small helpers they need (a JSON writer, a
 // UTC time stamp, an FNV hash). It knows nothing of the game, the SDK, the renderer or the log, so take_folder_test.cpp builds it on its
 // own. capture_mode.cpp is the glue that makes the folder and writes the files; capture_core.h has the step, the gate and the take's books.

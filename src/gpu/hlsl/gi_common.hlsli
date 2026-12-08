@@ -139,6 +139,7 @@ struct GiPixelRow
     uint height;
     uint divisor;
     uint raw;
+    uint resolved;
 };
 
 GiPixelRow GiLoadPixelRow()
@@ -151,6 +152,7 @@ GiPixelRow GiLoadPixelRow()
     p.height = r.y >> 16u;
     p.divisor = r.z > 1u ? r.z : 1u;
     p.raw = r.w & 1u;
+    p.resolved = r.w & 2u;
     return p;
 }
 
@@ -500,7 +502,7 @@ float3 GiAmbientHemisphere(float3 n)
     return down + (up - down) * t;
 }
 
-// The ambient light at a point (M3 section 4.3: M2's hit shading): where the field stands, its irradiance (surfaces) + the sky's ambient x the sky visibility; where it does not, the flat
+// The ambient light at a point (reflection hit shading): where the field stands, its irradiance (surfaces) + the sky's ambient x the sky visibility; where it does not, the flat
 // hemisphere; blended by confidence x fade. The probe update's own hit shading does NOT use this: it takes GiLookup's surfaces only, times GiBounceWeight().
 float3 GiAmbientAt(float3 p, float3 n)
 {

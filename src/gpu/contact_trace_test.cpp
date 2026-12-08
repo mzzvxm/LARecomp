@@ -224,7 +224,7 @@ void CostRule() {
               new4k.total_ms, new4k.march_ms, new4k.filter_ms, fast4k.total_ms, fast4k.march_ms, fast4k.filter_ms, plain1080.total_ms,
               fast1080.total_ms);
   Check(fast4k.total_ms < new4k.total_ms && fast1080.total_ms < plain1080.total_ms, "the cheaper path costs less than the plain one in the model");
-  Check(fast4k.filter_ms < 0.2 * new4k.filter_ms && fast4k.filter_ms > 0.08 * new4k.filter_ms, "the filter inside the apply costs about 12% of its own pass (PLAY4: the apply rose 0.013 ms, the pass was 0.107)");
+  Check(fast4k.filter_ms < 0.2 * new4k.filter_ms && fast4k.filter_ms > 0.08 * new4k.filter_ms, "the filter inside the apply costs about 12% of its own pass (the measured apply rose 0.013 ms, the pass was 0.107)");
   Check(fast4k.march_ms <= new4k.march_ms && fast4k.march_ms > 0.95 * new4k.march_ms,
         "at 3840x2160 the adaptive march keeps nearly all its steps (rays are long on the screen)");
   Check(CostModelFast(1280, 720, kStepsUltra, true).march_ms / CostModel(1280, 720, kStepsUltra, 1, true).march_ms < 0.97,
@@ -1714,9 +1714,9 @@ void SkipCost() {
                 "0%% shade %+.1f%% %+.1f%%, 30%% %+.1f%% %+.1f%%, 50%% %+.1f%% %+.1f%%\n",
                 100.0 * (first(0.0) / plain_instr - 1.0), 100.0 * (second(0.0) / plain_instr - 1.0), 100.0 * (first(0.3) / plain_instr - 1.0),
                 100.0 * (second(0.3) / plain_instr - 1.0), 100.0 * (first(0.5) / plain_instr - 1.0), 100.0 * (second(0.5) / plain_instr - 1.0));
-    // PLAY4 measured the first version at +7.4% (0.306 against 0.285 ms) in a view that looked half in shade: the model gives +9% for a skip that
+    // An in-game sample measured the first version at +7.4% (0.306 against 0.285 ms) in a view that looked half in shade: the model gives +9% for a skip that
     // fires on nothing (the shade not stored as 0?), and a gain for a skip that fires on 30% of the pixels; the statistics line says which it was.
-    Check(first(0.0) > plain_instr * 1.05 && first(0.0) < plain_instr * 1.12, "the first version's test, with nothing skipped, costs the street 5% to 12% more than the plain march (PLAY4: +7.4%)");
+    Check(first(0.0) > plain_instr * 1.05 && first(0.0) < plain_instr * 1.12, "the first version's test, with nothing skipped, costs the street 5% to 12% more than the plain march (measured: +7.4%)");
     Check(second(0.0) < plain_instr * 1.015 && second(0.3) < plain_instr * 0.9 && second(0.5) < plain_instr * 0.8, "this version costs under 1.5% more with no shade and 10% / 20% less with 30% / 50% of it in shade");
   }
   Check(CostModelFast(1920, 1080, kStepsUltra, false, 0.5).total_ms == CostModelFast(1920, 1080, kStepsUltra, false).total_ms,
@@ -1938,7 +1938,7 @@ struct PlainMarch {
 
 // The trunk of a car with a wing: a lid 1.5 m wide and 1.1 m long at 1 m (3 cm thick), the car's body behind it to z = 2.5, a plate
 // (1.6 m wide, 30 cm chord, 4 cm thick) 28 cm above the lid on two 6 cm posts, the rear edge of the lid at z = 0. The Skyline's
-// wing in the owner's pictures is about this.
+// wing in the reference images is about this.
 Rig MakeWingRig(Vec3 eye, Vec3 target) {
   Rig r;
   r.cam = MakeCamera(720);
@@ -2009,7 +2009,7 @@ void VehiclePixelsMarchShort() {
 }
 
 // CASE 1: the sun low behind the camera, a chase camera behind and above the car: a broad black band across the trunk lid under the wing
-// (the owner's pictures; with the sun behind the camera the wing's shadow falls forward onto the rear window, not on the lid).
+// (the reference images; with the sun behind the camera the wing's shadow falls forward onto the rear window, not on the lid).
 //   The mechanism, on this rig: the lid pixel's ray runs toward the sun, which is toward the camera and up, and climbs on the screen. Its
 //   late steps (0.7 to 1.1 m along a 1.3 m ray) are at the plate's height and just in front of the plate's far edge, 0.2 to 0.5 m beyond the
 //   plate along the line of sight, where the camera sees the plate's rear face and top (it is looking down at 7 to 10 degrees) and the plate
@@ -2160,7 +2160,7 @@ void SmallShadowsStay() {
   }
 }
 
-// CASE 3: the ground under a car, and the ground beyond it. The owner's photo (an Audi R8, the camera in front of the car on the left and
+// CASE 3: the ground under a car, and the ground beyond it. A reference photo (an Audi R8, the camera in front of the car on the left and
 // low, the sun behind the car) and a pause-menu picture of the player's R34 (the same set-up): a dark slab rises from the sunlit road right
 // behind the rear tyre. It is gone with contact shadows off and with only the under-a-vehicle term off; the march does not make it.
 //   The mechanism: a ground pixel looks up the column above it and, when the pixel the column falls on is a car's and the point is behind
@@ -2250,7 +2250,7 @@ void GroundBeyondACar() {
     Check(old_open > 8000, Num("from above, the vertical column darkens the open ground beyond the car: %.0f pixels", double(old_open)));
     Check(new_open * 50 <= old_open, Num("the sun's column leaves it lit: %.0f of %.0f", double(new_open), double(old_open)));
   }
-  // (2) The owner's set-up: the camera in front of the car on the left and low, the sun behind the car 30 degrees off its axis (as the sheets'
+  // (2) The reference setup: the camera in front of the car on the left and low, the sun behind the car 30 degrees off its axis (as the sheets'
   //     front-wheel picture is), at 18 degrees: the road beside and past the car is lit.
   {
     const Rig rig = MakeCarRig({3.0f, 1.0f, 3.0f}, {0.0f, 0.6f, 10.0f}, 8.0f, true);
@@ -3301,7 +3301,7 @@ void SkipLeavesACarsPixels() {
 constexpr double kShadeStored = 0.2;  // a stored value under the floor of 0.25 (51 of 255): a car sun visibility of exactly 0
 
 // ---------------------------------------------------------------------------
-// a car's own sun visibility: the game's car sun image (CAR-SUNVIS, 2026-11-19; contact_trace.h "a car's own sun visibility")
+// a car's own sun visibility: the game's car sun image (contact_trace.h "a car's own sun visibility")
 // ---------------------------------------------------------------------------
 
 // The game's image as the car shaders fetch it: 256 x 256 texels of one metre, UNORM 8, the centre at the truncated camera, bilinear and clamped. `stored(x, z)` is
@@ -4205,7 +4205,7 @@ void ShaderConstantsMatch(const std::string& dir) {
             contact.find("static const uint kSideFlag = 1u << 27;") != std::string::npos && kSideFlag == (1u << 27),
         "the shader's skip, statistics and block pass flags are the header's (bits 24, 26, 27)");
   // The shader's skip is the twin's, line for line where it matters: the block of the centre, the range in blocks, the groups.
-  Check(contact.find("g_textures[slot].Load(int3(int2(position * scale), 0)).x > 0.5f") != std::string::npos &&
+  Check(contact.find("g_textures[BindlessTexture2DIndex(slot)].Load(int3(int2(position * scale), 0)).x > 0.5f") != std::string::npos &&
             contact.find("const float2 lo = (position - 1.0f) * scale - (0.5f + kSkipTexelMargin) * (1.0f / kSkipBlock);") != std::string::npos &&
             contact.find("const float2 end = floor(lo + (2.0f * scale + (2.0f * kSkipTexelMargin + 1.0f) * (1.0f / kSkipBlock)));") != std::string::npos &&
             contact.find("for (float y = first.y; y <= end.y; y += 2.0f)") != std::string::npos &&
@@ -4304,16 +4304,16 @@ void ShaderConstantsMatch(const std::string& dir) {
   // slots from the high halves of slots.x and slots.y (ao.cpp kCarSunOnFlag, kCarSunSlotShift).
   Check(apply.find("const float2 uv = float2(dot(a.xyz, pc) + a.w, dot(b.xyz, pc) + b.w) * (1.0f / 256.0f) + 0.5f;") != std::string::npos &&
             apply.find("return min(saturate(s - 0.25f) * 1.3333325f, 1.0f);") != std::string::npos &&
-            apply.find("g_textures[g_push.slots.x >> 16].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;") != std::string::npos &&
+            apply.find("g_textures[BindlessTexture2DIndex(g_push.slots.x >> 16)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;") != std::string::npos &&
             apply.find("const uint lookup = g_push.slots.y >> 16;") != std::string::npos &&
-            apply.find("g_textures[lookup].Load(int3(0, 0, 0))") != std::string::npos && apply.find("g_textures[lookup].Load(int3(1, 0, 0))") != std::string::npos &&
+            apply.find("g_textures[BindlessTexture2DIndex(lookup)].Load(int3(0, 0, 0))") != std::string::npos && apply.find("g_textures[BindlessTexture2DIndex(lookup)].Load(int3(1, 0, 0))") != std::string::npos &&
             apply.find("bool CarSunOn() { return (g_push.slots.y & 0x100u) != 0u; }") != std::string::npos &&
             apply.find("return CarSunOn() ? CarSunVisibility(pc) : 1.0f;") != std::string::npos &&
             apply.find("sun_vis_used = CarAwareSunVisibility(sun_vis_used, PixelIsVehicle(pixel), pc);") != std::string::npos &&
             apply.find("const uint receiver_vehicle = quarter ? QuarterReceiverVehicle(pixel) : 0u;") != std::string::npos &&
             apply.find("gi_sun_vis = CarAwareSunVisibility(gi_sun_vis, quarter ? receiver_vehicle != 0u : PixelIsVehicle(pixel), pc);") != std::string::npos &&
-            apply.find("g_textures_ms[g_push.slots.x & 0xFFFFu].Load(p, g_push.slots.y & 0xFFu).r") != std::string::npos &&
-            apply.find("g_textures[g_push.slots.x & 0xFFFFu].Load(int3(p, 0)).r") != std::string::npos &&
+            apply.find("g_textures_ms[BindlessTextureMSIndex(g_push.slots.x & 0xFFFFu)].Load(p, g_push.slots.y & 0xFFu).r") != std::string::npos &&
+            apply.find("g_textures[BindlessTexture2DIndex(g_push.slots.x & 0xFFFFu)].Load(int3(p, 0)).r") != std::string::npos &&
             apply.find("} else if (view == 13u) {") != std::string::npos,
         "the apply's car sun image lookup is the twin's (CarSunUv, CarSunFromImage, CarAwareSunVisibility), in the contact share and in the bounce light's T, with the slots' packing");
   Check(kCarSunWindow == 256.0f && kCarSunFloor == 0.25f && Num("%.7f", double(kCarSunGain)) == "1.3333325",

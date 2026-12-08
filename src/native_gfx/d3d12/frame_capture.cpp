@@ -793,7 +793,7 @@ ID3D12Resource* ResolveForReadback(D3D12Context& context, ID3D12GraphicsCommandL
 // intermediate could be simplified without changing the result. That is true
 // of the RESULT and false of the IMAGE: the resolve is where the antialiasing
 // happens, and skipping it is why the native path has no antialiasing at all.
-// Measured: every one of the 2737 textures in "cap_city2.rdc" is msSamp=1,
+// Measured: every one of the 2737 textures in a frame capture is msSamp=1,
 // while the emulated capture of the same game has six at 2x and sixteen at 4x.
 //
 // The forced count applies to the HDR scene target only -- the one pass whose
@@ -1454,7 +1454,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
   cfg.sample_count = SampleCountFromMsaa(rs.msaa_samples);
   cfg.width = uint32_t(hv.top_left_x + hv.width + 0.5f);
   cfg.height = uint32_t(hv.top_left_y + hv.height + 0.5f);
-  // NOT sized from the scissor yet, deliberately. "brokenbuildings.rdc" shows
+  // NOT sized from the scissor yet, deliberately. a frame capture shows
   // draws whose D3D12 viewport is 16384x16384 -- a guard-band viewport, where
   // the Xenos lets the viewport dwarf the surface and leaves the scissor to
   // clip -- landing in 320x4096, 160x4096 and 240x2736 targets, with 222 draws
@@ -2422,7 +2422,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
   // TEMP DIAG (MESHCHK): does GUEST memory, right now, at this draw's fetch
   // address, decode as the mesh the draw declares?
   //
-  // corruptnpc.rdc has two xPed draws whose bound bytes are not ped vertices at
+  // a frame capture shows two xPed draws whose bound bytes are not ped vertices at
   // ANY stride or alignment -- the packed NORMAL at +20 is a unit vector in 100%
   // of a healthy ped's vertices and in 37% (chance) of theirs. That splits three
   // ways and the capture cannot tell them apart:
@@ -3076,7 +3076,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
   //
   // DEPTHFETCH below only prints fetches whose format passes
   // IsRenderTargetSourcedFormat, and that predicate is exactly what this is
-  // chasing: in blur.rdc the motion blur (ps 0F681CC854B766D4,
+  // chasing: in a frame capture the motion blur (ps 0F681CC854B766D4,
   // xrage_postfx__PSStreakMotionBlur) had its StencilSampler served the RAW
   // two-plane D32S8, so the .z it reads for the vehicle id was zero. That
   // sampler is a k_8_8_8_8 fetch of a SECOND depth resolve (0x06ACD000), which
@@ -3169,7 +3169,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
               // name lookup silently never binds the texture -- which is
               // exactly what the shadow shows for the stencil and the quarter
               // map. The matrices and FrameBufferSize are the control: their
-              // values DO arrive in the shader (measured in blur.rdc, c73..c76
+              // values DO arrive in the shader (measured in a frame capture, c73..c76
               // populated and c165 = 1280,720,640,360), so their handles must
               // be non-zero. If those are non-zero and the texture ones are
               // zero, the lookup is the defect and nothing downstream is.
@@ -4489,7 +4489,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
   // SV_VertexID and seeds r0.x with it, which restores the corner; this
   // restores the fetch, by putting source vertex i/4 at entry i.
   //
-  // Measured on mapblacklines.rdc by replaying the shader's own arithmetic
+  // Measured on a frame capture by replaying the shader's own arithmetic
   // against the captured constants (transcription verified against the captured
   // post-VS output to 0.0011 in ~9000): 1518 draws in one frame use
   // VSPropInstanceFoliage, 70081 quads, of which 7936 are wider than a tenth of
@@ -4512,7 +4512,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
     // over zero-based generated indices, so entry i of the rebuilt stream has
     // to already hold what guest vertex start_element + i would have fetched.
     // Dropping start_element made every one of these draws read the same head
-    // of the buffer. Measured in "cap_city2.rdc": 211 foliage impostor draws,
+    // of the buffer. Measured in a frame capture: 211 foliage impostor draws,
     // 220 on-screen vertices out of ~14000 sampled, every draw landing in the
     // same off-screen band at ndc x in [0.8, 2.1], y ~ 1.0 -- one wrong cluster
     // of trees drawn 211 times instead of the city's trees. The positions
@@ -4646,7 +4646,7 @@ static void CaptureDrawImpl(const uint8_t* base, uint32_t dev, uint32_t primitiv
   // fetch, so those vertices land at the origin and drag long thin triangles
   // across the frame -- the black shards over the map.
   //
-  // Measured in blacklines.rdc: 22 draws where the expanded index count is
+  // Measured in a frame capture: 22 draws where the expanded index count is
   // exactly 6x the vertices the view holds, at stride 32. Quad expansion is
   // (vertex_count / 4) * 6, so a ratio of 6 means the expansion was fed four
   // times the vertices the view covers. The same 4.0-exact ratio was seen once

@@ -139,7 +139,7 @@ class GuestCapture {
   // ring not set up). Published at once.
   bool FenceCatchUp(const uint8_t* base, uint32_t device);
 
-  // D3DResource_Lock, before the original (M5.1): a lock of a range
+  // D3DResource_Lock, before the original: a lock of a range
   // that holds the destination of a resolve recorded here becomes a lock
   // record (true); any other lock writes nothing. `address` is the level's,
   // with its window. Any guest thread.

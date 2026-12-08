@@ -429,7 +429,6 @@ const HostImage* RtDenoise::RecordV2(const Frame& in) {
     return nullptr;
   }
 
-  //
   ReadBarriers(in.list, in);
   const uint32_t previous = history_current_;
   const uint32_t current = previous ^ 1u;

@@ -48,11 +48,7 @@
 // The allowed deferred overhead is 0.3 ms at 4K and 0.15 ms at 1080p.
 // The caller also supplies a visual-review result.
 //
-//
-//
-//
 // The deferred pass and the volume continue to read the shared shadow atlas.
-//
 //
 // Pure: no renderer, no guest, no SDK. headlight_pass_test.cpp holds it.
 // ===========================================================================

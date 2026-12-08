@@ -377,8 +377,8 @@ DlssFrameGeneration::Change DlssFrameGeneration::Poll() {
 // ("DLSS-G interpolation state changed from enabled to disabled" is logged by its present). The
 // setting's change used to unload the plugin straight away, with its last options still on: its own
 // log shows the unload ("Feature 'kFeatureDLSS_G' unloaded") with no such line before it, and no
-// plugin shutdown until the game exits. The owner's play session then ran at exactly 119.8 presents a
-// second for minutes with every cap of ours cleared (fps_limit 0), the half-display rate it had set.
+// plugin shutdown until the game exits. The game can stay at half the display's refresh rate even
+// with its own frame rate limits disabled.
 // CHECK: after switching DLSS frame generation off in the pause menu, sl.log has "DLSS-G interpolation
 // state changed from enabled to disabled" before "Feature 'kFeatureDLSS_G' unloaded", and the frame
 // rate goes back to what the game does without frame generation (the "5 s after switching off" line

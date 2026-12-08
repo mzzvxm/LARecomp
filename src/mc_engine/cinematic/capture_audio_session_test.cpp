@@ -443,7 +443,7 @@ void TestFinishCovers() {
     std::filesystem::remove(cfg.wav_path, ec);
 }
 
-// The game ends during a take (EXIT-SMALL M2): the exit hook closes the WAV. Its header then holds the sizes of what was written (without the hook it
+// The game ends during a take: the exit hook closes the WAV. Its header then holds the sizes of what was written (without the hook it
 // keeps the zero sizes of the first header), the take is not finished, and a second call finds nothing open.
 void TestCutByExit() {
     FakeMixer mixer;

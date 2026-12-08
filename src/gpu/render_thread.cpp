@@ -144,6 +144,7 @@ void RenderThread::Main() {
       next_idle = Clock::now() + idle_period_;
     }
   }
+  executor_->OnRenderThreadExit();
   {
     cpu_timing::EndSession();
     std::lock_guard lock(exit_mutex_);

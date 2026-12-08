@@ -936,7 +936,7 @@ void TestBudgets() {
   const gu::Budget lean = gu::BudgetOf(gi::BudgetOf(gi::Layout::kLean)), standard = gu::BudgetOf(gi::BudgetOf(gi::Layout::kStandard)), extended = gu::BudgetOf(gi::BudgetOf(gi::Layout::kExtended));
   Check(lean.rays_per_probe == 32 && standard.rays_per_probe == 64 && extended.rays_per_probe == 64, "rays a probe: 32, 64, 64");
   Check(lean.probes_per_frame == 384 && standard.probes_per_frame == 7168 && extended.probes_per_frame == 15360, "probes a frame: 384, 7,168, 15,360");
-  Check(lean.rays_per_frame == 12288 && standard.rays_per_frame == 458752 && extended.rays_per_frame == 983040, "rays a frame: 12 K, 459 K, 983 K (M3 section 6)");
+  Check(lean.rays_per_frame == 12288 && standard.rays_per_frame == 458752 && extended.rays_per_frame == 983040, "rays a frame: 12 K, 459 K, 983 K");
   Check(lean.chunk_probes == 384 && standard.chunk_probes == 7168 && extended.chunk_probes == 15360, "a chunk is the layout's probes a frame");
   Check(lean.ray_buffer_bytes == 196608 && standard.ray_buffer_bytes == 7340032 && extended.ray_buffer_bytes == 15728640, "the ray buffers: 0.19, 7.0 and 15.0 MiB, exactly the field owner's update reserve");
   Check(extended.max_probes == 61440 && uint64_t(extended.max_probes) * 4 == extended.list_bytes, "the probe list holds four chunks of one uint a probe");
@@ -1082,8 +1082,9 @@ void TestSources(const std::string& dir) {
             Has(cmake, "add_executable(larecomp_gi_update_rules_test EXCLUDE_FROM_ALL gi_update_rules_test.cpp)"),
         "CMake builds the two shaders (the trace as a ray tracing shader), gi_update.cpp and this test");
   const std::string shaders = ReadFile(dir + "/host_shaders.h");
+  const std::string shader_blobs = ReadFile(dir + "/host_shaders.cpp");
   Check(Has(shaders, "GiUpdateTraceShader()") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(gi_update_trace_cs)") && Has(shaders, "GiUpdateBlendShader()") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(gi_update_blend_cs)") &&
-            Count(shaders, "gi_update_trace_cs.hlsl.") == 2 && Count(shaders, "gi_update_blend_cs.hlsl.") == 2,
+            Count(shader_blobs, "gi_update_trace_cs.hlsl.") == 2 && Count(shader_blobs, "gi_update_blend_cs.hlsl.") == 2,
         "host_shaders.h has both shaders' blobs for both backends");
   const std::string precache = ReadFile(dir + "/host_precache.h");
   Check(Has(precache, "kGiUpdate = 33,"), "the precache has the update's owner key");

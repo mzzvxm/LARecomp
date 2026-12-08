@@ -18,7 +18,7 @@ ConstantBuffer<HizPush> g_push : register(b0, space4);
 #endif
 
 float Load(uint slot, int2 p) {
-  return g_textures[slot].Load(int3(p, 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).x;
 }
 
 float4 main(float4 position : SV_Position) : SV_Target {

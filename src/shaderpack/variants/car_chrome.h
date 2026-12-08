@@ -4,7 +4,6 @@
 // ===========================================================================
 // Chrome below a vehicle, such as the exhaust tips, can be too bright when lit by an unoccluded environment map.
 //
-//
 // WHICH SHADER. The four exhaust tips of the player's R34 (two dual tips, 324 triangles each) are drawn by xChrome::PS_Chrome, identity
 // 2D8CA0430FF88ED7 on the retail game (the car dump of frame 14104, cardump2-run: the tip groups are `1_e90f9598de6c8e52_2d8ca0430ff88ed7`,
 // 7 draws a frame of the player's car: the two tips, a badge or trim at the middle of the boot (209 vertices), a thin plate (32) and
@@ -88,7 +87,6 @@
 // The edited shader reads world position and normal from TEXCOORD0 and TEXCOORD1.
 // View 3 shows the vertex alpha and view 4 highlights geometry mismatches.
 //
-//
 // ===========================================================================
 
 #include <string_view>
@@ -98,7 +96,7 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_car_chrome_version).
-inline constexpr uint32_t kCarChromeVariantVersion = 3;  // 1: reflection and sky probes of centimetre scale, the ray traced image's hook;
+inline constexpr uint32_t kCarChromeVariantVersion = 4;  // 1: reflection and sky probes of centimetre scale, the ray traced image's hook;
                                                           // 2: another car's chrome from the ray traced image (both probes: the sky's weight in the red);
                                                           // 3: the self-test tries the texels round the shaded pixel's own (the rim of a tip)
 

@@ -16,7 +16,6 @@
 //
 // The dispatch view matrix omits translation. See ray_regen_rules.h for the camera and depth conventions.
 //
-//
 // ===========================================================================
 
 #include <algorithm>

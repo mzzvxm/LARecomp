@@ -3,7 +3,7 @@
 // Rules for tracing visibility of the top K local lights.
 // ===========================================================================
 // WHAT IT IS. The deferred light pass (local_lights.h) multiplies a light's term by the visibility the shadow atlas gives it (a raster replay of the main view's draws). This adds the second
-// provider the light frame's `ShadowKind::kRtMask` reserved a place for: ONE ray from every pixel to every light of the top K, against the top level (the city's structures and the cars), traced
+// provider the light frame's `ShadowKind::kRtMask` reserved a place for: ONE ray from every pixel to every light of the top K, against the cars and, within the safe receiver radius, the city, traced
 // at the occlusion's size into a mask image (three lights an image: the filter's alpha is its history length), filtered by RtDenoise (our temporal + a-trous), read by the light pass. This
 // header is everything of it that needs no renderer and no GPU (rt_lights_test.cpp runs it): the settings' words, which lights get a ray and in which channel, the rows the trace reads, the table
 // the light pass reads, and the rule that composes the visibility with the light.
@@ -461,11 +461,11 @@ inline constexpr uint32_t kFlagCheckBlocked = 1u << 2;   // mcla_gpu_rt_lights_c
 inline constexpr uint32_t kFlagBlue = 1u << 3;           // the shared blue noise (mcla_gpu_noise_blue); off: the first versions' gradient noise (a comparison only)
 
 // The header: row 0 the MASK's size (the images' and the guides'), the frame, the flags; row 1 the lights, the rays, the ray mask (unused) and the step (the traced pixels a mask texel spans on an axis);
-// row 2 the camera's lens and the range; row 3 the occlusion's traced size (the depth image the trace reads is this size) and two reserved words.
+// row 2 the camera's lens, maximum trace range and safe city receiver radius; row 3 the occlusion's traced size and two reserved words.
 struct alignas(16) GpuRtHeader {
   uint32_t width, height, frame, flags;
   uint32_t light_count, rays, ray_mask, step;
-  float tan_x, tan_y, max_range, reserved1;
+  float tan_x, tan_y, max_range, city_safe_range;
   uint32_t traced_width, traced_height, reserved2[2];
 };
 static_assert(sizeof(GpuRtHeader) == 64 && std::is_trivially_copyable_v<GpuRtHeader>);

@@ -14,6 +14,9 @@
 #endif
 #include "vulkan_pipeline_cache.h"
 #include "windows_floor.h"
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+#include "xess_sr_vulkan.h"
+#endif
 
 #include <fstream>
 #include <mutex>
@@ -136,6 +139,8 @@ bool Device::Initialize(const Options& options) {
   if (device_) {
     return true;
   }
+  loss_report_path_.clear();
+  loss_marker_path_.clear();
   if (options.game_session) {
     loss_report_path_ = LarecompLogFile();
     const std::filesystem::path log_dir = loss_report_path_.empty()
@@ -145,12 +150,16 @@ bool Device::Initialize(const Options& options) {
       loss_report_path_ = log_dir / "larecomp.log";
     }
     loss_report_path_.replace_extension(".gpu-crash.txt");
-    std::error_code marker_error;
-    // CHECK: after a real loss, Auto enables capture for exactly one clean restart.
-    const bool previous_loss = device_fault::ConsumeLossMarker(loss_marker_path_, marker_error);
+  }
+  std::error_code marker_error;
+  startup_loss_marker_ =
+      device_fault::ObserveLossMarker(options.game_session, loss_marker_path_, marker_error);
+  crash_diagnostics_requested_ = false;
+  if (options.game_session) {
     if (marker_error) {
-      REXLOG_WARN("[gpu] could not consume device-loss marker: {}", marker_error.message());
+      REXLOG_WARN("[gpu] could not read device-loss marker: {}", marker_error.message());
     }
+    const bool previous_loss = startup_loss_marker_.has_value();
     const std::string mode = larecomp::settings::mcla_gpu_crash_diag.Get();
     crash_diagnostics_requested_ = device_fault::CrashDiagnosticsEnabled(mode, previous_loss);
     REXLOG_INFO("[gpu] crash diagnostics: {} -> {} (previous device loss: {})", mode,
@@ -176,6 +185,12 @@ bool Device::Initialize(const Options& options) {
     if (Open(options)) {
       return true;
     }
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+    if (backend == Backend::kVulkan && xess::RetryVulkanWithoutXeSS()) {
+      REXLOG_WARN("[gpu] XeSS-SR Vulkan requirements were refused; retrying Vulkan without them");
+      if (Open(options)) return true;
+    }
+#endif
     // A Vulkan interface or device that was made through NVIDIA Streamline's hook (DLSS is the
     // choice, temporal_dlss.h) and could not be made: once more without it, before another
     // backend is tried. DLSS is then off for the rest of the process.
@@ -189,6 +204,18 @@ bool Device::Initialize(const Options& options) {
   }
   REXLOG_ERROR("[gpu] no graphics backend could be started");
   return false;
+}
+
+void Device::CompleteGameStartup() {
+  if (!startup_loss_marker_) {
+    return;
+  }
+  const std::lock_guard lock(loss_report_mutex_);
+  std::error_code marker_error;
+  device_fault::RetireLossMarker(loss_marker_path_, startup_loss_marker_, IsLost(), marker_error);
+  if (marker_error) {
+    REXLOG_WARN("[gpu] could not consume device-loss marker: {}", marker_error.message());
+  }
 }
 
 bool Device::Open(const Options& options) {
@@ -209,7 +236,9 @@ bool Device::Open(const Options& options) {
 
   // NVIDIA Streamline on Vulkan has to start before the instance exists (only when DLSS is the
   // saved choice, on an NVIDIA GPU; nothing otherwise, and nothing on D3D12).
-  dlss::BeforeDevice(ActiveBackend(), options.preferred_adapter);
+  if (ActiveBackend() != Backend::kVulkan || !dlss::VulkanInstanceProcAddr()) {
+    dlss::BeforeDevice(ActiveBackend(), options.preferred_adapter);
+  }
 
   interface_ = backend::CreateInterface();
   if (!interface_) {
@@ -385,7 +414,9 @@ bool Device::Open(const Options& options) {
 void Device::Shutdown(const std::function<void(const char*)>& part) {
   if (vulkan_pipeline_cache_) {
     if (part) part("the Vulkan pipeline cache");
-    SaveVulkanPipelineCache();
+    // The caller has stopped all workers. The final save owns the cache and
+    // still runs if the renderer closed admission for background reads.
+    vulkan_pipeline_cache_->Save(*device_, IsLost());
     vulkan_pipeline_cache_->LogSummary();
     vulkan_pipeline_cache_.reset();
   }
@@ -680,12 +711,8 @@ bool Device::CheckLost(const char* context) {
   if (!lost_.exchange(true, std::memory_order_acq_rel)) {
     // Persist the loss before asking the driver for details. The renderer can
     // append its own trail later, even if another thread first detected loss.
-    if (!loss_marker_path_.empty()) {
-      std::ofstream marker(loss_marker_path_, std::ios::binary);
-      marker.close();
-      if (!marker) {
-        REXLOG_WARN("[gpu] could not write device-loss marker");
-      }
+    if (!device_fault::WriteLossMarker(loss_marker_path_)) {
+      REXLOG_WARN("[gpu] could not write device-loss marker");
     }
     const std::string summary = std::format(
         "device lost, noticed at {}: reason {} (frame {}, {} on {})",
@@ -732,12 +759,17 @@ void Device::AppendLossReport(std::span<const std::string> lines) {
 }
 
 void Device::MaybeForceRemoval() {
-  if (force_removal_attempted_ || loss_report_path_.empty() || frame() < 120 ||
+  if (force_removal_attempted_ || loss_report_path_.empty() ||
       !larecomp::settings::mcla_gpu_force_device_removal.Get() || !device_ || IsLost()) {
     return;
   }
+  const uint64_t submitted_frame = frame();
+  if (submitted_frame < static_cast<uint64_t>(larecomp::settings::mcla_gpu_force_device_removal_frame.Get())) {
+    return;
+  }
   force_removal_attempted_ = true;
-  REXLOG_WARN("[gpu] mcla_gpu_force_device_removal: requesting removal after frame submit");
+  REXLOG_WARN("[gpu] mcla_gpu_force_device_removal: requesting removal after frame submit (frame {})",
+              submitted_frame);
   if (!backend::ForceDeviceRemoval(device_.get())) {
     REXLOG_WARN("[gpu] this backend or runtime cannot force device removal");
   }

@@ -4,14 +4,14 @@
 // ===========================================================================
 // The probe field provides global illumination from city geometry using a world-space irradiance grid (cascades around the camera, toroidal addressing, temporal
 // accumulation in the probes) that REPLACES the colour chain as the SOURCE of the bounce light on ray tracing cards (the screen-space bounce light, ssgi_light.h, stays for
-// cards without ray tracing and as the fallback where the field is not valid). This header is what the packages of M3 and every reader of the field agree on:
+// cards without ray tracing and as the fallback where the field is not valid). This header is what the probe field and its consumers share:
 //
 // Field management (gi_field.h) allocates textures, tracks cascade origins and dirty probes, accounts for memory, and publishes the GiFrame.
 // The probe update (gi_update.h) schedules rays, shades hits in GI mode, and blends results with adaptive hysteresis (IntegrateTexel below).
 // The apply pass (gi_apply.h) handles GiLookup, the ground baseline, albedo times net irradiance, bounce light limits, AO modulation, and upsampling.
 // The integration (gi_integration.h) controls SSGI fallback and crossfade (SsgiShare) and the mcla_gpu_rt_gi setting.
 // The Ultra detail pass on strong ray tracing cards reads the field for its second bounce.
-//   M2  the reflections' hit shading: AmbientAt(P, N) (below; the library's GI mode reads GiLookup)
+//   The reflections' hit shading: AmbientAt(P, N) (below; the library's GI mode reads GiLookup)
 //
 // THIS FILE, hlsl/gi_common.hlsli (the decode, in HLSL) and gi_frame_test.cpp (which compiles the .hlsli as C++ and checks it against this file) are THE INTERFACE. It is
 // frozen: a package that needs another field or value says so in its report, it does not edit this file. WHAT MAY CHANGE without a new version: the tuning numbers marked
@@ -19,7 +19,7 @@
 // else is a new kFormatVersion here and GI_FORMAT_VERSION in the .hlsli. The header includes nothing of Plume or ReXGlue.
 //
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-// WHAT THE FIELD IS (M3 section 3)
+// WHAT THE FIELD IS
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // A cascade is a grid of probes on a LATTICE: the probe with integer coordinate c sits at the world point c x spacing (so the lattices of cascades whose spacings double are nested,
 // and a probe never moves: only the window of coordinates that is stored moves). A cascade stores the probes of the window [origin, origin + dims) (origin = the integer coordinate
@@ -66,7 +66,7 @@
 // kVolumetrics denotes ambient in-scattering in the froxel injection pass.
 //   kDebugView         (mcla_gpu_rt_gi_view, View below).
 //
-// THE RULES THAT KEEP THE FIELD SAFE (M3 section 4.2): the field is ADDITIVE and never darkens; the ground baseline (what an unobstructed plane of albedo 0.2 would send) is
+// THE RULES THAT KEEP THE FIELD SAFE: the field is ADDITIVE and never darkens; the ground baseline (what an unobstructed plane of albedo 0.2 would send) is
 // subtracted so that an open field gains nothing; the owner's bounce light rules (cap, ceiling, vehicle share, source rejection, strength) apply to the result; the AO multiplies it.
 //
 // THE CLASS / RAY TRACING TIER CELLS (Level, Rung, Layout, Budget, Cost): which budget each (ray tracing tier, level) runs and what it is estimated to cost. They are FIRST GUESSES
@@ -134,7 +134,7 @@ constexpr uint32_t TexelBytes(TextureFormat format) {
 inline constexpr TextureFormat kIrradianceFormat = TextureFormat::kRgba16F;
 inline constexpr TextureFormat kMomentsFormat = TextureFormat::kRg16F;
 inline constexpr TextureFormat kWeightFormat = TextureFormat::kR8Unorm;
-// What a probe holds in the two atlases (1.2 KB: M3 section 3.1) and in the weight map.
+// What a probe holds in the two atlases (1.2 KB) and in the weight map.
 inline constexpr uint32_t kProbeAtlasBytes = kProbeTexels * (TexelBytes(kIrradianceFormat) + TexelBytes(kMomentsFormat));
 inline constexpr uint32_t kProbeBytes = kProbeAtlasBytes + TexelBytes(kWeightFormat);
 
@@ -145,7 +145,7 @@ inline constexpr float kMomentsLobePower = 8.0f;
 // A ray that escapes, or hits farther than this many spacings, counts as this distance in the moments (the largest corner distance of a cell is 1.73 spacings).
 inline constexpr float kMomentsMaxSpacings = 3.0f;
 
-// The lookup's rules (M3 section 4.1). G0a: values, tuned by the leak scene.
+// The lookup's rules. The leak test scene was used to tune these values.
 inline constexpr float kNormalOffsetSpacings = 0.1f;  // the lookup point is moved this far along the normal (the usual leak guard)
 inline constexpr float kBackFaceFloor = 0.0001f;      // max(floor, (dot(dir to probe, N) + 1) / 2) squared
 inline constexpr float kChebyshevFloor = 0.0001f;     // the cube of the Chebyshev weight is never under this
@@ -155,10 +155,10 @@ inline constexpr float kMinWeightSum = 1.0e-20f;      // under this sum of weigh
 inline constexpr float kMinCover = 1.0e-6f;           // ... and the field's, over all cascades
 inline constexpr float kRemainingStop = 1.0e-4f;      // the cascades are walked until this little of the pixel is left to the coarser ones
 
-// The ground baseline (M3 section 4.2): the albedo of the unobstructed plane the game's ambient already stands for.
+// The ground baseline: the albedo of the unobstructed plane the game's ambient already stands for.
 inline constexpr float kGroundAlbedo = 0.2f;
 
-// The cascades' vertical centre: 8 m under the camera (M3 section 3.1: the street, the first floors and the roofs near the car are inside the finest cascade), the High and Ultra
+// The cascades' vertical centre: 8 m under the camera (the street, the first floors and the roofs near the car are inside the finest cascade), the High and Ultra
 // budgets' value; a budget carries its own (Budget::y_centre_offset_m). With 16 probes of 2 m the finest cascade's full weight part then ends 0 to 2 m above the camera (the
 // window's top, less a cell and the 2 probe band): what is higher is blended into the 4 m cascade. G0b.
 inline constexpr double kYCentreOffsetM = -8.0;
@@ -205,7 +205,7 @@ enum class Rung : uint8_t { kNone, kWeak, kStrong };
 constexpr std::string_view RungName(Rung rung) { return rung == Rung::kNone ? "none" : rung == Rung::kWeak ? "weak" : "strong"; }
 
 // What `auto` stands for at each rung (a copy of rt_tier.h's kRtEffects cell of mcla_gpu_rt_gi, so that the two can be compared when the branches meet): the field on a strong card at
-// HIGH; a weak card keeps the screen-space bounce light (+2.5 to 4 ms on an RTX 3060 at 1080p: M3 section 6) unless the player turns the field on by hand. COST PASS.
+// HIGH; a weak card keeps the screen-space bounce light (+2.5 to 4 ms on an RTX 3060 at 1080p) unless the player turns the field on by hand. COST PASS.
 constexpr Level AutoLevel(Rung) { return Level::kOff; }
 
 // Which budget a field runs.
@@ -253,7 +253,7 @@ struct Coord {
   constexpr bool operator==(const Coord& o) const { return x == o.x && y == o.y && z == o.z; }
 };
 
-// One cascade of a budget (M3 sections 3.1, 3.2, 6).
+// One cascade of a budget.
 struct CascadeSpec {
   Dims dims;
   float spacing_m = 0.0f;
@@ -268,7 +268,7 @@ constexpr float MaxDistanceFor(float spacing_m) { return kMomentsMaxSpacings * s
 // What a cascade covers across, metres (x, y, z).
 constexpr float SpanM(const CascadeSpec& c, uint32_t axis) { return float(axis == 0 ? c.dims.x : axis == 1 ? c.dims.y : c.dims.z) * c.spacing_m; }
 
-// What a layout costs, estimated (M3 section 6): graphics card time on an RTX 5080 at 3840 x 2160 and on an RTX 3060 at 1920 x 1080 (0 = not recommended there), and the video
+// What a layout costs, estimated: graphics card time on an RTX 5080 at 3840 x 2160 and on an RTX 3060 at 1920 x 1080 (0 = not recommended there), and the video
 // memory the field holds (the atlases, the ray buffers, the images; the per-pixel pass's too at kExtended). COST PASS: every number is an estimate x2 uncertain.
 struct Cost {
   float ms_5080_4k_lo = 0.0f, ms_5080_4k_hi = 0.0f;
@@ -614,7 +614,7 @@ enum class Consumer : uint8_t {
   kBounceApply,        // The AO's apply path
   kAmbientOcclusion,   // ao.cpp
   kLightPass,          //
-  kHitShading,         // M2's library
+  kHitShading,         // Reflection hit shading
   kPixelPass,          //
   kVolumetrics,        //
   kDebugView,          // mcla_gpu_rt_gi_view
@@ -673,6 +673,7 @@ struct PixelParams {
   uint32_t width = 0, height = 0;
   uint32_t divisor = 1;
   bool raw = false;   // The image is the 1 spp signal itself (a frame DLSS Ray Reconstruction takes: no filter ran, no history length in its alpha): the apply weighs it by gi_pixel_rules.h RawWeight
+  bool resolved = false;  // The image contains render-size irradiance and its coverage.
 };
 
 struct GiFrame {
@@ -689,7 +690,7 @@ struct GiFrame {
   // How much of the field a reader may use this frame, 0..1: 0 while it warms up after a cut or is switched off, 1 when it stands. The publisher drives it (kFadeInSeconds,
   // kFadeOutSeconds); the apply multiplies the bounce by it, and the screen-space bounce light takes the rest (SsgiShare), so a fade is a crossfade.
   float fade = 0.0f;
-  float safe_range_m = 0.0f;   // M1's SafeRange: from the camera, how far the structures stand (the nearest unbuilt hi sector bounds it); 0 = no field this frame
+  float safe_range_m = 0.0f;   // City SafeRange: from the camera, how far the structures stand (the nearest unbuilt hi sector bounds it); 0 = no field this frame
   float strength = 1.0f;       // the BOUNCE LIGHT level's strength (ssgi_level.h), the apply's
   float bounce_weight = kBounceWeightDefault;  // the probes' own feedback
 
@@ -769,7 +770,8 @@ inline GpuGiFrame MakeGpuFrame(const GiFrame& f) {
   put(kRowAmbientUp, Bits(f.ambient_up_rgb[0]), Bits(f.ambient_up_rgb[1]), Bits(f.ambient_up_rgb[2]), 0);
   put(kRowAmbientDown, Bits(f.ambient_down_rgb[0]), Bits(f.ambient_down_rgb[1]), Bits(f.ambient_down_rgb[2]), 0);
   if (f.Has(kPixelIrradiance) && f.pixel.width != 0) {
-    put(kRowPixel, (f.pixel.depth_slot & 0xFFFFu) | (f.pixel.normal_slot << 16), (f.pixel.width & 0xFFFFu) | (f.pixel.height << 16), f.pixel.divisor, f.pixel.raw ? 1u : 0u);
+    put(kRowPixel, (f.pixel.depth_slot & 0xFFFFu) | (f.pixel.normal_slot << 16), (f.pixel.width & 0xFFFFu) | (f.pixel.height << 16), f.pixel.divisor,
+        (f.pixel.raw ? 1u : 0u) | (f.pixel.resolved ? 2u : 0u));
   }
   for (uint32_t c = 0; c < kMaxCascades && c < f.cascade_count; ++c) {
     const CascadeFrame& k = f.cascades[c];
@@ -936,7 +938,7 @@ inline Vec3 AmbientHemisphere(const GiFrame& f, Vec3 n) {
   return down + (up - down) * t;
 }
 
-// The ambient light at a point (M3 section 4.3: M2's hit shading, the library's GI mode in the reflections): where the field stands, its irradiance (surfaces) + the sky's ambient
+// The ambient light at a point (reflection hit shading, the library's GI mode in the reflections): where the field stands, its irradiance (surfaces) + the sky's ambient
 // x the sky visibility; where it does not, the flat hemisphere; blended by confidence x fade.
 template <class Source>
 Vec3 AmbientAt(const GiFrame& f, const Source& src, Vec3 p, Vec3 n) {
@@ -948,7 +950,7 @@ Vec3 AmbientAt(const GiFrame& f, const Source& src, Vec3 p, Vec3 n) {
   return hemisphere + (field - hemisphere) * k;
 }
 
-// What an unobstructed plane of albedo ground_albedo sends to a surface with normal n (M3 section 4.2): the cosine weighted share of its hemisphere that is ground, (1 - n.y) / 2,
+// What an unobstructed plane of albedo ground_albedo sends to a surface with normal n: the cosine weighted share of its hemisphere that is ground, (1 - n.y) / 2,
 // times the ground's radiance, albedo x (the sun's colour x sin(elevation) + the up ambient). At night the sun term is 0 and the ambient stays.
 inline Vec3 GroundBaseline(const GiFrame& f, Vec3 n) {
   const float share = 0.5f * (1.0f - n.y) * f.ground_albedo;
@@ -979,7 +981,7 @@ static_assert(OctBorderSource(0, 0) == Texel{8, 8} && OctBorderSource(9, 0) == T
                   OctBorderSource(4, 5) == Texel{4, 5},
               "the border continues the octahedral map across its seam");
 
-// M3 section 6's table: the cascades, the rays, the intervals, and the rays a frame (12 K, 459 K, 983 K).
+// Probe budget reference: the cascades, the rays, the intervals, and the rays a frame (12 K, 459 K, 983 K).
 static_assert(BudgetOf(Layout::kLean).cascade_count == 2 && BudgetOf(Layout::kStandard).cascade_count == 3 && BudgetOf(Layout::kExtended).cascade_count == 4 && BudgetOf(Layout::kNone).cascade_count == 0,
               "cascades: 2 lean, 3 standard, 4 extended (HitBudget::gi_cascades)");
 static_assert(BudgetRaysPerFrame(BudgetOf(Layout::kLean)) == 12288 && BudgetRaysPerFrame(BudgetOf(Layout::kStandard)) == 458752 && BudgetRaysPerFrame(BudgetOf(Layout::kExtended)) == 983040 &&

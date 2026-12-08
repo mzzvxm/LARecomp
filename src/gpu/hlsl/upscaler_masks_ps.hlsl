@@ -64,12 +64,12 @@ float ResolveMask(int2 at, MaskInput input) {
   if (input.samples > 1u) {
     float sum = 0.0f;
     for (uint i = 0u; i < input.samples; ++i) {
-      sum += MaskOf(g_textures_ms[coverage].Load(at, i), input);
+      sum += MaskOf(g_textures_ms[BindlessTextureMSIndex(coverage)].Load(at, i), input);
     }
     return sum / float(input.samples);
   }
 #endif
-  return MaskOf(g_textures[coverage].Load(int3(at, 0)), input);
+  return MaskOf(g_textures[BindlessTexture2DIndex(coverage)].Load(int3(at, 0)), input);
 }
 
 #if MASKS_PAIR

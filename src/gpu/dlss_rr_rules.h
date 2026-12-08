@@ -23,8 +23,8 @@
 //   ContextNeedBytes the video memory the RR context asks for, the check before it is made (NVIDIA's table, or what the first context measured).
 //   FailureBook what a failed or refused RR evaluation means: a refusal is an SR frame, three errors in a row drop RR for the session (never DLSS).
 //
-// The rules the numbers come from: Streamline 2.14.16 docs/ProgrammingGuideDLSS_RR.md, the DLSS-RR Integration Guide (August 2026) chapter 3, and NVIDIA's RR
-// integration checklist in the same package (plugins/streamline-agent-skills/skills/integrate-dlss-rr).
+// The numeric rules come from the Streamline 2.14.16 DLSS-RR programming guide
+// and chapter 3 of NVIDIA's DLSS-RR Integration Guide.
 // ===========================================================================
 
 #include <algorithm>
@@ -37,6 +37,10 @@
 #include "vram_room.h"
 
 namespace mcla::gpu::rr {
+
+constexpr bool CanPublishWarmupResult(bool has_device, bool device_lost) {
+  return has_device && !device_lost;
+}
 
 // --- Streamline's ids (sl_core_types.h; temporal_dlss.cpp static_asserts them against sl::kBufferType* and sl::kFeatureDLSS_RR) ----------------------------
 

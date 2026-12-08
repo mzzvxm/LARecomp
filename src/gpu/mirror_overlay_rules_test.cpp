@@ -472,12 +472,9 @@ void TestVariants() {
   }
   std::sort(all.begin(), all.end());
   Check(std::adjacent_find(all.begin(), all.end()) == all.end(), "the sample count and the test tell variants apart");
-  const auto original = mo::RasterBias{-17, 1.25f, 0.5f};
-  const auto cabin = mo::ReplayBias(true, original);
-  Check(cabin.constant == -17 && cabin.slope == 1.25f && cabin.clamp == 0.5f, "the cabin replay keeps all three values of the original bias");
-  Check(!mo::ReplayBias(false, original).active() && !mo::ReplayBias(true, {}).active(), "side mirrors and draws without bias information keep the base pipeline");
-  Check(cabin.Key(1) != cabin.Key(2) && cabin.Key(1) != mo::RasterBias{-18, 1.25f, 0.5f}.Key(1) &&
-        cabin.Key(1) != mo::RasterBias{-17, 1.5f, 0.5f}.Key(1) && cabin.Key(1) != mo::RasterBias{-17, 1.25f, 0.75f}.Key(1),
+  const mo::RasterBias bias{-17, 1.25f, 0.5f};
+  Check(bias.Key(1) != bias.Key(2) && bias.Key(1) != mo::RasterBias{-18, 1.25f, 0.5f}.Key(1) &&
+        bias.Key(1) != mo::RasterBias{-17, 1.5f, 0.5f}.Key(1) && bias.Key(1) != mo::RasterBias{-17, 1.25f, 0.75f}.Key(1),
         "the vertex variant and each raster bias value distinguish pipelines");
   Check(mo::RasterBias{17, -0.0f, 0.0f}.Key(1) == mo::RasterBias{17, 0.0f, -0.0f}.Key(1), "signed zero uses the same bias pipeline");
   Check(mo::ClampDistance(0.0) == mo::kMinDistance && mo::ClampDistance(1e9) == mo::kMaxDistance && mo::ClampDistance(std::nan("")) == mv::kAssumedDistance && mo::ClampDistance(20.0) == 20.0,
@@ -579,11 +576,9 @@ void TestPushRefusals() {
     shifted.m[3][0] = 0.05;  // an offset of x' that is not a w one
     in.view_projection = tp::Mul(w.view, shifted);
     Check(mo::MakePush(in, &out) == mo::PushResult::kProjection, "a constant offset in clip x is refused");
-    in.allow_translation_roundoff = true;
-    Check(mo::MakePush(in, &out) == mo::PushResult::kProjection, "a real clip offset is refused with roundoff enabled");
     shifted.m[3][0] = 5e-5;
     in.view_projection = tp::Mul(w.view, shifted);
-    Check(mo::MakePush(in, &out) == mo::PushResult::kOk, "a float translation residual is accepted for a scripted cabin camera");
+    Check(mo::MakePush(in, &out) == mo::PushResult::kOk, "the replay accepts a float translation residual");
     // an off-centre projection and a w' = -z one (a view space with z backward) are fine: the scale makes w' = z
     in = InputsFor(w, w.left, pose);
     ProjSpec off = w.proj;
@@ -620,15 +615,14 @@ void TestSideNeed() {
   translated.m[3][0] = 800.0;
   auto rounded = tp::Mul(translated, ProjectionAo(w.proj));
   rounded.m[3][0] += 0.00008;
-  const mg::NeedState cabin{true, 4, 115};
   const mg::NeedState both{true, 6, 115};
-  Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == cabin,
-        "world-origin cancellation at float precision keeps the cabin reader");
-  Check(mo::UpdateSideNeed(hold, right, true, translated, rounded) == found,
-        "the side-only projection check is unchanged");
+  Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == both,
+        "world-origin cancellation at float precision keeps both readers");
+  Check(mo::UpdateSideNeed(hold, right, true, translated, rounded) == right,
+        "the chase projection keeps its side-only request despite float roundoff");
   rounded.m[3][0] += 0.05;
   Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == found,
-        "a real translation in the cabin projection still withdraws the request");
+        "a real translation in the projection still withdraws the request");
 }
 
 void TestPushValues() {
@@ -1081,13 +1075,13 @@ void TestFiles(const std::string& src) {
             Has(link, "#include <atomic>") && !Has(link, "ViewField"),
         "the view's field of view comes through one function, the glue point with the guest half: NoteViewDrawn, given the field of the picture it describes (the link header has no overlay function)");
   {
-    // MV-J2: the glue is the phase's own field (the begin marker's tag, MirrorView::PictureField), never the guest's latest camera build
+    // the glue is the phase's own field (the begin marker's tag, MirrorView::PictureField), never the guest's latest camera build
     const size_t at = host.find("void MirrorOverlay::NoteViewDrawn(");
     const size_t end = host.find("\n}\n", at);
     const std::string body = at == std::string::npos ? std::string() : host.substr(at, end - at);
     Check(Has(body, "const float h = field_known ? field_h : 0.0f;") && Has(body, "const float v = field_known ? field_v : 0.0f;") && Has(body, "field_known_ = field_known && h > 0.0f && v > 0.0f;") && Has(body, "field_h_ = h;") &&
               Has(body, "field_v_ = v;") && !Has(body, "CurrentCamera") && !Has(host, "CurrentCamera"),
-          "MV-J2: the overlay's field is the one it is given (the picture's own, from the phase's tag), 'not known' when no camera had been built, and the overlay never reads the guest's latest camera facts");
+          "the overlay's field is the one it is given (the picture's own, from the phase's tag), 'not known' when no camera had been built, and the overlay never reads the guest's latest camera facts");
   }
 
   // the scene
@@ -1097,14 +1091,15 @@ void TestFiles(const std::string& src) {
   Check(stamp != std::string::npos && glass != std::string::npos && execute != std::string::npos && stamp < glass && glass < execute, "scene.cpp draws the glass after the stamp and before the copy reads the colour");
   Check(Has(scene, "mirror_overlay_ && mirror_overlay_->wanted() && mirror_view_ && mirror_view_->OverlayArmed() && list && RecordMirrorGlass(record, list)"), "the overlay runs only while it is wanted and the view armed it");
   Check(Has(scene, "mirror_overlay_->NoteViewDrawn(car_frame_->Current(), frame_serial_, field_known, field_h, field_v, tag);") && Has(scene, "mirror_view_->PictureField(&field_h, &field_v)") && Has(scene, "mirror_overlay_->BeginFrame();"),
-        "the overlay is told of the frame's start and of a fresh picture's end marker (the camera it was drawn from and the field of that phase's camera: MV-J2)");
+        "the overlay is told of the frame's start and of a fresh picture's end marker (the camera it was drawn from and the field of that phase's camera)");
   Check(Has(scene, "frame.viewport = &d.viewport;") && Has(scene, "frame.depth_word = d.key.depth;") && Has(frame_h, "bool viewport_known = false;") && Has(frame_cpp, "out->viewport_known = true;"),
         "CarFrame keeps each player draw's viewport transform and depth word for the replay");
   Check(Has(scene, "frame.depth_bias = d.bias.constant;") && Has(scene, "frame.depth_bias_slope = d.bias.slope;") &&
             Has(frame_cpp, "out->depth_bias = d.depth_bias;") && Has(frame_cpp, "out->depth_bias_slope = d.depth_bias_slope;") && Has(frame_cpp, "out->depth_bias_clamp = d.depth_bias_clamp;") &&
             Has(host, "desc.depthBias = bias.constant;") && Has(host, "desc.slopeScaledDepthBias = bias.slope;") && Has(host, "desc.depthBiasClamp = bias.clamp;") &&
-            Has(host, "rules::ReplayBias(cabin, {d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp})"),
-        "the cabin overlay uses the original draw's raster bias in the replay pipeline");
+            Has(host, "const rules::RasterBias bias{d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp};") &&
+            Has(host, "Pipeline(choice.id, variant, bias, &item_pending)") && Has(host, "CoveragePipeline(choice.id, variant, bias)"),
+        "every pane uses its original raster bias for both colour and coverage");
   Check(Has(scene, "depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);") && Has(scene, "depth_key.base_tiles = temporal::kMainDepthBase;"), "the overlay finds the main depth by its identity");
   Check(Has(scene_h, "void SetMirrorOverlay(MirrorOverlay* mirror_overlay)") && Has(renderer, "scene_.SetMirrorOverlay(&mirror_overlay_);") && Has(renderer, "mirror_overlay_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);") &&
             Has(renderer_h, "MirrorOverlay mirror_overlay_;"),

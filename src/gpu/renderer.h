@@ -182,8 +182,9 @@ class Renderer final : public RenderThread::Executor {
 
   // Any thread.
   void BeginShutdown();
+  static bool ShuttingDown() { return shutting_down_.load(std::memory_order_acquire); }
   // Lifecycle thread. Implies BeginShutdown. Pass fast_exit only for the process-lifetime renderer.
-  void Shutdown(bool fast_exit = false);
+  bool Shutdown(bool fast_exit = false);
 
   // Where the guest capture writes. Valid after Initialize, for the life of
   // the renderer.
@@ -226,6 +227,8 @@ class Renderer final : public RenderThread::Executor {
   bool HandleHudMapRecord(const RecordHeader& header, const uint8_t* payload);
   void FlushHudMapRecords(MapRecord map_record);
   void OnIdle() override;
+  void OnRenderThreadExit() override;
+  void AbandonShutdownFrame();
   int64_t DeferredDue() const override { return deferred_.pending ? deferred_.due : 0; }
   void RunDeferred() override { FlushDeferredPresent(/*wait=*/false); }
   // The swap chain's present of a submitted frame, and what follows it for a guest frame:
@@ -234,8 +237,8 @@ class Renderer final : public RenderThread::Executor {
   // `latency_frame` the frame the reducer's present markers name (latency::DetachRenderFrame).
   // `prior_deadline_wait` is the time this frame spent waiting for its predecessor's deadline.
   void PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
-                  int64_t ready, uint64_t guest_present, uint64_t latency_frame, PresentPath path,
-                  int64_t prior_deadline_wait = 0);
+                  int64_t ready, uint64_t guest_present, uint64_t latency_frame,
+                  latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0);
   void ReportDroppedPresents(uint64_t count) const;
   // A held present (deferred_) goes out: at once, or with `wait` not before its time.
   // With `measure_deadline_wait`, returns QPC ticks spent waiting up to that deadline.
@@ -380,7 +383,7 @@ class Renderer final : public RenderThread::Executor {
   CityRtScene city_rt_;       // render thread; the city's geometry as ray tracing structures (city_rt_scene.h), joins car_rt_'s top level
   CityHitScene city_hit_;     // render thread; the city's hit data (texture coordinates, materials) in the GPU: the pool the structures are built over (city_hit_scene.h)
   RtSceneService rt_scene_;   // render thread; who wants the ray tracing scene and what its top level holds, car or no car (rt_scene_service.h)
-  RtWorldFrame rt_world_;     // render thread; the world's rows and the lamps of every frame that has a top level, car or no car: t10 and t11 of car_rt_'s set (rt_world_frame.h; CITY-RT FRAME); it holds pointers to the AO, the car frame, the shared products and the city scene: Shutdown stops it first
+  RtWorldFrame rt_world_;     // render thread; the world's rows and the lamps of every frame that has a top level, car or no car: t10 and t11 of car_rt_'s set (rt_world_frame.h); it holds pointers to the AO, the car frame, the shared products and the city scene: Shutdown stops it first
   CityRtShadow city_shadow_;  // render thread; the city's ray traced sun shadows (city_rt_shadow.h), recorded by the occlusion's passes (ao.h)
   Scene scene_;               // render thread; the replay (holds no GPU object of its own)
   FrameTrace trace_;          // render thread; diagnostic dumps of chosen frames
@@ -424,7 +427,8 @@ class Renderer final : public RenderThread::Executor {
   RenderThread thread_;
 
   std::shared_ptr<OverlayHost> overlay_host_;
-  std::atomic<bool> shutting_down_{false};
+  // The native renderer lives for the process. Capture waits also read this flag.
+  inline static std::atomic<bool> shutting_down_{false};
   std::atomic<uint8_t> resize_requests_{0};  // ResizeSource bits since the last present
   bool initialized_ = false;
   bool validate_ = false;       // mcla_gpu_validate, read at Initialize
@@ -483,6 +487,7 @@ class Renderer final : public RenderThread::Executor {
     int64_t ready = 0;
     uint64_t guest_present = 0;
     uint64_t latency_frame = 0;
+    latency::FrameId xell_frame;
     PresentPath path = PresentPath::kDefault;
     int64_t prior_deadline_wait = 0;
   };

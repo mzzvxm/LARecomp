@@ -69,7 +69,7 @@ constexpr uint32_t ProbeWaitFrames(PackState state, bool build_requested) {
   }
 }
 
-// What the hit data's file probe does with the app's answer (CITY-HIT-ACTION, city_hit_scene.cpp OpenFile): the same vocabulary for the hit file and the texture file beside the pack. The hit scene
+// What the hit data's file probe does with the app's answer (city_hit_scene.cpp OpenFile): the same vocabulary for the hit file and the texture file beside the pack. The hit scene
 // asks only while a consumer wants the hit data (the level above OFF), after the base pack is open (it is current), so a state of "being built" is the app's own background build of the hit
 // data, started by this very probe (once per session: `build_requested`).
 struct FileProbeStep {

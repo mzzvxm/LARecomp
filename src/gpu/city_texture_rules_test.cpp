@@ -62,7 +62,7 @@ cf::HitTexture Make(uint32_t w, uint32_t h, uint32_t levels, cf::HitTextureForma
 // ---------------------------------------------------------------------------
 
 void TestSlots() {
-  CHECK(kSlotCapacity == 32765);
+  CHECK(kSlotCapacity == 32762);
   CHECK(SlotRoom(0) == kSlotCapacity - kSlotReserve);
   CHECK(SlotRoom(3000) == kSlotCapacity - 3000 - kSlotReserve);
   CHECK(SlotRoom(kSlotCapacity - kSlotReserve) == 0 && SlotRoom(kSlotCapacity - kSlotReserve - 1) == 1 && SlotRoom(kSlotCapacity) == 0 && SlotRoom(kSlotCapacity + 100) == 0 && SlotRoom(0xFFFFFFFFu) == 0);
@@ -236,7 +236,7 @@ void TestBudgets() {
       }
     }
   }
-  // M2 section 8's caps for the reflections' scope: 128 on a Mid card, 256 at High, the full size at ultra
+  // Texture-size caps for the reflections' scope: 128 on a Mid card, 256 at High, the full size at ultra
   CHECK(BudgetFor(GpuClass::kMid, Level::kHigh, TextureScope::kAll).cap_px == 256 && BudgetFor(GpuClass::kHigh, Level::kHigh, TextureScope::kAll).cap_px == 256 &&
         BudgetFor(GpuClass::kHigh, Level::kUltra, TextureScope::kAll).cap_px == 0);
   // the cut-outs keep the shape, not the detail

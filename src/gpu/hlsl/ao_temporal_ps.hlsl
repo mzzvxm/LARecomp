@@ -79,6 +79,8 @@
 // the bounce's history keeps and lens.w the clip's width. Output: RGBA16F, the next frame's history (the
 // debug view 6 run writes the confidence in x).
 
+#include "bindless_slots.hlsli"
+
 #define AO_ROTATING_GRID 1
 #include "ao_common.hlsli"
 #include "ssgi_quarter.hlsli"
@@ -137,9 +139,9 @@ uint AoVehicleId(int2 pixel, float depth) {
   }
   if (!AoLow()) {
 #if AO_DEPTH_MS
-    const uint id = StencilOf(g_utextures_ms[slot].Load(pixel, g_push.slots.y & 0xFFu)) >> 2;
+    const uint id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(pixel, g_push.slots.y & 0xFFu)) >> 2;
 #else
-    const uint id = StencilOf(g_utextures[slot].Load(int3(pixel, 0))) >> 2;
+    const uint id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(pixel, 0))) >> 2;
 #endif
     return (id >= kFirstVehicleId && id <= kLastVehicleId) ? id : 0u;
   }
@@ -150,18 +152,18 @@ uint AoVehicleId(int2 pixel, float depth) {
     const uint phase = AoGridPhase();
     const int2 p = min(pixel * 2 + int2(phase & 1u, phase >> 1u), int2(g_push.sizes.xy) - 1);
 #if AO_DEPTH_MS
-    const uint id = StencilOf(g_utextures_ms[slot].Load(p, g_push.slots.y & 0xFFu)) >> 2;
+    const uint id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, g_push.slots.y & 0xFFu)) >> 2;
 #else
-    const uint id = StencilOf(g_utextures[slot].Load(int3(p, 0))) >> 2;
+    const uint id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))) >> 2;
 #endif
     return id <= kLastVehicleId ? id : 0u;
   }
   for (int k = 0; k < 4; ++k) {
     const int2 p = pixel * 2 + int2(k & 1, k >> 1);
 #if AO_DEPTH_MS
-    const uint id = StencilOf(g_utextures_ms[slot].Load(p, g_push.slots.y & 0xFFu)) >> 2;
+    const uint id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, g_push.slots.y & 0xFFu)) >> 2;
 #else
-    const uint id = StencilOf(g_utextures[slot].Load(int3(p, 0))) >> 2;
+    const uint id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))) >> 2;
 #endif
     if (id >= kFirstVehicleId && id <= kLastVehicleId) {
       return id;
@@ -185,7 +187,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint current_slot = g_push.slots.z;
   const uint depth_slot = g_push.slots.w;
   const float tc = AoLoadLinear(depth_slot, pixel);
-  const float4 current = g_textures[current_slot].Load(int3(pixel, 0));
+  const float4 current = g_textures[BindlessTexture2DIndex(current_slot)].Load(int3(pixel, 0));
   const bool quarter = (g_push.slots2.z & kSsgiQuarterFlag) != 0u;
   const uint view = AoView();
   // The sky, and what is past where the effect fades out entirely: nothing to occlude, no bounce.
@@ -206,10 +208,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (vehicle != 0u && !AoVehiclesAsWorld()) {
     no_history = true;
     const uint table = g_push.slots.x;
-    if (table != kNoSlot && g_textures[table].Load(int3(3, int(vehicle), 0)).x > 0.5f) {
-      const float4 row0 = g_textures[table].Load(int3(0, int(vehicle), 0));
-      const float4 row1 = g_textures[table].Load(int3(1, int(vehicle), 0));
-      const float4 row2 = g_textures[table].Load(int3(2, int(vehicle), 0));
+    if (table != kNoSlot && g_textures[BindlessTexture2DIndex(table)].Load(int3(3, int(vehicle), 0)).x > 0.5f) {
+      const float4 row0 = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, int(vehicle), 0));
+      const float4 row1 = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, int(vehicle), 0));
+      const float4 row2 = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, int(vehicle), 0));
       const float4 q = float4(pc, 1.0f);
       pe = float3(dot(row0, q), dot(row1, q), dot(row2, q));
       ne = float3(dot(row0.xyz, normal), dot(row1.xyz, normal), dot(row2.xyz, normal));
@@ -241,7 +243,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
         if (quarter && (texel_depth >= kAoSky * 0.5f || SsgiQuarterVehicle(texel_depth) != vehicle)) {
           continue;
         }
-        const float4 texel = g_textures[history_slot].Load(int3(q, 0));
+        const float4 texel = g_textures[BindlessTexture2DIndex(history_slot)].Load(int3(q, 0));
         const float3 ph = AoHistoryPos(float2(q) + 0.5f, size, texel_depth, tan_half);
         const float off_plane = dot(ne, ph - pe) / sigma;
         float w = exp(-0.5f * off_plane * off_plane);
@@ -275,7 +277,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
       if (quarter && (tq >= kAoSky * 0.5f || SsgiQuarterVehicle(tq) != vehicle)) {
         continue;
       }
-      const float4 v = g_textures[current_slot].Load(int3(q, 0));
+      const float4 v = g_textures[BindlessTexture2DIndex(current_slot)].Load(int3(q, 0));
       lo = min(lo, v.x);
       hi = max(hi, v.x);
       const float3 pq = AoViewPosInv(float2(q) + 0.5f, clip_scale, tq);
@@ -327,7 +329,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float depth_out = min(tc, kAoSky);
   const bool fused = (g_push.slots2.z & (1u << 23)) != 0u;
   const bool trace = fused && (g_push.slots2.z & (1u << 24)) != 0u;
-  const float4 raw = g_textures[visibility_slot].Load(int3(pixel, 0));
+  const float4 raw = g_textures[BindlessTexture2DIndex(visibility_slot)].Load(int3(pixel, 0));
   const float current = raw.x;
   const bool sampled = !trace || raw.z > 0.0f;
   const uint view = AoView();
@@ -340,7 +342,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
 
   const float3 pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
-  const float3 normal = trace ? g_textures[g_push.slots.y].Load(int3(pixel, 0)).xyz :
+  const float3 normal = trace ? g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(pixel, 0)).xyz :
       AoNormalAt(g_push.slots.y >> 16, depth_slot, pixel, isize, tc, pc);
   float3 pe = AoToHistory(pc);
   float3 ne = AoDirToHistory(normal);
@@ -349,14 +351,14 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // camera's motion and the vehicle's, texel 3 holds 1 in x when the row is usable). No usable row: no
   // history for the pixel.
   bool no_history = !AoHistoryOn();
-  const uint vehicle = trace ? uint(g_textures[g_push.slots2.y].Load(int3(pixel, 0)).x) : AoVehicleId(pixel, tc);
+  const uint vehicle = trace ? uint(g_textures[BindlessTexture2DIndex(g_push.slots2.y)].Load(int3(pixel, 0)).x) : AoVehicleId(pixel, tc);
   if (!no_history && vehicle != 0u && !AoVehiclesAsWorld()) {
     no_history = true;
     const uint table = g_push.slots.x;
-    if (table != kNoSlot && g_textures[table].Load(int3(3, int(vehicle), 0)).x > 0.5f) {
-      const float4 row0 = g_textures[table].Load(int3(0, int(vehicle), 0));
-      const float4 row1 = g_textures[table].Load(int3(1, int(vehicle), 0));
-      const float4 row2 = g_textures[table].Load(int3(2, int(vehicle), 0));
+    if (table != kNoSlot && g_textures[BindlessTexture2DIndex(table)].Load(int3(3, int(vehicle), 0)).x > 0.5f) {
+      const float4 row0 = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, int(vehicle), 0));
+      const float4 row1 = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, int(vehicle), 0));
+      const float4 row2 = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, int(vehicle), 0));
       const float4 q = float4(pc, 1.0f);
       pe = float3(dot(row0, q), dot(row1, q), dot(row2, q));
       ne = float3(dot(row0.xyz, normal), dot(row1.xyz, normal), dot(row2.xyz, normal));
@@ -387,7 +389,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
         if (q.x < 0 || q.y < 0 || q.x >= isize.x || q.y >= isize.y) {
           continue;
         }
-        const float4 texel = g_textures[history_slot].Load(int3(q, 0));
+        const float4 texel = g_textures[BindlessTexture2DIndex(history_slot)].Load(int3(q, 0));
         const uint age = fused ? AoHistoryAge(texel.z) : 0u;
         if (fused && (age == 0u || AoHistoryId(texel.z) != vehicle)) {
           continue;
@@ -424,7 +426,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
         [unroll]
         for (int i = -1; i <= 1; ++i) {
           const int2 q = clamp(pixel + int2(i, j), int2(0, 0), isize - 1);
-          const float4 v = g_textures[visibility_slot].Load(int3(q, 0));
+          const float4 v = g_textures[BindlessTexture2DIndex(visibility_slot)].Load(int3(q, 0));
           if (trace && v.z <= 0.0f) {
             continue;
           }
@@ -477,7 +479,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   for (int dy = -1; dy <= 1; ++dy) {
     for (int dx = -1; dx <= 1; ++dx) {
       const int2 q = clamp(pixel + int2(dx, dy), int2(0, 0), isize - 1);
-      const float v = g_textures[visibility_slot].Load(int3(q, 0)).x;
+      const float v = g_textures[BindlessTexture2DIndex(visibility_slot)].Load(int3(q, 0)).x;
       lo = min(lo, v);
       hi = max(hi, v);
     }

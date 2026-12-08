@@ -13,7 +13,7 @@
 //      mcla::gpu::NoteMirrorPhase(false, false)     after its end callback (Patch_RearViewPhaseEnd, r30 = 0x1000000)
 //      (declared in gpu.h, defined in gpu/mirror_view.cpp). The begin bucket says whether the phase has a visible HUD mirror. On a frame whose phase is held (the
 //      every-Nth-frame cadence) call the two back to back, with no draw between, where the phase would have run: the host then stamps the held picture.
-//      THE BEGIN MARKER CARRIES THE PHASE'S FIELD (MV-J2, PhaseField below): the field the camera of THAT phase was built with, in the composite record's second word, in order with the draws. The guest
+//      THE BEGIN MARKER CARRIES THE PHASE'S FIELD (PhaseField below): the field the camera of THAT phase was built with, in the composite record's second word, in order with the draws. The guest
 //      runs one to three frames ahead of the render thread, so what the host reads from the latest camera build (CurrentCamera) can belong to a later phase than the draws it is sizing; the tag
 //      cannot: the host's plan, its stamp's crop and the overlay's lookup all take their field from the marker of the phase they belong to.
 //   4. PublishGuest(GuestFacts) once a frame from the frame tick, PublishCamera(CameraFacts) at each camera build (facts for the host: the retail field for the request, the log; the phase's own field
@@ -165,7 +165,7 @@ struct CameraFacts {
   float used_hfov_deg = 0.0f;    // what the camera was built with (the same as the request's when the guest applied it, else the game's own)
   float used_vfov_deg = 0.0f;
   uint32_t seq = 0;              // counts camera builds, modulo 256: a host that sees it change knows a new camera was built
-  bool from_request = false;     // the field used is the host's request (the guest applied it), not the game's own: the host's plan follows a requested field, the rectangle otherwise (MV-J2)
+  bool from_request = false;     // the field used is the host's request (the guest applied it), not the game's own: the host's plan follows a requested field, the rectangle otherwise
   bool valid() const { return used_hfov_deg > 0.0f && used_vfov_deg > 0.0f; }
   bool operator==(const CameraFacts&) const = default;
 };
@@ -197,7 +197,7 @@ inline void WithdrawCamera() { g_camera.store(0, std::memory_order_relaxed); }
 inline CameraFacts CurrentCamera() { return UnpackCamera(g_camera.load(std::memory_order_relaxed)); }
 
 // ---------------------------------------------------------------------------
-// guest -> host: the phase's own field (MV-J2: the tag of the begin marker)
+// guest -> host: the phase's own field (the tag of the begin marker)
 // ---------------------------------------------------------------------------
 
 // The field the camera of ONE phase was built with, sent with that phase's begin marker (the composite record's second word) so that the host sizes the view, crops the stamp and places the glass lookup by

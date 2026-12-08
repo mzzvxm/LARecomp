@@ -42,7 +42,7 @@
 // made on the render thread when the draw that needs it may not be left out,
 // and by a builder thread when it may (background builds, below).
 //
-// Persistence (M5.3; mcla_gpu_pipeline_cache): every pipeline
+// Persistence (mcla_gpu_pipeline_cache): every pipeline
 // created is recorded -- its key, with the input layout by content (the
 // session's InputLayout::id means nothing to the next one) -- and the records
 // go to cache/mcla_gpu_pipelines_<backend>.bin beside the executable, the
@@ -53,7 +53,7 @@
 // (mcla_pipelines.bin, built with tools/pipelines/pipeline_list.py; the pack's own
 // folder does not matter) and is read after them, so a first start precaches what
 // play usually needs.
-// Precache (M5.3b): workers make the records' pipelines ahead of use, in the
+// Precache: workers make the records' pipelines ahead of use, in the
 // file's order; Get takes one that is ready, waits for one being made, and
 // makes one no worker has taken yet itself (the workers then skip it). A
 // pipeline is taken only for a layout equal to its record's, byte for byte.
@@ -174,6 +174,7 @@
 #include "level_seeds.h"
 #include "precache_queue.h"
 #include "shaders.h"
+#include "shutdown_rules.h"
 #include "sync_build_log.h"
 #include "sync_builds.h"
 
@@ -384,6 +385,9 @@ class Pipelines {
   // The GPU must be idle.
   void Shutdown();
   void RequestPrecacheStop();
+  bool Autosaving() const {
+    return autosave_.load(std::memory_order_acquire) != PipelineAutosave::kIdle;
+  }
   // Stop taking new work and save the records already used in this session.
   // Keeps the worker handles and their inputs alive until fast process exit.
   size_t StopForProcessExit();
@@ -715,9 +719,7 @@ class Pipelines {
   size_t saved_records_ = 0;  // what the file holds, or what the running autosave will leave in it
   std::chrono::steady_clock::time_point last_save_;
   std::thread autosave_thread_;
-  std::mutex autosave_publish_mutex_;
-  bool autosave_publish_ = true;  // under autosave_publish_mutex_
-  std::atomic<bool> autosave_running_{false};
+  std::atomic<PipelineAutosave> autosave_{PipelineAutosave::kIdle};
   bool vulkan_cache_after_precache_ = false;  // startup snapshot scheduled by the render thread
   static constexpr uint32_t kNoLayout = 0xFFFFFFFFu;  // a layout that cannot be persisted
 

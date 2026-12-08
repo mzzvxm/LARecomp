@@ -70,8 +70,6 @@
 //                                      (Patch_RearViewDiag at its begin sets it, Patch_RearViewPhaseEnd
 //                                      clears it), the hook reduces the cull radius.
 //
-//
-//
 //   rearview_cars_max, rearview_cars_lod  Patch_RearViewCarPhase, below.
 //   rearview_every                     Patch_RearViewCadence, at the phase loop's start (0x822E6634, after
 //                                      `and r21,r17,r11`): on a held frame the mirror's bit leaves r17,
@@ -708,7 +706,6 @@ void Patch_RearViewCarPhase(PPCRegister& r3, PPCRegister& r4) {
         auto* rt = REX_RUNTIME();
         if (rt) SelectMirrorCars(base, rt->FindFunction(kCarVisibilityPrep).value_or(nullptr), SharedViewOn());
     }
-    //
     if (g_mirror_car_lookup.Contains(g_mirror_cars, g_mirror_car_count, item)) {
         r4.u64 = 0x10000;
         ++g_stats.cars_drawn;
@@ -764,8 +761,8 @@ void Patch_RearViewDiag() {
 //
 // With the guest half on (mcla_gpu_mirror_view) the hook sets f1 and f2 to the field the host asks for (gpu/mirror_view_link.h Request: its view is drawn with that field, and the
 // host's lookup and crop math assume it) and publishes the game's own field first (CameraFacts::retail_hfov_deg: what the retail HUD mirror shows across, 2 atan(tan(f1/2) x f2), which
-// the host's HUD stamp keeps), then the field used: the facts of THIS build go to the host with the begin marker of the phase it is for (gpu NoteMirrorPhase reads them: vlink::PhaseField, MV-J2),
-// so the host never mistakes a later camera for the one a queued phase was drawn with. CHECK (MV-J2): the camera step runs before the begin step in the same frame, on this thread (the facts of the
+// the host's HUD stamp keeps), then the field used: the facts of THIS build go to the host with the begin marker of the phase it is for (gpu NoteMirrorPhase reads them: vlink::PhaseField),
+// so the host never mistakes a later camera for the one a queued phase was drawn with. The ordering requirement is that the camera step runs before the begin step in the same frame, on this thread (the facts of the
 // begin's tag are then this phase's); the host logs "[mirror view] phase field" at every change of the tag, which must follow the "[RearView] camera" line one to three frames later. Without a request the game's own field stays (the retail look). rearview_fov_scale is then NOT applied to a field the host asked for
 // (it would break the host's math); rearview_far still is (it changes what is drawn, not the picture's geometry).
 // Without the guest half: rearview_fov_scale narrows f1 and rearview_far pulls in f4 (rear_view_cheap.h), and both leave the registers alone while off.
@@ -817,9 +814,6 @@ void Patch_RearViewCamera(PPCRegister& f1, PPCRegister& f2, PPCRegister& f4) {
     }
 }
 
-//
-//
-//
 void Patch_RearViewCabinEye(PPCRegister& r4) {
     vlink::g_phase_cabin_offset = 0;
     const uint32_t tag = SharedViewOn() ? CabinEyeRequest() : 0;
@@ -956,13 +950,11 @@ void Patch_RearViewCadence(PPCRegister& r17, PPCRegister& r21, PPCRegister& r27)
     SendMirrorMarker(g_markers.OnFrameStart());
     ApplyEnvViewHold(r21, r27);
     RearViewCadenceStep(r17, r21, r27);
-    //
     mc::guest_timing::BeginPhases(r21.u32);
 }
 
 // Hooked at 0x822E6908, before the phase increment. The mirror end callback (sub_82306758 -> sub_823082B0) draws its sky via sub_82494258 while the rear viewport
 // is still current, then restores the main camera. Keep the host redirect and the held frame's mask in force through the callback.
-//
 void Patch_RearViewPhaseEnd(PPCRegister& r30) {
     mc::guest_timing::EndPhase(r30.u32);
     FinishEnvViewPhase(r30);
@@ -1007,10 +999,6 @@ void Patch_RearViewPhaseEnd(PPCRegister& r30) {
 // tick and this update, which is how an off mirror used to get through. The first site counts
 // how often the bit is found set while off and says so in the log (at 1, 2, 4, 8, ... times),
 // which is the proof in a test drive.
-//
-//
-//
-//
 //
 void Patch_RearViewUpdateVisible(PPCRegister& r3) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);

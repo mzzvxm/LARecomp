@@ -1,5 +1,5 @@
 //
-// The pure half of capture mode (trailer toolkit M2a). See capture_core.h.
+// The pure half of capture mode. See capture_core.h.
 //
 
 #include "capture_core.h"

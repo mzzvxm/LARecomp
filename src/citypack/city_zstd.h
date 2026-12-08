@@ -2,13 +2,13 @@
 // ===========================================================================
 // Compression for the LARecomp city pack.
 // ===========================================================================
-// WHY. The city hit pack (hit_builder.h: 174 MB) and the city texture file (texture_set.h: 244 MB at full detail) were 419 MB together, over the owner's 200 to 300 MB. Both are
+// WHY. The city hit pack (hit_builder.h: 174 MB) and the city texture file (texture_set.h: 244 MB at full detail) were 419 MB together, over the 200 to 300 MB budget. Both are
 // game-derived files built on the player's PC and read back piece by piece (a sector's blob, a texture's chain), so each piece is compressed ON ITS OWN with zstd, a frame per piece:
 // the readers keep their random access, and the loader decompresses one piece into the memory it was going to read it into anyway. Measured on the retail archive (zstd 1.5.7):
 //
 //   the hit pack                    174 MB -> 112 MB at level 3, 110 MB at level 6 (63 percent: the corner streams are already tokens and varints, what is left is their statistics)
 //   the texture file                244 MB -> 151 MB at level 3 on the plain chains, 143 MB with the BC block planes below, 138 MB at level 6, 130 MB at level 19
-//   both                            419 MB -> 255 MB at level 3, 248 MB at level 6 (the owner's limit is 300), 230 MB at level 19
+//   both                            419 MB -> 255 MB at level 3, 248 MB at level 6 (300 MB budget), 230 MB at level 19
 //   the cost                        the frames are made by the build's workers (CPU seconds, whole set: level 3: 2.5, 6: 6.6, 9: 9.2, 12: 16, 19: 86); unpacking is fast: all 8,342 chains
 //                                   (file read included) take 0.3 s of one thread, and zstd's share of decoding all 877 blobs is about 0.2 s (a sector's blob: a quarter of a millisecond)
 //

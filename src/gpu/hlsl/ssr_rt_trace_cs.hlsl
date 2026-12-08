@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (CITY-RT package R4; ssr_rt.h, ssr_rt_rules.h, hlsl/ssr_rt_common.hlsli), pass 2: the candidates' rays into the city.
+// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (ssr_rt.h, ssr_rt_rules.h, hlsl/ssr_rt_common.hlsli), pass 2: the candidates' rays into the city.
 //
 // One thread per pixel the select pass listed. For its pixel it
 //   1. sets the receiver up exactly as the trace did (hlsl/ssr_trace_ps.hlsl: the Hi-Z's depth, the block's own pixel for the class, the smoothness and the normal, the GGX alpha),
@@ -19,6 +19,8 @@
 // Layout (ssr_rt.cpp): sets 0 to 3 the bindless texture set bound four times (set 0 Texture2D, set 1 Texture2DMS: SSR_MS 1 reads the planes as the trace does), set 4 the samplers, the push block at
 // (b0, space4); set 5 this pass's own (u0 the trace image, u1 the control and statistics words, u2 the list); set 6 the car scene's ray tracing set (CAR_RT_SPACE 6: the top level t0, the hit data t6..t9,
 // the world rows t10 and the lamps t11); set 7 the shared handoff frame. Shader Model 6.5 (DXIL), SPIR-V 1.5 for Vulkan 1.2 (VK_KHR_ray_query). Compilations: SSR_MS 0 / 1 (ssr_rt_trace_cs, ssr_rt_trace_ms_cs).
+
+#include "bindless_slots.hlsli"
 
 #define CAR_RT_SPACE 6
 #define RT_WORLD_SPACE 6
@@ -50,7 +52,7 @@ RWTexture2D<uint> g_reflhit : register(u4, space5);
 // The library's hooks (hlsl/city_hit_shade.hlsli lists them): the top level, the picture (lin_depth level 0 and colour_post's mip chain, the trace's own images), the class gains, the calibration's counters.
 // Car hits use a bounded walk of the world lamp grid.
 #define RT_HIT_TLAS gCarRtTlas
-#define CITY_HIT_SCREEN_DEPTH(texel) g_textures[SsrLo(SsrW(SSR_W_LIN0))].Load(int3(texel, 0)).x
+#define CITY_HIT_SCREEN_DEPTH(texel) g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_LIN0)))].Load(int3(texel, 0)).x
 #define CITY_HIT_SCREEN_COLOUR(uv, mip) SsrColour(uv, max((mip) - (SsrFlag(SSR_FLAG_COL_HALF) ? 1.0f : 0.0f), 0.0f))
 #define CITY_HIT_GAIN(cls) RtWorldClassGain(cls)
 #define CITY_HIT_STAT_ADD(word, value) g_ctl.InterlockedAdd((SSR_RT_STAT_CAL + (word)) * 4u, (value))
@@ -72,8 +74,6 @@ void SsrRtCount(bool stats, uint word) {
   }
 }
 
-//
-//
 float4 SsrRtScreenProxy(CityHitScreen s, CityHitRay ray, CityHitInstance inst, CityHit decoded) {
   if (decoded.valid == 0u || !(decoded.worldArea > 0.0f)) {
     return 0.0f;
@@ -110,8 +110,6 @@ float3 SsrRtCarLamps(CityHitParams p, RtWorld w, float3 position, float3 normal)
   return sum * (kCityHitLampSumCap / max(CityHitLuma(sum), kCityHitLampSumCap));
 }
 
-//
-//
 // Use the world frame's cascades and local lamp list so a car hit needs no secondary rays.
 bool SsrRtShadeCar(CityHitParams p, RtWorld w, RtHitFrame f, CityHitTraceResult hit, float3 position,
                    float3 direction, float footprint, float cone_tan, out float3 colour) {
@@ -235,7 +233,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   const uint flags = conf_word >> SSR_RT_FLAGS_SHIFT;
   const bool stats = (flags & SSR_RT_FLAG_STATS) != 0u;
-  const float2 conf = g_textures[SsrLo(conf_word)].Load(int3(pix, 0)).xy;
+  const float2 conf = g_textures[BindlessTexture2DIndex(SsrLo(conf_word))].Load(int3(pix, 0)).xy;
   const float confidence = conf.y;
   const float4 current = g_trace[pix];
   if (current.w == 0.0f) {
@@ -322,10 +320,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     // Use a separate temporally stepped blue-noise sample for ray selection. Sampling in proportion to the
     // missing confidence makes the existing mean-confidence blend correct in expectation (up to quantization).
-    //
     const uint k = (single_ray || (handoff && rays == 1u && SsrRays() == 2u)) ? SsrRtPickRay(conf.x, BlueNoiseFrame(pix.x + 17, pix.y + 23, 1u, frame, 2654435769u)) : sample_index;
     const float3 dir = SsrSampleRay(r.n, r.to_camera, r.alpha, pix.x, pix.y, frame, k, pattern_rays);
-    //
     const float trace_reach = g_handoff.Load(184u) != 0u
         ? RtClippedLength(asfloat(g_handoff.Load3(172u)), asfloat(g_handoff.Load3(188u)), origin, dir, reach) : reach;
     CityHitTraceResult hit = CityHitTraceNone();

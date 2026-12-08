@@ -115,7 +115,7 @@ uint2 TexelBits(int2 texel) {
                          int2((uint2(rect0) * n + 10u) / 20u);
       centre = sample_pixel - shift;
     }
-    const uint4 q = QuantizeUNorm(g_textures[g_push.source].Load(int3(centre, level)),
+    const uint4 q = QuantizeUNorm(g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(centre, level)),
                                   float4(255.0f, 255.0f, 255.0f, 255.0f));
     return uint2(q.r | (q.g << 8u) | (q.b << 16u) | (q.a << 24u), 0u);
   }
@@ -127,7 +127,7 @@ uint2 TexelBits(int2 texel) {
     const int s = int(n / 20u);
     for (int by = 0; by < s; ++by) {
       for (int bx = 0; bx < s; ++bx) {
-        v += g_textures[g_push.source].Load(int3(texel * s + int2(bx, by), level));
+        v += g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(texel * s + int2(bx, by), level));
       }
     }
     v /= float(s * s);
@@ -135,7 +135,7 @@ uint2 TexelBits(int2 texel) {
     // The last block may reach past the product by the rounding of its size:
     // the edge texel stands in for what lies beyond it.
     uint width, height, levels;
-    g_textures[g_push.source].GetDimensions(uint(level), width, height, levels);
+    g_textures[BindlessTexture2DIndex(g_push.source)].GetDimensions(uint(level), width, height, levels);
     const int2 last = int2(width, height) - 1;
     const float s = float(n) / 20.0f;
     const float2 b0 = float2(texel) * s;
@@ -146,7 +146,7 @@ uint2 TexelBits(int2 texel) {
       const float wy = min(float(y + 1), b1.y) - max(float(y), b0.y);
       for (int x = t0.x; x < t1.x; ++x) {
         const float wx = min(float(x + 1), b1.x) - max(float(x), b0.x);
-        v += g_textures[g_push.source].Load(int3(min(int2(x, y), last), level)) * (wx * wy);
+        v += g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(min(int2(x, y), last), level)) * (wx * wy);
       }
     }
     v /= s * s;

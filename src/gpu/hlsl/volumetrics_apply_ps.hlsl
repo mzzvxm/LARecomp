@@ -103,7 +103,7 @@ float4 LookUp(float t, float2 uv, uint nx, uint ny, uint nz, uint tiles_x) {
   const float2 atlas = float2(nx * tiles_x, ny * tiles_y);
   const float2 uv0 = (float2(k0 % tiles_x * nx, k0 / tiles_x * ny) + tile_texel) / atlas;
   const float2 uv1 = (float2(k1 % tiles_x * nx, k1 / tiles_x * ny) + tile_texel) / atlas;
-  const Texture2D<float4> volume = g_textures[g_push.slots.y];
+  const Texture2D<float4> volume = g_textures[BindlessTexture2DIndex(g_push.slots.y)];
   const float4 a = volume.SampleLevel(g_samplers[kSamplerLinearClamp], uv0, 0);
   const float4 b = volume.SampleLevel(g_samplers[kSamplerLinearClamp], uv1, 0);
   const float4 v = shortened && s < 0.0f
@@ -127,13 +127,13 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float4 result;
 #if APPLY_MS
   uint width, height, count;
-  g_textures_ms[g_push.slots.x].GetDimensions(width, height, count);
+  g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].GetDimensions(width, height, count);
   if ((flags & kApplyFlagAllSamples) != 0u && count > 1u) {
     float lo = 1e30;
     float hi = 0.0;
     float sum = 0.0;
     [loop] for (uint i = 0u; i < count; ++i) {
-      const float t = ViewDepthOf(g_textures_ms[g_push.slots.x].Load(pixel, i).r);
+      const float t = ViewDepthOf(g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, i).r);
       lo = min(lo, t);
       hi = max(hi, t);
       sum += t;
@@ -145,15 +145,15 @@ float4 main(float4 position : SV_Position) : SV_Target {
     } else {
       result = 0.0;
       [loop] for (uint j = 0u; j < count; ++j) {
-        result += LookUp(ViewDepthOf(g_textures_ms[g_push.slots.x].Load(pixel, j).r), uv, nx, ny, nz, tiles_x);
+        result += LookUp(ViewDepthOf(g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, j).r), uv, nx, ny, nz, tiles_x);
       }
       result /= float(count);
     }
   } else {
-    result = LookUp(ViewDepthOf(g_textures_ms[g_push.slots.x].Load(pixel, guest_sample).r), uv, nx, ny, nz, tiles_x);
+    result = LookUp(ViewDepthOf(g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, guest_sample).r), uv, nx, ny, nz, tiles_x);
   }
 #else
-  result = LookUp(ViewDepthOf(g_textures[g_push.slots.x].Load(int3(pixel, 0)).r), uv, nx, ny, nz, tiles_x);
+  result = LookUp(ViewDepthOf(g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(pixel, 0)).r), uv, nx, ny, nz, tiles_x);
 #endif
   if (view != 0u) {
     return float4(result.rgb * (view == 2u ? kApplyViewGain : (view == 3u ? kApplyViewGainHigh : 1.0)), 0.0);

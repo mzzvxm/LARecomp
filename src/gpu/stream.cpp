@@ -56,9 +56,6 @@ std::chrono::microseconds SpinBeforeSleep() {
 // kernel call on the render thread and the scheduler's delay before the guest runs again, tens of
 // microseconds, more when idle cores sleep deeply. Not with 5 or fewer logical processors, where a
 // polling guest can hold the very core the render thread needs to finish.
-//
-//
-//
 constexpr std::chrono::microseconds kSpinWaitExecuted{100};
 
 std::chrono::microseconds SpinWaitExecuted() {
@@ -232,8 +229,6 @@ uint64_t CommandStream::Writer::Commit(Publication publication) {
       s.unpublished_bytes_ >= kPublishBytes) {
     s.Publish(s.tail_);
   } else if (s.consumer_sleeping_.load(std::memory_order_seq_cst)) {
-    //
-    //
     // The consumer is asleep: the first record it can read wakes it. It needs 50 to 100 us to
     // run (longer with every core busy) and the guest commits a record about every 1.4 us, so
     // publishing each of those records too was a locked store, the wake mutex and a notify per
@@ -359,9 +354,6 @@ const RecordHeader* CommandStream::Peek(uint64_t* position) const {
     // The buffer offset comes from the consumer's (read_offset_ is read_ % capacity_, kept beside
     // it), not from a division: the published records lie less than a capacity ahead of read_ (the
     // producers write only into space the consumer released, and head_ never passes read_).
-    //
-    //
-    //
     const uint64_t ahead = at - read_;
     if (ahead >= capacity_) {
       return nullptr;

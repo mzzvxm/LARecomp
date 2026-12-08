@@ -34,7 +34,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (min(texel.x % tile, texel.y % tile) < 1) {
     return float4(0.55f, 0.5f, 0.1f, 1.0f);
   }
-  const float stored = g_textures[g_push.slots.x].Load(int3(texel, 0)).x;
+  const float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(texel, 0)).x;
   if (stored >= 1.0f) {
     return float4(0.02f, 0.03f, 0.10f, 1.0f);
   }

@@ -7,8 +7,7 @@
 // angle and its spread in degrees, the axis the light points along). The table is sorted into a uniform grid of 64 m cells over x and z, so a query (the lamps
 // around a point, in a box, the strongest few at a point, a cell's summed emission) reads a handful of cells and never the 15,174 lights.
 //
-// WHICH LIST HOLDS WHAT (the 943 against 6,298 of CITY-RT-SURVEY C13; the evidence is below, every number was read from the player's own files or from a logged
-// run, nothing is a guess except what is marked [I]). The game keeps TWO populations of lights and unions them in one grid:
+// WHICH LIST HOLDS WHAT. The game combines two light populations in one grid:
 //   FILE LIGHTS   lights.xlm's own list (root +0x50, 15,174 lights of 96 bytes): 14,231 omni and 943 spot, all with the on byte set; intensities 20 (6,913), 10 (1,307),
 //                 15 (1,093), 0 (987), 12 (978) ... up to 470; the spots have cones of 40 to 145 degrees (100 and 80 and 130 the most) and spreads 0 to 60. These are the
 //                 FILL lights (shop fronts, signs, ground washes). The offline atlas decodes exactly this list.
@@ -65,7 +64,7 @@ inline constexpr uint32_t kNoLampIndex = 0xFFFFFFFFu;
 inline constexpr uint32_t kMaxLampCells = 1u << 20;      // the grid is coarsened until it has at most this many cells
 inline constexpr uint32_t kMaxLamps = 1u << 20;          // a table or a section holds at most this many (the game's own limit is 32,767 in its light textures)
 
-// The counts of the game's own lights.xlm (CITY-RT-SURVEY C13, DIRECTOR-ATLAS-NOTES 1.3, read again for this file): expectations of a census, not limits (another game build, a
+// The counts of the game's own lights.xlm: expectations of a census, not limits (another game build, a
 // mod's lights.xlm, gives other numbers).
 inline constexpr uint32_t kGoldenLamps = 15174;
 inline constexpr uint32_t kGoldenLampSpots = 943;

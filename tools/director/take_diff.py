@@ -29,7 +29,7 @@ while the scene runs in both; `--align mark=NAME` (a scene's `mark`), `col=EXPR`
 older bit-for-bit text comparison (hashes, groups, `--shift`), the only mode for the experiment's logs. Notes are printed for rows the writer dropped
 (`lost`) and for a log the game did not close (no `#end` line).
 
-THE EXPERIMENT'S LOG (format v1, `#cin_state v1`, mcla_test_state_log of test/cin-e1b, cin-fixedstep.patch) is compared as below.
+Version 1 logs start with `#cin_state v1` and use the text comparison below.
 
 The logs have one row per game update: a hash and the state of the player car, the race cars, the random number state, the
 camera, the hour, the clocks (see src/mc_engine/cin_fixedstep.cpp). Rows are compared as TEXT (the logger prints floats with

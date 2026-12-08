@@ -78,7 +78,8 @@ inline void JitterOffset(uint32_t index, uint32_t phases, float out[2]) {
 // kRecommendedExtraBias). `render_scale` and `output_scale` are the sizes of the two pictures over the
 // guest's (any one unit); the result is in 1/32 levels, as the sampler takes it, within +-kMaxMipBias.
 // 0 when either scale is not a positive number.
-inline int32_t SceneMipBias(double render_scale, double output_scale, double extra) {
+inline int32_t SceneMipBias(double render_scale, double output_scale, double extra, bool xess = false) {
+  if (xess) extra = 0.0;
   if (!(render_scale > 0.0) || !(output_scale > 0.0) || !std::isfinite(extra)) {
     return 0;
   }

@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/luminance_scale.h"
 
 namespace sp = larecomp::shaderpack;
@@ -82,7 +83,7 @@ std::string Undo(std::string text) {
   for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
     text.replace(at, from.size(), to);
   }
-  const size_t helper = text.find("// LARecomp variant luminance_scale");
+  const size_t helper = text.find(sp::kBindlessIndexHlsl);
   const size_t attribute = text.find("#ifndef __spirv__");
   if (helper != std::string::npos && attribute != std::string::npos && helper < attribute) {
     text.erase(helper, attribute - helper);

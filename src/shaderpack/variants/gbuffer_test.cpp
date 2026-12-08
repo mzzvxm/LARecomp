@@ -164,7 +164,7 @@ constexpr const char* kHelper =
     "float2 GbRt1Encode(float3 n) { return GbOctEncode(n); }\n"
     "float3 GbAlbedoEncode(float3 albedo) { return albedo; }\n"
     "float GbMaterialLit(uint word) { return 1.0f; }\n"
-    "float4 GbMaterialRt3(uint word) { return float4(0.0f, 0.0f, 0.0f, 0.0f); }\n"
+    "float4 GbMaterialRt3(uint word, uint mode) { return float4(0.0f, 0.0f, 0.0f, 0.0f); }\n"
     "#define GB_MODE_WRITE_NORMAL 1\n"
     "#define GB_MODE_WRITE_ALBEDO 2\n"
     "#define GB_MODE_WRITE_MATERIAL 4\n";
@@ -190,7 +190,7 @@ void CheckFixture() {
           "the second, third and fourth outputs follow the colour output");
     Check(Count(r.hlsl, "oC0 = applyBlendPremult(oC0);\n\toC1 = float2(0.0f, 0.0f);\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_NORMAL)) != 0u) {\n\t\toC1 = GbRt1Encode(iTexCoord0.xyz);\n\t}"
                         "\n\toC2 = float4(0.0f, 0.0f, 0.0f, 0.0f);\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_ALBEDO)) != 0u) {\n\t\toC2 = float4(GbAlbedoEncode(r6.xzw), GbMaterialLit(g_GBufferMode.y) * saturate(iColor1.w));\n\t}"
-                        "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_MATERIAL)) != 0u) {\n\t\toC3 = GbMaterialRt3(g_GBufferMode.y);\n\t}\n\treturn;") == 1,
+                        "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_MATERIAL)) != 0u) {\n\t\toC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);\n\t}\n\treturn;") == 1,
           "the writes follow the game's last colour statement: the normal, then the albedo (the fixture's diffuse fetch is at r6.xyzw = tex.xwyz: its lanes r6.xzw, nothing writes them later) and the draw's lit weight times the shader's baked occlusion (xCityDefault has a row: iColor1.w), then the material word's two bytes");
     Check(Count(r.hlsl, "#define g_GBufferMode vk::RawBufferLoad<uint4>(g_PushConstants.SharedConstants + 608, 0x10)") == 1 &&
               Count(r.hlsl, "#define g_GBufferRay vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 624, 0x10)") == 1 &&
@@ -457,7 +457,7 @@ void CheckAlbedoAnchors() {
     Check(sp::GBufferAlbedoWriteText(none) == "\n\toC2 = float4(0.0f, 0.0f, 0.0f, 0.0f);", "no albedo: the no data code only");
     // RT3's write: the same for every shader, whether or not it has an albedo; a card writes the no data code only
     Check(sp::GBufferMaterialWriteText() ==
-              "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_MATERIAL)) != 0u) {\n\t\toC3 = GbMaterialRt3(g_GBufferMode.y);\n\t}",
+              "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_MATERIAL)) != 0u) {\n\t\toC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);\n\t}",
           "the material write: the word's bytes under the mode bit, the no data code else");
     Check(sp::GBufferMaterialWriteText(true) == "\n\toC3 = float4(0.0f, 0.0f, 0.0f, 0.0f);" && std::string(sp::kGBufferMaterialOutput) == "\n\t, out float4 oC3 : SV_Target3",
           "a card writes the no data code in RT3; the output is the fourth, a float2");
@@ -485,7 +485,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
       const sp::VariantTransformResult direct = sp::TransformGBufferDayHlsl({name, 0}, hlsl, helper);
       Check(direct.ok && direct.hlsl == r.hlsl, std::string(name) + ": the retail text goes to the day stage");
       Check(Count(r.hlsl, "oC1 : SV_Target1") == 1 && Count(r.hlsl, "oC1 = GbRt1Encode(gbN);") == 1 && Count(r.hlsl, "oC2 : SV_Target2") == 1 &&
-              Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y);") == 1,
+              Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);") == 1,
           std::string(name) + ": one second output, one write, one third output, one fourth output and its write");
       if (!out.empty()) {
         std::filesystem::create_directories(out);
@@ -498,7 +498,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
     Check(Count(hlsl, "float4 r1 = iTexCoord1;") == 1, std::string(name) + ": r1 is loaded from TEXCOORD1 (the position)");
     Check(Count(hlsl, "if (oCoverage == 0u) discard;") == 1, std::string(name) + ": the alpha test discards before the colour write");
     Check(Count(r.hlsl, "oC1 : SV_Target1") == 1 && Count(r.hlsl, "GbRt1Encode(iTexCoord0.xyz)") == 1 && Count(r.hlsl, "oC2 : SV_Target2") == 1 &&
-              Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y);") == 1,
+              Count(r.hlsl, "oC3 : SV_Target3") == 1 && Count(r.hlsl, "oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x);") == 1,
           std::string(name) + ": one second output, one write, one third output, one fourth output and its write");
     // RT2: the spike's own shader has its diffuse fetch at r6.xyzw = tex.xwyz (lanes r6.xzw)
     const sp::GBufferAlbedo albedo = sp::AnalyseGBufferAlbedo(hlsl);

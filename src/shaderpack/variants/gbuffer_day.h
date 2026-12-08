@@ -30,14 +30,13 @@
 // only add lines, so the colour path is still the game's.
 //
 // RT3, THE SMOOTHNESS, THE CLASS AND THE FLAGS (gbuffer_material_plane.h): every shader of the table declares a fourth output `out float4 oC3 : SV_Target3` and writes after RT2
-// `oC3 = GbMaterialRt3(<the draw's material word>)` under GB_MODE_WRITE_MATERIAL, else the "no data" code. The word is the host's (the class table, the gloss, the per-texture row), so the
+// `oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x)` under GB_MODE_WRITE_MATERIAL, else the "no data" code. The material word is the host's (class table, gloss, per-texture row), so the
 // shaders with no albedo write it too; the cards (kMasked) write the "no data" code in RT3 as in the other planes.
 //
 // The derivative shaders compute the fragment's world position and its two derivatives at the TOP of main, right after the translator's declarations (`CubeMapData cubeMapData = ...;`),
 // so before the game's alpha test: a pixel that discards ends its invocation on Vulkan (OpKill), and the derivatives of its quad's other pixels would be undefined after it. (At the top they
 // also leave the game's own instructions in the order the compiler gave them: the compiled-code identity check keeps its in-order match.) They depend on the host filling
 // GBufferConstants::view_ray and camera_to_world. With zero inputs, GbRt1Encode writes "no data".
-//
 //
 // WHAT IS LEFT OUT (kGBufferDayLeftOut, 27 shaders; the reasons are in the table): the nine `...Env` shaders (they draw the environment map's views, never the main view's colour),
 // water (4: blended, and no vertex normal), windows, glass and decals (13: blended draws are masked by the host, Why::kMaskedBlended, so a variant would never draw), and a test shader.

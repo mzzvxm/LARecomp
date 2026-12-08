@@ -91,7 +91,7 @@ constexpr Level AutoLevelForRung(gpu_class::GpuClass cls, gpu_class::RtTier tier
 
 // A mesh the worker read WITHOUT the hit blob (the plan asked before the hit data's pool existed) must not be built once the pool is there: its structure would be geometry only, the sector would have
 // no hit data, and the read that does bring the blob (the plan asks again after the pool's epoch) is dropped because the sector is resident. It is given back to be read again, with the blob. Where the
-// pool is not ready a mesh without the blob is the right one (M1's), and a read that asked for the blob and found none keeps its mesh (the file's, not the order of events).
+// pool is not ready a mesh without the blob is the right one, and a read that asked for the blob and found none keeps its mesh (the file's, not the order of events).
 constexpr bool ReadBeforePool(bool pool_ready, bool read_with_hit) { return pool_ready && !read_with_hit; }
 
 struct Budget {
@@ -520,6 +520,9 @@ inline std::vector<uint8_t> PlanBuilds(const std::vector<BuildItem>& items, uint
 // ---------------------------------------------------------------------------
 // where a ray traced shadow may be applied
 // ---------------------------------------------------------------------------
+// Distance in metres at which the game switches from high-detail city geometry to LOD.
+constexpr float GameHiRadius(double lod_scale) { return static_cast<float>(300.0 * lod_scale); }
+
 // The RECEIVER of a shadow is the surface the depth image shows, which is the geometry the GAME drew there: its hi detail within `game_hi_radius` of the camera
 // (300 m times lod_city_scale, the owner's auto is 2x) and its lod beyond. A ray from a receiver that the pack holds at another level of detail starts under or
 // above the structure's surface (the lod of a building is a few metres off its hi detail) and the pixel is shadowed by its own surface: acne. So a shadow is

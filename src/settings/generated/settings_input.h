@@ -50,8 +50,8 @@ class InputSettings final : public rex::SettingOwner {
     "to tell whether a bug comes from it (off = the keyboard does nothing).", rex::kDebugOnly);
 
   REX_SETTING(std::string, keycaps_dir, "", "Folder of the 64x64 key cap PNGs the keyboard glyphs are painted from, named by "
-    "lower-case key (return.png, escape.png, a.png, capslock.png ...). Empty = the "
-    "set embedded in the executable (src/keycaps/). Built by tools/keycaps/pack_keycaps.py.", rex::kDebugOnly);
+    "lower-case key (return.png, escape.png, a.png, capslock.png ...). Empty = the set embedded in the executable "
+    "(src/keycaps/).", rex::kDebugOnly);
 
   REX_SETTING(f64, left_stick_deadzone, 0.0, "Dead zone of the left stick, in percent of its range: a stick that rests off centre (drift) "
     "reads as centred inside it. 0 = none.", rex::Range{0.0, 50.0});

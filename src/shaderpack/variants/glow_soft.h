@@ -7,7 +7,6 @@
 // single frame. The centre comparison is especially visible in the round seed because it changes the
 // radius of the sprite before bloom.
 //
-//
 // The variant replaces the one tap by a share. GlowVisibleShare() takes 24 depth taps on a disc of radius
 // 2.5 pixels of the game's 1280x720 screen round the projected centre (a Vogel spiral: a golden angle
 // turn per tap, the radius the square root of the index, so the taps cover the disc evenly), makes the
@@ -66,7 +65,7 @@
 namespace larecomp::shaderpack {
 
 // Bump when a change to the transform requires existing shader packs to be rebuilt.
-inline constexpr uint32_t kGlowSoftVariantVersion = 3;
+inline constexpr uint32_t kGlowSoftVariantVersion = 4;
 
 // The glow shaders' identities on the retail game (the runtime's own: FNV-1a 64 of the microcode; the
 // names are the translator's HLSL files, group__entry).

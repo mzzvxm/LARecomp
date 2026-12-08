@@ -35,17 +35,6 @@
 // The car ray tracing census counts lenses lit by a matched lamp, dark lenses and lenses shaded by the night factor alone.
 // The car-lights census (car_lights.h FormatCensus) lists the per-car light levels.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 // Pure: this header includes car_lights.h (and so light_points.h, light_frame.h), temporal_math.h and nothing of the renderer; car_rt_lights_rules_test.cpp builds on its own.
 // ===========================================================================
 

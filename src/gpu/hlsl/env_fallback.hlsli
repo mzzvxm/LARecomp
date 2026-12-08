@@ -2,8 +2,6 @@
 #define MCLA_GPU_ENV_FALLBACK_HLSLI
 
 // The existing four-level dual-paraboloid map. Twins in env_fallback_rules.h.
-//
-//
 static const float kEnvFallbackLastMip = 3.0f;
 static const float kEnvFallbackProxyRadius = 40.0f;
 static const float kEnvFallbackProxyFadeStart = 0.75f;
@@ -71,11 +69,11 @@ float3 EnvFallbackSample(uint mapWord, float3 probeToReceiverWorld, float3 refle
   const float3 ray = EnvFallbackDirection(probeToReceiverWorld, reflectedWorld, groundReceiver);
   [branch]
   if (abs(ray.z) < inset) {
-    const float3 left = g_textures[slot].SampleLevel(g_samplers[kSamplerLinearClamp], EnvFallbackUv(ray, true, inset), mip).rgb;
-    const float3 right = g_textures[slot].SampleLevel(g_samplers[kSamplerLinearClamp], EnvFallbackUv(ray, false, inset), mip).rgb;
+    const float3 left = g_textures[BindlessTexture2DIndex(slot)].SampleLevel(g_samplers[kSamplerLinearClamp], EnvFallbackUv(ray, true, inset), mip).rgb;
+    const float3 right = g_textures[BindlessTexture2DIndex(slot)].SampleLevel(g_samplers[kSamplerLinearClamp], EnvFallbackUv(ray, false, inset), mip).rgb;
     return lerp(left, right, EnvFallbackRightWeight(ray.z, inset));
   }
-  return g_textures[slot].SampleLevel(g_samplers[kSamplerLinearClamp], EnvFallbackUv(ray, ray.z < 0.0f, inset), mip).rgb;
+  return g_textures[BindlessTexture2DIndex(slot)].SampleLevel(g_samplers[kSamplerLinearClamp], EnvFallbackUv(ray, ray.z < 0.0f, inset), mip).rgb;
 }
 #endif  // ENV_FALLBACK_MATH_ONLY
 

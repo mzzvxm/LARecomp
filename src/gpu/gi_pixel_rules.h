@@ -33,13 +33,7 @@
 //
 // The detail pass reads geometry and material inputs before the colour capture.
 //
-//
-//
-// The pass runs before scene colour is captured, so it omits ResolveHit's screen term (source-test marker G5-c).
-//
-//
-//
-//
+// The pass runs before scene colour is captured, so it omits ResolveHit's screen term.
 //
 // ===========================================================================
 
@@ -308,9 +302,9 @@ inline gi::Vec3 Mix(gi::Vec3 e_field, gi::Vec3 e_pixel, float w) {
 
 // The trace's layout: the heap's texture set twice (set 0 Texture2D, set 1 Texture2DMS: the planes at the host's MSAA level), the samplers, the pass set, the ray tracing set, the push block.
 inline constexpr uint32_t kTextureSet = 0, kTextureMsSet = 1, kSamplerSet = 2, kPassSet = 3, kSceneSet = 4, kPushSpace = 5;
-// The pass set: t0 the rows, u1 the signal, u2 the depth guide, u3 the view normal guide, u4 the hit image, u5 the counters (D3D12 sizes a set by this count).
-inline constexpr uint32_t kBindRows = 0, kBindSignal = 1, kBindDepth = 2, kBindNormal = 3, kBindHit = 4, kBindStats = 5;
-inline constexpr uint32_t kSetViews = 6;
+// The pass set: t0 the rows, u1 the signal, u2 the depth guide, u3 the view normal guide, u4 the hit image, u5 the counters, u6 the sampled direction.
+inline constexpr uint32_t kBindRows = 0, kBindSignal = 1, kBindDepth = 2, kBindNormal = 3, kBindHit = 4, kBindStats = 5, kBindDirection = 6;
+inline constexpr uint32_t kSetViews = 7;
 inline constexpr uint32_t kGroup = 8;   // numthreads(8, 8, 1)
 constexpr uint32_t Groups(uint32_t extent) { return (extent + kGroup - 1) / kGroup; }
 
@@ -328,7 +322,7 @@ inline constexpr uint32_t kFlagMs = 2u;      // informational: the planes are mu
 
 struct Push {
   uint32_t slots[4];   // x the main depth plane, y RT1 (world normal), z RT2 (albedo, lit weight), w the occlusion's linear depth (traced size, the vehicle mark)
-  uint32_t info[4];    // x 0, y 0, z the host sample that is the guest's sample 0, w 0
+  uint32_t info[4];    // x write the sampled direction, y 0, z the host sample that is the guest's sample 0, w 0
 };
 static_assert(sizeof(Push) == 32, "the push block is 32 bytes");
 
@@ -414,6 +408,6 @@ static_assert(kReachM == 12.0f && kPixelRows == 3, "the cell's numbers");
 static_assert(!CellFor(gi::Rung::kNone, gi::Level::kUltra).runs && CellFor(gi::Rung::kWeak, gi::Level::kUltra).runs && !CellFor(gi::Rung::kStrong, gi::Level::kHigh).runs && !CellFor(gi::Rung::kStrong, gi::Level::kOff).runs &&
                   CellFor(gi::Rung::kStrong, gi::Level::kUltra).runs,
               "Ultra runs the per-pixel pass on both RT tiers");
-static_assert(kBufferAlloc >= kBufferBytes && kSetViews == 6, "the rows and the set");
+static_assert(kBufferAlloc >= kBufferBytes && kSetViews == kBindDirection + 1, "the rows and the set");
 
 }  // namespace mcla::gpu::gi_pixel

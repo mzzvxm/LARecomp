@@ -1,4 +1,4 @@
-// Check of the NaN guard (hlsl/nan_guard.hlsli) and of the places that use it (CITY-RT review, NAN-CLEANUP). A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every
+// Check of the NaN guard (hlsl/nan_guard.hlsli) and of the places that use it. A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every
 // check holds.
 //
 //   build: cmake --build <dir> --target larecomp_nan_guard_test (src/gpu/CMakeLists.txt), or by hand
@@ -187,7 +187,7 @@ void TestPlaces(const std::string& gpu) {
        {"float3 rgb = current.xyz + sum * rt_weight_scale;", "min(RtHitEnvAt(f, dir, lod) * units,"},
        "the RT trace guards its shared fallback, sky-miss colour and blended ray sum before the cap"},
       {"ssr_temporal_ps.hlsl",
-       {"const float3 value = NgFinite3(current.rgb);", "const float3 history = NgFinite3(g_textures[history_slot].SampleLevel(",
+       {"const float3 value = NgFinite3(current.rgb);", "const float3 history = NgFinite3(g_textures[BindlessTexture2DIndex(history_slot)].SampleLevel(",
         "return float4(NgFinite3(lerp(value, clipped, SsrF(SSR_W_HISTORY_WEIGHT) * vehicle_scale)), z);",
         "float3 lo = NgFinite3(current.rgb);", "const float3 colour = NgFinite3(tap.rgb);",
         "history_sum += w * NgFinite3(old.rgb);", "out_history.colour = float4(NgFinite3(result), z);"},
@@ -202,7 +202,7 @@ void TestPlaces(const std::string& gpu) {
        "the player's car reflection: the city hit's colour and the image the paint reads"},
       {"car_rt_refl_opp.hlsli", {"const float3 colour = NgHeld3(mixed, kMaxColour);"}, {"min(max(mixed, 0.0), kMaxColour)"}, "the opponents' variant"},
       {"car_rt_refl_glass.hlsli", {"min(NgHeld3(colour, kMaxColour) * (GlassFresnel(nv) * weight * strength), float3(cap, cap, cap))"}, {"min(max(colour, 0.0) * ("}, "the glass variant"},
-      {"car_glass_apply_ps.hlsl", {"#include \"nan_guard.hlsli\"", "sum += w * NgFinite4(g_textures[g_push.image.x].Load(int3(texel, 0)));"}, {"sum += w * g_textures[g_push.image.x].Load(int3(texel, 0));"},
+      {"car_glass_apply_ps.hlsl", {"#include \"nan_guard.hlsli\"", "sum += w * NgFinite4(g_textures[BindlessTexture2DIndex(g_push.image.x)].Load(int3(texel, 0)));"}, {"sum += w * g_textures[BindlessTexture2DIndex(g_push.image.x)].Load(int3(texel, 0));"},
        "the glass term added to the scene"},
       // the volumetric light: the volume is its own history
       {"volumetrics_inject_cs.hlsl",
@@ -233,7 +233,7 @@ void TestPlaces(const std::string& gpu) {
        "a local light's term added to the scene"},
       {"gi_apply_ps.hlsl", {"#include \"nan_guard.hlsli\"", "float3 add = NgFinite3(GiaBounceAdd("}, {"float3 add = GiaBounceAdd("}, "the bounce light added to the scene"},
       {"rr_guides_common.hlsli", {"#include \"nan_guard.hlsli\"", "return NgSaturate(NgMax(reactive, transparency));"}, {"return saturate(max(reactive, transparency));"}, "the responsivity guide"},
-      {"rr_guides_cs.hlsl", {"source = NgMax(source, g_textures[g_push.slots2.w].Load(int3(p, 0)).x);"}, {"source = max(source, g_textures[g_push.slots2.w]"}, "the hit distance guide's second writer"},
+      {"rr_guides_cs.hlsl", {"source = NgMax(source, g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(p, 0)).x);"}, {"source = max(source, g_textures[BindlessTexture2DIndex(g_push.slots2.w)]"}, "the hit distance guide's second writer"},
   };
   for (const Place& p : places) {
     std::string text;

@@ -1,4 +1,4 @@
-// Check of the scene's `split` track (scene.h, trailer toolkit M5b): the statements the parser takes and refuses, and what EvaluateSplit
+// Check of the scene's `split` track (scene.h, trailer toolkit): the statements the parser takes and refuses, and what EvaluateSplit
 // says at a given scene time. A program of its own: it needs no game, no ReXGlue and no log, and exits 0 when every check holds.
 //
 //   cmake --build <build dir> --target larecomp_split_track_test      (CMakeLists.txt)
