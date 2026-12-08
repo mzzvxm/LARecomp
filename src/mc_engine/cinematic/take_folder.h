@@ -41,6 +41,8 @@
 #include <utility>
 #include <vector>
 
+#include "scene_capture_resets.h"
+
 namespace mc::cinematic::capture {
 
 // ---------------------------------------------------------------------------------------------------------------- names
@@ -276,6 +278,7 @@ struct TakeReport {
     std::string scene_fnv64;   // hash of its bytes, hex
     double first_scene_t = 0.0;
     double scene_step_s = 0.0;
+    SceneCaptureResets scene_resets;
 
     std::string exe_path;
     std::string exe_commit;  //
