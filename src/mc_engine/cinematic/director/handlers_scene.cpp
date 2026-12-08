@@ -126,11 +126,10 @@ void RegisterScene() {
         [](const Request& req, const Responder& r) {
             const std::string path = req.args.StringOr("path", "");
             if (path.empty()) return r.Fail(ErrorCode::kBadArgs, "scene.load: 'path' is empty");
-            SceneRequestFile(path, req.args.BoolOr("hold", false));
+            SceneRequestFile(path, req.args.BoolOr("hold", false), req.args.BoolOr("capture_warmup", false));
             Json res = Json::Object();
             res.Set("path", path);
             res.Set("state", "pending");
-            res.Set("capture_reset", true);
             if (!req.wait_settled) return r.Done(std::move(res));
             const uint64_t since = internal::TickCount();
             auto result = std::make_shared<Json>(std::move(res));
@@ -147,7 +146,9 @@ void RegisterScene() {
         },
         MakeSchema("scene", "arm a scene file (a path, or a name looked up next to the game and in scenes); with wait:settled, answers when it runs",
                    {Arg("path", ArgType::kString, true, "the scene file"),
-                    Arg("hold", ArgType::kBool, false, "hold the scene at zero while the world updates")}, "{path, state, capture_reset}"));
+                    Arg("hold", ArgType::kBool, false, "hold the scene at zero while the world updates"),
+                    Arg("capture_warmup", ArgType::kBool, false, "prepare the authored capture with its fixed warm-up and scene resets")},
+                   "{path, state}"));
 
     RegisterCommand(
         "scene.get",

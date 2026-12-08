@@ -113,6 +113,12 @@ void SceneRefreshRules() {
   Check(!refresh.Pending(settled), "a resolved draw of the settled scene permits holding again");
   Check(resets == 1 && refresh.Resets(settled) == (kEnvironment | kCarReflection | kSsr) &&
         refresh.Resets(load) == 0, "the resolved epoch attests its history resets exactly once");
+  const auto timed_out = refresh.Request();
+  refresh.Abandon(timed_out);
+  refresh.Complete(timed_out, histories);
+  Check(resets == 1 && !refresh.Pending(timed_out) && !refresh.Resets(timed_out),
+        "an abandoned epoch neither keeps forcing draws nor attests a reset");
+  Check(refresh.Pending(refresh.Request()), "abandoning a draw does not cancel the next scene");
 }
 
 void MovingAndSettling() {
