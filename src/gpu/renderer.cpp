@@ -1806,10 +1806,46 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
 
 
 bool Renderer::ApplySwapChainSettings() {
+  if (MaybeForceSwapChainLoss()) return true;
   return ApplySwapChainBoundary([this] { return swap_chain_.lost(); },
                                 [this] { return RecoverSwapChain(); },
                                 [this] { return ApplyHdrSetting(); },
                                 [this] { return ApplyFrameGenerationSetting(); });
+}
+
+bool Renderer::MaybeForceSwapChainLoss() {
+  const int after = larecomp::settings::mcla_gpu_force_swap_chain_loss.Get();
+  if (after <= 0 || forced_swap_chain_loss_ || guest_presents_ < static_cast<uint64_t>(after) ||
+      swap_chain_.empty() || FrameGenerationWindowHidden() || fg_.PresentationBlocked()) {
+    return false;
+  }
+  forced_swap_chain_loss_ = true;
+  FlushDeferredPresent(/*wait=*/true);
+  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
+  if (!pause) {
+    REXLOG_WARN("[gpu] forced swap chain loss skipped: frame generation pacer did not park and drain");
+    return false;
+  }
+  frames_.WaitIdle();
+  if (device_.CheckLost("before forced swap chain loss")) return false;
+  {
+    latency::SwapChainChange latency_change;
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+    if (ActiveBackend() == Backend::kVulkan &&
+        !backend::vulkan::DrainRetainedWindowQueues(
+            device_.queue(), swap_chain_.native(), ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence))) {
+      REXLOG_WARN("[gpu] forced swap chain loss skipped: Vulkan window queues did not drain");
+      return false;
+    }
+#endif
+    swap_chain_.ReleaseNativeChain();
+    latency_change.Replaced(swap_chain_);
+  }
+  if (fg_.active()) fg_.ReportNextGeneratedPresent();
+  swap_chain_retry_ = std::chrono::steady_clock::now();
+  REXLOG_INFO("[gpu] forced swap chain loss after {} guest presents, frame generation {}",
+              guest_presents_, fg_.active() ? "on" : "off");
+  return true;
 }
 
 bool Renderer::RecoverSwapChain() {
@@ -1817,18 +1853,16 @@ bool Renderer::RecoverSwapChain() {
   const auto now = std::chrono::steady_clock::now();
   if (now - swap_chain_retry_ < std::chrono::seconds(1)) return false;
   swap_chain_retry_ = now;
-  // On restore, frame generation can still be paused until a real frame is
-  // presented. The pacer must be parked, but recovery has to make that frame possible.
-  const FrameGeneration::PauseScope pause(fg_);
+  // The window pause clears when frame generation switches off. A lost chain
+  // defers that switch, so recover it after parking the pacer even if the pause is set.
+  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
   if (!pause) return false;
   frames_.WaitIdle();
   SwapChain::Recreated result;
   {
     latency::SwapChainChange latency_change;
     result = swap_chain_.Recreate(present_.hdr_output(), WantsSwapChainVsync());
-    if (result != SwapChain::Recreated::kLost) {
-      latency_change.Replaced(swap_chain_);
-    }
+    latency_change.Replaced(swap_chain_);
   }
   if (result == SwapChain::Recreated::kLost) {
     if (!swap_chain_lost_logged_) {

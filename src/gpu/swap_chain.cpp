@@ -328,10 +328,7 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
   const bool was_hdr = hdr_;
   queue_ = queue;
   vsync_ = vsync;
-  // The framebuffers name the back buffers, so they go before the chain.
-  framebuffers_.clear();
-  render_semaphores_.clear();
-  swap_chain_.reset();
+  ReleaseNativeChain();
   if (between) {
     between();  // the old chain is gone, the new one not made yet
   }
@@ -344,11 +341,15 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
   return hdr_ == hdr10 ? Recreated::kChanged : Recreated::kKept;
 }
 
-void SwapChain::Shutdown() {
+void SwapChain::ReleaseNativeChain() {
   // Framebuffers name the back buffers, so they go before the chain.
   framebuffers_.clear();
   render_semaphores_.clear();
   swap_chain_.reset();
+}
+
+void SwapChain::Shutdown() {
+  ReleaseNativeChain();
 #if defined(_WIN32)
   display_probe_.reset();
 #endif
