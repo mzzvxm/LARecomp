@@ -218,12 +218,12 @@ void MirrorGlass::OnPresent() {
   if (r.found) {
     LogPair(r);
   }
-  // A camera the overlay cannot replay (the toolkit camera's projection) gets no side-only rear view: its raster pass would draw into the main
-  // picture with nothing to compose it (the sky patch of the 11-24 front shots). No car frame: the old hold.
+  // A projection the overlay cannot replay gets no side-only rear view. A
+  // missing car frame retains the existing hold.
   const car_frame::Frame* frame = car_frame_ ? &car_frame_->Current() : nullptr;
   const auto view = mc::final_camera::CurrentPlayerCarView();
-  mg::NeedState published = frame ? mirror_overlay::UpdateSideNeed(hold_, r.need, frame->valid, frame->view, frame->view_projection,
-                                                                 view == mc::final_camera::PlayerCarView::kCabin) : hold_.Update(r.need);
+  mg::NeedState published = frame ? mirror_overlay::UpdateSideNeed(hold_, r.need, frame->valid, frame->view, frame->view_projection)
+                                  : hold_.Update(r.need);
   if (view == mc::final_camera::PlayerCarView::kExterior) {
     published.mask &= ~cabin_mirror::kReader;
   }
