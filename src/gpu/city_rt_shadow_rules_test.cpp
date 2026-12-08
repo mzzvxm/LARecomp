@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "city_rt_shadow_rules.h"
+#include "hlsl/cabin_shadow_rules.hlsli"
 #include "rt_scene_bounds.h"
 #include "hlsl/rt_ray_bounds.hlsli"
 
@@ -172,7 +173,8 @@ void TestExactAlpha() {
   CHECK(UnpackAlphaReference(plain) == float(PackAlphaReference(kDefaultAlphaReference)) * (1.0f / 255.0f) && (plain & kFlagAlphaStats) == 0 && (plain & kFlagCarImage) == 0);
   CHECK(PackAlphaReference(0.5f) == 128 && PackAlphaReference(-1.0f) == 0 && PackAlphaReference(7.0f) == 255);
   // the flag bits do not overlap each other
-  const uint32_t fields[] = {0xFu << kFlagRaysShift, 3u << kFlagAlphaShift, kFlagCarImage, kFlagSelective, kFlagBounds, 0xFFu << kFlagAlphaRefShift, kFlagAlphaStats, kFlagView, kFlagCheck};
+  const uint32_t fields[] = {0xFu << kFlagRaysShift, 3u << kFlagAlphaShift, kFlagCarImage, kFlagVehicleReceivers, kFlagSelective, kFlagBounds,
+                             mcla::gpu::cabin_shadow::kCabinCityRtFlag, 0xFFu << kFlagAlphaRefShift, kFlagAlphaStats, kFlagView, kFlagCheck, kFlagDistanceView};
   for (size_t i = 0; i < 7; ++i)
     for (size_t j = i + 1; j < 7; ++j) CHECK((fields[i] & fields[j]) == 0);
   // the picture: which way a pixel's rays went
@@ -527,6 +529,7 @@ void TestShaderNumbers(const std::string& dir) {
   same("kFlagCarImage", kFlagCarImage);
   same("kFlagVehicleReceivers", kFlagVehicleReceivers);
   same("kFlagSelective", kFlagSelective);
+  same("kFlagDistanceView", kFlagDistanceView);
   same("kFlagBounds", kFlagBounds);
   same("kFlagView", kFlagView);
   same("kFlagCheck", kFlagCheck);

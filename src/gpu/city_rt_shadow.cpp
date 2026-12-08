@@ -295,11 +295,12 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
 
   const bool check = larecomp::settings::mcla_gpu_city_rt_check.Get();
   const bool check_view = check && larecomp::settings::mcla_gpu_city_rt_view.Get();
-  const uint32_t rays = rules::RaysFor(level_ == city_rt::Level::kUltra, larecomp::settings::mcla_gpu_city_rt_rays.Get());
   const rules::AlphaMode alpha = rules::ParseAlphaMode(AlphaSetting().Get());
   const float alpha_reference = rules::ClampAlphaReference(larecomp::settings::mcla_gpu_city_rt_alpha_ref.Get());
   // The exact alpha's picture and counters (the check has its own): the contact shadows' view 7 shows which way the pixel's rays went through the cut-outs.
   const bool alpha_view = !check && alpha == rules::AlphaMode::kExact && larecomp::settings::mcla_gpu_city_rt_alpha_view.Get();
+  const bool distance_view = !check && !alpha_view && larecomp::settings::mcla_gpu_city_rt_distance_view.Get();
+  const uint32_t rays = distance_view ? 1u : rules::RaysFor(level_ == city_rt::Level::kUltra, larecomp::settings::mcla_gpu_city_rt_rays.Get());
   const float sun_scale = rules::ClampSunScale(larecomp::settings::mcla_gpu_city_rt_sun.Get());
   // The selected shadow level fixes the maximum ray length. The bounds
   // clip to actual casters when possible, regardless of the streaming budget.
@@ -308,12 +309,15 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   const float ray_length = rules::RayLength(sun_sin, shadow_budget.far_radius);
   const bool have_car = in.car_slot != kNoSlot;
 
-  const bool selective = larecomp::settings::mcla_gpu_city_rt_shadow_selective.Get();
+  const bool selective = !check && !alpha_view && !distance_view && larecomp::settings::mcla_gpu_city_rt_shadow_selective.Get();
   Push push = {};
   push.slots[0] = in.depth->slot;
   push.slots[1] = in.depth->width;
   push.slots[2] = in.depth->height;
   push.slots[3] = rules::PackFlags(rays, alpha, have_car, alpha_reference, alpha_view) | (check ? rules::kFlagCheck : 0u) | (check_view ? rules::kFlagView : 0u);
+  if (distance_view) {
+    push.slots[3] |= rules::kFlagDistanceView;
+  }
   if (in.cabin_sun) {
     push.slots[3] |= cabin_shadow::kCabinCityRtFlag;
   }
@@ -322,7 +326,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     push.slots[3] |= rules::kFlagVehicleReceivers;
   }
   //
-  if (selective && !check && !alpha_view) {
+  if (selective) {
     push.slots[3] |= rules::kFlagSelective;
     if (view.bounds.Usable()) {
       std::copy(view.bounds.lo.begin(), view.bounds.lo.end(), push.bounds_min);
@@ -390,8 +394,8 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     result.image = &image_;
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
-  const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u);
-  if (!check && !alpha_view && RtDenoise::V2Enabled()) {
+  const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u) | (distance_view ? 1u << 30 : 0u);
+  if (!check && !alpha_view && !distance_view && RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
       result.slot = filtered->slot;
@@ -411,7 +415,10 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
                 range, ray_length, city.instances, city.hi_resident, city.lod_resident, have_car ? "is combined" : "is not there",
                 check ? "; THE CHECK IS ON: primary rays against the depth, the sun's rays are not traced"
                       : (alpha_view ? "; THE ALPHA VIEW IS ON: the contact shadows' view 7 shows the cut-outs' path (white none, 0.7 exact, 0.35 stochastic) and the log has the counters" : ""),
-                selective && !check && !alpha_view ? "on" : "off");
+                selective ? "on" : "off");
+    if (distance_view) {
+      REXLOG_INFO("{} nearest accepted sun hit view, sun elevation sine {:.6f}", kPrefix, sun_sin);
+    }
   }
   return result;
 }
