@@ -47,7 +47,6 @@ static_assert(kXeSSQuality[size_t(UpscaleMode::kNativeAa)] == XESS_QUALITY_SETTI
 using LimitsTable = std::array<std::optional<XeSSInputLimits>, std::size(kXeSSQuality)>;
 constexpr uint32_t kInitFlags = XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
 static_assert(kInitFlags == ((1u << 1) | (1u << 8)));
-std::mutex g_sdk_mutex;
 std::mutex g_limits_mutex;
 std::map<std::pair<uint32_t, uint32_t>, LimitsTable> g_limits;
 
@@ -64,7 +63,7 @@ bool HasLimitsTable(UpscaleExtent size) {
 
 template <typename Call>
 xess_result_t SdkCall(Device& device, Call call) {
-  std::lock_guard lock(g_sdk_mutex);
+  std::lock_guard lock(xess::SrMutex());
   if (device.CheckLost("XeSS-SR")) return XESS_RESULT_ERROR_DEVICE;
   return call();
 }
@@ -331,7 +330,7 @@ class XeSSSrBackend final : public TemporalBackend {
       return;
     }
     {
-      std::lock_guard lock(g_sdk_mutex);
+      std::lock_guard lock(xess::SrMutex());
       if (device.IsLost()) return;
       api_ = xess::GetSrApi();
     }

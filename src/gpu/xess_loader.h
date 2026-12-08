@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -19,6 +20,7 @@ using Statuses = std::array<Status, 3>;
 Statuses Inspect(const std::filesystem::path& directory);
 std::string Describe(const Statuses& statuses);
 const Statuses& StartupStatus();
+std::mutex& SrMutex();
 
 namespace detail {
 
