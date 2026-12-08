@@ -175,6 +175,7 @@ std::shared_ptr<const mcla::gpu::denoiser_replay::ReplaySpec> g_denoiser_replay;
 #endif
 std::atomic<uint64_t> g_take_first{0};      // the take's first update
 std::atomic<uint64_t> g_take_ticks{0};      // the take's step in the game's ticks
+std::atomic<double> g_scene_preview_step{0.0};
 std::atomic<double> g_scene_fps{0.0};       // the scene's request (the capture applier)
 std::atomic<uint64_t> g_stamp{0};           // the hand-over's stamp for the swap that follows (0: none)
 core::HandOverBook g_handover;              // game thread only
@@ -1924,12 +1925,16 @@ void CaptureSceneRequest(double fps) {
 // ---------------------------------------------------------------------------------------------------------------------
 uint64_t FixedStepTicks() {
     if (g_take_active.load(std::memory_order_acquire)) return g_take_ticks.load(std::memory_order_acquire);
-    return core::StepTicksForFps(larecomp::settings::mcla_fixed_step_fps.Get());
+    return core::ScenePreviewStepTicks(g_scene_preview_step.load(std::memory_order_relaxed),
+                                     larecomp::settings::mcla_fixed_step_fps.Get());
 }
 
 bool FixedStepActive() {
-    return g_take_active.load(std::memory_order_acquire) || larecomp::settings::mcla_fixed_step_fps.Get() > 0.0;
+    return g_take_active.load(std::memory_order_acquire) || larecomp::settings::mcla_fixed_step_fps.Get() > 0.0 ||
+           g_scene_preview_step.load(std::memory_order_relaxed) > 0.0;
 }
+
+void SetScenePreviewStep(double seconds) { g_scene_preview_step.store(seconds, std::memory_order_relaxed); }
 
 uint64_t UpdateCount() {
     return g_updates.load(std::memory_order_relaxed);
@@ -2311,6 +2316,7 @@ void CaptureVisualFail(const char*) {}
 MemoryGrant CaptureMemoryPlan(uint32_t, uint32_t, uint32_t, uint32_t, bool, uint64_t, uint64_t) { return MemoryGrant{}; }
 bool CaptureSyncReadback(uint64_t) { return false; }
 uint64_t FixedStepTicks() { return 0; }
+void SetScenePreviewStep(double) {}
 bool FixedStepActive() { return false; }
 uint64_t UpdateCount() { return 0; }
 double SceneClockNowMs(uint64_t) {
