@@ -427,8 +427,7 @@ void XeSSSceneSizes() {
                 .verdict == UpscaleSizeVerdict::kRefused, "refuse reversed SDK bounds");
 }
 
-void SceneSizeCallSites() {
-  const auto gpu = std::filesystem::path(__FILE__).parent_path();
+void SceneSizeCallSites(const std::filesystem::path& gpu) {
   const auto check = [&](const char* file, std::string_view method, std::string_view call,
                          std::string_view use) {
     std::ifstream stream(gpu / file);
@@ -465,7 +464,7 @@ void XeSSStubStartup() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   TheTables();
   TheXeSSTable();
   TheUpscalerWords();
@@ -476,7 +475,8 @@ int main() {
   TheSceneSizeOfEachMode();
   SceneSizeParity();
   XeSSSceneSizes();
-  SceneSizeCallSites();
+  SceneSizeCallSites(argc > 1 ? std::filesystem::path(argv[1])
+                              : std::filesystem::path(__FILE__).parent_path());
   XeSSStubStartup();
   if (g_failed != 0) {
     std::printf("upscale_modes_test: %d of %d checks FAILED\n", g_failed, g_checks);
