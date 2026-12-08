@@ -58,6 +58,12 @@ Texture2D<float4> g_textures[] : register(t0, space0);
 #endif
 RWTexture2D<float4> g_output : register(u0, space1);
 RWByteAddressBuffer g_stats : register(u1, space1);
+#if CITY_RT_SIGMA
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> g_distance : register(u2, space1);
+#endif
 
 struct CityRtShadowPush
 {
@@ -312,6 +318,9 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     }
     if (dot(n, to_sun) <= kSunFacingLow)
     {
+#if CITY_RT_SIGMA
+        g_distance[pixel] = 0.0;
+#endif
         return float4(1.0, distance_view ? 0.0 : 1.0, 0.0, 1.0);
     }
     const float footprint_unit = 2.0 * g_push.lens.y / float(size.y);
@@ -319,6 +328,10 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     const float3 origin = p + n * lift;
     // The width of the pixel the rays start from, in metres: what the exact alpha's level starts at.
     const float cone = footprint_unit * t;
+#if CITY_RT_SIGMA
+    g_distance[pixel] = float4(NearestSunHit(origin, n, lift, pixel, ray_mask, cone), n);
+    return float4(1.0, 1.0, 1.0, 1.0);
+#else
     if (distance_view)
     {
         return float4(1.0, DistanceViewValue(NearestSunHit(origin, n, lift, pixel, ray_mask, cone)), 1.0, 1.0);
@@ -353,6 +366,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
         return float4(1.0, path == 0u ? kViewNoCandidate : ((path & kPathFallback) != 0u ? kViewFallback : kViewExact), 1.0, 1.0);
     }
     return float4(1.0, 1.0 - blocked / float(rays), 1.0, 1.0);
+#endif
 }
 
 // The check's pixel: the primary ray against the city's instances alone. x the error class (0 not looked at, 1 hit, 2 within 1 percent, 3 within 5 percent, 4 no hit),
@@ -427,6 +441,7 @@ void main(uint3 id : SV_DispatchThreadID)
     const bool distance_view = (flags & kFlagDistanceView) != 0u;
     float4 result = float4(1.0, distance_view ? 0.0 : car_g, 0.0, 1.0);
 
+#if !CITY_RT_SIGMA
     if ((flags & kFlagCheck) != 0u)
     {
         const bool looked = !sky && !vehicle;
@@ -458,6 +473,7 @@ void main(uint3 id : SV_DispatchThreadID)
         g_output[id.xy] = result;
         return;
     }
+#endif
 
     if (!sky && (!vehicle || (flags & kFlagVehicleReceivers) != 0u) && t < g_push.lens.w)
     {
@@ -466,5 +482,8 @@ void main(uint3 id : SV_DispatchThreadID)
         const float4 traced = TraceSun(id.xy, size, t, p, car_g, ray_mask);
         result = float4(1.0, distance_view ? traced.y : min(traced.y, car_g), traced.z, 1.0);
     }
+#if CITY_RT_SIGMA
+    else g_distance[id.xy] = 0.0;
+#endif
     g_output[id.xy] = result;
 }
