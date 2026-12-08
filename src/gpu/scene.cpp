@@ -3880,6 +3880,11 @@ void Scene::OnEnvMarker(uint32_t bucket, uint32_t renderer, const env_hold::Eye&
     }
   }
   if (bucket == env_hold::kDrawn) {
+    if (eye.refresh != scene_env_refresh_) {
+      scene_env_refresh_ = eye.refresh;
+      if (car_refl_) car_refl_->ResetPresetHistory();
+      if (ssr_) ssr_->ResetPresetHistory();
+    }
     if (ssr_) ssr_->InvalidateEnvCapture();
     return;
   }
@@ -3897,6 +3902,7 @@ void Scene::OnEnvMarker(uint32_t bucket, uint32_t renderer, const env_hold::Eye&
     }
   } else if (refreshed) {
     env_hold::g_ready_renderer.store(renderer, std::memory_order_release);
+    env_hold::g_scene_refresh.Complete(eye.refresh);
   }
 }
 

@@ -514,15 +514,18 @@ void TickCaptureHandlers() {
             const bool live = SampleGameState(&game) && game.world_ready;
             const auto readiness = live ? ReadTakeReadiness() : TakeReadiness{};
             const auto& streaming = readiness.streaming;
+            const bool at_start = tr.state == SceneState::kRunning && tr.held && !tr.frozen && !tr.holding_for_ready &&
+                                  tr.t == (seeking ? j.from : 0.0);
+            const bool needs_seek = !seeking && j.from > 0.0;
             TakeStartSignals signals{
                 .streaming_ready = streaming.Ready(),
                 .loading_badge = readiness.badge.drawn,
-                .scene_at_start = tr.state == SceneState::kRunning && tr.held && !tr.frozen && !tr.holding_for_ready &&
-                                  tr.t == (seeking ? j.from : 0.0),
+                .scene_at_start = at_start,
                 .world_ready = live,
                 .paused = game.paused,
-                .cars_ready = SceneCarsReadyForTake(),
-                .needs_seek = !seeking && j.from > 0.0,
+                .cars_ready = SceneCarsReadyForTake() && (!at_start || needs_seek ||
+                    PrepareDirectorSceneCapture(streaming.Ready() == true)),
+                .needs_seek = needs_seek,
                 .present = CapturePresentCount(),
                 .generation = CapturePresetGeneration(),
                 .game_step = game.dt,
