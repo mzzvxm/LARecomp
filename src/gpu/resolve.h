@@ -5,7 +5,7 @@
 // On the console a resolve
 // (D3DDevice_Resolve, sub_82420BA8) copies an EDRAM rectangle into a texture
 // in memory; every later fetch of that texture reads it. Here the copy never
-// reaches guest memory (write-back is M5): it goes into a PRODUCT -- a host
+// reaches guest memory in this path: it goes into a PRODUCT -- a host
 // texture keyed exactly as the fetches of the destination will be keyed
 // (TextureKey; 10280 of 10280 fetches in the bench census read a resolve
 // destination with its own fetch constant), with every mip of the destination,
@@ -37,7 +37,7 @@
 // back to memory, which is what the guest wrote there (logged four times,
 // counted). Seen while driving: the vinyl work area (1024x1024 and 512x512 at
 // one address), which the CPU locks and distills in place -- it reads memory
-// that does not hold the image until M5's write-back.
+// that does not hold the image until it is written back.
 //
 // Not done (logged once, counted; none in the measured frames): 3D or array
 // destinations, a slice other than 0, destination formats outside the
@@ -254,7 +254,7 @@ class ResolveCache {
   uint64_t HudMapWritten(const HudMapCopy& copy);
   bool ReplayHudMap(const HudMapCopy& copy, uint64_t written, plume::RenderCommandList* list);
 
-  // A lock record (24.33 M5.2c): the CPU locked a range that
+  // A lock record: the CPU locked a range that
   // holds a resolve destination. The resolve memory copies the range's pages
   // with bytes guest memory lacks into guest memory before the guest thread
   // (which waits for this record) reads them. `submit_recorded` sends the GPU
@@ -409,7 +409,7 @@ class ResolveCache {
   bool fill_first_logged_ = false;
   bool fill_no_register_logged_ = false;
   std::unordered_set<uint64_t> fill_offset_logged_;
-  // mcla_gpu_census_scale (M6e.0): copies of an image of the screen moved from
+  // mcla_gpu_census_scale: copies of an image of the screen moved from
   // their source, logged once per destination, level and offset (the first 64).
   bool census_scale_ = false;
   std::unordered_set<uint64_t> census_moved_logged_;
@@ -454,7 +454,7 @@ class ResolveCache {
     uint64_t deactivated_by_cpu = 0;
     uint64_t partial = 0;             // copies that do not cover their whole level
     uint64_t half_pixel_filled = 0;   // copies of a scaled source with the gap filled (24.43)
-    uint64_t census_moved = 0;        // copies of a screen image moved from their source (M6e.0)
+    uint64_t census_moved = 0;        // copies of a screen image moved from their source
     uint64_t depth_fractional_kept = 0;  // depth copies at a fractional scale whose encode would
                                          // read a pixel the pass did not write: encoded at once
     uint64_t misaligned = 0;          // destination offset not in whole 32x32 tiles

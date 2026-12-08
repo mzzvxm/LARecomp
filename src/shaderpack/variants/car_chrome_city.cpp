@@ -21,7 +21,7 @@ constexpr std::string_view kEnvCall = "r1.xyz = CarChromeEnv(r1.xyz, carChrome);
 constexpr std::string_view kCityCall = "r1.xyz = CarChromeCityEnv(r1.xyz, carChrome);";
 
 // The helper, before main (after the chrome's own, whose types and functions it uses: CarChrState, CarChromeEnv, kCarChrDark, the heap and TFETCH_INDEX).
-constexpr std::string_view kHelper = R"HLSL(// LARecomp variant car_chrome_city (src/shaderpack/variants/car_chrome_city.cpp, CITY-RT M2 R3a): the chrome's reflection of the city and of the cars beside the player, read from the ray traced image
+constexpr std::string_view kHelper = R"HLSL(// LARecomp variant car_chrome_city (src/shaderpack/variants/car_chrome_city.cpp): the chrome's reflection of the city and of the cars beside the player, read from the ray traced image
 // (src/gpu/car_rt_refl.h) as the car paint's variant reads it (colour mean of the cone's hits, weight the share of the cone, the sign of the alpha "mostly on another car or the city"). The
 // numbers are the rules header's (src/gpu/car_chrome_rt_rules.h ReadForChromeCity, ChromeCityEnv, kCityMaxColour): keep the two in step.
 static const float kCarChrCityMaxColour = 64.0;   // the paint's cap on a reflected colour, in the paint's units

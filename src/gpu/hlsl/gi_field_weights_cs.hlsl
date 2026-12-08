@@ -2,7 +2,7 @@
 //
 // The weight map (R8_UNORM, one texel a probe: gi_frame.h) has ONE writer, this pass: once a frame, after the probe update has written the probes' state words and before any
 // reader looks the field up, every probe's weight is made from its state word and its place (gi_field_rules.h ProbeWeight):
-//   0   inside geometry (the state's inside bit), never traced (no update since the reset), or farther from the camera than the safe range (M1's SafeRange: the structures are not
+//   0   inside geometry (the state's inside bit), never traced (no update since the reset), or farther from the camera than the safe range (City SafeRange: the structures are not
 //       all built beyond it; a safe range of 0 is no field)
 //   a ramp over the first updates up to 1 (the first trace has no history and 64 rays)
 // One thread a probe, the cascades' probes in one run in the order of the state buffer (cascade 0's first). The frame's rows give the cascades (origin, dims, rows of the maps), the

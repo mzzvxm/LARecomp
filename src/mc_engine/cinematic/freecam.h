@@ -40,12 +40,12 @@
 //   t        seconds since the recording started: the sum of the engine timer's frame deltas BEFORE its time scale (what a scene's clock
 //            adds), 0 at the first sample, so a scene whose camera track is this file's keys moves the camera the same way from its t = 0
 //   scene_t  the scene's clock when a scene was running, else -1: a flight made against a scene's world (an hour ramp, a time scale)
-//            can be keyed to the scene's own time (scene_cam.py --time scene)
+//            can be keyed to the scene's own time by using this column for the camera key times
 //   frame    the game's frame counter
 //   x y z    world metres, Y up; yaw pitch roll degrees in the scene file's meaning (cam yaw 0 looks along +Z, 90 along +X; pitch + looks
 //            up; roll + lifts the right side); yaw is continuous (not wrapped); fov: vertical degrees. The game's world is right-handed
 //            (x east, y up, z south), so a growing yaw turns the camera to the LEFT (south to east) and the camera's right is forward x up
-//            (camera.h); the free camera, the scene's camera and scene_cam.py all use that one basis, so a recorded pose replays exactly
+//            (camera.h). The free camera, recorder and scene camera all use that basis so a recorded pose replays exactly.
 //   flags    bit 0: a cut: this sample starts a new shot (the flight jumped to it: home; or the pilot marked one: Back + Y)
 //
 // The offline camera converter smooths the recording, reduces it to keys within an error bound, and writes a scene's cam track.

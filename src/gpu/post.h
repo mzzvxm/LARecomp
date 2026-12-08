@@ -2,8 +2,8 @@
 // ===========================================================================
 // MCLA GPU renderer -- anti-aliasing of the composed scene, before the UI
 // ===========================================================================
-// (M6c.2 FXAA, M6c.3 SMAA). Runs at the
-// composite record (Scene::OnComposite): the end of the game's post chain
+// FXAA and SMAA run at the composite record (Scene::OnComposite).
+// The end of the game's post chain
 // (sub_8260EFD0) left the scene's image in its EDRAM target -- the UI target,
 // colour k_8_8_8_8@720 pitch 1280 1x in every scene measured -- nothing has
 // copied it yet, and what the frame draws next is the UI (or, in the pause,

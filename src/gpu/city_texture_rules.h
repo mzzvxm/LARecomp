@@ -162,7 +162,7 @@ struct TextureBudget {
   bool on() const { return bytes != 0; }
 };
 
-// M2 section 8's texture caps (128 / 256 / full) and the bytes that follow from counting a texture in 4 and 64 KiB units. The cut-out scope (the sun shadows' alpha) needs the shape of a
+// The texture-size caps (128 / 256 / full) and the bytes that follow from counting a texture in 4 and 64 KiB units. The cut-out scope (the sun shadows' alpha) needs the shape of a
 // cut-out, not its detail: 128 / 256 / 512 px, a few dozen textures a sector at most. CHECK: the byte numbers are estimates until the first memory line (the retail set at full detail is 233 MB
 // of data in 8,342 pictures; its allocation under the rule above is read from the census).
 constexpr TextureBudget BudgetFor(gpu_class::GpuClass, Level level, TextureScope scope) {
