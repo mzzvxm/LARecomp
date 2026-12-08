@@ -45,7 +45,7 @@ const char* NativeName(Native native) {
 
 namespace {
 
-constexpr uint32_t kLoadStateStreamed = 3;  // Racer_GetLoadState: 0 until the add, then 3 (E4)
+constexpr uint32_t kLoadStateStreamed = 3;  // Racer_GetLoadState: 0 until the add, then 3
 
 std::string Fmt(const char* format, int a) {
     char buf[160];
@@ -567,7 +567,7 @@ bool PathDrive::PollTeleport(double clock, const CarPose* pose, Teleport* out, u
     const bool last = stopping_ || s.finished;
     if (!pose && unread > 0 && last_placement_ && !stopping_) {
         // The matrix cannot be read: there is nothing to compare the route's place with, and the last pose is not where the car is (the car is put on the route
-        // all the same: the picture shows it). The progress line says so, so that a run is not read as "the car lags" (M4c's first run).
+        // all the same: the picture shows it). The progress line says so, so that a run is not read as "the car lags".
         ++stats_.unread;
         stats_.unread_max = std::max(stats_.unread_max, unread);
         if (tau >= next_log_tau_) {
@@ -1145,7 +1145,7 @@ Director::Next Director::Poll(int64_t now_ms, uint32_t player_racer, bool allow_
     for (auto& c : cars_) {
         if (!c->spawner.delete_requested()) continue;
         if (c->spawner.Ready() && c->path.NeedsBrainDelete()) {
-            // the brain goes before the opponent does (E4's order); the delete waits for it
+            // the brain goes before the opponent does; the delete waits for it
             Call bc = c->path.PollBrainDelete(now_ms, c->spawner.racer());
             if (bc.native != Native::kNone) {
                 out.car = c->id;

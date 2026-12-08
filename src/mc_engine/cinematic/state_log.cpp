@@ -172,7 +172,7 @@ PPCFunc* GuestFn(uint32_t addr) {
     return rt->FindFunction(addr).value_or(nullptr);
 }
 
-// The local player's racer (the same two getters scene_runtime.cpp and M4's cars.cpp call), or 0.
+// The local player's racer (the same two getters scene_runtime.cpp and cars.cpp call), or 0.
 uint32_t PlayerRacer() {
     const uint32_t mgr = U32Or0(kPlayerMgrPtr);
     PPCFunc* valid_fn = GuestFn(kPlayerValidFn);
@@ -201,7 +201,7 @@ std::string Stamp() {
 }
 
 double FixedStepFps() {
-    // The fixed step is capture mode's (M2a: mcla_fixed_step_fps); this file does not depend on it being in the build.
+    // The fixed step is capture mode's (mcla_fixed_step_fps); this file does not depend on it being in the build.
     if (!larecomp::cvar::GetFlagInfo("mcla_fixed_step_fps")) return 0.0;
     return std::atof(larecomp::cvar::GetFlagByName("mcla_fixed_step_fps").c_str());
 }

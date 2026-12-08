@@ -1,6 +1,6 @@
 // How steady the occlusion and the bounce light are, first version against the rules of ao_stable.h and ssgi_stable.h, on the C++ twin
 // of the passes (ao_stable_twin.h): a road, a wall lit by the sun and a car, seen by a camera that stands still, at 3840x2160 (render
-// scale 3, the owner's picture) and 1280x720. A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when
+// scale 3, the reference image) and 1280x720. A program of its own: it needs no renderer, no ReXGlue and no GPU, and exits 0 when
 // every check holds. About half a minute.
 //
 //   cmake --build <build dir> --target larecomp_ao_stable_noise_test        (src/gpu/CMakeLists.txt)

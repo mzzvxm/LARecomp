@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp city pack -- reading the game's city resources
 // ===========================================================================
-// The layouts below were read from the player's own files (CITY-RT-SURVEY section 1.2, checked here on hw_ss_07 and on lod.xmd against city.xct's boxes);
+// The layouts below were read from the player's own files (checked on hw_ss_07 and on lod.xmd against city.xct's boxes);
 // all fields are big endian and the pointers are the resource's own (rsc_image.h).
 //
 //   city.xct (the city manager's resource, type 1086)

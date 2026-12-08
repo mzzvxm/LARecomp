@@ -316,8 +316,8 @@ bool CarRtGlassRefl::Trace(const Frame& f) {
   const CarRtView& view = *f.view;
   const car_rt_opp_refl::TexelRect rect = glass::RectFor(view.player_box, f.tan_x, f.tan_y, double(f.render_width), double(f.render_height), double(std::max<uint32_t>(f.divisor, 1)),
                                                          int32_t(f.image_width), int32_t(f.image_height));
-  // The frame's facts, every one of them (the decision's `box` was left out of this list until CITY-M2-PICS: Decide() then said kNoBox for every frame and the pass never ran; the 11-21 run's
-  // pictures had no window reflection at all, glass_rules_test HostFacts).
+  // Populate every input to Decide(). A missing car box returns kNoBox and
+  // disables window reflections. The HostFacts check covers this case.
   glass::HostInputs inputs;
   inputs.wanted = f.wanted;
   inputs.city_set = f.city->set != nullptr;
