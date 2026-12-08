@@ -1027,10 +1027,10 @@ void TestWords(const std::string& dir) {
 // ---------------------------------------------------------------------------
 
 void TestSources(const std::string& dir) {
-  std::string engine, spatial, plain_spatial, plain_temporal, host_h, host_cpp, ssr_cpp, ssr_h, cmake, shaders_h, precache, settings, manifest, meta, common, order_h;
+  std::string engine, spatial, plain_spatial, plain_temporal, host_h, host_cpp, ssr_cpp, ssr_h, cmake, shaders_h, shader_blobs, precache, settings, manifest, meta, common, order_h;
   const bool read = Slurp(dir + "/hlsl/rt_denoise_engine.hlsli", &engine) && Slurp(dir + "/hlsl/ssr_denoise_spatial_cs.hlsl", &spatial) && Slurp(dir + "/hlsl/rt_denoise_plain_spatial_cs.hlsl", &plain_spatial) &&
                     Slurp(dir + "/hlsl/rt_denoise_plain_temporal_cs.hlsl", &plain_temporal) && Slurp(dir + "/rt_denoise.h", &host_h) && Slurp(dir + "/rt_denoise.cpp", &host_cpp) &&
-                    Slurp(dir + "/ssr.cpp", &ssr_cpp) && Slurp(dir + "/ssr.h", &ssr_h) && Slurp(dir + "/CMakeLists.txt", &cmake) && Slurp(dir + "/host_shaders.h", &shaders_h) &&
+                    Slurp(dir + "/ssr.cpp", &ssr_cpp) && Slurp(dir + "/ssr.h", &ssr_h) && Slurp(dir + "/CMakeLists.txt", &cmake) && Slurp(dir + "/host_shaders.h", &shaders_h) && Slurp(dir + "/host_shaders.cpp", &shader_blobs) &&
                     Slurp(dir + "/host_precache.h", &precache) && Slurp(dir + "/../settings/generated/settings_gpu.h", &settings) && Slurp(dir + "/../settings/generated/manifest.json", &manifest) &&
                     Slurp(dir + "/../settings/generated/settings_meta.inc", &meta) && Slurp(dir + "/hlsl/rt_denoise_common.hlsli", &common) && Slurp(dir + "/frame_order.h", &order_h);
   if (!read) {
@@ -1070,8 +1070,8 @@ void TestSources(const std::string& dir) {
   Check(Has(cmake, "larecomp_gpu_host_shader(ssr_denoise_spatial_cs cs_6_0 DEFINES SSR_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(rt_denoise_plain_spatial_cs cs_6_0)") &&
             Has(cmake, "larecomp_gpu_host_shader(rt_denoise_plain_temporal_cs cs_6_0)") && Has(cmake, "    rt_denoise.cpp\n") && Has(cmake, "add_executable(larecomp_rt_denoise_test EXCLUDE_FROM_ALL rt_denoise_test.cpp)"),
         "the build lists the three shaders, the host's source and this test");
-  Check(Count(shaders_h, "ssr_denoise_spatial_cs.hlsl.dxil.h") == 1 && Count(shaders_h, "ssr_denoise_spatial_cs.hlsl.spirv.h") == 1 && Count(shaders_h, "rt_denoise_plain_temporal_cs.hlsl.dxil.h") == 1 &&
-            Count(shaders_h, "rt_denoise_plain_spatial_cs.hlsl.spirv.h") == 1 && Has(shaders_h, "SsrDenoiseSpatialShader()") && Has(shaders_h, "RtDenoisePlainShader(bool temporal)"),
+  Check(Count(shader_blobs, "ssr_denoise_spatial_cs.hlsl.dxil.h") == 1 && Count(shader_blobs, "ssr_denoise_spatial_cs.hlsl.spirv.h") == 1 && Count(shader_blobs, "rt_denoise_plain_temporal_cs.hlsl.dxil.h") == 1 &&
+            Count(shader_blobs, "rt_denoise_plain_spatial_cs.hlsl.spirv.h") == 1 && Has(shaders_h, "SsrDenoiseSpatialShader()") && Has(shaders_h, "RtDenoisePlainShader(bool temporal)"),
         "host_shaders.h has the blobs and the two accessors");
   Check(Has(precache, "kRtDenoise = 32") && Has(host_cpp, "HostPrecache::Key(HostPrecache::kRtDenoise, (instance_ << 4) | stage)"), "the host's pipelines have their own precache owner, the consumer's number and the stage");
   // the host class
