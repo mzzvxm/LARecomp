@@ -131,7 +131,7 @@ std::string CsvPathFor(const std::string& path);
 // Which file a log is written to, from the first of these that is set:
 //   cvar_value  mcla_state_log: a .csv file, or a folder (state.csv in it)
 //   scene_dir   the scene's `statelog on dir <folder>`
-//   take_dir    the folder of the take being written (SetTakeFolder: M2b's take folder)
+//   take_dir    the folder of the take being written (SetTakeFolder)
 //   else        statelogs/<scene name>-<stamp>.csv next to the game (stamp = "20261113-142530")
 std::string ResolveLogPath(const std::string& cvar_value, const std::string& scene_dir, const std::string& take_dir,
                            const std::string& scene_name, const std::string& stamp);

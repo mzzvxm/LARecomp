@@ -307,7 +307,7 @@ inline HostShaderBlob PresentPixelShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(present_ps);
 }
 
-// FSR1 on the present (M6c.1): an EASU pass, the RCAS pass, and
+// FSR1 on the present: an EASU pass, the RCAS pass, and
 // the present's bilinear stretch of an image the gamma table already went into.
 inline HostShaderBlob FsrEasuPixelShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(fsr_easu_ps);
@@ -321,7 +321,7 @@ inline HostShaderBlob PresentStretchPixelShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(present_stretch_ps);
 }
 
-// The scene's anti-aliasing before the UI (M6c.2/M6c.3): the copy
+// The scene's anti-aliasing before the UI: the copy
 // with the luma in alpha, FXAA, and SMAA's passes (1 edges, 2 weights, 3 blend).
 inline HostShaderBlob PostLumaPixelShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(post_luma_ps);

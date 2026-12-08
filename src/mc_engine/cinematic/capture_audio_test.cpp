@@ -420,7 +420,7 @@ void TestFile() {
     std::filesystem::remove(path, ec);
 }
 
-// The game ends during a take (EXIT-SMALL M2): the file is closed from another thread while the game thread is still appending to it. The sizes in
+// The game ends during a take: the file is closed from another thread while the game thread is still appending to it. The sizes in
 // the header are those of the samples that really are in the file (a Close that raced an append would leave them short), and an append after the
 // close returns false and writes nothing (no write to a closed FILE*).
 void TestCloseDuringAppends() {

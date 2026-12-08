@@ -1495,7 +1495,7 @@ bool GuestCapture::FenceCatchUp(const uint8_t* base, uint32_t device) {
 }
 
 // ---------------------------------------------------------------------------
-// locks (M5.1)
+// locks
 // ---------------------------------------------------------------------------
 
 bool GuestCapture::Lock(uint32_t resource, uint32_t level, uint32_t address, uint32_t size) {
@@ -1531,14 +1531,14 @@ bool GuestCapture::Lock(uint32_t resource, uint32_t level, uint32_t address, uin
     sequence = writer.Commit(Publication::kWaited);
   }
   // The render thread writes the GPU's image of the range into memory before
-  // the CPU reads it (M5.1).
+  // the CPU reads it.
   const gt::Scope timing(gt::Section::kReadbackWait);
   stream_.WaitExecuted(sequence);
   return true;
 }
 
 // ---------------------------------------------------------------------------
-// the scene's composition (M6c.0)
+// the scene's composition
 // ---------------------------------------------------------------------------
 
 void GuestCapture::Composite(uint32_t bucket, uint32_t tag) {

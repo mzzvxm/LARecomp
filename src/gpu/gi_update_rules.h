@@ -385,7 +385,7 @@ struct Budget {
   float cap_ms = 0.0f;               // the governor's cap on the update's GPU time (the trace and the blend of a frame)
 };
 
-// The cap of the update's GPU time (COST PASS): the trace and blend share of the layout's estimated cost on a strong card (M3 section 6: trace 0.4 to 0.7, blend 0.1 to 0.2 of 0.9 to 1.5 at HIGH).
+// The cap of the update's GPU time (COST PASS): the trace and blend share of the layout's estimated cost on a strong card (trace 0.4 to 0.7, blend 0.1 to 0.2 of 0.9 to 1.5 at HIGH).
 constexpr float CapMs(gi::Layout layout) {
   switch (layout) {
     case gi::Layout::kLean: return 0.45f;

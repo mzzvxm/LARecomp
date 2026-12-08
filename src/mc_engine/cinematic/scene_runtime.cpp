@@ -51,7 +51,7 @@
 //               (hot reload) settings, and not the ones CvarRefusal (scene.h) names: a scene cannot start a program or write a file.
 //   label, mark logged. Labels are data for the compositor: nothing is drawn in the game.
 //   capture     nothing here: capture_mode.cpp registers the applier that asks for a take (a fixed step, the frame gate and the readback)
-//               from the `capture fps` key to `capture off` or the scene's end, with the take's name, sink and state log (M2b). The
+//               from the `capture fps` key to `capture off` or the scene's end, with the take's name, sink and state log. The
 //               take copies the scene file (SceneFilePath) and reads the game's state for its state log (SampleGameState).
 //   split       the renderer's before/after split position (split_runtime.cpp: a TrackApplier that writes mcla_gpu_split).
 //   camera, cut, hud, car

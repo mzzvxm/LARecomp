@@ -1,6 +1,6 @@
 #pragma once
 //
-// The free camera and the flight recorder in the game (trailer toolkit, work package M1d): the glue between the pure flight (freecam.h) and
+// The free camera and the flight recorder in the game: the glue between the pure flight (freecam.h) and
 // the game. Two places touch the game, both one flag test when the camera is not armed:
 //
 //   Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868, the last point before the renderer) calls FreecamApply first of all: when the cvar

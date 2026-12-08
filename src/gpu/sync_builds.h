@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- synchronous builds while capturing (trailer toolkit M2d)
+// MCLA GPU renderer -- synchronous builds while capturing
 // ===========================================================================
 // The renderer makes the pipelines of the guest's draws in the background (pipelines.h). A draw whose
 // pipeline a builder thread is still making is left out for a few frames (Scene::MaySkipForPipeline:
@@ -19,7 +19,7 @@
 // The flag is process-wide and has two sources, either of which turns it on:
 //   - the debug-only cvar mcla_gpu_sync_builds (live), for tests and for a run that wants it from its
 //     first frame (a launch argument);
-//   - SetCaptureActive(true): the one call capture mode (mc_engine/cinematic, M2a) makes when a take
+//   - SetCaptureActive(true): the one call capture mode (mc_engine/cinematic) makes when a take
 //     starts, and SetCaptureActive(false) when it ends.
 //
 // What waits (the paths that left a draw out or put it off for something being built):

@@ -178,7 +178,7 @@ class BufferCache {
   // this nothing ever marked a region dirty, so a guest range uploaded once was
   // never uploaded again -- and MCLA recycles vertex buffer memory constantly
   // while streaming, so a later mesh placed at the same address rendered with
-  // the PREVIOUS mesh's bytes. Measured in "native bugs.rdc": draw 22001's
+  // the PREVIOUS mesh's bytes. Measured in a frame capture: draw 22001's
   // fetch constant says 65912 bytes at 28 bytes per vertex (2354 vertices,
   // exact), while the bytes at that address have a 40-byte period, and the
   // stale vertices collapse into the black stretched polygons that take over

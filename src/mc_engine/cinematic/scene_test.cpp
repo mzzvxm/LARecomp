@@ -133,7 +133,7 @@ void TestParse() {
     Check(hud && hud->t == 8 && hud->words.size() == 1 && hud->words[0] == "off", "hud off at 8");
     const Event* car = First(r.scene, Track::kCar);
     Check(car && car->t == 0 && car->words.size() >= 2 && car->words[0] == "p1" && car->words[1] == "spawn", "car p1 spawn");
-    {   // the car statements of M4b and the other packages' verbs are all fine to the parser
+    {   // the parser accepts these car statements and the other scene verbs
         const ParseResult cars = ParseScene(
             "scene c\n"
             "at 1 car a spawn vp_x at 1,2,3 heading 90\n"
@@ -261,7 +261,7 @@ void TestStatementsErrors() {
     CheckError("at 1 car p1 profile 3", "only the player's car");
     CheckError("at 1 car player profile", "car player profile <N>");
     CheckError("at 1 car player delete", "'player' is the player's own car");
-    // the path verbs (M4c)
+    // the path verbs
     CheckError("at 1 car p1 path", "path needs a route file");
     CheckError("at 1 car p1 path ../x.route", "not a route file name");
     CheckError("at 1 car p1 path a.route speed fast", "speed needs metres a second");
@@ -685,7 +685,7 @@ void TestReload() {
     Check(w.Poll(Stamp(310, 481), 9000) == ReloadWatcher::Action::kLoad, "after Reset the same file is a first sight again");
 }
 
-// The time scale as the engine timer is given it, and the check that the engine took it (the M1a check's first run found a time
+// The time scale as the engine timer is given it, and the check that the engine took it (an earlier test found a time
 // scale that did nothing: the engine step ratio stayed 1).
 void TestTimeScale() {
     CheckNum(TimeScaleForEngine(0.2), 0.2, "a scene's 0.2 goes to the engine as it is");
@@ -841,7 +841,7 @@ void TestCvarRefusal() {
         "mcla_capture_ffmpeg", "mcla_capture_ffmpeg_args", "mcla_capture_sink", "mcla_capture_out", "mcla_capture_fps",
         "mcla_capture_ring", "mcla_capture_lag", "mcla_capture_delay_ms", "mcla_capture_future_setting",
         "mcla_capture_dir", "mcla_capture_name", "mcla_capture_statelog", "mcla_capture_audio", "mcla_capture_memory_mb",
-        // the state log's file (M3a) and the flight recorder's (M1d)
+        // the state log's file and the flight recorder's
         "mcla_state_log", "mcla_freecam_record", "mcla_freecam_out", "MCLA_STATE_LOG",
         // the scene's own settings, and the Director's (its command channel and the folder its commands write to)
         "mcla_scene", "mcla_scene_restart", "mcla_scene_t", "mcla_director", "mcla_director_info", "mcla_director_root", "MCLA_DIRECTOR",
@@ -900,7 +900,7 @@ void TestCvarRefusal() {
     Check(ok.Ok(), "settings that are allowed still parse");
 }
 
-// the take folder's verbs (M2b): name, sink, statelog on the `capture fps` key
+// the take folder's verbs: name, sink, statelog on the `capture fps` key
 void TestCaptureOptions() {
     const ParseResult r = ParseScene(
         "scene opts\n"

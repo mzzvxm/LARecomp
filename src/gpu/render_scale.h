@@ -1,7 +1,7 @@
 #pragma once
 
 // MCLA GPU renderer -- the internal resolution scale the renderer works at
-// (M6e.3), which is also the scale of the output: the images of the screen are
+//, which is also the scale of the output: the images of the screen are
 // made at it and the upscalers' output is one of them. It is
 //   - while a temporal upscaler (FSR 3.1, FSR 4, DLSS) is the active choice: the
 //     screen's, whatever mcla_gpu_resolution_scale and an FSR1 preset say; the

@@ -45,7 +45,7 @@
 #define GIU_PROBE_WORD_FLAGS_SHIFT 2u
 #define GIU_PROBE_WORD_INDEX_SHIFT 6u
 
-#define GIU_INSIDE_BACK_SHARE 0.30f     // M3 section 3.1: more than this share of the rays that hit back faces
+#define GIU_INSIDE_BACK_SHARE 0.30f     // more than this share of the rays that hit back faces
 #define GIU_INSIDE_NEAREST_SPACINGS 0.1f // ... or a hit nearer than this many spacings
 #define GIU_INSIDE_RETEST_MASK 7u       // an inside probe is traced again at one visit in 8 (hash)
 #define GIU_JUMP_RELATIVE 0.25f         // the probe's mean changed by more than this (and by more than GIU_JUMP_SIGMAS standard errors of the new mean): the jump hysteresis
@@ -316,7 +316,7 @@ GiuTexel GiuIntegrateTexel(float3 texelDir, uint count, float maxDistance)
 }
 #endif
 
-// ---- the classification (M3 section 3.1) ------------------------------------------------------------------------------------------------------------
+// ---- the classification ------------------------------------------------------------------------------------------------------------
 
 // A probe is INSIDE geometry (switched off: no light, weight 0) when more than GIU_INSIDE_BACK_SHARE of its rays hit back faces, or its nearest hit is closer than a tenth of a spacing.
 bool GiuProbeInside(uint backCount, uint rayCount, float nearest, float spacing)

@@ -1,12 +1,12 @@
 #pragma once
 //
-// The registry of the cars a scene knows (trailer toolkit, work package M4d): the player's own car and every car a scene spawned,
+// The registry of the cars a scene knows: the player's own car and every car a scene spawned,
 // by the id the scene gave them, with the pose each had at the last update. Pure: the game side (cars.cpp) reads each car's
-// matrix and puts it in; the camera (M1b's look-at, attach and orbit) reads it out through cars.h.
+// matrix and puts it in; the camera (look-at, attach and orbit) reads it out through cars.h.
 //
 // THE POSE. Not racer+0x470: that field is the race cars' own copy of their position and holds the 0xCDCDCDCD fill for a car
-// that is not in a race (E4, round 3). The pose is the car entity's world matrix, the one the draw reads: racer+48 -> entity,
-// entity+28 -> matrix, 16 floats from matrix+16, row by row: right, up, BACK, position (E4's matrix route; Racer_GetPosition
+// that is not in a race. The pose is the car entity's world matrix, the one the draw reads: racer+48 -> entity,
+// entity+28 -> matrix, 16 floats from matrix+16, row by row: right, up, BACK, position (Racer_GetPosition
 // and Racer_GetMatrixC read the same words). The car's forward is the negative of the third row.
 //
 
@@ -43,8 +43,8 @@ struct CarSuspension {
 // `m` = right, up, back, position as 4 floats each. The w words (m[3], m[7], m[11], m[15]) are IGNORED, whatever they hold: the game
 // does not keep them. Racer_Teleport's wrapper (sub_822AF0F8) copies only x, y, z of the position it is given to its own frame and
 // sub_822AB838 then loads the whole 16 bytes from there, so the position row's w word is whatever was on the stack, which may well
-// be a NaN. A matrix refused for that made a good car's pose unreadable (M4c's first run: "the matrix does not read" for a car
-// that had been put, while Racer_GetPosition answered). False when one of the 12 x, y, z words is not finite or the rows are no
+// be a NaN. Rejecting a matrix for that would discard valid poses.
+// False when one of the 12 x, y, z words is not finite or the rows are no
 // rotation (a forward shorter than 0.5): such a matrix is not a car's.
 bool PoseFromMatrix(const float m[16], CarPose* out);
 
