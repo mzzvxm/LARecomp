@@ -559,14 +559,24 @@ void TestLifetime() {
   l.held = false;
   Check(!l.ShouldDrop(1000000, false), "once dropped there is nothing to drop again");
   Check(kIdleDropMs >= 2000 && kIdleDropMs <= 5000, "about 3 seconds: long enough for a mirror that flickers on and off, short enough to give the memory back");
-  // the stamp: a whole picture, a rectangle up, not older than the cadence holds it
-  Check(StampDue(true, {0, false}, true, true) && StampDue(true, {kMaxHeldMs, false}, true, true), "a fresh or a held picture is stamped");
-  Check(!StampDue(true, {kMaxHeldMs + 1, false}, true, true), "a picture older than the cadence can hold is not stamped");
-  Check(StampDue(true, {5000, true}, true, true), "a take stamps the requested picture after a long readback");
-  Check(!StampDue(false, {5000, true}, true, true) && !StampDue(true, {5000, true}, false, true) &&
-            !StampDue(true, {5000, true}, true, false),
-        "a take still needs a whole picture, a rectangle and a stamp request");
-  Check(!StampDue(false, {0, false}, true, true) && !StampDue(true, {0, false}, false, true) && !StampDue(true, {0, false}, true, false), "no picture, no rectangle, or a view the side mirrors alone asked for: no stamp");
+
+  constexpr auto picture = HudStamp::kPicture;
+  constexpr auto clear = HudStamp::kClear;
+  constexpr auto none = HudStamp::kNone;
+  const PictureAge fresh{0, 0, false};
+  const PictureAge recent{kMaxHeldMs, kHitchHeldFrames + 1, false};
+  const PictureAge hitch{kMaxHeldMs + 1, kHitchHeldFrames, false};
+  const PictureAge expired{kMaxHeldMs + 1, kHitchHeldFrames + 1, false};
+  const PictureAge take{5000, kHitchHeldFrames + 1, true};
+  Check(HudStampFor(true, fresh, true, true) == picture && HudStampFor(true, recent, true, true) == picture,
+        "a fresh or recently held picture is stamped");
+  Check(HudStampFor(true, hitch, true, true) == picture, "a renderer hitch keeps the queued rear picture");
+  Check(HudStampFor(true, expired, true, true) == clear, "after both limits the HUD clears instead of showing the main view");
+  Check(HudStampFor(true, take, true, true) == picture, "a take stamps the requested picture after a long readback");
+  Check(HudStampFor(false, hitch, true, true) == clear && HudStampFor(false, take, true, true) == clear,
+        "the HUD clears when the phase has no whole picture");
+  Check(HudStampFor(true, fresh, false, true) == none && HudStampFor(true, expired, true, false) == none,
+        "no rectangle or a view the side mirrors alone asked for leaves the main colour alone");
 }
 
 void TestMaps() {

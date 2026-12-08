@@ -7,7 +7,7 @@
 // (mirror_view_rules.h UvForMirrorPixel, exact for what is the assumed distance beyond the glass: mcla_gpu_mirror_view_t0, 20 m; the error for nearer things is the design's section 2.3 table).
 //
 //   WHEN     Scene::OnResolve, at the first copy of the main colour after the phase's end marker, right AFTER the HUD stamp (frame_order.h kMirrorGlass), from MirrorView::OverlayArmed: a whole picture, drawn this
-//            frame or held, in the play view. In play a held picture can be up to mirror_view::kMaxHeldMs old. A take follows the requested held updates. The decision is mirror_overlay_rules.h Decide: the setting
+//            frame or held, in the play view. PictureAge in mirror_view_rules.h allows queued held updates through a hitch. A take follows the requested held updates. Decide checks the setting
 //            (mirror_setting.h Current().overlay: the SIDE MIRRORS row's view, or the debug switch mcla_gpu_mirror_overlay), the picture, the glass and the projection.
 //   WHAT     for each needed glass, one draw of the glass patch's own triangles (the host geometry its game draw read: CarFrame's Draw, as the car shadow map redraws the car), vertex stage
 //            hlsl/mirror_overlay_vs.hlsl, pixel stage hlsl/mirror_overlay_ps.hlsl (the arithmetic is hlsl/mirror_overlay.hlsli), into the main colour with the main depth bound: the glass draw's own depth test
