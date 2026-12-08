@@ -37,6 +37,8 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -749,11 +751,15 @@ void TestRememberedInstallPath(const fs::path& dir) {
 }
 
 void TestInstallerUsesMarkerWriter() {
+  // The installer needs an ISO, so pin its publication call inside the extraction callback.
   const auto source = Read(fs::path(__FILE__).parent_path() / "../isoinstaller/larecomp_iso_installer.cpp");
   const auto install = source.find("InstallWizardDialog::InstallCallback MakeIsoInstall(");
-  CHECK(install != std::string::npos);
-  CHECK(source.find("iso_install::WriteRememberedInstallPath(user_data_root, game_root, why)", install) !=
-        std::string::npos);
+  const auto end = source.find("\n}", install);
+  CHECK(install != std::string::npos && end != std::string::npos);
+  if (end != std::string::npos) {
+    const auto body = std::string_view(source).substr(install, end - install);
+    CHECK(body.find("if (!iso_install::WriteRememberedInstallPath(") != std::string::npos);
+  }
 }
 
 void TestRememberedInstallReadErrors(const fs::path& dir) {
@@ -767,14 +773,44 @@ void TestRememberedInstallReadErrors(const fs::path& dir) {
   CHECK(ReadRememberedInstallPath(folder, &why).empty());
   CHECK(why == "could not read the remembered install marker");
   CHECK(fs::remove(marker));
-  Write(marker, {});
-  CHECK(ReadRememberedInstallPath(folder, &why).empty());
-  CHECK(why == "the remembered install marker has no usable path");
-  Write(marker, std::string("before\0after", 12));
-  CHECK(ReadRememberedInstallPath(folder, &why).empty());
-  CHECK(why == "the remembered install marker has no usable path");
-  const auto game = dir / "Recovered Game";
+  const auto expect_refused = [&](const char* label, const std::string& bytes, std::string_view reason) {
+    std::printf("  remembered marker: %s\n", label);
+    Write(marker, bytes);
+    fs::path path;
+    bool threw = false;
+    try {
+      path = ReadRememberedInstallPath(folder, &why);
+    } catch (const std::system_error& error) {
+      std::printf("  reader threw std::system_error: %s\n", error.what());
+      threw = true;
+    }
+    CHECK(!threw);
+    CHECK(path.empty() && why == reason);
+  };
+  constexpr std::string_view no_path = "the remembered install marker has no usable path";
+  constexpr std::string_view invalid_path = "the remembered install marker has an invalid path";
+  constexpr std::string_view long_path = "the remembered install path is too long";
+  expect_refused("empty file", {}, no_path);
+  expect_refused("embedded NUL", std::string("before\0after", 12), no_path);
+  expect_refused("invalid UTF-8 continuation", "C:\\Games\\Jo\xE3o", invalid_path);
+  expect_refused("stray UTF-8 continuation", "\x80", invalid_path);
+  expect_refused("overlong UTF-8", "\xC0\xAF", invalid_path);
+  expect_refused("surrogate code point", "\xED\xA0\x80", invalid_path);
+  expect_refused("out-of-range code point", "\xF4\x90\x80\x80", invalid_path);
+  expect_refused("path beyond the platform limit", std::string(40000, 'x'), long_path);
+  expect_refused("line beyond the read buffer", std::string(130000, 'x') + "\nGame", long_path);
+  Write(marker, "\xED\xA0\x80");
+  try {
+    CHECK(ReadRememberedInstallPath(folder).empty());
+  } catch (const std::system_error&) {
+    CHECK(false);  // Reporting is optional, but path conversion must still be contained.
+  }
+  const auto game = dir / u8"Recovered \u8ECA \U00010348";
   CHECK(WriteRememberedInstallPath(folder, game, why));
+  CHECK(ReadRememberedInstallPath(folder, &why) == game);
+  CHECK(why.empty());
+  const auto bytes = game.u8string();
+  Write(marker, std::string(bytes.begin(), bytes.end()) + "\r\nignored second line");
   CHECK(ReadRememberedInstallPath(folder, &why) == game);
   CHECK(why.empty());
 }

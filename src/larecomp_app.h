@@ -136,6 +136,7 @@ class LarecompApp final : public rex::app::TitleApp, private rex::ui::IUIEventLi
   std::filesystem::path machine_output_;
   larecomp::machine::GamePublisher machine_facts_;
   SetupStep step_ = SetupStep::kProfile;
+  bool remembered_install_rejected_ = false;
   bool step_started_ = false;
   std::atomic<bool> step_done_{false};
   std::atomic<bool> close_work_started_{false};

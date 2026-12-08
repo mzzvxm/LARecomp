@@ -21,7 +21,7 @@ std::filesystem::path RememberedGameInstall(const std::filesystem::path& user_da
 // root (title.game_root, kLockedInGame: writable until LaunchTitle). Nothing pumps the UI here: the app's setup loop (LarecompApp::RunSetupFrame)
 // keeps it drawn until `complete` has run.
 void ShowRexglueIsoInstallWizard(rex::ui::IUISystem& ui, const Paths& paths,
-                                 std::function<void(Paths)> complete);
+                                 bool remembered_install_rejected, std::function<void(Paths)> complete);
 
 // Unattended install from the LARECOMP_INSTALL_ISO environment variable, for
 // scripted setups. `attempted` says whether the variable was set at all; the

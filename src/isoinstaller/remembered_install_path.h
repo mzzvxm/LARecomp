@@ -1,11 +1,13 @@
 #pragma once
 
+#include <climits>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <system_error>
 
 #include "os/file_replace.h"
+#include "os/utf8.h"
 
 namespace larecomp::iso_install {
 
@@ -16,28 +18,47 @@ inline std::filesystem::path ReadRememberedInstallPath(const std::filesystem::pa
   if (why) why->clear();
   if (user_data_root.empty()) return {};
   const auto marker = user_data_root / kInstallPathFile;
-  std::ifstream input(marker);
+  const auto reject = [why](const char* reason) -> std::filesystem::path {
+    if (why) *why = reason;
+    return {};
+  };
+  std::ifstream input(marker, std::ios::binary);
   if (!input) {
     if (why) {
       std::error_code ec;
       const auto status = std::filesystem::symlink_status(marker, ec);
       if (ec != std::errc::no_such_file_or_directory && (ec || std::filesystem::exists(status))) {
-        *why = "could not read the remembered install marker";
+        return reject("could not read the remembered install marker");
       }
     }
     return {};
   }
-  std::string utf8_path;
-  if (!std::getline(input, utf8_path) || utf8_path.empty() || utf8_path.find('\0') != std::string::npos) {
-    if (why) *why = input.bad() ? "could not read the remembered install marker"
-                                 : "the remembered install marker has no usable path";
-    return {};
+#ifdef _WIN32
+  constexpr size_t max_native_path = 32766;  // UTF-16 units, excluding the terminator.
+  constexpr size_t max_utf8_path = max_native_path * 3;
+#else
+  constexpr size_t max_native_path = PATH_MAX - 1;
+  constexpr size_t max_utf8_path = max_native_path;
+#endif
+  // Leave room for a CR from CRLF and getline's terminator. Never use a truncated line.
+  std::string utf8_path(max_utf8_path + 2, '\0');
+  input.getline(utf8_path.data(), static_cast<std::streamsize>(utf8_path.size()));
+  if (input.bad()) return reject("could not read the remembered install marker");
+  if (input.fail() && !input.eof()) return reject("the remembered install path is too long");
+  const size_t delimiter = input.eof() ? 0 : 1;
+  utf8_path.resize(static_cast<size_t>(input.gcount()) - delimiter);
+  if (delimiter && !utf8_path.empty() && utf8_path.back() == '\r') utf8_path.pop_back();
+  if (utf8_path.empty() || utf8_path.find('\0') != std::string::npos) {
+    return reject("the remembered install marker has no usable path");
   }
+  if (!os::IsValidUtf8(utf8_path)) return reject("the remembered install marker has an invalid path");
+
   try {
-    return std::filesystem::path(std::u8string(utf8_path.begin(), utf8_path.end()));
-  } catch (const std::filesystem::filesystem_error&) {
-    if (why) *why = "the remembered install marker has an invalid path";
-    return {};
+    std::filesystem::path path(std::u8string(utf8_path.begin(), utf8_path.end()));
+    if (path.native().size() > max_native_path) return reject("the remembered install path is too long");
+    return path;
+  } catch (const std::system_error&) {
+    return reject("the remembered install marker has an invalid path");
   }
 }
 
