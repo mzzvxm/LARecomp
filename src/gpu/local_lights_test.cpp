@@ -34,6 +34,8 @@
 // ---------------------------------------------------------------------------
 #include "hlsl_cpp_shim.h"  // the shared shim (PBR level 1: hlsl/pbr_brdf.hlsli, which local_light.hlsli includes, needs normalize, reflect, lerp, exp2, float2 ...)
 namespace hlsl_shim {
+inline float3 sqrt(float3 v) { return float3(std::sqrt(v.x), std::sqrt(v.y), std::sqrt(v.z)); }
+inline float3 saturate(float3 v) { return float3(saturate(v.x), saturate(v.y), saturate(v.z)); }
 #include "hlsl/gbuffer_common.hlsli"
 #include "hlsl/local_light.hlsli"
 }  // namespace hlsl_shim
