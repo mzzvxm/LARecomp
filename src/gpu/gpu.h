@@ -531,7 +531,7 @@ bool RtGiResourcePressure();
 // scene's first targets are made for the choice read once at the start: the upscaler and mode
 // chosen, and whether this PC can run that upscaler (known when the upscaler probe has ended).
 // `ratio` is the mode's output over render, per axis (1 when no upscaler runs); the renderer turns
-// it into the scene's scale (render_scale.h ChooseSceneScale). The host's MSAA level is decided from
+// the startup decision into the scene's scale (upscale_sizes.h). The host's MSAA level is decided from
 // it too (EdramTargets::DecideScene: 1 when `runs`). A change of upscaler or mode afterwards is made
 // live by the temporal system at a frame boundary (temporal.h, "Changing the path"), and the MSAA
 // level follows it (msaa_level.h).

@@ -6,7 +6,7 @@
 //   - while a temporal upscaler (FSR 3.1, FSR 4, DLSS) is the active choice: the
 //     screen's, whatever mcla_gpu_resolution_scale and an FSR1 preset say; the
 //     upscaler's output is the window's, and the scene is drawn at the vendor's
-//     ratio of it (ChooseSceneScale below);
+//     ratio of it (upscale_sizes.h);
 //   - otherwise the one an FSR1 quality preset derives from the screen
 //     (mcla_gpu_fsr_preset, with mcla_gpu_fsr on),
 //   - else the one asked for (mcla_gpu_resolution_scale; 0 is the screen's, which
@@ -191,7 +191,7 @@ inline RenderScaleChoice ChooseRenderScale(double asked, bool fsr, FsrPreset pre
 // that size, whatever `asked` and an FSR1 preset say (the settings' own values are kept in the result
 // for the logs, and the two are not used). The upscaler's output is then the window's 16:9 area
 // (on the grid of Scale, limited to kMaxRenderScale: a window above 4K is upscaled to 4K and stretched
-// by the present), and ChooseSceneScale takes the scene's scale from it.
+// by the present), and the scene-size solver takes the scene's scale from it.
 inline RenderScaleChoice ChooseUpscalerOutputScale(double asked, bool fsr, FsrPreset preset,
                                                    uint32_t window_width, uint32_t window_height) {
   RenderScaleChoice c = ChooseRenderScale(0.0, false, FsrPreset::kCustom, window_width, window_height);
@@ -222,7 +222,9 @@ struct SceneScaleChoice {
   }
 };
 
-inline SceneScaleChoice ChooseSceneScale(Scale output, double ratio) {
+namespace detail {
+
+inline SceneScaleChoice RoundSceneRatio(Scale output, double ratio) {
   SceneScaleChoice c;
   c.scale = output;
   c.wanted = output.none() ? 1.0 : output.value();
@@ -237,6 +239,8 @@ inline SceneScaleChoice ChooseSceneScale(Scale output, double ratio) {
   c.scale = Scale{uint32_t(std::clamp(step, low, double(output.n)))};
   return c;
 }
+
+}  // namespace detail
 
 // render_scale.cpp. The start's choice from mcla_gpu_resolution_scale,
 // mcla_gpu_fsr and mcla_gpu_fsr_preset for a window of that size, logged. A temporal upscaler chosen

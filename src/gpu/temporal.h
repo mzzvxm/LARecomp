@@ -672,7 +672,7 @@ class TemporalSystem {
   void PrewarmDlss();
   void AdoptStartPath();
   bool SwitchPath(plume::RenderCommandList* list, Upscaler to, UpscaleMode mode,
-                  const BackendRequest* request, Scale output);
+                  const BackendRequest* request, Scale output, const uint32_t guest[2]);
   void CancelStage(const char* why);
   // The guest's frame size: the last accepted anchor's, else the game's screen; false until known.
   // `quiet`: a poll (PrewarmDlss) that must not log the game's unset screen size as an error.

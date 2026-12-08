@@ -12,7 +12,7 @@
 // percentage and output-to-render ratio. Runs checks whether the provider offers the mode. The
 // backend can further restrict the mode at particular render sizes.
 //
-// ChooseSceneScale (render_scale.h) computes the scene size from the output scale and mode ratio.
+// SolveUpscaleSize (upscale_sizes.h) computes the scene size for the selected provider and mode.
 // upscale_modes_test links ReXGlue for the real settings reader and Plume for the backend
 // interface so it can exercise startup sizing and publication without creating a GPU device.
 // ===========================================================================
