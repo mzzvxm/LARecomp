@@ -728,6 +728,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   //    in time may still be inside any component, so nothing is destroyed.
   clock.Stage("the render thread's stop");
   if (!thread_.Stop(kStopDeadline)) {
+    // A render thread still inside acquire or present may own the swap chain
+    // and the latency reducer. Keep them together through process exit.
     REXLOG_ERROR("[gpu] renderer left alive after {} presents: its render thread is stuck",
                  presented_);
     clock.Done();  // nothing more happens here: the close watchdog is not to wait for this shutdown
@@ -763,6 +765,29 @@ bool Renderer::Shutdown(bool fast_exit) {
                   device_.vendor_workers());
     }
     stop_cpu_workers();
+    const bool vulkan = ActiveBackend() == Backend::kVulkan;
+    const bool interposed = vulkan && dlss::VulkanInstanceProcAddr();
+    const auto window = PlanRetainedWindowTeardown(lost, pacer_stopped, vulkan, interposed);
+    if (window.detach_latency) {
+      clock.Stage("detaching window latency after device loss");
+      const bool latency_detached = latency::Shutdown(latency::ShutdownMode::kLostWindow);
+      if (latency_detached) REXLOG_INFO("[gpu] shutdown: detached window latency after device loss");
+      // Vulkan's surface needs the native window (and on Wayland its
+      // connection) until destruction. DXGI has no such surface dependency,
+      // so retain its chain and any Streamline proxy with the device.
+      if (window.CanReleaseSwapChain(latency_detached) && swap_chain_.native()) {
+        clock.Stage("releasing the lost Vulkan swap chain and surface", true);
+        swap_chain_.Shutdown();
+      } else if (vulkan && swap_chain_.native()) {
+        // An in-flight latency call can still name the chain. A Streamline
+        // interposer can also enter vendor teardown while a worker is inside it.
+        REXLOG_INFO("[gpu] shutdown: retaining the lost Vulkan swap chain for process exit ({})",
+                    latency_detached ? "Streamline interposer owns the chain"
+                                     : "latency call still uses the chain");
+      }
+    } else if (lost && swap_chain_.native()) {
+      REXLOG_INFO("[gpu] shutdown: retaining the lost swap chain and latency for the running pacer");
+    }
     clock.Done();
     REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
                 presented_, guest_presents_, idle_presents_, skipped_);
@@ -809,8 +834,13 @@ bool Renderer::Shutdown(bool fast_exit) {
   // Nothing reads or watches guest memory any more.
   guest_memory_.Shutdown();
   if (!pacer_stopped) {
-    return finish_retained(lost || device_.CheckLost("after stopping the frame generation pacer"),
-                           builds, autosaving, false);
+    const bool lost_at_exit = lost || device_.CheckLost("after stopping the frame generation pacer");
+    // A retained pacer can still be in one Vulkan fence wait. Use its existing
+    // limit to let it park. An earlier orderly stop already spent its budget.
+    const auto wait = retain ? ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence)
+                             : std::chrono::seconds{0};
+    const bool stopped = lost_at_exit && fg_.WaitForAbandonedPacer(wait);
+    return finish_retained(lost_at_exit, builds, autosaving, stopped);
   }
   if (retain_if_lost("renderer shutdown")) return true;
   // A frame held to its time is not presented any more: presenting from here

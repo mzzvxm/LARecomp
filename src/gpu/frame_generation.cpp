@@ -262,6 +262,11 @@ void FrameGeneration::AbandonPacer() {
   cv_.notify_all();
 }
 
+bool FrameGeneration::WaitForAbandonedPacer(std::chrono::milliseconds limit) {
+  std::unique_lock lock(mu_);
+  return cv_.wait_for(lock, limit, [this] { return !running_; });
+}
+
 void FrameGeneration::Shutdown() {
   if (!StopPacer()) return;
   if (backend_) {
