@@ -34,7 +34,9 @@ MAX_TIMESCALE = 10.0
 EPS = 1e-9
 HUD_EXPECTED = "hud: expected off, on, an alpha from 0 to 1, 'fade <a>..<b> to <x>' or 'fade over <s> to <x>'"
 
-NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
+NUMBER = re.compile(r"[+-]?([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+HEX_NUMBER = re.compile(r"[+-]?0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)(?:[pP][+-]?[0-9]+)?")
+COORD_FIELDS = re.compile(r"[^, \t\r]+")
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MARK = re.compile(r"^[A-Za-z0-9_.:-]+$")
 CAR_REF = re.compile(r"\bcar:([A-Za-z_][A-Za-z0-9_]*)")
@@ -103,18 +105,25 @@ def cvar_refusal(name):
 
 
 def car_slot_ok(s):
-    return bool(re.fullmatch(r"\d{1,4}", s)) and int(s) <= 999
+    return bool(re.fullmatch(r"[0-9]{1,4}", s)) and int(s) <= 999
 
 
 def car_paint_ok(s):
     """`paint <n>` of car_verbs.h: a whole number 0 to 9999 (SCENE-DETERMINISM)."""
-    return bool(re.fullmatch(r"\d{1,4}", s))
+    return bool(re.fullmatch(r"[0-9]{1,4}", s))
 
 
-def car_number(s):
-    try:
+def strtod_number(s):
+    """The finite C-locale strtod used by spots.h, car_verbs.h and path_follow.h."""
+    s = s.partition("\0")[0].lstrip(" \t\n\r\v\f")
+    if NUMBER.fullmatch(s):
         v = float(s)
-    except ValueError:
+    elif HEX_NUMBER.fullmatch(s):
+        try:
+            v = float.fromhex(s)
+        except OverflowError:
+            return None
+    else:
         return None
     return v if math.isfinite(v) else None
 
@@ -125,13 +134,13 @@ def car_triple(w, i, first, key, shape, what):
         return f"{key} needs {shape}", None, i
     if "," in w[first]:
         parts = w[first].split(",")
-        vals = [car_number(x) for x in parts]
+        vals = [strtod_number(x) for x in parts]
         if len(parts) != 3 or any(v is None for v in vals):
             return f"bad {what} '{w[first]}' ({shape}: three numbers)", None, i
         return None, vals, first + 1
     if first + 2 >= len(w):
         return f"{key} needs {shape} (as {shape} or as three numbers)", None, i
-    vals = [car_number(x) for x in w[first:first + 3]]
+    vals = [strtod_number(x) for x in w[first:first + 3]]
     for k, v in enumerate(vals):
         if v is None:
             return f"bad {what} '{w[first + k]}' ({shape}: three numbers)", None, i
@@ -201,7 +210,7 @@ def car_spawn_error(w, ambient=False):
         elif key == "heading":
             if have_heading:
                 return f"{verb}: a second 'heading'"
-            if i + 1 >= len(w) or car_number(w[i + 1]) is None:
+            if i + 1 >= len(w) or strtod_number(w[i + 1]) is None:
                 return "heading needs degrees (heading 270)"
             have_heading = True
             i += 2
@@ -214,7 +223,7 @@ def car_spawn_error(w, ambient=False):
             if key in tilt:
                 return f"spawn: a second '{key}'"
             limit = 89 if key == "pitch" else 180
-            angle = car_number(w[i + 1]) if i + 1 < len(w) else None
+            angle = strtod_number(w[i + 1]) if i + 1 < len(w) else None
             if angle is None or abs(angle) > limit:
                 return f"{key} needs degrees from {-limit} to {limit}"
             tilt.add(key)
@@ -260,7 +269,7 @@ def car_place_error(w):
         elif key == "heading":
             if have_heading:
                 return "car player at: a second 'heading'"
-            if i + 1 >= len(w) or car_number(w[i + 1]) is None:
+            if i + 1 >= len(w) or strtod_number(w[i + 1]) is None:
                 return "heading needs degrees (heading 270)"
             have_heading = True
             i += 2
@@ -286,17 +295,17 @@ def speed_word_error(word):
     w = word.lower()
     factor_msg = f"speed '{word}': a factor of the route's own speeds is x1.5 (or 1.5x)"
     if w.startswith("x"):
-        v = car_number(w[1:])
+        v = strtod_number(w[1:])
         if v is None:
             return factor_msg
         scale = True
     elif len(w) > 1 and w.endswith("x"):
-        v = car_number(w[:-1])
+        v = strtod_number(w[:-1])
         if v is None:
             return factor_msg
         scale = True
     else:
-        v = car_number(w)
+        v = strtod_number(w)
         if v is None:
             return f"speed needs metres a second (speed 12) or a factor of the route's own speeds (speed x1.5), not '{word}'"
         scale = False
@@ -347,8 +356,7 @@ def route_text_error(text):
     pts = []
     with_y = 0
     for n, raw in enumerate(text.split("\n"), 1):
-        line = raw.split("#", 1)[0].replace(",", " ").replace("\t", " ").replace("\r", " ")
-        w = line.split()
+        w = COORD_FIELDS.findall(raw.partition("#")[0])
         if not w:
             continue
         where = f"line {n}: "
@@ -356,7 +364,7 @@ def route_text_error(text):
             return where + f"a route point is x,z[,speed[,y]] ({len(w)} numbers here)"
         vals = []
         for tok in w:
-            v = car_number(tok)
+            v = strtod_number(tok)
             if v is None:
                 return where + f"'{tok}' is not a number"
             vals.append(v)
@@ -527,11 +535,6 @@ def is_spot_word(w):
     return len(w) >= 5 and w[:5].lower() == "spot:"
 
 
-def spot_number(s):
-    """A number the way spots.h reads one: plain decimal, an exponent, a sign (no hex, no inf or nan), or None."""
-    return float(s) if NUMBER.match(s) else None
-
-
 def format_spot_number(v, decimals=3):
     """spots.h FormatNumber: '%.3f' with the zeros after the point dropped."""
     s = f"{v:.{decimals}f}"
@@ -574,7 +577,7 @@ def parse_spot_ref(word):
     if at < 0:
         return (name, None, None), None
     parts = rest[at + 1:].split(",")
-    vals = [spot_number(p) for p in parts]
+    vals = [strtod_number(p) for p in parts]
     if len(parts) > 4 or any(v is None or abs(v) > SPOT_MAX_OFFSET for v in vals):
         return None, (f"'{word}': after @ come the right, up and forward metres, and optionally a turn in degrees "
                       f"(spot:{name}@1.5,0,-3 or spot:{name}@1.5,0,0,180)")
@@ -663,7 +666,7 @@ def parse_spots_text(text, file=""):
             if c == "#" and (i == 0 or raw[i - 1] in " \t"):
                 body, note = raw[:i], raw[i + 1:].strip()
                 break
-        f = body.replace(",", " ").split()
+        f = COORD_FIELDS.findall(body)
         if not f:
             continue
         if not SPOT_NAME.match(f[0]):
@@ -672,7 +675,7 @@ def parse_spots_text(text, file=""):
         if len(f) not in (4, 5):
             problems.append((n, "error", f"spot {f[0]}: <name> <x> <y> <z> [<heading>] (got {len(f) - 1} numbers)"))
             continue
-        vals = [spot_number(t) for t in f[1:]]
+        vals = [strtod_number(t) for t in f[1:]]
         bad = next((t for t, v in zip(f[1:], vals) if v is None), None)
         if bad is not None:
             problems.append((n, "error", f"spot {f[0]}: '{bad}' is not a number"))
@@ -735,7 +738,7 @@ def rig_number(args, word, lo, hi, unit, default, kind):
     g = args.get(word)
     if g is None:
         return default, None
-    v = spot_number(g[0])
+    v = num(g[0])
     if v is None:
         return None, f"cam: rig {kind}: '{word}' needs a number (got '{g[0]}')"
     if v < lo or v > hi:
@@ -746,7 +749,7 @@ def rig_number(args, word, lo, hi, unit, default, kind):
 def rig_triple(words, word, limit, kind):
     vals = []
     for s in words:
-        v = spot_number(s)
+        v = num(s)
         if v is None or abs(v) > limit:
             return None, f"cam: rig {kind}: '{word}' needs three numbers within {fmt(limit)} (got '{s}')"
         vals.append(v)
@@ -764,7 +767,7 @@ def rig_pass_error(passed):
             if arg.lower() not in EASES:
                 return f"cam: bad ease '{arg}' (linear, in, out or inout)"
             continue
-        v = spot_number(arg)
+        v = num(arg)
         if v is None:
             return f"cam: '{key}' needs a number (got '{arg}')"
         vals[key] = v
@@ -821,13 +824,13 @@ def rig_error(words):
             if i < len(words) and CAM_CAR.match(words[i]):
                 track_car = True
                 i += 1
-                if i < len(words) and spot_number(words[i]) is not None:
-                    if i + 2 >= len(words) or spot_number(words[i + 1]) is None or spot_number(words[i + 2]) is None:
+                if i < len(words) and num(words[i]) is not None:
+                    if i + 2 >= len(words) or num(words[i + 1]) is None or num(words[i + 2]) is None:
                         return fail("track car:<id> takes no offset or three numbers (<dx> <dy> <dz>)")
                     track_nums = words[i:i + 3]
                     i += 3
             else:
-                if i + 2 >= len(words) or any(spot_number(words[i + k]) is None for k in range(3)):
+                if i + 2 >= len(words) or any(num(words[i + k]) is None for k in range(3)):
                     return fail("track needs a car (track car:<id> [<dx> <dy> <dz>]) or a place (track <x> <y> <z>)")
                 track_nums = words[i:i + 3]
                 i += 3
@@ -884,7 +887,7 @@ def rig_error(words):
             if g is None:
                 continue
             parts = g[0].split("..")
-            vals = [spot_number(p) for p in parts]
+            vals = [num(p) for p in parts]
             if len(parts) > 2 or any(v is None or abs(v) > limit for v in vals):
                 return fail(what.format(g[0]))
             ranges[word] = len(parts) == 2
@@ -897,7 +900,7 @@ def rig_error(words):
             _, why = rig_triple(args["at"], "at", 1000.0, kind)
             if why:
                 return why, info
-        info["sweep"] = float(args["over"][0]) if sweep else 0.0
+        info["sweep"] = num(args["over"][0]) if sweep else 0.0
     elif kind == "tripod" or kind == "flyby":
         if kind == "tripod":
             if "at" not in args:
@@ -938,7 +941,7 @@ def rig_error(words):
                 _, why = rig_triple(track_nums, "track", 100000.0, kind)
                 if why:
                     return why, info
-                if args.get("aimlag") and float(args["aimlag"][0]) > 0.0:
+                if args.get("aimlag") and num(args["aimlag"][0]) > 0.0:
                     return fail("aimlag lags a track on a car (a place does not move)")
     else:  # hood, bumper, roof
         why = need_car() or nums(("ahead", 1.0, 1000.0, M, 30.0), ("lag", 0.0, 10.0, S, 0.0))
@@ -956,7 +959,7 @@ def route_height_state(text):
     """True when every point of a route file has a height (x,z,speed,y), False when none does; the file is assumed to be fine (route_text_error)."""
     n = with_y = 0
     for raw in text.split("\n"):
-        w = raw.split("#", 1)[0].replace(",", " ").split()
+        w = COORD_FIELDS.findall(raw.partition("#")[0])
         if w:
             n += 1
             with_y += 1 if len(w) == 4 else 0
@@ -964,15 +967,15 @@ def route_height_state(text):
 
 
 def num(s):
-    """A number the way the game reads one (no hex, no inf or nan), or None."""
-    s = s.strip()
-    if s.startswith("+"):
-        s = s[1:]
-        if s.startswith("+"):
-            return None
-    if not NUMBER.match(s):
+    """The scene.cpp and camera.cpp from_chars parser after removing one leading plus."""
+    s = s.removeprefix("+")
+    match = NUMBER.fullmatch(s)
+    if s.startswith("+") or match is None:
         return None
     v = float(s)
+    # from_chars reports a range error when a nonzero magnitude rounds to zero.
+    if v == 0.0 and match[1].strip("-0."):
+        return None
     return v if math.isfinite(v) else None
 
 
@@ -1018,12 +1021,18 @@ def parse_range(s):
     return None if av is None else (av, 0.0, False)
 
 
+def finite_decimal(s):
+    """A complete decimal token parsed like strtod, including underflow to zero."""
+    v = float(s) if NUMBER.fullmatch(s) else math.nan
+    return v if math.isfinite(v) else None
+
+
 def hud_alpha_error(word):
     """None when the word is off, on or an alpha from 0 to 1 (hud_track.cpp ParseAlpha), else the message."""
     w = word.lower()
     if w in ("off", "on"):
         return None
-    v = num(w) if re.fullmatch(r"[0-9+\-.eE]+", w) else None
+    v = finite_decimal(w)
     if v is None:
         return f"hud: '{word}' is not off, on or an alpha from 0 to 1"
     if v < 0 or v > 1:
@@ -1047,14 +1056,14 @@ def hud_error(words):
     if why:
         return why
     if over:
-        v = num(words[2]) if re.fullmatch(r"[0-9+\-.eE]+", words[2]) else None
+        v = finite_decimal(words[2])
         if v is None or v < 0:
             return f"hud fade: '{words[2]}' is not a number of seconds (0 or more)"
         return None
     rng = words[1]
     a_s, dots, b_s = rng.partition("..")
-    a = num(a_s) if dots and re.fullmatch(r"[0-9+\-.eE]+", a_s) else None
-    b = num(b_s) if dots and re.fullmatch(r"[0-9+\-.eE]+", b_s) else None
+    a = finite_decimal(a_s) if dots else None
+    b = finite_decimal(b_s) if dots else None
     if a is None or b is None:
         return f"hud fade: '{rng}' is not <a>..<b>, two scene times in seconds"
     if a < 0:
@@ -2033,15 +2042,22 @@ def check_value(cv, text):
         if text.lower() not in ("true", "false", "1", "0"):
             return f"'{text}' is not a bool (true, false)"
     elif cv.kind in ("INT32", "INT64", "UINT32", "UINT64"):
-        if not re.match(r"^[+-]?\d+$", text):
+        match = re.fullmatch(r"(-?)([0-9]+)", text)
+        if match is None:
             return f"'{text}' is not a whole number"
-        v = int(text)
-        if cv.kind.startswith("UINT") and v < 0:
+        unsigned = cv.kind.startswith("UINT")
+        sign, digits = match.groups()
+        if unsigned and sign:
             return f"'{text}' is negative"
+        digits = digits.lstrip("0") or "0"
+        limit = 1 << (int(cv.kind[-2:]) - (not unsigned))
+        if len(digits) > 20 or int(digits) >= limit + bool(sign):
+            return f"'{text}' is out of range for {cv.kind}"
+        v = int(sign + digits)
         if cv.lo is not None and cv.hi is not None and not cv.lo <= v <= cv.hi:
             return f"{v} is out of range ({cv.lo:g} to {cv.hi:g})"
     elif cv.kind == "DOUBLE":
-        v = num(text)
+        v = finite_decimal(text) if not text.startswith("+") else None
         if v is None:
             return f"'{text}' is not a number"
         if cv.lo is not None and cv.hi is not None and not cv.lo <= v <= cv.hi:
@@ -2201,6 +2217,51 @@ def selftest():
 
     def has(sc, sev, line, part):
         return any(x.severity == sev and x.line == line and part in x.message for x in sc.diags)
+
+    # Columns follow scene.cpp:45, camera.cpp:281, hud_track.cpp:32,
+    # spots.h:85 and car_verbs.h:149 respectively.
+    for word, scene, rig, hud, spot, car in (
+        ("0.5", True, True, True, True, True),
+        (" 0.5", False, False, False, True, True),
+        ("0.5\t", False, False, False, False, False),
+        ("\u00a00.5", False, False, False, False, False),
+        ("+0.5", True, True, True, True, True),
+        ("-0", True, True, True, True, True),
+        ("+-0", True, True, False, False, False),
+        ("++0", False, False, False, False, False),
+        (".5", True, True, True, True, True),
+        ("5.e-1", True, True, True, True, True),
+        ("0.\u0665", False, False, False, False, False),
+        ("0.5_0", False, False, False, False, False),
+        ("0x1p-1", False, False, False, True, True),
+        ("1e-400", False, False, True, True, True),
+        ("5e-324", True, True, True, True, True),
+        ("0e-400", True, True, True, True, True),
+        ("1e400", False, False, False, False, False),
+        ("nan", False, False, False, False, False),
+        ("0.5\0junk", False, False, False, True, True),
+    ):
+        for line, expected in ((f'at 1 split "{word}"', scene), (f'cam 1 rig chase car:player side "{word}"', rig),
+                               (f'at 1 hud "{word}"', hud), (f'car player at "{word},0,0"', car)):
+            result = lint(f"scene numbers\n{line}\nend 3\n")
+            accepted = not any(d.severity == "error" for d in result.diags)
+            check_(accepted == expected, repr(line))
+        check_((parse_spot_ref(f"spot:test@{word},0,0")[1] is None) == spot, f"spot offset {word!r}")
+    # scene.cpp:844 uses the same parser with the capture FPS range.
+    for word, expected in (("+.3e2", True), (" 30", False), ("30 ", False), ("\u0663\u0660", False)):
+        result = lint(f'scene numbers\ncapture fps "{word}"\nend 3\n')
+        accepted = not any(d.severity == "error" for d in result.diags)
+        check_(accepted == expected, f"capture fps {word!r}")
+    # path_follow.h:71 uses strtod, and car_verbs.h:158,170 accept only ASCII digits.
+    check_(speed_word_error("x0x1.8p0") is None, "path speed accepts a hexadecimal factor")
+    check_(not car_slot_ok("\u0661") and not car_paint_ok("\u0661"), "car slot and paint reject non-ASCII digits")
+    # spots.cpp:38 splits on comma and ASCII space, tab or CR.
+    check_(not parse_spots_text("test 1\u00a02 3")[0], "spots file keeps non-ASCII blanks in a field")
+    # RXSDK src/base/settings/parse.cpp:58 uses from_chars for integers, and :77 uses strtod for doubles.
+    for kind, word, expected in (("INT32", "+1", False), ("INT32", "\u0661", False), ("INT32", "-2147483648", True),
+                                 ("INT32", "2147483648", False), ("UINT64", "-0", False), ("UINT64", "18446744073709551615", True),
+                                 ("DOUBLE", "+.5", False), ("DOUBLE", " .5", False), ("DOUBLE", "1e-400", True)):
+        check_((check_value(Cvar("test", kind), word) == "") == expected, f"{kind} setting {word!r}")
 
     # the grammar: one bad line each (line 2 of a scene with a header and an end)
     bad_lines = [
