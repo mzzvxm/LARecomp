@@ -1580,7 +1580,7 @@ int main(int argc, char** argv) {
             "the shader's sky ray is SkyRayDirection's, cast kOpenReach metres against every car");
       Check(Has(hlsli, "const float lampLight = kLampDiffuse * night * saturate(dot(normal, up)) * openness * strength;") &&
                 Has(hlsli, "const float3 light = fill * (f.ambientGain * hemisphere * classAmbient * ground) + f.sun * (ndl * visible * daySun + lampLight);"),
-            "the shader's lamp light is ShadeReference's (RT-HIT-SHADING-6: kLampDiffuse times the night factor times N.up times the sky's openness times the detail, in the sun's colour)");
+            "the shader's lamp light is ShadeReference's (kLampDiffuse times the night factor times N.up times the sky's openness times the detail, in the sun's colour)");
       Check(Has(hlsli, "const float night = sunKnown ? f.night : 0.0;") && Has(hlsli, "const float daySun = 1.0 - night;") && Has(hlsli, "if (ndl > 0.0 && daySun > 0.0)") &&
                 Has(hlsli, "const float contact = height >= 0.0 ? kContactMin + (1.0 - kContactMin) * smoothstep(0.0, kContactHeight, height) : 1.0;") &&
                 Has(hlsli, "const float ground = lerp(1.0, kOpenMin + (1.0 - kOpenMin) * openness, strength) * lerp(1.0, contact, strength);") &&

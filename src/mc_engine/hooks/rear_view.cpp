@@ -764,8 +764,8 @@ void Patch_RearViewDiag() {
 //
 // With the guest half on (mcla_gpu_mirror_view) the hook sets f1 and f2 to the field the host asks for (gpu/mirror_view_link.h Request: its view is drawn with that field, and the
 // host's lookup and crop math assume it) and publishes the game's own field first (CameraFacts::retail_hfov_deg: what the retail HUD mirror shows across, 2 atan(tan(f1/2) x f2), which
-// the host's HUD stamp keeps), then the field used: the facts of THIS build go to the host with the begin marker of the phase it is for (gpu NoteMirrorPhase reads them: vlink::PhaseField, MV-J2),
-// so the host never mistakes a later camera for the one a queued phase was drawn with. CHECK (MV-J2): the camera step runs before the begin step in the same frame, on this thread (the facts of the
+// the host's HUD stamp keeps), then the field used: the facts of THIS build go to the host with the begin marker of the phase it is for (gpu NoteMirrorPhase reads them: vlink::PhaseField),
+// so the host never mistakes a later camera for the one a queued phase was drawn with. The ordering requirement is that the camera step runs before the begin step in the same frame, on this thread (the facts of the
 // begin's tag are then this phase's); the host logs "[mirror view] phase field" at every change of the tag, which must follow the "[RearView] camera" line one to three frames later. Without a request the game's own field stays (the retail look). rearview_fov_scale is then NOT applied to a field the host asked for
 // (it would break the host's math); rearview_far still is (it changes what is drawn, not the picture's geometry).
 // Without the guest half: rearview_fov_scale narrows f1 and rearview_far pulls in f4 (rear_view_cheap.h), and both leave the registers alone while off.

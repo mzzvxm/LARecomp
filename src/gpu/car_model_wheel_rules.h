@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a car's wheels from the game's own model data: the walk of the wheel manager's tyre and rim, and where each wheel stands (RT-MODEL-PARTS)
+// MCLA GPU renderer -- a car's wheels from the game's own model data: the walk of the wheel manager's tyre and rim, and where each wheel stands
 // ===========================================================================
 // A car's model set contains its body and attached parts. The wheel draw
 // (Vehicle's sub_82359F58) takes the four wheels from a manager the game keeps for every car
