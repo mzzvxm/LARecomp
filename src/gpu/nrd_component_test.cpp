@@ -1,4 +1,5 @@
 #include "nrd_component.h"
+#include "nrd_bounce_api.h"
 #include "nrd_dispatch.h"
 
 #include <algorithm>
@@ -54,8 +55,15 @@ bool Probe(const NrdModule& module, NrdApi& api, std::string& error) {
       !Resolve(module, "SetDenoiserSettings", api.set_denoiser_settings, error) ||
       !Resolve(module, "GetComputeDispatches", api.get_compute_dispatches, error)) return false;
 
-  using BounceShader = const void* (*)(uint32_t, uint32_t, uint32_t*) noexcept;
-  BounceShader bounce_shader = nullptr;
+  NrdBounceDispatchExport bounce_dispatch = nullptr;
+  if (!Resolve(module, "LarecompNrdBounceDispatchV1", bounce_dispatch, error)) return false;
+  const auto* bounce = bounce_dispatch();
+  if (!bounce || !bounce->plume_abi || std::string_view(bounce->plume_abi) != NRD_PLUME_ABI ||
+      !bounce->create || !bounce->record || !bounce->submitted || !bounce->release || !bounce->destroy) {
+    error = "invalid bounce dispatch export";
+    return false;
+  }
+  NrdBounceShaderExport bounce_shader = nullptr;
   if (!Resolve(module, "LarecompNrdBounceShaderV1", bounce_shader, error)) return false;
   for (uint32_t resolve = 0; resolve != 2; ++resolve) {
     uint32_t bytes = 0;
