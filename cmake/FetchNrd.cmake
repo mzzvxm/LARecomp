@@ -209,7 +209,7 @@ if(nrd_CMAKE_TOOLCHAIN_FILE)
     file(SHA256 "${nrd_CMAKE_TOOLCHAIN_FILE}" toolchain_sha)
     string(APPEND key_material "\n${toolchain_sha}")
 endif()
-foreach(input "nrd/CMakeLists.txt" "nrd/bounce_shaders.cpp" "nrd/bounce_dispatch.cpp" "nrd/plume_abi.cmake"
+foreach(input "nrd/CMakeLists.txt" "nrd/denoiser_shaders.cpp" "nrd/denoiser_dispatch.cpp" "nrd/local_export.h" "nrd/plume_abi.cmake"
         "../src/gpu/nrd_bounce_api.h" "../src/gpu/nrd_dispatch.h" "../src/gpu/nrd_dispatch.cpp"
         "../src/gpu/denoiser_history.h" "../src/gpu/hlsl/nrd_bounce_cs.hlsl"
         "../src/gpu/nrd_sigma_api.h" "../src/gpu/hlsl/nrd_sigma_cs.hlsl"
