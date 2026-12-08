@@ -36,11 +36,12 @@ constexpr PairTiming PresentPair(bool has_generated, int64_t delay, int64_t now,
   return RealPresentTiming(has_generated, presented, shown_at, delay, now, PaceFromAttempts);
 }
 
-enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kStop };
+enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kRetainedStop, kStop };
 
 constexpr std::chrono::seconds WaitLimit(PacerWait kind) {
   switch (kind) {
     case PacerWait::kPause: return std::chrono::seconds(5);
+    case PacerWait::kRetainedStop: return std::chrono::seconds(2);
     case PacerWait::kStop: return std::chrono::seconds(3);
     default: return std::chrono::seconds(1);  // the existing free-slot stall budget
   }
