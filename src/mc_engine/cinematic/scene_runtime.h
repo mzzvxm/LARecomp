@@ -21,6 +21,9 @@ namespace mc::cinematic {
 // Once per game update on the game thread (Patch_DeltaTimePre). One string test when no scene is armed.
 void TickScene();
 
+// Request a scene file on the game thread. A held load starts at zero with the world still updating.
+void SceneRequestFile(const std::string& path, bool hold_at_start);
+
 // Where the runner is. kPending: armed, the file not read yet. kWaiting: read, waiting for a car on the road. kRunning:
 // scene time moves. kFinished: reached its `end` and handed everything back. kFailed: the file is missing or has an error and
 // no earlier version is loaded.

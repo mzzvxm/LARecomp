@@ -1267,6 +1267,32 @@ static void TestTakeStreaming() {
     }
 }
 
+static void TestTakeAdoption() {
+    SceneTransport scene{.state = SceneState::kRunning, .held = true};
+    Check(CanAdoptTakeStart(scene, true, false), "reuse the staged scene held at zero while its world runs");
+    Check(!CanAdoptTakeStart(scene, false, false), "ordinary requests restart a held scene");
+    Check(!CanAdoptTakeStart(scene, true, true), "preset passes restart a held scene");
+
+    auto changed = scene;
+    changed.state = SceneState::kWaiting;
+    Check(!CanAdoptTakeStart(changed, true, false), "the staged scene must be running");
+    changed = scene;
+    changed.t = 0.01;
+    Check(!CanAdoptTakeStart(changed, true, false), "a scene that has advanced must restart");
+    changed = scene;
+    changed.held = false;
+    Check(!CanAdoptTakeStart(changed, true, false), "a playing scene at zero must restart");
+    changed = scene;
+    changed.frozen = true;
+    Check(!CanAdoptTakeStart(changed, true, false), "a frozen scene at zero must restart");
+    changed = scene;
+    changed.pinned = true;
+    Check(!CanAdoptTakeStart(changed, true, false), "a scene seeked back to zero must restart");
+    changed = scene;
+    changed.pending_steps = 1;
+    Check(!CanAdoptTakeStart(changed, true, false), "a scene with a pending step must restart");
+}
+
 static void TestTakeStart() {
     using namespace std::chrono_literals;
     using Action = TakeStartAction;
@@ -1381,6 +1407,7 @@ int main() {
     Check(!settle.Observe(true, 1, 8), "a renderer counter reset does not underflow");
     Check(settle.Observe(true, 11, 8), "settling completes on the new counter");
     TestTakeStreaming();
+    TestTakeAdoption();
     TestTakeStart();
     TestLoadingBadge();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

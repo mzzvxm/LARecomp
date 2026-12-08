@@ -246,7 +246,7 @@ COMMANDS = {
     "transport.seek": _c("transport", "pin the clock at t", [("t", "number", True, ""), ("settle_frames", "int", False, "default 20")], "{t,paused,frozen,scrubbable,scrub_hint,settled}"),
     "transport.step": _c("transport", "run N updates while paused", [("frames", "int", False, "default 1")], "{t,frames}"),
     "transport.mode": _c("transport", "fixed step on or off", [("fixed", "bool", False, ""), ("fps", "number", False, "")], "{mode,fps,step}"),
-    "scene.load": _c("scene", "arm a scene file", [("path", "string", True, "")], "{path,state}"),
+    "scene.load": _c("scene", "arm a scene file", [("path", "string", True, ""), ("hold", "bool", False, "hold at zero")], "{path,state}"),
     "scene.get": _c("scene", "the scene as parsed", [("text", "bool", False, "")], "{path,name,rev,hash,events,diagnostics,car_ids,duration,fps,text?}"),
     "scene.edit": _c("scene", "line-addressed text patches", [("base_rev", "int", True, ""), ("ops", "array", True, ""), ("allow_errors", "bool", False, "")],
                      "{rev,hash,lines,changed,errors}"),
@@ -294,7 +294,7 @@ COMMANDS = {
     "shot": _c("capture", "a clean engine frame as a PNG", [("path", "string", True, ""), ("size", "any", False, ""), ("t", "number", False, "")], "{path,width,height,t,bytes,frame}"),
     "shot.schedule": _c("capture", "stills at exact scene times during a play-through", [("times", "array", True, ""), ("dir", "string", True, "")], "{count,dir}"),
     "take.render": _c("capture", "start a take", [("fps", "number", True, ""), ("sink", "string", False, ""), ("name", "string", False, ""), ("from", "number", False, ""),
-                                                 ("to", "number", False, "")], "{name,fps,sink,from,to}"),
+                                                 ("to", "number", False, ""), ("reuse_start", "bool", False, "reuse a scene held at zero")], "{name,fps,sink,from,to}"),
     "take.status": _c("capture", "the take", [], "{active,name,folder,fps,frames,state,error?,last}"),
 }
 
@@ -1066,7 +1066,7 @@ class MockServer:
         self.scene_path, self.text = p.resolve(), p.read_text(encoding="utf-8")
         self.rev += 1
         self.undo, self.redo = [], []
-        self.sim_t, self.state, self.playing, self.frozen = 0.0, "running", True, False
+        self.sim_t, self.state, self.playing, self.frozen = 0.0, "running", not a.get("hold", False), False
         self.cars = {k: v for k, v in self.cars.items() if k == "player"}
         self._sync_cars_from_text()
         self._publish("scene.state", state="running", t=0.0, path=str(self.scene_path))
