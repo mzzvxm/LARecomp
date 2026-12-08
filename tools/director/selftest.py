@@ -117,28 +117,121 @@ def session_suite(st, dc):
                 result = st.main([*map(str, args), "--json"])
             return result, json.loads(buf.getvalue())
 
-        def test_request_waiter_cleanup(self):
-            client = dc.DirectorClient.__new__(dc.DirectorClient)
-            client._lock = dc.threading.Lock()
-            client._next_id = 1
-            client._waiters = {}
-            client._sock = Mock()
-            cases = (
-                ("send", {"cmd": "ping"}, OSError("send failed"), dc.DirectorError),
-                ("wait", {"cmd": "ping"}, KeyboardInterrupt(), KeyboardInterrupt),
-                ("size", {"cmd": "ping", "data": "x" * dc.MAX_LINE}, None, dc.DirectorError),
-            )
-            for name, request, failure, expected in cases:
-                with self.subTest(name=name):
-                    client._waiters.clear()
-                    client._sock.reset_mock(side_effect=True)
-                    client._sock.sendall.side_effect = failure if name == "send" else None
-                    event = Mock()
-                    event.wait.side_effect = failure if name == "wait" else None
-                    with patch.object(dc.threading, "Event", return_value=event):
-                        with self.assertRaises(expected):
-                            client._request(request, timeout=0)
+        def waiter_peer(self):
+            inbox, sent = queue.Queue(), queue.Queue()
+            sock = Mock()
+            reading = dc.threading.Event()
+            self.addCleanup(inbox.put, b"")
+
+            def reply(rid, result):
+                inbox.put((json.dumps({"id": rid, "ok": True, "result": result}) + "\n").encode("utf-8"))
+
+            def send(data):
+                req = json.loads(data)
+                if req["cmd"] == "auth":
+                    reply(req["id"], {"pid": os.getpid()})
+                else:
+                    sent.put(req)
+
+            def recv(_size):
+                if sock.recv.call_count > 1:
+                    reading.set()
+                data = inbox.get()
+                if isinstance(data, OSError):
+                    raise data
+                return data
+
+            sock.sendall.side_effect = send
+            sock.recv.side_effect = recv
+            with patch.object(dc.socket, "create_connection", return_value=sock):
+                client = dc.DirectorClient("127.0.0.1", 1, "test token", timeout=2)
+
+            def finish():
+                try:
+                    client.close()
+                finally:
+                    inbox.put(b"")  # The mock socket withholds EOF during local close.
+                    client._reader.join(2)
+                    self.assertFalse(client._reader.is_alive())
+
+            self.addCleanup(finish)
+            self.assertTrue(reading.wait(2))
+            sock.sendall.reset_mock()
+            return client, sock, inbox, sent, reply
+
+        def test_request_failures_leave_other_waiter_alone(self):
+            client, sock, _, sent, reply = self.waiter_peer()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                good = pool.submit(client.request, "good", timeout=5)
+                rid = sent.get(timeout=2)["id"]
+                with (patch.object(sock, "sendall", side_effect=OSError("send failed")),
+                      self.assertRaisesRegex(dc.DirectorError, r"^failed: send failed:")):
+                    client.request("send failure")
+                with self.assertRaisesRegex(dc.DirectorError, r"^bad_args: request longer than"):
+                    client.request("oversize", {"payload": "x" * dc.MAX_LINE})
+                with self.assertRaises(TypeError):
+                    client.request("unserializable", {"payload": object()})
+                with (patch.object(dc.threading, "Event", return_value=Mock(wait=Mock(side_effect=KeyboardInterrupt))),
+                      self.assertRaises(KeyboardInterrupt)):
+                    client.request("interrupted", timeout=0)
+                self.assertEqual(sent.get_nowait()["cmd"], "interrupted")
+                self.assertTrue(sent.empty())
+                with client._lock:
+                    self.assertEqual(list(client._waiters), [rid])
+                reply(rid, "kept")
+                self.assertEqual(good.result(timeout=2)["result"], "kept")
+            self.assertEqual(client._waiters, {})
+
+        def test_request_close_during_encoding_prevents_send(self):
+            client, sock, _, _, _ = self.waiter_peer()
+            dumps = json.dumps
+
+            def encode(*args, **kwargs):
+                client.close()
+                return dumps(*args, **kwargs)
+
+            with (patch.object(dc.json, "dumps", side_effect=encode),
+                  self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$")):
+                client.request("closing", timeout=0)
+            sock.sendall.assert_not_called()
+            self.assertEqual(client._waiters, {})
+
+        def test_request_close_wakes_waiters_without_eof(self):
+            client, sock, _, sent, _ = self.waiter_peer()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                pending = [pool.submit(client.request, cmd, timeout=5) for cmd in ("first", "second")]
+                for _ in pending:
+                    sent.get(timeout=2)
+                client.close()
+                client.close()
+                for request in pending:
+                    self.assertEqual(request.result(timeout=2), {"ok": False, "error": {"code": "failed", "msg": "connection closed"}})
+            self.assertTrue(client._reader.is_alive())
+            self.assertEqual(client._waiters, {})
+            sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+            sock.close.assert_called_once()
+            sock.sendall.reset_mock()
+            with self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$"):
+                client.request("closed", {"payload": object()}, timeout=0)
+            sock.sendall.assert_not_called()
+
+        def test_request_reader_exit_wakes_waiter_and_closes_socket(self):
+            for end in (b"", OSError("receive failed")):
+                with self.subTest(end=end):
+                    client, sock, inbox, sent, _ = self.waiter_peer()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        pending = pool.submit(client.request, "pending", timeout=5)
+                        sent.get(timeout=2)
+                        inbox.put(end)
+                        self.assertEqual(pending.result(timeout=2)["error"]["code"], "failed")
+                    client._reader.join(2)
+                    self.assertFalse(client._reader.is_alive())
                     self.assertEqual(client._waiters, {})
+                    sock.close.assert_called_once()
+                    sock.sendall.reset_mock()
+                    with self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$"):
+                        client.request("closed", timeout=0)
+                    sock.sendall.assert_not_called()
 
         def test_scheduled_still_names_match_game(self):
             self.mock.fixed = True
@@ -167,15 +260,30 @@ def session_suite(st, dc):
             self.assertTrue(all(shot["file"] for shot in shots))
             self.assertEqual([(out / shot["file"]).read_bytes() for shot in shots], [b"first", b"second"])
 
-        def test_request_timeout_cleans_waiter(self):
-            client = dc.DirectorClient.__new__(dc.DirectorClient)
-            client._lock = dc.threading.Lock()
-            client._next_id = 1
-            client._waiters = {}
-            client._sock = Mock()
-            with self.assertRaises(dc.DirectorError) as raised:
-                client._request({"cmd": "ping"}, timeout=0)
-            self.assertEqual(raised.exception.code, "timeout")
+        def test_request_timeout_ignores_late_reply(self):
+            client, _, _, sent, reply = self.waiter_peer()
+            with self.assertRaisesRegex(dc.DirectorError, r"^timeout: no reply to expired"):
+                client.request("expired", timeout=0)
+            self.assertEqual(client._waiters, {})
+            expired = sent.get_nowait()["id"]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(client.request, "next", timeout=5)
+                rid = sent.get(timeout=2)["id"]
+                reply(expired, "late")
+                reply(rid, "current")
+                self.assertEqual(pending.result(timeout=2)["result"], "current")
+
+        def test_request_published_reply_wins_at_timeout_boundary(self):
+            client, _, _, sent, reply = self.waiter_peer()
+            event = dc.threading.Event()
+
+            def wait(_timeout):
+                reply(sent.get_nowait()["id"], "on the boundary")
+                self.assertTrue(event.wait(2))
+                return False  # The wait expired just before the reply was published.
+
+            with patch.object(dc.threading, "Event", return_value=Mock(wait=wait, set=event.set)):
+                self.assertEqual(client.request("boundary", timeout=0)["result"], "on the boundary")
             self.assertEqual(client._waiters, {})
 
         def test_concurrent_requests_keep_their_replies(self):
