@@ -247,6 +247,8 @@ class FrameGeneration {
   // what it holds and its thread ends.
   bool StopPacer();
   void AbandonPacer();
+  // After AbandonPacer, verify that no more presents or acquires refer to the window.
+  bool WaitForAbandonedPacer(std::chrono::milliseconds limit);
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };
