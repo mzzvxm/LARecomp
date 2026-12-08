@@ -28624,6 +28624,48 @@ name = "OwnedCarsUi_826A72E8"
 registers = ["r21"]
 after_instruction = true
 
+# Y in the garage's manage-ride list sorts the rows only (src/mc_engine/hooks/vehicle_sort.cpp):
+# these turn a row into its owned slot, and the current slot into its row.
+[[midasm_hook]]
+address = 0x826A7378
+name = "VehicleSort_826A7378"
+registers = ["r15", "r29", "r30"]
+
+[[midasm_hook]]
+address = 0x826A73B0
+name = "VehicleSort_826A73B0"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826A7670
+name = "VehicleSort_826A7670"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826A77A0
+name = "VehicleSort_826A77A0"
+registers = ["r30"]
+
+[[midasm_hook]]
+address = 0x826A7DEC
+name = "VehicleSort_826A7DEC"
+registers = ["r22"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826A9908
+name = "VehicleSort_826A9908"
+registers = ["r26", "r28"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826AE7D8
+name = "VehicleSort_826AE7D8"
+registers = ["r31", "r29"]
+after_instruction = true
+
 # Host MaxPlayers 2..31 through the game's own host menu (src/mc_engine/online/max_players.cpp).
 # Every hook is a no-op while net_max_players = 16.
 [[midasm_hook]]
