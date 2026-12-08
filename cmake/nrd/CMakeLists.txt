@@ -81,14 +81,21 @@ foreach(entry Pack Resolve)
 endforeach()
 add_custom_target(larecomp_nrd_bounce_shaders DEPENDS ${bounce_headers})
 add_dependencies(NRD larecomp_nrd_bounce_shaders)
-target_sources(NRD PRIVATE bounce_shaders.cpp)
-target_include_directories(NRD PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+include(plume_abi.cmake)
+larecomp_nrd_plume_abi(plume_abi "${game}/thirdparty/plume")
+target_sources(NRD PRIVATE bounce_shaders.cpp bounce_dispatch.cpp
+    "${game}/src/gpu/nrd_dispatch.cpp")
+target_compile_features(NRD PRIVATE cxx_std_23)
+target_compile_definitions(NRD PRIVATE NRD_PLUME_ABI="${plume_abi}" NOMINMAX)
+target_include_directories(NRD PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${game}/src/gpu")
+target_include_directories(NRD SYSTEM PRIVATE "${game}/thirdparty/plume")
 add_executable(larecomp_nrd_component_test EXCLUDE_FROM_ALL
     "${game}/src/gpu/nrd_component.cpp"
     "${game}/src/gpu/nrd_component_test.cpp")
 target_compile_features(larecomp_nrd_component_test PRIVATE cxx_std_20)
 set_property(TARGET larecomp_nrd_component_test PROPERTY CXX_SCAN_FOR_MODULES OFF)
-target_compile_definitions(larecomp_nrd_component_test PRIVATE NRD_TOOLCHAIN_KEY="${NRD_TOOLCHAIN_KEY}")
+target_compile_definitions(larecomp_nrd_component_test PRIVATE
+    NRD_TOOLCHAIN_KEY="${NRD_TOOLCHAIN_KEY}" NRD_PLUME_ABI="${plume_abi}")
 target_include_directories(larecomp_nrd_component_test PRIVATE "${game}/src")
 target_include_directories(larecomp_nrd_component_test SYSTEM PRIVATE
     "${NRD_WORK}/nrd/Include" "${game}/thirdparty/plume")

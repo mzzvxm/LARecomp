@@ -209,8 +209,12 @@ if(nrd_CMAKE_TOOLCHAIN_FILE)
     file(SHA256 "${nrd_CMAKE_TOOLCHAIN_FILE}" toolchain_sha)
     string(APPEND key_material "\n${toolchain_sha}")
 endif()
-foreach(input "nrd/CMakeLists.txt" "nrd/bounce_shaders.cpp" "../src/gpu/hlsl/nrd_bounce_cs.hlsl"
-        "../src/gpu/hlsl/bindless_slots.hlsli" "../src/gpu/hlsl/gbuffer_common.hlsli")
+foreach(input "nrd/CMakeLists.txt" "nrd/bounce_shaders.cpp" "nrd/bounce_dispatch.cpp" "nrd/plume_abi.cmake"
+        "../src/gpu/nrd_bounce_api.h" "../src/gpu/nrd_dispatch.h" "../src/gpu/nrd_dispatch.cpp"
+        "../src/gpu/denoiser_history.h" "../src/gpu/hlsl/nrd_bounce_cs.hlsl"
+        "../src/gpu/hlsl/bindless_slots.hlsli" "../src/gpu/hlsl/gbuffer_common.hlsli"
+        "../thirdparty/plume/plume_render_interface.h" "../thirdparty/plume/plume_render_interface_types.h"
+        "../thirdparty/plume/plume_render_interface_builders.h")
     file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/${input}" recipe_sha)
     string(APPEND key_material "\n${recipe_sha}")
 endforeach()
