@@ -750,7 +750,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   //    exits; producers and waiters are released. A thread that does not exit
   //    in time may still be inside any component, so nothing is destroyed.
   clock.Stage("the render thread's stop");
-  if (!thread_.Stop(kStopDeadline)) {
+  if (RetainRendererOnStopTimeout(thread_.Stop(kStopDeadline),
+                                  [this] { device_.CheckLost("render thread stop"); })) {
     // A render thread still inside acquire or present may own the swap chain
     // and the latency reducer. Keep them together through process exit.
     REXLOG_ERROR("[gpu] renderer left alive after {} presents: its render thread is stuck",
@@ -772,12 +773,23 @@ bool Renderer::Shutdown(bool fast_exit) {
   };
   const auto retained_wait = ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence);
   const bool vulkan = ActiveBackend() == Backend::kVulkan;
-  const auto finish_retained = [&](bool lost, uint32_t builds, bool autosaving, bool pacer_stopped) {
+  env_hold::g_ready_renderer.store(0, std::memory_order_release);
+  env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
+  // Close admission before touching the pacer, draining queues or releasing
+  // objects. An admitted worker can be inside the driver for seconds.
+  clock.Stage("stopping new pipeline and vendor work");
+  const uint32_t builds = device_.StopPipelineBuilds();
+  passes_.precache().StopTakingWork();
+  pipelines_.RequestPrecacheStop();
+  const bool autosaving = pipelines_.Autosaving();
+  const bool lost = device_.CheckLost("renderer shutdown");
+  const bool retain = RetainRendererAtExit(lost, builds, autosaving);
+  const auto finish_retained = [&](bool lost_at_exit, bool pacer_stopped) {
     // A live worker may still own a command list, fence, cache or context.
     // The process-lifetime renderer keeps the device and these owners together.
-    if (lost) {
-      REXLOG_INFO("[gpu] shutdown: retaining the lost device and {} admitted build(s) for process exit",
-                  builds);
+    if (lost_at_exit) {
+      REXLOG_INFO("[gpu] shutdown: retaining the lost device and {} admitted build(s) for process exit "
+                  "(cache autosave {})", builds, autosaving ? "active" : "idle");
     } else {
       clock.Stage("saving the guest pipeline records for process exit");
       const size_t host = passes_.precache().StopForProcessExit();
@@ -791,7 +803,7 @@ bool Renderer::Shutdown(bool fast_exit) {
     }
     stop_cpu_workers();
     const bool interposed = vulkan && dlss::VulkanInstanceProcAddr();
-    const auto window = PlanRetainedWindowTeardown(lost, pacer_stopped, vulkan, interposed);
+    const auto window = PlanRetainedWindowTeardown(lost_at_exit, pacer_stopped, vulkan, interposed);
     if (window.detach_latency) {
       clock.Stage("detaching window latency for retained shutdown");
       const bool latency_detached = latency::Shutdown(latency::ShutdownMode::kRetainedWindow);
@@ -820,7 +832,7 @@ bool Renderer::Shutdown(bool fast_exit) {
                                                  : "presentation queues did not drain";
         REXLOG_INFO("[gpu] shutdown: retaining the Vulkan swap chain for process exit ({})", reason);
       }
-    } else if ((lost || vulkan) && swap_chain_.native()) {
+    } else if ((lost_at_exit || vulkan) && swap_chain_.native()) {
       REXLOG_INFO("[gpu] shutdown: retaining the swap chain and latency for the running pacer");
     }
     clock.Done();
@@ -831,19 +843,12 @@ bool Renderer::Shutdown(bool fast_exit) {
   const auto retain_if_lost = [&](const char* checkpoint) {
     if (!device_.CheckLost(checkpoint)) return false;
     fg_.AbandonPacer();
-    return finish_retained(true, 0, false, true);
+    return finish_retained(true, true);
   };
-  env_hold::g_ready_renderer.store(0, std::memory_order_release);
-  env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
-  // Close admission before touching the pacer, draining queues or releasing
-  // objects. An admitted worker can be inside the driver for seconds.
-  clock.Stage("stopping new pipeline and vendor work");
-  const uint32_t builds = device_.StopPipelineBuilds();
-  passes_.precache().StopTakingWork();
-  pipelines_.RequestPrecacheStop();
-  const bool autosaving = pipelines_.Autosaving();
-  const bool lost = device_.CheckLost("renderer shutdown");
-  const bool retain = RetainRendererAtExit(lost, builds, autosaving);
+  const auto join_if_alive = [&](const char* stage, auto join) {
+    clock.Stage(stage);
+    return JoinUnlessDeviceLost(stage, retain_if_lost, join);
+  };
   // The pacer drains what it holds and ends before anything waits the GPU idle or goes.
   clock.Stage("the frame generation pacer's stop");
   const bool stop_pacer = !retain || (vulkan && !lost);
@@ -876,7 +881,7 @@ bool Renderer::Shutdown(bool fast_exit) {
     // limit to let it park. An earlier orderly stop already spent its budget.
     const bool stopped = pacer_stopped ||
         (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_wait));
-    return finish_retained(lost_at_exit, builds, autosaving, stopped);
+    return finish_retained(lost_at_exit, stopped);
   }
   if (retain_if_lost("renderer shutdown")) return true;
   // A frame held to its time is not presented any more: presenting from here
@@ -913,9 +918,9 @@ bool Renderer::Shutdown(bool fast_exit) {
   dlssg_.Shutdown(swap_chain_);
   if (retain_if_lost("after DLSS frame generation shutdown")) return true;
   temporal_.Shutdown();
-  if (retain_if_lost("after upscaler shutdown")) return true;
-  clock.Stage("joining the host pipeline builders");
-  passes_.precache().Stop();
+  if (!join_if_alive("joining the host pipeline builders", [this] { passes_.precache().Stop(); })) {
+    return true;
+  }
   clock.Stage("the effects, the targets and the memory");
   rt_lights_.Shutdown();  // the same, local light ray tracing (rt_lights.h)
   gi_pixel_.Shutdown();  // The detail pass consumes the same frame data (gi_pixel.h).
@@ -958,9 +963,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   hdr_scene_.Shutdown();
   layers_.Shutdown();
   overlay_.Shutdown();
-  clock.Stage("joining the present and post pipeline builders");
-  present_.Shutdown();
-  post_.Shutdown();
+  if (!join_if_alive("joining the present pipeline builder", [this] { present_.Shutdown(); })) return true;
+  if (!join_if_alive("joining the post pipeline builder", [this] { post_.Shutdown(); })) return true;
   clock.Stage("the texture and resolve memory");
   vram_.Shutdown();
   textures_.Shutdown();
@@ -976,8 +980,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   hdr::Stop();
   geometry_.Shutdown();
   upload_.Shutdown();
-  clock.Stage("joining the guest pipeline builders and saving the cache");
-  pipelines_.Shutdown();
+  if (!join_if_alive("joining the guest pipeline builders and saving the cache",
+                      [this] { pipelines_.Shutdown(); })) return true;
   clock.Stage("the samplers, the shaders and the guest layout");
   samplers_.Shutdown();
   shaders_.Shutdown();
