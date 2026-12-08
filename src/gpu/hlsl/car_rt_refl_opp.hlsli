@@ -326,7 +326,7 @@ void main(uint3 id : SV_DispatchThreadID)
     }
     Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
     const float4 own = history.Load(int3(texel, 0));
-    // RT-PARKED-PAINT: a vehicle's texel holds its distance, a parked car's texel the negated one (HistoryDistance): both are another car's paint to find here
+    // a vehicle's texel holds its distance, a parked car's texel the negated one (HistoryDistance): both are another car's paint to find here
     const float texelDistance = HistoryDistance(own.a);
     if (!(texelDistance > 0.0 && texelDistance < 60000.0))
     {

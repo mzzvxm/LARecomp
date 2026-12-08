@@ -19,7 +19,7 @@
 //
 // The planes are the EDRAM depth target's (depth and stencil views) and the main colour target's, read as textures.
 //
-// THE MARK MODE (RT-PARKED-PAINT, car_rt_parked_paint_rules.h; push slots2.y = 1): a PARKED car writes no vehicle stencil ID, so the pass above leaves its pixels at 0. One more draw per parked car, with the
+// THE MARK MODE (car_rt_parked_paint_rules.h; push slots2.y = 1): a PARKED car writes no vehicle stencil ID, so the pass above leaves its pixels at 0. One more draw per parked car, with the
 // car's rectangle as the scissor and its box's view distance range (slots2.z near, slots2.w far, float bits) in the push, marks the texels of the rectangle that the stencil gives no ID (0: the world: a vehicle's
 // own pixel is left as the first draw made it) and whose view distance is inside the range: rgb the scene colour as above, a the NEGATED distance. Any other texel is DISCARDED (the image keeps what the
 // first draw wrote). Every reader that asks `a > 0` for a vehicle's pixel ignores a mark; the ray traced passes read abs(a) (car_rt_refl_common.hlsli HistoryDistance).
@@ -168,7 +168,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 p = SourcePixel(position.xy);
   const uint id = VehicleId(p);
   if (g_push.slots2.y == 1u) {
-    // the mark draw (RT-PARKED-PAINT): the world's texels of a parked car's rectangle that are at the car's distance; no stencil plane, no mark. The depth is read first and the colour only for a texel that is marked
+    // The mark draw finds texels in the parked car's rectangle at its distance. Without a stencil plane there is no mark. The depth is read first and the colour only for a texel that is marked
     // (the multisampled colour is a loop over the samples).
     if (id != 0u || g_push.slots.z == kNoSlot) {
       discard;
