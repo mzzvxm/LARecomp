@@ -644,10 +644,10 @@ bool Before(const std::string& text, const std::string& earlier, const std::stri
 }
 
 void SourceChecks(const std::string& gpu) {
-  std::string depth_ps, mip_ps, mip_h, hiz_h, hiz_ps, cmake, shaders_h, ext_cpp, ext_h, shared_cpp, shared_h, passes_h, passes_cpp, manifest, settings, meta, ao_cpp;
+  std::string depth_ps, mip_ps, mip_h, hiz_h, hiz_ps, cmake, shaders_h, shader_blobs, ext_cpp, ext_h, shared_cpp, shared_h, passes_h, passes_cpp, manifest, settings, meta, ao_cpp;
   const std::string settings_dir = gpu + "/../settings/generated";
   if (!Slurp(gpu + "/hlsl/ao_depth_ps.hlsl", &depth_ps) || !Slurp(gpu + "/hlsl/ao_mip_ps.hlsl", &mip_ps) || !Slurp(gpu + "/hlsl/ao_mip.hlsli", &mip_h) || !Slurp(gpu + "/hlsl/screen_hiz.hlsli", &hiz_h) ||
-      !Slurp(gpu + "/hlsl/screen_hiz_ps.hlsl", &hiz_ps) || !Slurp(gpu + "/CMakeLists.txt", &cmake) || !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/screen_extract.cpp", &ext_cpp) ||
+      !Slurp(gpu + "/hlsl/screen_hiz_ps.hlsl", &hiz_ps) || !Slurp(gpu + "/CMakeLists.txt", &cmake) || !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/host_shaders.cpp", &shader_blobs) || !Slurp(gpu + "/screen_extract.cpp", &ext_cpp) ||
       !Slurp(gpu + "/screen_extract.h", &ext_h) || !Slurp(gpu + "/screen_shared.cpp", &shared_cpp) || !Slurp(gpu + "/screen_shared.h", &shared_h) || !Slurp(gpu + "/host_passes.h", &passes_h) ||
       !Slurp(gpu + "/host_passes.cpp", &passes_cpp) || !Slurp(settings_dir + "/manifest.json", &manifest) || !Slurp(settings_dir + "/settings_gpu.h", &settings) ||
       !Slurp(settings_dir + "/settings_meta.inc", &meta) || !Slurp(gpu + "/ao.cpp", &ao_cpp)) {
@@ -680,7 +680,7 @@ void SourceChecks(const std::string& gpu) {
             Has(cmake, "larecomp_gpu_host_shader(ao_depth_ps ps_6_0 DEFINES AO_DEPTH_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(ao_mip_ps ps_6_0)"),
         "CMake: the three fused shaders are the old ones compiled with a define, the plain ones stay");
   Check(Has(cmake, "add_executable(larecomp_screen_hiz_fuse_test EXCLUDE_FROM_ALL screen_hiz_fuse_test.cpp)"), "this test is in the build");
-  Check(Count(shaders_h, "ao_depth_hiz_ps.hlsl.") == 2 && Count(shaders_h, "ao_depth_hiz_ms_ps.hlsl.") == 2 && Count(shaders_h, "ao_mip_hiz_ps.hlsl.") == 2 &&
+  Check(Count(shader_blobs, "ao_depth_hiz_ps.hlsl.") == 2 && Count(shader_blobs, "ao_depth_hiz_ms_ps.hlsl.") == 2 && Count(shader_blobs, "ao_mip_hiz_ps.hlsl.") == 2 &&
             Has(shaders_h, "case 0: return MCLA_GPU_HOST_SHADER_BLOB(ao_depth_hiz_ps);") && Has(shaders_h, "case 1: return MCLA_GPU_HOST_SHADER_BLOB(ao_depth_hiz_ms_ps);") &&
             Has(shaders_h, "default: return MCLA_GPU_HOST_SHADER_BLOB(ao_mip_hiz_ps);") && Has(shaders_h, "ScreenFusedDepthPixelShader(uint32_t pass)"),
         "host_shaders.h: the fused blobs for both back ends and their accessor (0 plain depth, 1 multisampled depth, 2 the coarser level)");
