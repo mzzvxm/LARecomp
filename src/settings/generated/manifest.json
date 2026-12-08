@@ -389,7 +389,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (NOISE-NA6): one effect's share of mcla_gpu_noise_resolve_no_upscaler, for the ghost check's arms: the contact shadows' march and the ray traced sun rays of the car and the city (the occlusion's own history over the contact image). \"\n    \"True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others \"\n    \"go on as the master switch says. The master switch off wins (nothing varies). Live.\"",
+  "help": "\"Diagnostic: controls mcla_gpu_noise_resolve_no_upscaler for the contact shadows' march and the ray traced sun rays of the car and the city (the occlusion's own history over the contact image). \"\n    \"True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others \"\n    \"go on as the master switch says. The master switch off wins (nothing varies). Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -400,7 +400,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (NOISE-NA6): one effect's share of mcla_gpu_noise_resolve_no_upscaler, for the ghost check's arms: the sun shafts' ray starts (the blurred image's history). \"\n    \"True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others \"\n    \"go on as the master switch says. The master switch off wins (nothing varies). Live.\"",
+  "help": "\"Diagnostic: controls mcla_gpu_noise_resolve_no_upscaler for the sun shafts' ray starts (the blurred image's history). \"\n    \"True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others \"\n    \"go on as the master switch says. The master switch off wins (nothing varies). Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -411,7 +411,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (NOISE-NA6): one effect's share of mcla_gpu_noise_resolve_no_upscaler, for the ghost check's arms: the car reflection cone's turn (the denoise's third pass). \"\n    \"True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others \"\n    \"go on as the master switch says. The master switch off wins (nothing varies). Live.\"",
+  "help": "\"Diagnostic: controls mcla_gpu_noise_resolve_no_upscaler for the car reflection cone's turn (the denoise's third pass). \"\n    \"True (the default): it varies its noise every frame and resolves it with its own history, as the master switch says. False: it keeps the first fixes' fixed blue pattern while the others \"\n    \"go on as the master switch says. The master switch off wins (nothing varies). Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -692,7 +692,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Debug (A/B, RT-LIGHTS-D1 review S2): which lights get a ray for mcla_gpu_rt_lights. 0 (the default): headlights first, then neon, then the nearest street lamps, so three cars with their headlights on \"\\n    \"(a car's pair is one light) leave no ray for any street lamp. 1: with K of 2 or more and no street lamp among the picked lights, the last channel goes to the strongest street lamp in the light pass's list instead (the headlights and neon above it keep theirs). Live.\"",
+  "help": "\"Diagnostic (ray traced light selection): which lights get a ray for mcla_gpu_rt_lights. 0 (the default): headlights first, then neon, then the nearest street lamps, so three cars with their headlights on \"\\n    \"(a car's pair is one light) leave no ray for any street lamp. 1: with K of 2 or more and no street lamp among the picked lights, the last channel goes to the strongest street lamp in the light pass's list instead (the headlights and neon above it keep theirs). Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 1}"
@@ -795,7 +795,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (G-buffer, GB-E; off by default since 2026-11-20: the G-buffer costs 0.04 to 0.2 ms of the graphics card for a small change to these passes, so it stays off until a feature that needs it lands): the ambient occlusion, the contact shadows and the bounce light take each pixel's surface normal from the G-buffer (the \"\n    \"world normal of the surfaces whose shader has the G-buffer variant, turned into view space) in place of working it out from the depth's neighbours in \"\n    \"every pass: no depth edge bends it, the passes read one image that a normal pass makes once a frame, and the bounce light's facing test reads the \"\n    \"sample's normal instead of a second depth. A pixel the G-buffer holds no data for (impostors, billboards, the shaders no family covers yet) takes the \"\n    \"depth's normal as before, and so does a frame without the plane (the pause menu's world, the garage, the map, a cutscene). While it is on and one of \"\n    \"those effects is, the effects ask the G-buffer for its normal plane, so the main view's draws also write it (a small cost, paid only then). False: no \"\n    \"plane is asked for and every pass works out the normal from the depth, the picture as it was (the A/B). Live; the first frame after the change makes \"\n    \"the normal pass's pipeline in the background.\"",
+  "help": "\"Diagnostic (G-buffer normals, off by default): the ambient occlusion, the contact shadows and the bounce light take each pixel's surface normal from the G-buffer (the \"\n    \"world normal of the surfaces whose shader has the G-buffer variant, turned into view space) in place of working it out from the depth's neighbours in \"\n    \"every pass: no depth edge bends it, the passes read one image that a normal pass makes once a frame, and the bounce light's facing test reads the \"\n    \"sample's normal instead of a second depth. A pixel the G-buffer holds no data for (impostors, billboards, the shaders no family covers yet) takes the \"\n    \"depth's normal as before, and so does a frame without the plane (the pause menu's world, the garage, the map, a cutscene). While it is on and one of \"\n    \"those effects is, the effects ask the G-buffer for its normal plane, so the main view's draws also write it (a small cost, paid only then). False: no \"\n    \"plane is asked for and every pass works out the normal from the depth, the picture as it was (the A/B). Live; the first frame after the change makes \"\n    \"the normal pass's pipeline in the background.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -2403,7 +2403,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (ray traced bounce light): lets the probe field run while the probe update (package G2 of the design) is not built into this renderer, to prove the field's owner and the order of the frame. \"\n    \"With RT BOUNCE LIGHT on, the field's textures are made, its reset and weights passes run and the apply is told of it, but nothing traces into the probes, so the field never becomes ready, shows nothing, \"\n    \"and the screen-space bounce light stays the source. The RT BOUNCE LIGHT row is grey with (NOT READY) while the update is missing; this makes it live for a test. Has no effect once the update is built. Live.\"",
+  "help": "\"Diagnostic (ray traced bounce light): lets the probe field run in builds without the probe update, for testing frame order and resource setup. \"\n    \"With RT BOUNCE LIGHT on, the field's textures are made, its reset and weights passes run and the apply is told of it, but nothing traces into the probes, so the field never becomes ready, shows nothing, \"\n    \"and the screen-space bounce light stays the source. The RT BOUNCE LIGHT row is grey with (NOT READY) while the update is missing; this makes it live for a test. Has no effect once the update is built. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -2425,7 +2425,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (ray traced bounce light, the player's cabin, INTERIOR-CAM-FIX, the A/B): on (the default) the probe field's bounce light on the cabin's own surfaces (the driver, the dash, the wheel, the seats: a vehicle's part that is not paint, chrome or glass, inside the car's box) \"\n    \"is cut to 30% while the camera is inside a roofed car, because the probes trace the city only and cannot see the car's roof (the glass's share is left); off is the field's light as it was (the street's irradiance at the cabin, as if the car had no roof). Live.\"",
+  "help": "\"Diagnostic (ray traced bounce light in the player's cabin): on (the default) the probe field's bounce light on the cabin's own surfaces (the driver, the dash, the wheel, the seats: a vehicle's part that is not paint, chrome or glass, inside the car's box) \"\n    \"is cut to 30% while the camera is inside a roofed car, because the probes trace the city only and cannot see the car's roof (the glass's share is left); off is the field's light as it was (the street's irradiance at the cabin, as if the car had no roof). Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4489,7 +4489,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the one light description, LIGHT-UNIFY U2): every guest frame the light manager collects the headlight rig's lights, the \"\n    \"headlight shadow maps and the volumetric light's street lamps into one frame of lights, checks it against what the lit shaders' headlight block and the volumetric \"\n    \"light's inputs hold, and uploads it; nothing reads it, so the picture does not change. Every Nth guest frame one log line says what was collected and how many \"\n    \"checks found a difference. 0: off (the manager is not called). Live.\"",
+  "help": "\"Diagnostic (light collection): every guest frame the light manager collects the headlight rig's lights, the \"\n    \"headlight shadow maps and the volumetric light's street lamps into one frame of lights, checks it against what the lit shaders' headlight block and the volumetric \"\n    \"light's inputs hold, and uploads it; nothing reads it, so the picture does not change. Every Nth guest frame one log line says what was collected and how many \"\n    \"checks found a difference. 0: off (the manager is not called). Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 100000}"
@@ -4501,7 +4501,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the deferred local light pass, LIGHT-UNIFY GB-H1; off until the lamp A/B is judged): at the game's mid-scene depth copy, after the ambient occlusion, one draw per light adds \"\n    \"the light to the main colour from the G-buffer's normal, albedo and lit weight and the depth, in the city's units (a lamp here is a lamp of the game's own light grid: \"\n    \"mcla_gpu_local_lights_ab holds one lamp through both to compare them). While it is on the main view's draws also write the G-buffer's normal and albedo (a small cost, paid only then). \"\n    \"Which lights it adds is mcla_gpu_local_lights_sources and mcla_gpu_local_lights_ab; with both at 0 it adds none. Not in the 4x views behind the pause menu and the map, nor in a cutscene. Live.\"",
+  "help": "\"Diagnostic (the deferred local light pass, off by default): at the game's mid-scene depth copy, after the ambient occlusion, one draw per light adds \"\n    \"the light to the main colour from the G-buffer's normal, albedo and lit weight and the depth, in the city's units (a lamp here is a lamp of the game's own light grid: \"\n    \"mcla_gpu_local_lights_ab holds one lamp through both to compare them). While it is on the main view's draws also write the G-buffer's normal and albedo (a small cost, paid only then). \"\n    \"Which lights it adds is mcla_gpu_local_lights_sources and mcla_gpu_local_lights_ab; with both at 0 it adds none. Not in the 4x views behind the pause menu and the map, nor in a cutscene. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4512,7 +4512,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the deferred local light pass, GB-H1 and GB-H3): which lights it adds besides the lamps mcla_gpu_local_lights_ab hands it. A sum: 1 the lights of the frame that add surface light and \"\n    \"that the game's own shaders do not already light with (today the cars' headlights, which the forward headlight stage lights as well: the two add, so use it with HEADLIGHTS off), \"\n    \"2 a test lamp 8 m ahead of the camera and 4.5 m up, 4 the police light bars (the game's own flash), 8 the headlights of the cars the forward headlight stage does not light, \"\n    \"16 the cars' brake, tail, turn and reverse lamps, 32 the lamps of a mod's lights.bin that the game's grid is not lighting (the camera is outside the mod's rectangle). The cars' and mods' classes \"\n    \"have a budget each that grows with the LIGHT SHADOWS level, 32 lights in all. 0: only the A/B's lamps. Live.\"",
+  "help": "\"Diagnostic (the deferred local light pass): which lights it adds besides the lamps mcla_gpu_local_lights_ab hands it. A sum: 1 the lights of the frame that add surface light and \"\n    \"that the game's own shaders do not already light with (today the cars' headlights, which the forward headlight stage lights as well: the two add, so use it with HEADLIGHTS off), \"\n    \"2 a test lamp 8 m ahead of the camera and 4.5 m up, 4 the police light bars (the game's own flash), 8 the headlights of the cars the forward headlight stage does not light, \"\n    \"16 the cars' brake, tail, turn and reverse lamps, 32 the lamps of a mod's lights.bin that the game's grid is not lighting (the camera is outside the mod's rectangle). The cars' and mods' classes \"\n    \"have a budget each that grows with the LIGHT SHADOWS level, 32 lights in all. 0: only the A/B's lamps. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 63}"
@@ -4524,7 +4524,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the lamp A/B of the deferred local light pass, GB-H1): what happens to the lamps of a mod's lights.bin (mod_lights.cpp; while the camera is over the mod's rectangle the game lights the scene \"\n    \"with that lamp set alone). 0: the game's own light grid lights them (A). 2: the grid is built with them off and the local light pass adds the same lamps (B; needs mcla_gpu_local_lights). \"\n    \"1: neither (the control: A and B each minus the control are the lamp's own light in each path). Read when the city's lights are loaded: it applies at the next start.\"",
+  "help": "\"Diagnostic (the lamp A/B of the deferred local light pass): what happens to the lamps of a mod's lights.bin (mod_lights.cpp; while the camera is over the mod's rectangle the game lights the scene \"\n    \"with that lamp set alone). 0: the game's own light grid lights them (A). 2: the grid is built with them off and the local light pass adds the same lamps (B; needs mcla_gpu_local_lights). \"\n    \"1: neither (the control: A and B each minus the control are the lamp's own light in each path). Read when the city's lights are loaded: it applies at the next start.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart",
@@ -4537,7 +4537,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the deferred local light pass, GB-H1): a multiplier on the light the pass adds (1: the game's units as read: the lamp's colour times the night light intensity and the height factor of the lit \"\n    \"shaders). The lamp A/B says whether 1 is right. Live.\"",
+  "help": "\"Diagnostic (the deferred local light pass): a multiplier on the light the pass adds (1: the game's units as read: the lamp's colour times the night light intensity and the height factor of the lit \"\n    \"shaders). The lamp A/B says whether 1 is right. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0.0, 16.0}"
@@ -4549,7 +4549,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the deferred local light pass, GB-H3): a multiplier on the look of the cars' lights it adds (the police light bars, the head lamps of the cars the forward headlight stage does not light, \"\n    \"the brake, tail, turn and reverse lamps). Their colours and strengths are looks set by eye, not the game's units: this turns them up or down without a build. Live.\"",
+  "help": "\"Diagnostic (the deferred local light pass): a multiplier on the look of the cars' lights it adds (the police light bars, the head lamps of the cars the forward headlight stage does not light, \"\n    \"the brake, tail, turn and reverse lamps). Their colours and strengths are looks set by eye, not the game's units: this turns them up or down without a build. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0.0, 16.0}"
@@ -4561,7 +4561,7 @@
   "type": "i32",
   "default": "-1",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the street lamps' shadows, LAMP-SHADOWS-4): the nearest street lamps get a shadow from the shadow atlas (cars, poles and people on the road under them), drawn by the deferred local light pass \"\n    \"at the mid-scene depth copy with the same lookup as the headlights'. -1 (the default): they follow the LIGHT SHADOWS row - while the deferred local light pass runs for anything else (mcla_gpu_local_lights on, or \"\n    \"mcla_gpu_headlight_pass pass or both) and LIGHT SHADOWS is not off, the lamps have a shadow, how many by its level (medium 2, high 4, ultra 8; Auto: Low off, Mid medium, High ultra). 0: none. 1: on whatever \"\n    \"the pass's own settings say (the pass runs for the lamps). The shadow replay records into the shared atlas while it is on. Live. See mcla_gpu_lamp_shadows_mode for how the pass uses the shadow.\"",
+  "help": "\"Diagnostic (the street lamps' shadows): the nearest street lamps get a shadow from the shadow atlas (cars, poles and people on the road under them), drawn by the deferred local light pass \"\n    \"at the mid-scene depth copy with the same lookup as the headlights'. -1 (the default): they follow the LIGHT SHADOWS row - while the deferred local light pass runs for anything else (mcla_gpu_local_lights on, or \"\n    \"mcla_gpu_headlight_pass pass or both) and LIGHT SHADOWS is not off, the lamps have a shadow, how many by its level (medium 2, high 4, ultra 8; Auto: Low off, Mid medium, High ultra). 0: none. 1: on whatever \"\n    \"the pass's own settings say (the pass runs for the lamps). The shadow replay records into the shared atlas while it is on. Live. See mcla_gpu_lamp_shadows_mode for how the pass uses the shadow.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{-1, 1}"
@@ -4621,7 +4621,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-TUNE): a multiplier on the neon's light. 1 is the tuned underglow: the game's neon colour as a hue, its pulse and \"\n    \"fade as a strength, a radiant intensity of about 2.3 street lamps at 1 m facing the tube, fading to nothing at the reach; 0 puts the light out, 2 is twice as strong. Live.\"",
+  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass): a multiplier on the neon's light. 1 is the tuned underglow: the game's neon colour as a hue, its pulse and \"\n    \"fade as a strength, a radiant intensity of about 2.3 street lamps at 1 m facing the tube, fading to nothing at the reach; 0 puts the light out, 2 is twice as strong. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0.0, 4.0}"
@@ -4633,7 +4633,7 @@
   "type": "f64",
   "default": "1.0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-TUNE): a scale on how far the neon's light reaches (1: 5 / 5.5 / 6 m by the LIGHT SHADOWS level; the light fades \"\n    \"smoothly to nothing there, and the pass's reach test, its draw rectangle and its culling use the same distance). The pictures' softer and stronger arms use 0.8 and 1.3. Live.\"",
+  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass): a scale on how far the neon's light reaches (1: 5 / 5.5 / 6 m by the LIGHT SHADOWS level; the light fades \"\n    \"smoothly to nothing there, and the pass's reach test, its draw rectangle and its culling use the same distance). The pictures' softer and stronger arms use 0.8 and 1.3. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0.25, 2.0}"
@@ -4645,7 +4645,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-TUNE, the A/B): on (the default) the light is the retuned one (the game's colour as a hue and a strength, a \"",
+  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass): on (the default) the light is the retuned one (the game's colour as a hue and a strength, a \"\n    \"smooth falloff, a few metres of reach); off is the look before the retune (the game's HDR colour as the light, a plateau law and a hard cut at 6 / 7 / 8 m). Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4656,7 +4656,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the cost of the deferred local light pass, GB-NEON-COST, the A/B): a sum of the savings to switch OFF so that the pass runs as it did before them. \"\n    \"1 the reach test before the planes are read (the pixel shader asks the depth whether any light of the draw reaches the pixel, and leaves the pixels none reaches without reading the G-buffer's three planes), \"\n    \"2 one draw for a car's neon tube (its two to four lights are summed in the shader: one pass over the picture where there were one for each light), \"\n    \"4 the cap of the neon contact term's reads (a pixel of a tube of three or four lights marches the depth for the two strongest lights only, the others take the nearest one's answer: up to 10 depth reads a vehicle pixel where each light marching for itself made up to 20). \"\n    \"0, the default: all on. The picture is the same either way up to the rounding of the half float colour target for the first two (they leave out only what adds nothing). The third moves a few percent of the light of a vehicle pixel the contact term shuts partly. Only the graphics card time differs otherwise. Live.\"",
+  "help": "\"Diagnostic (the cost of the deferred local light pass): a sum of the savings to switch OFF so that the pass runs as it did before them. \"\n    \"1 the reach test before the planes are read (the pixel shader asks the depth whether any light of the draw reaches the pixel, and leaves the pixels none reaches without reading the G-buffer's three planes), \"\n    \"2 one draw for a car's neon tube (its two to four lights are summed in the shader: one pass over the picture where there were one for each light), \"\n    \"4 the cap of the neon contact term's reads (a pixel of a tube of three or four lights marches the depth for the two strongest lights only, the others take the nearest one's answer: up to 10 depth reads a vehicle pixel where each light marching for itself made up to 20). \"\n    \"0, the default: all on. The picture is the same either way up to the rounding of the half float colour target for the first two (they leave out only what adds nothing). The third moves a few percent of the light of a vehicle pixel the contact term shuts partly. Only the graphics card time differs otherwise. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 7}"
@@ -4721,7 +4721,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass, GB-NEON-BLEED, the A/B): on (the default) a neon light is shut out of the car's own panels on a vehicle pixel: the light's way to the pixel is looked up in the picture's own depth for 0.8 m and a point behind a visible surface by a shell's thickness is inside something, so the vents, the lip, the cabin and the wheels' dish that face the light through a body get none of it. \"\n    \"Off: the law's N.L alone (the neon shows through the other car's panels). Live.\"",
+  "help": "\"Diagnostic (a car's neon underglow in the deferred local light pass): on (the default) a neon light is shut out of the car's own panels on a vehicle pixel: the light's way to the pixel is looked up in the picture's own depth for 0.8 m and a point behind a visible surface by a shell's thickness is inside something, so the vents, the lip, the cabin and the wheels' dish that face the light through a body get none of it. \"\n    \"Off: the law's N.L alone (the neon shows through the other car's panels). Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4787,7 +4787,7 @@
   "type": "std::string",
   "default": "\"forward\"",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the forward headlight stage against the deferred local light pass, GB-H2, the A/B): which of the two lights the cars' headlights. forward (the default): the lit shaders' headlight variant lights, as the game has always had it. \"\n    \"pass: the deferred local light pass lights the headlights of the same cars with their shadows from the atlas (it also reaches the lit shaders the variant leaves out, the cars' paint and the pedestrians; needs the G-buffer's planes, which it asks for while HEADLIGHTS is on, and runs whatever mcla_gpu_local_lights says), and the variant stays only on the draws the pass does not light (mcla_gpu_headlight_pass_keep_forward). \"\n    \"both: the variant lights and the pass adds the same lights again (the sum of the two: for the difference pictures). HEADLIGHTS (mcla_gpu_headlights) stays the master of both. Live.\"",
+  "help": "\"Diagnostic (the forward headlight stage against the deferred local light pass): which of the two lights the cars' headlights. forward (the default): the lit shaders' headlight variant lights, as the game has always had it. \"\n    \"pass: the deferred local light pass lights the headlights of the same cars with their shadows from the atlas (it also reaches the lit shaders the variant leaves out, the cars' paint and the pedestrians; needs the G-buffer's planes, which it asks for while HEADLIGHTS is on, and runs whatever mcla_gpu_local_lights says), and the variant stays only on the draws the pass does not light (mcla_gpu_headlight_pass_keep_forward). \"\n    \"both: the variant lights and the pass adds the same lights again (the sum of the two: for the difference pictures). HEADLIGHTS (mcla_gpu_headlights) stays the master of both. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Allowed(\"forward\", \"pass\", \"both\")"
@@ -4799,7 +4799,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the forward headlight stage against the deferred local light pass, GB-H2, the A/B of the headlight route pass): in the route pass the lit shaders' headlight variant stays on the draws the deferred pass does not light \"\n    \"(the neon, the store sign and the lamp glass, which the pass skips as emissive; a draw the G-buffer does not carry, such as a pipeline still being made or a view that is not the main one; a draw that clears the planes), so what is \"\n    \"in the beam is not left dark; the draws the pass does light drop it, so a pixel is lit once. Off: the route pass takes the variant away from every draw, as the first version did (what the pass does not light gets no headlight). No \"\n    \"effect in the routes forward and both. Live.\"",
+  "help": "\"Diagnostic (the forward headlight stage against the deferred local light pass, headlight route comparison): in the route pass the lit shaders' headlight variant stays on the draws the deferred pass does not light \"\n    \"(the neon, the store sign and the lamp glass, which the pass skips as emissive; a draw the G-buffer does not carry, such as a pipeline still being made or a view that is not the main one; a draw that clears the planes), so what is \"\n    \"in the beam is not left dark; the draws the pass does light drop it, so a pixel is lit once. Off: the route pass takes the variant away from every draw, as the first version did (what the pass does not light gets no headlight). No \"\n    \"effect in the routes forward and both. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4810,7 +4810,7 @@
   "type": "std::string",
   "default": "\"unified\"",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the one picker of the lights, LIGHT-UNIFY U3): how the lights are picked. unified (the default): the headlight rig's four lights and the \"\n    \"cars that get shadow views are picked by one rule (how much of a beam is in the view, the distance, a place kept by the one that holds it), with every \"\n    \"fade, linger and coast counted in seconds of the scene clock, so that a light fades in the same time at 30, 60 and 144 frames a second. legacy: the \"\n    \"first code of the two pickers (frames counted at the game's pace), to compare with: at 60 frames a second the two pick the same lights with the same \"\n    \"weights. Live.\"",
+  "help": "\"Diagnostic (light selection): how the lights are picked. unified (the default): the headlight rig's four lights and the \"\n    \"cars that get shadow views are picked by one rule (how much of a beam is in the view, the distance, a place kept by the one that holds it), with every \"\n    \"fade, linger and coast counted in seconds of the scene clock, so that a light fades in the same time at 30, 60 and 144 frames a second. legacy: the \"\n    \"first code of the two pickers (frames counted at the game's pace), to compare with: at 60 frames a second the two pick the same lights with the same \"\n    \"weights. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Allowed(\"unified\", \"legacy\")"
@@ -4822,7 +4822,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the one picker of the lights, LIGHT-UNIFY U3): a file path. With it, the headlight rig writes every guest frame's inputs of its tracker \"\n    \"(the cars its lens draws showed, the camera's view) to <path>.rig.txt and the headlight shadow replay writes the inputs of its pick of cars (the rig's \"\n    \"lights, the cap, the context) to <path>.views.txt, in the text format of light_pick_record.h, for the unit test light_pick_test to replay through both \"\n    \"pickers. Empty: nothing is written. Live; changing the path starts new files.\"",
+  "help": "\"Diagnostic (light selection): a file path. With it, the headlight rig writes every guest frame's inputs of its tracker \"\n    \"(the cars its lens draws showed, the camera's view) to <path>.rig.txt and the headlight shadow replay writes the inputs of its pick of cars (the rig's \"\n    \"lights, the cap, the context) to <path>.views.txt, in the text format of light_pick_record.h, for the unit test light_pick_test to replay through both \"\n    \"pickers. Empty: nothing is written. Live; changing the path starts new files.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4833,7 +4833,7 @@
   "type": "i32",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (the one light description, LIGHT-UNIFY U4, the A/B of the flips): which consumers read the light manager's frame of lights instead of their own producer. \"\n    \"A bit mask: 1 the lit shaders' headlight block, 2 the volumetric light's street lamps, headlights and shadow views, 4 the lights the headlight shadow maps pick cars \"\n    \"and make views from; 7 all three; 8 (LIGHT-UNIFY U5) the headlight shadow maps are recorded into the one shared shadow atlas (its layout, clear, the one barrier for the pixel and compute readers, memory fitted to the video memory budget) and the frame's shadow views are read from its published form by light id; 15 all four. 0 (the default until the runs have shown the bytes equal): every consumer reads its own producer, as before. The data a flipped \"\n    \"consumer gets is byte for byte what its own producer made (mcla_gpu_lights_census checks it every frame while it is on, and says so in its line), so the picture \"\n    \"does not change. Live.\"",
+  "help": "\"Diagnostic (light data sources): which consumers read the light manager's frame of lights instead of their own producer. \"\n    \"A bit mask: 1 the lit shaders' headlight block, 2 the volumetric light's street lamps, headlights and shadow views, 4 the lights the headlight shadow maps pick cars \"\n    \"and make views from; 7 all three; 8 the headlight shadow maps are recorded into the one shared shadow atlas (its layout, clear, the one barrier for the pixel and compute readers, memory fitted to the video memory budget) and the frame's shadow views are read from its published form by light id; 15 all four. 0 (the default): every consumer reads its own producer, as before. The data a flipped \"\n    \"consumer gets is byte for byte what its own producer made (mcla_gpu_lights_census checks it every frame while it is on, and says so in its line), so the picture \"\n    \"does not change. Live.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::Range{0, 15}"
@@ -6238,7 +6238,7 @@
   "help": "\"Driving: weight transfer, the 'turn in' of the pad's B (either Ctrl key)\"",
   "traits": [],
   "comments": [
-   "// The defaults of the road (KBM-DESIGN.md 2.7, phase P5): WASD and the arrows steer, accelerate and brake; Space is the handbrake; Ctrl is the weight transfer (Caps Lock was a",
+   "// The defaults of the road: WASD and the arrows steer, accelerate and brake; Space is the handbrake; Ctrl is the weight transfer (Caps Lock was a",
    "// lock key that toggles the host's state); Shift, X or the left mouse button is nitro; the right mouse button looks back (the mouse itself looks around: mouse_look.h). None of",
    "// these is also a menu key that matters on the road: the menu's keys (kb_ui_*) live in the UI mapper, which the road's mapper never sees, and Start (Enter, Esc) is live only while",
    "// no menu is open. Q and E are the gears here and the tabs (LB, RB) in a menu; Tab is the map's and the GPS's Back button, never a driving key."
@@ -7370,7 +7370,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Cinematic",
-  "help": "\"TRAILER TOOLKIT: record the free camera's flight into a raw track file (one sample a game update; ports\\\\scripts\\\\scene_cam.py turns it \"\n    \"into a scene's camera track). On starts a file, off ends it. Back + A on the pad flips it. Only records while the free camera flies.\"",
+  "help": "\"TRAILER TOOLKIT: record the free camera's flight into a raw track file (one sample per game update). \"\n    \"On starts a file, off ends it. Back + A on the pad flips it. Only records while the free camera flies.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -8660,7 +8660,7 @@
    "// constructor is reached from the game's start-up chain (direct calls: sub_821305E8 -> sub_821BD7C0",
    "// -> sub_82131790 -> sub_82131508 -> sub_822C2EA8 -> sub_823047D8; the same chain makes the other",
    "// renderer clients), so ApplyLoadTimeDevOptions keeping node+4 equal to the cvar reaches nothing",
-   "// until the object is made again: a flip during play does nothing, as the owner saw, and a district",
+   "// until the object is made again: a flip during play does nothing, as testing showed, and a district",
    "// load does not make it again. (An earlier survey read the harness's \"applies on the next load of",
    "// that system\" as \"applies at the next load\"; the code says start.)",
    "// Not a candidate for the phase mask (ApplyRenderPhaseMask): the fork's frame-structure survey puts",
@@ -9029,7 +9029,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/UI",
-  "help": "\"Button prompts follow the device in use on screens that are already open (the garage, a pop-up, the pause menu). The UI movies are told they run on an Xbox, \"\n    \"and the PlayStation set and the key caps are painted over the Xbox button bitmaps; a screen picks a changed 'platform' flag only when it is built again, \"\n    \"so the flag cannot do this alone (KBM-P0). Off = the older way: the flag shows the PlayStation set, screens already open keep their glyphs until reopened, \"\n    \"and only the keyboard's key caps are painted. A debug switch.\"",
+  "help": "\"Button prompts follow the device in use on screens that are already open (the garage, a pop-up, the pause menu). The UI movies are told they run on an Xbox, \"\n    \"and the PlayStation set and the key caps are painted over the Xbox button bitmaps; a screen picks a changed 'platform' flag only when it is built again, \"\n    \"so the flag cannot do this alone. Off = the older way: the flag shows the PlayStation set, screens already open keep their glyphs until reopened, \"\n    \"and only the keyboard's key caps are painted. A debug switch.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
