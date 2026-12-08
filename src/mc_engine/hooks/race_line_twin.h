@@ -200,7 +200,7 @@ RLT_INL void VMSUM3FP(PPCVRegister& d, const PPCVRegister& a, const PPCVRegister
 }
 RLT_INL void VMSUM4FP(PPCVRegister& d, const PPCVRegister& a, const PPCVRegister& b) { simde_mm_store_ps(d.f32, rex::ppc::Vmsum4fp128(simde_mm_load_ps(a.f32), simde_mm_load_ps(b.f32))); }
 // vcmp...fp. with the record bit: cr6 from the comparison's lane mask
-#define CR6_MASK(v, k) c.cr6.SetFromMask(simde_mm_load_ps((v).f32), k)
+#define CR6_MASK(cr, v, k) (cr).SetFromMask(simde_mm_load_ps((v).f32), k)
 
 // ------------------------------------------------------------------------------------------ comparison helpers (the generated FirstRegDifference)
 RLT_INL bool SameF64(uint64_t a, uint64_t b) {
