@@ -232,10 +232,9 @@ bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
 
 void Readback::RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
                             const std::array<const HostImage*, 5>& images, GuideView view) {
-  if (!images.back()->texture) {
-    Fail("could not record the bounce sample directions");
-    return;
-  }
+  // Present knows whether this frame belongs to the take. A missing image
+  // only fails the take when it leaves a required tagged frame unrecorded.
+  if (!images.back()->texture) return;
   if (!guide_pass_) guide_pass_ = std::make_unique<BounceGuidePass>(device_);
   effect.guides = GuideFrame{view, last_guide_view_.value_or(view)};
   if (!guide_pass_->Record(list, frames_, *effect.guides, *images[1], *images[2])) {
@@ -360,12 +359,10 @@ void Readback::Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& acti
   }
   namespace tags = mc::cinematic::capture;
   const uint64_t update = tag & tags::kTagUpdateMask;
-  if (!(tag & tags::kTagCapture) || update < spec_->first_update) {
-    Recycle(recording_);
-    return;
-  }
-  if (update - spec_->first_update != presented_ || !recording_.work || recording_.frame.effects.empty()) {
-    Fail("a tagged frame did not run its per-pixel capture");
+  const auto decision = DecidePresentedFrame((tag & tags::kTagCapture) != 0, update,
+      spec_->first_update, presented_, recording_.work && !recording_.frame.effects.empty());
+  if (decision != PresentedFrame::kAccept) {
+    if (decision == PresentedFrame::kMissing) Fail("a tagged frame did not run its per-pixel capture");
     Recycle(recording_);
     return;
   }
