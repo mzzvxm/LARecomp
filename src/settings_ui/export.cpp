@@ -120,7 +120,6 @@ Table BuildPresets() {
     }
     presets.insert("order", std::move(order));
     presets.insert("first_start", std::string(gp::Id(gp::kFallbackPreset)));
-    //
     presets.insert("first_start_by", "class_to_preset");
     presets.insert("legacy_file_preset", std::string(gp::Id(gp::Preset::kCustom)));
     Array legacy_keys;
