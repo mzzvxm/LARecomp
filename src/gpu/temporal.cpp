@@ -248,8 +248,9 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
   if (dlss_) {
     dlss_->Probe(device, frames);
   }
-  xess_probe_enabled_ = ActiveBackend() == Backend::kD3D12 &&
-                        larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xess_sr.Get();
+#if defined(_WIN32)
+  xess_probe_enabled_ = larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xess_sr.Get();
+#endif
   if (xess_probe_enabled_) UpdateXeSSProbe(ReadUpscalerSettings());
   // AMD FSR Ray Regeneration: the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
   // the device is a Radeon on Direct3D 12 (never on any other PC); a row that leaves OURS later opens it live (the plan: ray_regen_plan.h).
