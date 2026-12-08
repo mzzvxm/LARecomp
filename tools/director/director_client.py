@@ -68,7 +68,14 @@ class DirectorClient:
         self.close()
 
     def close(self):
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            for ev, box in self._waiters.values():
+                box.update({"ok": False, "error": {"code": "failed", "msg": "connection closed"}})
+                ev.set()
+            self._waiters.clear()
         try:
             self._sock.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -79,61 +86,65 @@ class DirectorClient:
             pass
 
     def _read_loop(self):
-        while not self._closed:
-            try:
-                chunk = self._sock.recv(65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            self._buf += chunk
-            while b"\n" in self._buf:
-                line, self._buf = self._buf.split(b"\n", 1)
-                line = line.strip()
-                if not line:
-                    continue
+        try:
+            while not self._closed:
                 try:
-                    obj = json.loads(line.decode("utf-8"))
-                except ValueError:
-                    continue
-                if "event" in obj:
-                    self._events.put(obj)
-                else:
-                    with self._lock:
-                        w = self._waiters.pop(obj.get("id"), None)
-                    if w is not None:
-                        w[1].update(obj)
-                        w[0].set()
-        self._closed = True
-        with self._lock:
-            ws = list(self._waiters.values())
-            self._waiters.clear()
-        for ev, box in ws:
-            box.update({"ok": False, "error": {"code": "failed", "msg": "connection closed"}})
-            ev.set()
+                    chunk = self._sock.recv(65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                self._buf += chunk
+                while b"\n" in self._buf:
+                    line, self._buf = self._buf.split(b"\n", 1)
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    if "event" in obj:
+                        self._events.put(obj)
+                    else:
+                        with self._lock:
+                            waiter = self._waiters.pop(obj.get("id"), None)
+                            if waiter is not None:
+                                ev, box = waiter
+                                box.update(obj)
+                                ev.set()
+        finally:
+            self.close()
 
     def _request(self, obj, timeout=30.0):
         with self._lock:
+            if self._closed:
+                raise DirectorError("failed", "connection closed")
             rid = self._next_id
             self._next_id += 1
-            obj = dict(obj)
-            obj["id"] = rid
+        obj = dict(obj)
+        obj["id"] = rid
+        data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(data) > MAX_LINE:
+            raise DirectorError("bad_args", "request longer than 1 MiB")
+        with self._lock:
+            if self._closed:
+                raise DirectorError("failed", "connection closed")
             ev, box = threading.Event(), {}
             self._waiters[rid] = (ev, box)
         try:
-            data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-            if len(data) > MAX_LINE:
-                raise DirectorError("bad_args", "request longer than 1 MiB")
             try:
                 self._sock.sendall(data)
             except OSError as e:
                 raise DirectorError("failed", f"send failed: {e}") from e
-            if not ev.wait(timeout):
-                raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
-            return box
+            ev.wait(timeout)
         finally:
             with self._lock:
-                self._waiters.pop(rid, None)
+                pending = self._waiters.pop(rid, None)
+        # Reply and close publish the result under the same lock as timeout cleanup.
+        if pending is not None:
+            raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
+        return box
 
     def request(self, cmd, args=None, wait=None, timeout_s=None, timeout=None):
         """The raw reply object ({"id", "ok", "result" | "error"}); never raises for an error reply."""

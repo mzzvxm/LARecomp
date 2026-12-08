@@ -117,28 +117,121 @@ def session_suite(st, dc):
                 result = st.main([*map(str, args), "--json"])
             return result, json.loads(buf.getvalue())
 
-        def test_request_waiter_cleanup(self):
-            client = dc.DirectorClient.__new__(dc.DirectorClient)
-            client._lock = dc.threading.Lock()
-            client._next_id = 1
-            client._waiters = {}
-            client._sock = Mock()
-            cases = (
-                ("send", {"cmd": "ping"}, OSError("send failed"), dc.DirectorError),
-                ("wait", {"cmd": "ping"}, KeyboardInterrupt(), KeyboardInterrupt),
-                ("size", {"cmd": "ping", "data": "x" * dc.MAX_LINE}, None, dc.DirectorError),
-            )
-            for name, request, failure, expected in cases:
-                with self.subTest(name=name):
-                    client._waiters.clear()
-                    client._sock.reset_mock(side_effect=True)
-                    client._sock.sendall.side_effect = failure if name == "send" else None
-                    event = Mock()
-                    event.wait.side_effect = failure if name == "wait" else None
-                    with patch.object(dc.threading, "Event", return_value=event):
-                        with self.assertRaises(expected):
-                            client._request(request, timeout=0)
+        def waiter_peer(self):
+            inbox, sent = queue.Queue(), queue.Queue()
+            sock = Mock()
+            reading = dc.threading.Event()
+            self.addCleanup(inbox.put, b"")
+
+            def reply(rid, result):
+                inbox.put((json.dumps({"id": rid, "ok": True, "result": result}) + "\n").encode("utf-8"))
+
+            def send(data):
+                req = json.loads(data)
+                if req["cmd"] == "auth":
+                    reply(req["id"], {"pid": os.getpid()})
+                else:
+                    sent.put(req)
+
+            def recv(_size):
+                if sock.recv.call_count > 1:
+                    reading.set()
+                data = inbox.get()
+                if isinstance(data, OSError):
+                    raise data
+                return data
+
+            sock.sendall.side_effect = send
+            sock.recv.side_effect = recv
+            with patch.object(dc.socket, "create_connection", return_value=sock):
+                client = dc.DirectorClient("127.0.0.1", 1, "test token", timeout=2)
+
+            def finish():
+                try:
+                    client.close()
+                finally:
+                    inbox.put(b"")  # The mock socket withholds EOF during local close.
+                    client._reader.join(2)
+                    self.assertFalse(client._reader.is_alive())
+
+            self.addCleanup(finish)
+            self.assertTrue(reading.wait(2))
+            sock.sendall.reset_mock()
+            return client, sock, inbox, sent, reply
+
+        def test_request_failures_leave_other_waiter_alone(self):
+            client, sock, _, sent, reply = self.waiter_peer()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                good = pool.submit(client.request, "good", timeout=5)
+                rid = sent.get(timeout=2)["id"]
+                with (patch.object(sock, "sendall", side_effect=OSError("send failed")),
+                      self.assertRaisesRegex(dc.DirectorError, r"^failed: send failed:")):
+                    client.request("send failure")
+                with self.assertRaisesRegex(dc.DirectorError, r"^bad_args: request longer than"):
+                    client.request("oversize", {"payload": "x" * dc.MAX_LINE})
+                with self.assertRaises(TypeError):
+                    client.request("unserializable", {"payload": object()})
+                with (patch.object(dc.threading, "Event", return_value=Mock(wait=Mock(side_effect=KeyboardInterrupt))),
+                      self.assertRaises(KeyboardInterrupt)):
+                    client.request("interrupted", timeout=0)
+                self.assertEqual(sent.get_nowait()["cmd"], "interrupted")
+                self.assertTrue(sent.empty())
+                with client._lock:
+                    self.assertEqual(list(client._waiters), [rid])
+                reply(rid, "kept")
+                self.assertEqual(good.result(timeout=2)["result"], "kept")
+            self.assertEqual(client._waiters, {})
+
+        def test_request_close_during_encoding_prevents_send(self):
+            client, sock, _, _, _ = self.waiter_peer()
+            dumps = json.dumps
+
+            def encode(*args, **kwargs):
+                client.close()
+                return dumps(*args, **kwargs)
+
+            with (patch.object(dc.json, "dumps", side_effect=encode),
+                  self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$")):
+                client.request("closing", timeout=0)
+            sock.sendall.assert_not_called()
+            self.assertEqual(client._waiters, {})
+
+        def test_request_close_wakes_waiters_without_eof(self):
+            client, sock, _, sent, _ = self.waiter_peer()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                pending = [pool.submit(client.request, cmd, timeout=5) for cmd in ("first", "second")]
+                for _ in pending:
+                    sent.get(timeout=2)
+                client.close()
+                client.close()
+                for request in pending:
+                    self.assertEqual(request.result(timeout=2), {"ok": False, "error": {"code": "failed", "msg": "connection closed"}})
+            self.assertTrue(client._reader.is_alive())
+            self.assertEqual(client._waiters, {})
+            sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+            sock.close.assert_called_once()
+            sock.sendall.reset_mock()
+            with self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$"):
+                client.request("closed", {"payload": object()}, timeout=0)
+            sock.sendall.assert_not_called()
+
+        def test_request_reader_exit_wakes_waiter_and_closes_socket(self):
+            for end in (b"", OSError("receive failed")):
+                with self.subTest(end=end):
+                    client, sock, inbox, sent, _ = self.waiter_peer()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        pending = pool.submit(client.request, "pending", timeout=5)
+                        sent.get(timeout=2)
+                        inbox.put(end)
+                        self.assertEqual(pending.result(timeout=2)["error"]["code"], "failed")
+                    client._reader.join(2)
+                    self.assertFalse(client._reader.is_alive())
                     self.assertEqual(client._waiters, {})
+                    sock.close.assert_called_once()
+                    sock.sendall.reset_mock()
+                    with self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$"):
+                        client.request("closed", timeout=0)
+                    sock.sendall.assert_not_called()
 
         def test_scheduled_still_names_match_game(self):
             self.mock.fixed = True
@@ -167,15 +260,30 @@ def session_suite(st, dc):
             self.assertTrue(all(shot["file"] for shot in shots))
             self.assertEqual([(out / shot["file"]).read_bytes() for shot in shots], [b"first", b"second"])
 
-        def test_request_timeout_cleans_waiter(self):
-            client = dc.DirectorClient.__new__(dc.DirectorClient)
-            client._lock = dc.threading.Lock()
-            client._next_id = 1
-            client._waiters = {}
-            client._sock = Mock()
-            with self.assertRaises(dc.DirectorError) as raised:
-                client._request({"cmd": "ping"}, timeout=0)
-            self.assertEqual(raised.exception.code, "timeout")
+        def test_request_timeout_ignores_late_reply(self):
+            client, _, _, sent, reply = self.waiter_peer()
+            with self.assertRaisesRegex(dc.DirectorError, r"^timeout: no reply to expired"):
+                client.request("expired", timeout=0)
+            self.assertEqual(client._waiters, {})
+            expired = sent.get_nowait()["id"]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(client.request, "next", timeout=5)
+                rid = sent.get(timeout=2)["id"]
+                reply(expired, "late")
+                reply(rid, "current")
+                self.assertEqual(pending.result(timeout=2)["result"], "current")
+
+        def test_request_published_reply_wins_at_timeout_boundary(self):
+            client, _, _, sent, reply = self.waiter_peer()
+            event = dc.threading.Event()
+
+            def wait(_timeout):
+                reply(sent.get_nowait()["id"], "on the boundary")
+                self.assertTrue(event.wait(2))
+                return False  # The wait expired just before the reply was published.
+
+            with patch.object(dc.threading, "Event", return_value=Mock(wait=wait, set=event.set)):
+                self.assertEqual(client.request("boundary", timeout=0)["result"], "on the boundary")
             self.assertEqual(client._waiters, {})
 
         def test_concurrent_requests_keep_their_replies(self):
@@ -252,6 +360,121 @@ def session_suite(st, dc):
             self.assertEqual(rc, st.EXIT_ENV)
             self.assertEqual(result["error"]["code"], "timeout")
             proc.terminate.assert_called_once()
+
+        def test_launch_explicit_roots(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            game_data = self.root / "Game data \u00e9"
+            user_data = self.root / "User data \u96ea"
+            config = user_data / "Test settings.toml"
+            game_data.mkdir()
+            user_data.mkdir()
+            config.touch()
+            self.addCleanup(os.chdir, Path.cwd())
+            os.chdir(self.root)
+            proc = Mock(pid=os.getpid())
+            proc.poll.return_value = None
+
+            def start(*_args, **_kwargs):
+                self.mock.write_info(self.path)
+                return proc
+
+            with patch.object(st.subprocess, "Popen", side_effect=start) as popen:
+                rc, receipt = self.cli("launch", "--exe", exe, "--game-data-root", game_data.name,
+                                       "--user-data-root", user_data, "--config-file", config.relative_to(self.root))
+            self.assertEqual(rc, st.EXIT_OK, receipt)
+            self.assertEqual(popen.call_args.args[0][-3:], [f"--game_data_root={game_data}",
+                                                           f"--user_data_root={user_data}", f"--config_file={config}"])
+
+        def test_launch_explicit_info_file(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            self.mock.write_info(self.path)
+            default = self.path.read_bytes()
+            self.addCleanup(os.chdir, Path.cwd())
+            os.chdir(self.root)
+            path = self.root / "Chosen connection \u96ea.json"
+            proc = Mock(pid=os.getpid())
+            proc.poll.return_value = None
+
+            def start(argv, **_kwargs):
+                self.assertIn(f"--mcla_director_info={path}", argv)
+                self.mock.write_info(path)
+                return proc
+
+            with patch.object(st.subprocess, "Popen", side_effect=start) as popen:
+                rc, receipt = self.cli("launch", "--exe", exe, "--info-file", path.name)
+                self.assertEqual(rc, st.EXIT_OK, receipt)
+                self.assertEqual(receipt["info"], str(path))
+                self.assertEqual(receipt["pid"], proc.pid)
+                self.assertEqual(self.cli("cmd", "help", "--attach", receipt["info"])[0], st.EXIT_OK)
+                for owned_or_directory in (path, self.root):
+                    self.assertEqual(self.cli("launch", "--exe", exe, "--info-file", owned_or_directory)[0], st.EXIT_USAGE)
+                popen.assert_called_once()
+            self.assertEqual(self.path.read_bytes(), default)
+            proc.terminate.assert_not_called()
+
+        def test_launch_requires_fresh_token(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            proc = Mock(pid=os.getpid())
+            proc.poll.return_value = None
+            self.mock.write_info(self.path)
+            with (patch.object(st.subprocess, "Popen", return_value=proc) as popen,
+                  patch.object(dc, "pid_alive", side_effect=lambda pid: popen.called and pid == proc.pid)):
+                rc, result = self.cli("launch", "--exe", exe, "--timeout-s", "0.01")
+            self.assertEqual(rc, st.EXIT_ENV, result)
+            self.assertEqual(result["error"]["code"], "timeout")
+            proc.terminate.assert_called_once()
+
+            previous = self.mock.info() | {"token": "previous session"}
+            self.path.write_text(json.dumps(previous), encoding="utf-8")
+            proc.reset_mock()
+
+            def publish(*_args, **_kwargs):
+                self.mock.write_info(self.path)
+                return proc
+
+            with (patch.object(st.subprocess, "Popen", side_effect=publish) as popen,
+                  patch.object(dc, "pid_alive", side_effect=lambda pid: popen.called and pid == proc.pid)):
+                rc, result = self.cli("launch", "--exe", exe, "--timeout-s", "0.01")
+            self.assertEqual(rc, st.EXIT_OK, result)
+            proc.terminate.assert_not_called()
+
+        def test_launch_requires_hello_pid(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            proc = Mock(pid=os.getpid() + 1)
+            proc.poll.return_value = None
+
+            def start(*_args, **_kwargs):
+                info = self.mock.info() | {"pid": proc.pid}
+                self.path.write_text(json.dumps(info), encoding="utf-8")
+                return proc
+
+            with (patch.object(st.subprocess, "Popen", side_effect=start), patch.object(dc, "pid_alive", return_value=True)):
+                rc, result = self.cli("launch", "--exe", exe)
+            self.assertEqual(rc, st.EXIT_ENV, result)
+            self.assertEqual(result["error"]["code"], "no_game")
+            self.assertIn("hello PID does not match", result["error"]["msg"])
+            proc.terminate.assert_called_once()
+
+        def test_launch_refuses_invalid_roots(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            with patch.object(st.subprocess, "Popen") as popen:
+                for option, wrong_kind in (("--game-data-root", exe), ("--user-data-root", exe), ("--config-file", self.root)):
+                    for path in (wrong_kind, self.root / "missing"):
+                        with self.subTest(option=option, path=path):
+                            rc, receipt = self.cli("launch", "--exe", exe, option, path)
+                            self.assertEqual(rc, st.EXIT_USAGE, receipt)
+                            self.assertEqual(receipt["error"]["code"], "not_found")
+                    with self.subTest(option=option, path=""), contextlib.redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit):
+                            self.cli("launch", "--exe", exe, option, "")
+                        self.assertIn("expected a non-empty path", err.getvalue())
+                popen.assert_not_called()
+            self.assertFalse((self.game_dir / "director-work").exists())
 
         def test_launch_reports_exit(self):
             exe = self.game_dir / "larecomp.exe"
