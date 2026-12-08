@@ -136,7 +136,7 @@ float3 NormalFromDepth(int2 p, int2 size, float tc, float3 pc, float2 tanHalf)
 
 // What the top level holds between the ray's origin and its end: 0 nothing, 1 the city's shell, 2 a car. The first hit ends the search; a non opaque candidate blocks when its coin (the blue noise
 // number plus the primitive's offset) is under one half.
-uint TraceKind(RtvRay ray, float coinNoise)
+uint TraceKind(RtvRay ray, float coinNoise, uint mask)
 {
     if (ray.tMax <= 0.0)
     {
@@ -148,7 +148,7 @@ uint TraceKind(RtvRay ray, float coinNoise)
     desc.TMin = 0.0;
     desc.TMax = ray.tMax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, RTV_CITY_MASK | CAR_RT_MASK_ALL, desc);
+    query.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, mask, desc);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
@@ -186,7 +186,7 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     const uint4 h0 = g_rows.Load4(0);                 // the mask's width and height, frame, flags
     const uint4 h1 = g_rows.Load4(16);                // light count, rays, (unused ray mask), step
-    const float4 h2 = asfloat(g_rows.Load4(32));      // tan half fov x and y, the farthest pixel judged
+    const float4 h2 = asfloat(g_rows.Load4(32));      // tan half fov x and y, trace range, safe city receiver radius
     const uint4 h3 = g_rows.Load4(48);                // the occlusion's traced size
     if (id.x >= h0.x || id.y >= h0.y)
     {
@@ -221,6 +221,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (world)
     {
         const float3 P = ViewPos(float2(p) + 0.5, float2(size), t, tanHalf);
+        const uint mask = RtvOccluderMask(P, h2.w, CAR_RT_MASK_ALL, RTV_CITY_MASK);
         float3 N = NormalFromDepth(p, int2(size), t, P, tanHalf);
         if (dot(N, P) > 0.0)
         {
@@ -268,7 +269,7 @@ void main(uint3 id : SV_DispatchThreadID)
                 const float2 noise = PixelNoise(id.xy, RtvSampleIndex(frame, i, k), flags);
                 const float2 disc = RtvDiscSample(k, rays, noise.x, noise.y);
                 const RtvRay ray = RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort);
-                const uint kind = TraceKind(ray, coinNoise);
+                const uint kind = TraceKind(ray, coinNoise, mask);
                 blocked += kind != 0u ? 1u : 0u;
                 blockedCity += kind == 1u ? 1u : 0u;
                 blockedCar += kind == 2u ? 1u : 0u;
