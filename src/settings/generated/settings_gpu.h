@@ -317,6 +317,8 @@ class GPUSettings final : public rex::SettingOwner {
     "levels read. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_city_rt_build_budget, true, "Spread city ray tracing builds across frames and keep sectors longer near the streaming boundaries. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_city_rt_distance_view, false, "Debug: replace city sun visibility with the nearest accepted hit along the centre of the sun disc. "
+    "In the contact shadows' view 7, black is untraced, white is a miss, and grey encodes 0 to 8 metres. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_city_rt_fixed_selection, true, "Use fixed city ray tracing build limits and charge sectors by their triangle count. Changing this refills the city streaming ring. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_city_rt_car_coverage, true, "Trace city sun shadows on vehicles and include cars within 150 metres of the camera in the ray tracing scene. Live.", rex::kDebugOnly);
@@ -2197,6 +2199,7 @@ constinit inline auto& mcla_gpu_city_rt_alpha = g_gpu.mcla_gpu_city_rt_alpha;
 constinit inline auto& mcla_gpu_city_rt_alpha_ref = g_gpu.mcla_gpu_city_rt_alpha_ref;
 constinit inline auto& mcla_gpu_city_rt_alpha_view = g_gpu.mcla_gpu_city_rt_alpha_view;
 constinit inline auto& mcla_gpu_city_rt_build_budget = g_gpu.mcla_gpu_city_rt_build_budget;
+constinit inline auto& mcla_gpu_city_rt_distance_view = g_gpu.mcla_gpu_city_rt_distance_view;
 constinit inline auto& mcla_gpu_city_rt_fixed_selection = g_gpu.mcla_gpu_city_rt_fixed_selection;
 constinit inline auto& mcla_gpu_city_rt_car_coverage = g_gpu.mcla_gpu_city_rt_car_coverage;
 constinit inline auto& mcla_gpu_city_rt_compaction = g_gpu.mcla_gpu_city_rt_compaction;
