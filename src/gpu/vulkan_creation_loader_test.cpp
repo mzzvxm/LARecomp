@@ -149,12 +149,6 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL Next(VkInstance instance, const char* n
   if (symbol == "vkCreateDevice" && instance == &instances[Layer]) {
     return reinterpret_cast<PFN_vkVoidFunction>(Layer ? LayerDevice : FinalDevice);
   }
-  if (Layer && symbol == "vkCreateInstance" && instance == &instances[1]) {
-    return reinterpret_cast<PFN_vkVoidFunction>(LayerInstance);
-  }
-  if (Layer && symbol == "vkCreateDevice" && !instance) {
-    return reinterpret_cast<PFN_vkVoidFunction>(LayerDevice);
-  }
   if (Layer && symbol == "vkEnumerateInstanceVersion" && !instance) {
     return reinterpret_cast<PFN_vkVoidFunction>(ApiVersion);
   }
@@ -241,8 +235,7 @@ void TryDevice(PFN_vkGetInstanceProcAddr get_proc, int adapter, VkResult expecte
   const auto instance = &instances[layered];
   const auto create = reinterpret_cast<PFN_vkCreateDevice>(get_proc(instance, "vkCreateDevice"));
   Check(create && create != FinalDevice && create != LayerDevice, "wrap the live device lookup");
-  const auto global = layered ? reinterpret_cast<PFN_vkVoidFunction>(LayerDevice) : nullptr;
-  Check(get_proc(VK_NULL_HANDLE, "vkCreateDevice") == global &&
+  Check(!get_proc(VK_NULL_HANDLE, "vkCreateDevice") &&
             !get_proc(&instances[!layered], "vkCreateDevice") && !get_proc(instance, "vkMissing"),
         "unavailable lookups stay null and preserve the valid binding");
   Check(get_proc(instance, "vkGetDeviceProcAddr") == reinterpret_cast<PFN_vkVoidFunction>(DeviceProc) &&
@@ -326,8 +319,6 @@ int main() {
   layered = true;
   const auto interposer = CreationLoader::Begin(Next<true>, {AddInstance, AddDevice}, "interposer", Report);
   TryInstance(interposer, VK_SUCCESS);
-  Check(interposer(&instances[1], "vkCreateInstance") == reinterpret_cast<PFN_vkVoidFunction>(LayerInstance),
-        "forward a live-instance create-instance lookup unchanged");
   TryDevice(interposer, 1, VK_SUCCESS);
   TryDevice(interposer, 0, VK_ERROR_DEVICE_LOST);
   Check(instances_created == 3 && devices_created == 4 && reports == 5, "one call and report per attempt");

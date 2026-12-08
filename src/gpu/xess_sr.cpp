@@ -385,7 +385,7 @@ class XeSSSrBackend final : public TemporalBackend {
     }
 #if defined(LARECOMP_GPU_HAS_VULKAN)
     if (vulkan_ && !xess::VulkanRequirementsEnabled(static_cast<VkDevice>(native_.device))) {
-      EndProbe("the Vulkan device was created without the XeSS requirements");
+      EndProbe(xess::VulkanRequirementsFailure());
       return;
     }
 #endif
