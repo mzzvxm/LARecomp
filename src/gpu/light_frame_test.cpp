@@ -137,7 +137,7 @@ void LayoutChecks() {
   Check(uint32_t(LightSource::kHeadlight) == 0 && uint32_t(LightSource::kLamp) == 1 && uint32_t(LightSource::kNeon) == 2 && uint32_t(LightSource::kPolice) == 3 &&
             uint32_t(LightSource::kMod) == 4 && uint32_t(LightSource::kOther) == 5,
         "LightSource numbers (light_set.h's)");
-  Check(uint32_t(LightLaw::kHeadlight) == 0 && uint32_t(LightLaw::kGameLamp) == 1 && uint32_t(LightLaw::kOmni) == 2 && uint32_t(LightLaw::kNeon) == 3, "LightLaw numbers (kNeon is the last of the two bits: GB-NEON-TUNE)");
+  Check(uint32_t(LightLaw::kHeadlight) == 0 && uint32_t(LightLaw::kGameLamp) == 1 && uint32_t(LightLaw::kOmni) == 2 && uint32_t(LightLaw::kNeon) == 3, "LightLaw numbers (kNeon is the last of the two bits)");
   Check(uint32_t(ShadowKind::kNone) == 0 && uint32_t(ShadowKind::kAtlas) == 1 && uint32_t(ShadowKind::kRtMask) == 2, "ShadowKind numbers");
   Check(uint32_t(ShadowLayer::kSingle) == 0 && uint32_t(ShadowLayer::kStatic) == 1 && uint32_t(ShadowLayer::kLive) == 2, "ShadowLayer numbers");
   Check(RoleBit(LightRole::kSurface) == kRoleMaskSurface && RoleBit(LightRole::kVolume) == kRoleMaskVolume && RoleBit(LightRole::kShadow) == kRoleMaskShadow,

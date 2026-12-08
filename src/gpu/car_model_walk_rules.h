@@ -76,7 +76,7 @@ inline constexpr uint32_t kVariants = 10;
 inline constexpr uint32_t kLods = 3;
 inline constexpr uint32_t kPaintRegions = 6;
 inline constexpr uint32_t kBodyPart = kPartSlots;  // Geometry::part of the body's geometries
-// Geometry::part of what is not in the model set (RT-MODEL-PARTS): the wheel manager's tyre and rim (car_model_wheel_rules.h), and the whole model of a traffic car
+// Geometry::part of what is not in the model set: the wheel manager's tyre and rim (car_model_wheel_rules.h), and the whole model of a traffic car
 // (car_model_traffic_rules.h).
 inline constexpr uint32_t kTyrePart = kPartSlots + 1;
 inline constexpr uint32_t kRimPart = kPartSlots + 2;
@@ -586,7 +586,7 @@ struct Options {
   // The phase 1 rule: every part at the second pass's lod (+6008). The retail loop asks the parts under 44 for the vehicle's lod (+6004), so the walker's default
   // is that; this switch is for the fixtures that were made with the other rule.
   bool all_parts_at_part_lod = false;
-  // The wheels (the manager's tyre and rim: car_model_wheel_rules.h WalkWheels) are walked too. RT-MODEL-PARTS; off only for the fixtures of the earlier rounds.
+  // The wheels (the manager's tyre and rim: car_model_wheel_rules.h WalkWheels) are walked too. Disabled only by earlier test fixtures.
   bool wheels = true;
 };
 

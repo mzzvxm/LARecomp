@@ -836,7 +836,7 @@ void TestMaterials() {
   CHECK(FinalizeMaterials(set, &textures, &rows, &materials, &table, &with_rows, &error));
   CHECK(with_rows.rows_applied == 1 && WordClass(materials[2].word) == uint32_t(gb::SurfaceClass::kGlass) && WordMetal(materials[2].word) == 255 && WordClass(materials[1].word) == 1 &&
         WordClass(materials[4].word) == 1);  // another entry of another texture: untouched
-  // RT-GREEN-BAND: a road's diffuse is (grey, specular mask, nothing): the road shaders (CityRoad, CityTunnelRoad) read DiffuseSampler's .xy and the pixel shader's base colour is the red channel as a
+  // a road's diffuse is (grey, specular mask, nothing): the road shaders (CityRoad, CityTunnelRoad) read DiffuseSampler's .xy and the pixel shader's base colour is the red channel as a
   // grey. Their materials carry the flag, their average is the tint x the RED mean as a grey (the mean of the three channels made the roads green or orange: the lime band on the lower half of the
   // ray traced car paint), the other road-class groups read colours and are left alone, and the flag is part of a material's identity
   {

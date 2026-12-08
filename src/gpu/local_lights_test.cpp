@@ -2235,8 +2235,8 @@ void SourceChecks(const std::string& src) {
     Check(ab_at != std::string::npos && settings.substr(ab_at, ab_end - ab_at).find("rex::kRequiresRestart") != std::string::npos, "the lamp A/B is a restart setting (the grid is built when the city's lights load)");
     Check(Has(settings, "bool, mcla_gpu_local_lights, false,"), "the pass is off by default");
     Check(Has(settings, "i32, mcla_gpu_local_lights_sources, 0,") && Has(settings, "i32, mcla_gpu_local_lights_ab, 0,") && Has(settings, "f64, mcla_gpu_local_lights_gain, 1.0,"), "the defaults: no source, the grid, gain 1");
-    Check(Has(settings, "i32, mcla_gpu_local_lights_cost_off, 0,") && Has(settings, "rex::kDebugOnly, rex::Range{0, 7});"), "GB-NEON-COST: the cost A/B defaults to 0 (all three savings on), range 0 to 7");
-    Check(Has(settings, "bool, mcla_gpu_neon_contact, true,"), "GB-NEON-CONTACT: the contact term is on by default");
+    Check(Has(settings, "i32, mcla_gpu_local_lights_cost_off, 0,") && Has(settings, "rex::kDebugOnly, rex::Range{0, 7});"), "the cost A/B defaults to 0 (all three savings on), range 0 to 7");
+    Check(Has(settings, "bool, mcla_gpu_neon_contact, true,"), "the contact term is on by default");
     {
       const size_t at = settings.find(", mcla_gpu_neon_contact, ");
       const size_t end = settings.find(");", at);

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray tracing WORLD FRAME, the shader side (CITY-RT package FRAME; the C++ twin and the layout's whole story are src/gpu/rt_world_frame_rules.h, the public header is
+// MCLA GPU renderer -- the ray tracing WORLD FRAME, the shader side (the C++ twin and the layout's whole story are src/gpu/rt_world_frame_rules.h, the public header is
 // src/gpu/rt_world_frame.h).
 //
 // What it gives a pass that traces the world (the SSR fallback, the probe field's update, the car reflections' city hits, the lamps and the emissive parts): in EVERY frame that has a top

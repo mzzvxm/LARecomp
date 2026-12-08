@@ -765,11 +765,11 @@ void RestChecks() {
         same = same && (std::isnan(a) ? std::isnan(t) : a == t);
       }
     }
-    Check(same, "CITY-RT G6: the shader's RrWithBounce is the twin's WithBounce on every pair of sources and bounce values (NaN included)");
+    Check(same, "the shader's RrWithBounce is the twin's WithBounce on every pair of sources and bounce values (NaN included)");
     Check(rg::WithBounce(3.0f, 9.0f) == 3.0f && rg::WithBounce(0.0f, 9.0f) == 9.0f && rg::WithBounce(0.0f, 0.0f) == 0.0f && rg::WithBounce(nan, 9.0f) == 9.0f,
-          "CITY-RT G6: a reflection's distance keeps the pixel, else the bounce light's stands (0 where it traced nothing: the surface's)");
+          "a reflection's distance keeps the pixel, else the bounce light's stands (0 where it traced nothing: the surface's)");
     Check(rg::HitDistance(false, rg::WithBounce(0.0f, 4096.0f)) == 4096.0f && rg::HitDistance(false, rg::WithBounce(0.0f, nan)) == 0.0f && rg::HitDistance(true, rg::WithBounce(0.0f, 7.0f)) == 65504.0f,
-          "CITY-RT G6: the bounce light's miss distance (4096) is a distance on a surface, a bad value is the surface's 0, the sky stays the sky's");
+          "the bounce light's miss distance (4096) is a distance on a surface, a bad value is the surface's 0, the sky stays the sky's");
     // the texel under a render pixel: the pixel scaled by the two sizes, clamped into the image; the identity at the same size
     bool texel_same = true, identity = true, monotone = true, in_range = true;
     for (uint32_t size : {1u, 7u, 960u, 1080u, 1920u, 2160u, 3840u}) {
@@ -786,7 +786,7 @@ void RestChecks() {
         if (hit <= size) in_range = in_range && rg::BounceTexel(size - 1, size, hit) == hit - 1u;   // the last pixel reads the last texel (the pass's image is never bigger than the picture)
       }
     }
-    Check(texel_same, "CITY-RT G6: the shader's RrBounceTexel is the twin's BounceTexel");
+    Check(texel_same, "the shader's RrBounceTexel is the twin's BounceTexel");
     // a pixel past the edge (the dispatch's partial groups are cut by the shader's own bounds test, but the function alone stays inside the image) reads the last texel
     bool clamped = true;
     for (uint32_t size : {1u, 960u, 1920u, 3840u}) {
@@ -797,11 +797,11 @@ void RestChecks() {
         }
       }
     }
-    Check(clamped, "CITY-RT G6: a pixel at or past the edge of the picture reads the image's last texel (the clamp)");
-    Check(identity && in_range && monotone, "CITY-RT G6: the texel under a pixel is the pixel itself at the same size, stays inside the image, never goes backwards, and the last pixel reads the last texel");
+    Check(clamped, "a pixel at or past the edge of the picture reads the image's last texel (the clamp)");
+    Check(identity && in_range && monotone, "the texel under a pixel is the pixel itself at the same size, stays inside the image, never goes backwards, and the last pixel reads the last texel");
     Check(rg::BounceTexel(0, 1920, 960) == 0 && rg::BounceTexel(1, 1920, 960) == 0 && rg::BounceTexel(2, 1920, 960) == 1 && rg::BounceTexel(3839, 3840, 1920) == 1919 && rg::BounceTexel(5, 0, 7) == 6 &&
               rg::BounceTexel(5, 10, 0) == 0,
-          "CITY-RT G6: two pixels a texel at half the size (the governor's reduced image), the traced size under a 4K picture, and no division by zero for an empty size");
+          "two pixels a texel at half the size (the governor's reduced image), the traced size under a 4K picture, and no division by zero for an empty size");
   }
   Check(hs::RrResponsivity(0.0f, 0.0f) == 0.0f && hs::RrResponsivity(0.3f, 0.6f) == 0.6f && hs::RrResponsivity(0.9f, 0.1f) == 0.9f && hs::RrResponsivity(2.0f, 0.0f) == 1.0f &&
             rg::Responsivity(0.3f, 0.6f) == 0.6f && rg::Responsivity(-1.0f, -1.0f) == 0.0f,
@@ -1018,10 +1018,10 @@ void RulesChecks(const std::string& gpu) {
                 Has(source, "push.info[3] = bounce_used ? bounce_used->slot : rr_guides::kNoSlot;") && Has(source, "in.bounce_hit->format == plume::RenderFormat::R16G16_FLOAT") && Has(source, "in.bounce_hit->width != 0 && in.bounce_hit->height != 0") &&
                 Has(source, "reads[reads_count++] = plume::RenderTextureBarrier(bounce_used->texture.get(), Layout::SHADER_READ);") && Has(source, "bounce_hits_used_ += bounce_used ? 1u : 0u;") &&
                 Has(header, "const HostImage* bounce_hit = nullptr;"),
-            "CITY-RT G6: the bounce light's hit image (RG16F, any size above 0) is the LAST choice of the hit distance, read at the texel under the pixel, only where no reflection wrote one; the slot goes in info.w (none: kNone), it is put in the read state and counted");
+            "the bounce light's hit image (RG16F, any size above 0) is the LAST choice of the hit distance, read at the texel under the pixel, only where no reflection wrote one; the slot goes in info.w (none: kNone), it is put in the read state and counted");
       Check(Has(cs, "g_hit[p] = RrHitDistance(sky, source)") && At(cs, "source = RrWithBounce(") > At(cs, "source = NgMax(source, g_textures[BindlessTexture2DIndex(g_push.slots2.w)]") && At(cs, "source = RrWithBounce(") < At(cs, "g_hit[p] = RrHitDistance(sky, source)"),
-            "CITY-RT G6: the bounce light's distance comes after both reflection writers' and before the guide's value is made of the source");
-      Check(Has(source, "push.info[3] = ") && !Has(source, "push.info[3] = 0;"), "CITY-RT G6: info.w is no longer unused (the old 0 would read as slot 0)");
+            "the bounce light's distance comes after both reflection writers' and before the guide's value is made of the source");
+      Check(Has(source, "push.info[3] = ") && !Has(source, "push.info[3] = 0;"), "info.w is no longer unused (the old 0 would read as slot 0)");
       Check(Has(cs, "g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z)") && Has(cs, "#if RR_MS"), "the multisampled variant reads the host sample that is the guest's sample 0 (info.z)");
       Check(Has(source, "push.info[2] = frame.sample0;") && Has(source, "frame.host_samples > 1"), "the host picks the variant by the planes' sample count and passes the guest's sample 0");
       // the pass is Want-driven and gated

@@ -660,7 +660,7 @@ std::string QuoteArgument(const std::string& value) {
 // `--debug_menu` then `--name=value` for every debug setting that is not at its default, whichever way
 // it got there: the line that brings a run back to this state (a bug report, a shortcut). A setting
 // whose value is empty is left out and counted in `skipped`: the game drops its whole command line for
-// an empty `--name=` (BACKLOG UW note).
+// an empty `--name=`.
 std::string LaunchArguments(int& used, int& skipped) {
     std::string line = "--debug_menu";
     used = 0;

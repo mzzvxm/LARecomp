@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray tracing WORLD FRAME: the rules (CITY-RT package FRAME; the public header is rt_world_frame.h, the shader side hlsl/rt_world_frame.hlsli)
+// MCLA GPU renderer -- the ray tracing WORLD FRAME: the rules (the public header is rt_world_frame.h, the shader side hlsl/rt_world_frame.hlsli)
 // ===========================================================================
 // WHAT THIS IS. The numbers every ray traced consumer of the WORLD needs in a frame, whether or not the player's car is in it: the lighting of the world as the camera's draws saw it, the
 // camera, the sun, the exposure, the time of day, the weather, the hit shading's calibration, and the lamps near the camera with a grid over them. rt_hit_frame.h already defines the first
