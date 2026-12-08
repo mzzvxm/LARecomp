@@ -566,7 +566,6 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
       ++day_by_class[int(material.cls)];
       // xPhysics__PSPhysics is the one exception. The day table includes it for physics props with normals in TEXCOORD1, while the material table classifies it with blended effects (class none, so it never
       // written"). A draw of it is blended, which the host masks (Why::kMaskedBlended), so it never writes; if one ever draws opaque it writes class 0 over a normal, which a consumer reads as "no material".
-      //
       const bool exception = row.name == "xPhysics__PSPhysics";
       Check(exception ? material.cls == mcla::gpu::gbuffer::SurfaceClass::kNone : (material.known && material.cls != mcla::gpu::gbuffer::SurfaceClass::kNone),
             std::string(row.name) + ": the material table gives it a class (so RT3 never says 'no data' where the stage wrote the normal; xPhysics is the one listed exception)");
@@ -615,7 +614,7 @@ void CheckRetail(const std::filesystem::path& folder, const std::string& helper,
   // the road and the tunnel road (a two lane diffuse), the grass and the terrain (three layers by a channel map), the physics props (a ColorSampler), the grime tints, and the store interior (its
   // fetch is in a branch)
   {
-    std::printf("RT3 class of the edited day shaders (the table of GB-F1 by name):");
+    std::printf("RT3 class of the edited day shaders (the classes by shader name):");
     for (const auto& [cls, n] : day_by_class) std::printf(" %d:%d", cls, n);
     std::printf("%c", 10);
   }

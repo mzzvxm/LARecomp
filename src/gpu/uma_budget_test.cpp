@@ -9,7 +9,6 @@
 // and a discrete RTX card. Edge cases include drivers that report only the carve-out, small or unknown RAM,
 // and heaps with no reported budget.
 // LegacyBiggest checks that the discrete-card case keeps its previous result.
-//
 
 #include <cstdint>
 #include <cstdio>

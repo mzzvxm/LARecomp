@@ -227,7 +227,7 @@ void FrameGeneration::Initialize(Device& device, FrameRing& frames, HostPasses& 
   UpdateDisplayRefresh();
 }
 
-bool FrameGeneration::StopPacer() {
+bool FrameGeneration::StopPacer(std::chrono::milliseconds limit) {
   std::thread thread;
   {
     std::unique_lock lock(mu_);
@@ -236,19 +236,10 @@ bool FrameGeneration::StopPacer() {
     }
     stop_ = true;
     cv_.notify_all();
-#ifdef _WIN32
-    // An in-flight driver call can outlive this wait. Keep its resources with the pacer.
-    cv_.wait_for(lock, std::chrono::seconds(3), [this] { return !running_; });
-    if (running_) {
-      REXLOG_ERROR("[gpu] frame generation: the pacer thread did not stop in 3 s (a present or an "
-                   "acquire is stuck in the driver); keeping its resources alive");
+    if (!cv_.wait_for(lock, limit, [this] { return !running_; })) {
+      PacerTimedOut("stop");
       return false;
     }
-#else
-    if (!ffx_fg::WaitOrFallBack(ffx_fg::PacerWait::kStop,
-        [&](auto limit) { return cv_.wait_for(lock, limit, [this] { return !running_; }); },
-        [&] { PacerTimedOut("stop"); })) return false;
-#endif
     thread = std::move(thread_);
   }
   thread.join();
@@ -260,6 +251,11 @@ void FrameGeneration::AbandonPacer() {
   abandon_pacer_.store(true);
   stop_ = true;
   cv_.notify_all();
+}
+
+bool FrameGeneration::WaitForAbandonedPacer(std::chrono::milliseconds limit) {
+  std::unique_lock lock(mu_);
+  return cv_.wait_for(lock, limit, [this] { return !running_; });
 }
 
 void FrameGeneration::Shutdown() {
@@ -412,6 +408,8 @@ FrameGeneration::Change FrameGeneration::Poll() {
     return Change::kOn;
   }
   if (active_ && !wanted_) {
+    std::lock_guard lock(mu_);
+    if (ffx_fg::PacerStopPending(pacer_timed_out_.load(), stop_, running_)) return Change::kNone;
     return Change::kOff;
   }
   return Change::kNone;
@@ -1132,15 +1130,12 @@ void FrameGeneration::DrainPresentQueue() {
             "frame generation present queue drain submit", "after frame generation drain wait");
 }
 
-#ifndef _WIN32
 void FrameGeneration::PacerTimedOut(const char* wait) {
   if (ffx_fg::MarkPacerTimeout(FrameGenerationWindowHidden(), pacer_timed_out_)) {
     REXLOG_WARN("[gpu] frame generation: {} timed out; switching to real frames when the queue drains", wait);
     cv_.notify_all();
   }
 }
-
-#endif
 
 bool FrameGeneration::WaitFence(plume::RenderCommandFence* fence,
                                  [[maybe_unused]] ffx_fg::PacerWait kind,

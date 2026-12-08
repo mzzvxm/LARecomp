@@ -670,7 +670,6 @@ class VariantStepImpl final : public VariantStep {
 
     // 2b. The G-buffer's material table, beside the variant pack, from the same containers (gbuffer_material_pack.h). Best effort: without it every draw takes the default
     // material word, so a failure here is a warning, not the step's.
-    //
     const MaterialTableResult material = WriteGBufferMaterialTable(*input.containers, input.out_dir);
     if (material.written) {
       SHADERPACK_LOG_INFO("G-buffer material table: {}", material.message);

@@ -62,6 +62,12 @@
 #include "mc_engine/display/ultrawide.h"
 #include "watch.h"
 
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+namespace mcla::gpu::backend::vulkan {
+bool DrainRetainedWindowQueues(plume::RenderCommandQueue* render_queue,
+                                plume::RenderSwapChain* swap_chain, std::chrono::milliseconds limit);
+}
+#endif
 
 namespace {
 
@@ -354,7 +360,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     car_refl_.SetCarRtRefl(&car_rt_refl_);
     // And the ray traced occlusion and sun term around the car (ao.h, car_rt_ao.h): the occlusion's own pass, with the same structures.
     ao_.InitializeCarRt(&car_rt_, &car_frame_);
-    // === CITY-RT BLOCK (city_rt_scene.h, city_rt_shadow.h): the city's geometry (the city pack the launcher builds, in the shader pack folder's `city` folder) as ray tracing
+    // === CITY RAY TRACING (city_rt_scene.h, city_rt_shadow.h): the city's geometry (the city pack the launcher builds, in the shader pack folder's `city` folder) as ray tracing
     // structures that join the car scene's top level, and the sun's shadows traced against them, read by the contact march. Both make nothing until the setting asks (mcla_gpu_rt_shadows;
     // auto is the High class), and nothing at all without ray queries.
     {
@@ -374,7 +380,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
       rt_scene_.Initialize(&car_rt_, &city_rt_, &city_hit_);
       ao_.InitializeRtAo(car_rt_, &city_rt_, rt_scene_);
       car_rt_refl_.SetSceneService(&rt_scene_);  // Requests scene geometry, hit data and textures for city reflections on car paint (city_refl.h).
-      // CITY-RT FRAME (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car, in t10 and t11 of the car scene's set (the scene's builder tells it the view and
+      // Ray tracing world frame (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car, in t10 and t11 of the car scene's set (the scene's builder tells it the view and
       // binds the buffers; the scene writes them at the trigger). The AO's draw hook gives it the light, the car frame the sky and the environment map, the shared products the exposure, the pack the lamps.
       {
         RtWorldFrame::Sources world_sources;
@@ -579,7 +585,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     gi_pixel_.Shutdown();  // Shut down the detail pass before its probe field, scenes, world frame and lights.
     rr_guides_.Shutdown();  // it holds a pointer to the G-buffer: before it
     ssr_.Shutdown();  // it holds pointers to the AO, the shared products and the G-buffer: before them
-    rt_world_.Shutdown();  // it holds pointers to the AO, the car frame, the shared products and the city scene (and asked the AO's draw hook for the light): before them (CITY-RT FRAME)
+    rt_world_.Shutdown();  // it holds pointers to the AO, the car frame, the shared products and the city scene (and asked the AO's draw hook for the light): before them
     gi_integration_.Shutdown();  // it holds pointers to the field, the apply, the AO and the city scene: first
     gi_update_.Shutdown();  // it holds pointers to the field, the car scene, the city scene, the scene service and the world frame: before the field (and before HostPasses)
     vpl_.Shutdown();
@@ -744,7 +750,10 @@ bool Renderer::Shutdown(bool fast_exit) {
   //    exits; producers and waiters are released. A thread that does not exit
   //    in time may still be inside any component, so nothing is destroyed.
   clock.Stage("the render thread's stop");
-  if (!thread_.Stop(kStopDeadline)) {
+  if (RetainRendererOnStopTimeout(thread_.Stop(kStopDeadline),
+                                  [this] { device_.CheckLost("render thread stop"); })) {
+    // A render thread still inside acquire or present may own the swap chain
+    // and the latency reducer. Keep them together through process exit.
     REXLOG_ERROR("[gpu] renderer left alive after {} presents: its render thread is stuck",
                  presented_);
     clock.Done();  // nothing more happens here: the close watchdog is not to wait for this shutdown
@@ -762,12 +771,25 @@ bool Renderer::Shutdown(bool fast_exit) {
     textures_.StopDecodeWorkers();
     hdr::Stop();
   };
-  const auto finish_retained = [&](bool lost, uint32_t builds, bool autosaving, bool pacer_stopped) {
+  const auto retained_wait = ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence);
+  const bool vulkan = ActiveBackend() == Backend::kVulkan;
+  env_hold::g_ready_renderer.store(0, std::memory_order_release);
+  env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
+  // Close admission before touching the pacer, draining queues or releasing
+  // objects. An admitted worker can be inside the driver for seconds.
+  clock.Stage("stopping new pipeline and vendor work");
+  const uint32_t builds = device_.StopPipelineBuilds();
+  passes_.precache().StopTakingWork();
+  pipelines_.RequestPrecacheStop();
+  const bool autosaving = pipelines_.Autosaving();
+  const bool lost = device_.CheckLost("renderer shutdown");
+  const bool retain = RetainRendererAtExit(lost, builds, autosaving);
+  const auto finish_retained = [&](bool lost_at_exit, bool pacer_stopped) {
     // A live worker may still own a command list, fence, cache or context.
     // The process-lifetime renderer keeps the device and these owners together.
-    if (lost) {
-      REXLOG_INFO("[gpu] shutdown: retaining the lost device and {} admitted build(s) for process exit",
-                  builds);
+    if (lost_at_exit) {
+      REXLOG_INFO("[gpu] shutdown: retaining the lost device and {} admitted build(s) for process exit "
+                  "(cache autosave {})", builds, autosaving ? "active" : "idle");
     } else {
       clock.Stage("saving the guest pipeline records for process exit");
       const size_t host = passes_.precache().StopForProcessExit();
@@ -780,6 +802,39 @@ bool Renderer::Shutdown(bool fast_exit) {
                   device_.vendor_workers());
     }
     stop_cpu_workers();
+    const bool interposed = vulkan && dlss::VulkanInstanceProcAddr();
+    const auto window = PlanRetainedWindowTeardown(lost_at_exit, pacer_stopped, vulkan, interposed);
+    if (window.detach_latency) {
+      clock.Stage("detaching window latency for retained shutdown");
+      const bool latency_detached = latency::Shutdown(latency::ShutdownMode::kRetainedWindow);
+      if (latency_detached) REXLOG_INFO("[gpu] shutdown: detached window latency for retained exit");
+      // Vulkan's surface needs the native window (and on Wayland its
+      // connection) until destruction. DXGI has no such surface dependency,
+      // so retain its chain and any Streamline proxy with the device.
+      bool queues_drained = !window.drain_queues;
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+      if (window.drain_queues && latency_detached && swap_chain_.native()) {
+        clock.Stage("draining the Vulkan window queues for retained shutdown");
+        queues_drained = backend::vulkan::DrainRetainedWindowQueues(
+            device_.queue(), swap_chain_.native(), retained_wait);
+      }
+#endif
+      if (window.CanReleaseSwapChain(latency_detached, queues_drained) && swap_chain_.native()) {
+        clock.Stage("releasing the Vulkan swap chain and surface for retained shutdown", true);
+        swap_chain_.Shutdown();
+        REXLOG_INFO("[gpu] shutdown: released the Vulkan swap chain and surface before window teardown");
+      } else if (vulkan && swap_chain_.native()) {
+        // An in-flight latency call can still name the chain. A Streamline
+        // interposer can also enter vendor teardown while a worker is inside it.
+        // A queue that did not drain can still be presenting a submitted image.
+        const char* reason = interposed ? "Streamline interposer owns the chain"
+                             : !latency_detached ? "latency call still uses the chain"
+                                                 : "presentation queues did not drain";
+        REXLOG_INFO("[gpu] shutdown: retaining the Vulkan swap chain for process exit ({})", reason);
+      }
+    } else if ((lost_at_exit || vulkan) && swap_chain_.native()) {
+      REXLOG_INFO("[gpu] shutdown: retaining the swap chain and latency for the running pacer");
+    }
     clock.Done();
     REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
                 presented_, guest_presents_, idle_presents_, skipped_);
@@ -788,22 +843,17 @@ bool Renderer::Shutdown(bool fast_exit) {
   const auto retain_if_lost = [&](const char* checkpoint) {
     if (!device_.CheckLost(checkpoint)) return false;
     fg_.AbandonPacer();
-    return finish_retained(true, 0, false, true);
+    return finish_retained(true, true);
   };
-  env_hold::g_ready_renderer.store(0, std::memory_order_release);
-  env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
-  // Close admission before touching the pacer, draining queues or releasing
-  // objects. An admitted worker can be inside the driver for seconds.
-  clock.Stage("stopping new pipeline and vendor work");
-  const uint32_t builds = device_.StopPipelineBuilds();
-  passes_.precache().StopTakingWork();
-  pipelines_.RequestPrecacheStop();
-  const bool autosaving = pipelines_.Autosaving();
-  const bool lost = device_.CheckLost("renderer shutdown");
-  const bool retain = RetainRendererAtExit(lost, builds, autosaving);
+  const auto join_if_alive = [&](const char* stage, auto join) {
+    clock.Stage(stage);
+    return JoinUnlessDeviceLost(stage, retain_if_lost, join);
+  };
   // The pacer drains what it holds and ends before anything waits the GPU idle or goes.
   clock.Stage("the frame generation pacer's stop");
-  const bool pacer_stopped = !retain && fg_.StopPacer();
+  const bool stop_pacer = !retain || (vulkan && !lost);
+  const bool pacer_stopped = stop_pacer &&
+      fg_.StopPacer(retain ? retained_wait : ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
   if (!pacer_stopped) fg_.AbandonPacer();
   clock.Stage("the final reports");
   ReportDroppedPresents(present_drops_.TakePending());
@@ -825,9 +875,13 @@ bool Renderer::Shutdown(bool fast_exit) {
   trace_.Finish();
   // Nothing reads or watches guest memory any more.
   guest_memory_.Shutdown();
-  if (!pacer_stopped) {
-    return finish_retained(lost || device_.CheckLost("after stopping the frame generation pacer"),
-                           builds, autosaving, false);
+  if (retain || !pacer_stopped) {
+    const bool lost_at_exit = lost || device_.CheckLost("after stopping the frame generation pacer");
+    // A retained pacer can still be in one Vulkan fence wait. Use its existing
+    // limit to let it park. An earlier orderly stop already spent its budget.
+    const bool stopped = pacer_stopped ||
+        (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_wait));
+    return finish_retained(lost_at_exit, stopped);
   }
   if (retain_if_lost("renderer shutdown")) return true;
   // A frame held to its time is not presented any more: presenting from here
@@ -864,15 +918,15 @@ bool Renderer::Shutdown(bool fast_exit) {
   dlssg_.Shutdown(swap_chain_);
   if (retain_if_lost("after DLSS frame generation shutdown")) return true;
   temporal_.Shutdown();
-  if (retain_if_lost("after upscaler shutdown")) return true;
-  clock.Stage("joining the host pipeline builders");
-  passes_.precache().Stop();
+  if (!join_if_alive("joining the host pipeline builders", [this] { passes_.precache().Stop(); })) {
+    return true;
+  }
   clock.Stage("the effects, the targets and the memory");
   rt_lights_.Shutdown();  // the same, local light ray tracing (rt_lights.h)
   gi_pixel_.Shutdown();  // The detail pass consumes the same frame data (gi_pixel.h).
   rr_guides_.Shutdown();  // it holds a pointer to the G-buffer: before it
   ssr_.Shutdown();  // it holds pointers to the AO, the shared products and the G-buffer: before them
-  rt_world_.Shutdown();  // the same, CITY-RT FRAME (rt_world_frame.h)
+  rt_world_.Shutdown();  // stop the world frame before its dependencies (rt_world_frame.h)
   gi_integration_.Shutdown();  // it holds pointers to the field, the apply, the AO and the city scene: first
   gi_update_.Shutdown();  // it holds pointers to the field, the car scene, the city scene, the scene service and the world frame: before the field (and before HostPasses)
   vpl_.Shutdown();
@@ -909,9 +963,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   hdr_scene_.Shutdown();
   layers_.Shutdown();
   overlay_.Shutdown();
-  clock.Stage("joining the present and post pipeline builders");
-  present_.Shutdown();
-  post_.Shutdown();
+  if (!join_if_alive("joining the present pipeline builder", [this] { present_.Shutdown(); })) return true;
+  if (!join_if_alive("joining the post pipeline builder", [this] { post_.Shutdown(); })) return true;
   clock.Stage("the texture and resolve memory");
   vram_.Shutdown();
   textures_.Shutdown();
@@ -927,8 +980,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   hdr::Stop();
   geometry_.Shutdown();
   upload_.Shutdown();
-  clock.Stage("joining the guest pipeline builders and saving the cache");
-  pipelines_.Shutdown();
+  if (!join_if_alive("joining the guest pipeline builders and saving the cache",
+                      [this] { pipelines_.Shutdown(); })) return true;
   clock.Stage("the samplers, the shaders and the guest layout");
   samplers_.Shutdown();
   shaders_.Shutdown();
@@ -1310,7 +1363,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
         // same side channel (top byte 0x7F), so they are told first.
         plume::RenderCommandList* list = OpenFrameList();
         PerfScope label(markers_, list, mirror_view::IsBeginMarker(bucket) ? "MirrorViewBegin" : "MirrorViewEnd", PerfMarkers::kEvent);
-        scene_.OnMirrorMarker(bucket, reinterpret_cast<const CompositeRecord*>(payload)->tag, list);  // the begin's tag: the field this phase's camera was built with (MV-J2)
+        scene_.OnMirrorMarker(bucket, reinterpret_cast<const CompositeRecord*>(payload)->tag, list);  // the begin's tag: the field this phase's camera was built with
         return;
       }
       if (mc::ultrawide::IsUiMessage(bucket)) {

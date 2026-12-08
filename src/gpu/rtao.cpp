@@ -525,7 +525,6 @@ void RtAo::ReadStats(uint64_t frame, uint64_t epoch, bool probe) {
   for (uint32_t i = 0; i < counters_.size(); ++i)
     counters_[i] += data[i];
   if (probe && epoch == mesh_epoch_) {
-    //
     cabin_closed_ = rtao::CabinClosed(data[5], data[4]);
     closed_probes_ += cabin_closed_;
     open_probes_ += !cabin_closed_;

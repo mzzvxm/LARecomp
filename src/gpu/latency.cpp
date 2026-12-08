@@ -119,6 +119,10 @@ struct Module {
   // The reducer: set by Initialize, taken by Shutdown.
   std::mutex mutex;
   std::shared_ptr<Reducer> reducer;
+  // A retained exit can overlap a latency wait or a vendor call. Keep their
+  // reducers alive without publishing them or calling into the driver.
+  std::shared_ptr<Reducer> retained_reducer;
+  std::shared_ptr<Reducer> retained_base;
 
   std::atomic<bool> xell_active{false};
   std::mutex xell_mutex;
@@ -582,25 +586,32 @@ void Initialize(Device& device, SwapChain& swap_chain) {
               ReadWant(*reducer).on ? "on" : "off");
 }
 
-void Shutdown(bool keep_streamline) {
-  ReleaseXell();
+bool Shutdown(ShutdownMode mode) {
   Module& m = M();
   m.counting.store(false, std::memory_order_release);
   std::shared_ptr<Reducer> reducer;
   std::shared_ptr<Reducer> base;
-  bool streamline;
   {
     std::lock_guard lock(m.mutex);
     reducer.swap(m.reducer);
     base.swap(m.base);
-    streamline = g_streamline_on.exchange(false, std::memory_order_relaxed);
+    g_streamline_on.store(false, std::memory_order_relaxed);
   }
   m.kind.store(Kind::kNone, std::memory_order_relaxed);
   const bool applied = m.mode_applied.exchange(false, std::memory_order_relaxed);
-  // A Streamline worker can own the runtime lock. On process exit its reducer
-  // is detached without calling the runtime. The native reducer must still
-  // finish using the swap chain before the renderer releases it.
-  if (reducer && !(keep_streamline && streamline)) {
+  m.rearm_request.store(false, std::memory_order_relaxed);
+  if (mode == ShutdownMode::kRetainedWindow) {
+    const bool reducer_detached = !reducer || reducer->DetachSwapChainForExit();
+    const bool base_detached = !base || base->DetachSwapChainForExit();
+    // These are process-lifetime owners. For example, a Vulkan sleep may
+    // still use its semaphore after it released its lock on the swap chain.
+    if (reducer) m.retained_reducer = std::move(reducer);
+    if (base) m.retained_base = std::move(base);
+    return reducer_detached && base_detached;
+  }
+  // XeLL calls into the driver: only on the orderly path, never on a retained exit.
+  ReleaseXell();
+  if (reducer) {
     if (applied && reducer->SetMode(false, false)) {
       REXLOG_INFO("[gpu] low latency: {} was set off for shutdown", reducer->Name());
     }
@@ -609,7 +620,7 @@ void Shutdown(bool keep_streamline) {
   if (base) {
     base->Shutdown();  // the device's own, put aside while Streamline's was in use
   }
-  m.rearm_request.store(false, std::memory_order_relaxed);
+  return true;
 }
 
 void OnRenderFrameOpen() {

@@ -27,9 +27,6 @@
 // moves them to the sides of a wide one. The Xenia renderer keeps the game's 16:9 with bars in a taller window.
 //
 //
-//
-//
-//
 // The aspect ratio is the setting `aspect_ratio` (hooks/graphics.cpp, the pause menu's DISPLAY > ASPECT
 // RATIO) and the window's size. AUTO is the window's own shape: it follows the window as it is resized,
 // goes fullscreen or changes monitor, with nothing to set, between 9:16 and 32:9 (a window beyond that has
@@ -111,7 +108,6 @@ void Init();
 //    their depth test against the scene's depth needs the unmoved position). The two hooks around
 //    the list's draw tell the renderer which draws they are (NoteWorldIcons, gpu/scene.h OnUiMessage).
 //
-//
 
 // Half the width and the height of the stage the game's Flash movies are laid out on (the game's screen is
 // 1280x720).
@@ -161,8 +157,6 @@ void NoteWorldIcons(bool begin);
 //   the picture: with 16:9 in it the cursor could not leave the middle 16:9 of a wide picture and the
 //   icons outside it would not be placed. MapVisibleAspect().
 //
-//
-//
 
 // The aspect ratio to give sub_826206B0 where it loads 0x8201FAC8; the constant's own value while the
 // picture is 16:9. The game works the half width of the ground it sees as tan(aspect * the half
@@ -191,7 +185,6 @@ double MapVisibleHalfFov();
 // for them (the engine's cutscenes are full-screen 16:9 pictures, movies are flat frames the present
 // places in the middle of the frame with their own bars): if a cutscene does draw bars as Flash, they are
 // squeezed with the rest of the UI.
-//
 
 // --- the HUD's corner pieces (the setting hud_width) --------------------------------------------------
 //
@@ -244,8 +237,6 @@ double MapVisibleHalfFov();
 //
 // The piece names and sides come from the movie and its script. The placement hook reads
 // the parent at +184 and the command name at +196.
-//
-//
 //
 // `chat` is a left piece (a text box at the top left that the game's script does not offset), that the rep and
 // cash pop-ups are the Splash clips (messages, centred: the natives are SplashManager_Splash*, not which clip

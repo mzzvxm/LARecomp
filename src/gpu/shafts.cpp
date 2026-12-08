@@ -1196,7 +1196,6 @@ const HostImage* SunShafts::PrepareComposite(plume::RenderCommandList* list) {
     push.slots[3] = std::bit_cast<uint32_t>(weights[1]);
     std::copy_n(weights.begin() + 2, 2, push.sizes + 2);
     std::copy_n(weights.begin() + 4, 4, push.tint);
-    //
     passes_->DrawInto(list, shaft_, accumulate, &push, sizeof(push));
   }
   pass_timing_->Mark(list, "after shafts blur");
@@ -1275,7 +1274,6 @@ void SunShafts::RecordCapture(plume::RenderCommandList* list, const Pending& pla
   push.sizes[0] = float(plan.render[0]);
   push.sizes[1] = float(plan.render[1]);
   std::copy_n(plan.tint, 3, push.tint);
-  //
   pass_timing_->Mark(list, "capture shaft light");
   passes_->DrawInto(list, capture_, capture_pipeline_.get(), &push, sizeof(push));
   pass_timing_->Mark(list, "after capture shaft light");

@@ -9,11 +9,17 @@
 #include "backend_impl.h"
 
 #include <algorithm>
+#include <chrono>
 #include <concepts>
 #include <cstring>
+#include <exception>
 #include <format>
+#include <future>
 #include <iterator>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <rex/logging/log_category.h>
@@ -90,7 +96,6 @@ class VulkanInterfaceWithPipelineDebug final : public plume::VulkanInterface {
  public:
   explicit VulkanInterfaceWithPipelineDebug(const plume::VulkanInterfaceHooks& hooks)
       : VulkanInterface(hooks) {
-    //
     if (instance && debugUtils && vkCreateDebugUtilsMessengerEXT && vkDestroyDebugUtilsMessengerEXT) {
       VkDebugUtilsMessengerCreateInfoEXT info{};
       info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
@@ -317,7 +322,6 @@ WaveOps QueryWaveOps(plume::RenderDevice* device) {
     return out;
   }
   // The core 1.1 structure (the instance asks for 1.2): what the physical device supports in each stage, which the device creation does not change.
-  //
   VkPhysicalDeviceSubgroupProperties subgroup = {};
   subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
   VkPhysicalDeviceProperties2 properties = {};
@@ -779,6 +783,38 @@ bool QueryPresentStatistics(plume::RenderSwapChain*, PresentStatistics&) {
   return false;
 }
 
+bool DrainRetainedWindowQueues(plume::RenderCommandQueue* render_queue,
+                                plume::RenderSwapChain* swap_chain, std::chrono::milliseconds limit) {
+  if (!render_queue || !swap_chain) return false;
+  auto* render = static_cast<plume::VulkanCommandQueue*>(render_queue);
+  auto* present = static_cast<plume::VulkanSwapChain*>(swap_chain)->commandQueue;
+  if (!present) return false;
+  // A queue wait can enter the driver while another worker is compiling.
+  // On timeout the process-owned renderer keeps both queues and the window's
+  // GPU objects alive. The waiter owns no objects that it could free later.
+  try {
+    std::packaged_task<bool()> drain([render, present] {
+      const auto wait = [](plume::VulkanCommandQueue* queue) {
+        const std::scoped_lock lock(*queue->queue->mutex);
+        return vkQueueWaitIdle(queue->queue->vk);
+      };
+      VkResult result = wait(render);
+      if (result == VK_SUCCESS && render->queue != present->queue) result = wait(present);
+      return result == VK_SUCCESS || result == VK_ERROR_DEVICE_LOST;
+    });
+    auto result = drain.get_future();
+    std::thread waiter(std::move(drain));
+    if (result.wait_for(limit) != std::future_status::ready) {
+      waiter.detach();
+      return false;
+    }
+    waiter.join();
+    return result.get();
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 #ifndef _WIN32
 bool WaitFrameGenerationFence(plume::RenderCommandFence* fence, uint64_t timeout_ns) {
   const auto* native = static_cast<const plume::VulkanCommandFence*>(fence);
@@ -798,7 +834,6 @@ AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
   }
   static_assert(VK_SUCCESS == 0 && VK_NOT_READY == kVkNotReady && VK_TIMEOUT == kVkTimeout &&
                 VK_SUBOPTIMAL_KHR == kVkSuboptimal);
-  //
   // The normal Plume present still consumes the per-image semaphore and supplies Reflex present IDs.
   return ClassifyVulkanAcquire(vkAcquireNextImageKHR(
       chain->commandQueue->device->vk, chain->vk, 0, semaphore->vk, VK_NULL_HANDLE, image));
@@ -1043,7 +1078,6 @@ int DeviceIndexFor(const std::string& name) {
   // Plume is not started on this path (the SDK's emulated GPU runs), so this makes the loader and a
   // throwaway instance of its own, through volk like Plume, and keeps none of it: the instance goes
   // again, and every function is taken from it by name instead of through volk's global table.
-  //
   if (volkInitialize() != VK_SUCCESS || !vkGetInstanceProcAddr) {
     return -1;
   }

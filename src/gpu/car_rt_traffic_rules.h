@@ -38,14 +38,10 @@
 // The brake should make the reflected lamp brighter than the tail light in the night scene.
 // The day scene shows neither glow.
 //
-//
 // Only the traffic paint shader with a suitable environment read can receive the reflection variant.
-//
-//
 //
 // The opponent reflection census counts traffic rectangles, admissions and rejections by the area and distance budget.
 // The car-lights census reports the lamp inputs.
-//
 //
 // Traffic paint variants:
 // At night a car may use xAmbientCarPaint::PSAmbientCarPaint or
@@ -62,10 +58,6 @@
 // and the paint variant's constants. A moving car writes an ID. A parked car or a stationary 'car <id> ambient' does not.
 // The walker (car_model_walk.cpp AddTraffic) leaves a car the main view shows to the draw path, so such a
 //      visible car needs another way to enter the top-level structure when the draw path did not claim it.
-//
-//
-//
-//
 //
 // This header includes car_rt_opp_refl_rules.h and nothing of the renderer; car_rt_traffic_rules_test.cpp builds on its own.
 // ===========================================================================
@@ -142,7 +134,7 @@ struct TrafficPlan {
   uint32_t traffic_far = 0;          // left out: too far or too small
   uint32_t traffic_over = 0;         // left out: the traffic's share or the pass's limit
   uint64_t traffic_texels = 0;       // the admitted traffic cars' areas (counted in plan.texels too)
-  std::vector<uint32_t> admitted_cars;  // RT-PARKED-PAINT: the indices (into the `cars` the plan was made from) of every car admitted, opponents first, then the traffic's; the parked cars' marks are made from these
+  std::vector<uint32_t> admitted_cars;  // the indices (into the `cars` the plan was made from) of every car admitted, opponents first, then the traffic's; the parked cars' marks are made from these
   bool operator==(const TrafficPlan&) const = default;
 };
 

@@ -763,7 +763,7 @@ void ConsumerWiringChecks(const std::string& dir) {
   const std::string rules = ReadFile(dir + "/dlss_rr_rules.h");
   Check(Has(rules, "{\"screen-space reflections\", true, false},") && Has(rules, "{\"ray traced car reflections\", true, false},"), "dlss_rr_rules.h: SSR and the cars' reflections have a raw mode and are not trusted to AUTO yet");
   Check(Has(rules, "{\"ray traced city reflections\", true, false},") && Has(rules, "{\"ray traced bounce light\", true, false},"),
-        "dlss_rr_rules.h: the city's reflections (the fallback, CITY-RT R6) and the bounce light's per-pixel pass (CITY-RT G6) have a raw mode and are not trusted to AUTO");
+        "dlss_rr_rules.h: the city's reflections (the ray traced fallback) and the bounce light's per-pixel pass have a raw mode and are not trusted to AUTO");
   const std::string ssr = ReadFile(dir + "/ssr.cpp");
   const size_t sb = At(ssr, "void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx) {");
   const size_t se = At(ssr, "\n}\n", sb == std::string::npos ? 0 : sb);
@@ -771,7 +771,7 @@ void ConsumerWiringChecks(const std::string& dir) {
   Check(!sfn.empty() && Has(sfn, "denoiser::NoteConsumer(rr::Consumer::kSsr, level_ != ssr::Level::kOff);"), "ScreenReflections::BeginFrame tells the board whether SSR is on");
   Check(Before(sfn, "level_ = level;", "denoiser::NoteConsumer(rr::Consumer::kSsr"), "... after the level is settled (a setting that cannot be made reads as off)");
   Check(Has(sfn, "denoiser::NoteConsumer(rr::Consumer::kCityRtReflections, rt_.wanted());") && Before(sfn, "rt_.BeginFrame(garage ? ssr::Level::kOff : level_, classify_enabled_);", "denoiser::NoteConsumer(rr::Consumer::kCityRtReflections"),
-        "ScreenReflections::BeginFrame tells the board whether the ray traced fallback is wanted (CITY-RT R6), after the fallback has decided its level");
+        "ScreenReflections::BeginFrame tells the board whether the ray traced fallback is wanted, after the fallback has decided its level");
   Check(Has(ssr, "#include \"denoiser_setting.h\""), "ssr.cpp includes the board");
   const std::string car = ReadFile(dir + "/car_selfrefl.cpp");
   const size_t cb = At(car, "void CarSelfRefl::BeginFrame(gbuffer::PauseFxView pause_fx) {");

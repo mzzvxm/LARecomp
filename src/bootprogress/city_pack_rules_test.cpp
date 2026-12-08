@@ -1,5 +1,5 @@
 // A check that needs no game: the city pack's start-up rules (bootprogress/city_pack_rules.h): which state the renderer is told, when the game builds the pack in the background and
-// how hard, the words of the log and the command line's @citypack lines; and the hit data's (CITY-HIT-ACTION): which command line actions run in which order (PlanActions), the states and
+// how hard, the words of the log and the command line's @citypack lines; and the hit-data actions: which command line actions run in which order (PlanActions), the states and
 // the words of its build and check. Build: cmake --build <build dir> --target larecomp_city_pack_rules_test, then run it (exit 0 = passed);
 // or standalone: clang++ -std=c++23 -I src src/bootprogress/city_pack_rules_test.cpp
 
@@ -88,7 +88,7 @@ void TestLines() {
   CHECK(StatusName(Status::kCancelled) == "cancelled" && StatusName(Status::kFailed) == "failed" && StatusName(Status::kNoArchive) == "no archive");
   CHECK(ExitCodeFor(Status::kOk) == 0 && ExitCodeFor(Status::kUpToDate) == 0 && ExitCodeFor(Status::kNotNeeded) == 0);
   CHECK(ExitCodeFor(Status::kCancelled) == 1 && ExitCodeFor(Status::kFailed) == 1 && ExitCodeFor(Status::kNoArchive) == 1);
-  // the hit data's two more answers (CITY-HIT-ACTION): the hit data goes over a city pack that is not there; the stat check found it missing or stale. Both are exit 1.
+  // the hit data's two more answers: the hit data goes over a city pack that is not there; the stat check found it missing or stale. Both are exit 1.
   CHECK(StatusName(Status::kNoPack) == "no pack" && StatusName(Status::kNotCurrent) == "not current");
   CHECK(ExitCodeFor(Status::kNoPack) == 1 && ExitCodeFor(Status::kNotCurrent) == 1);
   CHECK(LineResult(Status::kNoPack, "x") == "@citypack|result|no pack|x" && LineResult(Status::kNotCurrent, "why") == "@citypack|result|not current|why");

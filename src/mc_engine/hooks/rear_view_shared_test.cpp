@@ -161,7 +161,7 @@ void TestCameraPacking() {
   c.seq = 7;
   c.from_request = true;
   const vlink::CameraFacts back = vlink::UnpackCamera(vlink::Pack(c));
-  Check(back.from_request, "the 'built with the host's request' bit survives (MV-J2)");
+  Check(back.from_request, "the 'built with the host's request' bit survives");
   c.from_request = false;
   Check(!vlink::UnpackCamera(vlink::Pack(c)).from_request && vlink::UnpackCamera(vlink::Pack(c)).seq == 7, "and it does not touch the sequence number or the fields");
   c.from_request = true;
@@ -181,7 +181,7 @@ void TestCameraPacking() {
   Check(!vlink::CurrentCamera().valid(), "Withdraw clears it");
 }
 
-// MV-J2: the field of ONE phase rides on its begin marker (the composite record's second word): the round trip, what the guest tags a phase with, and that a begin of one phase cannot carry the field of a
+// the field of ONE phase rides on its begin marker (the composite record's second word): the round trip, what the guest tags a phase with, and that a begin of one phase cannot carry the field of a
 // later camera build.
 void TestPhaseField() {
   // the packing: centidegrees across (16 bits), up (15 bits), the top bit for 'the host's request'

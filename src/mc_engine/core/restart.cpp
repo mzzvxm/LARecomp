@@ -106,7 +106,6 @@ bool WaitForRestartedGame() {
   const auto result = restart::WaitForHandoff({argv, static_cast<size_t>(argc)}, 30'000);
   LocalFree(argv);
 
-  //
   switch (result.status) {
     case HandoffStatus::NoHandoff:
       return false;
@@ -191,7 +190,6 @@ bool RelaunchGame() {
   startup.StartupInfo.cb = sizeof(startup);
   startup.lpAttributeList = list;
   PROCESS_INFORMATION process{};
-  //
   const bool started =
       UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self, sizeof(self),
                                 nullptr, nullptr) &&
@@ -337,7 +335,6 @@ bool RelaunchGame() {
     return false;
   }
 
-  //
   const auto spawned =
       handoff::SpawnReplacement(exe, *args, self->identity, [](const char* path, char* const* argv) {
         pid_t child = 0;

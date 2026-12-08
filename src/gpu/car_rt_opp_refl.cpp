@@ -46,7 +46,7 @@ traffic::Level TrafficLevel(gpu_class::GpuClass budget_class) {
   return traffic::LevelWith(traffic::LevelFor(budget_class), int(larecomp::settings::mcla_gpu_car_rt_traffic_refl.Get()));
 }
 
-// The screen rectangle of each other car's box with a paint instance (BoxRect, in image texels), and which box each rectangle is of: the pass's own rectangles and the parked cars' marks (RT-PARKED-PAINT)
+// The screen rectangle of each other car's box with a paint instance (BoxRect, in image texels), and which box each rectangle is of: the pass's own rectangles and the parked cars' marks
 // are made from the same ones, so the cars marked are the cars traced.
 void CarRects(const CarRtView& view, double tan_x, double tan_y, uint32_t render_width, uint32_t render_height, uint32_t divisor, uint32_t image_width, uint32_t image_height,
               std::vector<traffic::CarRect>* rects, std::vector<uint32_t>* rect_box, bool one_ray) {
@@ -298,7 +298,7 @@ bool CarRtOppRefl::Record(const Frame& f) {
   return true;
 }
 
-// RT-PARKED-PAINT: the marks the history pass draws before this pass runs, one for every parked car the pass will trace (the same boxes, the same rectangles, the same admission as Record's: the
+// the marks the history pass draws before this pass runs, one for every parked car the pass will trace (the same boxes, the same rectangles, the same admission as Record's: the
 // class's traffic level and the opponents' budget; the budget here is the class's alone, where Record's may be lowered by the city's cell, so a mark may be made for a car the pass then leaves
 // out: the admission is monotone in the budget, never the other way). Nothing while the switch is off, the pass has no pipeline yet, no traffic level, or no parked car has a rectangle in the picture.
 std::vector<car_rt_parked_paint::Mark> CarRtOppRefl::ParkedMarks(const MarkInput& in) {

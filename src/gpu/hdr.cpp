@@ -195,10 +195,6 @@ bool WantsHdr(Mode mode, bool display_known, bool display_hdr) {
   return mode == Mode::kOn || (mode == Mode::kAuto && display_known && display_hdr);
 }
 
-//
-//
-//
-//
 // Reads the display and publishes it; logs what changed. `immediate`: what it says is published at
 // once (the first answer, or a setting that has just left off); otherwise a change of its state
 // waits for the next poll to say the same, a second later.

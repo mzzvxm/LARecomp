@@ -6,7 +6,6 @@
 // (ui/overlay_input_core.h) and the controller toast's roster of connects and disconnects.
 // Build: cmake --build <build dir> --target larecomp_input_state_test, then run it; exit 0 = passed. The glue
 // (the window listener, the SDK's device list, the XamInputGetState wrapper) is not in here: it needs the game,
-//
 
 #include <cstdint>
 #include <cstdio>

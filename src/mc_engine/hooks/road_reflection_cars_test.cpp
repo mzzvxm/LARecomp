@@ -1,6 +1,5 @@
 // Debug probe for drawing vehicles into the game's wet-road reflection.
 //
-//
 // mcla_gpu_road_reflection_cars_test: 0 = off (the default; nothing here changes anything then), 1 = the
 // player's car, 2 = the player's car and the other vehicles (traffic). Never saved (.debug_only()).
 //

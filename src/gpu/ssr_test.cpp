@@ -2483,7 +2483,7 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
     const bool restart = decl != std::string::npos && end != std::string::npos && settings.substr(decl, end - decl).find("kRestart") != std::string::npos;
     in_all = in_all && tagged && !restart && Has(settings, "inline auto& " + n + " = g_gpu." + n + ";") && Has(manifest, "\"" + n + "\": {") && Has(meta, "{\"" + n + "\", \"MCLA/GPU\"},");
   }
-  Check(in_all, "RR-4: the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, on by default, in the settings header, its aliases, the manifest and the meta list");
+  Check(in_all, "the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, on by default, in the settings header, its aliases, the manifest and the meta list");
   Check(Has(rules, "kRawReleaseAfter = 120") && Has(rules, "enum class RawWhy : uint8_t {"), "RR-4a: the rules header carries the raw rules");
   (void)trace_ps;
 }
@@ -2552,7 +2552,7 @@ void TestSources(const std::string& dir) {
   // the setting: off by default (`auto` whose cells are all off), the row's mcla_gpu_ssr a player setting, the other eight debug-only, in the three generated files
   // (the declaration's text is built here, not written out: tools\check_settings_exposure.py reads every REX_SETTING( in the sources, this file's too)
   const std::string rex_setting = std::string("REX_") + "SETTING(";
-  Check(Has(settings, rex_setting + "std::string, mcla_gpu_ssr, \"auto\"") && Has(settings, "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\"));"), "GB-J: mcla_gpu_ssr is auto by default (the class cell, off) and allows auto, off, high, ultra");
+  Check(Has(settings, rex_setting + "std::string, mcla_gpu_ssr, \"auto\"") && Has(settings, "rex::Allowed(\"auto\", \"off\", \"high\", \"ultra\"));"), "mcla_gpu_ssr is auto by default (the class cell, off) and allows auto, off, high, ultra");
   bool every = true;
   for (const char* name : {"mcla_gpu_ssr", "mcla_gpu_ssr_view", "mcla_gpu_ssr_strength", "mcla_gpu_ssr_min_smooth", "mcla_gpu_ssr_stub", "mcla_gpu_ssr_wet", "mcla_gpu_ssr_history", "mcla_gpu_ssr_fallback", "mcla_gpu_ssr_vehicle_rows"}) {
     const std::string n = name;
@@ -2570,7 +2570,7 @@ void TestSources(const std::string& dir) {
   const size_t view_decl = settings.find(", mcla_gpu_ssr_view, ");
   const size_t view_end = view_decl == std::string::npos ? std::string::npos : settings.find(");\n", view_decl);
   Check(Has(settings, rex_setting + "f64, mcla_gpu_ssr_fallback, 1.0,") && Has(settings, rex_setting + "i32, mcla_gpu_ssr_vehicle_rows, 1,") && view_end != std::string::npos && settings.substr(view_decl, view_end - view_decl).find("rex::Range{0, 6}") != std::string::npos,
-        "GB-I2: the fallback is on by default (1) and the vehicle rows too, the view setting goes to 6");
+        "the fallback is on by default (1) and the vehicle rows too, the view setting goes to 6");
 
   // the blue noise: the setting, the frame word's flag, the trace's call, the debug row
   {
@@ -2597,13 +2597,13 @@ void TestSources(const std::string& dir) {
     const std::string gpu_class_h = Read(dir, "gpu_class.h"), gpu_class_test = Read(dir, "gpu_class_test.cpp"), pause = Read(dir, "../mc_engine/menus/pause_menu.cpp"),
                       debug_pages = Read(dir, "../mc_engine/menus/debug_menu_pages.cpp");
     Check(Has(gpu_class_h, "kSsr,                   // mcla_gpu_ssr") && Has(gpu_class_h, "static_cast<int>(Effect::kCount)") && Has(gpu_class_h, "{\"mcla_gpu_ssr\", \"off\"},"),
-          "GB-J: the class table has the effect, with a cell of off on every class until the owner has seen the pictures");
-    Check(Has(gpu_class_test, "{Effect::kSsr, \"mcla_gpu_ssr\", \"off\"},"), "GB-J: the class test pins the cells");
+          "the class table has the effect, with a cell of off on every class by default");
+    Check(Has(gpu_class_test, "{Effect::kSsr, \"mcla_gpu_ssr\", \"off\"},"), "the class test pins the cells");
     Check(Has(cpp, "static LiveText text(\"mcla_gpu_ssr\");") && Has(cpp, "ssr::LevelFromText(gpu_class::Resolve(gpu_class::Effect::kSsr, setting))") && !Has(cpp, "mcla_gpu_ssr.Get()"),
-          "GB-J: the level is the setting through LiveText with auto resolved by the class (the cvar's own string is never read by the render thread)");
+          "the level is the setting through LiveText with auto resolved by the class (the cvar's own string is never read by the render thread)");
     // an `auto` that was not resolved would be off, never a level
     Check(sr::LevelFromText("auto") == sr::Level::kOff && sr::LevelFromText("HIGH") == sr::Level::kHigh && sr::LevelFromText("Ultra") == sr::Level::kUltra && sr::LevelFromText("") == sr::Level::kOff,
-          "GB-J: a word that is no level (auto before it is resolved, a hand-edited file) is off");
+          "a word that is no level (auto before it is resolved, a hand-edited file) is off");
     const size_t items = pause.find("const ItemDef kReflectionItems[] = {");
     const size_t items_end = items == std::string::npos ? std::string::npos : pause.find("\n};", items);
     const std::string reflection_page = items == std::string::npos || items_end == std::string::npos ? "" : pause.substr(items, items_end - items);
@@ -2612,25 +2612,25 @@ void TestSources(const std::string& dir) {
           "surface reflection quality and its explicit RT fallback have separate rows");
     Check(!Has(pause, "\"mcla_gpu_local_lights\"") && !Has(pause, "LOCAL LIGHTS") && Has(debug_pages, "Bool(\"PM_RxDbgLocalLights\", \"mcla_gpu_local_lights\", \"LOCAL LIGHT PASS: \")") &&
               Has(debug_pages, "\"mcla_gpu_local_lights_sources\", \"LIGHT PASS SOURCES: \""),
-          "GB-J: the light pass has NO row for players (no LOCAL LIGHTS row, owner Q3) and a switch and a sources row on the hidden DEBUG menu's RENDERING page");
+          "the light pass has NO row for players (no LOCAL LIGHTS row, this pass is a debug feature) and a switch and a sources row on the hidden DEBUG menu's RENDERING page");
     const size_t gb_decl = settings.find(", mcla_gpu_gbuffer, ");
     const size_t gb_end = gb_decl == std::string::npos ? std::string::npos : settings.find(");\n", gb_decl);
     const std::string gb_text = gb_decl == std::string::npos || gb_end == std::string::npos ? "" : settings.substr(gb_decl, gb_end - gb_decl);
     Check(Has(gb_text, "\"auto\"") && Has(gb_text, "rex::kDebugOnly") && !Has(pause, "\"mcla_gpu_gbuffer\"") && !Has(debug_pages, "\"mcla_gpu_gbuffer\""),
-          "GB-J: mcla_gpu_gbuffer stays `auto` and hidden (debug-only: no pause menu row, no debug menu row, no launcher row): the planes exist only while a consumer wants them");
+          "mcla_gpu_gbuffer stays `auto` and hidden (debug-only: no pause menu row, no debug menu row, no launcher row): the planes exist only while a consumer wants them");
   }
 
   // what the effect asks of the owners, and that it asks for nothing while it is off
   const std::string begin = FunctionText(cpp, "void ScreenReflections::BeginFrame(gbuffer::PauseFxView pause_fx)");
   Check(Has(begin, "screen_->Want(screen::Consumer::kReflections, products)") && Has(begin, "products = ssr::WantedProducts(std::max(level_, garage_level_))") && Has(begin, "screen_->WantCamera(screen::Consumer::kReflections, ssr::WantsCamera(std::max(level_, garage_level_)))") &&
             Has(begin, "gbuffer_->Want(gbuffer::Consumer::kReflections, ssr::WantedPlanes(std::max(level_, garage_level_)))") && !Has(begin, "on ? ") && !Has(begin, "const bool on"),
-        "BeginFrame asks for the Hi-Z, colour_post, the camera and the G-buffer's planes through the rules (ssr_rules.h WantedProducts / WantsCamera / WantedPlanes: only while on, 0 withdraws) and by the RESOLVED level (GB-I3)");
+        "BeginFrame asks for the Hi-Z, colour_post, the camera and the G-buffer's planes through the rules (ssr_rules.h WantedProducts / WantsCamera / WantedPlanes: only while on, 0 withdraws) and by the RESOLVED level");
   Check(Has(rules, "constexpr uint32_t WantedPlanes(Level level) { return level == Level::kOff ? 0u : gbuffer::ConsumerPlanes(gbuffer::Consumer::kReflections); }") &&
             Has(rules, "inline constexpr uint32_t kWantedProducts = screen::ProductBit(screen::kHizMin) | screen::ProductBit(screen::kColourPost);"),
         "the rules' wants are the planes of the auto policy's table and the Hi-Z with colour_post");
   Check(Has(scene, "ssr_->BeginFrame(pause_fx_candidate);") && scene.find("ssr_->BeginFrame(pause_fx_candidate)") < scene.find("gbuffer_->BeginFrame(frame_serial_, pause_fx_candidate)") && scene.find("ssr_->BeginFrame(pause_fx_candidate)") < scene.find("screen_->BeginFrame(frame_serial_)") &&
             scene.find("local_lights_->BeginFrame(pause_fx_candidate)") < scene.find("ssr_->BeginFrame(pause_fx_candidate)"),
-        "GB-I3: Scene::BeginFrame declares the reflections' wants right after the light pass's and before the G-buffer and the screen owner read them (lag 0)");
+        "Scene::BeginFrame declares the reflections' wants right after the light pass's and before the G-buffer and the screen owner read them (lag 0)");
   Check(Has(begin, "products != 0 && (handoff_enabled_ || classify_enabled_)") &&
             Has(begin, "products |= screen::ProductBit(screen::kHistory)"),
         "active handoff and tile reprojection share the history product");
@@ -2723,7 +2723,7 @@ void TestSources(const std::string& dir) {
         "the trace gates by class and smoothness before it walks (a pixel that reflects nothing costs the gate's reads)");
   Check(Has(apply_ps, "if (!reflects) {\n    return float4(0.0f, 0.0f, 0.0f, 0.0f);") && Has(apply_ps, "return float4(term, 0.0f);"), "the apply adds 0 where the class keeps its own reflection and writes no alpha");
   Check(Has(cpp, "blend.srcBlend = plume::RenderBlend::ONE;") && Has(cpp, "blend.dstBlend = plume::RenderBlend::ONE;") && Has(cpp, "blend.renderTargetWriteMask = kWriteRgb;"), "the apply pipeline adds and leaves alpha alone");
-  Check(Has(rules, "kStagePlanes") == false && Has(rules, "gbuffer::ConsumerPlanes(gbuffer::Consumer::kReflections)") && gb::ConsumerPlanes(gb::Consumer::kReflections) == gb::kAllPlanes, "all three planes are asked for, through the auto policy's table (GB-J; RT3 may not be written yet: the frame then has two)");
+  Check(Has(rules, "kStagePlanes") == false && Has(rules, "gbuffer::ConsumerPlanes(gbuffer::Consumer::kReflections)") && gb::ConsumerPlanes(gb::Consumer::kReflections) == gb::kAllPlanes, "all three planes are asked for, through the auto policy's table (RT3 may not be written yet: the frame then has two)");
   // the pass timing: a mark before each of the three passes and a closing mark after the apply, each once
   for (const char* label : {"ssr trace", "ssr temporal", "ssr apply", "after ssr"}) {
     Check(Count(cpp, std::string("pass_timing_->Mark(list, \"") + label + "\");") == 1, std::string("ssr.cpp marks '") + label + "' once");

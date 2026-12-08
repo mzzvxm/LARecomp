@@ -365,12 +365,7 @@ extern "C" REX_FUNC(rex_sub_8244FF20) {
         }
     }
 }
-//
-//
-//
-//
 // The native decoder starts with fresh state for each stream.
-//
 //
 // Padding, E8 translation and reset handling follow libmspack's stream rules.
 //

@@ -4,7 +4,7 @@
 // ===========================================================================
 // Pure: no renderer, no guest, no SDK, no GPU (shadow_atlas_test.cpp holds it to the replay's own rules, and light_project_test.cpp to a recorded drive). The renderer's half is
 // shadow_atlas.{h,cpp}. Providers (shadow_provider.h) include the draw replay (local_shadow.h) and street lamp shadows (lamp_shadows.h, read by the deferred light pass,
-// joined only while the lamps are shadowed) and the ray traced mask (CITY-RT CP-D, later: it makes no tiles at all, only channels).
+// joined only while the lamps are shadowed) and, when integrated, the ray traced mask. The mask publishes channels and needs no atlas tiles.
 //
 //   POOLS AND LAYOUT   A provider asks for POOLS (PoolRequest): `slots` square tiles of `tile` texels, a role (single, live or static: ShadowLayer) and whether a slot STAYS with a light
 //                      id (sticky). MakeLayout puts the pools into ONE texture: the largest tiles first, each pool a block of columns x rows, a narrower pool re-shaped to the width of the
@@ -54,7 +54,7 @@ namespace ls = ::mcla::gpu::local_shadow;
 enum class ProviderId : uint8_t {
   kReplay = 0,  // the headlight draw replay (local_shadow.h)
   kLamps = 1,   // the street lamps' shadows (lamp_shadows.h; joined only while they are shadowed)
-  kRtMask = 2,  // the ray traced mask (CITY-RT CP-D): no tiles, it publishes channels
+  kRtMask = 2,  // the ray traced mask: no tiles, it publishes channels
   kCount
 };
 inline constexpr uint32_t kProviderCount = uint32_t(ProviderId::kCount);

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a car's wheels from the game's own model data: the walk of the wheel manager's tyre and rim, and where each wheel stands (RT-MODEL-PARTS)
+// MCLA GPU renderer -- a car's wheels from the game's own model data: the walk of the wheel manager's tyre and rim, and where each wheel stands
 // ===========================================================================
 // A car's model set contains its body and attached parts. The wheel draw
 // (Vehicle's sub_82359F58) takes the four wheels from a manager the game keeps for every car
@@ -37,7 +37,6 @@
 //
 // WHAT IS NOT VERIFIED (nothing here has run): the four placement hypotheses below are what the asm says; the walker CHECKS them against the draws of the cars the camera
 // sees (the player's own wheels at least: car_model_parts_rt_rules.h WheelCalibration) and places no wheel of a car the camera does not draw until one fits within 0.35 m.
-//
 //
 // ===========================================================================
 

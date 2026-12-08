@@ -13,7 +13,6 @@
 //     8216CBC0 (backward speed pass: what a sample can be braked to from the next one),
 //     8216CDD0 (forward pass: engine, drag and grip along the samples; adds up the time at +5032).
 //
-//
 // This file holds a native version of the last two. They are scalar single-precision code with long
 // dependency chains (two reciprocal square roots per sample), run as recompiled code: every
 // guest register is a field of the context in memory, every guest load swaps its bytes, and on the

@@ -246,7 +246,6 @@ bool TemporalMotion::Record(plume::RenderCommandList* list, const Frame& f, bool
       !passes_->EnsureImage(motion_, rw, rh, kMotionFormat, "temporal motion vectors")) {
     return false;
   }
-  //
   const bool fused = lean && PrepareFused() &&
                      fused_targets_[next].Ensure(*passes_, motion_, depth,
                                                  "temporal depth + motion framebuffer");

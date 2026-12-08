@@ -542,7 +542,6 @@ void TestShaderNumbers(const std::string& dir) {
   same("kStatHi", kStatHi);
   same("kStatHistogram", kStatHistogram);
   same("kHistogramBins", kHistogramBins);
-  //
   same("kFlagAlphaRefShift", kFlagAlphaRefShift);
   same("kFlagAlphaStats", kFlagAlphaStats);
   same("kStatAlphaCandidates", kStatAlphaCandidates);
