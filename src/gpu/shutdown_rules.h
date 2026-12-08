@@ -32,6 +32,32 @@ constexpr bool RetainRendererAtExit(bool device_lost, uint32_t admitted_work, bo
   return device_lost || admitted_work != 0 || autosaving;
 }
 
+// A stuck render thread keeps its resources even if the device still answers.
+// Probe on this path so a removal that stopped it can still be reported.
+template <typename Probe>
+bool RetainRendererOnStopTimeout(bool stopped, Probe probe_loss) {
+  if (stopped) return false;
+  probe_loss();
+  return true;
+}
+
+template <typename RetainIfLost, typename Join>
+bool JoinUnlessDeviceLost(const char* checkpoint, RetainIfLost retain_if_lost, Join join) {
+  if (retain_if_lost(checkpoint)) return false;
+  join();
+  return true;
+}
+
+enum class PipelineAutosave { kIdle, kDriverCache, kGuestRecords };
+
+constexpr PipelineAutosave PipelineAutosaveFor(bool writes_guest_records) {
+  return writes_guest_records ? PipelineAutosave::kGuestRecords : PipelineAutosave::kDriverCache;
+}
+
+constexpr bool CanSaveGuestRecordsAtExit(PipelineAutosave autosave) {
+  return autosave != PipelineAutosave::kGuestRecords;
+}
+
 struct RetainedWindowTeardown {
   bool detach_latency;
   bool drain_queues;
