@@ -1,9 +1,28 @@
 #include "swap_chain_rules.h"
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <string_view>
 
-int main() {
+namespace {
+
+std::string_view FunctionBody(std::string_view source, std::string_view signature) {
+  const auto start = source.find(signature);
+  if (start == std::string_view::npos) return {};
+  return source.substr(start, source.find("\n}", start) - start);
+}
+
+bool Before(std::string_view body, std::string_view first, std::string_view second) {
+  const auto end = body.find(second);
+  return end != std::string_view::npos && body.find(first) < end;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
   using mcla::gpu::ShouldRebuildSwapChain;
   using mcla::gpu::SwapChainState;
 
@@ -78,6 +97,26 @@ int main() {
   check(StartsSwapChainBoundaryAtPresent(false, true), "guest present without a list starts a boundary");
   check(!StartsSwapChainBoundaryAtPresent(true, true), "guest frame with an open list applied settings");
   check(!StartsSwapChainBoundaryAtPresent(false, false), "idle present reuses the idle boundary");
+
+  const auto dir = argc > 1 ? std::filesystem::path(argv[1])
+                            : std::filesystem::path(__FILE__).parent_path();
+  const std::ifstream input(dir / "renderer.cpp");
+  const std::string source(std::istreambuf_iterator<char>{input.rdbuf()}, {});
+  const auto open = FunctionBody(source, "Renderer::OpenFrameList()");
+  const auto idle = FunctionBody(source, "void Renderer::OnIdle()");
+  const auto present = FunctionBody(source, "void Renderer::ExecutePresent(PresentSource");
+  const auto recover = FunctionBody(source, "bool Renderer::RecoverSwapChain()");
+  check(Before(open, "ApplySwapChainSettings();", "frames_.Begin()"), "frame open applies settings");
+  check(Before(idle, "ApplySwapChainSettings();", "ExecutePresent(PresentSource::kIdle)"),
+        "idle applies settings before its present");
+  check(Before(present, "StartsSwapChainBoundaryAtPresent(", "ApplySwapChainSettings();") &&
+            Before(present, "ApplySwapChainSettings();", "swap_chain_.empty()"),
+        "present uses its boundary gate before checking for an empty chain");
+  check(Before(recover, "FrameGenerationWindowHidden()", "FrameGeneration::PauseScope") &&
+            Before(recover, "fg_.PacerStopPending()", "FrameGeneration::PauseScope"),
+        "recovery checks window visibility and a pending pacer stop before parking");
+  check(Before(recover, "latency_change.Replaced(swap_chain_);", "if (result == SwapChain::Recreated::kLost)"),
+        "recovery reports the replacement before handling a failed creation");
 
   std::printf("swap chain rules: %d checks, %d failed\n", checks, failed);
   return failed != 0;
