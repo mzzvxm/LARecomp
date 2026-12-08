@@ -458,24 +458,25 @@ bool TemporalSystem::HoldsAaOff(bool aa_asked) {
 // ---------------------------------------------------------------------------
 
 bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& available) const {
+  if (upscaler == Upscaler::kXeSS && xess_) {
+    const auto status = xess_->Status();
+    return status.state == BackendState::kAvailable && !status.failed;
+  }
   return BackendFor(upscaler) && available.CanRun(upscaler);
 }
 
 void TemporalSystem::UpdateXeSSProbe(const UpscalerSettings& settings) {
-  if (!xess_probe_enabled_ || settings.upscaler != Upscaler::kXeSS || device_->IsLost()) return;
-  const bool first = !xess_;
-  if (first) {
-    xess_ = MakeXeSSSrBackend();
-    if (!xess_) {
-      xess_probe_enabled_ = false;  // No kit in this build.
-      return;
-    }
+  if (!xess_probe_enabled_ || xess_ || settings.upscaler != Upscaler::kXeSS || device_->IsLost()) return;
+  xess_ = MakeXeSSSrBackend();
+  if (!xess_) {
+    xess_probe_enabled_ = false;  // No kit in this build.
+    return;
   }
   uint32_t guest[2] = {kAssumedScreenWidth, kAssumedScreenHeight};
   GuestFrameSize(guest, /*quiet=*/true);
   const Scale output = UpscalerOutputScale(edram_->resolution_scale());
   xess_->Prepare(RequestFor(Upscaler::kXeSS, settings.mode, guest, output));
-  if (first) xess_->Probe(*device_, *frames_);
+  xess_->Probe(*device_, *frames_);
 }
 
 void TemporalSystem::ReadUpscalerChoice() {
@@ -1086,6 +1087,10 @@ void TemporalSystem::MakeRequest(BackendRequest* request) const {
   request->upscaler = effective_;
   request->mode = mode_in_use_;
   request->debug_view = UpscalerDebugView(effective_);
+  if (effective_ == Upscaler::kXeSS) {
+    request->xess_output_scale = edram_->resolution_scale();
+    GuestFrameSize(request->xess_guest_size, /*quiet=*/true);
+  }
   // What the last accepted frame had: the scene at the render size, the output at the size of the
   // images of the screen (one size at Native AA).
   request->render_size[0] = last_render_size_[0];

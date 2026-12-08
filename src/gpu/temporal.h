@@ -437,6 +437,7 @@ class TemporalSystem {
   // render scale change is waiting or being made (UpdatePath has said so this frame), so the targets
   // may be remade for the level without meeting the path's own remake. Render thread.
   bool UpscalerNext() const { return next_ != Upscaler::kOff; }
+  Upscaler SceneUpscaler() const { return effective_; }
   bool PathSettled() const { return path_adopted_ && !change_pending_ && !stage_.active; }
   // D8: whether FXAA and SMAA are held off this frame (an upscaler is chosen and can run). Logs
   // once per change when `aa_asked` (mcla_gpu_aa is not off).
