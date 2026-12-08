@@ -2,6 +2,7 @@
 #
 #   larecomp_shaderpack_tool build        --game <dir> --image <flat image> --out <dir> --dxc <dir>
 #                                         [--formats dxil|spirv|both] [--threads N] [--force]
+#   larecomp_shaderpack_tool rpf-export   --game <dir> --out <new directory>
 #   larecomp_shaderpack_tool check-inputs --game <dir> [--image <flat image>] [--rpf-ref <dir>] [--xex-ref <dir>]
 #   larecomp_shaderpack_tool dxc-selftest --dxc <dir> --pack <pack> --hlsl <dir> [--sample N]
 #   larecomp_shaderpack_tool validate     <pack> [--formats dxil|spirv|both] [--no-blobs]
