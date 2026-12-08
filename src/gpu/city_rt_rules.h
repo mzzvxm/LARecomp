@@ -520,6 +520,9 @@ inline std::vector<uint8_t> PlanBuilds(const std::vector<BuildItem>& items, uint
 // ---------------------------------------------------------------------------
 // where a ray traced shadow may be applied
 // ---------------------------------------------------------------------------
+// Distance in metres at which the game switches from high-detail city geometry to LOD.
+constexpr float GameHiRadius(double lod_scale) { return static_cast<float>(300.0 * lod_scale); }
+
 // The RECEIVER of a shadow is the surface the depth image shows, which is the geometry the GAME drew there: its hi detail within `game_hi_radius` of the camera
 // (300 m times lod_city_scale, the owner's auto is 2x) and its lod beyond. A ray from a receiver that the pack holds at another level of detail starts under or
 // above the structure's surface (the lod of a building is a few metres off its hi detail) and the pixel is shadowed by its own surface: acne. So a shadow is
