@@ -268,9 +268,19 @@ void CheckXeSSFeatureCopies() {
     tail->mutableDescriptorType = VK_FALSE;
   }
   Check(!plume.shaderInt8 && sdk.mutableDescriptorType, "a downstream layer cannot patch the original nodes");
-  VkPhysicalDeviceVulkan12Features aggregate{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &plume};
-  VulkanFeatures overlapping;
-  Check(!overlapping.Copy(&aggregate), "decline overlapping aggregate and individual features");
+  VkPhysicalDeviceFeatures2 core_copy{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &plume};
+  core_copy.features.robustBufferAccess = VK_TRUE;
+  VkPhysicalDeviceVulkan12Features aggregate{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &core_copy};
+  aggregate.shaderInt8 = VK_TRUE;
+  VulkanFeatures merged;
+  Check(merged.Copy(&aggregate) && merged.has_core && merged.core.features.robustBufferAccess,
+        "retain core features when the SDK prepends a feature node");
+  const auto* first = static_cast<const VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT*>(merged.core.pNext);
+  const auto* promoted = first && first->sType == sdk.sType
+      ? static_cast<const VkPhysicalDeviceVulkan12Features*>(first->pNext) : nullptr;
+  Check(promoted && promoted != &aggregate && promoted->sType == aggregate.sType &&
+            promoted->shaderFloat16 && promoted->shaderInt8 && !promoted->pNext,
+        "merge promoted feature bits without forwarding the overlapping node");
   auto duplicate = plume;
   duplicate.pNext = &plume;
   VulkanFeatures duplicated;
