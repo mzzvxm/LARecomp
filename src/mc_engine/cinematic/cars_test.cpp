@@ -22,6 +22,7 @@
 #include "car_spawn.h"
 #include "car_verbs.h"
 #include "gpu/scene_noise.h"
+#include "scene_wheels.h"
 
 using namespace mc::cinematic;
 
@@ -44,6 +45,29 @@ void CheckNum(double got, double want, const std::string& what, double tol = 1e-
         ++g_failed;
         std::printf("FAILED: %s: got %.9g, want %.9g\n", what.c_str(), got, want);
     }
+}
+
+void TestStationaryWheelReset() {
+    using namespace scene_wheels;
+    constexpr uint32_t car = 1000, list = 2000, left = 3000, right = 4000;
+    std::map<uint32_t, uint32_t> words{{car + kList, list}, {list + kCount, 2},
+        {list + kEntries, left}, {list + kEntries + 4, right}, {left + kOwner, car}, {right + kOwner, car}};
+    std::vector<uint32_t> writes;
+    float ground_speed = 0;
+    const auto reset = [&](bool held) {
+        writes.clear();
+        return Reset(car, held, [&](uint32_t field) { return words[field]; },
+            [&](uint32_t field) -> std::optional<float> {
+                return field == right + kGroundSpeed ? ground_speed : 0.0f;
+            }, [&](uint32_t field) { writes.push_back(field); });
+    };
+    Check(reset(false) == 2 && writes == std::vector{left + kAngle, left + kAngularSpeed,
+          right + kAngle, right + kAngularSpeed}, "clear both rotation fields of each stationary wheel");
+    ground_speed = 2;
+    Check(reset(false) == 0 && writes.empty(), "keep the physics of a moving car");
+    Check(reset(true) == 2, "a placed held car can have an old ground-speed sample");
+    words[right + kOwner] = 0;
+    Check(reset(true) == 0 && writes.empty(), "a wheel no longer owned by the car prevents a partial axle reset");
 }
 
 std::vector<std::string> Words(const std::string& line) {
@@ -2918,6 +2942,7 @@ void TestNearDirector() {
 }
 
 int main() {
+    TestStationaryWheelReset();
     TestVerbs();
     TestPathVerbs();
     TestPoses();
