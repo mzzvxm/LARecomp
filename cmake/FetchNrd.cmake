@@ -209,8 +209,11 @@ if(nrd_CMAKE_TOOLCHAIN_FILE)
     file(SHA256 "${nrd_CMAKE_TOOLCHAIN_FILE}" toolchain_sha)
     string(APPEND key_material "\n${toolchain_sha}")
 endif()
-file(SHA256 "${wrapper}/CMakeLists.txt" recipe_sha)
-string(APPEND key_material "\n${recipe_sha}")
+foreach(input "nrd/CMakeLists.txt" "nrd/bounce_shaders.cpp" "../src/gpu/hlsl/nrd_bounce_cs.hlsl"
+        "../src/gpu/hlsl/bindless_slots.hlsli" "../src/gpu/hlsl/gbuffer_common.hlsli")
+    file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/${input}" recipe_sha)
+    string(APPEND key_material "\n${recipe_sha}")
+endforeach()
 
 set(source_kits nrd nrd_shadermake nrd_mathlib)
 foreach(name IN LISTS source_kits)

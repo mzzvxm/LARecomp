@@ -49,6 +49,32 @@ set(NRD_SHADERS_PATH "${NRD_WORK}/generated-shaders" CACHE STRING "")
 add_subdirectory("${NRD_WORK}/nrd" nrd)
 
 get_filename_component(game "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(bounce_shader_dir "${game}/src/gpu/hlsl")
+set(bounce_shader "${bounce_shader_dir}/nrd_bounce_cs.hlsl")
+set(bounce_formats spirv)
+if(WIN32)
+    list(APPEND bounce_formats dxil)
+endif()
+foreach(entry Pack Resolve)
+    foreach(format IN LISTS bounce_formats)
+        set(variable "nrd_bounce_${entry}_${format}")
+        set(header "${CMAKE_CURRENT_BINARY_DIR}/${variable}.h")
+        set(arguments)
+        if(format STREQUAL spirv)
+            set(arguments -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.2)
+        endif()
+        add_custom_command(OUTPUT "${header}"
+            COMMAND "${NRD_DXC}" -T cs_6_0 -E "${entry}" -O3 -WX ${arguments}
+                    -I "${NRD_WORK}/nrd/Shaders" -Vn "${variable}" -Fh "${header}" "${bounce_shader}"
+            DEPENDS "${bounce_shader}" "${bounce_shader_dir}/bindless_slots.hlsli"
+                    "${bounce_shader_dir}/gbuffer_common.hlsli" "${NRD_WORK}/nrd/Shaders/NRD.hlsli"
+                    "${NRD_WORK}/nrd/Shaders/NRDConfig.hlsli" "${NRD_DXC}"
+            VERBATIM)
+        target_sources(NRD PRIVATE "${header}")
+    endforeach()
+endforeach()
+target_sources(NRD PRIVATE bounce_shaders.cpp)
+target_include_directories(NRD PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(larecomp_nrd_component_test EXCLUDE_FROM_ALL
     "${game}/src/gpu/nrd_component.cpp"
     "${game}/src/gpu/nrd_component_test.cpp")
