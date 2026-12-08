@@ -1259,6 +1259,14 @@ if(LARECOMP_XESS_KIT)
     target_include_directories(larecomp_xess_loader SYSTEM PRIVATE
         "${LARECOMP_XESS_KIT}/inc" "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_xess_loader PRIVATE bcrypt)
+    if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
+        add_executable(larecomp_xess_vulkan_requirements_test EXCLUDE_FROM_ALL
+            xess_vulkan_requirements_test.cpp xess_sr_vulkan.cpp)
+        target_compile_features(larecomp_xess_vulkan_requirements_test PRIVATE cxx_std_23)
+        target_compile_definitions(larecomp_xess_vulkan_requirements_test PRIVATE LARECOMP_XESS_ENABLED=1 NOMINMAX)
+        target_include_directories(larecomp_xess_vulkan_requirements_test SYSTEM PRIVATE
+            "${LARECOMP_XESS_KIT}/inc" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
+    endif()
 endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU"
    AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
