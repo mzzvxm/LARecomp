@@ -1,3 +1,5 @@
+#include "bindless_slots.hlsli"
+
 #include "ssr_pass.hlsli"
 #include "ssr_handoff.hlsli"
 #include "ssr_classify.hlsli"
@@ -53,7 +55,7 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint index : 
     [unroll] for (uint x = 0u; x < 2u; ++x) {
       const int2 pixel = base + int2(x, y);
       if (any(pixel >= SsrSize())) continue;
-      const float4 sample = g_textures[trace_slot].Load(int3(pixel, 0));
+      const float4 sample = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(pixel, 0));
       if (sample.w == 0.0f) continue;
       if (sample.w == kSsrSkippedDistance) {
         candidates += kSkippedSample;
@@ -66,7 +68,7 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID, uint index : 
       float miss = SsrHitDistance(sample.w) >= kSsrMissLength - 1.0f &&
           sample.w != kSsrScreenSkyDistance ? 1.0f : 0.0f;
       if (rt) {
-        const float2 conf = g_textures[conf_slot].Load(int3(pixel, 0)).xy;
+        const float2 conf = g_textures[BindlessTexture2DIndex(conf_slot)].Load(int3(pixel, 0)).xy;
         miss = 1.0f - conf.y;
         candidates += uint(SsrRtCandidate(SsrRtGroupIn(conf.x), conf.y, group_mask, 0.97f));
       }

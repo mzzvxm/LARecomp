@@ -1,6 +1,6 @@
 #pragma once
 //
-// The HUD track of a scene (trailer toolkit, work package M1c): the keys a scene file writes for the game's own UI (HUD, map,
+// The HUD track of a scene: the keys a scene file writes for the game's own UI (HUD, map,
 // phone, prompts, gamertags, world icons), as pure code with no game in it. The runner reads the words after `hud` of each
 // key (the scene parser keeps them as words), turns them into HudKeys here and asks the track for the alpha at the scene's
 // time on every update; hud.h puts that alpha on the screen.

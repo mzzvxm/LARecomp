@@ -21,6 +21,8 @@
 // Layout (gi_apply.cpp): set 0 (space0) the bindless Texture2D<float4>[], set 1 (space1) the same set as Texture2DMS<float4>[], set 2 (space2) the samplers (0 = linear clamp), set 3 (space3) the
 // buffer of rows (t0: the field's 20 rows, the apply's 9, then the cabin's 2), push constants (b0, space4), 32 bytes.
 
+#include "bindless_slots.hlsli"
+
 #include "gbuffer_common.hlsli"
 #include "pbr_screen_common.hlsli"
 
@@ -61,9 +63,9 @@ ConstantBuffer<GiaPush> g_push : register(b0, space4);
 #endif
 
 #define GI_FRAME_ROW(i) g_rows.Load4((i) * 16u)
-#define GI_SAMPLE_IRRADIANCE(uv) g_textures[GiSlot(GI_PRODUCT_IRRADIANCE)].SampleLevel(g_samplers[0], (uv), 0.0f)
-#define GI_SAMPLE_MOMENTS(uv) g_textures[GiSlot(GI_PRODUCT_MOMENTS)].SampleLevel(g_samplers[0], (uv), 0.0f).xy
-#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[GiSlot(GI_PRODUCT_PROBE_WEIGHT)].Load(int3((int)(px), (int)(py), 0)).x
+#define GI_SAMPLE_IRRADIANCE(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_IRRADIANCE))].SampleLevel(g_samplers[0], (uv), 0.0f)
+#define GI_SAMPLE_MOMENTS(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_MOMENTS))].SampleLevel(g_samplers[0], (uv), 0.0f).xy
+#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_PROBE_WEIGHT))].Load(int3((int)(px), (int)(py), 0)).x
 #include "gi_common.hlsli"
 #include "gi_apply_common.hlsli"
 #include "gi_pixel_common.hlsli"
@@ -87,11 +89,16 @@ float4 GiaPixelTerm(int2 c, float t, float3 n, GiaFrame fr)
     }
     uint slot = GiSlot(GI_PRODUCT_PIXEL_IRRADIANCE);
     int2 size = int2(int(row.width), int(row.height));
+    if (row.resolved != 0u)
+    {
+        float4 e = g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(c, int2(0, 0), size - 1), 0));
+        return float4(e.rgb, e.a * GipRawWeight(1.0f));
+    }
     if (row.divisor <= 1u)
     {
         int2 q = clamp(c, int2(0, 0), size - 1);
-        float4 e = g_textures[slot].Load(int3(q, 0));
-        float d = g_textures[row.depthSlot].Load(int3(q, 0)).x;
+        float4 e = g_textures[BindlessTexture2DIndex(slot)].Load(int3(q, 0));
+        float d = g_textures[BindlessTexture2DIndex(row.depthSlot)].Load(int3(q, 0)).x;
         return float4(e.x, e.y, e.z, row.raw != 0u ? GipRawWeight(d) : GipWeight(e.w, d));
     }
     float2 f0 = (float2(c) + 0.5f) / (float)row.divisor - 0.5f;
@@ -108,9 +115,9 @@ float4 GiaPixelTerm(int2 c, float t, float3 n, GiaFrame fr)
         {
             int2 q = clamp(q0 + int2(i, j), int2(0, 0), size - 1);
             float bilinear = (i == 0 ? 1.0f - f.x : f.x) * (j == 0 ? 1.0f - f.y : f.y);
-            float d = g_textures[row.depthSlot].Load(int3(q, 0)).x;
-            float4 e = g_textures[slot].Load(int3(q, 0));
-            float3 gn = g_textures[row.normalSlot].Load(int3(q, 0)).xyz;
+            float d = g_textures[BindlessTexture2DIndex(row.depthSlot)].Load(int3(q, 0)).x;
+            float4 e = g_textures[BindlessTexture2DIndex(slot)].Load(int3(q, 0));
+            float3 gn = g_textures[BindlessTexture2DIndex(row.normalSlot)].Load(int3(q, 0)).xyz;
             if (dot(nv, gn) < 0.0f)
             {
                 gn = -gn;
@@ -140,9 +147,9 @@ float3 GiaLookupNetMixed(GiSample s, float3 n, GiaFrame fr, float4 pixelTerm)
 float4 GiaLoadPlane(uint slot, int2 p)
 {
 #if GIA_MS
-    return g_textures_ms[slot].Load(p, g_push.info.z);
+    return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z);
 #else
-    return g_textures[slot].Load(int3(p, 0));
+    return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
@@ -213,9 +220,9 @@ float4 main(float4 position : SV_Position) : SV_Target
         return float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
 #if GIA_MS
-    float stored = g_textures_ms[g_push.slots.x].Load(r, g_push.info.z).r;
+    float stored = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(r, g_push.info.z).r;
 #else
-    float stored = g_textures[g_push.slots.x].Load(int3(r, 0)).r;
+    float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(r, 0)).r;
 #endif
     float t = GiaLinearDepth(stored, fr.lin);
     if (!(t < GIA_SKY))
@@ -225,7 +232,8 @@ float4 main(float4 position : SV_Position) : SV_Target
     float3 n = GbRt1Decode(rt1);
     float3 pos = GiaReceiverPosition(r, t, fr);
     GiSample s = GiLookup(pos, n, GiaFastLookupApply());
-    float3 e = GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr));
+    float3 e = GiLoadPixelRow().resolved != 0u ? GiaLookupNet(s, n, fr)
+        : GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr));
     return float4(e.x, e.y, e.z, t);
 }
 
@@ -243,7 +251,7 @@ float3 GiaQuarterIrradiance(int2 pixel, float t, float3 n, GiaFrame fr, bool fas
     if (all((pixel & 3) == 0) && all(pixel <= last))
     {
         // This receiver is the lookup's own sample, with the same guides.
-        return g_textures[g_push.info.y].Load(int3(pixel / 4, 0)).xyz;
+        return g_textures[BindlessTexture2DIndex(g_push.info.y)].Load(int3(pixel / 4, 0)).xyz;
     }
     // Quarter texels represent the full-size pixel at c*4, whose centre is at
     // c*4+0.5. This avoids a shift when exactly on a sample and at odd extents.
@@ -264,7 +272,7 @@ float3 GiaQuarterIrradiance(int2 pixel, float t, float3 n, GiaFrame fr, bool fas
                 continue;
             }
             int2 c = min(q0 + int2(i, j), size - 1);
-            float4 look = g_textures[g_push.info.y].Load(int3(c, 0));
+            float4 look = g_textures[BindlessTexture2DIndex(g_push.info.y)].Load(int3(c, 0));
             if (look.w > 0.0f && look.w < GIA_SKY &&
                 (!fast || GiaQuarterDepthMayContribute(abs(look.w - t), depthTolerance)))
             {
@@ -324,9 +332,9 @@ float4 main(float4 position : SV_Position) : SV_Target
         GIA_EMPTY;  // no albedo (a family that writes none yet, a road) or an emissive surface: it takes no bounce
     }
 #if GIA_MS
-    float stored = g_textures_ms[g_push.slots.x].Load(pixel, g_push.info.z).r;
+    float stored = g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(pixel, g_push.info.z).r;
 #else
-    float stored = g_textures[g_push.slots.x].Load(int3(pixel, 0)).r;
+    float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(pixel, 0)).r;
 #endif
     float t = GiaLinearDepth(stored, fr.lin);
     if (!(t < GIA_SKY))
@@ -399,7 +407,6 @@ float4 main(float4 position : SV_Position) : SV_Target
         float vSum = 0.0f;
         float aoSum = 0.0f;
         float wSum = 0.0f;
-        //
         // Gather is only needed on the interior; padded and border pixels use clamped loads.
         bool gather = fast && all(q0 >= 0) && all(q0 + 1 < tsize);
         float4 guideVehicle = 0.0f;
@@ -408,11 +415,11 @@ float4 main(float4 position : SV_Position) : SV_Target
         if (gather)
         {
             float2 uv = (float2(q0) + 1.0f) / fr.traced;
-            uint4 tags = asuint(g_textures[g_push.slots.w].GatherRed(g_samplers[0], uv).wzxy);
+            uint4 tags = asuint(g_textures[BindlessTexture2DIndex(g_push.slots.w)].GatherRed(g_samplers[0], uv).wzxy);
             guideVehicle = float4(tags & 1u);
             if (visibility)
             {
-                guideAo = g_textures[g_push.info.x].GatherRed(g_samplers[0], uv).wzxy;
+                guideAo = g_textures[BindlessTexture2DIndex(g_push.info.x)].GatherRed(g_samplers[0], uv).wzxy;
             }
             if (quarter && GiaConstantGuide(guideVehicle) && GiaConstantGuide(guideAo))
             {
@@ -452,7 +459,7 @@ float4 main(float4 position : SV_Position) : SV_Target
                 }
                 else
                 {
-                    look = g_textures[g_push.info.y].Load(int3(c, 0));
+                    look = g_textures[BindlessTexture2DIndex(g_push.info.y)].Load(int3(c, 0));
                 }
                 float w = bilinear * max(GiaDepthWeight(t, look.w) * GiaNormalWeight(n, GbRt1Decode(nc1)), GIA_MIN_UPSAMPLE_WEIGHT);
                 if (!quarter)
@@ -460,11 +467,11 @@ float4 main(float4 position : SV_Position) : SV_Target
                     eSum = eSum + look.xyz * w;
                 }
                 int tap = j * 2 + i;
-                float v = gather ? guideVehicle[tap] : GiaVehicleMark(g_textures[g_push.slots.w].Load(int3(c, 0)).x);
+                float v = gather ? guideVehicle[tap] : GiaVehicleMark(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(c, 0)).x);
                 vSum = vSum + v * w;
                 if (visibility)
                 {
-                    float seen = gather ? guideAo[tap] : g_textures[g_push.info.x].Load(int3(c, 0)).x;
+                    float seen = gather ? guideAo[tap] : g_textures[BindlessTexture2DIndex(g_push.info.x)].Load(int3(c, 0)).x;
                     aoSum = aoSum + seen * w;
                 }
                 wSum = wSum + w;
@@ -489,14 +496,21 @@ float4 main(float4 position : SV_Position) : SV_Target
     {
         GiSample s = GiLookup(GiaReceiverPosition(pixel, t, fr), n, fast);
         eNet = GiaLookupNetMixed(s, n, fr, GiaPixelTerm(pixel, t, n, fr));
-        vehicle = GiaVehicleMark(g_textures[g_push.slots.w].Load(int3(pixel, 0)).x);
+        vehicle = GiaVehicleMark(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(pixel, 0)).x);
         if (visibility)
         {
-            ao = g_textures[g_push.info.x].Load(int3(pixel, 0)).x;
+            ao = g_textures[BindlessTexture2DIndex(g_push.info.x)].Load(int3(pixel, 0)).x;
         }
     }
 #endif
 
+#if GIA_UP || defined(GIA_COMPOSITE)
+    if (GiLoadPixelRow().resolved != 0u && g_push.info.y != GIA_NO_SLOT)
+    {
+        GiSample s = GiLookup(GiaReceiverPosition(pixel, t, fr), n, fast);
+        eNet = GiaLookupNetMixed(s, n, fr, GiaPixelTerm(pixel, t, n, fr));
+    }
+#endif
     float aoTerm = visibility ? GiaAoTerm(ao, vehicle, t, fr.aoStrength, fr.aoFadeEnd, fr.paintPower) : 1.0f;
     float nDotL = saturate(dot(n, fr.sunDir));
     float3 albedo = GbAlbedoDecode(float3(rt2.x, rt2.y, rt2.z));

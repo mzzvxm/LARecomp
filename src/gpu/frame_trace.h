@@ -4,11 +4,9 @@
 // ===========================================================================
 // Writes every record of chosen guest frames to a text file, raw: the device
 // windows the capture copied (register window R, fetch window F, event window
-// P, surface headers), the call arguments, the object headers. Nothing is
-// interpreted here; tools/gpu/trace_analyze.py decodes it with the Xenos
-// register and fetch-constant layouts (rex/xenos/register.h, fetch.h) and answers the
-// questions the renderer is designed from (which EDRAM ranges a frame draws to and aliases, what every resolve
-// copies where, which later fetch reads a resolve destination and how).
+// P, surface headers), the call arguments, and the object headers. Use the Xenos
+// register and fetch-constant layouts (rex/xenos/register.h, fetch.h) to interpret
+// the raw data and inspect EDRAM aliasing, resolve copies and later reads.
 //
 // Size: R and F are written whole at a frame's first draw and as changed
 // dwords afterwards, so a 6000-draw frame stays in the tens of megabytes.

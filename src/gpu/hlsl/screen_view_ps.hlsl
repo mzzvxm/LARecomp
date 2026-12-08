@@ -32,7 +32,7 @@ static const uint kNone = 0xFFFFFFFFu;
 static const float kSkyLimit = 59999.0f;
 
 float Load(uint slot, int2 p) {
-  return g_textures[slot].Load(int3(p, 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).x;
 }
 
 // The grey of a distance: 1 at the camera, 0 at 1000 m, logarithmic; the sky is black.
@@ -72,7 +72,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   } else if (view == 4u) {
     if (g_push.slots.z != kNone) {
       // (the normal image has the traced size, so the pixel of level 0 is its texel)
-      colour = GbOctDecode(g_textures[g_push.slots.z].Load(int3(p0, 0)).xy) * 0.5f + 0.5f;
+      colour = GbOctDecode(g_textures[BindlessTexture2DIndex(g_push.slots.z)].Load(int3(p0, 0)).xy) * 0.5f + 0.5f;
     }
   } else if (view == 5u) {
     const float d = Load(g_push.slots.x, p0);
@@ -83,7 +83,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (g_push.slots.y != kNone) {
       // (the target is the main view's colour: the capture holds the same units, so it shows as the game drew it before the tone map)
       const int2 size = int2(g_push.level.yz);
-      colour = g_textures[g_push.slots.y].Load(int3(clamp(int2(uv * float2(size)), int2(0, 0), size - 1), 0)).rgb;
+      colour = g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(clamp(int2(uv * float2(size)), int2(0, 0), size - 1), 0)).rgb;
     }
   }
   return float4(colour, 1.0f);

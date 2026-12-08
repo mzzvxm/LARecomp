@@ -1,9 +1,9 @@
-// The REFERENCE evaluator of the settings-UI condition language (LAUNCHER-FOLLOWS-GAME section 1.7, expr_version 1).
+// Reference evaluator for version 1 of the settings UI condition language.
 //
-// What this file is: the one place the language's meaning is written as code, small and pure (no game headers, no JSON, no I/O, C++20, header
-// only). The pause menu's evaluator (agent RM: src/settings/ui_expr.{h,cpp}) and the launcher's (Core\Contract\UiExpr.cs) must give the same answer as
-// this one for every case of documentation/contract/condition-tests.json; the three suites read that one file. RM may copy this header into
-// src/settings/ and extend it (more speed, the game's own value type), but the semantics below do not change without a new expr_version and new vectors.
+// This header implements the language in C++20 without game headers or I/O.
+// The game and launcher evaluators must agree with the shared vectors in
+// documentation/contract/condition-tests.json. Semantic changes require a new
+// expr_version and updated vectors.
 //
 // ---- Grammar (the doc's, with the lexical rules it left open) ----------------------------------------------------------------------------------
 //   expr     := or

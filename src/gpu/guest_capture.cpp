@@ -6,6 +6,7 @@
 // windows, offsets and event set here are this game's; no code was copied.
 
 #include "guest_capture.h"
+#include "latency.h"
 #include "car_body_decal_link.h"
 #include "hud_map_hold.h"
 
@@ -1385,7 +1386,9 @@ void GuestCapture::AfterEndTiling(const GuestCallToken& token, const uint8_t* ba
 
 void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_buffer,
                            int64_t target_qpc, uint64_t tag) {
+  const auto xell_frame = latency::TakeXellHandOver();
   if (!enabled()) {
+    latency::DiscardXell(xell_frame);
     return;
   }
   static thread_local uint64_t last_swap = 0;
@@ -1406,6 +1409,7 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       r->front_buffer = front_buffer;
       r->target_qpc = target_qpc;
       r->tag = tag;
+      r->xell_frame = xell_frame;
       r->hitch = {last_swap && swap >= last_swap ? swap - last_swap : 0, previous_present_wait,
                   step.fence_wait_ns, step.stream_wait_cycles, step.step_ms, step.capped_ms};
       if (front_buffer != 0 &&
@@ -1433,6 +1437,7 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       state->check_next = true;
     }
   }
+  if (!sequence) latency::DiscardXell(xell_frame);
   last_swap = swap;
   const uint64_t wait_start = cycles::Now();
   const gt::Scope timing(gt::Section::kPresentWait);
@@ -1495,7 +1500,7 @@ bool GuestCapture::FenceCatchUp(const uint8_t* base, uint32_t device) {
 }
 
 // ---------------------------------------------------------------------------
-// locks (M5.1)
+// locks
 // ---------------------------------------------------------------------------
 
 bool GuestCapture::Lock(uint32_t resource, uint32_t level, uint32_t address, uint32_t size) {
@@ -1531,14 +1536,14 @@ bool GuestCapture::Lock(uint32_t resource, uint32_t level, uint32_t address, uin
     sequence = writer.Commit(Publication::kWaited);
   }
   // The render thread writes the GPU's image of the range into memory before
-  // the CPU reads it (M5.1).
+  // the CPU reads it.
   const gt::Scope timing(gt::Section::kReadbackWait);
   stream_.WaitExecuted(sequence);
   return true;
 }
 
 // ---------------------------------------------------------------------------
-// the scene's composition (M6c.0)
+// the scene's composition
 // ---------------------------------------------------------------------------
 
 void GuestCapture::Composite(uint32_t bucket, uint32_t tag) {

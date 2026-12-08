@@ -98,7 +98,6 @@ class GuestMemory;
 namespace headlight_rig {
 
 // The pixel shaders of the lens draws, by identity on the retail game (the runtime's own: FNV-1a 64 of the microcode).
-//
 inline constexpr uint64_t kLensPs = 0xCC710F7164C151DEull;         // xCarLight::PS_Light: the player's and the racers' lamps
 inline constexpr uint64_t kTrafficLensPs = 0x25E3BB37714FA645ull;  // xAmbientCarLight::PSAmbientCarLight: the traffic's
 

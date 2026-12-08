@@ -33,10 +33,6 @@
 // The pure numbers and the arithmetic are mirrored in src/gpu/car_chrome_rt_rules.h (ReadForChromeCity, ChromeCityEnv: the same function as plain code, with its test, which also checks
 // that this text holds each of them). Change one, change the other.
 //
-//
-//
-//
-//
 // ===========================================================================
 
 #include <string_view>
@@ -47,7 +43,7 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_car_chrome_city_version).
-inline constexpr uint32_t kCarChromeCityVariantVersion = 1;  // 1: the chrome reads the image's colour for the city and the cars beside
+inline constexpr uint32_t kCarChromeCityVariantVersion = 2;  // 1: the chrome reads the image's colour for the city and the cars beside
 
 VariantDef MakeCarChromeCityVariant();
 

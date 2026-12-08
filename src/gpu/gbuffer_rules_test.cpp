@@ -602,20 +602,20 @@ void PlaneChecks() {
   Check(gb::IsPlanePrefix(1) && gb::IsPlanePrefix(3) && gb::IsPlanePrefix(7) && !gb::IsPlanePrefix(0) && !gb::IsPlanePrefix(2) && !gb::IsPlanePrefix(5) && !gb::IsPlanePrefix(15),
         "a stage's planes are a prefix: 1, 3 or 7 (the outputs' numbers are the planes')");
   Check(gb::kStagePlanes == (gb::PlaneBit(gb::kPlaneNormal) | gb::PlaneBit(gb::kPlaneAlbedo) | gb::PlaneBit(gb::kPlaneMaterial)) && gb::kStagePlanes == gb::kAllPlanes,
-        "the stage writes all three planes (RT1, RT2: GB-W1, RT3: GB-W2): the pixel stage of the pack declares oC1, oC2 and oC3");
+        "the stage writes all three planes (RT1, RT2 and RT3): the pixel stage of the pack declares oC1, oC2 and oC3");
   Check(gb::ColourSlotOfPlane(gb::kPlaneNormal) == 1 && gb::ColourSlotOfPlane(gb::kPlaneAlbedo) == 2 && gb::ColourSlotOfPlane(gb::kPlaneMaterial) == 3 && gb::kMaxColourSlots == 4,
         "the planes are the key's colour slots 1, 2 and 3 after the guest's colour: four slots in all (draw_state.h kColorTargetCount)");
   Check(gb::PlaneCount(0) == 0 && gb::PlaneCount(1) == 1 && gb::PlaneCount(7) == 3 && gb::PlaneCount(0xFF) == 3, "the plane count");
   // what a frame's request becomes, for the stage as it is and for a stage with all three planes
   Check(gb::WrittenPlanes(7) == 7 && gb::AttachedPlanes(7) == 7, "a full request of a stage that writes all three planes: all are written and attached");
   Check(gb::WrittenPlanes(gb::PlaneBit(gb::kPlaneMaterial)) == 4 && gb::AttachedPlanes(gb::PlaneBit(gb::kPlaneMaterial)) == 7,
-        "GB-W2: a request for the material alone writes it (RT3 is in the stage) and attaches all three");
+        "a request for the material alone writes it (RT3 is in the stage) and attaches all three");
   Check(gb::WrittenPlanes(gb::PlaneBit(gb::kPlaneMaterial), 3) == 0 && gb::AttachedPlanes(gb::PlaneBit(gb::kPlaneMaterial), 3) == 0,
-        "a request for a plane no stage writes (a stage of two planes, the one before GB-W2) makes no sidecar (nothing would hold data)");
+        "a request for a plane no stage writes (a stage of two planes) makes no sidecar (nothing would hold data)");
   Check(gb::WrittenPlanes(gb::PlaneBit(gb::kPlaneAlbedo)) == 2 && gb::AttachedPlanes(gb::PlaneBit(gb::kPlaneAlbedo)) == 7 &&
             gb::WrittenPlanes(gb::PlaneBit(gb::kPlaneNormal)) == 1 && gb::AttachedPlanes(gb::PlaneBit(gb::kPlaneNormal)) == 7 &&
             gb::AttachedPlanes(gb::PlaneBit(gb::kPlaneNormal), 3) == 3,
-        "GB-W1, GB-W2: a request for the albedo alone writes it, and a request for the normal alone still attaches all the stage's planes (the shader declares all its outputs: two before GB-W2)");
+        "a request for the albedo alone writes it, and a request for the normal alone still attaches all the stage's planes (the shader declares all its outputs: two in the earlier stage)");
   Check(gb::WrittenPlanes(0) == 0 && gb::AttachedPlanes(0) == 0, "no request: no sidecar");
   Check(gb::WrittenPlanes(1, 7) == 1 && gb::AttachedPlanes(1, 7) == 7, "a stage with all three planes declares three outputs: a request for the normal still attaches all three (the shader writes them)");
   Check(gb::WrittenPlanes(6, 7) == 6 && gb::AttachedPlanes(6, 7) == 7 && gb::AttachedPlanes(2, 3) == 3, "the attached set is the stage's whole prefix whatever is written");
@@ -636,9 +636,9 @@ void PlaneChecks() {
     wants.Set(gb::Consumer::kLocalLights, 0xFF);
     Check(wants.Of(gb::Consumer::kLocalLights) == 7 && wants.Union() == 7, "a want is cut to the three planes; the union of the wants");
     plan = gb::PlanFrame(gb::Setting::kAuto, wants.Union());
-    Check(plan.requested == 7 && plan.written == 7 && plan.attached == 7, "the lights ask for all three: all are written (GB-W2: the stage has the material plane)");
+    Check(plan.requested == 7 && plan.written == 7 && plan.attached == 7, "the lights ask for all three: all are written (the stage has the material plane)");
     plan = gb::PlanFrame(gb::Setting::kAuto, wants.Union(), 3);
-    Check(plan.requested == 7 && plan.written == 3 && plan.attached == 3, "... a stage of two planes (before GB-W2) writes the normal and the albedo only");
+    Check(plan.requested == 7 && plan.written == 3 && plan.attached == 3, "... a stage of two planes (without material output) writes the normal and the albedo only");
     wants.Set(gb::Consumer::kLocalLights, 0);
     wants.Set(gb::Consumer::kAmbientOcclusion, 0);
     Check(wants.Union() == 0 && gb::PlanFrame(gb::Setting::kAuto, wants.Union()).attached == 0, "a consumer that turns off withdraws its want: the sidecar goes");
@@ -657,38 +657,38 @@ void PlaneChecks() {
   // the hidden auto policy: the G-buffer is made only while a consumer that is on wants a plane
   {
     const gb::ConsumerStates none;
-    Check(gb::AutoPlanes(none) == 0 && gb::PlanFrame(gb::Setting::kAuto, gb::AutoPlanes(none)).attached == 0, "GB-J: with every consumer off auto makes no G-buffer (no image, no changed draw, no cost)");
+    Check(gb::AutoPlanes(none) == 0 && gb::PlanFrame(gb::Setting::kAuto, gb::AutoPlanes(none)).attached == 0, "with every consumer off auto makes no G-buffer (no image, no changed draw, no cost)");
     gb::ConsumerStates s = none;
     s.occlusion_normals = true;
-    Check(gb::AutoPlanes(s) == 1, "GB-J: the occlusion's normals ask for RT1 alone");
+    Check(gb::AutoPlanes(s) == 1, "the occlusion's normals ask for RT1 alone");
     s = none;
     s.bounce_normals = true;
-    Check(gb::AutoPlanes(s) == 1, "GB-J: the bounce light's normals ask for RT1 alone");
+    Check(gb::AutoPlanes(s) == 1, "the bounce light's normals ask for RT1 alone");
     s = none;
     s.light_pass = true;
-    Check(gb::AutoPlanes(s) == 7 && gb::PlanFrame(gb::Setting::kAuto, gb::AutoPlanes(s)).written == 7, "GB-J: the light pass asks for all three planes, all are written");
+    Check(gb::AutoPlanes(s) == 7 && gb::PlanFrame(gb::Setting::kAuto, gb::AutoPlanes(s)).written == 7, "the light pass asks for all three planes, all are written");
     s = none;
     s.reflections = true;
-    Check(gb::AutoPlanes(s) == 7, "GB-J: the reflections on surfaces ask for all three planes (RT1 normal, RT2 albedo for a metal's F0, RT3 class and smoothness)");
+    Check(gb::AutoPlanes(s) == 7, "the reflections on surfaces ask for all three planes (RT1 normal, RT2 albedo for a metal's F0, RT3 class and smoothness)");
     s = none;
     s.decals = true;
-    Check(gb::AutoPlanes(s) == 0, "GB-J: decals ask for nothing yet");
+    Check(gb::AutoPlanes(s) == 0, "decals ask for nothing yet");
     s = none;
     s.rt_bounce = true;
     Check(gb::AutoPlanes(s) == 3 && gb::PlanFrame(gb::Setting::kAuto, gb::AutoPlanes(s)).written == 3 && std::string(gb::ConsumerName(gb::Consumer::kRtBounce)) == "ray traced bounce light",
-          "CITY-RT M3 G3: the probe field's apply asks for RT1 (the world normal) and RT2 (the true albedo and the lit weight), and not for RT3");
+          "the probe field's apply asks for RT1 (the world normal) and RT2 (the true albedo and the lit weight), and not for RT3");
     s = none;
     s.occlusion_normals = s.reflections = true;
-    Check(gb::AutoPlanes(s) == 7, "GB-J: the union: the occlusion's normal and the reflections together make all three planes");
+    Check(gb::AutoPlanes(s) == 7, "the union: the occlusion's normal and the reflections together make all three planes");
     // the table is the consumers' own wants: every consumer's want is cut to the planes and Wants::Union is AutoPlanes of the same states
     gb::Wants wants;
     wants.Set(gb::Consumer::kAmbientOcclusion, gb::ConsumerPlanes(gb::Consumer::kAmbientOcclusion));
     wants.Set(gb::Consumer::kReflections, gb::ConsumerPlanes(gb::Consumer::kReflections));
     gb::ConsumerStates two = none;
     two.occlusion_normals = two.reflections = true;
-    Check(wants.Union() == gb::AutoPlanes(two) && gb::ConsumerPlanes(gb::Consumer::kCount) == 0, "GB-J: the Wants union of the consumers' table is the policy's answer; the table has nothing for a consumer it does not know");
+    Check(wants.Union() == gb::AutoPlanes(two) && gb::ConsumerPlanes(gb::Consumer::kCount) == 0, "the Wants union of the consumers' table is the policy's answer; the table has nothing for a consumer it does not know");
     for (uint32_t c = 0; c < uint32_t(gb::Consumer::kCount); ++c) {
-      Check((gb::ConsumerPlanes(gb::Consumer(c)) & ~gb::kAllPlanes) == 0, std::string("GB-J: ") + gb::ConsumerName(gb::Consumer(c)) + " asks for the planes of the stage only");
+      Check((gb::ConsumerPlanes(gb::Consumer(c)) & ~gb::kAllPlanes) == 0, std::string("G-buffer consumer ") + gb::ConsumerName(gb::Consumer(c)) + " asks for the planes of the stage only");
     }
   }
 }
@@ -1192,6 +1192,7 @@ void HlslDefinesChecks(const std::string& text) {
       {"GB_CLASS_SKIN", long(gb::SurfaceClass::kSkin)},         {"GB_CLASS_EMISSIVE", long(gb::SurfaceClass::kEmissive)},
       {"GB_CLASS_INTERIOR", long(gb::SurfaceClass::kInterior)}, {"GB_CLASS_WATER", long(gb::SurfaceClass::kWater)},
       {"GB_CLASS_GARAGE_FLOOR", long(gb::SurfaceClass::kGarageFloor)},
+      {"GB_MODE_VEHICLE_LAMP_GRID", long(gb::kModeVehicleLampGrid)},
       {"GB_CLASS_MASK", long(gb::kClassMask)},                  {"GB_FLAG_SSR", long(gb::kMaterialFlagSsr)},
       {"GB_FLAG_ALPHA_COVERED", long(gb::kMaterialFlagAlphaCovered)}, {"GB_FLAG_VEHICLE", long(gb::kMaterialFlagVehicle)},
       {"GB_MATERIAL_CLASS_SHIFT", long(gb::kMaterialClassShift)}, {"GB_MATERIAL_FLAGS_SHIFT", long(gb::kMaterialFlagsShift)},
@@ -1253,7 +1254,7 @@ void HlslAgainstTwinChecks() {
     const uint32_t hw = GbMaterialWord(s, cls, flags, lit);
     const uint32_t tw = g::MaterialWord(s, cls, flags, lit);
     if (hw != tw) ++word_mismatch;
-    const float4 packed = GbMaterialRt3(tw);
+    const float4 packed = GbMaterialRt3(tw, 0u);
     const float2 rt3(packed.x, packed.y);
     if (MaxAbs(rt3.x, float(g::MaterialRt3Smoothness(tw)) / 255.0f) > 1e-6f || MaxAbs(rt3.y, float(g::MaterialRt3ClassAndFlags(tw)) / 255.0f) > 1e-6f ||
         GbRt3Class(rt3) != cls || GbRt3Flags(rt3) != flags || MaxAbs(GbMaterialLit(tw), float(g::MaterialLitByte(tw)) / 255.0f) > 1e-6f) {
@@ -1263,9 +1264,30 @@ void HlslAgainstTwinChecks() {
   Check(albedo_mismatch == 0, "GbAlbedoEncode and GbAlbedoDecode equal the twin");
   Check(word_mismatch == 0, "GbMaterialWord equals the twin");
   Check(rt3_mismatch == 0, "GbMaterialRt3, GbMaterialLit and the RT3 readers equal the twin and decode what was packed");
+  const uint32_t street_grid = g::VehicleLampGridMode(0xFC6118250A283237ull);
+  Check(street_grid == g::kModeVehicleLampGrid &&
+            g::VehicleLampGridMode(0x439B193A3F675533ull) == 0u &&
+            g::VehicleLampGridMode(0x9A6BE351ED46662Dull) == 0u &&
+            g::VehicleLampGridMode(0x62AAACC73460BCB0ull) == 0u &&
+            g::VehicleLampGridMode(0x9EDA29926C0DEE64ull) == 0u &&
+            g::VehicleLampGridMode(0xFC6118250A283236ull) == 0u &&
+            g::VehicleLampGridMode(0u) == 0u,
+        "only the audited vehicle street-grid pixel shader sets the mode");
+  for (uint32_t cls = 0; cls < uint32_t(g::SurfaceClass::kCount); ++cls) {
+    const uint32_t word = g::MaterialWord(0.8f, cls, g::kMaterialFlagVehicle | g::kMaterialFlagSsr, 1.0f);
+    const auto no_grid = GbMaterialRt3(word, 0u);
+    const auto grid = GbMaterialRt3(word, street_grid);
+    Check(no_grid.x == grid.x && no_grid.y == grid.y && no_grid.z == grid.z &&
+              GbRt3Class(float2(grid.x, grid.y)) == cls &&
+              GbRt3Flags(float2(grid.x, grid.y)) == (GB_FLAG_VEHICLE | GB_FLAG_SSR) &&
+              !GbRt3HasLampGrid(no_grid) && GbRt3HasLampGrid(grid),
+          "the vehicle grid bit round trips without changing any class, flag or material channel");
+  }
+  Check(GbRt3HasLampGrid(GbMaterialRt3(g::MaterialWord(1.0f, g::SurfaceClass::kRoad, 0, 1.0f), 0u)),
+        "world street-lamp receivers keep their existing subtraction");
   const uint32_t floor = g::MaterialWord(0.7f, g::SurfaceClass::kGarageFloor, 7, 1.0f);
-  const float4 lo = GbMaterialRt3(g::MaterialWordWithMetal(floor, 127.0f / 255.0f));
-  const float4 hi = GbMaterialRt3(g::MaterialWordWithMetal(floor, 128.0f / 255.0f));
+  const float4 lo = GbMaterialRt3(g::MaterialWordWithMetal(floor, 127.0f / 255.0f), 0u);
+  const float4 hi = GbMaterialRt3(g::MaterialWordWithMetal(floor, 128.0f / 255.0f), 0u);
   Check(!GbRt3MetalFlag(float3(lo.x, lo.y, lo.z)) && GbRt3MetalFlag(float3(hi.x, hi.y, hi.z)) && lo.y == hi.y && lo.w == 0.0f && hi.w == 0.0f &&
             GbRt3Class(float2(hi.x, hi.y)) == GB_CLASS_GARAGE_FLOOR && GbRt3Flags(float2(hi.x, hi.y)) == 7u,
         "RT3.b independently crosses the metal threshold while RT3.g keeps garage floor and all its flags");
@@ -1289,11 +1311,11 @@ void HlslAgainstTwinChecks() {
       const uint32_t with_h = GbMaterialWithMetal(word, metal);
       const uint32_t with_t = g::MaterialWordWithMetal(word, metal);
       if (with_h != with_t || MaxAbs(GbMaterialMetal(with_t), float(g::MaterialMetalByte(with_t)) / 255.0f) > 1e-6f) ++metal_mismatch;
-      const float4 metal_rt3 = GbMaterialRt3(with_t);
+      const float4 metal_rt3 = GbMaterialRt3(with_t, 0u);
       if (MaxAbs(metal_rt3.z, float(g::MaterialMetalByte(with_t)) / 255.0f) > 1e-6f || metal_rt3.w != 0.0f ||
           GbRt3MetalFlag(float3(metal_rt3.x, metal_rt3.y, metal_rt3.z)) != (g::MaterialMetalByte(with_t) >= 128u)) ++metal_mismatch;
-      if ((with_t & 0x00FFFFFFu) != (word & 0x00FFFFFFu) || GbMaterialLit(with_t) != GbMaterialLit(word) || GbMaterialRt3(with_t).x != GbMaterialRt3(word).x ||
-          GbMaterialRt3(with_t).y != GbMaterialRt3(word).y) {
+      if ((with_t & 0x00FFFFFFu) != (word & 0x00FFFFFFu) || GbMaterialLit(with_t) != GbMaterialLit(word) || GbMaterialRt3(with_t, 0u).x != GbMaterialRt3(word, 0u).x ||
+          GbMaterialRt3(with_t, 0u).y != GbMaterialRt3(word, 0u).y) {
         ++metal_keeps;
       }
     }

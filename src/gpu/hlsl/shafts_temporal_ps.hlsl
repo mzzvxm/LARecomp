@@ -14,6 +14,8 @@
 // frame whose sun moved too far); sizes.xy the target's size; sun.z the weight the history keeps; sun.w the clamp's margin; tint.xy the shift; tint.zw where the history starts to count less and where it counts no more.
 // Output R16_FLOAT: the next frame's history and what the add pass reads.
 
+#include "bindless_slots.hlsli"
+
 #include "shafts_common.hlsli"
 #include "host_pass_samplers.hlsli"
 
@@ -21,7 +23,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float2 size = g_push.sizes.xy;
   const int2 pixel = int2(position.xy);
   const int2 isize = int2(size);
-  const float current = g_textures[g_push.slots.y].Load(int3(pixel, 0)).x;
+  const float current = g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(pixel, 0)).x;
   if ((g_push.slots.z & 1u) == 0u || !(g_push.sun.z > 0.0f)) {
     return float4(current, 0.0f, 0.0f, 0.0f);
   }
@@ -30,7 +32,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   [unroll] for (int dy = -1; dy <= 1; ++dy) {
     [unroll] for (int dx = -1; dx <= 1; ++dx) {
       const int2 q = clamp(pixel + int2(dx, dy), int2(0, 0), isize - 1);
-      const float v = g_textures[g_push.slots.y].Load(int3(q, 0)).x;
+      const float v = g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(q, 0)).x;
       lo = min(lo, v);
       hi = max(hi, v);
     }
@@ -39,7 +41,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (any(uv < 0.0f) || any(uv > 1.0f)) {
     return float4(current, 0.0f, 0.0f, 0.0f);
   }
-  const float history = g_textures[g_push.slots.x].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0).x;
+  const float history = g_textures[BindlessTexture2DIndex(g_push.slots.x)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0).x;
   const float held = clamp(history, lo - g_push.sun.w, hi + g_push.sun.w);
   // a history that differs from this frame's value by tint.w or more is stale (a silhouette that moved by parallax), not noisy: it is dropped, its weight falls smoothly from tint.z
   const float kept = g_push.sun.z * (1.0f - smoothstep(g_push.tint.z, g_push.tint.w, abs(history - current)));

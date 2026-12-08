@@ -126,6 +126,16 @@ bool TakeWriter::Open(const TakeSpec& spec, const DeviceInfo& device) {
   return frames_ ? true : Fail("could not open frames.jsonl");
 }
 
+bool TakeWriter::CheckSpace(uintmax_t first_frame_bytes) {
+  if (!error_.empty()) return false;
+  if (!frames_.is_open()) return Fail("could not check free space before opening the take");
+  std::error_code error;
+  const auto available = std::filesystem::space(spec_.directory, error).available;
+  if (error || available == uintmax_t(-1)) return Fail("could not check free space for the take");
+  if (first_frame_bytes > available / spec_.frame_count) return Fail("not enough free space for the take");
+  return true;
+}
+
 bool TakeWriter::FlushChunk() {
   if (chunk_.empty()) return true;
   if (chunks_.size() == 100000000) return Fail("too many chunks");

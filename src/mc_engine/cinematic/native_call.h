@@ -1,6 +1,6 @@
 #pragma once
 //
-// Calls one of the game's script natives from the host (trailer toolkit; the product form of the E4 call shim).
+// Calls one of the game's script natives from the host.
 //
 // A script native is a function the game's script machine runs from its CALL instruction. Its wrapper takes one argument, a
 // context in guest memory that the machine builds on its stack, and finds everything else through it:
@@ -16,7 +16,7 @@
 // own allocator.
 //
 // Only on the game thread (Patch_DeltaTimePre), at a point where the world is up; the caller decides what is safe for the native
-// it calls. E4 called 21 read-only natives this way without a refusal; the natives that write (the ambient and police switches
+// it calls. Testing covered 21 read-only natives; the natives that write (the ambient and police switches
 // the scene runner uses) are exercised by the scene chain (CHECK until a run says so).
 //
 

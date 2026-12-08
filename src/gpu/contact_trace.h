@@ -201,12 +201,12 @@ inline Cost CostModel(uint32_t width, uint32_t height, uint32_t steps, uint32_t 
   return c;
 }
 
-// The cheaper contact shadows (mcla_gpu_contact_shadows_fast). Measured once in the game (PLAY4, 2026-11-14, 3840x2160, K-DAY 12 h,
+// The cheaper contact shadows (mcla_gpu_contact_shadows_fast). Measured once in the game (3840x2160 at noon,
 // a view about half in the game's shade): plain 'ao contact' 0.285 ms + 'ao contact denoise' 0.107 + 'ao apply' 0.115; the first
 // cheaper path 0.306 + none + 0.128: the filter's fold is a gain, the march a loss. The model below is of the second version
 // (this one): the march is bound by its arithmetic, so its cost is the DXIL instructions a pixel executes, counted by block from
 // dxc's listing of hlsl/ao_contact_ps.hlsl (the paths below; recount when the shader changes), scaled to the plain march's own cost
-// (CostModel: the measured 0.232 ms x kMarchAluFactor = 0.278 ms at 4K; PLAY4's 0.285). NOT MEASURED for this version.
+// (CostModel: the measured 0.232 ms x kMarchAluFactor = 0.278 ms at 4K, compared with 0.285 ms measured). NOT MEASURED for this version.
 //   A pixel by what it does, with the instructions it executes (the street at 2160p, contact_trace_test.cpp StreetMix, has the shares):
 //     the sky or past the contact fade (kMixFar)                 31
 //     turned from the sun (kMixBack): the depth, 4 neighbours, the normal, the facing test        161
@@ -217,7 +217,7 @@ inline Cost CostModel(uint32_t width, uint32_t height, uint32_t steps, uint32_t 
 //   marched) and, where its blocks are all 0, ends the pixel at 106 in all (the block of its centre, one gather, the return); the
 //   adaptive count 38 instructions where it is on (heights up to kAdaptMaxHeight) against the steps it saves. The first version
 //   had the skip test at 92 (lit) and, in shade at 4K where the mask is the picture's size, 356: the loss measured.
-//   The filter in the apply: PLAY4's apply rose by 0.013 ms against the 0.107 ms of the filter pass that is gone.
+//   The filter in the apply: the measured apply rose by 0.013 ms against the 0.107 ms of the filter pass that is gone.
 inline constexpr double kPlay4FilterPassMs = 0.107;
 inline constexpr double kPlay4FoldedFilterMs = 0.013;
 inline constexpr double kFoldedFilterShare = kPlay4FoldedFilterMs / kPlay4FilterPassMs;
@@ -539,7 +539,7 @@ float EdgeFilter(const Camera& c, DepthAt&& depth_at, VisAt&& vis_at, int x, int
 //      with or without TRAFFIC SHADOWS: its ground is shadowed or lit by the game's own mask and the term has nothing to add and a slab to
 //      take away. The host passes at least kPlayerCarCastDistance (UnderCastDistance), which UnderCastWeight turns into "nothing" for a
 //      shell nearer than 9 m (the chase camera, the pause menu and the photo mode are 4 to 9 m from the car) and "all" from 15 m. It also
-//      leaves out traffic that near, when TRAFFIC SHADOWS is off: the owner's earlier want, the dark ground under traffic, starts at 9 to 15 m.
+//      leaves out traffic that near, when TRAFFIC SHADOWS is off: the dark ground under traffic starts at 9 to 15 m.
 //   What is left, by construction: with the sun straight behind a car, the strip of road past the car's far end that a low camera sees
 //   through the gap (the check: 455 pixels beside 1282 under the car, for a car 20 m off). A depth image cannot give it up; for the player's car
 //   (and TRAFFIC SHADOWS' cars) it is gone, for a far traffic car it is a few pixels wide.
@@ -1219,7 +1219,7 @@ float MarchStored(const Trace& t, DepthAt&& depth_at, int x, int y) {
 //   A test that skips FEWER pixels than the range says is exact too (marching a pixel is what the plain path does): that is
 //   what lets the test below be cheap.
 //
-// WHAT IT COST, AND WHAT IT COSTS NOW. The first version measured in the game (PLAY4, 3840x2160, K-DAY 12 h, a view that is
+// WHAT IT COST, AND WHAT IT COSTS NOW. The first version measured in the game (3840x2160 at noon, a view that is
 // about half in the game's shade): the march 0.306 ms against 0.285 plain, slower in spite of skipping. The march is bound by
 // its arithmetic, not by its depth reads (1594 DXIL instructions for a pixel that marches 16 steps, 161 for one that
 // faces away from the sun, 31 for the sky; a 5080 issues about 28 tera of them a second, which is 0.28 ms for the 8.3 million
@@ -1228,7 +1228,7 @@ float MarchStored(const Trace& t, DepthAt&& depth_at, int x, int y) {
 // sky, then read the texels one by one: with the adaptive count's 38 the fast march had 130 instructions more than the
 // plain one (8%) on a pixel in the sun, and a pixel in shade, which the plain march ends at 161 where it faces away from the
 // sun, cost 356 there (25 texel reads at 4K, where the mask is the picture's size). With no pixel skipped at all that is +9% in the
-// model, PLAY4's +7.4%: the measurement fits a skip that fired on little (the game's shade stored above 0?) as well as a bad test. Now:
+// model and +7.4% in the capture: the measurement fits a skip that fired on little (the game's shade stored above 0?) as well as a bad test. Now:
 //   (1) the host makes the limit, the scales and the reciprocals (push fields: no GetDimensions, no division in the shader);
 //   (2) a BLOCK PASS (the same shader, flag kSideFlag; a small draw) makes, once a frame, an image of the mask's
 //       size over kSkipBlock (4): a pixel is 1 where any of the 4 x 4 texels at it is above the limit, 0 where all are at
@@ -1316,7 +1316,7 @@ inline bool MaskSkipOn(bool fast, bool filter_in_apply, bool has_mask, bool debu
 inline float CarSunVisibility(bool vehicle, float mask_visibility) { return vehicle ? 1.0f : mask_visibility; }
 
 // ---------------------------------------------------------------------------
-// a car's own sun visibility: the game's car sun image (CAR-SUNVIS, 2026-11-19)
+// a car's own sun visibility: the game's car sun image
 // ---------------------------------------------------------------------------
 //
 // THE QUESTION. A car in a building's shade got the contact term of a lit car (the line above). The game's own colour knows better: every car shader

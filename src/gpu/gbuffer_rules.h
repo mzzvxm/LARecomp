@@ -153,6 +153,11 @@ inline uint32_t MaterialWord(float smoothness, SurfaceClass cls, uint32_t flags,
 // The two bytes of RT3 for a word.
 inline uint32_t MaterialRt3Smoothness(uint32_t word) { return word & 255u; }
 inline uint32_t MaterialRt3ClassAndFlags(uint32_t word) { return (word >> kMaterialClassShift) & 255u; }
+
+// The retail pack's xAmbientVehicle::PSMultiLight is the sole vehicle pixel shader that sums the street-lamp grid.
+constexpr uint32_t VehicleLampGridMode(uint64_t pixel_key) {
+  return pixel_key == 0xFC6118250A283237ull ? kModeVehicleLampGrid : 0u;
+}
 inline uint32_t MaterialLitByte(uint32_t word) { return (word >> kMaterialLitShift) & 255u; }
 // The consumer's side, from the stored bytes.
 inline SurfaceClass ClassOfByte(uint32_t class_and_flags) { return SurfaceClass(class_and_flags & kClassMask); }
@@ -322,7 +327,6 @@ constexpr bool SidecarAffordable(uint32_t planes, uint32_t width, uint32_t heigh
 // with an RGB mask are left to the game's own shader (Why::kMaskedNarrowMask) and keep the planes' old data under them; (2) the draws that must not write the sidecar (blended glass, a
 // shader with no variant) cannot bind it at all. With #15 each plane has its own mask (BlendFor(mode, plane): RT1 R and G, RT2 and RT3 RGBA), the narrow mask rule goes away
 // and the clears and masks work as on Vulkan: the kMaskedNarrowMask count falls to 0 and `attach=auto` carries the non writers.
-//
 inline constexpr bool kD3d12PerTargetBlend = true;   // the pin has Plume #15 (5d60b70, merged as 2998422): per-target blend + mask on D3D12
 struct Caps {
   bool per_target_blend = false;

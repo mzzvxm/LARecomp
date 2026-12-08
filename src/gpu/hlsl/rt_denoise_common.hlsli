@@ -1,6 +1,5 @@
 // RtDenoise helpers for ray-traced effects (CPU rules in src/gpu/rt_denoise_rules.h, host in src/gpu/rt_denoise.h).
 //
-//
 // WHAT IT IS. A filter for a signal of ONE noisy sample a pixel with a hit distance: the radiance in rgb, how far the ray went in the hit distance. Two stages, each a compute pass over the signal's own
 // pixels, each reading its guides (depth, normal, roughness, the hit distance) through a CONSUMER (the include that defines RtDnLoad and the pass's other hooks: hlsl/ssr_denoise_consumer.hlsli for
 // the reflections' fallback, hlsl/rt_denoise_plain_consumer.hlsli for guides that are plain images):

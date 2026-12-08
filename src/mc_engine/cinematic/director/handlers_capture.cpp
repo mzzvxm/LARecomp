@@ -4,7 +4,7 @@
 // `shot.schedule` (stills at exact scene times during one play-through), `take.render` (a take over a stretch of the scene) and `take.status`.
 //
 // A still is a take of one frame (capture_mode.h): no overlay, no ImGui, the engine's 1:1 size, the upscaler's history not restarted for it. A take.render
-// restarts the scene (the cars are made again), waits until the world has settled, seeks to `from`, plays, asks capture mode for the take, and ends it at `to`.
+// starts at scene zero, waits until the world has settled, seeks to `from`, plays, asks capture mode for the take, and ends it at `to`.
 //
 
 #include <algorithm>
@@ -154,8 +154,7 @@ void StartTakeWait(TakeJob& j, TakePhase phase) {
     j.reported_streaming_ready = false;
 }
 
-void StartTakePass(TakeJob& j) {
-    //
+void StartTakePass(TakeJob& j, bool reuse_start = false) {
     if (!j.presets.empty()) {
         const auto preset = j.presets[j.pass];
         const std::string suffix = "-" + std::string(gfx::Id(preset));
@@ -165,7 +164,11 @@ void StartTakePass(TakeJob& j) {
     StartTakeWait(j, TakePhase::kWaitReady);
     j.finished_seen = CaptureGetStatus().finished;
     j.last_progress = 0;
-    SceneRestartAt(0.0);
+    if (CanAdoptTakeStart(GetSceneTransport(), reuse_start, !j.presets.empty())) {
+        LARECOMP_APP_INFO("[cap] take.render using the scene held at zero");
+    } else {
+        SceneRestartAt(0.0);
+    }
     SceneHold(true, false);
 }
 
@@ -385,7 +388,7 @@ void RegisterCapture() {
             g_take.preset_mask = presets.mask;
             if (!g_take.presets.empty() && g_take.name.empty()) g_take.name = "preset-take";
             LARECOMP_APP_INFO("[cap] take.render accepted from {:.6f} to {:.6f}", from, to);
-            StartTakePass(g_take);
+            StartTakePass(g_take, req.args.BoolOr("reuse_start", false));
             Json res = Json::Object();
             res.Set("name", g_take.name);
             res.Set("fps", fps);
@@ -395,9 +398,10 @@ void RegisterCapture() {
             if (!g_take.presets.empty()) res.Set("presets", req.args.Get("presets"));
             r.Done(std::move(res));
         },
-        MakeSchema("capture", "render a take over a stretch of the scene: the scene restarts, settles, runs from `from` to `to`; events take.progress and take.done",
+        MakeSchema("capture", "render a take over a stretch of the scene: settle at zero, then run from `from` to `to`; events take.progress and take.done",
                    {Arg("fps", ArgType::kNumber, true), Arg("sink", ArgType::kString, false, "none, ffmpeg, png or raw (default the capture setting's)"), Arg("name", ArgType::kString, false),
                     Arg("presets", ArgType::kArray, false, "render one separate PNG take per preset"),
+                    Arg("reuse_start", ArgType::kBool, false, "reuse a scene held at zero by scene.load with hold; otherwise restart"),
                     Arg("from", ArgType::kNumber, false, "first frame's exact scene time, default 0"), Arg("to", ArgType::kNumber, false, "exclusive end, default the scene's end")},
                    "{name, fps, sink, from, to}"));
 

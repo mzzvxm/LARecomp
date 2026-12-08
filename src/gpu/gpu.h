@@ -3,8 +3,7 @@
 // MCLA GPU renderer (Plume) -- what the app and the guest hooks call
 // ===========================================================================
 // src/gpu/ is the renderer the project is moving to: Plume over D3D12 today,
-// Vulkan from the same code, one backend per build. Design, references and
-// milestones:.
+// Vulkan from the same code, one backend per build.
 //
 // The mode is the SDK's gpu.driver = larecomp (rexglue 0.11; before it, mcla_gpu with
 // mcla_native_gfx_nocp, which are not settings any more). It owns the window's presentation, so it
@@ -12,20 +11,16 @@
 // legacy D3D12 runtime (mcla_native_gfx), and it runs with no emulated GPU in the process.
 // Enabled() is the one test of which renderer runs; every caller asks it, none reads the settings.
 //
-// Milestone M3 (this code): on top of M2's presentation (bindless heap, upload
-// memory, host shaders, SDK overlays, idle presents, GPU timestamps, RenderDoc)
-// -- every guest event that produces GPU work is captured with the device
+// Every guest event that produces GPU work is captured with the device
 // state it consumed and carried to the render thread in a byte stream (draws,
 // clears, resolves, tiled rendering, the present), shader identities are exact,
 // constants travel as versioned 64-byte blocks, and the render thread decodes
-// and validates all of it against the shader pack (v4 since M4.1), the guest shader layout
-// and the format tables..
+// and validates it against the shader pack, the guest shader layout and the
+// format tables.
 //
-// Milestone M4: the render thread draws it -- geometry
-// (M4.4), the EDRAM targets with clears and tiling (M4.5), textures from guest
-// memory, the resolve bridge and the guest's front buffer through the display
-// gamma table (M4.6). Resolves written back into guest memory for the CPU, and
-// memory read in another shape than it was resolved in, are M5.
+// The render thread draws the geometry, manages EDRAM clears and tiling, and
+// presents the guest's front buffer through the display gamma table. The
+// resolve bridge handles guest memory write-back and reads in other formats.
 //
 // Call order (all on the UI thread except where noted):
 //   SetShaderPackFolder   from LarecompApp::OnInit, before Startup (optional)
@@ -206,7 +201,7 @@ void SetPresentObserver(PresentObserver observer);
 // `qpc`, and the render thread holds the swap chain's present until then (after
 // the frame's GPU work is submitted and the guest released). 0 = when ready.
 void SetNextPresentTarget(int64_t qpc);
-// Capture mode (trailer toolkit M2a): the same mailbox for a tag the present record carries to the render thread
+// Capture mode: the same mailbox for a tag the present record carries to the render thread
 // (mc_engine/cinematic/capture_mode.h: the update the frame shows, and whether it is a frame of the capture take; the hand-over of the
 // frame stamped it). Guest render thread, inside D3DDevice_Swap before OnGuestSwap. 0 = none.
 void SetNextPresentTag(uint64_t tag);
@@ -248,7 +243,7 @@ void OnGuestGpuHangCheck(const uint8_t* base, uint32_t device);
 // waited. Any guest thread.
 void NoteGuestFenceWait(uint64_t wait_ns);
 
-// --- CPU access to resolve destinations (M5.1) ---------------------
+// --- CPU access to resolve destinations ---------------------
 
 // D3DResource_Lock (sub_82421CA0), BEFORE the original: r3 the resource, r6
 // the level, r9 the level's address (with its window), r10 its size. A range
@@ -256,7 +251,7 @@ void NoteGuestFenceWait(uint64_t wait_ns);
 // record. Any guest thread.
 void OnGuestLock(uint32_t resource, uint32_t level, uint32_t address, uint32_t size);
 
-// --- the scene's composition (M6c) ---------------------------------
+// --- the scene's composition ---------------------------------
 
 // sub_8260EFD0 (the end of the post chain, inside the post object's bucket-28
 // draw), AFTER the original: the scene's image is composed, nothing has copied
@@ -343,8 +338,9 @@ float UiAlpha();
 // stops the render thread (with a deadline), drains the GPU and releases its objects,
 // then hands the retired fence back to the vblank thread. With fast_exit and the
 // opt-in setting, the process-lifetime renderer keeps its final GPU objects for OS cleanup.
-// Safe to call more than once.
-void Shutdown(bool fast_exit = false);
+// Returns true when the renderer and its workers were retained and the process must exit
+// without running driver DLL finalizers. Safe to call more than once.
+bool Shutdown(bool fast_exit = false);
 
 // Where the renderer's Shutdown() is, for the close watchdog (larecomp_app.cpp, close_watchdog.h): any thread, no lock, never blocks.
 // A close whose renderer is moving, or is inside the driver's own teardown call, is slow, not hung. `quiet_ms` counts from the
@@ -418,6 +414,8 @@ struct UpscalerAvailability {
   bool dlss = false;                // can run on this PC now: listed under Upscaling
   bool dlss_needs_setup = false;    // an NVIDIA RTX card, files missing: listed greyed
   bool dlss_after_restart = false;  // listed; runs from the next start
+  bool xess_probe_enabled = false;
+  bool xess_probed = false;
   // DLSS takes a render size of its own for each mode at an output size (Ultra Performance's is exact,
   // the others lie in a range), so a mode can be unable to run at the output the renderer works at:
   // Ultra Performance needs a scene of a third of the output, which is under the 0.5x the scene is
@@ -444,6 +442,7 @@ struct UpscalerAvailability {
       case Upscaler::kFsr31:
       case Upscaler::kFsr4: return probed;
       case Upscaler::kDlss: return dlss_probed;
+      case Upscaler::kXeSS: return xess_probed;
       default: return false;
     }
   }
@@ -503,7 +502,7 @@ struct CityPackHooks {
   std::function<city_rt::PackState(std::string* why)> state;
   // The renderer wants the pack and it is missing or stale: called once per session; the app builds it on a thread of its own and `state` answers "being built" from then on.
   std::function<void()> request_build;
-  // The same two for the HIT DATA (CITY-HIT-ACTION: the hit file and the texture file beside the pack, built over it): `hit_state` says which state they are in for the player's game files
+  // The same two for the HIT DATA (the hit file and the texture file beside the pack, built over it): `hit_state` says which state they are in for the player's game files
   // (stat only), `request_hit_build` is called once per session when they are missing or stale and the renderer wants them (a consumer of the hit data is on, the pack is open). The app builds
   // them on a thread of its own, in the background, and `hit_state` answers "being built" until it ends. Null: the files are opened as they are.
   std::function<city_rt::PackState(std::string* why)> hit_state;
@@ -531,7 +530,7 @@ bool RtGiResourcePressure();
 // scene's first targets are made for the choice read once at the start: the upscaler and mode
 // chosen, and whether this PC can run that upscaler (known when the upscaler probe has ended).
 // `ratio` is the mode's output over render, per axis (1 when no upscaler runs); the renderer turns
-// it into the scene's scale (render_scale.h ChooseSceneScale). The host's MSAA level is decided from
+// the startup decision into the scene's scale (upscale_sizes.h). The host's MSAA level is decided from
 // it too (EdramTargets::DecideScene: 1 when `runs`). A change of upscaler or mode afterwards is made
 // live by the temporal system at a frame boundary (temporal.h, "Changing the path"), and the MSAA
 // level follows it (msaa_level.h).

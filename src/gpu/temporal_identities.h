@@ -7,7 +7,6 @@
 // normalization and FNV-1a hash of the shader microcode
 // (native_gfx/shader_identity.h).
 //
-//
 // A different game build or a changed shader pack gives other values: nothing here fails loudly,
 // the frame is simply not temporal (temporal.h says how each case shows in the log). The game's
 // MSAA mode is read from the keys (below): 2x, the console's, which the native renderer always runs

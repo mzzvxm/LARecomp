@@ -28,7 +28,7 @@ float4 main(MirrorOverlayVaryings input) : SV_Target {
   }
   float coverage = 0.0;
   if (draw.mask_meta.z > 0.0) {
-    coverage = g_textures[asuint(draw.mask_meta.x)].SampleLevel(g_samplers[kSamplerLinearClamp], input.mask_uv, 0.0).r;
+    coverage = g_textures[BindlessTexture2DIndex(asuint(draw.mask_meta.x))].SampleLevel(g_samplers[kSamplerLinearClamp], input.mask_uv, 0.0).r;
   }
   const float open = MirrorOverlayWeight(uv, coverage);
 #if MIRROR_OVERLAY_COVERAGE
@@ -37,7 +37,7 @@ float4 main(MirrorOverlayVaryings input) : SV_Target {
   clip(MirrorOverlayCoverageClip(open));
   return 0.0;
 #else
-  const float4 colour = g_textures[asuint(p.delta.w)].SampleLevel(g_samplers[kSamplerLinearClamp], uv.xy, 0.0);
+  const float4 colour = g_textures[BindlessTexture2DIndex(asuint(p.delta.w))].SampleLevel(g_samplers[kSamplerLinearClamp], uv.xy, 0.0);
   float3 rgb = NgFinite3(colour.rgb);
   const float alpha = open + coverage;
   if (draw.mask_meta.z > 0.0) {

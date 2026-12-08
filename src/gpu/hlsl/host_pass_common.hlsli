@@ -16,6 +16,8 @@
 #ifndef MCLA_GPU_HOST_PASS_COMMON_HLSLI
 #define MCLA_GPU_HOST_PASS_COMMON_HLSLI
 
+#include "bindless_slots.hlsli"
+
 Texture2D<float4> g_textures[] : register(t0, space0);
 Texture2DMS<float4> g_textures_ms[] : register(t0, space1);
 Texture2D<uint4> g_utextures[] : register(t0, space2);

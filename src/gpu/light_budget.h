@@ -75,7 +75,6 @@ struct ShadowRow {
 
 // The two-level policy allocates a view to each lamp of every shadowed car.
 // High gives four 512-pixel views to the player and nearest car. Ultra gives six 1024-pixel views to the player and two nearest cars.
-//
 inline constexpr ShadowRow kTwoLevels[] = {
     {Level::kHigh, "high", 512, 2, 2},
     {Level::kUltra, "ultra", 1024, 3, 3},

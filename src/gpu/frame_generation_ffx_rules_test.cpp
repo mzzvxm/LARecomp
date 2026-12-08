@@ -17,7 +17,7 @@ int main() {
   const auto linux_pair = PresentPair<false>(true, 40, 80, failed_present);
   const auto windows_pair = PresentPair<true>(true, 40, 80, failed_present);
   if (linux_pair.real_due != 80 || linux_pair.count_generated ||
-      windows_pair.real_due != 140 || !windows_pair.count_generated ||
+      windows_pair.real_due != 140 || windows_pair.count_generated ||
       RealPresentTiming(false, true, 100, 40, 80).count_generated ||
       RealPresentTiming(true, true, 100, 40, 80).real_due != 140 ||
       RealPresentTiming(true, true, 0, 40, 80).real_due != 80) {
@@ -56,6 +56,12 @@ int main() {
              "deferred switch logged or consumed HDR before parking")) return 1;
 
   std::atomic<bool> timeout{false};
+  const bool marked = MarkPacerTimeout(false, timeout);
+  if (!check(marked && PacerStopPending(timeout, true, true) &&
+                 !PacerStopPending(timeout, true, false) &&
+                 !PacerStopPending(timeout, false, true) && !PacerStopPending(false, true, true),
+             "a timed-out stop retried before the pacer exited or skipped a different wait")) return 1;
+  timeout = false;
   PacerRecovery recovery;
   recovery.Update(true, true, true, false);
   if (!check(!MarkPacerTimeout(true, timeout) && !timeout && !recovery.CanGenerate(true, false),

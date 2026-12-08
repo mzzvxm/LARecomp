@@ -63,7 +63,7 @@ inline constexpr uint32_t kStreamEntryBytes = 24;
 inline constexpr uint32_t kRunBytes = 16;
 inline constexpr uint32_t kMeshMagic = 0x31424D43;  // "CMB1"
 
-// The game's own counts (a golden check of the builder, CITY-RT-SURVEY section 0): sectors, all hi detail geometries, triangles and vertices
+// The game's own counts (the builder's reference counts): sectors, all hi detail geometries, triangles and vertices
 // of the sources, and the far level of detail's. A different game build gives different numbers: they are expectations of a census, not limits.
 inline constexpr uint32_t kGoldenSectors = 439;
 inline constexpr uint64_t kGoldenHiGeometries = 78865;

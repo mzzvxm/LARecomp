@@ -22,7 +22,6 @@
 // The compute pipeline writes an RGBA16F storage image and reads the guide and history resources.
 // It uses a typed UAV store. The input images are transitioned from graphics reads to compute reads.
 //
-//
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 // ===========================================================================
 

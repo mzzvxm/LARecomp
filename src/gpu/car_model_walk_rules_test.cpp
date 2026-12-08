@@ -813,7 +813,6 @@ void TestSharedBuffers() {
   Check(r.cars[0].shared_buffers >= 1 && r.cars[1].shared_buffers >= 1, "a vertex window both cars own is counted as shared");
   Check(r.cars[0].draws == 1 && r.cars[1].draws == 1, "the draw is credited to both owners");
   // The draw owner keeps nearby cars with the same model distinct. The stencil ID and origin determine which car owns the draw.
-  //
   const cw::DrawKey d = DrawOf(GeometryAt(wa, a.rigid_geometry), 2);
   std::vector<int32_t> owner_b = {1};
   const cw::FrameMatch rb = cw::MatchFrame({&wa, &wb}, {d}, &owner_b);
@@ -835,7 +834,7 @@ void TestSharedBuffers() {
 
 
 // ---------------------------------------------------------------------------
-// the production walk (RT-MODEL-CARS phase 2): one entry a part, the lod of the reflection, the part matrices, the chain down to a mesh
+// the production walk: one entry a part, the lod of the reflection, the part matrices, the chain down to a mesh
 // ---------------------------------------------------------------------------
 
 void TestProduction() {

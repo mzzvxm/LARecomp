@@ -87,10 +87,10 @@ static uint LpKernelWord = 0u;
 
 // The seams of hlsl/rt_mask_read.hlsli: the mask images (at the mask's size) and the occlusion's linear depth image (at the traced size) are heap textures (set 0, whatever LL_PASS_MS says: they are no multisampled planes).
 float4 RtmLoadMask(uint slot, int2 p) {
-  return g_textures[slot].Load(int3(p, 0));
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 }
 float RtmLoadDepth(uint slot, int2 p) {
-  return g_textures[slot].Load(int3(p, 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).x;
 }
 
 RtmTable LpLoadRtTable() {
@@ -119,9 +119,9 @@ RtmTable LpLoadRtTable() {
 
 float4 LoadPlane(uint slot, int2 p) {
 #if LL_PASS_MS
-  return g_textures_ms[slot].Load(p, g_push.info.z);
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z);
 #else
-  return g_textures[slot].Load(int3(p, 0));
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
@@ -129,9 +129,9 @@ float4 LoadPlane(uint slot, int2 p) {
 // LpContactVisibility (it keeps its index inside the target), and the one read of a pixel's depth for the reach test (LpWorldAt) and the shadow normal's quad (LpShadowNormal).
 float LpStoredDepth(int px, int py) {
 #if LL_PASS_MS
-  return g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(int2(px, py), g_push.info.z).r;
 #else
-  return g_textures[g_push.slots.x].Load(int3(px, py, 0)).r;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(px, py, 0)).r;
 #endif
 }
 
@@ -183,16 +183,16 @@ bool LpNeonMarkedVehicle(int2 p) {
   const uint slot = g_lights.Load(LP_NEON_STENCIL_OFFSET);
   if (!LpNeonHasStencil(slot)) return false;
 #if LL_PASS_MS
-  return LpNeonVehicleStencil(StencilOf(g_utextures_ms[slot].Load(p, g_push.info.z)));
+  return LpNeonVehicleStencil(StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, g_push.info.z)));
 #else
-  return LpNeonVehicleStencil(StencilOf(g_utextures[slot].Load(int3(p, 0))));
+  return LpNeonVehicleStencil(StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))));
 #endif
 }
 
 // The seams of hlsl/light_shadow_lookup.hlsli: the atlas is the heap's depth plane at `slot` (set 0, whatever LL_PASS_MS says: it is no multisampled plane), a tap is Load with the index clamped
 // into the atlas (the lit shaders' sampler clamps at its edge), the views are the table's rows.
 float LslTexel(uint slot, int ix, int iy) {
-  return g_textures[slot].Load(int3(clamp(ix, 0, int(LpAtlasW) - 1), clamp(iy, 0, int(LpAtlasH) - 1), 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(ix, 0, int(LpAtlasW) - 1), clamp(iy, 0, int(LpAtlasH) - 1), 0)).x;
 }
 uint LslAtlasWidth(uint slot) {
   return LpAtlasW;
@@ -481,8 +481,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (!LpWorldAtDepth(g, p, far_depth, world)) {
       LP_EMPTY;
     }
-    //
-    //
     if (count > 1u && (g_push.info.w & LP_PUSH_REACH_MASK) != 0u) {
       reach_mask = LpReachMask(first, count, world);
     } else if (!LpAnyReaches(first, count, world)) {
@@ -508,7 +506,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // PBR level 1: what the surface is made of (RT3's smoothness, class and metal flag; a frame without RT3 gets a world surface of the default smoothness), and whether the model is on (LP_PUSH_NO_PBR)
   LpMaterial mat = LpMakeMaterial(LP_DEFAULT_SMOOTHNESS, uint(LP_CLASS_DEFAULT), false, (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
   if ((flags & LP_FLAG_MATERIAL) != 0u && g_push.slots.w != 0xFFFFFFFFu) {
-    const float3 rt3 = LoadPlane(g_push.slots.w, p).xyz;
+    const float4 rt3 = LoadPlane(g_push.slots.w, p);
     const uint surface_class = GbRt3Class(rt3.xy);
     if (surface_class == uint(LP_CLASS_NONE) || surface_class == uint(LP_CLASS_EMISSIVE)) {
       LP_EMPTY;
@@ -516,7 +514,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
     vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;
     // Some cabin meshes use the general vehicle materials. The tube's own box limits the test to its car.
     cabin_material = vehicle || surface_class == uint(GB_CLASS_SKIN) || surface_class == uint(GB_CLASS_INTERIOR);
-    mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
+    mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
+    mat.has_lamp_grid = GbRt3HasLampGrid(rt3);
   }
 
   // The position, in the old order: after the planes.
