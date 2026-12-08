@@ -224,7 +224,7 @@ class HostPasses {
                    HostImage& first, HostImage& second, const plume::RenderPipeline& pipeline,
                    const void* push, uint32_t push_size,
                    const plume::RenderPipelineLayout* layout = nullptr) const;
-  // RT-PARKED-PAINT: `count` more draws of the full-screen triangle into an image that already holds a pass's result (never cleared here), one render pass, each with the scissor
+  // `count` more draws of the full-screen triangle into an image that already holds a pass's result (never cleared here), one render pass, each with the scissor
   // rects[i] and the push block pushes + i * push_size: a pass that writes only some texels of a rectangle (its pixel shader discards the rest) and leaves the others as they were.
   // Leaves the image readable like DrawInto. No call for count 0.
   void DrawRectsInto(plume::RenderCommandList* list, HostImage& image,

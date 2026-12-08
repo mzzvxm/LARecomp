@@ -63,7 +63,7 @@ class MirrorView {
   bool Blocked() const { return frame_ < blocked_until_ || shaders_failed_; }
 
   // ---- the phase --------------------------------------------------------------------------------------------------------------------
-  // The begin marker, with the rectangle the guest published (guest pixels of the main target) and the field the camera of THIS phase was built with (the marker's tag: mirror_view_link.h PhaseField, MV-J2:
+  // The begin marker, with the rectangle the guest published (guest pixels of the main target) and the field the camera of THIS phase was built with (the marker's tag: mirror_view_link.h PhaseField,
   // the view's size, the stamp's crop and the overlay's lookup follow it). The marker's bucket also gives HUD eligibility. True when the phase's draws and clear are redirected.
   bool BeginPhase(const mirror_draws::Rect& rect, const mirror_view::PhaseField& field, bool hud_stamp);
   bool redirecting() const { return phase_.redirecting(); }

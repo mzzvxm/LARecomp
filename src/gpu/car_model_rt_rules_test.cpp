@@ -1,4 +1,4 @@
-// Check of the rules that build the ray traced scene's cars from the cars' own model data (car_model_rt_rules.h, RT-MODEL-CARS phase 2): the game's lod rule against
+// Check of the rules that build the ray traced scene's cars from the cars' own model data (car_model_rt_rules.h): the game's lod rule against
 // the samples of the first check run, the part rules of the draw's loop, the five placement hypotheses and the calibration that picks one against the draws, the
 // conversion of a placement into the scene's view space and the error between a walked instance and a draw's (the proof line's number), the mesh read from the
 // car's buffers (16 and 32 bit indices, endian, lists and strips) and its key (cached per buffer address), the paint, the choice of the cars to stage and to place

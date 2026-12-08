@@ -227,7 +227,7 @@ void TwinChecks() {
   CHECK(Near(al.x, 0.2 * 0.6) && Near(al.y, 0.4 * 0.6));
   al = cs::Albedo(false, texel, tint, average, 0.0f, true, 0.2f, 0.0f);
   CHECK(Near(al.x, 0.2));
-  // RT-GREEN-BAND: a road's diffuse is (grey, specular mask, nothing): its albedo is the red channel as a grey, not the colour (a road texel (0.08, 0.5, 0.08) is a grey road, not a green one)
+  // a road's diffuse is (grey, specular mask, nothing): its albedo is the red channel as a grey, not the colour (a road texel (0.08, 0.5, 0.08) is a grey road, not a green one)
   const cs::V3 road_texel{0.08f, 0.5f, 0.02f};
   const cs::V3 grey_texel = cs::TexelAlbedo(true, road_texel), plain_texel = cs::TexelAlbedo(false, road_texel);
   CHECK(Near(grey_texel.x, 0.08) && Near(grey_texel.y, 0.08) && Near(grey_texel.z, 0.08));
@@ -546,7 +546,7 @@ City BuildCity(Lcg& rng) {
   c.materials[7] = material(15, 255, 0, kNoTexture, dark, dark, 0.0f);
   c.materials[8] = material(13, 90, 0, 0, white, avg1, 2.5f);
   c.materials[9] = material(14, 80, 0, kNoTexture, warm, warm, 1.5f);
-  c.materials[2].grey_in_red = true;  // RT-GREEN-BAND: the road's diffuse is packed (grey, specular mask): its albedo is the red channel as a grey (CityRoad, CityTunnelRoad); the other textured materials read colours
+  c.materials[2].grey_in_red = true;  // the road's diffuse is packed (grey, specular mask): its albedo is the red channel as a grey (CityRoad, CityTunnelRoad); the other textured materials read colours
   c.material_words.resize(c.materials.size() * 8);
   for (size_t m = 0; m < c.materials.size(); ++m) c.materials[m].Pack(&c.material_words[m * 8]);
 
@@ -868,7 +868,7 @@ bool Close(const hlsl_shim::float3& a, const cs::V3& b, double tol = 3e-4) { ret
 
 struct Coverage {
   int valid = 0, invalid = 0, textured_cases = 0, sun_rays = 0, lamp_rays = 0, cascades = 0, gi = 0, glow = 0, feedback = 0, reflect = 0;
-  int grey_cases = 0;  // RT-GREEN-BAND: textured reflect hits on a packed road (the texel read as its red channel)
+  int grey_cases = 0;  // textured reflect hits on a packed road (the texel read as its red channel)
   int by_class[16] = {};
 };
 
