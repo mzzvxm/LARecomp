@@ -309,7 +309,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
              "ONLY while REFLECTIONS ON SURFACES is on; nothing at off) are read in this very frame (lag 0), so the effect can run in the frame the setting changes, and the owners stop making them "
              "in the frame it is switched off. The call reads settings and sets wants only: nothing in the frame start between the old place and the new one depends on it"},
     {.step = Step::kBeginGiField, .phase = Phase::kBegin, .kind = Kind::kScanned, .name = "probe field starts its frame", .call = "gi_integration_->BeginFrame(frame_serial_)",
-     .note = "(CITY-RT M3 G4, gi_integration.h) reads the setting and starts the field's frame, BEFORE the apply's BeginFrame, which reads whether the field runs to make its wants; it declares no wants itself"},
+     .note = "(gi_integration.h) reads the setting and starts the field's frame, BEFORE the apply's BeginFrame, which reads whether the field runs to make its wants; it declares no wants itself"},
     {.step = Step::kBeginGiApply, .phase = Phase::kBegin, .kind = Kind::kScanned, .name = "probe field's apply declares its wants", .call = "gi_apply_->BeginFrame()", .declares_for = Step::kGiApply,
      .deps = {{{Step::kBeginGiField, "its wants follow whether the field runs this frame (GiField::running(), set by the integration's BeginFrame)"}}},
      .note = "before the G-buffer and the screen owner read, like the reflections (lag 0): RT1 and RT2 (gbuffer_rules.h Consumer::kRtBounce) and lin_depth, ONLY while the field runs; nothing at off, so the "
@@ -361,8 +361,8 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .note = "passive (light_manager.h): the block is checked against them; noted when the replay recorded"},
     {.step = Step::kGiField, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "probe field's frame (maintenance, update, weights)", .call = "gi_integration_->OnResolve(summary, list, slot_, view, has_planes)",
      .label_file = "gi_field.cpp", .label = "gi reset", .more_labels = {{"gi weights"}}, .soft_reads = data::kCarStructures, .makes = data::kProbeField,
-     .note = "(CITY-RT M3 G4, gi_integration.h) outside any render pass, BEFORE the AO plans: the occlusion asks GiApply::TakeSsgiShare while it plans, so the field must be published by then (a frame whose field is "
-             "not published yet leaves the screen-space bounce light whole). Reads the city's structures for its safe range (M1) and, with the probe update (G2), its rays; records nothing while no field runs. "
+     .note = "(gi_integration.h) outside any render pass, BEFORE the AO plans: the occlusion asks GiApply::TakeSsgiShare while it plans, so the field must be published by then (a frame whose field is "
+             "not published yet leaves the screen-space bounce light whole). Reads the city's structures for its safe range and, with the probe update, its rays; records nothing while no field runs. "
              "CHECK (run, RT BOUNCE LIGHT on with the dry run cvar or G2's update): the census line of the first frame lists this step before the AO's frame and the field's apply after it, and no finding is logged"},
     {.step = Step::kAo, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "the AO's frame (occlusion, bounce light, contact shadows, screen products)",
      .call = "ao_->OnResolve(record, summary, list, UpscalerRunning())", .label_file = "ao.cpp", .label = "ao depth", .soft_reads = data::kProbeField,
@@ -424,8 +424,8 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .wants_planes = detail::kNormalPlane | detail::kAlbedoPlane, .wants_screen = data::kLinDepth,
      .deps = {{{Step::kAoApply, "right after the occlusion's apply, which has multiplied the colour: the field's bounce is added on top and multiplied by the occlusion's visibility itself"},
                {Step::kGiField, "applies the frame the field's step published"}}},
-     .note = "(CITY-RT M3 G3, gi_apply.h) only while a field runs and has a published frame: one full screen additive draw into the main colour, with a lookup draw at the occlusion's traced size before it above 1080 "
-             "lines; its own labels are 'gi lookup', 'gi apply' (or 'gi apply view' in a debug view) and the closing mark 'after gi apply'. At ULTRA on a strong ray tracing card (CITY-RT M3 G5, gi_pixel.h) the per-pixel detail "
+     .note = "(gi_apply.h) only while a field runs and has a published frame: one full screen additive draw into the main colour, with a lookup draw at the occlusion's traced size before it above 1080 "
+             "lines; its own labels are 'gi lookup', 'gi apply' (or 'gi apply view' in a debug view) and the closing mark 'after gi apply'. At ULTRA on a strong ray tracing card (gi_pixel.h) the per-pixel detail "
              "pass runs first, inside this step: 'rt gi pixel' (the trace) and 'rt gi denoise' (RtDenoise's temporal and spatial stages) are marked only in a frame that runs it, before the lookup. "
              "CITY-RT G6: in a frame DLSS Ray Reconstruction takes (TemporalSystem::RawModes().RtGi()) the denoiser does not run, the lookup mixes the 1 spp signal itself, and the pass's hit distance image "
              "(kRrHitGi) goes to the guide pass through TemporalSystem::NoteRrBounceHit. The lamps' direct light comes after it"},
@@ -513,7 +513,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .deps = {{{Step::kAoApply, "the history is the colour the occlusion left"}, {Step::kSsr, "kept after SSR as the design has it; above 1080 lines (colour_post is half size) the history reads the main colour, which holds "
                                                                                                 "SSR's reflections by then, but the history keeps a vehicle's pixels only and SSR adds nothing to a vehicle's pixel (GB_FLAG_VEHICLE, the stub's stencil mark)"}}},
      .note = "the history image and the ray traced reflection of its texels (car_rt_refl.h, with this frame's top level) are read by the NEXT frame's car paint draws. "
-             "CITY-RT M2 R3b: inside this step, right after the history pass, the player's windows' reflection of the city is traced (the glass variant of the ray traced pass, car_rt_glass_refl.h) and ADDED to the "
+             "inside this step, right after the history pass, the player's windows' reflection of the city is traced (the glass variant of the ray traced pass, car_rt_glass_refl.h) and ADDED to the "
              "main colour by one full-screen draw (labels 'car glass refl', 'car glass apply', closed by 'after car glass'); the history was made before it, so it holds no glass reflection, and the shared rear view is composed later at the end-of-scene copy. "
              "RR-4b: in a frame DLSS Ray Reconstruction takes (TemporalSystem::RawModes) the ray traced pass skips its filter and writes the hit distance image the guide pass reads (kRrHitCar). "
              "CHECK (run): the cars' pixels with the reflections on and off at 4K are the same (a car's glass over a road pixel could keep the road's class: the sidecar's mask rule)"},

@@ -202,7 +202,7 @@ static void WritePlatformVar(uint32_t entry, int value) {
 
 // Called once per frame from Patch_DeltaTimePre so prompts_live can be flipped live from the debug menu: the flag only moves when that setting does (it is 0 otherwise), and
 // with it off the active-device state machine keeps the controller in use current and this only compares it with what was applied.
-// Movies already on screen keep the glyphs they resolved at their own frame 1 (KBM P0, E1: the garage menu and a popup did not change when the flag did); anything opened after
+// Movies already on screen keep the glyphs they resolved at their own frame 1 (tested with the garage menu and a popup); anything opened after
 // this picks up the new set. That is why prompts_live does not use the flag for the PlayStation set.
 void TickButtonPrompts() {
     const uint32_t entry = g_platform_var_ea.load(std::memory_order_relaxed);
@@ -257,7 +257,7 @@ bool Patch_PlatformPush(PPCRegister& r5) {
 // takes effect on a fresh boot. What the frame code actually evaluates on every
 // render, though, is `_global.platform` itself (`icon.gotoAndStop(iconID +
 // platform * 49)` reads the member each time), so writing that variable in a
-// live movie was expected to switch the glyphs immediately. Measured (KBM P0, E1): it
+// live movie was expected to switch the glyphs immediately. In testing, it
 // does not on a screen that is already up (the garage menu and a popup showed 0.00%
 // change when the flag moved, against a clear change when key caps were painted); the
 // push keeps the movies that run afterwards right.

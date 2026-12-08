@@ -18,8 +18,7 @@
 // 32 MiB pages ended at 2-3 vertex pages and an index page, 96-128 MiB on the
 // RTX at 1x and 3x. Free() is deferred by the FrameRing's serial rule:
 // the range becomes reusable only once every use recorded so far has completed
-// on the GPU (frame.h). Pages are kept for the life of the renderer (M4); a
-// compaction or trim policy is a measurement for M6.
+// on the GPU (frame.h). Pages are kept for the life of the renderer.
 //
 // Threading: render thread only, after Initialize.
 // ===========================================================================

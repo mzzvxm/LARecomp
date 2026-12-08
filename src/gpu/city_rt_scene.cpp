@@ -757,7 +757,7 @@ bool CityRtScene::BuildStaged(plume::RenderCommandList* list, uint32_t slot_inde
         hit_bad_data_logged_ = true;
         REXLOG_WARN("{} sector {} {}: the hit data does not fit its mesh ({}): built without it (logged once)", kPrefix, s.sector, s.detail == city_rt::Detail::kHi ? "hi detail" : "lod", job.block.detail);
       }
-      // kBadData and kNotReady fall through: the mesh is built as in M1, its row stays invalid
+      // kBadData and kNotReady fall through: the mesh is built without hit data, its row stays invalid
     }
     if (!job.pooled) {
       const uint64_t position_bytes = PositionBytes(m);

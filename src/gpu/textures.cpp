@@ -625,12 +625,12 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
   };
 
   if (key.dimension != uint8_t(xe::DataDimension::k2DOrStacked) || key.stacked) {
-    return Fail(key, "only 2D textures are bound (TODO M5)",
+    return Fail(key, "only 2D textures are bound",
                 std::format("dimension {}, stacked {}", key.dimension, key.stacked));
   }
   const format::TextureHostFormat host = format::TextureHost(key.format);
   if (host.status != format::Status::kOk) {
-    return Fail(key, "no host format for this texture format (TODO M5)", "");
+    return Fail(key, "no host format for this texture format", "");
   }
   // Reported, not handled (none in the measured frames).
   for (uint32_t c = 0; c < 4; ++c) {
@@ -643,14 +643,14 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
         sign == xe::TextureSign::kUnsignedBiased) {
       if (reported_.insert(key).second) {
         REXLOG_ERROR("[gpu] textures: {} -- sign {} on component {} is read unsigned (no signed "
-                     "host view, TODO M5; reported once)",
+                     "host view, reported once)",
                      key.Describe(), uint32_t(sign), c);
       }
       break;
     }
   }
   if (fetch.exp_adjust != 0 && reported_.insert(key).second) {
-    REXLOG_ERROR("[gpu] textures: {} -- exponent adjust {} is not applied (TODO M5; reported "
+    REXLOG_ERROR("[gpu] textures: {} -- exponent adjust {} is not applied (reported "
                  "once)",
                  key.Describe(), fetch.exp_adjust);
   }
@@ -742,7 +742,7 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
     return binding;
   }
   // Memory a resolve wrote that guest memory does not hold, read with another
-  // shape (M5.2's reinterpretation): decoded from the resolve
+  // shape (format reinterpretation): decoded from the resolve
   // memory, which holds the console's bytes.
   if (resolve_memory_->Holds(key)) {
     uint32_t slot = kInvalidBindlessSlot;

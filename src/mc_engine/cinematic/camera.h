@@ -64,7 +64,7 @@
 // are cuts too. A cut also ends every segment: keys after it never blend with keys before it, and a channel the first keys of the
 // new shot do not name carries on from where it was.
 //
-// Nothing here moves a car or touches the streamer: the world follows the final camera by itself (E3).
+// Nothing here moves a car or touches the streamer: the world follows the final camera by itself.
 //
 
 #include <cstddef>
@@ -122,7 +122,7 @@ Quat ToQuat(const Basis& b);
 Basis ToBasis(Quat q);
 
 // The three rows the game's camera slots (and a car's matrix: right, up, back, position) hold for a camera. The third row is the
-// BACK: the game's own camera looks along minus it (the E5 run's chase camera: third row (0.474, 0.067, -0.878), the car it follows
+// BACK: the game's own camera looks along minus it (the chase camera: third row (0.474, 0.067, -0.878), the car it follows
 // at (-0.47, -0.23, 0.86) from the camera), and the renderer's anchor reads the same rows as its c12 to c14.
 struct SlotRows {
     Vec3 right{-1.0, 0.0, 0.0};

@@ -1554,14 +1554,14 @@ void TestRetailArchive(const fs::path& game, const fs::path& scratch) {
     CHECK(s.data_bytes == 244060928ull && s.duplicate_bytes == 32908440ull);
   }
 
-  // sizes: the whole set resident at each class's cap, against the budgets of M2 section 8 (200 to 300 MB is the owner's limit for the file)
+  // sizes: the whole set resident at each class's cap, against the 200 to 300 MB file-size budget
   const uint64_t file_mb = r.set.file_bytes() >> 20;
   const ResidentTotals full = TotalResidentBytes(r.set.textures, 0), c512 = TotalResidentBytes(r.set.textures, 512), c256 = TotalResidentBytes(r.set.textures, 256),
                        c128 = TotalResidentBytes(r.set.textures, 128);
   std::printf("  file %llu MB; resident at full %.1f MB, cap 512 %.1f MB (%u capped), cap 256 %.1f MB (%u), cap 128 %.1f MB (%u)\n", (unsigned long long)file_mb, double(full.bytes) / 1048576.0,
               double(c512.bytes) / 1048576.0, c512.capped, double(c256.bytes) / 1048576.0, c256.capped, double(c128.bytes) / 1048576.0, c128.capped);
   CHECK(full.bytes <= r.set.data_bytes);  // the data section also holds the 16 byte alignment
-  CHECK(file_mb <= 300 && file_mb >= 150);  // the owner's 200 to 300 MB (full detail)
+  CHECK(file_mb <= 300 && file_mb >= 150);  // the 200 to 300 MB budget (full detail)
   CHECK(c512.bytes < full.bytes && c256.bytes < c512.bytes && c128.bytes < c256.bytes);
   if (retail) CHECK(full.bytes == 244056960ull && c512.bytes == 227869568ull && c256.bytes == 163554176ull && c128.bytes == 92789632ull && c256.capped == 830 && c128.capped == 2965);
   CHECK((c128.bytes >> 20) <= 100 && (c256.bytes >> 20) <= 170);  // Mid and High hold the whole set well inside their video memory share (plan section 8: 10 to 17 and 30 to 45 MB were the old estimates)

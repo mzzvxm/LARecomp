@@ -1307,7 +1307,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
 }
 
 // The render thread is the guest's GPU: everything captured before
-// the fence was inserted has been executed by now -- the M4 render thread reads
+// the fence was inserted has been executed by now -- the render thread reads
 // what a record names from guest memory while executing it -- so the guest may
 // reuse that memory. Publishing the value is what lets it.
 void Renderer::ExecuteFence(const FenceRecord& record) {

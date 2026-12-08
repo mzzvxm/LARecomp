@@ -456,7 +456,7 @@ void HandleSpots(const dir::Request& rq, const dir::Responder& rs) {
     Json res = Json::Object();
     res.Set("spots", std::move(list));
     res.Set("scene", snap ? snap->scene_path : std::string());
-    // The spots are the scene's own (the spots.txt beside it, or the shared scenes folder's): with no scene loaded the list is empty by design, and an agent that asked first thing
+    // The spots are the scene's own (the spots.txt beside it, or the shared scenes folder's): with no scene loaded the list is empty by design, and a client that asked first thing
     // (director_r.py's session did, 11-21) would take it for "the game has no spots". Say so.
     if (no_scene && empty) res.Set("note", "no scene is loaded: the spots are the scene's (the spots.txt beside it or in the shared scenes folder): scene.load one, then ask again");
     rs.Done(std::move(res));

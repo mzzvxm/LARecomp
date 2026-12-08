@@ -43,18 +43,18 @@
 //   at T input pause <updates>                            pause and resume during a pinned take
 //   at T capture fps <n> [step 1/<n>] [name <take>] [sink <s>] [statelog on|off]
 //                                                         a take: from this key the game steps by exactly 1/n a second and every
-//                                                         frame is read back (capture mode, M2a); one capture rate in a scene.
+//                                                         frame is read back; one capture rate in a scene.
 //                                                         name: the take's folder (letters, digits, _ - .; a taken name gets -2, -3 ...),
 //                                                         sink: none, ffmpeg (FFV1 in mkv), png (one picture a frame) or raw; statelog on:
-//                                                         the game's state for every frame in state.csv (the take folder, M2b)
+//                                                         the game's state for every frame in state.csv
 //   at T capture off                                      the take ends (it also ends with the scene's `end`)
-//   at T capture fps <n> | capture off                    a take (M2a, capture_core.h); the parser reads it (Track::kCapture)
-//   at T split <x>                                        the before/after split (M5b) sits at x, 0..1 of the picture's width: the
+//   at T capture fps <n> | capture off                    a take (capture_core.h); the parser reads it (Track::kCapture)
+//   at T split <x>                                        the before/after split sits at x, 0..1 of the picture's width: the
 //                                                         effects it cuts are applied left of it only; until the next key
 //   at T split <a>..<b> over <s> [ease <e>]               the split moves from a to b
 //   at T split off                                        no split: the effects are applied everywhere again
 //   cam <T> <...>   cut <T>   at T hud <...>   at T car <id> <...>   start <...>
-//                                                         the camera, HUD, car and preamble tracks (M1b, M1c, M4):
+//                                                         the camera, HUD, car and preamble tracks:
 //                                                         kept as words for their packages, which register a TrackApplier
 //                                                         (camera.h, hud_track.h, car_verbs.h read them); `start` has none yet
 //
@@ -99,7 +99,7 @@ enum class Ease : uint8_t { kLinear, kIn, kOut, kInOut };
 double ApplyEase(Ease ease, double u);
 
 enum class Track : uint8_t {
-    // world: applied by the runtime (M1a)
+    // world: applied by the runtime
     kHour,
     kWeather,
     kTraffic,
@@ -111,15 +111,15 @@ enum class Track : uint8_t {
     kCvar,
     kLabel,
     kMark,
-    // the renderer's before/after split (M5b): the value is `to`, a ramp starts at `from`, `release` = off
+    // the renderer's before/after split: the value is `to`, a ramp starts at `from`, `release` = off
     kSplit,
     // other packages: kept as words
-    kCamera,  // `cam`  (M1b)
-    kCut,     // `cut`  (M1b)
-    kHud,     // `hud`  (M1c)
-    kCar,     // `car`  (M4)
+    kCamera,  // `cam`
+    kCut,     // `cut`
+    kHud,     // `hud`
+    kCar,     // `car`
     kStart,   // `start`: the preamble (save, seed, warp, car slot)
-    // capture mode (M2a)
+    // capture mode
     kPreset,
     kPresetLabel,
     kCapture,  // `capture fps <n>` (state 1, fps in `to`) and `capture off` (state 0)
@@ -168,7 +168,7 @@ struct Scene {
     double capture_fps = 0.0;
     double capture_from = 0.0;
     double capture_to = -1.0;  // -1 = to the scene's end, which it never reaches
-    // What the `capture fps` key asked for besides the rate (M2b): "" = not given (the debug settings and the scene's name decide).
+    // What the `capture fps` key asked for besides the rate: "" = not given (the debug settings and the scene's name decide).
     std::string capture_name;
     std::string capture_sink;
     bool capture_state_log = false;

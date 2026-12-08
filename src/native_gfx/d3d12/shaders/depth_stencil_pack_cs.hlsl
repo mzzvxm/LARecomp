@@ -17,7 +17,7 @@
 //   trunc(v * 256) to index Mc4MotionBlurVehicleMtxs, so the vehicle's own
 //   motion is cancelled instead of being reprojected as static world.
 //
-//   Measured in blur.rdc: that fetch is addr 0x06ACD000, 1280x720, format 6
+//   Measured in a frame capture: that fetch is addr 0x06ACD000, 1280x720, format 6
 //   (k_8_8_8_8), swizzle 0x60A, endian 2 -- and its producing resolve is
 //   `RESOLVE_SRCIDX idx=4`, i.e. source = depth. Served the raw two-plane
 //   surface instead, the shader's .z read zero, every pixel took vehicle

@@ -9,7 +9,7 @@
 //          SDL-backed window on every platform; it is what SDL_GetWindows() gave before.
 // macOS:   not wired. reblue builds an NSWindow + CAMetalLayer pair for MoltenVK
 //          (platform/native_window.cpp); NativeWindow::layer carries the CAMetalLayer
-//          now, so that lands with the Apple build (M7).
+//          now, so that lands with the Apple build.
 // ===========================================================================
 
 #include <cstdint>

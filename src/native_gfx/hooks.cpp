@@ -49,7 +49,7 @@
 //   sub_82411E98  D3DDevice_BlockOnFence (timed)
 //   sub_82425C18  the "GPU is hung" detector (reports instead of trapping)
 //   sub_8260EFD0  the end of the post chain: the scene is composed when it
-//                 returns, before anything copies it (M6c)
+//                 returns, before anything copies it
 //   sub_824302F0  D3DQuery::Issue's sample count event (begin or end of an occlusion
 //                 query; the sun's glare), sub_8241E088 D3DQuery::GetData: the
 //                 query's count is made by the host (src/gpu/occlusion.h)

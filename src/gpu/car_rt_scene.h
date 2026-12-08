@@ -149,7 +149,7 @@ class UploadRing;
 struct CarRtView {
   bool valid = false;                         // this frame's top level was built and recorded on the list before the caller's pass, WITH the player's car (every car effect keeps this gate)
   // (rt_scene_service.h): a top level exists this frame, with or without the player's car. True whenever `valid` is, and also in a frame whose top level holds the city alone (the
-  // car is not in the frame: the predicted camera places the city). The city's consumers (the sun shadows, M2, M3) read this one; `set` is the same set.
+  // car is not in the frame: the predicted camera places the city). The city's consumers, including sun shadows and reflections, read this one; `set` is the same set.
   bool scene_valid = false;
   plume::RenderDescriptorSet* set = nullptr;  // bound by the caller at its own set index
   uint32_t instance_count = 0;

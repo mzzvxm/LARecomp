@@ -6,7 +6,7 @@
 // full size first, tightly packed (HitTexture::MipOffset / ChainBytes). The levels are the ones the game stored (the fetch constant's mip range: a texture of 512 pixels may have 3 of
 // its 10 levels, one of lod_0.xtd has only the base): a texture is never made bigger or filled in; a sampler reads the last stored level for what is smaller (GpuTextureRow::mips).
 //
-// Also here: the texture's KEY (XXH3-64 of the base level's storage, guest_hash.h), its AVERAGE colour (what a far hit and M3's probes use: the linear mean of a small level, the game's
+// Also here: the texture's KEY (XXH3-64 of the base level's storage, guest_hash.h), its AVERAGE colour (what a far hit and the irradiance probes use: the linear mean of a small level, the game's
 // piecewise linear gamma undone where the fetch constant asks), and the BC block decoder those means are made with.
 // ===========================================================================
 

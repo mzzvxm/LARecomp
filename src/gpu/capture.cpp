@@ -120,7 +120,7 @@ void FrameCapture::OnPresented() {
   }
   if (!api_) {
     REXLOG_ERROR("[gpu] RenderDoc capture requested, but the process was not started under "
-                 "RenderDoc (tools/rdc/rdc_launch.py)");
+                 "RenderDoc");
     return;
   }
   if ((api_->IsFrameCapturing() != 0)) {
