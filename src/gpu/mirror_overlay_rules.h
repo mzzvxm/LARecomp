@@ -66,8 +66,6 @@ struct RasterBias {
   }
 };
 
-constexpr RasterBias ReplayBias(bool cabin, RasterBias original) { return cabin ? original : RasterBias{}; }
-
 // ---------------------------------------------------------------------------
 // what the overlay does this frame
 // ---------------------------------------------------------------------------
@@ -88,8 +86,8 @@ enum class Why : uint8_t {
   kTargets,       // the main colour or depth is not there at the copy
   kGeometry,      // the glass draw's host geometry is not usable
   kNotReady,      // a pipeline is still being made (never waited for)
-  kBiasLimit,     // the cabin's biased pipeline cache is full
-  kBiasCollision, // a different cabin bias already owns the same precache key
+  kBiasLimit,     // the glass replay's biased pipeline cache is full
+  kBiasCollision, // a different glass bias already owns the same precache key
   kCount
 };
 
@@ -381,7 +379,6 @@ struct PushInputs {
   ViewPose rig;                   // the camera and field the shared view was drawn with
   double distance = mv::kAssumedDistance;
   uint32_t picture_slot = 0;
-  bool allow_translation_roundoff = false;
 };
 
 enum class PushResult : uint8_t { kOk, kBadMatrix, kBadCamera, kProjection, kBadNormal, kBadPose };
@@ -432,16 +429,13 @@ inline bool ProjectionCoefficients(const PushInputs& in, double c[4][4]) {
       return false;
     }
   }
-  // Cancelling the world origin in the game's float matrices leaves a small
-  // translation in cabin shots far from the origin.
+  // The world-origin terms in the game's float matrices cancel only to float
+  // precision. Bound that residual by the magnitude of the cancelling terms.
   const tp::Mat4 clip = tp::Mul(in.view_projection, t);
   for (int col : {0, 1, 3}) {
-    double translation_tol = tol;
-    if (in.allow_translation_roundoff) {
-      double magnitude = 0.0;
-      for (int i = 0; i < 4; ++i) magnitude += std::fabs(inverse.m[3][i] * clip.m[i][col]);
-      translation_tol += 2.0 * std::numeric_limits<float>::epsilon() * std::fabs(scale) * magnitude;
-    }
+    double magnitude = 0.0;
+    for (int i = 0; i < 4; ++i) magnitude += std::fabs(inverse.m[3][i] * clip.m[i][col]);
+    const double translation_tol = tol + 2.0 * std::numeric_limits<float>::epsilon() * std::fabs(scale) * magnitude;
     if (std::fabs(c[3][col]) > translation_tol) return false;
   }
   return std::fabs(c[0][0]) > 1e-12 && std::fabs(c[1][1]) > 1e-12;
@@ -450,20 +444,12 @@ inline bool ProjectionCoefficients(const PushInputs& in, double c[4][4]) {
 // A known camera that the overlay cannot replay has no use for a side-only rear view.
 // Keep the ordinary hold for gaps in camera or draw capture between usable frames.
 inline mirror_glass::NeedState UpdateSideNeed(mirror_glass::NeedHold& hold, const mirror_glass::NeedState& need, bool camera_known,
-                                             const tp::Mat4& view, const tp::Mat4& view_projection, bool allow_translation_roundoff = false) {
+                                             const tp::Mat4& view, const tp::Mat4& view_projection) {
   if (camera_known && (need.need() || hold.holding())) {
-    PushInputs projection{.view = view, .view_projection = view_projection, .allow_translation_roundoff = allow_translation_roundoff};
+    const PushInputs projection{.view = view, .view_projection = view_projection};
     double coefficients[4][4];
     if (!ProjectionCoefficients(projection, coefficients)) {
       hold.Reset();
-      if (need.mask & cabin_mirror::kReader) {
-        projection.allow_translation_roundoff = true;
-        if (ProjectionCoefficients(projection, coefficients)) {
-          auto cabin = need;
-          cabin.mask = cabin_mirror::kReader;
-          return hold.Update(cabin);
-        }
-      }
       return {.found = need.found};
     }
   }
