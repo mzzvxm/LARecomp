@@ -304,7 +304,9 @@ class Renderer final : public RenderThread::Executor {
   // At a frame boundary, recover a lost chain or apply the live HDR and frame-generation settings
   // in that order. True when the swap chain changed. Render thread.
   bool ApplySwapChainSettings();
+  bool MaybeForceSwapChainLoss();
   bool RecoverSwapChain();
+  // Apply the live mcla_gpu_hdr choice and display support at this frame boundary.
   bool ApplyHdrSetting();
   bool SwitchHdr(bool to_hdr, const std::string& why);
   // After the swap chain was made again (a switch, or recovering a lost chain): the passes use the
@@ -454,6 +456,7 @@ class Renderer final : public RenderThread::Executor {
   // The last attempt to recover a lost swap chain, retried at most once a second.
   std::chrono::steady_clock::time_point swap_chain_retry_{};
   bool swap_chain_lost_logged_ = false;
+  bool forced_swap_chain_loss_ = false;
   // The internal resolution scale chosen at Initialize from the swap chain's size. It is the start's:
   // the temporal system follows the settings and the window from there (temporal.cpp
   // ReadRenderScale; edram.h SetScales).
