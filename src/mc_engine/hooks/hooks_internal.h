@@ -132,6 +132,7 @@ void StartFreezeWatchdog();
 
 // rear_view.cpp
 void TickRearView();
+void BeginMirrorTraffic(bool enabled);
 
 // road_reflection_cars_test.cpp: mcla_gpu_road_reflection_cars_test (debug): the log of a change and the 600-frame counts.
 void TickRoadReflCars();

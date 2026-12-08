@@ -431,8 +431,7 @@ static void ApplyMirrorMembership(uint8_t* base, bool mirror_on, const shared::M
     static constexpr MirrorClient kTraffic{9, 0x00118002u, "traffic"};
 
     SetClientMirrorPhase(base, renderer, kCars, mirror_on && (mode.shared || larecomp::settings::rearview_cars.Get()));
-    // CHECK: the close-traffic blackout must be isolated before this debug arm is enabled by default.
-    SetClientMirrorPhase(base, renderer, kTraffic, mirror_on && larecomp::settings::rearview_traffic.Get());
+    SetClientMirrorPhase(base, renderer, kTraffic, mirror_on && mode.shared && larecomp::settings::rearview_traffic.Get());
 }
 
 void TickRearView() {
@@ -719,6 +718,7 @@ void Patch_RearViewDiag() {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);
     // Debug city radius cuts apply until the phase ends.
     g_in_mirror_phase = true;
+    BeginMirrorTraffic(SharedViewOn() && larecomp::settings::rearview_traffic.Get());
     // The caller has tested the renderer's mirror bit. The begin clear and end sky use the consumer byte even if r21 masks out the client loop.
 #if defined(LARECOMP_HAS_GPU)
     if (mcla::gpu::Enabled()) {

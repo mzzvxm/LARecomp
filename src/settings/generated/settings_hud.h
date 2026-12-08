@@ -20,8 +20,7 @@ class HUDSettings final : public rex::SettingOwner {
 
   REX_SETTING(bool, rearview_cars, false, "Show the racers' cars in the mirror. Retail's mirror phase leaves them out, and the game only "
     "treats a car as visible when the main camera sees it, so this runs the car's visibility test "
-    "again with the mirror's camera and draws it with the colour pass. Don't combine it with "
-    "rearview_traffic: traffic draws the same cars as black silhouettes. Needs rearview on.");
+    "again with the mirror's camera and draws it with the colour pass. Needs rearview on.");
 
   REX_SETTING(i32, rearview_cars_lod, 2, "Debug: minimum model level for racers in the shared rear view. 2 uses the coarsest, 1 uses medium or coarser, 0 uses the game choice. Live.", rex::kDebugOnly, rex::Range{0, 2});
 
@@ -62,9 +61,7 @@ class HUDSettings final : public rex::SettingOwner {
   REX_SETTING(i32, rearview_shift_y, 0, "Fine-tunes the mirror and its frame vertically on top of rearview_position, in 1280x720 "
     "pixels. Positive is down.", rex::kDebugOnly);
 
-  REX_SETTING(bool, rearview_traffic, false, "Put ambient traffic back in the mirror's phase, where retail has it. It draws nothing useful "
-    "there (cars show up as black silhouettes, or not at all) and a car close to the mirror's "
-    "camera blacks the view out, so it is taken out of the phase unless this is on. Needs rearview on.", rex::kDebugOnly);
+  REX_SETTING(bool, rearview_traffic, true, "Debug: draw the nearest visible ambient cars in the shared rear view. Live.", rex::kDebugOnly);
 
   REX_SETTING(i32, rearview_window_dx, 22, "Offset of the scene viewport from the frame window's outer corner, horizontally, in pixels. "
     "The window's left and right edges lean, so the viewport rectangle has to start inside the "
