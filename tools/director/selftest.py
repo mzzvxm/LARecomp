@@ -278,6 +278,79 @@ def session_suite(st, dc):
             self.assertEqual(popen.call_args.args[0][-3:], [f"--game_data_root={game_data}",
                                                            f"--user_data_root={user_data}", f"--config_file={config}"])
 
+        def test_launch_explicit_info_file(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            self.mock.write_info(self.path)
+            default = self.path.read_bytes()
+            self.addCleanup(os.chdir, Path.cwd())
+            os.chdir(self.root)
+            path = self.root / "Chosen connection \u96ea.json"
+            proc = Mock(pid=os.getpid())
+            proc.poll.return_value = None
+
+            def start(argv, **_kwargs):
+                self.assertIn(f"--mcla_director_info={path}", argv)
+                self.mock.write_info(path)
+                return proc
+
+            with patch.object(st.subprocess, "Popen", side_effect=start) as popen:
+                rc, receipt = self.cli("launch", "--exe", exe, "--info-file", path.name)
+                self.assertEqual(rc, st.EXIT_OK, receipt)
+                self.assertEqual(receipt["info"], str(path))
+                self.assertEqual(receipt["pid"], proc.pid)
+                self.assertEqual(self.cli("cmd", "help", "--attach", receipt["info"])[0], st.EXIT_OK)
+                for owned_or_directory in (path, self.root):
+                    self.assertEqual(self.cli("launch", "--exe", exe, "--info-file", owned_or_directory)[0], st.EXIT_USAGE)
+                popen.assert_called_once()
+            self.assertEqual(self.path.read_bytes(), default)
+            proc.terminate.assert_not_called()
+
+        def test_launch_requires_fresh_token(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            proc = Mock(pid=os.getpid())
+            proc.poll.return_value = None
+            self.mock.write_info(self.path)
+            with (patch.object(st.subprocess, "Popen", return_value=proc) as popen,
+                  patch.object(dc, "pid_alive", side_effect=lambda pid: popen.called and pid == proc.pid)):
+                rc, result = self.cli("launch", "--exe", exe, "--timeout-s", "0.01")
+            self.assertEqual(rc, st.EXIT_ENV, result)
+            self.assertEqual(result["error"]["code"], "timeout")
+            proc.terminate.assert_called_once()
+
+            previous = self.mock.info() | {"token": "previous session"}
+            self.path.write_text(json.dumps(previous), encoding="utf-8")
+            proc.reset_mock()
+
+            def publish(*_args, **_kwargs):
+                self.mock.write_info(self.path)
+                return proc
+
+            with (patch.object(st.subprocess, "Popen", side_effect=publish) as popen,
+                  patch.object(dc, "pid_alive", side_effect=lambda pid: popen.called and pid == proc.pid)):
+                rc, result = self.cli("launch", "--exe", exe, "--timeout-s", "0.01")
+            self.assertEqual(rc, st.EXIT_OK, result)
+            proc.terminate.assert_not_called()
+
+        def test_launch_requires_hello_pid(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            proc = Mock(pid=os.getpid() + 1)
+            proc.poll.return_value = None
+
+            def start(*_args, **_kwargs):
+                info = self.mock.info() | {"pid": proc.pid}
+                self.path.write_text(json.dumps(info), encoding="utf-8")
+                return proc
+
+            with (patch.object(st.subprocess, "Popen", side_effect=start), patch.object(dc, "pid_alive", return_value=True)):
+                rc, result = self.cli("launch", "--exe", exe)
+            self.assertEqual(rc, st.EXIT_ENV, result)
+            self.assertEqual(result["error"]["code"], "no_game")
+            self.assertIn("hello PID does not match", result["error"]["msg"])
+            proc.terminate.assert_called_once()
+
         def test_launch_refuses_invalid_roots(self):
             exe = self.game_dir / "larecomp.exe"
             exe.touch()
