@@ -481,8 +481,8 @@ void LayoutChecks() {
         "LAYOUT: the pixel rows follow the apply's buffer (the field's 20 rows and its 9) and fit the upload buffer");
   Check(gp::kPixelRows == 3 && gp::kBufferBytes == 512 && gp::kBufferAlloc == 512, "LAYOUT: three rows after the apply's 29 (the surface lights' rows are gone: the world frame's emitters are the cars' lamps)");
   Check(sizeof(gp::Push) == sizeof(ga::Push) && sizeof(gp::Push) == 32 && gp::kPushSpace == 5, "LAYOUT: the push block is the apply's shape, 32 bytes, at space 5");
-  const std::set<uint32_t> binds = {gp::kBindRows, gp::kBindSignal, gp::kBindDepth, gp::kBindNormal, gp::kBindHit, gp::kBindStats};
-  Check(binds.size() == 6 && gp::kSetViews == 6, "LAYOUT: six distinct registers in the pass set, and D3D12 is told six views");
+  const std::set<uint32_t> binds = {gp::kBindRows, gp::kBindSignal, gp::kBindDepth, gp::kBindNormal, gp::kBindHit, gp::kBindStats, gp::kBindDirection};
+  Check(binds.size() == gp::kSetViews && gp::kSetViews == 7, "LAYOUT: seven distinct registers in the pass set");
   Check(gp::kTextureSet == 0 && gp::kTextureMsSet == 1 && gp::kSamplerSet == 2 && gp::kPassSet == 3 && gp::kSceneSet == 4, "LAYOUT: the sets are in the order the shader declares them");
   const std::set<uint32_t> stats = {gp::kStatPixels, gp::kStatHits, gp::kStatCarHits, gp::kStatMisses, gp::kStatSkipped, gp::kStatNoData};
   Check(stats.size() == 6 && *stats.rbegin() < gp::kStatWords && gp::kStatBytes == gp::kStatWords * 4, "LAYOUT: the counters are distinct words inside the counter buffer");
@@ -820,8 +820,8 @@ void SourceChecks() {
   Check(!Has(host_cpp, "PickLights") && !Has(host_cpp, "lights_") && Has(host_cpp, "world_->current().decoded.emitter_count") && Has(host_cpp, "HostPrecache::kGiPixel") && Has(host_cpp, "AddLive(") && Has(host_cpp, "history_ok_ = have_prev_ && prev_frame_ + 1 == in.frame") &&
             Has(host_cpp, "move.cut || move.relight") && Has(host_cpp, "const uint32_t scale = (in.traced[0] != in.render[0] || in.traced[1] != in.render[1]) ? 2u : 1u;"),
         "HOST: no surface lights of the manager's frame (the emitters), the pipelines made in the background, the history only from the previous frame without a cut, the traced-to-picture scale");
-  Check(Has(host_cpp, "rules::kSetViews, 0, \"gi pixel set\"") && Has(host_cpp, "plume::RenderFormat::R32_FLOAT") && Has(host_cpp, "plume::RenderFormat::R16G16_FLOAT") && Has(host_cpp, "signal_.slot <= 0xFFFEu") && CountOf(host_cpp, "->setTexture(") == 4,
-        "HOST: six views in the pass set, the four image formats the shader declares, 16 bit slots for the denoiser's words");
+  Check(Has(host_cpp, "rules::kSetViews, 0, \"gi pixel set\"") && Has(host_cpp, "plume::RenderFormat::R32_FLOAT") && Has(host_cpp, "plume::RenderFormat::R16G16_FLOAT") && Has(host_cpp, "signal_.slot <= 0xFFFEu") && CountOf(host_cpp, "->setTexture(") == 5,
+        "HOST: seven views in the pass set, including the five images, 16 bit slots for the denoiser's words");
   Check(CountOf(host_cpp, "Mark(") == 2 && Has(host_cpp, "Mark(list, \"ray regen bounce denoise\")") && Has(host_cpp, "Mark(list, \"rt gi denoise\")"),
         "HOST: the vendor dispatch has a nested timing span, then returns to the GI denoise label");
 
