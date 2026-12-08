@@ -5,7 +5,6 @@
 //
 // Seeding makes random choices such as parked car paint repeat across takes.
 //
-//
 // How the game stores and seeds its random number generators.
 //
 //   The generator. Every generator of the game is the same two-word state (lo, hi): x = lo * 0x5CDCFAA7 + hi (64 bits); lo = low 32 bits of x; hi = high 32 bits;

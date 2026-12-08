@@ -791,9 +791,6 @@ inline float FootprintLod(float footprint_metres, float lod_base, uint32_t level
 //      takes none; a roof takes the fill and the lamp (about four times a flank), a shoulder at 45 degrees about three times. By day it is 0 (the night factor is the only way in), so the day's pictures do not move.
 //      The exposure's calibration (census) is against the history's own paint, so the level of the lit top and the dim flank is the history's on average; what the lamp changes is their ratio.
 // The lighting constants model sun, lamps, material lobes, sky openness, contact darkening and night fill.
-//
-//
-//
 
 inline float CoatFresnel(float nv) { return kCoatF0 + (1.0f - kCoatF0) * std::pow(std::clamp(1.0f - nv, 0.0f, 1.0f), kCoatPower); }
 inline float GlintLobe(float cos_angle, float power) { return std::pow(std::clamp(cos_angle, 0.0f, 1.0f), power); }

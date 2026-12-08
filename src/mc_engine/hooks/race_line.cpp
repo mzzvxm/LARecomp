@@ -115,7 +115,6 @@ void MaybeReport() {
                       static_cast<double>(ns) / 1e6 / secs, g_checked_report[0].load(), g_checked_report[1].load(), g_declined_report.load(), g_off_report[0].load() ? "backward" : "-",
                       g_off_report[1].load() ? "forward" : "-");
     // Per AI racer, report how many queue calls the cap let through (q) and skipped (s).
-    //
     const std::string planners = TakePlannerSummary();
     if (!planners.empty()) LARECOMP_APP_INFO("[RaceLine] planners (window {:.1f} s, guest address queued/skipped): {}", secs, planners);
     const std::string twins = TwinSummary();

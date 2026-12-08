@@ -115,8 +115,6 @@ void EndSubmit() {
     if (!active_frame || !session || active_frame != &session->submit.frame) return;
     Lane& lane = session->submit;
     session->phases = {};
-    //
-    //
     if (lane.end_frame) {
         Finish(lane, Section::kSubmit, "submit", lane.end_frame);
     } else {

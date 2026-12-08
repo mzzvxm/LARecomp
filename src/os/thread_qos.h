@@ -7,7 +7,6 @@
 // level, its priority and whether its process is in front. A process that Windows judges "not in
 // front" gets EcoQoS-like treatment (efficient cores and lower clocks).
 //
-//
 // Levels (debug cvar `thread_qos`, read at start; -1 is automatic):
 //   0  off      nothing is asked of the OS here (the 1 ms timer opt-out of mc::EnableHighResTimer
 //               stays: it is a different call and always on).

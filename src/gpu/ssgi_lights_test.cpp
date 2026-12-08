@@ -5,7 +5,6 @@
 //   cmake --build <build dir> --target larecomp_ssgi_lights_test        (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_ssgi_lights_test [<src/gpu dir>]
 //
-//
 
 #include <algorithm>
 #include <cmath>

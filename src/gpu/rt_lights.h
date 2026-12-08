@@ -33,17 +33,6 @@
 // light pass reads the unfiltered signal (the mask table's slots are the signal images', kMaskFlagRrRaw), no history is written (the next frame that is not raw starts it again: RtDenoise's history
 // is the last filtered result) and the guide pass receives no hit distance from this visibility signal. Automatic Ray Reconstruction does not select this consumer.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 // Threading: render thread only, except Initialize and Shutdown (the lifecycle thread, GPU idle and the FrameRing drained).
 // ===========================================================================
 

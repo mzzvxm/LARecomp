@@ -11,7 +11,6 @@
 // order:
 // Each anchor must occur exactly once for the builder to produce the variant.
 //
-//
 //   1. SPIR-V:  #define g_HdrScene vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 608, 0x10)
 //               after the g_InvResolutionScale define (16 bytes after the 608 of contract v7/v8,
 //               src/gpu/constants.h HdrSceneConstants)

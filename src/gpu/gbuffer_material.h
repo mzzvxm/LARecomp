@@ -28,8 +28,6 @@
 //
 // The defaults come from shader group classifications and gloss formulas. Per-texture rows can override them.
 //
-//
-//
 // Pure: no Plume, no renderer, no I/O (MaterialTable::LoadFile and EnsureLoaded are in gbuffer_material.cpp), so the shader pack builder (src/shaderpack) includes this header too
 // and the tests build alone. Render thread for MaterialTable; the rest is pure.
 // ===========================================================================

@@ -60,32 +60,6 @@
 //  so it follows the texel) plus a constant in depth units (and pipelines.cpp's shift where kD24S8 is kept
 //  as D32F): CHECK for acne at ultra in the pictures.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 
 #include <cstdint>
 #include <string>

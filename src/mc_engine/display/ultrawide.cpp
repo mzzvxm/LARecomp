@@ -475,8 +475,6 @@ thread_local uint32_t t_open_piece = 0;
 // entered (NoteGameEntered: the player's control map is first built, after the title and the sign-in steps;
 // the driving HUD's movie is no sign of it, it is drawn hidden from the first title frame): later prompts of
 // the same movie belong to screens whose menus stay in the middle.
-//
-//
 
 std::atomic<bool> g_game_entered{false};
 std::atomic<bool> g_title_prompt_logged{false};

@@ -905,9 +905,6 @@ void CarFrame::FillPalette(const ConstantBanks::Banks& banks, std::vector<float>
 // once, both again only when the stamp has moved, and the key follows what they say. Per draw in a steady frame: the stamps (an
 // exact-range lookup each), the fingerprint cache's lookups, the key's mixing; no heap allocation, no guest read.
 // The cost of a cache miss depends on the number of indices and vertices read.
-//
-//
-//
 uint64_t CarFrame::ComputeMeshKey(const MainDraw& d, const LayoutInfo& layout) {
   const DrawRecord& r = d.view->record();
   if (r.kind == DrawKind::kInline) {

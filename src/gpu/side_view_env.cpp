@@ -34,32 +34,6 @@
 // its colour and depth are one scale (before, the depth was 2x and the colour 1x: every draw of the pass was left
 // out, "targets of different resolution scales"). Whatever Matches accepts here must stay what DepthLayer asks.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 
 #include <algorithm>
 #include <cstdint>
@@ -141,8 +115,6 @@ uint32_t env_fallback::MapWord(ResolveCache& resolves, const EdramTargets& edram
   if (!written) return 0;
   // Recheck after the marker in case the guest since aliased or rewrote the
   // texture. A read can update Product::last_frame without changing its mips.
-  //
-  //
   resolves.Sync();
   const ResolveCache::Product* found = resolves.FindOverlap(kMapBase, 1);
   if (!found || !found->active || !found->texture || !found->own_scale() || found->depth_source ||

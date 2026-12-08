@@ -3,11 +3,6 @@
 // MCLA GPU renderer -- the player's CABIN and the probe field's bounce light
 // ===========================================================================
 //
-//
-//
-//
-//
-//
 //   The probe field TRACES THE CITY ONLY (hlsl/gi_update_trace_cs.hlsl: mask 0x80; the cars are no occluders), so the player's cabin does not exist for it: a probe in or beside the car sees
 //   the sky and the street through the roof, and the apply (hlsl/gi_apply_ps.hlsl) lights EVERY pixel the G-buffer has an albedo for, the driver's skin and the dash included, with the open
 // street's irradiance at that place. Sources include light bounced from a sunlit wall, a street lamp's pool at night,
@@ -42,8 +37,6 @@
 // The world-space bounding box can extend past the body at the corners when the car is rotated.
 // The host currently supplies a closed roof, so roof state is not inferred from the geometry.
 // The rule requires the G-buffer material plane. Without RT3, the cabin factor remains 1.
-//
-//
 //
 // ===========================================================================
 

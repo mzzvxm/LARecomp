@@ -22,7 +22,6 @@
 // It carries a movie drawn on a 3D panel, like the phone screen. The 960x640 target is used by the pause and GPS map panels.
 // The target uses the guest extent. Its draws occur before the composite marker.
 //
-//
 // None of them is "an image of the screen" (their sizes are not the screen's halvings), so at every render scale they were made at the guest's size: a 220x220
 // disc stretched over about 230 pixels at 720p and three times that at 4K, a phone screen of 256x256 texels over a quarter of the 4K picture, a 960x640 page over
 // the card's 1000 or more pixels at 1080p and three times that at 4K. The soft details come from the source texels.
@@ -52,16 +51,6 @@
 //    uses apart (Matches checks the declared size when known), and another pass's use of the depth identity is a foreign use with a target of its own.
 //  - Cost: 2.25x makes 576x576 and 495x495 targets at 4 samples (a few MiB each) and a 2160x1440 page at 2 samples with its depth (about 50 MiB; 88 MiB at 3x),
 //    made when a menu first uses it; the draws a frame are the game's. A target that cannot be made steps the class down (ONE STEP FOR ALL).
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 //
 
 #include <cstdint>

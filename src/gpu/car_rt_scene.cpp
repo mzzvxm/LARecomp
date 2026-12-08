@@ -60,7 +60,6 @@ constexpr uint64_t kPageBytes = 8ull << 20;
 constexpr uint64_t kVertexStep = 16384;
 constexpr uint64_t kIndexStep = 65536;
 // What a mesh's structure is guessed to take before it is built, per triangle (for the cap's room only; the build's own size replaces it).
-//
 constexpr uint64_t kStructureBytesPerTriangle = 96;
 // Frames a staged mesh may find no room before it is given up.
 constexpr uint32_t kMaxAttempts = 30;
