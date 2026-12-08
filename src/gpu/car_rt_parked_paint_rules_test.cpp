@@ -429,8 +429,8 @@ void WiringTests(const std::string& src) {
   Check(Has(scene, "const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();") && Has(scene, "const bool parked_paint = parked_paint_on && car.traffic && car.visible;") &&
             Has(scene, "other.parked = parked_paint;") && Has(scene, "draw.parked_paint = parked_paint;") && Has(scene, "NoteParkedCars(proof, parked_placed, parked_instances, parked_paint_cars);"),
         "the scene: a placed traffic car the main view shows is a parked car with the paint bit, while the switch is on");
-  Check(Has(scene, "parked paint (RT-PARKED-PAINT), frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed;") &&
-            Has(selfrefl, "parked paint (RT-PARKED-PAINT), frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {}"),
+  Check(Has(scene, "parked paint, frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed;") &&
+            Has(selfrefl, "parked paint, frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {}"),
         "the logs: the words rtnext_post.py reads");
   // the list
   Check(Has(instances, "if (ParkedPaintPart(cars[plan[size_t(slot)]], draw)) {") && Has(instances, "item.mask |= rr::kMaskOtherPaint;") && Has(instances, "item.paint_kind = PaintKind::kTraffic;") && Has(instances, "item.parked = true;") &&

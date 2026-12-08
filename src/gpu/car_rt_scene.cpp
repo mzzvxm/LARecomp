@@ -833,7 +833,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   static const std::vector<rr::InstanceRow>& kOneRow = larecomp::Leak<const std::vector<rr::InstanceRow>>(1);   // never destroyed
   const std::vector<rr::InstanceRow>& rows = cars.rows.empty() ? kOneRow : cars.rows;
   instances_time.Stop();
-  // === END OF THE RT-CARS BLOCK ===
+  // === END OF CAR RAY TRACING ===
 
   // === CITY RAY TRACING (city_rt_scene.h): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
   // described in the frame's view space with the cars' own transform and the mask kMaskCity, which none of the cars' passes traces and the city's shadow pass does. Nothing when the
@@ -1672,7 +1672,7 @@ void CarRtScene::NoteParkedCars(const car_model_walk::ProofReport& proof, uint32
                 "{:.2f} (at most {}); unclaimed cars placed in the top level in {} frames ({:.2f} a frame, at most {}, {:.1f} instances a frame); mcla_gpu_car_rt_cars_parked {}",
                 kPrefix, parked_log_frame_, frame_, double(s.shown_sum) / n, s.shown_max, double(s.shown_sum - s.unclaimed_sum) / n, double(s.by_place_sum) / n, double(s.unclaimed_sum) / n, s.unclaimed_max,
                 s.placed_frames, double(s.placed_sum) / placed_n, s.placed_max, double(s.instances_sum) / placed_n, larecomp::settings::mcla_gpu_car_rt_cars_parked.Get() ? "on" : "off");
-    REXLOG_INFO("{} parked paint (RT-PARKED-PAINT), frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed; their pixels are marked in the history and traced by the opponents' pass "
+    REXLOG_INFO("{} parked paint, frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed; their pixels are marked in the history and traced by the opponents' pass "
                 "within the traffic's share; mcla_gpu_car_rt_parked_paint {}",
                 kPrefix, parked_log_frame_, frame_, double(s.paint_cars_sum) / n, s.paint_cars_max, double(s.placed_sum) / n, larecomp::settings::mcla_gpu_car_rt_parked_paint.Get() ? "on" : "off");
     parked_stats_ = ParkedStats{};

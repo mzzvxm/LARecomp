@@ -949,7 +949,7 @@ void CarSelfRefl::Census() {
               car_rt_instances::NoStencilNote(traffic_with_id_, traffic_no_id_), double(HeldBytes()) / (1024.0 * 1024.0),
               rt_ ? rt_->CensusText() : std::string());
   // the parked cars' marks and paint draws since the start (the counters reported by the census)
-  REXLOG_INFO("{} parked paint (RT-PARKED-PAINT), frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {} ({} marks in all, at most {} a frame, {} history texels of their rectangles); traffic paint draws given the "
+  REXLOG_INFO("{} parked paint, frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {} ({} marks in all, at most {} a frame, {} history texels of their rectangles); traffic paint draws given the "
               "constants of a still car {} ({} of them with the ray traced image)",
               kPrefix, frame_, larecomp::settings::mcla_gpu_car_rt_parked_paint.Get() ? "on" : "off", mark_frames_, passes_run_, marks_made_, marks_most_, mark_texels_, paint_parked_, paint_parked_rt_);
   census_paint_ = paint_draws_;
