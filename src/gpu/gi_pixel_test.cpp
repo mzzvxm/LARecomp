@@ -738,7 +738,7 @@ void SourceChecks() {
   Check(!Has(trace, "CityHitResolve(") && !Has(trace, "CITY_HIT_P_SCREEN"), "The trace skips the screen-colour term");
 
   // the apply
-  Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 3 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
+  Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 4 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
             Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(pixel, t, n, fr))") && Has(apply_ps, "if (!GiPixelPresent())") && Has(apply_ps, "GipTapWeight(bilinear, d, GiaDepthWeight(t, d), GiaNormalWeight(nv, gn))"),
         "APPLY: the lookup (at the traced size and at the picture's) mixes the pass's term in through GipMix, reading nothing where the frame has no pixel image; the reduced image is read by four taps");
   Check(Has(common, "GipMix(float3 eField, float3 ePixel, float w)") && Has(apply_ps, "GipMix(s.irradiance,"), "APPLY: the mix is the twin's");

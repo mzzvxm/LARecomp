@@ -139,6 +139,7 @@ struct GiPixelRow
     uint height;
     uint divisor;
     uint raw;
+    uint resolved;
 };
 
 GiPixelRow GiLoadPixelRow()
@@ -151,6 +152,7 @@ GiPixelRow GiLoadPixelRow()
     p.height = r.y >> 16u;
     p.divisor = r.z > 1u ? r.z : 1u;
     p.raw = r.w & 1u;
+    p.resolved = r.w & 2u;
     return p;
 }
 
