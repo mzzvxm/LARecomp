@@ -274,7 +274,6 @@ void RetireRingConsumption(uint8_t* base, uint32_t device_va) {
 // KernelThread::SetActiveCPU(2) (RaiseGraphicsInterrupt does it on every call) logs "Too few processor cores" only ONCE
 // (REXSYS_WARN_ONCE) on a PC with fewer than 6 logical processors, so the 0.10 log flood is gone; with 6 or more it sets the
 // thread affinity mask on every call, up to 1000 syscalls a second with vsync off.
-//
 void DispatchVblank() {
   State& s = state();
   if (!s.interrupts) {
