@@ -26,6 +26,7 @@
 #include "records.h"
 #include "render_scale.h"
 #include "temporal_identities.h"
+#include "upscale_sizes.h"
 
 
 namespace mcla::gpu {
@@ -165,9 +166,13 @@ void EdramTargets::DecideScene() {
   // The upscaler as the start found it: this waits for its probe, if that has not ended (the
   // game's own thread asked the same question when it made its renderer, so it has).
   const StartUpscale start = GetStartUpscale();
-  const SceneScaleChoice choice = ChooseSceneScale(resolution_scale_, start.ratio);
+  UpscaleExtent guest{kAssumedScreenWidth, kAssumedScreenHeight};
+  if (start.runs) GuestScreen(&guest.width, &guest.height, /*quiet=*/true);
+  const UpscaleSizing sizing = SolveStartUpscaleSize(resolution_scale_, guest, start);
+  const SceneScaleChoice& choice = sizing.scene;
   scene_scale_ = choice.scale;
-  if (start.runs && msaa_level_ != 1 && !MsaaKeptUnderUpscaler()) {
+  const bool runs = start.runs && sizing.verdict == UpscaleSizeVerdict::kReady;
+  if (runs && msaa_level_ != 1 && !MsaaKeptUnderUpscaler()) {
     // An upscaler that runs from the start smooths the picture itself, and MSAA under it only
     // costs time: the game still draws its own 2 sample layout and the host gives it 1 sample
     // (msaa_level.h; the temporal system adopts the same start path, so MsaaLevel finds the level
@@ -179,7 +184,7 @@ void EdramTargets::DecideScene() {
                 UpscalerName(start.upscaler), msaa_level_, ReadMsaaSetting().text);
     msaa_level_ = 1;
   }
-  if (!start.runs) {
+  if (!runs) {
     return;
   }
   if (scene_scale_ == resolution_scale_) {
@@ -201,7 +206,7 @@ void EdramTargets::DecideScene() {
               resolution_scale_.Edge(kAssumedScreenWidth),
               resolution_scale_.Edge(kAssumedScreenHeight), UpscalerName(start.upscaler),
               ModeInfoOf(start.upscaler, start.mode).name,
-              ModeInfoOf(start.upscaler, start.mode).percent, start.ratio,
+              ModeInfoOf(start.upscaler, start.mode).percent, choice.ratio,
               choice.actual_ratio(resolution_scale_),
               choice.limited ? "; limited, 0.5x is the smallest scale tried" : "",
               resolution_scale_);

@@ -6,13 +6,15 @@
 //
 // The expected values are the vendors' own (AMD's ratios 1, 1.5, 1.7, 2, 3; NVIDIA's DLSS sizes: quality 66.7%, balanced 58%, performance
 // 50%, ultra performance 33.3%), written out here again on purpose, so a change in the header alone fails here. The scene's size is
-// render_scale.h's ChooseSceneScale of the output's scale and the mode's ratio, on the grid of twentieths with a floor of 0.5x; the
+// computed by upscale_sizes.h on the grid of twentieths with a floor of 0.5x; the
 // rows below are what a live change of the mode moves the scene's images to at 720p, 1080p, 1440p and 4K.
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -22,6 +24,7 @@
 #include "settings/generated/settings_gpu.h"
 #include "temporal_backend.h"
 #include "upscale_modes.h"
+#include "upscale_sizes.h"
 
 using namespace mcla::gpu;
 namespace um = mcla::gpu::upscale_modes;
@@ -300,7 +303,7 @@ void PublishedWordsAndKeys() {
 }
 
 void TheSceneSizeOfEachMode() {
-  // The scene is drawn at ChooseSceneScale(output, ratio): twentieths, nearest step, never below 0.5x.
+  constexpr UpscaleExtent guest{1280, 720};
   struct Output {
     const char* name;
     uint32_t n;
@@ -315,24 +318,136 @@ void TheSceneSizeOfEachMode() {
   };
   for (const Output& o : outputs) {
     for (size_t i = 0; i < 5; ++i) {
-      const SceneScaleChoice f = ChooseSceneScale(Scale{o.n}, um::InfoOf(Upscaler::kFsr31, kModesInOrder[i]).ratio);
-      const SceneScaleChoice d = ChooseSceneScale(Scale{o.n}, um::InfoOf(Upscaler::kDlss, kModesInOrder[i]).ratio);
+      const auto f = SolveUpscaleSize(Scale{o.n}, guest, Upscaler::kFsr31, kModesInOrder[i]).scene;
+      const auto d = SolveUpscaleSize(Scale{o.n}, guest, Upscaler::kDlss, kModesInOrder[i]).scene;
       CheckN(f.scale.n, o.fsr[i], std::string("FSR scene scale at ") + o.name + ", mode " + um::kFsrModes[i].cvar);
       CheckN(d.scale.n, o.dlss[i], std::string("DLSS scene scale at ") + o.name + ", mode " + um::kDlssModes[i].cvar);
     }
   }
   // Native AA draws the scene at the output's own size; every other mode draws it smaller.
   for (const Output& o : outputs) {
-    Check(ChooseSceneScale(Scale{o.n}, um::kFsrModes[0].ratio).scale.n == o.n, std::string("native AA is the output's scale at ") + o.name);
+    Check(SolveUpscaleSize(Scale{o.n}, guest, Upscaler::kFsr31, UpscaleMode::kNativeAa).scene.scale.n ==
+              o.n, std::string("native AA is the output's scale at ") + o.name);
   }
   // A live change from one mode to another is a move of the scene's images from one of these scales to the other (SwitchPath): the
   // scales are different for different modes, so the move is never a no-op, and going back lands on the same scale as the first time.
-  const Scale quality = ChooseSceneScale(Scale{30}, um::kFsrModes[1].ratio).scale;
-  const Scale perf = ChooseSceneScale(Scale{30}, um::kFsrModes[3].ratio).scale;
+  const Scale quality =
+      SolveUpscaleSize(Scale{30}, guest, Upscaler::kFsr31, UpscaleMode::kQuality).scene.scale;
+  const Scale perf =
+      SolveUpscaleSize(Scale{30}, guest, Upscaler::kFsr31, UpscaleMode::kPerformance).scene.scale;
   Check(quality != perf, "quality and performance are different scales at 1080p");
-  Check(ChooseSceneScale(Scale{30}, um::kFsrModes[1].ratio).scale == quality, "back to quality: the same scale");
+  Check(SolveUpscaleSize(Scale{30}, guest, Upscaler::kFsr31, UpscaleMode::kQuality).scene.scale == quality,
+        "back to quality: the same scale");
   // The same mode on another output is another scale: the window or the render scale moving makes the scene move too.
-  Check(ChooseSceneScale(Scale{40}, um::kFsrModes[1].ratio).scale != quality, "quality at 1440p is another scale than at 1080p");
+  Check(SolveUpscaleSize(Scale{40}, guest, Upscaler::kFsr31, UpscaleMode::kQuality).scene.scale != quality,
+        "quality at 1440p is another scale than at 1080p");
+}
+
+void SceneSizeParity() {
+  constexpr UpscaleExtent guest{1280, 720};
+  for (const Upscaler upscaler : {Upscaler::kFsr31, Upscaler::kFsr4, Upscaler::kDlss}) {
+    for (const UpscaleMode mode : kModesInOrder) {
+      for (uint32_t n = 10; n <= 60; ++n) {
+        // The previous ChooseSceneScale rounded before applying the floor.
+        const auto step = uint32_t(std::round(n / um::InfoOf(upscaler, mode).ratio));
+        const uint32_t legacy = std::max(step, 10u);
+        const auto live = SolveUpscaleSize(Scale{n}, guest, upscaler, mode);
+        const auto start = SolveStartUpscaleSize(Scale{n}, guest, {true, true, upscaler, true, mode});
+        const std::string label =
+            std::string(um::CvarValue(upscaler)) + " " + um::InfoOf(upscaler, mode).cvar +
+            " at output step " + std::to_string(n);
+        Check(live.scene.scale.n == legacy && live.scene.limited == (step < 10) &&
+                  live.render == UpscaleExtent{legacy * 64, legacy * 36} &&
+                  live.verdict == UpscaleSizeVerdict::kReady, label + " matches legacy sizing");
+        Check(start.scene.scale == live.scene.scale && start.scene.limited == live.scene.limited &&
+                  start.render == live.render, label + " matches at startup");
+      }
+    }
+  }
+}
+
+void XeSSSceneSizes() {
+  constexpr UpscaleExtent guest{1280, 720};
+  constexpr UpscaleExtent windows[] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160},
+                                        {2560, 1600}};
+  for (const auto window : windows) {
+    const Scale output = ChooseUpscalerOutputScale(0, false, FsrPreset::kCustom,
+                                                   window.width, window.height).scale;
+    if (window.height == 1600) Check(output == Scale{40}, "fit the 16:9 area of a taller window");
+    for (const auto& entry : um::kXeSSModes) {
+      const uint32_t n = std::max(10u, uint32_t(std::round(output.n / entry.info.ratio)));
+      const UpscaleExtent exact{n * 64, n * 36};
+      const XeSSInputLimits limits{exact, exact, exact};
+      const StartUpscale choice{true, true, Upscaler::kXeSS, true, entry.mode};
+      const auto live = SolveUpscaleSize(output, guest, Upscaler::kXeSS, entry.mode, limits);
+      const auto start = SolveStartUpscaleSize(output, guest, choice, limits);
+      const std::string label = std::string(entry.info.cvar) + " at " +
+                               std::to_string(window.width) + "x" + std::to_string(window.height);
+      Check(live.verdict == UpscaleSizeVerdict::kReady && live.scene.scale.n == n &&
+                live.render == exact, label + " uses the SDK optimum");
+      Check(start.verdict == live.verdict && start.scene.scale == live.scene.scale &&
+                start.render == live.render, label + " gets the same startup pair");
+      if (entry.mode != UpscaleMode::kNativeAa) {
+        const UpscaleExtent next{exact.width + 64, exact.height + 36};
+        const UpscaleExtent between{exact.width + 32, exact.height + 18};
+        const auto rounded = SolveUpscaleSize(output, guest, Upscaler::kXeSS, entry.mode,
+                                              XeSSInputLimits{between, exact, next});
+        Check(rounded.verdict == UpscaleSizeVerdict::kReady && rounded.render == next,
+              label + " chooses the larger step on a width tie");
+        const auto refused = SolveUpscaleSize(output, guest, Upscaler::kXeSS, entry.mode,
+                                              XeSSInputLimits{between, between, between});
+        Check(refused.verdict == UpscaleSizeVerdict::kRefused && refused.scene.scale == output,
+              label + " refuses an unreachable pair");
+      }
+    }
+  }
+
+  const auto solve = [&](UpscaleMode mode, std::optional<XeSSInputLimits> limits) {
+    return SolveUpscaleSize(Scale{40}, guest, Upscaler::kXeSS, mode, limits);
+  };
+  constexpr auto quality = UpscaleMode::kQuality;
+  const auto missing = solve(quality, std::nullopt);
+  Check(missing.verdict == UpscaleSizeVerdict::kNotReady && missing.render == UpscaleExtent{2560, 1440},
+        "missing limits keep the output pair");
+  const auto off = SolveStartUpscaleSize(Scale{40}, guest, {true, true, Upscaler::kXeSS, false, quality});
+  Check(off.verdict == UpscaleSizeVerdict::kReady && off.scene.scale == Scale{40},
+        "a saved but unavailable choice sizes the plain startup");
+  const XeSSInputLimits smaller{{1280, 720}, {640, 360}, {2560, 1440}};
+  Check(solve(UpscaleMode::kNativeAa, smaller).render == UpscaleExtent{2560, 1440},
+        "Native AA stays 1:1 even if the optimum is smaller");
+  Check(solve(UpscaleMode::kNativeAa, XeSSInputLimits{{1280, 720}, {640, 360}, {1280, 720}})
+                .verdict == UpscaleSizeVerdict::kRefused, "Native AA refuses a range excluding 1:1");
+  Check(solve(quality, XeSSInputLimits{{1280, 737}, {1200, 730}, {1360, 756}})
+                .render == UpscaleExtent{1344, 756}, "the closest width must also fit the height");
+  for (const auto size : {UpscaleExtent{576, 324}, {3904, 2196}, {0, 0}}) {
+    Check(solve(quality, XeSSInputLimits{size, size, size}).verdict == UpscaleSizeVerdict::kRefused,
+          "refuse a pair below the floor, above the cap or with no extent");
+  }
+  Check(solve(quality, XeSSInputLimits{{1280, 720}, {1344, 720}, {1280, 756}})
+                .verdict == UpscaleSizeVerdict::kRefused, "refuse reversed SDK bounds");
+}
+
+void SceneSizeCallSites() {
+  const auto gpu = std::filesystem::path(__FILE__).parent_path();
+  const auto check = [&](const char* file, std::string_view method, std::string_view call,
+                         std::string_view use) {
+    std::ifstream stream(gpu / file);
+    const std::string text{std::istreambuf_iterator<char>(stream), {}};
+    const auto start = text.find(method);
+    const auto end = start == std::string::npos ? start : text.find("\n}", start);
+    const auto body = end == std::string::npos ? std::string_view{}
+                                               : std::string_view(text).substr(start, end - start);
+    Check(body.contains(call) && body.contains(use) && !body.contains("RoundSceneRatio("),
+          std::string(method) + " consumes the shared sizing result");
+  };
+  check("edram.cpp", "EdramTargets::DecideScene()", "SolveStartUpscaleSize(",
+        "scene_scale_ = choice.scale");
+  check("temporal.cpp", "TemporalSystem::RequestFor(", "SolveUpscaleSize(",
+        "request.render_size[1] = sizing.render.height");
+  check("temporal.cpp", "TemporalSystem::DlssModeSizes(", "SolveUpscaleSize(",
+        "sizes.render[mode][1] = sizing.render.height");
+  check("temporal.cpp", "TemporalSystem::SwitchPath(", "SolveUpscaleSize(",
+        "SetScales(output, choice.scale, list)");
 }
 
 }  // namespace
@@ -346,6 +461,9 @@ int main() {
   SavedSettingsAndStartup();
   PublishedWordsAndKeys();
   TheSceneSizeOfEachMode();
+  SceneSizeParity();
+  XeSSSceneSizes();
+  SceneSizeCallSites();
   if (g_failed != 0) {
     std::printf("upscale_modes_test: %d of %d checks FAILED\n", g_failed, g_checks);
     return 1;
