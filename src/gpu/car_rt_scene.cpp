@@ -137,7 +137,7 @@ bool CarRtScene::Initialize(Device& device, FrameRing& frames, UploadRing& uploa
   uvs_index_ = set_builder_.addByteAddressBuffer(4);              // ray-hit shading: the texture coordinates ...
   materials_index_ = set_builder_.addStructuredBuffer(5);         // ... and the frame's lighting and the instances' materials
   hit_bindings_ = CityHitScene::AddBindings(set_builder_);  // t6 is the pool, t7 the sector table, t8 the materials and t9 the textures. Car UV and material data use t4 and t5.
-  world_bindings_ = RtWorldFrame::AddBindings(set_builder_);  // CITY-RT FRAME: t10 the world's rows, t11 the lamps (rt_world_frame.h)
+  world_bindings_ = RtWorldFrame::AddBindings(set_builder_);  // World frame: t10 the world's rows, t11 the lamps (rt_world_frame.h)
   set_builder_.end();
   for (SlotResources& slot : slots_) {
     // The views the ranges add up to: t0 the top level and t1..t5 (6), the hit data's four, the world frame's two. D3D12 sizes a set by this count, not by the ranges.
@@ -850,7 +850,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   instances_time.Stop();
   // === END OF THE RT-CARS BLOCK ===
 
-  // === CITY-RT BLOCK (city_rt_scene.h): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
+  // === CITY RAY TRACING (city_rt_scene.h): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
   // described in the frame's view space with the cars' own transform and the mask kMaskCity, which none of the cars' passes traces and the city's shadow pass does. Nothing when the
   // city scene is off or has no pack.
   bool city_recorded = false;
@@ -860,7 +860,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
                                 &scene_bounds);
     city_recorded = city_->recorded();
   }
-  // === END OF THE CITY-RT BLOCK ===
+  // === END CITY RAY TRACING ===
 
   // The top level's own description and the slot's buffers for it (the slot's GPU work is done: the FrameRing waited for it).
   SlotResources& res = slots_[slot];
@@ -1029,7 +1029,7 @@ bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot
   hit_->Bind(res.set.get(), hit_bindings_, slot);
   hit_->RecordProbe(list, res.set.get(), set_builder_.descriptorSetDesc, *passes_, *heap_);
   if (world_) {
-    world_->NoteView(view, flip_z, /*car=*/false);  // CITY-RT FRAME: the predicted camera's view space, and t10, t11
+    world_->NoteView(view, flip_z, /*car=*/false);  // World frame: the predicted camera's view space, and t10, t11
     world_->Bind(res.set.get(), world_bindings_, slot);
   }
   view_.scene_valid = true;
@@ -1416,7 +1416,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
   std::unordered_map<uint32_t, car_model_parts::Composition> resident_by_car;
   uint32_t traffic_placed = 0, racers_placed = 0, parts_body = 0, parts_tyres = 0, parts_rims = 0, parts_model = 0, parts_wheels_held = 0;
   uint32_t parked_placed = 0, parked_instances = 0;  // parked-car ray tracing: placed cars the main view shows (no draw is theirs)
-  const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();  // RT-PARKED-PAINT: live, read once a frame
+  const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();  // live, read once a frame
   uint32_t parked_paint_cars = 0;
   for (const uint32_t index : placed) {
     const car_model_walk::WalkedCar& car = walked[index];
@@ -1425,7 +1425,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
     other.owner = car.traffic ? car.ambient_car : car.vehicle;
     other.remembered = true;  // the camera does not draw it: the history holds nothing of it (a negative radius in its record)
     other.walked = true;
-    // RT-PARKED-PAINT: a traffic car the main view shows is a parked one (the placed cars are never drawn this frame): the camera sees it, the history holds its marked texels, its parts carry the
+    // a traffic car the main view shows is a parked one (the placed cars are never drawn this frame): the camera sees it, the history holds its marked texels, its parts carry the
     // traffic paint's bit and its record's radius is positive (car_rt_instances_rules.h ParkedPaintPart, RecordRadius)
     const bool parked_paint = parked_paint_on && car.traffic && car.visible;
     other.parked = parked_paint;
@@ -1485,7 +1485,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
     extra_cars_.push_back(other);
     entered += std::format("{}{:#010x} at {:.1f} m: {} of {} parts, paint {}", entered.empty() ? "" : "; ", car.vehicle, car.distance, resident, car.parts.size(), crt::Describe(paint));
     ++slot;
-    // RT-MODEL-PARTS: what it has in the top level by kind
+    // what it has in the top level by kind
     resident_by_car[car.vehicle] = comp;
     traffic_placed += car.traffic ? 1u : 0u;
     racers_placed += car.traffic ? 0u : 1u;
@@ -1566,7 +1566,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
   }
 }
 
-// RT-MODEL-PARTS: the kinds of what the walked cars have in the top level. Per frame the instances by kind are summed (body = the body shell and the model set's parts, wheels = tyres
+// the kinds of what the walked cars have in the top level. Per frame the instances by kind are summed (body = the body shell and the model set's parts, wheels = tyres
 // and rims, model = a traffic car's one drawable; the driver is never there: it is skinned and the walk and the draw path leave it out); a car's composition is logged once it has
 // been the same for kCompositionStableFrames (a car appears in parts over a few frames, so the first lines of a new car would be partial), and a window line says the totals.
 void CarRtScene::NotePartsKinds(car_model_walk::Walker& walker, const std::vector<car_model_walk::WalkedCar>& walked,
@@ -1675,7 +1675,7 @@ void CarRtScene::NoteParkedCars(const car_model_walk::ProofReport& proof, uint32
     s.instances_sum += instances;
     s.placed_max = std::max(s.placed_max, placed);
   }
-  s.paint_cars_sum += paint_cars;  // RT-PARKED-PAINT: the placed cars that carry the traffic paint's bit
+  s.paint_cars_sum += paint_cars;  // the placed cars that carry the traffic paint's bit
   s.paint_cars_max = std::max(s.paint_cars_max, paint_cars);
   if (parked_log_frame_ == 0) {
     parked_log_frame_ = frame_;

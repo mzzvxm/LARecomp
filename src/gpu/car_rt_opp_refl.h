@@ -105,7 +105,7 @@ class CarRtOppRefl {
   // Records the opponents' dispatches after the player's. True when any was recorded (the images are in GENERAL still).
   bool Record(const Frame& frame);
 
-  // RT-PARKED-PAINT: what ParkedMarks needs of the frame (the history pass is about to draw: it has the lens it linearises the history with and the image's size, the opponents' pass has not run).
+  // what ParkedMarks needs of the frame (the history pass is about to draw: it has the lens it linearises the history with and the image's size, the opponents' pass has not run).
   struct MarkInput {
     bool one_ray = false;
     const CarRtView* view = nullptr;

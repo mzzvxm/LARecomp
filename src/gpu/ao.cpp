@@ -1281,7 +1281,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     rtao_->BeginFrame(d, gbuffer::SupportsCityEffects(have_previous_ && previous_pause_, pause_fx_));
   }
   if (city_shadow_) {
-    // === CITY-RT BLOCK (city_rt_shadow.h): the city's ray traced sun shadows are read by the contact march, so they are wanted where it runs (the same last-frame gate as above).
+    // === CITY RAY TRACING (city_rt_shadow.h): the city's ray traced sun shadows are read by the contact march, so they are wanted where it runs (the same last-frame gate as above).
     city_shadow_->BeginFrame(contact_mode_ != Mode::kOff && contact_state_ != ContactState::kGated);
   }
   if (gbuffer_) {
