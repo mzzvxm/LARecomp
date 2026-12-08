@@ -504,7 +504,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   bool vehicle = false;  // RT3's vehicle flag (a frame without RT3 says no)
   bool cabin_material = false;
   // PBR level 1: what the surface is made of (RT3's smoothness, class and metal flag; a frame without RT3 gets a world surface of the default smoothness), and whether the model is on (LP_PUSH_NO_PBR)
-  LpMaterial mat = LpMakeMaterial(LP_DEFAULT_SMOOTHNESS, uint(LP_CLASS_DEFAULT), false, (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
+  LpMaterial mat = LpMakeMaterial(LP_DEFAULT_SMOOTHNESS, uint(LP_CLASS_DEFAULT), false, (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, false);
   if ((flags & LP_FLAG_MATERIAL) != 0u && g_push.slots.w != 0xFFFFFFFFu) {
     const float4 rt3 = LoadPlane(g_push.slots.w, p);
     const uint surface_class = GbRt3Class(rt3.xy);
@@ -514,7 +514,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;
     // Some cabin meshes use the general vehicle materials. The tube's own box limits the test to its car.
     cabin_material = vehicle || surface_class == uint(GB_CLASS_SKIN) || surface_class == uint(GB_CLASS_INTERIOR);
-    mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u);
+    mat = LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle);
     mat.has_lamp_grid = GbRt3HasLampGrid(rt3);
   }
 

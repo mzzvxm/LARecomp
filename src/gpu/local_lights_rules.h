@@ -50,6 +50,7 @@
 #include <vector>
 
 #include "car_lamp_body.h"
+#include "gbuffer_types.h"
 #include "light_convert.h"
 #include "light_frame.h"
 #include "light_id.h"
@@ -371,13 +372,18 @@ struct Material {
   float metalness = 0.0f;
   float f0 = pbr::kDefaultF0;
   bool on = false;
+  float headlight_response = 1.0f;
 };
-inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool metal_flag, bool pbr_on) {
+inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool metal_flag, bool pbr_on, bool vehicle = false) {
+  using mcla::gpu::gbuffer::SurfaceClass;
   Material m;
   m.roughness = pbr::RoughnessFromSmoothness(smoothness);
   m.metalness = pbr::MetalOfScreen(surface_class, metal_flag);
   m.f0 = pbr::F0OfClass(surface_class);
   m.on = pbr_on;
+  if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
+    m.headlight_response = 0.0625f;
+  }
   return m;
 }
 // Whether the model shades the light: not for the first model, and not for a lamp the GAME lights (its grid has added its own diffuse and highlight: the pass only takes the shadowed share of the
@@ -420,6 +426,9 @@ inline void PixelLightPbr(const Light& l, const Units& u, const float camera[3],
 }
 // What one light adds at a pixel: the model's, or the first model's where the model does not shade the light (LpLightAt).
 inline void LightAt(const Light& l, const Units& u, const float camera[3], const float world[3], const float normal[3], const float albedo[3], float lit, const Material& mat, float out[3]) {
+  if (l.law == LightLaw::kHeadlight) {
+    lit *= mat.headlight_response;
+  }
   if (UsesPbr(l, mat)) {
     PixelLightPbr(l, u, camera, world, normal, albedo, lit, mat, out);
     return;
