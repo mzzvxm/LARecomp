@@ -754,7 +754,7 @@ bool Renderer::Shutdown(bool fast_exit) {
     textures_.StopDecodeWorkers();
     hdr::Stop();
   };
-  const auto retained_wait = ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence);
+  const auto retained_stop = ffx_fg::WaitLimit(ffx_fg::PacerWait::kRetainedStop);
   const bool vulkan = ActiveBackend() == Backend::kVulkan;
   env_hold::g_ready_renderer.store(0, std::memory_order_release);
   env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
@@ -799,7 +799,7 @@ bool Renderer::Shutdown(bool fast_exit) {
       if (window.drain_queues && latency_detached && swap_chain_.native()) {
         clock.Stage("draining the Vulkan window queues for retained shutdown");
         queues_drained = backend::vulkan::DrainRetainedWindowQueues(
-            device_.queue(), swap_chain_.native(), retained_wait);
+            device_.queue(), swap_chain_.native(), ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence));
       }
 #endif
       if (window.CanReleaseSwapChain(latency_detached, queues_drained) && swap_chain_.native()) {
@@ -836,7 +836,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   clock.Stage("the frame generation pacer's stop");
   const bool stop_pacer = !retain || (vulkan && !lost);
   const bool pacer_stopped = stop_pacer &&
-      fg_.StopPacer(retain ? retained_wait : ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
+      fg_.StopPacer(retain ? retained_stop : ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
   if (!pacer_stopped) fg_.AbandonPacer();
   clock.Stage("the final reports");
   ReportDroppedPresents(present_drops_.TakePending());
@@ -860,10 +860,10 @@ bool Renderer::Shutdown(bool fast_exit) {
   guest_memory_.Shutdown();
   if (retain || !pacer_stopped) {
     const bool lost_at_exit = lost || device_.CheckLost("after stopping the frame generation pacer");
-    // A retained pacer can still be in one Vulkan fence wait. Use its existing
-    // limit to let it park. An earlier orderly stop already spent its budget.
+    // Leave time for the pacer's fence wait to return and for the pacer to
+    // park afterwards. An earlier stop already spent its budget.
     const bool stopped = pacer_stopped ||
-        (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_wait));
+        (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_stop));
     return finish_retained(lost_at_exit, stopped);
   }
   if (retain_if_lost("renderer shutdown")) return true;
