@@ -69,6 +69,7 @@ add_library(larecomp_gpu OBJECT
     gi_apply.cpp
     vpl.cpp
     gi_pixel.cpp
+    nrd_bounce_live.cpp
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
@@ -1227,6 +1228,12 @@ endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
 target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU"
+   AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    include("${CMAKE_SOURCE_DIR}/cmake/nrd/plume_abi.cmake")
+    larecomp_nrd_plume_abi(nrd_plume_abi "${CMAKE_SOURCE_DIR}/thirdparty/plume")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_NRD_PLUME_ABI="${nrd_plume_abi}")
+endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
 endforeach()
