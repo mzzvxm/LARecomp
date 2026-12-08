@@ -196,7 +196,8 @@ constexpr const char* WhyName(Why why) {
 // (ao_apply_ps.hlsl: 1 - sun_share * (1 - cs) is the sun's term taken out where the game's own mask says lit), which is the same
 // number the game's mask would have taken out, but only at the contact shadows' full strength: the strength is the setting times
 // the sun's elevation gate (full from 12 degrees: ao.cpp kGateFullDegrees) times the wetness gate. Below it (a low sun, rain, a
-// setting under 1) the cascades keep the car. The map still provides self-shadow detail.
+// setting under 1) the cascades keep the car where the game draws them. The map still provides self-shadow detail and
+// casts on the road at contact strength in frames without the game's shadow mask.
 //
 // The guest's draw runs ahead of the renderer by a few frames, so the decision is the renderer's last word, published in an atomic
 // the hook latches once per guest swap: it is taken when the map has been there for kOwnAfterFrames frames in a row with the contact shadows at full
