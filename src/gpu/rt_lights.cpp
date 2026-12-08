@@ -581,6 +581,8 @@ bool RtLights::Plan(const Inputs& in, ll::Selection* selection) {
   header.tan_x = in.tan_x;
   header.tan_y = in.tan_y;
   header.max_range = rt::kMaxRangeMetres;
+  const float game_hi_radius = float(300.0 * gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get()));
+  header.city_safe_range = service_->SafeCityReceiverRange(game_hi_radius);
   std::array<uint8_t, rt::kRowsAlloc> bytes = {};
   std::memcpy(bytes.data(), &header, sizeof(header));
   std::memcpy(bytes.data() + rt::kRowsHeaderBytes, rows_.data(), size_t(light_count_) * sizeof(rt::GpuRtLight));
