@@ -450,6 +450,19 @@ void SceneSizeCallSites() {
         "SetScales(output, choice.scale, list)");
 }
 
+void XeSSStubStartup() {
+  Check(!um::HasStartupPath(Upscaler::kXeSS), "a disabled XeSS probe does not affect startup");
+  for (const bool ended : {false, true}) {
+    PublishXeSSProbe(true, ended);
+    const auto available = GetUpscalerAvailability();
+    Check(um::HasStartupPath(Upscaler::kXeSS, available.xess_probe_enabled) &&
+              available.ProbeEnded(Upscaler::kXeSS) == ended && !available.CanRun(Upscaler::kXeSS),
+          "the stub publishes probe completion without enabling drawing");
+  }
+  PublishXeSSProbe(false, false);
+  Check(!GetUpscalerAvailability().xess_probe_enabled, "shutdown clears the startup probe");
+}
+
 }  // namespace
 
 int main() {
@@ -464,6 +477,7 @@ int main() {
   SceneSizeParity();
   XeSSSceneSizes();
   SceneSizeCallSites();
+  XeSSStubStartup();
   if (g_failed != 0) {
     std::printf("upscale_modes_test: %d of %d checks FAILED\n", g_failed, g_checks);
     return 1;

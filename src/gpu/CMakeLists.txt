@@ -153,6 +153,7 @@ add_library(larecomp_gpu OBJECT
     sync_builds.cpp
     temporal.cpp
     temporal_backend.cpp
+    xess_sr.cpp
     temporal_camera.cpp
     temporal_cut.cpp
     temporal_mv.cpp
@@ -1244,6 +1245,8 @@ if(LARECOMP_XESS_KIT)
     configure_file(xess_pins.h.in xess_pins.h @ONLY)
     set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
     set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
     target_compile_definitions(larecomp_xess_loader PRIVATE LARECOMP_XESS_ENABLED=1)
     target_compile_definitions(larecomp_xess_loader_test PRIVATE LARECOMP_XESS_ENABLED=1)
     target_include_directories(larecomp_xess_loader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
