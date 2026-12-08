@@ -24,7 +24,7 @@ namespace mc::cinematic {
 void TickScene();
 
 // Request a scene file on the game thread. A held load starts at zero with the world still updating.
-void SceneRequestFile(const std::string& path, bool hold_at_start);
+void SceneRequestFile(const std::string& path, bool hold_at_start, bool capture_warmup);
 bool PrepareDirectorSceneCapture(std::optional<bool> streamed = std::nullopt);
 SceneCaptureResets ConsumeSceneCaptureResets();
 

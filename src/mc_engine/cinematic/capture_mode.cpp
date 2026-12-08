@@ -1383,6 +1383,7 @@ void BeginTake(uint64_t u0, double fps) {
     StartDenoiserReplay(t);
 #endif
     if (t.scene_running) t.scene_resets = ConsumeSceneCaptureResets();
+    SetScenePreviewStep(0.0);
     g_take_active.store(true, std::memory_order_release);
     if (t.visual.mask) {
         std::lock_guard lock(g_visual_mutex);
