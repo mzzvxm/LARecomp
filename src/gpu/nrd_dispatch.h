@@ -48,9 +48,8 @@ struct NrdDiffusePlanes {
   // Storage-capable image. REBLUR uses it as scratch before the final pass.
   NrdPlane output;
   // For REBLUR_DIFFUSE_SH the two preceding radiance planes are SH0.
-  // Both SH1 images must support storage access for the restart passes.
   NrdPlane direction;
-  NrdPlane output_direction;
+  NrdPlane output_direction;  // Storage-capable, like the SH0 output.
 };
 
 struct NrdAllocationBytes {
