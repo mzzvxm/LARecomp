@@ -48,7 +48,7 @@ constexpr const char* kProductionPrefix = "[car model rt]";
 constexpr uint32_t kFromPlayer = 1;
 constexpr uint32_t kFromList = 2;
 constexpr uint32_t kFromTap = 4;
-constexpr uint32_t kFromItems = 8;   // a traffic or parked car's render item (RT-MODEL-PARTS)
+constexpr uint32_t kFromItems = 8;   // a traffic or parked car's render item
 // The debug walk takes this many of the nearest traffic items within this many metres of the player.
 constexpr uint32_t kTrafficWalkCars = 8;
 constexpr double kTrafficWalkMetres = 60.0;
@@ -734,7 +734,7 @@ void Walker::RunWalk() {
     note_ += std::format("{} vehicles found, the first {} walked; ", found_.size(), kMaxCars);
     found_.resize(kMaxCars);
   }
-  // The traffic and the parked cars (RT-MODEL-PARTS): the nearest items of the renderer's ambient client, each walked as one drawable (car_model_traffic_rules.h).
+  // The traffic and the parked cars: the nearest items of the renderer's ambient client, each walked as one drawable (car_model_traffic_rules.h).
   ambient_.clear();
   {
     cw::AmbientScan items_scan;
@@ -1101,7 +1101,7 @@ void Walker::PrepareProduction(const car_mesh::PlayerVehicle& player_state,
     seen.insert(vehicle);
     walked_cars_.push_back(std::move(car));
   }
-  // the traffic and the parked cars (RT-MODEL-PARTS)
+  // the traffic and the parked cars
   traffic_scan_ = TrafficScan{};
   if (prod.traffic_cars != 0) {
     AddTraffic(mem, prod, origin, scan, min_indices, per_car);
@@ -1161,7 +1161,7 @@ void Walker::RestoreCameraProduction() {
   camera_walk_saved_ = false;
 }
 
-// THE TRAFFIC AND THE PARKED CARS (RT-MODEL-PARTS; car_model_traffic_rules.h): the items of the renderer's ambient client, each a car object with one model, within the scan radius
+// THE TRAFFIC AND THE PARKED CARS (car_model_traffic_rules.h): the items of the renderer's ambient client, each a car object with one model, within the scan radius
 // of the player. The model's one drawable is walked at the reflection's lod (the game's own lod where the main view shows the car: its draws are then the same geometry),
 // cached per item; the pose data (the root and the bones of the item's block, the car's render-copy matrix) is read here, in the draw's call, in the frames that place the car or
 // calibrate; a car the main view does not show is placed by the traffic calibration's hypothesis once one fits the draws of the traffic cars the camera sees.
@@ -1437,7 +1437,7 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
     }
   }
 
-  // The wheels' and the traffic's placements against the draws (RT-MODEL-PARTS): in the calibrating frames, for the cars the camera draws.
+  // The wheels' and the traffic's placements against the draws: in the calibrating frames, for the cars the camera draws.
   if (calibrating_) {
     ResolveParts(usable, index_of, assigned, view, flip_z, &report);
   }
@@ -1479,7 +1479,7 @@ ProofReport Walker::Resolve(const temporal::Mat4& view, bool flip_z, const std::
   return report;
 }
 
-// The wheels' and the traffic's hypotheses against the draws of the frame (the frames that calibrate; RT-MODEL-PARTS). A pair is a walked geometry the draw's buffers name and
+// The wheels' and the traffic's hypotheses against the draws of the frame (the frames that calibrate). A pair is a walked geometry the draw's buffers name and
 // the draw's own model-to-world: for a wheel geometry the best of the four wheels' placements under each hypothesis, for a traffic car's geometry its bone's placement.
 // The calibration decides per kind (tyre, rim) and for the traffic, and the proof is the chosen hypothesis' placement through the frame's view against the draw's instance.
 void Walker::ResolveParts(const std::vector<const CarWalk*>& usable, const std::vector<uint32_t>& index_of, const crt::Assignment& assigned, const temporal::Mat4& view, bool flip_z,
@@ -1722,7 +1722,7 @@ void Walker::FinishFrame() {
     const double player_distance = player_position_known_ && car.position_read ? Distance(position, player_position_) : -1.0;
     const bool is_item = (found.sources & kFromItems) != 0;
     const char* kind = is_player ? "player" : is_item ? "traffic" : (racer.known && racer.distance < kRacerMetres) ? "racer" : "other";
-    // The wheels (RT-MODEL-PARTS) are told apart: the percentage and the counts of the earlier checks are of the model set's geometries (and a traffic car's), the wheels' own are the last
+    // The wheels are told apart: the percentage and the counts of the earlier checks are of the model set's geometries (and a traffic car's), the wheels' own are the last
     // two fields of the line (`wheels_in_use`, `wheels_matched`), so that a wheel draw the walk does not know cannot make a drawn car look badly walked.
     std::unordered_set<uint32_t> hit_geometries;
     for (const DrawMatch& d : frame.draws) {
@@ -1843,7 +1843,7 @@ void Walker::FinishFrame() {
   }
 }
 
-// The wheels of a racer and the item and the pose of a traffic car, for the reading of the debug walk (RT-MODEL-PARTS; the lines the check reads: "wheels:" and "traffic item").
+// The wheels of a racer and the item and the pose of a traffic car, for the reading of the debug walk (log prefixes: "wheels:" and "traffic item").
 void Walker::LogParts(const CarWalk& car, const Found& found, uint32_t car_index, uint32_t found_index, const FrameMatch& frame) {
   if (found_index >= found_.size()) {
     return;

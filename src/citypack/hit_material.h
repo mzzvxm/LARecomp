@@ -21,7 +21,7 @@
 //               weight under 1: "lights itself": the lit windows of a night) 1 x (1 - the lit weight), the row's way of saying which textures are lit at night (R7)
 //   glow kind   what a glowing material's glow follows (city_hit_format.h kGlow*): a street lamp's lens the street lamps' schedule, a traffic signal always, everything else the night curve
 //   average     tint x the diffuse texture's mean colour where the texture resolved, tint x 0.5 where it has a texture that did not resolve, the tint alone where it has none; a road's
-//               diffuse (GroupGreyInRed: CityRoad, CityTunnelRoad) is (grey, specular mask, nothing), so its average is tint x the mean RED as a grey (RT-GREEN-BAND: the mean of all three
+//               diffuse (GroupGreyInRed: CityRoad, CityTunnelRoad) is (grey, specular mask, nothing), so its average is tint x the mean RED as a grey (the mean of all three
 //               channels made a green or orange road, and the hit shading's lime band along the lower half of the ray traced car paint)
 //
 // The raster and hit paths share ApplyTextureRow. A row in gbuffer_materials.h is keyed by the base level's XXH3-64 hash and can set class, roughness, metalness, SSR and lit weight.
@@ -54,7 +54,7 @@ struct MaterialDef {
   uint32_t picture = kNoTexture;  // the texture source's answer for `texture`: the picture (an index in its table); kNoTexture: none, or not found
   uint64_t texture_key = 0;       // ... and the guest key of the dictionary entry (HitMaterial::key)
   bool flat_colour = false;  // no texture and the tint is the colour of the surface
-  bool grey_in_red = false;  // the diffuse texture is packed (grey, specular mask): the road shaders (GroupGreyInRed); its albedo is the red channel as a grey (RT-GREEN-BAND)
+  bool grey_in_red = false;  // the diffuse texture is packed (grey, specular mask): the road shaders (GroupGreyInRed); its albedo is the red channel as a grey
   uint32_t shader_hash = 0;  // rage hash of "<group>/<preset>" (the pack's runs carry the same number)
 
   // The canonical text of every field above: two defs are one material when their keys are equal.

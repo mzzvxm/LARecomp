@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (CITY-RT package R4; ssr_rt.h, ssr_rt_rules.h, hlsl/ssr_rt_common.hlsli), pass 2: the candidates' rays into the city.
+// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (ssr_rt.h, ssr_rt_rules.h, hlsl/ssr_rt_common.hlsli), pass 2: the candidates' rays into the city.
 //
 // One thread per pixel the select pass listed. For its pixel it
 //   1. sets the receiver up exactly as the trace did (hlsl/ssr_trace_ps.hlsl: the Hi-Z's depth, the block's own pixel for the class, the smoothness and the normal, the GGX alpha),

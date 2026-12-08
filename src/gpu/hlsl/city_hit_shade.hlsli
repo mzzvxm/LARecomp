@@ -429,7 +429,7 @@ float CityHitTextureLevel(float footprint, float density, uint width, uint heigh
 }
 
 // A texel as the material's albedo reads it: the colour, or for a road's packed diffuse (greyInRed: (grey, specular mask, nothing)) its red channel as a grey. Read as a colour that texture is green
-// or orange (RT-GREEN-BAND). city_hit_shade_rules.h TexelAlbedo is the twin.
+// or orange. city_hit_shade_rules.h TexelAlbedo is the twin.
 float3 CityHitTexelAlbedo(CityHitMaterial m, float3 texel)
 {
     return m.greyInRed ? float3(texel.x, texel.x, texel.x) : texel;

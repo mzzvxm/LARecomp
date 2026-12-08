@@ -1047,7 +1047,7 @@ void CheckRetail(const fs::path& folder, const std::string& helper, const fs::pa
   for (const auto& [why, n] : by_reason) std::printf("  left out: %3d  %s\n", n, why.c_str());
   std::printf("  %d texts are the game's with lines added; %d composed with the headlight; %d normals cross-checked with the other anchors\n", identical, composed, cross_checked);
   {
-    std::printf("  RT3 class of the edited shaders (the table of GB-F1 by name; %d with no class):", unclassed);
+    std::printf("  RT3 class of the edited shaders (the classes by shader name; %d with no class):", unclassed);
     for (const auto& [cls, n] : by_class) std::printf(" %d:%d", cls, n);
     std::printf("\n");
   }

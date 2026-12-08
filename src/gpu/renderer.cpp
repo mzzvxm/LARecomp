@@ -354,7 +354,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     car_refl_.SetCarRtRefl(&car_rt_refl_);
     // And the ray traced occlusion and sun term around the car (ao.h, car_rt_ao.h): the occlusion's own pass, with the same structures.
     ao_.InitializeCarRt(&car_rt_, &car_frame_);
-    // === CITY-RT BLOCK (city_rt_scene.h, city_rt_shadow.h): the city's geometry (the city pack the launcher builds, in the shader pack folder's `city` folder) as ray tracing
+    // === CITY RAY TRACING (city_rt_scene.h, city_rt_shadow.h): the city's geometry (the city pack the launcher builds, in the shader pack folder's `city` folder) as ray tracing
     // structures that join the car scene's top level, and the sun's shadows traced against them, read by the contact march. Both make nothing until the setting asks (mcla_gpu_rt_shadows;
     // auto is the High class), and nothing at all without ray queries.
     {
@@ -374,7 +374,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
       rt_scene_.Initialize(&car_rt_, &city_rt_, &city_hit_);
       ao_.InitializeRtAo(car_rt_, &city_rt_, rt_scene_);
       car_rt_refl_.SetSceneService(&rt_scene_);  // Requests scene geometry, hit data and textures for city reflections on car paint (city_refl.h).
-      // CITY-RT FRAME (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car, in t10 and t11 of the car scene's set (the scene's builder tells it the view and
+      // Ray tracing world frame (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car, in t10 and t11 of the car scene's set (the scene's builder tells it the view and
       // binds the buffers; the scene writes them at the trigger). The AO's draw hook gives it the light, the car frame the sky and the environment map, the shared products the exposure, the pack the lamps.
       {
         RtWorldFrame::Sources world_sources;
@@ -579,7 +579,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     gi_pixel_.Shutdown();  // Shut down the detail pass before its probe field, scenes, world frame and lights.
     rr_guides_.Shutdown();  // it holds a pointer to the G-buffer: before it
     ssr_.Shutdown();  // it holds pointers to the AO, the shared products and the G-buffer: before them
-    rt_world_.Shutdown();  // it holds pointers to the AO, the car frame, the shared products and the city scene (and asked the AO's draw hook for the light): before them (CITY-RT FRAME)
+    rt_world_.Shutdown();  // it holds pointers to the AO, the car frame, the shared products and the city scene (and asked the AO's draw hook for the light): before them
     gi_integration_.Shutdown();  // it holds pointers to the field, the apply, the AO and the city scene: first
     gi_update_.Shutdown();  // it holds pointers to the field, the car scene, the city scene, the scene service and the world frame: before the field (and before HostPasses)
     vpl_.Shutdown();
@@ -872,7 +872,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   gi_pixel_.Shutdown();  // The detail pass consumes the same frame data (gi_pixel.h).
   rr_guides_.Shutdown();  // it holds a pointer to the G-buffer: before it
   ssr_.Shutdown();  // it holds pointers to the AO, the shared products and the G-buffer: before them
-  rt_world_.Shutdown();  // the same, CITY-RT FRAME (rt_world_frame.h)
+  rt_world_.Shutdown();  // stop the world frame before its dependencies (rt_world_frame.h)
   gi_integration_.Shutdown();  // it holds pointers to the field, the apply, the AO and the city scene: first
   gi_update_.Shutdown();  // it holds pointers to the field, the car scene, the city scene, the scene service and the world frame: before the field (and before HostPasses)
   vpl_.Shutdown();
@@ -1310,7 +1310,7 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
         // same side channel (top byte 0x7F), so they are told first.
         plume::RenderCommandList* list = OpenFrameList();
         PerfScope label(markers_, list, mirror_view::IsBeginMarker(bucket) ? "MirrorViewBegin" : "MirrorViewEnd", PerfMarkers::kEvent);
-        scene_.OnMirrorMarker(bucket, reinterpret_cast<const CompositeRecord*>(payload)->tag, list);  // the begin's tag: the field this phase's camera was built with (MV-J2)
+        scene_.OnMirrorMarker(bucket, reinterpret_cast<const CompositeRecord*>(payload)->tag, list);  // the begin's tag: the field this phase's camera was built with
         return;
       }
       if (mc::ultrawide::IsUiMessage(bucket)) {

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- RtDenoise (CITY-RT package R6; hlsl/rt_denoise_common.hlsli has the design) for the screen-space reflections' ray traced fallback: the consumer's hooks (hlsl/rt_denoise_engine.hlsli lists them).
+// MCLA GPU renderer -- RtDenoise (hlsl/rt_denoise_common.hlsli has the design) for the screen-space reflections' ray traced fallback: the consumer's hooks (hlsl/rt_denoise_engine.hlsli lists them).
 //
 // The signal is the reflections' ACCUMULATED image (ssr_temporal_ps.hlsl: rgb the reflection averaged over frames, alpha the receiver's depth, 0 where nothing was traced), at the SSR size. The guides come
 // from what the effect already has: the accumulated image's alpha is the pixel's depth (so no depth image is read), RT1's world normal and RT3's smoothness at the pixel's 2 x 2 block (the block's first

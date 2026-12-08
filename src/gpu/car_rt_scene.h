@@ -268,7 +268,7 @@ class CarRtScene final : public car_frame::Listener {
     service_ = service;
     hit_ = hit;
   }
-  // CITY-RT FRAME (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car: descriptors t10 and t11 of the set. OnResolve tells it the view space the
+  // Ray tracing world frame (rt_world_frame.h): the world's rows and the lamps of every frame that has a top level, car or no car: descriptors t10 and t11 of the set. OnResolve tells it the view space the
   // top level was built in (NoteView) and writes the two buffers into the slot's set (Bind), both paths. Null: none of it.
   void SetWorldFrame(RtWorldFrame* world) { world_ = world; }
 
@@ -398,7 +398,7 @@ class CarRtScene final : public car_frame::Listener {
   void AdoptCameraStaging();
   // The walked cars of the frame: the walker's Resolve, the choice of the cars to place, their instances (appended to the remembered cars' lists), the paint.
   void PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, const car_model_walk::ProofReport& proof);
-  // RT-MODEL-PARTS: the kinds of what the walked cars have in the top level (body, wheels, a traffic car's model; the driver is skinned and left out), counted per frame, logged per
+  // the kinds of what the walked cars have in the top level (body, wheels, a traffic car's model; the driver is skinned and left out), counted per frame, logged per
   // car when its composition has been stable for a while, and as a window line.
   void NotePartsKinds(car_model_walk::Walker& walker, const std::vector<car_model_walk::WalkedCar>& walked,
                       const std::unordered_map<uint32_t, car_model_parts::Composition>& resident_by_car, const std::unordered_set<uint32_t>& present, uint32_t traffic_placed,
@@ -545,7 +545,7 @@ class CarRtScene final : public car_frame::Listener {
   std::unordered_set<uint32_t> walked_present_;   // the vehicles placed in the last frame (the log says when one comes and goes)
   uint64_t walked_log_frame_ = 0;
   uint64_t walked_build_triangles_frame_ = 0;       // built in the frame being recorded
-  // RT-MODEL-PARTS: what the walked cars bring by kind (body, wheels, a traffic car's model; never a driver: skinned), how many traffic cars are placed, and what the log says.
+  // what the walked cars bring by kind (body, wheels, a traffic car's model; never a driver: skinned), how many traffic cars are placed, and what the log says.
   struct PartsStats {
     uint64_t frames = 0;                            // frames with a walked car placed
     uint64_t body_sum = 0, wheels_sum = 0, model_sum = 0, tyres_sum = 0, rims_sum = 0;  // instances of the placed cars, summed over the frames
@@ -569,7 +569,7 @@ class CarRtScene final : public car_frame::Listener {
     uint32_t shown_max = 0, unclaimed_max = 0;
     uint64_t placed_frames = 0, placed_sum = 0, instances_sum = 0;
     uint32_t placed_max = 0;
-    uint64_t paint_cars_sum = 0;                    // RT-PARKED-PAINT
+    uint64_t paint_cars_sum = 0;                    // Counts parked cars with the paint flag.
     uint32_t paint_cars_max = 0;
   } parked_stats_;
   uint64_t parked_log_frame_ = 0;

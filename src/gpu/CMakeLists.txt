@@ -436,7 +436,7 @@ add_executable(larecomp_car_rt_opp_refl_rules_test EXCLUDE_FROM_ALL car_rt_opp_r
 # traffic's share of the budget against the opponents' own plan on random scenes, the cost estimate; and that the variant, the host and the settings hold the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_traffic_rules_test, then run src/gpu/larecomp_car_rt_traffic_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_traffic_rules_test EXCLUDE_FROM_ALL car_rt_traffic_rules_test.cpp)
-# The parked cars' own ray traced paint (car_rt_parked_paint_rules.h, RT-PARKED-PAINT: the history's negated distance, the rule that marks a texel, the box's depth range, the marks' plan over the
+# The parked cars' own ray traced paint (car_rt_parked_paint_rules.h: the history's negated distance, the rule that marks a texel, the box's depth range, the marks' plan over the
 # traffic plan's admission, the still-car constants and their flag, the paint bit and the record radius of a parked car in the list; and that the history pass, the ray traced passes, the host, the variant
 # and the settings hold the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_parked_paint_rules_test, then run src/gpu/larecomp_car_rt_parked_paint_rules_test [<src dir>] (exit 0 = passed).
@@ -810,7 +810,7 @@ target_compile_features(larecomp_car_glass_rules_test PRIVATE cxx_std_23)
 add_executable(larecomp_city_refl_setting_test EXCLUDE_FROM_ALL city_refl_setting_test.cpp city_refl_setting.cpp)
 target_include_directories(larecomp_city_refl_setting_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_refl_setting_test PRIVATE cxx_std_23)
-# The ray tracing world frame (CITY-RT package FRAME: rt_world_frame_rules.h, hlsl/rt_world_frame.hlsli compiled as C++ through hlsl_cpp_shim.h and checked against it: the two buffers' layout and
+# The ray tracing world frame (rt_world_frame_rules.h, hlsl/rt_world_frame.hlsli compiled as C++ through hlsl_cpp_shim.h and checked against it: the two buffers' layout and
 # packing, the lamp schedule (the on hours and the night curve), the merge of the static lamp table with the game's live list, the budget, the 64 m grid, the lookup against brute force, the
 # lamp light through the grid against the library's twin; given the src folder it also reads the shader files' text, the descriptor counts of the car scene's set and the wiring):
 #   cmake --build <dir> --target larecomp_rt_world_frame_test, then run src/gpu/larecomp_rt_world_frame_test <src dir> (exit 0 = passed).
@@ -852,17 +852,17 @@ add_executable(larecomp_car_rt_memory_rules_test EXCLUDE_FROM_ALL car_rt_memory_
 # with a frame's draws) likewise:
 #   cmake --build <dir> --target larecomp_car_model_walk_rules_test, then run src/gpu/larecomp_car_model_walk_rules_test (exit 0 = passed).
 add_executable(larecomp_car_model_walk_rules_test EXCLUDE_FROM_ALL car_model_walk_rules_test.cpp)
-# The ray traced scene's cars built from the cars' own model data (car_model_rt_rules.h, RT-MODEL-CARS phase 2: the game's lod rule against the first check run's
+# The ray traced scene's cars built from the cars' own model data (car_model_rt_rules.h: the game's lod rule against the first check run's
 # samples, the draw loop's part rules, the five placement hypotheses and the calibration against the draws, the view-space conversion and the error of a walked
 # instance against a draw's, the mesh read from the car's buffers and its key, the paint, which cars are staged and placed, the budgets and the cleanup) likewise:
 #   cmake --build <dir> --target larecomp_car_model_rt_rules_test, then run src/gpu/larecomp_car_model_rt_rules_test (exit 0 = passed).
 add_executable(larecomp_car_model_rt_rules_test EXCLUDE_FROM_ALL car_model_rt_rules_test.cpp)
-# The wheels of a walked car (car_model_wheel_rules.h, car_model_parts_rt_rules.h, RT-MODEL-PARTS: the wheel manager's tyre and rim by the game's accessors, the wheel draw's flags,
+# The wheels of a walked car (car_model_wheel_rules.h, car_model_parts_rt_rules.h: the wheel manager's tyre and rim by the game's accessors, the wheel draw's flags,
 # the geometries added to a vehicle's walk, the four hypotheses for where a wheel stands and the calibration against the draws, one placement per wheel, the kinds of what a car
 # brings) likewise:
 #   cmake --build <dir> --target larecomp_car_model_wheel_rules_test, then run src/gpu/larecomp_car_model_wheel_rules_test (exit 0 = passed).
 add_executable(larecomp_car_model_wheel_rules_test EXCLUDE_FROM_ALL car_model_wheel_rules_test.cpp)
-# The traffic and parked cars as walk sources (car_model_traffic_rules.h, car_model_parts_rt_rules.h, RT-MODEL-PARTS: the renderer's ambient client's items, an item's car and model,
+# The traffic and parked cars as walk sources (car_model_traffic_rules.h, car_model_parts_rt_rules.h: the renderer's ambient client's items, an item's car and model,
 # the walk of the model's drawable, the pose block's root and bones, the hypotheses for a bone's placement and the calibration, the traffic's own count and the racers' and the
 # traffic's cars chosen apart) likewise:
 #   cmake --build <dir> --target larecomp_car_model_traffic_rules_test, then run src/gpu/larecomp_car_model_traffic_rules_test (exit 0 = passed).
