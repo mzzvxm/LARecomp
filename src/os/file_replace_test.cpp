@@ -756,6 +756,29 @@ void TestInstallerUsesMarkerWriter() {
         std::string::npos);
 }
 
+void TestRememberedInstallReadErrors(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto folder = dir / "marker-read-errors";
+  const auto marker = folder / kInstallPathFile;
+  std::string why = "old error";
+  CHECK(ReadRememberedInstallPath(folder, &why).empty());
+  CHECK(why.empty());
+  fs::create_directories(marker);
+  CHECK(ReadRememberedInstallPath(folder, &why).empty());
+  CHECK(why == "could not read the remembered install marker");
+  CHECK(fs::remove(marker));
+  Write(marker, {});
+  CHECK(ReadRememberedInstallPath(folder, &why).empty());
+  CHECK(why == "the remembered install marker has no usable path");
+  Write(marker, std::string("before\0after", 12));
+  CHECK(ReadRememberedInstallPath(folder, &why).empty());
+  CHECK(why == "the remembered install marker has no usable path");
+  const auto game = dir / "Recovered Game";
+  CHECK(WriteRememberedInstallPath(folder, game, why));
+  CHECK(ReadRememberedInstallPath(folder, &why) == game);
+  CHECK(why.empty());
+}
+
 // Six writers with different whole files (two games with different pipeline records, say) replace one target: whoever is last wins, and the file is whole.
 void TestRaceDifferentFiles(const fs::path& dir) {
   const fs::path folder = dir / "race_different";
@@ -970,6 +993,7 @@ int main(int argc, char** argv) {
   TestMarkerWriteFailures(dir);
   TestRememberedInstallPath(dir);
   TestInstallerUsesMarkerWriter();
+  TestRememberedInstallReadErrors(dir);
   TestRaceDifferentFiles(dir);
   TestReplaceReader(dir);
   TestReaderDuringReplace(dir);
