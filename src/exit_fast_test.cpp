@@ -355,16 +355,29 @@ void CheckDeviceTeardown() {
 
   using mcla::gpu::PlanRetainedWindowTeardown;
   const auto healthy_retained = PlanRetainedWindowTeardown(false, true, true, false);
-  CHECK(!healthy_retained.detach_latency && !healthy_retained.CanReleaseSwapChain(true));
+  CHECK(healthy_retained.detach_latency && healthy_retained.drain_queues);
+  CHECK(healthy_retained.CanReleaseSwapChain(true, true));
+  CHECK(!healthy_retained.CanReleaseSwapChain(true, false));  // GPU still owns presents
+  CHECK(!healthy_retained.CanReleaseSwapChain(false, true));  // latency still owns the chain
+  const auto healthy_dxgi = PlanRetainedWindowTeardown(false, true, false, false);
+  CHECK(!healthy_dxgi.detach_latency && !healthy_dxgi.drain_queues);
+  CHECK(!healthy_dxgi.CanReleaseSwapChain(true, true));
+  const auto stalled = PlanRetainedWindowTeardown(false, false, true, false);
+  CHECK(!stalled.detach_latency && !stalled.drain_queues);
+  CHECK(!stalled.CanReleaseSwapChain(true, true));
   const auto presenting = PlanRetainedWindowTeardown(true, false, true, false);
-  CHECK(!presenting.detach_latency && !presenting.CanReleaseSwapChain(true));
+  CHECK(!presenting.detach_latency && !presenting.CanReleaseSwapChain(true, false));
   const auto dxgi = PlanRetainedWindowTeardown(true, true, false, false);
-  CHECK(dxgi.detach_latency && !dxgi.CanReleaseSwapChain(true));
+  CHECK(dxgi.detach_latency && !dxgi.CanReleaseSwapChain(true, false));
   const auto native_vulkan = PlanRetainedWindowTeardown(true, true, true, false);
-  CHECK(native_vulkan.detach_latency && native_vulkan.CanReleaseSwapChain(true));
-  CHECK(!native_vulkan.CanReleaseSwapChain(false));  // a latency call can still own the chain
+  CHECK(native_vulkan.detach_latency && !native_vulkan.drain_queues);
+  CHECK(native_vulkan.CanReleaseSwapChain(true, false));
+  CHECK(!native_vulkan.CanReleaseSwapChain(false, true));
   const auto streamline = PlanRetainedWindowTeardown(true, true, true, true);
-  CHECK(streamline.detach_latency && !streamline.CanReleaseSwapChain(true));
+  CHECK(streamline.detach_latency && !streamline.CanReleaseSwapChain(true, false));
+  const auto healthy_streamline = PlanRetainedWindowTeardown(false, true, true, true);
+  CHECK(healthy_streamline.detach_latency && !healthy_streamline.drain_queues);
+  CHECK(!healthy_streamline.CanReleaseSwapChain(true, true));
 }
 
 void CheckPipelineBuildGate() {
