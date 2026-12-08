@@ -62,7 +62,7 @@
 namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_env_map_version).
-inline constexpr uint32_t kEnvMapVariantVersion = 1;
+inline constexpr uint32_t kEnvMapVariantVersion = 2;
 
 // Identities on the retail game (the runtime's own: FNV-1a 64 of the microcode; the "hash" column of the
 // shader report is another number). Names as the translator makes them: group and entry point.

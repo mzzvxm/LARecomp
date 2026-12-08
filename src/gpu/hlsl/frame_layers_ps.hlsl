@@ -51,7 +51,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 at = int2(position.xy);
   float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
   for (uint i = 0u; i < g_push.samples; ++i) {
-    sum += g_textures_ms[g_push.source].Load(at, i);
+    sum += g_textures_ms[BindlessTextureMSIndex(g_push.source)].Load(at, i);
   }
   return sum / float(max(g_push.samples, 1u));
 }
@@ -81,9 +81,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
 #else
   const int3 at = int3(int2(position.xy), 0);
 #endif
-  const float4 underlay = g_textures[g_push.underlay].Load(at);
+  const float4 underlay = g_textures[BindlessTexture2DIndex(g_push.underlay)].Load(at);
 #if LAYERS_COMPOSE
-  const float4 ui = g_textures[g_push.ui].Load(at);
+  const float4 ui = g_textures[BindlessTexture2DIndex(g_push.ui)].Load(at);
   if (g_push.view == 1u) {
     return float4(ui.rgb, 1.0f);
   }
@@ -94,7 +94,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     return float4(ui.a, ui.a, ui.a, 1.0f);
   }
   if (g_push.view >= 4u) {
-    const float3 reference = g_textures[g_push.reference].Load(at).rgb;
+    const float3 reference = g_textures[BindlessTexture2DIndex(g_push.reference)].Load(at).rgb;
     if (g_push.view == 4u) {
       // The scene's light above the game's white (code values past the 8-bit 1) in magenta, over
       // the 8-bit scene dimmed.

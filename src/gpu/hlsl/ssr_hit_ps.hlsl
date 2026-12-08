@@ -16,6 +16,8 @@
 //
 // Push block: the trace in the low half of SSR_W_SRC; the planes, the Hi-Z, the lens, the camera and the smoothness numbers as the apply's.
 
+#include "bindless_slots.hlsli"
+
 #include "ssr_pass.hlsli"
 
 float4 main(float4 position : SV_Position) : SV_Target {
@@ -54,7 +56,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float best_hit = 0.0f;
   [unroll] for (int k = 0; k < 4; ++k) {
     const int2 q = clamp(b0 + int2(k & 1, k >> 1), int2(0, 0), ssr - 1);
-    const float4 t = g_textures[trace_slot].Load(int3(q, 0));
+    const float4 t = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0));
     const float wx = (k & 1) != 0 ? f.x : 1.0f - f.x;
     const float wy = (k >> 1) != 0 ? f.y : 1.0f - f.y;
     if (t.w != 0.0f) {

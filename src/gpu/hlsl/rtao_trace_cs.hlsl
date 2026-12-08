@@ -1,7 +1,7 @@
 // Half-render-size world AO, inside the AO umbrella after the car/city sun pass.
 #define CAR_RT_SPACE 5
 #define CITY_HIT_SPACE 5
-#define CITY_HIT_ALPHA_TEXEL(slot, texel, level) g_textures[NonUniformResourceIndex((slot) & 0x7FFFFFFFu)].Load(int3(texel, int(level))).w
+#define CITY_HIT_ALPHA_TEXEL(slot, texel, level) g_textures[NonUniformResourceIndex(BindlessTexture2DIndex((slot) & 0x7FFFFFFFu))].Load(int3(texel, int(level))).w
 #include "host_pass_common.hlsli"
 #include "car_rt_common.hlsli"
 #include "car_rt_refl_common.hlsli"
@@ -153,23 +153,23 @@ uint VehicleId(int2 p, uint packed, uint raw) {
     uint w, h;
 #if RTAO_MS
     uint samples;
-    g_utextures_ms[slot].GetDimensions(w, h, samples);
+    g_utextures_ms[BindlessUintTextureMSIndex(slot)].GetDimensions(w, h, samples);
 #else
-    g_utextures[slot].GetDimensions(w, h);
+    g_utextures[BindlessUintTexture2DIndex(slot)].GetDimensions(w, h);
 #endif
     p = min(p * 2 + int2(source & 1u, source >> 1u), int2(w, h) - 1);
   }
 #if RTAO_MS
-  const uint id = StencilOf(g_utextures_ms[slot].Load(p, packed >> 24u)) >> 2u;
+  const uint id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, packed >> 24u)) >> 2u;
 #else
-  const uint id = StencilOf(g_utextures[slot].Load(int3(p, 0))) >> 2u;
+  const uint id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))) >> 2u;
 #endif
   return id <= 23u ? id : 0u;
 }
 
 float3 SurfaceNormal(int2 pixel, float depth, float3 p) {
   if (g_push.slots.y != 0xFFFFFFFFu)
-    return GbOctDecode(g_textures[g_push.slots.y].Load(int3(pixel, 0)).xy);
+    return GbOctDecode(g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(pixel, 0)).xy);
   const float3 n = NormalFromDepth(pixel, int2(g_push.sizes.zw), depth, p);
   return dot(n, p) > 0.0 ? -n : n;
 }
@@ -179,11 +179,11 @@ bool SkipMatureRay(uint2 pixel, uint id, float3 position) {
     return false;
   const uint motion = g_push.rate.y;
   const float4 p = float4(position, 1.0f);
-  if (g_textures[motion].Load(int3(3, id, 0)).x < 0.5f)
+  if (g_textures[BindlessTexture2DIndex(motion)].Load(int3(3, id, 0)).x < 0.5f)
     return false;
-  const float3 previous = float3(dot(g_textures[motion].Load(int3(0, id, 0)), p),
-                                 dot(g_textures[motion].Load(int3(1, id, 0)), p),
-                                 dot(g_textures[motion].Load(int3(2, id, 0)), p));
+  const float3 previous = float3(dot(g_textures[BindlessTexture2DIndex(motion)].Load(int3(0, id, 0)), p),
+                                 dot(g_textures[BindlessTexture2DIndex(motion)].Load(int3(1, id, 0)), p),
+                                 dot(g_textures[BindlessTexture2DIndex(motion)].Load(int3(2, id, 0)), p));
   if (previous.z <= 0.05f)
     return false;
   const float2 uv = 0.5f + float2(previous.x, -previous.y) / (2.0f * previous.z * asfloat(g_push.rate.zw));
@@ -195,7 +195,7 @@ bool SkipMatureRay(uint2 pixel, uint id, float3 position) {
   if (nearest_weight.x * nearest_weight.y < 0.75f)
     return false;
   const int2 q = int2(texel);
-  const float4 history = g_textures[g_push.rate.x].Load(int3(q, 0));
+  const float4 history = g_textures[BindlessTexture2DIndex(g_push.rate.x)].Load(int3(q, 0));
   if (AoHistoryId(history.z) != id || !AoRateSurface(previous.z, history.y))
     return false;
   const float probability = AoRayProbability(AoHistoryAge(history.z), history.w);
@@ -213,7 +213,7 @@ void TracePixel(uint2 pixel) {
   int2 coords[4];
   float4 depths;
   if (all(span == 0u)) {
-    const uint raw = asuint(g_textures[g_push.slots.x].Load(int3(first, 0)).x);
+    const uint raw = asuint(g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(first, 0)).x);
     [unroll]
     for (uint i = 0u; i < 4u; ++i) {
       coords[i] = int2(first);
@@ -224,7 +224,7 @@ void TracePixel(uint2 pixel) {
     [unroll]
     for (uint k = 0u; k < 4u; ++k) {
       coords[k] = int2(min(first + uint2(k & 1u, k >> 1u) * span, size - 1u));
-      bits[k] = asuint(g_textures[g_push.slots.x].Load(int3(coords[k], 0)).x);
+      bits[k] = asuint(g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(coords[k], 0)).x);
       depths[k] = asfloat(bits[k] & ~7u);
     }
   }

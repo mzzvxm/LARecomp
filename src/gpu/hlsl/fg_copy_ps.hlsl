@@ -19,5 +19,5 @@ ConstantBuffer<CopyPush> g_push : register(b0, space4);
 #endif
 
 float4 main(float4 position : SV_Position) : SV_Target {
-  return g_textures[g_push.source].Load(int3(int2(position.xy), 0));
+  return g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(int2(position.xy), 0));
 }

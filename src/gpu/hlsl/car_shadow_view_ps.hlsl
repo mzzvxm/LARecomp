@@ -28,7 +28,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   }
   const float map_edge = float(g_push.slots.y);
   const int2 texel = min(int2(local / edge * map_edge), int2(g_push.slots.y - 1u, g_push.slots.y - 1u));
-  const float stored = g_textures[g_push.slots.x].Load(int3(texel, 0)).x;
+  const float stored = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(texel, 0)).x;
   if (stored >= 1.0f) {
     return float4(0.02f, 0.03f, 0.10f, 1.0f);
   }

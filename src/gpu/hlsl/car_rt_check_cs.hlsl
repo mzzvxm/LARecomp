@@ -36,6 +36,8 @@
 // image by its slot), set 1 this pass's own (u0 the picture, u1 the counters, space1), set 2 the car RT set (hlsl/car_rt_common.hlsli,
 // CAR_RT_SPACE 2), the push range at (b0, space3; a Vulkan push constant block). Compiled at Shader Model 6.5 (DXIL), and to SPIR-V 1.5 for Vulkan 1.2 (VK_KHR_ray_query).
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
 
@@ -156,7 +158,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   const bool inside = id.x < size.x && id.y < size.y;
   float depth = 0.0f;
   if (inside) {
-    depth = gLinearDepth[g_push.slots.x].Load(int3(id.xy, 0)).x;
+    depth = gLinearDepth[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(id.xy, 0)).x;
   }
   const bool vehicle_pixel = inside && (asuint(depth) & 1u) != 0u;
   const float t_image = asfloat(asuint(depth) & ~1u);

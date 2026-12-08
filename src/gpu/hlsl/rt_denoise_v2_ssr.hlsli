@@ -1,3 +1,5 @@
+#include "bindless_slots.hlsli"
+
 #include "ssr_pass.hlsli"
 #include "rt_denoise_common.hlsli"
 
@@ -9,7 +11,7 @@ uint Dn2W(uint i) { return SsrW(i); }
 int2 RtDnSize() { return SsrSize(); }
 float2 Dn2Lens() { return float2(SsrF(SSR_W_TAN_X), SsrF(SSR_W_TAN_Y)); }
 float2 Dn2PreviousLens() { return float2(SsrF(SSR_W_PREV_TAN_X), SsrF(SSR_W_PREV_TAN_Y)); }
-float4 RtDnSignal(int2 p) { return g_textures[SsrLo(SsrW(SSR_W_SRC))].Load(int3(p, 0)); }
+float4 RtDnSignal(int2 p) { return g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_SRC)))].Load(int3(p, 0)); }
 
 #include "rt_denoise_v2_motion.hlsli"
 
@@ -22,7 +24,7 @@ RtDnPixel RtDnLoad(int2 p) {
   const int2 size = RtDnSize();
   const int2 texel = min(p * 2, SsrRender() - 1);
   const SsrSurface surface = SsrSurfaceAt(texel, false);
-  const float2 confidence = g_textures[SsrLo(SsrW(SSR_W_COL01))].Load(int3(p, 0)).xy;
+  const float2 confidence = g_textures[BindlessTexture2DIndex(SsrLo(SsrW(SSR_W_COL01)))].Load(int3(p, 0)).xy;
   c.ok = true;
   c.z = z;
   c.pos = Dn2Position(float2(p), z, lens);
@@ -63,10 +65,10 @@ float2 Dn2ReflectionPixel(Dn2Motion receiver, RtDnPixel c, uint surface, float h
   if (id != 0u) {
     const uint table = SsrHi(SsrW(SSR_W_COL01));
     reliability = kSsrVehicleNoRowWeight;
-    if (id <= 23u && SsrHasSlot(table) && g_textures[table].Load(int3(3, id, 0)).x > 0.5f) {
-      const float4 v0 = g_textures[table].Load(int3(0, id, 0));
-      const float4 v1 = g_textures[table].Load(int3(1, id, 0));
-      const float4 v2 = g_textures[table].Load(int3(2, id, 0));
+    if (id <= 23u && SsrHasSlot(table) && g_textures[BindlessTexture2DIndex(table)].Load(int3(3, id, 0)).x > 0.5f) {
+      const float4 v0 = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, id, 0));
+      const float4 v1 = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, id, 0));
+      const float4 v2 = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, id, 0));
       const SsrPrevious reflected = SsrVehicleImage(receiver.x, receiver.y, receiver.z, v0, v1, v2, c.pos, c.n, hit, lens.x, lens.y);
       if (!reflected.ok) return float2(-2.0f, -2.0f);
       image = float2(reflected.u, reflected.v) * float2(RtDnSize()) - 0.5f;
