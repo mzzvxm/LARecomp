@@ -1,4 +1,4 @@
-// Check of the NaN guard (hlsl/nan_guard.hlsli) and of the places that use it (CITY-RT review, NAN-CLEANUP). A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every
+// Check of the NaN guard (hlsl/nan_guard.hlsli) and of the places that use it. A program of its own: it needs no renderer, no game files and no GPU, and exits 0 when every
 // check holds.
 //
 //   build: cmake --build <dir> --target larecomp_nan_guard_test (src/gpu/CMakeLists.txt), or by hand

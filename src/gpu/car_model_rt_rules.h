@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the ray traced scene's cars built from the cars' own model data: the rules that need no renderer (RT-MODEL-CARS phase 2)
+// MCLA GPU renderer -- the ray traced scene's cars built from the cars' own model data: the rules that need no renderer
 // ===========================================================================
 // PHASE 1 (car_model_walk_rules.h, car_model_walk.h) reads every car's model data from guest memory: the part table, each part's drawable, its geometries and
 // their vertex and index buffers, the bones, the paint, and proved on the first check run that what it reads is what the game draws (97 to 100 percent of the
@@ -34,7 +34,7 @@
 //            the two numbers are estimates, see the comment at kPaintGamma; the second check's rows reached the reflection 16 times too dark for want of the exponent bias);
 //   CHECK 3  the draw loop's per-part tests (PartDrawn: asm only) and the meaning of the two bytes that cut it to 44 parts (the walk logs them: `flags=`, `loop=`);
 //   CHECK 4  that a draw's primitive is a list or a strip by the geometry's counts (the loader's draw-mode number 3 is a list; strips are read by counts alone);
-//   RT-MODEL-PARTS (car_model_wheel_rules.h, car_model_traffic_rules.h, car_model_parts_rt_rules.h): the wheels (the manager's tyre and rim, the vehicle's wheel matrices), the traffic
+//   Additional walk sources (car_model_wheel_rules.h, car_model_traffic_rules.h, car_model_parts_rt_rules.h): the wheels (the manager's tyre and rim, the vehicle's wheel matrices), the traffic
 //            and parked cars (the renderer's ambient client's items) as walk sources; NOT done: the driver (skinned), a glass / chrome flag per part (every walked part is an opaque
 //            body of the others' mask).
 // ===========================================================================
@@ -743,7 +743,7 @@ struct CarInfo {
   bool drawn = false;            // some draw of the frame is one of its geometries
   bool visible = false;          // the game's own flag (+116): the main view shows it
   bool unclaimed = false;        // parked-car ray tracing: shown by the main view, and no draw of the frame is its (a parked car writes no vehicle stencil ID): the walk treats it as hidden
-  bool traffic = false;          // a traffic or parked car (car_model_traffic_rules.h), not a racer's vehicle (RT-MODEL-PARTS)
+  bool traffic = false;          // a traffic or parked car (car_model_traffic_rules.h), not a racer's vehicle
   double position[3] = {};
   double distance = 0.0;         // metres from the player's vehicle
   PaintColour paint;
@@ -1114,7 +1114,7 @@ struct WalkSignature {
   uint64_t variants = 0;       // a hash of the part variants
   uint32_t flags = 0;          // the draw flags as bits
   int32_t min_lod = -1;        // the lod floor the walk was made with
-  uint64_t wheels = 0;         // a hash of the wheel resources' ids and the wheel draw's flags (RT-MODEL-PARTS); for a traffic car, its car type
+  uint64_t wheels = 0;         // a hash of the wheel resources' ids and the wheel draw's flags; for a traffic car, its car type
   uint64_t walked_frame = 0;
   bool operator==(const WalkSignature& o) const {
     return model_set == o.model_set && body_lod == o.body_lod && part_lod == o.part_lod && variants == o.variants && flags == o.flags && min_lod == o.min_lod && wheels == o.wheels;
