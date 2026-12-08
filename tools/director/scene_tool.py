@@ -1316,7 +1316,7 @@ def parse_cmd_line(text):
 
 # ------------------------------------------------------------------------------------------------------------------------------- starting a game
 def add_game_args(p, *, work_dir=False, wait=False):
-    p.add_argument("--attach", metavar="FILE_OR_DIR", help="a director.json file or its directory")
+    p.add_argument("--attach", metavar="FILE_OR_DIR", help="a Director connection file or a directory containing director.json")
     p.add_argument("--game-dir", help="also look here for director.json")
     if work_dir:
         p.add_argument("--work-dir", help="local staging folder (default: director-work beside director.json)")
@@ -1337,7 +1337,7 @@ def nonempty_path(value):
     return Path(value)
 
 
-def wait_info(proc, info_path, timeout):
+def wait_info(proc, info_path, timeout, *, previous_token):
     deadline = time.monotonic() + timeout
     while True:
         rc = proc.poll()
@@ -1348,9 +1348,14 @@ def wait_info(proc, info_path, timeout):
         except ToolError:
             pass
         else:
-            if info.get("pid") == proc.pid:
+            # The OS can reuse a PID, but each Director start generates a new token.
+            if info.get("pid") == proc.pid and info["token"] != previous_token:
                 ch = open_channel(info)
+                hello = ch.hello
                 ch.close()
+                hello_pid = hello.get("pid") if isinstance(hello, dict) else None
+                if type(hello_pid) is not int or hello_pid != proc.pid:
+                    raise ToolError("no_game", f"{info_path}: Director hello PID does not match the launched game (PID {proc.pid})")
                 return info
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -1363,6 +1368,10 @@ def cmd_launch(a):
     if not exe.is_file():
         raise ToolError("not_found", f"game executable not found: {exe}")
     info_path = exe.parent / "director.json"
+    if a.info_file is not None:
+        info_path = a.info_file.expanduser().resolve()
+        if info_path.is_dir():
+            raise ToolError("bad_args", f"--info-file: expected a file path: {info_path}")
     try:
         existing = read_director_info(info_path)
     except ToolError:
@@ -1394,7 +1403,7 @@ def cmd_launch(a):
                                 stdout=output, stderr=subprocess.STDOUT,
                                 start_new_session=(os.name != "nt"))
     try:
-        info = wait_info(proc, info_path, a.timeout_s)
+        info = wait_info(proc, info_path, a.timeout_s, previous_token=existing["token"] if existing else None)
     except (ToolError, OSError, KeyboardInterrupt) as ex:
         if proc.poll() is None:
             proc.terminate()
@@ -2447,6 +2456,7 @@ def build_parser():
 
     p = mk("launch", cmd_launch, "start one game and wait for its Director to listen")
     p.add_argument("--exe", required=True, help="path to the game executable")
+    p.add_argument("--info-file", type=nonempty_path, metavar="FILE", help="Director connection file (default: director.json beside the executable)")
     p.add_argument("--game-data-root", type=nonempty_path, metavar="DIR", help="existing game data directory")
     p.add_argument("--user-data-root", type=nonempty_path, metavar="DIR", help="existing user data directory")
     p.add_argument("--config-file", type=nonempty_path, metavar="FILE", help="existing game configuration file")
