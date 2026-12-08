@@ -1,4 +1,4 @@
-"""Render the ordered showcase plates through one leased Director session."""
+"""Render the ordered showcase plates through one Director session."""
 
 import argparse
 from contextlib import suppress
@@ -12,6 +12,7 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
+DIRECTOR_TOOLS = HERE.parents[2] / "tools" / "director"
 SIZE = (3840, 2160)
 TIME_TOLERANCE = .000001
 POSE_TOLERANCE = .10
@@ -98,7 +99,7 @@ def drive(client, config, run, ffmpeg):
     client.call("events.set", only=["take.done"])
     ready_until = time.monotonic() + 120
     while not client.call("transport.get")["world"]:
-        require(time.monotonic() < ready_until, "free roam never became ready")
+        require(time.monotonic() < ready_until, "enter free roam within 120 seconds after Director starts")
         time.sleep(.25)
     original_preset = client.call("preset.get")
     original_rig = client.call("camera.get")["rig"]
@@ -114,7 +115,7 @@ def drive(client, config, run, ffmpeg):
         scene = HERE / "scenes" / f"{name}.scene"
         client.call("scene.load", path=str(scene), wait="settled", timeout_s=100)
         if "rig" in shot:
-            # // CHECK: The gameplay cockpit rig must survive all three Director take restarts.
+            # Keep the gameplay cockpit rig across the three preset takes.
             client.call("camera.rig", rig=shot["rig"], timeout_s=15)
         client.call("scene.freeze", t=0)
         client.call("scene.settle", frames=120, timeout_s=45)
@@ -148,56 +149,83 @@ def drive(client, config, run, ffmpeg):
     return results
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--run-tag", required=True)
-    parser.add_argument("--round", type=int, choices=(1, 2), required=True)
-    parser.add_argument("--ffmpeg", required=True)
-    args = parser.parse_args()
-    workspace = args.workspace.resolve()
-    sys.path.insert(0, str(workspace / "ports/scripts"))
+def render(argv, exe, run, info, log, config, ffmpeg):
+    sys.path.insert(0, str(DIRECTOR_TOOLS))
     from director_client import DirectorClient, DirectorError
-    from scene_tool import Launched, ToolError, wait_info
+    from scene_tool import ToolError, wait_info
 
-    row = json.load(sys.stdin)
-    config = json.loads((HERE / "showcase.json").read_text(encoding="utf-8"))
-    run = workspace / "ports/run" / args.run_tag
-    log = workspace / "perf/logs" / f"{args.run_tag}.log"
+    run.mkdir(parents=True)
     try:
-        require(not run.exists(), f"run already exists: {run}")
-        require(Path(row["channel"]) == run / "director.json", "unexpected Director channel")
-        for shot in config["shots"]:
-            require((HERE / "scenes" / f"{shot['id']}.scene").is_file(), f"missing scene {shot['id']}")
-        log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("xb") as stream:
-            proc = subprocess.Popen(row["argv"], cwd=workspace, stdout=stream, stderr=subprocess.STDOUT,
-                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-        launch = Launched(proc, args.run_tag, run, Path(row["channel"]), row["argv"], log)
+            proc = subprocess.Popen(argv, cwd=exe.parent, stdin=subprocess.DEVNULL,
+                                    stdout=stream, stderr=subprocess.STDOUT)
         try:
-            wait_info(launch, 120)
-            with DirectorClient.from_info(launch.info_path, name="trailer-showcase") as client:
+            print("Enter free roam in the game window to begin capture.", flush=True)
+            wait_info(proc, info, 120)
+            with DirectorClient.from_info(info, name="trailer-showcase") as client:
                 try:
-                    shots = drive(client, config, run, args.ffmpeg)
+                    shots = drive(client, config, run, ffmpeg)
                 finally:
                     with suppress(DirectorError, OSError):
                         client.call("quit", timeout_s=10)
-            require(proc.wait(timeout=45) == 0, "game or lockrun failed")
-            summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
-            require(summary.get("start_ok") and summary.get("exit_code") == 0, "invalid game summary")
-            manifest = dict(version=1, fps=config["fps"], size=list(SIZE), presets=config["presets"],
-                            wipe_starts=config["wipe_starts"], wipe_duration=config["wipe_duration"],
-                            round=args.round, shots=shots)
-            (run / "showcase.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            require(proc.wait(timeout=45) == 0, "the game exited with an error")
         finally:
-            if launch.alive():
-                launch.kill_tree()
+            if proc.poll() is None:
+                proc.kill()
                 proc.wait(timeout=10)
-    except (OSError, ValueError, KeyError, ToolError, DirectorError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, ToolError, DirectorError, subprocess.SubprocessError, KeyboardInterrupt) as error:
         print(f"showcase render failed: {error}. Launch log: {log}", file=sys.stderr)
         return 1
-    print(run / "showcase.json")
+    manifest = dict(version=1, fps=config["fps"], size=list(SIZE), presets=config["presets"],
+                    wipe_starts=config["wipe_starts"], wipe_duration=config["wipe_duration"], shots=shots)
+    path = run / "showcase.json"
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(path)
     return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe-dir", type=Path, required=True, help="folder of a configured LARecomp installation")
+    parser.add_argument("--pack-dir", type=Path, required=True, help="folder containing the shader packs and city folder")
+    parser.add_argument("--out", type=Path, required=True, help="new folder for the captures and manifest")
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--plan", action="store_true", help="print the launch and shot list without starting the game")
+    args = parser.parse_args()
+    exe_dir = args.exe_dir.resolve()
+    packs = args.pack_dir.resolve()
+    run = args.out.resolve()
+    exe = exe_dir / "larecomp.exe"
+    info = run / "director.json"
+    log = run / "launch.log"
+
+    try:
+        require(exe.is_file(), f"game executable not found: {exe}")
+        require(not run.exists(), f"output folder already exists: {run}")
+        for name in ("mcla_shaders.v8.pack", "mcla_shaders_variants.v3.pack", "city/mcla_city.v1.pack",
+                     "city/mcla_city_hit.v1.pack", "city/mcla_city_tex.v1.pack"):
+            require((packs / name).is_file(), f"pack not found: {packs / name}")
+        ffmpeg = shutil.which(args.ffmpeg)
+        require(ffmpeg is not None, f"FFmpeg executable not found: {args.ffmpeg}")
+        ffmpeg = str(Path(ffmpeg).resolve())
+        config = json.loads((HERE / "showcase.json").read_text(encoding="utf-8"))
+        for shot in config["shots"]:
+            require((HERE / "scenes" / f"{shot['id']}.scene").is_file(), f"missing scene {shot['id']}")
+        argv = [str(exe), "--mcla_director=true", f"--mcla_director_info={info}", f"--mcla_director_root={run}",
+                f"--shader_pack_dir={packs}", f"--mcla_capture_dir={run / 'takes'}", f"--mcla_capture_ffmpeg={ffmpeg}",
+                f"--window_width={SIZE[0]}", f"--window_height={SIZE[1]}", "--fullscreen=true",
+                "--fullscreen_exclusive=false", "--fps_limit=60", "--skip_intro=true",
+                "--mcla_gpu_preset=custom", "--mcla_gpu_resolution_scale=0", "--mcla_gpu_msaa=1",
+                "--mcla_gpu_upscaler=off", "--mcla_gpu_frame_generation=off", "--mcla_gpu_hdr=off",
+                "--mcla_scene_seed=1", "--mcla_scene_seed_each_frame=true", "--mcla_capture_statelog=true"]
+        if args.plan:
+            print(json.dumps(dict(argv=argv, cwd=str(exe_dir), output=str(run),
+                                  fps=config["fps"], presets=config["presets"], shots=config["shots"]), indent=2))
+            return 0
+        return render(argv, exe, run, info, log, config, ffmpeg)
+    except (OSError, ValueError, KeyError) as error:
+        print(f"showcase render failed: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -83,22 +83,16 @@ class CutscenesSettings final : public rex::SettingOwner {
     "something went wrong -- a bailed script, a wedged scene, a stuck release "
     "counter -- are always printed regardless.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, cutscene_replay, "cut_story_district_champs", "Which cutscene the pause menu's CUTSCENES tab replays. Names match the "
-    "scene's animation pack under $/resources/animation/cineanimpacks. The "
-    "default is a hangout exit because those need no cars: an offline scan of "
-    "the generated scripts shows the cut_hangout_* scenes make zero Cars_* and "
-    "zero AssignNameToSlot calls, while the story scenes want four racers that "
-    "free roam does not have.");
+  REX_SETTING(std::string, cutscene_replay, "cut_story_district_champs", "Which cutscene the pause menu's CUTSCENES tab replays. Names "
+    "match the game's cutscene animation packs. The default is DISTRICT CHAMPS.");
 
-  REX_SETTING(std::string, cutscene_run_script, "", "Start any script object by name, relative to $/script_obj, on the next "
-    "frame. Meant for the game's own cutscene harness -- "
-    "'tools/CutsceneTests/SETUP_GENERIC_CUTSCENE' slots the racers and "
+  REX_SETTING(std::string, cutscene_run_script, "", "Start any script object by name, relative to $/script_obj, on the next frame. "
+    "Meant for the game's own cutscene harness -- the standalone cutscene setup script slots the racers and "
     "characters a scene needs. Clears itself once the script is mounted.", rex::kDebugOnly);
 
-  REX_SETTING(bool, cutscene_setup, true, "Run $/script_obj/tools/CutsceneTests/SETUP_GENERIC_CUTSCENE before the "
-    "scene. It is the game's own standalone-cutscene harness: it slots four "
-    "racers and nine character sets, which is what a generated cutscene script "
-    "assumes and bails out without.", rex::kDebugOnly);
+  REX_SETTING(bool, cutscene_setup, true, "Run the game's standalone cutscene setup script before the scene. It is the game's own "
+    "standalone-cutscene harness: it slots four racers and nine character sets, which is what a generated cutscene "
+    "script assumes and bails out without.", rex::kDebugOnly);
 
   REX_SETTING(bool, cutscene_skip_uses_teardown, false, "Make the skip button end a REPLAY through our own teardown instead of the "
     "game's skip path. Off, because the native path is the one that restores "

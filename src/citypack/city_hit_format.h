@@ -3,9 +3,9 @@
 // LARecomp city hit data file format
 // ===========================================================================
 // A ray that hits the city needs more than the triangle: the texture coordinates and the vertex colour of the corners, the material of the surface (class, smoothness,
-// the texture, the tint, the average colour, the emissive scale), the texture itself. The city pack (pack_format.h, M1) holds positions, indices and runs of classes only,
-// and its stream ids from kStreamFirstAttribute up are reserved for this. M2 (decision D1) keeps the hit data in a SEPARATE file, built on the player's PC from the player's own
-// game files and only when ray traced reflections or global illumination are wanted; M1's pack is untouched. Never shipped, never committed.
+// the texture, the tint, the average colour, the emissive scale), the texture itself. The city pack (pack_format.h) holds positions, indices and runs of classes only,
+// and its stream ids from kStreamFirstAttribute up are reserved for this. The renderer keeps the hit data in a SEPARATE file, built on the player's PC from the player's own
+// game files and only when ray traced reflections or global illumination are wanted. The base city pack keeps only geometry.
 //
 //   mcla_city_hit.v1.pack   (kHitFileName)  the hit data of the sectors, the global material table and the texture table
 //   mcla_city_tex.v1.pack   (kTexFileName)  the textures' blocks (BC1/BC2/BC3, RGBA8 for the few raw ones), the texture table says where
@@ -93,7 +93,7 @@
 //            material's glow follows: kGlowNight the fill lights' night curve, kGlowLens the street lamps' schedule, kGlowAlways none; 0 for a material that does not glow, and for a pack
 //            written before R7 whose bits were zero: it reads as kGlowNight, the schedule the glow had)
 //   word 3   the AVERAGE colour, R10G10B10 over 0..2: tint x the mean of the diffuse texture (linear), or the tint alone / the class grey where there is no texture; what a hit shows
-//            where the texture is not uploaded, and all that M3's probes read; bit 30 (kMaterialGreyInRed) says the diffuse is PACKED the road's way: its albedo is the RED channel as a grey,
+//            where the texture is not uploaded, and all that the irradiance probes read; bit 30 (kMaterialGreyInRed) says the diffuse is PACKED the road's way: its albedo is the RED channel as a grey,
 //            the green channel is the specular mask and the blue one is nothing (hlsl xCityRoad and xCityTunnelRoad read DiffuseSampler's .xy: the pixel shader's base colour is lerp(red, decal, decal alpha)),
 //            so the average is tint x the mean RED as a grey and a texel is read as (red, red, red); read as a colour the road is GREEN (RT-GREEN-BAND: the lime band along the lower half of the
 //            ray traced car paint); bit 31 zero
@@ -433,7 +433,7 @@ struct HitSectorRecord {
   void Write(ByteWriter& w) const;
   static bool Read(ByteReader& r, HitSectorRecord* out);
 };
-inline constexpr uint32_t kHitSectorFoliageHeavy = 1;  // many of the sector's props are not in the structures (M2 risk R1: keep part of the environment's weight in a reflection)
+inline constexpr uint32_t kHitSectorFoliageHeavy = 1;  // many of the sector's props are not in the structures (so it remains visible in reflections)
 
 // Where the sections go (each on 16 bytes): table at the header's end, then the materials, the textures, the blobs.
 struct HitFileLayout {
@@ -539,7 +539,7 @@ constexpr uint32_t TriangleOfHit(uint32_t geometry_index, uint32_t primitive_ind
 }
 
 // ---------------------------------------------------------------------------
-// the level table's fields (host only; the numbers are M2 section 8 and M3 section 6, set where the class table lives)
+// the level table's fields (host only; the class table sets the budgets)
 // ---------------------------------------------------------------------------
 
 struct HitBudget {
@@ -549,7 +549,7 @@ struct HitBudget {
   uint32_t texture_cap_px = 0;         // the longest side a resident texture keeps: 128 Mid, 256 High, 0 = the file's full size (Ultra)
   uint64_t texture_bytes = 0;          // the resident set's memory cap
   uint32_t texture_upload_bytes = 8u << 20;  // texture bytes uploaded in one frame
-  // M2's consumers (the reflections)
+  // Reflection passes
   float city_reach_m = 0.0f;           // how far a car's reflection ray looks for the city: 60 Mid, 150 High, 300 Ultra
   float far_reach_m = 0.0f;            // ... and through the far level of detail: 0 Mid and High, 1000 Ultra
   uint32_t cone_rays = 0;              // rays a texel of the car's paint: 2 Mid, 4 High and Ultra

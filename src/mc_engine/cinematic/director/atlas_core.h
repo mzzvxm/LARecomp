@@ -2,7 +2,7 @@
 //
 // Pure operations on the Director's world atlas.
 //
-// World knowledge for scenes, tools and agents: the city's lights and street lamps, the traffic rail network (roads, lanes, directions, how the lanes join),
+// World knowledge for scenes, tools and clients: the city's lights and street lamps, the traffic rail network (roads, lanes, directions, how the lanes join),
 // garages, the car table, ground height, a route along the roads. It reads game memory through a GuestView (so a unit test feeds it a byte buffer and the
 // game supplies guest memory), decodes it into plain structs, answers queries and serializes the results as JSON.
 //

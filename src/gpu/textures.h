@@ -21,7 +21,7 @@
 // is absent: the sampler's mip range keeps it unread) in the host format of
 // format.h TextureHost, decoded on the CPU (texture_decode.h) into scratch
 // memory, copied in one sequential pass into the frame's upload ring (never
-// read back: write-combined, the M4.4 lesson) and copied to the texture.
+// read back: write-combined) and copied to the texture.
 //
 // Staying exact (as GeometryCache): the guest ranges of an entry (its base
 // and its mips) are watched -- armed before the copy -- and a write
@@ -50,7 +50,7 @@
 // What is not done (logged once per key, the null texture bound; none of it
 // in the measured frames): formats outside format.h's table,
 // 1D/3D/cube/stacked textures, a signed sign on a UNORM host format, the
-// biased sign, a non-zero exponent adjust (TODO M5 for each).
+// biased sign, a non-zero exponent adjust.
 //
 // Decode ahead: the CPU half of an upload (untile, swap, load) is most of what a burst of new
 // textures costs the render thread (the game streaming in the next stretch of road: 66-280

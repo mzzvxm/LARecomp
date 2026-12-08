@@ -4,14 +4,14 @@
 // The flight, the pad and the file are in freecam.h; what is here is what touches the game. Controls: freecam.h (and documentation/DEBUG.md).
 //
 // THE CAMERA. Hook_MenuCameraFinal (menu_camera.cpp, 0x822C0868) is the one place every camera mode's result passes, one instruction
-// before sub_822C0320 hands it to the renderer; camera_runtime.cpp (M1b) puts a scene's camera there and this file puts the flight's.
+// before sub_822C0320 hands it to the renderer; camera_runtime.cpp puts a scene's camera there and this file puts the flight's.
 // The flight comes first: a pilot who armed it wants it even while a scene's own camera track runs. The slots (sub_822C0320's frame, r1):
 // vertical field of view in degrees at +0x50, far +0x54, near +0x58, a cutscene's horizontal field of view +0x5C (-1.0 = none), rows right,
 // up and BACK at +0x60, +0x70, +0x80 and the position at +0x90. The third row is the camera's BACK, minus the way it looks (the game's chase
 // camera at the car's spawn reads (0.474, 0.067, -0.878) there while it looks along (-0.474, -0.067, 0.878) at the car, and the renderer's
 // anchor has the same rows as its c12 to c14): the flight reads and writes the rows through cam::FromSlotRows / ToSlotRows (freecam.h's
 // PoseFromSlotRows / SlotRowsOf), like camera_runtime.cpp, and the game's world is right-handed (the right is forward x up). At the hook the
-// slots hold the game's own camera, which is where the flight starts (and where Back + X brings it home). E3 flew a scripted camera 600 m from the car and the streamer followed the camera by
+// slots hold the game's own camera, which is where the flight starts (and where Back + X brings it home). In testing, the streamer followed a scripted camera 600 m from the car by
 // itself, so nothing here moves the car or locks the streaming.
 //
 // ONCE AN UPDATE. The hook may run more than once in an update (CHECK); the flight steps only when the game's frame counter has moved
@@ -232,7 +232,7 @@ void WriteCamera(uint8_t* base, uint32_t sp, const fc::Pose& pose) {
     put(kSlotRow2, rows.back, 0.0f);
     put(kSlotPos, pose.position, 1.0f);
     WF(base, sp + kSlotFov, static_cast<float>(pose.fov));
-    WF(base, sp + kSlotHFov, -1.0f);  // not a cutscene's horizontal lens: the vertical one of +0x50 (E5)
+    WF(base, sp + kSlotHFov, -1.0f);  // not a cutscene's horizontal lens: the vertical one of +0x50
 }
 
 fc::Params ParamsFromCvars() {

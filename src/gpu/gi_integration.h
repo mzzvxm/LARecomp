@@ -6,7 +6,7 @@
 //
 //   BeginFrame(frame)   at the scene's frame start, BEFORE GiApply::BeginFrame (which reads GiField::running() to make its wants): reads the setting (gi_setting.h Current: the word, the class, the ray tracing tier,
 //                       the gate), tells gi_setting.h whether the field replaced the screen-space bounce light in the last frame (the BOUNCE LIGHT row's "(REPLACED)"), and starts the field's frame with
-//                       its inputs: the rung and level, outdoor city eligibility, the camera and light of the last trigger, M1's safe range, the bounce light level's strength and the probes' feedback.
+//                       its inputs: the rung and level, outdoor city eligibility, the camera and light of the last trigger, the city safe range, the bounce light level's strength and the probes' feedback.
 //   OnResolve(...)      at the mid-scene depth copy, the FIRST copy of the main view's depth in a frame, BEFORE the occlusion's OnResolve (which asks GiApply::TakeSsgiShare while it plans): notes the world
 //                       the frame is in and latches the pose and the light for the next BeginFrame, then, while the field runs, RecordMaintenance, the probe update (SetUpdate), RecordFinish: the order
 //                       the field's header fixes. The field is published before the occlusion plans, so the occlusion knows whether the screen-space bounce light may be skipped.

@@ -4,7 +4,7 @@
 // IDB (sub_82419E98, sub_82426028, sub_82416000, sub_82426CF0, sub_82426B68;
 //). The table's use per 8-bit value follows Xenia's
 // apply_gamma_table.xesli (Copyright Ben Vanik and the Xenia authors,
-// BSD-3-Clause). The FSR1 chain (M6c.1) follows the ReXGlue SDK's
+// BSD-3-Clause). The FSR1 chain follows the ReXGlue SDK's
 // presenter (derived from Xenia, BSD-3-Clause; src/ui/presenter.cpp, the
 // GuestOutputPaintFlow of present_effect = "fsr"): EASU in steps of at most 2x
 // per axis, RCAS 1:1, a bilinear stretch for what is left.
@@ -663,7 +663,7 @@ void PresentPass::RecordFitted(plume::RenderCommandList* list, plume::RenderPipe
 }
 
 // ---------------------------------------------------------------------------
-// FSR1 (M6c.1)
+// FSR1
 // ---------------------------------------------------------------------------
 
 void PresentPass::PrepareFsr(plume::RenderCommandList* list, const Fit& fit) {

@@ -1,6 +1,6 @@
 #pragma once
 //
-// Capture mode of the trailer toolkit (work package M2a): a fixed time step, a frame gate and one clock for the algorithms that
+// Capture mode of the trailer toolkit: a fixed time step, a frame gate and one clock for the algorithms that
 // read the wall time. The maths is in capture_core.h; this is the glue (capture_mode.cpp) and the interface the hooks and the
 // renderer call.
 //
@@ -12,10 +12,10 @@
 //                video, PNG pictures or a raw file), and the game does not start update k + 1 until frame k has been read back: the
 //                frame gate. The take ends when the scene says so (`capture off`, its `end`) and exactly one picture exists for
 //                every update of it.
-//   take folder  (M2b) every take is a folder of its own (take_folder.h): take.json (the scene, the exe, the cvars, the size, the rate,
+//   take folder  every take is a folder of its own (take_folder.h): take.json (the scene, the exe, the cvars, the size, the rate,
 //                the frame count, the update map, the dropped and repeated counts), the video or the pictures, frames.csv, the scene's
 //                copy and, when requested, state.csv and cars.csv. A take never overwrites another.
-//   memory       (M2b) what a take holds is bounded: a plan made at its first frame (CaptureMemoryPlan) fits a hard cap and the free
+//   memory       what a take holds is bounded: a plan made at its first frame (CaptureMemoryPlan) fits a hard cap and the free
 //                memory, the GPU readback buffers and the host ring are made once at that size, a slow writer makes the render thread
 //                wait (the frame gate holds the game), and a take that cannot fit, whose writer stops, or that sees the PC run out of
 //                memory ends with an error.
@@ -118,7 +118,7 @@ void CaptureSceneInterrupted();
 // The scene's request (the capture applier): a take at this many frames a second, or 0 for none.
 void CaptureSceneRequest(double fps);
 
-// What the scene's `capture fps` key asked for besides the rate (M2b), read when a take starts: the take's folder name, the sink (none,
+// What the scene's `capture fps` key asked for besides the rate, read when a take starts: the take's folder name, the sink (none,
 // ffmpeg, png, raw), and whether state logs are written. Empty / false: the debug settings (mcla_capture_name, mcla_capture_sink,
 // mcla_capture_statelog) and the scene's own name decide.
 struct CaptureSpec {
@@ -223,7 +223,7 @@ struct HostBuffer {
     uint32_t slot = 0;
     uint64_t bytes = 0;
 };
-// What a take may use for frames of this size (M2b). Render thread, before the readback buffers are made, at every frame of a take (the
+// What a take may use for frames of this size. Render thread, before the readback buffers are made, at every frame of a take (the
 // first call makes the plan, the rest return it): the number of GPU readback buffers and of host ring buffers that fit the memory cap and
 // the free memory (take_folder.h PlanMemory). `ok` false: the plan does not fit even at `gpu_min` + 2 buffers, or the size changed during
 // the take, or no take is running; the take has failed (the log says why) and the frame is to be reported lost.

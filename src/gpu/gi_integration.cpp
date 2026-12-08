@@ -26,7 +26,7 @@ namespace {
 
 constexpr const char* kPrefix = "[gi]";
 
-// The game draws a sector at its full detail within 300 m times lod_city_scale of the camera (CITY-RT-SURVEY section 1.2; city_rt_shadow.cpp does the same): the safe range is asked with it.
+// The game draws a sector at its full detail within 300 m times lod_city_scale of the camera (see city_rt_shadow.cpp): the safe range is asked with it.
 float GameHiRadius() { return float(300.0 * gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get())); }
 
 }  // namespace

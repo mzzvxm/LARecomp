@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- a cheap clock for per-draw statistics (M6a)
+// MCLA GPU renderer -- a cheap clock for per-draw statistics
 // ===========================================================================
 // std::chrono::steady_clock reads
 // QueryPerformanceCounter, ~25 ns a call; a few per draw at ~8000 draws a frame
