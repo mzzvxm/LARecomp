@@ -69,6 +69,8 @@ const char* ResourceName(nrd::ResourceType type) {
     case nrd::ResourceType::IN_DIFF_SH1: return "IN_DIFF_SH1";
     case nrd::ResourceType::OUT_DIFF_SH0: return "OUT_DIFF_SH0";
     case nrd::ResourceType::OUT_DIFF_SH1: return "OUT_DIFF_SH1";
+    case nrd::ResourceType::IN_PENUMBRA: return "IN_PENUMBRA";
+    case nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY: return "OUT_SHADOW_TRANSLUCENCY";
     case nrd::ResourceType::PERMANENT_POOL: return "permanent";
     case nrd::ResourceType::TRANSIENT_POOL: return "transient";
     default: return "unknown";
@@ -79,8 +81,11 @@ RenderFormat PoolFormat(nrd::Format format) {
   switch (format) {
     case nrd::Format::R8_UNORM: return RenderFormat::R8_UNORM;
     case nrd::Format::R8_UINT: return RenderFormat::R8_UINT;
+    case nrd::Format::RG8_UNORM: return RenderFormat::R8G8_UNORM;
+    case nrd::Format::RGBA8_UNORM: return RenderFormat::R8G8B8A8_UNORM;
     case nrd::Format::R16_UINT: return RenderFormat::R16_UINT;
     case nrd::Format::R16_SFLOAT: return RenderFormat::R16_FLOAT;
+    case nrd::Format::R32_UINT: return RenderFormat::R32_UINT;
     case nrd::Format::R32_SFLOAT: return RenderFormat::R32_FLOAT;
     case nrd::Format::RGBA16_SFLOAT: return RenderFormat::R16G16B16A16_FLOAT;
     case nrd::Format::RGBA32_SFLOAT: return RenderFormat::R32G32B32A32_FLOAT;
@@ -237,6 +242,14 @@ std::unique_ptr<NrdDispatch> NrdDispatch::CreateDiffuse(
     std::ostream* log, InspectShader inspect_shader, bool spherical_harmonics) {
   const auto method = spherical_harmonics ? nrd::Denoiser::REBLUR_DIFFUSE_SH : nrd::Denoiser::REBLUR_DIFFUSE;
   return Create(device, format, api, std::move(module), width, height, method, &settings, probe, log, inspect_shader);
+}
+
+std::unique_ptr<NrdDispatch> NrdDispatch::CreateSigma(
+    RenderDevice& device, RenderShaderFormat format, NrdApi api, std::shared_ptr<const void> module,
+    uint16_t width, uint16_t height, std::ostream* log) {
+  const nrd::SigmaSettings settings;
+  return Create(device, format, api, std::move(module), width, height,
+                nrd::Denoiser::SIGMA_SHADOW, &settings, {}, log, nullptr);
 }
 
 std::unique_ptr<NrdDispatch> NrdDispatch::Create(
@@ -455,9 +468,20 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
   return RecordPasses(list, common, {active, planes.output}, options);
 }
 
+std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordSigma(
+    RenderCommandList& list, const nrd::CommonSettings& common, const nrd::SigmaSettings& settings,
+    const NrdSigmaPlanes& planes, const NrdRecordOptions& options) {
+  if (state_->denoiser != nrd::Denoiser::SIGMA_SHADOW) return Fail(state_->log, "expected shadow SIGMA instance");
+  using enum nrd::ResourceType;
+  const ExternalResource resources[] = {
+      {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
+      {IN_PENUMBRA, planes.penumbra}, {OUT_SHADOW_TRANSLUCENCY, planes.output, true}};
+  return RecordPasses(list, common, {resources, planes.output}, options, &settings);
+}
+
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     RenderCommandList& list, const nrd::CommonSettings& common, const ExternalPlanes& planes,
-    const NrdRecordOptions& options) {
+    const NrdRecordOptions& options, const void* denoiser_settings) {
   auto& state = *state_;
   if (state.history == State::History::Discarded) return Fail(state.log, "recording discarded. Recreate dispatcher and clear history");
   if (state.history == State::History::AwaitingSubmission) return Fail(state.log, "previous recording awaits submission");
@@ -481,6 +505,10 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     return Fail(state.log, "history requires CLEAR_AND_RESTART");
   }
   state.history = State::History::Restart;
+  if (denoiser_settings &&
+      state.api.set_denoiser_settings(*state.instance, kDenoiserId, denoiser_settings) != nrd::Result::SUCCESS) {
+    return Fail(state.log, "denoiser settings rejected");
+  }
   if (state.api.set_common_settings(*state.instance, common) != nrd::Result::SUCCESS) {
     return Fail(state.log, "common settings rejected");
   }
