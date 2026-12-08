@@ -707,7 +707,6 @@ rex::Result<void> LarecompApp::OnInit() {
     return rex::Ok();
   }
 
-  //
   const auto cpu_limit = larecomp::settings::cpu_limit_lp.Get();
 #if defined(__linux__)
   if (cpu_limit != 0) {
@@ -725,7 +724,6 @@ rex::Result<void> LarecompApp::OnInit() {
 #endif
 
 #if defined(_WIN32)
-  //
   SYSTEM_POWER_STATUS power{};
   const char* ac_line = "unknown";
   if (GetSystemPowerStatus(&power)) {
