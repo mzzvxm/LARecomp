@@ -2,6 +2,7 @@
 //   cmake --build <build dir> --target larecomp_vehicle_sort_rules_test, then run
 //   <build dir>/larecomp_vehicle_sort_rules_test.
 
+#include "vehicle_rename_rules.h"
 #include "vehicle_sort_rules.h"
 
 #include <cstdio>
@@ -59,6 +60,14 @@ int main() {
     Check(ModeFromValue(-1) == Mode::kGarage && ModeFromValue(99) == Mode::kGarage,
           "a value out of range is the garage order");
     Check(Next(Mode::kType) == Mode::kGarage, "the last mode goes back to the first");
+
+    // The names a car may be given.
+    using vehicle_rename::Clean;
+    Check(Clean("  My R8  ") == "My R8", "spaces at the ends go");
+    Check(Clean("<b>R8</b> 100%") == "bR8/b 100", "markup characters go");
+    Check(Clean("   ").empty() && Clean("").empty(), "nothing left = keep the old name");
+    Check(Clean(std::string(60, 'a')).size() == vehicle_rename::kNameBytes - 1, "cut to the field");
+    Check(Clean("S\xc3\xa3o 99 \"DUB\"") == "So 99 \"DUB\"", "only ASCII");
 
     std::printf("%d checks, %d failed\n", g_checked, g_failed);
     return g_failed ? 1 : 0;

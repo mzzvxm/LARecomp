@@ -170,6 +170,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/player_limits.cpp
     src/mc_engine/hooks/owned_cars.cpp
     src/mc_engine/hooks/owned_cars_ui.cpp
+    src/mc_engine/hooks/vehicle_rename_ui.cpp
     src/mc_engine/hooks/vehicle_sort.cpp
     src/mc_engine/hooks/rubberband.cpp
     src/mc_engine/hooks/vinyl.cpp
