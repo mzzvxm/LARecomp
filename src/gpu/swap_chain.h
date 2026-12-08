@@ -106,6 +106,9 @@ class SwapChain {
   // then on, with `vsync` as the presentation mode. The old chain is destroyed first, as above.
   Recreated RecreateOn(plume::RenderCommandQueue* queue, bool hdr10, bool vsync,
                        const std::function<void()>& between = {});
+  // Leaves the device, window and queue in place for recovery. Like Recreate,
+  // requires idle back buffers and a latency swap-chain change scope.
+  void ReleaseNativeChain();
   // D3D12: the wrapper of the DXGI factory the next chains are made with (dlss::UpgradeFactory), or
   // null: Plume's own. Takes effect for the chains made from now on.
   void SetFactoryWrapper(bool (*wrap)(void** factory)) { factory_wrapper_ = wrap; }
