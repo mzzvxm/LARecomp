@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "scene.h"
+#include "scene_capture_resets.h"
 
 namespace mc::cinematic {
 
@@ -25,6 +26,7 @@ void TickScene();
 // Request a scene file on the game thread. A held load starts at zero with the world still updating.
 void SceneRequestFile(const std::string& path, bool hold_at_start);
 bool PrepareDirectorSceneCapture(std::optional<bool> streamed = std::nullopt);
+SceneCaptureResets ConsumeSceneCaptureResets();
 
 // Where the runner is. kPending: armed, the file not read yet. kWaiting: read, waiting for a car on the road. kRunning:
 // scene time moves. kFinished: reached its `end` and handed everything back. kFailed: the file is missing or has an error and
