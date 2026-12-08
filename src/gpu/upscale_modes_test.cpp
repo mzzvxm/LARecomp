@@ -427,6 +427,88 @@ void XeSSSceneSizes() {
                 .verdict == UpscaleSizeVerdict::kRefused, "refuse reversed SDK bounds");
 }
 
+void XeSSCapturedSizes() {
+  constexpr UpscaleExtent guest{1280, 720};
+  using enum UpscaleMode;
+  constexpr UpscaleMode modes[] = {kNativeAa, kUltraQualityPlus, kUltraQuality, kQuality,
+                                   kBalanced, kPerformance, kUltraPerformance};
+  constexpr Scale outputs[] = {Scale{20}, Scale{30}, Scale{40}};
+  struct SizeCase {
+    UpscaleExtent optimum;
+    UpscaleExtent pick;  // Empty when the mode is refused.
+  };
+  // XeSS 3.0.2 reports the optimum as the minimum and the output as the maximum.
+  constexpr SizeCase sizes[][std::size(modes)] = {
+      {{{1280, 720}, {1280, 720}}, {{985, 554}, {1024, 576}}, {{854, 480}, {896, 504}},
+       {{753, 424}, {768, 432}}, {{640, 360}, {640, 360}}, {{557, 314}, {}}, {{427, 240}, {}}},
+      {{{1920, 1080}, {1920, 1080}}, {{1477, 831}, {1536, 864}}, {{1280, 720}, {1280, 720}},
+       {{1130, 636}, {1152, 648}}, {{960, 540}, {960, 540}}, {{835, 470}, {896, 504}},
+       {{640, 360}, {640, 360}}},
+      {{{2560, 1440}, {2560, 1440}}, {{1970, 1108}, {1984, 1116}}, {{1707, 960}, {1728, 972}},
+       {{1506, 848}, {1536, 864}}, {{1280, 720}, {1280, 720}}, {{1114, 627}, {1152, 648}},
+       {{854, 480}, {896, 504}}},
+  };
+  static_assert(std::size(sizes) == std::size(outputs));
+  for (size_t i = 0; i < std::size(outputs); ++i) {
+    const UpscaleExtent output = UpscaleSizeAt(outputs[i], guest);
+    for (size_t m = 0; m < std::size(modes); ++m) {
+      const auto& [optimum, pick] = sizes[i][m];
+      const XeSSInputLimits limits{optimum, optimum, output};
+      const auto result = SolveUpscaleSize(outputs[i], guest, Upscaler::kXeSS, modes[m], limits);
+      const bool fits = pick.width != 0;
+      Check(result.verdict == (fits ? UpscaleSizeVerdict::kReady : UpscaleSizeVerdict::kRefused) &&
+                result.render == (fits ? pick : output),
+            "XeSS 3.0.2 " + std::to_string(output.height) + "p " + um::InfoOf(Upscaler::kXeSS, modes[m]).cvar);
+    }
+  }
+}
+
+void XeSSOptimumBounds() {
+  constexpr UpscaleExtent hd{1280, 720};
+  constexpr UpscaleExtent uhd{3840, 2160};
+  constexpr UpscaleExtent half{640, 360};
+  using enum UpscaleMode;
+  struct RefusedCase {
+    const char* name;
+    Scale output;
+    UpscaleExtent guest;
+    UpscaleMode mode;
+    XeSSInputLimits limits;
+  };
+  constexpr RefusedCase cases[] = {
+      {"optimum just below floor", {30}, hd, kQuality, {{639, 359}, {639, 359}, {1920, 1080}}},
+      {"optimum width below floor at a different guest size", {20}, {1600, 900}, kQuality,
+       {{799, 451}, {799, 451}, {1600, 900}}},
+      {"optimum height below floor", {20}, hd, kQuality, {{641, 359}, {641, 359}, hd}},
+      {"optimum width above cap despite an overlapping range", {60}, hd, kUltraQualityPlus,
+       {{3841, 2160}, half, {3841, 2160}}},
+      {"optimum height above cap despite an overlapping range", {60}, hd, kUltraQualityPlus,
+       {{3840, 2161}, half, {3840, 2161}}},
+      {"Native AA optimum below floor with 1:1 in range", {20}, hd, kNativeAa, {{639, 359}, {639, 359}, hd}},
+      {"Native AA output above cap", {61}, hd, kNativeAa, {{3904, 2196}, {3904, 2196}, {3904, 2196}}},
+      {"Ultra Quality Plus optimum and output above cap", {61}, hd, kUltraQualityPlus,
+       {{3841, 2161}, {3841, 2161}, {3904, 2196}}},
+  };
+  for (const auto& c : cases) {
+    const StartUpscale choice{true, true, Upscaler::kXeSS, true, c.mode};
+    const auto live = SolveUpscaleSize(c.output, c.guest, Upscaler::kXeSS, c.mode, c.limits);
+    const auto start = SolveStartUpscaleSize(c.output, c.guest, choice, c.limits);
+    const auto plain = UpscaleSizeAt(c.output, c.guest);
+    Check(live.verdict == UpscaleSizeVerdict::kRefused && live.scene.scale == c.output &&
+              live.render == plain, std::string(c.name) + " refuses the live mode at the plain size");
+    Check(start.verdict == UpscaleSizeVerdict::kRefused && start.scene.scale == c.output &&
+              start.render == plain, std::string(c.name) + " refuses the startup mode at the plain size");
+  }
+  const auto at_cap = SolveUpscaleSize(Scale{60}, hd, Upscaler::kXeSS, kNativeAa,
+                                       XeSSInputLimits{uhd, uhd, uhd});
+  Check(at_cap.verdict == UpscaleSizeVerdict::kReady && at_cap.render == uhd,
+        "Native AA accepts the exact scene cap");
+  const auto above_output = SolveUpscaleSize(Scale{40}, hd, Upscaler::kXeSS, kUltraQualityPlus,
+                                             XeSSInputLimits{uhd, uhd, uhd});
+  Check(above_output.verdict == UpscaleSizeVerdict::kReady && above_output.render == uhd,
+        "the upper scene bound is the grid cap even for a smaller output");
+}
+
 void SceneSizeCallSites(const std::filesystem::path& gpu) {
   const auto check = [&](const char* file, std::string_view method, std::string_view call,
                          std::string_view use) {
@@ -475,6 +557,8 @@ int main(int argc, char** argv) {
   TheSceneSizeOfEachMode();
   SceneSizeParity();
   XeSSSceneSizes();
+  XeSSCapturedSizes();
+  XeSSOptimumBounds();
   SceneSizeCallSites(argc > 1 ? std::filesystem::path(argv[1])
                               : std::filesystem::path(__FILE__).parent_path());
   XeSSStubStartup();

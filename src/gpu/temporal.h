@@ -98,7 +98,7 @@
 //
 // The upscaler renders the scene below the output resolution. With an upscaler in a
 // mode below 100% the main view's colour and depth are made at a scale of their own (edram.h
-// SceneScale: the images of the screen's over the mode's ratio, render_scale.h ChooseSceneScale).
+// SceneScale: the sizing solver's scale for the mode (upscale_sizes.h SolveUpscaleSize).
 // The render size is that scale over the guest's size, the output size the anchor's (an image of
 // the screen), the jitter sequence follows the ratio and the scene's textures are sampled sharper
 // (scene.cpp SceneBias).
@@ -147,7 +147,7 @@
 //     change is asked again after a few seconds, then less often (a failed creation also asks the
 //     video memory budget to release what is idle).
 //   - DLSS takes one render size per mode for an output size, and the scene is drawn on the scale grid
-//     (render_scale.h ChooseSceneScale: multiples of 1/20 of the guest's 1280x720, 0.5x at the least),
+//     (upscale_sizes.h SolveUpscaleSize: multiples of 1/20 of the guest's 1280x720, 0.5x at the least),
 //     so a mode can be unable to run at an output: Ultra Performance at 1280x720 or 2560x1440. That
 //     is not a failure of DLSS. The backend says which modes cannot run at the output the path is made
 //     for (TemporalBackend::AskModes and Modes; the pause menu's DLSS mode row marks them "(N/A)"), and

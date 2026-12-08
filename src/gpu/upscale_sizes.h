@@ -56,6 +56,14 @@ inline UpscaleSizing SolveUpscaleSize(Scale output, UpscaleExtent guest, Upscale
       !limits->minimum.width || !limits->minimum.height || !limits->Contains(limits->optimal)) {
     return sizing;
   }
+  // An optimum outside the scene grid makes the mode unavailable at this output.
+  const auto floor = UpscaleSizeAt(kMinSceneScale, guest);
+  const auto cap = UpscaleSizeAt(kMaxRenderScale, guest);
+  const auto optimum = limits->optimal;
+  if (optimum.width < floor.width || optimum.height < floor.height ||
+      optimum.width > cap.width || optimum.height > cap.height) {
+    return sizing;
+  }
   // Native AA permits exactly the output pair. For other modes search the
   // common scale grid in order so equal width distances select the larger scale.
   const bool native = mode == UpscaleMode::kNativeAa;
