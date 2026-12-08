@@ -130,6 +130,7 @@ void RegisterScene() {
             Json res = Json::Object();
             res.Set("path", path);
             res.Set("state", "pending");
+            res.Set("capture_reset", true);
             if (!req.wait_settled) return r.Done(std::move(res));
             const uint64_t since = internal::TickCount();
             auto result = std::make_shared<Json>(std::move(res));
@@ -138,7 +139,7 @@ void RegisterScene() {
                 if (st == SceneState::kFailed) return d.Fail(ErrorCode::kFailed, "the scene did not load: scene.get shows its diagnostics, log.tail the [scene] lines");
                 if (internal::TickCount() < since + 5) return;
                 std::string why;
-                if (!internal::WorldSettled(since, 20, &why)) return;
+                if (!internal::WorldSettled(since, 20, &why) || GetSceneTransport().holding_for_ready) return;
                 result->Set("state", SceneStateName(st));
                 result->Set("path", internal::Doc().path);
                 d.Done(*result);
@@ -146,7 +147,7 @@ void RegisterScene() {
         },
         MakeSchema("scene", "arm a scene file (a path, or a name looked up next to the game and in scenes); with wait:settled, answers when it runs",
                    {Arg("path", ArgType::kString, true, "the scene file"),
-                    Arg("hold", ArgType::kBool, false, "hold the scene at zero while the world updates")}, "{path, state}"));
+                    Arg("hold", ArgType::kBool, false, "hold the scene at zero while the world updates")}, "{path, state, capture_reset}"));
 
     RegisterCommand(
         "scene.get",
