@@ -8,7 +8,7 @@
 // march (ao.cpp, hlsl/ao_contact_ps.hlsl THE RAY TRACED TERM) takes it as it takes the car's: the darker of its shadow and the traced one, on the sun's share of
 // the light only.
 //
-// WHY THE LOOK IS RIGHT (the owner's brief: sharp near the contact, soft far from it, no cascade seams, no acne). The shadow of a caster at distance d from its
+// WHY THE LOOK IS RIGHT (the target appearance: sharp near the contact, soft far from it, no cascade seams, no acne). The shadow of a caster at distance d from its
 // receiver has a penumbra as wide as d times the sun's angular diameter. Rays spread over the real disc give exactly that, with no filter radius to tune: a pole's
 // foot is sharp and its head's shadow is soft (contact hardening); and the shadow comes from the city's triangles, not from four cascades of a texture, so there are
 // no seams and no cascade's bias. Acne (a surface shadowed by its own triangles) is handled by lifting the ray's origin off the surface (Lift) by what the depth

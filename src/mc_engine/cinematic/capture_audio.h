@@ -1,6 +1,6 @@
 #pragma once
 //
-// A take's sound (trailer toolkit M2c). While a take runs, the game's mixer is advanced exactly as far as the video has advanced and what it
+// A take's sound. While a take runs, the game's mixer is advanced exactly as far as the video has advanced and what it
 // mixed is written to a WAV; when the take ends the real device gets its mixer back. The maths, the books and the order of the calls are in
 // capture_audio_core.h (Session, with its tests); capture_audio.cpp is the mixer port on the SDK's audio system and this interface.
 //

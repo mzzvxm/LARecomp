@@ -945,8 +945,8 @@ class Parser {
                 Error(line, "car <id> <what the car does> (the id is letters, digits and _)");
                 return;
             }
-            // The car verbs of the cars package (car_verbs.h) are read here, so a bad line is an error with its number; a verb that
-            // is not one of theirs (a path: M4c) passes.
+            // Parse the car verbs here so errors include the line number. The
+            // route parser handles path verbs that the car parser passes through.
             CarCommand car;
             std::string why;
             if (ParseCarCommand(a, &car, &why) == CarParse::kError) {
@@ -1201,8 +1201,8 @@ constexpr std::string_view kRefusedCvars[] = {
     "online_master_server",
     "server_browser_servers",
     "server_browser_pending",
-    "mcla_state_log",                    // the state log's file or folder (M3a)
-    "mcla_freecam_record",               // writes a flight file (M1d)
+    "mcla_state_log",                    // the state log's file or folder
+    "mcla_freecam_record",               // writes a flight file
     "mcla_freecam_out",                  // names it
 };
 

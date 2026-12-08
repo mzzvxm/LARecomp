@@ -35,10 +35,10 @@ void SceneBegin(const Scene& scene);
 void SceneEnd();
 void NoteMark(const std::string& name);
 
-// The folder of the take being written (M2b): where a scene's `statelog on` goes when it names no folder. Empty: the default.
+// The folder of the take being written: where a scene's `statelog on` goes when it names no folder. Empty: the default.
 void SetTakeFolder(const std::string& folder);
 
-// The cars of the scene, by the id the scene gave them (M4's registry: car_registry.h, cars.h). Registered once; read on the game
+// The cars of the scene, by the id the scene gave them (the car registry in car_registry.h, cars.h). Registered once; read on the game
 // thread once an update while a log is open. `count` = the cars known now, the player not among them; `get` fills the id and the
 // matrix (right, up, back, position, 16 floats: the entity's world matrix) of car `index` and says whether it has a pose this update.
 struct CarSource {

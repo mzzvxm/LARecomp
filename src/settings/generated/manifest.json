@@ -4914,7 +4914,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"While FSR or DLSS draws the scene at the output's size (FSR's Native AA, DLAA): the game's post \"\n    \"chain before the upscale (the half-size downsample that the bloom's bright pass, the exposure \"\n    \"and the motion blur's half-size layer are made from) reads the previous frame's upscaled \"\n    \"picture, as it does at every other mode (on, the default since 2026-11-14: measured on a still \"\n    \"pause view with FSR Native AA, flat areas 8x and the distant tower 3x steadier). Off: the old \"\n    \"path, the raw jittered scene at that size, kept for A/B. Live.\"",
+  "help": "\"While FSR or DLSS draws the scene at the output's size (FSR's Native \"\n    \"AA, DLAA): the game's post chain before the upscale (the half-size downsample that the bloom's bright pass, \"\n    \"the exposure and the motion blur's half-size layer are made from) reads the previous frame's upscaled \"\n    \"picture, as it does at every other mode. Off: the old path, the raw jittered scene at that size, kept for \"\n    \"A/B. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],

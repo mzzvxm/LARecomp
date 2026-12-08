@@ -2007,12 +2007,11 @@ class GPUSettings final : public rex::SettingOwner {
     "(upscaler_masks.h). Off: no mask is made and the upscaler trusts its history everywhere, "
     "for A/B (a mask that is wrong shows as shimmer where it covers). Live.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_gpu_upscaler_post_reads_output, true, "While FSR or DLSS draws the scene at the output's size (FSR's Native AA, DLAA): the game's post "
-    "chain before the upscale (the half-size downsample that the bloom's bright pass, the exposure "
-    "and the motion blur's half-size layer are made from) reads the previous frame's upscaled "
-    "picture, as it does at every other mode (on, the default since 2026-11-14: measured on a still "
-    "pause view with FSR Native AA, flat areas 8x and the distant tower 3x steadier). Off: the old "
-    "path, the raw jittered scene at that size, kept for A/B. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_upscaler_post_reads_output, true, "While FSR or DLSS draws the scene at the output's size (FSR's Native "
+    "AA, DLAA): the game's post chain before the upscale (the half-size downsample that the bloom's bright pass, "
+    "the exposure and the motion blur's half-size layer are made from) reads the previous frame's upscaled "
+    "picture, as it does at every other mode. Off: the old path, the raw jittered scene at that size, kept for "
+    "A/B. Live.", rex::kDebugOnly);
 
   REX_SETTING(f64, mcla_gpu_upscaler_sharpness, 0.2, "How much the FSR upscalers sharpen their picture (AMD's RCAS pass), 0 to 1: 0 adds no "
     "sharpening, 1 the most. DLSS has no sharpening. Live.", rex::Range{0.0, 1.0});

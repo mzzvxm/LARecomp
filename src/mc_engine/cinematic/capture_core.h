@@ -1,6 +1,6 @@
 #pragma once
 //
-// Capture mode of the trailer toolkit (work package M2a), the pure half: the fixed step in the game's own ticks, the tag that
+// Capture mode of the trailer toolkit, the pure half: the fixed step in the game's own ticks, the tag that
 // ties a picture to the update it shows, the books of the frame gate, the take's books, the scene clock's maths and the
 // ffmpeg command line. It knows nothing of the game, the SDK, the renderer or the log, so capture_core_test.cpp builds it on
 // its own. capture_mode.cpp is the glue (the cvars, the gate, the take, the sink); gpu/capture_readback.cpp is the render thread's

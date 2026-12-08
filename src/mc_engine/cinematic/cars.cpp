@@ -1,6 +1,6 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
 //
-// The scene's cars in the game (trailer toolkit, work packages M4b and M4d): see cars.h. The statements are in car_verbs.h, the order
+// The scene's cars in the game: see cars.h. The statements are in car_verbs.h, the order
 // of the native calls in car_spawn.h (a pure script, tested without the game); what is here is making the calls and reading the poses.
 //
 // WHERE AND WHEN. The scene runner (scene_runtime.cpp) hands the `car` keys that come due to the applier registered here; the applier
@@ -30,7 +30,7 @@
 // item (the walk of the layout pool's lists by id, then item+76 the bound car, car+128 the update copy of its matrix) so that the registry, the camera's `car:<id>` and
 // the state log see it; the first read is logged beside what the scene asked for.
 //
-// PATHS (M4c). `car <id> path <route> [speed <x>] [mode brain|kinematic]` and `car <id> stop`. The route file is read when the scene starts (beside the
+// PATHS. `car <id> path <route> [speed <x>] [mode brain|kinematic]` and `car <id> stop`. The route file is read when the scene starts (beside the
 // scene file, or in a `routes` folder beside it). Kinematic: every update, for each car that has a path and is ready, one Racer_Teleport(racer, place,
 // heading, speed) at the place the route has at the PATH CLOCK (the scene's time with the scene's time scale applied, integrated here: a car follows a
 // slowed-down world); the first one puts the car on the route's first point. Brain: BrainFactory_CreateBrainCruising, SetSpeed, SetDestSpeed,
@@ -38,8 +38,8 @@
 // steps; the brain's state byte and destination index (brain+1708, brain+1656) are READ from the guest memory every update for the log. Nothing in the
 // guest memory is written by the host.
 //
-// THE POSE (M4d). racer+48 -> entity, entity+28 -> matrix, 16 floats from matrix+16: right, up, BACK, position. That is what E4's
-// matrix route read for the player and for the spawned car (racer+0x470 holds the 0xCDCDCDCD fill outside a race). Every update the
+// THE POSE. racer+48 -> entity, entity+28 -> matrix, 16 floats from matrix+16: right, up, BACK, position. This layout works for the
+// player and spawned cars (racer+0x470 holds the 0xCDCDCDCD fill outside a race). Every update the
 // matrix of each car that exists is read into the registry; GetCarPose / CarMatrixById read it again at the moment they are asked.
 // Racer_GetPosition is called once after a car is placed and compared with the matrix (the log line says how far apart they are).
 //
@@ -99,11 +99,11 @@
 #include "larecomp_guest.h"
 
 #if __has_include("camera_runtime.h")
-#include "camera_runtime.h"  // M1b: SetCarResolver. Present once its branch is merged; then the registry is the camera's car source
+#include "camera_runtime.h"  // SetCarResolver wires the car registry into the scene camera.
 #define LARECOMP_CARS_HAS_CAMERA_RUNTIME 1
 #endif
 #if __has_include("state_log.h")
-#include "state_log.h"  // M3a: RegisterCarSource. Present once its branch is merged; then the registry is the state log's source for the scene's cars
+#include "state_log.h"  // RegisterCarSource supplies the state log with the scene's cars.
 #define LARECOMP_CARS_HAS_STATE_LOG 1
 #endif
 
@@ -111,7 +111,7 @@ namespace mc::cinematic {
 
 namespace {
 
-// ---------------------------------------------------------------- guest addresses (the generated code and the notes of E4)
+// ---------------------------------------------------------------- guest addresses
 
 constexpr uint32_t kPauseStatePtr = 0x828CCEA0;     // +4 paused, +10 run-one-frame
 constexpr uint32_t kAmbientMgrPtr = 0x8286D8E4;
@@ -411,8 +411,7 @@ struct RouteEntry {
     std::string error;  // why there is none
 };
 
-// How a scene car's matrix reads, so that a car whose pose goes stale says why in the log (M4c's first run: a car's pose stopped updating a second into its
-// path, the log said "the car lags" and nothing said the matrix was no longer taken).
+// Track failed matrix reads so the log can explain when a scene car's pose stops updating.
 struct ReadHealth {
     uint64_t failing_since = 0;  // the update the current run of refused reads began (0: the last read was taken)
     uint64_t refused = 0;        // refused reads of the scene so far
@@ -462,7 +461,7 @@ void FlushEvents() {
 }
 
 // The one line a scene's cars end with: every car the scene made is deleted (or failed). Written by TickCars when the clean-up after the scene's end finished, or by the
-// scene's end itself when the scene had deleted its cars already (TickCars no longer runs then: M4c's first run waited for a line that was never written).
+// scene's end itself when the scene had deleted its cars already. TickCars no longer runs then.
 void LogNothingLeft() {
     LARECOMP_APP_INFO("[cars] nothing left to do: {} car(s) made, {} deleted, {} failed", g.dir.spawned(), g.dir.deleted(), g.dir.failed());
 }

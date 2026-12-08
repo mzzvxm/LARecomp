@@ -1,4 +1,4 @@
-// The Director's TCP channel for agents: see line_server.h.
+// The Director's TCP channel for clients: see line_server.h.
 
 #include "line_server.h"
 
@@ -583,7 +583,7 @@ void LineServer::Run() {
             clients_.erase(std::remove_if(clients_.begin(), clients_.end(), [&](const auto& c) { return std::find(gone.begin(), gone.end(), c) != gone.end(); }), clients_.end());
         }
     }
-    // the end: tell the agents' side the connection is closing by closing it
+    // the end: tell the clients' side the connection is closing by closing it
     std::vector<std::shared_ptr<Client>> all;
     {
         std::lock_guard<std::mutex> lock(clients_mutex_);

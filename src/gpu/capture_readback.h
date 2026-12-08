@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- capture mode (trailer toolkit M2a): the take's readback
+// MCLA GPU renderer -- capture mode: the take's readback
 // ===========================================================================
 // A take (mc_engine/cinematic/capture_mode.cpp) reads every guest frame back, as the present pass writes it: the
 // front buffer (or the frame layers' composition) through the display's gamma table, 1:1 at the
@@ -20,7 +20,7 @@
 // submitted (AfterAdvance), so the readback is done when the present returns and the game's next
 // update can start. With a lag the copy is processed by the ring's own retirement, a frame later.
 //
-// Memory (M2b): how many readback buffers are made (2 to kReadbacks) is the take's memory plan
+// Memory: how many readback buffers are made (2 to kReadbacks) is the take's memory plan
 // (mc::cinematic::CaptureMemoryPlan: a hard cap and the free memory), asked before anything is made; a
 // plan that does not fit ends the take and the frame is reported lost. The target and the buffers go
 // when the take ends (BeginPresent finds no take running): nothing stays allocated between takes.

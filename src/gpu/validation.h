@@ -1,8 +1,8 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- validation of the captured stream (milestone M3)
+// MCLA GPU renderer -- validation of the captured stream
 // ===========================================================================
-// Decodes every record the render thread receives and checks what M4 will
+// Decodes every record the render thread receives and checks what replay will
 // need from it: shader identities in
 // the pack, shader objects created, spec variants, input layouts against the
 // pack's vertex elements, render target / depth / texture formats, the

@@ -5,7 +5,7 @@
 //     clang++ -std=c++23 -O1 -I src/gpu src/gpu/gi_frame_test.cpp
 //   run: larecomp_gi_frame_test [-v] [<hlsl/gi_common.hlsli>]   (without the path the .hlsli is found from this file's own place: hlsl/; -v prints every check with its numbers)
 //
-// It checks: the budgets' numbers against M3 section 6 and the cells of the (tier, level) table; the toroidal addressing (the slot of every coordinate, the tiles of a cascade
+// It checks: the budgets' numbers and the cells of the (tier, level) table; the toroidal addressing (the slot of every coordinate, the tiles of a cascade
 // tile the atlas without overlap, the boxes a move exposes are exactly the coordinates that entered the window, whatever the move); the octahedral map against the G-buffer's and the
 // border's continuity; the integration of rays into a texel against closed forms (a uniform environment, an open ground, a sky); the ground baseline against an integrated open ground; the
 // rows of a frame; and the lookup, on synthetic fields whose answer is known (a uniform field, a cosine lobe, a gradient, a wall between probes with and without the moments, the
@@ -224,7 +224,7 @@ void BudgetChecks() {
   const gi::Budget& standard = gi::BudgetOf(Layout::kStandard);
   const gi::Budget& extended = gi::BudgetOf(Layout::kExtended);
   const gi::Budget& none = gi::BudgetOf(Layout::kNone);
-  // M3 section 6, and city_hit_format.h's HitBudget (gi_cascades, gi_rays_per_probe, gi_rays_per_frame, gi_pixel_pass)
+  // The budget table and city_hit_format.h's HitBudget (gi_cascades, gi_rays_per_probe, gi_rays_per_frame, gi_pixel_pass)
   Check(none.cascade_count == 0 && gi::BudgetRaysPerFrame(none) == 0 && gi::AtlasBytes(none) == 0, "no layout: no cascades, no rays, no memory");
   Check(lean.cascade_count == 2 && standard.cascade_count == 3 && extended.cascade_count == 4, "2 / 3 / 4 cascades");
   Check(lean.cascade[0].rays_per_probe == 32 && lean.cascade[1].rays_per_probe == 32, "Mid: 32 rays a probe");

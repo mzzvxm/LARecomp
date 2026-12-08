@@ -44,7 +44,7 @@
 //             next hand-over comes after its "render done") calls CaptureOnHandOver, which stamps the frame with the update that just
 //             ran and whether it is the take's. The guest's swap (CaptureOnSwap) hands the stamp to the present record. The first
 //             capture tagged a frame at its swap with the update count of that moment: the swap of the frame before a take could come
-//             after the take's first gate, so a take began with a repeated picture and its last picture was cut off (E7, 240 updates
+//             after the take's first gate, so a take began with a repeated picture and its last picture was cut off (240 updates
 //             gave 241 rows, the first repeated and the 240th lost). A stamp cannot be late.
 //   gate      before every update of a take the game waits until every frame handed over has been read back (or reported lost);
 //             before the update after the take's end it waits for the last one, so the take ends with its last frame in the sink.
@@ -54,10 +54,10 @@
 // update, makes the take's rows and updates disagree, and the verdict at the end says so. A wait that runs out is a wait in which NOTHING moved
 // for the timeout (no frame read back, lost or written): a writer that is slow but finishes frames never times the game out.
 //
-// THE TAKE FOLDER (M2b). A take is a folder (take_folder.h lists what is in it); take.json is written when the take starts and again when it ends, with the
+// THE TAKE FOLDER. A take is a folder (take_folder.h lists what is in it); take.json is written when the take starts and again when it ends, with the
 // verdict: `complete` (one picture for every update, none dropped or repeated, the output is what the frames say), `inexact`, or `failed` with the reason.
 //
-// THE MEMORY BOUND (M2b). The memory a take holds is fixed when it starts: CaptureMemoryPlan (the render thread, at the first frame) fits the GPU readback
+// THE MEMORY BOUND. The memory a take holds is fixed when it starts: CaptureMemoryPlan (the render thread, at the first frame) fits the GPU readback
 // buffers and the host ring to mcla_capture_memory_mb and to the PC's free memory less mcla_capture_ram_floor_mb (take_folder.h PlanMemory), or the take
 // fails with what it needs. The ring is core::HostRing: the render thread takes a free buffer (CaptureAcquire) and WAITS when all are queued or being
 // written, so a writer slower than the render slows the render, the gate and the game, and nothing is queued anywhere else; it gives up only when the
@@ -65,7 +65,7 @@
 // the take when it falls below the floor. A failed take (TakeFail) ends at the game's next gate; the scene's request is not taken up again until it has
 // gone to 0.
 //
-// THE SOUND (M2c). The take's audio is capture_audio.h's: at the take's start (BeginTake) the game's mixer is taken over, at every gate
+// THE SOUND. The take's audio is capture_audio.h's: at the take's start (BeginTake) the game's mixer is taken over, at every gate
 // (GateInTake) it is given the tickets that cover the video frames so far and its frames are written to the take folder's audio.wav, at the end
 // (EndTake) the real output gets its mixer back. Nothing else of the take knows about it.
 //
@@ -669,7 +669,7 @@ bool OpenSink(const mc::cinematic::FrameFormat& f) {
     }
     // The program or the file first: a take that cannot start ffmpeg or open its file never allocates the ring.
     if (core::SinkUsesFfmpeg(s.kind)) {
-        // CHECK: `-pix_fmt bgr0` is taken by the ffv1 encoder of the ffmpeg 9.0 full build (E7's 4K take ran with it: 1224 MB mkv); the png
+        // CHECK: `-pix_fmt bgr0` is taken by the ffv1 encoder of the ffmpeg 9.0 full build (tested in a 4K take: 1224 MB mkv); the png
         // line (-c:v png -pix_fmt rgb24, image2 numbering from 0, -fps_mode passthrough) has not run.
         const std::string& program = larecomp::settings::mcla_capture_ffmpeg.Get();
         const std::string cmd = s.kind == core::SinkKind::kPng
@@ -1386,7 +1386,7 @@ void BeginTake(uint64_t u0, double fps) {
         g_visual_mask.store(t.visual.mask, std::memory_order_release);
     }
 #if defined(LARECOMP_HAS_GPU)
-    // No draw is left out for a pipeline that is still being made while the take runs (gpu/sync_builds.h, M2d): the renderer waits for it.
+    // No draw is left out for a pipeline that is still being made while the take runs (gpu/sync_builds.h): the renderer waits for it.
     ::mcla::gpu::sync_builds::SetCaptureActive(true);
 #endif
     {
@@ -1774,7 +1774,7 @@ void CaptureOnSwap() {
     // frame pacing sets from the same hook): a tag that arrived after the record would be dropped. The stamp was set by the hand-over of
     // this very frame, while this thread was idle, so it can neither be older nor newer than the frame.
     // CHECK: that Patch_60FPS_Byte (sub_824199B0's swap-interval patch) runs on every swap before the present record is written; the pacer
-    // relies on the same, and E7's CaptureOnSwap ran from here, but a swap that does not pass through it is a take frame with no tag (lost).
+    // relies on the same, but a swap that does not pass through it is a take frame with no tag (lost).
     if (g_stamp.load(std::memory_order_acquire) == 0) return;
     const uint64_t tag = g_stamp.exchange(0, std::memory_order_acq_rel);
 #if defined(LARECOMP_HAS_GPU)

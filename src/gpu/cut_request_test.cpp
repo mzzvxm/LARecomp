@@ -72,7 +72,7 @@ void TestSameCamera() {
 
 void TestRequests() {
   const CameraPose before = Cam(100, 5, -50, 30);
-  // E5's defect: a cut that only turns. The frame before it stands where the cut frame stands, so a match by position would have
+  // A cut that only turns. The frame before it stands where the cut frame stands, so a match by position would have
   // fired on it, one frame early.
   const CameraPose turned = Cam(100, 5, -50, 70);
   Requests r;
@@ -80,7 +80,7 @@ void TestRequests() {
   r.Submit(3914, turned);
   Check(r.Pending(), "pending after a submit");
   Requests::Taken t = r.Take(before);
-  Check(!t.hit, "the frame before a turn-only cut does not match (E5: it fired a frame early)");
+  Check(!t.hit, "the frame before a turn-only cut does not match");
   Check(r.Pending(), "... and the request waits");
   t = r.Take(turned);
   Check(t.hit && t.game_frame == 3914 && t.age == 2 && t.skipped == 0, "the cut frame matches: game frame 3914, the second anchor");
@@ -208,7 +208,7 @@ void TestCameraFromBank() {
 
 // The cut request of the first smoke run never met an anchor: the camera hook put the third row of the camera slots (the camera's
 // BACK) into the request as the FORWARD vector, so the request's forward was the opposite of the anchor's (minus c14) and the match
-// failed on every frame of the 240. The numbers are the E5 run's chase camera (the game's own, at the car's spawn): the third row
+// failed on every frame of the 240. The numbers are the chase camera (the game's own, at the car's spawn): the third row
 // (0.4737, 0.0670, -0.8782) is also the anchor's c14, and the renderer logged "looking along -0.4737, -0.0670, 0.8782", toward the car.
 void TestHookRowsAreTheAnchorsRows() {
   const double row0[3] = {-0.8806, 0.0170, -0.4737};  // the right: up x back
@@ -223,7 +223,7 @@ void TestHookRowsAreTheAnchorsRows() {
     PutBe(bank.data(), 15, c, float(pos[c]));
   }
   CameraPose anchor;
-  Check(CameraFromGuestBank(bank.data(), &anchor), "the E5 camera is read from the bank");
+  Check(CameraFromGuestBank(bank.data(), &anchor), "the chase camera is read from the bank");
   CheckNum(anchor.forward[0], -0.4737, "the anchor looks along minus the third row: x", 1e-4);
   CheckNum(anchor.forward[2], 0.8782, "the anchor looks along minus the third row: z", 1e-4);
 

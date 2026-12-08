@@ -248,7 +248,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/take_file.cpp
     src/mc_engine/cinematic/capture_mode.cpp
 
-    # Trailer toolkit M2c: the take's sound. On rexglue 0.11 a take holds the tap in front of the output device (music/audio_tap.h, made by audio_output.h),
+    # Trailer toolkit: the take's sound. On rexglue 0.11 a take holds the tap in front of the output device (music/audio_tap.h, made by audio_output.h),
     # pulls the SDK's mix itself and gates the game's audio callback (hooks/audio_mixer.cpp); the sample books, the session and the WAV file are in capture_audio_core.
     src/mc_engine/cinematic/capture_audio_core.cpp
     src/mc_engine/cinematic/capture_audio.cpp
@@ -277,7 +277,7 @@ set(LARECOMP_SOURCES
     src/mc_engine/cinematic/director/atlas_core.cpp
     src/mc_engine/cinematic/director/atlas_answers.cpp
     src/mc_engine/cinematic/director/handlers_world.cpp
-    # The scene's `split` track on the renderer's before/after split (trailer toolkit M5b).
+    # The scene's split track drives the renderer's before-and-after view.
     src/mc_engine/cinematic/split_runtime.cpp
 
     # The Director (documentation/DIRECTOR-PROTOCOL.md) shares one command layer between the panel, scene files and remote clients.

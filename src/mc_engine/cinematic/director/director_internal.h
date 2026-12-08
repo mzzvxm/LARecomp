@@ -43,7 +43,7 @@ inline Schema MakeSchema(const char* group, const char* summary, std::vector<Arg
 
 // ---------------------------------------------------------------------------------------------------------------- the scene as the Director keeps it
 
-// The scene file's text and its revision. Every change of the text, by anyone, is one revision: an edit of the Director (agent or panel), an undo, a proposal
+// The scene file's text and its revision. Every change of the text, by anyone, is one revision: an edit of the Director (client or panel), an undo, a proposal
 // accepted, a file saved by a person (noticed when the runner reads it).
 struct SceneDoc {
     std::string path;  // the file as the runner has it
@@ -80,7 +80,7 @@ struct EditOutcome {
     std::vector<int> lines;
 };
 // Applies ops to the scene file (base_rev checked: stale when the file moved on), writes it, keeps the revision, loads it in the runner and tells the clients.
-// `by`: "agent", "panel", ... A result that does not parse is refused unless allow_errors (or the scene did not parse before).
+// The by argument identifies the editor. Parse errors are allowed when allow_errors is set or the previous text already had errors.
 EditOutcome ApplySceneEdit(const std::vector<EditOp>& ops, int64_t base_rev, const char* by, bool allow_errors);
 // One line inserted at the current revision (the [file] commands).
 EditOutcome InsertSceneLine(const std::string& text, const char* by);
