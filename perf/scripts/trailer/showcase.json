@@ -1,8 +1,4 @@
 {
-  "item": "TRAILER-SHOWCASE-SCENES",
-  "question": "Can the seven frozen Director shots carry two clean preset wipes in the graphics showcase trailer?",
-  "decision": "LAND/DROP/PARK TRAILER-SHOWCASE-SCENES. LAND shots with three exact 4K30 plates, zero lost frames, cross-pass time within 1 microsecond and player position within 0.10 m per axis, and two readable wipes on review. DROP valid shots with no readable change. PARK unresolved shots after round 2.",
-  "expires": "2026-11-29T18:00:00-05:00",
   "fps": 30,
   "presets": ["vanilla", "enhanced", "enhanced_rt"],
   "wipe_starts": [1.5, 3.5],

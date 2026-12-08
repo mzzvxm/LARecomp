@@ -1,4 +1,4 @@
-# CHECK: Inside the Sixth Street viaduct at the rtld0-bridge.scene camera. Confirm the deck and headlight pool read together.
+# Inside the Sixth Street viaduct. Keep the deck and headlight pool visible together.
 scene showcase-07-covered-underpass fps 30 step 1/30
 world hour 23 hold weather nice traffic off peds off parked off police off timescale 0.01
 hud off
