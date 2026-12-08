@@ -461,11 +461,11 @@ inline constexpr uint32_t kFlagCheckBlocked = 1u << 2;   // mcla_gpu_rt_lights_c
 inline constexpr uint32_t kFlagBlue = 1u << 3;           // the shared blue noise (mcla_gpu_noise_blue); off: the first versions' gradient noise (a comparison only)
 
 // The header: row 0 the MASK's size (the images' and the guides'), the frame, the flags; row 1 the lights, the rays, the ray mask (unused) and the step (the traced pixels a mask texel spans on an axis);
-// row 2 the camera's lens and the range; row 3 the occlusion's traced size (the depth image the trace reads is this size) and two reserved words.
+// row 2 the camera's lens, maximum trace range and safe city receiver radius; row 3 the occlusion's traced size and two reserved words.
 struct alignas(16) GpuRtHeader {
   uint32_t width, height, frame, flags;
   uint32_t light_count, rays, ray_mask, step;
-  float tan_x, tan_y, max_range, reserved1;
+  float tan_x, tan_y, max_range, city_safe_range;
   uint32_t traced_width, traced_height, reserved2[2];
 };
 static_assert(sizeof(GpuRtHeader) == 64 && std::is_trivially_copyable_v<GpuRtHeader>);
