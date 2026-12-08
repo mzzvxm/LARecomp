@@ -27,7 +27,7 @@ int main() {
   CHECK(rendered.Mean(2 * S).mean_ms == 10);
   rendered.Push(2 * S);
   rendered.Push(2 * S + 50 * MS);
-  CHECK(rendered.Mean(2 * S + 50 * MS).count == 96);
+  CHECK(rendered.Mean(2 * S + 50 * MS).count == 46);
   CHECK(rendered.Tail(2 * S + 50 * MS).count == 101);
   CHECK(rendered.Tail(2 * S + 50 * MS).p99_ms == 10);
   CHECK(rendered.Tail(2 * S + 50 * MS).low_fps == 100.0 / 3);
@@ -38,6 +38,16 @@ int main() {
   rendered.Push(3 * S);
   CHECK(rendered.Mean(3 * S).mean_ms == 2000);
   CHECK(rendered.Tail(3 * S).p99_ms == 2000);
+
+  perf::Intervals recovery;
+  recovery.Push(S);
+  recovery.Push(S + 300 * MS);
+  recovery.Push(S + 500 * MS);
+  for (int i = 1; i <= 50; ++i) {
+    recovery.Push(S + (500 + i * 10) * MS);
+  }
+  CHECK(recovery.Mean(2 * S).fps == 100);
+  CHECK(recovery.Tail(2 * S).count == 52);
 
   // Two successful pacer calls for each successful real present. A missing
   // generated call makes one real-sized interval, with no estimated sample.
@@ -51,8 +61,10 @@ int main() {
   pacer.Graph(2 * S, graph);
   CHECK(graph.size() == perf::kGraphSize);
   CHECK(graph[graph.size() - 3] == 10);
-  CHECK(pacer.Mean(2 * S).fps == 199);
+  CHECK(pacer.Mean(2 * S).fps == 198);
 
+  pacer.Graph(2 * S + 750 * MS, graph);
+  CHECK(graph.size() == perf::kGraphSize);
   pacer.Graph(3 * S, graph);
   CHECK(graph.empty());
 
@@ -63,8 +75,11 @@ int main() {
   dlss.Push({S + 500 * MS, S + 750 * MS, 40});
   dlss.Push({S + 750 * MS, 2 * S, 10});
   dlss.Push({2 * S, 2 * S + 250 * MS, 20});
-  CHECK(dlss.Read(2 * S + 250 * MS).fps == 96);
-  CHECK(dlss.Read(2 * S + 250 * MS).from == S + 250 * MS);
+  CHECK(dlss.Read(2 * S + 250 * MS).fps == 60);
+  CHECK(dlss.Read(2 * S + 250 * MS).from == S + 750 * MS);
+  CHECK(dlss.Read(2 * S + 375 * MS).fps == 80);
+  CHECK(dlss.Read(2 * S + 375 * MS).from == 2 * S);
+  CHECK(dlss.Read(2 * S + 501 * MS).to == 0);
   dlss.Push({3 * S, 3 * S + 250 * MS, 0});
   CHECK(dlss.Read(3 * S + 250 * MS).from == 3 * S);
   CHECK(dlss.Read(3 * S + 250 * MS).fps == 0);
