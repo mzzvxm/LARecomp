@@ -2,6 +2,11 @@ project_name = "larecomp"
 file_path = "assets/default.xex"
 out_directory_path = "generated"
 
+cr_as_local = true
+xer_as_local = true
+ctr_as_local = true
+reserved_as_local = true
+
 # rexglue 0.11: the 0xE0000000 view is mapped at its exact 4 KB offset by the SDK itself (placeholders
 # at a page aligned offset, Windows 10 1803 or later), so the old exact_e0_view option is gone.
 
