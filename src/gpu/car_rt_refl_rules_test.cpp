@@ -372,7 +372,7 @@ void RawChecks(const std::string& dir) {
   }
   if (dir.empty()) return;
   const std::string rules = Read(dir, "car_rt_refl_rules.h"), header = Read(dir, "car_rt_refl.h"), cpp = Read(dir, "car_rt_refl.cpp"), hit = Read(dir, "hlsl/car_rt_refl_hit_cs.hlsl"),
-                    denoise = Read(dir, "hlsl/car_rt_refl_denoise_cs.hlsl"), cmake = Read(dir, "CMakeLists.txt"), shaders = Read(dir, "host_shaders.h"), self_cpp = Read(dir, "car_selfrefl.cpp"),
+                    denoise = Read(dir, "hlsl/car_rt_refl_denoise_cs.hlsl"), cmake = Read(dir, "CMakeLists.txt"), shaders = Read(dir, "host_shaders.h"), shader_blobs = Read(dir, "host_shaders.cpp"), self_cpp = Read(dir, "car_selfrefl.cpp"),
                     self_h = Read(dir, "car_selfrefl.h"), scene = Read(dir, "scene.cpp"), settings = Read(dir, "../settings/generated/settings_gpu.h"), manifest = Read(dir, "../settings/generated/manifest.json"),
                     meta = Read(dir, "../settings/generated/settings_meta.inc"), opp = Read(dir, "car_rt_opp_refl.cpp");
   const std::string trace = Read(dir, "hlsl/car_rt_refl_cs.hlsl");
@@ -412,7 +412,7 @@ void RawChecks(const std::string& dir) {
             Has(cpp, "hit_push.image[2] = float(history.width);"),
         "RR-4b: the host fills the push as the shader reads it");
   // the build
-  Check(Has(cmake, "larecomp_gpu_host_shader(car_rt_refl_hit_cs cs_6_0)") && Has(shaders, "#include \"car_rt_refl_hit_cs.hlsl.dxil.h\"") && Has(shaders, "#include \"car_rt_refl_hit_cs.hlsl.spirv.h\"") &&
+  Check(Has(cmake, "larecomp_gpu_host_shader(car_rt_refl_hit_cs cs_6_0)") && Has(shader_blobs, "#include \"car_rt_refl_hit_cs.hlsl.dxil.h\"") && Has(shader_blobs, "#include \"car_rt_refl_hit_cs.hlsl.spirv.h\"") &&
             Has(shaders, "inline HostShaderBlob CarRtReflHitShader() {\n  return MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_hit_cs);\n}"),
         "RR-4b: the hit shader is built for both backends (plain Shader Model 6.0) and handed out");
   // the host: nothing raw unless asked

@@ -388,9 +388,10 @@ int main(int argc, char** argv) {
     const std::string player = ReadFile(src + "/gpu/car_rt_refl.cpp");
     const std::string cmake = ReadFile(src + "/gpu/CMakeLists.txt");
     const std::string shaders = ReadFile(src + "/gpu/host_shaders.h");
+    const std::string shader_blobs = ReadFile(src + "/gpu/host_shaders.cpp");
     const std::string scene = ReadFile(src + "/gpu/car_rt_scene.cpp");
     const std::string inst = ReadFile(src + "/gpu/car_rt_instances.cpp");
-    if (hlsli.empty() || refl.empty() || common.empty() || host.empty() || player.empty() || cmake.empty() || shaders.empty()) {
+    if (hlsli.empty() || refl.empty() || common.empty() || host.empty() || player.empty() || cmake.empty() || shaders.empty() || shader_blobs.empty()) {
       std::printf("the sources were not found under %s: the text checks are skipped\n", src.c_str());
     } else {
       char line[160];
@@ -430,7 +431,7 @@ int main(int argc, char** argv) {
       Check(Has(cmake, "larecomp_gpu_host_shader_rt(car_rt_refl_opp_cs cs_6_5 SOURCE car_rt_refl_cs DEFINES CAR_RT_REFL_OPPONENTS=1)") && Has(cmake, "car_rt_opp_refl.cpp") &&
                 Has(cmake, "larecomp_car_rt_opp_refl_rules_test"),
             "the build has the variant, the source and the test");
-      Check(Has(shaders, "car_rt_refl_opp_cs.hlsl.dxil.h") && Has(shaders, "car_rt_refl_opp_cs.hlsl.spirv.h") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_opp_cs)"),
+      Check(Has(shader_blobs, "car_rt_refl_opp_cs.hlsl.dxil.h") && Has(shader_blobs, "car_rt_refl_opp_cs.hlsl.spirv.h") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_opp_cs)"),
             "host_shaders.h includes the variant's two blobs and names it");
       Check(Has(scene, "view_.other_paint_instances = cars.other_paint_instances;") && Has(scene, "view_.player_row = cars.player_row;") && Has(inst, "car_rt_opp_refl::AppendPlayerRecord(&list_, paints);"),
             "the scene hands the view the paint count and the player's row; the list makes the record");

@@ -1082,8 +1082,9 @@ void TestSources(const std::string& dir) {
             Has(cmake, "add_executable(larecomp_gi_update_rules_test EXCLUDE_FROM_ALL gi_update_rules_test.cpp)"),
         "CMake builds the two shaders (the trace as a ray tracing shader), gi_update.cpp and this test");
   const std::string shaders = ReadFile(dir + "/host_shaders.h");
+  const std::string shader_blobs = ReadFile(dir + "/host_shaders.cpp");
   Check(Has(shaders, "GiUpdateTraceShader()") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(gi_update_trace_cs)") && Has(shaders, "GiUpdateBlendShader()") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(gi_update_blend_cs)") &&
-            Count(shaders, "gi_update_trace_cs.hlsl.") == 2 && Count(shaders, "gi_update_blend_cs.hlsl.") == 2,
+            Count(shader_blobs, "gi_update_trace_cs.hlsl.") == 2 && Count(shader_blobs, "gi_update_blend_cs.hlsl.") == 2,
         "host_shaders.h has both shaders' blobs for both backends");
   const std::string precache = ReadFile(dir + "/host_precache.h");
   Check(Has(precache, "kGiUpdate = 33,"), "the precache has the update's owner key");

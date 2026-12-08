@@ -1036,16 +1036,16 @@ void RulesChecks(const std::string& gpu) {
   }
   // the pipelines' registrations: CMake lines, the blobs, the precache owner (a number of its own)
   {
-    std::string cmake, shaders, precache;
-    const bool read = Slurp(gpu + "/CMakeLists.txt", &cmake) && Slurp(gpu + "/host_shaders.h", &shaders) && Slurp(gpu + "/host_precache.h", &precache);
-    Check(read, "CMakeLists.txt, host_shaders.h and host_precache.h are readable");
+    std::string cmake, shaders, shader_blobs, precache;
+    const bool read = Slurp(gpu + "/CMakeLists.txt", &cmake) && Slurp(gpu + "/host_shaders.h", &shaders) && Slurp(gpu + "/host_shaders.cpp", &shader_blobs) && Slurp(gpu + "/host_precache.h", &precache);
+    Check(read, "CMakeLists.txt, host_shaders.h, host_shaders.cpp and host_precache.h are readable");
     if (read) {
       Check(Has(cmake, "larecomp_gpu_host_shader(rr_guides_cs cs_6_0 DEFINES RR_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(rr_guides_ms_cs cs_6_0 SOURCE rr_guides_cs DEFINES RR_MS=1)") &&
                 Has(cmake, "larecomp_gpu_host_shader(rr_guides_view_cs cs_6_0)") && Has(cmake, "    rr_guides.cpp\n") && Has(cmake, "add_executable(larecomp_rr_guides_test EXCLUDE_FROM_ALL rr_guides_test.cpp)"),
             "CMake builds the three shaders (single-sample and multisampled planes, the view), the pass's source and this test");
       bool blobs = true;
       for (const char* stem : {"rr_guides_cs", "rr_guides_ms_cs", "rr_guides_view_cs"}) {
-        blobs = blobs && Has(shaders, std::string("#include \"") + stem + ".hlsl.dxil.h\"") && Has(shaders, std::string("#include \"") + stem + ".hlsl.spirv.h\"") && Has(shaders, std::string("MCLA_GPU_HOST_SHADER_BLOB(") + stem + ")");
+        blobs = blobs && Has(shader_blobs, std::string("#include \"") + stem + ".hlsl.dxil.h\"") && Has(shader_blobs, std::string("#include \"") + stem + ".hlsl.spirv.h\"") && Has(shaders, std::string("MCLA_GPU_HOST_SHADER_BLOB(") + stem + ")");
       }
       Check(blobs && Has(shaders, "inline HostShaderBlob RrGuidesShader(bool multisampled)") && Has(shaders, "inline HostShaderBlob RrGuidesViewShader()"), "host_shaders.h includes both backends' blobs of the three shaders and hands them out");
       // the owners of the precache have numbers of their own

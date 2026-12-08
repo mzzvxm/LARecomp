@@ -1188,6 +1188,7 @@ void TestSources(const std::string& dir) {
   const std::string temporal = nc::ReadFile(dir + "/temporal.cpp");
   const std::string cmake = nc::ReadFile(dir + "/CMakeLists.txt");
   const std::string host_shaders = nc::ReadFile(dir + "/host_shaders.h");
+  const std::string shader_blobs = nc::ReadFile(dir + "/host_shaders.cpp");
   const std::string src = dir + "/..";
   const std::string settings = nc::ReadFile(src + "/settings/generated/settings_gpu.h");
   const std::string manifest = nc::ReadFile(src + "/settings/generated/manifest.json");
@@ -1278,7 +1279,7 @@ void TestSources(const std::string& dir) {
           "the combined atmosphere pass and the separate shafts pass both use the image returned by the temporal resolve");
   g_check(nc::Has(shafts_ps, "const float2 uv = (float2(pixel) + 0.5f) / size + g_push.tint.xy;") && nc::Has(shafts_ps, "const float held = clamp(history, lo - g_push.sun.w, hi + g_push.sun.w);") &&
               nc::Has(shafts_ps, "return float4(lerp(current, held, kept), 0.0f, 0.0f, 0.0f);") && nc::Has(cmake, "larecomp_gpu_host_shader(shafts_temporal_ps ps_6_0)") &&
-              nc::Has(host_shaders, "default: return MCLA_GPU_HOST_SHADER_BLOB(shafts_temporal_ps);") && nc::Has(host_shaders, "#include \"shafts_temporal_ps.hlsl.dxil.h\"") && nc::Has(host_shaders, "#include \"shafts_temporal_ps.hlsl.spirv.h\""),
+              nc::Has(host_shaders, "default: return MCLA_GPU_HOST_SHADER_BLOB(shafts_temporal_ps);") && nc::Has(shader_blobs, "#include \"shafts_temporal_ps.hlsl.dxil.h\"") && nc::Has(shader_blobs, "#include \"shafts_temporal_ps.hlsl.spirv.h\""),
           "shafts_temporal_ps reads the history at the sun's shift, clamps it to the 3x3 range and blends at the weight; registered in CMake and host_shaders.h");
   // EnsureImages clears the history's counters when it allocates or releases an image, before RecordTemporal decides. TestShaftsHistoryGate mirrors that decision so
   // the pass never reads an image that has not been drawn into

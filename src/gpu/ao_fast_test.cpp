@@ -556,10 +556,10 @@ bool HasDefine(const std::vector<std::string>& defines, const std::string& d) {
 }
 
 void TestFiles(const std::string& gpu_dir) {
-  std::string main_ps, common, atrous, temporal, cmake, ao_cpp, host_shaders;
+  std::string main_ps, common, atrous, temporal, cmake, ao_cpp, host_shaders, shader_blobs;
   if (!Slurp(gpu_dir + "/hlsl/ao_main_ps.hlsl", &main_ps) || !Slurp(gpu_dir + "/hlsl/ao_common.hlsli", &common) ||
       !Slurp(gpu_dir + "/hlsl/ao_atrous_ps.hlsl", &atrous) || !Slurp(gpu_dir + "/hlsl/ao_temporal_ps.hlsl", &temporal) ||
-      !Slurp(gpu_dir + "/CMakeLists.txt", &cmake) || !Slurp(gpu_dir + "/ao.cpp", &ao_cpp) || !Slurp(gpu_dir + "/host_shaders.h", &host_shaders)) {
+      !Slurp(gpu_dir + "/CMakeLists.txt", &cmake) || !Slurp(gpu_dir + "/ao.cpp", &ao_cpp) || !Slurp(gpu_dir + "/host_shaders.h", &host_shaders) || !Slurp(gpu_dir + "/host_shaders.cpp", &shader_blobs)) {
     Check(false, "the files of src/gpu could not be read (" + gpu_dir + ")");
     return;
   }
@@ -611,8 +611,8 @@ void TestFiles(const std::string& gpu_dir) {
           std::string(v.stem) + ": the ring's steps defined are the quality's");
     Check(HasDefine(defines, "AO_GI=1") == v.gi, std::string(v.stem) + ": the bitmask pass is compiled with AO_GI");
     Check(HasDefine(defines, "AO_FAST_ACOS=1") == v.fast, std::string(v.stem) + (v.fast ? ": the polynomial acos is compiled in" : ": the exact acos stays"));
-    Check(Has(host_shaders, std::string("\"") + v.stem + ".hlsl.dxil.h\"") && Has(host_shaders, std::string("\"") + v.stem + ".hlsl.spirv.h\""),
-          std::string(v.stem) + ": host_shaders.h includes both blobs");
+    Check(Has(shader_blobs, std::string("\"") + v.stem + ".hlsl.dxil.h\"") && Has(shader_blobs, std::string("\"") + v.stem + ".hlsl.spirv.h\""),
+          std::string(v.stem) + ": host_shaders.cpp includes both blobs");
     Check(Has(host_shaders, std::string("MCLA_GPU_HOST_SHADER_BLOB(") + v.stem + ")"), std::string(v.stem) + ": host_shaders.h hands the blob out");
   }
   // ao.cpp sends the counts the variants have compiled in

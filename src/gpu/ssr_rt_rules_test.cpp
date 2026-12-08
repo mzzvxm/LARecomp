@@ -874,9 +874,9 @@ void TestShaderSources(const std::string& dir) {
 
 
 void TestHostSources(const std::string& dir) {
-  std::string rt_cpp, rt_h, ssr_cpp, ssr_h, passes_cpp, passes_h, cmake, shaders_h, renderer_cpp, settings, order_h;
+  std::string rt_cpp, rt_h, ssr_cpp, ssr_h, passes_cpp, passes_h, cmake, shaders_h, shader_blobs, renderer_cpp, settings, order_h;
   if (!Slurp(dir + "/ssr_rt.cpp", &rt_cpp) || !Slurp(dir + "/ssr_rt.h", &rt_h) || !Slurp(dir + "/ssr.cpp", &ssr_cpp) || !Slurp(dir + "/ssr.h", &ssr_h) || !Slurp(dir + "/host_passes.cpp", &passes_cpp) ||
-      !Slurp(dir + "/host_passes.h", &passes_h) || !Slurp(dir + "/CMakeLists.txt", &cmake) || !Slurp(dir + "/host_shaders.h", &shaders_h) || !Slurp(dir + "/renderer.cpp", &renderer_cpp) ||
+      !Slurp(dir + "/host_passes.h", &passes_h) || !Slurp(dir + "/CMakeLists.txt", &cmake) || !Slurp(dir + "/host_shaders.h", &shaders_h) || !Slurp(dir + "/host_shaders.cpp", &shader_blobs) || !Slurp(dir + "/renderer.cpp", &renderer_cpp) ||
       !Slurp(dir + "/../settings/generated/settings_gpu.h", &settings) || !Slurp(dir + "/frame_order.h", &order_h)) {
     Check(false, "the host sources are in " + dir);
     return;
@@ -951,8 +951,8 @@ void TestHostSources(const std::string& dir) {
             Has(cmake, "larecomp_gpu_host_shader(ssr_trace_ps ps_6_0 DEFINES SSR_MS=0)"),
         "the build lists the fallback's source, its five shaders (the trace with SSR_RT 1 twice, the select pass, the trace pass twice) and the test; the plain trace's line is unchanged");
   Check(Has(shaders_h, "case 5: return MCLA_GPU_HOST_SHADER_BLOB(ssr_trace_rt_ps);") && Has(shaders_h, "case 6: return MCLA_GPU_HOST_SHADER_BLOB(ssr_trace_rt_ms_ps);") && Has(shaders_h, "case 0: return MCLA_GPU_HOST_SHADER_BLOB(ssr_trace_ps);") &&
-            Has(shaders_h, "ScreenReflectionsRtShader(uint32_t pass)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(ssr_rt_trace_ms_cs)") && Count(shaders_h, "ssr_rt_select_cs.hlsl.dxil.h") == 1 && Count(shaders_h, "ssr_rt_select_cs.hlsl.spirv.h") == 1 &&
-            Count(shaders_h, "ssr_trace_rt_ms_ps.hlsl.dxil.h") == 1 && Count(shaders_h, "ssr_trace_rt_ps.hlsl.spirv.h") == 1,
+            Has(shaders_h, "ScreenReflectionsRtShader(uint32_t pass)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(ssr_rt_trace_ms_cs)") && Count(shader_blobs, "ssr_rt_select_cs.hlsl.dxil.h") == 1 && Count(shader_blobs, "ssr_rt_select_cs.hlsl.spirv.h") == 1 &&
+            Count(shader_blobs, "ssr_trace_rt_ms_ps.hlsl.dxil.h") == 1 && Count(shader_blobs, "ssr_trace_rt_ps.hlsl.spirv.h") == 1,
         "the blobs: the plain numbering is unchanged, the new passes come after it");
   Check(Has(ssr_h, "kShaderTraceRt, kShaderTraceRtMs, kShaderApplyRaw, kShaderHit, kShaderCount") && Has(ssr_h, "kVTraceRt = kVApplyBase + 8, kVTraceRtMs, kVApplyRaw, kVHit, kVariantCount") && Has(ssr_h, "ScreenReflectionsRt rt_;") && Has(ssr_h, "InitializeRt(") && Has(ssr_h, "RtCensusText()"),
         "the effect's header has the new shaders, variants, the fallback and its two calls");
