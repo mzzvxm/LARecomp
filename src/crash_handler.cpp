@@ -332,7 +332,6 @@ std::filesystem::path ExeDir() {
 // leaves all five to us and a crash writes one report, ours. (On Windows it is the other way round for
 // SIGABRT: see InstallCrashLogger.)
 //
-//
 // InstallCrashLoggerAfterRuntime() therefore (1) registers OnUnconsumedFault AFTER the runtime's own
 // callback (the SDK adds that one when TitleRuntime::Load makes the guest memory, so the call belongs in
 // OnTitleLaunch, not OnInit: from OnInit the logger's callback came first and EVERY fault, a GPU write

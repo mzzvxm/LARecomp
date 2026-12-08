@@ -2,14 +2,12 @@
 //
 // LARecomp's guest access adapters for ReXGlue 0.11.
 //
-//
 //   AddressSpace(rt)   what rex::Runtime::memory() returned in 0.10 (a rex::memory::Memory): translate guest addresses, look
 //                      up heaps, change page protection, allocate from the system heap. It is rex::kernel::GuestAddressSpace
 //                      now, which has the same methods. The SDK gives it out only to guest threads (ThreadState::GetAddressSpace);
 //                      TitleRuntime::GetGuestHeap() is the same object seen as an ISystemHeap, which is how a host thread
 //                      (the UI, the renderer, the shader build) gets at it. The downcast is exact: GetGuestHeap() is
 //                      *state_->GetAddressSpace() in src/kernel/title_runtime.cpp.
-//
 //
 //   Membase()          rex::Runtime::instance()->virtual_membase(): the host base of the guest memory, null when no title is
 //                      loaded. REX_RUNTIME() is null before Load and from the first step of the shutdown, while guest threads
