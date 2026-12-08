@@ -436,8 +436,8 @@ bool IsGameInstalled(const std::filesystem::path& game_root) {
   return complete;
 }
 
-std::filesystem::path RememberedGameInstall(const std::filesystem::path& user_data_root) {
-  return iso_install::ReadRememberedInstallPath(user_data_root);
+std::filesystem::path RememberedGameInstall(const std::filesystem::path& user_data_root, std::string& why) {
+  return iso_install::ReadRememberedInstallPath(user_data_root, &why);
 }
 
 namespace {
