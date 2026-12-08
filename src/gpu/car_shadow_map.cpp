@@ -509,7 +509,7 @@ bool CarShadowMap::IsTrigger(const ResolveRecord& record, const ResolveCache::Su
   // end-of-scene copy, into 078B0000, before the anchor. The play view's rectangle starts at the origin and stays inside the picture;
   // the pause view's (4 guest samples: the pause menu's, the garage's and the map's worlds) three tiles come in an order nobody has
   // looked at, so any rectangle inside the picture will do and the destination must be the whole picture (menu_world.h). The
-  // contact shadows run in both, so the map is drawn in both (the owner's broken spoiler shadow was seen behind the pause menu).
+  // contact shadows run in both, so the map is drawn in both (the broken spoiler shadow was seen behind the pause menu).
   if (!summary.depth_copy || !summary.source || trigger_seen_) {
     return false;
   }

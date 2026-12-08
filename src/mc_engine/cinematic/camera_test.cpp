@@ -493,7 +493,7 @@ CameraTrack Track(const std::string& text) {
 }
 
 // The rows the game's camera slots hold: right, up and BACK. The first smoke run wrote the forward vector into the third row, so the
-// camera looked away from its car and no cut was ever met; the numbers below are the game's own camera (the E5 run's chase camera at
+// camera looked away from its car and no cut was ever met; the numbers below are the game's own camera (the chase camera at
 // the car's spawn), and the sides come from the smoke run's first picture (tour_02: the blue Murcielago left of the player's car, the
 // red one right of it).
 void TestSlotRows() {

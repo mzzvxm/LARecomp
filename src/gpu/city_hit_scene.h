@@ -12,7 +12,7 @@
 //   t9  gCityTextures   the texture table, one uint4 a texture: the texture set (city_texture_set.h, owned here) writes a row when a texture is uploaded or given back
 //
 // THE POOL IS THE BUILD'S INPUT. A sector detail with hit data is uploaded ONCE: the block holds the positions and the indices, and the bottom level structure is built over those very
-// bytes (the geometry names the pool at the block's offsets); nothing is given back after the build, as M1 did without hit data. The block is also what the hit shading reads.
+// bytes (the geometry names the pool at the block's offsets); nothing is given back after the build without hit data. The block is also what the hit shading reads.
 //
 // WHAT CityRtScene DOES WITH IT (city_rt_scene.cpp): the worker thread reads the sector's hit blob beside the base mesh (ReadBlob); BuildStaged calls Reserve (plan the block, place it, write
 // it into staging), RecordCopy (staging to the pool), builds the structure over the block, Commit (the row is valid); Release calls Evict (the row is cleared now, the range comes back when

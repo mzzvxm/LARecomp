@@ -4,7 +4,7 @@
 // ===========================================================================
 // With mcla_gpu_memory_census on,
 // every vertex and index range an executed draw names becomes a watched region
-// of a RegionIndex, held the way the M4.4 buffer cache will hold it: armed
+// of a RegionIndex, held the way the buffer cache reads it: armed
 // when first seen, re-armed when used again after a write (arm before copy).
 // Each 600-frame window reports what that cache would upload -- regions and
 // bytes first seen, regions found written when used again, the SDK's

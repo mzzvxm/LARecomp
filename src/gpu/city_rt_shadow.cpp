@@ -65,7 +65,7 @@ uint64_t PipelineKey() { return HostPrecache::Key(HostPrecache::kAmbientOcclusio
 std::atomic<bool> g_available{false};
 
 float GameHiRadius() {
-  // The game draws a sector at its full detail within 300 m times lod_city_scale of the camera (CITY-RT-SURVEY section 1.2); gpu_class resolves 0 (auto) for this GPU.
+  // The game draws a sector at its full detail within 300 m times lod_city_scale of the camera; gpu_class resolves 0 (auto) for this GPU.
   return float(300.0 * gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get()));
 }
 

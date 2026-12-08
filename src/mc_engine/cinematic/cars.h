@@ -1,13 +1,13 @@
 #pragma once
 //
-// The scene's cars in the game (trailer toolkit, work packages M4b and M4d): `car <id> spawn / delete / profile` of a scene file made
+// The scene's cars in the game: `car <id> spawn / delete / profile` of a scene file made
 // real through the script natives (car_spawn.h has the order of the calls, car_verbs.h the statements), and the registry of the
 // poses of the player and of those cars for the camera (car_registry.h).
 //
 // Everything is `.debug_only()` through the scene's own cvar (mcla_scene) and inert unless a scene with car keys runs: TickCars costs
 // one flag test an update otherwise.
 //
-// FOR THE CAMERA (M1b's look-at, attach and orbit): include this header and call GetCarPose("p1", &pose), or hand the camera's
+// FOR THE CAMERA (look-at, attach and orbit): include this header and call GetCarPose("p1", &pose), or hand the camera's
 // CarResolver CarMatrixById (camera_runtime.h: `SetCarResolver(&mc::cinematic::CarMatrixById)`; cars.cpp does that itself when
 // camera_runtime.h is in the build). Both read the car's entity matrix as it is NOW (the camera hook runs after the physics of the
 // update), and fall back to the last pose of the last update when the entity cannot be read this instant. An id that is not a
@@ -34,7 +34,7 @@ void TickCars();
 // (a car is there from "car <id> is ready" in the log, about 4 s after its spawn key).
 bool GetCarPose(std::string_view id, CarPose* out);
 
-// The same as the world matrix as the game stores it, row by row: right, up, BACK, position (16 floats): the shape of M1b's
+// The same as the world matrix as the game stores it, row by row: right, up, BACK, position (16 floats): the shape of the scene camera's
 // CarResolver (`bool (*)(const char* id, float matrix[16])`).
 bool CarMatrixById(const char* id, float matrix[16]);
 

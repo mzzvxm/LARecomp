@@ -7,8 +7,8 @@
 //
 // MEMORY PER CELL: MemoryOf adds the field textures and state buffer, the update ray buffers, and the apply and detail pass images.
 //
-//   THE ORDER OF LOSS          ChooseFit: when video memory is short the field steps down, per-pixel images first, then the fourth cascade, then the third (M3 section 6: "the
-//                              effect never fails the renderer"; M2's texture cap sits between the fourth and the third cascade and is not this file's). A step is asked of the
+//   THE ORDER OF LOSS          ChooseFit: when video memory is short the field steps down, per-pixel images first, then the fourth cascade, then the third ("the
+//                              effect never fails the renderer"; the reflection texture cap sits between the fourth and the third cascade and is not this file's). A step is asked of the
 //                              caller's room test (vram_room.h HasRoom), and a refused step waits before it is asked again (vram_room::RefusalBook).
 //   TOROIDAL ADDRESSING        FieldState keeps each cascade's window (the lattice coordinate of its minimum corner) and moves it with the camera in whole cells: Move() returns the
 //                              boxes of coordinates that entered a window (their slots held the data of coordinates that left it: they are CLEARED on the GPU, ResetList) and marks

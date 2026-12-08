@@ -61,7 +61,7 @@ std::string FormatRouteFile(const std::vector<WayPoint>& points, const std::stri
 
 // ---------------------------------------------------------------------------------------------------------------- paths a command may write
 
-// The lexical rule for a path an agent gives (DIRECTOR-PROTOCOL.md "Paths"): relative, no `..` or `.` parts, no drive or colon, no leading separator, no
+// The lexical rule for a path a client gives (DIRECTOR-PROTOCOL.md "Paths"): relative, no `..` or `.` parts, no drive or colon, no leading separator, no
 // device names, at most 200 characters, and at least one part. `normalised` has forward slashes and no repeated ones.
 struct PathCheck {
     bool ok = false;
