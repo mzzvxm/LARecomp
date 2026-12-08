@@ -216,7 +216,7 @@ void ImagesChecks() {
     Check(rr::PlanTags(bad).verdict == rr::Verdict::kBadFormat, "the responsivity as unsigned 8 bits is refused (signed or half float only)");
     bad = in;
     bad.have_view_matrices = false;
-    Check(rr::PlanTags(bad).verdict == rr::Verdict::kNeedsViewMatrices, "the hit distance needs the camera matrices (RR-3 puts them in the options)");
+    Check(rr::PlanTags(bad).verdict == rr::Verdict::kNeedsViewMatrices, "the hit distance needs the camera matrices in the dispatch options");
   }
   // the group size and the pass's dispatch
   Check(rg::Groups(1) == 1 && rg::Groups(8) == 1 && rg::Groups(9) == 2 && rg::Groups(1920) == 240 && rg::Groups(1080) == 135 && rg::Groups(2160) == 270, "the dispatch covers the image in 8 x 8 groups");
@@ -751,7 +751,7 @@ void RestChecks() {
   // Two writers (the screen-space reflections' image and the cars' ray traced one) for a pixel: the larger, a NaN is the other's, none is 0, and the sky stays the sky's
   Check(rg::CombineHitSources(0.0f, 0.0f) == 0.0f && rg::CombineHitSources(3.0f, 0.0f) == 3.0f && rg::CombineHitSources(0.0f, 2.5f) == 2.5f && rg::CombineHitSources(3.0f, 2.5f) == 3.0f &&
             rg::CombineHitSources(nan, 2.5f) == 2.5f && rg::CombineHitSources(3.0f, nan) == 3.0f,
-        "RR-4: two hit distance writers for a pixel: the larger wins, a NaN is the other's, neither is 0");
+        "two hit distance writers for a pixel: the larger wins, a NaN is the other's, neither is 0");
   Check(rg::HitDistance(false, rg::CombineHitSources(4096.0f, 0.0f)) == 4096.0f && rg::HitDistance(true, rg::CombineHitSources(4096.0f, 1.5f)) == 65504.0f && rg::HitDistance(false, rg::CombineHitSources(nan, nan)) == 0.0f,
         "a writer's miss distance (4096) is a distance on a surface, the sky is the sky's whatever the writers say, two bad values are the surface's 0");
   // the bounce light's ray length is the LAST choice of the hit distance: a reflection's positive distance keeps the pixel, else the bounce light's stands (0 keeps the surface's, a NaN is not a distance)
@@ -891,7 +891,7 @@ void RulesChecks(const std::string& gpu) {
         plan.why = rr::Why(w);
         same = same && rg::PassWanted(plan, rg::View::kOff, true) == rr::ContextWanted(plan.why);
       }
-      Check(same, "RR-3: the guide pass is wanted for exactly the reasons the RR context is wanted for (no view)");
+      Check(same, "the guide pass is wanted for exactly the reasons the RR context is wanted for (no view)");
       rr::PlanInputs failed;
       failed.debug = rr::DebugSwitch::kOn;
       failed.setting = rr::Denoiser::kRr;
@@ -900,11 +900,11 @@ void RulesChecks(const std::string& gpu) {
       failed.consumers_any = true;
       failed.upscaler_is_dlss = true;
       failed.guides_ready = false;
-      Check(rg::PassWanted(rr::SelectDenoiser(failed), rg::View::kOff, true) == false, "RR-3: a session that dropped RR does not run the guide pass");
+      Check(rg::PassWanted(rr::SelectDenoiser(failed), rg::View::kOff, true) == false, "a session that dropped RR does not run the guide pass");
       failed.facts.failed = false;
       Check(rg::PassWanted(rr::SelectDenoiser(failed), rg::View::kOff, true), "... and the same inputs without the failure do");
       failed.room_ok = false;
-      Check(rg::PassWanted(rr::SelectDenoiser(failed), rg::View::kOff, true) == false, "RR-3: no room in video memory for the RR context: the guide pass (and its 28 bytes a pixel) is not wanted either");
+      Check(rg::PassWanted(rr::SelectDenoiser(failed), rg::View::kOff, true) == false, "no room in video memory for the RR context: the guide pass (and its 28 bytes a pixel) is not wanted either");
     }
     // the plain defaults: nothing on, nothing wanted
     rr::PlanInputs idle;
@@ -1012,7 +1012,7 @@ void RulesChecks(const std::string& gpu) {
                 Has(source, "push.slots2[2] = hit_used[0] ? hit_used[0]->slot : rr_guides::kNoSlot;") && Has(source, "push.slots2[3] = hit_used[1] ? hit_used[1]->slot : rr_guides::kNoSlot;") &&
                 Has(source, "plume::RenderTextureBarrier reads[9];") && Has(source, "hit->format == plume::RenderFormat::R16_FLOAT") && Has(source, "hit->width == width && hit->height == height") &&
                 Has(header, "const HostImage* hit[2] = {nullptr, nullptr};") && !Has(header, "hit_slot") && !Has(source, "hit_slot"),
-            "RR-4: the pass reads up to two hit distance writers' images (R16_FLOAT at the render size, each in the read state, the larger distance wins), and the old single slot is gone");
+            "the pass reads up to two hit distance writers' images (R16_FLOAT at the render size, each in the read state, the larger distance wins), and the old single slot is gone");
       Check(Has(cs, "if (g_push.info.w != kNone && !(source > 0.0f))") && Has(cs, "g_textures[BindlessTexture2DIndex(g_push.info.w)].GetDimensions(hitWidth, hitHeight);") && Has(cs, "RrBounceTexel(uint(p.x), uint(size.x), hitWidth)") &&
                 Has(cs, "RrBounceTexel(uint(p.y), uint(size.y), hitHeight)") && Has(cs, "source = RrWithBounce(source, g_textures[BindlessTexture2DIndex(g_push.info.w)].Load(int3(q, 0)).x);") &&
                 Has(source, "push.info[3] = bounce_used ? bounce_used->slot : rr_guides::kNoSlot;") && Has(source, "in.bounce_hit->format == plume::RenderFormat::R16G16_FLOAT") && Has(source, "in.bounce_hit->width != 0 && in.bounce_hit->height != 0") &&
@@ -1030,7 +1030,7 @@ void RulesChecks(const std::string& gpu) {
             "Record runs only while wanted and goes through the frame gate (no G-buffer, a plane missing, the wrong size, the pause view)");
       Check(Has(source, "ready_ = true;") && Has(source, "guides_.specular_hit_distance") && Has(source, "guides_.normal_roughness") && Has(source, "guides_.responsivity") && Has(source, "guides_.diffuse_albedo") &&
                 Has(source, "guides_.specular_albedo"),
-            "Record fills the TemporalGuides RR-3 tags: all five guides");
+            "Record fills the TemporalGuides tags: all five guides");
       Check(!Has(At(source, "bool RrGuides::Record") != std::string::npos ? source.substr(At(source, "bool RrGuides::Record")) : std::string(), "NoteRrGuides"), "the guide pass does not hand its images to the plan itself");
     }
   }
