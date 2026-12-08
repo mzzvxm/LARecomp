@@ -3180,6 +3180,8 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     city_in.cabin_sun = plan.cabin_shadow_mode == cabin_shadow::kCabinOwnCar;
     city_in.frame = frame_;
     city_in.denoise = visibility_motion;
+    city_in.camera = !plan.upscaler && trigger_camera_valid_ ? &trigger_camera_ : nullptr;
+    city_in.camera_cut = history_cut_;
     const CityRtShadow::Result city = city_shadow_->Record(list, city_in);
     if (city.recorded) {
       rt_contact_slot_ = city.slot;
