@@ -4,6 +4,10 @@
 
 #include "upscale_sizes.h"
 
+namespace plume {
+struct RenderCommandList;
+}
+
 namespace mcla::gpu {
 
 class TemporalBackend;
@@ -26,5 +30,6 @@ constexpr Params XeSSExecuteParams(const Inputs& in, bool first, NativeTexture n
 
 std::unique_ptr<TemporalBackend> MakeXeSSSrBackend();
 std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent output, UpscaleMode mode);
+void ClearXeSSGraphicsBindings(plume::RenderCommandList* list);
 
 }  // namespace mcla::gpu
