@@ -378,6 +378,7 @@ struct Runner {
     bool dir_staged_start = false;
     bool director_load = false;
     bool capture_ready = false;
+    SceneCaptureResets capture_resets;
     int64_t capture_wait_since = 0;
 #if defined(LARECOMP_HAS_GPU)
     uint64_t settled_env = 0;
@@ -818,6 +819,7 @@ void FlushState(const uint8_t* base);  // below, with the state line
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
     CaptureSceneInterrupted();
+    g.capture_resets = {};
     SetScenePreviewStep(0.0);
 #if defined(LARECOMP_HAS_GPU)
     ReleasePresets();
@@ -839,6 +841,7 @@ void ReleaseAll(const char* why) {
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
 void ReleaseEvents() {
     CaptureSceneInterrupted();
+    g.capture_resets = {};
     SetScenePreviewStep(0.0);
     statelog::SceneEnd();
     RestoreCvars();
@@ -857,6 +860,7 @@ void BeginScene(const char* why) {
     g.dir_staged_start = false;
     ApplyScenePreviewStep();
     g.capture_ready = false;
+    g.capture_resets = {};
     g.capture_wait_since = 0;
     g.cursor.Reset();
 #if defined(LARECOMP_HAS_GPU)
@@ -983,6 +987,7 @@ void SoftReload(Scene&& next, const char* by) {
     const double t = g.clock.time();
     RestoreCvars();
     g.scene = std::move(next);
+    g.capture_resets = {};
     ApplyScenePreviewStep();
     g.have_scene = true;
 #if defined(LARECOMP_HAS_GPU)
@@ -1275,9 +1280,17 @@ bool PrepareDirectorSceneCapture(std::optional<bool> streamed) {
     if (!(streamed ? *streamed : g_ready_gate && g_ready_gate()) || !SceneCarsReadyForTake()) return false;
     auto& refresh = mcla::gpu::env_hold::g_scene_refresh;
     if (!g.capture_env) {
-        LARECOMP_APP_INFO("[scene] reset {} stationary wheels for capture", ResetSceneWheels());
+        g.capture_resets.wheels = ResetSceneWheels();
+        LARECOMP_APP_INFO("[scene] reset {} stationary wheels for capture (all scene cars: {})",
+                          g.capture_resets.wheels.count, g.capture_resets.wheels.all);
         g.capture_env = refresh.Request();
     }
+    namespace env = mcla::gpu::env_hold;
+    const uint64_t resets = refresh.Resets(g.capture_env);
+    g.capture_resets.environment_epoch = g.capture_env;
+    g.capture_resets.environment_map = (resets & env::kEnvironment) != 0;
+    g.capture_resets.car_reflection_history = (resets & env::kCarReflection) != 0;
+    g.capture_resets.ssr_history = (resets & env::kSsr) != 0;
     if (mcla::gpu::Enabled() && larecomp::settings::mcla_gpu_env_hold.Get() && refresh.Pending(g.capture_env)) {
         return false;
     }
@@ -1285,6 +1298,10 @@ bool PrepareDirectorSceneCapture(std::optional<bool> streamed) {
     g.capture_ready = true;
 #endif
     return true;
+}
+
+SceneCaptureResets ConsumeSceneCaptureResets() {
+    return std::exchange(g.capture_resets, {});
 }
 
 void TickScene() {
@@ -1626,6 +1643,7 @@ namespace mc::cinematic {
 void TickScene() {}
 void SceneRequestFile(const std::string&, bool) {}
 bool PrepareDirectorSceneCapture(std::optional<bool>) { return true; }
+SceneCaptureResets ConsumeSceneCaptureResets() { return {}; }
 SceneState CurrentSceneState() { return SceneState::kOff; }
 const char* SceneStateName(SceneState) { return "off"; }
 bool SceneDone() { return false; }
