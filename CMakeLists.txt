@@ -1568,6 +1568,22 @@ else()
             endif()
             unset(_larecomp_sl_rr_ok)
         endif()
+        set(LARECOMP_XESS_KIT "")
+        if(WIN32)
+            option(LARECOMP_XESS_FETCH "Build with the pinned Intel XeSS SDK (fetch it when no local ZIP is set)" ON)
+            set(LARECOMP_XESS_ZIP "" CACHE FILEPATH
+                "Official Intel XeSS SDK ZIP to verify and use instead of downloading")
+            if(LARECOMP_XESS_FETCH)
+                include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchXess.cmake")
+                set(_larecomp_xess_zip "${LARECOMP_XESS_ZIP}")
+                if(NOT _larecomp_xess_zip)
+                    # Also support warm build trees whose build driver can only pass environment variables.
+                    set(_larecomp_xess_zip "$ENV{LARECOMP_XESS_ZIP}")
+                endif()
+                larecomp_fetch_xess("${_larecomp_xess_zip}" LARECOMP_XESS_KIT)
+            endif()
+        endif()
+
         # Linux DLSS uses the pinned x86-64 NGX kit.
         set(LARECOMP_DLSS_LINUX_KIT "")
         if(LARECOMP_DLSS_FETCH AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
@@ -2107,6 +2123,34 @@ else()
                     SOURCE "${LARECOMP_STREAMLINE_KIT}/${_larecomp_sl_from}" LICENCE_FOR "${_larecomp_sl_licence_for}")
             endif()
         endforeach()
+    endif()
+
+    if(WIN32 AND TARGET larecomp_gpu)
+        if(LARECOMP_XESS_KIT)
+            # Verify the entire set before any of it is copied to the game folder.
+            add_custom_command(TARGET larecomp POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" "-Dkit_dir=${LARECOMP_XESS_KIT}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VerifyXess.cmake"
+                VERBATIM)
+            foreach(pair "libxess.dll;sr" "libxell.dll;low_latency" "libxess_fg.dll;frame_generation")
+                list(GET pair 0 dll)
+                list(GET pair 1 group)
+                larecomp_stage(larecomp "${dll}" dll GROUP "${group}"
+                    SOURCE "${LARECOMP_XESS_KIT}/bin/${dll}")
+            endforeach()
+            larecomp_stage(larecomp xess_license.txt licence GROUP notices LICENCE_FOR "libxe*.dll"
+                SOURCE "${LARECOMP_XESS_KIT}/LICENSE.txt")
+            larecomp_stage(larecomp xess_third_party_programs.txt licence GROUP notices LICENCE_FOR "libxe*.dll"
+                SOURCE "${LARECOMP_XESS_KIT}/third-party-programs.txt")
+        else()
+            # Switching the kit off in an existing build removes its previously staged files.
+            set(_xess_output "$<TARGET_FILE_DIR:larecomp>")
+            add_custom_command(TARGET larecomp POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E rm -f
+                    "${_xess_output}/libxess.dll" "${_xess_output}/libxell.dll" "${_xess_output}/libxess_fg.dll"
+                    "${_xess_output}/xess_license.txt" "${_xess_output}/xess_third_party_programs.txt"
+                VERBATIM)
+        endif()
     endif()
 
     # NGX searches the executable folder for the Linux runtime.
