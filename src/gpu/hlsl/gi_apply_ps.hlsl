@@ -89,6 +89,11 @@ float4 GiaPixelTerm(int2 c, float t, float3 n, GiaFrame fr)
     }
     uint slot = GiSlot(GI_PRODUCT_PIXEL_IRRADIANCE);
     int2 size = int2(int(row.width), int(row.height));
+    if (row.resolved != 0u)
+    {
+        float4 e = g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(c, int2(0, 0), size - 1), 0));
+        return float4(e.rgb, e.a * GipRawWeight(1.0f));
+    }
     if (row.divisor <= 1u)
     {
         int2 q = clamp(c, int2(0, 0), size - 1);
@@ -227,7 +232,8 @@ float4 main(float4 position : SV_Position) : SV_Target
     float3 n = GbRt1Decode(rt1);
     float3 pos = GiaReceiverPosition(r, t, fr);
     GiSample s = GiLookup(pos, n, GiaFastLookupApply());
-    float3 e = GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr));
+    float3 e = GiLoadPixelRow().resolved != 0u ? GiaLookupNet(s, n, fr)
+        : GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr));
     return float4(e.x, e.y, e.z, t);
 }
 
@@ -499,6 +505,13 @@ float4 main(float4 position : SV_Position) : SV_Target
     }
 #endif
 
+#if GIA_UP || defined(GIA_COMPOSITE)
+    if (GiLoadPixelRow().resolved != 0u && g_push.info.y != GIA_NO_SLOT)
+    {
+        GiSample s = GiLookup(GiaReceiverPosition(pixel, t, fr), n, fast);
+        eNet = GiaLookupNetMixed(s, n, fr, GiaPixelTerm(pixel, t, n, fr));
+    }
+#endif
     float aoTerm = visibility ? GiaAoTerm(ao, vehicle, t, fr.aoStrength, fr.aoFadeEnd, fr.paintPower) : 1.0f;
     float nDotL = saturate(dot(n, fr.sunDir));
     float3 albedo = GbAlbedoDecode(float3(rt2.x, rt2.y, rt2.z));

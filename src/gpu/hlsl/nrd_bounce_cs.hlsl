@@ -72,7 +72,8 @@ void Resolve(uint3 id : SV_DispatchThreadID)
     int2 p = id.xy;
     float2 rt1 = Surface(g.slots.y, p).xy;
     float depth = Surface(g.slots.x, p).x;
-    uint tag = asuint(Surface(g.slots.w, p / int(g.steps.y)).x);
+    int2 ao = min(p / int(g.steps.y), int2(g.sizes.xy) - 1);
+    uint tag = asuint(Surface(g.slots.w, ao).x);
     float ndc = 1.0f - saturate(depth);
     float z = (g.lin.z - ndc * g.lin.w) / (g.lin.x - ndc * g.lin.y);
     if (!GbRt1Valid(rt1) || !(Surface(g.slots.z, p).a > 0.0f) ||

@@ -673,6 +673,7 @@ struct PixelParams {
   uint32_t width = 0, height = 0;
   uint32_t divisor = 1;
   bool raw = false;   // The image is the 1 spp signal itself (a frame DLSS Ray Reconstruction takes: no filter ran, no history length in its alpha): the apply weighs it by gi_pixel_rules.h RawWeight
+  bool resolved = false;  // The image contains render-size irradiance and its coverage.
 };
 
 struct GiFrame {
@@ -769,7 +770,8 @@ inline GpuGiFrame MakeGpuFrame(const GiFrame& f) {
   put(kRowAmbientUp, Bits(f.ambient_up_rgb[0]), Bits(f.ambient_up_rgb[1]), Bits(f.ambient_up_rgb[2]), 0);
   put(kRowAmbientDown, Bits(f.ambient_down_rgb[0]), Bits(f.ambient_down_rgb[1]), Bits(f.ambient_down_rgb[2]), 0);
   if (f.Has(kPixelIrradiance) && f.pixel.width != 0) {
-    put(kRowPixel, (f.pixel.depth_slot & 0xFFFFu) | (f.pixel.normal_slot << 16), (f.pixel.width & 0xFFFFu) | (f.pixel.height << 16), f.pixel.divisor, f.pixel.raw ? 1u : 0u);
+    put(kRowPixel, (f.pixel.depth_slot & 0xFFFFu) | (f.pixel.normal_slot << 16), (f.pixel.width & 0xFFFFu) | (f.pixel.height << 16), f.pixel.divisor,
+        (f.pixel.raw ? 1u : 0u) | (f.pixel.resolved ? 2u : 0u));
   }
   for (uint32_t c = 0; c < kMaxCascades && c < f.cascade_count; ++c) {
     const CascadeFrame& k = f.cascades[c];
