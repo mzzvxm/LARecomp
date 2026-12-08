@@ -6,7 +6,7 @@
 // them as BC1 / BC2 / BC3 (RGBA8 for the few raw ones) textures, copying their levels through the upload ring and giving each a bindless slot that the texture table (t9) names. What
 // needs no GPU to decide is here, so that city_texture_rules_test.cpp builds on its own and checks it:
 //
-//   SLOTS       the bindless heap has 32,765 slots to hand out (descriptors.h kBindlessTextureCount less the three nulls); the game's own textures, the edram targets, the host passes and the
+//   SLOTS       the bindless heap has 32,762 slots to hand out (kBindlessTextureCount less the six reserved slots); the game's own textures, the edram targets, the host passes and the
 //               overlay take 1,000 to 3,000 (CHECK 3 of city_texture_set.h: read it from the log), and the city set can ask for 8,342 pictures. The set never takes the last kSlotReserve
 //               slots: MaxTextures() is the most it may hold now, and the residency (citypack/texture_residency.h ResidencyConfig::max_textures) evicts or waits instead of asking for more.
 //   FOOTPRINTS  the arguments of the copy of one level: the same ones the game's own texture cache gives Plume (textures.cpp Upload: the level's size in texels, not rounded to a block, and the row
