@@ -1,6 +1,6 @@
 #pragma once
 //
-// The Director's channel for agents: a TCP listener on 127.0.0.1 (loopback only: it binds nothing else, so the OS asks the user for nothing) that speaks JSON
+// The Director's channel for clients: a TCP listener on 127.0.0.1 (loopback only: it binds nothing else, so the OS asks the user for nothing) that speaks JSON
 // lines (DIRECTOR-PROTOCOL.md). One IO thread (select over the listener and the clients); the game thread never touches a socket except to hand a reply to a
 // connection's out-buffer. A client must authenticate with the run's token first; at most kMaxClients are served at once. A request goes to the Engine's queue
 // (Engine::Post) and is run by Director::Tick on the game thread; its reply and the events come back through the connection.

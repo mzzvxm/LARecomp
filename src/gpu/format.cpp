@@ -166,7 +166,7 @@ TextureHostFormat TextureHost(uint32_t texture_format) {
       return ok(RenderFormat::R32_FLOAT, "k_24_8_FLOAT", kHostSwizzleRRRR,
                 TextureLoad::kDepthFloat20e4);
     // EXPAND is float16 per channel (the SDK's format table, and what the
-    // guest's own resolves write into it); M3 had SNORM, which was wrong.
+    // guest's own resolves write into it); SNORM does not match the guest resolves.
     case 29:
       return ok(RenderFormat::R16G16B16A16_FLOAT, "k_16_16_16_16_EXPAND", kHostSwizzleRGBA);
     case 32:

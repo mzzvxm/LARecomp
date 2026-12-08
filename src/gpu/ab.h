@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- an A/B inside one process for the render thread (M6a)
+// MCLA GPU renderer -- an A/B inside one process for the render thread
 // ===========================================================================
 // Two runs of the bench differ by
 // +-0.4 ms/frame (the laptop's clocks drift as it warms up), more than most

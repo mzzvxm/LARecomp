@@ -166,7 +166,7 @@ inline Why Decide(const Facts& f) {
 }
 
 // What the host (CarRtGlassRefl::Trace) knows of the frame when it asks, and the Facts it makes of it. Kept here so that a test says the pass RUNS on an ordinary frame: Trace once filled `wanted`, `city_on`, `screen` and
-// `ready` and left `box` at its default (false), so Decide() answered kNoBox on every frame and the windows never reflected the city (CITY-M2-PICS, 2026-11-22: no "[car glass]" line in any run of the 11-21 chain).
+// `ready` and left `box` at its default (false), so Decide() answered kNoBox on every frame and the windows never reflected the city.
 struct HostInputs {
   bool wanted = false;      // CityRefl::glass_wanted()
   bool city_set = false;    // the city's descriptor set exists

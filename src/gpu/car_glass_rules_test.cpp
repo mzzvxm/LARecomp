@@ -189,7 +189,7 @@ int main(int argc, char** argv) {
     Check(named, "every reason has a name");
   }
 
-  // ---- the facts the host makes of an ordinary frame (CITY-M2-PICS: Trace left `box` out, so the pass never ran) -------------------------------------
+  // ---- the facts the host makes of an ordinary frame (Trace left `box` out, so the pass never ran) -------------------------------------
   {
     cg::HostInputs in;
     in.wanted = in.city_set = in.city_on = in.screen = in.view_valid = in.view_set = true;
@@ -375,7 +375,7 @@ int main(int argc, char** argv) {
                 Has(host, "passes_->CreatePipeline(passes_->layout(), *apply_shader_, kApplyFormat, blend, 1u << index, ApplyName(index))"),
             "car_rt_glass_refl.cpp: the apply adds (ONE, ONE) on the colour channels, one pipeline for each sample count");
       Check(Has(host, "glass::Decide(glass::HostFacts(inputs))") && Has(host, "inputs.rect_empty = rect.Empty();") && Has(host, "inputs.view_valid = view.valid;") && !Has(host, "glass::Facts facts;"),
-            "car_rt_glass_refl.cpp: Trace asks Decide() with HostFacts (every fact of the frame, the box included), not a Facts it fills by hand (CITY-M2-PICS: the pass never ran)");
+            "car_rt_glass_refl.cpp: Trace asks Decide() with HostFacts (every fact of the frame, the box included), not a Facts it fills by hand");
       Check(Has(host, "glass::RectFor(view.player_box,") && Has(host, "car_rt_opp_refl::GroupsX(rect, kGroup)") && Has(host, "pass_timing_->Mark(list, \"car glass refl\")") && Has(host, "pass_timing_->Mark(list, \"car glass apply\")"),
             "car_rt_glass_refl.cpp: the dispatch covers the player's box, the passes are timed");
       Check(Has(player, "glass_.Trace(windows);") && Has(player, "const bool glass_wanted = city_.glass_wanted();") && Has(player, "windows.wanted = glass_wanted;") &&
