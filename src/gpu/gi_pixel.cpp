@@ -345,6 +345,7 @@ bool GiPixel::EnsureSlot(uint32_t frame_slot) {
     if (s.set[p] && frames_) {
       frames_->Retire(std::move(s.set[p]));
     }
+    // D3D12 sizes the set by this count.
     s.set[p] = device_->CreateDescriptorSet(pass_set_builder_, rules::kSetViews, 0, "gi pixel set");
     if (!s.set[p]) {
       return false;
