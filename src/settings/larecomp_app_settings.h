@@ -76,6 +76,11 @@ class AppSettings final : public rex::SettingOwner {
               "First submitted frame eligible for the forced device removal test, 120 by default. Live.",
               rex::kDebugOnly, rex::Range{1, 2147483647});
 
+  REX_SETTING(rex::i32, mcla_gpu_force_swap_chain_loss, 0,
+              "Release the swap chain once after this many guest presents to test recovery. "
+              "The graphics device stays open. Zero disables the test. Live.",
+              rex::kDebugOnly, rex::Range{0, 2147483647});
+
   REX_SETTING(bool, mcla_skip_gpu_teardown, true,
               "Leave the final GPU objects for the OS to reclaim at process exit. Requires mcla_fast_exit. "
               "GPU validation, the debug layer and debug builds use full teardown on a healthy device. "
@@ -150,6 +155,7 @@ constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
 constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
 constinit inline auto& mcla_gpu_force_device_removal_frame = g_app.mcla_gpu_force_device_removal_frame;
+constinit inline auto& mcla_gpu_force_swap_chain_loss = g_app.mcla_gpu_force_swap_chain_loss;
 constinit inline auto& mcla_skip_gpu_teardown = g_app.mcla_skip_gpu_teardown;
 constinit inline auto& mcla_gpu_skip_car_body_decal = g_app.mcla_gpu_skip_car_body_decal;
 constinit inline auto& mcla_gpu_use_game_car_body_decal = g_app.mcla_gpu_use_game_car_body_decal;
