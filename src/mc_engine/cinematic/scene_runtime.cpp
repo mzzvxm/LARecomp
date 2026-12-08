@@ -106,7 +106,9 @@
 #include "cars.h"
 #include "director/director.h"
 #include "director/session_settle.h"
+#include "gpu/env_hold_link.h"
 #include "gpu/gfx_preset_apply.h"
+#include "gpu/gpu.h"
 #include "gpu/scene_noise.h"
 #endif
 
@@ -374,6 +376,10 @@ struct Runner {
     bool dir_held = false;      // the transport holds the clock (a pause or a seek)
     bool dir_frozen = false;    // ... and the world is held at the engine's time scale floor
     bool dir_staged_start = false;
+    bool director_load = false;
+#if defined(LARECOMP_HAS_GPU)
+    uint64_t settled_env = 0;
+#endif
     double dir_pin = -1.0;      // >= 0: the clock is put at this time every update (a seek; it stays until play, pause or another seek)
     int dir_steps = 0;          // updates still to run of a step: the clock moves and the world runs for them, then the hold is back
     bool dir_override_on = false;
@@ -392,6 +398,7 @@ struct Runner {
 };
 Runner& g = larecomp::Leak<Runner>();
 std::string& g_hold_load = larecomp::Leak<std::string>();
+std::string& g_director_load = larecomp::Leak<std::string>();
 
 // District scripts finish clearing asynchronously. Keep the pending restoration
 // across a scene change or disarm, while the same free-roam world is still up.
@@ -839,6 +846,8 @@ void BeginScene(const char* why) {
     g.cursor.Reset();
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
+    g.settled_env = 0;
+    if (g.director_load && mcla::gpu::Enabled()) mcla::gpu::env_hold::g_scene_refresh.Request();
 #endif
     g.next_state_log = 0.0;
     g.state_pending = false;
@@ -1107,7 +1116,8 @@ void Restart(const char* why, bool world_ready) {
 
 // One update of a loaded scene.
 void Step(uint8_t* base, bool staged_load) {
-    if (g.state == SceneState::kFinished && g.restart_seen == larecomp::settings::mcla_scene_restart.Get()) return;  // handed back; nothing more to do
+    if ((g.state == SceneState::kFinished || g.state == SceneState::kFailed) &&
+        g.restart_seen == larecomp::settings::mcla_scene_restart.Get()) return;
     const bool ready = WorldReady(base);
     const bool paused = GamePaused(base);
     const float dt = RF(base, kGuestUnscaledDelta);
@@ -1127,8 +1137,22 @@ void Step(uint8_t* base, bool staged_load) {
     const bool was_ready = g.ready_open;
     bool gate_wait = false;
     if (!g.ready_open && g.clock.state() == SceneClock::State::kRunning && g.clock.time() <= 0.0 && g.dir_pin < 0.0) {
-        const bool settled = g.updates - g.begin_update >= 4 && g_ready_gate && g_ready_gate();
+        bool settled = g.updates - g.begin_update >= 4 && g_ready_gate && g_ready_gate();
         const bool overdue = NowMs() - g.ready_since_ms > kReadyGateMaxMs;
+#if defined(LARECOMP_HAS_GPU)
+        if (settled && !warming && g.director_load && mcla::gpu::Enabled() &&
+            larecomp::settings::mcla_gpu_env_hold.Get()) {
+            auto& refresh = mcla::gpu::env_hold::g_scene_refresh;
+            if (!g.settled_env) g.settled_env = refresh.Request();
+            settled = !refresh.Pending(g.settled_env);
+            if (settled) LARECOMP_APP_INFO("[scene] refreshed the environment map after car and streaming readiness");
+            if (!settled && overdue) {
+                ReleaseAll("the scene environment map did not refresh");
+                g.state = SceneState::kFailed;
+                return;
+            }
+        }
+#endif
         if (settled || overdue) {
             g.ready_open = true;
             if (overdue && !settled && !g.ready_warned) {
@@ -1209,6 +1233,7 @@ SceneWant& g_want = larecomp::Leak<SceneWant>(SceneWant::Source{
 // ---------------------------------------------------------------- the public side
 
 void SceneRequestFile(const std::string& path, bool hold_at_start) {
+    g_director_load = path;
     g_hold_load = hold_at_start ? path : std::string();
     if (larecomp::cvar::GetFlagByName("mcla_scene") == path && CurrentSceneState() != SceneState::kOff) {
         larecomp::cvar::SetFlagByName("mcla_scene_restart", std::to_string(larecomp::settings::mcla_scene_restart.Get() + 1));
@@ -1232,6 +1257,7 @@ void TickScene() {
 #endif
     const std::string& want = g_want.Wanted();
     if (want.empty()) {
+        g_director_load.clear();
         g_hold_load.clear();
         if (g.armed) Disarm("mcla_scene was cleared");
         if (g_racer_hold.releasing) ApplyRacers(-1, Membase());
@@ -1240,6 +1266,10 @@ void TickScene() {
     uint8_t* base = Membase();
     if (!base) return;
     if (!g.armed || want != g.requested) Arm(want);
+    if (!g_director_load.empty()) {
+        g.director_load = want == g_director_load;
+        g_director_load.clear();
+    }
     bool staged_load = false;
     if (!g_hold_load.empty()) {
         staged_load = want == g_hold_load;
