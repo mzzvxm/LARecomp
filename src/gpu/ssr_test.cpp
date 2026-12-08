@@ -2483,7 +2483,7 @@ void TestRawSources(const std::string& dir, const std::string& rules, const std:
     const bool restart = decl != std::string::npos && end != std::string::npos && settings.substr(decl, end - decl).find("kRestart") != std::string::npos;
     in_all = in_all && tagged && !restart && Has(settings, "inline auto& " + n + " = g_gpu." + n + ";") && Has(manifest, "\"" + n + "\": {") && Has(meta, "{\"" + n + "\", \"MCLA/GPU\"},");
   }
-  Check(in_all, "RR-4: the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, on by default, in the settings header, its aliases, the manifest and the meta list");
+  Check(in_all, "the two switches (mcla_gpu_dlss_rr_ssr, mcla_gpu_dlss_rr_car_refl) are debug-only, live, 0 or 1, on by default, in the settings header, its aliases, the manifest and the meta list");
   Check(Has(rules, "kRawReleaseAfter = 120") && Has(rules, "enum class RawWhy : uint8_t {"), "RR-4a: the rules header carries the raw rules");
   (void)trace_ps;
 }
