@@ -33,6 +33,7 @@
 // ===========================================================================
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -195,10 +196,10 @@ constexpr const char* WhyName(Why why) {
 // (ao_apply_ps.hlsl: 1 - sun_share * (1 - cs) is the sun's term taken out where the game's own mask says lit), which is the same
 // number the game's mask would have taken out, but only at the contact shadows' full strength: the strength is the setting times
 // the sun's elevation gate (full from 12 degrees: ao.cpp kGateFullDegrees) times the wetness gate. Below it (a low sun, rain, a
-// setting under 1) the cascades keep the car, as the game draws it, and the map's shadow goes over it.
+// setting under 1) the cascades keep the car. The map still provides self-shadow detail.
 //
 // The guest's draw runs ahead of the renderer by a few frames, so the decision is the renderer's last word, published in an atomic
-// the hook reads: it is taken when the map has been there for kOwnAfterFrames frames in a row with the contact shadows at full
+// the hook latches once per guest swap: it is taken when the map has been there for kOwnAfterFrames frames in a row with the contact shadows at full
 // strength, and given up the moment a frame has no map (the player's car left the picture, a pipeline is being made, the
 // setting went off) or the strength falls under kOwnKeepStrength (the hysteresis keeps a sun at 12 degrees from flipping it).
 inline constexpr uint32_t kOwnAfterFrames = 3;
@@ -226,13 +227,41 @@ constexpr Owner NextOwner(Owner before, bool map_drawn, float strength, bool all
   return after;
 }
 
-// The cell the renderer writes and the guest's hook (hooks/traffic_shadow.cpp Patch_TrafficCascadeGate) reads, on other threads.
-inline std::atomic<bool>& OwnerCell() {
-  static std::atomic<bool> cell{false};
-  return cell;
+// A request is for future guest submissions. The recorded decision stays with the swap through replay.
+// No stamp means the hook did not remove a caster. A present drains the stream before the guest can lap this ring.
+class FrameOwners {
+ public:
+  void RequestMap(bool owns) { requested_.store(owns, std::memory_order_relaxed); }
+
+  bool Submit(uint64_t swap) {
+    auto& entry = entries_[swap % entries_.size()];
+    const uint64_t tag = (swap + 1) << 1;
+    const uint64_t old = entry.load(std::memory_order_relaxed);
+    if ((old & ~uint64_t{1}) == tag) {
+      return (old & 1) != 0;
+    }
+    const bool owns = requested_.load(std::memory_order_relaxed);
+    entry.store(tag | uint64_t(owns), std::memory_order_release);
+    return owns;
+  }
+
+  bool MapRequired(uint64_t swap) const {
+    return entries_[swap % entries_.size()].load(std::memory_order_acquire) == (((swap + 1) << 1) | 1);
+  }
+
+ private:
+  std::atomic<bool> requested_{false};
+  std::array<std::atomic<uint64_t>, 8> entries_{};
+};
+
+inline FrameOwners& Ownership() {
+  static FrameOwners frames;
+  return frames;
 }
-inline bool PlayerShadowIsTheMaps() { return OwnerCell().load(std::memory_order_relaxed); }
-inline void PublishOwner(bool owns) { OwnerCell().store(owns, std::memory_order_relaxed); }
+
+constexpr float CoverageStrength(bool map_required, float contact_strength) {
+  return map_required ? std::max(1.0f, contact_strength) : contact_strength;
+}
 
 // ---------------------------------------------------------------------------
 // the car's frame

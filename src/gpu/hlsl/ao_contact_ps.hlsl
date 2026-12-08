@@ -645,7 +645,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // The car's own shadow map (THE CAR'S SHADOW MAP above): the shadow of the car's own parts, exact, and which pixels it is the truth for. A
   // surface this nearly edge-on to the sun gets no contact shadow whatever made it (the weight at the end is 0): the map is not read there.
   const uint cabin_mode = g_push.slots.y & 0xFFFFu;
-  const bool skip_car_map = CabinSkipMap(cabin_mode, asuint(tc), (flags & kCarMapViewFlag) != 0u);
+  const bool map_owns = (flags & (1u << 23)) != 0u;  // ao.cpp kContactCarMapWorld
+  const bool map_view = (flags & kCarMapViewFlag) != 0u;
+  const bool vehicle = AoIsVehicle(tc);
+  const bool skip_car_map = CabinSkipMap(cabin_mode, asuint(tc), (flags & kCarMapViewFlag) != 0u) ||
+                            (!map_owns && !vehicle && !map_view);
   const bool car_map = (flags & kCarMapFlag) != 0u && !skip_car_map;
   float car_shadow = 0.0f;
   if (car_map) {
@@ -653,13 +657,16 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (facing > kSunFacingLow) {
       car_shadow = CarMapShadow(pc, normal, footprint_unit * tc, noise, covered);
     }
-    if ((flags & kCarMapViewFlag) != 0u) {
+    if (map_view) {
       // The debug view: the map's term alone.
       return float4(1.0f - car_shadow * smoothstep(kSunFacingLow, kSunFacingHigh, facing), 0.0f, 0.0f, 0.0f);
     }
     if (covered && AoIsVehicle(tc) && (flags & kCarMapKeepMarchFlag) == 0u) {
       steps = 0u;  // the map holds the car's own parts exactly: the short vehicle march has nothing to add on this pixel
     }
+  }
+  if (map_owns && g_push.light.w <= 0.0f) {
+    steps = 0u;
   }
 
   const float3 start = pc + normal * (kLiftFloor + kLiftPixels * footprint_unit * tc);
@@ -718,11 +725,15 @@ float4 main(float4 position : SV_Position) : SV_Target {
       break;
     }
   }
-  if (car_map) {
-    shadow = max(shadow, car_shadow);  // the darker of the march and the car's map
-  }
   if (traced) {
-    shadow = max(shadow, traced_shadow);  // ... and of the car's triangles
+    shadow = max(shadow, traced_shadow);
+  }
+  if (map_owns) {
+    // Encode both losses in the apply's range. Only the replacement caster is at full sun strength.
+    const float strength = g_push.light.w;
+    shadow = max(strength * shadow, (vehicle ? strength : 1.0f) * car_shadow) / max(1.0f, strength);
+  } else if (car_map) {
+    shadow = max(shadow, car_shadow);
   }
   shadow *= smoothstep(kSunFacingLow, kSunFacingHigh, facing);
   const float visibility = 1.0f - shadow;
