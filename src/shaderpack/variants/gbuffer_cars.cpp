@@ -323,7 +323,7 @@ std::string GBufferCarsWriteText(const GBufferCarShader& row, const GBufferCarEd
   if (planes >= 3) {
     text +=
         "\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_MATERIAL)) != 0u) {\n"
-        "\t\toC3 = GbMaterialRt3(gbMat);\n"
+        "\t\toC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);\n"
         "\t}";
   }
   return text;
@@ -418,7 +418,7 @@ VariantTransformResult TransformGBufferCarsHlsl(const VariantShader& shader, std
       {"oC1 = GbRt1Encode(", 1},
       {albedo_call, planes >= 2 && edits.found ? 1u : 0u},
       {"float3 gbAlbedo = ", edits.found && edits.insert_at != std::string::npos ? 1u : 0u},
-      {"oC3 = GbMaterialRt3(gbMat);", planes >= 3 ? 1u : 0u},
+      {"oC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);", planes >= 3 ? 1u : 0u},
       {"float2 GbRt1Encode(float3 n)", 1},
       {"float3 gbP = GbWorldPoint(", UsesDerivative(*row) ? 1u : 0u},
       {"oC0 = applyBlendPremult(oC0);", 1},

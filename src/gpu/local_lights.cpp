@@ -466,6 +466,11 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     Count(Skip::kNoTarget);
     return false;
   }
+  const auto [width, height] = ll::RenderSize(sf.render, gb.width, gb.height);
+  if (width == 0 || height == 0) {
+    Count(Skip::kNoTarget);
+    return false;
+  }
 
   // The lights: the frame's (when the sources say so), the lamp A/B's, the test lamp, then the pass's classes: the cars' police, head and rear lamps (the manager's last poll of the light points),
   // the mods' lamps the game's grid is not lighting. The classes' lights that no pixel of the picture is inside the reach of are left out BEFORE the budgets count them.
@@ -490,8 +495,8 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   const float tan_x = sf.camera.tan_half_fov[0];
   const float tan_y = sf.camera.tan_half_fov[1];
   const auto unseen = [&](const larecomp::gpu::Light& l) {
-    const auto rect = ll::ScissorOfLight(l, rows, tan_x, tan_y, gb.width, gb.height);
-    return ll::ClipCarLampScissor(l, rows, tan_x, tan_y, gb.width, gb.height, rect).Empty();
+    const auto rect = ll::ScissorOfLight(l, rows, tan_x, tan_y, width, height);
+    return ll::ClipCarLampScissor(l, rows, tan_x, tan_y, width, height, rect).Empty();
   };
   if ((sources_ & ll::kSourceNeon) != 0) {
     // The cars the hook saw in the last 100 ms, the nearest lit ones as whole tubes (the game's colour: pulse, fade and the 30 Hz hold are in it). A car whose tube is out of the picture (behind
@@ -559,8 +564,8 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     rin.tan_y = sf.camera.tan_half_fov[1];
     rin.traced[0] = sf.traced[0];
     rin.traced[1] = sf.traced[1];
-    rin.render[0] = gb.width;
-    rin.render[1] = gb.height;
+    rin.render[0] = width;
+    rin.render[1] = height;
     rin.lin_slot = sf.lin_depth_slot[0];
     rt_ran = rt_lights_->Plan(rin, &selection);
   }
@@ -574,8 +579,8 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   uint32_t visible = 0;
   for (uint32_t i = 0; i < selection.count; ++i) {
     const auto& light = selection.lights[i];
-    const auto rect = scissor_of_light(light, rows, tan_x, tan_y, gb.width, gb.height);
-    rects[i] = ll::ClipCarLampScissor(light, rows, tan_x, tan_y, gb.width, gb.height, rect);
+    const auto rect = scissor_of_light(light, rows, tan_x, tan_y, width, height);
+    rects[i] = ll::ClipCarLampScissor(light, rows, tan_x, tan_y, width, height, rect);
     visible += rects[i].Empty() ? 0u : 1u;
   }
   if (visible == 0) {
@@ -616,8 +621,8 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   for (int i = 0; i < 4; ++i) {
     in.lin[i] = sf.camera.lin[i];
   }
-  in.width = gb.width;
-  in.height = gb.height;
+  in.width = width;
+  in.height = height;
   in.units = voted ? ll::UnitsFromBits(bits, gain_) : ll::Units{};
   in.units.gain = gain_;
   in.units.exposure = (std::isfinite(sf.camera.exposure_bias) && sf.camera.exposure_bias > 0.0f) ? sf.camera.exposure_bias : 1.0f;
@@ -770,7 +775,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     Count(Skip::kNoTarget);
     return false;
   }
-  const plume::RenderViewport viewport{0.0f, 0.0f, float(gb.width), float(gb.height)};
+  const plume::RenderViewport viewport{0.0f, 0.0f, float(width), float(height)};
   const auto begin_run = [&]() {
     pass_timing_->Mark(list, "local lights");
     list->setFramebuffer(framebuffer);
