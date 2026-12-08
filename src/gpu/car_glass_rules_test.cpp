@@ -333,6 +333,7 @@ int main(int argc, char** argv) {
     const std::string pipelines = ReadFile(src + "/gpu/pipelines.cpp");
     const std::string cmake = ReadFile(src + "/gpu/CMakeLists.txt");
     const std::string shaders_h = ReadFile(src + "/gpu/host_shaders.h");
+    const std::string shader_blobs = ReadFile(src + "/gpu/host_shaders.cpp");
     const std::string settings = ReadFile(src + "/settings/generated/settings_gpu.h");
     const std::string manifest = ReadFile(src + "/settings/generated/manifest.json");
     const std::string meta = ReadFile(src + "/settings/generated/settings_meta.inc");
@@ -395,8 +396,8 @@ int main(int argc, char** argv) {
       // the build and the settings
       Check(Has(cmake, "larecomp_gpu_host_shader_rt(car_rt_refl_glass_cs cs_6_5 SOURCE car_rt_refl_cs DEFINES CAR_RT_REFL_GLASS=1)") && Has(cmake, "larecomp_gpu_host_shader(car_glass_apply_ps ps_6_0)") && Has(cmake, "car_rt_glass_refl.cpp"),
             "CMakeLists.txt: the glass variant, the apply's pixel shader and the host file are built");
-      Check(Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_glass_cs)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_glass_apply_ps)") && Has(shaders_h, "#include \"car_rt_refl_glass_cs.hlsl.dxil.h\"") &&
-                Has(shaders_h, "#include \"car_glass_apply_ps.hlsl.spirv.h\""),
+      Check(Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_glass_cs)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_glass_apply_ps)") && Has(shader_blobs, "#include \"car_rt_refl_glass_cs.hlsl.dxil.h\"") &&
+                Has(shader_blobs, "#include \"car_glass_apply_ps.hlsl.spirv.h\""),
             "host_shaders.h: both blobs, for both backends");
       for (const char* name : {"mcla_gpu_city_refl_chrome", "mcla_gpu_city_refl_glass"}) {
         Check(Has(settings, std::string("REX_SETTING(bool, ") + name + ", true,") && Has(settings, std::string("inline auto& ") + name + " = g_gpu." + name + ";") && Has(manifest, std::string("\"") + name + "\": {") &&
