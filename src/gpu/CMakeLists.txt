@@ -87,6 +87,7 @@ add_library(larecomp_gpu OBJECT
     gpu_class.cpp
     gfx_preset_apply.cpp
     host_passes.cpp
+    host_shaders.cpp
     host_precache.cpp
     guest_capture.cpp
     guest_memory.cpp
@@ -1263,6 +1264,29 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
      "${LARECOMP_GPU_THIRDPARTY_DIR}/smaa/*.hlsl"
      "${LARECOMP_GPU_THIRDPARTY_DIR}/fxaa/*.h")
 
+# These passes include their own generated arrays.
+set(LARECOMP_GPU_LOCAL_HOST_SHADERS
+    cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
+    denoiser_bounce_guides_cs local_shadow_view_ps mirror_overlay_vs
+    mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
+    mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
+file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
+    CONTENT "$<TARGET_PROPERTY:larecomp_gpu,HOST_SHADER_STEMS>")
+
+add_executable(larecomp_host_shaders_test EXCLUDE_FROM_ALL host_shaders_test.cpp host_shaders.cpp)
+target_include_directories(larecomp_host_shaders_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
+    "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_host_shaders_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+    if(_backend STREQUAL "D3D12")
+        set(ext dxil)
+    else()
+        set(ext spirv)
+    endif()
+    file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_test_${ext}.inc"
+        CONTENT "$<TARGET_PROPERTY:larecomp_host_shaders_test,HOST_SHADER_TEST_${ext}>")
+endforeach()
+
 # larecomp_gpu_host_shader(<stem> <profile> [SOURCE <hlsl stem>] [HLSL_VERSION <year>]
 #                          [DEFINES NAME=VALUE...] [SPIRV_ARGS <dxc argument>...]):
 # the same source compiled more than once (variants) under different stems.
@@ -1270,6 +1294,15 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 # ternaries 2021 rejects, so the FSR1 passes build as 2018. SPIRV_ARGS: more
 # dxc arguments for the SPIR-V blob only (larecomp_gpu_host_shader_rt below).
 function(larecomp_gpu_host_shader STEM PROFILE)
+    if(STEM IN_LIST LARECOMP_GPU_LOCAL_HOST_SHADERS)
+        set(lookup "MCLA_GPU_LOCAL_HOST_SHADER_BLOB(${STEM})")
+    else()
+        set(lookup "::mcla::gpu::detail::GetHostShader_${STEM}()")
+        set_property(TARGET larecomp_gpu APPEND_STRING PROPERTY HOST_SHADER_STEMS
+            "MCLA_GPU_HOST_SHADER(${STEM})\n")
+    endif()
+    set_property(TARGET larecomp_gpu APPEND_STRING PROPERTY HOST_SHADER_STEMS
+        "#define MCLA_GPU_HOST_SHADER_LOOKUP_${STEM} ${lookup}\n")
     cmake_parse_arguments(ARG "" "SOURCE;HLSL_VERSION" "DEFINES;SPIRV_ARGS;EXTRA_SOURCES" ${ARGN})
     if(NOT ARG_SOURCE)
         set(ARG_SOURCE "${STEM}")
@@ -1310,6 +1343,9 @@ function(larecomp_gpu_host_shader STEM PROFILE)
             COMMENT "Compiling host shader ${STEM} from ${ARG_SOURCE}.hlsl (${PROFILE}, ${ext})"
             VERBATIM)
         target_sources(larecomp_gpu PRIVATE "${out}")
+        target_sources(larecomp_host_shaders_test PRIVATE "${out}")
+        set_property(TARGET larecomp_host_shaders_test APPEND_STRING PROPERTY HOST_SHADER_TEST_${ext}
+            "#ifdef MCLA_GPU_CHECK_HOST_SHADER\nMCLA_GPU_CHECK_HOST_SHADER(${STEM}, ${ext})\n#else\n#include \"${STEM}.hlsl.${ext}.h\"\n#endif\n")
     endforeach()
 endfunction()
 

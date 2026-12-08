@@ -2128,6 +2128,7 @@ void SourceChecks(const std::string& src) {
   const std::string gpu = src + "/gpu/";
   const std::string cmake = ReadFile(gpu + "CMakeLists.txt");
   const std::string shaders_h = ReadFile(gpu + "host_shaders.h");
+  const std::string shader_blobs = ReadFile(gpu + "host_shaders.cpp");
   const std::string ps = ReadFile(gpu + "hlsl/local_light_ps.hlsl");
   const std::string scene = ReadFile(gpu + "scene.cpp");
   const std::string scene_h = ReadFile(gpu + "scene.h");
@@ -2144,7 +2145,7 @@ void SourceChecks(const std::string& src) {
   Check(Has(cmake, "larecomp_gpu_host_shader(local_light_ps ps_6_0 DEFINES LL_PASS_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(local_light_ms_ps ps_6_0 SOURCE local_light_ps DEFINES LL_PASS_MS=1)"),
         "the CMake builds the pass's two compilations");
   Check(Has(cmake, "    local_lights.cpp\n") && Has(cmake, "add_executable(larecomp_local_lights_test EXCLUDE_FROM_ALL local_lights_test.cpp)"), "the CMake has the class and this test");
-  Check(Count(shaders_h, "local_light_ps.hlsl.") == 2 && Count(shaders_h, "local_light_ms_ps.hlsl.") == 2, "host_shaders.h includes the two compilations for both back ends");
+  Check(Count(shader_blobs, "local_light_ps.hlsl.") == 2 && Count(shader_blobs, "local_light_ms_ps.hlsl.") == 2, "host_shaders.cpp includes the two compilations for both back ends");
   Check(Has(shaders_h, "LocalLightPixelShader(bool multisampled)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ms_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ps)"),
         "host_shaders.h hands out the blob by the host's sample count");
   // the shader's bindings are the layout's: the buffer at (t0, space4) = set 4, the push at (b0, space5), the textures at spaces 0-3 (host_pass_common.hlsli)

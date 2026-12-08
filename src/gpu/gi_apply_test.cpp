@@ -895,6 +895,7 @@ void TextChecks(const std::string& dir) {
   const std::string ps = ReadFile(dir + "/hlsl/gi_apply_ps.hlsl");
   const std::string cmake = ReadFile(dir + "/CMakeLists.txt");
   const std::string host = ReadFile(dir + "/host_shaders.h");
+  const std::string shader_blobs = ReadFile(dir + "/host_shaders.cpp");
   Check(!common.empty() && !ps.empty() && !cmake.empty() && !host.empty(), "the sources are found");
   Check(Has(ps, "min(p * (GiaQuarterLookup() ? 4 : 2), last)") &&
             Has(ps, "all((pixel & 3) == 0) && all(pixel <= last)") && Has(ps, "Load(int3(pixel / 4, 0)).xyz") &&
@@ -967,8 +968,8 @@ void TextChecks(const std::string& dir) {
   // host_shaders.h: the six blobs for both backends and the accessor
   int blobs = 0;
   for (const char* name : {"gi_apply_lookup_ps", "gi_apply_lookup_ms_ps", "gi_apply_ps", "gi_apply_ms_ps", "gi_apply_up_ps", "gi_apply_up_ms_ps"}) {
-    blobs += Has(host, std::string("#include \"") + name + ".hlsl.dxil.h\"") ? 1 : 0;
-    blobs += Has(host, std::string("#include \"") + name + ".hlsl.spirv.h\"") ? 1 : 0;
+    blobs += Has(shader_blobs, std::string("#include \"") + name + ".hlsl.dxil.h\"") ? 1 : 0;
+    blobs += Has(shader_blobs, std::string("#include \"") + name + ".hlsl.spirv.h\"") ? 1 : 0;
   }
   Check(blobs == 12 && Has(host, "GiApplyShader("), "host_shaders.h includes the six shaders for both backends and has the accessor");
   // THE ORDER at the trigger (scene.cpp): the occlusion's apply first (it multiplies the colour), then this pass (adds the bounce, multiplies its own light by the occlusion's visibility), then the

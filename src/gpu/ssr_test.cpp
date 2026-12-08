@@ -2544,7 +2544,7 @@ void TestHandoff() {
 void TestSources(const std::string& dir) {
   if (dir.empty()) return;
   const std::string rules = Read(dir, "ssr_rules.h"), header = Read(dir, "ssr.h"), cpp = Read(dir, "ssr.cpp"), scene = Read(dir, "scene.cpp"), scene_h = Read(dir, "scene.h"), renderer = Read(dir, "renderer.cpp"),
-                    renderer_h = Read(dir, "renderer.h"), cmake = Read(dir, "CMakeLists.txt"), shaders_h = Read(dir, "host_shaders.h"), precache = Read(dir, "host_precache.h"), ao_h = Read(dir, "ao.h"), ao_cpp = Read(dir, "ao.cpp"),
+                    renderer_h = Read(dir, "renderer.h"), cmake = Read(dir, "CMakeLists.txt"), shaders_h = Read(dir, "host_shaders.h"), shader_blobs = Read(dir, "host_shaders.cpp"), precache = Read(dir, "host_precache.h"), ao_h = Read(dir, "ao.h"), ao_cpp = Read(dir, "ao.cpp"),
                     common = Read(dir, "hlsl/ssr_common.hlsli"), pass = Read(dir, "hlsl/ssr_pass.hlsli"), trace_ps = Read(dir, "hlsl/ssr_trace_ps.hlsl"), temporal_ps = Read(dir, "hlsl/ssr_temporal_ps.hlsl"),
                     apply_ps = Read(dir, "hlsl/ssr_apply_ps.hlsl"), trace_h = Read(dir, "hlsl/ssr_trace.hlsli");
   const std::string settings = Read(dir, "../settings/generated/settings_gpu.h"), manifest = Read(dir, "../settings/generated/manifest.json"), meta = Read(dir, "../settings/generated/settings_meta.inc");
@@ -2670,7 +2670,7 @@ void TestSources(const std::string& dir) {
   Check(Has(cmake, "    ssr.cpp\n") && Has(cmake, "add_executable(larecomp_ssr_test EXCLUDE_FROM_ALL ssr_test.cpp)"), "CMake: the source and the test");
   for (const char* stem : {"ssr_trace_ps", "ssr_trace_ms_ps", "ssr_temporal_ps", "ssr_apply_ps", "ssr_apply_ms_ps", "ssr_apply_raw_ps", "ssr_hit_ps"}) {
     const std::string s = stem;
-    Check(Has(cmake, "larecomp_gpu_host_shader(" + s + " ps_6_0") && Has(shaders_h, "#include \"" + s + ".hlsl.dxil.h\"") && Has(shaders_h, "#include \"" + s + ".hlsl.spirv.h\"") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(" + s + ")"),
+    Check(Has(cmake, "larecomp_gpu_host_shader(" + s + " ps_6_0") && Has(shader_blobs, "#include \"" + s + ".hlsl.dxil.h\"") && Has(shader_blobs, "#include \"" + s + ".hlsl.spirv.h\"") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(" + s + ")"),
           "the shader " + s + " is built, included for both backends and returned by ScreenReflectionsPixelShader");
   }
   Check(Has(cmake, "SOURCE ssr_trace_ps DEFINES SSR_MS=1") && Has(cmake, "SOURCE ssr_apply_ps DEFINES SSR_MS=1") && Has(cmake, "ssr_trace_ps ps_6_0 DEFINES SSR_MS=0") && Has(cmake, "ssr_apply_ps ps_6_0 DEFINES SSR_MS=0"),

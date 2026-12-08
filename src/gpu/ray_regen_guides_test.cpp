@@ -536,6 +536,7 @@ void CheckSources(const std::string& dir) {
   const std::string pass = Read(dir, "hlsl/ssr_pass.hlsli");
   const std::string cmake = Read(dir, "CMakeLists.txt");
   const std::string shaders = Read(dir, "host_shaders.h");
+  const std::string shader_blobs = Read(dir, "host_shaders.cpp");
   Check(!cs.empty() && !pass.empty() && !cmake.empty() && !shaders.empty(), "the sources are readable from " + dir);
   if (cs.empty() || pass.empty()) return;
   // the push block
@@ -590,7 +591,7 @@ void CheckSources(const std::string& dir) {
   Check(Has(cs, "pos = float2(texel) + 0.5f - jitter"), "the motion starts from the texel's unjittered place (the jitter taken out)");
   // the registration of the shader
   Check(Has(cmake, "\nlarecomp_gpu_host_shader(ray_regen_ssr_cs cs_6_0)\n"), "the CMake line makes the shader (plain Shader Model 6.0: the model AMD needs is for its own runtime)");
-  Check(Has(shaders, "#include \"ray_regen_ssr_cs.hlsl.dxil.h\"") && Has(shaders, "#include \"ray_regen_ssr_cs.hlsl.spirv.h\"") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(ray_regen_ssr_cs)"),
+  Check(Has(shader_blobs, "#include \"ray_regen_ssr_cs.hlsl.dxil.h\"") && Has(shader_blobs, "#include \"ray_regen_ssr_cs.hlsl.spirv.h\"") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(ray_regen_ssr_cs)"),
         "host_shaders.h includes both blobs and hands the shader out");
   Check(Has(cmake, "ray_regen_guides.cpp"), "the pass's source is in the library");
   Check(Has(cmake, "larecomp_ray_regen_guides_test"), "the test is a target");
