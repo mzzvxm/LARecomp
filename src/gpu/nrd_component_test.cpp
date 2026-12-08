@@ -1,6 +1,7 @@
 #include "nrd_component.h"
 #include "nrd_bounce_api.h"
 #include "nrd_dispatch.h"
+#include "nrd_sigma_api.h"
 
 #include <algorithm>
 #include <cstring>
@@ -46,6 +47,29 @@ bool IsDxil(const nrd::ComputeShaderDesc& shader) {
 }
 #endif
 
+template <typename DispatchExport, typename ShaderExport>
+bool CheckAdapter(const NrdModule& module, const char* dispatch_name, const char* shader_name, std::string& error) {
+  DispatchExport dispatch = nullptr;
+  ShaderExport shader = nullptr;
+  if (!Resolve(module, dispatch_name, dispatch, error) || !Resolve(module, shader_name, shader, error)) return false;
+  const auto* table = dispatch();
+  if (!table || !table->plume_abi || std::string_view(table->plume_abi) != NRD_PLUME_ABI ||
+      !table->create || !table->record || !table->submitted || !table->release || !table->destroy) {
+    error = std::string("invalid NRD dispatch table ") + dispatch_name;
+    return false;
+  }
+  for (uint32_t resolve = 0; resolve != 2; ++resolve) {
+    uint32_t bytes = 0;
+    const auto* spirv = shader(resolve, 1, &bytes);
+    if (!IsSpirv({spirv, bytes})) { error = std::string("invalid SPIR-V: ") + shader_name; return false; }
+#ifdef _WIN32
+    const auto* dxil = shader(resolve, 0, &bytes);
+    if (!IsDxil({dxil, bytes})) { error = std::string("invalid DXIL: ") + shader_name; return false; }
+#endif
+  }
+  return true;
+}
+
 bool Probe(const NrdModule& module, NrdApi& api, std::string& error) {
   if (!Resolve(module, "GetLibraryDesc", api.get_library_desc, error) ||
       !Resolve(module, "CreateInstance", api.create_instance, error) ||
@@ -55,25 +79,10 @@ bool Probe(const NrdModule& module, NrdApi& api, std::string& error) {
       !Resolve(module, "SetDenoiserSettings", api.set_denoiser_settings, error) ||
       !Resolve(module, "GetComputeDispatches", api.get_compute_dispatches, error)) return false;
 
-  NrdBounceDispatchExport bounce_dispatch = nullptr;
-  if (!Resolve(module, "LarecompNrdBounceDispatchV1", bounce_dispatch, error)) return false;
-  const auto* bounce = bounce_dispatch();
-  if (!bounce || !bounce->plume_abi || std::string_view(bounce->plume_abi) != NRD_PLUME_ABI ||
-      !bounce->create || !bounce->record || !bounce->submitted || !bounce->release || !bounce->destroy) {
-    error = "invalid bounce dispatch export";
-    return false;
-  }
-  NrdBounceShaderExport bounce_shader = nullptr;
-  if (!Resolve(module, "LarecompNrdBounceShaderV1", bounce_shader, error)) return false;
-  for (uint32_t resolve = 0; resolve != 2; ++resolve) {
-    uint32_t bytes = 0;
-    const auto* spirv = bounce_shader(resolve, 1, &bytes);
-    if (!IsSpirv({spirv, bytes})) { error = "invalid bounce SPIR-V shader"; return false; }
-#ifdef _WIN32
-    const auto* dxil = bounce_shader(resolve, 0, &bytes);
-    if (!IsDxil({dxil, bytes})) { error = "invalid bounce DXIL shader"; return false; }
-#endif
-  }
+  if (!CheckAdapter<NrdBounceDispatchExport, NrdBounceShaderExport>(
+          module, "LarecompNrdBounceDispatchV1", "LarecompNrdBounceShaderV1", error) ||
+      !CheckAdapter<NrdSigmaDispatchExport, NrdSigmaShaderExport>(
+          module, "LarecompNrdSigmaDispatchV1", "LarecompNrdSigmaShaderV1", error)) return false;
 
   const auto* library = api.get_library_desc();
   if (!library || library->versionMajor != NRD_VERSION_MAJOR ||

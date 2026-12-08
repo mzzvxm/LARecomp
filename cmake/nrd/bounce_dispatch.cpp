@@ -1,5 +1,6 @@
 #include "nrd_bounce_api.h"
 #include "nrd_dispatch.h"
+#include "nrd_sigma_api.h"
 
 #include <algorithm>
 
@@ -18,8 +19,7 @@ void* Create(plume::RenderDevice& device, const NrdBounceConfig& config) noexcep
   return nullptr;
 }
 
-void* Record(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
-             const NrdBounceImage (&images)[7]) noexcept try {
+nrd::CommonSettings CommonSettings(const NrdBounceFrame& frame) {
   nrd::CommonSettings settings;
   std::copy_n(frame.projection, 16, settings.viewToClipMatrix);
   std::copy_n(frame.view, 16, settings.worldToViewMatrix);
@@ -40,8 +40,13 @@ void* Record(void* instance, plume::RenderCommandList& list, const NrdBounceFram
     case NrdBounceHistory::kRestart: settings.accumulationMode = nrd::AccumulationMode::RESTART; break;
     case NrdBounceHistory::kClearAndRestart: settings.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART; break;
   }
+  return settings;
+}
+
+void* Record(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
+             const NrdBounceImage (&images)[7]) noexcept try {
   const auto plane = [&](size_t i) { return NrdPlane{images[i].texture, images[i].view}; };
-  return static_cast<NrdDispatch*>(instance)->RecordDiffuse(list, settings,
+  return static_cast<NrdDispatch*>(instance)->RecordDiffuse(list, CommonSettings(frame),
       {plane(0), plane(1), plane(2), plane(3), plane(4), plane(5), plane(6)}).release();
 } catch (...) {
   return nullptr;
@@ -50,14 +55,39 @@ void* Record(void* instance, plume::RenderCommandList& list, const NrdBounceFram
 constexpr NrdBounceDispatchApi kDispatch{NRD_PLUME_ABI, Create, [](void* p) noexcept { delete static_cast<NrdDispatch*>(p); },
     Record, [](void* p) noexcept { static_cast<NrdDispatch::Frame*>(p)->MarkSubmitted(); },
     [](void* p) noexcept { delete static_cast<NrdDispatch::Frame*>(p); }};
+
+void* CreateSigma(plume::RenderDevice& device, uint16_t width, uint16_t height, bool spirv) noexcept try {
+  const auto format = spirv ? plume::RenderShaderFormat::SPIRV : plume::RenderShaderFormat::DXIL;
+  return NrdDispatch::CreateSigma(device, format, kApi, {}, width, height).release();
+} catch (...) {
+  return nullptr;
+}
+
+void* RecordSigma(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
+                  const float (&to_light)[3], const NrdBounceImage (&images)[5]) noexcept try {
+  nrd::SigmaSettings settings;
+  std::copy_n(to_light, 3, settings.lightDirection);
+  const auto plane = [&](size_t i) { return NrdPlane{images[i].texture, images[i].view}; };
+  return static_cast<NrdDispatch*>(instance)->RecordSigma(list, CommonSettings(frame), settings,
+      {plane(0), plane(1), plane(2), plane(3), plane(4)}).release();
+} catch (...) {
+  return nullptr;
+}
+
+constexpr NrdSigmaDispatchApi kSigmaDispatch{NRD_PLUME_ABI, CreateSigma, kDispatch.destroy,
+    RecordSigma, kDispatch.submitted, kDispatch.release};
 }  // namespace
 }  // namespace mcla::gpu
 
 #ifdef _WIN32
-extern "C" __declspec(dllexport)
+#define NRD_LOCAL_EXPORT extern "C" __declspec(dllexport)
 #else
-extern "C" __attribute__((visibility("default")))
+#define NRD_LOCAL_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
-const mcla::gpu::NrdBounceDispatchApi* LarecompNrdBounceDispatchV1() noexcept {
+NRD_LOCAL_EXPORT const mcla::gpu::NrdBounceDispatchApi* LarecompNrdBounceDispatchV1() noexcept {
   return &mcla::gpu::kDispatch;
+}
+
+NRD_LOCAL_EXPORT const mcla::gpu::NrdSigmaDispatchApi* LarecompNrdSigmaDispatchV1() noexcept {
+  return &mcla::gpu::kSigmaDispatch;
 }
