@@ -123,7 +123,7 @@ class AppSettings final : public rex::SettingOwner {
               "Requires debug_menu. Read at startup. D3D12 only.",
               rex::kInitOnly, rex::kDebugOnly);
   REX_SETTING(bool, mcla_test_xess_sr, false,
-              "Query XeSS upscaling sizes without enabling its rendering. "
+              "Enable XeSS upscaling when selected. "
               "Requires debug_menu. Read at startup. D3D12 only.",
               rex::kInitOnly, rex::kDebugOnly);
 
