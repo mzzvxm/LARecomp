@@ -278,7 +278,7 @@ struct CityHitMaterial
     uint layerIndex;    // the second layer's (version 1: always none)
     float3 tint;
     float3 average;     // tint x the diffuse's mean: what a hit shows where the texture is not uploaded (a grey from the red mean where greyInRed)
-    bool greyInRed;     // the diffuse is the road's packing (grey, specular mask): the albedo is its red channel as a grey (RT-GREEN-BAND; the average word's bit 30)
+    bool greyInRed;     // the diffuse is the road's packing (grey, specular mask): the albedo is its red channel as a grey (the average word's bit 30)
     float emissive;     // scale of the glow (0: none)
     uint glowKind;      // CITY_HIT_GLOW_*: what the glow follows (word 2's bits 30..31; 3 reads as the night curve)
 };
