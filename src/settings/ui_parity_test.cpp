@@ -524,7 +524,6 @@ void Denoiser(Fixture& f) {
     f.settings["mcla_gpu_vendor_denoiser"] = Value::Bool(true);
     f.State(id, true, " (RESTART)", "DLSS RR", true);
 
-    //
     f.F("os.name", "linux");
     f.F("api.name", "vulkan");
     f.F("features.upscalers.dlss", "no");
