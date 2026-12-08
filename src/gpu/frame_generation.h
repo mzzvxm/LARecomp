@@ -245,8 +245,10 @@ class FrameGeneration {
   void Shutdown();
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
-  bool StopPacer();
+  bool StopPacer(std::chrono::milliseconds limit = ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
   void AbandonPacer();
+  // After AbandonPacer, verify that no more presents or acquires refer to the window.
+  bool WaitForAbandonedPacer(std::chrono::milliseconds limit);
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };

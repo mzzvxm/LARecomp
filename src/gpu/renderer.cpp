@@ -62,6 +62,12 @@
 #include "mc_engine/display/ultrawide.h"
 #include "watch.h"
 
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+namespace mcla::gpu::backend::vulkan {
+bool DrainRetainedWindowQueues(plume::RenderCommandQueue* render_queue,
+                                plume::RenderSwapChain* swap_chain, std::chrono::milliseconds limit);
+}
+#endif
 
 namespace {
 
@@ -745,6 +751,8 @@ bool Renderer::Shutdown(bool fast_exit) {
   //    in time may still be inside any component, so nothing is destroyed.
   clock.Stage("the render thread's stop");
   if (!thread_.Stop(kStopDeadline)) {
+    // A render thread still inside acquire or present may own the swap chain
+    // and the latency reducer. Keep them together through process exit.
     REXLOG_ERROR("[gpu] renderer left alive after {} presents: its render thread is stuck",
                  presented_);
     clock.Done();  // nothing more happens here: the close watchdog is not to wait for this shutdown
@@ -762,6 +770,8 @@ bool Renderer::Shutdown(bool fast_exit) {
     textures_.StopDecodeWorkers();
     hdr::Stop();
   };
+  const auto retained_wait = ffx_fg::WaitLimit(ffx_fg::PacerWait::kDrainFence);
+  const bool vulkan = ActiveBackend() == Backend::kVulkan;
   const auto finish_retained = [&](bool lost, uint32_t builds, bool autosaving, bool pacer_stopped) {
     // A live worker may still own a command list, fence, cache or context.
     // The process-lifetime renderer keeps the device and these owners together.
@@ -780,6 +790,39 @@ bool Renderer::Shutdown(bool fast_exit) {
                   device_.vendor_workers());
     }
     stop_cpu_workers();
+    const bool interposed = vulkan && dlss::VulkanInstanceProcAddr();
+    const auto window = PlanRetainedWindowTeardown(lost, pacer_stopped, vulkan, interposed);
+    if (window.detach_latency) {
+      clock.Stage("detaching window latency for retained shutdown");
+      const bool latency_detached = latency::Shutdown(latency::ShutdownMode::kRetainedWindow);
+      if (latency_detached) REXLOG_INFO("[gpu] shutdown: detached window latency for retained exit");
+      // Vulkan's surface needs the native window (and on Wayland its
+      // connection) until destruction. DXGI has no such surface dependency,
+      // so retain its chain and any Streamline proxy with the device.
+      bool queues_drained = !window.drain_queues;
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+      if (window.drain_queues && latency_detached && swap_chain_.native()) {
+        clock.Stage("draining the Vulkan window queues for retained shutdown");
+        queues_drained = backend::vulkan::DrainRetainedWindowQueues(
+            device_.queue(), swap_chain_.native(), retained_wait);
+      }
+#endif
+      if (window.CanReleaseSwapChain(latency_detached, queues_drained) && swap_chain_.native()) {
+        clock.Stage("releasing the Vulkan swap chain and surface for retained shutdown", true);
+        swap_chain_.Shutdown();
+        REXLOG_INFO("[gpu] shutdown: released the Vulkan swap chain and surface before window teardown");
+      } else if (vulkan && swap_chain_.native()) {
+        // An in-flight latency call can still name the chain. A Streamline
+        // interposer can also enter vendor teardown while a worker is inside it.
+        // A queue that did not drain can still be presenting a submitted image.
+        const char* reason = interposed ? "Streamline interposer owns the chain"
+                             : !latency_detached ? "latency call still uses the chain"
+                                                 : "presentation queues did not drain";
+        REXLOG_INFO("[gpu] shutdown: retaining the Vulkan swap chain for process exit ({})", reason);
+      }
+    } else if ((lost || vulkan) && swap_chain_.native()) {
+      REXLOG_INFO("[gpu] shutdown: retaining the swap chain and latency for the running pacer");
+    }
     clock.Done();
     REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
                 presented_, guest_presents_, idle_presents_, skipped_);
@@ -803,7 +846,9 @@ bool Renderer::Shutdown(bool fast_exit) {
   const bool retain = RetainRendererAtExit(lost, builds, autosaving);
   // The pacer drains what it holds and ends before anything waits the GPU idle or goes.
   clock.Stage("the frame generation pacer's stop");
-  const bool pacer_stopped = !retain && fg_.StopPacer();
+  const bool stop_pacer = !retain || (vulkan && !lost);
+  const bool pacer_stopped = stop_pacer &&
+      fg_.StopPacer(retain ? retained_wait : ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
   if (!pacer_stopped) fg_.AbandonPacer();
   clock.Stage("the final reports");
   ReportDroppedPresents(present_drops_.TakePending());
@@ -825,9 +870,13 @@ bool Renderer::Shutdown(bool fast_exit) {
   trace_.Finish();
   // Nothing reads or watches guest memory any more.
   guest_memory_.Shutdown();
-  if (!pacer_stopped) {
-    return finish_retained(lost || device_.CheckLost("after stopping the frame generation pacer"),
-                           builds, autosaving, false);
+  if (retain || !pacer_stopped) {
+    const bool lost_at_exit = lost || device_.CheckLost("after stopping the frame generation pacer");
+    // A retained pacer can still be in one Vulkan fence wait. Use its existing
+    // limit to let it park. An earlier orderly stop already spent its budget.
+    const bool stopped = pacer_stopped ||
+        (lost_at_exit && fg_.WaitForAbandonedPacer(stop_pacer ? std::chrono::seconds{0} : retained_wait));
+    return finish_retained(lost_at_exit, builds, autosaving, stopped);
   }
   if (retain_if_lost("renderer shutdown")) return true;
   // A frame held to its time is not presented any more: presenting from here
