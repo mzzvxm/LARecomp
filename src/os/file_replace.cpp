@@ -163,12 +163,22 @@ MoveResult WriteFileReplacing(const fs::path& target, const void* data, size_t s
   const fs::path temp = TempPathFor(target);
   {
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+    const auto after_step = [&](TempFileStep step) {
+      if (file && hooks.after_temp_file_step) hooks.after_temp_file_step(step, file, temp);
+    };
     if (file && size != 0) file.write(static_cast<const char*>(data), std::streamsize(size));
-    if (file) file.flush();
-    if (!file) {
+    after_step(TempFileStep::kWrite);
+    if (file) {
+      file.flush();
+      after_step(TempFileStep::kFlush);
+    }
+    if (file.is_open()) {
       file.close();
+      after_step(TempFileStep::kClose);
+    }
+    if (!file) {
       fs::remove(temp, ec);
-      if (why) *why = "cannot write " + TextOf(temp) + " (disk full or not writable?)";
+      if (why) *why = "cannot write or close " + TextOf(temp) + " (disk full or not writable?)";
       return MoveResult::kFailed;
     }
   }
