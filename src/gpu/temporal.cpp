@@ -257,6 +257,11 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
   rayregen::StartIfWanted(device, frames);
 }
 
+void TemporalSystem::ShutdownXeSSOnRenderThread() {
+  xess_->Release();
+  xess_.reset();
+}
+
 void TemporalSystem::Shutdown() {
   // The GPU is idle and the heap goes later: the output's slot is not handed back.
   if (textures_) {
@@ -276,7 +281,7 @@ void TemporalSystem::Shutdown() {
     dlss_->Shutdown();
     dlss_.reset();
   }
-  xess_.reset();
+  xess_.reset();  // A failed renderer startup can still own the size-query worker.
   xess_probe_enabled_ = false;
   PublishRunningUpscaler(Upscaler::kOff);
   PublishKeptUpscaler(Upscaler::kOff);
