@@ -54,6 +54,19 @@ bool Probe(const NrdModule& module, NrdApi& api, std::string& error) {
       !Resolve(module, "SetDenoiserSettings", api.set_denoiser_settings, error) ||
       !Resolve(module, "GetComputeDispatches", api.get_compute_dispatches, error)) return false;
 
+  using BounceShader = const void* (*)(uint32_t, uint32_t, uint32_t*) noexcept;
+  BounceShader bounce_shader = nullptr;
+  if (!Resolve(module, "LarecompNrdBounceShaderV1", bounce_shader, error)) return false;
+  for (uint32_t resolve = 0; resolve != 2; ++resolve) {
+    uint32_t bytes = 0;
+    const auto* spirv = bounce_shader(resolve, 1, &bytes);
+    if (!IsSpirv({spirv, bytes})) { error = "invalid bounce SPIR-V shader"; return false; }
+#ifdef _WIN32
+    const auto* dxil = bounce_shader(resolve, 0, &bytes);
+    if (!IsDxil({dxil, bytes})) { error = "invalid bounce DXIL shader"; return false; }
+#endif
+  }
+
   const auto* library = api.get_library_desc();
   if (!library || library->versionMajor != NRD_VERSION_MAJOR ||
       library->versionMinor != NRD_VERSION_MINOR || library->versionBuild != NRD_VERSION_BUILD) {
