@@ -252,15 +252,12 @@ bool FrameGeneration::StopPacer() {
     thread = std::move(thread_);
   }
   thread.join();
-#ifdef _WIN32
-  // Finish handing queued presents to the driver before releasing a live swap chain.
-  DrainPresentQueue();
-#endif
   return true;
 }
 
-void FrameGeneration::RequestPacerStop() {
+void FrameGeneration::AbandonPacer() {
   std::lock_guard lock(mu_);
+  abandon_pacer_.store(true);
   stop_ = true;
   cv_.notify_all();
 }
@@ -1123,7 +1120,7 @@ void FrameGeneration::ResumePacer() {
 void FrameGeneration::DrainPresentQueue() {
   // An empty list and a fence of their own behind everything the present queue was given, presents
   // included (as FrameRing::WaitIdle does for the render queue).
-  if (!device_ || !present_queue_ || !idle_list_ || !idle_fence_ ||
+  if (abandon_pacer_.load() || !device_ || !present_queue_ || !idle_list_ || !idle_fence_ ||
       device_->CheckLost("frame generation present queue drain")) {
     return;
   }
@@ -1151,7 +1148,8 @@ bool FrameGeneration::WaitFence(plume::RenderCommandFence* fence,
 #ifndef _WIN32
   pending_pacer_fence_ = nullptr;
 #endif
-  if (!device_ || !present_queue_ || !fence || device_->CheckLost(before)) return false;
+  if (abandon_pacer_.load() || !device_ || !present_queue_ || !fence ||
+      device_->CheckLost(before)) return false;
 #ifdef _WIN32
   present_queue_->waitForCommandFence(fence);
   return !device_->CheckLost(after);
@@ -1229,7 +1227,7 @@ void FrameGeneration::PacerMain() {
     Item item;
     {
       std::unique_lock lock(mu_);
-      for (;;) {
+      while (!abandon_pacer_.load()) {
 #ifndef _WIN32
         // The driver call and its resources stay with this thread across a timeout.
         if (pending_pacer_fence_) {
@@ -1250,28 +1248,7 @@ void FrameGeneration::PacerMain() {
           continue;
         }
 #endif
-        if (!queue_.empty()) {
-#ifndef _WIN32
-          idle_ = false;
-          drain_submitted = false;
-#endif
-          item = queue_.front();
-          queue_.pop_front();
-          busy_ = true;
-          break;
-        }
-        if (stop_) {
-          running_ = false;
-          cv_.notify_all();
-          lock.unlock();
-#if defined(_WIN32)
-          if (timer_) {
-            CloseHandle(static_cast<HANDLE>(timer_));
-            timer_ = nullptr;
-          }
-#endif
-          return;
-        }
+        if (!queue_.empty() || stop_) break;
         if (pause_) {
           idle_ = true;
           cv_.notify_all();
@@ -1281,6 +1258,33 @@ void FrameGeneration::PacerMain() {
         }
         WaitForWork(lock, [this] { return stop_ || pause_ || !queue_.empty(); });
       }
+      if (abandon_pacer_.load() || queue_.empty()) {
+#ifdef _WIN32
+        // Include the live queue drain in StopPacer's deadline.
+        if (!abandon_pacer_.load()) {
+          lock.unlock();
+          DrainPresentQueue();
+          lock.lock();
+        }
+#endif
+        running_ = false;
+        cv_.notify_all();
+        lock.unlock();
+#if defined(_WIN32)
+        if (timer_) {
+          CloseHandle(static_cast<HANDLE>(timer_));
+          timer_ = nullptr;
+        }
+#endif
+        return;
+      }
+#ifndef _WIN32
+      idle_ = false;
+      drain_submitted = false;
+#endif
+      item = queue_.front();
+      queue_.pop_front();
+      busy_ = true;
       pacer_stats_.wait_frame_ms += double(NowUs() - idle_since_us) / 1000.0;
     }
     Process(item);
@@ -1403,7 +1407,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
     ++pacer_stats_.failed;
     return int64_t(0);
   };
-  if (!device_ || device_->CheckLost("frame generation acquire") || !swap_chain_ ||
+  if (abandon_pacer_.load() || !device_ || device_->CheckLost("frame generation acquire") || !swap_chain_ ||
       swap_chain_->empty() || image.slot == kInvalidBindlessSlot) {
     return fail();
   }
@@ -1437,7 +1441,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
     device_->CheckLost("frame generation acquire failure");
     return fail();  // out of date: the render thread rebuilds the chain
   }
-  if (device_->CheckLost("after frame generation acquire")) return fail();
+  if (abandon_pacer_.load() || device_->CheckLost("after frame generation acquire")) return fail();
   const int64_t record_begin_us = NowUs();
   // The copy: the present image texel for texel into the back buffer, a colour attachment write.
   plume::RenderCommandList* list = lane.list.get();
@@ -1472,7 +1476,7 @@ int64_t FrameGeneration::PresentImage(HostImage& image, uint32_t lane_index, int
   const int64_t wait_begin_us = NowUs();
 
   WaitUntil(due_us);
-  if (device_->CheckLost("frame generation present")) return fail();
+  if (abandon_pacer_.load() || device_->CheckLost("frame generation present")) return fail();
   // The time a present counts at is the start of the call: a Present that blocks (FIFO, the display's
   // queue full) must not push the next present's time later by as long as it blocked, or the cost of
   // every present would be added to the pace (the second way, with the rendered interval measured
