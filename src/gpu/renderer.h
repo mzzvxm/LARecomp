@@ -302,6 +302,7 @@ class Renderer final : public RenderThread::Executor {
   // At a frame boundary, recover a lost chain or apply the live HDR and frame-generation settings
   // in that order. True when the swap chain changed. Render thread.
   bool ApplySwapChainSettings();
+  // Debug test at a frame boundary. Drops the native chain once after both queues drain.
   bool MaybeForceSwapChainLoss();
   bool RecoverSwapChain();
   // Apply the live mcla_gpu_hdr choice and display support at this frame boundary.
