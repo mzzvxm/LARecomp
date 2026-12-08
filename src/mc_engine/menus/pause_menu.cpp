@@ -645,7 +645,6 @@ int AutoLanguageIndex() {
 // mod ships string tables that fill it: modloader/<mod>/files/ui/mc4stringtable*.strtbl
 // (the mod loader packs them into xarchive_mods.rpf, which is mounted last and wins).
 //
-//
 // A .strtbl is little endian: u32 n (11), u32 offset[n] (absolute file offsets, 0 = no
 // block), u32 512, a key-name table only tools read (u32 count, then per name a u32
 // length and length + 1 bytes), then the blocks. sub_825F23C0 reads n and the offsets,
@@ -1516,7 +1515,6 @@ const char* const kPostAaVals[] = {"off", "fxaa", "smaa"};
 const char* const kPostAaNames[] = {"OFF", "FXAA", "SMAA"};
 #endif
 
-//
 const ItemDef kVideoItems[] = {
     // The window mode and output resolution are live. Gamescope sets the size on Linux, where RESOLUTION is grey.
     Str("PM_RxDisplayMode", "fullscreen", "DISPLAY MODE: ", nullptr, nullptr, 0),
@@ -2210,8 +2208,6 @@ const ItemDef& MenuRawAt(const MenuDef& md, int i) {
     return tail[at];
 }
 
-//
-//
 namespace expr = larecomp::uiexpr;
 
 const expr::RuleBook& PauseRules() {
@@ -2666,8 +2662,6 @@ const MenuDef kMenus[] = {
     // All of it is MenuDef::debug_only: with the menu locked these have no rows, no button and no log
     // line, and the SETTINGS tab is what it was. The rows are the cvars of the DEBUG verdict of
     // session only (a debug cvar's change is never saved, config_save.cpp).
-    //
-    //
     {"PM_RxDbgTab", "DEBUG", "Developer settings. They are not saved.",
      "RxDbgMenu",
      nullptr, 0, mcla_menu::DebugHubRows, false, nullptr, true},
