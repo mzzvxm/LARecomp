@@ -73,7 +73,7 @@ class Device;
 class FrameRing;
 class PassTiming;
 class RtWorldFrame;
-namespace denoiser_capture { class Readback; }
+namespace denoiser_capture { class Readback; struct TakeSpec; }
 namespace denoiser_replay { class Session; }
 namespace denoiser_reference { class Pass; }
 
@@ -224,6 +224,7 @@ class GiPixel {
   std::unique_ptr<plume::RenderBuffer> stats_;
   std::unique_ptr<plume::RenderBuffer> readback_;
   std::unique_ptr<denoiser_capture::Readback> denoiser_capture_;
+  std::shared_ptr<const denoiser_capture::TakeSpec> capture_spec_;
   std::unique_ptr<class BounceNrdPass> bounce_nrd_;
   std::unique_ptr<denoiser_replay::Session> replay_;
   bool replay_recording_ = false;

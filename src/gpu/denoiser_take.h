@@ -45,6 +45,14 @@ struct TakeSpec {
   uint32_t frame_count = 0;
 };
 
+enum class PresentedFrame { kIgnore, kMissing, kAccept };
+
+constexpr PresentedFrame DecidePresentedFrame(bool tagged, uint64_t update, uint64_t first_update,
+                                              uint32_t presented, bool recorded) {
+  if (!tagged || update < first_update) return PresentedFrame::kIgnore;
+  return recorded && update - first_update == presented ? PresentedFrame::kAccept : PresentedFrame::kMissing;
+}
+
 struct DeviceInfo {
   std::string api, adapter, driver;
 };
