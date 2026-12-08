@@ -261,15 +261,17 @@ void FrameRing::WaitIdle() {
     idle_list_->end();
     const plume::RenderCommandList* lists[] = {idle_list_.get()};
     queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, idle_fence_.get());
-    const ScopedGpuWait wait;
-    {
-      const ScopedGpuWaitDetail detail(GpuWaitKind::kFrameFence);
-      queue->waitForCommandFence(idle_fence_.get());
-    }
-    // Every serial handed out so far belongs to a submission before the idle
-    // one, so all of them are complete -- unless the wait met the loss.
-    if (!device_->CheckLost("after idle wait")) {
-      completed_serial_ = next_serial_ - 1;
+    if (!device_->CheckLost("after idle submit")) {
+      const ScopedGpuWait wait;
+      {
+        const ScopedGpuWaitDetail detail(GpuWaitKind::kFrameFence);
+        queue->waitForCommandFence(idle_fence_.get());
+      }
+      // Every serial handed out so far belongs to a submission before the idle
+      // one, so all of them are complete -- unless the wait met the loss.
+      if (!device_->CheckLost("after idle wait")) {
+        completed_serial_ = next_serial_ - 1;
+      }
     }
   }
   // The slot fences are waited as well, although the idle wait proved them

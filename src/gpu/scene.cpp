@@ -2,6 +2,7 @@
 
 #include "scene.h"
 #include "denoiser_reference_request.h"
+#include "denoiser_setting.h"
 #include "car_body_decal_link.h"
 
 #include <algorithm>
@@ -2590,6 +2591,8 @@ int32_t Scene::SceneBias() {
   if (scene_bias_serial_ != frame_serial_) {
     scene_bias_serial_ = frame_serial_;
     scene_bias_ = 0;
+    const bool xess = temporal_ && temporal_->SceneUpscaler() == Upscaler::kXeSS;
+    const auto extra = larecomp::settings::mcla_gpu_scene_extra_bias.Get();
     if (edram_->SceneApart()) {
       // The scene's textures pick their mip levels from a picture smaller than the output: the
       // levels the output's size would have picked are log2(render / output) lower. One more
@@ -2597,7 +2600,7 @@ int32_t Scene::SceneBias() {
       // constant's own bias is added to it by the sampler.
       scene_bias_ = upscaler_math::SceneMipBias(edram_->SceneScale().value(),
                                                 edram_->resolution_scale().value(),
-                                                larecomp::settings::mcla_gpu_scene_extra_bias.Get());
+                                                extra, xess);
     }
     if (scene_bias_ != scene_bias_logged_) {
       scene_bias_logged_ = scene_bias_;
@@ -2607,7 +2610,7 @@ int32_t Scene::SceneBias() {
                   double(scene_bias_) / 32.0, scene_bias_ == 0 ? "no bias" : "log2(render / output) + extra",
                   edram_->SceneApart() ? edram_->SceneScale().value() : 1.0,
                   edram_->SceneApart() ? edram_->resolution_scale().value() : 1.0,
-                  larecomp::settings::mcla_gpu_scene_extra_bias.Get());
+                  xess ? 0.0f : extra);
     }
   }
   return scene_bias_;
@@ -4662,11 +4665,13 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // The renderer requests raw mode only when the per-pixel pass is wanted and RawModes().RtGi() is true.
     const bool raw_gi = gi_apply_->pixel_pass_wanted() && temporal_ && temporal_->RawModes().RtGi();
     const bool capture_inputs = mc::cinematic::DenoiserInputCaptureActive() || denoiser_reference::Active();
+    const bool needs_bounce_jitter = capture_inputs || (gi_apply_->pixel_pass_wanted() &&
+        denoiser::ReadOverride().For(denoiser::Site::kBounce) == denoiser::Choice::kNrd);
     float capture_jitter[2];
-    if (capture_inputs && temporal_) temporal_->FrameJitter(capture_jitter);
+    if (needs_bounce_jitter && temporal_) temporal_->FrameJitter(capture_jitter);
     const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi,
         regen_modes.Bounce() ? regen_ask.jitter : nullptr, light_composite,
-        capture_inputs && temporal_ ? capture_jitter : nullptr);
+        needs_bounce_jitter && temporal_ ? capture_jitter : nullptr);
     order_.Note(frame_order::Step::kGiApply, gi_apply_ran);
   }
   bool vpl_ran = false;

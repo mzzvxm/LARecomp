@@ -191,11 +191,16 @@ struct BackendRequest {
   // DLSS only (dlss_rr_rules.h): the context is made for Ray Reconstruction, which denoises and upscales in one and replaces Super Resolution while
   // it is the plan. Part of the request, so that the choice changing makes another context (Prepare / Commit).
   bool ray_reconstruction = false;
+  // XeSS's sizing inputs, so readiness can check the request against the same grid.
+  Scale xess_output_scale = Scale::None();
+  uint32_t xess_guest_size[2] = {};
   bool operator==(const BackendRequest& o) const {
     return upscaler == o.upscaler && mode == o.mode && render_size[0] == o.render_size[0] &&
            render_size[1] == o.render_size[1] && output_size[0] == o.output_size[0] &&
            output_size[1] == o.output_size[1] && debug_view == o.debug_view &&
-           ray_reconstruction == o.ray_reconstruction;
+           ray_reconstruction == o.ray_reconstruction &&
+           xess_output_scale == o.xess_output_scale && xess_guest_size[0] == o.xess_guest_size[0] &&
+           xess_guest_size[1] == o.xess_guest_size[1];
   }
 };
 
@@ -205,7 +210,7 @@ bool UpscalerDebugView(Upscaler upscaler);
 
 // Whether a runtime takes a mode at an output size. DLSS gives each mode one render size for an
 // output size (Ultra Performance exactly, the others a range around it) and the scene is drawn at a
-// size of the scale grid (render_scale.h ChooseSceneScale: multiples of 1/20 of the guest's 1280x720,
+// size of the scale grid (upscale_sizes.h SolveUpscaleSize: multiples of 1/20 of the guest's 1280x720,
 // 0.5x at the least), so a mode can be refused for a size only the grid cannot make: Ultra
 // Performance at 1280x720 (it needs 427x240) or at 2560x1440 (853x480, the grid gives 832x468).
 // FidelityFX takes any size.
@@ -376,6 +381,7 @@ bool UpscalerLazyLoad();
 // temporal system what is running.
 void PublishUpscalerAvailability(bool probed, bool fsr31, bool fsr4);  // FidelityFX
 void PublishDlssAvailability(bool probed, bool dlss, bool needs_setup, bool after_restart);
+void PublishXeSSProbe(bool enabled, bool probed);
 // DLSS: the modes (bit i = UpscaleMode i) that cannot run at the output the renderer works at
 // (gpu.h UpscalerAvailability::dlss_modes_refused).
 void PublishDlssRefusedModes(uint32_t refused);

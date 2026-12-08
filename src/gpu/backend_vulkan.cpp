@@ -22,10 +22,12 @@
 
 #include "device_fault_format.h"
 #include "present_rules.h"
+#include "settings/larecomp_app_settings.h"
 #include "swap_chain_rules.h"
 #include "temporal_dlss.h"
 #include "uma_budget.h"
 #include "vulkan_creation_loader.h"
+#include "xess_sr_vulkan.h"
 
 namespace mcla::gpu::backend::vulkan {
 
@@ -120,18 +122,23 @@ void SetCreationCallbacks(CreationCallbacks callbacks) {
 }
 
 std::unique_ptr<plume::RenderInterface> CreateInterface() {
+  auto callbacks = creation_callbacks;
+  if (!callbacks) {
+    callbacks = xess::BeginVulkanRequirements(larecomp::settings::debug_menu.Get() &&
+                                              larecomp::settings::mcla_test_xess_sr.Get());
+  }
   plume::VulkanInterfaceHooks hooks;
 #if defined(LARECOMP_PLUME_STREAMLINE)
   // Streamline supplies the Vulkan entry points when it owns device creation.
   hooks.getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlss::VulkanInstanceProcAddr());
 #endif
   const char* loader = hooks.getInstanceProcAddr ? "Streamline" : "system";
-  if (creation_callbacks && !hooks.getInstanceProcAddr) {
+  if (callbacks && !hooks.getInstanceProcAddr) {
     hooks.getInstanceProcAddr = SystemCreationProcAddr();
   }
-  hooks.getInstanceProcAddr = CreationLoader::Begin(hooks.getInstanceProcAddr, creation_callbacks,
+  hooks.getInstanceProcAddr = CreationLoader::Begin(hooks.getInstanceProcAddr, callbacks,
                                                    loader, &ReportCreation);
-  if (!creation_callbacks) {
+  if (!callbacks) {
     REXLOG_INFO("[gpu] Vulkan creation through the {} loader, game requirements: none", loader);
   } else if (!hooks.getInstanceProcAddr) {
     REXLOG_ERROR("[gpu] Vulkan creation through the {} loader failed before game requirements: "

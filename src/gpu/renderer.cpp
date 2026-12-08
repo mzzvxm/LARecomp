@@ -716,11 +716,28 @@ void Renderer::BeginShutdown() {
   shutting_down_.store(true, std::memory_order_release);
 }
 
-void Renderer::Shutdown(bool fast_exit) {
+void Renderer::AbandonShutdownFrame() {
+  // Close the unsubmitted list while all the objects it names are still alive.
+  if (frames_.is_open()) {
+    scene_.EndFrame(nullptr);
+    frames_.Abandon();
+    markers_.Drop();
+  }
+}
+
+void Renderer::OnRenderThreadExit() {
+  if (!temporal_.HasXeSSBackend() || !fg_.StopPacer()) return;
+  AbandonShutdownFrame();
+  frames_.WaitIdle();
+  temporal_.ShutdownXeSSOnRenderThread();
+}
+
+bool Renderer::Shutdown(bool fast_exit) {
   BeginShutdown();
   if (!initialized_) {
-    return;
+    return false;
   }
+  latency::StopXellFrames();
   initialized_ = false;
   ShutdownClock clock;
   // 1. No more recording: the render thread finishes the command it is on and
@@ -731,17 +748,64 @@ void Renderer::Shutdown(bool fast_exit) {
     REXLOG_ERROR("[gpu] renderer left alive after {} presents: its render thread is stuck",
                  presented_);
     clock.Done();  // nothing more happens here: the close watchdog is not to wait for this shutdown
-    return;
+    return true;
   }
+  const auto plan_teardown = [this, fast_exit](const char* checkpoint) {
+    return PlanDeviceTeardown(device_.CheckLost(checkpoint),
+                              larecomp::settings::mcla_skip_gpu_teardown.Get(), fast_exit,
+                              teardown_diagnostics_);
+  };
+  const auto stop_cpu_workers = [this, &clock] {
+    clock.Stage("stopping city and texture streaming and the display poller");
+    city_rt_.StopWorker();
+    city_hit_.StopTextureWorker();
+    textures_.StopDecodeWorkers();
+    hdr::Stop();
+  };
+  const auto finish_retained = [&](bool lost, uint32_t builds, bool autosaving, bool pacer_stopped) {
+    // A live worker may still own a command list, fence, cache or context.
+    // The process-lifetime renderer keeps the device and these owners together.
+    if (lost) {
+      REXLOG_INFO("[gpu] shutdown: retaining the lost device and {} admitted build(s) for process exit",
+                  builds);
+    } else {
+      clock.Stage("saving the guest pipeline records for process exit");
+      const size_t host = passes_.precache().StopForProcessExit();
+      const size_t guest = pipelines_.StopForProcessExit();
+      REXLOG_INFO("[gpu] shutdown: retaining the renderer for process exit, {} admitted build(s), "
+                  "cache autosave {}, pacer {}, {} host, {} guest/cache, {} present, {} post "
+                  "and {} vendor worker handle(s)",
+                  builds, autosaving ? "active" : "idle", pacer_stopped ? "stopped" : "retained",
+                  host, guest, uint32_t(present_.HasBuildWorker()), uint32_t(post_.HasBuildWorker()),
+                  device_.vendor_workers());
+    }
+    stop_cpu_workers();
+    clock.Done();
+    REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
+                presented_, guest_presents_, idle_presents_, skipped_);
+    return true;
+  };
+  const auto retain_if_lost = [&](const char* checkpoint) {
+    if (!device_.CheckLost(checkpoint)) return false;
+    fg_.AbandonPacer();
+    return finish_retained(true, 0, false, true);
+  };
   env_hold::g_ready_renderer.store(0, std::memory_order_release);
   env_hold::g_brightness.store(-1.0f, std::memory_order_relaxed);
+  // Close admission before touching the pacer, draining queues or releasing
+  // objects. An admitted worker can be inside the driver for seconds.
+  clock.Stage("stopping new pipeline and vendor work");
+  const uint32_t builds = device_.StopPipelineBuilds();
+  passes_.precache().StopTakingWork();
+  pipelines_.RequestPrecacheStop();
+  const bool autosaving = pipelines_.Autosaving();
+  const bool lost = device_.CheckLost("renderer shutdown");
+  const bool retain = RetainRendererAtExit(lost, builds, autosaving);
   // The pacer drains what it holds and ends before anything waits the GPU idle or goes.
   clock.Stage("the frame generation pacer's stop");
-  if (!fg_.StopPacer()) {
-    clock.Done();  // The pacer still owns the window's GPU resources, which stay alive until exit.
-    return;
-  }
-  clock.Stage("the final reports and the first idle wait");
+  const bool pacer_stopped = !retain && fg_.StopPacer();
+  if (!pacer_stopped) fg_.AbandonPacer();
+  clock.Stage("the final reports");
   ReportDroppedPresents(present_drops_.TakePending());
   if (release_early_) {
     REXLOG_INFO("[gpu] present release: {} of {} guest presents released the guest early{}",
@@ -761,22 +825,22 @@ void Renderer::Shutdown(bool fast_exit) {
   trace_.Finish();
   // Nothing reads or watches guest memory any more.
   guest_memory_.Shutdown();
+  if (!pacer_stopped) {
+    return finish_retained(lost || device_.CheckLost("after stopping the frame generation pacer"),
+                           builds, autosaving, false);
+  }
+  if (retain_if_lost("renderer shutdown")) return true;
   // A frame held to its time is not presented any more: presenting from here
   // could wait on the window this thread is closing.
   deferred_ = {};
-  // A guest frame the render thread was recording when it stopped: its list is
-  // closed without executing, now -- closing it after the components below
-  // destroyed what it names is a use after free (a D3D12 Close reads every
-  // object the list recorded; seen as debug layer id 921 and a driver crash).
-  if (frames_.is_open()) {
-    scene_.EndFrame(nullptr);
-    frames_.Abandon();
-    markers_.Drop();
-  }
+  AbandonShutdownFrame();
   // 2. Drain. Every retirement is released here, release actions included,
   //    while all the components they name are still alive. Skipped by
   //    FrameRing when the device is lost.
+  clock.Stage("the first idle wait");
   frames_.WaitIdle();
+  if (retain_if_lost("after the first idle wait")) return true;
+  latency::ReleaseXell();
   for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) ReadCityTiming(slot);
   // 3. Reverse creation order; the GPU is idle, so components destroy their
   //    objects directly. Ordered teardown rather than reblue's deliberate leak:
@@ -788,63 +852,19 @@ void Renderer::Shutdown(bool fast_exit) {
   occlusion_.Shutdown();
   pass_timing_.Shutdown();
   timing_.Shutdown();
-  if (ShouldSkipDeviceTeardown(larecomp::settings::mcla_skip_gpu_teardown.Get(), fast_exit,
-                               teardown_diagnostics_,
-                               [this] { return device_.CheckLost("pipeline shutdown"); })) {
-    clock.Stage("stopping new pipeline builds");
-    passes_.precache().StopTakingWork();
-    pipelines_.RequestPrecacheStop();
-    const uint32_t builds = device_.StopPipelineBuilds();
-    if (builds && !device_.CheckLost("pipeline shutdown")) {
-      // The process-owned renderer outlives these workers. A build may still
-      // read its effect owner, shader store, bytecode, layouts and device. It
-      // publishes into its retained host/guest queue state or present/post
-      // result. Host and guest handles include finished, unjoined threads.
-      // Keep the graph and handles intact until the process ends. The
-      // admission gate prevents another driver compile from starting.
-      const size_t host_workers = passes_.precache().StopForProcessExit();
-      clock.Stage("saving the pipeline cache for process exit");
-      const size_t guest_workers = pipelines_.StopForProcessExit();
-      const bool present_worker = present_.HasBuildWorker();
-      const bool post_worker = post_.HasBuildWorker();
-      const uint32_t vendor_workers = device_.vendor_workers();
-      REXLOG_INFO("[gpu] shutdown: leaving {} admitted pipeline build(s) or cache/vendor operation(s) "
-                  "and {} unjoined worker handle(s) for process exit "
-                  "({} host, {} guest/cache, {} present, {} post, {} vendor)",
-                  builds, host_workers + guest_workers + present_worker + post_worker + vendor_workers,
-                  host_workers, guest_workers, uint32_t(present_worker), uint32_t(post_worker), vendor_workers);
-      clock.Stage("stopping city and texture streaming and the display poller");
-      city_rt_.StopWorker();
-      city_hit_.StopTextureWorker();
-      textures_.StopDecodeWorkers();
-      hdr::Stop();
-      if (ActiveBackend() == Backend::kVulkan) {
-        clock.Stage("the Vulkan latency reducer");
-        latency::Shutdown(/*keep_streamline=*/true);
-        // The SDK will destroy the native window and, on Wayland, its
-        // connection. With all presents drained, release WSI first.
-        // Pipeline builders use the device, not this swap chain.
-        clock.Stage("the Vulkan swap chain");
-        swap_chain_.Shutdown();
-      }
-      clock.Done();
-      overlay_host_.reset();
-      REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
-                  presented_, guest_presents_, idle_presents_, skipped_);
-      return;
-    }
-    if (!builds) {
-      REXLOG_INFO("[gpu] shutdown: leaving 0 admitted pipeline build(s) for process exit; joining the workers");
-    }
-  }
+  if (retain_if_lost("before vendor shutdown")) return true;
   clock.Stage("the vendor calls and frame generation");
   latency::Shutdown();  // the vendor's calls name the swap chain
+  if (retain_if_lost("after latency shutdown")) return true;
   fg_.Shutdown();
   // Release the proxy swap chain before shutting down Streamline. The process-exit
   // branch above leaves both alive, with the render thread and pacer already stopped.
   clock.Stage("DLSS frame generation and the upscaler (Streamline)");
+  if (retain_if_lost("before Streamline shutdown")) return true;
   dlssg_.Shutdown(swap_chain_);
+  if (retain_if_lost("after DLSS frame generation shutdown")) return true;
   temporal_.Shutdown();
+  if (retain_if_lost("after upscaler shutdown")) return true;
   clock.Stage("joining the host pipeline builders");
   passes_.precache().Stop();
   clock.Stage("the effects, the targets and the memory");
@@ -913,9 +933,11 @@ void Renderer::Shutdown(bool fast_exit) {
   samplers_.Shutdown();
   shaders_.Shutdown();
   guest_layout_.Shutdown();
-  if (ShouldSkipDeviceTeardown(larecomp::settings::mcla_skip_gpu_teardown.Get(), fast_exit,
-                               teardown_diagnostics_,
-                               [this] { return device_.CheckLost("final teardown"); })) {
+  const DeviceTeardown final_plan = plan_teardown("final teardown");
+  if (final_plan == DeviceTeardown::kRetainLostDevice) {
+    return retain_if_lost("final teardown");
+  }
+  if (final_plan == DeviceTeardown::kLeaveFinalObjects) {
     // The process-lifetime renderer still owns the frames, pending GPU retirements, heap and
     // device. Leave them together for OS cleanup after the SDK shutdown and exit flushes.
     // CHECK: exit status, saved data and close time with three games sharing the GPU on both APIs.
@@ -926,6 +948,7 @@ void Renderer::Shutdown(bool fast_exit) {
     //    heap, so it runs here, before the heap goes; the GPU is idle, so nothing is waited for.
     clock.Stage("the second idle wait");
     frames_.WaitIdle();
+    if (retain_if_lost("after the second idle wait")) return true;
     clock.Stage("the bindless heap and the frames");
     heap_.Shutdown();
     frames_.Shutdown();
@@ -934,11 +957,13 @@ void Renderer::Shutdown(bool fast_exit) {
     // with another game running (close_watchdog.h), so the close watchdog gives these calls more time than a stage of ours.
     clock.Stage("the device (the driver's own teardown)", true);
     device_.Shutdown([&clock](const char* part) { clock.Stage(part, true); });
+    REXLOG_INFO("[gpu] shutdown: full GPU teardown complete");
   }
   clock.Done();
   overlay_host_.reset();
   REXLOG_INFO("[gpu] renderer shut down after {} presents ({} guest, {} idle, {} skipped)",
               presented_, guest_presents_, idle_presents_, skipped_);
+  return false;
 }
 
 void Renderer::Execute(const RecordHeader& header, const uint8_t* payload) {
@@ -1497,6 +1522,8 @@ void Renderer::SubmitFrameWithoutPresent() {
     markers_.Drop();
     return;
   }
+  const auto xell_frame = latency::XellPresentRecord(thread_.stream());
+  latency::MarkXell(xell_frame, latency::FramePhase::kRenderSubmitStart);
   plume::RenderCommandList* list = frames_.list();
   const uint32_t slot = frames_.slot();
   markers_.Pop(list, PerfMarkers::kPhase);  // Scene
@@ -1510,6 +1537,7 @@ void Renderer::SubmitFrameWithoutPresent() {
     pass_timing_.OnSubmitted(slot);
     occlusion_.OnSubmitted(slot);
     latency::OnRenderSubmitted();
+    latency::MarkXell(xell_frame, latency::FramePhase::kRenderSubmitEnd);
   }
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
@@ -1610,7 +1638,7 @@ void Renderer::UpdateComposedPresentCeiling() {
 
 void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
                           int64_t ready, uint64_t guest_present, uint64_t latency_frame,
-                          PresentPath path, int64_t prior_deadline_wait) {
+                          latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kPresent);
 #if defined(_WIN32)
   const uint32_t ceiling = composed_present_ceiling();
@@ -1633,7 +1661,10 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
 #endif
   const auto card_session = performance::ActiveSession();
   int64_t present_at = 0;
+  latency::MarkXell(xell_frame, latency::FramePhase::kPresentStart);
   const PresentResult result = swap_chain_.Present(image, path, card_session ? &present_at : nullptr);
+  latency::MarkXell(xell_frame, latency::FramePhase::kPresentEnd);
+  latency::DiscardXell(xell_frame);
   fg_.NoteRealPresent(result == PresentResult::kPresented);
   latency::OnPresentEnd(latency_frame);
   if (path != PresentPath::kDefault) {
@@ -1705,6 +1736,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   const DeferredPresent d = deferred_;
   deferred_ = {};
   if (device_.IsLost()) {
+    latency::DiscardXell(d.xell_frame);
     return 0;
   }
   int64_t deadline_wait = 0;
@@ -1715,7 +1747,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
   }
   const hitch::Scope timing(hitch::Event::kDeferredPresent);
   PresentNow(d.image, PresentSource::kGuest, d.target, d.due, d.ready, d.guest_present,
-             d.latency_frame, d.path, d.prior_deadline_wait);
+             d.latency_frame, d.xell_frame, d.path, d.prior_deadline_wait);
   return deadline_wait;
 }
 
@@ -1963,6 +1995,10 @@ void Renderer::ExecutePresent(PresentSource source) {
   const int64_t prior_deadline_wait = FlushDeferredPresent(/*wait=*/true, measure_deadline_wait);
   tail_open_ = false;
   const latency::IdlePresentScope idle_scope(source == PresentSource::kIdle);
+  struct XellPacket {
+    latency::FrameId id;
+    ~XellPacket() { latency::DiscardXell(id); }
+  } xell{latency::XellPresentRecord(thread_.stream())};
   if (device_.IsLost()) {
     ReportDeviceLost();
     // Nothing recorded will run: drop the guest frame being recorded.
@@ -1973,6 +2009,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     }
     return;
   }
+  latency::PollXellReset(device_);
   if (source == PresentSource::kGuest) {
     guest_has_presented_ = true;
     last_guest_present_ = std::chrono::steady_clock::now();
@@ -2083,6 +2120,8 @@ void Renderer::ExecutePresent(PresentSource source) {
     backend::ForgetImageContents(swap_chain_.texture(image));
   }
 
+  // The present record identifies the exact submission even if replay opened its list earlier.
+  latency::MarkXell(xell.id, latency::FramePhase::kRenderSubmitStart);
   // Already open when the guest frame had scene records.
   plume::RenderCommandList* list = OpenFrameList();
   if (!list) {
@@ -2112,6 +2151,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   pass_timing_.OnSubmitted(slot);
   occlusion_.OnSubmitted(slot);
   latency::OnRenderSubmitted();
+  latency::MarkXell(xell.id, latency::FramePhase::kRenderSubmitEnd);
 
   // A scheduled guest frame (gpu.h SetNextPresentTarget) goes to the screen at
   // its time: submitted now, presented by the render thread loop when the time
@@ -2129,10 +2169,10 @@ void Renderer::ExecutePresent(PresentSource source) {
                           : 0;
   if (due != 0) {
     deferred_ = {true, image, present_target_, due, ready_qpc, guest_presents_ + 1,
-                 latency_frame, path, prior_deadline_wait};
+                 latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait};
   } else {
     PresentNow(image, source, present_target_, 0, ready_qpc, guest_presents_ + 1,
-               latency_frame, path, prior_deadline_wait);
+               latency_frame, std::exchange(xell.id, {}), path, prior_deadline_wait);
   }
   capture_.OnPresented();
   AdvanceFrame();
@@ -2410,7 +2450,11 @@ void Renderer::ExecutePresentGenerated(PresentSource source) {
   latency::OnRenderSubmitted();
   // The present markers are the pacer's: it names the frame around the real image's present.
   const uint64_t latency_frame = latency::DetachRenderFrame();
-  fg_.Submit(pair, has_generated, latency_frame, source == PresentSource::kGuest);
+  if (!fg_.Submit(pair, has_generated, latency_frame, source == PresentSource::kGuest)) {
+    AdvanceFrame();
+    ++skipped_;
+    return;
+  }
   capture_.OnPresented();
   AdvanceFrame();
   // The slot about to be recorded had its fence waited by Advance.
@@ -2631,6 +2675,7 @@ void Renderer::ReportDeviceLost() {
     return;
   }
   device_lost_reported_ = true;
+  latency::StopXellFrames();
   // What the renderer does about it is what it already did on D3D12: nothing more is submitted or
   // presented (Device::IsLost stops every creation, submit and wait), the guest runs on.
   std::vector<std::string> lines;
@@ -3269,7 +3314,7 @@ ShutdownProgress ReadShutdownProgress() {
   return progress;
 }
 
-void Shutdown(bool fast_exit) {
+bool Shutdown(bool fast_exit) {
   // No new records; a guest thread inside a capture finishes against the
   // stream, which the render thread's Stop releases.
   if (GuestCapture* c = g_capture_active.exchange(nullptr, std::memory_order_acq_rel)) {
@@ -3281,15 +3326,14 @@ void Shutdown(bool fast_exit) {
     g_overlay_host->Disconnect();
   }
   Renderer* r = g_active.exchange(nullptr, std::memory_order_acq_rel);
-  if (r) {
-    r->Shutdown(fast_exit);
-  }
+  const bool retained_renderer = r && r->Shutdown(fast_exit);
   // After the render thread stopped (or was let go): the fence records still
   // queued were dropped with it, and a guest thread waiting on one of them is
   // released by the vblank thread's next tick.
   if (g_holds_retired_fence.exchange(false, std::memory_order_acq_rel)) {
     mcla::native_gfx::nocp::ReleaseFenceRetirement();
   }
+  return retained_renderer;
 }
 
 }  // namespace mcla::gpu
