@@ -142,9 +142,6 @@ class HdrToneMap : public SceneImageSource {
   // yet (a shader pack attached after the renderer started: Renderer::OnShaderPackAttached loads
   // it); active() is false until it is, and the HDR output stays at stage 2 meanwhile (or for good
   // when the pack is not usable: the Renderer logged why).
-  //
-  //
-  //
   bool Initialize(HostPasses& passes, ShaderStore& shaders, FrameLayers& layers, PostAa& post,
                   PassTiming& pass_timing);
   // GPU idle, before HostPasses shuts down.

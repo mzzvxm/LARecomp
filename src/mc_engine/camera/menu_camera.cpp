@@ -787,7 +787,6 @@ void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {
         g_rendered_camera_rig.store(-1, std::memory_order_relaxed);
         return;
     }
-    //
     g_rendered_camera_rig.store(manager_view ? -1 : r24.s32, std::memory_order_relaxed);
 
     // Only menu shots. The gameplay camera keeps its own mode id, so it is never

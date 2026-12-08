@@ -121,8 +121,9 @@ class CityRtScene {
   // True when Prepare recorded GPU work in this frame's list (the caller's list state is gone then, as the car scene's builds).
   bool recorded() const { return recorded_; }
 
-  // How far from the camera a shadow from this frame's structures may be applied (city_rt_rules.h SafeReceiverRange): the metres, in this frame. `game_hi_radius` is the game's own
-  // hi detail radius (300 m times lod_city_scale).
+  // How far from the camera a shadow from this frame's structures may be applied, in metres.
+  float SafeRange() const;
+  // The same range with an explicit limit for the game's high-detail geometry.
   float SafeRange(float game_hi_radius) const;
   // The far reach the structures have this frame, metres (rays longer than this meet nothing: the lod ends there).
   float FarRadius() const { return budget_.far_radius; }

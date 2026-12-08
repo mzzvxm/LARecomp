@@ -1188,6 +1188,7 @@ void TestSources(const std::string& dir) {
   const std::string temporal = nc::ReadFile(dir + "/temporal.cpp");
   const std::string cmake = nc::ReadFile(dir + "/CMakeLists.txt");
   const std::string host_shaders = nc::ReadFile(dir + "/host_shaders.h");
+  const std::string shader_blobs = nc::ReadFile(dir + "/host_shaders.cpp");
   const std::string src = dir + "/..";
   const std::string settings = nc::ReadFile(src + "/settings/generated/settings_gpu.h");
   const std::string manifest = nc::ReadFile(src + "/settings/generated/manifest.json");
@@ -1278,7 +1279,7 @@ void TestSources(const std::string& dir) {
           "the combined atmosphere pass and the separate shafts pass both use the image returned by the temporal resolve");
   g_check(nc::Has(shafts_ps, "const float2 uv = (float2(pixel) + 0.5f) / size + g_push.tint.xy;") && nc::Has(shafts_ps, "const float held = clamp(history, lo - g_push.sun.w, hi + g_push.sun.w);") &&
               nc::Has(shafts_ps, "return float4(lerp(current, held, kept), 0.0f, 0.0f, 0.0f);") && nc::Has(cmake, "larecomp_gpu_host_shader(shafts_temporal_ps ps_6_0)") &&
-              nc::Has(host_shaders, "default: return MCLA_GPU_HOST_SHADER_BLOB(shafts_temporal_ps);") && nc::Has(host_shaders, "#include \"shafts_temporal_ps.hlsl.dxil.h\"") && nc::Has(host_shaders, "#include \"shafts_temporal_ps.hlsl.spirv.h\""),
+              nc::Has(host_shaders, "default: return MCLA_GPU_HOST_SHADER_BLOB(shafts_temporal_ps);") && nc::Has(shader_blobs, "#include \"shafts_temporal_ps.hlsl.dxil.h\"") && nc::Has(shader_blobs, "#include \"shafts_temporal_ps.hlsl.spirv.h\""),
           "shafts_temporal_ps reads the history at the sun's shift, clamps it to the 3x3 range and blends at the weight; registered in CMake and host_shaders.h");
   // EnsureImages clears the history's counters when it allocates or releases an image, before RecordTemporal decides. TestShaftsHistoryGate mirrors that decision so
   // the pass never reads an image that has not been drawn into
@@ -1319,7 +1320,7 @@ void TestSources(const std::string& dir) {
               nc::Has(cone, "stable_resolve_paint_ = resolve_paint;\n      stable_one_ray_ = one_ray;"),
           "the lifetime rule keeps inactive cone images across upscaler gaps; reuse requires consecutive frames in the same paint mode and respects one-ray resets");
   g_check(nc::Has(cone, "DispatchDenoise(list, denoise, history.slot, finished, stable_set_[out], 2, history.width, history.height, float(info.tan_y), length, tan_half,\n                      stable_regions, false, keep, stable_[stable_index_].slot, one_ray);") &&
-              nc::Has(denoise, "if (g_push.slots.w == 2u)") && nc::Has(denoise, "static const float kTemporalMargin = 0.05;") && nc::Has(denoise, "const float4 last = g_textures[uint(g_push.image.w + 0.5)].Load(int3(centre, 0));") &&
+              nc::Has(denoise, "if (g_push.slots.w == 2u)") && nc::Has(denoise, "static const float kTemporalMargin = 0.05;") && nc::Has(denoise, "const float4 last = g_textures[BindlessTexture2DIndex(uint(g_push.image.w + 0.5))].Load(int3(centre, 0));") &&
               nc::Has(denoise, "before.weight = clamp(before.weight, lo.weight - kTemporalMargin, hi.weight + kTemporalMargin);") &&
               nc::Has(cone, "const HostImage& result = result_in_stable_ ? stable_[stable_index_] : (result_in_scratch_ ? scratch_ : image_);"),
           "the denoise shader's third pass averages the finished image with the last result (slot in image.w), clamped to its 3x3 neighbourhood; the paint reads the history's image");

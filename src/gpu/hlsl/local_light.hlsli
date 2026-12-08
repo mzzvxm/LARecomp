@@ -212,6 +212,7 @@ struct LpMaterial {
   float metalness;
   float f0;
   float on;
+  bool has_lamp_grid;
 };
 
 LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag, bool pbr_on) {
@@ -220,6 +221,7 @@ LpMaterial LpMakeMaterial(float smoothness, uint surface_class, bool metal_flag,
   m.metalness = PbrMetalOfScreen(surface_class, metal_flag);
   m.f0 = PbrF0OfClass(surface_class);
   m.on = pbr_on ? 1.0f : 0.0f;
+  m.has_lamp_grid = true;
   return m;
 }
 
@@ -262,6 +264,10 @@ float3 LpPixelLightPbr(LlLight l, LpGlobals g, float3 world, float3 normal, floa
 
 // What one light adds at a pixel: the model's, or the first model's where the model does not shade the light.
 float3 LpLightAt(LlLight l, LpGlobals g, float3 world, float3 normal, float3 albedo, float lit, LpMaterial mat) {
+  // Subtracting a game-lit lamp requires a matching term in the receiver's colour.
+  if ((l.flags & LL_FLAG_GAME_LIT) != 0u && !mat.has_lamp_grid) {
+    return float3(0.0f, 0.0f, 0.0f);
+  }
   if (LpUsesPbr(l, mat)) {
     return LpPixelLightPbr(l, g, world, normal, albedo, lit, mat);
   }

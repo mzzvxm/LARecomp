@@ -10,7 +10,7 @@ namespace mcla::ui {
 // COMMAND of the command layer and so a line of the scene file (the text stays the single source of truth); the panel keeps no second model of the scene.
 //
 // OPENING IT: the debug setting mcla_director_panel (the hidden DEBUG menu's TOOLS page has the row DIRECTOR PANEL), the key Ctrl+F12 (ui.bind.mcla_director, flips the setting:
-// F2/F4/F9/F10/F11 and the other F-key menus are untouched), or an agent's `ui.open {panel:"director"}`. It needs the Director (mcla_director): the panel offers to switch it on.
+// F2/F4/F9/F10/F11 and the other F-key menus are untouched), or a client's `ui.open {panel:"director"}`. It needs the Director (mcla_director): the panel offers to switch it on.
 //
 // KEYS (the keyboard stays the game's too, so the F-key menus work while the panel is open; with the pointer on the dock the panel holds the keys, and the GAME KEYS box lets the
 // game have them there as well, which a recorded drive does by itself):
@@ -26,7 +26,7 @@ namespace mcla::ui {
 // THE DOCK'S SIZE follows the window (director_panel_core.h PlanDock): about a third of it, its font and paddings scaled from ImGui's display size (a small window gets a small dock, a
 // 4K one a big one). SIZE in the bar steps small / normal / tall, COLLAPSE leaves the bar alone, and the transport bar wraps to a second row when the window is narrow. A click on a
 // lane's title on the timeline collapses it to a thin strip (and again to open it), the "- LANES" corner does it for every lane but CAMERA, and a scene with more lanes than the dock
-// has room for collapses the lower ones by itself. The inspector's tabs scroll with an arrow at each end when they do not fit. An agent or a test can set all of it with ui.open's
+// has room for collapses the lower ones by itself. The inspector's tabs scroll with an arrow at each end when they do not fit. a client or a test can set all of it with ui.open's
 // `panel`: a tab's name, collapse, expand, hide, show, size-small, size-normal, size-tall, lanes-collapse, lanes-open, tabs-left, tabs-right.
 //
 // ImGui is touched only in the dialog's Draw on the UI thread (the 0.11 ImGuiHost resets the context after each UI frame, so the panel keeps no ImGui object between frames); it reads

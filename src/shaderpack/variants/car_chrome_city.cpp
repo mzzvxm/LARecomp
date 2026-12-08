@@ -21,7 +21,7 @@ constexpr std::string_view kEnvCall = "r1.xyz = CarChromeEnv(r1.xyz, carChrome);
 constexpr std::string_view kCityCall = "r1.xyz = CarChromeCityEnv(r1.xyz, carChrome);";
 
 // The helper, before main (after the chrome's own, whose types and functions it uses: CarChrState, CarChromeEnv, kCarChrDark, the heap and TFETCH_INDEX).
-constexpr std::string_view kHelper = R"HLSL(// LARecomp variant car_chrome_city (src/shaderpack/variants/car_chrome_city.cpp, CITY-RT M2 R3a): the chrome's reflection of the city and of the cars beside the player, read from the ray traced image
+constexpr std::string_view kHelper = R"HLSL(// LARecomp variant car_chrome_city (src/shaderpack/variants/car_chrome_city.cpp): the chrome's reflection of the city and of the cars beside the player, read from the ray traced image
 // (src/gpu/car_rt_refl.h) as the car paint's variant reads it (colour mean of the cone's hits, weight the share of the cone, the sign of the alpha "mostly on another car or the city"). The
 // numbers are the rules header's (src/gpu/car_chrome_rt_rules.h ReadForChromeCity, ChromeCityEnv, kCityMaxColour): keep the two in step.
 static const float kCarChrCityMaxColour = 64.0;   // the paint's cap on a reflected colour, in the paint's units
@@ -39,7 +39,7 @@ struct CarChrCityRead
 CarChrCityRead CarChrCityLookup(Texture2D<float4> history, float2 size, float2 uv, float depth, float tolerance, uint slot)
 {
     CarChrCityRead r = (CarChrCityRead)0;
-    Texture2D<float4> image = g_Texture2DDescriptorHeap[TFETCH_INDEX(slot)];
+    Texture2D<float4> image = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slot))];
     const float2 f = uv * size - 0.5;
     const float2 nearest = floor(f + 0.5);
     const float2 d = f - nearest;
@@ -90,7 +90,7 @@ float3 CarChromeCityEnv(float3 env, CarChrState s)
     {
         return CarChromeEnv(env, s);
     }
-    Texture2D<float4> history = g_Texture2DDescriptorHeap[TFETCH_INDEX(g_CarReflC.x)];
+    Texture2D<float4> history = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(g_CarReflC.x))];
     const CarChrCityRead c = CarChrCityLookup(history, s.ray.size, s.ray.startUv, s.ray.depth, 2.0 * (0.004 + 0.0015 * s.ray.depth + s.ray.slack), g_CarReflC.z);
     if (c.use < 0.5 || c.other <= 0.0)
     {
@@ -127,7 +127,7 @@ VariantTransformResult TransformCarChromeCityHlsl(const VariantShader& shader, s
     result.error = std::string(shader.name) + ": " + error;
     return result;
   }
-  // 2. The helper before main (after the helpers the earlier stages put there).
+  // 2. The helper before main, after chrome's helpers and bindless index functions.
   static constexpr Piece kMain[] = {Lit("#ifndef __spirv__"), Ws(0), Lit("[shader(\"pixel\")]"), Ws(0), Lit("#endif"), Ws(0), Lit("void main(")};
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main", [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
     result.error = std::string(shader.name) + ": " + error;

@@ -315,11 +315,11 @@ void TestViewBox() {
     const double lo[3] = {-1.0, 0.0, -7.0};
     const double hi[3] = {1.0, 1.5, -3.0};
     ra::Box box;
-    Check(ra::ViewBoxFor(view, position, true, lo, hi, 0.0f, &box) && box.valid, "the game's own camera (z backward): a box");
+    Check(ra::ViewBoxFor(view, true, position, true, lo, hi, 0.0f, &box) && box.valid, "the game's own camera (z backward): a box");
     Check(Near(box.min[0], -1.0, 1e-5) && Near(box.max[0], 1.0, 1e-5) && Near(box.min[1], 0.0, 1e-5) && Near(box.max[1], 1.5, 1e-5), "x and y are the world's");
     Check(Near(box.min[2], 3.0, 1e-5) && Near(box.max[2], 7.0, 1e-5), "z is flipped: the car is in front of the camera (3 to 7)");
     ra::Box grown;
-    ra::ViewBoxFor(view, position, true, lo, hi, 0.15f, &grown);
+    ra::ViewBoxFor(view, true, position, true, lo, hi, 0.15f, &grown);
     Check(Near(grown.min[2], 2.85, 1e-5) && Near(grown.max[0], 1.15, 1e-5) && Near(grown.max[2], 7.15, 1e-5), "the margin grows every side");
   }
   // The occlusion's own view space (z forward already): used as it is.
@@ -329,7 +329,7 @@ void TestViewBox() {
     const double lo[3] = {-1.0, 0.0, 3.0};
     const double hi[3] = {1.0, 1.5, 7.0};
     ra::Box box;
-    Check(ra::ViewBoxFor(view, position, true, lo, hi, 0.0f, &box), "a camera with z forward: a box");
+    Check(ra::ViewBoxFor(view, false, position, true, lo, hi, 0.0f, &box), "a camera with z forward: a box");
     Check(Near(box.min[1], -1.0, 1e-5) && Near(box.max[1], 0.5, 1e-5) && Near(box.min[2], 3.0, 1e-5) && Near(box.max[2], 7.0, 1e-5),
           "the translation is applied and z stays");
   }
@@ -338,17 +338,22 @@ void TestViewBox() {
     const tp::Mat4 view = tp::Identity();
     const double position[3] = {2.0, 0.5, -10.0};
     ra::Box box;
-    Check(ra::ViewBoxFor(view, position, false, nullptr, nullptr, 0.0f, &box), "no world box: the fallback");
+    Check(ra::ViewBoxFor(view, true, position, false, nullptr, nullptr, 0.0f, &box), "no world box: the fallback");
     Check(Near(box.min[0], 2.0 - ra::kFallbackRadius, 1e-4) && Near(box.max[0], 2.0 + ra::kFallbackRadius, 1e-4) &&
               Near(box.min[2], 10.0 - ra::kFallbackRadius, 1e-4) && Near(box.max[2], 10.0 + ra::kFallbackRadius, 1e-4),
           "the fallback is a cube round the car, z flipped");
   }
-  // A car at the camera's plane: no answer (the sign cannot be told).
+  // Crossing the camera's plane changes where the box lies, not the view's Z convention.
   {
     const tp::Mat4 view = tp::Identity();
     const double position[3] = {0.0, 0.0, -0.2};
+    const double lo[3] = {-1.0, 0.0, -1.5};
+    const double hi[3] = {1.0, 1.0, 1.0};
     ra::Box box;
-    Check(!ra::ViewBoxFor(view, position, false, nullptr, nullptr, 0.0f, &box), "a car within half a metre of the camera's plane: no box");
+    Check(ra::ViewBoxFor(view, false, position, true, lo, hi, 0.0f, &box) &&
+          Near(box.min[2], -1.5, 1e-5) && Near(box.max[2], 1.0, 1e-5),
+          "a box straddling the camera plane keeps its negative and positive bounds");
+    Check(!ra::ViewBoxFor(tp::Mat4{}, false, position, false, nullptr, nullptr, 0.0f, &box), "a missing camera gives no view box");
   }
   // A turned and moved camera: every corner of the world box is in the view box, whichever way the camera's z points.
   std::mt19937 rng(3);
@@ -362,11 +367,11 @@ void TestViewBox() {
     const double lo[3] = {position[0] - 2.3, position[1], position[2] - 1.0};
     const double hi[3] = {position[0] + 2.3, position[1] + 1.5, position[2] + 1.0};
     ra::Box box;
-    if (!ra::ViewBoxFor(view, position, true, lo, hi, 0.0f, &box)) {
+    const bool flip = (i % 2) != 0;
+    if (!ra::ViewBoxFor(view, flip, position, true, lo, hi, 0.0f, &box)) {
       continue;
     }
     ++boxes;
-    const bool flip = rr::ViewZSign(view, position) < 0;
     for (int corner = 0; corner < 8; ++corner) {
       const double p[3] = {(corner & 1) ? hi[0] : lo[0], (corner & 2) ? hi[1] : lo[1], (corner & 4) ? hi[2] : lo[2]};
       double v[3];
@@ -718,11 +723,14 @@ void CheckShader(const std::string& dir) {
   const std::string main_ps = ReadFile(dir + "/hlsl/ao_main_ps.hlsl");
   const std::string contact_ps = ReadFile(dir + "/hlsl/ao_contact_ps.hlsl");
   const std::string cs = ReadFile(dir + "/hlsl/car_rt_ao_cs.hlsl");
+  const std::string pass = ReadFile(dir + "/car_rt_ao.cpp");
+  Check(pass.find("ViewBoxFor(view.camera_view, view.camera_flip_z,") != std::string::npos,
+        "the player box uses the same view and Z convention as the ray tracing scene");
   Check(!main_ps.empty() && !contact_ps.empty() && !cs.empty(), "the three shaders are read");
   double v = 0.0;
   Check(Constant(main_ps, "kRtOcclusionFlag", &v) && uint32_t(v) == ra::kMainFlag, "ao_main_ps.hlsl kRtOcclusionFlag is the header's kMainFlag");
   // The traced image's slot is in lin.x as a number, for the plain pass and the bounce light's alike (the colour chain takes slots.x, slots.y, slots2.w).
-  Check(main_ps.find("g_textures[uint(g_push.lin.x)].Load(int3(pixel, 0)).x") != std::string::npos &&
+  Check(main_ps.find("g_textures[BindlessTexture2DIndex(uint(g_push.lin.x))].Load(int3(pixel, 0)).x") != std::string::npos &&
             main_ps.find("return max(pow(traced, g_push.shape.x), g_push.shape.y);") != std::string::npos,
         "ao_main_ps.hlsl reads the traced image in lin.x and shapes it as CombineVisibility does");
   size_t rule_count = 0;

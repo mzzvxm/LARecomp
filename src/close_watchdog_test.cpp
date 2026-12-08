@@ -142,7 +142,6 @@ void TestMakeLook() {
 
 void TestTheSlowDriverCloseIsLeftToFinish() {
   // The first timeline finishes renderer teardown at 4.65 s and exits at 5.05 s.
-  //
   Check(Replay(DriverClose(300, 4650, 5050)) == -1, "onl3-race-vulkan (renderer done at 4.65 s, close done at 5.05 s): not ended");
   // This timeline finishes renderer teardown at 4.767 s and exits at 5.1 s.
   Check(Replay(DriverClose(200, 4767, 5100)) == -1, "neon1-ab-vk-on (renderer done at 4.77 s): not ended");

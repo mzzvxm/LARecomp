@@ -5,7 +5,6 @@
 //   cmake --build <build dir> --target larecomp_gi_bounce_carrier_test        (src/gpu/CMakeLists.txt)
 //   <build dir>/src/gpu/larecomp_gi_bounce_carrier_test [<src/gpu dir>]
 //
-//
 
 #include <algorithm>
 #include <array>

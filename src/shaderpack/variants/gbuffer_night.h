@@ -45,7 +45,7 @@
 // RECIPE (gbuffer_night_albedo.h) for road, terrain, grass, tints and traffic body shaders. Their surface colour is a register after
 // a statement the table names, or a constant, and is captured / written the same way. The edits only add lines.
 // RT3 (shaderpack/variants/gbuffer_material_plane.h: the smoothness, the class and the flags): a fourth output, `out float4 oC3 : SV_Target3`, and after the albedo
-// `oC3 = GbMaterialRt3(<the draw's material word>)` under GB_MODE_WRITE_MATERIAL (else the "no data" code). The word needs nothing from the shader's text, so every shader of the stage
+// `oC3 = GbMaterialRt3(g_GBufferMode.y, g_GBufferMode.x)` under GB_MODE_WRITE_MATERIAL (else the "no data" code). The word needs nothing from the shader's text, so every shader of the stage
 // writes it, the ones with no albedo too. The write block comes from one function (NightWriteBlock in gbuffer_night.cpp).
 // ===========================================================================
 

@@ -23,10 +23,6 @@
 //
 // The worker can be joined only after the job releases its staged inputs.
 //
-//
-//
-//
-//
 // ===========================================================================
 
 #include <atomic>

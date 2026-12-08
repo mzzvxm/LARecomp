@@ -25,6 +25,8 @@
 
 #ifndef CAR_RT_REFL_OPP_HLSLI
 #define CAR_RT_REFL_OPP_HLSLI
+#include "bindless_slots.hlsli"
+
 
 static const uint kOppCodeBase = 200u;  // the aux image's instance codes of the opponents' texels: 200 .. 254 (car_rt_opp_refl_rules.h kCodeBase, kCodes)
 static const uint kOppCodes = 55u;
@@ -322,9 +324,9 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    Texture2D<float4> history = g_textures[g_push.slots.x];
+    Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
     const float4 own = history.Load(int3(texel, 0));
-    // RT-PARKED-PAINT: a vehicle's texel holds its distance, a parked car's texel the negated one (HistoryDistance): both are another car's paint to find here
+    // a vehicle's texel holds its distance, a parked car's texel the negated one (HistoryDistance): both are another car's paint to find here
     const float texelDistance = HistoryDistance(own.a);
     if (!(texelDistance > 0.0 && texelDistance < 60000.0))
     {

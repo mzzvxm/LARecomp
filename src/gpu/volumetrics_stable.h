@@ -33,10 +33,10 @@
 //      frames. Now a shadowed headlight takes kHeadlightShadowTaps samples, one in each third of the slice with the frame's one offset (StratifiedDepth), and averages
 //      them. (b) A MOVING light against the history. The history is the volume at the previous camera, reprojected: a light that moved 0.2 m (12 m/s) or 1 m (60 m/s)
 //      leaves its old beam in the history, and a weight of 0.9 keeps it for 8 frames: a trail of 1.8 m at 12 m/s and 8 m at 60 m/s behind the beam. The second pass lowered
-//      the history's weight where the light's own term changed by more than a few per cent; VOL-HL-STEADY (section 4b) takes the history's beam to the light's place instead
+//      the history's weight where the light's own term changed by more than a few per cent. The compensation described in section 4b takes the history's beam to the light's place instead
 //      (CompensateHeadlightHistory): the weight stays, the trail is under 0.3 m up to 60 m/s, and a parked car's beam is untouched.
 //
-//   VOL-HL-STEADY (2026-11-20, from the takes of the second pass, no game run): the headlights alone kept 78 and 90 per cent of the first version's flicker (dolly-heads, pan-heads)
+//   In two captures of the second pass, the headlights alone kept 78 and 90 per cent of the first version's flicker (dolly-heads, pan-heads)
 //   and the second pass's rule was the suspect. It is not what those two scenes measure: the car drives 24 m ahead at the camera's own speed, so a world point sees the beam move
 //   0.2 m a frame and the rule changes the history's weight by under a tenth in the beam's interior (97 per cent of the beam's light has a weight of 0.81 to 0.9; 2 to 7 per cent
 //   under 0.8: CheckSceneBite in volumetrics_stable_test.cpp), and the same holds for the compensation. What those two takes measure is the 8-bit floor: dolly-heads' mean
@@ -47,13 +47,6 @@
 //   and the halos (32 levels and up) 0.56 and 0.31. The rule and the compensation are for a beam that moves against the camera: a passing car (scenes\vol-hl-pass.scene).
 //   The haze's thickness read at a random place of the voxel is not it either: in a simulation of the inject's value noise (50 m features, 0.35 deep) along a drive at 12 m/s the
 //   slice's value after the history jitters 0.02 per cent at 19 m and 0.09 at 97 m (a throwaway simulation, not kept).
-//
-//
-//
-//
-//
-//
-//
 //
 // A light narrower than a depth slice can still pulse as the camera crosses the slice because a surface in the lamp's own
 //   slice (the pole) gets the cumulative light by a ramp across the slice; only a second value per voxel (where in the slice the light is) would take that away.
@@ -322,7 +315,7 @@ inline float HeadlightTermUnshadowed(const VolLamp& l, const float p[3], const f
 }
 
 // ---------------------------------------------------------------------------
-// 4b. a moving light against the history (VOL-HL-STEADY): the history's beam taken to where the light is now
+// 4b. a moving light against the history: the history's beam taken to where the light is now
 // ---------------------------------------------------------------------------
 //
 // The history stores the volume at the previous camera, so a moving light leaves its old beam in it.

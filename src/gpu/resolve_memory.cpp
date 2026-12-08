@@ -117,7 +117,7 @@ bool DecodeOf(const TextureKey& key, uint32_t* kind, plume::RenderFormat* format
     return false;
   }
   if (host.decompress != format::TextureDecompress::kNone) {
-    *why = std::format("{} is block-compressed, which the decode does not read (TODO M5.2)",
+    *why = std::format("{} is block-compressed, which the decode does not read",
                        host.guest_name);
     return false;
   }
@@ -143,7 +143,7 @@ bool DecodeOf(const TextureKey& key, uint32_t* kind, plume::RenderFormat* format
       }
       break;
   }
-  *why = std::format("{} ({}) has no decode from the resolve memory (TODO M5.2)", host.guest_name,
+  *why = std::format("{} ({}) has no decode from the resolve memory", host.guest_name,
                      format::PlumeFormatName(host.format));
   return false;
 }
@@ -2250,6 +2250,10 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
   {
     const ScopedGpuWait wait;
     queue->waitForCommandFence(readback_fence_.get());
+  }
+  // A native fence wait can return on device loss without completing the copy.
+  if (device_->CheckLost("after lock write-back fence wait")) {
+    return -1;
   }
   const auto* mapped = static_cast<const uint8_t*>(readback_buffer_->map());
   if (!mapped) {

@@ -204,7 +204,7 @@ class DirectorPanel final : public rex::ui::DialogBase {
 
     // ------------------------------------------------------------------------------------------------------------ lifecycle
 
-    // ui.open's `panel`: a tab's name opens the panel on it; the panel's own words set how it looks (a script or an agent can bring the dock into the shape a picture or a test wants):
+    // ui.open's `panel`: a tab's name opens the panel on it; the panel's own words set how it looks (a script or a client can bring the dock into the shape a picture or a test wants):
     // collapse / expand (the transport bar alone or the whole dock), hide / show (the dock away, as Tab does), size-small / size-normal / size-tall, lanes-collapse / lanes-open (every
     // lane but CAMERA a thin strip, or all open), tabs-left / tabs-right (the tab strip scrolls by one when the tabs overflow).
     bool OpenFor(const std::string& panel) {
@@ -416,7 +416,7 @@ class DirectorPanel final : public rex::ui::DialogBase {
         if (!taken) --edits_inflight_;  // the Director refused it (off, queue full): nothing will answer
     }
 
-    // The file's text (for `expect`), the timeline's lanes, the selection an agent pointed at.
+    // The file's text (for `expect`), the timeline's lanes, the selection a client pointed at.
     void Sync(const dir::Snapshot& s) {
         if (layout_rev_ != s.rev || layout_events_ != s.events.size() || layout_end_ != s.transport.duration) {
             layout_ = dp::BuildLayout(s.events, s.transport.duration);

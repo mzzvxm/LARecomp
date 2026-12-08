@@ -17,11 +17,9 @@
 // the near and distance words, as the accumulation's) plus 16 words (ray_regen_guides_rules.h push::): the camera's motion rows, the jitter, the depth sign and the flags. Layout (ray_regen_guides.cpp):
 // sets 0 to 3 the bindless texture set four times, set 4 the heap's samplers (not read), set 5 the five images, the push block at (b0, space4). Plain planes only (a frame with host MSAA is not taken).
 
-//
-//
-//
 
 #define SSR_REGEN_EXTRA 1
+#include "bindless_slots.hlsli"
 #include "ssr_pass.hlsli"
 #include "ray_regen_common.hlsli"
 
@@ -62,7 +60,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   const float depth_sign = SsrXF(RG_X_DEPTH_SIGN);
   const uint trace_slot = SsrLo(SsrW(SSR_W_SRC));
-  const float4 trace = g_textures[trace_slot].Load(int3(pix, 0));
+  const float4 trace = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(pix, 0));
   const float z_block = SsrHizAt(SsrHz(), pix.x, pix.y);
   const bool traced = trace.w != 0.0f && z_block < kSsrSky * 0.5f;
   if (!traced) {

@@ -94,6 +94,8 @@
 // AO_FAST_ACOS (the bounce light's pass only, with the counts): the sectors' angles from the polynomial (AoAngleOf; 0.0014 of a
 // sector at most, ao_fast.h) in place of the hardware's acos; ao.cpp picks the pipeline without it when mcla_gpu_ao_fast_math is
 // false.
+#include "bindless_slots.hlsli"
+
 #if defined(AO_SLICES) && defined(AO_STEPS)
 #define AO_SPECIALISED 1
 #define AO_UNROLL [unroll]
@@ -146,7 +148,7 @@ static const uint kRtOcclusionFlag = 1u << 31;
 
 // The traced term's visibility at `pixel` (the flag is set): the traced open share shaped as the visibility is (the final power and the floor).
 float AoTracedVisibility(int2 pixel) {
-  const float traced = g_textures[uint(g_push.lin.x)].Load(int3(pixel, 0)).x;
+  const float traced = g_textures[BindlessTexture2DIndex(uint(g_push.lin.x))].Load(int3(pixel, 0)).x;
   return max(pow(traced, g_push.shape.x), g_push.shape.y);
 }
 
@@ -194,14 +196,14 @@ float3 ChainColour(float2 p, uint level) {
   const int2 size0 = max(int2(g_push.sizes.zw), int2(1, 1));
   const int2 ip = int2(floor(p));
   if (level == 0u) {
-    return g_textures[g_push.slots.x].Load(int3(clamp(ip, int2(0, 0), size0 - 1), 0)).rgb;
+    return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(clamp(ip, int2(0, 0), size0 - 1), 0)).rgb;
   }
   if (level == 1u) {
-    return g_textures[g_push.slots.y]
+    return g_textures[BindlessTexture2DIndex(g_push.slots.y)]
         .Load(int3(clamp(ip >> 1, int2(0, 0), max((size0 + 1) >> 1, int2(1, 1)) - 1), 0))
         .rgb;
   }
-  return g_textures[g_push.slots2.w]
+  return g_textures[BindlessTexture2DIndex(g_push.slots2.w)]
       .Load(int3(clamp(ip >> 2, int2(0, 0), max((size0 + 3) >> 2, int2(1, 1)) - 1), 0))
       .rgb;
 }
@@ -328,7 +330,7 @@ void AoGiSample(float2 p, uint level, float2 away, float side, float low, float3
     if (normal_slot != 0u) {
       if (t_sample < kAoSky * 0.5f) {
         const int2 at = clamp(int2(floor(p)), int2(0, 0), int2(size) - 1);
-        const float3 normal_sample = GbOctDecode(g_textures[normal_slot].Load(int3(at, 0)).xy);
+        const float3 normal_sample = GbOctDecode(g_textures[BindlessTexture2DIndex(normal_slot)].Load(int3(at, 0)).xy);
         facing = lerp(1.0f, AoGbFacingFromNormal(normal_sample, axis, sp, dir), facing_weight);
       }
     } else {
@@ -569,7 +571,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint steps = max(AoSteps(), 1u);
 #endif
   if ((g_push.slots2.z & (1u << 23)) != 0u && g_push.slots.x != 0xFFFFFFFFu && !AoIsVehicle(tc)) {
-    const float4 old = g_textures[g_push.slots.x].Load(int3(pixel, 0));
+    const float4 old = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(pixel, 0));
     if (AoHistoryId(old.z) == 0u && AoRateSurface(tc, old.y)) {
       const float rate_noise = BlueNoiseFrame(pixel.x, pixel.y, 0u, g_push.slots.y, kBlueNoiseR2StepB);
       slices = AoScreenSlices(AoHistoryAge(old.z), old.w, rate_noise);

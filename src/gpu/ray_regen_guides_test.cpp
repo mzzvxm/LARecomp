@@ -536,6 +536,7 @@ void CheckSources(const std::string& dir) {
   const std::string pass = Read(dir, "hlsl/ssr_pass.hlsli");
   const std::string cmake = Read(dir, "CMakeLists.txt");
   const std::string shaders = Read(dir, "host_shaders.h");
+  const std::string shader_blobs = Read(dir, "host_shaders.cpp");
   Check(!cs.empty() && !pass.empty() && !cmake.empty() && !shaders.empty(), "the sources are readable from " + dir);
   if (cs.empty() || pass.empty()) return;
   // the push block
@@ -567,7 +568,11 @@ void CheckSources(const std::string& dir) {
   }
   Check(formats, "the five UAVs' Vulkan formats are the ones SpecOf names (RGBA16F, R32F, RGBA16F x 3)");
   Check(spaces, "the five UAVs are u0 to u4 in space 5 (the output set after the texture sets and the sampler set)");
-  Check(Has(cs, "#define SSR_REGEN_EXTRA 1\n#include \"ssr_pass.hlsli\"\n#include \"ray_regen_common.hlsli\"") && Has(cs, "[numthreads(8, 8, 1)]") && gd::Groups(960) == 120 && gd::Groups(961) == 121,
+  const size_t extra_words = cs.find("#define SSR_REGEN_EXTRA 1\n");
+  const size_t ssr_pass = cs.find("#include \"ssr_pass.hlsli\"");
+  const size_t regen_common = cs.find("#include \"ray_regen_common.hlsli\"");
+  Check(regen_common != std::string::npos && extra_words < ssr_pass && ssr_pass < regen_common &&
+            Has(cs, "[numthreads(8, 8, 1)]") && gd::Groups(960) == 120 && gd::Groups(961) == 121,
         "the shader takes the extra words, runs 8 x 8 threads, and the host's groups round up");
   Check(Has(cs, "RgSignalTexel(trace.xyz, SsrHitDistance(trace.w), true)") && Has(cs, "RgDepthTexel(true, z_block, depth_sign)") && Has(cs, "RgNormalsTexel(n_world, roughness, 0u)") &&
             Has(cs, "SsrFresnel(surface.cls, surface.metal, albedo, have_albedo, smoothness, nov, pbr)") && Has(cs, "RgMotionTexel(cur, previous.u, previous.v, previous.z, t_texel, previous.z > 1.0e-3f, depth_sign)"),
@@ -586,7 +591,7 @@ void CheckSources(const std::string& dir) {
   Check(Has(cs, "pos = float2(texel) + 0.5f - jitter"), "the motion starts from the texel's unjittered place (the jitter taken out)");
   // the registration of the shader
   Check(Has(cmake, "\nlarecomp_gpu_host_shader(ray_regen_ssr_cs cs_6_0)\n"), "the CMake line makes the shader (plain Shader Model 6.0: the model AMD needs is for its own runtime)");
-  Check(Has(shaders, "#include \"ray_regen_ssr_cs.hlsl.dxil.h\"") && Has(shaders, "#include \"ray_regen_ssr_cs.hlsl.spirv.h\"") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(ray_regen_ssr_cs)"),
+  Check(Has(shader_blobs, "#include \"ray_regen_ssr_cs.hlsl.dxil.h\"") && Has(shader_blobs, "#include \"ray_regen_ssr_cs.hlsl.spirv.h\"") && Has(shaders, "MCLA_GPU_HOST_SHADER_BLOB(ray_regen_ssr_cs)"),
         "host_shaders.h includes both blobs and hands the shader out");
   Check(Has(cmake, "ray_regen_guides.cpp"), "the pass's source is in the library");
   Check(Has(cmake, "larecomp_ray_regen_guides_test"), "the test is a target");

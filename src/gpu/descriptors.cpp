@@ -9,14 +9,25 @@
 
 #include "descriptors.h"
 
+#include <bit>
+
 #include <rex/logging/log_category.h>
 
 #include "device.h"
 #include "frame.h"
+#include "hlsl/bindless_slots.hlsli"
 
 namespace mcla::gpu {
 
 namespace {
+
+static_assert(kBindlessTextureCount == MCLA_BINDLESS_TEXTURE_COUNT);
+static_assert(kBindlessSamplerCount == MCLA_BINDLESS_SAMPLER_COUNT);
+static_assert(kNullTexture2DSlot == MCLA_NULL_TEXTURE_2D_SLOT);
+static_assert(kNullUintTexture2DSlot == MCLA_NULL_UINT_TEXTURE_2D_SLOT);
+static_assert(kNullTextureMSSlot == MCLA_NULL_TEXTURE_MS_SLOT);
+static_assert(kNullUintTextureMSSlot == MCLA_NULL_UINT_TEXTURE_MS_SLOT);
+static_assert(kSamplerLinearClamp == MCLA_LINEAR_CLAMP_SAMPLER_SLOT);
 
 constexpr size_t DimensionIndex(TextureDimension dimension) {
   return static_cast<size_t>(dimension);
@@ -47,7 +58,8 @@ bool BindlessHeap::Initialize(Device& device, FrameRing& frames) {
   sampler_set_ = device.CreateDescriptorSet(sampler_builder_, 0, kBindlessSamplerCount,
                                             "bindless samplers");
 
-  if (!texture_set_ || !sampler_set_ || !CreateNullTextures() || !CreateFixedSamplers()) {
+  if (!texture_set_ || !sampler_set_ || !CreateNullTextures() || !CreateFallbackViews() ||
+      !CreateFixedSamplers()) {
     Shutdown();
     return false;
   }
@@ -80,7 +92,7 @@ void BindlessHeap::Shutdown() {
   for (auto& sampler : fixed_samplers_) {
     sampler.reset();
   }
-  for (size_t i = 0; i < 3; ++i) {
+  for (size_t i = 0; i < kFirstAllocatableTextureSlot; ++i) {
     null_views_[i].reset();
     null_textures_[i].reset();
   }
@@ -143,6 +155,54 @@ bool BindlessHeap::CreateNullTextures() {
   return true;
 }
 
+bool BindlessHeap::CreateFallbackViews() {
+  if (!device_ || !device_->device() || !texture_set_) {
+    return false;
+  }
+  auto& device = *device_->device();
+  struct FallbackSpec {
+    uint32_t slot;
+    plume::RenderFormat format;
+    plume::RenderTextureFlags flags;
+    bool multisampled;
+    uint32_t plane;
+    const char* name;
+  };
+  static constexpr FallbackSpec kSpecs[] = {
+      {kNullUintTexture2DSlot, plume::RenderFormat::R8G8B8A8_UINT, plume::RenderTextureFlag::NONE,
+       false, 0, "bindless fallback uint 2D"},
+      {kNullTextureMSSlot, plume::RenderFormat::R8G8B8A8_UNORM, plume::RenderTextureFlag::RENDER_TARGET,
+       true, 0, "bindless fallback MS"},
+      {kNullUintTextureMSSlot, plume::RenderFormat::D32_FLOAT_S8_UINT, plume::RenderTextureFlag::DEPTH_TARGET,
+       true, 1, "bindless fallback uint MS"},
+  };
+  for (const FallbackSpec& spec : kSpecs) {
+    // Use a supported sample count. One sample still gives the slot a real
+    // descriptor on devices that cannot use the multisampled path.
+    const uint32_t samples = spec.multisampled
+        ? std::bit_floor((uint32_t(device.getSampleCountsSupported(spec.format)) & 0xEu) | 1u)
+        : 1u;
+    auto desc = plume::RenderTextureDesc::Texture2D(1, 1, 1, spec.format, spec.flags);
+    desc.committed = true;
+    desc.multisampling.sampleCount = plume::RenderSampleCounts(samples);
+    const uint32_t slot = spec.slot;
+    null_textures_[slot] = device_->CreateTexture(desc, spec.name);
+    if (!null_textures_[slot]) {
+      return false;
+    }
+    auto view = plume::RenderTextureViewDesc::Texture2D(spec.format);
+    view.mipLevels = 1;
+    view.planeSlice = spec.plane;
+    null_views_[slot] = device_->CreateTextureView(*null_textures_[slot], view, spec.name);
+    if (!null_views_[slot]) {
+      return false;
+    }
+    texture_set_->setTexture(slot, null_textures_[slot].get(), plume::RenderTextureLayout::SHADER_READ,
+                             null_views_[slot].get());
+  }
+  return true;
+}
+
 bool BindlessHeap::CreateFixedSamplers() {
   struct SamplerSpec {
     uint32_t slot;
@@ -189,12 +249,13 @@ void BindlessHeap::RecordPendingBarriers(plume::RenderCommandList* list) {
   if (!nulls_need_barrier_ || !list) {
     return;
   }
-  plume::RenderTextureBarrier barriers[3];
-  for (size_t i = 0; i < 3; ++i) {
+  plume::RenderTextureBarrier barriers[kFirstAllocatableTextureSlot];
+  for (size_t i = 0; i < kFirstAllocatableTextureSlot; ++i) {
     barriers[i] = plume::RenderTextureBarrier(null_textures_[i].get(),
                                               plume::RenderTextureLayout::SHADER_READ);
   }
-  list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE, barriers, 3);
+  list->barriers(plume::RenderBarrierStage::GRAPHICS_AND_COMPUTE, barriers,
+                 kFirstAllocatableTextureSlot);
   nulls_need_barrier_ = false;
 }
 

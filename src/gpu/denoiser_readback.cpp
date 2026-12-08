@@ -1,7 +1,5 @@
 #include "denoiser_readback.h"
 
-#include "denoiser_bounce_guides.h"
-
 #include <algorithm>
 #include <condition_variable>
 #include <cstring>
@@ -12,9 +10,13 @@
 #include <rex/logging/log_category.h>
 
 #include "backend.h"
+#include "denoiser_bounce_guides.h"
+#include "denoiser_capture_room.h"
 #include "device.h"
 #include "host_passes.h"
 #include "mc_engine/cinematic/capture_core.h"
+#include "mc_engine/cinematic/capture_mode.h"
+#include "renderer.h"
 
 namespace mcla::gpu::denoiser_capture {
 namespace {
@@ -38,17 +40,34 @@ struct Readback::Worker {
     thread.join();
   }
 
-  bool Room(size_t bytes) {
+  WriterRoom RoomLocked(size_t bytes) const {
+    if (done || aborted) return WriterRoom::kStopped;
+    return space_checked && HasWriterRoom(queued_bytes, bytes, kCpuBudget) ? WriterRoom::kReady : WriterRoom::kBusy;
+  }
+
+  WriterRoom Room(size_t bytes) {
     std::lock_guard lock(mutex);
-    return !done && !aborted && bytes <= kCpuBudget - queued_bytes;
+    return RoomLocked(bytes);
+  }
+
+  void WaitUntil(size_t bytes, CaptureClock::time_point deadline) {
+    std::unique_lock lock(mutex);
+    wake.wait_until(lock, deadline, [&] { return RoomLocked(bytes) != WriterRoom::kBusy; });
+  }
+
+  void SetFirstFrameBytes(uintmax_t bytes) {
+    std::lock_guard lock(mutex);
+    if (first_frame_bytes) return;
+    first_frame_bytes = bytes;
+    wake.notify_all();
   }
 
   bool Enqueue(Frame frame, size_t bytes) {
     std::lock_guard lock(mutex);
-    if (done || aborted || bytes > kCpuBudget - queued_bytes) return false;
+    if (RoomLocked(bytes) != WriterRoom::kReady) return false;
     queued_bytes += bytes;
     frames.emplace_back(std::move(frame), bytes);
-    wake.notify_one();
+    wake.notify_all();
     return true;
   }
 
@@ -58,15 +77,17 @@ struct Readback::Worker {
       // Once the last complete readback is queued, let a normal shutdown finish writing it.
       if (!complete) aborted = true;
     }
-    wake.notify_one();
+    wake.notify_all();
   }
 
-  void Seal() {
+  void Seal(uint32_t waits, CaptureClock::duration elapsed) {
     {
       std::lock_guard lock(mutex);
+      wait_count = waits;
+      wait_elapsed = elapsed;
       complete = true;
     }
-    wake.notify_one();
+    wake.notify_all();
   }
 
   bool Done() {
@@ -89,7 +110,7 @@ struct Readback::Worker {
       aborted = true;
       REXLOG_ERROR("[denoiser capture] {}", reason);
     }
-    wake.notify_one();
+    wake.notify_all();
   }
 
   void Run(const TakeSpec& spec, const DeviceInfo& device) {
@@ -110,6 +131,7 @@ struct Readback::Worker {
       std::lock_guard lock(mutex);
       done = true;
     }
+    wake.notify_all();
   }
 
   void Write(const TakeSpec& spec, const DeviceInfo& device) {
@@ -117,6 +139,20 @@ struct Readback::Worker {
     if (!writer.Open(spec, device)) {
       Fail(writer.error());
       return;
+    }
+    {
+      std::unique_lock lock(mutex);
+      wake.wait(lock, [&] { return aborted || first_frame_bytes.has_value(); });
+      if (aborted) return;
+      const auto bytes = *first_frame_bytes;
+      lock.unlock();
+      if (!writer.CheckSpace(bytes)) {
+        Fail(writer.error());
+        return;
+      }
+      lock.lock();
+      space_checked = true;
+      wake.notify_all();
     }
     for (;;) {
       std::unique_lock lock(mutex);
@@ -133,9 +169,12 @@ struct Readback::Worker {
       frame.effects.clear();
       lock.lock();
       queued_bytes -= bytes;
+      wake.notify_all();
     }
     if (writer.Finish()) {
-      REXLOG_INFO("[denoiser capture] published {} consecutive frames", spec.frame_count);
+      REXLOG_INFO("[denoiser capture] published {} consecutive frames in {:.3f} s ({} waits, {:.3f} s total)",
+                  spec.frame_count, std::chrono::duration<double>(CaptureClock::now() - started).count(),
+                  wait_count, std::chrono::duration<double>(wait_elapsed).count());
     } else {
       Fail(writer.error());
     }
@@ -145,10 +184,15 @@ struct Readback::Worker {
   std::condition_variable wake;
   std::deque<std::pair<Frame, size_t>> frames;
   size_t queued_bytes = 0;
+  std::optional<uintmax_t> first_frame_bytes;
+  bool space_checked = false;
   bool aborted = false;
   bool complete = false;
   bool done = false;
   bool failed = false;
+  uint32_t wait_count = 0;
+  CaptureClock::duration wait_elapsed{};
+  const CaptureClock::time_point started = CaptureClock::now();
   std::thread thread;
 };
 
@@ -173,6 +217,8 @@ bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
     last_camera_.reset();
     last_guide_view_.reset();
     presented_ = 0;
+    wait_count_ = 0;
+    wait_elapsed_ = {};
     failed_ = false;
     const auto& desc = device_.description();
     try {
@@ -185,7 +231,10 @@ bool Readback::Active(const std::shared_ptr<const TakeSpec>& spec) {
 }
 
 void Readback::RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
-                            const std::array<const HostImage*, 4>& images, GuideView view) {
+                            const std::array<const HostImage*, 5>& images, GuideView view) {
+  // Present knows whether this frame belongs to the take. A missing image
+  // only fails the take when it leaves a required tagged frame unrecorded.
+  if (!images.back()->texture) return;
   if (!guide_pass_) guide_pass_ = std::make_unique<BounceGuidePass>(device_);
   effect.guides = GuideFrame{view, last_guide_view_.value_or(view)};
   if (!guide_pass_->Record(list, frames_, *effect.guides, *images[1], *images[2])) {
@@ -193,12 +242,33 @@ void Readback::RecordBounce(plume::RenderCommandList& list, Frame frame, Effect 
     return;
   }
   const auto& types = BounceGuidePass::PlaneTypes();
-  std::array<const HostImage*, 7> planes{images[0], images[1], images[2], images[3]};
+  std::array<const HostImage*, 8> planes;
+  std::ranges::copy(images, planes.begin());
   for (size_t i = 0; i < types.size(); ++i) {
     effect.planes.push_back({&types[i], effect.resource, effect.valid});
     planes[images.size() + i] = &guide_pass_->images()[i];
   }
   Record(list, std::move(frame), std::move(effect), planes);
+}
+
+bool Readback::WaitForRoom(size_t bytes) {
+  const auto result = WaitForWriterRoom(
+      [&] {
+        if (Renderer::ShuttingDown() || device_.IsLost() || mc::cinematic::DenoiserInputCaptureSpec() != spec_) {
+          Fail("capture stopped before the next readback could be recorded");
+          return WriterRoom::kStopped;
+        }
+        Poll();
+        return failed_ ? WriterRoom::kStopped : worker_->Room(reserved_bytes_ + bytes);
+      },
+      [&](CaptureClock::time_point deadline) { worker_->WaitUntil(reserved_bytes_ + bytes, deadline); },
+      CaptureClock::now);
+  if (result.waited) {
+    ++wait_count_;
+    wait_elapsed_ += result.elapsed;
+  }
+  if (result.room == WriterRoom::kTimedOut) Fail("the writer did not make room within 10 seconds");
+  return result.room == WriterRoom::kReady;
 }
 
 void Readback::Record(plume::RenderCommandList& list, Frame frame, Effect effect,
@@ -209,6 +279,7 @@ void Readback::Record(plume::RenderCommandList& list, Frame frame, Effect effect
     return;
   }
   size_t end = 0;
+  uintmax_t payload_bytes = 0;
   for (size_t i = 0; i < images.size(); ++i) {
     Plane& plane = effect.planes[i];
     const HostImage* image = images[i];
@@ -223,11 +294,16 @@ void Readback::Record(plume::RenderCommandList& list, Frame frame, Effect effect
     plane.pitch = uint32_t(Align(size_t(plane.source.width) * plane.type->pixel_bytes, 256));
     plane.offset = Align(end, 512);
     end = plane.offset + size_t(plane.pitch) * plane.source.height;
+    payload_bytes += uintmax_t(plane.source.width) * plane.type->pixel_bytes * plane.source.height;
   }
-  if (!end || end > kMaxReadback || !worker_->Room(end)) {
-    Fail("the readback or writer exceeded its memory budget");
+  if (!end || end > kMaxReadback || end > kCpuBudget - recording_.bytes) {
+    Fail("the readback exceeded its memory budget");
     return;
   }
+  if (!presented_) worker_->SetFirstFrameBytes(payload_bytes);
+  // Every accepted readback has room set aside for its eventual CPU copy.
+  // Poll can transfer it to the writer even when the picture take has ended.
+  if (!WaitForRoom(end)) return;
   if (!recording_.work) {
     recording_.work = frames_.TrackWork();
     if (!recording_.work) {
@@ -255,6 +331,8 @@ void Readback::Record(plume::RenderCommandList& list, Frame frame, Effect effect
 
   auto* destination = copy.buffer.get();
   recording_.copies.push_back(std::move(copy));
+  recording_.bytes += end;
+  reserved_bytes_ += end;
   recording_.frame.effects.push_back(std::move(effect));
   const auto& planes = recording_.frame.effects.back().planes;
   using Layout = plume::RenderTextureLayout;
@@ -281,12 +359,10 @@ void Readback::Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& acti
   }
   namespace tags = mc::cinematic::capture;
   const uint64_t update = tag & tags::kTagUpdateMask;
-  if (!(tag & tags::kTagCapture) || update < spec_->first_update) {
-    Recycle(recording_);
-    return;
-  }
-  if (update - spec_->first_update != presented_ || !recording_.work || recording_.frame.effects.empty()) {
-    Fail("a tagged frame did not run its per-pixel capture");
+  const auto decision = DecidePresentedFrame((tag & tags::kTagCapture) != 0, update,
+      spec_->first_update, presented_, recording_.work && !recording_.frame.effects.empty());
+  if (decision != PresentedFrame::kAccept) {
+    if (decision == PresentedFrame::kMissing) Fail("a tagged frame did not run its per-pixel capture");
     Recycle(recording_);
     return;
   }
@@ -303,6 +379,7 @@ void Readback::Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& acti
 }
 
 void Readback::Recycle(Pending& pending) {
+  reserved_bytes_ -= pending.bytes;
   for (auto& copy : pending.copies) {
     if (FrameWorkCompleted(pending.work)) {
       if (!failed_ && free_.size() < kMaxInFlight) free_.push_back(std::move(copy));
@@ -321,11 +398,9 @@ void Readback::Poll() {
   }
   while (!pending_.empty() && FrameWorkSettled(pending_.front().work)) {
     Pending& pending = pending_.front();
-    size_t bytes = 0;
-    for (const auto& copy : pending.copies) bytes += copy.bytes;
     if (!failed_) {
-      if (!FrameWorkCompleted(pending.work) || !worker_->Room(bytes)) {
-        Fail("capture GPU work was discarded or the writer fell behind");
+      if (!FrameWorkCompleted(pending.work)) {
+        Fail("capture GPU work was discarded");
       } else {
         try {
           for (size_t i = 0; i < pending.copies.size(); ++i) {
@@ -342,7 +417,7 @@ void Readback::Poll() {
             std::memcpy(pixels.data(), data, copy.bytes);
             copy.buffer->unmap(0, &no_write);
           }
-          if (!failed_ && !worker_->Enqueue(std::move(pending.frame), bytes)) Fail("the writer stopped accepting frames");
+          if (!failed_ && !worker_->Enqueue(std::move(pending.frame), pending.bytes)) Fail("the writer stopped accepting frames");
         } catch (const std::exception&) {
           Fail("could not reserve CPU capture memory");
         }
@@ -351,7 +426,7 @@ void Readback::Poll() {
     Recycle(pending);
     pending_.pop_front();
     if (pending_.empty() && presented_ == spec_->frame_count && !failed_) {
-      worker_->Seal();
+      worker_->Seal(wait_count_, wait_elapsed_);
       free_.clear();
     }
   }
@@ -379,6 +454,7 @@ void Readback::Shutdown() {
   free_.clear();
   pending_.clear();
   recording_ = {};
+  reserved_bytes_ = 0;
 }
 
 }  // namespace mcla::gpu::denoiser_capture

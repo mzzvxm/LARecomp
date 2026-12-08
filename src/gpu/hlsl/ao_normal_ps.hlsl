@@ -30,6 +30,8 @@
 //              direction (dot(d, right), dot(d, up), dot(d, forward)))
 //   flags      bit 16 AoLow (the image is half the plane's size and the depth's source bits say which texel)
 
+#include "bindless_slots.hlsli"
+
 #define AO_ROTATING_GRID 1
 #include "ao_common.hlsli"
 #include "ao_gbuffer_normal.hlsli"
@@ -41,9 +43,9 @@
 
 float2 LoadRt1(int2 p) {
 #if AO_NORMAL_MS
-  return g_textures_ms[g_push.slots.x].Load(p, g_push.slots.y).xy;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots.y).xy;
 #else
-  return g_textures[g_push.slots.x].Load(int3(p, 0)).xy;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).xy;
 #endif
 }
 

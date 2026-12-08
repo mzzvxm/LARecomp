@@ -372,7 +372,7 @@ void RawChecks(const std::string& dir) {
   }
   if (dir.empty()) return;
   const std::string rules = Read(dir, "car_rt_refl_rules.h"), header = Read(dir, "car_rt_refl.h"), cpp = Read(dir, "car_rt_refl.cpp"), hit = Read(dir, "hlsl/car_rt_refl_hit_cs.hlsl"),
-                    denoise = Read(dir, "hlsl/car_rt_refl_denoise_cs.hlsl"), cmake = Read(dir, "CMakeLists.txt"), shaders = Read(dir, "host_shaders.h"), self_cpp = Read(dir, "car_selfrefl.cpp"),
+                    denoise = Read(dir, "hlsl/car_rt_refl_denoise_cs.hlsl"), cmake = Read(dir, "CMakeLists.txt"), shaders = Read(dir, "host_shaders.h"), shader_blobs = Read(dir, "host_shaders.cpp"), self_cpp = Read(dir, "car_selfrefl.cpp"),
                     self_h = Read(dir, "car_selfrefl.h"), scene = Read(dir, "scene.cpp"), settings = Read(dir, "../settings/generated/settings_gpu.h"), manifest = Read(dir, "../settings/generated/manifest.json"),
                     meta = Read(dir, "../settings/generated/settings_meta.inc"), opp = Read(dir, "car_rt_opp_refl.cpp");
   const std::string trace = Read(dir, "hlsl/car_rt_refl_cs.hlsl");
@@ -412,7 +412,7 @@ void RawChecks(const std::string& dir) {
             Has(cpp, "hit_push.image[2] = float(history.width);"),
         "RR-4b: the host fills the push as the shader reads it");
   // the build
-  Check(Has(cmake, "larecomp_gpu_host_shader(car_rt_refl_hit_cs cs_6_0)") && Has(shaders, "#include \"car_rt_refl_hit_cs.hlsl.dxil.h\"") && Has(shaders, "#include \"car_rt_refl_hit_cs.hlsl.spirv.h\"") &&
+  Check(Has(cmake, "larecomp_gpu_host_shader(car_rt_refl_hit_cs cs_6_0)") && Has(shader_blobs, "#include \"car_rt_refl_hit_cs.hlsl.dxil.h\"") && Has(shader_blobs, "#include \"car_rt_refl_hit_cs.hlsl.spirv.h\"") &&
             Has(shaders, "inline HostShaderBlob CarRtReflHitShader() {\n  return MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_hit_cs);\n}"),
         "RR-4b: the hit shader is built for both backends (plain Shader Model 6.0) and handed out");
   // the host: nothing raw unless asked
@@ -434,13 +434,13 @@ void RawChecks(const std::string& dir) {
         "both V2 car filters defer to the existing RR request");
   const size_t trace_at = cpp.find("for (const paint::PaintRect& rect : trace_regions)");
   const size_t opp_at = cpp.find("opp_.Record(opponents);");
-  const size_t hit_at = cpp.find("  if (raw) {\n    // RR-4b: how far each reflection went");
+  const size_t hit_at = cpp.find("  if (raw) {\n    // Write the guide pass's hit distances");
   const size_t closing_at = cpp.find("pass_timing_->Mark(list, \"after car rt refl\");");
   const size_t hit_mark = cpp.find("pass_timing_->Mark(list, \"car rt hit\");");
   Check(trace_at != std::string::npos && opp_at != std::string::npos && hit_at != std::string::npos && closing_at != std::string::npos && trace_at < opp_at && opp_at < hit_at && hit_at < hit_mark && hit_mark < closing_at &&
             Has(cpp, "transition(Stage::COMPUTE, {{&aux_, Layout::SHADER_READ}, {&hit_, Layout::GENERAL}});") && Has(cpp, "transition(Stage::GRAPHICS_AND_COMPUTE, {{&hit_, Layout::SHADER_READ}});") &&
             Has(cpp, "list->setPipeline(hit_pipeline_.get());") && Has(cpp, "hit_ready_ = true;"),
-        "RR-4b: in a raw frame the hit pass follows the trace and the opponents' trace (the aux image holds both) and comes before the closing mark; the aux is read, the hit image written, then readable");
+        "The raw hit pass reads both traces from the aux image and makes the hit image readable before the closing mark");
   Check(Has(FunctionOf(cpp, "void CarRtRefl::BeginFrame(bool reflection_on, bool garage) {"), "hit_ready_ = false;") && Has(FunctionOf(cpp, "void CarRtRefl::ReleaseImage() {"), "passes_->ReleaseImage(hit_);") &&
             Has(FunctionOf(cpp, "uint64_t CarRtRefl::HeldBytes() const {"), "&hit_"),
         "RR-4b: the hit image is announced for the frame that wrote it only, released with the others and counted in the memory line");

@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- a NaN decided by its bits, the same on D3D12 and on Vulkan (CITY-RT review: NAN-CLEANUP).
+// MCLA GPU renderer -- a NaN decided by its bits, the same on D3D12 and on Vulkan.
 //
 // What min / max / clamp / saturate make of a NaN is the API's to say. D3D12's DXIL max, min and clamp return the other operand (max(NaN, 0) is 0), so a shader written against D3D12 may count on a NaN being
 // dropped by `min(max(v, 0), x)`; SPIR-V's FMax, FMin and FClamp leave which operand a NaN gives open, so on Vulkan the same text can let the NaN through. A NaN that reaches an image that is kept (a history,

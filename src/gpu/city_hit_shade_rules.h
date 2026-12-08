@@ -17,7 +17,7 @@
 //   surface       colour = albedo x light x (the class's diffuse share x (1 - metal)); in REFLECT mode the sky: the environment map at the reflected direction x Schlick's fresnel x the
 //                 smoothness's weight x the class's share, the diffuse taking the rest (1 - weight x fresnel); then the glow of what glows (albedo x emissive scale x the gain x the lamp schedule)
 //   PBR 1B        with the frame's kFramePbr (the debug switch mcla_gpu_pbr) the surface is lit by the shared physically based model (pbr_rt_hit_rules.h, hlsl/pbr_brdf.hlsli): see "the physically based surface" in Shade
-//   resolve       ResolveHit (M2 section 4): the picture's colour where the hit's point is seen (in front of the camera, inside the picture away from its edge, the picture's depth agreeing,
+//   resolve       ResolveHit: the picture's colour where the hit's point is seen (in front of the camera, inside the picture away from its edge, the picture's depth agreeing,
 //                 the surface facing the camera: each fades, the weight is the product), the model's colour x the class's gain where it is not, both by the weight between; GI caps the picture's luminance
 //   calibration   a hit the picture speaks for in full adds the log of its luminance and of the ungained model's to the class's counters (rt_hit_calibration.h), the host turns the windows
 //                 into one gain a class
@@ -165,7 +165,7 @@ inline ResidentRead ResidentLevel(float level, uint32_t first_mip, uint32_t mip_
 }
 
 // A texel as the material's albedo reads it (hlsl CityHitTexelAlbedo): the colour, or for a road's packed diffuse (`grey_in_red`: (grey, specular mask, nothing), citypack GroupGreyInRed) its red
-// channel as a grey. Read as a colour that texture is green or orange (RT-GREEN-BAND: the lime band along the lower half of the ray traced car paint).
+// channel as a grey. Read as a colour that texture is green or orange (as seen in the lime band along the lower half of the ray traced car paint).
 inline V3 TexelAlbedo(bool grey_in_red, V3 texel) { return grey_in_red ? V3{texel.x, texel.x, texel.x} : texel; }
 
 // The albedo from what was read: `texel` the diffuse at the level (rgb, in the picture's linear units), `textured` whether the texture path applies, the tint, the average, the vertex

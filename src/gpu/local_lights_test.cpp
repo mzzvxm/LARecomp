@@ -795,6 +795,15 @@ void DepthBoundChecks() {
 // ---------------------------------------------------------------------------
 
 void BufferChecks() {
+  constexpr std::array<uint32_t, 2> picture{1920, 1080};
+  Check(lp::RenderSize(picture, 1920, 1104) == picture,
+        "the light buffer keeps the camera's picture height when the planes are padded");
+  Check(lp::RenderSize(picture, 1920, 1080) == picture,
+        "the light buffer keeps the full picture when it fills the planes");
+  Check(lp::RenderSize(picture, 1920, 1072)[1] == 0,
+        "the light pass cannot address a picture taller than its planes");
+  Check(lp::RenderSize({1920, 0}, 1920, 1104)[1] == 0,
+        "the light pass needs a known picture before it can project pixels");
   Lcg rng;
   float vi[16];
   lp::Rows rows;
@@ -1348,6 +1357,16 @@ void PbrLightChecks() {
     Check((hm.on > 0.5f) == tm.on, "the material's switch");
     const hlsl_shim::float3 hw(wc[0], wc[1], wc[2]), hn(n[0], n[1], n[2]), ha(albedo[0], albedo[1], albedo[2]);
     const hlsl_shim::float3 got = hlsl_shim::LpLightAt(ul, g, hw, hn, ha, lit, hm);
+    hlsl_shim::LpMaterial without_grid = hm;
+    without_grid.has_lamp_grid = false;
+    const auto no_grid_light = hlsl_shim::LpLightAt(ul, g, hw, hn, ha, lit, without_grid);
+    if (game_lit) {
+      Check(no_grid_light.x == 0 && no_grid_light.y == 0 && no_grid_light.z == 0,
+            "a receiver without the game's lamp grid cannot lose its lamp term");
+    } else {
+      Check(no_grid_light.x == got.x && no_grid_light.y == got.y && no_grid_light.z == got.z,
+            "a receiver without the game's lamp grid still takes the lights we own");
+    }
     float want[3];
     lp::LightAt(l, in.units, rows.position, wc, n, albedo, lit, tm, want);
     CheckRel(got.x, want[0], 2.0e-4, 1.0e-6, Num("the model's light, red (round %.0f)", round));
@@ -2109,6 +2128,7 @@ void SourceChecks(const std::string& src) {
   const std::string gpu = src + "/gpu/";
   const std::string cmake = ReadFile(gpu + "CMakeLists.txt");
   const std::string shaders_h = ReadFile(gpu + "host_shaders.h");
+  const std::string shader_blobs = ReadFile(gpu + "host_shaders.cpp");
   const std::string ps = ReadFile(gpu + "hlsl/local_light_ps.hlsl");
   const std::string scene = ReadFile(gpu + "scene.cpp");
   const std::string scene_h = ReadFile(gpu + "scene.h");
@@ -2125,7 +2145,7 @@ void SourceChecks(const std::string& src) {
   Check(Has(cmake, "larecomp_gpu_host_shader(local_light_ps ps_6_0 DEFINES LL_PASS_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(local_light_ms_ps ps_6_0 SOURCE local_light_ps DEFINES LL_PASS_MS=1)"),
         "the CMake builds the pass's two compilations");
   Check(Has(cmake, "    local_lights.cpp\n") && Has(cmake, "add_executable(larecomp_local_lights_test EXCLUDE_FROM_ALL local_lights_test.cpp)"), "the CMake has the class and this test");
-  Check(Count(shaders_h, "local_light_ps.hlsl.") == 2 && Count(shaders_h, "local_light_ms_ps.hlsl.") == 2, "host_shaders.h includes the two compilations for both back ends");
+  Check(Count(shader_blobs, "local_light_ps.hlsl.") == 2 && Count(shader_blobs, "local_light_ms_ps.hlsl.") == 2, "host_shaders.cpp includes the two compilations for both back ends");
   Check(Has(shaders_h, "LocalLightPixelShader(bool multisampled)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ms_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ps)"),
         "host_shaders.h hands out the blob by the host's sample count");
   // the shader's bindings are the layout's: the buffer at (t0, space4) = set 4, the push at (b0, space5), the textures at spaces 0-3 (host_pass_common.hlsli)
@@ -2157,6 +2177,20 @@ void SourceChecks(const std::string& src) {
             Has(vpl_shader, "if (v.material_code != 0u)") &&
             Has(vpl_shader, "albedo *= PbrScreenDiffuseShare(cls, GbRt3MetalFlag(material), GbRt3Smoothness(material.xy), nv);"),
         "PBR preserves the indirect composite while its direct draws shade the full-size material");
+  Check(Has(scene, "block.mode |= gbuffer::VehicleLampGridMode(d.ps ? d.ps->key : 0);"),
+        "the draw uses the actual pixel shader key for the vehicle grid mode");
+  Check(Has(ps, "const float4 rt3 = LoadPlane(g_push.slots.w, p);") &&
+            Has(ps, "mat.has_lamp_grid = GbRt3HasLampGrid(rt3);"),
+        "the light pass reads the vehicle grid bit from the material plane");
+  Check(Has(cpp, "ll::RenderSize(sf.render, gb.width, gb.height)") &&
+            Has(cpp, "ll::ScissorOfLight(l, rows, tan_x, tan_y, width, height)") &&
+            Has(cpp, "ll::ClipCarLampScissor(l, rows, tan_x, tan_y, width, height, rect)") &&
+            Has(cpp, "rin.render[0] = width;") && Has(cpp, "rin.render[1] = height;") &&
+            Has(cpp, "scissor_of_light(light, rows, tan_x, tan_y, width, height)") &&
+            Has(cpp, "ll::ClipCarLampScissor(light, rows, tan_x, tan_y, width, height, rect)") &&
+            Has(cpp, "in.width = width;") && Has(cpp, "in.height = height;") &&
+            Has(cpp, "RenderViewport viewport{0.0f, 0.0f, float(width), float(height)};"),
+        "light projection, masks, scissors and viewport use the picture extent");
   // The pass reads the neon contact setting live.
   Check(Has(cpp, "const bool contact_on = st::mcla_gpu_neon_contact.Get();") && Has(cpp, "contact_on_ = contact_on;"), "the pass reads mcla_gpu_neon_contact live (the A/B of the contact term)");
   // The pass draws from PlanDraws and reads the cost override live.
@@ -2201,8 +2235,8 @@ void SourceChecks(const std::string& src) {
     Check(ab_at != std::string::npos && settings.substr(ab_at, ab_end - ab_at).find("rex::kRequiresRestart") != std::string::npos, "the lamp A/B is a restart setting (the grid is built when the city's lights load)");
     Check(Has(settings, "bool, mcla_gpu_local_lights, false,"), "the pass is off by default");
     Check(Has(settings, "i32, mcla_gpu_local_lights_sources, 0,") && Has(settings, "i32, mcla_gpu_local_lights_ab, 0,") && Has(settings, "f64, mcla_gpu_local_lights_gain, 1.0,"), "the defaults: no source, the grid, gain 1");
-    Check(Has(settings, "i32, mcla_gpu_local_lights_cost_off, 0,") && Has(settings, "rex::kDebugOnly, rex::Range{0, 7});"), "GB-NEON-COST: the cost A/B defaults to 0 (all three savings on), range 0 to 7");
-    Check(Has(settings, "bool, mcla_gpu_neon_contact, true,"), "GB-NEON-CONTACT: the contact term is on by default");
+    Check(Has(settings, "i32, mcla_gpu_local_lights_cost_off, 0,") && Has(settings, "rex::kDebugOnly, rex::Range{0, 7});"), "the cost A/B defaults to 0 (all three savings on), range 0 to 7");
+    Check(Has(settings, "bool, mcla_gpu_neon_contact, true,"), "the contact term is on by default");
     {
       const size_t at = settings.find(", mcla_gpu_neon_contact, ");
       const size_t end = settings.find(");", at);
@@ -2245,7 +2279,7 @@ void SourceChecks(const std::string& src) {
         "the shader includes the one lookup and defines its five seams");
   Check(Has(ps, "uint LslKernelWord() {\n  return LpKernelWord;\n}") && Has(ps, "LpKernelWord = g_lights.Load(LP_SHADOW_OFF_KERNEL);"),
         "the shader defines the kernel word's seam (HSQ-PCSS) and reads it from the table's header when it takes the table");
-  Check(Has(ps, "g_textures[slot].Load(int3(clamp(ix, 0, int(LpAtlasW) - 1), clamp(iy, 0, int(LpAtlasH) - 1), 0)).x") && Has(ps, "uint at = uint(LP_SHADOW_VIEWS_OFFSET) + entry * uint(LP_SHADOW_VIEW_BYTES);"),
+  Check(Has(ps, "g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(ix, 0, int(LpAtlasW) - 1), clamp(iy, 0, int(LpAtlasH) - 1), 0)).x") && Has(ps, "uint at = uint(LP_SHADOW_VIEWS_OFFSET) + entry * uint(LP_SHADOW_VIEW_BYTES);"),
         "the seams read the atlas through the plain bindless array (set 0) and the views at the table's offsets");
   Check(Has(ps, "(flags & uint(LP_FLAG_SHADOW)) != 0u && l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u") &&
             Has(ps, "LslLightLit(l.shadow_kind, l.first_view, l.view_count, l.shadow_weight, world.x, world.y, world.z, shadow_normal.x, shadow_normal.y, shadow_normal.z, atlas_slot, uint(LSL_MODE_SURFACE))"),
@@ -2255,8 +2289,8 @@ void SourceChecks(const std::string& src) {
   Check(Has(ps, "float3 LpShadowNormal(LpGlobals g, int2 p, float3 world, float3 fallback)") && Has(ps, "const int2 q = int2(p.x & ~1, p.y & ~1);") &&
             Has(ps, "float3 n = cross(w01 - w00, w10 - w00);") && Has(ps, "if (dot(n, g.position - world) < 0.0f)") && Has(ps, "const float3 shadow_normal = LpShadowNormal(g, p, world, normal);"),
         "the shadow normal is the depth plane's quad normal turned to the camera, the G-buffer's where the quad is not there");
-  Check(Has(ps, "bool LpWorldAt(LpGlobals g, int2 p, out float3 world)") && Has(ps, "const float stored = LpStoredDepth(p.x, p.y);") && Has(ps, "return g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r;") &&
-            Has(ps, "return g_textures[g_push.slots.x].Load(int3(px, py, 0)).r;"),
+  Check(Has(ps, "bool LpWorldAt(LpGlobals g, int2 p, out float3 world)") && Has(ps, "const float stored = LpStoredDepth(p.x, p.y);") && Has(ps, "return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(int2(px, py), g_push.info.z).r;") &&
+            Has(ps, "return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(px, py, 0)).r;"),
         "the quad's pixels are read at the guest's sample, as the pixel's own depth is (one reader: LpStoredDepth, which the contact term uses too)");
   const size_t one_light_at = At(ps, "float4 LpOneLight(");
   const size_t lit_at = At(ps, "float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));");
@@ -2409,7 +2443,7 @@ void ContactChecks(const std::string& src) {
     Check(!hlsl_shim::LpTakesContact(hl, true), "... and not a police light");
   }
 
-  // THE OWNER'S CASE as a box. The body is a solid box (x -1..1, y 0..1, z -2..1) with a vent: a slot cut into its front (z = 1) face, 0.4 m wide (x 0.2..0.6) and 0.5 m deep. The light is on the
+  // THE REFERENCE CASE as a box. The body is a solid box (x -1..1, y 0..1, z -2..1) with a vent: a slot cut into its front (z = 1) face, 0.4 m wide (x 0.2..0.6) and 0.5 m deep. The light is on the
   // left (x -3) at the height of the slot's middle. The camera is up front and to the left.
   //   - the front face (normal +z) faces away from the light: N.L gives it 0 (the far side of a box needs nothing more);
   //   - the left face (normal -x) faces the light and is open to it: lit, the contact term leaves it alone;
@@ -2556,7 +2590,7 @@ void ContactChecks(const std::string& src) {
 
   // the shader's wiring
   const std::string ps = ReadFile(src + "/gpu/hlsl/local_light_ps.hlsl");
-  Check(Has(ps, "float LpStoredDepth(int px, int py)") && Has(ps, "g_textures[g_push.slots.x].Load(int3(px, py, 0)).r") && Has(ps, "g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r"),
+  Check(Has(ps, "float LpStoredDepth(int px, int py)") && Has(ps, "g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(px, py, 0)).r") && Has(ps, "g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(int2(px, py), g_push.info.z).r"),
         "the shader defines the contact term's seam: the main depth plane at the guest's sample 0");
   Check(Has(ps, "vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;") && Has(ps, "bool vehicle = false;"), "the vehicle flag is RT3's, false where the frame has no RT3");
   // (the lights' sum is LpOneLight; the contact term is its own step of one light, so a pixel the reach test discarded, and a light that adds nothing, take no read)

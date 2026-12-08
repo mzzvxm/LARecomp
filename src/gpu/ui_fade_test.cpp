@@ -208,7 +208,7 @@ int main() {
     CHECK(f.AtRest(1.0f, false, false));
   }
 
-  // ---- frame by frame: the free-roam tour of the M1c check (tours/cin-hud.tour) with its pause menu
+  // ---- frame by frame: the free-roam sequence with its pause menu
   // and map. The alpha is followed through every kind of frame; a pause view is shown whole and the
   // fade is back on the first frame of play after it, whatever was set in between.
   {

@@ -905,11 +905,11 @@ bool Before(const std::string& text, const std::string& earlier, const std::stri
 }
 
 void SourceChecks(const std::string& gpu) {
-  std::string shared_h, shared_cpp, extract_cpp, hiz_ps, hiz_h, view_ps, ao_cpp, ao_h, scene_cpp, scene_h, renderer, cmake, shaders_h, precache, ao_common, manifest, meta, frame_h;
+  std::string shared_h, shared_cpp, extract_cpp, hiz_ps, hiz_h, view_ps, ao_cpp, ao_h, scene_cpp, scene_h, renderer, cmake, shaders_h, shader_blobs, precache, ao_common, manifest, meta, frame_h;
   if (!Slurp(gpu + "/screen_shared.h", &shared_h) || !Slurp(gpu + "/screen_shared.cpp", &shared_cpp) || !Slurp(gpu + "/screen_extract.cpp", &extract_cpp) || !Slurp(gpu + "/hlsl/screen_hiz_ps.hlsl", &hiz_ps) ||
       !Slurp(gpu + "/hlsl/screen_hiz.hlsli", &hiz_h) || !Slurp(gpu + "/hlsl/screen_view_ps.hlsl", &view_ps) || !Slurp(gpu + "/ao.cpp", &ao_cpp) || !Slurp(gpu + "/ao.h", &ao_h) ||
       !Slurp(gpu + "/scene.cpp", &scene_cpp) || !Slurp(gpu + "/scene.h", &scene_h) || !Slurp(gpu + "/renderer.cpp", &renderer) || !Slurp(gpu + "/CMakeLists.txt", &cmake) ||
-      !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/host_precache.h", &precache) || !Slurp(gpu + "/hlsl/ao_common.hlsli", &ao_common) ||
+      !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/host_shaders.cpp", &shader_blobs) || !Slurp(gpu + "/host_precache.h", &precache) || !Slurp(gpu + "/hlsl/ao_common.hlsli", &ao_common) ||
       !Slurp(gpu + "/../settings/generated/manifest.json", &manifest) || !Slurp(gpu + "/../settings/generated/settings_meta.inc", &meta) || !Slurp(gpu + "/screen_frame.h", &frame_h)) {
     Check(false, "the files of src/gpu could not be read (" + gpu + ")");
     return;
@@ -942,7 +942,7 @@ void SourceChecks(const std::string& gpu) {
   Check(Has(cmake, "larecomp_gpu_host_shader(screen_hiz_ps ps_6_0)") && Has(cmake, "larecomp_gpu_host_shader(screen_view_ps ps_6_0)") && Has(cmake, "    screen_shared.cpp\n"),
         "CMake builds the two shaders and screen_shared.cpp");
   Check(Has(cmake, "add_executable(larecomp_screen_shared_test EXCLUDE_FROM_ALL screen_shared_test.cpp)"), "CMake has this test's target");
-  Check(Count(shaders_h, "screen_hiz_ps.hlsl.") == 2 && Count(shaders_h, "screen_view_ps.hlsl.") == 2 && Has(shaders_h, "ScreenHizPixelShader()") && Has(shaders_h, "ScreenViewPixelShader()"),
+  Check(Count(shader_blobs, "screen_hiz_ps.hlsl.") == 2 && Count(shader_blobs, "screen_view_ps.hlsl.") == 2 && Has(shaders_h, "ScreenHizPixelShader()") && Has(shaders_h, "ScreenViewPixelShader()"),
         "host_shaders.h includes both blobs for both backends and hands them out");
   Check(Has(precache, "kScreenShared = 23"), "host_precache.h has the owner id the Hi-Z's pipeline is keyed by");
   Check(Has(shared_cpp, "HostPrecache::Key(HostPrecache::kScreenShared, 0)") && Has(shared_cpp, "AddLive(\"screen products\""), "the Hi-Z's pipeline is made in the background");
@@ -1011,11 +1011,11 @@ void SourceChecks(const std::string& gpu) {
 // Capture implementation checks (given the src/gpu folder).
 // ---------------------------------------------------------------------------
 void SourceChecksSs1(const std::string& gpu) {
-  std::string shared_h, shared_cpp, colour_ps, car_ps, view_ps, car_cpp, car_h, ao_cpp, ao_h, scene_cpp, renderer, cmake, shaders_h, history_h, rt_h, rt_cpp;
+  std::string shared_h, shared_cpp, colour_ps, car_ps, view_ps, car_cpp, car_h, ao_cpp, ao_h, scene_cpp, renderer, cmake, shaders_h, shader_blobs, history_h, rt_h, rt_cpp;
   if (!Slurp(gpu + "/screen_shared.h", &shared_h) || !Slurp(gpu + "/screen_shared.cpp", &shared_cpp) || !Slurp(gpu + "/hlsl/screen_colour_ps.hlsl", &colour_ps) ||
       !Slurp(gpu + "/hlsl/car_history_ps.hlsl", &car_ps) || !Slurp(gpu + "/hlsl/screen_view_ps.hlsl", &view_ps) || !Slurp(gpu + "/car_selfrefl.cpp", &car_cpp) || !Slurp(gpu + "/car_selfrefl.h", &car_h) ||
       !Slurp(gpu + "/ao.cpp", &ao_cpp) || !Slurp(gpu + "/ao.h", &ao_h) || !Slurp(gpu + "/scene.cpp", &scene_cpp) || !Slurp(gpu + "/renderer.cpp", &renderer) ||
-      !Slurp(gpu + "/CMakeLists.txt", &cmake) || !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/screen_history.h", &history_h) || !Slurp(gpu + "/car_rt_refl.h", &rt_h) ||
+      !Slurp(gpu + "/CMakeLists.txt", &cmake) || !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/host_shaders.cpp", &shader_blobs) || !Slurp(gpu + "/screen_history.h", &history_h) || !Slurp(gpu + "/car_rt_refl.h", &rt_h) ||
       !Slurp(gpu + "/car_rt_refl.cpp", &rt_cpp)) {
     Check(false, "SS-1's files of src/gpu could not be read (" + gpu + ")");
     return;
@@ -1032,7 +1032,7 @@ void SourceChecksSs1(const std::string& gpu) {
             Has(cmake, "larecomp_gpu_host_shader(screen_colour_mip_ps ps_6_0 SOURCE screen_colour_ps DEFINES SCREEN_COLOUR_PASS=1)") &&
             Has(cmake, "larecomp_gpu_host_shader(car_history_ms_shared_ps ps_6_0 SOURCE car_history_ps DEFINES CAR_HISTORY_MS=2)"),
         "CMake builds the colour capture's three shaders and the car history's third variant");
-  Check(Count(shaders_h, "screen_colour_ps.hlsl.") == 2 && Count(shaders_h, "screen_colour_ms_ps.hlsl.") == 2 && Count(shaders_h, "screen_colour_mip_ps.hlsl.") == 2 && Count(shaders_h, "car_history_ms_shared_ps.hlsl.") == 2 &&
+  Check(Count(shader_blobs, "screen_colour_ps.hlsl.") == 2 && Count(shader_blobs, "screen_colour_ms_ps.hlsl.") == 2 && Count(shader_blobs, "screen_colour_mip_ps.hlsl.") == 2 && Count(shader_blobs, "car_history_ms_shared_ps.hlsl.") == 2 &&
             Has(shaders_h, "ScreenColourPixelShader(uint32_t pass)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_history_ms_shared_ps)"),
         "host_shaders.h includes the four new blobs for both backends and hands them out");
 
@@ -1044,8 +1044,8 @@ void SourceChecksSs1(const std::string& gpu) {
 
   // THE ARITHMETIC: the capture at the picture's size is the car history pass's own colour, operation for operation (the twin above is the C++ of these lines)
   Check(Has(colour_ps, "static const float kMaxColour = 60000.0f;") && Has(car_ps, "static const float kMaxColour = 60000.0f;"), "both clamp to 60000");
-  Check(Has(colour_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n        sum += g_textures_ms[g_push.slots.x].Load(p, s).rgb;\n      }") &&
-            Has(car_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n    sum += g_textures_ms[g_push.slots.y].Load(p, s).rgb;\n  }"),
+  Check(Has(colour_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n        sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, s).rgb;\n      }") &&
+            Has(car_ps, "[loop] for (uint s = 0u; s < samples; ++s) {\n    sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.y)].Load(p, s).rgb;\n  }"),
         "both add the host samples one by one in order");
   Check(Has(colour_ps, "total += sum / float(samples);") && Has(car_ps, "return sum / float(samples);"), "both divide the sum by the sample count as a float");
   const std::string held = "float HeldChannel(float v) {\n  return ((asuint(v) & 0x7FFFFFFFu) <= 0x7F800000u) ? min(max(v, 0.0f), kMaxColour) : 0.0f;\n}\n"
@@ -1055,12 +1055,12 @@ void SourceChecksSs1(const std::string& gpu) {
         "both clamp with the same HeldColour (a NaN black by the bits, else min(max(c, 0), kMaxColour)), the capture after dividing by 1 at the picture's size");
   Check(Has(colour_ps, "const uint samples = max(g_push.slots.y, 1u);") && Has(car_ps, "const uint samples = max(g_push.slots.w, 1u);"), "both take at least one sample");
   // the car history's variants: 0 and 1 keep their text, 2 reads one load
-  Check(Has(car_ps, "#if CAR_HISTORY_MS == 2") && Has(car_ps, "return g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;\n#elif CAR_HISTORY_MS") && Count(car_ps, "#if CAR_HISTORY_MS\n") == 1,
+  Check(Has(car_ps, "#if CAR_HISTORY_MS == 2") && Has(car_ps, "return g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;\n#elif CAR_HISTORY_MS") && Count(car_ps, "#if CAR_HISTORY_MS\n") == 1,
         "the car history shader's third variant reads the colour from one single sample image, the first two keep their code");
-  Check(Has(car_ps, "id = StencilOf(g_utextures_ms[g_push.slots.z].Load(p, g_push.slots2.x)) >> 2;"), "... and the stencil and depth planes are still the multisampled ones in it");
+  Check(Has(car_ps, "id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(g_push.slots.z)].Load(p, g_push.slots2.x)) >> 2;"), "... and the stencil and depth planes are still the multisampled ones in it");
 
   // the view shader knows the two new views
-  Check(Has(view_ps, "view == 6u || view == 7u") && Has(view_ps, "g_textures[g_push.slots.y].Load(int3(clamp(int2(uv * float2(size)), int2(0, 0), size - 1), 0)).rgb"), "the view shader shows colour_post and the history");
+  Check(Has(view_ps, "view == 6u || view == 7u") && Has(view_ps, "g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(clamp(int2(uv * float2(size)), int2(0, 0), size - 1), 0)).rgb"), "the view shader shows colour_post and the history");
 
   // THE OWNER: the order of the Scene's calls
   Check(Before(scene_cpp, "screen_->OnAnchor(banks);", "ao_->OnAnchor(banks, anchor_cut_);") && Before(scene_cpp, "screen_->OnAnchor(banks);", "car_refl_->OnAnchor(banks, anchor_cut_);"),

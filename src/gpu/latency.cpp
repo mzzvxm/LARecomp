@@ -12,6 +12,7 @@
 #include "settings/immortal.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
@@ -28,6 +30,8 @@
 #include "device.h"
 #include "gpu.h"
 #include "latency_backend.h"
+#include "mc_engine/cinematic/capture_mode.h"
+#include "stream.h"
 #include "swap_chain.h"
 
 namespace mcla::gpu::latency {
@@ -115,6 +119,16 @@ struct Module {
   // The reducer: set by Initialize, taken by Shutdown.
   std::mutex mutex;
   std::shared_ptr<Reducer> reducer;
+  // A retained exit can overlap a latency wait or a vendor call. Keep their
+  // reducers alive without publishing them or calling into the driver.
+  std::shared_ptr<Reducer> retained_reducer;
+  std::shared_ptr<Reducer> retained_base;
+
+  std::atomic<bool> xell_active{false};
+  std::mutex xell_mutex;
+  std::shared_ptr<XellReducer> xell;
+  FrameIds xell_ids;
+  FrameId handover;
 
   // The pause menu, from any thread.
   std::atomic<Kind> kind{Kind::kNone};
@@ -163,6 +177,21 @@ struct Module {
 Module& M() {
   static Module& module = larecomp::Leak<Module>();
   return module;
+}
+
+thread_local FrameId xell_update;
+
+bool SendXell(FrameId id, FramePhase phase) {
+  auto& m = M();
+  return id && m.xell_ids.Advance(id, m.epoch.load(std::memory_order_acquire), phase, [&] {
+    const auto reducer = RetainXell();
+    if (!reducer || !reducer->Emit(id, phase)) return false;
+    constexpr std::array names{"sleep", "simulation-start", "input-sample", "simulation-end",
+                               "render-submit-start", "render-submit-end", "present-start", "present-end"};
+    REXLOG_INFO("[gpu] XeLL frame: game={} id={} xell={} epoch={} phase={}", id.game_frame,
+                id.value, XellFrameId(id), id.epoch, names[static_cast<std::size_t>(phase)]);
+    return true;
+  });
 }
 
 // The next started frame the consumer behind `cursor` has not paired yet, or 0 when every started
@@ -418,6 +447,88 @@ void OnGuestSwap() {
   }
 }
 
+std::shared_ptr<XellReducer> RetainXell() {
+  auto& m = M();
+  if (!m.xell_active.load(std::memory_order_acquire)) return {};
+  std::lock_guard lock(m.xell_mutex);
+  return m.xell_active.load(std::memory_order_relaxed) ? m.xell : nullptr;
+}
+
+void XellFrameStart() {
+  auto& m = M();
+  if (!m.xell_active.load(std::memory_order_acquire)) return;
+  DiscardXell(std::exchange(xell_update, {}));
+  const FrameId id = m.xell_ids.Start(m.epoch.load(std::memory_order_acquire),
+                                      mc::cinematic::UpdateCount());
+  if (SendXell(id, FramePhase::kSleep) && SendXell(id, FramePhase::kSimulationStart) &&
+      SendXell(id, FramePhase::kInputSample)) {
+    xell_update = id;
+  } else {
+    DiscardXell(id);
+  }
+}
+
+void XellHandOver() {
+  auto& m = M();
+  if (!m.xell_active.load(std::memory_order_acquire)) return;
+  auto id = std::exchange(xell_update, {});
+  if (!SendXell(id, FramePhase::kSimulationEnd)) DiscardXell(std::exchange(id, {}));
+  std::lock_guard lock(m.xell_mutex);
+  DiscardXell(m.handover);
+  m.handover = m.xell_active.load(std::memory_order_relaxed) ? id : FrameId{};
+}
+
+FrameId TakeXellHandOver() {
+  auto& m = M();
+  if (!m.xell_active.load(std::memory_order_acquire)) return {};
+  std::lock_guard lock(m.xell_mutex);
+  return std::exchange(m.handover, {});
+}
+
+FrameId XellPresentRecord(const CommandStream& stream) {
+  auto& m = M();
+  if (m.idle_present || !m.xell_active.load(std::memory_order_acquire)) return {};
+  auto position = stream.consumer_position();
+  const auto* record = stream.Peek(&position);
+  return record && record->type == RecordType::kPresent
+      ? reinterpret_cast<const PresentRecord*>(record + 1)->xell_frame : FrameId{};
+}
+
+void MarkXell(FrameId id, FramePhase phase) { SendXell(id, phase); }
+void DiscardXell(FrameId id) {
+  if (id) M().xell_ids.Discard(id);
+}
+
+void StopXellFrames() {
+  auto& m = M();
+  std::lock_guard lock(m.xell_mutex);
+  m.xell_active.store(false, std::memory_order_release);
+  m.xell_ids.Detach();
+  m.handover = {};
+}
+
+void ReleaseXell() {
+  StopXellFrames();
+  std::shared_ptr<XellReducer> retiring;
+  std::lock_guard lock(M().xell_mutex);
+  retiring.swap(M().xell);
+}
+
+void PollXellReset(Device& device) {
+  auto& m = M();
+  if (!m.xell_active.load(std::memory_order_acquire) || !m.xell_ids.ReadyToReset()) return;
+  auto old = RetainXell();
+  if (!old) return;
+  auto next = old->PollReplacement(device.queue());
+  if (!next) return;
+  std::lock_guard lock(m.xell_mutex);
+  if (m.xell_active.load(std::memory_order_relaxed) && m.xell == old) {
+    m.xell_ids.Detach();
+    m.xell.swap(next);
+    m.xell_active.store(m.xell_ids.Attach(), std::memory_order_release);
+  }
+}
+
 // ---------------------------------------------------------------------------------------
 // The renderer
 // ---------------------------------------------------------------------------------------
@@ -430,6 +541,15 @@ void Initialize(Device& device, SwapChain& swap_chain) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == ::mcla::gpu::Backend::kD3D12) {
     reducer = CreateD3D12Reducer(device.device(), why);
+    if (larecomp::settings::debug_menu.Get() &&
+        larecomp::settings::mcla_test_xell_passthrough.Get()) {
+      auto xell = CreateXellReducer(device, swap_chain);
+      std::lock_guard lock(m.xell_mutex);
+      if (xell && m.xell_ids.Attach()) {
+        m.xell = std::move(xell);
+        m.xell_active.store(true, std::memory_order_release);
+      }
+    }
   }
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
@@ -466,24 +586,32 @@ void Initialize(Device& device, SwapChain& swap_chain) {
               ReadWant(*reducer).on ? "on" : "off");
 }
 
-void Shutdown(bool keep_streamline) {
+bool Shutdown(ShutdownMode mode) {
   Module& m = M();
   m.counting.store(false, std::memory_order_release);
   std::shared_ptr<Reducer> reducer;
   std::shared_ptr<Reducer> base;
-  bool streamline;
   {
     std::lock_guard lock(m.mutex);
     reducer.swap(m.reducer);
     base.swap(m.base);
-    streamline = g_streamline_on.exchange(false, std::memory_order_relaxed);
+    g_streamline_on.store(false, std::memory_order_relaxed);
   }
   m.kind.store(Kind::kNone, std::memory_order_relaxed);
   const bool applied = m.mode_applied.exchange(false, std::memory_order_relaxed);
-  // A Streamline worker can own the runtime lock. On process exit its reducer
-  // is detached without calling the runtime. The native reducer must still
-  // finish using the swap chain before the renderer releases it.
-  if (reducer && !(keep_streamline && streamline)) {
+  m.rearm_request.store(false, std::memory_order_relaxed);
+  if (mode == ShutdownMode::kRetainedWindow) {
+    const bool reducer_detached = !reducer || reducer->DetachSwapChainForExit();
+    const bool base_detached = !base || base->DetachSwapChainForExit();
+    // These are process-lifetime owners. For example, a Vulkan sleep may
+    // still use its semaphore after it released its lock on the swap chain.
+    if (reducer) m.retained_reducer = std::move(reducer);
+    if (base) m.retained_base = std::move(base);
+    return reducer_detached && base_detached;
+  }
+  // XeLL calls into the driver: only on the orderly path, never on a retained exit.
+  ReleaseXell();
+  if (reducer) {
     if (applied && reducer->SetMode(false, false)) {
       REXLOG_INFO("[gpu] low latency: {} was set off for shutdown", reducer->Name());
     }
@@ -492,7 +620,7 @@ void Shutdown(bool keep_streamline) {
   if (base) {
     base->Shutdown();  // the device's own, put aside while Streamline's was in use
   }
-  m.rearm_request.store(false, std::memory_order_relaxed);
+  return true;
 }
 
 void OnRenderFrameOpen() {

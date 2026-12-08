@@ -1,6 +1,8 @@
 // Accumulate the signed reflection correction at half resolution. Motion
 // comes from the virtual image behind the reflector. The geometry plane
 // validates both the receiver and each tap of the reprojected history.
+#include "bindless_slots.hlsli"
+
 #include "ssr_pass.hlsli"
 
 // The debug switch still exposes the original centre-sample resolve for A/B.
@@ -9,7 +11,7 @@ float4 SsrFirstResolve(float4 position) {
   const int2 size = SsrSize();
   const uint trace_slot = SsrLo(SsrW(SSR_W_SRC));
   const uint history_slot = SsrHi(SsrW(SSR_W_SRC));
-  const float4 current = g_textures[trace_slot].Load(int3(pix, 0));
+  const float4 current = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(pix, 0));
   const float z = SsrHizAt(SsrHz(), pix.x, pix.y);
   if (current.w == 0.0f || z >= kSsrSky * 0.5f) {
     return 0.0f;
@@ -33,10 +35,10 @@ float4 SsrFirstResolve(float4 position) {
     vehicle_scale = kSsrVehicleNoRowWeight;
     const uint table = SsrLo(SsrW(SSR_W_VEH_TABLE));
     const uint id = SsrHitVehicleId(current.w);
-    if (SsrHasSlot(table) && id != 0u && g_textures[table].Load(int3(3, int(id), 0)).x > 0.5f) {
-      const float4 v0 = g_textures[table].Load(int3(0, int(id), 0));
-      const float4 v1 = g_textures[table].Load(int3(1, int(id), 0));
-      const float4 v2 = g_textures[table].Load(int3(2, int(id), 0));
+    if (SsrHasSlot(table) && id != 0u && g_textures[BindlessTexture2DIndex(table)].Load(int3(3, int(id), 0)).x > 0.5f) {
+      const float4 v0 = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, int(id), 0));
+      const float4 v1 = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, int(id), 0));
+      const float4 v2 = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, int(id), 0));
       const float3 normal = SsrDepthNormal(SsrHz(), pix.x, pix.y, size.x, size.y, z, receiver, tan_x, tan_y);
       image = SsrVehicleImage(m0, m1, m2, v0, v1, v2, receiver, normal, travelled, prev_tan_x, prev_tan_y);
       vehicle_scale = kSsrVehicleRowWeight;
@@ -47,7 +49,7 @@ float4 SsrFirstResolve(float4 position) {
     return float4(value, z);
   }
   const int2 q = clamp(int2(float2(plain.u, plain.v) * float2(size)), 0, size - 1);
-  const float stored = g_textures[history_slot].Load(int3(q, 0)).w;
+  const float stored = g_textures[BindlessTexture2DIndex(history_slot)].Load(int3(q, 0)).w;
   if (stored <= 0.0f || !SsrSameSurface(stored, plain.z)) {
     return float4(value, z);
   }
@@ -59,7 +61,7 @@ float4 SsrFirstResolve(float4 position) {
   [unroll] for (int y = -1; y <= 1; ++y) {
     [unroll] for (int x = -1; x <= 1; ++x) {
       const int2 p = clamp(pix + int2(x, y), 0, size - 1);
-      const float4 tap = g_textures[trace_slot].Load(int3(p, 0));
+      const float4 tap = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(p, 0));
       if (tap.w != 0.0f) {
         const float3 colour = NgFinite3(tap.rgb);
         lo = min(lo, colour);
@@ -73,7 +75,7 @@ float4 SsrFirstResolve(float4 position) {
   const float3 mean = sum / count;
   const float3 sigma = sqrt(max(sum2 / count - mean * mean, 0.0f));
   const float3 margin = (hi - lo) * kSsrClipMargin;
-  const float3 history = NgFinite3(g_textures[history_slot].SampleLevel(g_samplers[kSamplerLinearClamp], float2(image.u, image.v), 0.0f).rgb);
+  const float3 history = NgFinite3(g_textures[BindlessTexture2DIndex(history_slot)].SampleLevel(g_samplers[kSamplerLinearClamp], float2(image.u, image.v), 0.0f).rgb);
   const float3 clipped = SsrClipToBox(history, max(mean - kSsrClipGamma * sigma, lo - margin), min(mean + kSsrClipGamma * sigma, hi + margin));
   return float4(NgFinite3(lerp(value, clipped, SsrF(SSR_W_HISTORY_WEIGHT) * vehicle_scale)), z);
 }
@@ -104,8 +106,8 @@ float SsrGarageFloorRoughness(int2 pix, float z, uint material_slot) {
   float nearest = kSsrSky;
   [unroll] for (int i = 0; i < 4; ++i) {
     const int2 p = min(pix * 2 + int2(i & 1, i >> 1), last);
-    const float depth = ms ? g_textures_ms[depth_slot].Load(p, SsrSample0()).r
-                           : g_textures[depth_slot].Load(int3(p, 0)).r;
+    const float depth = ms ? g_textures_ms[BindlessTextureMSIndex(depth_slot)].Load(p, SsrSample0()).r
+                           : g_textures[BindlessTexture2DIndex(depth_slot)].Load(int3(p, 0)).r;
     const float distance = abs(SsrLinearDepth(depth, SsrF(SSR_W_LIN_X), SsrF(SSR_W_LIN_Y),
                                               SsrF(SSR_W_LIN_Z), SsrF(SSR_W_LIN_W)) - z);
     if (distance < nearest) {
@@ -113,8 +115,8 @@ float SsrGarageFloorRoughness(int2 pix, float z, uint material_slot) {
       nearest = distance;
     }
   }
-  const float2 material = ms ? g_textures_ms[material_slot].Load(receiver, SsrSample0()).xy
-                             : g_textures[material_slot].Load(int3(receiver, 0)).xy;
+  const float2 material = ms ? g_textures_ms[BindlessTextureMSIndex(material_slot)].Load(receiver, SsrSample0()).xy
+                             : g_textures[BindlessTexture2DIndex(material_slot)].Load(int3(receiver, 0)).xy;
   return GbRt3Class(material) == uint(GB_CLASS_GARAGE_FLOOR)
       ? SsrRoughness(GbRt3Smoothness(material), SsrPbr()) : -1.0f;
 }
@@ -133,7 +135,7 @@ SsrHistoryOutput SsrAccumulateGarageFloor(int2 pix, int2 size, uint hz, uint tra
       if (any(p < 0) || any(p >= size)) {
         continue;
       }
-      const float4 tap = g_textures[trace_slot].Load(int3(p, 0));
+      const float4 tap = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(p, 0));
       if (tap.w == 0.0f) {
         continue;
       }
@@ -149,8 +151,8 @@ SsrHistoryOutput SsrAccumulateGarageFloor(int2 pix, int2 size, uint hz, uint tra
   uint samples = 1u;
   const uint floor_history = 26u;  // distinct from a finite hit or a distant direction
   if (stationary && SsrFlag(SSR_FLAG_HISTORY)) {
-    const float4 previous = g_textures[SsrHi(SsrW(SSR_W_SRC))].Load(int3(pix, 0));
-    const float4 guide = g_textures[SsrW(SSR_W_HISTORY_GUIDE)].Load(int3(pix, 0));
+    const float4 previous = g_textures[BindlessTexture2DIndex(SsrHi(SsrW(SSR_W_SRC)))].Load(int3(pix, 0));
+    const float4 guide = g_textures[BindlessTexture2DIndex(SsrW(SSR_W_HISTORY_GUIDE))].Load(int3(pix, 0));
     const uint state = uint(guide.w);
     if (SsrGuideSource(state) == floor_history &&
         SsrPreviousPlane(pix, guide, previous.w, receiver, normal, float2(size), lens) > 0.0f) {
@@ -172,7 +174,7 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
   SsrHistoryOutput out_history = (SsrHistoryOutput)0;
   const int2 size = SsrSize();
   const uint trace_slot = SsrLo(SsrW(SSR_W_SRC));
-  const float4 current = g_textures[trace_slot].Load(int3(pix, 0));
+  const float4 current = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(pix, 0));
   if (current.w == 0.0f) {
     return out_history;
   }
@@ -209,7 +211,7 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
       if (any(p < 0) || any(p >= size)) {
         continue;
       }
-      const float4 tap = g_textures[trace_slot].Load(int3(p, 0));
+      const float4 tap = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(p, 0));
       if (tap.w == 0.0f) {
         continue;
       }
@@ -256,8 +258,8 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
       const float3 prev_receiver = SsrViewPos(plain.u, plain.v, 1.0f, 1.0f, plain.z, prev_lens.x, prev_lens.y);
       const float3 prev_normal = normalize(float3(SsrDot3(m0, normal), SsrDot3(m1, normal), SsrDot3(m2, normal)));
       const int2 q = int2(float2(plain.u, plain.v) * float2(size));
-      const float4 plain_guide = g_textures[guide_slot].Load(int3(q, 0));
-      const float plain_z = g_textures[history_slot].Load(int3(q, 0)).w;
+      const float4 plain_guide = g_textures[BindlessTexture2DIndex(guide_slot)].Load(int3(q, 0));
+      const float plain_z = g_textures[BindlessTexture2DIndex(history_slot)].Load(int3(q, 0)).w;
       const float receiver_weight = SsrPreviousPlane(q, plain_guide, plain_z, prev_receiver, prev_normal, float2(size), prev_lens);
       if (receiver_weight > 0.0f) {
         const uint plain_state = uint(plain_guide.w);
@@ -277,10 +279,10 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
           motion_weight = 0.0f;
           const uint table = SsrLo(SsrW(SSR_W_VEH_TABLE));
           if (source < kSsrUnknownVehicle && SsrHasSlot(table) &&
-              g_textures[table].Load(int3(3, int(source), 0)).x > 0.5f) {
-            const float4 v0 = g_textures[table].Load(int3(0, int(source), 0));
-            const float4 v1 = g_textures[table].Load(int3(1, int(source), 0));
-            const float4 v2 = g_textures[table].Load(int3(2, int(source), 0));
+              g_textures[BindlessTexture2DIndex(table)].Load(int3(3, int(source), 0)).x > 0.5f) {
+            const float4 v0 = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, int(source), 0));
+            const float4 v1 = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, int(source), 0));
+            const float4 v2 = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, int(source), 0));
             image = SsrVehicleImage(m0, m1, m2, v0, v1, v2, receiver, normal, distance_to_hit, prev_lens.x, prev_lens.y);
             motion_weight = kSsrVehicleRowWeight;
           }
@@ -295,12 +297,12 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
           [unroll] for (int y = 0; y <= 1; ++y) {
             [unroll] for (int x = 0; x <= 1; ++x) {
               const int2 p = base + int2(x, y);
-              const float4 guide = g_textures[guide_slot].Load(int3(p, 0));
+              const float4 guide = g_textures[BindlessTexture2DIndex(guide_slot)].Load(int3(p, 0));
               const uint state = uint(guide.w);
               if (SsrGuideSource(state) != source) {
                 continue;
               }
-              const float4 old = g_textures[history_slot].Load(int3(p, 0));
+              const float4 old = g_textures[BindlessTexture2DIndex(history_slot)].Load(int3(p, 0));
               float w = (x == 0 ? 1.0f - f.x : f.x) * (y == 0 ? 1.0f - f.y : f.y);
               w *= SsrPreviousPlane(p, guide, old.w, prev_receiver, prev_normal, float2(size), prev_lens);
               w *= SsrImageDepthWeight(guide.z, image.z, source);
@@ -318,7 +320,6 @@ SsrHistoryOutput SsrAccumulate(int2 pix, uint options) {
             const float validity = coverage * receiver_weight;
             const bool upscaler = (options & SSR_TEMPORAL_UPSCALER) != 0u;
             const bool sparkle = (options & SSR_TEMPORAL_SPARKLE_RESOLVE) != 0u;
-            //
             const float keep = SsrValidatedClipKeep(support, validity, upscaler, sparkle);
             const float3 kept = float3(SsrKeepSigned(history.x, clipped.x, keep), SsrKeepSigned(history.y, clipped.y, keep),
                                        SsrKeepSigned(history.z, clipped.z, keep));

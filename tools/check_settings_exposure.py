@@ -10,8 +10,8 @@ Reads, under <src dir> (default: the src folder next to tools\):
     A console command (REX_COMMAND) is not a setting and is not checked;
   * the rows of the pause menu (pause_menu.cpp and the menu files named in settings_exposure.toml): the cvar each Bool / Str / Dbl / Color row
     writes, and the cvars a row writes that its constructor does not name (the upscaling mode row, VSYNC's native cvar);
-  * tools\settings_exposure.toml: the exception list (SETTINGS-REVIEW.md B.1), the cvars that only the launcher has a row for, the virtual rows,
-    and the "pending" list (a tagged cvar whose row is still in a normal pause-menu table until SX-G4 and SX-G5 move it).
+  * tools\settings_exposure.toml: the exceptions, launcher-only cvars, virtual rows,
+    and the list of debug cvars temporarily allowed in a normal pause-menu table.
 
 Fails (exit 1) on:
   1. an untagged cvar with no row and not on the exception list (a new cvar must be classified when it is written);
@@ -26,7 +26,7 @@ Warnings (exit 0, 1 with --strict): list entries that name a cvar the sources do
                    split job can be checked alone. Rows, the exception list and the pending list are still read for the whole tree.
                    (On rexglue 0.11 every definition sits in settings/generated/settings_<owner>.h or settings/larecomp_app_settings.h, so --dirs picks
                    an owner header there, for example settings/generated/settings_gpu.h.)
---ignore-pending   treat the pending list as empty (the check to run after SX-G5 has removed the debug rows from the normal tables).
+--ignore-pending   check the normal tables without their temporary debug-row exceptions.
 --rows             print every row cvar found (file:line, kind) and exit.
 -v                 print the names of each group, not only the counts.
 Exit code 0 when everything agrees, 1 when something differs, 2 for a usage or configuration error.
@@ -514,7 +514,7 @@ def main():
         restart_only = sorted(n for n in checked if any(d["restart"] for d in defs[n] if in_dirs(d["file"], dirs)))
         print(f"  {len(restart_only)} are restart-only (kRequiresRestart / kInitOnly / kLockedInGame), the rest are live; {console_commands(src)} console commands (REX_COMMAND) are not settings and are not checked")
         show("restart-only", restart_only, args.verbose)
-    print(f"  {len(tagged)} are {DBG}" + (f", {len(still_pending)} of them still have a normal pause-menu row (pending SX-G4/G5)" if still_pending else ""))
+    print(f"  {len(tagged)} are {DBG}" + (f", {len(still_pending)} of them still have a normal pause-menu row" if still_pending else ""))
     show("pending", still_pending, args.verbose)
     kept = len(row_pause) + len(row_launcher) + len(exception)
     print(f"  {kept} are not tagged: {len(row_pause)} with a pause-menu row (KEEP), {len(row_launcher)} with a launcher row only (KEEP), {len(exception)} on the exception list")

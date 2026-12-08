@@ -1,4 +1,4 @@
-// The scene's `hud` keys on the game's own UI (trailer toolkit, work package M1c on the scene runner of M1a): the TrackApplier
+// The scene's `hud` keys on the game's own UI: the TrackApplier
 // that reads the keys of a scene with HudKey's parser (hud_track.h), asks the track for the alpha at the scene's time on every
 // update and applies it through SetHudAlpha (hud.h).
 //

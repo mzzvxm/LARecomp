@@ -457,7 +457,6 @@ inline const Car* FindByPlace(const CarLightsFrame& frame, const double place[3]
 // ---------------------------------------------------------------------------
 
 // Convert lamp records to point-light candidates for selection.
-//
 inline constexpr uint32_t FamilyBit(Family f) { return 1u << uint32_t(f); }
 inline constexpr uint32_t kFamiliesPolice = FamilyBit(Family::kPolice);
 inline constexpr uint32_t kFamiliesRear = FamilyBit(Family::kBrake) | FamilyBit(Family::kTail) | FamilyBit(Family::kTurn) | FamilyBit(Family::kReverse);

@@ -104,7 +104,7 @@ const size_t kGBufferCarShaderCount = sizeof(kGBufferCarShaders) / sizeof(kGBuff
 const GBufferCarLeftOut kGBufferCarLeftOut[] = {
     {"xCarPaintCustomizable__PS_CarPaintEnv", "draws the environment map views, never the main view: no sidecar there"},
     {"xrage_bump_spec_reflect__PS_TexturedUnlit", "unlit variant of the rage shaders (no lighting: class unlit)"},
-    {"xAmbientVehicle__PSMultiLight", "the night stage owns it (GB-C: every __PSMultiLight pixel shader, which finds its own normal)"},
+    {"xAmbientVehicle__PSMultiLight", "the night stage owns it (every __PSMultiLight pixel shader, which finds its own normal)"},
     {"xPowerupIceCube__PS_Shield", "power-up effect (blended)"},
     {"xPowerupIceCube__PS_IceBlock", "power-up effect (blended)"},
     {"xPowerupIceCube__PS_Stealth", "power-up effect (blended)"},
@@ -120,7 +120,7 @@ const GBufferCarLeftOut kGBufferCarLeftOut[] = {
     {"xAmbientCarGlass__PSAmbientGlassFront", "blended glass"},
     {"xPowerupStealthSkinned__PS_Stealth", "power-up effect"},
     {"xTestRimBlur__PS_fixupAlpha", "test shader (alpha fix-up)"},
-    {"xPed__PSMultiLight", "the night stage owns it (GB-C: every __PSMultiLight pixel shader, which finds its own normal)"},
+    {"xPed__PSMultiLight", "the night stage owns it (every __PSMultiLight pixel shader, which finds its own normal)"},
 };
 const size_t kGBufferCarLeftOutCount = sizeof(kGBufferCarLeftOut) / sizeof(kGBufferCarLeftOut[0]);
 
@@ -323,7 +323,7 @@ std::string GBufferCarsWriteText(const GBufferCarShader& row, const GBufferCarEd
   if (planes >= 3) {
     text +=
         "\n\tif ((g_GBufferMode.x & uint(GB_MODE_WRITE_MATERIAL)) != 0u) {\n"
-        "\t\toC3 = GbMaterialRt3(gbMat);\n"
+        "\t\toC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);\n"
         "\t}";
   }
   return text;
@@ -418,7 +418,7 @@ VariantTransformResult TransformGBufferCarsHlsl(const VariantShader& shader, std
       {"oC1 = GbRt1Encode(", 1},
       {albedo_call, planes >= 2 && edits.found ? 1u : 0u},
       {"float3 gbAlbedo = ", edits.found && edits.insert_at != std::string::npos ? 1u : 0u},
-      {"oC3 = GbMaterialRt3(gbMat);", planes >= 3 ? 1u : 0u},
+      {"oC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);", planes >= 3 ? 1u : 0u},
       {"float2 GbRt1Encode(float3 n)", 1},
       {"float3 gbP = GbWorldPoint(", UsesDerivative(*row) ? 1u : 0u},
       {"oC0 = applyBlendPremult(oC0);", 1},

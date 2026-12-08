@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "shaderpack/pack_format.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -79,8 +80,8 @@ float GlowVisibleShare(uint resourceDescriptorIndex, uint samplerDescriptorIndex
     {
         return 1.0;
     }
-    Texture2D<float4> depthMap = g_Texture2DDescriptorHeap[TFETCH_INDEX(resourceDescriptorIndex)];
-    SamplerState depthSampler = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    Texture2D<float4> depthMap = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(resourceDescriptorIndex))];
+    SamplerState depthSampler = g_SamplerDescriptorHeap[BindlessSamplerIndex(samplerDescriptorIndex)];
     float2 size = float2(getTexture2DDimensions(depthMap));
     bool decodeDepth = (resourceDescriptorIndex & TFETCH_GAMMA_BIT) != 0;
     float2 guestPixel = uv * float2(1280.0, 720.0);
@@ -145,8 +146,8 @@ constexpr std::string_view kRoundTaps =
     "r1.w = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r4.wz, float2(0, 0)).x;\n\t"
     "r0.w = tfetch2D(DepthMapSampler_Texture2DDescriptorIndex, DepthMapSampler_SamplerDescriptorIndex, r3.zw, float2(0, 0)).x;";
 
-constexpr std::string_view kRoundCoverage = R"HLSL(Texture2D<float4> glowDepth = g_Texture2DDescriptorHeap[TFETCH_INDEX(DepthMapSampler_Texture2DDescriptorIndex)];
-    SamplerState glowSampler = g_SamplerDescriptorHeap[DepthMapSampler_SamplerDescriptorIndex];
+constexpr std::string_view kRoundCoverage = R"HLSL(Texture2D<float4> glowDepth = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(DepthMapSampler_Texture2DDescriptorIndex))];
+    SamplerState glowSampler = g_SamplerDescriptorHeap[BindlessSamplerIndex(DepthMapSampler_SamplerDescriptorIndex)];
     float2 glowDepthSize = float2(getTexture2DDimensions(glowDepth));
     bool glowDecodeDepth = (DepthMapSampler_Texture2DDescriptorIndex & TFETCH_GAMMA_BIT) != 0;
     r1.x = GlowDepthCoverage(glowDepth, glowSampler, glowDepthSize, r1.xw, r0.z, true, glowDecodeDepth);
@@ -254,7 +255,7 @@ VariantTransformResult TransformGlowSoftHlsl(const VariantShader& shader, std::s
                                     Lit("#endif"),            Ws(0), Lit("void main(")};
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
                    [round](std::string_view group) {
-                     std::string helper(kDepthCoverage);
+                     std::string helper = std::string(kBindlessIndexHlsl) + std::string(kDepthCoverage);
                      if (!round) helper += kHelper;
                      return helper + "\n" + std::string(group);
                    }, &error)) {

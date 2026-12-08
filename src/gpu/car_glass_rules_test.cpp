@@ -189,7 +189,7 @@ int main(int argc, char** argv) {
     Check(named, "every reason has a name");
   }
 
-  // ---- the facts the host makes of an ordinary frame (CITY-M2-PICS: Trace left `box` out, so the pass never ran) -------------------------------------
+  // ---- the facts the host makes of an ordinary frame (Trace left `box` out, so the pass never ran) -------------------------------------
   {
     cg::HostInputs in;
     in.wanted = in.city_set = in.city_on = in.screen = in.view_valid = in.view_set = true;
@@ -333,6 +333,7 @@ int main(int argc, char** argv) {
     const std::string pipelines = ReadFile(src + "/gpu/pipelines.cpp");
     const std::string cmake = ReadFile(src + "/gpu/CMakeLists.txt");
     const std::string shaders_h = ReadFile(src + "/gpu/host_shaders.h");
+    const std::string shader_blobs = ReadFile(src + "/gpu/host_shaders.cpp");
     const std::string settings = ReadFile(src + "/settings/generated/settings_gpu.h");
     const std::string manifest = ReadFile(src + "/settings/generated/manifest.json");
     const std::string meta = ReadFile(src + "/settings/generated/settings_meta.inc");
@@ -374,7 +375,7 @@ int main(int argc, char** argv) {
                 Has(host, "passes_->CreatePipeline(passes_->layout(), *apply_shader_, kApplyFormat, blend, 1u << index, ApplyName(index))"),
             "car_rt_glass_refl.cpp: the apply adds (ONE, ONE) on the colour channels, one pipeline for each sample count");
       Check(Has(host, "glass::Decide(glass::HostFacts(inputs))") && Has(host, "inputs.rect_empty = rect.Empty();") && Has(host, "inputs.view_valid = view.valid;") && !Has(host, "glass::Facts facts;"),
-            "car_rt_glass_refl.cpp: Trace asks Decide() with HostFacts (every fact of the frame, the box included), not a Facts it fills by hand (CITY-M2-PICS: the pass never ran)");
+            "car_rt_glass_refl.cpp: Trace asks Decide() with HostFacts (every fact of the frame, the box included), not a Facts it fills by hand");
       Check(Has(host, "glass::RectFor(view.player_box,") && Has(host, "car_rt_opp_refl::GroupsX(rect, kGroup)") && Has(host, "pass_timing_->Mark(list, \"car glass refl\")") && Has(host, "pass_timing_->Mark(list, \"car glass apply\")"),
             "car_rt_glass_refl.cpp: the dispatch covers the player's box, the passes are timed");
       Check(Has(player, "glass_.Trace(windows);") && Has(player, "const bool glass_wanted = city_.glass_wanted();") && Has(player, "windows.wanted = glass_wanted;") &&
@@ -395,8 +396,8 @@ int main(int argc, char** argv) {
       // the build and the settings
       Check(Has(cmake, "larecomp_gpu_host_shader_rt(car_rt_refl_glass_cs cs_6_5 SOURCE car_rt_refl_cs DEFINES CAR_RT_REFL_GLASS=1)") && Has(cmake, "larecomp_gpu_host_shader(car_glass_apply_ps ps_6_0)") && Has(cmake, "car_rt_glass_refl.cpp"),
             "CMakeLists.txt: the glass variant, the apply's pixel shader and the host file are built");
-      Check(Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_glass_cs)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_glass_apply_ps)") && Has(shaders_h, "#include \"car_rt_refl_glass_cs.hlsl.dxil.h\"") &&
-                Has(shaders_h, "#include \"car_glass_apply_ps.hlsl.spirv.h\""),
+      Check(Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_rt_refl_glass_cs)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(car_glass_apply_ps)") && Has(shader_blobs, "#include \"car_rt_refl_glass_cs.hlsl.dxil.h\"") &&
+                Has(shader_blobs, "#include \"car_glass_apply_ps.hlsl.spirv.h\""),
             "host_shaders.h: both blobs, for both backends");
       for (const char* name : {"mcla_gpu_city_refl_chrome", "mcla_gpu_city_refl_glass"}) {
         Check(Has(settings, std::string("REX_SETTING(bool, ") + name + ", true,") && Has(settings, std::string("inline auto& ") + name + " = g_gpu." + name + ";") && Has(manifest, std::string("\"") + name + "\": {") &&

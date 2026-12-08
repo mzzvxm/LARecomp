@@ -69,6 +69,7 @@ add_library(larecomp_gpu OBJECT
     gi_apply.cpp
     vpl.cpp
     gi_pixel.cpp
+    nrd_bounce_live.cpp
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
@@ -87,6 +88,7 @@ add_library(larecomp_gpu OBJECT
     gpu_class.cpp
     gfx_preset_apply.cpp
     host_passes.cpp
+    host_shaders.cpp
     host_precache.cpp
     guest_capture.cpp
     guest_memory.cpp
@@ -96,6 +98,7 @@ add_library(larecomp_gpu OBJECT
     headlight_rig.cpp
     input_layout.cpp
     latency.cpp
+    latency_frame_ids.cpp
     lamp_shadows.cpp
     latency_streamline.cpp
     layout.cpp
@@ -152,6 +155,7 @@ add_library(larecomp_gpu OBJECT
     sync_builds.cpp
     temporal.cpp
     temporal_backend.cpp
+    xess_sr.cpp
     temporal_camera.cpp
     temporal_cut.cpp
     temporal_mv.cpp
@@ -432,7 +436,7 @@ add_executable(larecomp_car_rt_opp_refl_rules_test EXCLUDE_FROM_ALL car_rt_opp_r
 # traffic's share of the budget against the opponents' own plan on random scenes, the cost estimate; and that the variant, the host and the settings hold the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_traffic_rules_test, then run src/gpu/larecomp_car_rt_traffic_rules_test [<src dir>] (exit 0 = passed).
 add_executable(larecomp_car_rt_traffic_rules_test EXCLUDE_FROM_ALL car_rt_traffic_rules_test.cpp)
-# The parked cars' own ray traced paint (car_rt_parked_paint_rules.h, RT-PARKED-PAINT: the history's negated distance, the rule that marks a texel, the box's depth range, the marks' plan over the
+# The parked cars' own ray traced paint (car_rt_parked_paint_rules.h: the history's negated distance, the rule that marks a texel, the box's depth range, the marks' plan over the
 # traffic plan's admission, the still-car constants and their flag, the paint bit and the record radius of a parked car in the list; and that the history pass, the ray traced passes, the host, the variant
 # and the settings hold the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_car_rt_parked_paint_rules_test, then run src/gpu/larecomp_car_rt_parked_paint_rules_test [<src dir>] (exit 0 = passed).
@@ -806,7 +810,7 @@ target_compile_features(larecomp_car_glass_rules_test PRIVATE cxx_std_23)
 add_executable(larecomp_city_refl_setting_test EXCLUDE_FROM_ALL city_refl_setting_test.cpp city_refl_setting.cpp)
 target_include_directories(larecomp_city_refl_setting_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_features(larecomp_city_refl_setting_test PRIVATE cxx_std_23)
-# The ray tracing world frame (CITY-RT package FRAME: rt_world_frame_rules.h, hlsl/rt_world_frame.hlsli compiled as C++ through hlsl_cpp_shim.h and checked against it: the two buffers' layout and
+# The ray tracing world frame (rt_world_frame_rules.h, hlsl/rt_world_frame.hlsli compiled as C++ through hlsl_cpp_shim.h and checked against it: the two buffers' layout and
 # packing, the lamp schedule (the on hours and the night curve), the merge of the static lamp table with the game's live list, the budget, the 64 m grid, the lookup against brute force, the
 # lamp light through the grid against the library's twin; given the src folder it also reads the shader files' text, the descriptor counts of the car scene's set and the wiring):
 #   cmake --build <dir> --target larecomp_rt_world_frame_test, then run src/gpu/larecomp_rt_world_frame_test <src dir> (exit 0 = passed).
@@ -822,7 +826,7 @@ target_compile_features(larecomp_rt_world_frame_test PRIVATE cxx_std_23)
 # checks that hlsl/city_rt_shadow_cs.hlsl holds the header's numbers) likewise:
 #   cmake --build <dir> --target larecomp_city_rt_shadow_rules_test, then run src/gpu/larecomp_city_rt_shadow_rules_test <src/gpu dir> (exit 0 = passed).
 add_executable(larecomp_city_rt_shadow_rules_test EXCLUDE_FROM_ALL city_rt_shadow_rules_test.cpp)
-# What the city's ray tracing needs to be right on Vulkan (CITY-VK), read from the sources: every shader that traces is built through larecomp_gpu_host_shader_rt (SPIR-V 1.5 for
+# What the city's ray tracing needs to be right on Vulkan, read from the sources: every shader that traces is built through larecomp_gpu_host_shader_rt (SPIR-V 1.5 for
 # Vulkan 1.2), the format of every typed storage image in the shader (Vulkan takes it from there) is the one the C++ makes the image in, the alignments of the structures' inputs.
 # Takes the src/gpu folder (default: the folder of the test's own source):
 #   cmake --build <dir> --target larecomp_city_rt_vulkan_test, then run src/gpu/larecomp_city_rt_vulkan_test [<src/gpu dir>] (exit 0 = passed).
@@ -848,17 +852,17 @@ add_executable(larecomp_car_rt_memory_rules_test EXCLUDE_FROM_ALL car_rt_memory_
 # with a frame's draws) likewise:
 #   cmake --build <dir> --target larecomp_car_model_walk_rules_test, then run src/gpu/larecomp_car_model_walk_rules_test (exit 0 = passed).
 add_executable(larecomp_car_model_walk_rules_test EXCLUDE_FROM_ALL car_model_walk_rules_test.cpp)
-# The ray traced scene's cars built from the cars' own model data (car_model_rt_rules.h, RT-MODEL-CARS phase 2: the game's lod rule against the first check run's
+# The ray traced scene's cars built from the cars' own model data (car_model_rt_rules.h: the game's lod rule against the first check run's
 # samples, the draw loop's part rules, the five placement hypotheses and the calibration against the draws, the view-space conversion and the error of a walked
 # instance against a draw's, the mesh read from the car's buffers and its key, the paint, which cars are staged and placed, the budgets and the cleanup) likewise:
 #   cmake --build <dir> --target larecomp_car_model_rt_rules_test, then run src/gpu/larecomp_car_model_rt_rules_test (exit 0 = passed).
 add_executable(larecomp_car_model_rt_rules_test EXCLUDE_FROM_ALL car_model_rt_rules_test.cpp)
-# The wheels of a walked car (car_model_wheel_rules.h, car_model_parts_rt_rules.h, RT-MODEL-PARTS: the wheel manager's tyre and rim by the game's accessors, the wheel draw's flags,
+# The wheels of a walked car (car_model_wheel_rules.h, car_model_parts_rt_rules.h: the wheel manager's tyre and rim by the game's accessors, the wheel draw's flags,
 # the geometries added to a vehicle's walk, the four hypotheses for where a wheel stands and the calibration against the draws, one placement per wheel, the kinds of what a car
 # brings) likewise:
 #   cmake --build <dir> --target larecomp_car_model_wheel_rules_test, then run src/gpu/larecomp_car_model_wheel_rules_test (exit 0 = passed).
 add_executable(larecomp_car_model_wheel_rules_test EXCLUDE_FROM_ALL car_model_wheel_rules_test.cpp)
-# The traffic and parked cars as walk sources (car_model_traffic_rules.h, car_model_parts_rt_rules.h, RT-MODEL-PARTS: the renderer's ambient client's items, an item's car and model,
+# The traffic and parked cars as walk sources (car_model_traffic_rules.h, car_model_parts_rt_rules.h: the renderer's ambient client's items, an item's car and model,
 # the walk of the model's drawable, the pose block's root and bones, the hypotheses for a bone's placement and the calibration, the traffic's own count and the racers' and the
 # traffic's cars chosen apart) likewise:
 #   cmake --build <dir> --target larecomp_car_model_traffic_rules_test, then run src/gpu/larecomp_car_model_traffic_rules_test (exit 0 = passed).
@@ -941,6 +945,7 @@ add_executable(larecomp_denoiser_take_test EXCLUDE_FROM_ALL denoiser_take_test.c
     ../mc_engine/cinematic/director/json.cpp)
 target_include_directories(larecomp_denoiser_take_test PRIVATE ..)
 target_compile_features(larecomp_denoiser_take_test PRIVATE cxx_std_23)
+add_executable(larecomp_denoiser_capture_room_test EXCLUDE_FROM_ALL denoiser_capture_room_test.cpp)
 add_executable(larecomp_denoiser_history_test EXCLUDE_FROM_ALL
     denoiser_history_test.cpp denoiser_history.cpp temporal_cut.cpp cut_request.cpp)
 target_include_directories(larecomp_denoiser_history_test PRIVATE ..)
@@ -1059,10 +1064,20 @@ add_executable(larecomp_hdr_compose_test EXCLUDE_FROM_ALL hdr_compose_test.cpp)
 # The only translation units that see a backend's own objects (backend.h).
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
     target_sources(larecomp_gpu PRIVATE backend_d3d12.cpp)
+    add_executable(larecomp_swap_chain_hook_test EXCLUDE_FROM_ALL swap_chain_hook_test.cpp)
+    target_compile_features(larecomp_swap_chain_hook_test PRIVATE cxx_std_20)
+    target_link_libraries(larecomp_swap_chain_hook_test PRIVATE plume d3d12 dxgi user32)
 endif()
 if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
-    target_sources(larecomp_gpu PRIVATE backend_vulkan.cpp)
+    target_sources(larecomp_gpu PRIVATE backend_vulkan.cpp xess_sr_vulkan.cpp)
+    add_executable(larecomp_vulkan_creation_loader_test EXCLUDE_FROM_ALL vulkan_creation_loader_test.cpp)
+    target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
+        "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
+
+add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
+    latency_xell_reducer_test.cpp latency_frame_ids.cpp)
+target_link_libraries(larecomp_latency_xell_reducer_test PRIVATE Threads::Threads)
 
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
@@ -1219,6 +1234,46 @@ endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
 target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+add_library(larecomp_xess_loader STATIC xess_loader.cpp)
+target_compile_features(larecomp_xess_loader PRIVATE cxx_std_23)
+target_link_libraries(larecomp_gpu PRIVATE larecomp_xess_loader)
+# Build larecomp_xess_loader_test and run the resulting executable. With the
+# Windows kit enabled, pass the staged game directory and a new scratch directory.
+# The archive and pin cases are run with:
+# cmake -Darchive=<official ZIP> -Doutput=<new scratch directory> -P src/gpu/xess_pins_test.cmake
+add_executable(larecomp_xess_loader_test EXCLUDE_FROM_ALL xess_loader_test.cpp)
+target_compile_features(larecomp_xess_loader_test PRIVATE cxx_std_23)
+target_link_libraries(larecomp_xess_loader_test PRIVATE larecomp_xess_loader)
+if(LARECOMP_XESS_KIT)
+    configure_file(xess_pins.h.in xess_pins.h @ONLY)
+    set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    set_property(SOURCE xess_sr_vulkan.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE xess_sr_vulkan.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    target_compile_definitions(larecomp_xess_loader PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_compile_definitions(larecomp_xess_loader_test PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_include_directories(larecomp_xess_loader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    # Use the same Vulkan headers as the renderer.
+    target_include_directories(larecomp_xess_loader SYSTEM PRIVATE
+        "${LARECOMP_XESS_KIT}/inc" "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_xess_loader PRIVATE bcrypt)
+    if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
+        add_executable(larecomp_xess_vulkan_requirements_test EXCLUDE_FROM_ALL
+            xess_vulkan_requirements_test.cpp xess_sr_vulkan.cpp)
+        target_compile_features(larecomp_xess_vulkan_requirements_test PRIVATE cxx_std_23)
+        target_compile_definitions(larecomp_xess_vulkan_requirements_test PRIVATE LARECOMP_XESS_ENABLED=1 NOMINMAX)
+        target_include_directories(larecomp_xess_vulkan_requirements_test SYSTEM PRIVATE
+            "${LARECOMP_XESS_KIT}/inc" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
+    endif()
+endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU"
+   AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    include("${CMAKE_SOURCE_DIR}/cmake/nrd/plume_abi.cmake")
+    larecomp_nrd_plume_abi(nrd_plume_abi "${CMAKE_SOURCE_DIR}/thirdparty/plume")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_NRD_PLUME_ABI="${nrd_plume_abi}")
+endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
 endforeach()
@@ -1246,7 +1301,7 @@ endforeach()
 
 set(LARECOMP_GPU_HLSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/hlsl")
 file(GLOB LARECOMP_GPU_HLSL_INCLUDES CONFIGURE_DEPENDS "${LARECOMP_GPU_HLSL_DIR}/*.hlsli")
-# M6c: the vendored post-processing sources the host shaders
+# Vendored post-processing headers that the host shaders
 # include by their directory -- "ffx-fsr1/ffx_a.h", "smaa/SMAA.hlsl",
 # "fxaa/FXAA3_11.h" -- unchanged, each with its licence.
 set(LARECOMP_GPU_THIRDPARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../thirdparty")
@@ -1256,6 +1311,29 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
      "${LARECOMP_GPU_THIRDPARTY_DIR}/smaa/*.hlsl"
      "${LARECOMP_GPU_THIRDPARTY_DIR}/fxaa/*.h")
 
+# These passes include their own generated arrays.
+set(LARECOMP_GPU_LOCAL_HOST_SHADERS
+    cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
+    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs local_shadow_view_ps mirror_overlay_vs
+    mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
+    mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
+file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
+    CONTENT "$<TARGET_PROPERTY:larecomp_gpu,HOST_SHADER_STEMS>")
+
+add_executable(larecomp_host_shaders_test EXCLUDE_FROM_ALL host_shaders_test.cpp host_shaders.cpp)
+target_include_directories(larecomp_host_shaders_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
+    "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
+    target_compile_definitions(larecomp_host_shaders_test PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
+    if(_backend STREQUAL "D3D12")
+        set(ext dxil)
+    else()
+        set(ext spirv)
+    endif()
+    file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_test_${ext}.inc"
+        CONTENT "$<TARGET_PROPERTY:larecomp_host_shaders_test,HOST_SHADER_TEST_${ext}>")
+endforeach()
+
 # larecomp_gpu_host_shader(<stem> <profile> [SOURCE <hlsl stem>] [HLSL_VERSION <year>]
 #                          [DEFINES NAME=VALUE...] [SPIRV_ARGS <dxc argument>...]):
 # the same source compiled more than once (variants) under different stems.
@@ -1263,6 +1341,15 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 # ternaries 2021 rejects, so the FSR1 passes build as 2018. SPIRV_ARGS: more
 # dxc arguments for the SPIR-V blob only (larecomp_gpu_host_shader_rt below).
 function(larecomp_gpu_host_shader STEM PROFILE)
+    if(STEM IN_LIST LARECOMP_GPU_LOCAL_HOST_SHADERS)
+        set(lookup "MCLA_GPU_LOCAL_HOST_SHADER_BLOB(${STEM})")
+    else()
+        set(lookup "::mcla::gpu::detail::GetHostShader_${STEM}()")
+        set_property(TARGET larecomp_gpu APPEND_STRING PROPERTY HOST_SHADER_STEMS
+            "MCLA_GPU_HOST_SHADER(${STEM})\n")
+    endif()
+    set_property(TARGET larecomp_gpu APPEND_STRING PROPERTY HOST_SHADER_STEMS
+        "#define MCLA_GPU_HOST_SHADER_LOOKUP_${STEM} ${lookup}\n")
     cmake_parse_arguments(ARG "" "SOURCE;HLSL_VERSION" "DEFINES;SPIRV_ARGS;EXTRA_SOURCES" ${ARGN})
     if(NOT ARG_SOURCE)
         set(ARG_SOURCE "${STEM}")
@@ -1303,6 +1390,9 @@ function(larecomp_gpu_host_shader STEM PROFILE)
             COMMENT "Compiling host shader ${STEM} from ${ARG_SOURCE}.hlsl (${PROFILE}, ${ext})"
             VERBATIM)
         target_sources(larecomp_gpu PRIVATE "${out}")
+        target_sources(larecomp_host_shaders_test PRIVATE "${out}")
+        set_property(TARGET larecomp_host_shaders_test APPEND_STRING PROPERTY HOST_SHADER_TEST_${ext}
+            "#ifdef MCLA_GPU_CHECK_HOST_SHADER\nMCLA_GPU_CHECK_HOST_SHADER(${STEM}, ${ext})\n#else\n#include \"${STEM}.hlsl.${ext}.h\"\n#endif\n")
     endforeach()
 endfunction()
 
@@ -1318,7 +1408,7 @@ endfunction()
 
 larecomp_gpu_host_shader(overlay_vs vs_6_0)
 larecomp_gpu_host_shader(overlay_ps ps_6_0)
-# M4.6: full-screen passes -- resolve conversions, present.
+# full-screen passes -- resolve conversions, present.
 larecomp_gpu_host_shader(fullscreen_vs vs_6_0)
 larecomp_gpu_host_shader(resolve_color_ps ps_6_0 SOURCE resolve_ps
                          DEFINES RESOLVE_DEPTH=0 RESOLVE_MSAA=0)
@@ -1342,7 +1432,7 @@ larecomp_gpu_host_shader(resolve_depth_ms_fused_frac_ps ps_6_0 SOURCE resolve_ps
                          DEFINES RESOLVE_DEPTH=1 RESOLVE_MSAA=1 RESOLVE_FUSED=2)
 larecomp_gpu_host_shader(present_ps ps_6_0)
 larecomp_gpu_host_shader(reduce_ps ps_6_0)
-# M6c.1: FSR1 on the present -- EASU passes, RCAS, and the
+# FSR1 on the present -- EASU passes, RCAS, and the
 # present's bilinear stretch without the gamma table (it was applied first).
 larecomp_gpu_host_shader(fsr_easu_ps ps_6_0 HLSL_VERSION 2018)
 larecomp_gpu_host_shader(fsr_rcas_ps ps_6_0 HLSL_VERSION 2018)
@@ -1373,7 +1463,7 @@ larecomp_gpu_host_shader(hdr_compose_ps ps_6_0 SOURCE frame_layers_ps DEFINES LA
 # each pixel averaged into a single-sampled image.
 larecomp_gpu_host_shader(layers_resolve_ps ps_6_0 SOURCE frame_layers_ps
                          DEFINES LAYERS_COMPOSE=0 LAYERS_RESOLVE=1)
-# M6c.2/M6c.3: the scene's anti-aliasing before the UI -- the copy
+# the scene's anti-aliasing before the UI -- the copy
 # (luma in alpha), FXAA 3.11, SMAA 1x's three passes.
 larecomp_gpu_host_shader(post_luma_ps ps_6_0)
 larecomp_gpu_host_shader(fxaa_ps ps_6_0)
@@ -1653,6 +1743,8 @@ larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs
 larecomp_gpu_host_shader_rt(denoiser_reference_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(denoiser_reference_ms_cs cs_6_5 SOURCE denoiser_reference_cs DEFINES GIP_MS=1)
 larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
+larecomp_gpu_host_shader(denoiser_bounce_live_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
+    DEFINES BOUNCE_LIVE_GUIDES=1)
 # The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.
 foreach(ms 0 1)
@@ -1675,7 +1767,7 @@ larecomp_gpu_host_shader(gi_apply_up_ms_ps ps_6_0 SOURCE gi_apply_ps DEFINES GIA
 # The ray tracing benchmark's trace (rt_bench.h, rt_bench_rules.h): random rays through a synthetic city, run once on the first start with a card to move it between
 # the weak and the strong ray tracing tier (rt_tier.h). Shader Model 6.5 and SPIR-V 1.5 like the car passes.
 larecomp_gpu_host_shader_rt(rt_bench_cs cs_6_5)
-# M5.2b: the resolve memory -- a resolve's bytes (colour from the
+# the resolve memory -- a resolve's bytes (colour from the
 # product, depth from the EDRAM) and a texture decoded from them.
 larecomp_gpu_host_shader(resolve_memory_color_cs cs_6_0 SOURCE resolve_memory_cs
                          DEFINES RESOLVE_DEPTH=0 RESOLVE_MSAA=0)

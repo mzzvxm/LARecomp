@@ -672,7 +672,7 @@ void SourceChecks(const std::string& src) {
   // the pass: the route makes it run and lights the frame's headlights
   Check(Has(pass_cpp, "const bool on_for_lights = garage || hp::PassOn(route, setting_on);") && Has(pass_cpp, "hp::SourcesFor(route,"), "the pass runs for the route and adds the frame's source");
   Check(Has(pass_cpp, "planes_wanted_ = enabled_ && (garage || setting_on || (hp::PassLightsHeadlights(route) && headlight_rig::SettingOn()) || neon_active_);"),
-        "the planes are wanted for the route only while HEADLIGHTS is on (GB-NEON: and for a lit neon car; the same as before without one)");
+        "the planes are wanted for the route only while HEADLIGHTS is on (and for a lit neon car; the same as before without one)");
   Check(Has(pass_h, "bool wants_draws() const { return enabled_ && planes_wanted_; }"), "the Scene feeds the pass's votes only while its planes are wanted");
 
   // the setting, in the three generated files, live and debug only, default forward

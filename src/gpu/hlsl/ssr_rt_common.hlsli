@@ -1,4 +1,4 @@
-// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (CITY-RT package R4; src/gpu/ssr_rt_rules.h is the C++ twin and the design, src/gpu/ssr_rt.h the host): the pure functions
+// MCLA GPU renderer -- the ray traced fallback of the screen-space reflections (src/gpu/ssr_rt_rules.h is the C++ twin and the design, src/gpu/ssr_rt.h the host): the pure functions
 // the three parts share, and the words of the compute passes' push block and buffers.
 //
 // THE HYBRID IN ONE PAGE. The trace (hlsl/ssr_trace_ps.hlsl compiled with SSR_RT 1) writes a second target: R holds the class group (0 means no ray tracing) and the first ray's share of missing

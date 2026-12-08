@@ -37,6 +37,8 @@ constexpr struct Alias {
 // The system modules need app information during Connect even for metadata collection.
 class CatalogAppInfo final : public rex::IModule, private rex::IAppInfo {
 public:
+    REX_MODULE_SERVES(::rex::IAppInfo)
+
     std::string_view GetName() const override { return "settings-ui"; }
     rex::Result<void> Connect(rex::IInterfaceFactory&) override { return rex::Ok(); }
     void Disconnect() override {}
@@ -156,8 +158,6 @@ toml::table ReadRegistry() {
 
         auto* context = factory.Get<rex::IDriverContext>();
         if (!context) return rex::Err<std::vector<std::string>>(rex::ErrorCategory::kModule, "no driver context");
-        //
-        //
         for (const auto driver : {
                  "vulkan",
 #if defined(_WIN32)
@@ -235,7 +235,6 @@ void RefreshSettingsUi() {
         const auto exe = rex::platform::GetExecutablePath();
         const auto output = exe.parent_path() / "settings-ui.json";
         const auto id = ExecutableId(exe);
-        //
         if (!IsCurrent(output, id)) Export(output, id);
     } catch (const std::exception& err) {
         // A catalog failure is reported on stdout and normal game startup continues.

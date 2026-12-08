@@ -1,6 +1,6 @@
 #pragma once
 //
-// A take's sound (trailer toolkit M2c), the pure half: how many samples a number of video frames owns, how many of the mixer's
+// A take's sound, the pure half: how many samples a number of video frames owns, how many of the mixer's
 // 256-sample frames must be released to cover them, the books of what was released, what came back and what was written, the WAV
 // file, and the take's session (Session: the order of the calls against a MixerPort). It knows nothing of the game, the SDK or the
 // log, so capture_audio_test.cpp and capture_audio_session_test.cpp build it on their own. capture_audio.cpp is the glue (the real
