@@ -27,6 +27,7 @@
 #include "host_plan.h"
 #include "live_text.h"
 #include "pass_timing.h"
+#include "scene_noise.h"
 #include "shadow_filter.h"
 #include "menu_world.h"
 #include "temporal_identities.h"
@@ -164,8 +165,9 @@ bool CarShadowMap::MakeShaders() {
 }
 
 void CarShadowMap::Shutdown() {
-  rules::PublishOwner(false);  // the game's cascades draw the car again from here on
+  rules::Ownership().RequestMap(false);
   owner_ = rules::Owner{};
+  swap_ = ~uint64_t{0};
   // The host builder's functions name this object's shaders and layout: stop it first.
   if (passes_) {
     passes_->precache().Stop();
@@ -449,18 +451,27 @@ void CarShadowMap::ReleaseImages() {
 // ---------------------------------------------------------------------------
 
 void CarShadowMap::BeginFrame() {
+  const uint64_t swap = scene_noise::Get().presents.load(std::memory_order_relaxed);
+  if (swap == swap_) {
+    return;  // a flush can open another list of the same frame
+  }
+  swap_ = swap;
   ++frame_;
-  // Who casts the player's car's shadow on the world from now on (car_shadow_map_rules.h Owner): last frame's map and strength decide,
-  // and the guest's hook in Vehicle::Draw reads the answer (hooks/traffic_shadow.cpp), so it is published before this frame's map is made.
-  {
-    const bool allowed = larecomp::settings::mcla_gpu_car_shadow_map_owns.Get();
+  const gpu_class::GpuClass cls = gpu_class::Current();
+  choice_ = rules::Resolve(cls, Setting().Get());
+  contact_on_ =
+      host_plan::Resolve(host_plan::Pass::kContact, cls, true, ContactSetting().Get()).level != host_plan::Level::kOff;
+  // Only future submissions can change caster. The guest stamps its decision before emitting any player cascade draws.
+  if (ready_) {
+    const bool allowed = choice_.level != rules::Level::kOff && contact_on_ && view_.size == choice_.size() &&
+                         larecomp::settings::mcla_gpu_car_shadow_map_owns.Get();
     const float strength = ao_ != nullptr ? ao_->ContactStrength() : 0.0f;
     const rules::Owner before = owner_;
     owner_ = rules::NextOwner(owner_, view_.valid, strength, allowed);
-    rules::PublishOwner(owner_.owns);
+    rules::Ownership().RequestMap(owner_.owns);
     if (owner_.owns != before.owns) {
       REXLOG_INFO("{} the player's car's shadow on the world is {} (the contact shadows' strength {:.2f}; mcla_gpu_car_shadow_map_owns = {}; logged when "
-                  "it changes)",
+                  "the request for new guest frames changes)",
                   kPrefix, owner_.owns ? "the map's alone: the game's sun shadow maps no longer draw the car" : "the game's again: its sun shadow maps draw the car",
                   strength, allowed ? "true" : "false");
     }
@@ -469,18 +480,12 @@ void CarShadowMap::BeginFrame() {
   composite_seen_ = false;
   trigger_seen_ = false;
   reuse_map_ = larecomp::settings::mcla_gpu_car_shadow_reuse.Get();
-  if (!view_.valid || !reuse_map_) {
-    saved_fit_ = {};
-  }
+  const bool keep = owner_.owns || view_.world_caster || rules::Ownership().MapRequired(swap_);
   view_ = CarShadowMapView{};
   if (!ready_) {
     wanted_ = false;
     return;
   }
-  const gpu_class::GpuClass cls = gpu_class::Current();
-  choice_ = rules::Resolve(cls, Setting().Get());
-  contact_on_ =
-      host_plan::Resolve(host_plan::Pass::kContact, cls, true, ContactSetting().Get()).level != host_plan::Level::kOff;
   view_mode_ = int(larecomp::settings::mcla_gpu_car_shadow_map_view.Get());
   wanted_ = choice_.level != rules::Level::kOff && contact_on_ && car_frame_ != nullptr;
   const uint32_t state = uint32_t(choice_.level) * 2u + (contact_on_ ? 1u : 0u);
@@ -489,7 +494,7 @@ void CarShadowMap::BeginFrame() {
     REXLOG_INFO("{} {}; the contact shadows are {} (mcla_gpu_car_shadow_map = {}, live)", kPrefix, rules::Describe(choice_, cls),
                 contact_on_ ? "on" : "off", Setting().Get());
   }
-  if (wanted_) {
+  if (wanted_ || (keep && car_frame_)) {
     if (!base_listed_) {
       ListBase(false, rules::Describe(choice_, cls));
     }
@@ -546,7 +551,8 @@ void CarShadowMap::NoteSkipped(rules::Why why) {
 
 bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Summary& summary, plume::RenderCommandList* list) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kCarShadow);
-  if (!list || !ready_ || !wanted_ || !car_frame_ || !IsTrigger(record, summary)) {
+  const bool world_caster = rules::Ownership().MapRequired(swap_);
+  if (!list || !ready_ || (!wanted_ && !world_caster) || !car_frame_ || !IsTrigger(record, summary)) {
     return false;
   }
   trigger_seen_ = true;
@@ -563,7 +569,13 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     }
   }
   rules::Why why = rules::Decide(choice_.level, contact_on_, /*play_view=*/true, frame.valid && !frame.draws.empty(), to_sun);
-  if (why == rules::Why::kRun && ao_ && ao_->ContactGated()) {
+  if (world_caster && map_.size != 0) {
+    // Keep the prepared size and a usable direction while the guest drains its earlier decisions.
+    if (rules::Decide(rules::Level::kHigh, true, true, true, to_sun) != rules::Why::kRun) {
+      std::copy_n(last_sun_, 3, to_sun);
+    }
+    why = frame.valid ? rules::Why::kRun : rules::Why::kNoCar;
+  } else if (why == rules::Why::kRun && ao_ && ao_->ContactGated()) {
     why = rules::Why::kContactGated;  // the rain: nobody reads the map
   }
   if (why != rules::Why::kRun) {
@@ -579,7 +591,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
   const rules::Estimate estimate = rules::EstimateOf(pose, frame.bounds_valid, frame.bounds_min, frame.bounds_max);
   const double radius_before = held_.radius;
   held_ = rules::Hold(held_, estimate);
-  const uint32_t size = choice_.size();
+  const uint32_t size = world_caster ? map_.size : choice_.size();
   rules::Fit fit;
   if (!rules::MakeFit(to_sun, pose, held_, size, &fit)) {
     NoteSkipped(rules::Why::kNoSun);
@@ -633,7 +645,8 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
   draws_skinned_ += skinned;
   last_skinned_ = skinned;
   draws_unusable_ += unusable;
-  if (pending) {
+  const bool carry_map = world_caster && (pending || items_.empty()) && saved_fit_.valid;
+  if (pending && !carry_map) {
     // A pipeline is listed or being made: no map this frame (a part missing from it would let the sun through), and no wait.
     ++pending_frames_;
     if (!pending_logged_) {
@@ -643,7 +656,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     }
     return false;
   }
-  if (items_.empty()) {
+  if (items_.empty() && !carry_map) {
     if (!unusable_logged_) {
       unusable_logged_ = true;
       REXLOG_WARN("{} the car's draws have no usable position (not a float3, float4 or half4 vertex view of triangles): no map "
@@ -667,7 +680,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
                 kPrefix, size, size, Mib(HeldBytes()), fit.texel_m * 1000.0, fit.depth_m, items_.size(), frame.draws.size(), skinned,
                 unusable);
   }
-  const rules::Fit relative = reuse_map_ ? rules::RelativeFit(fit, pose) : rules::Fit{};
+  const rules::Fit relative = rules::RelativeFit(fit, pose);
   bool reuse = reuse_map_ && saved_parts_.size() == items_.size() && rules::ReuseFit(saved_fit_, relative, last_raster_frame_, frame_);
   for (size_t i = 0; reuse && i < items_.size(); ++i) {
     const car_frame::Draw& draw = *items_[i].draw;
@@ -678,7 +691,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     reuse = rules::SamePart(saved_parts_[i], items_[i].key, extent, fit);
   }
   //
-  if (reuse) {
+  if (reuse || carry_map) {
     fit = rules::AttachFit(saved_fit_, pose);
   }
   float to_map[3][4];
@@ -686,14 +699,15 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
     NoteSkipped(rules::Why::kNoCar);
     return false;
   }
-  if (reuse) {
+  if (reuse || carry_map) {
     ++reused_;
   } else {
     RecordMap(list);
     saved_fit_ = relative;
+    std::copy_n(to_sun, 3, last_sun_);
     last_raster_frame_ = frame_;
+    saved_parts_.clear();
     if (reuse_map_) {
-      saved_parts_.clear();
       for (const Item& item : items_) {
         saved_parts_.push_back(item.key);
       }
@@ -733,6 +747,7 @@ bool CarShadowMap::OnResolve(const ResolveRecord& record, const ResolveCache::Su
   }
   idle_frames_ = 0;
   view_.valid = true;
+  view_.world_caster = world_caster;
   view_.slot = map_.slot;
   view_.size = size;
   std::memcpy(view_.to_map, to_map, sizeof(to_map));

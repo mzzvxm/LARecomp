@@ -66,6 +66,7 @@ struct Draw;
 
 struct CarShadowMapView {
   bool valid = false;           // the recorded map is usable with this frame's receiver transform
+  bool world_caster = false;    // the guest omitted the player from this frame's cascades
   uint32_t slot = 0xFFFFFFFFu;  // bindless texture slot of the map: one float channel, depth from the sun (0 nearest the sun,
                                 // 1 farthest), 1 where no part of the car is. A reader treats a stored 1 as "no car here" BEFORE it
                                 // compares: a point behind the car's far plane has a depth above 1, and (1 < depth - bias) would
@@ -191,6 +192,7 @@ class CarShadowMap {
   int view_mode_ = 0;
   uint32_t idle_frames_ = 0;
   uint64_t frame_ = 0;
+  uint64_t swap_ = ~uint64_t{0};
 
   // The frame.
   bool anchor_seen_ = false;
@@ -201,6 +203,7 @@ class CarShadowMap {
   // The car's fit, held from frame to frame.
   car_shadow_map::Held held_;
   car_shadow_map::Fit saved_fit_;
+  double last_sun_[3] = {};
   std::vector<car_shadow_map::PartKey> saved_parts_;
   uint64_t last_raster_frame_ = 0;
   bool reuse_map_ = false;
