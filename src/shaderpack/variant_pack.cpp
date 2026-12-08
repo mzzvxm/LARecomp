@@ -202,46 +202,50 @@ CompileVerdict CompileChecked(DxcWorker& worker, const std::function<bool()>& ca
   return CompileVerdict::kOk;
 }
 
-using Compiled = StageBlobs;  // the blobs of one compile (variant_stage_shaders.h)
-
-bool CompileVariantStages(const VariantStepInput& input, DxcWorker& first_worker, uint32_t formats,
+bool CompileVariantStages(const VariantStepInput& input, const StartStageCompiler& start, StageCompiler& first,
                           std::vector<StageCompile>& jobs, const auto& merge) {
   std::vector<std::atomic<bool>> ready(jobs.size());
   std::atomic<size_t> next{0};
   std::atomic<bool> stop{false};
   const std::function<bool()> stopped = [&] { return stop.load(); };
-  const auto compile = [&](DxcWorker& worker, StageCompile& job) {
-    return CompileChecked(worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label,
-                          &job.blobs.dxil, &job.blobs.spirv, &job.error);
-  };
-  const auto work = [&](std::stop_token token, DxcWorker& worker) {
+  const size_t threads = std::min<size_t>(std::max(1u, input.threads), jobs.size());
+  if (input.threads <= 1) {
+    const std::function<bool()> cancelled = [sink = input.sink] { return sink->Cancelled(); };
+    return merge([&](size_t index) {
+      if (cancelled()) return false;
+      if (!ready[index].load()) {
+        jobs[index].verdict = first(jobs[index], cancelled);
+        ready[index].store(true);
+      }
+      return true;
+    });
+  }
+  const auto work = [&](std::stop_token token, StageCompiler& compile) {
     while (!token.stop_requested() && !stopped()) {
       const size_t index = next.fetch_add(1, std::memory_order_relaxed);
       if (index >= jobs.size()) break;
       StageCompile& job = jobs[index];
       try {
-        job.verdict = compile(worker, job);
+        job.verdict = compile(job, stopped);
       } catch (...) {
-        job.threw = true;
-        job.verdict = CompileVerdict::kFailed;
+        job.exception = std::current_exception();
       }
       ready[index].store(true, std::memory_order_release);
     }
   };
-  const size_t threads = std::min<size_t>(std::max(1u, input.threads), jobs.size());
   std::vector<std::jthread> pool;
   pool.reserve(threads);
-  if (threads) pool.emplace_back(work, std::ref(first_worker));
+  if (threads) pool.emplace_back(work, std::ref(first));
   std::string start_failure;
   try {
     for (size_t i = 1; i < threads; ++i) {
       DxcStatus status;
-      auto worker = input.dxc->CreateWorker(&status);
-      if (!worker) {
+      auto compile = start(&status);
+      if (!compile) {
         start_failure = status.message;
         break;
       }
-      pool.emplace_back([&, worker = std::move(worker)](std::stop_token token) { work(token, *worker); });
+      pool.emplace_back([&, compile = std::move(compile)](std::stop_token token) mutable { work(token, compile); });
     }
   } catch (...) {
     start_failure = "exception starting an extra worker";
@@ -251,18 +255,29 @@ bool CompileVariantStages(const VariantStepInput& input, DxcWorker& first_worker
   }
   const bool merged = merge([&](size_t index) {
     while (!input.sink->Cancelled()) {
-      if (ready[index].load(std::memory_order_acquire)) return true;
+      if (ready[index].load(std::memory_order_acquire)) {
+        if (jobs[index].exception) {
+          stop.store(true);
+          std::rethrow_exception(jobs[index].exception);
+        }
+        return true;
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     return false;
   });
   stop.store(true);
+  pool.clear();
+  // A speculative compile can throw even if the merge never needed its result.
+  for (const auto& job : jobs) if (job.exception) std::rethrow_exception(job.exception);
   return merged;
 }
 
 class VariantStepImpl final : public VariantStep {
  public:
-  explicit VariantStepImpl(std::vector<VariantDef> variants) : variants_(std::move(variants)) {}
+  explicit VariantStepImpl(std::vector<VariantDef> variants, decltype(StageHooks::translate) translate = {},
+                           StartStageCompiler start = {})
+      : variants_(std::move(variants)), translate_(std::move(translate)), start_(std::move(start)) {}
 
   std::vector<StampLine> ExpectedStampLines() const override {
     std::vector<StampLine> lines = StepLines();
@@ -331,6 +346,8 @@ class VariantStepImpl final : public VariantStep {
     return true;
   }
 
+  // Resolve the vertex and target shaders, then translate and edit each target. A terminal planning
+  // error is replayed after any earlier targets so an earlier compile failure still takes precedence.
   void PlanVariant(const ContainerSet& containers, const StageHooks& hooks, StagePlan* plan, std::vector<StageCompile>* jobs) const {
     const VariantDef& def = *plan->def;
     std::string* const error = &plan->error;
@@ -371,6 +388,9 @@ class VariantStepImpl final : public VariantStep {
     PlanStageShaders(def, *row, targets, hooks, plan, jobs, error);
   }
 
+  // Edits that do not fit and ordinary compiler rejections leave out individual shaders. A variant
+  // with none made is left out with its first failure as context. A thrown compile fails the whole
+  // step before it can publish a pack or stamp lines.
   static bool SummarizeVariant(const StagePlan& plan, StageShaders& stage_shaders, std::string* note, std::string* error) {
     const VariantDef& def = *plan.def;
     ShaderFateTally& fates = stage_shaders.fates;  // what became of each shader: built, left out (by reason), failed (no variant for it)
@@ -398,7 +418,8 @@ class VariantStepImpl final : public VariantStep {
   // compiles (the cost: about 0.2 s of dxc for a lit shader's DXIL and SPIR-V) run on VariantStepInput::threads workers, one DxcWorker
   // each, and the entries are put together here in the same fixed order, so the pack does not depend on which worker finished first.
   // *compiles counts the distinct compiles done.
-  void ComposePass(const VariantStepInput& input, DxcWorker& first_worker, uint32_t formats, const std::vector<SoloShader>& solo,
+  void ComposePass(const VariantStepInput& input, const StageHooks& hooks, const StartStageCompiler& start, StageCompiler& first_worker,
+                   const std::vector<SoloShader>& solo,
                    std::vector<PackEntry>* entries, std::vector<std::string>* left_out, size_t* composed, size_t* compiles) const {
     ProgressSink& sink = *input.sink;
     // Per shader (vertex shaders and pixel shaders have their own keys): the stages that made it alone.
@@ -417,15 +438,6 @@ class VariantStepImpl final : public VariantStep {
     if (plans.empty()) return;
 
     // 1. The texts and the distinct compiles they need.
-    struct Job {
-      std::string hlsl;
-      ShaderStage stage = ShaderStage::kPixel;
-      uint32_t spec = 0;
-      std::string label;
-      Compiled blobs;
-      std::string error;
-      bool ok = false;
-    };
     struct Planned {
       uint64_t key = 0;
       bool vertex = false;
@@ -433,7 +445,7 @@ class VariantStepImpl final : public VariantStep {
       std::string name;
       std::vector<std::pair<uint32_t, size_t>> words;  // (spec bit 0 or 1, job)
     };
-    std::vector<Job> jobs;
+    std::vector<StageCompile> jobs;
     std::map<std::string, size_t> job_of;  // by the text and the spec mask
     std::vector<Planned> planned;
     for (const auto& [shader_key, plan] : plans) {
@@ -444,7 +456,7 @@ class VariantStepImpl final : public VariantStep {
       }
       TranslatedShader translated;
       std::string error;
-      if (!TranslateContainer(first.source->container, &translated, &error)) {
+      if (!hooks.translate(*first.source, &translated, &error)) {
         left_out->push_back(first.source->name + ": " + error);
         continue;
       }
@@ -467,7 +479,7 @@ class VariantStepImpl final : public VariantStep {
           const std::string cache_key = text.hlsl + std::format("\n//spec {}", spec_mask);
           auto found = job_of.find(cache_key);
           if (found == job_of.end()) {
-            Job job;
+            StageCompile job{};
             job.hlsl = text.hlsl;
             job.stage = stage;
             job.spec = spec_mask;
@@ -482,60 +494,21 @@ class VariantStepImpl final : public VariantStep {
     }
     if (jobs.empty()) return;
 
-    // 2. The compiles, on the step's threads (this thread is one of them while the others start: the first worker is the one the step made).
+    // 2. Compile on the same worker path as the solo stages.
     sink.BeginPhase("Composing the shader variants", int(jobs.size()));
-    const unsigned threads = std::max(1u, std::min<unsigned>(input.threads, unsigned(jobs.size())));
-    std::atomic<size_t> next{0};
-    std::atomic<size_t> finished{0};
-    std::atomic<bool> stop{false};
-    std::atomic<unsigned> running{threads};
-    const std::function<bool()> stopped = [&stop] { return stop.load(std::memory_order_relaxed); };
-    const auto work = [&](DxcWorker* given) {
-      std::unique_ptr<DxcWorker> own;
-      DxcWorker* worker = given;
-      if (!worker) {
-        DxcStatus status;
-        own = input.dxc->CreateWorker(&status);
-        worker = own.get();
+    if (!CompileVariantStages(input, start, first_worker, jobs, [&](const auto& wait) {
+      for (size_t i = 0; i < jobs.size(); ++i) {
+        if (!wait(i)) return false;
+        sink.Step(jobs[i].label);
       }
-      for (;;) {
-        const size_t index = worker ? next.fetch_add(1) : jobs.size();
-        if (index >= jobs.size() || stop.load(std::memory_order_relaxed)) break;
-        Job& job = jobs[index];
-        try {
-          job.ok = CompileChecked(*worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label, &job.blobs.dxil, &job.blobs.spirv, &job.error) == CompileVerdict::kOk;
-        } catch (const std::exception& exception) {
-          job.ok = false;
-          job.error = std::string("exception: ") + exception.what();
-        }
-        finished.fetch_add(1);
-      }
-      own.reset();
-      running.fetch_sub(1);
-    };
-    std::vector<std::thread> pool;
-    for (unsigned i = 1; i < threads; ++i) pool.emplace_back(work, nullptr);
-    std::thread main_worker(work, &first_worker);  // a DxcWorker is used by one thread at a time: this one's, while this function polls
-    size_t reported = 0;
-    bool cancelled = false;
-    while (running.load() != 0) {
-      if (!cancelled && sink.Cancelled()) {
-        cancelled = true;
-        stop.store(true);
-      }
-      for (const size_t done = finished.load(); reported < done; ++reported) sink.Step(jobs[std::min(reported, jobs.size() - 1)].label);
-      std::this_thread::sleep_for(std::chrono::milliseconds(25));
-    }
-    main_worker.join();
-    for (std::thread& thread : pool) thread.join();
-    for (const size_t done = finished.load(); reported < done; ++reported) sink.Step(jobs[std::min(reported, jobs.size() - 1)].label);
-    if (cancelled) return;  // the caller sees sink.Cancelled() and fails the step
+      return true;
+    })) return;
 
     // 3. The entries, in the order the compositions were planned.
     for (const Planned& plan_entry : planned) {
       bool ok = true;
       for (const auto& [spec, job] : plan_entry.words) {
-        if (!jobs[job].ok) {
+        if (jobs[job].verdict != CompileVerdict::kOk) {
           const std::string why = std::format("{} with the features {:#x}: {}", plan_entry.name, plan_entry.set, jobs[job].error);
           SHADERPACK_LOG_WARN("shader variants: a composition was not built: {}", why);
           left_out->push_back(why);
@@ -556,7 +529,7 @@ class VariantStepImpl final : public VariantStep {
       }
       ++*composed;
     }
-    *compiles = size_t(std::count_if(jobs.begin(), jobs.end(), [](const Job& job) { return job.ok; }));
+    *compiles = size_t(std::count_if(jobs.begin(), jobs.end(), [](const StageCompile& job) { return job.verdict == CompileVerdict::kOk; }));
   }
 
   void BuildChecked(const VariantStepInput& input, VariantStepResult* result) const {
@@ -579,7 +552,7 @@ class VariantStepImpl final : public VariantStep {
     };
 
     const uint32_t formats = input.formats & (kDxil | kSpirv);
-    if (!input.containers || !input.dxc || !input.sink) return fail("the variant step was not given its inputs");
+    if (!input.containers || (!input.dxc && !start_) || !input.sink) return fail("the variant step was not given its inputs");
     if (formats == 0) return fail("no shader format was asked for");
     if (variants_.empty()) return fail("this build has no shader variants");
     ProgressSink& sink = *input.sink;
@@ -592,9 +565,22 @@ class VariantStepImpl final : public VariantStep {
     }
     sink.BeginPhase("Preparing the shader variants", int(shader_count));
 
+    const StartStageCompiler start = start_ ? start_ : StartStageCompiler([&](DxcStatus* status) -> StageCompiler {
+      std::shared_ptr<DxcWorker> worker = input.dxc->CreateWorker(status);
+      if (!worker) return {};
+      return [worker = std::move(worker), formats](StageCompile& job, const std::function<bool()>& stopped) {
+        return CompileChecked(*worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label,
+                              &job.blobs.dxil, &job.blobs.spirv, &job.error);
+      };
+    });
     DxcStatus status;
-    const std::unique_ptr<DxcWorker> worker = input.dxc->CreateWorker(&status);
+    StageCompiler worker = start(&status);
     if (!worker) return fail("the shader compiler could not start a worker: " + status.message);
+    StageHooks hooks;
+    hooks.translate = translate_ ? translate_ : [](const ShaderSource& source, TranslatedShader* out, std::string* why) {
+      return TranslateContainer(source.container, out, why);
+    };
+    hooks.warn = [](const std::string& line) { SHADERPACK_LOG_WARN("{}", line); };
 
     // 1. Every variant on its own: one that cannot be made (its edit does not match this game's text, its
     // text does not compile) is left out and said so; the others still go in.
@@ -651,9 +637,6 @@ class VariantStepImpl final : public VariantStep {
       return true;
     };
     {
-      StageHooks hooks;
-      hooks.translate = [](const ShaderSource& source, TranslatedShader* out, std::string* why) { return TranslateContainer(source.container, out, why); };
-      hooks.warn = [](const std::string& line) { SHADERPACK_LOG_WARN("{}", line); };
       std::vector<StagePlan> plans;
       std::vector<StageCompile> jobs;
       for (const VariantDef& def : variants_) {
@@ -661,7 +644,7 @@ class VariantStepImpl final : public VariantStep {
         auto& plan = plans.emplace_back(StagePlan{&def});
         PlanVariant(*input.containers, hooks, &plan, &jobs);
       }
-      if (!CompileVariantStages(input, *worker, formats, jobs, [&](const auto& wait) {
+      if (!CompileVariantStages(input, start, worker, jobs, [&](const auto& wait) {
             return MergeVariantStages(plans, jobs, sink, wait, hooks, accept);
           }) || sink.Cancelled()) return fail("The shader build was cancelled.");
     }
@@ -673,7 +656,7 @@ class VariantStepImpl final : public VariantStep {
     size_t composed = 0;
     size_t composed_compiles = 0;
     std::vector<std::string> composition_left_out;
-    ComposePass(input, *worker, formats, solo, &entries, &composition_left_out, &composed, &composed_compiles);
+    ComposePass(input, hooks, start, worker, solo, &entries, &composition_left_out, &composed, &composed_compiles);
     if (sink.Cancelled()) return fail("The shader build was cancelled.");
     variant_lines.push_back({std::string(kStampVariantsPrefix) + "composed", std::to_string(composed)});  // informational
     if (!composition_left_out.empty()) {
@@ -760,6 +743,8 @@ class VariantStepImpl final : public VariantStep {
   }
 
   std::vector<VariantDef> variants_;
+  decltype(StageHooks::translate) translate_;
+  StartStageCompiler start_;
 };
 
 }  // namespace
@@ -798,6 +783,12 @@ std::vector<VariantDef> BuiltInVariants(std::vector<std::string>* left_out) {
 std::unique_ptr<VariantStep> CreateVariantStep(std::vector<VariantDef> variants) {
   if (variants.empty()) return nullptr;
   return std::make_unique<VariantStepImpl>(std::move(variants));
+}
+
+std::unique_ptr<VariantStep> variant_pack_detail::CreateVariantStep(std::vector<VariantDef> variants,
+                                                                   decltype(StageHooks::translate) translate,
+                                                                   StartStageCompiler start) {
+  return std::make_unique<VariantStepImpl>(std::move(variants), std::move(translate), std::move(start));
 }
 
 std::unique_ptr<VariantStep> CreateBuiltInVariantStep(std::vector<std::string>* left_out) {
