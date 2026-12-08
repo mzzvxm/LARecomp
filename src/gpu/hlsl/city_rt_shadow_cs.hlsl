@@ -212,8 +212,8 @@ bool AcceptCandidate(uint mode, bool known, float alpha, float reference, float 
 }
 
 // Find a blocker within t_max. The visibility rays stop at any hit. The distance ray keeps searching for the closest accepted triangle.
-// A candidate of an alpha tested geometry (the city's
-// second geometry of a structure) is a blocker by the push's AlphaMode (AcceptCandidate). `cone` is the width in metres of the pixel the ray started from; the width the alpha is read at
+// A candidate of an alpha tested geometry (the city's second geometry of a structure) is a blocker by the push's AlphaMode (AcceptCandidate).
+// `cone` is the width in metres of the pixel the ray started from; the width the alpha is read at
 // is that plus the sun disc's spread over the distance the ray travelled to the candidate. `path` collects what happened for the exact alpha's picture (kPath*).
 bool TraceSunRay(float3 origin, float3 direction, float t_max, uint ray_mask, uint2 pixel, uint salt, float cone, uint ray_flags,
                  inout uint path, out float hit_distance)
@@ -284,13 +284,15 @@ float3 RayAboveReceiver(float3 direction, float3 normal)
     return above < kMinAbove ? normalize(direction + (kMinAbove - above) * normal) : direction;
 }
 
-float NearestSunHit(float3 origin, float3 normal, uint2 pixel, uint ray_mask, float cone)
+float NearestSunHit(float3 origin, float3 normal, float lift, uint2 pixel, uint ray_mask, float cone)
 {
     uint path = 0u;
     float distance;
-    TraceSunRay(origin, RayAboveReceiver(g_push.light.xyz, normal), g_push.lens.z, ray_mask, pixel, 0u, cone,
-                RAY_FLAG_NONE, path, distance);
-    return distance;
+    const float3 direction = RayAboveReceiver(g_push.light.xyz, normal);
+    if (!TraceSunRay(origin, direction, g_push.lens.z, ray_mask, pixel, 0u, cone,
+                     RAY_FLAG_NONE, path, distance)) return kSunRayMiss;
+    // Penumbra width uses the distance from the shaded surface to the hit.
+    return length(normal * lift + direction * distance);
 }
 
 float DistanceViewValue(float distance)
@@ -319,7 +321,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     const float cone = footprint_unit * t;
     if (distance_view)
     {
-        return float4(1.0, DistanceViewValue(NearestSunHit(origin, n, pixel, ray_mask, cone)), 1.0, 1.0);
+        return float4(1.0, DistanceViewValue(NearestSunHit(origin, n, lift, pixel, ray_mask, cone)), 1.0, 1.0);
     }
     const uint rays = clamp(g_push.slots.w & 0xFu, 1u, 8u);
     const float2 noise = CityRtShadowNoise(int(pixel.x), int(pixel.y), g_push.noise.x);

@@ -170,7 +170,7 @@ inline constexpr uint32_t kFlagAlphaRefShift = 12;   // bits 12-19: the alpha re
 inline constexpr uint32_t kFlagAlphaStats = 1u << 28;  // the exact alpha's statistics into the counters, and its picture as the g channel (mcla_gpu_city_rt_alpha_view)
 inline constexpr uint32_t kFlagCheck = 1u << 30;     // the check: primary rays against the depth image, statistics into the counters (mcla_gpu_city_rt_check)
 inline constexpr uint32_t kFlagView = 1u << 29;      // the traced value as the picture's g, b = the sector's colour code of the hit (debug)
-inline constexpr uint32_t kFlagDistanceView = 1u << 31;
+inline constexpr uint32_t kFlagDistanceView = 1u << 31;  // show the nearest accepted sun hit distance in green
 // The reference as the push carries it (unorm8) and back.
 inline uint32_t PackAlphaReference(float reference) { return uint32_t(std::lround(std::clamp(reference, 0.0f, 1.0f) * 255.0f)); }
 inline float UnpackAlphaReference(uint32_t flags) { return float((flags >> kFlagAlphaRefShift) & 0xFFu) * (1.0f / 255.0f); }
