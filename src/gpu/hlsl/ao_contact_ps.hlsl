@@ -189,6 +189,7 @@
 // The constants below are contact_trace.h's: change them there first.
 
 #include "ao_common.hlsli"
+#include "ao_contact_flags.hlsli"
 #include "car_body_shadow_common.hlsli"
 #include "cabin_shadow_rules.hlsli"
 #include "host_pass_samplers.hlsli"
@@ -645,6 +646,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // The car's own shadow map (THE CAR'S SHADOW MAP above): the shadow of the car's own parts, exact, and which pixels it is the truth for. A
   // surface this nearly edge-on to the sun gets no contact shadow whatever made it (the weight at the end is 0): the map is not read there.
   const uint cabin_mode = g_push.slots.y & 0xFFFFu;
+  const bool map_owns = (flags & kCarMapWorldFlag) != 0u;
+  const bool map_view = (flags & kCarMapViewFlag) != 0u;
+  const bool vehicle = AoIsVehicle(tc);
   const bool skip_car_map = CabinSkipMap(cabin_mode, asuint(tc), (flags & kCarMapViewFlag) != 0u);
   const bool car_map = (flags & kCarMapFlag) != 0u && !skip_car_map;
   float car_shadow = 0.0f;
@@ -653,13 +657,25 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (facing > kSunFacingLow) {
       car_shadow = CarMapShadow(pc, normal, footprint_unit * tc, noise, covered);
     }
-    if ((flags & kCarMapViewFlag) != 0u) {
+    if (map_view) {
       // The debug view: the map's term alone.
       return float4(1.0f - car_shadow * smoothstep(kSunFacingLow, kSunFacingHigh, facing), 0.0f, 0.0f, 0.0f);
+    }
+    if (!map_owns && !vehicle && car_shadow > 0.0f) {
+      const uint mask = uint(g_push.light.w);
+      if (mask != 0u) {
+        // Refine the guest's penumbra where a mask exists. The collector stores half visibility.
+        const float visibility = g_textures[BindlessTexture2DIndex(mask - 1u)].SampleLevel(
+            g_samplers[kSamplerLinearClamp], (float2(pixel) + 0.5f) / size, 0.0f).x;
+        car_shadow = visibility < 0.5f - 1.0f / 255.0f ? car_shadow : 0.0f;
+      }
     }
     if (covered && AoIsVehicle(tc) && (flags & kCarMapKeepMarchFlag) == 0u) {
       steps = 0u;  // the map holds the car's own parts exactly: the short vehicle march has nothing to add on this pixel
     }
+  }
+  if (map_owns && g_push.light.w <= 0.0f) {
+    steps = 0u;
   }
 
   const float3 start = pc + normal * (kLiftFloor + kLiftPixels * footprint_unit * tc);
@@ -718,11 +734,15 @@ float4 main(float4 position : SV_Position) : SV_Target {
       break;
     }
   }
-  if (car_map) {
-    shadow = max(shadow, car_shadow);  // the darker of the march and the car's map
-  }
   if (traced) {
-    shadow = max(shadow, traced_shadow);  // ... and of the car's triangles
+    shadow = max(shadow, traced_shadow);
+  }
+  if (map_owns) {
+    // Encode both losses in the apply's range. Only the replacement caster is at full sun strength.
+    const float strength = g_push.light.w;
+    shadow = max(strength * shadow, (vehicle ? strength : 1.0f) * car_shadow) / max(1.0f, strength);
+  } else if (car_map) {
+    shadow = max(shadow, car_shadow);
   }
   shadow *= smoothstep(kSunFacingLow, kSunFacingHigh, facing);
   const float visibility = 1.0f - shadow;
