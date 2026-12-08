@@ -246,7 +246,7 @@ class FrameGeneration {
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
   bool StopPacer();
-  void RequestPacerStop();
+  void AbandonPacer();
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };
@@ -479,6 +479,7 @@ class FrameGeneration {
   bool idle_ = false;           // the pacer is parked for a pause
   bool busy_ = false;           // the pacer is processing an item
   bool running_ = false;        // the thread exists
+  std::atomic<bool> abandon_pacer_{false};  // terminal shutdown retains all pacer resources
   std::atomic<bool> pacer_timed_out_{false};
   ffx_fg::PacerRecovery recovery_;
   // The pacer's own state (its thread only).
