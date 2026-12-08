@@ -4662,7 +4662,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   // The march does not read the host sample. The denoise and history keep the original push.
   Push march_push = push;
   march_push.slots[1] = (push.slots[1] & 0xFFFF0000u) | cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode);
-  march_push.light[3] = c.march_strength;
+  march_push.light[3] = c.map_owns ? c.march_strength : (mask_slot == kNoSlot ? 0.0f : float(mask_slot + 1u));
   if (c.map_owns) {
     march_push.slots2[2] |= kContactCarMapWorld;
   }
