@@ -214,7 +214,6 @@ inline std::string AutoLabelFor(GpuClass c, Effect effect) {
 //     parked cars, so more than 1 adds little): the ceiling is 1.
 // These cells are estimates of draw and CPU cost at each graphics class.
 //
-//
 // The class is only known once Plume has opened the device (Initialize); with the Xenia renderer (debug only) it never is, and until it
 // is known `auto` is the Low cell (the weakest class's, as for every setting whose auto differs between classes).
 inline constexpr double kCityLodAutoGame = 1.0;

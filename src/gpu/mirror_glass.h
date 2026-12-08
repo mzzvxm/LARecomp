@@ -31,13 +31,6 @@
 //
 // The finder reads at most kReadsPerFrame meshes per frame and drops duplicate glass patches.
 //
-//
-//
-//
-//
-//
-//
-//
 // Threading: render thread only (the listener runs inside a draw's call on it); the published flag is one atomic the guest thread reads.
 // ===========================================================================
 

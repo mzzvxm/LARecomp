@@ -681,7 +681,6 @@ const HostImage* GBuffer::DrawCaptureReflectionFallback(plume::RenderCommandList
   const auto [width, height] = CaptureGrid(frame_, depth);
   if (!pipeline || !passes_->EnsureImage(image, width, height, format, "native reflection source IDs")) return nullptr;
   const uint32_t push[] = {frame_.slot[gbuffer::kPlaneMaterial], frame_.sample0, uint32_t(planar)};
-  //
   passes_->DrawInto(list, image, pipeline.get(), push, sizeof(push));
   return &image;
 }

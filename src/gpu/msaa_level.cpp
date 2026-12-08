@@ -42,33 +42,6 @@ void MsaaLevel::Initialize(EdramTargets& edram, Pipelines& pipelines) {
 
 // Changing MSAA can briefly keep old and new targets alive together while submitted frames complete.
 // An active temporal upscaler can select single-sample rendering while preserving the player's MSAA preference.
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 uint32_t MsaaLevel::Wanted(bool upscaling) {
   if (msaa_plan::UpscalerTakesLevel(upscaling, MsaaKeptUnderUpscaler())) {
     return 1;  // the upscaler smooths the picture; the setting is kept for when it stops

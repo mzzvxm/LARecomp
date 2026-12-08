@@ -423,8 +423,6 @@ float4 InjectVolume(uint3 id, uint4 grid, float4 depth, float4 jitter, float3 sl
 
 #ifdef VOL_FUSED
   float4 old;
-  //
-  //
   const bool history_ok = tile.w == 0u && (g_push.slots.z & 1u) != 0u &&
                           ReadVolHistory(pc, grid, depth.x, history.y, old);
   // Shadow visibility can change even when the shadowed light's geometry
