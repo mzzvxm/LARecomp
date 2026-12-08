@@ -39,7 +39,7 @@ struct CarChrCityRead
 CarChrCityRead CarChrCityLookup(Texture2D<float4> history, float2 size, float2 uv, float depth, float tolerance, uint slot)
 {
     CarChrCityRead r = (CarChrCityRead)0;
-    Texture2D<float4> image = g_Texture2DDescriptorHeap[TFETCH_INDEX(slot)];
+    Texture2D<float4> image = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slot))];
     const float2 f = uv * size - 0.5;
     const float2 nearest = floor(f + 0.5);
     const float2 d = f - nearest;
@@ -90,7 +90,7 @@ float3 CarChromeCityEnv(float3 env, CarChrState s)
     {
         return CarChromeEnv(env, s);
     }
-    Texture2D<float4> history = g_Texture2DDescriptorHeap[TFETCH_INDEX(g_CarReflC.x)];
+    Texture2D<float4> history = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(g_CarReflC.x))];
     const CarChrCityRead c = CarChrCityLookup(history, s.ray.size, s.ray.startUv, s.ray.depth, 2.0 * (0.004 + 0.0015 * s.ray.depth + s.ray.slack), g_CarReflC.z);
     if (c.use < 0.5 || c.other <= 0.0)
     {
@@ -127,7 +127,7 @@ VariantTransformResult TransformCarChromeCityHlsl(const VariantShader& shader, s
     result.error = std::string(shader.name) + ": " + error;
     return result;
   }
-  // 2. The helper before main (after the helpers the earlier stages put there).
+  // 2. The helper before main, after chrome's helpers and bindless index functions.
   static constexpr Piece kMain[] = {Lit("#ifndef __spirv__"), Ws(0), Lit("[shader(\"pixel\")]"), Ws(0), Lit("#endif"), Ws(0), Lit("void main(")};
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main", [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
     result.error = std::string(shader.name) + ": " + error;

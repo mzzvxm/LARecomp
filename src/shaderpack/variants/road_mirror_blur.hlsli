@@ -40,7 +40,7 @@ float4 RoadMirrorSample(uint image, uint samplerIndex, float2 uv, RoadMirrorFilt
     // so the same screen footprint applies at 256, 512 and 768. Clamp taps to texel centres
     // to avoid pulling in the opposite edge at the borders, regardless of sampler address mode.
     float2 radius = filter.radius * float2(0.625f, 1.0f);
-    float2 edge = 0.5f / max(float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[TFETCH_INDEX(image)])), 1.0f);
+    float2 edge = 0.5f / max(float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(image))])), 1.0f);
     float4 value = 0.0f;
     [unroll] for (int y = -1; y <= 1; ++y) {
         [unroll] for (int x = -1; x <= 1; ++x) {

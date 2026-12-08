@@ -70,7 +70,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line
 // variants_luminance_scale_version).
-inline constexpr uint32_t kLuminanceScaleVariantVersion = 1;
+inline constexpr uint32_t kLuminanceScaleVariantVersion = 2;
 
 // The shader's identity on the retail game (the runtime's own: FNV-1a 64 of the pixel shader's microcode; the
 // "hash" column of the shader report is another number, 533A9017221F8249).

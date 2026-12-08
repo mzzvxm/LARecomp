@@ -1,3 +1,5 @@
+#include "bindless_slots.hlsli"
+
 #include "car_rt_denoise_v2_guides.hlsli"
 #include "rt_denoise_v2_math.hlsli"
 
@@ -30,7 +32,7 @@ ConstantBuffer<CarDnPush> g_push : register(b0, space3);
 
 bool Glass() { return (g_push.config.z & 1u) != 0u; }
 bool Inside(int2 p, int4 rect) { return all(p >= rect.xy) && all(p < rect.zw); }
-float4 Read(uint slot, int2 p) { return g_textures[slot].Load(int3(p, 0)); }
+float4 Read(uint slot, int2 p) { return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)); }
 
 float3 Position(float2 p, float depth, float2 lens) {
     const float divisor = float(g_push.config.y);

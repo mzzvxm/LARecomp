@@ -44,8 +44,8 @@ RWTexture2D<float4> g_diffuse : register(u4, space5);
 void main(uint3 id : SV_DispatchThreadID) {
   if (any(id.xy >= g_push.planes_size.zw)) return;
   const int3 tap = int3(id.xy, 0);
-  const float t = g_textures[g_push.inputs.y].Load(tap).x;
-  const float2 hit = g_textures[g_push.inputs.z].Load(tap).xy;
+  const float t = g_textures[BindlessTexture2DIndex(g_push.inputs.y)].Load(tap).x;
+  const float2 hit = g_textures[BindlessTexture2DIndex(g_push.inputs.z)].Load(tap).xy;
   const bool traced = hit.y > 0.0f && t > 0.0f && t < kRgNoDepth;
   g_depth[id.xy] = RgDepthTexel(traced, t, g_push.depth_sign);
   if (!traced) {
@@ -61,18 +61,18 @@ void main(uint3 id : SV_DispatchThreadID) {
   const uint2 render = g_push.render_step.xy;
   const uint2 pixel = min(id.xy * g_push.render_step.z, render - 1u);
   const int3 gb = int3(pixel, 0);
-  const float2 normal = g_textures[g_push.inputs.w].Load(gb).xy;
-  const float3 material = g_textures[g_push.planes_size.y].Load(gb).xyz;
+  const float2 normal = g_textures[BindlessTexture2DIndex(g_push.inputs.w)].Load(gb).xy;
+  const float3 material = g_textures[BindlessTexture2DIndex(g_push.planes_size.y)].Load(gb).xyz;
   const uint cls = GbRt3Class(material.xy);
   const float smoothness = GbRt3Smoothness(material.xy);
   const bool pbr = g_push.pbr != 0u && cls != GB_CLASS_NONE;
   const float roughness = cls == GB_CLASS_NONE ? 1.0f : (pbr ? PbrRoughnessFromSmoothness(smoothness) : 1.0f - smoothness);
-  const float3 albedo = GbAlbedoDecode(g_textures[g_push.planes_size.x].Load(gb).xyz);
+  const float3 albedo = GbAlbedoDecode(g_textures[BindlessTexture2DIndex(g_push.planes_size.x)].Load(gb).xyz);
   g_normals[id.xy] = RgNormalsTexel(GbRt1Decode(normal), roughness, 0u);
   const float3 diffuse = pbr ? albedo * (1.0f - PbrMetalOfScreen(cls, GbRt3MetalFlag(material))) :
                               (cls == GB_CLASS_METAL ? float3(0.0f, 0.0f, 0.0f) : albedo);
   g_diffuse[id.xy] = float4(diffuse, 1.0f);
-  g_signal[id.xy] = RgSignalTexel(g_textures[g_push.inputs.x].Load(tap).xyz, hit.x, true);
+  g_signal[id.xy] = RgSignalTexel(g_textures[BindlessTexture2DIndex(g_push.inputs.x)].Load(tap).xyz, hit.x, true);
 
   float4 motion = 0.0f;
   if (g_push.have_motion != 0u) {

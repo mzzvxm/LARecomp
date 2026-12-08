@@ -2278,7 +2278,7 @@ void SourceChecks(const std::string& src) {
         "the shader includes the one lookup and defines its five seams");
   Check(Has(ps, "uint LslKernelWord() {\n  return LpKernelWord;\n}") && Has(ps, "LpKernelWord = g_lights.Load(LP_SHADOW_OFF_KERNEL);"),
         "the shader defines the kernel word's seam (HSQ-PCSS) and reads it from the table's header when it takes the table");
-  Check(Has(ps, "g_textures[slot].Load(int3(clamp(ix, 0, int(LpAtlasW) - 1), clamp(iy, 0, int(LpAtlasH) - 1), 0)).x") && Has(ps, "uint at = uint(LP_SHADOW_VIEWS_OFFSET) + entry * uint(LP_SHADOW_VIEW_BYTES);"),
+  Check(Has(ps, "g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(ix, 0, int(LpAtlasW) - 1), clamp(iy, 0, int(LpAtlasH) - 1), 0)).x") && Has(ps, "uint at = uint(LP_SHADOW_VIEWS_OFFSET) + entry * uint(LP_SHADOW_VIEW_BYTES);"),
         "the seams read the atlas through the plain bindless array (set 0) and the views at the table's offsets");
   Check(Has(ps, "(flags & uint(LP_FLAG_SHADOW)) != 0u && l.shadow_kind == uint(LL_SHADOW_ATLAS) && l.view_count != 0u") &&
             Has(ps, "LslLightLit(l.shadow_kind, l.first_view, l.view_count, l.shadow_weight, world.x, world.y, world.z, shadow_normal.x, shadow_normal.y, shadow_normal.z, atlas_slot, uint(LSL_MODE_SURFACE))"),
@@ -2288,8 +2288,8 @@ void SourceChecks(const std::string& src) {
   Check(Has(ps, "float3 LpShadowNormal(LpGlobals g, int2 p, float3 world, float3 fallback)") && Has(ps, "const int2 q = int2(p.x & ~1, p.y & ~1);") &&
             Has(ps, "float3 n = cross(w01 - w00, w10 - w00);") && Has(ps, "if (dot(n, g.position - world) < 0.0f)") && Has(ps, "const float3 shadow_normal = LpShadowNormal(g, p, world, normal);"),
         "the shadow normal is the depth plane's quad normal turned to the camera, the G-buffer's where the quad is not there");
-  Check(Has(ps, "bool LpWorldAt(LpGlobals g, int2 p, out float3 world)") && Has(ps, "const float stored = LpStoredDepth(p.x, p.y);") && Has(ps, "return g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r;") &&
-            Has(ps, "return g_textures[g_push.slots.x].Load(int3(px, py, 0)).r;"),
+  Check(Has(ps, "bool LpWorldAt(LpGlobals g, int2 p, out float3 world)") && Has(ps, "const float stored = LpStoredDepth(p.x, p.y);") && Has(ps, "return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(int2(px, py), g_push.info.z).r;") &&
+            Has(ps, "return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(px, py, 0)).r;"),
         "the quad's pixels are read at the guest's sample, as the pixel's own depth is (one reader: LpStoredDepth, which the contact term uses too)");
   const size_t one_light_at = At(ps, "float4 LpOneLight(");
   const size_t lit_at = At(ps, "float3 add = NgFinite3(LpLightAt(l, g, world, normal, albedo, lit, mat));");
@@ -2589,7 +2589,7 @@ void ContactChecks(const std::string& src) {
 
   // the shader's wiring
   const std::string ps = ReadFile(src + "/gpu/hlsl/local_light_ps.hlsl");
-  Check(Has(ps, "float LpStoredDepth(int px, int py)") && Has(ps, "g_textures[g_push.slots.x].Load(int3(px, py, 0)).r") && Has(ps, "g_textures_ms[g_push.slots.x].Load(int2(px, py), g_push.info.z).r"),
+  Check(Has(ps, "float LpStoredDepth(int px, int py)") && Has(ps, "g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(px, py, 0)).r") && Has(ps, "g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(int2(px, py), g_push.info.z).r"),
         "the shader defines the contact term's seam: the main depth plane at the guest's sample 0");
   Check(Has(ps, "vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;") && Has(ps, "bool vehicle = false;"), "the vehicle flag is RT3's, false where the frame has no RT3");
   // (the lights' sum is LpOneLight; the contact term is its own step of one light, so a pixel the reach test discarded, and a light that adds nothing, take no read)

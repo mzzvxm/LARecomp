@@ -729,7 +729,7 @@ void SourceChecks() {
   Check(Has(trace, "#include \"light_laws.hlsli\"") && Has(trace, "#include \"rt_emitters.hlsli\"") && Has(trace, "params.flags = params.flags | CITY_HIT_P_EMITTERS | CITY_HIT_P_EMITTER_SHADOW;") && !Has(trace, "GipLights(") &&
             !Has(trace, "GIP_ROW(3u + 4u * i)") && !Has(trace, "g_lightCount"),
         "SHADER: the cars' lamps are the world frame's emitters through the laws with one shadow ray (the pass's own headlight rows are gone)");
-  Check(Has(trace, "(asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x) & 1u) == 0u") && Has(trace, "GbRt1Valid(rt1)") && Has(trace, "rt2.w > 0.0f") && Has(trace, "GiaLinearDepth(stored, fr.lin)"),
+  Check(Has(trace, "(asuint(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(tex, 0)).x) & 1u) == 0u") && Has(trace, "GbRt1Valid(rt1)") && Has(trace, "rt2.w > 0.0f") && Has(trace, "GiaLinearDepth(stored, fr.lin)"),
         "SHADER: a pixel is signal where the apply would light it (a normal, an albedo, a lit weight, geometry) and is not a vehicle's");
   Check(Has(trace, "const GiSample s = GiLookup(pos, n);") && Has(trace, "GipMissRadiance(s.irradiance)") && Has(trace, "GipCarRadiance(") && Has(trace, "CarRtHitNormal("),
         "SHADER: a miss carries the field's irradiance, a car's hit a neutral diffuse");

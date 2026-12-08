@@ -24,8 +24,6 @@ constexpr const char* kPrefix = "[city tex]";
 namespace cp = larecomp::citypack;
 namespace ct = city_texture;
 
-// The rules header holds the numbers of the heap and the upload ring as constants of its own (it includes nothing of the renderer): they must be the renderer's.
-static_assert(ct::kSlotCapacity == kBindlessTextureCount - kFirstAllocatableTextureSlot, "the slot maths is the bindless heap's");
 static_assert(ct::kPitchAlignment == kTextureCopyPitchAlignment && ct::kOffsetAlignment == kTextureCopyOffsetAlignment, "the footprints follow the upload ring's placement rules");
 
 plume::RenderFormat HostFormat(cp::HitTextureFormat format) {

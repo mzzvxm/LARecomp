@@ -16,6 +16,8 @@
 // Shader Model 6.0. The layout is the denoise's (car_rt_refl.cpp): set 0 the bindless Texture2D<float4> set (space 0), set 1 the output (u0, space 1), the push block (b0, space 2), 64 bytes.
 // car_rt_refl_rules.h RawHitDistance is this arithmetic in C++ (the unit test checks that one): change one, change the other.
 
+#include "bindless_slots.hlsli"
+
 #include "car_rt_refl_common.hlsli"
 
 Texture2D<float4> g_textures[] : register(t0, space0);
@@ -54,7 +56,7 @@ void main(uint3 id : SV_DispatchThreadID)
     const int2 texels = int2(g_push.image.zw);
     const int divisor = int(max(g_push.lens.y, 1.0));
     const int2 texel = min(pixel / divisor, texels - 1);
-    const float4 aux = g_textures[g_push.slots.x].Load(int3(texel, 0));
+    const float4 aux = g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(texel, 0));
     float result = 0.0;
     if (aux.w > 0.5)
     {

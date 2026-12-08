@@ -79,6 +79,8 @@
 // the history), set 1 the outputs (u0 the image, u1 the aux, space 1), set 2 the car's acceleration structures (CAR_RT_SPACE 2), set 3 the city's
 // constants and counters (space 3), the push block (b0, space 4).
 
+#include "bindless_slots.hlsli"
+
 #define CAR_RT_SPACE 2
 #include "car_rt_common.hlsli"
 #include "car_rt_refl_common.hlsli"
@@ -1100,7 +1102,7 @@ float4 TraceTexel(Texture2D<float4> history, uint2 texel, float4 own, out float4
 bool StencilTileCovered(uint2 texel, uint slotPlusOne)
 {
     if (slotPlusOne == 0u) return true;
-    return g_textures[slotPlusOne - 1u].Load(int3(texel / 16u, 0)).r > 0.0;
+    return g_textures[BindlessTexture2DIndex(slotPlusOne - 1u)].Load(int3(texel / 16u, 0)).r > 0.0;
 }
 
 #ifdef CAR_RT_REFL_GLASS
@@ -1124,7 +1126,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (StencilTileCovered(id.xy, g_push.region.z))
 #endif
     {
-        Texture2D<float4> history = g_textures[g_push.slots.x];
+        Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
         const float4 own = history.Load(int3(id.xy, 0));
         if (own.a > 0.0 && own.a < 60000.0)
         {

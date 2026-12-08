@@ -75,9 +75,9 @@ static const uint kNone = 0xFFFFFFFFu;
 float4 LoadPlane(uint slot, int2 p)
 {
 #if RR_MS
-    return g_textures_ms[slot].Load(p, g_push.info.z);
+    return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z);
 #else
-    return g_textures[slot].Load(int3(p, 0));
+    return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
@@ -88,7 +88,7 @@ float LinearAt(int2 p, int2 size)
     {
         return kRrSky;
     }
-    const float stored = g_textures[g_push.slots.w].Load(int3(p, 0)).x;
+    const float stored = g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(p, 0)).x;
     return RrLinearDepth(stored, g_push.lin.x, g_push.lin.y, g_push.lin.z, g_push.lin.w);
 }
 
@@ -107,36 +107,36 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    const float stored = g_textures[g_push.slots.w].Load(int3(p, 0)).x;
+    const float stored = g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(p, 0)).x;
     float4 reactive = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float4 transparency = float4(0.0f, 0.0f, 0.0f, 0.0f);
     if (g_push.slots2.x != kNone)
     {
-        reactive = g_textures[g_push.slots2.x].Load(int3(p, 0));
+        reactive = g_textures[BindlessTexture2DIndex(g_push.slots2.x)].Load(int3(p, 0));
     }
     if (g_push.slots2.y != kNone)
     {
-        transparency = g_textures[g_push.slots2.y].Load(int3(p, 0));
+        transparency = g_textures[BindlessTexture2DIndex(g_push.slots2.y)].Load(int3(p, 0));
     }
     float source = 0.0f;
     if (g_push.slots2.z != kNone)
     {
-        source = g_textures[g_push.slots2.z].Load(int3(p, 0)).x;
+        source = g_textures[BindlessTexture2DIndex(g_push.slots2.z)].Load(int3(p, 0)).x;
     }
     if (g_push.slots2.w != kNone)
     {
         // A second writer (the cars' ray traced reflections beside the screen-space ones): where both hold a distance the larger stays (the two never trace the same pixel: a vehicle's pixel takes
         // none of the screen-space effect). The max keeps the other one where a source is NaN (NgMax: decided by the bits, for Vulkan's FMax leaves which one open).
-        source = NgMax(source, g_textures[g_push.slots2.w].Load(int3(p, 0)).x);
+        source = NgMax(source, g_textures[BindlessTexture2DIndex(g_push.slots2.w)].Load(int3(p, 0)).x);
     }
     if (g_push.info.w != kNone && !(source > 0.0f))
     {
         // The last choice is the per-pixel bounce pass's ray length. Map the pixel into that image by the ratio of its size to the guide size.
         uint hitWidth;
         uint hitHeight;
-        g_textures[g_push.info.w].GetDimensions(hitWidth, hitHeight);
+        g_textures[BindlessTexture2DIndex(g_push.info.w)].GetDimensions(hitWidth, hitHeight);
         const int2 q = int2(int(RrBounceTexel(uint(p.x), uint(size.x), hitWidth)), int(RrBounceTexel(uint(p.y), uint(size.y), hitHeight)));
-        source = RrWithBounce(source, g_textures[g_push.info.w].Load(int3(q, 0)).x);
+        source = RrWithBounce(source, g_textures[BindlessTexture2DIndex(g_push.info.w)].Load(int3(q, 0)).x);
     }
     const bool sky = !(stored > 0.0f);
     RrPixel px = RrSkyPixel();

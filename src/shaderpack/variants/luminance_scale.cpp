@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "shaderpack/pack_format.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -41,7 +42,7 @@ constexpr std::string_view kHelper =
 // the colour as before (luminance, log, mean of nine). At scale 1 (within 1%, or below) it is the game's own call.
 float4 LuminanceTap(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    float2 size = float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[TFETCH_INDEX(resourceDescriptorIndex)]));
+    float2 size = float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(resourceDescriptorIndex))]));
     float2 scale = size * float2(1.0 / 320.0, 1.0 / 180.0);
     if (scale.x < 1.01 && scale.y < 1.01)
     {
@@ -132,7 +133,7 @@ VariantTransformResult TransformLuminanceScaleHlsl(const VariantShader& shader, 
   static constexpr Piece kMain[] = {Lit("#ifndef __spirv__"), Ws(0), Lit("[shader(\"pixel\")]"), Ws(0),
                                     Lit("#endif"),            Ws(0), Lit("void main(")};
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); },
+                   [](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(kHelper) + "\n" + std::string(group); },
                    &error)) {
     result.error = std::string(shader.name) + ": " + error;
     return result;

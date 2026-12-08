@@ -1,3 +1,5 @@
+#include "bindless_slots.hlsli"
+
 #include "rt_denoise_v2_motion.hlsli"
 
 uint Dn2W(uint i) { return RtDnW(i); }
@@ -26,10 +28,10 @@ Dn2Motion Dn2ReceiverMotion(uint surface) {
     const uint id = surface - 1u;
     const uint table = (RtDnW(23) & 255u) | (RtDnW(24) << 8u);
     if (id == 0u || id > 23u || ((RtDnW(23) >> 8u) & (1u << id)) == 0u ||
-        g_textures[table].Load(int3(3, id, 0)).x <= 0.5f) return (Dn2Motion)0;
-    m.x = g_textures[table].Load(int3(0, id, 0));
-    m.y = g_textures[table].Load(int3(1, id, 0));
-    m.z = g_textures[table].Load(int3(2, id, 0));
+        g_textures[BindlessTexture2DIndex(table)].Load(int3(3, id, 0)).x <= 0.5f) return (Dn2Motion)0;
+    m.x = g_textures[BindlessTexture2DIndex(table)].Load(int3(0, id, 0));
+    m.y = g_textures[BindlessTexture2DIndex(table)].Load(int3(1, id, 0));
+    m.z = g_textures[BindlessTexture2DIndex(table)].Load(int3(2, id, 0));
     return m;
   }
 #endif

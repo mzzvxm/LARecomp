@@ -1,3 +1,5 @@
+#include "bindless_slots.hlsli"
+
 #include "rt_denoise_v2_math.hlsli"
 
 // Words 30 and 31 are reserved in every V2 adapter. Float metadata uses
@@ -45,8 +47,8 @@ float4 Dn2Feature(RtDnPixel c, uint surface, float variance) {
   return float4(c.z, float(oct.x | (oct.y << 7u) | (surface << 14u)), float(h | (r << 12u) | (s << 18u)), variance);
 }
 
-float4 Dn2ReadFeature(int2 p) { return g_textures[Dn2W(kDn2Features)].Load(int3(p, 0)); }
-float4 Dn2ReadHistory(int2 p) { return g_textures[Dn2W(kDn2Control) & 65535u].Load(int3(p, 0)); }
+float4 Dn2ReadFeature(int2 p) { return g_textures[BindlessTexture2DIndex(Dn2W(kDn2Features))].Load(int3(p, 0)); }
+float4 Dn2ReadHistory(int2 p) { return g_textures[BindlessTexture2DIndex(Dn2W(kDn2Control) & 65535u)].Load(int3(p, 0)); }
 
 float Dn2Samples(float a) {
 #ifdef RT_DN_OUT_UNORM8

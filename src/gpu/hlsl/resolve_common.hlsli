@@ -22,6 +22,8 @@
 
 #ifndef MCLA_GPU_RESOLVE_COMMON_HLSLI
 #define MCLA_GPU_RESOLVE_COMMON_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #ifndef RESOLVE_DEPTH
 #define RESOLVE_DEPTH 0
@@ -60,11 +62,11 @@ uint HostSample(uint i) {
 // for kD24S8.
 uint ResolveDepth24(int2 source, out uint stencil) {
 #if RESOLVE_MSAA
-  const float depth = g_textures_ms[g_push.source].Load(source, HostSample(0u)).r;
-  stencil = StencilOf(g_utextures_ms[g_push.stencil].Load(source, HostSample(0u)));
+  const float depth = g_textures_ms[BindlessTextureMSIndex(g_push.source)].Load(source, HostSample(0u)).r;
+  stencil = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(g_push.stencil)].Load(source, HostSample(0u)));
 #else
-  const float depth = g_textures[g_push.source].Load(int3(source, 0)).r;
-  stencil = StencilOf(g_utextures[g_push.stencil].Load(int3(source, 0)));
+  const float depth = g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(source, 0)).r;
+  stencil = StencilOf(g_utextures[BindlessUintTexture2DIndex(g_push.stencil)].Load(int3(source, 0)));
 #endif
   return (g_push.mode & kFlagSourceFloat24) != 0u ? XeFloat32To20e4(asuint(depth), false)
                                                   : uint(round(saturate(depth) * 16777215.0f));
@@ -74,9 +76,9 @@ uint ResolveDepth24(int2 source, out uint stencil) {
 // (the host keeps those linear).
 float4 ResolveSample(int2 source, uint i) {
 #if RESOLVE_MSAA
-  float4 c = g_textures_ms[g_push.source].Load(source, HostSample(i));
+  float4 c = g_textures_ms[BindlessTextureMSIndex(g_push.source)].Load(source, HostSample(i));
 #else
-  float4 c = g_textures[g_push.source].Load(int3(source, 0));
+  float4 c = g_textures[BindlessTexture2DIndex(g_push.source)].Load(int3(source, 0));
 #endif
   // kFlagSourceNanToZero: a NaN component reads as 0. Per sample, before the samples are summed:
   // one NaN sample would otherwise make the whole pixel NaN and cost an edge its antialiasing.

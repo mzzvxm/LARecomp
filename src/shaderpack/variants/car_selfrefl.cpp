@@ -9,6 +9,7 @@
 
 #include "shaderpack/pack_format.h"
 #include "shaderpack/variants/stage_constants.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -302,7 +303,7 @@ CarReflRtRead CarReflRtLookup(Texture2D<float4> history, float2 size, float2 uv,
 {
     CarReflRtRead r = (CarReflRtRead)0;
     r.state = 1.0;
-    Texture2D<float4> image = g_Texture2DDescriptorHeap[TFETCH_INDEX(slot)];
+    Texture2D<float4> image = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slot))];
     const float2 f = uv * size - 0.5;
     const float2 nearest = floor(f + 0.5);
     const float2 d = f - nearest;
@@ -488,7 +489,7 @@ CarReflResult CarReflTrace(float3 world, float3 normal, float3 viewVector)
     ray.m3 = g_CarReflM3;
     ray.world = world;
     ray.direction = 2.0 * nv * n - v;  // the view ray reflected: where the reflection looks
-    Texture2D<float4> history = g_Texture2DDescriptorHeap[TFETCH_INDEX(slots.x)];
+    Texture2D<float4> history = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(slots.x))];
     ray.size = float2(getTexture2DDimensions(history));
     ray.thickness = settings.z;
     ray.reach = max(settings.y, 0.05);
@@ -743,7 +744,7 @@ bool AddLocalConstantsAndHelper(std::string& text, const VariantShader& shader, 
     return false;
   }
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [helper](std::string_view group) { return std::string(helper) + "\n" + std::string(group); }, &why)) {
+                   [helper](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(helper) + "\n" + std::string(group); }, &why)) {
     *error = std::string(shader.name) + ": " + why;
     return false;
   }
