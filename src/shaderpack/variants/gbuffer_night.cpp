@@ -585,7 +585,7 @@ VariantTransformResult TransformGBufferNightHlsl(const VariantShader& shader, st
       {"float2 GbOctEncode(float3 n)", 1},
       {"float3 GbAlbedoEncode(float3 albedo)", 1},
       {"float GbMaterialLit(uint word)", 1},
-      {"float4 GbMaterialRt3(uint word)", 1},
+      {"float4 GbMaterialRt3(uint word, uint mode)", 1},
       {"oC0 = applyBlendPremult(oC0);", 1},
       {"float3 gbNormal = ", found.capture_at == std::string::npos ? 0u : 1u},
       {"float3 gbAlbedo = ", found.albedo.found && found.albedo.captured ? 1u : 0u},
