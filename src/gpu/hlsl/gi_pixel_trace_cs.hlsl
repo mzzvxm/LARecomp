@@ -14,7 +14,8 @@
 // space normal facing the camera (roughness 1: diffuse), and the hit distance with the share 1.
 //
 // Layout (gi_pixel.cpp): set 0 (space0) the bindless Texture2D<float4>[], set 1 (space1) the same as Texture2DMS<float4>[] (GIP_MS 1: the planes at the host's MSAA level), set 2 (space2) the samplers
-// (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide, u4 the hit image, u5 the counters; set 4
+// (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide,
+// u4 the hit image, u5 the counters, u6 the sampled direction and source; set 4
 // (space4) the ray tracing set (the car scene's t0..t5, the hit data's t6..t9, the world frame's t10, t11: CAR_RT_SPACE 4); the push block at (b0, space5). Shader Model 6.5, SPIR-V 1.5 for Vulkan 1.2.
 
 #ifndef GIP_REFERENCE
