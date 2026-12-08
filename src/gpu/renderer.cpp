@@ -1836,18 +1836,16 @@ bool Renderer::RecoverSwapChain() {
   const auto now = std::chrono::steady_clock::now();
   if (now - swap_chain_retry_ < std::chrono::seconds(1)) return false;
   swap_chain_retry_ = now;
-  // On restore, frame generation can still be paused until a real frame is
-  // presented. The pacer must be parked, but recovery has to make that frame possible.
-  const FrameGeneration::PauseScope pause(fg_);
+  // The window pause clears when frame generation switches off. A lost chain
+  // defers that switch, so recover it after parking the pacer even if the pause is set.
+  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
   if (!pause) return false;
   frames_.WaitIdle();
   SwapChain::Recreated result;
   {
     latency::SwapChainChange latency_change;
     result = swap_chain_.Recreate(present_.hdr_output(), WantsSwapChainVsync());
-    if (result != SwapChain::Recreated::kLost) {
-      latency_change.Replaced(swap_chain_);
-    }
+    latency_change.Replaced(swap_chain_);
   }
   if (result == SwapChain::Recreated::kLost) {
     if (!swap_chain_lost_logged_) {
