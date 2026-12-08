@@ -57,7 +57,8 @@ def closure(idx, root):
 
 
 # ------------------------------------------------------------------------------------------------ statement rules
-V = r"(c\.v\d+)"
+V = r"((?:c\.)?v\d+)"
+F = r"((?:c\.)?f\d+\.f64)"
 SI = r"simde_mm_store_si128\(\(simde__m128i\*\)"
 LD = r"simde_mm_load_si128\(\(simde__m128i\*\)"
 LDPS = r"simde_mm_load_ps\("
@@ -94,7 +95,7 @@ VECTOR_RULES = [
     (STPS + V + r"\.f32, simde_mm_div_ps\(simde_mm_set1_ps\(1\), " + LDPS + V + r"\.f32\)\)\);", r"VREFP(\1, \2);"),
     (STPS + V + r"\.f32, rex::ppc::Vmsum3fp128\(" + LDPS + V + r"\.f32\), " + LDPS + V + r"\.f32\)\)\);", r"VMSUM3FP(\1, \2, \3);"),
     (STPS + V + r"\.f32, rex::ppc::Vmsum4fp128\(" + LDPS + V + r"\.f32\), " + LDPS + V + r"\.f32\)\)\);", r"VMSUM4FP(\1, \2, \3);"),
-    (r"c\.cr6\.SetFromMask\(" + LDPS + V + r"\.f32\), (\w+)\);", r"CR6_MASK(\1, \2);"),
+    (r"((?:c\.)?cr6)\.SetFromMask\(" + LDPS + V + r"\.f32\), (\w+)\);", r"CR6_MASK(\1, \2, \3);"),
 ]
 # the multi-line shift (vslw128): the lines of one instruction, joined with \n
 VSLW = re.compile(r"\{\nsimde__m128i a = simde_mm_load_si128\(\(simde__m128i\*\)" + V + r"\.u8\);\nsimde__m128i b = simde_mm_load_si128\(\(simde__m128i\*\)" + V + r"\.u8\);\n"
@@ -102,15 +103,13 @@ VSLW = re.compile(r"\{\nsimde__m128i a = simde_mm_load_si128\(\(simde__m128i\*\)
 
 # plain scalar / integer statements that are kept as they are (after the global renames): anything else is an error
 PLAIN = [re.compile(p) for p in (
-    r"^c\.[rf]\d+\.(?:u64|s64|u32|s32|f64) = [^;]*;$",
-    r"^c\.f\d+\.u64 = c\.f\d+\.u64 (?:\^|&) ~?0x[0-9A-Fa-f]+;$",
-    r"^c\.f\d+\.s64 = [^;]*;$",
-    r"^c\.xer\.ca = [^;]*;$",
+    r"^(?:c\.)?[rf]\d+\.(?:u64|s64|u32|s32|f64) = [^;]*;$",
+    r"^(?:c\.)?xer\.ca = [^;]*;$",
     r"^temp\.(?:u32|s64|f32) = [^;]*;$",
     r"^ea = [^;]*;$",
-    r"^c\.(?:cr0|cr6)\.Compare(?:<(?:i32|u32)>)?\([^;]*\);$",
+    r"^(?:c\.)?cr[06]\.Compare(?:<(?:i32|u32)>)?\([^;]*\);$",
     r"^c\.lr = [^;]*;$",
-    r"^if \(!?c\.cr[06]\.(?:lt|gt|eq)\) (?:goto loc_[0-9A-F]{8}|return);$",
+    r"^if \(!?(?:c\.)?cr[06]\.(?:lt|gt|eq)\) (?:goto loc_[0-9A-F]{8}|return);$",
     r"^goto loc_[0-9A-F]{8};$",
     r"^return;$",
     r"^c\.fpscr\.(?:SetFlushMode\(c\.vscr\.nj\)|DisableFlushMode\(\)|DisableFlushModeUnconditional\(\));$",
@@ -120,6 +119,12 @@ PLAIN = [re.compile(p) for p in (
     r"^return f_\w+\(c, base\);$",
     r"^f_\w+\(c, base\);$",
     r"^PPCRegister temp\{\};$",
+    r"^PPCCRRegister cr[06]\{\};$",
+    r"^PPCXERRegister xer\{\};$",
+    r"^PPCRegister [rf]\d+\{\};$",
+    r"^PPCVRegister v\d+\{\};$",
+    r"^c\.([rfv]\d+) = \1;$",
+    r"^([rfv]\d+) = c\.\1;$",
     r"^u32 ea\{\};$",
     r"^temp\.u32 = RLT_(?:LD|STACK_LD)\w*\(.*\);$",
 )]
@@ -138,7 +143,7 @@ def translate_statement(s: str):
     s = re.sub(r"\bREX_(?:STACK_)?LOAD_U(8|16|32|64)\(", lambda m: f"LD{m.group(1)}(", s)
     s = re.sub(r"\bREX_(?:STACK_)?STORE_U(8|16|32|64)\(", lambda m: f"ST{m.group(1)}(", s)
     # the double operation rounded to float once
-    m = re.fullmatch(r"(c\.f\d+\.f64) = f64\(f32\((.*)\)\);", s)
+    m = re.fullmatch(F + r" = f64\(f32\((.*)\)\);", s)
     if m:
         s = f"{m.group(1)} = S({m.group(2)});"
     s = s.replace("std::fma(", "Fma(").replace("std::sqrt(", "Sqrt(")
@@ -226,8 +231,8 @@ def convert_function(addr: str, text: str, used: set, cov: list):
         tr = [line for t in tr for line in t.split("\n")]
         if len(tr) == 2:  # lfs: a float widened to double; stfs: a double rounded to float (the scratch `temp` is dead after the instruction)
             m1 = re.fullmatch(r"temp\.u32 = LD32\((.*)\);", tr[0])
-            m2 = re.fullmatch(r"(c\.f\d+\.f64) = f64\(temp\.f32\);", tr[1])
-            m3 = re.fullmatch(r"temp\.f32 = f32\((c\.f\d+\.f64)\);", tr[0])
+            m2 = re.fullmatch(F + r" = f64\(temp\.f32\);", tr[1])
+            m3 = re.fullmatch(r"temp\.f32 = f32\(" + F + r"\);", tr[0])
             m4 = re.fullmatch(r"ST32\((.*), temp\.u32\);", tr[1])
             if m1 and m2:
                 tr = [f"{m2.group(1)} = LDS({m1.group(1)});"]
@@ -276,9 +281,9 @@ def emit(gen: Path) -> str:
         parts.append(f"// ---------------------------------------------------------------------------------------------- {tag}: {root.replace('sub_', '')} and its callees\n")
         parts.append(f"namespace {tag} {{\n")
         parts.append("struct Regs {\n")
-        parts.append("    PPCRegister " + ", ".join(gprs) + ";\n")
-        parts.append("    PPCRegister " + ", ".join(fprs) + ";\n")
-        parts.append("    PPCVRegister " + ", ".join(vrs) + ";\n")
+        for typ, regs in (("PPCRegister", gprs + fprs), ("PPCVRegister", vrs)):
+            if regs:
+                parts.append(f"    {typ} " + ", ".join(regs) + ";\n")
         parts.append("    PPCCRRegister cr0, cr6;\n    PPCXERRegister xer;\n    u64 lr;\n    PPCFPSCRRegister fpscr;\n    PPCVSCRRegister vscr;\n")
         regs_all = gprs + fprs + vrs + ["cr0", "cr6", "xer", "lr", "fpscr", "vscr"]
         parts.append("    RLT_FN void Load(const PPCContext& x) {\n" + "".join(f"        {r} = x.{r};\n" for r in regs_all) + "    }\n")
