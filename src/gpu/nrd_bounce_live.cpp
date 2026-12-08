@@ -34,9 +34,10 @@ struct Push {
   float hit[4], lin[4], right[4], up[4], forward[4];
 };
 static_assert(sizeof(Push) == 128);
+}  // namespace
 
 #ifdef LARECOMP_NRD_PLUME_ABI
-bool SupportsPackedGuide(plume::RenderDevice& device) {
+bool SupportsNrdPackedGuide(plume::RenderDevice& device) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == Backend::kD3D12) {
     auto* native = static_cast<plume::D3D12Device&>(device).d3d;
@@ -56,7 +57,6 @@ bool SupportsPackedGuide(plume::RenderDevice& device) {
 #endif
 }
 #endif
-}  // namespace
 
 struct BounceNrdPass::Api {
   NrdBounceDispatchApi dispatch;
@@ -64,7 +64,8 @@ struct BounceNrdPass::Api {
 };
 
 struct BounceNrdPass::State {
-  State(Device& device, std::shared_ptr<const Api> component) : guides(device, true), api(std::move(component)) {}
+  State(Device& device, std::shared_ptr<const Api> component)
+      : guides(device, denoiser_capture::BounceGuidePass::Mode::kBounce), api(std::move(component)) {}
   ~State() { if (dispatcher) api->dispatch.destroy(dispatcher); }
   denoiser_capture::BounceGuidePass guides;
   std::shared_ptr<const Api> api;
@@ -90,7 +91,7 @@ BounceNrdPass::BounceNrdPass(Device& device, FrameRing& frames, BindlessHeap& he
 #ifdef LARECOMP_NRD_PLUME_ABI
   const char* directory = std::getenv("LARECOMP_NRD_DIRECTORY");
   const char* key = std::getenv("LARECOMP_NRD_TOOLCHAIN_KEY");
-  if (!directory || !key || !SupportsPackedGuide(*device.device())) return;
+  if (!directory || !key || !SupportsNrdPackedGuide(*device.device())) return;
   std::string error;
   api_ = NrdModule::Open<Api>(directory, key, [](const NrdModule& module, Api& api, std::string& reason) {
     auto get = reinterpret_cast<NrdBounceDispatchExport>(module.Resolve("LarecompNrdBounceDispatchV1"));

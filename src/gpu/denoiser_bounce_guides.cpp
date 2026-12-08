@@ -9,10 +9,12 @@
 #if defined(LARECOMP_GPU_HAS_D3D12)
 #include "denoiser_bounce_guides_cs.hlsl.dxil.h"
 #include "denoiser_bounce_live_guides_cs.hlsl.dxil.h"
+#include "denoiser_city_sun_guides_cs.hlsl.dxil.h"
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include "denoiser_bounce_guides_cs.hlsl.spirv.h"
 #include "denoiser_bounce_live_guides_cs.hlsl.spirv.h"
+#include "denoiser_city_sun_guides_cs.hlsl.spirv.h"
 #endif
 
 namespace mcla::gpu::denoiser_capture {
@@ -129,7 +131,9 @@ bool BounceGuidePass::EnsurePipeline() {
 
 #if defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == Backend::kD3D12) {
-    const auto shader = live_ ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_dxil,
+    const auto shader = mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_dxil,
+        sizeof(g_denoiser_city_sun_guides_cs_dxil), "main", "city sun guides")
+        : mode_ == Mode::kBounce ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_dxil,
         sizeof(g_denoiser_bounce_live_guides_cs_dxil), "main", "live bounce guides")
         : device_.CreateShader(g_denoiser_bounce_guides_cs_dxil,
             sizeof(g_denoiser_bounce_guides_cs_dxil), "main", "bounce guides");
@@ -138,7 +142,9 @@ bool BounceGuidePass::EnsurePipeline() {
   }
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
-  const auto shader = live_ ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_spirv,
+  const auto shader = mode_ == Mode::kCitySun ? device_.CreateShader(g_denoiser_city_sun_guides_cs_spirv,
+      sizeof(g_denoiser_city_sun_guides_cs_spirv), "main", "city sun guides")
+      : mode_ == Mode::kBounce ? device_.CreateShader(g_denoiser_bounce_live_guides_cs_spirv,
       sizeof(g_denoiser_bounce_live_guides_cs_spirv), "main", "live bounce guides")
       : device_.CreateShader(g_denoiser_bounce_guides_cs_spirv,
           sizeof(g_denoiser_bounce_guides_cs_spirv), "main", "bounce guides");
@@ -155,7 +161,7 @@ bool BounceGuidePass::EnsureImages(FrameRing& frames, Rect grid) {
     auto& image = next[i];
     image.width = grid.width;
     image.height = grid.height;
-    image.format = live_ && i == 1 ? Format::R10G10B10A2_UNORM : kFormats[i];
+    image.format = mode_ != Mode::kCapture && i == 1 ? Format::R10G10B10A2_UNORM : kFormats[i];
     image.flags = flags;
     image.texture = device_.CreateTexture(plume::RenderTextureDesc::Texture2D(grid.width, grid.height, 1, image.format, flags), kNames[i]);
     if (!image.texture) return false;
