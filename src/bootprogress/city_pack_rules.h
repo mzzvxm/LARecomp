@@ -26,7 +26,7 @@
 // The exit code is 0 for ok / up to date / not needed, 1 otherwise. Ending the process is the cancel and is safe at any moment (the pack is written under a temporary name and
 // the stamp comes last).
 //
-// THE HIT DATA (CITY-HIT-ACTION, 2026-11-21): the two files beside the city pack that the effects reading the city's surfaces need, the hit file (mcla_city_hit.v1.pack) and the texture file
+// THE HIT DATA: the two files beside the city pack that the effects reading the city's surfaces need, the hit file (mcla_city_hit.v1.pack) and the texture file
 // (mcla_city_tex.v1.pack), built by the same library as citypack_tool's build-hit / check-hit / check-tex (src/citypack/hit_data.h): the release ships larecomp.exe, not the tool, so the
 // player's PC builds them with what ships. THREE ACTIONS (SDK actions like --build_city_pack; each takes the folder from the game's own settings, no argument):
 //
@@ -188,7 +188,7 @@ inline std::string LineLog(int level, const std::string& text) {  // level: 0 in
 inline std::string LineResult(Status status, const std::string& text) { return "@citypack|result|" + std::string(StatusName(status)) + "|" + Field(text); }
 
 // ---------------------------------------------------------------------------
-// the command line's actions and the order they run in (CITY-HIT-ACTION)
+// the command line's actions and the order they run in
 // ---------------------------------------------------------------------------
 
 // Which action options the command line has (main.cpp reads them from the arguments; the SDK keeps them as actions, settings/cli_rules.h).

@@ -110,7 +110,7 @@ void CheckSetting() {
         "the shape in use is the three level one: medium, high, ultra (owner, 2026-11-20)");
   Check(ls::MaxViews(ls::Level::kMedium, 0) == 2 && ls::MaxViews(ls::Level::kHigh, 0) == 3 && ls::MaxViews(ls::Level::kUltra, 0) == 6,
         "in use: medium 2 views (one for each car), high 3 (the player's lamps and the nearest car), ultra 6 (every car's lamps)");
-  Check(ls::TileSize(ls::Level::kMedium) == 768 && ls::TileSize(ls::Level::kHigh) == 1024 && ls::TileSize(ls::Level::kUltra) == 1280, "in use: 768 on medium, 1024 on high, 1280 on ultra (HL-SHADOW-QUALITY)");
+  Check(ls::TileSize(ls::Level::kMedium) == 768 && ls::TileSize(ls::Level::kHigh) == 1024 && ls::TileSize(ls::Level::kUltra) == 1280, "in use: 768 on medium, 1024 on high, 1280 on ultra");
   Check(ls::LampCars(ls::Level::kMedium, 0) == 0 && ls::LampCars(ls::Level::kHigh, 0) == 1 && ls::LampCars(ls::Level::kUltra, 0) == 3, "in use: lamp views for no car on medium, the player's on high, all three on ultra");
   const ls::Choice mid = ls::Resolve(gc::GpuClass::kMid, "auto");
   const std::string text = ls::Describe(mid, gc::GpuClass::kMid);

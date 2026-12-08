@@ -168,7 +168,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 p = SourcePixel(position.xy);
   const uint id = VehicleId(p);
   if (g_push.slots2.y == 1u) {
-    // The mark draw finds texels in the parked car's rectangle at its distance. Without a stencil plane there is no mark. The depth is read first and the colour only for a texel that is marked
+    // The mark draw selects non-vehicle texels in the parked car's rectangle at its distance. Without a stencil plane there is no mark. The depth is read first and the colour only for a texel that is marked
     // (the multisampled colour is a loop over the samples).
     if (id != 0u || g_push.slots.z == kNoSlot) {
       discard;

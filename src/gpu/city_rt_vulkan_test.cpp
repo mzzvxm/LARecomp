@@ -1,4 +1,4 @@
-// What the city's ray tracing needs to be right on Vulkan, as checks of the sources (CITY-VK, 2026-11-22). Direct3D 12 forgives what Vulkan does not; none of these
+// What the city's ray tracing needs to be right on Vulkan, as checks of the sources. Direct3D 12 forgives what Vulkan does not; none of these
 // can be seen without a Vulkan device and its validation layer, and all of them can be read in the text:
 //
 //   1. every shader that traces rays (RayQuery or RaytracingAccelerationStructure in the shader or in anything it includes, however deep) is built through
