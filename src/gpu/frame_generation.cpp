@@ -19,6 +19,7 @@
 #include <format>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
@@ -1084,7 +1085,7 @@ std::string FrameGeneration::TakeSummary() {
 // the pacer
 // ---------------------------------------------------------------------------
 
-bool FrameGeneration::PausePacer() {
+bool FrameGeneration::PausePacer([[maybe_unused]] bool require_parked) {
   {
     std::unique_lock lock(mu_);
     if (!running_) {
@@ -1096,6 +1097,11 @@ bool FrameGeneration::PausePacer() {
     const bool parked =
         cv_.wait_for(lock, std::chrono::seconds(5), [this] { return !running_ || (idle_ && queue_.empty()); });
     if (!parked) {
+      if (require_parked) {
+        pause_ = false;
+        cv_.notify_all();
+        return false;
+      }
       REXLOG_WARN("[gpu] frame generation: the pacer did not stop presenting in 5 s; the swap chain "
                   "is changed under it");
     }
@@ -1108,7 +1114,10 @@ bool FrameGeneration::PausePacer() {
 #endif
   }
 #ifdef _WIN32
-  DrainPresentQueue();
+  if (!DrainPresentQueue() && require_parked) {
+    ResumePacer();
+    return false;
+  }
 #endif
   return true;
 }
@@ -1119,19 +1128,24 @@ void FrameGeneration::ResumePacer() {
   cv_.notify_all();
 }
 
-void FrameGeneration::DrainPresentQueue() {
+bool FrameGeneration::DrainPresentQueue() {
   // An empty list and a fence of their own behind everything the present queue was given, presents
   // included (as FrameRing::WaitIdle does for the render queue).
   if (abandon_pacer_.load() || !device_ || !present_queue_ || !idle_list_ || !idle_fence_ ||
       device_->CheckLost("frame generation present queue drain")) {
-    return;
+    return false;
   }
   idle_list_->begin();
   idle_list_->end();
   const plume::RenderCommandList* lists[] = {idle_list_.get()};
   present_queue_->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, idle_fence_.get());
-  WaitFence(idle_fence_.get(), ffx_fg::PacerWait::kDrainFence,
-            "frame generation present queue drain submit", "after frame generation drain wait");
+  return WaitFence(idle_fence_.get(), ffx_fg::PacerWait::kDrainFence,
+                   "frame generation present queue drain submit", "after frame generation drain wait");
+}
+
+void FrameGeneration::ReportNextGeneratedPresent() {
+  std::lock_guard lock(mu_);
+  report_next_generated_present_ = true;
 }
 
 void FrameGeneration::PacerTimedOut(const char* wait) {
@@ -1391,6 +1405,9 @@ void FrameGeneration::Process(const Item& item) {
   {
     std::lock_guard lock(mu_);
     pacer_stats_.generated_presents += timing.count_generated;
+    if (timing.count_generated && std::exchange(report_next_generated_present_, false)) {
+      REXLOG_INFO("[gpu] frame generation: presented a generated frame after swap chain loss");
+    }
   }
   if (device_->IsLost()) return;
   bool real_presented;
