@@ -237,14 +237,12 @@ bool FrameGeneration::StopPacer() {
     stop_ = true;
     cv_.notify_all();
 #ifdef _WIN32
-    // The thread drains what it was handed, then ends. A present blocked in the driver is the one
-    // thing that could keep it: given a few seconds, then left behind (the renderer is never deleted).
+    // An in-flight driver call can outlive this wait. Keep its resources with the pacer.
     cv_.wait_for(lock, std::chrono::seconds(3), [this] { return !running_; });
     if (running_) {
       REXLOG_ERROR("[gpu] frame generation: the pacer thread did not stop in 3 s (a present or an "
-                   "acquire is stuck in the driver); it is left running");
-      thread_.detach();
-      return true;
+                   "acquire is stuck in the driver); keeping its resources alive");
+      return false;
     }
 #else
     if (!ffx_fg::WaitOrFallBack(ffx_fg::PacerWait::kStop,
@@ -259,6 +257,12 @@ bool FrameGeneration::StopPacer() {
   DrainPresentQueue();
 #endif
   return true;
+}
+
+void FrameGeneration::RequestPacerStop() {
+  std::lock_guard lock(mu_);
+  stop_ = true;
+  cv_.notify_all();
 }
 
 void FrameGeneration::Shutdown() {
