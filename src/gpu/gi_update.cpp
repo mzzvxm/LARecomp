@@ -497,8 +497,6 @@ void GiUpdate::Record(plume::RenderCommandList* list, uint32_t frame_slot, const
   }
   in.safe_range_m = uf.safe_range_m;
   in.warmup_scale = field_->budget_scale();
-  //
-  //
   in.reuse_coarse = larecomp::settings::mcla_gpu_rt_gi_reuse_coarse_probes.Get();
   in.phased = scheduled;
   in.camera_moving = camera_moving;
@@ -507,8 +505,6 @@ void GiUpdate::Record(plume::RenderCommandList* list, uint32_t frame_slot, const
     slot.list->unmap();
     return;
   }
-  //
-  //
   uint32_t full_count = plan.Total();
   if (larecomp::settings::mcla_gpu_rt_gi_short_refresh_rays.Get() && budget.rays_per_probe == 64u && in.warmup_scale == 1.0f) {
     const auto split = std::stable_partition(plan.words.begin(), plan.words.end(), [&](uint32_t word) {

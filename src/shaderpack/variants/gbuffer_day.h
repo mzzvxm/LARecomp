@@ -38,7 +38,6 @@
 // also leave the game's own instructions in the order the compiler gave them: the compiled-code identity check keeps its in-order match.) They depend on the host filling
 // GBufferConstants::view_ray and camera_to_world. With zero inputs, GbRt1Encode writes "no data".
 //
-//
 // WHAT IS LEFT OUT (kGBufferDayLeftOut, 27 shaders; the reasons are in the table): the nine `...Env` shaders (they draw the environment map's views, never the main view's colour),
 // water (4: blended, and no vertex normal), windows, glass and decals (13: blended draws are masked by the host, Why::kMaskedBlended, so a variant would never draw), and a test shader.
 // Move a blended family from the exclusion list to the table if it draws opaque in a supported pass.

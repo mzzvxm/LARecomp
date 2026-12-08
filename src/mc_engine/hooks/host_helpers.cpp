@@ -5,7 +5,6 @@
 // runs the recompiled function (__imp__<name>) when the native one declines or the helper is switched
 // off.
 //
-//
 // What the overrides leave in the registers: r3 and every non-volatile register as the recompiled
 // function leaves them (r3 is the destination for memcpy, the device for the others; none of the
 // natives touches a register of the context). The volatile registers r4..r12, ctr, cr0, cr6, xer.ca,

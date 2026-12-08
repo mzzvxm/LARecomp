@@ -27,7 +27,6 @@
 // The numbers of the classes, the flags and the rows are car_rt_material_rules.h's (car_rt_material_rules_test.cpp checks that this file holds them).
 //
 // The environment map is sampled without scaling. The shaded result is converted with exp2(exp_bias).
-//
 
 #ifndef CAR_RT_HIT_SHADE_HLSLI
 #define CAR_RT_HIT_SHADE_HLSLI
@@ -214,7 +213,6 @@ bool CarHitShade(uint instance, uint primitive, float2 barycentrics, float3 norm
     [branch]
     if ((f.flags & RT_HIT_FRAME_PBR) != 0u)
     {
-        //
         // PBR 1B: the hit through the shared model. The surface: the albedo by the body's share, the class's roughness, chrome a metal, the draw's fresnel minimum as the dielectric F0.
         const PbrSurface surface = PbrMakeSurface(normal, albedo * kClassBody[m.cls], kClassRoughness[m.cls], m.cls == CAR_MAT_CLASS_CHROME ? 1.0 : 0.0, clamp(m.fresnelMin, kF0Min, kF0Max));
         const float3 toViewer = -direction;

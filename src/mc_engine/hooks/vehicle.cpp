@@ -146,7 +146,6 @@ bool MCLA_CarShaderBindDone_823794C8(PPCRegister& r31) {
 // null pointer would otherwise cause a fault during a race load.
 // The guard treats such a node as empty and returns false
 // (r3 = 0, then a `blr`) and the callers take the next node. It fires only where the title would have died. See hooks/bound_node_guard.h.
-//
 static std::atomic<uint32_t> g_bound_node_races{0};
 
 bool MCLA_BoundNodeTest_82574FF8(PPCRegister& r3, PPCRegister& r4) {

@@ -302,7 +302,6 @@ static void EnforceFrameLimit() {
 #else
             // nanosleep wakes within about 0.1 ms of its time, so the sleep goes to 0.3 ms before
             // the deadline (0.6 without the spin) and the core is only burned for the last stretch.
-            //
             const uint64_t slack_us = larecomp::settings::frame_limit_spin.Get() ? 300 : 600;
 #endif
             if (remaining > slack_us + 500) {

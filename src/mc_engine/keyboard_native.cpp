@@ -1092,7 +1092,6 @@ bool ReadCapBytes(const std::string& key, uint32_t width, uint32_t height,
     return true;
 #else
     // No resources in a Linux executable: CMake copies src/keycaps next to it as keycaps/.
-    //
     const std::filesystem::path path =
         rex::platform::GetExecutableFolder() / "keycaps" / (stem + ".png");
     if (!bytes) return std::filesystem::exists(path);
@@ -1639,7 +1638,6 @@ void PollPrompts(uint8_t* b) {
     // (MenuScreenUp / PhoneScreenUp) and must not depend on the glyph art being found.
     const larecomp::prompts::UiSignals ui = UiSignalsOf(b);
     const GuestMenuView menu = ReadGuestMenuView(b);
-    //
     g_menu_state.store(mcla::gpu::gbuffer::MenuStateOf(g_ui_movie_name, menu.paused, menu.photo), std::memory_order_relaxed);
     g_screen_menu.store(larecomp::prompts::ContextFor(g_game_entered, ui) == larecomp::prompts::Context::Menu, std::memory_order_relaxed);
     g_screen_phone.store(g_ui_movie_name.compare(0, 8, "SIDEKICK") == 0, std::memory_order_relaxed);

@@ -30,10 +30,6 @@
 // both pulses one value from 0 to 1 at every update, so that two runs of a test scene show the same underglow.
 //
 // The hook calls the guest's sine function.
-//
-//
-//
-//
 
 #ifndef REXGLUE_HAS_XEO3_TARGET
 #include "settings/larecomp_settings.h"

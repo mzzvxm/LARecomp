@@ -99,7 +99,6 @@ cp::HitDataRequest MakeHitRequest(const cp::BuildRequest& base) {
   const auto environment = larecomp::os::ReadEnvironment(gb::kTextureTableEnvironment);
   const auto mods_folder = mc::modloader::ModRootDir(rex::platform::GetExecutableFolder());
   request.texture_rows = gb::TextureTableSources(base.out_dir.parent_path(), mods_folder, environment.value_or(""));
-  //
   return request;
 }
 
@@ -422,8 +421,6 @@ int FinishCommand(FileLog& file, const char* tag, Status status, const std::stri
 #endif
 
 // Use larecomp.exe --build_city_pack to build the city pack from the local game installation.
-//
-//
 int RunCommandLine(const std::filesystem::path& game_root) {
 #if defined(LARECOMP_HAS_GPU)
   const std::filesystem::path folder = mcla::gpu::CityPackFolder();

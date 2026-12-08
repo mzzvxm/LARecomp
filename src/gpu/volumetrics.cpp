@@ -1145,7 +1145,6 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   outcome_ = Outcome::kNoLight;
   Light light;
   if (garage) {
-    //
     // The indoor medium is lit by the garage's local lights. The TOD key
     // light is for shading surfaces and must not scatter as an outdoor sun.
     light.to_sun[1] = 1.0f;
@@ -1410,8 +1409,6 @@ bool Volumetrics::RecordVolume(plume::RenderCommandList* list, uint32_t frame_sl
   list->setComputeDescriptorSet(heap_->sampler_set(), 1);
   list->setComputeDescriptorSet(cb_set_[frame_slot].get(), 2);
   if (amortize_) {
-    //
-    //
     pass_timing_->Mark(list, "vol cull");
     list->barriers(Stage::COMPUTE, plume::RenderBufferBarrier(lamp_tiles_.get(), plume::RenderBufferAccess::WRITE));
     transition(Stage::COMPUTE, {{&write, Layout::GENERAL}, {&accum_, Layout::GENERAL}});
@@ -1571,7 +1568,6 @@ bool Volumetrics::RecordComposite(plume::RenderCommandList* list, const Pending&
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after vol apply");
   if (capture_wanted_) {
-    //
     const unsigned ms = depth->host_samples > 1;
     auto& capture_pipeline = capture_pipelines_[ms];
     if (!capture_pipeline && apply_shaders_[ms]) {

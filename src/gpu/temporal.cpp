@@ -693,16 +693,6 @@ Scale TemporalSystem::UpscalerOutputScale(Scale fallback) const {
       .scale;
 }
 
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 void TemporalSystem::ReadRenderScale() {
   // The cvars and the window as they are now. The window's size is the swap chain's last one: while
   // none has been published (or a minimised window left none) there is nothing to measure the screen's
@@ -1753,7 +1743,6 @@ void TemporalSystem::UpdateDenoiserPlan() {
   in.room_ok = true;
   in.guides_ready = true;
   const bool candidate = rr::SelectDenoiser(in).use_rr;
-  //
   const bool default_on = in.uses_default && in.debug == rr::DebugSwitch::kRow && candidate;
   if (candidate) {
     WarnOnRrMemoryPressure();

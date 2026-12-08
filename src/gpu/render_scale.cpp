@@ -144,11 +144,6 @@ RenderScaleStatus GetRenderScaleStatus() {
   return out;
 }
 
-//
-//
-//
-//
-//
 RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_height) {
   const double asked = larecomp::settings::mcla_gpu_resolution_scale.Get();
   const bool fsr = larecomp::settings::mcla_gpu_fsr.Get();

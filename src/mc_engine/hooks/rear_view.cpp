@@ -70,8 +70,6 @@
 //                                      (Patch_RearViewDiag at its begin sets it, Patch_RearViewPhaseEnd
 //                                      clears it), the hook reduces the cull radius.
 //
-//
-//
 //   rearview_cars_max, rearview_cars_lod  Patch_RearViewCarPhase, below.
 //   rearview_every                     Patch_RearViewCadence, at the phase loop's start (0x822E6634, after
 //                                      `and r21,r17,r11`): on a held frame the mirror's bit leaves r17,
@@ -708,7 +706,6 @@ void Patch_RearViewCarPhase(PPCRegister& r3, PPCRegister& r4) {
         auto* rt = REX_RUNTIME();
         if (rt) SelectMirrorCars(base, rt->FindFunction(kCarVisibilityPrep).value_or(nullptr), SharedViewOn());
     }
-    //
     if (g_mirror_car_lookup.Contains(g_mirror_cars, g_mirror_car_count, item)) {
         r4.u64 = 0x10000;
         ++g_stats.cars_drawn;
@@ -817,9 +814,6 @@ void Patch_RearViewCamera(PPCRegister& f1, PPCRegister& f2, PPCRegister& f4) {
     }
 }
 
-//
-//
-//
 void Patch_RearViewCabinEye(PPCRegister& r4) {
     vlink::g_phase_cabin_offset = 0;
     const uint32_t tag = SharedViewOn() ? CabinEyeRequest() : 0;
@@ -956,13 +950,11 @@ void Patch_RearViewCadence(PPCRegister& r17, PPCRegister& r21, PPCRegister& r27)
     SendMirrorMarker(g_markers.OnFrameStart());
     ApplyEnvViewHold(r21, r27);
     RearViewCadenceStep(r17, r21, r27);
-    //
     mc::guest_timing::BeginPhases(r21.u32);
 }
 
 // Hooked at 0x822E6908, before the phase increment. The mirror end callback (sub_82306758 -> sub_823082B0) draws its sky via sub_82494258 while the rear viewport
 // is still current, then restores the main camera. Keep the host redirect and the held frame's mask in force through the callback.
-//
 void Patch_RearViewPhaseEnd(PPCRegister& r30) {
     mc::guest_timing::EndPhase(r30.u32);
     FinishEnvViewPhase(r30);
@@ -1007,10 +999,6 @@ void Patch_RearViewPhaseEnd(PPCRegister& r30) {
 // tick and this update, which is how an off mirror used to get through. The first site counts
 // how often the bit is found set while off and says so in the log (at 1, 2, 4, 8, ... times),
 // which is the proof in a test drive.
-//
-//
-//
-//
 //
 void Patch_RearViewUpdateVisible(PPCRegister& r3) {
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);

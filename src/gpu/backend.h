@@ -415,8 +415,6 @@ void InvalidateAfterExternalWork(plume::RenderCommandList* list);
 // (the Vulkan layout diagnostic is VUID-vkCmdDraw-None-09600). Only
 // for a frame that draws the whole image (the present pass clears and covers all of it). Nothing on
 // D3D12, whose back buffers Streamline gives back in the present state.
-//
-//
 void ForgetImageContents(plume::RenderTexture* texture);
 
 // Whether this device can run a compute temporal upscaler (FidelityFX), checked without loading it.

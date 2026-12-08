@@ -5,7 +5,6 @@
 // Besides the picture itself the game draws three small views every frame, each into a target of
 // its own size and each read back, through a resolve, by the lit shaders of the picture
 //
-//
 //   - the sun's shadow cascades: four 640x640 depth views with 4 samples, resolved with one sample
 //     each into the quadrants of a 1280x1280 atlas that the shadow collector looks up;
 //   - the environment map: a 512x256 dual paraboloid view, with its mip levels made by three small

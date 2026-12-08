@@ -56,9 +56,6 @@ const char* StatsStatusText(StatsStatus status) {
 // Every count in the resource is the title's own data, but a damaged install could make one huge: the entry scan stops at
 // kMaxXdbfEntries, and every read after the XVC2 entry is held inside that entry's own [start, start + length) (one place, `rd`),
 // so no loop can walk on past the section. Anything the section does not hold is kUnreadable, as a cut memory is.
-//
-//
-//
 StatsStatus ReadStatsSchema(const GuestReader& mem, uint32_t xdbf, StatsSchema* out) {
   if (out) *out = {};
   uint8_t head[0x18];

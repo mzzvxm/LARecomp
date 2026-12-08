@@ -43,7 +43,6 @@ struct MirrorOverlayDraw {
 
 #ifndef __cplusplus
 // One declaration keeps DXIL registers and SPIR-V locations in the same order.
-//
 struct MirrorOverlayVaryings {
   float4 position : SV_Position;
   float3 view_pos : TEXCOORD0;

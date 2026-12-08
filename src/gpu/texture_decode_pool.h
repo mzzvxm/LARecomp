@@ -23,13 +23,6 @@
 // before the fence is published.
 //
 //
-//
-//
-//
-//
-//
-//
-//
 // Threading: Start, Stop, Submit, Finish and Quiesce from the render thread only; Run on workers.
 // ===========================================================================
 

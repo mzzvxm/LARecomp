@@ -33,13 +33,7 @@
 //
 // The detail pass reads geometry and material inputs before the colour capture.
 //
-//
-//
 // The pass runs before scene colour is captured, so it omits ResolveHit's screen term.
-//
-//
-//
-//
 //
 // ===========================================================================
 

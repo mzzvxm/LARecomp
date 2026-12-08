@@ -96,7 +96,6 @@ class VulkanInterfaceWithPipelineDebug final : public plume::VulkanInterface {
  public:
   explicit VulkanInterfaceWithPipelineDebug(const plume::VulkanInterfaceHooks& hooks)
       : VulkanInterface(hooks) {
-    //
     if (instance && debugUtils && vkCreateDebugUtilsMessengerEXT && vkDestroyDebugUtilsMessengerEXT) {
       VkDebugUtilsMessengerCreateInfoEXT info{};
       info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT;
@@ -323,7 +322,6 @@ WaveOps QueryWaveOps(plume::RenderDevice* device) {
     return out;
   }
   // The core 1.1 structure (the instance asks for 1.2): what the physical device supports in each stage, which the device creation does not change.
-  //
   VkPhysicalDeviceSubgroupProperties subgroup = {};
   subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
   VkPhysicalDeviceProperties2 properties = {};
@@ -836,7 +834,6 @@ AcquireResult TryAcquireImage(plume::RenderSwapChain* swap_chain,
   }
   static_assert(VK_SUCCESS == 0 && VK_NOT_READY == kVkNotReady && VK_TIMEOUT == kVkTimeout &&
                 VK_SUBOPTIMAL_KHR == kVkSuboptimal);
-  //
   // The normal Plume present still consumes the per-image semaphore and supplies Reflex present IDs.
   return ClassifyVulkanAcquire(vkAcquireNextImageKHR(
       chain->commandQueue->device->vk, chain->vk, 0, semaphore->vk, VK_NULL_HANDLE, image));
@@ -1081,7 +1078,6 @@ int DeviceIndexFor(const std::string& name) {
   // Plume is not started on this path (the SDK's emulated GPU runs), so this makes the loader and a
   // throwaway instance of its own, through volk like Plume, and keeps none of it: the instance goes
   // again, and every function is taken from it by name instead of through volk's global table.
-  //
   if (volkInitialize() != VK_SUCCESS || !vkGetInstanceProcAddr) {
     return -1;
   }
