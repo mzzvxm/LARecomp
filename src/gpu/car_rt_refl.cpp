@@ -398,7 +398,7 @@ void CarRtRefl::BeginFrame(bool reflection_on, bool garage) {
   if (!garage) city_.BeginFrame(true, one_ray_);  // the city in the reflections (the setting's cell; the scene service's wants)
 }
 
-// RT-PARKED-PAINT: see car_rt_refl.h. The view is the one OnHistory will trace against (the scene built it before the trigger).
+// see car_rt_refl.h. The view is the one OnHistory will trace against (the scene built it before the trigger).
 std::vector<car_rt_parked_paint::Mark> CarRtRefl::ParkedMarks(const HistoryInfo& info) {
   if (!active_ || !ready_ || !scene_ || !info.image || !info.image->texture || info.image->slot == kNoSlot) {
     return {};

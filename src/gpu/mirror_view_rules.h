@@ -474,7 +474,7 @@ inline Plan PlanForRect(Class c, double rect_w, double rect_h) {
   return p;
 }
 
-// The size of the view for the phase that begins now, by the field its OWN camera was built with (MV-J2, the begin marker's tag: mirror_view_link.h PhaseField): the requested field where the guest applied
+// The size of the view for the phase that begins now, by the field its OWN camera was built with (the begin marker's tag: mirror_view_link.h PhaseField): the requested field where the guest applied
 // it (the side mirrors' wider view), else the rectangle's aspect at the game's own field (the HUD mirror as it always was). The tag is what the guest's camera of THIS phase used, so the plan and the
 // phase's draws always agree on the aspect: the old rule compared the host's request with the guest's LATEST camera build and fell back to the rectangle's plan when the two disagreed, which a guest
 // can stretch the picture briefly when the field changes.

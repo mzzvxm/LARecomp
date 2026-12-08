@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// MCLA GPU renderer -- the traffic's and the parked cars' own model data: the walk of an ambient car's render item down to its geometries, and its bones (RT-MODEL-PARTS)
+// MCLA GPU renderer -- the traffic's and the parked cars' own model data: the walk of an ambient car's render item down to its geometries, and its bones
 // ===========================================================================
 // The racers' cars are mcCarModel vehicles (car_model_walk_rules.h). The traffic and the parked cars are not: they are the items of the renderer's slot-9 client
 // (mcAmbientCarRenderClass, vtable 0x820D8C0C; see gpu/traffic_shadow.h and traffic_shadow_pose.h).

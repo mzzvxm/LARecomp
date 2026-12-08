@@ -305,7 +305,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .declares_for = Step::kLocalLights,
      .note = "FIRST: its wants of the planes, the screen products and the light manager are read by the owners below in this very frame (lag 0)"},
     {.step = Step::kBeginSsr, .phase = Phase::kBegin, .kind = Kind::kScanned, .name = "SSR declares its wants", .call = "ssr_->BeginFrame(pause_fx_candidate)", .declares_for = Step::kSsr,
-     .note = "SECOND, before the G-buffer and the screen owner read (GB-I3 moved it above them): its wants of the planes, of the Hi-Z and of colour_post (ssr_rules.h WantedPlanes / WantedProducts: "
+     .note = "SECOND, before the G-buffer and the screen owner read (it publishes its resource requirements first): its wants of the planes, of the Hi-Z and of colour_post (ssr_rules.h WantedPlanes / WantedProducts: "
              "ONLY while REFLECTIONS ON SURFACES is on; nothing at off) are read in this very frame (lag 0), so the effect can run in the frame the setting changes, and the owners stop making them "
              "in the frame it is switched off. The call reads settings and sets wants only: nothing in the frame start between the old place and the new one depends on it"},
     {.step = Step::kBeginGiField, .phase = Phase::kBegin, .kind = Kind::kScanned, .name = "probe field starts its frame", .call = "gi_integration_->BeginFrame(frame_serial_)",
@@ -427,7 +427,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .note = "(gi_apply.h) only while a field runs and has a published frame: one full screen additive draw into the main colour, with a lookup draw at the occlusion's traced size before it above 1080 "
              "lines; its own labels are 'gi lookup', 'gi apply' (or 'gi apply view' in a debug view) and the closing mark 'after gi apply'. At ULTRA on a strong ray tracing card (gi_pixel.h) the per-pixel detail "
              "pass runs first, inside this step: 'rt gi pixel' (the trace) and 'rt gi denoise' (RtDenoise's temporal and spatial stages) are marked only in a frame that runs it, before the lookup. "
-             "CITY-RT G6: in a frame DLSS Ray Reconstruction takes (TemporalSystem::RawModes().RtGi()) the denoiser does not run, the lookup mixes the 1 spp signal itself, and the pass's hit distance image "
+             "in a frame DLSS Ray Reconstruction takes (TemporalSystem::RawModes().RtGi()) the denoiser does not run, the lookup mixes the 1 spp signal itself, and the pass's hit distance image "
              "(kRrHitGi) goes to the guide pass through TemporalSystem::NoteRrBounceHit. The lamps' direct light comes after it"},
     {.step = Step::kVirtualBounce, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "moving-light bounce",
      .call = "light_composite && vpl_ ? vpl_->hit_recorded() : vpl_ran", .label_file = "vpl.cpp", .label = "vpl hit",
@@ -468,7 +468,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
     {.step = Step::kRtLights, .phase = Phase::kTrigger, .kind = Kind::kInner, .umbrella = Step::kLocalLights, .name = "ray traced visibility of the top K lights (debug)", .file = "local_lights.cpp",
      .call = "rt_lights_->RecordTrace(list);", .label_file = "local_lights.cpp", .label = "rt lights", .more_labels = {{"rt lights denoise"}}, .closing_label = "after rt lights", .reads = data::kLinDepth,
      .soft_reads = data::kCarStructures | data::kLights,
-     .note = "(RT-LIGHTS-D1, rt_lights.h) only while mcla_gpu_rt_lights wants it and the light pass runs: a compute pass over the occlusion's linear depth (published with the screen frame) with a ray from every pixel to "
+     .note = "(rt_lights.h) only while mcla_gpu_rt_lights wants it and the light pass runs: a compute pass over the occlusion's linear depth (published with the screen frame) with a ray from every pixel to "
              "each light of the top K in the car scene's top level, then RtDenoise's temporal and spatial stages for each group of three lights; the light pass's pixel shader reads the images in its draws, right after. "
              "It runs INSIDE the light pass's call, before its draws, so it is a step of its own for the table's order and its labels ('rt lights', 'rt lights denoise', closed by 'after rt lights') but is not noted at run time"},
     {.step = Step::kLightsAfter, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "colour after the light pass (the bounce light's lights, capture 2 of 2)", .call = "screen_->CaptureLightsAfter(record, summary, list)",
@@ -479,7 +479,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
     {.step = Step::kShafts, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "sun shafts' pass", .call = "shafts_->OnResolve(record, summary, list, UpscalerRunning())",
      .label_file = "shafts.cpp", .label = "shafts sky", .closing_label = "after shafts sky", .makes = data::kShafts,
      .note = "sky pass into an image of its own, no data dependency on the steps around it: in the play view its composite is at the end-of-scene copy (after SSR). The design (LIGHT-UNIFY 5.3) lists it after "
-             "SSR; the code runs it before the capture, as it did, and GB-I3 keeps that: the admitted menu worlds (and the debug switch, or a build with no copy at the end of the scene) composite the shafts "
+             "SSR; the code runs it before the capture so the admitted menu worlds (and the debug switch, or a build with no copy at the end of the scene) composite the shafts "
              "right here, at the trigger, so the capture, the car history and, where it runs, SSR see them as the picture they are in. Moving the pass after SSR would drop them from the pause worlds' car history"},
     {.step = Step::kVolume, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "volumetric light: lamp cull, inject and integrate", .call = "vol_->OnResolve(record, summary, list, slot_, UpscalerRunning())",
      .label_file = "volumetrics.cpp", .label = "vol cull", .more_labels = {{"vol inject + integrate", "vol inject", "vol integrate"}},
@@ -503,9 +503,9 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
      .deps = {{{Step::kColourPost, "reads the capture, which must be made before the effect adds to the colour"}, {Step::kLocalLights, "the reflection shows the lights"}}},
      .note = "the last pass that adds to the colour at the trigger: after the capture it reads and the light pass it shows, before the car history, whose vehicle-only image it does not touch (a vehicle's "
              "pixel takes none of the effect). GPU time: the labels 'ssr trace', 'ssr temporal', 'ssr apply' are its own (the chains sum the labels that start with 'ssr '), 'after ssr' closes the span and is "
-             "not; the products it wants are timed under the owner's 'screen hiz' and 'screen colour post'. Its Hi-Z comes from the screen frame published inside the AO's frame. CITY-RT R4: on a card that "
+             "not; the products it wants are timed under the owner's 'screen hiz' and 'screen colour post'. Its Hi-Z comes from the screen frame published inside the AO's frame. On a card that "
              "traces rays, with the effect on, the label 'ssr rt' (written between the trace and the accumulation, only in a frame the ray traced fallback follows: ssr_rt.h) covers its two compute passes "
-             "(the candidates' tile list and the rays into this frame's top level, which the car structures' step built: a soft read); with no ray tracing the label is not there and nothing else changes. CITY-RT R6: "
+             "(the candidates' tile list and the rays into this frame's top level, which the car structures' step built: a soft read); with no ray tracing the label is not there and nothing else changes. "
              "the label 'ssr denoise' covers temporal and spatial V2 filtering of the raw hybrid signal, or the legacy spatial iterations after 'ssr temporal'. It runs on frames with the fallback and no vendor denoiser. It covers "
              "its compute passes; it reads the trace, the confidence and the accumulated image, so it follows the accumulation"},
     {.step = Step::kCarHistory, .phase = Phase::kTrigger, .kind = Kind::kNoted, .name = "car self-reflection history and ray traced reflection", .call = "car_refl_->OnResolve(record, summary, list)",
@@ -557,7 +557,7 @@ inline constexpr std::array<Row, kStepCount> kRows = {{
              "upscaler's read state when it ends. Its wants are the G-buffer's planes (declared by kBeginTemporal); the noisy colour it does not read: the upscaler takes it itself. RR-3: "
              "RecordRrGuides hands the images (or their absence) to NoteRrGuides right after the pass; the hit distance is written by the pass (0 on a surface, 65504 in the sky) and takes the "
              "reflection effects' images (RR-4: soft reads of kRrHitSsr and kRrHitCar, made at the trigger by the effects when they ran raw in this frame and handed over by Scene through "
-             "TemporalSystem::NoteRrHit; the larger distance wins where both hold one; CITY-RT G6: the bounce light's per-pixel pass's image, kRrHitGi, made at the trigger by the apply's step and handed over through "
+             "TemporalSystem::NoteRrHit; the larger distance wins where both hold one; the bounce light's per-pixel pass's image, kRrHitGi, made at the trigger by the apply's step and handed over through "
              "NoteRrBounceHit, is the last choice, where neither reflection wrote one)"},
     {.step = Step::kUpscale, .phase = Phase::kAnchor, .kind = Kind::kScanned, .name = "the upscaler's dispatch (Ray Reconstruction where its guides and context are there, else Super Resolution)",
      .file = "temporal.cpp", .call = "backend->Upscale(list, in)", .label_file = "temporal.cpp", .label = "temporal upscale", .soft_reads = data::kRrGuides,

@@ -430,7 +430,7 @@ class CarFrame {
   // The debug walk of the cars' own model data against this frame's draws (car_model_walk.h, mcla_gpu_car_model_walk): reads only, idle while the setting is 0.
   car_model_walk::Walker walk_;
   car_model_rt::Mode model_mode_next_ = car_model_rt::Mode::kOff;  // asked for in the frame before (RequestOtherCars)
-  uint32_t traffic_cars_next_ = 0;   // RT-MODEL-PARTS: asked for with RequestOtherCars
+  uint32_t traffic_cars_next_ = 0;   // asked for with RequestOtherCars
   bool wheels_next_ = true;
   bool independent_next_ = false;
   bool independent_cars_ = false;

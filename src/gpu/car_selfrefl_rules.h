@@ -128,7 +128,7 @@ constexpr uint32_t HistoryEdge(uint32_t render_edge, uint32_t divisor) {
 inline constexpr uint32_t kRtImageFlag = 1u;
 // c[3] bit 1 (version 8): the paint adds the clear coat's layer over the reflection of another car (car_rt_hit_rules.h CoatLayerAmount; mcla_gpu_car_rt_coat_layer).
 inline constexpr uint32_t kCoatLayerFlag = 2u;
-// c[3] bit 2 (version 10, RT-PARKED-PAINT): the draw is a PARKED car's (a traffic paint draw with no vehicle stencil ID: car_rt_parked_paint_rules.h): the history holds its pixels with the NEGATED
+// c[3] bit 2 (version 10): the draw is a PARKED car's (a traffic paint draw with no vehicle stencil ID: car_rt_parked_paint_rules.h): the history holds its pixels with the NEGATED
 // distance (the history pass's marks), so the variant's self-test and its read of the ray traced image take the distance as abs(a) for this draw. Without the bit a negative alpha is no vehicle.
 inline constexpr uint32_t kParkedFlag = 4u;
 inline constexpr uint32_t kNoRtImage = 0xFFFFFFFFu;

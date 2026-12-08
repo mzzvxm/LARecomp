@@ -207,7 +207,7 @@ void main(uint3 id : SV_DispatchThreadID)
     }
     Texture2D<float4> history = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
     Texture2D<float4> aux = g_textures[BindlessTexture2DIndex(g_push.slots.z)];
-    const float t = HistoryDistance(history.Load(int3(centre, 0)).a);  // RT-PARKED-PAINT: a parked car's texel holds the negated distance
+    const float t = HistoryDistance(history.Load(int3(centre, 0)).a);  // a parked car's texel holds the negated distance
     const float4 ownAux = aux.Load(int3(centre, 0));
     if (!(t > 0.0) || !(ownAux.w > 0.5))
     {

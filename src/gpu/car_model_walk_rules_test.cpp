@@ -835,7 +835,7 @@ void TestSharedBuffers() {
 
 
 // ---------------------------------------------------------------------------
-// the production walk (RT-MODEL-CARS phase 2): one entry a part, the lod of the reflection, the part matrices, the chain down to a mesh
+// the production walk: one entry a part, the lod of the reflection, the part matrices, the chain down to a mesh
 // ---------------------------------------------------------------------------
 
 void TestProduction() {

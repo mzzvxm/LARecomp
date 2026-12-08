@@ -222,7 +222,7 @@ class Scene {
   // The probe field's integration (gi_integration.h): told of the frame's start BEFORE the apply (the field's frame starts there) and run at the mid-scene depth copy BEFORE the occlusion's
   // OnResolve (the field's maintenance, the probe update and the weights: the occlusion asks whether the screen-space bounce light may be skipped while it plans). Null: none. Not owned.
   void SetGiIntegration(GiIntegration* gi_integration) { gi_integration_ = gi_integration; }
-  // The ray tracing world frame (rt_world_frame.h; CITY-RT FRAME): told of the frame's start, given the volumetric light's sun cascades and, at the mid-scene depth copy right after the car scene's
+  // The ray tracing world frame (rt_world_frame.h): told of the frame's start, given the volumetric light's sun cascades and, at the mid-scene depth copy right after the car scene's
   // OnResolve (which builds the top level and tells it the view), made: the world's rows and the lamps of the frame, car or no car. Null: none. Not owned.
   void SetRtWorldFrame(RtWorldFrame* rt_world) { rt_world_ = rt_world; }
 
@@ -266,7 +266,7 @@ class Scene {
   void OnUiMessage(uint32_t bucket);
   // The guest's begin or end marker of the rear view mirror's phase (mirror_view_link.h kMarkerBegin / kMarkerEnd), in order with the draws around it. Unlike the UI messages it needs the open list: the
   // begin moves the frame to the view's pass, the end closes it and resolves the picture. Render thread. `tag`: the begin's second word, the field the phase's camera was built with (mirror_view_link.h
-  // PhaseField, MV-J2); the end's is 0.
+  // PhaseField); the end's is 0.
   void OnMirrorMarker(uint32_t bucket, uint32_t tag, plume::RenderCommandList* list);
   void OnEnvMarker(uint32_t bucket, uint32_t renderer, const env_hold::Eye& eye, plume::RenderCommandList* list);
 

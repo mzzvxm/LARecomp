@@ -1075,13 +1075,13 @@ void TestFiles(const std::string& src) {
             Has(link, "#include <atomic>") && !Has(link, "ViewField"),
         "the view's field of view comes through one function, the glue point with the guest half: NoteViewDrawn, given the field of the picture it describes (the link header has no overlay function)");
   {
-    // MV-J2: the glue is the phase's own field (the begin marker's tag, MirrorView::PictureField), never the guest's latest camera build
+    // the glue is the phase's own field (the begin marker's tag, MirrorView::PictureField), never the guest's latest camera build
     const size_t at = host.find("void MirrorOverlay::NoteViewDrawn(");
     const size_t end = host.find("\n}\n", at);
     const std::string body = at == std::string::npos ? std::string() : host.substr(at, end - at);
     Check(Has(body, "const float h = field_known ? field_h : 0.0f;") && Has(body, "const float v = field_known ? field_v : 0.0f;") && Has(body, "field_known_ = field_known && h > 0.0f && v > 0.0f;") && Has(body, "field_h_ = h;") &&
               Has(body, "field_v_ = v;") && !Has(body, "CurrentCamera") && !Has(host, "CurrentCamera"),
-          "MV-J2: the overlay's field is the one it is given (the picture's own, from the phase's tag), 'not known' when no camera had been built, and the overlay never reads the guest's latest camera facts");
+          "the overlay's field is the one it is given (the picture's own, from the phase's tag), 'not known' when no camera had been built, and the overlay never reads the guest's latest camera facts");
   }
 
   // the scene
@@ -1091,7 +1091,7 @@ void TestFiles(const std::string& src) {
   Check(stamp != std::string::npos && glass != std::string::npos && execute != std::string::npos && stamp < glass && glass < execute, "scene.cpp draws the glass after the stamp and before the copy reads the colour");
   Check(Has(scene, "mirror_overlay_ && mirror_overlay_->wanted() && mirror_view_ && mirror_view_->OverlayArmed() && list && RecordMirrorGlass(record, list)"), "the overlay runs only while it is wanted and the view armed it");
   Check(Has(scene, "mirror_overlay_->NoteViewDrawn(car_frame_->Current(), frame_serial_, field_known, field_h, field_v, tag);") && Has(scene, "mirror_view_->PictureField(&field_h, &field_v)") && Has(scene, "mirror_overlay_->BeginFrame();"),
-        "the overlay is told of the frame's start and of a fresh picture's end marker (the camera it was drawn from and the field of that phase's camera: MV-J2)");
+        "the overlay is told of the frame's start and of a fresh picture's end marker (the camera it was drawn from and the field of that phase's camera)");
   Check(Has(scene, "frame.viewport = &d.viewport;") && Has(scene, "frame.depth_word = d.key.depth;") && Has(frame_h, "bool viewport_known = false;") && Has(frame_cpp, "out->viewport_known = true;"),
         "CarFrame keeps each player draw's viewport transform and depth word for the replay");
   Check(Has(scene, "frame.depth_bias = d.bias.constant;") && Has(scene, "frame.depth_bias_slope = d.bias.slope;") &&
