@@ -24,6 +24,7 @@ why = "garage, car and menu fixes and their limits: on by default, switched off 
 names = [
   "owned_cars_limit", "owned_cars_recover_unmatched", "garage_menu_fixes", "garage_camber", "car_mesh_fixes",
   "vinyl_layers_per_frame", "vinyl_shape_prefetch", "mouse_menu_drag", "cam_freelook_boom",
+  "garage_vehicle_sort",
 ]
 
 [[exception]]
