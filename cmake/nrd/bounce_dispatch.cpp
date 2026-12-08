@@ -31,7 +31,8 @@ void* Record(void* instance, plume::RenderCommandList& list, const NrdBounceFram
   settings.resourceSize[1] = settings.rectSize[1] = frame.height;
   std::copy_n(settings.resourceSize, 2, settings.resourceSizePrev);
   std::copy_n(settings.rectSize, 2, settings.rectSizePrev);
-  settings.motionVectorScale[2] = 1.0f;
+  std::fill_n(settings.motionVectorScale, 3, 1.0f);
+  settings.denoisingRange = 60000.0f;
   settings.timeDeltaBetweenFrames = frame.milliseconds;
   settings.frameIndex = frame.index;
   switch (frame.history) {

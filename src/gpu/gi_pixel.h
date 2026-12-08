@@ -224,6 +224,7 @@ class GiPixel {
   std::unique_ptr<plume::RenderBuffer> stats_;
   std::unique_ptr<plume::RenderBuffer> readback_;
   std::unique_ptr<denoiser_capture::Readback> denoiser_capture_;
+  std::unique_ptr<class BounceNrdPass> bounce_nrd_;
   std::unique_ptr<denoiser_replay::Session> replay_;
   bool replay_recording_ = false;
   bool replay_feeding_ = false;
