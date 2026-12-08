@@ -475,12 +475,14 @@ InstallWizardDialog::InstallCallback MakeIsoInstall(std::filesystem::path user_d
 }  // namespace
 
 void ShowRexglueIsoInstallWizard(rex::ui::IUISystem& ui, const Paths& paths,
-                                 std::function<void(Paths)> complete) {
+                                 bool remembered_install_rejected, std::function<void(Paths)> complete) {
   const std::u8string install_dir = paths.game_root.u8string();
   auto install = MakeIsoInstall(paths.user_root);
   ui::ShowDialog<InstallWizardDialog>(
       ui, "MCLA: CE Setup",
-      "MCLA: CE game files were not found. Select your Xbox 360 ISO to install them.",
+      remembered_install_rejected
+          ? "The remembered game install could not be used. Select your Xbox 360 ISO to install the game files."
+          : "MCLA: CE game files were not found. Select your Xbox 360 ISO to install them.",
       std::string(install_dir.begin(), install_dir.end()), [&ui]() { return PickIsoSource(ui); },
       std::move(install),
       [result = paths, complete = std::move(complete)](std::filesystem::path installed_dir) mutable {
