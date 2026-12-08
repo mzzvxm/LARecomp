@@ -377,8 +377,11 @@ struct Runner {
     bool dir_frozen = false;    // ... and the world is held at the engine's time scale floor
     bool dir_staged_start = false;
     bool director_load = false;
+    bool capture_ready = false;
+    int64_t capture_wait_since = 0;
 #if defined(LARECOMP_HAS_GPU)
     uint64_t settled_env = 0;
+    uint64_t capture_env = 0;
 #endif
     double dir_pin = -1.0;      // >= 0: the clock is put at this time every update (a seek; it stays until play, pause or another seek)
     int dir_steps = 0;          // updates still to run of a step: the clock moves and the world runs for them, then the hold is back
@@ -843,10 +846,13 @@ void ReleaseEvents() {
 
 void BeginScene(const char* why) {
     g.dir_staged_start = false;
+    g.capture_ready = false;
+    g.capture_wait_since = 0;
     g.cursor.Reset();
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
     g.settled_env = 0;
+    g.capture_env = 0;
     if (g.director_load && mcla::gpu::Enabled()) mcla::gpu::env_hold::g_scene_refresh.Request();
 #endif
     g.next_state_log = 0.0;
@@ -1176,7 +1182,7 @@ void Step(uint8_t* base, bool staged_load) {
         if (g.scene.capture_fps > 0.0) {
             scene_dt = capture::StepToTakeKey(g.clock.time(), scene_dt, g.scene.capture_from, !was_ready && g.ready_open);
         }
-        const bool clock_paused = paused || gate_wait || warming ||
+        const bool clock_paused = paused || gate_wait || warming || g.capture_wait_since != 0 ||
                                   (hold_clock && SceneHoldPausesClock(g.clock.state(), g.dir_staged_start));
         st = g.clock.Advance(ready, clock_paused, scene_dt, duration);
         double still = larecomp::settings::mcla_scene_t.Get();
@@ -1201,6 +1207,12 @@ void Step(uint8_t* base, bool staged_load) {
     g.paused = paused;
     if (ready) RunAt(g.clock.time(), base);
     else StandDownTimeScale();
+    if (g.capture_wait_since && NowMs() - g.capture_wait_since > kReadyGateMaxMs) {
+        ReleaseAll("the Director scene did not settle for capture");
+        g.state = SceneState::kFailed;
+        g.clock.Disarm();
+        return;
+    }
     if (g.dir_steps > 0 && ready && !warming) --g.dir_steps;  // one update of a step is done
 #if defined(LARECOMP_HAS_GPU)
     if (g.preset.failed) {
@@ -1240,6 +1252,28 @@ void SceneRequestFile(const std::string& path, bool hold_at_start) {
     } else {
         larecomp::cvar::SetFlagByName("mcla_scene", path);
     }
+}
+
+bool PrepareDirectorSceneCapture(std::optional<bool> streamed) {
+#if defined(LARECOMP_HAS_GPU)
+    if (!g.director_load || g.capture_ready || CaptureTakeActive()) return true;
+    if (!g.capture_wait_since) {
+        g.capture_wait_since = NowMs();
+        return false;  // let the current update's car keys run before checking readiness
+    }
+    if (!(streamed ? *streamed : g_ready_gate && g_ready_gate()) || !SceneCarsReadyForTake()) return false;
+    auto& refresh = mcla::gpu::env_hold::g_scene_refresh;
+    if (!g.capture_env) {
+        LARECOMP_APP_INFO("[scene] reset {} stationary wheels for capture", ResetSceneWheels());
+        g.capture_env = refresh.Request();
+    }
+    if (mcla::gpu::Enabled() && larecomp::settings::mcla_gpu_env_hold.Get() && refresh.Pending(g.capture_env)) {
+        return false;
+    }
+    g.capture_wait_since = 0;
+    g.capture_ready = true;
+#endif
+    return true;
 }
 
 void TickScene() {
@@ -1580,6 +1614,7 @@ void MCLATimeScaleOverride(PPCRegister& f13) {}
 namespace mc::cinematic {
 void TickScene() {}
 void SceneRequestFile(const std::string&, bool) {}
+bool PrepareDirectorSceneCapture(std::optional<bool>) { return true; }
 SceneState CurrentSceneState() { return SceneState::kOff; }
 const char* SceneStateName(SceneState) { return "off"; }
 bool SceneDone() { return false; }

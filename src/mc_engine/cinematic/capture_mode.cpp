@@ -2244,7 +2244,7 @@ void ApplierApply(const Scene& scene, double t) {
     if (scene.capture_fps <= 0.0) return;  // a scene with no capture key costs nothing
     const CaptureWindow w = EvaluateCapture(scene, t);
     const SceneTransport tr = GetSceneTransport();
-    CaptureSceneRequest(w.on && !tr.holding_for_ready && !tr.held ? w.fps : 0.0);
+    CaptureSceneRequest(w.on && !tr.holding_for_ready && !tr.held && PrepareDirectorSceneCapture() ? w.fps : 0.0);
 }
 
 void ApplierEnd() {
