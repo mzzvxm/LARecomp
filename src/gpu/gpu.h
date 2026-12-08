@@ -418,6 +418,8 @@ struct UpscalerAvailability {
   bool dlss = false;                // can run on this PC now: listed under Upscaling
   bool dlss_needs_setup = false;    // an NVIDIA RTX card, files missing: listed greyed
   bool dlss_after_restart = false;  // listed; runs from the next start
+  bool xess_probe_enabled = false;
+  bool xess_probed = false;
   // DLSS takes a render size of its own for each mode at an output size (Ultra Performance's is exact,
   // the others lie in a range), so a mode can be unable to run at the output the renderer works at:
   // Ultra Performance needs a scene of a third of the output, which is under the 0.5x the scene is
@@ -444,6 +446,7 @@ struct UpscalerAvailability {
       case Upscaler::kFsr31:
       case Upscaler::kFsr4: return probed;
       case Upscaler::kDlss: return dlss_probed;
+      case Upscaler::kXeSS: return xess_probed;
       default: return false;
     }
   }
