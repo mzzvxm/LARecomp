@@ -246,6 +246,11 @@ bool FrameGeneration::StopPacer(std::chrono::milliseconds limit) {
   return true;
 }
 
+bool FrameGeneration::PacerStopPending() {
+  std::lock_guard lock(mu_);
+  return ffx_fg::PacerStopPending(pacer_timed_out_.load(), stop_, running_);
+}
+
 void FrameGeneration::AbandonPacer() {
   std::lock_guard lock(mu_);
   abandon_pacer_.store(true);
@@ -408,8 +413,7 @@ FrameGeneration::Change FrameGeneration::Poll() {
     return Change::kOn;
   }
   if (active_ && !wanted_) {
-    std::lock_guard lock(mu_);
-    if (ffx_fg::PacerStopPending(pacer_timed_out_.load(), stop_, running_)) return Change::kNone;
+    if (PacerStopPending()) return Change::kNone;
     return Change::kOff;
   }
   return Change::kNone;
