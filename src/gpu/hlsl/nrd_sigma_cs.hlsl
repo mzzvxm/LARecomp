@@ -37,7 +37,7 @@ void Resolve(uint3 id : SV_DispatchThreadID)
     float4 legacy = g_legacy.Load(int3(id.xy, 0));
     if (legacy.b > 0.0)
     {
-        legacy.g = SIGMA_BackEnd_UnpackShadow(g_signal.Load(int3(id.xy, 0)));
+        legacy.g = min(legacy.g, SIGMA_BackEnd_UnpackShadow(g_signal.Load(int3(id.xy, 0))));
     }
     g_resolved[id.xy] = legacy;
 }
