@@ -1982,7 +1982,10 @@ struct BindlessAudit {
       {"ResourceDescriptorHeap", ""},
       {"SamplerDescriptorHeap", ""},
   };
-  int wrapped = 0, fixed = 0, errors = 0;
+  int wrapped = 0, fixed = 0, variant_wrapped = 0;
+  bool headlight_inspected = false;
+  size_t shader_files = 0;
+  std::vector<std::string> errors;
 
   void Inspect(std::string_view path, const std::string& shader, int first_line, bool show) {
     const Toks toks = Lex(shader, LexMode::kShader).toks;
@@ -1992,10 +1995,8 @@ struct BindlessAudit {
       const bool subscript = i + 1 < toks.size() && toks[i + 1].text == "[";
       if (!subscript) {
         if (helper == helpers.end()) continue;
-        ++errors;
-        std::printf("%.*s:%d: %s must be indexed directly so its slot can be audited\n",
-                    static_cast<int>(path.size()), path.data(), first_line + toks[i].line - 1,
-                    toks[i].text.c_str());
+        errors.push_back(std::string(path) + ":" + std::to_string(first_line + toks[i].line - 1) +
+                         ": " + toks[i].text + " must be indexed directly so its slot can be audited");
         continue;
       }
       const size_t begin = i + 2;
@@ -2006,8 +2007,7 @@ struct BindlessAudit {
       const auto where = std::string(path) + ":" + std::to_string(first_line + toks[i].line - 1);
       if (declaration && helper != helpers.end()) continue;
       if (end == toks.size()) {
-        ++errors;
-        std::printf("%s: %s has an incomplete descriptor index\n", where.c_str(), toks[i].text.c_str());
+        errors.push_back(where + ": " + toks[i].text + " has an incomplete descriptor index");
         continue;
       }
       const std::string index = Jt(toks, begin, end);
@@ -2028,50 +2028,52 @@ struct BindlessAudit {
         if (show) std::printf("%s: fixed %s[%s]\n", where.c_str(), toks[i].text.c_str(), index.c_str());
         continue;
       }
-      ++errors;
       if (helper == helpers.end() || helper->second.empty()) {
-        std::printf("%s: no bindless index rule for %s\n", where.c_str(), toks[i].text.c_str());
+        errors.push_back(where + ": no bindless index rule for " + toks[i].text);
       } else {
-        std::printf("%s: %s[%s] needs %s around the descriptor index\n",
-                    where.c_str(), toks[i].text.c_str(), index.c_str(), helper->second.c_str());
+        errors.push_back(where + ": " + toks[i].text + "[" + index + "] needs " + helper->second + " around the descriptor index");
       }
     }
   }
 };
 
-int AuditBindlessSources(const std::filesystem::path& root, const std::vector<std::string>& names,
-                         bool show) {
+BindlessAudit AuditBindlessSources(const std::vector<std::string>& names,
+                                   const std::function<std::optional<std::string>(const std::string&)>& read,
+                                   bool show) {
   BindlessAudit audit;
-  size_t shader_files = 0;
   for (const auto& name : names) {
     const bool shader_file = name.ends_with(".hlsl") || name.ends_with(".hlsli");
     const bool variant = name.starts_with("shaderpack/variants/") &&
         !name.ends_with("_test.cpp") &&
         (name.ends_with(".cpp") || name.ends_with(".h") || name.ends_with(".hpp") || name.ends_with(".inl"));
     if (!shader_file && !variant) continue;
-    std::ifstream input(root / name, std::ios::binary);
-    if (!input) {
-      std::printf("bindless index audit could not read %s\n", name.c_str());
-      ++audit.errors;
+    const auto contents = read(name);
+    if (!contents) {
+      audit.errors.push_back("bindless index audit could not read " + name);
       continue;
     }
-    std::ostringstream contents;
-    contents << input.rdbuf();
     if (shader_file) {
-      ++shader_files;
-      audit.Inspect(name, contents.str(), 1, show);
+      ++audit.shader_files;
+      audit.Inspect(name, *contents, 1, show);
     } else {
-      const auto result = Lex(contents.str(), LexMode::kSourceWithSnippets);
+      const int wrapped_before = audit.wrapped;
+      const auto result = Lex(*contents, LexMode::kSourceWithSnippets);
       for (const auto& [line, snippet] : result.snippets) audit.Inspect(name, snippet, line, show);
+      const int wrapped_here = audit.wrapped - wrapped_before;
+      audit.variant_wrapped += wrapped_here;
+      if (name == "shaderpack/variants/headlight.cpp" && wrapped_here > 0) audit.headlight_inspected = true;
     }
   }
-  if (shader_files == 0 || audit.wrapped == 0) {
-    std::printf("bindless index audit did not find the shader sources\n");
-    ++audit.errors;
+  if (audit.shader_files == 0 || audit.wrapped == audit.variant_wrapped) {
+    audit.errors.emplace_back("bindless index audit did not find the shader sources");
   }
-  std::printf("bindless index audit: %zu shader files, %d wrapped, %d fixed, %d errors\n",
-              shader_files, audit.wrapped, audit.fixed, audit.errors);
-  return audit.errors;
+  // An arbitrary C++ string is not evidence that the shader literals were inspected.
+  if (audit.variant_wrapped == 0) {
+    audit.errors.emplace_back("bindless index audit found no guarded accesses in shader variant literals");
+  } else if (!audit.headlight_inspected) {
+    audit.errors.emplace_back("bindless index audit found no guarded accesses in shaderpack/variants/headlight.cpp");
+  }
+  return audit;
 }
 
 int CheckBindlessRules() {
@@ -2125,7 +2127,19 @@ bool AuditDirectory(const std::string& dir, bool show, bool strict, int* errors,
   Audit audit(tree);
   audit.Run();
   for (const std::string& line : audit.Report(show)) std::printf("%s\n", line.c_str());
-  *errors = audit.errors_n + AuditBindlessSources(root, names, show);
+  const auto bindless = AuditBindlessSources(names, [&](const std::string& name) -> std::optional<std::string> {
+    std::ifstream input(root / name, std::ios::binary);
+    if (!input) return std::nullopt;
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    return contents.str();
+  }, show);
+  for (const auto& error : bindless.errors) std::printf("%s\n", error.c_str());
+  std::printf("bindless variant audit: %d wrapped, headlight %s\n",
+              bindless.variant_wrapped, bindless.headlight_inspected ? "inspected" : "missing");
+  std::printf("bindless index audit: %zu shader files, %d wrapped, %d fixed, %zu errors\n",
+              bindless.shader_files, bindless.wrapped, bindless.fixed, bindless.errors.size());
+  *errors = audit.errors_n + static_cast<int>(bindless.errors.size());
   *unjudged = audit.unjudged_n;
   (void)strict;
   return true;
@@ -2255,6 +2269,81 @@ std::string Join(const std::vector<std::string>& v) {
   return out + "]";
 }
 
+int RunBindlessSelfTest() {
+  using Sources = std::map<std::string, std::string>;
+  const std::string host = "gpu/hlsl/guarded.hlsl";
+  const std::string headlight = "shaderpack/variants/headlight.cpp";
+  const std::string guarded_shader = "g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(slot))];";
+  const std::string guarded_variant = R"CPP(auto hlsl = R"(g_Texture2DDescriptorHeap[BindlessTexture2DIndex(slot)];)";)CPP";
+  const Sources baseline{{host, guarded_shader}, {headlight, guarded_variant}};
+  int cases = 0, fails = 0;
+  auto check = [&](const char* label, const Sources& files, std::string_view expected_error, int wrapped,
+                   const std::string& unreadable = {}) {
+    ++cases;
+    std::vector<std::string> names;
+    for (const auto& [name, source] : files) names.push_back(name);
+    if (!unreadable.empty()) names.push_back(unreadable);
+    const auto audit = AuditBindlessSources(names, [&](const std::string& name) -> std::optional<std::string> {
+      const auto it = files.find(name);
+      if (it == files.end()) return std::nullopt;
+      return it->second;
+    }, false);
+    const bool matches = expected_error.empty() ? audit.errors.empty() :
+        audit.errors.size() == 1 && audit.errors.front().find(expected_error) != std::string::npos;
+    if (!matches || audit.wrapped != wrapped || audit.fixed != 0) {
+      ++fails;
+      std::printf("SELFTEST FAIL bindless %s: %d wrapped (want %d), %d fixed (want 0), errors %s (want %s)\n",
+                  label, audit.wrapped, wrapped, audit.fixed, Join(audit.errors).c_str(),
+                  expected_error.empty() ? "none" : std::string(expected_error).c_str());
+    }
+  };
+  const struct Test {
+    const char* label;
+    const char* path;
+    const char* source;
+    std::string_view error;
+  } tests[] = {
+      {"removed guard", "gpu/hlsl/audit.hlsl", "g_textures[g_push.picture].Load(int3(0, 0, 0));", "needs BindlessTexture2DIndex"},
+      {"wrong view type", "gpu/hlsl/audit.hlsl", "g_utextures_ms[BindlessTextureMSIndex(slot)].Load(int2(0, 0), 0);",
+       "needs BindlessUintTextureMSIndex"},
+      {"offset after guard", "gpu/hlsl/audit.hlsl", "g_samplers[BindlessSamplerIndex(slot) + 1];", "needs BindlessSamplerIndex"},
+      {"offset inside nonuniform marker", "gpu/hlsl/audit.hlsl", "g_textures[NonUniformResourceIndex(BindlessTexture2DIndex(slot) + 1)];",
+       "needs BindlessTexture2DIndex"},
+      {"out of range literal", "gpu/hlsl/audit.hlsl", "g_samplers[512u];", "needs BindlessSamplerIndex"},
+      {"unknown fixed name", "gpu/hlsl/audit.hlsl", "g_samplers[kSamplerUnexpected];", "needs BindlessSamplerIndex"},
+      {"new probe include", "gpu/hlsl/probes/audit.hlsli", "#define LOAD(slot) g_textures[slot].Load(int3(0, 0, 0))\n",
+       "needs BindlessTexture2DIndex"},
+      {"new shader folder", "native_gfx/audit.hlsl", "float4 Read(uint slot) { return g_textures_ms[slot].Load(int2(0, 0), 0); }",
+       "needs BindlessTextureMSIndex"},
+      {"unknown array", "gpu/hlsl/audit.hlsl", "Texture2D<float4> g_new_heap[] : register(t0, space0);", "no bindless index rule for g_new_heap"},
+      {"alias heap", "gpu/hlsl/audit.hlsli", "#define NEW_HEAP g_textures\n", "g_textures must be indexed directly"},
+      {"raw variant", "shaderpack/variants/audit.cpp", R"CPP(auto hlsl = R"custom(g_Texture2DDescriptorHeap[slot])custom";)CPP",
+       "needs BindlessTexture2DIndex"},
+      {"split variant literal", "shaderpack/variants/audit.cpp", R"CPP(#define HLSL "\x67" /* comment */ R"HLSL(_SamplerDescriptorHeap[slot])HLSL")CPP",
+       "needs BindlessSamplerIndex"},
+      {"comments, string and declaration", "gpu/hlsl/audit.hlsl",
+       "Texture2D<float4> g_textures[32768] : register(t0, space0);\n// g_textures[slot]\n/* g_textures[slot] */\n#error \"g_textures[slot]\"\n", {}},
+      {"incomplete index", "gpu/hlsl/audit.hlsl", "g_textures[BindlessTexture2DIndex(slot)", "g_textures has an incomplete descriptor index"},
+      {"excluded variant test", "shaderpack/variants/audit_test.cpp", R"CPP(auto hlsl = R"(g_Texture2DDescriptorHeap[slot])";)CPP", {}},
+  };
+  for (const auto& test : tests) {
+    auto files = baseline;
+    files.emplace(test.path, test.source);
+    check(test.label, files, test.error, 2);
+  }
+  check("guarded host and headlight", baseline, {}, 2);
+  check("no variant literals", {{host, guarded_shader}}, "found no guarded accesses in shader variant literals", 1);
+  check("missing headlight variant", {{host, guarded_shader}, {"shaderpack/variants/other.cpp", guarded_variant}},
+        "found no guarded accesses in shaderpack/variants/headlight.cpp", 2);
+  check("headlight without a shader access", {{host, guarded_shader}, {"shaderpack/variants/other.cpp", guarded_variant},
+                                              {headlight, "auto label = \"headlight\";"}},
+        "found no guarded accesses in shaderpack/variants/headlight.cpp", 2);
+  check("no host shaders", {{headlight, guarded_variant}}, "did not find the shader sources", 1);
+  check("unreadable shader", baseline, "could not read native_gfx/unreadable.hlsl", 2, "native_gfx/unreadable.hlsl");
+  std::printf("bindless selftest: %s (%d cases)\n", fails == 0 ? "PASS" : "FAIL", cases);
+  return fails;
+}
+
 int RunSelfTest() {
   int fails = 0;
   const std::vector<Case> cases = Cases();
@@ -2277,7 +2366,7 @@ int RunSelfTest() {
     }
   }
   std::printf("selftest: %s (%d cases)\n", fails == 0 ? "PASS" : (std::to_string(fails) + " FAILED").c_str(), static_cast<int>(cases.size()));
-  return fails;
+  return fails + RunBindlessSelfTest();
 }
 
 }  // namespace
