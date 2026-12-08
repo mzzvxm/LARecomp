@@ -53,6 +53,11 @@ set(bounce_shader_dir "${game}/src/gpu/hlsl")
 set(bounce_shader "${bounce_shader_dir}/nrd_bounce_cs.hlsl")
 set(bounce_formats spirv)
 set(bounce_headers)
+set(bounce_dxc "${NRD_DXC}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(PREPEND bounce_dxc "${CMAKE_COMMAND}" -E env --modify
+         "LD_LIBRARY_PATH=path_list_prepend:${NRD_WORK}/dxc/lib")
+endif()
 if(WIN32)
     list(APPEND bounce_formats dxil)
 endif()
@@ -65,7 +70,7 @@ foreach(entry Pack Resolve)
             set(arguments -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.2)
         endif()
         add_custom_command(OUTPUT "${header}"
-            COMMAND "${NRD_DXC}" -T cs_6_0 -E "${entry}" -O3 -WX ${arguments}
+            COMMAND ${bounce_dxc} -T cs_6_0 -E "${entry}" -O3 -WX ${arguments}
                     -I "${NRD_WORK}/nrd/Shaders" -Vn "${variable}" -Fh "${header}" "${bounce_shader}"
             DEPENDS "${bounce_shader}" "${bounce_shader_dir}/bindless_slots.hlsli"
                     "${bounce_shader_dir}/gbuffer_common.hlsli" "${NRD_WORK}/nrd/Shaders/NRD.hlsli"
