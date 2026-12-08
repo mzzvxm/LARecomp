@@ -60,6 +60,7 @@
 #include "gpu/cascade_schedule.h"
 #include "gpu/gpu_class.h"
 #include "gpu/live_text.h"
+#include "gpu/scene_noise.h"
 #include "gpu/traffic_shadow.h"
 #include "gpu/traffic_shadow_gates.h"
 #include "gpu/traffic_shadow_pose.h"
@@ -403,7 +404,8 @@ void Patch_TrafficCascadeGate(PPCRegister& r11, PPCRegister& r13, PPCRegister& r
     // map's crisp edge. r11 = 0 skips the cascade draw (the colour pass and the rest of the draw never read this branch).
     if (r11.u64 != 0) {
         gates.Add(Gate::kGameCaster);
-        if (ts::CascadeIndex(uint32_t(r28.u64)) != 0 && mcla::gpu::car_shadow_map::PlayerShadowIsTheMaps()) {
+        if (ts::CascadeIndex(uint32_t(r28.u64)) != 0 &&
+            mcla::gpu::car_shadow_map::Ownership().Submit(mcla::gpu::scene_noise::Get().swaps.load(std::memory_order_relaxed))) {
             gates.Add(Gate::kPlayerLeftOut);
             r11.u64 = 0;
         } else if (r28.u32 == ts::kCascadePhases[0] && mcla::gpu::cascade_schedule::track_casters) {
