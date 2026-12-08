@@ -246,6 +246,7 @@ class FrameGeneration {
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
   bool StopPacer();
+  void RequestPacerStop();
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };

@@ -184,7 +184,7 @@ class Renderer final : public RenderThread::Executor {
   void BeginShutdown();
   static bool ShuttingDown() { return shutting_down_.load(std::memory_order_acquire); }
   // Lifecycle thread. Implies BeginShutdown. Pass fast_exit only for the process-lifetime renderer.
-  void Shutdown(bool fast_exit = false);
+  bool Shutdown(bool fast_exit = false);
 
   // Where the guest capture writes. Valid after Initialize, for the life of
   // the renderer.

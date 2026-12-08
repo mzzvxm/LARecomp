@@ -337,11 +337,18 @@ void CheckDeviceTeardown() {
   CHECK(probes == 2);
 
   using mcla::gpu::ReleasesDeviceAtExit;
+  using mcla::gpu::DeviceTeardown;
+  using mcla::gpu::PlanDeviceTeardown;
   for (bool skip_enabled : {false, true}) {
     for (bool fast_exit : {false, true}) {
       for (bool diagnostics : {false, true}) {
         CHECK(ReleasesDeviceAtExit(skip_enabled, fast_exit, diagnostics) ==
               !ShouldSkipDeviceTeardown(skip_enabled, fast_exit, diagnostics, healthy));
+        CHECK(PlanDeviceTeardown(true, skip_enabled, fast_exit, diagnostics) ==
+              DeviceTeardown::kRetainLostDevice);
+        CHECK(PlanDeviceTeardown(false, skip_enabled, fast_exit, diagnostics) ==
+              (skip_enabled && fast_exit && !diagnostics ? DeviceTeardown::kCheckFastExitWork
+                                                         : DeviceTeardown::kOrderly));
       }
     }
   }
