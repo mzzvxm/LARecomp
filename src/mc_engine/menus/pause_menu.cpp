@@ -16,6 +16,7 @@
 #include "frame_generation_menu.h"
 #include "menu_items.h"
 #include "pause_parity_rows.h"
+#include "pause_tab_rows.h"
 #include "settings/ui_expr_auto.h"
 #include "settings/ui_expr_rules.h"
 #include "ui_expr_data.h"
@@ -91,6 +92,9 @@ namespace {
 
 std::atomic<uint32_t> g_pausetab_addr{0};
 std::atomic<uint32_t> g_settingsmenu_addr{0};
+uint32_t g_pause_quit_row = 0;  // Guest UI thread.
+
+constexpr char kPauseQuitRowKey[] = "PM_RxPauseQuit";
 
 constexpr uint32_t kStringTableGlobal  = 0x8286D7FC;
 constexpr uint32_t kVHSMGlobal         = 0x8286D804;
@@ -4166,9 +4170,15 @@ bool Hook_EnablePMSave(PPCRegister& r3, PPCRegister& r4) {
 
     uint32_t pausetab = g_pausetab_addr.load(std::memory_order_relaxed);
     if (pm_save && pausetab) {
-        GuestDetachMenuItem(pm_save);
-        GuestAppendMenuItem(pausetab, pm_save);
+        if (!g_pause_quit_row)
+            g_pause_quit_row = CreateNewMenuState(kPauseQuitRowKey);
+        mcla_menu::PlacePauseTabRows(pausetab, pm_save, g_pause_quit_row,
+                                    GuestDetachMenuItem, GuestAppendMenuItem);
         EnsureStringTableText("Save (Dev Only)", "SAVE GAME");
+        if (g_pause_quit_row) {
+            EnsureStringTableText(kPauseQuitRowKey, "QUIT GAME");
+            MC_INFO("[pause-menu] placed 'QUIT GAME' after 'SAVE GAME' on PAUSE");
+        }
     }
 
     EnsureSubmenus();
@@ -4204,7 +4214,7 @@ bool Hook_EnablePMTeste(PPCRegister& r3, PPCRegister& r4) {
 }
 
 // A on the pause screen (0x826686B8, sub_82668660 right before its own
-// PM_GameOptions check). Our SETTINGS buttons open their menus the way that
+// PM_GameOptions check). Our pause buttons open their menus the way that
 // one opens OPTIONS: form->vfunc+0x2C0(form, pause form). The pause screen only
 // gets the pad while it is the top form, so A inside one of our menus never
 // lands here -- that is the menu's own handler (MenuFormAccept). true leaves
@@ -4212,10 +4222,15 @@ bool Hook_EnablePMTeste(PPCRegister& r3, PPCRegister& r4) {
 bool Hook_PMLodTrafficClick(PPCRegister& r3, PPCRegister& r31) {
     (void)r31;
 
+    const bool pause_quit_clicked =
+        g_pause_quit_row && IsGuestButtonClicked(ReadGuestBE32(g_pause_quit_row + 20));
     for (int m = 0; m < kNumMenus; ++m) {
+        const bool from_pause = pause_quit_clicked && kMenus[m].items == kQuitItems;
         uint32_t btn_key = g_menu_btn_key[m].load(std::memory_order_relaxed);
-        if (!btn_key || !IsGuestButtonClicked(btn_key)) continue;
+        if (!from_pause && !IsGuestButtonClicked(btn_key)) continue;
 
+        if (from_pause)
+            MC_INFO("[pause-menu] clicked 'QUIT GAME' on PAUSE");
         const uint32_t pause = larecomp::ui::PauseForm();
         if (!OpenMenu(m, pause)) {
             MC_WARN("[pause-menu] could not open '{}' (pause form 0x{:08X})",
