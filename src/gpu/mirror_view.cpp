@@ -208,7 +208,7 @@ void MirrorView::BeginFrame() {
   phase_.FrameStart();  // a phase never outlives its frame: a lost end marker closes here (counted as unbalanced)
   used_ = false;
   failed_phase_ = false;
-  stamp_armed_ = false;
+  DisarmStamp();
   overlay_armed_ = false;
   if (life_.ShouldDrop(NowMs(), capture_take_)) {
     REXLOG_INFO("{} no phase asked for the view for {} ms: its images ({:.1f} MiB) are given back", kPrefix, mirror_view::kIdleDropMs, Mib(HeldBytes()));
@@ -374,9 +374,9 @@ bool MirrorView::EndPhase(plume::RenderCommandList* list) {
   }
   ++stats_.completed;
   if (!was_used || failed) {
-    // The empty phase asks both readers to reuse the picture. Play applies the wall-clock age limit. A take follows the update cadence.
+    // An empty phase asks both readers to reuse the picture. The sides keep the game's glass if it expired.
     const auto age = CurrentPicture().age;
-    stamp_armed_ = !failed && mirror_view::StampDue(whole_, age, rect_.valid(), phase_hud_stamp_);
+    stamp_ = mirror_view::HudStampFor(whole_ && !failed, age, rect_.valid(), phase_hud_stamp_);
     overlay_armed_ = whole_ && !failed && age.Current();
     return false;
   }
@@ -420,9 +420,9 @@ bool MirrorView::EndPhase(plume::RenderCommandList* list) {
     picture_ms_ = NowMs();
     picture_frame_ = frame_;
     picture_origin_ = vis::CurrentFrameStamp(vis::Bit(vis::kMirror));
-    stamp_armed_ = mirror_view::StampDue(whole_, {0, capture_take_}, rect_.valid(), phase_hud_stamp_);
     overlay_armed_ = true;
   }
+  stamp_ = mirror_view::HudStampFor(whole_, {0, 0, capture_take_}, rect_.valid(), phase_hud_stamp_);
   return true;
 }
 
@@ -431,15 +431,9 @@ bool MirrorView::EndPhase(plume::RenderCommandList* list) {
 // ---------------------------------------------------------------------------
 
 bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Target& colour, const mirror_view::IRect& host) {
-  stamp_armed_ = false;  // once a frame
-  if (!list || !whole_ || !colour.texture || host.empty() || !MakeShaders()) {
-    ++stats_.stamp_failed;
-    return false;
-  }
-  const uint32_t slot = PictureSlot();
-  bool pending = false;
-  plume::RenderPipeline* pipeline = StampPipeline(colour.format, colour.host_samples, &pending);
-  if (!pipeline || slot == kInvalidBindlessSlot) {
+  const bool use_picture = stamp_ == mirror_view::HudStamp::kPicture;
+  DisarmStamp();  // once a frame
+  if (!list || !colour.texture || host.empty()) {
     ++stats_.stamp_failed;
     return false;
   }
@@ -457,6 +451,20 @@ bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Targe
   if (!framebuffer) {
     ++stats_.stamp_failed;
     return false;
+  }
+  const uint32_t slot = use_picture ? PictureSlot() : kInvalidBindlessSlot;
+  bool pending = false;
+  plume::RenderPipeline* pipeline = whole_ && slot != kInvalidBindlessSlot && MakeShaders()
+                                       ? StampPipeline(colour.format, colour.host_samples, &pending) : nullptr;
+  if (!pipeline) {
+    if (use_picture) ++stats_.stamp_failed;
+    const plume::RenderRect clear(clipped.left, clipped.top, clipped.right, clipped.bottom);
+    pass_timing_->Mark(list, "mirror stamp");
+    list->setFramebuffer(framebuffer);
+    list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f), &clear, 1);
+    list->setFramebuffer(nullptr);
+    pass_timing_->Mark(list, "after mirror stamp");
+    return true;
   }
   // CHECK: with HDR output and the float scene (hdr_tonemap.h) the game's draws are drawn again into the float scene image and this quad is not: the stamp may not show there.
   // The whole picture over the whole rectangle where the view is the HUD's own (the rectangle's aspect at the game's own field: PlanForRect); where the side mirrors made it wider (a plan with a field of
@@ -618,7 +626,8 @@ bool MirrorView::PictureField(float* hfov_deg, float* vfov_deg) const {
 }
 
 MirrorView::Picture MirrorView::CurrentPicture() const {
-  Picture p{{uint32_t(std::min<uint64_t>(NowMs() - picture_ms_, 0xFFFFFFFFu)), capture_take_}};
+  const auto elapsed_ms = uint32_t(std::min<uint64_t>(NowMs() - picture_ms_, 0xFFFFFFFFu));
+  Picture p{{elapsed_ms, vis::RendererAge(frame_, picture_frame_), capture_take_}};
   p.whole = whole_ && (samples_ > 1 ? resolved_.texture != nullptr : colour_.texture != nullptr);
   p.slot = PictureSlot();
   p.width = colour_.width;
@@ -700,7 +709,7 @@ void MirrorView::ReleaseImages() {
   whole_ = false;
   picture_plan_ = mirror_view::Plan{};
   picture_field_ = mirror_view::PhaseField{};
-  stamp_armed_ = false;
+  DisarmStamp();
   overlay_armed_ = false;
   life_.held = false;
 }
