@@ -37,12 +37,24 @@
 #include <rex/ppc/recompiled_code.h>
 #include <rex/ppc/context.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 #include "larecomp_log.h"
 #include "mc_engine/core/threading.h"
 #include "os/thread_priority.h"
+#include "os/thread_yield.h"
+#include "physics_poll.h"
 
 REX_EXTERN(__imp__rex_sub_821C4528);  // the body of every task pool thread
 
@@ -55,6 +67,28 @@ constexpr uint32_t kNameBytes = 32;  // the name field at the start of the threa
 // Whether a physics pool thread gets a lower priority on this PC.
 bool LowerPhysicsThreads() {
     return mc::FourOrFewerLogicalProcessors();
+}
+
+void SleepDuringPhysicsPoll() {
+    constexpr auto delay = std::chrono::microseconds(50);
+#if defined(_WIN32)
+    struct Timer {
+        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                               TIMER_MODIFY_STATE | SYNCHRONIZE);
+        ~Timer() {
+            if (handle) CloseHandle(handle);
+        }
+    };
+    static thread_local Timer timer;
+    LARGE_INTEGER due{};
+    due.QuadPart = -delay.count() * 10;  // Relative time in 100 ns units.
+    if (!timer.handle || !SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) ||
+        WaitForSingleObject(timer.handle, 1) == WAIT_FAILED) {
+        larecomp::os::YieldThread();
+    }
+#else
+    larecomp::os::SleepFor(delay);
+#endif
 }
 
 // Applies the priority to the calling thread, if it is one of the physics pool's, and logs one
@@ -79,6 +113,30 @@ void ApplyToThisThread(const uint8_t* base, uint32_t slot) {
 }
 
 }  // namespace
+
+// The claim is published and the lock released. The original loop still
+// decides whether to process the claim, try again, or leave the task.
+void Hook_PhysicsPairPoll(PPCRegister& claim, PPCRegister& producer_active) {
+    using mcla::hooks::PhysicsPollAction;
+    static thread_local unsigned empty_claims = 0;
+    switch (mcla::hooks::PhysicsPollBackoff(claim.s32, producer_active.u32 != 0, empty_claims)) {
+    case PhysicsPollAction::kContinue:
+        break;
+    case PhysicsPollAction::kPause:
+#if defined(_WIN32)
+        YieldProcessor();
+#elif defined(__x86_64__) || defined(__i386__)
+        _mm_pause();
+#endif
+        break;
+    case PhysicsPollAction::kYield:
+        larecomp::os::YieldThread();
+        break;
+    case PhysicsPollAction::kSleep:
+        SleepDuringPhysicsPoll();
+        break;
+    }
+}
 
 // Runs on each pool thread, once, as it starts, and does not return until the pool ends.
 extern "C" REX_FUNC(rex_sub_821C4528) {

@@ -26365,6 +26365,13 @@ address = 0x82412FB0
 name = "Patch_FenceSpinThrottle"
 jump_address_on_true = 0x82412FD8
 
+# Back off an empty physics pair claim after releasing the list lock. r10
+# is the claim size and r11 is nonzero while the producer can add pairs.
+[[midasm_hook]]
+address = 0x82589E68
+name = "Hook_PhysicsPairPoll"
+registers = ["r10", "r11"]
+
 # RAGE debug camera selector — camera update (sub_822C0320) loads the dcam
 # manager from camsys+0x33C into r3 (null-checked at 0x822C0660) and calls its
 # per-frame update (sub_82502E18) at 0x822C0668. Hook fires right before the
