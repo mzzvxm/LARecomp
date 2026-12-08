@@ -1744,9 +1744,11 @@ bool RunDiffuseSh(RenderDevice& device, RenderShaderFormat format) {
   auto planes = slot.images->Planes();
   const bool refused_incomplete = !dispatch->RecordDiffuse(list, common, planes);
   planes.direction = direction.Plane();
+  planes.output_direction = planes.output;
+  const bool refused_alias = !dispatch->RecordDiffuse(list, common, planes);
   planes.output_direction = output_direction.Plane();
   slot.recorded = dispatch->RecordDiffuse(list, common, planes, {slot.images, true});
-  if (refused_incomplete && slot.recorded && slot.recorded->output().texture == planes.output.texture) {
+  if (refused_incomplete && refused_alias && slot.recorded && slot.recorded->output().texture == planes.output.texture) {
     list.barriers(RenderBarrierStage::COPY, RenderTextureBarrier(output_direction.texture.get(),
                                                                  RenderTextureLayout::COPY_SOURCE));
     list.copyTextureRegion(footprint(*slot.images->readback),
