@@ -380,6 +380,43 @@ void CheckDeviceTeardown() {
   CHECK(!healthy_streamline.CanReleaseSwapChain(true, true));
 }
 
+void CheckShutdownLossProbes() {
+  using mcla::gpu::JoinUnlessDeviceLost;
+  using mcla::gpu::RetainRendererOnStopTimeout;
+
+  int timeout_probes = 0;
+  const auto probe_on_timeout = [&] { ++timeout_probes; };
+  CHECK(!RetainRendererOnStopTimeout(true, probe_on_timeout));
+  CHECK(timeout_probes == 0);
+  CHECK(RetainRendererOnStopTimeout(false, probe_on_timeout));
+  CHECK(timeout_probes == 1);
+
+  int join_probes = 0;
+  int joins = 0;
+  const auto probe_before_join = [&](const char* checkpoint) {
+    CHECK(std::strcmp(checkpoint, "pipeline join") == 0);
+    return ++join_probes == 2;  // the device was removed between two joins
+  };
+  const auto join = [&] {
+    CHECK(join_probes == 1);
+    ++joins;
+  };
+  CHECK(JoinUnlessDeviceLost("pipeline join", probe_before_join, join));
+  CHECK(!JoinUnlessDeviceLost("pipeline join", probe_before_join, join));
+  CHECK(join_probes == 2 && joins == 1);
+}
+
+void CheckGuestRecordSaveAtExit() {
+  using mcla::gpu::CanSaveGuestRecordsAtExit;
+  using mcla::gpu::PipelineAutosave;
+  using mcla::gpu::PipelineAutosaveFor;
+  CHECK(CanSaveGuestRecordsAtExit(PipelineAutosave::kIdle));
+  CHECK(PipelineAutosaveFor(false) == PipelineAutosave::kDriverCache);
+  CHECK(CanSaveGuestRecordsAtExit(PipelineAutosaveFor(false)));
+  CHECK(PipelineAutosaveFor(true) == PipelineAutosave::kGuestRecords);
+  CHECK(!CanSaveGuestRecordsAtExit(PipelineAutosaveFor(true)));
+}
+
 void CheckPipelineBuildGate() {
   using Gate = mcla::gpu::PipelineBuildGate;
   using mcla::gpu::RetainRendererAtExit;
@@ -401,6 +438,7 @@ void CheckPipelineBuildGate() {
       const uint32_t admitted = busy.Close();
       CHECK(admitted == 2);
       CHECK(RetainRendererAtExit(false, admitted, false));
+      CHECK(RetainRendererAtExit(true, admitted, true));
       CHECK(!Gate::Attempt(busy));
     }
     CHECK(busy.Close() == 1);
@@ -467,6 +505,8 @@ int main(int argc, char** argv) {
 
   CheckTable();
   CheckDeviceTeardown();
+  CheckShutdownLossProbes();
+  CheckGuestRecordSaveAtExit();
   CheckPipelineBuildGate();
   CheckConcurrentPipelineBuildGate();
 
