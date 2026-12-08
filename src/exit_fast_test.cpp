@@ -352,6 +352,19 @@ void CheckDeviceTeardown() {
       }
     }
   }
+
+  using mcla::gpu::PlanRetainedWindowTeardown;
+  const auto healthy_retained = PlanRetainedWindowTeardown(false, true, true, false);
+  CHECK(!healthy_retained.detach_latency && !healthy_retained.CanReleaseSwapChain(true));
+  const auto presenting = PlanRetainedWindowTeardown(true, false, true, false);
+  CHECK(!presenting.detach_latency && !presenting.CanReleaseSwapChain(true));
+  const auto dxgi = PlanRetainedWindowTeardown(true, true, false, false);
+  CHECK(dxgi.detach_latency && !dxgi.CanReleaseSwapChain(true));
+  const auto native_vulkan = PlanRetainedWindowTeardown(true, true, true, false);
+  CHECK(native_vulkan.detach_latency && native_vulkan.CanReleaseSwapChain(true));
+  CHECK(!native_vulkan.CanReleaseSwapChain(false));  // a latency call can still own the chain
+  const auto streamline = PlanRetainedWindowTeardown(true, true, true, true);
+  CHECK(streamline.detach_latency && !streamline.CanReleaseSwapChain(true));
 }
 
 void CheckPipelineBuildGate() {
