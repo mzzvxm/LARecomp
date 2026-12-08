@@ -70,6 +70,7 @@ add_library(larecomp_gpu OBJECT
     vpl.cpp
     gi_pixel.cpp
     nrd_bounce_live.cpp
+    nrd_sigma_live.cpp
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
