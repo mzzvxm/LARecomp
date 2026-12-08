@@ -226,6 +226,8 @@ class Renderer final : public RenderThread::Executor {
   bool HandleHudMapRecord(const RecordHeader& header, const uint8_t* payload);
   void FlushHudMapRecords(MapRecord map_record);
   void OnIdle() override;
+  void OnRenderThreadExit() override;
+  void AbandonShutdownFrame();
   int64_t DeferredDue() const override { return deferred_.pending ? deferred_.due : 0; }
   void RunDeferred() override { FlushDeferredPresent(/*wait=*/false); }
   // The swap chain's present of a submitted frame, and what follows it for a guest frame:
