@@ -102,9 +102,8 @@ class MirrorView {
   // Said by the Scene when the first copy came and a stamp was not possible: the frame's stamp is given up.
   void DisarmStamp() { stamp_ = mirror_view::HudStamp::kNone; }
 
-  // The side mirrors' glass overlay (mirror_overlay.h) reads the same picture: whole, with the bindless slot of its single sample image and its age in milliseconds (0: drawn this frame; a held
-  // frame sends an empty phase and the picture of the last one stands). Armed, like the stamp, by the end marker of a phase and consumed by the first copy of the main colour after it; unlike the stamp
-  // it does not care whether the HUD mirror is up.
+  // The side mirrors' glass overlay (mirror_overlay.h) reads the same picture, including its completeness, bindless slot and age in milliseconds and renderer frames.
+  // The end marker arms the overlay and the first copy of the main colour consumes it. An empty phase can reuse the last whole picture with the HUD visible or hidden.
   struct Picture {
     mirror_view::PictureAge age;
     bool whole = false;
