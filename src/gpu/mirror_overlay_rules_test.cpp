@@ -472,12 +472,9 @@ void TestVariants() {
   }
   std::sort(all.begin(), all.end());
   Check(std::adjacent_find(all.begin(), all.end()) == all.end(), "the sample count and the test tell variants apart");
-  const auto original = mo::RasterBias{-17, 1.25f, 0.5f};
-  const auto cabin = mo::ReplayBias(true, original);
-  Check(cabin.constant == -17 && cabin.slope == 1.25f && cabin.clamp == 0.5f, "the cabin replay keeps all three values of the original bias");
-  Check(!mo::ReplayBias(false, original).active() && !mo::ReplayBias(true, {}).active(), "side mirrors and draws without bias information keep the base pipeline");
-  Check(cabin.Key(1) != cabin.Key(2) && cabin.Key(1) != mo::RasterBias{-18, 1.25f, 0.5f}.Key(1) &&
-        cabin.Key(1) != mo::RasterBias{-17, 1.5f, 0.5f}.Key(1) && cabin.Key(1) != mo::RasterBias{-17, 1.25f, 0.75f}.Key(1),
+  const mo::RasterBias bias{-17, 1.25f, 0.5f};
+  Check(bias.Key(1) != bias.Key(2) && bias.Key(1) != mo::RasterBias{-18, 1.25f, 0.5f}.Key(1) &&
+        bias.Key(1) != mo::RasterBias{-17, 1.5f, 0.5f}.Key(1) && bias.Key(1) != mo::RasterBias{-17, 1.25f, 0.75f}.Key(1),
         "the vertex variant and each raster bias value distinguish pipelines");
   Check(mo::RasterBias{17, -0.0f, 0.0f}.Key(1) == mo::RasterBias{17, 0.0f, -0.0f}.Key(1), "signed zero uses the same bias pipeline");
   Check(mo::ClampDistance(0.0) == mo::kMinDistance && mo::ClampDistance(1e9) == mo::kMaxDistance && mo::ClampDistance(std::nan("")) == mv::kAssumedDistance && mo::ClampDistance(20.0) == 20.0,
@@ -1103,8 +1100,9 @@ void TestFiles(const std::string& src) {
   Check(Has(scene, "frame.depth_bias = d.bias.constant;") && Has(scene, "frame.depth_bias_slope = d.bias.slope;") &&
             Has(frame_cpp, "out->depth_bias = d.depth_bias;") && Has(frame_cpp, "out->depth_bias_slope = d.depth_bias_slope;") && Has(frame_cpp, "out->depth_bias_clamp = d.depth_bias_clamp;") &&
             Has(host, "desc.depthBias = bias.constant;") && Has(host, "desc.slopeScaledDepthBias = bias.slope;") && Has(host, "desc.depthBiasClamp = bias.clamp;") &&
-            Has(host, "rules::ReplayBias(cabin, {d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp})"),
-        "the cabin overlay uses the original draw's raster bias in the replay pipeline");
+            Has(host, "const rules::RasterBias bias{d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp};") &&
+            Has(host, "Pipeline(choice.id, variant, bias, &item_pending)") && Has(host, "CoveragePipeline(choice.id, variant, bias)"),
+        "every pane uses its original raster bias for both colour and coverage");
   Check(Has(scene, "depth_key.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);") && Has(scene, "depth_key.base_tiles = temporal::kMainDepthBase;"), "the overlay finds the main depth by its identity");
   Check(Has(scene_h, "void SetMirrorOverlay(MirrorOverlay* mirror_overlay)") && Has(renderer, "scene_.SetMirrorOverlay(&mirror_overlay_);") && Has(renderer, "mirror_overlay_.Initialize(device_, frames_, heap_, passes_, edram_, pass_timing_);") &&
             Has(renderer_h, "MirrorOverlay mirror_overlay_;"),
