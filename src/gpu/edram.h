@@ -29,7 +29,7 @@
 // Layout: each target remembers its last layout; Transition records a
 // barrier only when it changes.
 //
-// Shader views (M4.6): a resolve reads a target through bindless
+// Shader views: a resolve reads a target through bindless
 // slots -- the colour or depth plane, and the stencil plane of a depth target
 // (Plume's planeSlice, a fork addition) -- made on the first resolve that asks
 // (SampleSlots) and remade when the texture is replaced by growth. Clears
@@ -37,7 +37,7 @@
 // the clears a resolve does after its copy, with one value rule
 // (EncodeColorClear).
 //
-// Ownership (M5.2d): the identities never exchange contents, and
+// Ownership: the identities never exchange contents, and
 // the census (24.3) found the guest never needs them to -- every change of
 // configuration over another's tiles starts with a clear or an opaque full
 // rect. That is watched, not assumed: per EDRAM tile (80x16 samples, the
@@ -47,13 +47,13 @@
 // An access that replaces every texel of an aspect it touches takes it; one
 // that may keep, blend or read what an aspect held, over tiles another
 // identity wrote last, is counted and reported -- on the console it would
-// see that identity's bytes, which the host does not carry over (TODO
-// M5.2d). A detector may report too much, never too little. It runs only
+// see that identity's bytes, which the host does not carry over.
+// The detector is conservative. It runs only
 // with mcla_gpu_edram_aliasing, read at start: off, none of its work is done
 // (no owners, no tile map, no notes, no query pool); its coverage checks
 // only with mcla_gpu_coverage_queries as well.
 //
-// Reach (the M5.2d closure): whether inherited bytes leave the
+// Reach of inherited bytes: whether inherited bytes leave the
 // EDRAM. A write that keeps or blends another identity's tiles marks them
 // (taint, per tile and aspect) until something takes them; a resolve whose
 // source had another identity's tiles or marked ones is an inherited resolve,
@@ -185,7 +185,7 @@ class EdramTargets {
     uint32_t height = 0;  // guest pixels
     Scale scale;          // host pixels per guest pixel, each way
     // Samples of the host texture: the guest's (key.samples), or, on an image of the screen the
-    // guest multisamples, the host's samples for the screen (M6d.2, HostSamplesFor): the MSAA
+    // guest multisamples, the host's samples for the screen (HostSamplesFor): the MSAA
     // level in force (msaa_level(): 1 for OFF and while an upscaler runs). That may be fewer than
     // the guest's: the game's own layout is always 2 samples, and its pause menu and map world
     // view 4, and both get the samples of the level. Fixed when it is made, like the scale;
@@ -967,7 +967,7 @@ class EdramTargets {
     uint64_t made_unscaled = 0;     // ... at the guest's size
     uint64_t declared_unknown = 0;  // classifications with no declared size (guest's size)
     uint64_t scale_conflicts = 0;   // uses whose declared size gives another scale than the target's
-    uint64_t made_host_msaa = 0;    // targets made with other samples than the guest's (M6d.2)
+    uint64_t made_host_msaa = 0;    // targets made with other samples than the guest's
     uint64_t made_side = 0;         // targets made as a member of a side view class
     uint64_t trimmed = 0;           // textures released for want of video memory (Trim)
     uint64_t remade = 0;            // ... made again by a Get

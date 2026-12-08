@@ -2443,7 +2443,7 @@ void ContactChecks(const std::string& src) {
     Check(!hlsl_shim::LpTakesContact(hl, true), "... and not a police light");
   }
 
-  // THE OWNER'S CASE as a box. The body is a solid box (x -1..1, y 0..1, z -2..1) with a vent: a slot cut into its front (z = 1) face, 0.4 m wide (x 0.2..0.6) and 0.5 m deep. The light is on the
+  // THE REFERENCE CASE as a box. The body is a solid box (x -1..1, y 0..1, z -2..1) with a vent: a slot cut into its front (z = 1) face, 0.4 m wide (x 0.2..0.6) and 0.5 m deep. The light is on the
   // left (x -3) at the height of the slot's middle. The camera is up front and to the left.
   //   - the front face (normal +z) faces away from the light: N.L gives it 0 (the far side of a box needs nothing more);
   //   - the left face (normal -x) faces the light and is open to it: lit, the contact term leaves it alone;

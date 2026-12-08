@@ -5,7 +5,7 @@
 // One texture descriptor set and one sampler descriptor set for the whole
 // process, created once and bound by every pipeline that samples. A shader
 // picks its texture and sampler by index (push constants today, the guest
-// shader contract in M3), so binding a texture is writing one descriptor into a
+// shader contract), so binding a texture is writing one descriptor into a
 // free slot, and nothing is ever rebound per draw.
 //
 //   textures: kBindlessTextureCount slots, one boundless range at binding 0.
@@ -15,7 +15,7 @@
 //   samplers: kBindlessSamplerCount slots. Slots 0..3 are the four fixed
 //             samplers (linear/point x clamp/wrap) the overlay asks for, as
 //             the SDK's D3D12 immediate drawer does. Samplers built from guest
-//             state get slots of their own with the sampler cache (M4).
+//             state get slots of their own with the sampler cache.
 //
 // The texture set is the same set at every space a shader declares a texture
 // array of a different dimension (reblue device_pipelines.cpp binds one set at
@@ -27,7 +27,7 @@
 // Sizes: Plume's D3D12 device has one shader-visible view heap of 65536 and one
 // sampler heap of 1024 for every set (plume_d3d12.cpp ShaderDescriptorHeapSize,
 // SamplerDescriptorHeapSize). Half of each is taken here, as reeot does; the
-// rest is left for the compute sets of untiling and resolve (M5). reblue takes
+// rest is left for the compute sets of untiling and resolve. reblue takes
 // the whole view heap.
 //
 // Release. A command list in flight may still index a slot, so a released slot

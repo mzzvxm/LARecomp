@@ -4,13 +4,13 @@
 // shapes of this header and of the wire format are what the verbs (B), the world queries (C), the tools (D) and the panel (E) build against; add to
 // it, never change a name or a shape.
 //
-// ONE command layer. A panel button, a scene-file line and an agent's request are the same thing: a named command with JSON arguments that is
-// answered with a JSON result or a coded error. The panel posts commands (Post), an agent sends them over loopback TCP (line_server.h), a
+// ONE command layer. A panel button, a scene-file line and a client's request are the same thing: a named command with JSON arguments that is
+// answered with a JSON result or a coded error. The panel posts commands (Post), a client sends them over loopback TCP (line_server.h), a
 // handler runs them on the game thread at an update boundary (Tick, called from Patch_DeltaTimePre after TickScene and before TickCars), and
 // the answer goes back to whoever sent it. The game never calls the panel: it publishes a Snapshot every update, and the panel reads that.
 //
 //   panel (UI thread) --\                              /--> Tick() on the game thread: drains <= kMaxCommandsPerTick commands within
-//   agent (TCP IO thread) ---> command queue (mutex) ---<     kTickBudgetMs, runs each handler, polls the deferred replies, publishes the
+//   client (TCP IO thread) ---> command queue (mutex) ---<     kTickBudgetMs, runs each handler, polls the deferred replies, publishes the
 //   console line in the panel -/                         \--> snapshot, and hands replies and events to their sender / listeners
 //
 // THREADS. Handlers and snapshot contributors run on the GAME thread only (inside Tick). Post, PublishEvent, GetSnapshot, AddEventListener
@@ -40,12 +40,12 @@ namespace mc::cinematic::director {
 inline constexpr int kProtocolVersion = 1;
 inline constexpr int kMaxCommandsPerTick = 16;     // handlers run per update ...
 inline constexpr double kTickBudgetMs = 2.0;       // ... and within this much time; the rest wait for the next update
-inline constexpr size_t kMaxClients = 4;           // agents connected at once
+inline constexpr size_t kMaxClients = 4;           // clients connected at once
 inline constexpr double kDefaultTimeoutS = 30.0;   // a deferred reply that is not finished in this long becomes a `timeout` error
 
 // ---------------------------------------------------------------------------------------------------------------- requests and replies
 
-// Where a command came from (for the panel's audit line and the permissions: only an agent's paths are held to the write root and token).
+// Where a command came from (for the panel's audit line and the permissions: only a client's paths are held to the write root and token).
 enum class Source : uint8_t { kAgent, kPanel, kConsole, kInternal };
 const char* SourceName(Source source);
 
@@ -56,7 +56,7 @@ struct Request {
     std::string cmd;            // "camera.set"
     Json args = Json::Object(); // always an object ({} when the caller sent none)
     Source source = Source::kInternal;
-    int client = -1;            // the agent's connection number (0..kMaxClients-1), -1 for the panel and internal
+    int client = -1;            // the client's connection number (0..kMaxClients-1), -1 for the panel and internal
     bool wait_settled = false;  // "wait":"settled": a handler that can wait (seek, shot, car.spawn, scene.load, ...) answers when the world has settled
     double timeout_s = kDefaultTimeoutS;
 };
@@ -169,9 +169,8 @@ std::string FormatConsoleLine(std::string_view cmd, const Json& args);
 
 // ---------------------------------------------------------------------------------------------------------------- events
 
-// An event goes to every authenticated agent's connection as {"event":name, ...fields} (no id) and to every listener. Any thread. The events
-// of the protocol are in documentation/DIRECTOR-PROTOCOL.md: scene.reloaded, scene.state, key.reached, car.ready, shot.done, take.done, edit,
-// agent (and take.progress). A handler may publish its own; name them "group.what".
+// An event goes to every authenticated client's connection as {"event":name, ...fields} (no id) and to every listener. Any thread. The events
+// of the protocol are in documentation/DIRECTOR-PROTOCOL.md. Use "group.what" when adding events for a handler.
 void PublishEvent(std::string_view name, Json fields = Json::Object());
 using EventListener = std::function<void(std::string_view name, const Json& event)>;  // `event` is the whole object, "event" member included
 int AddEventListener(EventListener listener);  // a token for RemoveEventListener
@@ -245,7 +244,7 @@ struct SnapCheck {  // "checks of the current key" (the storyboard checks: subje
 };
 struct SnapAgent {
     int client = 0;
-    std::string name;      // what the agent called itself in `auth` (or "agent N")
+    std::string name;      // the name provided at authentication, or a generated name
     std::string last_cmd;  // the last command it sent, as the console line
     double last_cmd_age_s = 0;
     uint64_t commands = 0;
@@ -279,8 +278,8 @@ struct Snapshot {
     std::vector<SnapCamSample> cam_path;
     std::vector<SnapCheck> checks;
     std::vector<SnapAgent> agents;
-    int selected_line = 0;           // ui.select: the line an agent pointed at (0 = none)
-    std::string ui_request;          // ui.open: the panel an agent asked for ("director", "timeline", ...); the panel acts when ui_request_serial changes
+    int selected_line = 0;           // ui.select: the line a client pointed at (0 = none)
+    std::string ui_request;          // ui.open: the panel a client asked for ("director", "timeline", ...); the panel acts when ui_request_serial changes
     uint64_t ui_request_serial = 0;
     std::string preset;
     bool preset_rt = false, preset_label = false, preset_warming = false;
@@ -288,7 +287,7 @@ struct Snapshot {
     std::string take_name;
     uint64_t take_frames = 0;
     bool can_undo = false, can_redo = false;
-    std::string last_edit_by;        // "panel", "agent", "file", ... who changed the scene last
+    std::string last_edit_by;        // source of the most recent scene edit
     uint64_t proposal_serial = 0;    // scene.propose: counts proposals; the panel offers the one in `proposal_path` (empty = none pending)
     std::string proposal_path, proposal_note;
 };
@@ -300,7 +299,7 @@ std::shared_ptr<const Snapshot> GetSnapshot();
 using SnapshotContributor = void (*)(Snapshot&);
 void AddSnapshotContributor(SnapshotContributor contributor);
 
-// The commands the panel and the agents ran lately, newest last (the "what I did" strip and the agents' audit line). Any thread.
+// The commands the panel and the clients ran lately, newest last (the "what I did" strip and the clients' audit line). Any thread.
 struct LoggedCommand {
     uint64_t seq = 0;
     Source source = Source::kInternal;

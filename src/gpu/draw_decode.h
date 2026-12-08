@@ -3,7 +3,7 @@
 // MCLA GPU renderer -- reading the captured records
 // ===========================================================================
 // Views over the records of records.h, for every consumer on the render thread
-// (the M3 validator, the M4 replay): the register windows by register number
+// for validation and replay: the register windows by register number
 // through the packed block map (guest_device.h), the fetch constants, the
 // variable parts of a draw. Raw guest bytes are swapped here and nowhere else.
 //

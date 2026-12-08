@@ -42,7 +42,7 @@
 // made on the render thread when the draw that needs it may not be left out,
 // and by a builder thread when it may (background builds, below).
 //
-// Persistence (M5.3; mcla_gpu_pipeline_cache): every pipeline
+// Persistence (mcla_gpu_pipeline_cache): every pipeline
 // created is recorded -- its key, with the input layout by content (the
 // session's InputLayout::id means nothing to the next one) -- and the records
 // go to cache/mcla_gpu_pipelines_<backend>.bin beside the executable, the
@@ -53,7 +53,7 @@
 // (mcla_pipelines.bin, built with tools/pipelines/pipeline_list.py; the pack's own
 // folder does not matter) and is read after them, so a first start precaches what
 // play usually needs.
-// Precache (M5.3b): workers make the records' pipelines ahead of use, in the
+// Precache: workers make the records' pipelines ahead of use, in the
 // file's order; Get takes one that is ready, waits for one being made, and
 // makes one no worker has taken yet itself (the workers then skip it). A
 // pipeline is taken only for a layout equal to its record's, byte for byte.

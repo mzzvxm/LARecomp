@@ -11,7 +11,7 @@
 //   t8  gCityMaterials  StructuredBuffer<uint4>    two rows a material (HitMaterial::Pack), indexed by a run's material id; material 0 is the default
 //   t9  gCityTextures   StructuredBuffer<uint4>    one row a texture (GpuTextureRow), indexed by a material's texture index
 // The decode of a ray query's committed triangle hit: CityHitDecode(InstanceID, CommittedGeometryIndex, CommittedPrimitiveIndex, CommittedTriangleBarycentrics); inside the candidate
-// loop of an alpha tested geometry the same call takes the Candidate* twins of the four values (the exact alpha of M1c reads the texture's alpha at the decoded uv). The positions it
+// loop of an alpha tested geometry the same call takes the Candidate* twins of the four values (exact alpha testing reads the texture's alpha at the decoded uv). The positions it
 // returns are in the structure's own space (the world: the pack's positions are world positions); the instance's transform (CommittedObjectToWorld3x4) takes them to the frame's
 // view space, the geometric normal likewise (it is the normal of an unscaled rigid transform: rotate it).
 //

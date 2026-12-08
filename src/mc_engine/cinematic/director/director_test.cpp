@@ -944,7 +944,7 @@ struct TestClient {
             buf.append(tmp, static_cast<size_t>(n));
         }
     }
-    // The next line that is not an event (agent connect events and the like come in between); "" on a timeout.
+    // The next line that is not an event (client connect events and the like come in between); "" on a timeout.
     std::string Reply() {
         while (true) {
             const std::string l = Line();

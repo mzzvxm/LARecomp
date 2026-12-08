@@ -185,7 +185,7 @@ class TextureCache {
   // This is the same hole BufferCache had: an entry, once uploaded, was
   // returned for the rest of the session. Textures stream in, so a tile
   // sampled while it was still arriving froze half-decoded -- measured on the
-  // map screen ("maps-bugs.rdc"), where tile 11256 is a 512x512 BC1 whose left
+  // map screen (observed in a frame capture), where tile 11256 is a 512x512 BC1 whose left
   // half is still the untouched upload buffer, and the tiles that were sampled
   // early stay black in a regular grid across the map.
   //

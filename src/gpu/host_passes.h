@@ -11,7 +11,7 @@
 // Texture2DMS<uint4>[]: a descriptor carries its own dimension and format, so
 // one set serves every view type, each declared in a space of its own as the
 // guest shaders' layout does (layout.h) -- the BindlessHeap's sampler set at
-// space 4 (M6c: FSR1's gathers, FXAA and SMAA filter; the other
+// space 4 (FSR1's gathers, FXAA and SMAA filter; the other
 // passes Load texels and leave it unused; hlsl/host_pass_samplers.hlsli) and
 // the push range at (b0, space4).
 //
@@ -40,7 +40,7 @@ class BindlessHeap;
 class Device;
 class FrameRing;
 
-// An image one host pass draws into and the next one samples (M6c): the texture, its view in a bindless slot, its framebuffer, and the
+// An image one host pass draws into and the next one samples: the texture, its view in a bindless slot, its framebuffer, and the
 // layout it was left in (HostPasses::EnsureImage/DrawInto).
 struct HostImage {
   // Release order matters: the view and the framebuffer read their texture when they are destroyed. The destructor (members in

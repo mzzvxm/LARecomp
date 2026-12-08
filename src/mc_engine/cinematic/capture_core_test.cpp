@@ -10,7 +10,7 @@
 //
 // The part that matters is TestPipeline: the two threads of the game and the render thread's one-frame lead, replayed as an
 // event list, with the first capture's way of tagging (a frame is whatever the update count was at its swap) and with the
-// hand-over's stamp. The first fails exactly as the E7 take did (a repeated first frame, the last frame cut off); the second
+// hand-over's stamp. The first fails with the original capture symptom (a repeated first frame, the last frame cut off); the second
 // is exact whatever the render thread's lead was when the take began.
 
 #include <atomic>
@@ -494,7 +494,7 @@ void TestPipeline() {
         // first gate and counted as the take's; the last frame, 7636, was handed over after the count the gate waited for
         CheckU(p.take.Rows(), 240, "swap-time tagging: 240 rows, but...");
         Check(!p.shown.empty() && p.shown.front() == 7396, "swap-time tagging: the first picture is update 7396's, from before the take");
-        Check(!p.shown.empty() && p.shown.back() == 7635, "swap-time tagging: the last picture is update 7635's (E7: 7636's was lost)");
+        Check(!p.shown.empty() && p.shown.back() == 7635, "swap-time tagging: the last picture is update 7635's");
         Check(!Consecutive(p.shown, 7397, 240), "swap-time tagging does not give pictures 7397..7636");
     }
     // The stamp, whichever way the render thread runs: behind (swaps a frame only when it has to) or eager.
