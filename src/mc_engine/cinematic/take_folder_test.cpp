@@ -843,7 +843,8 @@ void TestJson() {
     Check(!JsonReader("{\"a\": \"x\ny\"}").Parse(&junk), "and a raw newline in a string");
 
     // take.json of a finished take
-    const TakeReport rep = SampleReport();
+    TakeReport rep = SampleReport();
+    rep.scene_resets = {17, true, false, true, {4, false}};
     const std::string text = BuildTakeJson(rep);
     J t;
     Check(JsonReader(text).Parse(&t), "take.json reads back as JSON");
@@ -860,6 +861,14 @@ void TestJson() {
           "take start round-trips at full precision");
     Check(scene && scene->Get("step_s") && scene->Get("step_s")->d == rep.scene_step_s,
           "take step round-trips at full precision");
+    const J* resets = t.Get("capture_resets");
+    Check(resets && resets->Get("environment_epoch") && resets->Get("environment_epoch")->d == 17 &&
+          resets->Get("wheels") && resets->Get("wheels")->d == 4 &&
+          resets->Get("environment_map") && resets->Get("environment_map")->b &&
+          resets->Get("ssr_history") && resets->Get("ssr_history")->b &&
+          resets->Get("car_reflection_history") && !resets->Get("car_reflection_history")->b &&
+          resets->Get("all_scene_car_wheels") && !resets->Get("all_scene_car_wheels")->b,
+          "the take records exactly the resets it performed");
     const J* exe = t.Get("exe");
     Check(exe && exe->Get("commit") && exe->Get("commit")->s == rep.exe_commit, "exe commit");
     const J* pic = t.Get("picture");
