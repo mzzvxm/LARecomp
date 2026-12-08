@@ -52,6 +52,7 @@
 #endif
 
 #include "gpu/cache_file_check.h"
+#include "isoinstaller/remembered_install_path.h"
 #include "native_gfx/d3d12/library_file.h"
 #include "os/file_replace.h"
 
@@ -579,6 +580,96 @@ void TestWriteFileReplacing(const fs::path& dir) {
   CHECK(waits == 2 * (options.max_attempts - 1));
 }
 
+void TestRememberedInstallPath(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const fs::path folder = dir / "remembered-install";
+  const fs::path marker = folder / kInstallPathFile;
+  const fs::path original = dir / "Original Install";
+  const fs::path first = dir / u8"Instala\u00E7\u00E3o";
+  const fs::path second = dir / u8"\u8ECA Install";
+  std::string why;
+
+  const auto bytes_of = [](const fs::path& path) {
+    const std::u8string utf8 = path.u8string();
+    return std::string(utf8.begin(), utf8.end());
+  };
+  const fs::path previous_cwd = fs::current_path();
+  fs::current_path(dir);
+  CHECK(!WriteRememberedInstallPath({}, original, why));
+  CHECK(!fs::exists(kInstallPathFile));
+  fs::current_path(previous_cwd);
+  why.clear();
+  CHECK(ReadRememberedInstallPath(folder).empty());
+  CHECK(WriteRememberedInstallPath(folder, original, why));
+  CHECK(Read(marker) == bytes_of(original));
+  CHECK(ReadRememberedInstallPath(folder) == original);
+  CHECK(WriteRememberedInstallPath(folder, original, why));
+  CHECK(Read(marker) == bytes_of(original));
+  Write(marker, bytes_of(original) + "\nignored second line\n");
+  CHECK(ReadRememberedInstallPath(folder) == original);
+
+  const auto refuse_then_retry = [&](const char* label, const fs::path& previous,
+                                     const fs::path& next, const auto& refused_write) {
+    const std::string before = Read(marker);
+    CHECK(!before.empty());
+    CHECK(ReadRememberedInstallPath(folder) == previous);
+    why.clear();
+    CHECK(!refused_write());
+    CHECK(!why.empty());
+    const std::string after = Read(marker);
+    CHECK(after == before);
+    CHECK(ReadRememberedInstallPath(folder) == previous);
+    CHECK(CountTemps(folder) == 0);
+    std::printf("  remembered install %s: marker digest %016llx -> %016llx (%s)\n", label,
+                static_cast<unsigned long long>(Fnv(before, before.size())),
+                static_cast<unsigned long long>(Fnv(after, after.size())), why.c_str());
+    CHECK(WriteRememberedInstallPath(folder, next, why));
+    CHECK(Read(marker) == bytes_of(next));
+    CHECK(ReadRememberedInstallPath(folder).u8string() == next.u8string());
+    CHECK(CountTemps(folder) == 0);
+  };
+
+  const auto injected_refusal = [&](const fs::path& next, MoveError error) {
+    int attempts = 0;
+    const MoveHooks hooks{
+        .try_move = [&](const fs::path& temp, const fs::path& target, std::string* reason) {
+          ++attempts;
+          CHECK(target == marker);
+          CHECK(temp != marker && temp.parent_path() == folder);
+          CHECK(Read(temp) == bytes_of(next));
+          if (reason) *reason = "fixture refused marker replacement";
+          return error;
+        },
+        .wait = [](int) {},
+    };
+    const bool written = WriteRememberedInstallPath(folder, next, why, hooks);
+    CHECK(attempts == (error == MoveError::kBusy ? MoveOptions{}.max_attempts : 1));
+    CHECK(why.find("fixture refused marker replacement") != std::string::npos);
+    return written;
+  };
+  refuse_then_retry("injected refusal", original, first,
+                    [&] { return injected_refusal(first, MoveError::kOther); });
+
+#if defined(_WIN32)
+  refuse_then_retry("Windows sharing refusal", first, second, [&] {
+    // Permit an in-place write and deny replacement so a truncating writer fails this test.
+    const HANDLE reader = CreateFileW(marker.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(reader != INVALID_HANDLE_VALUE);
+    if (reader == INVALID_HANDLE_VALUE) return true;
+    const bool written = WriteRememberedInstallPath(folder, second, why);
+    CHECK(CloseHandle(reader) != 0);
+    CHECK(why.find("(error 32)") != std::string::npos || why.find("(error 5)") != std::string::npos ||
+          why.find("(error 33)") != std::string::npos);
+    return written;
+  });
+#else
+  // POSIX permits renaming over an open file. Inject a busy rename for this second retry.
+  refuse_then_retry("injected busy refusal", first, second,
+                    [&] { return injected_refusal(second, MoveError::kBusy); });
+#endif
+}
+
 // Six writers with different whole files (two games with different pipeline records, say) replace one target: whoever is last wins, and the file is whole.
 void TestRaceDifferentFiles(const fs::path& dir) {
   const fs::path folder = dir / "race_different";
@@ -790,6 +881,7 @@ int main(int argc, char** argv) {
   TestRace(dir);
   TestUniqueTempPath(dir);
   TestWriteFileReplacing(dir);
+  TestRememberedInstallPath(dir);
   TestRaceDifferentFiles(dir);
   TestReplaceReader(dir);
   TestReaderDuringReplace(dir);
