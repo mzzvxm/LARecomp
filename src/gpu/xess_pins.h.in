@@ -1,0 +1,10 @@
+#pragma once
+
+namespace mcla::gpu::xess::pins {
+inline constexpr char kSrVersion[] = "@LARECOMP_XESS_KIT_sr_version@";
+inline constexpr char kLlVersion[] = "@LARECOMP_XESS_KIT_low_latency_version@";
+inline constexpr char kFgVersion[] = "@LARECOMP_XESS_KIT_frame_generation_version@";
+inline constexpr char kSrSha[] = "@LARECOMP_XESS_KIT_sr_sha256@";
+inline constexpr char kLlSha[] = "@LARECOMP_XESS_KIT_low_latency_sha256@";
+inline constexpr char kFgSha[] = "@LARECOMP_XESS_KIT_frame_generation_sha256@";
+}  // namespace mcla::gpu::xess::pins
