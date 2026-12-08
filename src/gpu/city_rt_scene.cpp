@@ -21,6 +21,7 @@
 #include "city_refl_setting.h"
 #include "device.h"
 #include "gfx_preset.h"
+#include "gpu_class.h"
 #include "hitch.h"
 #include "pass_timing.h"
 #include "rt_tier.h"
@@ -757,7 +758,7 @@ bool CityRtScene::BuildStaged(plume::RenderCommandList* list, uint32_t slot_inde
         hit_bad_data_logged_ = true;
         REXLOG_WARN("{} sector {} {}: the hit data does not fit its mesh ({}): built without it (logged once)", kPrefix, s.sector, s.detail == city_rt::Detail::kHi ? "hi detail" : "lod", job.block.detail);
       }
-      // kBadData and kNotReady fall through: the mesh is built as in M1, its row stays invalid
+      // kBadData and kNotReady fall through: the mesh is built without hit data, its row stays invalid
     }
     if (!job.pooled) {
       const uint64_t position_bytes = PositionBytes(m);
@@ -1040,6 +1041,10 @@ void CityRtScene::RefreshTexturePriorities() {
     if (hi) hit_->SetSectorDistance(i, false, distance);
     if (lod) hit_->SetSectorDistance(i, true, distance);
   }
+}
+
+float CityRtScene::SafeRange() const {
+  return SafeRange(city_rt::GameHiRadius(gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get())));
 }
 
 float CityRtScene::SafeRange(float game_hi_radius) const {

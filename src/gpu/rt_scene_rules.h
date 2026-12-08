@@ -50,9 +50,9 @@ constexpr Level MaxLevel(Level a, Level b) { return uint8_t(a) >= uint8_t(b) ? a
 enum class Consumer : uint8_t {
   kCars,             // the car effects (car_rt_ao, car_rt_refl, the opponents' pass: the car scene's own Request())
   kCitySunShadow,    // the city's ray traced sun shadows (city_rt_shadow.h)
-  kCityReflections,  // M2: the car paint, glass and chrome reflecting the city
-  kSsrFallback,      // M2: the screen space reflections' ray traced fallback
-  kCityGi,           // M3: the global illumination's probes and rays
+  kCityReflections,  // the car paint, glass and chrome reflecting the city
+  kSsrFallback,      // the screen space reflections' ray traced fallback
+  kCityGi,           // the global illumination's probes and rays
   kCheck,            // the debug checks (mcla_gpu_car_rt_check, mcla_gpu_city_rt_check, mcla_gpu_city_hit_data)
   kRtLights,         // the ray traced visibility of the top K lights (rt_lights.h, mcla_gpu_rt_lights)
   kRtAo,
@@ -342,7 +342,7 @@ class CameraPredictor {
   }
 
   // True when the view looks down -z (the game's own view matrix: the instance transform flips z), false when it already has z forward. Judged by a point kProbeMetres ahead of
-  // the camera along minus row 2 of the pose: its z in the view is negative in the game's convention. The same test as car_rt_scene_rules.h ViewZSign, with the camera for the car.
+  // the camera along minus row 2 of the pose: its z in the view is negative in the game's convention.
   static bool LooksDownMinusZ(const temporal::Mat4& view, const temporal::Mat4& view_inverse) {
     double ahead[3];
     for (int k = 0; k < 3; ++k) ahead[k] = view_inverse.m[3][k] - view_inverse.m[2][k] * kProbeMetres;

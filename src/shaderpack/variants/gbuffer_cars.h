@@ -47,8 +47,6 @@
 // car_chrome (xChrome::PS_Chrome): the car variant's edits first (ascending feature index), then these insertions on the text it leaves; its 112 byte block comes first, the G-buffer's
 // 48 bytes after it (byte 720). The two are the only car shaders another stage edits (the night's xAmbientVehicle::PSMultiLight and xPed::PSMultiLight are the night stage's).
 //
-//
-//
 // ===========================================================================
 
 #include <cstddef>
@@ -74,7 +72,6 @@ inline constexpr uint32_t kGBufferCarsVsVersion = 1;
 
 // How many planes the stage declares (1: the normal, 2: + the albedo and the lit weight, 3: + the material): the core's, so that the car stage declares exactly what every pipeline
 // that carries the sidecar has (gbuffer_rules.h): every stage declares RT1, RT2 and RT3.
-//
 inline constexpr uint32_t kGBufferCarsPlanes = mcla::gpu::gbuffer::PlaneCount(mcla::gpu::gbuffer::kStagePlanes);
 
 enum class GBufferCarNormal : uint8_t {

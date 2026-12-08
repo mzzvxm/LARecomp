@@ -59,7 +59,7 @@ VertexLayout LayoutOfDeclaration(uint32_t fvf, uint64_t channel_sizes, uint32_t 
 constexpr uint32_t CornerColourOfD3dColor(uint32_t word) { return PackCornerColour((word >> 16) & 0xFFu, (word >> 8) & 0xFFu, word & 0xFFu, word >> 24); }
 inline constexpr uint32_t kWhiteCorner = 0xFFFFFFFFu;  // the colour of a corner the vertex has no colour for: white, ambient occlusion 1
 
-// What the builder may throw away to keep the hit pack inside the owner's 200 to 300 MB (with the textures): the corners are made lossy here, before they are coded (the corner
+// What the builder may throw away to keep the hit pack inside the 200 to 300 MB budget (with the textures): the corners are made lossy here, before they are coded (the corner
 // stream itself, hit_corner_codec.h, is lossless). The numbers are in the stamp. Measured on the retail game (hit file, 67.9 M corners; uv step / AO bits / tint bits): the indexed
 // stream alone, lossless (0 / 8 / 8) = 187.5 MiB; 12 / 8 / 8 = 179.4 MiB; 12 / 7 / 6 (these defaults) = 166.1 MiB; 11 / 6 / 4 = 140.6 MiB; 10 / 6 / 4 = 137.7 MiB. The defaults lose
 // next to nothing a reflection could show (1/16 texel at 256 pixels, a 0.8 percent step of ambient occlusion) and leave the textures (30 to 67 MB) room inside the budget.

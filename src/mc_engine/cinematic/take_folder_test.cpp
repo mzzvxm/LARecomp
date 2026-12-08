@@ -153,7 +153,7 @@ void TestMemory() {
     CheckU(p.gpu_buffers, 4, "all GPU buffers");
     CheckU(p.ring, 4, "the whole ring");
     CheckU(p.total_bytes, 8 * 33177600ull, "eight buffers");
-    CheckEq(FormatMib(p.total_bytes), "253.1 MiB", "what E7's 4K take held (8 x 31.6 MiB)");
+    CheckEq(FormatMib(p.total_bytes), "253.1 MiB", "readback memory for the 4K take (8 x 31.6 MiB)");
     Check(p.text.empty(), "nothing cut: no note");
 
     // a width whose rows are not a multiple of 256: the GPU buffer is padded, the host buffer is not

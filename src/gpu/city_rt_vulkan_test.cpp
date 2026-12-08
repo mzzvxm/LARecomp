@@ -1,4 +1,4 @@
-// What the city's ray tracing needs to be right on Vulkan, as checks of the sources (CITY-VK, 2026-11-22). Direct3D 12 forgives what Vulkan does not; none of these
+// What the city's ray tracing needs to be right on Vulkan, as checks of the sources. Direct3D 12 forgives what Vulkan does not; none of these
 // can be seen without a Vulkan device and its validation layer, and all of them can be read in the text:
 //
 //   1. every shader that traces rays (RayQuery or RaytracingAccelerationStructure in the shader or in anything it includes, however deep) is built through
@@ -190,7 +190,8 @@ const ImagePair kImages[] = {
 std::string HostFormatOf(const std::string& spirv_format) {
   static const std::map<std::string, std::string> kMap = {{"rgba8", "R8G8B8A8_UNORM"}, {"rgba16f", "R16G16B16A16_FLOAT"}, {"rg16f", "R16G16_FLOAT"},
                                                           {"r16f", "R16_FLOAT"},        {"r32f", "R32_FLOAT"},            {"r8", "R8_UNORM"},
-                                                          {"rgba8snorm", "R8G8B8A8_SNORM"}, {"r32ui", "R32_UINT"}, {"rgba32f", "R32G32B32A32_FLOAT"}};
+                                                          {"rgba8snorm", "R8G8B8A8_SNORM"}, {"r32ui", "R32_UINT"}, {"rgba32f", "R32G32B32A32_FLOAT"},
+                                                          {"rgb10_a2", "R10G10B10A2_UNORM"}};
   const auto it = kMap.find(spirv_format);
   return it == kMap.end() ? std::string() : it->second;
 }
@@ -227,7 +228,7 @@ void TestStorageImageFormats(const std::filesystem::path& folder) {
     const std::string made = CppFormatOf(cpp, p.marker, p.constant);
     Check(made == p.host, label + ": the C++ makes the image in " + p.host + " (found '" + made + "')");
   }
-  // Every image format the shaders name is one of the eight the table knows: a new one is a new row above.
+  // Every image format the shaders name is one the table knows: a new one is a new row above.
   std::set<std::string> named;
   for (const auto& entry : std::filesystem::directory_iterator(folder / "hlsl")) {
     const std::string text = ReadAll(entry.path());

@@ -1,6 +1,6 @@
 #pragma once
 // ===========================================================================
-// LARecomp city pack -- the hit data as ONE operation (CITY-HIT-ACTION)
+// LARecomp city pack -- the hit data as ONE operation
 // ===========================================================================
 // The hit data is two files beside the city pack: the hit file (mcla_city_hit.v1.pack, hit_builder.h) and the texture file (mcla_city_tex.v1.pack, texture_set.h) that its texture table points
 // into, with ONE stamp (mcla_city_hit.stamp: it holds the texture file's size and the texture set's identity, and the texture file's header carries the hit file's table hash). Building them

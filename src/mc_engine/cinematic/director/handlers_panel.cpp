@@ -9,7 +9,6 @@
 //                      (Snapshot::cam_path). The cars a rig follows are taken where they are NOW (a chase camera over a car that drives is drawn behind the car's place at
 //                      this moment, so a moving rig path shows its shape at the car's present position).
 //
-//
 // Both are inert unless the Director is on (the commands need it; the contributor runs from its snapshot).
 //
 

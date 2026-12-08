@@ -496,7 +496,7 @@ GeometrySnapshot BuildGeometrySnapshot(const uint8_t* base, uint32_t dev, uint32
       // TEMP DIAG (remove once the stride is settled): the whole chain that
       // decides the vertex stride, once per distinct shape.
       //
-      // Measured in "native bugs.rdc": draws 22001 and 24762 bind stride 28
+      // Measured in a frame capture: draws 22001 and 24762 bind stride 28
       // while their vertex buffer holds a 40-byte period -- decoded at 40 the
       // positions form a clean lattice, at 28 they are garbage, and the
       // collapsed vertices are what stretch a triangle across the screen.
@@ -563,7 +563,7 @@ GeometrySnapshot BuildGeometrySnapshot(const uint8_t* base, uint32_t dev, uint32
     // g_SwappedTexcoords is set (see its README on 16-bit vertex formats) --
     // and nothing was ever filling that mask, so it stayed 0 = identity.
     //
-    // Measured in "brokenbuilds.rdc" draw 16209, the SAVINGS & TRUST sign:
+    // Measured in a frame capture draw 16209, the SAVINGS & TRUST sign:
     // input layout is POSITION R32G32B32_FLOAT @0 + TEXCOORD R16G16_FLOAT @20
     // in one 28-byte stream, and the post-VS TEXCOORD is (1,0) (1,1) (0,0)
     // (0,1) for screen corners bottom-left, bottom-right, top-left, top-right
@@ -589,7 +589,7 @@ GeometrySnapshot BuildGeometrySnapshot(const uint8_t* base, uint32_t dev, uint32
     // raw byte overshot by 255x -- bone 2 asked for register 1530, the shader's
     // own min(index, 191) clamp caught it, and every vertex not bound to bone 0
     // read the same matrix, which folded the car body into a vertical sliver
-    // while the unskinned wheels stayed correct ("where-the-car.rdc", draws
+    // while the unskinned wheels stayed correct (a frame capture, draws
     // 37604/37623/37642/37661).
     //
     // The paired weights keep the declaration's format too. Indices and weights
@@ -676,7 +676,7 @@ bool ResolveGeometryBuffers(GeometrySnapshot& s, uint32_t element_count,
       // The fetch constant's size is authoritative here, and widening the view
       // to cover the index range is NOT the fix for the wedges over the map.
       //
-      // Measured in "sem2d+mapglitch.rdc", draw 62374 (the map's road overlay,
+      // Measured in a frame capture, draw 62374 (the map's road overlay,
       // stride 32, baseVertex 0): the fetch says 3232 bytes = 101 vertices,
       // the index buffer is a clean quad list reaching vertex 403. Reading the
       // uploaded region past those 101 vertices gives 0xCDCDCDCD, so the

@@ -60,7 +60,6 @@ constexpr uint64_t kPageBytes = 8ull << 20;
 constexpr uint64_t kVertexStep = 16384;
 constexpr uint64_t kIndexStep = 65536;
 // What a mesh's structure is guessed to take before it is built, per triangle (for the cap's room only; the build's own size replaces it).
-//
 constexpr uint64_t kStructureBytesPerTriangle = 96;
 // Frames a staged mesh may find no room before it is given up.
 constexpr uint32_t kMaxAttempts = 30;
@@ -137,7 +136,7 @@ bool CarRtScene::Initialize(Device& device, FrameRing& frames, UploadRing& uploa
   uvs_index_ = set_builder_.addByteAddressBuffer(4);              // ray-hit shading: the texture coordinates ...
   materials_index_ = set_builder_.addStructuredBuffer(5);         // ... and the frame's lighting and the instances' materials
   hit_bindings_ = CityHitScene::AddBindings(set_builder_);  // t6 is the pool, t7 the sector table, t8 the materials and t9 the textures. Car UV and material data use t4 and t5.
-  world_bindings_ = RtWorldFrame::AddBindings(set_builder_);  // CITY-RT FRAME: t10 the world's rows, t11 the lamps (rt_world_frame.h)
+  world_bindings_ = RtWorldFrame::AddBindings(set_builder_);  // World frame: t10 the world's rows, t11 the lamps (rt_world_frame.h)
   set_builder_.end();
   for (SlotResources& slot : slots_) {
     // The views the ranges add up to: t0 the top level and t1..t5 (6), the hit data's four, the world frame's two. D3D12 sizes a set by this count, not by the ranges.
@@ -643,23 +642,8 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
     car_frame_->SetOtherCarView(predicted_view);
   }
 
-  // The camera's z. The frame says its camera is the AO's view space (z forward); the game's own view matrix looks down -z. The
-  // player's car is in front of the camera, so which side of the camera's plane it is on says which one this is.
-  // CHECK: Frame::view's x (right) and y (up) are taken as the AO's; the first check run says (a mirrored x or a wrong y leaves the
-  // coverage near 0 and the view 1 all magenta), and the log line below says which z it found.
-  if (player_drawn) {
-    const double position[3] = {frame.player_world.m[3][0], frame.player_world.m[3][1], frame.player_world.m[3][2]};
-    const int sign = rr::ViewZSign(frame.view, position);
-    if (sign != 0) {
-      const int state = sign < 0 ? 1 : -1;
-      if (state != flip_state_) {
-        flip_state_ = state;
-        REXLOG_INFO("{} the frame's camera matrix has z {}: {}", kPrefix, state == 1 ? "backward, as the game's own view matrix has it" : "forward, as the occlusion's view space has it",
-                    state == 1 ? "the instances' z is flipped into the occlusion's view space" : "used as it is");
-      }
-    }
-  }
-  const bool flip_z = player_drawn ? flip_state_ == 1 : predicted_flip_z;
+  // CameraFromBank already makes the car draw's view forward-Z. Its origin can be behind the camera in a bumper or free view.
+  const bool flip_z = !player_drawn && predicted_flip_z;
   const car_model_walk::ProofReport proof = walker.Resolve(frame.view, flip_z, &frame.other_cars);
   if (!player_drawn && frame.other_cars.empty()) {
     const bool walked_car = std::any_of(walker.walked().begin(), walker.walked().end(), [&](const auto& car) {
@@ -848,9 +832,9 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
   static const std::vector<rr::InstanceRow>& kOneRow = larecomp::Leak<const std::vector<rr::InstanceRow>>(1);   // never destroyed
   const std::vector<rr::InstanceRow>& rows = cars.rows.empty() ? kOneRow : cars.rows;
   instances_time.Stop();
-  // === END OF THE RT-CARS BLOCK ===
+  // === END OF CAR RAY TRACING ===
 
-  // === CITY-RT BLOCK (city_rt_scene.h): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
+  // === CITY RAY TRACING (city_rt_scene.h): the city's structures join the top level. They are read, planned and built here (recorded on this list), and their instances are
   // described in the frame's view space with the cars' own transform and the mask kMaskCity, which none of the cars' passes traces and the city's shadow pass does. Nothing when the
   // city scene is off or has no pack.
   bool city_recorded = false;
@@ -860,7 +844,7 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
                                 &scene_bounds);
     city_recorded = city_->recorded();
   }
-  // === END OF THE CITY-RT BLOCK ===
+  // === END CITY RAY TRACING ===
 
   // The top level's own description and the slot's buffers for it (the slot's GPU work is done: the FrameRing waited for it).
   SlotResources& res = slots_[slot];
@@ -1029,7 +1013,7 @@ bool CarRtScene::OnResolveCityOnly(plume::RenderCommandList* list, uint32_t slot
   hit_->Bind(res.set.get(), hit_bindings_, slot);
   hit_->RecordProbe(list, res.set.get(), set_builder_.descriptorSetDesc, *passes_, *heap_);
   if (world_) {
-    world_->NoteView(view, flip_z, /*car=*/false);  // CITY-RT FRAME: the predicted camera's view space, and t10, t11
+    world_->NoteView(view, flip_z, /*car=*/false);  // World frame: the predicted camera's view space, and t10, t11
     world_->Bind(res.set.get(), world_bindings_, slot);
   }
   view_.scene_valid = true;
@@ -1095,7 +1079,7 @@ void CarRtScene::UpdateLamps(const car_frame::Frame& frame, bool others_on) {
     lights_source_.SetEnabled(want);
     if (want && !lamps_logged_) {
       lamps_logged_ = true;
-      REXLOG_INFO("{} the other cars' lenses follow the game's own lamps (the light points of every car, 19 kinds, polled once a frame: LIGHT-UNIFY LU-8); a lens no lamp stands in keeps the night "
+      REXLOG_INFO("{} the other cars' lenses follow the game's own lamps (19 kinds of light points, polled once a frame); a lens no lamp stands in keeps the night "
                   "factor's guess; mcla_gpu_car_rt_lamps (debug) is the switch", kPrefix);
     }
   }
@@ -1416,7 +1400,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
   std::unordered_map<uint32_t, car_model_parts::Composition> resident_by_car;
   uint32_t traffic_placed = 0, racers_placed = 0, parts_body = 0, parts_tyres = 0, parts_rims = 0, parts_model = 0, parts_wheels_held = 0;
   uint32_t parked_placed = 0, parked_instances = 0;  // parked-car ray tracing: placed cars the main view shows (no draw is theirs)
-  const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();  // RT-PARKED-PAINT: live, read once a frame
+  const bool parked_paint_on = larecomp::settings::mcla_gpu_car_rt_parked_paint.Get();  // live, read once a frame
   uint32_t parked_paint_cars = 0;
   for (const uint32_t index : placed) {
     const car_model_walk::WalkedCar& car = walked[index];
@@ -1425,7 +1409,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
     other.owner = car.traffic ? car.ambient_car : car.vehicle;
     other.remembered = true;  // the camera does not draw it: the history holds nothing of it (a negative radius in its record)
     other.walked = true;
-    // RT-PARKED-PAINT: a traffic car the main view shows is a parked one (the placed cars are never drawn this frame): the camera sees it, the history holds its marked texels, its parts carry the
+    // a traffic car the main view shows is a parked one (the placed cars are never drawn this frame): the camera sees it, the history holds its marked texels, its parts carry the
     // traffic paint's bit and its record's radius is positive (car_rt_instances_rules.h ParkedPaintPart, RecordRadius)
     const bool parked_paint = parked_paint_on && car.traffic && car.visible;
     other.parked = parked_paint;
@@ -1478,14 +1462,14 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
       parked_paint_cars += parked_paint ? 1u : 0u;
       if (parked_logged_ < 8 && parked_seen_.insert(car.vehicle).second) {
         ++parked_logged_;
-        REXLOG_INFO("{} frame {}: parked car {:#010x} ({:.1f} m from the player) is shown by the main view and no draw is its: placed in the top level from its model data, {} of {} parts (RT-PARKED-CARS)", kPrefix,
+        REXLOG_INFO("{} frame {}: parked car {:#010x} ({:.1f} m from the player) is shown by the main view and no draw is its: placed in the top level from its model data, {} of {} parts", kPrefix,
                     frame_, car.vehicle, car.distance, resident, car.parts.size());
       }
     }
     extra_cars_.push_back(other);
     entered += std::format("{}{:#010x} at {:.1f} m: {} of {} parts, paint {}", entered.empty() ? "" : "; ", car.vehicle, car.distance, resident, car.parts.size(), crt::Describe(paint));
     ++slot;
-    // RT-MODEL-PARTS: what it has in the top level by kind
+    // what it has in the top level by kind
     resident_by_car[car.vehicle] = comp;
     traffic_placed += car.traffic ? 1u : 0u;
     racers_placed += car.traffic ? 0u : 1u;
@@ -1566,7 +1550,7 @@ void CarRtScene::PlaceWalkedCars(const car_frame::Frame& frame, bool flip_z, con
   }
 }
 
-// RT-MODEL-PARTS: the kinds of what the walked cars have in the top level. Per frame the instances by kind are summed (body = the body shell and the model set's parts, wheels = tyres
+// the kinds of what the walked cars have in the top level. Per frame the instances by kind are summed (body = the body shell and the model set's parts, wheels = tyres
 // and rims, model = a traffic car's one drawable; the driver is never there: it is skinned and the walk and the draw path leave it out); a car's composition is logged once it has
 // been the same for kCompositionStableFrames (a car appears in parts over a few frames, so the first lines of a new car would be partial), and a window line says the totals.
 void CarRtScene::NotePartsKinds(car_model_walk::Walker& walker, const std::vector<car_model_walk::WalkedCar>& walked,
@@ -1675,7 +1659,7 @@ void CarRtScene::NoteParkedCars(const car_model_walk::ProofReport& proof, uint32
     s.instances_sum += instances;
     s.placed_max = std::max(s.placed_max, placed);
   }
-  s.paint_cars_sum += paint_cars;  // RT-PARKED-PAINT: the placed cars that carry the traffic paint's bit
+  s.paint_cars_sum += paint_cars;  // the placed cars that carry the traffic paint's bit
   s.paint_cars_max = std::max(s.paint_cars_max, paint_cars);
   if (parked_log_frame_ == 0) {
     parked_log_frame_ = frame_;
@@ -1683,11 +1667,11 @@ void CarRtScene::NoteParkedCars(const car_model_walk::ProofReport& proof, uint32
   if (frame_ >= parked_log_frame_ + 300) {
     const double n = double(std::max<uint64_t>(s.frames, 1));
     const double placed_n = double(std::max<uint64_t>(s.placed_frames, 1));
-    REXLOG_INFO("{} parked cars (RT-PARKED-CARS), frames {}..{}: traffic cars the main view shows {:.2f} a frame (at most {}), of them claimed by a draw {:.2f} (of those {:.2f} by the draw path's car at their place) and UNCLAIMED "
+    REXLOG_INFO("{} parked cars, frames {}..{}: traffic cars the main view shows {:.2f} a frame (at most {}), of them claimed by a draw {:.2f} (of those {:.2f} by the draw path's car at their place) and UNCLAIMED "
                 "{:.2f} (at most {}); unclaimed cars placed in the top level in {} frames ({:.2f} a frame, at most {}, {:.1f} instances a frame); mcla_gpu_car_rt_cars_parked {}",
                 kPrefix, parked_log_frame_, frame_, double(s.shown_sum) / n, s.shown_max, double(s.shown_sum - s.unclaimed_sum) / n, double(s.by_place_sum) / n, double(s.unclaimed_sum) / n, s.unclaimed_max,
                 s.placed_frames, double(s.placed_sum) / placed_n, s.placed_max, double(s.instances_sum) / placed_n, larecomp::settings::mcla_gpu_car_rt_cars_parked.Get() ? "on" : "off");
-    REXLOG_INFO("{} parked paint (RT-PARKED-PAINT), frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed; their pixels are marked in the history and traced by the opponents' pass "
+    REXLOG_INFO("{} parked paint, frames {}..{}: placed parked cars with the traffic paint's bit {:.2f} a frame (at most {}), of {:.2f} placed; their pixels are marked in the history and traced by the opponents' pass "
                 "within the traffic's share; mcla_gpu_car_rt_parked_paint {}",
                 kPrefix, parked_log_frame_, frame_, double(s.paint_cars_sum) / n, s.paint_cars_max, double(s.placed_sum) / n, larecomp::settings::mcla_gpu_car_rt_parked_paint.Get() ? "on" : "off");
     parked_stats_ = ParkedStats{};

@@ -5,13 +5,8 @@
 // The garage, pause menu and map share the pause view's 4x target identities (temporal.h).
 // The upscaler can jitter and use motion vectors in these views.
 //
-//
-//
-//
-//
 // 1. THE GAME'S OWN VEHICLE MOTION (UseGameVehicleMotion). The vector pass takes, for a pixel of a vehicle, the vehicle's
 //    own motion from the game's per-vehicle slots c(69 + 4 ID) of the anchor draw (vehicle_motion.h).
-//
 //
 //    During a tiled pause-view frame the game
 //    draws the world once for each of three tiles and hands out the stencil IDs in draw order (a garage frame shows up

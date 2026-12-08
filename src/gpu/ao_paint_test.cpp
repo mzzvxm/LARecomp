@@ -142,7 +142,7 @@ void CheckRule() {
 }
 
 // ---------------------------------------------------------------------------
-// the owner's case: a black glossy panel, partly occluded
+// the reference case: a black glossy panel, partly occluded
 // ---------------------------------------------------------------------------
 void CheckPanel() {
   const float share = 0.8f;

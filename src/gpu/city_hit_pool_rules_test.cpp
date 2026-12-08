@@ -76,7 +76,7 @@ void TestBudgets() {
   const city_rt::Budget with = WithPool(high, PoolBudgetFor(GpuClass::kHigh, Level::kHigh));
   CHECK(with.pool_cap == PlanCap(128 * kMiB) && with.upload_bytes == 17 * kMiB && with.memory_cap == high.memory_cap && with.hi_radius == high.hi_radius);
   CHECK(WithPool(high, PoolBudget{}).pool_cap == 0 && WithPool(city_rt::Budget{}, PoolBudgetFor(GpuClass::kHigh, Level::kHigh)).pool_cap == 0);
-  CHECK(high.pool_cap == 0 && city_rt::BudgetFor(GpuClass::kMid, Level::kHigh).pool_cap == 0);  // M1's budgets carry no pool
+  CHECK(high.pool_cap == 0 && city_rt::BudgetFor(GpuClass::kMid, Level::kHigh).pool_cap == 0);  // Geometry-only budgets carry no hit pool
   // a budget whose staging is already above the pool's keeps it
   city_rt::Budget big = high;
   big.upload_bytes = 64 * kMiB;
@@ -238,7 +238,7 @@ void TestEstimate() {
     CHECK(real <= estimate);
     CHECK(estimate - real <= uint64_t(kEstimatedRunsPerBlock) * cf::kHitRunBytes + 64);
   }
-  // M2 section 3.3: about 45 bytes a triangle (12 index, 7 position, 2 run id, 24 corners) plus the run table
+  // about 45 bytes a triangle (12 index, 7 position, 2 run id, 24 corners) plus the run table
   const double per_triangle = double(estimate) / triangles;
   CHECK(per_triangle > 44.0 && per_triangle < 50.0);
   // a larger sector costs more, monotonically

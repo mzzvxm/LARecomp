@@ -512,7 +512,7 @@ bool SameFrame(const Frame& a, const Frame& b) {
 
 
 
-// The camera the guest's hook reports for a request (Patch_RearViewCamera): what BuildCamera builds, and the facts it publishes (the 'from the host's request' bit included, MV-J2).
+// The camera the guest's hook reports for a request (Patch_RearViewCamera): what BuildCamera builds, and the facts it publishes (the 'from the host's request' bit included).
 mv::CameraFacts GuestCamera(float game_fov_deg, float game_aspect, const mv::Request& req, double fov_scale = 1.0) {
   const rs::CameraBuild cam = rs::BuildCamera(game_fov_deg, game_aspect, 1500.0f, true, req, fov_scale, 0.0);
   mv::CameraFacts facts;
@@ -676,7 +676,7 @@ void TestFieldRoundTrip() {
 }
 
 // ---------------------------------------------------------------------------
-// 3b. MV-J2: the guest runs ahead of the render thread; a phase's size, its stamp's crop and the overlay's lookup follow the field of ITS camera
+// 3b. the guest runs ahead of the render thread; a phase's size, its stamp's crop and the overlay's lookup follow the field of ITS camera
 // ---------------------------------------------------------------------------
 
 // The old PlanForView and FieldApplied model compared the current host frame's request to the latest guest
@@ -909,7 +909,7 @@ void TestFiles(const std::string& src) {
     const std::string body = at == std::string::npos ? std::string() : host.substr(at, end - at);
     const size_t publish = body.find("mirror_view::PublishRequest(mirror_view::RequestFor(request));");
     Check(publish != std::string::npos && (body.find("return") == std::string::npos || body.find("return") > publish), "MirrorView::BeginFrame publishes the request, and no early return comes before it");
-    Check(Count(body, "PublishRequest(") == 1 && Has(body, "mirror_view::PublishRequest(mirror_view::RequestFor(request));") && !Has(body, "request_"), "the request is the pure rule's answer (RequestFor), published (MV-J2: the plan no longer follows it, so it is not kept)");
+    Check(Count(body, "PublishRequest(") == 1 && Has(body, "mirror_view::PublishRequest(mirror_view::RequestFor(request));") && !Has(body, "request_"), "the request is the pure rule's answer (RequestFor), published (the plan no longer follows it, so it is not kept)");
     Check(Has(body, "request.enabled = enabled();") && Has(body, "request.blocked = Blocked();") && Has(body, "request.side_need = (setting.overlay || setting.finder) && need.need();"),
           "from the switch, the blocked state and MV3's flag (mirror_glass::SideNeed())");
     Check(Has(body, "request.hud_stamp = mirror_view::StampWanted();") && Has(body, "request.cls = SizeClass();") &&
@@ -928,13 +928,13 @@ void TestFiles(const std::string& src) {
   Check(Has(host, "#include \"mirror_glass_need.h\"") && Has(rules, "inline Request RequestFor(const RequestFacts& f)"), "the request's rule is the pure RequestFor, the finder's flag is the atomic header");
   Check(Count(scene, "mirror_view_->BeginFrame();") == 1 && Count(scene, "mirror_view_->BeginFrame(") == 1,
         "Scene::BeginFrame requests exactly one shared rear view");
-  // ---- MV-J2: the per-phase field tag
+  // ---- the per-phase field tag
   Check(Has(host_h, "bool BeginPhase(const mirror_draws::Rect& rect, const mirror_view::PhaseField& field, bool hud_stamp);") &&
             Has(host, "plan_ = mirror_view::PlanForPhase(SizeClass(), double(rect.w), double(rect.h), field);") && !Has(host, "PlanForView(") && !Has(host, "PlanForRect(") && !Has(rules, "PlanForView(") && !Has(rules, "FieldApplied("),
-        "MV-J2: a phase's size follows the field of its own camera (PlanForPhase, from the begin marker's tag), not the request against the latest camera build (PlanForView and FieldApplied are gone)");
+        "a phase's size follows the field of its own camera (PlanForPhase, from the begin marker's tag), not the request against the latest camera build (PlanForView and FieldApplied are gone)");
   Check(Has(host, "picture_field_ = phase_field_;") && Has(host, "phase_field_ = field;") && Has(host, "picture_field_ = mirror_view::PhaseField{};") && Has(host_h, "mirror_view::PhaseField phase_field_;") && Has(host_h, "mirror_view::PhaseField picture_field_;") &&
             Has(host_h, "bool PictureField(float* hfov_deg, float* vfov_deg) const;") && Has(host, "!picture_field_.known()) {"),
-        "MV-J2: the view keeps the field of the phase that drew the picture it holds, and says it only while the picture is whole");
+        "the view keeps the field of the phase that drew the picture it holds, and says it only while the picture is whole");
   {
     const size_t at = host.find("void NoteMirrorPhase(bool begin, bool hud_stamp) {");
     const size_t end = host.find("\n}\n", at);
@@ -943,7 +943,7 @@ void TestFiles(const std::string& src) {
               Has(body, "mirror_view::PackPhaseField(mirror_view::PhaseFieldOf(mirror_view::CurrentCamera())));") && Has(body, "OnGuestSceneComposited(mirror_view::kMarkerEnd, mirror_view::g_phase_cabin_offset);"),
           "the begin carries the phase camera's field and HUD eligibility, and the end carries nothing");
   }
-  Check(Has(gpu_h, "void OnGuestSceneComposited(uint32_t bucket, uint32_t tag = 0);"), "MV-J2: gpu.h's composite entry takes the record's second word");
+  Check(Has(gpu_h, "void OnGuestSceneComposited(uint32_t bucket, uint32_t tag = 0);"), "gpu.h's composite entry takes the record's second word");
   {
     const std::string records = ReadFile(src + "/gpu/records.h");
     const std::string capture = ReadFile(src + "/gpu/guest_capture.cpp");
@@ -951,7 +951,7 @@ void TestFiles(const std::string& src) {
     const std::string trace = ReadFile(src + "/gpu/frame_trace.cpp");
     const size_t rec = records.find("struct CompositeRecord {");
     const std::string rec_body = rec == std::string::npos ? std::string() : records.substr(rec, records.find("};", rec) - rec);
-    Check(Has(rec_body, "uint32_t bucket = 0;") && Has(rec_body, "uint32_t tag = 0;") && !Has(rec_body, "reserved"), "MV-J2: the composite record's second word is the tag");
+    Check(Has(rec_body, "uint32_t bucket = 0;") && Has(rec_body, "uint32_t tag = 0;") && !Has(rec_body, "reserved"), "the composite record's second word is the tag");
     Check(Has(capture, "void GuestCapture::Composite(uint32_t bucket, uint32_t tag) {") && Has(capture, "  r->bucket = bucket;\n  r->tag = tag;\n  CountRecord(sizeof(CompositeRecord));"), "... the capture writes it");
     Check(Has(renderer, "void OnGuestSceneComposited(uint32_t bucket, uint32_t tag) {") && Has(renderer, "c->Composite(bucket, tag);") &&
               Has(renderer, "scene_.OnMirrorMarker(bucket, reinterpret_cast<const CompositeRecord*>(payload)->tag, list);"),
@@ -960,15 +960,15 @@ void TestFiles(const std::string& src) {
   }
   Check(Has(scene, "if (mirror_view::IsBeginMarker(bucket)) {") && Has(scene, "mirror_view_->BeginPhase(mirror_draws::Current(), mirror_view::UnpackPhaseField(tag), bucket == mirror_view::kMarkerBegin)") &&
             Has(scene, "const bool field_known = mirror_view_->PictureField(&field_h, &field_v);") && Has(scene, "mirror_overlay_->NoteViewDrawn(car_frame_->Current(), frame_serial_, field_known, field_h, field_v, tag);"),
-        "MV-J2: the scene hands the begin's tag to the view and the picture's own field to the overlay");
+        "the scene hands the begin's tag to the view and the picture's own field to the overlay");
   {
     // nothing sizes, crops or places a picture by the guest's LATEST camera build any more: the host reads it in three places (the guest's own tag at NoteMirrorPhase, the request's retail field, the stamp's
     // retail field), and the overlay and the scene not at all
     const std::string overlay = ReadFile(src + "/gpu/mirror_overlay.cpp");
     Check(Count(host, "CurrentCamera()") == 3 && !Has(overlay, "CurrentCamera()") && !Has(overlay, "ReadViewField") && !Has(scene, "CurrentCamera()"),
-          "MV-J2: the latest camera facts are read by NoteMirrorPhase (the tag), the request's retail field and the stamp's retail field, and by nothing that sizes or places a picture");
+          "the latest camera facts are read by NoteMirrorPhase (the tag), the request's retail field and the stamp's retail field, and by nothing that sizes or places a picture");
   }
-  Check(Has(rv, "facts.from_request = cam.applied;"), "MV-J2: the guest's camera hook says whether the host's request was applied");
+  Check(Has(rv, "facts.from_request = cam.applied;"), "the guest's camera hook says whether the host's request was applied");
   Check(Has(host, "mirror_view::HudCrop(picture_plan_, double(mirror_view::CurrentCamera().retail_hfov_deg), stamp_aspect)") && Has(host, "{float(crop.u0), float(crop.v0), float(crop.u1), float(crop.v1)}") &&
             !Has(host, "{0.0f, 0.0f, 1.0f, 1.0f}") && Has(host, "const double stamp_aspect = rect_.valid() ? double(rect_.w) / double(rect_.h) : 0.0;") && Has(host, "picture_plan_ = plan_;") && Has(host, "picture_plan_ = mirror_view::Plan{};"),
         "JOIN2: the stamp cuts the HUD's field out of the picture it draws from (the plan the picture was made with)");

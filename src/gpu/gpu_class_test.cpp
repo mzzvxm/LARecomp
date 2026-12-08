@@ -6,7 +6,6 @@
 //
 // The expected values are written out independently so a cell changed in gpu_class.h alone fails the test.
 // When a default changes intentionally, update its test expectation as well.
-//
 
 #include <cstddef>
 #include <cstdint>

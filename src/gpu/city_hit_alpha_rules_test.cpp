@@ -606,7 +606,8 @@ void TextChecks(const std::string& dir) {
   Check(alpha.find("#define CITY_HIT_ALPHA_SHAPE_MIN_LOG2 3") != std::string::npos, "the shape limit's number is the twin's (3)");
   Check(alpha.find("#error \"define CITY_HIT_ALPHA_TEXEL") != std::string::npos, "the includer must say how a texel is read");
   Check(text.find("#define CITY_HIT_SPACE 2") != std::string::npos && text.find("#include \"city_hit_alpha.hlsli\"") != std::string::npos, "the shadow pass reads the hit data in the ray tracing set's space");
-  Check(text.find("NonUniformResourceIndex((slot) & 0x7FFFFFFFu)") != std::string::npos && text.find(".Load(int3(texel, int(level))).w") != std::string::npos,
+  Check(text.find("NonUniformResourceIndex(BindlessTexture2DIndex((slot) & 0x7FFFFFFFu))") != std::string::npos &&
+            text.find(".Load(int3(texel, int(level))).w") != std::string::npos,
         "the alpha is the bindless texture's own, by a non uniform slot with the gamma bit masked");
   Check(text.find("g_textures[] : register(t0, space0)") != std::string::npos && text.find("#define CITY_HIT_ALPHA_TEXEL") != std::string::npos && text.find("g_textures[] : register(t0, space0)") < text.find("#define CITY_HIT_ALPHA_TEXEL"),
         "the texture array is declared before the macro that reads it");

@@ -29,7 +29,6 @@
 // Two words (the feature kFeatureUiSharp, with the table row's spec_twin; ids 10 and 11 in version 2 of the pack): the text compiled for spec variant 0 (no alpha test) and
 // the same text compiled with the shader's own spec mask (the alpha test and alpha to coverage, SV_Coverage), for the UI draws that have one on:
 //
-//
 // The edits (anchors that must match, or the variant is not built for the shader):
 //   1. the SPIR-V declaration of g_InvResolutionScale gets `g_UiSharp` (float4 at byte 608: x colour mix, y edge gain, z minimum
 //      magnification, w the bitmap slots) after it; 2. so does its DXIL twin (packoffset(c38)); the same two edits as the HDR scene's variant
@@ -55,9 +54,6 @@
 // are taken by NAME (a name the game does not have is not an error); the retail identities are in kUiSharpRetail below, for the tests and the logs.
 //
 //
-//
-//
-//
 // Runtime: src/gpu/scene.cpp (UiSharpDraw) chooses it per draw (the word of the feature kFeatureUiSharp, with the spec bit set where the key was spec variant 1) for draws in the
 // UI phase while mcla_ui_sharp is above 0; nothing else does.
 //
@@ -73,7 +69,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_ui_sharp_version). 2: the six "ui" category shaders of the
 // census, the per-slot helper and the alpha test twin (id 11).
-inline constexpr uint32_t kUiSharpVariantVersion = 2;
+inline constexpr uint32_t kUiSharpVariantVersion = 3;
 
 // Verified on the retail game (the runtime's identity, FNV-1a 64 of the microcode): the pause menu's panel, the Flash player's bitmaps and text.
 inline constexpr VariantShader kUiSharpTextured = {"xrage_im__PS_Textured", 0x5CA2EECD341441FFull};

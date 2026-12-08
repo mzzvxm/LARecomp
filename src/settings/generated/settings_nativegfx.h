@@ -42,25 +42,22 @@ class NativeGfxSettings final : public rex::SettingOwner {
     "The content is deliberately wrong; this is a probe, not a fix.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_alpha_ref, true, "Feed SharedConstants.g_AlphaThreshold from RB_ALPHA_REF and RB_COLORCONTROL "
-                    "instead of the fixed 0.5 the bring-up used. The ALPHA lines the diagnostic "
-                    "asked for came back, and they settle it: every (func, ref) pair MCLA uses is "
-                    "func=4 (GREATER) with ref in {0, 0.003922, 0.007843, 0.015686} plus one "
-                    "func=5 (NOTEQUAL) ref=0. The reference is never anywhere near 0.5, so the "
-                    "bring-up constant discarded every fragment whose alpha fell between the real "
-                    "reference and 0.5 -- which is the entire car body: measured in \"car.rdc\", "
-                    "the paint draws (26615/26653) upload g_AlphaThreshold=0.5 and RenderDoc "
-                    "reports shaderDiscarded over the whole body, while the same car's full "
-                    "silhouette is present in the depth buffer. Debugging the discarded pixel at "
-                    "(700, 400) of draw 26653 gives the number outright: the shader computes "
-                    "alpha = 0.04375, subtracts the 0.5 threshold and discards on the negative "
-                    "result -- against the real reference (<= 0.015686) that fragment is kept. "
-                    "Wheels and glass survived because "
-                    "their alpha is 1 or the test is off, which is exactly the 'only rims and "
-                    "windows render' symptom. The earlier counter-evidence (palm fronds turning "
-                    "into solid dark quads with this ON) was measured BEFORE the texcoord swap "
-                    "fix, i.e. with transposed UVs, so the foliage was sampling the wrong texels "
-                    "and its alpha mask meant nothing -- it has to be re-measured. ON by default "
-                    "now; the switch stays so the fixed 0.5 can be put back while bisecting.", rex::kDebugOnly);
+                    "instead of the fixed 0.5 the bring-up used. The ALPHA lines the diagnostic asked for came "
+                    "back, and they settle it: every (func, ref) pair MCLA uses is func=4 (GREATER) with ref in "
+                    "{0, 0.003922, 0.007843, 0.015686} plus one func=5 (NOTEQUAL) ref=0. The reference is never "
+                    "anywhere near 0.5, so the bring-up constant discarded every fragment whose alpha fell between "
+                    "the real reference and 0.5 -- which is the entire car body: measured in a frame capture, the "
+                    "paint draws (26615/26653) upload g_AlphaThreshold=0.5 and RenderDoc reports shaderDiscarded "
+                    "over the whole body, while the same car's full silhouette is present in the depth buffer. "
+                    "Debugging the discarded pixel at (700, 400) of draw 26653 gives the number outright: the "
+                    "shader computes alpha = 0.04375, subtracts the 0.5 threshold and discards on the negative "
+                    "result -- against the real reference (<= 0.015686) that fragment is kept. Wheels and glass "
+                    "survived because their alpha is 1 or the test is off, which is exactly the 'only rims and "
+                    "windows render' symptom. The earlier counter-evidence (palm fronds turning into solid dark "
+                    "quads with this ON) was measured BEFORE the texcoord swap fix, i.e. with transposed UVs, so "
+                    "the foliage was sampling the wrong texels and its alpha mask meant nothing -- it has to be "
+                    "re-measured. ON by default now; the switch stays so the fixed 0.5 can be put back while "
+                    "bisecting.", rex::kDebugOnly);
 
   REX_SETTING(i32, mcla_native_gfx_aniso, -1, "Anisotropic filtering override, with the same numbering as the emulated path's\n"
     "anisotropic_override: -1 leaves the guest's own choice alone (the default), 0 disables\n"
@@ -222,15 +219,10 @@ class NativeGfxSettings final : public rex::SettingOwner {
     "fields that have actually explained artefacts on this path. The file is appended to and grows "
     "fast: narrow the range with the skip cvars first.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_native_gfx_dump_ps, "", "Diagnostico: despeja TODO slot de textura ligado do draw cujo PIXEL "
-                      "SHADER tem esta identidade, em hexadecimal (ex. "
-                      "\"0x0F681CC854B766D4\", o motion blur). Sai como linhas PSSLOTS em "
-                      "native_gfx_diag.txt, uma por combinacao distinta de slot/endereco/"
-                      "formato/swizzle/origem. Existe porque a sonda DEPTHFETCH filtra por "
-                      "IsRenderTargetSourcedFormat, e e justamente esse predicado que decide "
-                      "se o fetch recebe a copia empacotada de profundidade+stencil ou a "
-                      "superficie crua de dois planos: um fetch que ele rejeita nunca aparece "
-                      "la. Vazio = nao despeja nada.", rex::kDebugOnly);
+  REX_SETTING(std::string, mcla_native_gfx_dump_ps, "", "Diagnostic: dump every texture slot bound for draws whose pixel shader has "
+                      "this identity, in hexadecimal (for example 0x0F681CC854B766D4). Output goes to "
+                      "native_gfx_diag.txt as PSSLOTS lines, one per distinct slot, address, format, swizzle and "
+                      "origin combination. Empty = dump nothing.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_dumprt, false, "Diagnostic: write every large resolve destination to a .tga at the end "
                     "of the capture. Counting a fetch as resolved only proves a resource was "
@@ -240,9 +232,9 @@ class NativeGfxSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_native_gfx_enhanced_barriers, true, "Use D3D12 Enhanced Barriers (ID3D12GraphicsCommandList7) when supported by "
                     "hardware and OS to minimize GPU pipeline flushes and transition overhead.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_native_gfx_exp_bias_unit, false, "Neutraliza gInvColorExpBias para 1.0 em vez de multiplicar o valor "
-                    "enviado pelo 2^bias do alvo. Diagnostico do mar estourado: no passe de "
-                    "reflexo da agua o produto da 0.25 enquanto na cena da 1.0.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_native_gfx_exp_bias_unit, false, "Diagnostic: set gInvColorExpBias to 1.0 instead of multiplying the sent "
+                    "value by the target's 2^bias. Added to investigate over-bright sea: in the water reflection "
+                    "pass the product is 0.25, while in the scene it is 1.0.", rex::kDebugOnly);
 
   REX_SETTING(f64, mcla_native_gfx_exposure, 8.0, "Exposure multiplier applied by the present-time tonemap (HDR anchor -> "
                       "LDR). The raw scene target is very dark (linear, unconverged exposure); "
@@ -295,14 +287,10 @@ class NativeGfxSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_native_gfx_gamma_ramp, true, "Apply the guest display gamma ramp at present, which is what the "
                     "emulated path does as the DC_LUT and the no-CP path never did.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_native_gfx_gen_mips, false, "Gerar cadeia de mip no host para textura de nivel unico, por box filter 2x2, "
-    "restrito a 32 bits por texel sem compressao. Anisotropia so escolhe um nivel mais "
-    "fino ao longo do eixo maior: sem cadeia, um sampler ANISOTROPIC 16x perfeito nao "
-    "muda pixel nenhum. Medido no passe de cena: de 16.1M de binds >= 512x512, 12.7M sao "
-    "kBaseMap e ZERO deles carrega cadeia -- o jogo marca base-map porque a textura tem "
-    "um nivel so -- e 70% desses (9.0M) sao formato 6 (k_8_8_8_8), que e box filter na "
-    "CPU sem precisar recomprimir BC. E MELHORIA, nao paridade: o 360 tambem aliasava "
-    "nessas superficies, por isso o default e off.", rex::kDebugOnly, rex::kRequiresRestart);
+  REX_SETTING(bool, mcla_native_gfx_gen_mips, false, "Build a mip chain on the host for single-level, uncompressed 32-bit-per-texel "
+    "textures, with a 2x2 box filter. Anisotropic filtering only picks a finer level along the major axis, so "
+    "without a chain a 16x sampler changes nothing on these textures. This is an improvement, not parity: the "
+    "console also aliased on these surfaces, so the default is off.", rex::kDebugOnly, rex::kRequiresRestart);
 
   REX_SETTING(bool, mcla_native_gfx_geomdump, false, "Dump a per-draw geometry snapshot (streams, strides, input layout, index "
                     "buffer, slicing) built from guest state, to "
@@ -315,16 +303,14 @@ class NativeGfxSettings final : public rex::SettingOwner {
                     "to eliminate CPU decode overhead.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_guest_clear, true, "Start a render target at the colour the GUEST asked for (D3DDevice_Clear, "
-                    "sub_824195E8) instead of the runtime's kClearColor {0.02,0.02,0.04}. The "
-                    "guest clear reaches EDRAM through the command processor, which no-CP mode "
-                    "does not run, so today every fresh target is painted the debug colour. "
-                    "Measured in \"cap_capture.rdc\": the ShadowBlend target is 100% kClearColor "
-                    "before the pass and still 80.6% after it -- only 18% of the screen gets a "
-                    "ShadowBlend draw, and the rest reads as full shadow, which is the sun "
-                    "switching off past a distance. That surface's own guest clear is 0xFF7F7F7F "
-                    "= 0.498, exactly the neutral its draws write. On by default since the user "
-                    "confirmed in game that it brings the distant sun back; the single global "
-                    "pending slot is the part still to be checked, since a clear that belongs to "
+                    "sub_824195E8) instead of the runtime's kClearColor {0.02,0.02,0.04}. The guest clear reaches "
+                    "EDRAM through the command processor, which no-CP mode does not run, so today every fresh "
+                    "target is painted the debug colour. Measured in a frame capture: the ShadowBlend target is "
+                    "100% kClearColor before the pass and still 80.6% after it -- only 18% of the screen gets a "
+                    "ShadowBlend draw, and the rest reads as full shadow, which is the sun switching off past a "
+                    "distance. That surface's own guest clear is 0xFF7F7F7F = 0.498, exactly the neutral its draws "
+                    "write. On by default since the user confirmed in game that it brings the distant sun back; "
+                    "the single global pending slot is the part still to be checked, since a clear that belongs to "
                     "one surface would then be handed to whichever pass draws next.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_half_pixel, true, "Fill SharedConstants.g_HalfPixelOffset with (-1/viewport_w, +1/viewport_h). "
@@ -442,12 +428,11 @@ class NativeGfxSettings final : public rex::SettingOwner {
                     "for every pixel, blurring the player's car with the world. Off restores "
                     "the old behaviour, for A/B.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_native_gfx_nocp_vsync, false, "Frame pacing for the no-command-processor mode: on = the guest video mode's refresh rate, "
-    "off = 1000 Hz, matching what the emulated path does with vsync off. "
-    "This exists because the SDK's `vsync` cvar is defined in "
-    "src/graphics/command_processor.cpp, so it lives in the GPU plugin and is simply ABSENT once "
-    "that plugin is not loaded -- a `vsync` line in larecomp.toml is an unknown key in this mode, "
-    "and querying it by name would silently answer false whatever it was set to.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_native_gfx_nocp_vsync, false, "Frame pacing for the no-command-processor mode: on = the guest video mode's "
+    "refresh rate, off = 1000 Hz, matching what the emulated path does with vsync off. This exists because the "
+    "SDK's vsync cvar lives in the GPU plugin and is simply ABSENT once that plugin is not loaded -- a vsync line "
+    "in larecomp.toml is an unknown key in this mode, and querying it by name would silently answer false whatever "
+    "it was set to.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_overlap_index, true, "Find the geometry regions a guest write touches with a walk that stays "
                     "correct when regions overlap (declined merges leave overlaps). The old "
@@ -488,14 +473,12 @@ class NativeGfxSettings final : public rex::SettingOwner {
     "Covers only textures born in grcTextureXenon::Init; streamed ones are deserialized with "
     "the header embedded in the resource and stay with the guest.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_native_gfx_pack_depth_stencil, true, "Monta por compute, em cada resolve de profundidade de resolucao "
-                    "cheia, duas copias dos dois planos: R32G32_FLOAT (profundidade em R, "
-                    "stencil/256 em G) para um fetch k_24_8, e R8G8B8A8_UNORM na ordem de "
-                    "componentes que o fetch do Xenos entrega para um fetch k_8_8_8_8 do "
-                    "mesmo resolve. E pela segunda que o motion blur da MCLA le o id de "
-                    "veiculo que a cena escreveu no stencil; sem ela o carro do jogador e "
-                    "reprojetado como cenario estatico e borra. Custa duas alocacoes do "
-                    "tamanho do alvo por endereco de resolve. Desligar so para bissectar.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_native_gfx_pack_depth_stencil, true, "On every full-resolution depth resolve, build by compute two copies of "
+                    "the two planes: R32G32_FLOAT (depth in R, stencil/256 in G) for a k_24_8 fetch, and "
+                    "R8G8B8A8_UNORM in the component order the Xenos fetch returns for a k_8_8_8_8 fetch. The "
+                    "second is how the game's motion blur reads the vehicle id the scene wrote to stencil; without "
+                    "it the player's car is reprojected as static scenery and blurs. Costs two target-sized "
+                    "allocations per resolve address. Turn off only to bisect a problem.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_partial_reupload, true, "Re-send only the 4 KiB blocks of a geometry region that the page write "
                     "watch or a guest unlock reported as written, instead of the whole region. "
@@ -651,20 +634,19 @@ class NativeGfxSettings final : public rex::SettingOwner {
     "isolate one draw out of two thousand, and unlike a hypothesis it cannot be wrong -- which is "
     "why it exists after nine guesses failed on the black shards.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_native_gfx_skip_ps, "", "Diagnostico: pula todo draw cujo PIXEL SHADER tem esta identidade, "
-                      "em hexadecimal (ex. \"0xF43F1D5258D0F6EF\"). Vazio = nao pula nada. "
-                      "A bisseccao por numero de draw (skip_draw_first/last) reindexa a cada "
-                      "frame e nao serve para um passe de pos-processamento, que aparece uma "
-                      "vez por frame em posicao variavel; a identidade do shader nao muda. "
-                      "O ps_id sai no log em DEPTHFETCH e nos dumps de draw.", rex::kDebugOnly);
+  REX_SETTING(std::string, mcla_native_gfx_skip_ps, "", "Diagnostic: skip every draw whose pixel shader has this identity, in "
+                      "hexadecimal (for example 0xF43F1D5258D0F6EF). Empty = skip nothing. Shader identity is "
+                      "stable across frames, unlike a draw number, so it suits a post-processing pass that appears "
+                      "once per frame at a varying position. The ps id is logged by the DEPTHFETCH probe and in "
+                      "draw dumps.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_skip_punch, false, "Diagnostic: drop the minimap's circular punch draw. On, the 220x220 "
                     "target should keep its square corners; if it looks identical with the "
                     "punch on, the punch is changing no pixel at all.", rex::kDebugOnly);
 
-  REX_SETTING(u32, mcla_native_gfx_skip_water, 0, "Diagnostico: pula draws de agua por familia, para saber qual pinta a "
-                      "faixa branca. Bitmask: 1 = xCityOceanShore, 2 = xCityOceanWater, "
-                      "4 = xCityOceanWaterLOD, 8 = xCityPondWater.", rex::kDebugOnly);
+  REX_SETTING(u32, mcla_native_gfx_skip_water, 0, "Diagnostic: skip water draws by family, to find which one paints the white band. "
+                      "Bitmask: 1 = xCityOceanShore, 2 = xCityOceanWater, 4 = xCityOceanWaterLOD, 8 = "
+                      "xCityPondWater.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_native_gfx_slot_cache, true, "Cache each texture SLOT bind for the rest of the frame, keyed by its six "
                     "raw fetch-constant dwords: a hit hands back the descriptor indices without "

@@ -2,7 +2,7 @@
 // ===========================================================================
 // MCLA GPU renderer -- camera cuts the game asked for, and the motion blur on a cut
 // ===========================================================================
-// The trailer toolkit's camera (src/mc_engine/cinematic/camera.h, work package M1b) cuts on purpose: a new shot starts where the
+// The trailer toolkit's camera (src/mc_engine/cinematic/camera.h) cuts on purpose: a new shot starts where the
 // camera is somewhere else. Two things in the renderer must know that the frame is the first of a shot, and the renderer's own cut
 // rule (temporal_camera.h: a jump of 25 units, a turn of 30 degrees or 5% of the field of view) does not say it for a small cut:
 //
@@ -10,7 +10,7 @@
 //   - the game's own motion blur must not smear the frame (below).
 //
 // THE REQUEST. The game thread knows the frame that is a cut (the camera hook writes its camera), but the render thread draws it a
-// frame or two later and has no number of the game's to compare (E5 measured: matching the request by position alone fired one
+// frame or two later and has no number of the game's to compare (matching the request by position alone fired one
 // frame EARLY for a cut that only turns, because the frame before the cut stands at the same place). A request therefore names the
 // game's frame and carries the whole camera of that frame (position, forward and up), and the first frame whose anchor draw has that
 // camera is the cut frame: the frame before a turn-only cut has the old direction, the frame before a jump the old position, and the
@@ -27,8 +27,8 @@
 // THE MOTION BLUR. The anchor draw (temporal_identities.h) is the game's motion blur. It reads, in its pixel constants c69 to
 // c164, the previous frame's view-projection to guest pixels (c69) and, for each of the 23 vehicle ids, the same with the vehicle's
 // own motion (c69 + 4 id): a pixel's streak runs from where that matrix puts the pixel to where it is. On the first frame of a
-// shot the matrix is the old shot's, so the whole picture smears. E5 tried to rewrite the game's own previous-camera slots from the
-// game thread and moved the smear one frame EARLIER (the render thread reads the slots after the game thread has written the next
+// shot the matrix is the old shot's, so the whole picture smears. Rewriting the game's own previous-camera slots from the
+// game thread moved the smear one frame earlier (the render thread reads the slots after the game thread has written the next
 // frame's). Here the fix is on the render thread, in the draw's own constants: for a requested cut every one of the 24 matrices
 // becomes this frame's view-projection to guest pixels, so every streak is zero. It changes the constants of that one draw only, and
 // only on a frame the game asked to cut.

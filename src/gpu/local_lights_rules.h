@@ -27,7 +27,6 @@
 //   1  nowhere: the grid has it off and the pass does not take it. The control "C": A - C and B - C are the lamp's own light in each path, free of the ambient, which is the comparison.
 // After subtracting the control, the mean lamp light should agree within 5 percent and individual pixels within 10 percent.
 //
-//
 // THE UNITS (the one thing the G-buffer does not hold, CHECK C9 and C8): the game's lit shaders compute  colour = diffuse x (lamps + ambient) x H(y)  with
 //   lamp  = rgb x saturate(I / d^2) x cone x N.L x ShaderGlobals.w                         (PS c63.w: the night light intensity; Light::color holds rgb x I; the headlight's colour holds its own night factor)
 //   H(y)  = 1 + saturate((y - OcclusionInfo.x) x OcclusionInfo.y) x (OcclusionInfo.z - 1)  (PS c56; read in xCityDefault::PSMultiLight: r1.w = ramp x (c56.z - 1), then + 1, x the lit colour)
@@ -94,6 +93,10 @@ inline constexpr uint32_t kFlagOcclusion = 1u << 1;   // OcclusionInfo was read:
 inline constexpr uint32_t kFlagShadow = 1u << 2;      // Local light replay: the shadow view table is in the buffer and its atlas is there: a light with views of the atlas is shadowed
 inline constexpr uint32_t kFlagLampShadow = 1u << 3;  // Street lamp shadows: the street lamps' table is in the buffer and its atlas is there: a lamp's light with views is shadowed (or, for a lamp the game lights, its shadowed share taken away)
 inline constexpr uint32_t kFlagRtMask = 1u << 4;      // Local light ray tracing: the ray traced visibility's table is in the buffer and its images are this frame's: a light with a channel reads it
+// The camera projects the picture, which can be smaller than the tiled plane.
+inline constexpr std::array<uint32_t, 2> RenderSize(std::array<uint32_t, 2> picture, uint32_t plane_width, uint32_t plane_height) {
+  return {picture[0] <= plane_width ? picture[0] : 0u, picture[1] <= plane_height ? picture[1] : 0u};
+}
 
 // PassHeader::debug: what the pass draws for a street lamp's light instead of the light (mcla_gpu_lamp_shadows_view): 0 the light, 1 the shadow's own picture (red where the lamp's shadow takes
 // light, green where it is lit), 2 the lamp's table row (a colour for each lamp, brighter in the shadow), 3 REMOVE: the lamp's whole term taken away whatever the shadow (a game lamp: -term; an owned

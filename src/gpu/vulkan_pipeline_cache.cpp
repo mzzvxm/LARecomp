@@ -37,7 +37,6 @@ bool VulkanPipelineCache::Initialize(plume::RenderDevice& device) {
   namespace rules = vulkan_pipeline_cache;
   try {
     // Ask the fresh cache for its header. It identifies the device that Plume actually opened.
-    //
     std::vector<uint8_t> data;
     if (!GetCacheData(device, data)) {
       return false;

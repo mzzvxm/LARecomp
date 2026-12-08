@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <memory>
 
@@ -23,7 +24,7 @@ class Readback {
   ~Readback();
   bool Active(const std::shared_ptr<const TakeSpec>& spec);
   void RecordBounce(plume::RenderCommandList& list, Frame frame, Effect effect,
-                    const std::array<const HostImage*, 4>& images, GuideView view);
+                    const std::array<const HostImage*, 5>& images, GuideView view);
   void Present(uint64_t tag, const std::shared_ptr<const TakeSpec>& active);
   bool Idle() const;
   void Shutdown();
@@ -38,9 +39,11 @@ class Readback {
     Frame frame;
     FrameWork work;
     std::vector<Copy> copies;
+    size_t bytes = 0;
   };
 
   void Poll();
+  bool WaitForRoom(size_t bytes);
   void Record(plume::RenderCommandList& list, Frame frame, Effect effect,
               std::span<const HostImage* const> images);
   void Recycle(Pending& pending);
@@ -57,6 +60,9 @@ class Readback {
   std::optional<Camera> last_camera_;
   std::optional<GuideView> last_guide_view_;
   std::unique_ptr<BounceGuidePass> guide_pass_;
+  size_t reserved_bytes_ = 0;
+  uint32_t wait_count_ = 0;
+  std::chrono::steady_clock::duration wait_elapsed_{};
   uint32_t presented_ = 0;
   bool failed_ = false;
 };

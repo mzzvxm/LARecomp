@@ -19,7 +19,7 @@
 //
 // The planes are the EDRAM depth target's (depth and stencil views) and the main colour target's, read as textures.
 //
-// THE MARK MODE (RT-PARKED-PAINT, car_rt_parked_paint_rules.h; push slots2.y = 1): a PARKED car writes no vehicle stencil ID, so the pass above leaves its pixels at 0. One more draw per parked car, with the
+// THE MARK MODE (car_rt_parked_paint_rules.h; push slots2.y = 1): a PARKED car writes no vehicle stencil ID, so the pass above leaves its pixels at 0. One more draw per parked car, with the
 // car's rectangle as the scissor and its box's view distance range (slots2.z near, slots2.w far, float bits) in the push, marks the texels of the rectangle that the stencil gives no ID (0: the world: a vehicle's
 // own pixel is left as the first draw made it) and whose view distance is inside the range: rgb the scene colour as above, a the NEGATED distance. Any other texel is DISCARDED (the image keeps what the
 // first draw wrote). Every reader that asks `a > 0` for a vehicle's pixel ignores a mark; the ray traced passes read abs(a) (car_rt_refl_common.hlsli HistoryDistance).
@@ -79,11 +79,11 @@ float LinearDistance(float stored) {
 // The depth plane's value at the pixel (the guest's sample 0 of a multisampled plane).
 float ReadStored(int2 p) {
 #if CAR_HISTORY_MS == 2
-  return g_textures_ms[g_push.slots.x].Load(p, g_push.slots2.x).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots2.x).r;
 #elif CAR_HISTORY_MS
-  return g_textures_ms[g_push.slots.x].Load(p, g_push.slots2.x).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(p, g_push.slots2.x).r;
 #else
-  return g_textures[g_push.slots.x].Load(int3(p, 0)).r;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x)].Load(int3(p, 0)).r;
 #endif
 }
 
@@ -92,16 +92,16 @@ float3 ReadColour(int2 p) {
 #if CAR_HISTORY_MS == 2
   // The depth and stencil planes are multisampled, the colour is the shared screen products' colour_post at the picture's size (screen_shared.h; hlsl/screen_colour_ps.hlsl made it with the
   // loop below, in the same order): one load of the pixel.
-  return g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;
 #elif CAR_HISTORY_MS
   const uint samples = max(g_push.slots.w, 1u);
   float3 sum = float3(0.0f, 0.0f, 0.0f);
   [loop] for (uint s = 0u; s < samples; ++s) {
-    sum += g_textures_ms[g_push.slots.y].Load(p, s).rgb;
+    sum += g_textures_ms[BindlessTextureMSIndex(g_push.slots.y)].Load(p, s).rgb;
   }
   return sum / float(samples);
 #else
-  return g_textures[g_push.slots.y].Load(int3(p, 0)).rgb;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.y)].Load(int3(p, 0)).rgb;
 #endif
 }
 
@@ -114,9 +114,9 @@ uint VehicleId(int2 p) {
   uint id = 0u;
   if (g_push.slots.z != kNoSlot) {
 #if CAR_HISTORY_MS
-    id = StencilOf(g_utextures_ms[g_push.slots.z].Load(p, g_push.slots2.x)) >> 2;
+    id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(g_push.slots.z)].Load(p, g_push.slots2.x)) >> 2;
 #else
-    id = StencilOf(g_utextures[g_push.slots.z].Load(int3(p, 0))) >> 2;
+    id = StencilOf(g_utextures[BindlessUintTexture2DIndex(g_push.slots.z)].Load(int3(p, 0))) >> 2;
 #endif
   }
   return id;
@@ -168,7 +168,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const int2 p = SourcePixel(position.xy);
   const uint id = VehicleId(p);
   if (g_push.slots2.y == 1u) {
-    // the mark draw (RT-PARKED-PAINT): the world's texels of a parked car's rectangle that are at the car's distance; no stencil plane, no mark. The depth is read first and the colour only for a texel that is marked
+    // The mark draw selects non-vehicle texels in the parked car's rectangle at its distance. Without a stencil plane there is no mark. The depth is read first and the colour only for a texel that is marked
     // (the multisampled colour is a loop over the samples).
     if (id != 0u || g_push.slots.z == kNoSlot) {
       discard;

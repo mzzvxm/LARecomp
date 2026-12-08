@@ -1,6 +1,6 @@
 #pragma once
 //
-// The car statements of a scene (trailer toolkit, work package M4b): the words after `car`, read into a command. Pure: it knows
+// The car statements of a scene: the words after `car`, read into a command. Pure: it knows
 // nothing of the game, so cars_test.cpp builds it on its own, and scene.cpp uses it to report a bad car line with its line number
 // when the file is parsed. Header only (inline), so that every program that links scene.cpp can do so without another source.
 //
@@ -12,7 +12,7 @@
 //   car <id> delete                                        the car goes (every car a scene spawned or placed goes when it ends)
 //   car player profile <N>                                 the player's own car becomes garage slot N (the old one comes back at the end)
 //   car player at <x,y,z> [heading <deg>]                  the player's own car is put at that place (below); he is put back at the scene's end when that is safe
-//   car <id> path <route file> [speed <x>] [mode brain|kinematic]   the car drives a route (work package M4c; path_follow.h has the file)
+//   car <id> path <route file> [speed <x>] [mode brain|kinematic]   the car drives a route (path_follow.h has the file)
 //   car <id> stop                                          the car stops where it is (a path ends; the car stays)
 //
 // `at` takes x,y,z as one word or as three; the position is a world position (x east, z south, y up). A place or a heading may be written as a spot

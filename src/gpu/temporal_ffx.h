@@ -14,7 +14,6 @@
 // same rule, so that when the loader asks for it by name Windows hands it the module that is
 // already there.
 //
-//
 // Lazy load (upscaler_load_policy.h, mcla_gpu_upscaler_lazy_load): on a GPU that is not an AMD one,
 // with no FSR chosen at the start, the probe checks only the files and the device, lists FSR 3.1 and
 // opens neither DLL; the first Request or Prepare for an FSR starts the worker, which then does the

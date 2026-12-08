@@ -39,7 +39,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const uint count = max(g_push.slots.y, 1u);
   float4 sum = float4(0.0f, 0.0f, 0.0f, 0.0f);
   [loop] for (uint s = 0u; s < count; ++s) {
-    sum += NgFinite4(g_textures_ms[g_push.slots.x].Load(texel, s));
+    sum += NgFinite4(g_textures_ms[BindlessTextureMSIndex(g_push.slots.x)].Load(texel, s));
   }
   return sum / float(count);
 }
@@ -47,6 +47,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
 float4 main(float4 position : SV_Position) : SV_Target {
   const float2 local = (position.xy - g_push.rect.xy) / max(g_push.rect.zw, float2(1.0f, 1.0f));
   const float2 uv = lerp(g_push.crop.xy, g_push.crop.zw, saturate(local));
-  return NgFinite4(g_textures[g_push.slots.x].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f));
+  return NgFinite4(g_textures[BindlessTexture2DIndex(g_push.slots.x)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f));
 }
 #endif

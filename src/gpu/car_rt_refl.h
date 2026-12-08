@@ -136,29 +136,7 @@
 //
 // View 5 and the [car rt refl] logs expose reflection tracing diagnostics.
 //
-//
-//
 // The environment map's sharp sample blurs the player's paint reflection by about 2.5 degrees.
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 //
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread. The pipeline is made ahead on the host builder
 // thread where the effect is on at the start (host_precache.h), and in the background where it is switched on later: the pass is not
@@ -238,7 +216,7 @@ class CarRtRefl {
   // Records the pass on `list` (outside any render pass, at the trigger, after the history pass and the scene's top-level build). True when
   // recorded. False: not wanted, no structures this frame, or the pass could not be set up; the paint then has no image for the frame.
   bool OnHistory(plume::RenderCommandList* list, const HistoryInfo& info);
-  // RT-PARKED-PAINT: the marks the history pass draws into its own image BEFORE OnHistory (car_rt_parked_paint_rules.h): the parked cars the opponents' pass will trace this frame, each a rectangle of
+  // the marks the history pass draws into its own image BEFORE OnHistory (car_rt_parked_paint_rules.h): the parked cars the opponents' pass will trace this frame, each a rectangle of
   // history texels and a view distance range. `info` as OnHistory will get it (the image, the divisor, the sizes, the lens). Empty where there is nothing to mark: not wanted, no structures this
   // frame, the opponents' pass off or not made yet, no parked car in the scene.
   std::vector<car_rt_parked_paint::Mark> ParkedMarks(const HistoryInfo& info);

@@ -245,7 +245,10 @@ class FrameGeneration {
   void Shutdown();
   // After the render thread stopped, before anything waits the GPU idle or goes: the pacer drains
   // what it holds and its thread ends.
-  bool StopPacer();
+  bool StopPacer(std::chrono::milliseconds limit = ffx_fg::WaitLimit(ffx_fg::PacerWait::kStop));
+  void AbandonPacer();
+  // After AbandonPacer, verify that no more presents or acquires refer to the window.
+  bool WaitForAbandonedPacer(std::chrono::milliseconds limit);
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
   enum class Change : uint8_t { kNone, kOn, kOff };
@@ -269,9 +272,8 @@ class FrameGeneration {
   // Whether the swap chain asks for vsync: frame generation presents FIFO (or immediate with
   // mcla_gpu_frame_generation_tearing).
   bool WantsVsync() const;
-  // The pacer waits until its present queue is idle (every present image copied and presented to the
-  // driver) and stops presenting until ResumePacer; the render thread then may recreate or resize
-  // the swap chain. No-ops while it does not run. Pause is also the wait that makes Recreate safe.
+  // The pacer parks until ResumePacer. On a live device the present queue drains before the
+  // render thread recreates or resizes the swap chain. No-op while the pacer does not run.
   bool PausePacer();
   void ResumePacer();
   bool PresentationBlocked() const {
@@ -394,13 +396,14 @@ class FrameGeneration {
   }
   void Process(const Item& item);
   // One present image: acquire, copy, wait for the copy, wait for the time it is due, present.
-  // `due`: the earliest time (steady microseconds) it may be presented at; returns when it was.
+  // Returns when the Present call started, or zero if no call was made or it found device loss.
   int64_t PresentImage(HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
                        bool* ok);
   void DrainPresentQueue();
-#ifndef _WIN32
-  bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind);
+  bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
+                 const char* before, const char* after);
   void PacerTimedOut(const char* wait);
+#ifndef _WIN32
   plume::RenderCommandFence* pending_pacer_fence_ = nullptr;
 #endif
   void WaitUntil(int64_t target_us);
@@ -478,6 +481,7 @@ class FrameGeneration {
   bool idle_ = false;           // the pacer is parked for a pause
   bool busy_ = false;           // the pacer is processing an item
   bool running_ = false;        // the thread exists
+  std::atomic<bool> abandon_pacer_{false};  // terminal shutdown retains all pacer resources
   std::atomic<bool> pacer_timed_out_{false};
   ffx_fg::PacerRecovery recovery_;
   // The pacer's own state (its thread only).

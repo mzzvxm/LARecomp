@@ -26,6 +26,8 @@
 #include "records.h"
 #include "render_scale.h"
 #include "temporal_identities.h"
+#include "upscale_sizes.h"
+#include "xess_sr.h"
 
 
 namespace mcla::gpu {
@@ -165,9 +167,16 @@ void EdramTargets::DecideScene() {
   // The upscaler as the start found it: this waits for its probe, if that has not ended (the
   // game's own thread asked the same question when it made its renderer, so it has).
   const StartUpscale start = GetStartUpscale();
-  const SceneScaleChoice choice = ChooseSceneScale(resolution_scale_, start.ratio);
+  UpscaleExtent guest{kAssumedScreenWidth, kAssumedScreenHeight};
+  if (start.runs) GuestScreen(&guest.width, &guest.height, /*quiet=*/true);
+  const auto limits = start.upscaler == Upscaler::kXeSS
+                          ? ReadXeSSInputLimits(UpscaleSizeAt(resolution_scale_, guest), start.mode)
+                          : std::nullopt;
+  const UpscaleSizing sizing = SolveStartUpscaleSize(resolution_scale_, guest, start, limits);
+  const SceneScaleChoice& choice = sizing.scene;
   scene_scale_ = choice.scale;
-  if (start.runs && msaa_level_ != 1 && !MsaaKeptUnderUpscaler()) {
+  const bool runs = start.runs && sizing.verdict == UpscaleSizeVerdict::kReady;
+  if (runs && msaa_level_ != 1 && !MsaaKeptUnderUpscaler()) {
     // An upscaler that runs from the start smooths the picture itself, and MSAA under it only
     // costs time: the game still draws its own 2 sample layout and the host gives it 1 sample
     // (msaa_level.h; the temporal system adopts the same start path, so MsaaLevel finds the level
@@ -179,7 +188,7 @@ void EdramTargets::DecideScene() {
                 UpscalerName(start.upscaler), msaa_level_, ReadMsaaSetting().text);
     msaa_level_ = 1;
   }
-  if (!start.runs) {
+  if (!runs) {
     return;
   }
   if (scene_scale_ == resolution_scale_) {
@@ -201,7 +210,7 @@ void EdramTargets::DecideScene() {
               resolution_scale_.Edge(kAssumedScreenWidth),
               resolution_scale_.Edge(kAssumedScreenHeight), UpscalerName(start.upscaler),
               ModeInfoOf(start.upscaler, start.mode).name,
-              ModeInfoOf(start.upscaler, start.mode).percent, start.ratio,
+              ModeInfoOf(start.upscaler, start.mode).percent, choice.ratio,
               choice.actual_ratio(resolution_scale_),
               choice.limited ? "; limited, 0.5x is the smallest scale tried" : "",
               resolution_scale_);
@@ -1432,7 +1441,7 @@ void EdramTargets::EndTiling(const EdramTile* tiles, uint32_t count) {
     if (!tiling_mismatch_logged_) {
       tiling_mismatch_logged_ = true;
       REXLOG_ERROR("[gpu] edram: a tiled section ended without tiles; its {} accesses are noted "
-                   "in surface pixels, as if untiled (TODO M5.2d; reported once)",
+                   "in surface pixels, as if untiled (reported once)",
                    pending_.size());
     }
     for (const Pending& p : pending_) {
@@ -1527,7 +1536,7 @@ void EdramTargets::Report(const Target& t, const Accesses& access, const Inherit
     const char* how = access.aspect[found.aspect] == Access::kRead ? "reads" : "keeps or blends";
     REXLOG_ERROR("[gpu] edram: {} {} the {} of {} aspect-tiles {} wrote last{}: on the console "
                  "it sees that identity's bytes, which the host does not carry over between "
-                 "EDRAM identities (TODO M5.2d; pair reported once) -- {}",
+                 "EDRAM identities (pair reported once) -- {}",
                  DescribeEdramKey(t.key), how, aspect, found.tiles,
                  DescribeEdramKey(*found.from), where, what);
     RequestCapture(access.aspect[found.aspect] == Access::kRead ? kCaptureReadPair
@@ -1536,7 +1545,7 @@ void EdramTargets::Report(const Target& t, const Accesses& access, const Inherit
   if (found.tainted_new) {
     REXLOG_ERROR("[gpu] edram: {} reads {} aspect-tiles of its own that hold another identity's "
                  "bytes (a write kept or blended them, or a test of them decided it){}: on the "
-                 "console the result carries those bytes (TODO M5.2d; reported once per "
+                 "console the result carries those bytes (reported once per "
                  "identity) -- {}",
                  DescribeEdramKey(t.key), found.tainted, where, what);
   }
@@ -1560,7 +1569,7 @@ void EdramTargets::NoteReach(Reach kind, uint64_t id, const std::function<std::s
     static const char* const kWhat[] = {"a fetch", "a texture decoded from the resolve memory",
                                         "a CPU lock"};
     REXLOG_ERROR("[gpu] edram: inherited bytes reach {}: {} -- on the console they are another "
-                 "EDRAM identity's, which the host does not carry over (TODO M5.2d; reported "
+                 "EDRAM identity's, which the host does not carry over (reported "
                  "once)",
                  kWhat[size_t(kind)], describe());
   }
@@ -1674,8 +1683,8 @@ void EdramTargets::HarvestCoverage(uint32_t slot) {
       REXLOG_ERROR(
           "[gpu] edram: an opaque draw on {} took {} aspect-tiles of {} as if it covered its "
           "scissor, and wrote {} of its {} samples: on the console what it left keeps that "
-          "identity's bytes, which the host does not carry over between EDRAM identities (TODO "
-          "M5.2d; pair reported once) -- {} {} n={}, scissor ({}, {})-({}, {}), VS {:016X} PS "
+          "identity's bytes, which the host does not carry over between EDRAM identities ("
+          "pair reported once) -- {} {} n={}, scissor ({}, {})-({}, {}), VS {:016X} PS "
           "{:016X}",
           DescribeEdramKey(owner_keys_[c.target]), c.taken,
           DescribeEdramKey(owner_keys_[c.taken_owner]), passed[i], c.expected, e.draw_kind,

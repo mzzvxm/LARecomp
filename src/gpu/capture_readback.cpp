@@ -1,8 +1,7 @@
 // MCLA GPU renderer -- capture mode: the take's readback. See capture_readback.h.
 //
 // The recording is FlickerProbe::Record's (flicker_probe.cpp): the present pass drawn 1:1 into a target of its own, the
-// target copied into a readback buffer. The Plume calls are copied from the probe, which is built and runs; the code ran in the E7 takes
-// (a 4K take of 240 frames).
+// target copied into a readback buffer through Plume.
 
 #include "capture_readback.h"
 

@@ -17,7 +17,6 @@
 //
 // The "mirror: N draws/frame" log reports how many draws matched the viewport.
 //
-//
 // The rule is pure integer arithmetic on the numbers the renderer already has, so it has a test that needs no renderer (mirror_draws_test.cpp). Threading:
 // Publish and Withdraw on the guest thread (once a frame), Current on the render thread; one relaxed atomic.
 // ===========================================================================

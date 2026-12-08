@@ -18,6 +18,8 @@
 // distance fade's end.
 // Output: RGBA16F, the same layout.
 
+#include "bindless_slots.hlsli"
+
 #include "ao_common.hlsli"
 #include "ssgi_filter_plane.hlsli"
 #include "ssgi_quarter.hlsli"
@@ -41,7 +43,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (tc >= kAoSky * 0.5f || tc >= g_push.extra.y) {
     return float4(1.0f, 0.0f, 0.0f, 0.0f);
   }
-  const float4 centre = g_textures[source_slot].Load(int3(pixel, 0));
+  const float4 centre = g_textures[BindlessTexture2DIndex(source_slot)].Load(int3(pixel, 0));
   const float3 pc = AoViewPos(float2(pixel) + 0.5f, size, tc);
   const float3 normal = AoNormalAt(g_push.slots2.w, depth_slot, pixel, isize, tc, pc);
   if ((g_push.slots2.z & kSsgiQuarterFlag) != 0u) {
@@ -64,7 +66,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
         // Use the plane for same-surface taps even along a grazing road.
         const float w = (x == 0 || y == 0 ? 2.0f : 1.0f) *
                         SsgiQuarterWeight(tc, tc, dot(normal, p - pc));
-        sum += g_textures[source_slot].Load(int3(q, 0)).yzw * w;
+        sum += g_textures[BindlessTexture2DIndex(source_slot)].Load(int3(q, 0)).yzw * w;
         weights += w;
       }
     }
@@ -101,7 +103,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
         off_plane = dot(normal, pq - pc) * inv_plane_sigma;
       }
       const float w = kTap[abs(dx)] * kTap[abs(dy)] * exp2(kAoNegHalfLog2e * off_plane * off_plane);
-      sum += g_textures[source_slot].Load(int3(q, 0)).yzw * w;
+      sum += g_textures[BindlessTexture2DIndex(source_slot)].Load(int3(q, 0)).yzw * w;
       weights += w;
     }
   }

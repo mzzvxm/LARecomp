@@ -12,10 +12,12 @@
 
 #include "backend.h"
 #include "latency.h"
+#include "latency_frame_ids.h"
 
 namespace plume {
 struct RenderDevice;
 struct RenderSwapChain;
+struct RenderCommandQueue;
 }  // namespace plume
 
 namespace mcla::gpu::latency {
@@ -83,9 +85,24 @@ class Reducer {
   // overlap them; they wait in between. Nothing on D3D12.
   virtual void BeginSwapChainUse() {}
   virtual void EndSwapChainUse() {}
+  // Detach any window reference without waiting for a driver call.
+  virtual bool DetachSwapChainForExit() { return true; }
   // Releases what the vendor's API holds; after it every call does nothing.
   virtual void Shutdown() {}
 };
+
+// A retained reducer owns this particular context even if a new one replaces it.
+class XellReducer {
+ public:
+  static constexpr Kind kind = Kind::kXeLL;
+  virtual ~XellReducer() = default;
+  virtual void* Context() const = 0;
+  virtual bool SetMode(bool on) = 0;
+  bool Mode() const { return false; }
+  virtual bool Emit(FrameId id, FramePhase phase) = 0;
+  virtual std::shared_ptr<XellReducer> PollReplacement(plume::RenderCommandQueue* queue) = 0;
+};
+std::shared_ptr<XellReducer> RetainXell();
 
 // Reflex through Streamline's plugins (temporal_dlss.h dlss::reflex); null, with why, where they are
 // not running. Built in every build: without DLSS it never finds Streamline.
@@ -94,6 +111,7 @@ std::shared_ptr<Reducer> CreateStreamlineReducer(std::string& why);
 #if defined(LARECOMP_GPU_HAS_D3D12)
 // Null where the device has no reducer, with why in plain words.
 std::shared_ptr<Reducer> CreateD3D12Reducer(plume::RenderDevice* device, std::string& why);
+std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain);
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 // `swap_chain` is the renderer's own (it may still be empty: a window with no area yet).

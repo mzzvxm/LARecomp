@@ -1707,7 +1707,69 @@ bool RunHistory(RenderDevice& device, RenderShaderFormat format, const char* pat
   return matched;
 }
 
-bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, bool history_fixture = false) {
+bool RunDiffuseSh(RenderDevice& device, RenderShaderFormat format) {
+  constexpr uint16_t width = kFilterWidth, height = kFilterHeight;
+  auto queue = device.createCommandQueue(RenderCommandListType::DIRECT);
+  auto dispatch = NrdDispatch::CreateDiffuse(device, format, kNrd, {}, width, height, {}, {}, &std::cout,
+                                             nullptr, true);
+  if (!queue || !dispatch) return Fail("create diffuse SH instance");
+  Consumer consumer;
+  FilterSlot slot(*queue);
+  Image direction, output_direction;
+  const auto probe = AllocationProbe(format);
+  if (!consumer.Init(device, format) || !slot.Init(device, consumer, probe, width, height) ||
+      !direction.Init(device, kStorage, width, height) || !output_direction.Init(device, kStorage, width, height))
+    return Fail("create diffuse SH images");
+  const auto pitch = slot.images->pitches[FilterImages::Raw];
+  auto upload = device.createBuffer(RenderBufferDesc::UploadBuffer(pitch * height));
+  if (!slot.images->Fill(0)) return Fail("fill diffuse SH inputs");
+  auto* data = upload ? static_cast<std::byte*>(upload->map()) : nullptr;
+  if (!data) return Fail("map diffuse SH coefficient upload");
+  constexpr Pixel coefficient{0.25f, 0.0f, -0.25f, 0.0f};
+  for (uint32_t y = 0; y < height; ++y)
+    for (uint32_t x = 0; x < width; ++x)
+      std::memcpy(data + y * pitch + x * sizeof(Pixel), &coefficient, sizeof(Pixel));
+  upload->unmap();
+
+  auto& list = *slot.list;
+  list.begin();
+  slot.images->Upload(list);
+  list.barriers(RenderBarrierStage::COPY, RenderTextureBarrier(direction.texture.get(), RenderTextureLayout::COPY_DEST));
+  const auto footprint = [&](RenderBuffer& buffer) {
+    return RenderTextureCopyLocation::PlacedFootprint(&buffer, kFormat, width, height, 1, pitch / sizeof(Pixel), 0);
+  };
+  list.copyTextureRegion(RenderTextureCopyLocation::Subresource(direction.texture.get()), footprint(*upload));
+  auto common = CommonSettings(width, height);
+  common.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+  auto planes = slot.images->Planes();
+  const bool refused_incomplete = !dispatch->RecordDiffuse(list, common, planes);
+  planes.direction = direction.Plane();
+  planes.output_direction = planes.output;
+  const bool refused_alias = !dispatch->RecordDiffuse(list, common, planes);
+  planes.output_direction = output_direction.Plane();
+  slot.recorded = dispatch->RecordDiffuse(list, common, planes, {slot.images, true});
+  if (refused_incomplete && refused_alias && slot.recorded && slot.recorded->output().texture == planes.output.texture) {
+    list.barriers(RenderBarrierStage::COPY, RenderTextureBarrier(output_direction.texture.get(),
+                                                                 RenderTextureLayout::COPY_SOURCE));
+    list.copyTextureRegion(footprint(*slot.images->readback),
+                           RenderTextureCopyLocation::Subresource(output_direction.texture.get()));
+    list.end();
+    queue->executeCommandLists(&list, slot.fence.get());
+    slot.recorded->MarkSubmitted();
+    slot.pending = true;
+    std::vector<Pixel> pixels;
+    if (!slot.Complete(pixels, "diffuse SH")) return false;
+    const auto& middle = pixels[size_t(height / 2) * width + width / 4];
+    std::cout << "diffuse SH directional coefficient x=" << middle[0] << " z=" << middle[2] << '\n';
+    return (std::isfinite(middle[0]) && std::isfinite(middle[2]) && middle[0] > 0.01f && middle[2] < -0.01f) ||
+           Fail("diffuse SH direction lost its signed coefficients");
+  }
+  list.end();
+  return Fail("record both diffuse SH coefficient planes");
+}
+
+bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, bool history_fixture = false,
+               bool spherical_harmonics = false) {
   VulkanValidation validation;
   validation.need_timeline = filter || history_fixture;
   auto render_interface = validation.Open();
@@ -1719,10 +1781,11 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, b
     auto device = render_interface->createDevice(adapter);
     if (device) std::cout << "adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
     const bool format_ok = device && CheckVulkanFormat(*device, validation.device_features) &&
-                           ((!filter && !replay) || CheckFilterFormats(*device, format));
+                           ((!filter && !replay && !spherical_harmonics) || CheckFilterFormats(*device, format));
     if (!format_ok) passed = Fail("Vulkan device or format support");
     else if (history_fixture) passed = RunHistory(*device, format, replay);
     else if (replay) passed = RunReplay(*device, format, replay);
+    else if (spherical_harmonics) passed = RunDiffuseSh(*device, format);
     else if (!filter) passed = RunReference(*device, format);
     else if (cycle == 0) passed = RunFilter(*device, format, resized);
     else passed = CheckRecreatedFilter(*device, format, resized);
@@ -1737,7 +1800,8 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, b
 }
 
 #if defined(_WIN32)
-bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr, bool history_fixture = false) {
+bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr, bool history_fixture = false,
+              bool spherical_harmonics = false) {
   if (!EnableD3D12Validation(gpu_based)) return false;
   auto render_interface = CreateD3D12Interface();
   constexpr auto format = RenderShaderFormat::DXIL;
@@ -1750,10 +1814,11 @@ bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* repl
     ID3D12InfoQueue* info = nullptr;
     if (FAILED(native->QueryInterface(IID_PPV_ARGS(&info)))) return Fail("D3D12 debug message queue unavailable");
     std::cout << "D3D12 debug layer active; adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
-    if (!CheckD3D12Format(*device) || ((filter || replay) && !CheckFilterFormats(*device, format))) {
+    if (!CheckD3D12Format(*device) || ((filter || replay || spherical_harmonics) && !CheckFilterFormats(*device, format))) {
       passed = Fail("D3D12 format support");
     } else if (history_fixture) passed = RunHistory(*device, format, replay);
     else if (replay) passed = RunReplay(*device, format, replay);
+    else if (spherical_harmonics) passed = RunDiffuseSh(*device, format);
     else if (!filter) passed = RunReference(*device, format);
     else if (cycle == 0) passed = RunFilter(*device, format, resized);
     else passed = CheckRecreatedFilter(*device, format, resized);
@@ -1790,18 +1855,19 @@ int main(int argc, char** argv) {
       if (backend == "d3d12") return RunD3D12(replay_adapter, false, false, argv[3], history_fixture) ? 0 : 1;
 #endif
     }
-    if (filter || fixture == "reference") {
+    if (filter || fixture == "reference" || fixture == "diffuse-sh") {
+      const bool spherical_harmonics = fixture == "diffuse-sh";
 #if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
-      if (backend == "vulkan" && argc < 5) return RunVulkan(adapter, filter) ? 0 : 1;
+      if (backend == "vulkan" && argc < 5) return RunVulkan(adapter, filter, nullptr, false, spherical_harmonics) ? 0 : 1;
 #endif
 #if defined(LARECOMP_NRD_TEST_HAS_D3D12)
       if (backend == "d3d12" && (argc < 5 || (filter && gpu_based))) {
-        return RunD3D12(adapter, filter, gpu_based) ? 0 : 1;
+        return RunD3D12(adapter, filter, gpu_based, nullptr, false, spherical_harmonics) ? 0 : 1;
       }
 #endif
     }
   }
-  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter} [adapter]\n"
+  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter|diffuse-sh} [adapter]\n"
                "       larecomp_nrd_dispatch_test {d3d12|vulkan} {replay|history} <bounce guide stream> [adapter]\n"
                "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;

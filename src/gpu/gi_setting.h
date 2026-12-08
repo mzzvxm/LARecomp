@@ -140,7 +140,7 @@ constexpr bool AnyBounceLight(bool screen_space_on, const Decision& rt) { return
 // the debug feedback
 // ---------------------------------------------------------------------------
 
-// mcla_gpu_rt_gi_bounces: the probes' own feedback (the weight of the field's own light in a hit's shading), 0 = strictly one bounce, 0.95 at most so that the loop cannot grow (M3 Q3).
+// mcla_gpu_rt_gi_bounces: the probes' own feedback (the weight of the field's own light in a hit's shading), 0 = strictly one bounce, 0.95 at most so that the loop cannot grow.
 // Not a number (NaN) is the default.
 inline constexpr double kBounceWeightMax = 0.95;
 inline float BounceWeight(double value) {

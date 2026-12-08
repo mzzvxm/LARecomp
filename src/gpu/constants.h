@@ -178,7 +178,7 @@ AlphaTest ComputeAlphaTest(const XenosState& state);
 // RB_COLORCONTROL's alpha_to_mask_offset0..3, or with mcla_gpu_a2c_dither_all
 // AlphaToMaskOffsets for every draw --
 // bit 8 enabled, bits 9-10 the sample count log2 -- of the host target,
-// `host_samples` (M6d.2: a guest 2x target with 4 host samples takes the 4x
+// `host_samples` (a guest 2x target with 4 host samples takes the 4x
 // pattern; 8, contract v8, the generated 8-sample branch). 0 = off (every sample covered). Read by the ALPHA_TEST variant
 // only.
 uint32_t AlphaToMaskParameters(const XenosState& state, uint32_t host_samples);

@@ -14,7 +14,8 @@
 // space normal facing the camera (roughness 1: diffuse), and the hit distance with the share 1.
 //
 // Layout (gi_pixel.cpp): set 0 (space0) the bindless Texture2D<float4>[], set 1 (space1) the same as Texture2DMS<float4>[] (GIP_MS 1: the planes at the host's MSAA level), set 2 (space2) the samplers
-// (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide, u4 the hit image, u5 the counters; set 4
+// (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide,
+// u4 the hit image, u5 the counters, u6 the sampled direction and source; set 4
 // (space4) the ray tracing set (the car scene's t0..t5, the hit data's t6..t9, the world frame's t10, t11: CAR_RT_SPACE 4); the push block at (b0, space5). Shader Model 6.5, SPIR-V 1.5 for Vulkan 1.2.
 
 #ifndef GIP_REFERENCE
@@ -28,6 +29,7 @@
 #define RT_WORLD_SPACE 4
 #endif
 #define CITY_HIT_SPACE 4
+#include "bindless_slots.hlsli"
 #include "car_rt_common.hlsli"
 
 #ifndef GIP_MS
@@ -53,13 +55,17 @@ RWTexture2D<float2> g_hit : register(u4, space3);
 #include "denoiser_reference_buffers.hlsli"
 #else
 RWByteAddressBuffer g_stats : register(u5, space3);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> g_direction : register(u6, space3);
 #endif
 
 struct GipPush
 {
     // x the main depth plane's slot, y RT1's, z RT2's, w the occlusion's linear depth (traced size: the vehicle mark)
     uint4 slots;
-    // z the host sample that is the guest's sample 0
+    // x write the sampled direction, z the host sample that is the guest's sample 0
     uint4 info;
 #if GIP_REFERENCE
     uint4 crop;      // x, y, width, height on the original effect grid
@@ -87,9 +93,9 @@ uint4 GipReferenceRow(uint i)
 #else
 #define GI_FRAME_ROW(i) g_rows.Load4((i) * 16u)
 #endif
-#define GI_SAMPLE_IRRADIANCE(uv) g_textures[GiSlot(GI_PRODUCT_IRRADIANCE)].SampleLevel(g_samplers[0], (uv), 0.0f)
-#define GI_SAMPLE_MOMENTS(uv) g_textures[GiSlot(GI_PRODUCT_MOMENTS)].SampleLevel(g_samplers[0], (uv), 0.0f).xy
-#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[GiSlot(GI_PRODUCT_PROBE_WEIGHT)].Load(int3((int)(px), (int)(py), 0)).x
+#define GI_SAMPLE_IRRADIANCE(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_IRRADIANCE))].SampleLevel(g_samplers[0], (uv), 0.0f)
+#define GI_SAMPLE_MOMENTS(uv) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_MOMENTS))].SampleLevel(g_samplers[0], (uv), 0.0f).xy
+#define GI_LOAD_PROBE_WEIGHT(px, py) g_textures[BindlessTexture2DIndex(GiSlot(GI_PRODUCT_PROBE_WEIGHT))].Load(int3((int)(px), (int)(py), 0)).x
 #include "gbuffer_common.hlsli"
 #include "gi_common.hlsli"
 #include "gi_apply_common.hlsli"
@@ -128,9 +134,9 @@ static uint g_reference_shadow_rays;
 float4 GipLoadPlane(uint slot, int2 p)
 {
 #if GIP_MS
-    return g_textures_ms[slot].Load(p, g_push.info.z);
+    return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.info.z);
 #else
-    return g_textures[slot].Load(int3(p, 0));
+    return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 #endif
 }
 
@@ -197,7 +203,7 @@ void main(uint3 id : SV_DispatchThreadID)
     if (signal)
     {
         // a vehicle's pixel (the depth pass marks it in the lowest bit of the traced linear depth) takes the field's value: no ray (a car's own surface is in the top level)
-        signal = (asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x) & 1u) == 0u;
+        signal = (asuint(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(tex, 0)).x) & 1u) == 0u;
     }
 #if GIP_REFERENCE
     // Record the receiver inputs, including the albedo/lighting weight test
@@ -205,7 +211,7 @@ void main(uint3 id : SV_DispatchThreadID)
     const uint flags = signal ? 1u : 0u;
     const uint receiver = pixel * GIP_RECEIVER_BYTES;
     const uint4 surface = uint4(asuint(rt1), asuint(t),
-        asuint(g_textures[g_push.slots.w].Load(int3(tex, 0)).x));
+        asuint(g_textures[BindlessTexture2DIndex(g_push.slots.w)].Load(int3(tex, 0)).x));
     if (g_push.probes.w == 0u)
     {
         g_reference.Store4(receiver, surface);
@@ -272,6 +278,8 @@ void main(uint3 id : SV_DispatchThreadID)
     if (!signal)
     {
         GipWriteNone(p);
+        if (g_push.info.x != 0u)
+            g_direction[p] = 0.0f;
         skipped = 1u;
     }
     else
@@ -398,6 +406,8 @@ void main(uint3 id : SV_DispatchThreadID)
         g_depth[p] = t;
         g_normal[p] = float4(nv, 1.0f);
         g_hit[p] = float2(GipHitDistance(true, anyHit, hit.t), 1.0f);
+        if (g_push.info.x != 0u)
+            g_direction[p] = float4(dirWorld, counted ? 1.0f : -1.0f);
     }
 
     // the census: one atomic a counter a wave

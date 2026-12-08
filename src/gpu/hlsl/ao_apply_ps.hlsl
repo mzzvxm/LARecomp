@@ -196,14 +196,14 @@ float GiLimit() { return float((g_push.slots2.z >> 8) & 0xFFu) * 0.04f; }
 uint GiMaterialCode() {
   if ((g_push.slots.y & (1u << 15)) == 0u) return 0u;
   const uint slot = g_push.slots.y >> 16u;
-  return (g_push.slots.y & 0x100u) != 0u ? uint(g_textures[slot].Load(int3(2, 0, 0)).x) : slot;
+  return (g_push.slots.y & 0x100u) != 0u ? uint(g_textures[BindlessTexture2DIndex(slot)].Load(int3(2, 0, 0)).x) : slot;
 }
 // RT3 at the pixel (the guest's sample 0 where the planes are multisampled: the host sample the depth is read at).
 float3 GiLoadMaterial(int2 p, uint slot) {
 #if AO_DEPTH_MS
-  return g_textures_ms[slot].Load(p, g_push.slots.y & 0xFFu).xyz;
+  return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g_push.slots.y & 0xFFu).xyz;
 #else
-  return g_textures[slot].Load(int3(p, 0)).xyz;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0)).xyz;
 #endif
 }
 float GiCap() { return float((g_push.slots2.z >> 26) & 0x3Fu) * 0.25f; }
@@ -215,9 +215,9 @@ float GiCap() { return float((g_push.slots2.z >> 26) & 0x3Fu) * 0.25f; }
 // (ao_common.hlsli's AoLoadStored reads the whole words; the apply reads its own.)
 float ApplyLoadStored(int2 p) {
 #if AO_DEPTH_MS
-  return g_textures_ms[g_push.slots.x & 0xFFFFu].Load(p, g_push.slots.y & 0xFFu).r;
+  return g_textures_ms[BindlessTextureMSIndex(g_push.slots.x & 0xFFFFu)].Load(p, g_push.slots.y & 0xFFu).r;
 #else
-  return g_textures[g_push.slots.x & 0xFFFFu].Load(int3(p, 0)).r;
+  return g_textures[BindlessTexture2DIndex(g_push.slots.x & 0xFFFFu)].Load(int3(p, 0)).r;
 #endif
 }
 
@@ -234,7 +234,7 @@ float LinearAt(int2 p, int2 last) {
 float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin = false, bool rotated = false) {
   if (!AoLow()) {
     vehicle = AoIsVehicle(AoLoadLinear(ApplyDepthSlot(), pixel)) ? 1.0f : 0.0f;
-    return g_textures[slot].Load(int3(pixel, 0)).x;
+    return g_textures[BindlessTexture2DIndex(slot)].Load(int3(pixel, 0)).x;
   }
   const int2 asize = int2(g_push.sizes.zw);
   const float2 q = (float2(pixel) + 0.5f) * 0.5f - 0.5f -
@@ -243,7 +243,7 @@ float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin
   const float2 f = q - float2(q0);
   float4 taps = 0.0f;
   if (thin) {
-    taps = g_textures[slot].GatherRed(g_samplers[kSamplerLinearClamp], (float2(q0) + 1.0f) / float2(asize));
+    taps = g_textures[BindlessTexture2DIndex(slot)].GatherRed(g_samplers[kSamplerLinearClamp], (float2(q0) + 1.0f) / float2(asize));
     // A positive bilateral average, then paint and strength, cannot darken an open footprint.
     if (all(taps >= 0.999f)) {
       vehicle = 0.0f;
@@ -260,7 +260,7 @@ float VisibilityAt(uint slot, int2 pixel, float tc, out float vehicle, bool thin
       const float td = AoLoadLinear(ApplyDepthSlot(), c);
       const float dz = abs(td - tc) / max(0.02f * tc, 0.05f);
       const float w = bilinear * max(exp(-dz * dz), 1e-4f);
-      const float v = thin ? taps[AoGatherIndex(i, j)] : g_textures[slot].Load(int3(c, 0)).x;
+      const float v = thin ? taps[AoGatherIndex(i, j)] : g_textures[BindlessTexture2DIndex(slot)].Load(int3(c, 0)).x;
       sum += v * w;
       vehicle_sum += (AoIsVehicle(td) ? 1.0f : 0.0f) * w;
       weights += w;
@@ -307,10 +307,10 @@ bool CarSunOn() { return (g_push.slots.y & 0x100u) != 0u; }
 // the 8 numbers that take a view-space point to the world's x and z (texel 0: ax, ox; texel 1: az, oz).
 float CarSunVisibility(float3 pc) {
   const uint lookup = g_push.slots.y >> 16;
-  const float4 a = g_textures[lookup].Load(int3(0, 0, 0));
-  const float4 b = g_textures[lookup].Load(int3(1, 0, 0));
+  const float4 a = g_textures[BindlessTexture2DIndex(lookup)].Load(int3(0, 0, 0));
+  const float4 b = g_textures[BindlessTexture2DIndex(lookup)].Load(int3(1, 0, 0));
   const float2 uv = float2(dot(a.xyz, pc) + a.w, dot(b.xyz, pc) + b.w) * (1.0f / 256.0f) + 0.5f;
-  const float s = g_textures[g_push.slots.x >> 16].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;
+  const float s = g_textures[BindlessTexture2DIndex(g_push.slots.x >> 16)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x;
   return min(saturate(s - 0.25f) * 1.3333325f, 1.0f);
 }
 
@@ -332,9 +332,9 @@ uint QuarterReceiverVehicle(int2 pixel) {
     return 0u;
   }
 #if AO_DEPTH_MS
-  const uint stencil = StencilOf(g_utextures_ms[stencil_slot].Load(pixel, g_push.slots.y & 0xFFu));
+  const uint stencil = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(stencil_slot)].Load(pixel, g_push.slots.y & 0xFFu));
 #else
-  const uint stencil = StencilOf(g_utextures[stencil_slot].Load(int3(pixel, 0)));
+  const uint stencil = StencilOf(g_utextures[BindlessUintTexture2DIndex(stencil_slot)].Load(int3(pixel, 0)));
 #endif
   const uint id = stencil >> 2;
   return id <= 23u ? id : 0u;
@@ -365,8 +365,8 @@ void QuarterGiAt(int2 pixel, float tc, float3 pc, float3 normal, uint vehicle,
       if (w <= 0.0f) {
         continue;
       }
-      sum += g_textures[gi_slot].Load(int3(tap, 0)).yzw * w;
-      colour_sum += g_textures[colour_slot].Load(int3(tap, 0)) * w;
+      sum += g_textures[BindlessTexture2DIndex(gi_slot)].Load(int3(tap, 0)).yzw * w;
+      colour_sum += g_textures[BindlessTexture2DIndex(colour_slot)].Load(int3(tap, 0)) * w;
       weights += w;
     }
   }
@@ -383,8 +383,8 @@ void GiAt(uint gi_word, uint colour_slot, int2 pixel, float tc, out float4 gi, o
           out float vehicle) {
   const uint gi_slot = gi_word;
   if (!AoLow()) {
-    gi = g_textures[gi_slot].Load(int3(pixel, 0));
-    colour = g_textures[colour_slot].Load(int3(pixel, 0));
+    gi = g_textures[BindlessTexture2DIndex(gi_slot)].Load(int3(pixel, 0));
+    colour = g_textures[BindlessTexture2DIndex(colour_slot)].Load(int3(pixel, 0));
     vehicle = AoIsVehicle(AoLoadLinear(ApplyDepthSlot(), pixel)) ? 1.0f : 0.0f;
     return;
   }
@@ -403,8 +403,8 @@ void GiAt(uint gi_word, uint colour_slot, int2 pixel, float tc, out float4 gi, o
       const float td = AoLoadLinear(ApplyDepthSlot(), c);
       const float dz = abs(td - tc) / max(0.02f * tc, 0.05f);
       const float w = bilinear * max(exp(-dz * dz), 1e-4f);
-      gi_sum += g_textures[gi_slot].Load(int3(c, 0)) * w;
-      colour_sum += g_textures[colour_slot].Load(int3(c, 0)) * w;
+      gi_sum += g_textures[BindlessTexture2DIndex(gi_slot)].Load(int3(c, 0)) * w;
+      colour_sum += g_textures[BindlessTexture2DIndex(colour_slot)].Load(int3(c, 0)) * w;
       vehicle_sum += (AoIsVehicle(td) ? 1.0f : 0.0f) * w;
       weights += w;
     }
@@ -427,7 +427,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const bool has_boxes = (box_code & 0x80000000u) != 0u;
   float2 box = 1.0f;
   if (has_boxes) {
-    box = g_textures[(box_code >> 16) & 0x7FFFu].Load(int3(pixel, 0)).rg;
+    box = g_textures[BindlessTexture2DIndex((box_code >> 16) & 0x7FFFu)].Load(int3(pixel, 0)).rg;
   }
   const bool box_receiver = min(box.x, box.y) < 1.0f;
   const float fade_end = g_push.extra.y;
@@ -474,7 +474,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float tt = 0.0f;
   float tb = 0.0f;
   if (normal_slot != 0u) {
-    normal = GbOctDecode(g_textures[normal_slot].Load(int3(pixel, 0)).xy);
+    normal = GbOctDecode(g_textures[BindlessTexture2DIndex(normal_slot)].Load(int3(pixel, 0)).xy);
   } else {
     tl = LinearAt(pixel + int2(-1, 0), last);
     tr = LinearAt(pixel + int2(1, 0), last);
@@ -515,7 +515,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (MaskOn()) {
       const float2 uv = (float2(pixel) + 0.5f) / size;
       sun_vis = saturate(g_push.shape.x *
-                         g_textures[g_push.slots2.w & 0xFFFFu].SampleLevel(g_samplers[kSamplerLinearClamp],
+                         g_textures[BindlessTexture2DIndex(g_push.slots2.w & 0xFFFFu)].SampleLevel(g_samplers[kSamplerLinearClamp],
                                                                  uv, 0.0f).x);
       sun_vis_used = sun_vis;
     }
@@ -527,7 +527,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     const float contact_fade = 1.0f - smoothstep(g_push.lens.z, g_push.lens.w, tc);
     const float contact_weight = g_push.extra.w * sun_share * contact_fade;
     if (!AoContactFilter()) {
-      cs = AoContactFull() ? g_textures[ContactSlot()].Load(int3(pixel, 0)).x : VisibilityAt(ContactSlot(), pixel, tc);
+      cs = AoContactFull() ? g_textures[BindlessTexture2DIndex(ContactSlot())].Load(int3(pixel, 0)).x : VisibilityAt(ContactSlot(), pixel, tc);
     } else if (view != 0u || contact_weight > kFoldedFilterSkip) {
       // mcla_gpu_contact_shadows_fast: slots2.x is the march's own image, and the filter the denoise pass would
       // have made of it is done here, with the depths read above for the normal (the passes' size is the
@@ -553,9 +553,9 @@ float4 main(float4 position : SV_Position) : SV_Target {
     if (view == 0u && player_id != 0u) {
       const uint stencil_slot = g_push.slots2.w >> 16;
 #if AO_DEPTH_MS
-      const uint stencil = StencilOf(g_utextures_ms[stencil_slot].Load(pixel, g_push.slots.y & 0xFFu));
+      const uint stencil = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(stencil_slot)].Load(pixel, g_push.slots.y & 0xFFu));
 #else
-      const uint stencil = StencilOf(g_utextures[stencil_slot].Load(int3(pixel, 0)));
+      const uint stencil = StencilOf(g_utextures[BindlessUintTexture2DIndex(stencil_slot)].Load(int3(pixel, 0)));
 #endif
       // CHECK: Tune the alternate fill on gauges and skin by day, in shade and at night.
       cs = CabinFillVisibility(cs, player_id, stencil >> 2);
@@ -569,7 +569,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (box_receiver) {
     if (!contact_on && MaskOn()) {
       const float2 uv = (float2(pixel) + 0.5f) / size;
-      sun_vis_used = saturate(g_push.shape.x * g_textures[g_push.slots2.w & 0xFFFFu].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x);
+      sun_vis_used = saturate(g_push.shape.x * g_textures[BindlessTexture2DIndex(g_push.slots2.w & 0xFFFFu)].SampleLevel(g_samplers[kSamplerLinearClamp], uv, 0.0f).x);
     }
     // The guest color already includes its cascade. Its remaining sun and the box take the darker visibility once.
     const float raster_sun = sun_vis_used * (1.0f - saturate(contact_loss));
@@ -604,7 +604,6 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // a source starts) is not a surface and gets less, none when it is entirely one.
   const uint receiver_vehicle = quarter ? QuarterReceiverVehicle(pixel) : 0u;
   if (quarter && tc < fade_end) {
-    //
     QuarterGiAt(pixel, tc, pc, normal, receiver_vehicle, gi_image.yzw, gi_colour);
     gi_vehicle = receiver_vehicle != 0u ? 1.0f : 0.0f;
   }
@@ -612,7 +611,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   if (MaskOn()) {
     const float2 gi_uv = (float2(pixel) + 0.5f) / size;
     gi_sun_vis = saturate(g_push.shape.x *
-                          g_textures[g_push.slots2.w & 0xFFFFu].SampleLevel(g_samplers[kSamplerLinearClamp],
+                          g_textures[BindlessTexture2DIndex(g_push.slots2.w & 0xFFFFu)].SampleLevel(g_samplers[kSamplerLinearClamp],
                                                                   gi_uv, 0.0f).x);
   }
   if (MaskOn() || CarSunOn()) {

@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iostream>
 #include <iterator>
+#include <limits>
 
 #include "settings_ui/sha256.h"
 
@@ -48,7 +49,8 @@ bool GoodTake(const dc::TakeSpec& spec) {
   second.effects.push_back(Pattern(2, 1, 4, "first"));
   dc::TakeWriter writer;
   const dc::DeviceInfo device{"synthetic", "fixture", "1"};
-  if (!writer.Open(spec, device) || !writer.Append(first) || !writer.Append(second) ||
+  if (!writer.Open(spec, device) || !writer.CheckSpace(kWidth * kHeight + 2) ||
+      !writer.Append(first) || !writer.Append(second) ||
       std::filesystem::exists(spec.directory / "manifest.json") || !writer.Finish()) {
     std::cerr << writer.error() << '\n';
     return false;
@@ -90,6 +92,33 @@ bool FailedTake(dc::TakeSpec spec) {
   return !writer.Append(frame) && !writer.Finish() && !std::filesystem::exists(spec.directory / "manifest.json");
 }
 
+bool RefusedSpace(dc::TakeSpec spec) {
+  spec.directory += "-space";
+  const dc::DeviceInfo device{"synthetic", "fixture", "1"};
+  dc::TakeWriter missing;
+  auto child = spec;
+  child.directory /= "take";
+  if (missing.Open(child, device) || missing.error() != "could not create a new take directory") return false;
+
+  dc::TakeWriter writer;
+  return writer.Open(spec, device) && !writer.CheckSpace(std::numeric_limits<uintmax_t>::max()) &&
+         writer.error() == "not enough free space for the take" && !writer.Finish() &&
+         !std::filesystem::exists(spec.directory / "manifest.json");
+}
+
+bool TakeStartingDuringTrace() {
+  dc::TakeSpec take;
+  take.first_update = 20;
+  const dc::TakeSpec* active = nullptr;
+  const auto* before_start = active;
+  active = &take;
+  using dc::PresentedFrame;
+  return dc::DecidePresentedFrame(true, 19, active->first_update, 0, before_start != nullptr) == PresentedFrame::kIgnore &&
+         dc::DecidePresentedFrame(true, 20, active->first_update, 0, false) == PresentedFrame::kMissing &&
+         dc::DecidePresentedFrame(true, 21, active->first_update, 1, false) == PresentedFrame::kMissing &&
+         dc::DecidePresentedFrame(true, 20, active->first_update, 0, true) == PresentedFrame::kAccept;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -109,12 +138,20 @@ int main(int argc, char** argv) {
   std::error_code error;
   auto failed = path;
   failed += "-failed";
-  if (std::filesystem::exists(path, error) || std::filesystem::exists(failed, error) || error) {
+  auto space = path;
+  space += "-space";
+  if (std::filesystem::exists(path, error) || std::filesystem::exists(failed, error) ||
+      std::filesystem::exists(space, error) || error) {
     std::cerr << "test directories must be new\n";
     return 1;
   }
-  const bool passed = GoodTake(spec) && FailedTake(spec);
+  if (!TakeStartingDuringTrace()) {
+    std::cerr << "denoiser take start did not ignore a frame before the first update or catch a missing required frame\n";
+    return 1;
+  }
+  const bool passed = GoodTake(spec) && FailedTake(spec) && RefusedSpace(spec);
   std::filesystem::remove_all(failed, error);
+  std::filesystem::remove_all(space, error);
   if (argc != 2 || !passed) std::filesystem::remove_all(path, error);
   if (!passed) {
     std::cerr << "denoiser take writer failed\n";

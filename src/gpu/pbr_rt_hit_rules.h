@@ -32,7 +32,6 @@ inline bool SwitchOn(std::string_view text) {
 }
 
 // Share the CPU BRDF math from pbr_brdf_rules.h. pbr_brdf_test.cpp checks it against the shader and the lighting equations.
-//
 namespace contract = larecomp::gpu::pbr;
 using V3 = contract::V3;
 using contract::Dot;

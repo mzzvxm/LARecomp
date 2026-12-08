@@ -88,6 +88,7 @@ namespace mcla::gpu {
 
 class Device;
 class SwapChain;
+class CommandStream;
 
 namespace latency {
 
@@ -128,7 +129,7 @@ SleepStats TakeSleepStats();
 
 // Which vendor's reducer the renderer found on its device; kNone where there is
 // none (no row, nothing happens).
-enum class Kind : uint8_t { kNone, kReflex, kAntiLag };
+enum class Kind : uint8_t { kNone, kReflex, kAntiLag, kXeLL };
 // Plume has already checked and enabled the Vulkan device features.
 constexpr Kind VulkanKind(bool nv_low_latency, bool amd_anti_lag) {
   return nv_low_latency ? Kind::kReflex : amd_anti_lag ? Kind::kAntiLag : Kind::kNone;
@@ -167,6 +168,18 @@ void OnFrameStart();
 // frame the swap ends has SIMULATION_END.
 void OnGuestSwap();
 
+struct FrameId;
+enum class FramePhase : uint8_t;
+void XellFrameStart();
+void XellHandOver();
+FrameId TakeXellHandOver();
+FrameId XellPresentRecord(const CommandStream& stream);
+void MarkXell(FrameId id, FramePhase phase);
+void DiscardXell(FrameId id);
+void StopXellFrames();
+void ReleaseXell();
+void PollXellReset(Device& device);
+
 // --- the renderer (renderer.cpp), render thread unless noted --------------------
 
 // After the swap chain exists, before the render thread starts. Finds out
@@ -174,8 +187,11 @@ void OnGuestSwap();
 // the frame bookkeeping.
 void Initialize(Device& device, SwapChain& swap_chain);
 // After the render thread stopped, before the swap chain goes: the driver is
-// told to leave the mode and the vendor's objects are released.
-void Shutdown(bool keep_streamline = false);
+// told to leave the mode and the vendor's objects are released on orderly exit.
+// On a retained exit, stops publishing reducers and returns whether their
+// window references were detached without waiting on a call in progress.
+enum class ShutdownMode { kOrderly, kRetainedWindow };
+bool Shutdown(ShutdownMode mode = ShutdownMode::kOrderly);
 
 // A guest frame's command list was opened (its first scene record, or its
 // present when it had none): RENDERSUBMIT_START.

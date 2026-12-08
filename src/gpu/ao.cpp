@@ -1281,7 +1281,7 @@ void AmbientOcclusion::BeginFrame(gbuffer::PauseFxView pause_fx) {
     rtao_->BeginFrame(d, gbuffer::SupportsCityEffects(have_previous_ && previous_pause_, pause_fx_));
   }
   if (city_shadow_) {
-    // === CITY-RT BLOCK (city_rt_shadow.h): the city's ray traced sun shadows are read by the contact march, so they are wanted where it runs (the same last-frame gate as above).
+    // === CITY RAY TRACING (city_rt_shadow.h): the city's ray traced sun shadows are read by the contact march, so they are wanted where it runs (the same last-frame gate as above).
     city_shadow_->BeginFrame(contact_mode_ != Mode::kOff && contact_state_ != ContactState::kGated);
   }
   if (gbuffer_) {
@@ -4540,7 +4540,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   // The ray start's noise moves every frame when something averages it: a temporal upscaler, or (Plan::contact_history) the contact image's own history below, the occlusion's temporal
   // pass over the filter's result. With neither it has only the filter below and moved every frame it would make the edge of every contact shadow crawl: it is a fixed pattern (frame 0). A vehicle's pixel that marches stores a marked value so that the filter
   // averages its noise whatever the pixels beside it hold (contact_trace.h "the vehicle march's stipple"): a view with no upscaler history (the pause view
-  // in the owner's pictures) or a player who runs without an upscaler has nothing else to average it.
+  // in the reference images) or a player who runs without an upscaler has nothing else to average it.
   // (The blue noise's flag, bit 29, is not a frame: it stays whatever the frame number does.)
   push.slots2[1] = noise_resolve::Varies(plan.upscaler, plan.contact_history) ? base.slots2[1] : (base.slots2[1] & ao_stable::kBlueNoiseFlag);
   // The adaptive step count (contact_trace.h AdaptiveSteps): the end gap in pixels in shape.z, which the march

@@ -26,6 +26,8 @@
 // and the size are the guest shader's own. The stencil's component is not `.x`: the view is swizzled and the
 // byte sits where the swizzle puts the product's red (temporal_common.hlsli).
 
+#include "bindless_slots.hlsli"
+
 #include "temporal_common.hlsli"
 
 struct MotionPush {
@@ -74,10 +76,10 @@ float2 MotionAt(int3 at, float depth) {
     if (id != 0u) {
       const uint slot = g_push.table & 0x7FFFFFFFu;
       const int row = int(id);
-      if (g_textures[slot].Load(int3(3, row, 0)).x > 0.5f) {
-        const float4 col_x = g_textures[slot].Load(int3(0, row, 0));
-        const float4 col_y = g_textures[slot].Load(int3(1, row, 0));
-        const float4 col_w = g_textures[slot].Load(int3(2, row, 0));
+      if (g_textures[BindlessTexture2DIndex(slot)].Load(int3(3, row, 0)).x > 0.5f) {
+        const float4 col_x = g_textures[BindlessTexture2DIndex(slot)].Load(int3(0, row, 0));
+        const float4 col_y = g_textures[BindlessTexture2DIndex(slot)].Load(int3(1, row, 0));
+        const float4 col_w = g_textures[BindlessTexture2DIndex(slot)].Load(int3(2, row, 0));
         const float wk = dot(clip, col_w);
         if (abs(wk) > 1e-6f) {
           const float2 previous_k = float2(dot(clip, col_x), dot(clip, col_y)) / wk;
@@ -94,7 +96,7 @@ float2 MotionAt(int3 at, float depth) {
 }
 
 float LoadDepth(int3 at) {
-  return g_textures[g_push.depth & 0x7FFFFFFFu].Load(at).x;
+  return g_textures[BindlessTexture2DIndex(g_push.depth & 0x7FFFFFFFu)].Load(at).x;
 }
 
 #if TEMPORAL_DEPTH_MRT

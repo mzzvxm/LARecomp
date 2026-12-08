@@ -10,7 +10,7 @@
 namespace mcla::performance {
 
 constexpr int64_t kSecond = 1'000'000'000;
-constexpr int64_t kRateWindow = kSecond;
+constexpr int64_t kRateWindow = kSecond / 2;
 constexpr int64_t kSlowWindow = 5 * kSecond;
 constexpr size_t kGraphSize = 120;
 

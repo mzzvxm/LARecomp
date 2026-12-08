@@ -86,6 +86,7 @@ add_library(larecomp_shaderpack STATIC
     image_scan.cpp
     xex_image.cpp
     rpf_shaders.cpp
+    rpf_shaders_export.cpp
     # the compiler
     dxc.cpp
     contract_checks.cpp
@@ -131,6 +132,9 @@ target_link_libraries(larecomp_shaderpack PRIVATE XenosRecompLib)
 # The packs and the stamp are written with src/os/file_replace.h (parallel processes share the shader folder); the tools and tests that link this library get it with it.
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/LarecompFileReplace.cmake")
 target_link_libraries(larecomp_shaderpack PUBLIC larecomp_file_replace)
+
+add_executable(larecomp_rpf_shaders_export_test EXCLUDE_FROM_ALL rpf_shaders_export_test.cpp)
+target_link_libraries(larecomp_rpf_shaders_export_test PRIVATE larecomp_shaderpack)
 
 # ---- the HDR scene variant's curve -------------------------------------------------------------
 # variants/hdr_scene.cpp pastes the HDR scene's curve into the game's tone map shader. The curve is a file of

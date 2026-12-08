@@ -174,15 +174,6 @@ extern "C" REX_FUNC(rex_sub_821E4B20) {
     // The checks of this kind are still running on other threads, or the call is too small or too big to compare.
     __imp__rex_sub_821E4B20(ctx, base);
 }
-//
-//
-//
-//
-//
-//
-//
-//
-//
 // Guest input, output, window and tables must lie below 0xE0000000.
 // The physical mirror is handled by the recompiled function. This includes the stream reader's guest stack buffer
 // if it falls outside the supported range.

@@ -39,6 +39,8 @@
 // VOL_FUSED uses one group per column. The 64 lanes inject, retain history where
 // allowed, and integrate across slices with a shared-memory prefix scan.
 
+#include "bindless_slots.hlsli"
+
 #include "volumetrics_common.hlsli"
 #include "nan_guard.hlsli"
 #include "volumetrics_noise.hlsli"
@@ -119,11 +121,11 @@ float LampFalloff(float dist, float range, float near2) {
 // A depth texel of a bindless texture, clamped to its size.
 float LoadDepth(uint slot, int2 texel, uint2 size) {
   const int2 t = clamp(texel, int2(0, 0), int2(size) - 1);
-  return g_textures[slot].Load(int3(t, 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(t, 0)).x;
 }
 // A depth texel clamped into the texel box [lo, hi] (a tile of the headlights' atlas).
 float LoadDepthIn(uint slot, int2 texel, int2 lo, int2 hi) {
-  return g_textures[slot].Load(int3(clamp(texel, lo, hi), 0)).x;
+  return g_textures[BindlessTexture2DIndex(slot)].Load(int3(clamp(texel, lo, hi), 0)).x;
 }
 
 // The fraction of the sun's light that reaches `p` through the game's cascades: the collector's lookup with a bilinear weighted compare
@@ -158,7 +160,7 @@ float CascadeLit(float3 p) {
   const float v = dot(p, float3(r0.y, r1.y, r2.y)) + r3.y;
   const float depth = (dot(p, float3(r0.z, r1.z, r2.z)) + r3.z) * (dot(p, float3(r0.w, r1.w, r2.w)) + r3.w) + VolF4(kO_sun_size).z;
   uint w, h;
-  g_textures[info.x].GetDimensions(w, h);
+  g_textures[BindlessTexture2DIndex(info.x)].GetDimensions(w, h);
   const uint2 size = uint2(w, h);
   const float2 tc = float2(u, v) * float2(size) - 0.5;
   const int2 i0 = int2(floor(tc));
@@ -201,7 +203,7 @@ float HeadlightLit(float3 p, int view_index) {
   }
   const uint slot = VolU4(kO_counts).w;
   uint w, h;
-  g_textures[slot].GetDimensions(w, h);
+  g_textures[BindlessTexture2DIndex(slot)].GetDimensions(w, h);
   const float2 size = float2(w, h);
   const int2 lo = int2(floor(rect.xy * size + 0.5));
   const int2 hi = max(int2(floor(rect.zw * size + 0.5)) - 1, lo);
@@ -378,7 +380,7 @@ bool ReadVolHistory(float3 pc, uint4 grid, float near_z, float log_ratio, out fl
   const uint s0 = uint(clamp(floor(s), 0.0, float(grid.z) - 1.0));
   const uint s1 = min(s0 + 1u, grid.z - 1u);
   const float ft = clamp(s - float(s0), 0.0, 1.0);
-  const Texture2D<float4> tex = g_textures[g_push.slots.x];
+  const Texture2D<float4> tex = g_textures[BindlessTexture2DIndex(g_push.slots.x)];
   const float4 a = tex.SampleLevel(g_samplers[kSamplerLinearClamp], AtlasUv(puv, s0, grid), 0);
   const float4 b = tex.SampleLevel(g_samplers[kSamplerLinearClamp], AtlasUv(puv, s1, grid), 0);
   old = lerp(a, b, ft);
@@ -421,8 +423,6 @@ float4 InjectVolume(uint3 id, uint4 grid, float4 depth, float4 jitter, float3 sl
 
 #ifdef VOL_FUSED
   float4 old;
-  //
-  //
   const bool history_ok = tile.w == 0u && (g_push.slots.z & 1u) != 0u &&
                           ReadVolHistory(pc, grid, depth.x, history.y, old);
   // Shadow visibility can change even when the shadowed light's geometry

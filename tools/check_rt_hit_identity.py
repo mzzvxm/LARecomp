@@ -2,7 +2,7 @@ r"""check_rt_hit_identity.py: do the car's ray traced shaders still compile to t
 
   python -I tools\check_rt_hit_identity.py (--base <git ref> | --selftest) [--src <src dir>] [--dxc <dxc>] [--spirv-opt <spirv-opt>] [--spirv-val <spirv-val>] [--spirv-dis <spirv-dis>] [--keep <dir>] [-v]
 
-CITY-RT M2 package H4 moved what every hit shading shares out of the car's hit shading (hlsl/car_rt_hit_shade.hlsli) into hlsl/rt_hit_common.hlsli (CarMat* became RtHit*, bodies
+Common hit shading moved from hlsl/car_rt_hit_shade.hlsli to hlsl/rt_hit_common.hlsli (CarMat* became RtHit*, bodies
 unchanged). The car's picture must not change by a bit. This tool is the proof, and the one to run again after any later edit of the shared file: it takes the shader sources of
 the commit `--base` (git archive of <src dir>/gpu/hlsl and <src dir>/gpu/*.hlsl of that ref: nothing is checked out) and of the working tree, compiles the same entry points with
 the flags the build uses (src/gpu/CMakeLists.txt: -T cs_6_5 -HV 2021 -all-resources-bound -Wno-ignored-attributes, and for Vulkan -spirv -fvk-use-dx-layout
@@ -45,7 +45,7 @@ ENTRIES = [
     ('car_rt_check_cs', 'car_rt_check_cs.hlsl', []),
     ('city_rt_shadow_cs', 'city_rt_shadow_cs.hlsl', []),
     ('city_hit_shade_check_cs', 'city_hit_shade_check_cs.hlsl', []),  # the city hit library's reference consumer: new, it only has to compile and validate
-    ('rt_world_probe_cs', 'rt_world_probe_cs.hlsl', []),  # the world frame's reference consumer (CITY-RT FRAME, hlsl/rt_world_frame.hlsli): new, it only has to compile and validate
+    ('rt_world_probe_cs', 'rt_world_probe_cs.hlsl', []),  # the world frame's reference consumer (hlsl/rt_world_frame.hlsli): new, it only has to compile and validate
     ('rt_world_lamp_light_cs', 'rt_world_lamp_light_cs.hlsl', []),  # the lamp term through the world frame's grid beside the city hit library (R7's loop): new, it only has to compile and validate
 ]
 

@@ -649,7 +649,7 @@ void RuleChecks() {
   Check(ag::PlanesWanted(true, true) == gb::PlaneBit(gb::kPlaneNormal), "the occlusion or the contact shadows on, the setting on: the normal plane");
   Check(ag::PlanesWanted(false, true) == 0u && ag::PlanesWanted(true, false) == 0u, "the setting off, or no effect on: nothing");
   Check(ag::PlanesWanted(true, true) == gb::ConsumerPlanes(gb::Consumer::kAmbientOcclusion) && ag::BouncePlanesWanted(true, true) == gb::ConsumerPlanes(gb::Consumer::kBounceLight),
-        "GB-J: the occlusion's and the bounce light's wants are the auto policy's table (gbuffer_rules.h ConsumerPlanes)");
+        "the occlusion's and the bounce light's wants are the auto policy's table (gbuffer_rules.h ConsumerPlanes)");
   Check(ag::BouncePlanesWanted(true, true) == gb::PlaneBit(gb::kPlaneNormal) && ag::BouncePlanesWanted(true, false) == 0u && ag::BouncePlanesWanted(false, true) == 0u,
         "the bounce light asks for the normal plane while it and the setting are on");
   // the plane the GBuffer then attaches: its plan, with the stage as it is (only a normal is written)
@@ -688,11 +688,11 @@ void RuleChecks() {
 // the sources (given the src/gpu folder)
 // ---------------------------------------------------------------------------
 void SourceChecks(const std::string& gpu) {
-  std::string cpp, header, common, main_ps, denoise, atrous, temporal, contact, apply, depth, normal, cmake, shaders_h, gb_common, renderer;
+  std::string cpp, header, common, main_ps, denoise, atrous, temporal, contact, apply, depth, normal, cmake, shaders_h, shader_blobs, gb_common, renderer;
   if (!Slurp(gpu + "/ao.cpp", &cpp) || !Slurp(gpu + "/ao.h", &header) || !Slurp(gpu + "/hlsl/ao_common.hlsli", &common) || !Slurp(gpu + "/hlsl/ao_main_ps.hlsl", &main_ps) ||
       !Slurp(gpu + "/hlsl/ao_denoise_ps.hlsl", &denoise) || !Slurp(gpu + "/hlsl/ao_atrous_ps.hlsl", &atrous) || !Slurp(gpu + "/hlsl/ao_temporal_ps.hlsl", &temporal) ||
       !Slurp(gpu + "/hlsl/ao_contact_ps.hlsl", &contact) || !Slurp(gpu + "/hlsl/ao_apply_ps.hlsl", &apply) || !Slurp(gpu + "/hlsl/ao_depth_ps.hlsl", &depth) ||
-      !Slurp(gpu + "/hlsl/ao_normal_ps.hlsl", &normal) || !Slurp(gpu + "/CMakeLists.txt", &cmake) || !Slurp(gpu + "/host_shaders.h", &shaders_h) ||
+      !Slurp(gpu + "/hlsl/ao_normal_ps.hlsl", &normal) || !Slurp(gpu + "/CMakeLists.txt", &cmake) || !Slurp(gpu + "/host_shaders.h", &shaders_h) || !Slurp(gpu + "/host_shaders.cpp", &shader_blobs) ||
       !Slurp(gpu + "/hlsl/gbuffer_common.hlsli", &gb_common) || !Slurp(gpu + "/renderer.cpp", &renderer)) {
     Check(false, "the files of src/gpu could not be read (" + gpu + ")");
     return;
@@ -738,8 +738,8 @@ void SourceChecks(const std::string& gpu) {
   Check(Has(cmake, "larecomp_gpu_host_shader(ao_normal_ps ps_6_0 DEFINES AO_NORMAL_MS=0)") && Has(cmake, "larecomp_gpu_host_shader(ao_normal_ms_ps ps_6_0 SOURCE ao_normal_ps DEFINES AO_NORMAL_MS=1)"),
         "CMakeLists.txt builds the normal pass for one sample and for the host's MSAA level");
   Check(Has(cmake, "add_executable(larecomp_ao_gbuffer_test EXCLUDE_FROM_ALL ao_gbuffer_test.cpp)"), "CMakeLists.txt has this test's target");
-  Check(Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(ao_normal_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(ao_normal_ms_ps)") && Has(shaders_h, "ao_normal_ps.hlsl.dxil.h") &&
-            Has(shaders_h, "ao_normal_ps.hlsl.spirv.h") && Has(shaders_h, "ao_normal_ms_ps.hlsl.dxil.h") && Has(shaders_h, "ao_normal_ms_ps.hlsl.spirv.h"),
+  Check(Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(ao_normal_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(ao_normal_ms_ps)") && Has(shader_blobs, "ao_normal_ps.hlsl.dxil.h") &&
+            Has(shader_blobs, "ao_normal_ps.hlsl.spirv.h") && Has(shader_blobs, "ao_normal_ms_ps.hlsl.dxil.h") && Has(shader_blobs, "ao_normal_ms_ps.hlsl.spirv.h"),
         "host_shaders.h includes and returns both blobs");
   // the flag of the depth pass and the frame's images
   Check(Has(cpp, "kPassNormal") && Has(cpp, "kVNormal") && Has(cpp, "kVNormalMs") && Has(header, "kPassNormalMs"), "ao.cpp / ao.h have the normal pass and its two variants");

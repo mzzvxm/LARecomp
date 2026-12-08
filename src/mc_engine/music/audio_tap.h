@@ -1,7 +1,7 @@
 #pragma once
 
 // The one place the mixed output of the game passes through LARecomp's code on rexglue 0.11 (the take's sound, trailer toolkit
-// M2c: mc_engine/cinematic/capture_audio.cpp).
+// mc_engine/cinematic/capture_audio.cpp).
 //
 // The SDK's audio system mixes the game's streams itself and hands the device a pull function (rex::apu::AudioFill) when it
 // opens it: the device's thread calls it for every buffer, and each 256-sample period it mixes takes one frame off every

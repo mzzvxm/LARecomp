@@ -1682,7 +1682,7 @@ void TestPortToThePass(const std::string& gpu_dir) {
       }
     }
   }
-  Check(no_noise, "AGENT-RULE-NOISE: the lamps' shadow path (the lookup, the edge fade, the pass's lamp branch) has no noise, dither or hash: nothing to vary, nothing to slide");
+  Check(no_noise, "the lamp shadow lookup, edge fade and shading use no noise, dithering or hashing");
 }
 
 // A whole night: a street of lamps, a camera driving along it, the pick, the passes' plans and the published frames hold together frame after frame.

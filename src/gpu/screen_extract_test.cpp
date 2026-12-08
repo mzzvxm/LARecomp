@@ -858,7 +858,6 @@ Totals SharedFrame(const Config& c, std::vector<std::string>* list) {
 
 // What the same frame records when each effect makes the inputs it reads for itself: the occlusion its depth chain and normals; the bounce light its own depth chain, normals and colour chain; the contact
 // shadows their own depth and normals, and reflections their own depth and Hi-Z. This models the cost of independent inputs.
-//
 Totals PerEffect(const Config& c) {
   Totals t;
   mcla::gpu::ao_size::Inputs in;

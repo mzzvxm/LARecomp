@@ -10,7 +10,7 @@ GuideView MakeBounceGuideView(Camera source, const float position[3], Rect rende
 
 class BounceGuidePass {
  public:
-  explicit BounceGuidePass(Device& device) : device_(device) {}
+  explicit BounceGuidePass(Device& device, bool live = false) : device_(device), live_(live) {}
   bool Record(plume::RenderCommandList& list, FrameRing& frames, const GuideFrame& view,
               const HostImage& depth, const HostImage& normal);
   // Only pixels with a finite, positive native bounce view depth have valid filtered output.
@@ -22,6 +22,7 @@ class BounceGuidePass {
   bool EnsureImages(FrameRing& frames, Rect grid);
 
   Device& device_;
+  bool live_;
   plume::RenderDescriptorSetBuilder bindings_;
   std::array<uint32_t, 5> slots_{};
   std::unique_ptr<plume::RenderPipelineLayout> layout_;

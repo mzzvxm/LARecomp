@@ -666,12 +666,6 @@ bool FfxFrameGeneration::Generate(plume::RenderCommandList* list, const FgInputs
   // are recorded. Nearly always it has (the GPU needs less than a frame of the CPU's time). The
   // D3D12 backend writes its descriptors on a ring of the same size, which two frames of lag already
   // covers, and destroys nothing.
-  //
-  //
-  //
-  //
-  //
-  //
   if (ActiveBackend() == Backend::kVulkan && frames_) {
     frames_->WaitPreviousFrame();
   }

@@ -161,7 +161,7 @@ void TestLadder() {
   // the steps of each layout
   Check(gf::NextStep(gi::Layout::kExtended, Step::kFull) == Step::kNoPixelImages && gf::NextStep(gi::Layout::kExtended, Step::kNoPixelImages) == Step::kNoFourthCascade &&
             gf::NextStep(gi::Layout::kExtended, Step::kNoFourthCascade) == Step::kNoThirdCascade && gf::NextStep(gi::Layout::kExtended, Step::kNoThirdCascade) == Step::kNone,
-        "extended: full, no pixel images, no fourth cascade, no third, none (the order of M3 section 6)");
+        "extended: full, no pixel images, no fourth cascade, no third, none");
   Check(gf::NextStep(gi::Layout::kStandard, Step::kFull) == Step::kNoThirdCascade && gf::NextStep(gi::Layout::kStandard, Step::kNoThirdCascade) == Step::kNone &&
             gf::NextStep(gi::Layout::kLean, Step::kFull) == Step::kNone && gf::NextStep(gi::Layout::kLean, Step::kNone) == Step::kNone,
         "standard: full, no third cascade, none; lean: full, none");

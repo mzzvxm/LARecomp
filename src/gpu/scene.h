@@ -222,7 +222,7 @@ class Scene {
   // The probe field's integration (gi_integration.h): told of the frame's start BEFORE the apply (the field's frame starts there) and run at the mid-scene depth copy BEFORE the occlusion's
   // OnResolve (the field's maintenance, the probe update and the weights: the occlusion asks whether the screen-space bounce light may be skipped while it plans). Null: none. Not owned.
   void SetGiIntegration(GiIntegration* gi_integration) { gi_integration_ = gi_integration; }
-  // The ray tracing world frame (rt_world_frame.h; CITY-RT FRAME): told of the frame's start, given the volumetric light's sun cascades and, at the mid-scene depth copy right after the car scene's
+  // The ray tracing world frame (rt_world_frame.h): told of the frame's start, given the volumetric light's sun cascades and, at the mid-scene depth copy right after the car scene's
   // OnResolve (which builds the top level and tells it the view), made: the world's rows and the lamps of the frame, car or no car. Null: none. Not owned.
   void SetRtWorldFrame(RtWorldFrame* rt_world) { rt_world_ = rt_world; }
 
@@ -253,7 +253,7 @@ class Scene {
   void OnTilingBegin(const TilingBeginRecord& record, plume::RenderCommandList* list);
   void OnTilingEnd(const TilingEndRecord& record, plume::RenderCommandList* list);
   // The scene's image is composed: what the frame draws from here
-  // on is screen-space. M6c.0 notes where (the census); `list` is the frame's
+  // on is screen-space. The census records where; `list` is the frame's
   // open list, for the passes that run at this point.
   void OnComposite(const CompositeRecord& record, plume::RenderCommandList* list);
 
@@ -266,7 +266,7 @@ class Scene {
   void OnUiMessage(uint32_t bucket);
   // The guest's begin or end marker of the rear view mirror's phase (mirror_view_link.h kMarkerBegin / kMarkerEnd), in order with the draws around it. Unlike the UI messages it needs the open list: the
   // begin moves the frame to the view's pass, the end closes it and resolves the picture. Render thread. `tag`: the begin's second word, the field the phase's camera was built with (mirror_view_link.h
-  // PhaseField, MV-J2); the end's is 0.
+  // PhaseField); the end's is 0.
   void OnMirrorMarker(uint32_t bucket, uint32_t tag, plume::RenderCommandList* list);
   void OnEnvMarker(uint32_t bucket, uint32_t renderer, const env_hold::Eye& eye, plume::RenderCommandList* list);
 
@@ -437,7 +437,7 @@ class Scene {
   // The same copy, after the stamp: the side mirrors' glass drawn again into the main colour with the main depth bound (mirror_overlay.h). True when it recorded.
   bool RecordMirrorGlass(const ResolveRecord& record, plume::RenderCommandList* list);
   bool RecordVehicleFx(const ResolveRecord& record, plume::RenderCommandList* list);  // vehicle_fx_pass.h
-  // EDRAM ownership (M5.2d): how the draw treats what its
+  // EDRAM ownership: how the draw treats what its
   // targets' tiles held, noted in EdramTargets' tile map, and reported when
   // it depends on another identity's bytes.
   // Returns the draw's coverage check (EdramTargets::kNoCheck when it has
@@ -866,8 +866,8 @@ class Scene {
   DrawTargetMemo draw_target_memo_;
   bool target_sig_ = false;
   bool layout_two_way_ = false;
-  // The last draw's Xenos state and what Prepare made from it (
-  // M6a.7). Three draws in four repeat the previous draw's window R and
+  // The last draw's Xenos state and what Prepare made from it.
+  // Three draws in four repeat the previous draw's window R and
   // surfaces byte for byte -- the bytes stand in for the dirty states reblue
   // keeps at its Set* hooks -- and then the decode, the target formats, the
   // pipeline key (for the same shaders, layout and topology), the viewport
@@ -919,7 +919,7 @@ class Scene {
   uint64_t prefetch_ps_identity_ = 0;
   const ShaderStore::Entry* prefetch_ps_ = nullptr;
 
-  // mcla_gpu_scene_profile (M6a): the TSC cycles each stage of a
+  // mcla_gpu_scene_profile: the TSC cycles each stage of a
   // draw took, summed over the window (cycles.h turns them into time). Off
   // (read at start): each Lap is a branch.
   enum class Stage : uint8_t {
@@ -966,7 +966,7 @@ class Scene {
   std::unordered_set<uint64_t> census_scale_logged_;  // NoteScaleRead's cases (the first 64)
   uint64_t lap_ = 0;
   std::array<uint64_t, size_t(Stage::kCount)> stage_cycles_{};
-  // How often each memo of the last draw answered (M6a.3), for the profile.
+  // How often each memo of the last draw answered, for the profile.
   enum class Memo : uint8_t { kTargets, kPipeline, kVertexShader, kPixelShader, kState, kTargetSig, kCount };
   std::array<uint64_t, size_t(Memo::kCount)> memo_hits_{};
   std::array<uint64_t, size_t(Memo::kCount)> memo_tries_{};

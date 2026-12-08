@@ -337,20 +337,95 @@ void CheckDeviceTeardown() {
   CHECK(probes == 2);
 
   using mcla::gpu::ReleasesDeviceAtExit;
+  using mcla::gpu::DeviceTeardown;
+  using mcla::gpu::PlanDeviceTeardown;
   for (bool skip_enabled : {false, true}) {
     for (bool fast_exit : {false, true}) {
       for (bool diagnostics : {false, true}) {
         CHECK(ReleasesDeviceAtExit(skip_enabled, fast_exit, diagnostics) ==
               !ShouldSkipDeviceTeardown(skip_enabled, fast_exit, diagnostics, healthy));
+        CHECK(PlanDeviceTeardown(true, skip_enabled, fast_exit, diagnostics) ==
+              DeviceTeardown::kRetainLostDevice);
+        CHECK(PlanDeviceTeardown(false, skip_enabled, fast_exit, diagnostics) ==
+              (skip_enabled && fast_exit && !diagnostics ? DeviceTeardown::kLeaveFinalObjects
+                                                         : DeviceTeardown::kOrderly));
       }
     }
   }
+
+  using mcla::gpu::PlanRetainedWindowTeardown;
+  const auto healthy_retained = PlanRetainedWindowTeardown(false, true, true, false);
+  CHECK(healthy_retained.detach_latency && healthy_retained.drain_queues);
+  CHECK(healthy_retained.CanReleaseSwapChain(true, true));
+  CHECK(!healthy_retained.CanReleaseSwapChain(true, false));  // GPU still owns presents
+  CHECK(!healthy_retained.CanReleaseSwapChain(false, true));  // latency still owns the chain
+  const auto healthy_dxgi = PlanRetainedWindowTeardown(false, true, false, false);
+  CHECK(!healthy_dxgi.detach_latency && !healthy_dxgi.drain_queues);
+  CHECK(!healthy_dxgi.CanReleaseSwapChain(true, true));
+  const auto stalled = PlanRetainedWindowTeardown(false, false, true, false);
+  CHECK(!stalled.detach_latency && !stalled.drain_queues);
+  CHECK(!stalled.CanReleaseSwapChain(true, true));
+  const auto presenting = PlanRetainedWindowTeardown(true, false, true, false);
+  CHECK(!presenting.detach_latency && !presenting.CanReleaseSwapChain(true, false));
+  const auto dxgi = PlanRetainedWindowTeardown(true, true, false, false);
+  CHECK(dxgi.detach_latency && !dxgi.CanReleaseSwapChain(true, false));
+  const auto native_vulkan = PlanRetainedWindowTeardown(true, true, true, false);
+  CHECK(native_vulkan.detach_latency && !native_vulkan.drain_queues);
+  CHECK(native_vulkan.CanReleaseSwapChain(true, false));
+  CHECK(!native_vulkan.CanReleaseSwapChain(false, true));
+  const auto streamline = PlanRetainedWindowTeardown(true, true, true, true);
+  CHECK(streamline.detach_latency && !streamline.CanReleaseSwapChain(true, false));
+  const auto healthy_streamline = PlanRetainedWindowTeardown(false, true, true, true);
+  CHECK(healthy_streamline.detach_latency && !healthy_streamline.drain_queues);
+  CHECK(!healthy_streamline.CanReleaseSwapChain(true, true));
+}
+
+void CheckShutdownLossProbes() {
+  using mcla::gpu::JoinUnlessDeviceLost;
+  using mcla::gpu::RetainRendererOnStopTimeout;
+
+  int timeout_probes = 0;
+  const auto probe_on_timeout = [&] { ++timeout_probes; };
+  CHECK(!RetainRendererOnStopTimeout(true, probe_on_timeout));
+  CHECK(timeout_probes == 0);
+  CHECK(RetainRendererOnStopTimeout(false, probe_on_timeout));
+  CHECK(timeout_probes == 1);
+
+  int join_probes = 0;
+  int joins = 0;
+  const auto probe_before_join = [&](const char* checkpoint) {
+    CHECK(std::strcmp(checkpoint, "pipeline join") == 0);
+    return ++join_probes == 2;  // the device was removed between two joins
+  };
+  const auto join = [&] {
+    CHECK(join_probes == 1);
+    ++joins;
+  };
+  CHECK(JoinUnlessDeviceLost("pipeline join", probe_before_join, join));
+  CHECK(!JoinUnlessDeviceLost("pipeline join", probe_before_join, join));
+  CHECK(join_probes == 2 && joins == 1);
+}
+
+void CheckGuestRecordSaveAtExit() {
+  using mcla::gpu::CanSaveGuestRecordsAtExit;
+  using mcla::gpu::PipelineAutosave;
+  using mcla::gpu::PipelineAutosaveFor;
+  CHECK(CanSaveGuestRecordsAtExit(PipelineAutosave::kIdle));
+  CHECK(PipelineAutosaveFor(false) == PipelineAutosave::kDriverCache);
+  CHECK(CanSaveGuestRecordsAtExit(PipelineAutosaveFor(false)));
+  CHECK(PipelineAutosaveFor(true) == PipelineAutosave::kGuestRecords);
+  CHECK(!CanSaveGuestRecordsAtExit(PipelineAutosaveFor(true)));
 }
 
 void CheckPipelineBuildGate() {
   using Gate = mcla::gpu::PipelineBuildGate;
+  using mcla::gpu::RetainRendererAtExit;
   Gate idle;
-  CHECK(idle.Close() == 0);
+  const uint32_t no_work = idle.Close();
+  CHECK(no_work == 0);
+  CHECK(!RetainRendererAtExit(false, no_work, false));
+  CHECK(RetainRendererAtExit(false, no_work, true));  // autosave can still be writing its file
+  CHECK(RetainRendererAtExit(true, no_work, false));
   CHECK(!Gate::Attempt(idle));
 
   Gate busy;
@@ -360,7 +435,10 @@ void CheckPipelineBuildGate() {
     {
       const Gate::Attempt compute(busy);
       CHECK(bool(compute));
-      CHECK(busy.Close() == 2);
+      const uint32_t admitted = busy.Close();
+      CHECK(admitted == 2);
+      CHECK(RetainRendererAtExit(false, admitted, false));
+      CHECK(RetainRendererAtExit(true, admitted, true));
       CHECK(!Gate::Attempt(busy));
     }
     CHECK(busy.Close() == 1);
@@ -427,6 +505,8 @@ int main(int argc, char** argv) {
 
   CheckTable();
   CheckDeviceTeardown();
+  CheckShutdownLossProbes();
+  CheckGuestRecordSaveAtExit();
   CheckPipelineBuildGate();
   CheckConcurrentPipelineBuildGate();
 

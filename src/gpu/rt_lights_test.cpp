@@ -707,6 +707,13 @@ hs::float3 WorldPoint(hs::float3 view, hs::float3 camera, const Axes& ax) {
 }
 
 void TestGeometry() {
+  constexpr uint32_t cars = 0x7f;
+  constexpr uint32_t city = 0x80;
+  CHECK(hs::RtvOccluderMask({0, 0, 8}, 0, cars, city) == cars);
+  CHECK(hs::RtvOccluderMask({0, 0, 8}, 10, cars, city) == (cars | city));
+  CHECK(hs::RtvOccluderMask({8, 0, 8}, 10, cars, city) == cars);
+  CHECK(hs::RtvOccluderMask({6, 0, 8}, 10, cars, city) == cars);
+
   Lcg rng;
   // the world to view move is the inverse of the world frame's view to world
   for (int i = 0; i < 2000; ++i) {
@@ -1949,7 +1956,8 @@ void TestHalfSize(bool print) {
 // Raw frames for Ray Reconstruction and the associated table fields
 // ---------------------------------------------------------------------------
 void TestRawFrame() {
-  CHECK(offsetof(rl::GpuRtHeader, step) == 28 && offsetof(rl::GpuRtHeader, traced_width) == 48 && offsetof(rl::GpuRtHeader, traced_height) == 52 && sizeof(rl::GpuRtHeader) == 64);
+  CHECK(offsetof(rl::GpuRtHeader, step) == 28 && offsetof(rl::GpuRtHeader, city_safe_range) == 44 && offsetof(rl::GpuRtHeader, traced_width) == 48 &&
+        offsetof(rl::GpuRtHeader, traced_height) == 52 && sizeof(rl::GpuRtHeader) == 64);
   CHECK(rl::kMaskFlagRrRaw == 8u && (rl::kMaskFlagRrRaw & (rl::kMaskFlagValid | rl::kMaskFlagRawView | rl::kMaskFlagView)) == 0u);
   // a filtered frame: the table's slots are RtDenoise's results, the raw slots the signal's; a raw frame: both are the signal's and the flag says so
   rl::MaskInputs in;
@@ -2053,7 +2061,8 @@ void TestShaderText(const std::string& src) {
   CHECK(Has(cs, "#include \"blue_noise_frame.hlsli\"") && Has(cs, "BlueNoiseFrame2(int(pixel.x), int(pixel.y), sampleIndex)") && Has(cs, "RtvSampleIndex(frame, i, kRtvSlotPair)") &&
         Has(cs, "RtvSampleIndex(frame, i, kRtvSlotCoin)") && Has(cs, "RtvSampleIndex(frame, i, k)") && Has(cs, "kFlagBlue"));
   // a ray: accept the first hit, the city's mask and the cars' parts, the stop short from the light's row
-  CHECK(Has(cs, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") && Has(cs, "RTV_CITY_MASK | CAR_RT_MASK_ALL") && Has(cs, "RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort)"));
+  CHECK(Has(cs, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") && Has(cs, "RtvOccluderMask(P, h2.w, CAR_RT_MASK_ALL, RTV_CITY_MASK)") &&
+        Has(cs, "TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, mask, desc)") && Has(cs, "RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort)"));
   // the identity checks and the guides
   CHECK(Has(cs, "(flags & kFlagCheckVisible) != 0u") && Has(cs, "(flags & kFlagCheckBlocked) != 0u") && Has(cs, "g_normal[id.xy] = float4(normal, signal ? 1.0 : 0.0);") && Has(cs, "g_depth[id.xy] = world ? t : 0.0;"));
   // the noise is indexed by the mask texel (the blue noise tile at the texel), the signals are written at the texel
@@ -2123,7 +2132,7 @@ void TestSources(const std::string& src) {
   const std::string host_h = ReadFile(gpu + "rt_lights.h"), host = ReadFile(gpu + "rt_lights.cpp");
   const std::string ll_h = ReadFile(gpu + "local_lights.h"), ll_cpp = ReadFile(gpu + "local_lights.cpp");
   const std::string renderer = ReadFile(gpu + "renderer.cpp"), renderer_h = ReadFile(gpu + "renderer.h");
-  const std::string host_shaders = ReadFile(gpu + "host_shaders.h"), cmake = ReadFile(gpu + "CMakeLists.txt"), precache = ReadFile(gpu + "host_precache.h");
+  const std::string host_shaders = ReadFile(gpu + "host_shaders.h"), shader_blobs = ReadFile(gpu + "host_shaders.cpp"), cmake = ReadFile(gpu + "CMakeLists.txt"), precache = ReadFile(gpu + "host_precache.h");
   const std::string scene_rules = ReadFile(gpu + "rt_scene_rules.h"), lamp_list = ReadFile(gpu + "vol_lamp_list.h");
   const std::string settings = ReadFile(src + "/settings/generated/settings_gpu.h"), meta = ReadFile(src + "/settings/generated/settings_meta.inc"), manifest = ReadFile(src + "/settings/generated/manifest.json");
   CHECK(!host_h.empty() && !host.empty() && !ll_h.empty() && !ll_cpp.empty() && !renderer.empty() && !settings.empty() && !manifest.empty());
@@ -2183,7 +2192,7 @@ void TestSources(const std::string& src) {
     }
   }
   CHECK(Has(precache, "kRtLights = 35,") && Count(precache, "= 35,") == 1 && Has(host, "HostPrecache::Key(HostPrecache::kRtLights, 0)"));
-  CHECK(Has(host_shaders, "#include \"rt_lights_trace_cs.hlsl.dxil.h\"") && Has(host_shaders, "#include \"rt_lights_trace_cs.hlsl.spirv.h\"") && Has(host_shaders, "MCLA_GPU_HOST_SHADER_BLOB(rt_lights_trace_cs)") &&
+  CHECK(Has(shader_blobs, "#include \"rt_lights_trace_cs.hlsl.dxil.h\"") && Has(shader_blobs, "#include \"rt_lights_trace_cs.hlsl.spirv.h\"") && Has(host_shaders, "MCLA_GPU_HOST_SHADER_BLOB(rt_lights_trace_cs)") &&
         Has(host, "RtLightsTraceShader()") && Has(cmake, "larecomp_gpu_host_shader_rt(rt_lights_trace_cs cs_6_5)") && Has(cmake, "rt_lights.cpp"));
   CHECK(Has(cmake, "add_executable(larecomp_rt_lights_test EXCLUDE_FROM_ALL rt_lights_test.cpp)"));
   CHECK(Has(scene_rules, "kRtLights,") && Has(scene_rules, "case Consumer::kRtLights: return \"rt lights\";") && Has(host, "rt_scene::Consumer::kRtLights"));
@@ -2245,7 +2254,7 @@ void TestSources(const std::string& src) {
       // and the trace's side of it: every texel it does not judge is written with the visibility 1 and the guides say "not signal" (depth 0 or share 0), which is what the pass-through above turns into "lit"
       CHECK(Has(ReadFile(gpu + "hlsl/rt_lights_trace_cs.hlsl"), "float vis[9] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};") && Has(ReadFile(gpu + "hlsl/rt_lights_trace_cs.hlsl"), "g_normal[id.xy] = float4(normal, signal ? 1.0 : 0.0);"));
     }
-    CHECK(Has(host_shaders, "RtDenoiseVisShader(bool temporal)") && Has(host_shaders, "MCLA_GPU_HOST_SHADER_BLOB(rt_denoise_vis_temporal_cs)") && Has(host_shaders, "#include \"rt_denoise_vis_spatial_cs.hlsl.spirv.h\"") &&
+    CHECK(Has(host_shaders, "RtDenoiseVisShader(bool temporal)") && Has(host_shaders, "MCLA_GPU_HOST_SHADER_BLOB(rt_denoise_vis_temporal_cs)") && Has(shader_blobs, "#include \"rt_denoise_vis_spatial_cs.hlsl.spirv.h\"") &&
           Has(cmake, "larecomp_gpu_host_shader(rt_denoise_vis_spatial_cs cs_6_0 SOURCE rt_denoise_plain_spatial_cs DEFINES RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE RT_DN_VIS=1 RT_DN_OUT_UNORM8=1)") &&
           Has(cmake, "larecomp_gpu_host_shader(rt_denoise_vis_temporal_cs cs_6_0 SOURCE rt_denoise_plain_temporal_cs DEFINES RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE RT_DN_VIS=1 RT_DN_OUT_UNORM8=1)"));
     // the images' formats the host makes and the shader declares
@@ -2276,6 +2285,7 @@ void TestSources(const std::string& src) {
   }
   // the shared noise, at the light's own sample, in the rows' flags
   CHECK(Has(host, "(blue_ ? rt::kFlagBlue : 0u)") && Has(host, "header.rays = rays_;") && Has(host, "header.max_range = rt::kMaxRangeMetres;"));
+  CHECK(Has(host, "header.city_safe_range = service_->SafeCityReceiverRange();"));
 }
 
 }  // namespace

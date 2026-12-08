@@ -10,6 +10,8 @@
 //
 // Shader Model 6.0, 8 x 8 x 1 threads over the columns.
 
+#include "bindless_slots.hlsli"
+
 #include "volumetrics_common.hlsli"
 
 [numthreads(8, 8, 1)]
@@ -19,7 +21,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     return;
   }
   const float4 depth = VolF4(kO_depth);  // near, far, ln(far / near)
-  const Texture2D<float4> scatter = g_textures[g_push.slots.y];
+  const Texture2D<float4> scatter = g_textures[BindlessTexture2DIndex(g_push.slots.y)];
   float3 s = 0.0;
   float t = 1.0;
   float d0 = depth.x;

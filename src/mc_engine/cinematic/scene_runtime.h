@@ -1,6 +1,6 @@
 #pragma once
 //
-// The scene runner (trailer toolkit, work package M1a): arms a scene file, keeps it loaded (hot reload by time stamp), owns
+// The scene runner: arms a scene file, keeps it loaded (hot reload by time stamp), owns
 // scene time, and applies the world tracks to the game: hour and weather through the time-of-day hooks, the ambient
 // switches through the game's own script natives, the time scale through the engine timer, settings through the cvars.
 // The parser, the timeline and the clock are in scene.h; this file is the glue.
@@ -21,6 +21,9 @@ namespace mc::cinematic {
 // Once per game update on the game thread (Patch_DeltaTimePre). One string test when no scene is armed.
 void TickScene();
 
+// Request a scene file on the game thread. A held load starts at zero with the world still updating.
+void SceneRequestFile(const std::string& path, bool hold_at_start);
+
 // Where the runner is. kPending: armed, the file not read yet. kWaiting: read, waiting for a car on the road. kRunning:
 // scene time moves. kFinished: reached its `end` and handed everything back. kFailed: the file is missing or has an error and
 // no earlier version is loaded.
@@ -35,7 +38,7 @@ bool SceneDone();
 double SceneTime();
 
 // The armed scene's file, as it was looked up (a full path when one was found), and its name from the `scene` line; empty when none is armed or
-// the file has not been read. A take copies the file into its folder (capture_mode.cpp, M2b). A file a scene names (a car's route) is looked for
+// the file has not been read. A take copies the file into its folder (capture_mode.cpp). A file a scene names (a car's route) is looked for
 // beside it. Game thread only (the appliers' begin / apply / end).
 std::string SceneFilePath();
 std::string SceneName();
@@ -101,6 +104,11 @@ struct SceneTransport {
 };
 SceneTransport GetSceneTransport();
 
+// Only a staged load can finish waiting for the world while the scene clock is held.
+constexpr bool SceneHoldPausesClock(SceneClock::State state, bool staged_load) {
+    return !staged_load || state != SceneClock::State::kWaiting;
+}
+
 // Hold the scene clock and optionally freeze the world. Play releases both and drops a seek's pin.
 void SceneHold(bool hold, bool freeze_world = true);
 // Pins the clock at `t` (0 to the scene's end), held and frozen: exact for the camera, kinematic cars, the hour and the other tracks that are functions of the
@@ -140,8 +148,8 @@ void SceneSetWorldOverride(const WorldState& w);
 void SceneClearWorldOverride();
 WorldState SceneWorldOverride(bool* on);
 
-// What the Director hears of the runner: a scene text was loaded (from the file or from SceneLoadText; `by` says which: "file", "agent", ...; soft: in
-// place) or was refused (ok false), and a key came due.
+// The runner reports a scene load or rejection, or a key coming due. A soft load
+// updates the scene in place. The by argument records the source of the load.
 struct SceneObserver {
     void (*loaded)(const std::string& path, const std::string& text, bool ok, int errors, bool soft, const char* by);
     void (*key)(const Event& event, double t);

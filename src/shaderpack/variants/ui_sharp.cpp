@@ -11,6 +11,7 @@
 
 #include "shaderpack/pack_format.h"
 #include "shaderpack/variants/stage_constants.h"
+#include "shaderpack/variants/bindless_slots.h"
 #include "shaderpack/variants/text_edit.h"
 
 namespace larecomp::shaderpack {
@@ -74,7 +75,7 @@ float4 tfetch2DUiSharp(uint slot, uint resourceDescriptorIndex, uint samplerDesc
     {
         return plain;
     }
-    Texture2D<float4> tex = g_Texture2DDescriptorHeap[TFETCH_INDEX(resourceDescriptorIndex)];
+    Texture2D<float4> tex = g_Texture2DDescriptorHeap[BindlessTexture2DIndex(TFETCH_INDEX(resourceDescriptorIndex))];
     float2 size = float2(getTexture2DDimensions(tex));
     float2 uv = texCoord + offset / size;
     float2 texel = uv * size;
@@ -86,7 +87,7 @@ float4 tfetch2DUiSharp(uint slot, uint resourceDescriptorIndex, uint samplerDesc
     {
         return plain;
     }
-    SamplerState smp = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+    SamplerState smp = g_SamplerDescriptorHeap[BindlessSamplerIndex(samplerDescriptorIndex)];
     float4 result = plain;
     if (settings.x > 0.0)
     {
@@ -221,7 +222,7 @@ VariantTransformResult TransformUiSharpHlsl(const VariantShader& shader, std::st
     return fail(std::move(error));
   }
   if (!ReplaceOnce(text, kMain, 0, 6, "pixel shader main",
-                   [](std::string_view group) { return std::string(kHelper) + "\n" + std::string(group); }, &error)) {
+                   [](std::string_view group) { return std::string(kBindlessIndexHlsl) + std::string(kHelper) + "\n" + std::string(group); }, &error)) {
     return fail(std::move(error));
   }
 

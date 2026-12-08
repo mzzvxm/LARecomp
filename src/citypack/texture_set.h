@@ -24,7 +24,7 @@
 //             the sector the shader is in first (the sector's own textures), then common.xtd, then lod_0.xtd (the far level of detail names lod_0 first, then common). H1 calls it for each
 //             material. In the retail files all but a few dozen of the names are the same picture in every dictionary that has them; those few are different pictures under one name, each
 //             resolving in its own dictionary.
-//   AVERAGE   the linear mean colour of every picture (city_texture.h), for the material records' average (what a hit shows until the texture is loaded, and what M3's probes read).
+//   AVERAGE   the linear mean colour of every picture (city_texture.h), for the material records' average (what a hit shows until the texture is loaded, and what the irradiance probes read).
 //
 // The texture file belongs to a hit file: TexHeader::hit_table_hash is the hit file's table hash (H1 knows it once the hit file's tables are laid out; the texture table's offsets are
 // fixed here before that), so a texture file of another build is never read with it.

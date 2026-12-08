@@ -15,7 +15,6 @@
 #include "ao.h"
 #include "city_rt_scene.h"
 #include "gi_apply.h"
-#include "gpu_class.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "temporal_identities.h"
 #include "world_clock.h"
@@ -25,9 +24,6 @@ namespace mcla::gpu {
 namespace {
 
 constexpr const char* kPrefix = "[gi]";
-
-// The game draws a sector at its full detail within 300 m times lod_city_scale of the camera (CITY-RT-SURVEY section 1.2; city_rt_shadow.cpp does the same): the safe range is asked with it.
-float GameHiRadius() { return float(300.0 * gpu_class::CityLodScale(larecomp::settings::lod_city_scale.Get())); }
 
 }  // namespace
 
@@ -149,7 +145,7 @@ void GiIntegration::BeginFrame(uint64_t frame) {
   }
   in.sun_sin_elevation = sun_sin_elevation_;
   in.time_s = mc::cinematic::SceneClockNowMs(frame) * 1.0e-3;
-  in.safe_range_m = city_ != nullptr && city_->initialized() ? city_->SafeRange(GameHiRadius()) : 0.0f;
+  in.safe_range_m = city_ != nullptr && city_->initialized() ? city_->SafeRange() : 0.0f;
   in.strength = GiApply::LevelStrength();
   in.bounce_weight = gi_setting::BounceWeightNow();
   in.cut = gi_field::CutFor(cut_pending_, relight_pending_);  // G4f: a cut the game asked for, else an hour jump (G4g); the camera's own step is GiField::Move's

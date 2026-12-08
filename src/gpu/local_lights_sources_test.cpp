@@ -293,7 +293,7 @@ void TierChecks() {
   Check(u.police + u.head + u.rear + u.mod > lp::kMaxPassLights, "ultra's classes together are over the pass's 32: the priority decides (a documented over-ask)");
   Check(lp::CapOf(u, lp::SourceClass::kPolice) == u.police && lp::CapOf(u, lp::SourceClass::kHeadLamps) == u.head && lp::CapOf(u, lp::SourceClass::kRearLamps) == u.rear &&
             lp::CapOf(u, lp::SourceClass::kMod) == u.mod && lp::CapOf(u, lp::SourceClass::kFrame) == u.frame && u.frame == 4 && lp::CapOf(u, lp::SourceClass::kHandedOver) == lp::kMaxPassLights,
-        "CapOf names each class's number (GB-H2: the frame's is the rig's four), the handed over ones have the pass's");
+        "CapOf names each class's number (the frame's is the rig's four), the handed over ones have the pass's");
   Check(lp::PoliceReach(lp::Tier::kMedium) < lp::PoliceReach(lp::Tier::kHigh) && lp::PoliceReach(lp::Tier::kHigh) < lp::PoliceReach(lp::Tier::kUltra), "the police reach grows with the tier");
   Check(lp::HeadReach(lp::Tier::kMedium) < lp::HeadReach(lp::Tier::kHigh) && lp::HeadReach(lp::Tier::kHigh) < lp::HeadReach(lp::Tier::kUltra) && lp::HeadReach(lp::Tier::kUltra) < 70.0f,
         "the head lamps' reach grows with the tier and stays under the rig's 70 m: small local lights");
@@ -1140,7 +1140,7 @@ void SelectionChecks() {
     for (uint32_t i = 0; same && i < s.count; ++i) same = s.lights[i].id == base.lights[i].id;
     identical = identical && same && s.cut_class[2] == 0 && s.from_class[2] == 0;
   }
-  Check(identical, "with no candidates the selection is GB-H1's SelectLights, for all 64 masks: the lamp A/B and the test lamp are unchanged");
+  Check(identical, "with no candidates the selection is SelectLights, for all 64 masks: the lamp A/B and the test lamp are unchanged");
 
   // the budgets per tier, with all four classes asked for and twenty lights in each
   const lp::Candidates big = ManyCandidates(20);
@@ -1242,7 +1242,7 @@ void SourceChecks(const std::string& src) {
   Check(!cpp.empty() && !manager_h.empty() && !settings.empty() && !mod.empty() && !cmake.empty(), "the sources are readable: " + src);
 
   // the settings: the sources' range widened to the six bits, the cars' gain defined in all three files, debug only
-  Check(Has(settings, "rex::kDebugOnly, rex::Range{0, 63});") && !Has(settings, "mcla_gpu_local_lights_sources, 0, \"Diagnostic (the deferred local light pass, GB-H1): which"), "the sources' range is 0 to 63");
+  Check(Has(settings, "rex::kDebugOnly, rex::Range{0, 63});") && !Has(settings, "mcla_gpu_local_lights_sources, 0, \"Diagnostic (the deferred local light pass, "), "the sources' range is 0 to 63");
   Check(Has(manifest, "\"rex::Range{0, 63}\""), "manifest.json has the range");
   Check(Has(settings, "f64, mcla_gpu_local_lights_car_gain, 1.0,") && Has(settings, "inline auto& mcla_gpu_local_lights_car_gain = g_gpu.mcla_gpu_local_lights_car_gain;") &&
             Has(manifest, "\"mcla_gpu_local_lights_car_gain\": {") && Has(meta, "{\"mcla_gpu_local_lights_car_gain\", \"MCLA/GPU\"},"),
@@ -1265,7 +1265,7 @@ void SourceChecks(const std::string& src) {
 
   // the pass's wiring
   Check(Has(cpp, "manager_->Want(planes_wanted_ && (sources_ & (ll::kSourceFrame | ll::kSourceCars)) != 0);"), "the manager runs for the cars' sources too");
-  Check(Has(cpp, "sources_ = hp::SourcesFor(route, uint32_t(std::clamp<int>(int(st::mcla_gpu_local_lights_sources.Get()), 0, int(ll::kSourceMask))) & ll::kSourceMask);"), "the setting is read as the six bits (the clamp is not GB-H1's 0..3), and the headlight route adds the frame's source");
+  Check(Has(cpp, "sources_ = hp::SourcesFor(route, uint32_t(std::clamp<int>(int(st::mcla_gpu_local_lights_sources.Get()), 0, int(ll::kSourceMask))) & ll::kSourceMask);"), "the setting is read as the six bits (the clamp is not the former 0..3), and the headlight route adds the frame's source");
   Check(Has(cpp, "manager_->SetCarReference(reference);") && Has(cpp, "(sources_ & ll::kSourceCars) != 0"), "the pass gives the manager the camera for the cars' sources");
   Check(Has(cpp, "ll::GatherCarLights(cars_in, &candidates_);") && Has(cpp, "ll::GatherModLamps(mls::Global().Built(), active_mod.get(), ab_, rows.position, &candidates_.mod);") &&
             Has(cpp, "ll::HandedOverLamps(ab_, active_mod.get(), rows.position, &extras_);") && Has(cpp, "ll::SelectPassLights(frame, sources_, extras_.data(), uint32_t(extras_.size()), candidates_, tier_);"),

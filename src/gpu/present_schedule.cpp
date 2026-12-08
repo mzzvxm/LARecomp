@@ -109,7 +109,6 @@ bool BlockUntilQpc(int64_t target, void* wake_event) {
 #if defined(_WIN32)
   const HANDLE timer = QpcTimer();
   const int64_t frequency = QpcFrequency();
-  //
   for (int64_t remaining = target - QpcNow(); remaining > 0; remaining = target - QpcNow()) {
     if (timer) {
       LARGE_INTEGER due;

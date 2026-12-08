@@ -188,7 +188,6 @@ bool Run(RenderDevice& device, const std::vector<char>& code, RenderShaderFormat
   auto scratch = device.createBuffer(RenderBufferDesc::DefaultBuffer(info.scratchSize, kScratch));
   if (!original.structure || !scratch) return Fail("original BLAS");
 
-  //
   auto& list = *commands.list;
   list.begin();
   list.barriers(kBuild, RenderBufferBarrier(scratch.get(), kReadWrite));

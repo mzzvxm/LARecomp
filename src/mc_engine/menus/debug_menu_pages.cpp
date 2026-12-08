@@ -310,7 +310,6 @@ const ItemDef kDebugPictureFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgRtaoSpatialResolve", "mcla_gpu_rtao_spatial_resolve", "RT AO SPATIAL RESOLVE: ")),
     NativeOnly(Bool("PM_RxDbgCarRtPaintResolve", "mcla_gpu_car_selfrefl_rt_resolve", "RT PAINT RESOLVE: ")),
     // Each live row controls whether that group of local lights contributes to ray-traced bounce.
-    //
     NativeOnly(Bool("PM_RxDbgGiBounceHeadlights", "mcla_gpu_gi_bounce_headlights", "RT BOUNCE HEADLIGHTS: ")),
     NativeOnly(Bool("PM_RxDbgGiBounceNeon", "mcla_gpu_gi_bounce_neon", "RT BOUNCE NEON: ")),
     NativeOnly(Bool("PM_RxDbgGiBounceRear", "mcla_gpu_gi_bounce_rear", "RT BOUNCE REAR LAMPS: ")),
@@ -368,10 +367,8 @@ const ItemDef kDebugPerformanceItems[] = {
          kShadowBitVals, kShadowBitNames, Len(kShadowBitVals)),
     // Live: the game reads the switch each time it draws a car into a shadow pass (the daylight
     // cascades), and the dev-option node is kept equal to the cvar every frame. Nothing changes at night.
-    //
     Bool("PM_RxDbgCarShadow",  "perf_fast_vehicle_shadows", "CHEAP CAR SHADOW: "),
     // The cvar is live; the prop parse it skips runs when a district loads.
-    //
     Bool("PM_RxDbgNoTrees",    "perf_no_trees",          "FOLIAGE: ", true, " (ON RELOAD)"),
     Dbl ("PM_RxDbgBreakFps",   "breaking_frame_rate_limit", "BREAK FPS FLOOR: ",
          kBreakFpsVals, Len(kBreakFpsVals), "%g", "", "STOCK"),
@@ -403,7 +400,6 @@ const ItemDef kDebugRenderingItems[] = {
     // a consumer needs them (gbuffer_rules.h AutoPlanes). The local-light pass is off by default and exposed through the debug menu. It lights the game's lamps and the
     // cars' lights. The settings apply live. With SOURCES at NONE the pass draws nothing.
     // The SOURCES row writes the selected value as an integer.
-    //
     NativeOnly(Bool("PM_RxDbgLocalLights", "mcla_gpu_local_lights", "LOCAL LIGHT PASS: ")),
     NativeOnly(Str("PM_RxDbgLocalSrc",   "mcla_gpu_local_lights_sources", "LIGHT PASS SOURCES: ",
                    kLocalLightSourceVals, kLocalLightSourceNames, Len(kLocalLightSourceVals))),
@@ -660,7 +656,7 @@ std::string QuoteArgument(const std::string& value) {
 // `--debug_menu` then `--name=value` for every debug setting that is not at its default, whichever way
 // it got there: the line that brings a run back to this state (a bug report, a shortcut). A setting
 // whose value is empty is left out and counted in `skipped`: the game drops its whole command line for
-// an empty `--name=` (BACKLOG UW note).
+// an empty `--name=`.
 std::string LaunchArguments(int& used, int& skipped) {
     std::string line = "--debug_menu";
     used = 0;

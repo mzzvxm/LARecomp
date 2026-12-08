@@ -23,6 +23,8 @@
 // half size pixel stands for (0 top left, 1 top right, 2 bottom left, 3 bottom right: the sample whose depth and stencil the pixel took, the one nearest the block's mean),
 // so that the normal pass takes the G-buffer's texel of the same surface. Seven units in the last place of the depth at the most; with slots2.w 0 the depth is what it was.
 
+#include "bindless_slots.hlsli"
+
 #include "ao_common.hlsli"
 #include "ao_gbuffer_normal.hlsli"
 #include "ao_rate_rules.hlsli"
@@ -52,9 +54,9 @@ uint DepthVehicleId(int2 p) {
     return 0u;
   }
 #if AO_DEPTH_MS
-  const uint id = StencilOf(g_utextures_ms[slot].Load(p, g_push.slots.y)) >> 2;
+  const uint id = StencilOf(g_utextures_ms[BindlessUintTextureMSIndex(slot)].Load(p, g_push.slots.y)) >> 2;
 #else
-  const uint id = StencilOf(g_utextures[slot].Load(int3(p, 0))) >> 2;
+  const uint id = StencilOf(g_utextures[BindlessUintTexture2DIndex(slot)].Load(int3(p, 0))) >> 2;
 #endif
   return id >= kFirstVehicleId && id <= kLastVehicleId ? id : 0u;
 }

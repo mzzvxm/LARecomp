@@ -15,9 +15,9 @@ class CinematicSettings final : public rex::SettingOwner {
  public:
   CinematicSettings() : SettingOwner("larecomp") {}
 
-  REX_SETTING(bool, mcla_cam_cut_blur_fix, true, "TRAILER TOOLKIT (for A/B pictures): on a frame where the scene's camera cuts, the game's motion blur "
-    "gets this frame's own matrices as the previous frame's, so it does not smear the frame (E5: the first frame "
-    "after a cut). Off: the game's constants as they are.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_cam_cut_blur_fix, true, "TRAILER TOOLKIT (for A/B pictures): on a frame where the scene's camera cuts, the "
+    "game's motion blur gets this frame's own matrices as the previous frame's, so it does not smear the frame. "
+    "Off: the game's constants as they are.", rex::kDebugOnly);
 
   REX_SETTING(u32, mcla_cam_log, 0, "TRAILER TOOLKIT: while a scene's camera is running, log it every this many frames: scene time, position, direction, field of "
     "view. 0: only the cuts.", rex::kDebugOnly);
@@ -98,9 +98,9 @@ class CinematicSettings final : public rex::SettingOwner {
     "menu, the DEBUG menu, the race pause, the map and the F3 card are never faded. Frames whose UI the renderer cannot "
     "keep apart from the picture (loading, movies) show it whole. Plume renderer only. Live; a scene's hud keys write it.", rex::Range{0.0, 1.0}, rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_director, false, "TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in the info file) for an agent's commands and runs the same "
-    "commands as the Director panel: transport, scene edits, the free camera, cars, stills, takes (documentation/DIRECTOR-PROTOCOL.md). Live: on starts the listener, off stops it. "
-    "A scene cannot set it. Off: nothing listens and nothing runs.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_director, false, "TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in "
+    "the info file) for commands from external tools and runs the same commands as the Director panel "
+    "(documentation/DIRECTOR-PROTOCOL.md). Live: on starts the listener, off stops it. A scene cannot set it.", rex::kDebugOnly);
 
   REX_SETTING(std::string, mcla_director_info, "", "TRAILER TOOLKIT DIRECTOR: a file name; while the listener is up the game writes director.json there (port, token, pid, slot, scene) so a tool can find it, "
     "and removes it at exit. Empty: no file.", rex::kDebugOnly);
@@ -129,8 +129,8 @@ class CinematicSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_freecam_out, "", "TRAILER TOOLKIT: the file the next free camera recording is written to (replaced when it exists). Empty: freecam\\flight-<date>-<time>.cam.csv "
     "next to the game.", rex::kDebugOnly);
 
-  REX_SETTING(bool, mcla_freecam_record, false, "TRAILER TOOLKIT: record the free camera's flight into a raw track file (one sample a game update; ports\\scripts\\scene_cam.py turns it "
-    "into a scene's camera track). On starts a file, off ends it. Back + A on the pad flips it. Only records while the free camera flies.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_freecam_record, false, "TRAILER TOOLKIT: record the free camera's flight into a raw track file (one sample per game update). "
+    "On starts a file, off ends it. Back + A on the pad flips it. Only records while the free camera flies.", rex::kDebugOnly);
 
   REX_SETTING(f64, mcla_freecam_speed, 12.0, "TRAILER TOOLKIT: how fast the free camera flies at a full stick, in metres a second (L3 four times as fast, R3 a quarter, D-pad left and right "
     "step it).", rex::Range{0.5, 500.0}, rex::kDebugOnly);

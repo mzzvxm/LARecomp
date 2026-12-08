@@ -58,7 +58,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // the two debug views that are of the SSR images
   if (view == 3u || view == 4u) {
     const int2 q = clamp(p / 2, int2(0, 0), ssr - 1);
-    const float4 t = g_textures[trace_slot].Load(int3(q, 0));
+    const float4 t = g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0));
     if (view == 3u) {
       return float4(max(t.xyz, float3(0.0f, 0.0f, 0.0f)) * (1.0f / max(SsrF(SSR_W_CAP) * 0.25f, 1.0f)), 0.0f);   // the positive part: a road's trace is a difference and can be negative (view 6)
     }
@@ -123,7 +123,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   const float sigma = 0.03f * z + 0.03f;
   [unroll] for (int k = 0; k < 4; ++k) {
     const int2 q = clamp(b0 + int2(k & 1, k >> 1), int2(0, 0), ssr - 1);
-    const float4 t = g_textures[accum_slot].Load(int3(q, 0));
+    const float4 t = g_textures[BindlessTexture2DIndex(accum_slot)].Load(int3(q, 0));
     const float wx = (k & 1) != 0 ? f.x : 1.0f - f.x;
     const float wy = (k >> 1) != 0 ? f.y : 1.0f - f.y;
     float w = 0.0f;
@@ -136,7 +136,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     // Ray Regeneration accepts nonnegative radiance. When the high slot
     // names the original trace, put its signed subtraction back before blending.
     if (trace_slot != accum_slot && t.w != 0.0f) {
-      radiance += min(g_textures[trace_slot].Load(int3(q, 0)).xyz, 0.0f);
+      radiance += min(g_textures[BindlessTexture2DIndex(trace_slot)].Load(int3(q, 0)).xyz, 0.0f);
     }
 #else
     if (t.w > 0.0f) {
@@ -144,7 +144,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
       w = wx * wy / (1.0f + dz * dz);
       const uint confidence = SsrLo(SsrW(SSR_W_DENOISE_CONFIDENCE));
       if (SsrHasSlot(confidence)) {
-        const float samples = g_textures[confidence].Load(int3(q, 0)).a;
+        const float samples = g_textures[BindlessTexture2DIndex(confidence)].Load(int3(q, 0)).a;
         w *= lerp(0.75f, 1.0f, saturate((samples - 1.0f) / 7.0f));
       }
     }

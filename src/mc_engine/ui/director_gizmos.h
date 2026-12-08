@@ -10,7 +10,7 @@
 // (io.MousePos) are both in that space, so a car's ring lands on the car whatever the DPI; passing the physical pixel size by mistake would draw every gizmo `scale` times too far
 // out from the picture's top left corner. director_panel_test.cpp projects the same camera for 1.0, 1.5 and 2.0 and compares in physical pixels.
 //
-// THE PROJECTION MATCHES THE RENDER (CHECK 2 of the design, settled by a run: R-E1 draws a marker at a known car): the picture is not the window. The picture's
+// THE PROJECTION MATCHES THE RENDER : the picture is not the window. The picture's
 // rectangle is the window's largest rectangle of the camera's aspect, centred (display/frame_fit.h FrameOf: ultrawide, 4:3 or a window with bars all follow it),
 // and in a TALL picture (narrower than 16:9) the renderer rewrites the camera's vertical field of view (ultrawide.cpp CameraFov = VertPlusFov: the horizontal angle
 // of the game's 16:9 picture stays), while the slot the Director reads still holds the game's own. EffectiveFov below applies the same rule, so a gizmo and the car it marks

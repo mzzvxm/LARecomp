@@ -708,7 +708,6 @@ rex::Result<void> LarecompApp::OnInit() {
     return rex::Ok();
   }
 
-  //
   const auto cpu_limit = larecomp::settings::cpu_limit_lp.Get();
 #if defined(__linux__)
   if (cpu_limit != 0) {
@@ -726,7 +725,6 @@ rex::Result<void> LarecompApp::OnInit() {
 #endif
 
 #if defined(_WIN32)
-  //
   SYSTEM_POWER_STATUS power{};
   const char* ac_line = "unknown";
   if (GetSystemPowerStatus(&power)) {
@@ -1427,7 +1425,10 @@ void LarecompApp::StopBeforeTitleEnds([[maybe_unused]] bool ran_title) {
   larecomp::exitfast::Arm(ls::mcla_fast_exit.Get());
   mcla::ui::SetAchievementManager(nullptr);  // the manager goes with the title
 #if defined(LARECOMP_HAS_GPU)
-  mcla::gpu::Shutdown(ran_title && larecomp::exitfast::Armed());
+  if (mcla::gpu::Shutdown(ran_title && larecomp::exitfast::Armed())) {
+    // The retained renderer still owns its workers and their driver objects.
+    larecomp::exitfast::Arm(true);
+  }
 #endif
 }
 

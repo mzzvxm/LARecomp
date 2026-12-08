@@ -335,7 +335,7 @@ inline uint32_t CountTrafficPaintInstances(const ci::List& list) {
 }
 
 // Says which of the list's boxes (one a listed other car that has an instance, nearest first: AppendOthers) are of a car that has an instance of another car's paint draw, in
-// ViewBox::paint, and which of those are a TRAFFIC car's (every paint draw of the car is the traffic paint's: ViewBox::traffic), and which of those are a PARKED car's (RT-PARKED-PAINT: a car
+// ViewBox::paint, and which of those are a TRAFFIC car's (every paint draw of the car is the traffic paint's: ViewBox::traffic), and which of those are a PARKED car's (a car
 // built from its model data that the camera sees, whose parts carry the paint bit: ViewBox::parked). The cars' records follow the instances' rows, kCarRows each, in
 // the order of the boxes (a car with no instance has a record and no box), and an instance of another car
 // names its car's first row in `draw`: so box j is the j-th car with an instance. A list with no other car, or whose boxes do not match its cars, marks none.
@@ -363,7 +363,7 @@ inline void MarkPaintBoxes(ci::List* list) {
     has_instance[car] = 1;
     has_paint[car] |= (list->items[i].mask & rr::kMaskOtherPaint) != 0 ? 1 : 0;
     has_custom[car] |= list->items[i].paint_kind == ci::PaintKind::kCustom ? 1 : 0;
-    has_parked[car] |= list->items[i].parked ? 1 : 0;  // RT-PARKED-PAINT: a part of a parked car that carries the paint bit
+    has_parked[car] |= list->items[i].parked ? 1 : 0;  // a part of a parked car that carries the paint bit
   }
   size_t box = 0;
   for (uint32_t car = 0; car < cars; ++car) {

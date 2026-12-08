@@ -106,7 +106,7 @@ void Push(const Cmd& c) {
 }
 
 // ---------------------------------------------------------------------------
-// The end of the process (any thread -> wheel thread; StopForExit, EXIT-SMALL M6)
+// The end of the process (any thread -> wheel thread; StopForExit)
 // ---------------------------------------------------------------------------
 
 std::atomic<bool> g_exit_asked{false};     // the process is ending: no force may start again, and the device is released

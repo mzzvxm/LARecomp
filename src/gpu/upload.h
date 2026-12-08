@@ -3,7 +3,7 @@
 // MCLA GPU renderer -- transient upload memory
 // ===========================================================================
 // CPU-written memory the GPU reads during one frame: overlay vertices and
-// indices, staging for texture uploads, and (M3) the guest constant buffers
+// indices, staging for texture uploads, and the guest constant buffers
 // reached as root CBVs on D3D12 and buffer device addresses on Vulkan.
 //
 // Each frame slot owns a list of 16 MiB UPLOAD chunks, mapped once when they
@@ -40,7 +40,7 @@
 // can be video memory on Vulkan, which is what the check is for.
 //
 // Every chunk is VERTEX | INDEX | CONSTANT | DEVICE_ADDRESSABLE:
-// getDeviceAddress() is the GPU virtual address on D3D12 too, so M3 binds
+// getDeviceAddress() is the GPU virtual address on D3D12 too, so the renderer binds
 // constants from here on both backends without a backend branch.
 //
 // Texture copies from a span follow the D3D12 placement rules on both

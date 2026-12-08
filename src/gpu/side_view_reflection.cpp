@@ -16,28 +16,6 @@
 // source; at 2x or more a pixel is a quarter of the guest's, one sample there is denser than the guest's
 // two at 1x). At 1x it keeps the guest's 2: `game` is the game's own picture.
 //
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
-//
 
 #include <cstdint>
 #include <string>

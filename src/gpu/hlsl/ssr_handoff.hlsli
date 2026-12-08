@@ -1,5 +1,7 @@
 #ifndef MCLA_GPU_SSR_HANDOFF_HLSLI
 #define MCLA_GPU_SSR_HANDOFF_HLSLI
+#include "bindless_slots.hlsli"
+
 
 #include "env_fallback.hlsli"
 #include "spec_occlusion.hlsli"
@@ -58,7 +60,6 @@ SsrFallback SsrSurfaceFallback(uint cls, int2 texel, float3 pc, float3 normal, f
       const float3 probe_to_receiver = correct_ground ? SsrViewToWorld(pc) + asfloat(g_handoff.Load3(152u)) : 0.0f;
       result.env = clamp(NgFinite3(EnvFallbackSample(env_word, probe_to_receiver, normalize(SsrViewToWorld(dir)), (SsrPbr() ? SsrRoughness(smoothness, true) : 1.0f - smoothness), correct_ground) *
                                     asfloat(g_handoff.Load(8u))), 0.0f, cap);
-      //
       // Glass already shows the guest environment. Use the same probe as
       // the estimate of that contribution when replacing it with a hit.
       if (cls == uint(GB_CLASS_GLASS)) {
@@ -70,7 +71,7 @@ SsrFallback SsrSurfaceFallback(uint cls, int2 texel, float3 pc, float3 normal, f
   const uint ao_slot = SsrLo(ao_word);
   if (SsrHasSlot(ao_slot) && (result.has_planar || result.has_env)) {
     const int2 ao_texel = texel >> int(SsrHi(ao_word));
-    const float ao = g_textures[ao_slot].Load(int3(ao_texel, 0)).x;
+    const float ao = g_textures[BindlessTexture2DIndex(ao_slot)].Load(int3(ao_texel, 0)).x;
     result.visibility = SpecularOcclusion(dot(normal, to_camera), ao, SsrAlpha(smoothness, SsrPbr()));
     // Subtract the original guest contribution even when the replacement is darker.
     result.planar *= result.visibility;

@@ -6,7 +6,7 @@
 //
 //   kAlpha  only the textures of the cut-out triangles (the pack's second geometry: fences, grates, neon cut-outs; the runs flagged kRunAlphaTested): the ray traced sun shadows read
 //           their alpha in the ray query's candidate loop (hlsl/city_hit_alpha.hlsli), nothing else. A few dozen textures a sector at most.
-//   kAll    every texture a hit can show: the reflections and the global illumination shade a hit from its diffuse (M2, M3).
+//   kAll    every texture a hit can show: the reflections and the global illumination shade a hit from its diffuse.
 //
 // A consumer says its scope through the scene service (rt_scene_rules.h Needs::textures), the merge takes the widest. This header has the enum and nothing else, so that the scene rules
 // and the texture rules can both include it.
