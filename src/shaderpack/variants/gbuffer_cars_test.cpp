@@ -202,7 +202,7 @@ constexpr const char* kHelper =
     "float2 GbRt1Encode(float3 n) { return GbOctEncode(n); }\n"
     "float3 GbAlbedoEncode(float3 a) { return a; }\n"
     "uint GbMaterialWord(float s, uint c, uint f, float l) { return c; }\n"
-    "float4 GbMaterialRt3(uint w) { return float4(w, w, w, 0); }\n"
+    "float4 GbMaterialRt3(uint w, uint mode) { return float4(w, w, w, 0); }\n"
     "float GbMaterialLit(uint w) { return 1.0f; }\n"
     "float3 GbWorldPoint(float4 ray, float4 q, float px, float py, float w) { return ray.xyz; }\n"
     "float3 GbFaceNormal(float3 dpdx, float3 dpdy, float3 to_camera) { return dpdx; }\n";
@@ -229,7 +229,7 @@ void CheckFixture() {
     Check(Count(r.hlsl, "float3 gbAlbedo = float3(r7.z, r7.x, r7.y);") == (planes >= 2 ? 1u : 0u), label + ": the paint's capture is there with the albedo plane only");
     Check(Count(r.hlsl, "oC2 = float4(GbAlbedoEncode(gbAlbedo), GbMaterialLit(gbMat));") == (planes >= 2 ? 1u : 0u), label + ": the albedo write");
     Check(Count(r.hlsl, "uint gbMat = g_GBufferMode.y;") == (planes >= 2 ? 1u : 0u), label + ": the draw's word is the material");
-    Check(Count(r.hlsl, "oC3 = GbMaterialRt3(gbMat);") == (planes >= 3 ? 1u : 0u), label + ": the material write");
+    Check(Count(r.hlsl, "oC3 = GbMaterialRt3(gbMat, g_GBufferMode.x);") == (planes >= 3 ? 1u : 0u), label + ": the material write");
     Check(Count(r.hlsl, "GbMaterialWord(") == Count(kHelper, "GbMaterialWord("), label + ": no class is made in the shader (no call of the helper's word): the host's word is used");
     // the capture is after the game's statement and before the write
     const size_t anchor = r.hlsl.find(std::string(row->anchor));
@@ -1071,7 +1071,7 @@ int main(int argc, char** argv) {
   if (real_helper) {
     for (const char* needle : {"#define GB_CLASS_PAINT 8", "#define GB_CLASS_CHROME 9", "#define GB_CLASS_METAL 10", "#define GB_CLASS_GLASS 11", "#define GB_CLASS_SKIN 12", "#define GB_CLASS_EMISSIVE 13",
                                "#define GB_CLASS_WORLD 1", "#define GB_FLAG_VEHICLE 4", "#define GB_MODE_WRITE_MATERIAL 4", "#define GB_MODE_FLIP_BACKFACE 8", "uint GbMaterialWord(float gbSmoothness,",
-                               "float4 GbMaterialRt3(uint word)", "float GbMaterialLit(uint word)", "float3 GbAlbedoEncode(float3 albedo)"}) {
+                               "float4 GbMaterialRt3(uint word, uint mode)", "float GbMaterialLit(uint word)", "float3 GbAlbedoEncode(float3 albedo)"}) {
       Check(Count(helper, needle) == 1, std::string("the real helper has ") + needle);
     }
     Check(Count(helper, "float smoothness") == 0, "the helper has no parameter named smoothness (a game constant's name)");
