@@ -621,6 +621,8 @@ target_include_directories(larecomp_race_line_test PRIVATE src/mc_engine/hooks)
 add_executable(larecomp_fence_spin_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/fence_spin_test.cpp)
 target_include_directories(larecomp_fence_spin_test PRIVATE src/mc_engine/hooks)
+add_executable(larecomp_physics_poll_test EXCLUDE_FROM_ALL src/mc_engine/hooks/physics_poll_test.cpp)
+target_compile_features(larecomp_physics_poll_test PRIVATE cxx_std_20)
 # The native LZX decoder (src/mc_engine/hooks/lzx_stream.h) has a check that needs no game: it builds verbatim-block streams whose matches reach almost a window back
 # (the source then wraps to just ahead of the write position and overlaps it: ASan memcpy-param-overlap, fixed with memmove) and compares every frame with a byte-by-byte
 # reference (exit 0 = passed). A plain build cannot see that overlap; build it with -fsanitize=address (the header of lzx_stream_test.cpp has the command line):
