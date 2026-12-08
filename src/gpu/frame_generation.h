@@ -269,9 +269,8 @@ class FrameGeneration {
   // Whether the swap chain asks for vsync: frame generation presents FIFO (or immediate with
   // mcla_gpu_frame_generation_tearing).
   bool WantsVsync() const;
-  // The pacer waits until its present queue is idle (every present image copied and presented to the
-  // driver) and stops presenting until ResumePacer; the render thread then may recreate or resize
-  // the swap chain. No-ops while it does not run. Pause is also the wait that makes Recreate safe.
+  // The pacer parks until ResumePacer. On a live device the present queue drains before the
+  // render thread recreates or resizes the swap chain. No-op while the pacer does not run.
   bool PausePacer();
   void ResumePacer();
   bool PresentationBlocked() const {
@@ -394,12 +393,13 @@ class FrameGeneration {
   }
   void Process(const Item& item);
   // One present image: acquire, copy, wait for the copy, wait for the time it is due, present.
-  // `due`: the earliest time (steady microseconds) it may be presented at; returns when it was.
+  // Returns when the Present call started, or zero if no call was made or it found device loss.
   int64_t PresentImage(HostImage& image, uint32_t lane, int64_t due_us, uint64_t latency_frame,
                        bool* ok);
   void DrainPresentQueue();
+  bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
+                 const char* before, const char* after);
 #ifndef _WIN32
-  bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind);
   void PacerTimedOut(const char* wait);
   plume::RenderCommandFence* pending_pacer_fence_ = nullptr;
 #endif

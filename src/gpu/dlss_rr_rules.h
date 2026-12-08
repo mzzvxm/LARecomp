@@ -38,6 +38,10 @@
 
 namespace mcla::gpu::rr {
 
+constexpr bool CanPublishWarmupResult(bool has_device, bool device_lost) {
+  return has_device && !device_lost;
+}
+
 // --- Streamline's ids (sl_core_types.h; temporal_dlss.cpp static_asserts them against sl::kBufferType* and sl::kFeatureDLSS_RR) ----------------------------
 
 inline constexpr uint32_t kSlFeatureDlssRr = 1001;
