@@ -2251,6 +2251,10 @@ int64_t ResolveMemory::WriteBack(uint32_t address, uint32_t size,
     const ScopedGpuWait wait;
     queue->waitForCommandFence(readback_fence_.get());
   }
+  // A native fence wait can return on device loss without completing the copy.
+  if (device_->CheckLost("after lock write-back fence wait")) {
+    return -1;
+  }
   const auto* mapped = static_cast<const uint8_t*>(readback_buffer_->map());
   if (!mapped) {
     Fail("the lock write-back's readback buffer could not be mapped", "");
