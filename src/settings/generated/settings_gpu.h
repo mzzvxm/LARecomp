@@ -536,7 +536,7 @@ class GPUSettings final : public rex::SettingOwner {
     "yellow: a hit on the player's own part, orange: on another car), 6 the clear coat's layer's amount (its fresnel by the share of the hit on another car, white is 1), "
     "7 what that layer adds (the other car's colour by the amount). 2 is the ray traced reflection alone at full intensity. 0: off. Live.", rex::kDebugOnly, rex::Range{0, 7});
 
-  REX_SETTING(std::string, mcla_gpu_car_shadow_map, "auto", "Player car shadows: the body blocks sky and sunlight on the road, with a detailed sun shadow on the car and beside it when contact shadows are on. "
+  REX_SETTING(std::string, mcla_gpu_car_shadow_map, "auto", "Player car shadows: with SUN SHADOWS RT in use the body blocks sky and sunlight on the road (without it the original shadow under the car is kept), with a detailed sun shadow on the car and beside it when contact shadows are on. "
     "High draws the detailed shadow into a 1024-square map and Ultra into a 2048-square map. Off restores the original body shadow. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
   REX_SETTING(bool, mcla_gpu_car_shadow_map_owns, true, "Diagnostic: while the car shadow map is drawn and the contact shadows are at full strength "
@@ -1946,7 +1946,7 @@ class GPUSettings final : public rex::SettingOwner {
                       "frames (0 = off) to mcla_gpu_trace_<frame>.txt next to the executable. "
                       "Decoded by tools/gpu/trace_analyze.py. A 6000-draw frame is tens of MB.", rex::kDebugOnly);
 
-  REX_SETTING(std::string, mcla_gpu_traffic_shadows, "auto", "Traffic and opponents block sky and sunlight on the road. Near draws detailed sun shadows for the nearest few cars. "
+  REX_SETTING(std::string, mcla_gpu_traffic_shadows, "auto", "With SUN SHADOWS RT in use, traffic and opponents block sky and sunlight on the road (without it their original shadows are kept). Near draws detailed sun shadows for the nearest few cars. "
     "All draws detailed sun shadows for more cars over a longer distance. Off restores the original body shadows. Live.", rex::Allowed("auto", "off", "near", "all"));
 
   REX_SETTING(i32, mcla_gpu_traffic_shadows_cars, 0, "Diagnostic: the most cars that cast into the sun shadow map at once (the nearest ones). 0 is "
