@@ -69,6 +69,12 @@ inline bool MarkPacerTimeout(bool hidden, std::atomic<bool>& timed_out) {
   return !hidden && !timed_out.exchange(true);
 }
 
+// A timed-out stop is already in progress. Resume the switch once the old
+// pacer has returned, without repeating the stop wait on every frame.
+constexpr bool PacerStopPending(bool timed_out, bool stop_requested, bool running) {
+  return timed_out && stop_requested && running;
+}
+
 struct PacerRecovery {
   bool Update(bool selected, bool hidden, bool active, bool timed_out) {
     window_pause = active && (hidden || window_pause);

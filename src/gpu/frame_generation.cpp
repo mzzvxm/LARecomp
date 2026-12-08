@@ -237,12 +237,7 @@ bool FrameGeneration::StopPacer(std::chrono::milliseconds limit) {
     stop_ = true;
     cv_.notify_all();
     if (!cv_.wait_for(lock, limit, [this] { return !running_; })) {
-#ifdef _WIN32
-      REXLOG_ERROR("[gpu] frame generation: the pacer did not stop in {} ms; keeping its resources alive",
-                   limit.count());
-#else
       PacerTimedOut("stop");
-#endif
       return false;
     }
     thread = std::move(thread_);
@@ -413,6 +408,8 @@ FrameGeneration::Change FrameGeneration::Poll() {
     return Change::kOn;
   }
   if (active_ && !wanted_) {
+    std::lock_guard lock(mu_);
+    if (ffx_fg::PacerStopPending(pacer_timed_out_.load(), stop_, running_)) return Change::kNone;
     return Change::kOff;
   }
   return Change::kNone;
@@ -1133,15 +1130,12 @@ void FrameGeneration::DrainPresentQueue() {
             "frame generation present queue drain submit", "after frame generation drain wait");
 }
 
-#ifndef _WIN32
 void FrameGeneration::PacerTimedOut(const char* wait) {
   if (ffx_fg::MarkPacerTimeout(FrameGenerationWindowHidden(), pacer_timed_out_)) {
     REXLOG_WARN("[gpu] frame generation: {} timed out; switching to real frames when the queue drains", wait);
     cv_.notify_all();
   }
 }
-
-#endif
 
 bool FrameGeneration::WaitFence(plume::RenderCommandFence* fence,
                                  [[maybe_unused]] ffx_fg::PacerWait kind,

@@ -174,6 +174,7 @@
 #include "level_seeds.h"
 #include "precache_queue.h"
 #include "shaders.h"
+#include "shutdown_rules.h"
 #include "sync_build_log.h"
 #include "sync_builds.h"
 
@@ -384,7 +385,9 @@ class Pipelines {
   // The GPU must be idle.
   void Shutdown();
   void RequestPrecacheStop();
-  bool Autosaving() const { return autosave_running_.load(std::memory_order_acquire); }
+  bool Autosaving() const {
+    return autosave_.load(std::memory_order_acquire) != PipelineAutosave::kIdle;
+  }
   // Stop taking new work and save the records already used in this session.
   // Keeps the worker handles and their inputs alive until fast process exit.
   size_t StopForProcessExit();
@@ -716,7 +719,7 @@ class Pipelines {
   size_t saved_records_ = 0;  // what the file holds, or what the running autosave will leave in it
   std::chrono::steady_clock::time_point last_save_;
   std::thread autosave_thread_;
-  std::atomic<bool> autosave_running_{false};
+  std::atomic<PipelineAutosave> autosave_{PipelineAutosave::kIdle};
   bool vulkan_cache_after_precache_ = false;  // startup snapshot scheduled by the render thread
   static constexpr uint32_t kNoLayout = 0xFFFFFFFFu;  // a layout that cannot be persisted
 
