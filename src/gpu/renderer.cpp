@@ -715,6 +715,22 @@ void Renderer::BeginShutdown() {
   shutting_down_.store(true, std::memory_order_release);
 }
 
+void Renderer::AbandonShutdownFrame() {
+  // Close the unsubmitted list while all the objects it names are still alive.
+  if (frames_.is_open()) {
+    scene_.EndFrame(nullptr);
+    frames_.Abandon();
+    markers_.Drop();
+  }
+}
+
+void Renderer::OnRenderThreadExit() {
+  if (!temporal_.HasXeSSBackend() || !fg_.StopPacer()) return;
+  AbandonShutdownFrame();
+  frames_.WaitIdle();
+  temporal_.ShutdownXeSSOnRenderThread();
+}
+
 void Renderer::Shutdown(bool fast_exit) {
   BeginShutdown();
   if (!initialized_) {
@@ -764,15 +780,7 @@ void Renderer::Shutdown(bool fast_exit) {
   // A frame held to its time is not presented any more: presenting from here
   // could wait on the window this thread is closing.
   deferred_ = {};
-  // A guest frame the render thread was recording when it stopped: its list is
-  // closed without executing, now -- closing it after the components below
-  // destroyed what it names is a use after free (a D3D12 Close reads every
-  // object the list recorded; seen as debug layer id 921 and a driver crash).
-  if (frames_.is_open()) {
-    scene_.EndFrame(nullptr);
-    frames_.Abandon();
-    markers_.Drop();
-  }
+  AbandonShutdownFrame();
   // 2. Drain. Every retirement is released here, release actions included,
   //    while all the components they name are still alive. Skipped by
   //    FrameRing when the device is lost.
