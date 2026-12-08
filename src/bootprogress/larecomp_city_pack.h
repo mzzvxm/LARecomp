@@ -10,7 +10,7 @@
 //                                                 four, in background mode: a lower CPU, disk and memory priority than the game's own threads); the renderer asks again every 2 s and the shadows come on when it ends
 //   OnShutdown              StopBackgroundBuild   a build that still runs is cancelled (it polls between sectors) and joined
 //
-// THE HIT DATA (CITY-HIT-ACTION): the hit file and the texture file beside the pack, which the effects that read the city's surfaces need, are built, checked and stamped by the same library as
+// THE HIT DATA: the hit file and the texture file beside the pack, which the effects that read the city's surfaces need, are built, checked and stamped by the same library as
 // citypack_tool's build-hit / check-hit / check-tex (src/citypack/hit_data.h), in the same three ways:
 //
 //   RunBuildHitCommandLine  larecomp.exe --build_city_hit   the textures, then the hit file, over the pack that is in place (every core but one), no window and no runtime
