@@ -90,7 +90,7 @@ class XeSSSrStub final : public TemporalBackend {
       status_.state = BackendState::kProbing;
     }
     PublishXeSSProbe(true, false);
-    auto* native = static_cast<ID3D12Device*>(NativeDeviceOf(device.device()).device);
+    auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
     worker_ = std::jthread([this, native, &device](std::stop_token stop) { Run(stop, device, native); });
   }
   BackendStatus Status() const override {
