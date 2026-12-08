@@ -1447,7 +1447,7 @@ void TestBuilder() {
     CHECK(!fs::exists(wrong.base.out_dir / kHitFileName) && !fs::exists(wrong.base.out_dir / kHitStampFileName));
   }
 
-  // THE SHARED OPERATION (hit_data.h, CITY-HIT-ACTION): citypack_tool build-hit / check-hit / check-tex, larecomp.exe --build_city_hit / --check_city_hit and the game's background build all
+  // THE SHARED OPERATION (hit_data.h): citypack_tool build-hit / check-hit / check-tex, larecomp.exe --build_city_hit / --check_city_hit and the game's background build all
   // call it. Built here WITHOUT the texture set (it reads dictionaries this synthetic archive has not: texture_set_test and the retail run cover that pass); what is tested is the stamp, the
   // checks, the refusals, the cancel and the deep check.
   {

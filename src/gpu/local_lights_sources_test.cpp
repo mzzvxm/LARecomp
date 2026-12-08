@@ -1242,7 +1242,7 @@ void SourceChecks(const std::string& src) {
   Check(!cpp.empty() && !manager_h.empty() && !settings.empty() && !mod.empty() && !cmake.empty(), "the sources are readable: " + src);
 
   // the settings: the sources' range widened to the six bits, the cars' gain defined in all three files, debug only
-  Check(Has(settings, "rex::kDebugOnly, rex::Range{0, 63});") && !Has(settings, "mcla_gpu_local_lights_sources, 0, \"Diagnostic (the deferred local light pass, GB-H1): which"), "the sources' range is 0 to 63");
+  Check(Has(settings, "rex::kDebugOnly, rex::Range{0, 63});") && !Has(settings, "mcla_gpu_local_lights_sources, 0, \"Diagnostic (the deferred local light pass, "), "the sources' range is 0 to 63");
   Check(Has(manifest, "\"rex::Range{0, 63}\""), "manifest.json has the range");
   Check(Has(settings, "f64, mcla_gpu_local_lights_car_gain, 1.0,") && Has(settings, "inline auto& mcla_gpu_local_lights_car_gain = g_gpu.mcla_gpu_local_lights_car_gain;") &&
             Has(manifest, "\"mcla_gpu_local_lights_car_gain\": {") && Has(meta, "{\"mcla_gpu_local_lights_car_gain\", \"MCLA/GPU\"},"),
