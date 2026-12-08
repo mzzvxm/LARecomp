@@ -493,12 +493,12 @@ inline constexpr bool AutoWanted(Class c) { return c != Class::kLow; }
 // ---------------------------------------------------------------------------
 
 inline constexpr int64_t kIdleDropMs = 3000;   // idle image release during play
-inline constexpr uint32_t kMaxHeldMs = 100;
+inline constexpr uint32_t kMaxHeldMs = 100;   // wall-clock allowance for a held picture during play
 // The guest can ask to hold seven updates between draws at its longest fixed cadence.
 inline constexpr uint64_t kHitchHeldFrames = 7;
 
-// A take's empty mirror phase asks to reuse its picture on that update. Writing the previous
-// frame can take arbitrarily long without advancing the update cadence.
+// In play a held picture expires when both the wall-clock and renderer-frame allowances are spent.
+// A take follows the requested update cadence because writing a frame can take arbitrarily long.
 class PictureAge {
  public:
   constexpr PictureAge(uint32_t ms, uint64_t frames, bool capture_take)
