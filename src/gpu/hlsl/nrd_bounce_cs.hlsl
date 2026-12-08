@@ -102,9 +102,9 @@ void Resolve(uint3 id : SV_DispatchThreadID)
             float tap_z = g_depth[tap];
             float delta = abs(tap_z - z) / max(0.02f * z, 0.05f);
             if (!(tap_z > 0.0f) || delta > 3.0f) continue;
-            float2 linear = 1.0f - abs(grid - float2(first + int2(x, y)));
+            float2 bilinear = 1.0f - abs(grid - float2(first + int2(x, y)));
             float agree = saturate(abs(dot(view_normal, g_normal[tap].xyz)));
-            float weight = linear.x * linear.y * exp(-delta * delta) * agree * agree * agree * agree;
+            float weight = bilinear.x * bilinear.y * exp(-delta * delta) * agree * agree * agree * agree;
             sh0 += weight * g_signal[tap];
             sh1 += weight * g_direction[tap].xyz;
             total += weight;
