@@ -1750,28 +1750,36 @@ bool SceneCarsReadyForTake(std::string* waiting_for) {
     return CarsSettled(true, waiting_for);
 }
 
-unsigned ResetSceneWheels() {
+SceneWheelReset ResetSceneWheels() {
     uint8_t* base = Membase();
-    if (!base) return 0;
+    if (!base) return {};
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
     const auto word = [base](uint32_t field) { return Mapped(field, 4) ? R32(base, field) : 0u; };
     const auto read = [base](uint32_t field) -> std::optional<float> {
         return Mapped(field, 4) ? std::optional(RF(base, field)) : std::nullopt;
     };
     const auto clear = [base](uint32_t field) { std::memset(base + field, 0, 4); };
-    unsigned reset = 0;
+    SceneWheelReset result{.all = true};
     for (const CarEntry& entry : g.dir.registry().entries()) {
         const auto placement = g.dir.PlacementOf(entry.id, g.path_clock);
-        if (placement.route_controlled) continue;
+        if (placement.route_controlled) {
+            result.all = false;
+            continue;
+        }
         if (entry.is_player && std::none_of(g.keys.begin(), g.keys.end(), [](const CarKey& key) {
                 return key.applied && key.cmd.id == "player" && key.cmd.verb == CarVerb::kPlace;
-            })) continue;
+            })) {
+            result.all = false;
+            continue;
+        }
         const uint32_t racer = entry.is_player ? PlayerRacer(base) : placement.racer;
         const uint32_t entity = racer ? word(racer + kRacerEntityAt) : 0;
         const uint32_t vehicle = entity ? word(entity + 8) : 0;
-        if (vehicle) reset += scene_wheels::Reset(vehicle, placement.hold_final_update.has_value(), word, read, clear);
+        const unsigned reset = vehicle ? scene_wheels::Reset(vehicle, placement.hold_final_update.has_value(), word, read, clear) : 0;
+        result.count += reset;
+        result.all = result.all && reset > 0;
     }
-    return reset;
+    return result;
 }
 
 uint64_t SceneCarPlacementProgress() {
@@ -1871,7 +1879,7 @@ std::vector<std::string> ListCarModels() { return {}; }
 bool SceneCarsSettled(std::string*) { return true; }
 void PrepareSceneCarsForTake(double) {}
 bool SceneCarsReadyForTake(std::string*) { return true; }
-unsigned ResetSceneWheels() { return 0; }
+SceneWheelReset ResetSceneWheels() { return {}; }
 uint64_t SceneCarPlacementProgress() { return 0; }
 std::vector<TakeCarState> ReadTakeCarStates() { return {}; }
 std::vector<SceneRouteInfo> ListSceneRoutes() { return {}; }
