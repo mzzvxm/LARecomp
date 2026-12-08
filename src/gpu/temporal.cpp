@@ -21,6 +21,7 @@
 #include "device.h"
 #include "format.h"
 #include "frame.h"
+#include "hdr.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "pass_timing.h"
 #include "records.h"
@@ -31,9 +32,11 @@
 #include "texture_bytes.h"
 #include "textures.h"
 #include "topology.h"
+#include "upscale_sizes.h"
 #include "upscaler_load_policy.h"
 #include "upscaler_math.h"
 #include "vram_room.h"
+#include "xess_sr.h"
 
 
 
@@ -245,10 +248,18 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
   if (dlss_) {
     dlss_->Probe(device, frames);
   }
+  xess_probe_enabled_ = ActiveBackend() == Backend::kD3D12 &&
+                        larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xess_sr.Get();
+  if (xess_probe_enabled_) UpdateXeSSProbe(ReadUpscalerSettings());
   // AMD FSR Ray Regeneration: the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
   // the device is a Radeon on Direct3D 12 (never on any other PC); a row that leaves OURS later opens it live (the plan: ray_regen_plan.h).
   rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());
   rayregen::StartIfWanted(device, frames);
+}
+
+void TemporalSystem::ShutdownXeSSOnRenderThread() {
+  xess_->Release();
+  xess_.reset();
 }
 
 void TemporalSystem::Shutdown() {
@@ -270,6 +281,8 @@ void TemporalSystem::Shutdown() {
     dlss_->Shutdown();
     dlss_.reset();
   }
+  xess_.reset();  // A failed renderer startup can still own the size-query worker.
+  xess_probe_enabled_ = false;
   PublishRunningUpscaler(Upscaler::kOff);
   PublishKeptUpscaler(Upscaler::kOff);
   PublishUpscalerSwitching(false);
@@ -417,6 +430,7 @@ uint64_t TemporalSystem::HeldBytes() const {
     const BackendStatus status = dlss_->Status();
     bytes += status.context_bytes + status.companion_bytes;  // Super Resolution's context, and Ray Reconstruction's beside it
   }
+  if (xess_) bytes += xess_->Status().context_bytes;
   if (rr_pass_) {
     bytes += rr_pass_->HeldBytes();  // Ray Reconstruction's guide images (rr_guides.h)
   }
@@ -451,11 +465,30 @@ bool TemporalSystem::HoldsAaOff(bool aa_asked) {
 // ---------------------------------------------------------------------------
 
 bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& available) const {
+  if (upscaler == Upscaler::kXeSS && xess_) {
+    const auto status = xess_->Status();
+    return status.state == BackendState::kAvailable && !status.failed && !hdr::Active();
+  }
   return BackendFor(upscaler) && available.CanRun(upscaler);
+}
+
+void TemporalSystem::UpdateXeSSProbe(const UpscalerSettings& settings) {
+  if (!xess_probe_enabled_ || xess_ || settings.upscaler != Upscaler::kXeSS || device_->IsLost()) return;
+  xess_ = MakeXeSSSrBackend();
+  if (!xess_) {
+    xess_probe_enabled_ = false;  // No kit in this build.
+    return;
+  }
+  uint32_t guest[2] = {kAssumedScreenWidth, kAssumedScreenHeight};
+  GuestFrameSize(guest, /*quiet=*/true);
+  const Scale output = UpscalerOutputScale(edram_->resolution_scale());
+  xess_->Prepare(RequestFor(Upscaler::kXeSS, settings.mode, guest, output));
+  xess_->Probe(*device_, *frames_);
 }
 
 void TemporalSystem::ReadUpscalerChoice() {
   settings_ = ReadUpscalerSettings();
+  UpdateXeSSProbe(settings_);
   const UpscalerAvailability available = GetUpscalerAvailability();
   Upscaler effective = Upscaler::kOff;
   const TemporalBackend* chosen_backend = BackendFor(settings_.upscaler);
@@ -480,7 +513,7 @@ void TemporalSystem::ReadUpscalerChoice() {
         REXLOG_INFO("{} upscaling: {} ({} {}%), sharpness {:.2f}", kPrefix, UpscalerName(effective),
                     ModeInfoOf(effective, settings_.mode).name,
                     ModeInfoOf(effective, settings_.mode).percent,
-                    effective == Upscaler::kDlss ? 0.0f : settings_.sharpness);
+                    effective == Upscaler::kDlss || effective == Upscaler::kXeSS ? 0.0f : settings_.sharpness);
       } else if (!chosen_backend) {
         REXLOG_INFO("{} {} is chosen but this build has no runtime for it: treated as off", kPrefix,
                     UpscalerName(settings_.upscaler));
@@ -521,12 +554,19 @@ bool TemporalSystem::GuestFrameSize(uint32_t out[2], bool quiet) const {
 
 BackendRequest TemporalSystem::RequestFor(Upscaler upscaler, UpscaleMode mode,
                                           const uint32_t guest[2], Scale output) const {
-  const double ratio = upscaler != Upscaler::kOff ? ModeInfoOf(upscaler, mode).ratio : 1.0;
-  const Scale scene = ChooseSceneScale(output, ratio).scale;
+  const UpscaleExtent extent{guest[0], guest[1]};
+  const UpscaleExtent target = UpscaleSizeAt(output, extent);
+  const auto limits = upscaler == Upscaler::kXeSS ? ReadXeSSInputLimits(target, mode) : std::nullopt;
+  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, upscaler, mode, limits);
   BackendRequest request;
   request.upscaler = upscaler;
   request.mode = mode;
   request.debug_view = UpscalerDebugView(upscaler);
+  if (upscaler == Upscaler::kXeSS) {
+    request.xess_output_scale = output;
+    request.xess_guest_size[0] = guest[0];
+    request.xess_guest_size[1] = guest[1];
+  }
   // The request of the current (and the prepared) context is always Super Resolution's: Ray Reconstruction is the companion's (ManageRrContext), so a live switch between them never
   // breaks the upscaler's own context.
   // The same two edges the anchor reports for a frame (OnAnchor: the main view at the scene's
@@ -535,10 +575,10 @@ BackendRequest TemporalSystem::RequestFor(Upscaler upscaler, UpscaleMode mode,
   // CHECK: that the sizes of the first frame after a switch are these ("live change ... ran its
   // first upscaled frame (frame N, WxH to WxH)" in the log): a different size makes BeginFrame ask
   // for another context, which is plain frames until it is made (the old behaviour of a size change).
-  for (int axis = 0; axis < 2; ++axis) {
-    request.render_size[axis] = scene.Edge(guest[axis]);
-    request.output_size[axis] = output.Edge(guest[axis]);
-  }
+  request.render_size[0] = sizing.render.width;
+  request.render_size[1] = sizing.render.height;
+  request.output_size[0] = target.width;
+  request.output_size[1] = target.height;
   return request;
 }
 
@@ -546,15 +586,14 @@ ModeSizes TemporalSystem::DlssModeSizes(const uint32_t guest[2], Scale output) c
   // The same sizes RequestFor makes a context for: the scene's render size per mode on the scale
   // grid, and the output's.
   ModeSizes sizes;
-  for (int axis = 0; axis < 2; ++axis) {
-    sizes.output[axis] = output.Edge(guest[axis]);
-  }
+  const UpscaleExtent extent{guest[0], guest[1]};
+  const UpscaleExtent target = UpscaleSizeAt(output, extent);
+  sizes.output[0] = target.width;
+  sizes.output[1] = target.height;
   for (size_t mode = 0; mode < kDlssModeCount; ++mode) {
-    const Scale scene =
-        ChooseSceneScale(output, ModeInfoOf(Upscaler::kDlss, UpscaleMode(mode)).ratio).scale;
-    for (int axis = 0; axis < 2; ++axis) {
-      sizes.render[mode][axis] = scene.Edge(guest[axis]);
-    }
+    const UpscaleSizing sizing = SolveUpscaleSize(output, extent, Upscaler::kDlss, UpscaleMode(mode));
+    sizes.render[mode][0] = sizing.render.width;
+    sizes.render[mode][1] = sizing.render.height;
   }
   return sizes;
 }
@@ -673,7 +712,7 @@ void TemporalSystem::ReadRenderScale() {
   }
   // While a temporal upscaler is the active choice its output is the screen's, the window's 16:9 area,
   // whatever mcla_gpu_resolution_scale and an FSR1 preset say; the scene is then drawn at the vendor's
-  // ratio of it (SwitchPath, ChooseSceneScale). The settings' own scale comes back when it is off.
+  // ratio of it (SwitchPath, SolveUpscaleSize). The settings' own scale comes back when it is off.
   // Without a window size (checked above only for a choice made from the window) the settings' scale
   // stays what is wanted.
   const bool upscaling = UpscalerOwnsOutput() && choice.window_width != 0 && choice.window_height != 0;
@@ -820,7 +859,7 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   if (to == Upscaler::kOff) {
     // No context to wait for: the scene goes back to the images of the screen's scale now.
     CancelStage(nullptr);
-    SwitchPath(list, Upscaler::kOff, UpscaleMode::kNativeAa, nullptr, to_output);
+    SwitchPath(list, Upscaler::kOff, UpscaleMode::kNativeAa, nullptr, to_output, nullptr);
     PublishUpscalerSwitching(change_pending_ && Clock::now() >= retry_after_);
     return;
   }
@@ -830,6 +869,20 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
     return;  // the game has not set its screen size yet
   }
   const BackendRequest request = RequestFor(to, to_mode, guest, to_output);
+  if (to == Upscaler::kXeSS) {
+    const UpscaleExtent extent{guest[0], guest[1]};
+    const auto limits = ReadXeSSInputLimits(UpscaleSizeAt(to_output, extent), to_mode);
+    if (SolveUpscaleSize(to_output, extent, to, to_mode, limits).verdict == UpscaleSizeVerdict::kRefused) {
+      CancelStage(nullptr);
+      if (effective_ == Upscaler::kXeSS) {
+        SwitchPath(list, Upscaler::kOff, UpscaleMode::kNativeAa, nullptr, to_output, nullptr);
+      }
+      next_ = effective_;
+      change_pending_ = false;
+      PublishUpscalerSwitching(false);
+      return;
+    }
+  }
   if (!stage_.active || stage_.upscaler != to || stage_.mode != to_mode ||
       stage_.output != to_output || !(stage_.request == request)) {
     CancelStage(nullptr);
@@ -851,8 +904,9 @@ void TemporalSystem::UpdatePath(plume::RenderCommandList* list) {
   // Every frame while it is wanted (the same request again does nothing; DLSS's first use starts
   // Streamline here, a step at a time).
   backend->Prepare(request);
+  if (to == Upscaler::kXeSS) PublishUpscalerNoRoom(backend->NoRoom(request));
   if (backend->PreparedReady(request)) {
-    SwitchPath(list, to, to_mode, &request, to_output);
+    SwitchPath(list, to, to_mode, &request, to_output, guest);
     PublishUpscalerSwitching(change_pending_ && Clock::now() >= retry_after_);
   }
 }
@@ -906,13 +960,17 @@ void TemporalSystem::PrewarmDlss() {
 }
 
 bool TemporalSystem::SwitchPath(plume::RenderCommandList* list, Upscaler to, UpscaleMode mode,
-                                const BackendRequest* request, Scale output) {
+                                const BackendRequest* request, Scale output, const uint32_t guest[2]) {
   const Clock::time_point began = Clock::now();
   const Upscaler from = effective_;
   const UpscaleMode from_mode = mode_in_use_;
   const Scale output_before = edram_->resolution_scale();
-  const double ratio = to != Upscaler::kOff ? ModeInfoOf(to, mode).ratio : 1.0;
-  const SceneScaleChoice choice = ChooseSceneScale(output, ratio);
+  const UpscaleExtent extent = guest ? UpscaleExtent{guest[0], guest[1]} : UpscaleExtent{};
+  const auto limits = to == Upscaler::kXeSS ? ReadXeSSInputLimits(UpscaleSizeAt(output, extent), mode)
+                                           : std::nullopt;
+  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, to, mode, limits);
+  if (sizing.verdict != UpscaleSizeVerdict::kReady) return false;
+  const SceneScaleChoice& choice = sizing.scene;
   const Scale scene_before = edram_->SceneScale();
   // The targets first (the scene's, and with a new render scale every image of the screen): the one
   // step that can fail (video memory), and then nothing has changed and the old path runs on.
@@ -1051,6 +1109,10 @@ void TemporalSystem::MakeRequest(BackendRequest* request) const {
   request->upscaler = effective_;
   request->mode = mode_in_use_;
   request->debug_view = UpscalerDebugView(effective_);
+  if (effective_ == Upscaler::kXeSS) {
+    request->xess_output_scale = edram_->resolution_scale();
+    GuestFrameSize(request->xess_guest_size, /*quiet=*/true);
+  }
   // What the last accepted frame had: the scene at the render size, the output at the size of the
   // images of the screen (one size at Native AA).
   request->render_size[0] = last_render_size_[0];
@@ -1385,6 +1447,8 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
                                                               plume::RenderTextureLayout::GENERAL));
   const bool ok = backend->Upscale(list, in);
   const bool used_rr = ok && backend->LastUpscaleUsedCompanion();
+  // Drop XeSS's native graphics root tables before the game's next draw.
+  if (frame_.upscaler == Upscaler::kXeSS && !device_->IsLost()) ClearXeSSGraphicsBindings(list);
   backend::InvalidateAfterExternalWork(list);
   list->barriers(graphics_and_compute,
                  plume::RenderTextureBarrier(product->texture.get(),
@@ -1517,6 +1581,10 @@ void TemporalSystem::BeginFrame(uint32_t slot, plume::RenderCommandList* list) {
     // between frames, here, before the frame's first draw.
     UpdateDenoiserPlan();
     UpdatePath(list);
+    if (xess_ && effective_ != Upscaler::kXeSS && (!stage_.active || stage_.upscaler != Upscaler::kXeSS)) {
+      xess_->Release();
+      PublishUpscalerNoRoom(false);
+    }
     PrewarmDlss();
     SyncVectors();
   }

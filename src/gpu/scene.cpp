@@ -2590,6 +2590,8 @@ int32_t Scene::SceneBias() {
   if (scene_bias_serial_ != frame_serial_) {
     scene_bias_serial_ = frame_serial_;
     scene_bias_ = 0;
+    const bool xess = temporal_ && temporal_->SceneUpscaler() == Upscaler::kXeSS;
+    const auto extra = larecomp::settings::mcla_gpu_scene_extra_bias.Get();
     if (edram_->SceneApart()) {
       // The scene's textures pick their mip levels from a picture smaller than the output: the
       // levels the output's size would have picked are log2(render / output) lower. One more
@@ -2597,7 +2599,7 @@ int32_t Scene::SceneBias() {
       // constant's own bias is added to it by the sampler.
       scene_bias_ = upscaler_math::SceneMipBias(edram_->SceneScale().value(),
                                                 edram_->resolution_scale().value(),
-                                                larecomp::settings::mcla_gpu_scene_extra_bias.Get());
+                                                extra, xess);
     }
     if (scene_bias_ != scene_bias_logged_) {
       scene_bias_logged_ = scene_bias_;
@@ -2607,7 +2609,7 @@ int32_t Scene::SceneBias() {
                   double(scene_bias_) / 32.0, scene_bias_ == 0 ? "no bias" : "log2(render / output) + extra",
                   edram_->SceneApart() ? edram_->SceneScale().value() : 1.0,
                   edram_->SceneApart() ? edram_->resolution_scale().value() : 1.0,
-                  larecomp::settings::mcla_gpu_scene_extra_bias.Get());
+                  xess ? 0.0f : extra);
     }
   }
   return scene_bias_;
