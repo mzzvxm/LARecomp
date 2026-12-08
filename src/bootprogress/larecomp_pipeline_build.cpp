@@ -43,10 +43,6 @@ bool CommandLineRequested() {
 }
 
 // Use larecomp.exe --precache_pipelines to build the pipeline cache for the local installation.
-//
-//
-//
-//
 int RunCommandLine(const std::filesystem::path& game_root) {
 #if defined(LARECOMP_HAS_GPU)
   const auto finish = [](int code, const char* status, const std::string& text) {
