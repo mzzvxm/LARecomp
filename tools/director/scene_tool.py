@@ -1178,12 +1178,14 @@ class Channel:
         return r.result if r.result is not None else {}
 
     def wait_event(self, name, pred=None, timeout=30.0):
-        """The next event called `name` (for which pred(event) is true), or None after `timeout` seconds. Events before it are dropped."""
+        """Return the next matching event or None on timeout. Raise ToolError if the game disconnects."""
         dc = director_client_module()
         try:
             return self.dc.wait_event(name, pred, timeout)
-        except dc.DirectorError:
-            return None
+        except dc.DirectorError as e:
+            if e.code == "timeout":
+                return None
+            raise ToolError("unreachable", f"'{name}': {e.msg}") from e
 
     def drain(self):
         return list(self.dc.events())

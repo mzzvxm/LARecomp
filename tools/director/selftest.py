@@ -233,6 +233,62 @@ def session_suite(st, dc):
                         client.request("closed", timeout=0)
                     sock.sendall.assert_not_called()
 
+        def check_event_waiters_close(self, disconnect):
+            client, _, inbox, _, _ = self.waiter_peer()
+            entered = queue.Queue()
+            waiting = dc.threading.local()
+            condition_wait = dc.threading.Condition.wait
+
+            def observe_wait(condition, timeout=None):
+                if getattr(waiting, "for_event", False):
+                    entered.put(None)
+                return condition_wait(condition, timeout)
+
+            def wait_for_event():
+                waiting.for_event = True
+                return client.wait_event("take.done", timeout=4)
+
+            with (patch.object(dc.threading.Condition, "wait", observe_wait),
+                  concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool):
+                pending = [pool.submit(wait_for_event) for _ in range(2)]
+                for _ in pending:
+                    entered.get(timeout=2)
+                if disconnect is None:
+                    client.close()
+                else:
+                    inbox.put(disconnect)
+                for event in pending:
+                    with self.assertRaisesRegex(dc.DirectorError, r"^failed: connection closed$"):
+                        event.result(timeout=2)
+
+        def test_event_waiters_wake_on_local_close(self):
+            self.check_event_waiters_close(None)
+
+        def test_event_waiters_wake_on_peer_eof(self):
+            self.check_event_waiters_close(b"")
+
+        def test_event_waiters_wake_on_receive_failure(self):
+            self.check_event_waiters_close(OSError("receive failed"))
+
+        def test_channel_reports_event_disconnect(self):
+            client, _, _, _, _ = self.waiter_peer()
+            channel = st.Channel.__new__(st.Channel)
+            channel.dc = client
+            self.assertIsNone(channel.wait_event("take.done", timeout=0))
+            client.close()
+            with self.assertRaisesRegex(st.ToolError, "connection closed"):
+                channel.wait_event("take.done", timeout=0)
+
+        def test_event_sent_before_eof_is_available_after_close(self):
+            client, _, inbox, _, _ = self.waiter_peer()
+            event = {"event": "take.done", "state": "complete"}
+            inbox.put((json.dumps(event) + "\n").encode("utf-8"))
+            inbox.put(b"")
+            client._reader.join(2)
+            self.assertFalse(client._reader.is_alive())
+            self.assertEqual(client.wait_event("take.done", timeout=2), event)
+            self.assertEqual(list(client.events(timeout=2)), [])
+
         def test_scheduled_still_names_match_game(self):
             self.mock.fixed = True
             self.mock._cmd_shot_schedule({"dir": "shots", "times": [1.2344, 1.234, 1.234]}, {})
