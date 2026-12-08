@@ -308,7 +308,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (M6a): alternate the render thread's code under test between its old \"\n    \"(A) and candidate (B) path every statistics window, and log each window's prepare time \"\n    \"under its variant. Off: the candidate path always runs.\"",
+  "help": "\"Diagnostic (render thread comparison): alternate the render thread's code under \"\n    \"test between its old (A) and candidate (B) path every statistics window, and log each window's prepare time \"\n    \"under its variant. Off: the candidate path always runs.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -2148,7 +2148,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"EDRAM inheritance detector (M5.2d): per EDRAM \"\n    \"tile and aspect, the identity that wrote it last, reporting a draw or a resolve that would \"\n    \"see another identity's bytes on the console -- which the host does not carry over. Off: \"\n    \"none of its work is done.\"",
+  "help": "\"EDRAM inheritance detector: per EDRAM tile and aspect, the identity that wrote it \"\n    \"last, reporting a draw or a resolve that would see another identity's bytes on the console -- which the host \"\n    \"does not carry over. Off: none of its work is done.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -2697,7 +2697,7 @@
   "type": "std::string",
   "default": "\"2\"",
   "category": "MCLA/GPU",
-  "help": "\"MSAA of the images of the screen the game multisamples (M6d.2): off (1 sample), 2 (the \"\n    \"console's), 4 or 8 samples on the host. The game itself always draws its own 2 sample \"\n    \"layout; the host gives its images of the screen the samples chosen here, so its pause menu \"\n    \"and map world view, which the game draws with 4 samples, get the same as the game view. \"\n    \"Targets the game does not multisample, or that are not images of the screen, keep the \"\n    \"game's samples. Live: a change is made between two frames, after the pipelines for the new \"\n    \"sample count are made. While an upscaler (mcla_gpu_upscaler) runs, MSAA is 1 sample \"\n    \"whatever this says (the upscaler smooths the picture, and MSAA under it only costs time); \"\n    \"the choice is kept and comes back when the upscaler is off.\"",
+  "help": "\"MSAA of the images of the screen the game multisamples: off (1 sample), 2 (the \"\n    \"console's), 4 or 8 samples on the host. The game itself always draws its own 2 sample layout; the host gives \"\n    \"its images of the screen the samples chosen here, so its pause menu and map world view, which the game draws \"\n    \"with 4 samples, get the same as the game view. Targets the game does not multisample, or that are not images \"\n    \"of the screen, keep the game's samples. Live: a change is made between two frames, after the pipelines for \"\n    \"the new sample count are made. While an upscaler (mcla_gpu_upscaler) runs, MSAA is 1 sample whatever this \"\n    \"says (the upscaler smooths the picture, and MSAA under it only costs time); the choice is kept and comes back \"\n    \"when the upscaler is off.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -2773,7 +2773,7 @@
   "type": "u64",
   "default": "0",
   "category": "MCLA/GPU",
-  "help": "\"Write a raw trace of the guest frame that begins after this many guest \"\n                      \"frames (0 = off) to mcla_gpu_trace_<frame>.txt next to the executable. \"\n                      \"Decoded by tools/gpu/trace_analyze.py. A 6000-draw frame is tens of MB.\"",
+  "help": "\"Write a raw trace of the guest frame that begins after this many guest frames (0 = off) \"\n                      \"to mcla_gpu_trace_<frame>.txt next to the executable. A 6000-draw frame is tens of MB.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -3056,7 +3056,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Watch every vertex and index range the executed draws read, the way the buffer cache will, \"\n    \"and log every 600 frames what that cache would upload (\"\n    \"24.21). Diagnostic: it write-protects guest pages.\"",
+  "help": "\"Watch every vertex and index range the executed draws read, the way the buffer \"\n    \"cache will, and log every 600 frames what that cache would upload. Diagnostic: it write-protects guest pages.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -3135,7 +3135,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Keep the pipelines the game asked for across sessions (\"\n    \"24.35, M5.3): their keys go to cache/mcla_gpu_pipelines_<backend>.bin beside the \"\n    \"executable on exit, and are read back at start -- the other backend's file too, so what one \"\n    \"API saw is ready in the other (24.40 V2). Off: nothing is read, recorded or written.\"",
+  "help": "\"Keep the pipelines the game asked for across sessions: their keys go to \"\n    \"cache/mcla_gpu_pipelines_<backend>.bin beside the executable on exit, and are read back at start -- the other \"\n    \"backend's file too, so what one API saw is ready in the other. Off: nothing is read, recorded or written.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -3204,7 +3204,7 @@
   "type": "std::string",
   "default": "\"off\"",
   "category": "MCLA/GPU",
-  "help": "\"Anti-aliasing of the composed scene, before the UI (M6c): off, fxaa (FXAA \"\n    \"3.11, Xenia's preset) or smaa (SMAA 1x, preset HIGH). The image the game resolves into the \"\n    \"front buffer includes it (photos too). Live.\"",
+  "help": "\"Anti-aliasing of the composed scene, before the UI: off, fxaa (FXAA 3.11, Xenia's \"\n    \"preset) or smaa (SMAA 1x, preset HIGH). The image the game resolves into the front buffer includes it (photos \"\n    \"too). Live.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -3213,7 +3213,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"FSR1 on the present (M6c.1): when the window's letterbox is larger than the \"\n    \"front buffer on both axes, EASU passes (at most 2x per axis each) up to it, then RCAS. \"\n    \"Otherwise the bilinear present. Live.\"",
+  "help": "\"FSR1 on the present: when the window's letterbox is larger than the front buffer on both \"\n    \"axes, EASU passes (at most 2x per axis each) up to it, then RCAS. Otherwise the bilinear present. Live.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -3446,7 +3446,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Compare every 64-byte block of both constant banks on every draw, not only the blocks the \"\n    \"guest's dirty masks name, and send (and count) any that changed without its dirty bit. \"\n    \"Costs guest CPU per draw. Off by default since M3 measured no block outside the masks; the \"\n    \"guest's XXH3 of both banks every 32 draws still checks the rebuilt banks \"\n    \".\"",
+  "help": "\"Compare every 64-byte block of both constant banks on every draw, not only the \"\n    \"blocks the guest's dirty masks name, and send (and count) any that changed without its dirty bit. Costs guest \"\n    \"CPU per draw. Off by default since testing found no block outside the masks; the guest's XXH3 of both banks \"\n    \"every 32 draws still checks the rebuilt banks.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -3458,7 +3458,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Run the milestone M3 validator on every record besides the replay: per-record counters and \"\n    \"the mcla_gpu_validation_*.csv files next to the executable. Decodes every draw a second \"\n    \"time on the render thread (3.5-7 ms/frame measured in M3).\"",
+  "help": "\"Run the record validator on every record besides the replay: per-record counters and \"\n    \"the mcla_gpu_validation_*.csv files next to the executable. Decodes every draw a second time on the render \"\n    \"thread (3.5-7 ms/frame in testing).\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -3691,7 +3691,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (M6a): the render thread's time per stage of a draw (constant banks, \"\n    \"state decode, shaders and layout, geometry, pipeline, constants, textures, upload, targets, \"\n    \"draw), one line per window of 600 frames. Off: nothing is timed.\"",
+  "help": "\"Diagnostic (render thread timing): the render thread's time per stage of a draw \"\n    \"(constant banks, state decode, shaders and layout, geometry, pipeline, constants, textures, upload, targets, \"\n    \"draw), one line per window of 600 frames. Off: nothing is timed.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -3740,7 +3740,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"With a resolution scale above 1 (M6b.3c): the slope-scaled depth bias times the \"\n    \"scale of the draw's targets, as Xenia does -- a host pixel is 1/scale of the guest's. Off: \"\n    \"the guest's factor unchanged (for A/B). Hot reload.\"",
+  "help": "\"With a resolution scale above 1: the slope-scaled depth bias times the scale of \"\n    \"the draw's targets, as Xenia does -- a host pixel is 1/scale of the guest's. Off: the guest's factor \"\n    \"unchanged (for A/B). Hot reload.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -3751,7 +3751,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Diagnostic (M6e.0): logs once per case each resolve product a draw at another resolution \"\n    \"scale reads (with the fetch's filters) and each copy of an image of the screen that lands \"\n    \"away from its source. Off: nothing is checked.\"",
+  "help": "\"Diagnostic (render scale): logs once per case each resolve product a draw at \"\n    \"another resolution scale reads (with the fetch's filters) and each copy of an image of the screen that lands \"\n    \"away from its source. Off: nothing is checked.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -3810,7 +3810,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Cinematic",
-  "help": "\"TRAILER TOOLKIT (for A/B pictures): on a frame where the scene's camera cuts, the game's motion blur \"\n    \"gets this frame's own matrices as the previous frame's, so it does not smear the frame (E5: the first frame \"\n    \"after a cut). Off: the game's constants as they are.\"",
+  "help": "\"TRAILER TOOLKIT (for A/B pictures): on a frame where the scene's camera cuts, the \"\n    \"game's motion blur gets this frame's own matrices as the previous frame's, so it does not smear the frame. \"\n    \"Off: the game's constants as they are.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -4845,7 +4845,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/GPU",
-  "help": "\"Trailer toolkit (M2d): while on, nothing is left out for a pipeline that is still being made. \"\n    \"A draw whose pipeline a builder thread has not finished (\\\"skipped [pipeline pending ...]\\\" in \"\n    \"the scene lines), and the second draws of the HDR scene and the upscaler masks, wait for it \"\n    \"on the render thread instead, so no frame of a recording misses an object. The frames that \"\n    \"make a new pipeline are slow while it is on. The log counts the waits and their time \"\n    \"(\\\"[gpu] capture sync\\\"). Capture mode turns the same switch on by itself while it records. \"\n    \"Off: as before. Live.\"",
+  "help": "\"Trailer toolkit (pipeline compilation): while on, nothing is left out for a pipeline \"\n    \"that is still being made. A draw whose pipeline a builder thread has not finished (\\\"skipped [pipeline pending \"\n    \"...]\\\" in the scene lines), and the second draws of the HDR scene and the upscaler masks, wait for it on the \"\n    \"render thread instead, so no frame of a recording misses an object. The frames that make a new pipeline are \"\n    \"slow while it is on. The log counts the waits and their time (\\\"[gpu] capture sync\\\"). Capture mode turns the \"\n    \"same switch on by itself while it records. Off: as before. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -5795,7 +5795,7 @@
   "type": "std::string",
   "default": "\"cut_story_district_champs\"",
   "category": "MCLA/Cutscenes",
-  "help": "\"Which cutscene the pause menu's CUTSCENES tab replays. Names match the \"\n    \"scene's animation pack under $/resources/animation/cineanimpacks. The \"\n    \"default is a hangout exit because those need no cars: an offline scan of \"\n    \"the generated scripts shows the cut_hangout_* scenes make zero Cars_* and \"\n    \"zero AssignNameToSlot calls, while the story scenes want four racers that \"\n    \"free roam does not have.\"",
+  "help": "\"Which cutscene the pause menu's CUTSCENES tab replays. Names \"\n    \"match the game's cutscene animation packs. The default is DISTRICT CHAMPS.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -5881,7 +5881,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Cutscenes",
-  "help": "\"Start any script object by name, relative to $/script_obj, on the next \"\n    \"frame. Meant for the game's own cutscene harness -- \"\n    \"'tools/CutsceneTests/SETUP_GENERIC_CUTSCENE' slots the racers and \"\n    \"characters a scene needs. Clears itself once the script is mounted.\"",
+  "help": "\"Start any script object by name, relative to $/script_obj, on the next frame. \"\n    \"Meant for the game's own cutscene harness -- the standalone cutscene setup script slots the racers and \"\n    \"characters a scene needs. Clears itself once the script is mounted.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -5892,7 +5892,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/Cutscenes",
-  "help": "\"Run $/script_obj/tools/CutsceneTests/SETUP_GENERIC_CUTSCENE before the \"\n    \"scene. It is the game's own standalone-cutscene harness: it slots four \"\n    \"racers and nine character sets, which is what a generated cutscene script \"\n    \"assumes and bails out without.\"",
+  "help": "\"Run the game's standalone cutscene setup script before the scene. It is the game's own \"\n    \"standalone-cutscene harness: it slots four racers and nine character sets, which is what a generated cutscene \"\n    \"script assumes and bails out without.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -6425,7 +6425,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Input",
-  "help": "\"Folder of the 64x64 key cap PNGs the keyboard glyphs are painted from, named by \"\n    \"lower-case key (return.png, escape.png, a.png, capslock.png ...). Empty = the \"\n    \"set embedded in the executable (src/keycaps/). Built by tools/keycaps/pack_keycaps.py.\"",
+  "help": "\"Folder of the 64x64 key cap PNGs the keyboard glyphs are painted from, named by \"\n    \"lower-case key (return.png, escape.png, a.png, capslock.png ...). Empty = the set embedded in the executable \"\n    \"(src/keycaps/).\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -7451,7 +7451,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Cinematic",
-  "help": "\"TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in the info file) for an agent's commands and runs the same commands as the Director panel (documentation/DIRECTOR-PROTOCOL.md). Live: on starts the listener, off stops it. A scene cannot set it.\"",
+  "help": "\"TRAILER TOOLKIT DIRECTOR (debug): the game listens on 127.0.0.1 (loopback only, a token in \"\n    \"the info file) for commands from external tools and runs the same commands as the Director panel \"\n    \"(documentation/DIRECTOR-PROTOCOL.md). Live: on starts the listener, off stops it. A scene cannot set it.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -10807,7 +10807,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/NativeGfx",
-  "help": "\"Neutraliza gInvColorExpBias para 1.0 em vez de multiplicar o valor \"\n                    \"enviado pelo 2^bias do alvo. Diagnostico do mar estourado: no passe de \"\n                    \"reflexo da agua o produto da 0.25 enquanto na cena da 1.0.\"",
+  "help": "\"Diagnostic: set gInvColorExpBias to 1.0 instead of multiplying the sent \"\n                    \"value by the target's 2^bias. Added to investigate over-bright sea: in the water reflection \"\n                    \"pass the product is 0.25, while in the scene it is 1.0.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -10818,7 +10818,7 @@
   "type": "u32",
   "default": "0",
   "category": "MCLA/NativeGfx",
-  "help": "\"Diagnostico: pula draws de agua por familia, para saber qual pinta a \"\n                      \"faixa branca. Bitmask: 1 = xCityOceanShore, 2 = xCityOceanWater, \"\n                      \"4 = xCityOceanWaterLOD, 8 = xCityPondWater.\"",
+  "help": "\"Diagnostic: skip water draws by family, to find which one paints the white band. \"\n                      \"Bitmask: 1 = xCityOceanShore, 2 = xCityOceanWater, 4 = xCityOceanWaterLOD, 8 = \"\n                      \"xCityPondWater.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -10829,7 +10829,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/NativeGfx",
-  "help": "\"Monta por compute, em cada resolve de profundidade de resolucao \"\n                    \"cheia, duas copias dos dois planos: R32G32_FLOAT (profundidade em R, \"\n                    \"stencil/256 em G) para um fetch k_24_8, e R8G8B8A8_UNORM na ordem de \"\n                    \"componentes que o fetch do Xenos entrega para um fetch k_8_8_8_8 do \"\n                    \"mesmo resolve. E pela segunda que o motion blur da MCLA le o id de \"\n                    \"veiculo que a cena escreveu no stencil; sem ela o carro do jogador e \"\n                    \"reprojetado como cenario estatico e borra. Custa duas alocacoes do \"\n                    \"tamanho do alvo por endereco de resolve. Desligar so para bissectar.\"",
+  "help": "\"On every full-resolution depth resolve, build by compute two copies of \"\n                    \"the two planes: R32G32_FLOAT (depth in R, stencil/256 in G) for a k_24_8 fetch, and \"\n                    \"R8G8B8A8_UNORM in the component order the Xenos fetch returns for a k_8_8_8_8 fetch. The \"\n                    \"second is how the game's motion blur reads the vehicle id the scene wrote to stencil; without \"\n                    \"it the player's car is reprojected as static scenery and blurs. Costs two target-sized \"\n                    \"allocations per resolve address. Turn off only to bisect a problem.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -10862,7 +10862,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/NativeGfx",
-  "help": "\"Diagnostico: despeja TODO slot de textura ligado do draw cujo PIXEL \"\n                      \"SHADER tem esta identidade, em hexadecimal (ex. \"\n                      \"\\\"0x0F681CC854B766D4\\\", o motion blur). Sai como linhas PSSLOTS em \"\n                      \"native_gfx_diag.txt, uma por combinacao distinta de slot/endereco/\"\n                      \"formato/swizzle/origem. Existe porque a sonda DEPTHFETCH filtra por \"\n                      \"IsRenderTargetSourcedFormat, e e justamente esse predicado que decide \"\n                      \"se o fetch recebe a copia empacotada de profundidade+stencil ou a \"\n                      \"superficie crua de dois planos: um fetch que ele rejeita nunca aparece \"\n                      \"la. Vazio = nao despeja nada.\"",
+  "help": "\"Diagnostic: dump every texture slot bound for draws whose pixel shader has \"\n                      \"this identity, in hexadecimal (for example 0x0F681CC854B766D4). Output goes to \"\n                      \"native_gfx_diag.txt as PSSLOTS lines, one per distinct slot, address, format, swizzle and \"\n                      \"origin combination. Empty = dump nothing.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -10873,7 +10873,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/NativeGfx",
-  "help": "\"Diagnostico: pula todo draw cujo PIXEL SHADER tem esta identidade, \"\n                      \"em hexadecimal (ex. \\\"0xF43F1D5258D0F6EF\\\"). Vazio = nao pula nada. \"\n                      \"A bisseccao por numero de draw (skip_draw_first/last) reindexa a cada \"\n                      \"frame e nao serve para um passe de pos-processamento, que aparece uma \"\n                      \"vez por frame em posicao variavel; a identidade do shader nao muda. \"\n                      \"O ps_id sai no log em DEPTHFETCH e nos dumps de draw.\"",
+  "help": "\"Diagnostic: skip every draw whose pixel shader has this identity, in \"\n                      \"hexadecimal (for example 0xF43F1D5258D0F6EF). Empty = skip nothing. Shader identity is \"\n                      \"stable across frames, unlike a draw number, so it suits a post-processing pass that appears \"\n                      \"once per frame at a varying position. The ps id is logged by the DEPTHFETCH probe and in \"\n                      \"draw dumps.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -11041,7 +11041,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/NativeGfx",
-  "help": "\"Gerar cadeia de mip no host para textura de nivel unico, por box filter 2x2, \"\n    \"restrito a 32 bits por texel sem compressao. Anisotropia so escolhe um nivel mais \"\n    \"fino ao longo do eixo maior: sem cadeia, um sampler ANISOTROPIC 16x perfeito nao \"\n    \"muda pixel nenhum. Medido no passe de cena: de 16.1M de binds >= 512x512, 12.7M sao \"\n    \"kBaseMap e ZERO deles carrega cadeia -- o jogo marca base-map porque a textura tem \"\n    \"um nivel so -- e 70% desses (9.0M) sao formato 6 (k_8_8_8_8), que e box filter na \"\n    \"CPU sem precisar recomprimir BC. E MELHORIA, nao paridade: o 360 tambem aliasava \"\n    \"nessas superficies, por isso o default e off.\"",
+  "help": "\"Build a mip chain on the host for single-level, uncompressed 32-bit-per-texel \"\n    \"textures, with a 2x2 box filter. Anisotropic filtering only picks a finer level along the major axis, so \"\n    \"without a chain a 16x sampler changes nothing on these textures. This is an improvement, not parity: the \"\n    \"console also aliased on these surfaces, so the default is off.\"",
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
@@ -11431,7 +11431,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/NativeGfx",
-  "help": "\"Start a render target at the colour the GUEST asked for (D3DDevice_Clear, \"\n                    \"sub_824195E8) instead of the runtime's kClearColor {0.02,0.02,0.04}. The \"\n                    \"guest clear reaches EDRAM through the command processor, which no-CP mode \"\n                    \"does not run, so today every fresh target is painted the debug colour. \"\n                    \"Measured in \\\"cap_capture.rdc\\\": the ShadowBlend target is 100% kClearColor \"\n                    \"before the pass and still 80.6% after it -- only 18% of the screen gets a \"\n                    \"ShadowBlend draw, and the rest reads as full shadow, which is the sun \"\n                    \"switching off past a distance. That surface's own guest clear is 0xFF7F7F7F \"\n                    \"= 0.498, exactly the neutral its draws write. On by default since the user \"\n                    \"confirmed in game that it brings the distant sun back; the single global \"\n                    \"pending slot is the part still to be checked, since a clear that belongs to \"\n                    \"one surface would then be handed to whichever pass draws next.\"",
+  "help": "\"Start a render target at the colour the GUEST asked for (D3DDevice_Clear, \"\n                    \"sub_824195E8) instead of the runtime's kClearColor {0.02,0.02,0.04}. The guest clear reaches \"\n                    \"EDRAM through the command processor, which no-CP mode does not run, so today every fresh \"\n                    \"target is painted the debug colour. Measured in a frame capture: the ShadowBlend target is \"\n                    \"100% kClearColor before the pass and still 80.6% after it -- only 18% of the screen gets a \"\n                    \"ShadowBlend draw, and the rest reads as full shadow, which is the sun switching off past a \"\n                    \"distance. That surface's own guest clear is 0xFF7F7F7F = 0.498, exactly the neutral its draws \"\n                    \"write. On by default since the user confirmed in game that it brings the distant sun back; \"\n                    \"the single global pending slot is the part still to be checked, since a clear that belongs to \"\n                    \"one surface would then be handed to whichever pass draws next.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -11442,7 +11442,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/NativeGfx",
-  "help": "\"Feed SharedConstants.g_AlphaThreshold from RB_ALPHA_REF and RB_COLORCONTROL \"\n                    \"instead of the fixed 0.5 the bring-up used. The ALPHA lines the diagnostic \"\n                    \"asked for came back, and they settle it: every (func, ref) pair MCLA uses is \"\n                    \"func=4 (GREATER) with ref in {0, 0.003922, 0.007843, 0.015686} plus one \"\n                    \"func=5 (NOTEQUAL) ref=0. The reference is never anywhere near 0.5, so the \"\n                    \"bring-up constant discarded every fragment whose alpha fell between the real \"\n                    \"reference and 0.5 -- which is the entire car body: measured in \\\"car.rdc\\\", \"\n                    \"the paint draws (26615/26653) upload g_AlphaThreshold=0.5 and RenderDoc \"\n                    \"reports shaderDiscarded over the whole body, while the same car's full \"\n                    \"silhouette is present in the depth buffer. Debugging the discarded pixel at \"\n                    \"(700, 400) of draw 26653 gives the number outright: the shader computes \"\n                    \"alpha = 0.04375, subtracts the 0.5 threshold and discards on the negative \"\n                    \"result -- against the real reference (<= 0.015686) that fragment is kept. \"\n                    \"Wheels and glass survived because \"\n                    \"their alpha is 1 or the test is off, which is exactly the 'only rims and \"\n                    \"windows render' symptom. The earlier counter-evidence (palm fronds turning \"\n                    \"into solid dark quads with this ON) was measured BEFORE the texcoord swap \"\n                    \"fix, i.e. with transposed UVs, so the foliage was sampling the wrong texels \"\n                    \"and its alpha mask meant nothing -- it has to be re-measured. ON by default \"\n                    \"now; the switch stays so the fixed 0.5 can be put back while bisecting.\"",
+  "help": "\"Feed SharedConstants.g_AlphaThreshold from RB_ALPHA_REF and RB_COLORCONTROL \"\n                    \"instead of the fixed 0.5 the bring-up used. The ALPHA lines the diagnostic asked for came \"\n                    \"back, and they settle it: every (func, ref) pair MCLA uses is func=4 (GREATER) with ref in \"\n                    \"{0, 0.003922, 0.007843, 0.015686} plus one func=5 (NOTEQUAL) ref=0. The reference is never \"\n                    \"anywhere near 0.5, so the bring-up constant discarded every fragment whose alpha fell between \"\n                    \"the real reference and 0.5 -- which is the entire car body: measured in a frame capture, the \"\n                    \"paint draws (26615/26653) upload g_AlphaThreshold=0.5 and RenderDoc reports shaderDiscarded \"\n                    \"over the whole body, while the same car's full silhouette is present in the depth buffer. \"\n                    \"Debugging the discarded pixel at (700, 400) of draw 26653 gives the number outright: the \"\n                    \"shader computes alpha = 0.04375, subtracts the 0.5 threshold and discards on the negative \"\n                    \"result -- against the real reference (<= 0.015686) that fragment is kept. Wheels and glass \"\n                    \"survived because their alpha is 1 or the test is off, which is exactly the 'only rims and \"\n                    \"windows render' symptom. The earlier counter-evidence (palm fronds turning into solid dark \"\n                    \"quads with this ON) was measured BEFORE the texcoord swap fix, i.e. with transposed UVs, so \"\n                    \"the foliage was sampling the wrong texels and its alpha mask meant nothing -- it has to be \"\n                    \"re-measured. ON by default now; the switch stays so the fixed 0.5 can be put back while \"\n                    \"bisecting.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
@@ -11841,7 +11841,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/NativeGfx",
-  "help": "\"Frame pacing for the no-command-processor mode: on = the guest video mode's refresh rate, \"\n    \"off = 1000 Hz, matching what the emulated path does with vsync off. \"\n    \"This exists because the SDK's `vsync` cvar is defined in \"\n    \"src/graphics/command_processor.cpp, so it lives in the GPU plugin and is simply ABSENT once \"\n    \"that plugin is not loaded -- a `vsync` line in larecomp.toml is an unknown key in this mode, \"\n    \"and querying it by name would silently answer false whatever it was set to.\"",
+  "help": "\"Frame pacing for the no-command-processor mode: on = the guest video mode's \"\n    \"refresh rate, off = 1000 Hz, matching what the emulated path does with vsync off. This exists because the \"\n    \"SDK's vsync cvar lives in the GPU plugin and is simply ABSENT once that plugin is not loaded -- a vsync line \"\n    \"in larecomp.toml is an unknown key in this mode, and querying it by name would silently answer false whatever \"\n    \"it was set to.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
