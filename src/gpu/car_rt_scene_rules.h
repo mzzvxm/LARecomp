@@ -124,18 +124,6 @@ inline InstanceRow MakeRow(uint32_t first_index, uint32_t first_vertex, uint32_t
 // the instance transform
 // ---------------------------------------------------------------------------
 
-// Which side of the camera the player's car is on in the matrix `view` (row vectors, world to view): +1 when it is in front along +z (the
-// AO's view space: z forward), -1 when it is along -z (the game's own view matrix: the camera looks down -z, c14 is BACKWARD), 0 when it
-// cannot be told (the car is within half a metre of the camera's plane). The player's car is in front of the camera in the game's view, the
-// pause menu's and the garage's. The determinant says nothing: it only tells the world's handedness against the view's.
-inline int ViewZSign(const temporal::Mat4& view, const double world_position[3]) {
-  const double z = world_position[0] * view.m[0][2] + world_position[1] * view.m[1][2] + world_position[2] * view.m[2][2] + view.m[3][2];
-  if (!std::isfinite(z) || std::fabs(z) < 0.5) {
-    return 0;
-  }
-  return z > 0.0 ? 1 : -1;
-}
-
 inline double Determinant3(const temporal::Mat4& m) {
   return m.m[0][0] * (m.m[1][1] * m.m[2][2] - m.m[1][2] * m.m[2][1]) - m.m[0][1] * (m.m[1][0] * m.m[2][2] - m.m[1][2] * m.m[2][0]) +
          m.m[0][2] * (m.m[1][0] * m.m[2][1] - m.m[1][1] * m.m[2][0]);

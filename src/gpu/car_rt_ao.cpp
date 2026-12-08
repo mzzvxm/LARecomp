@@ -270,12 +270,11 @@ CarRtAo::Result CarRtAo::Record(plume::RenderCommandList* list, const Inputs& in
   rules::Box box;
   const double position[3] = {frame.player_world.m[3][0], frame.player_world.m[3][1], frame.player_world.m[3][2]};
   if (!frame.valid ||
-      !rules::ViewBoxFor(frame.view, position, frame.bounds_valid, frame.bounds_min, frame.bounds_max, rules::kBoxMargin, &box)) {
+      !rules::ViewBoxFor(view.camera_view, view.camera_flip_z, position, frame.bounds_valid, frame.bounds_min, frame.bounds_max, rules::kBoxMargin, &box)) {
     ++no_box_;
     if (!no_box_logged_) {
       no_box_logged_ = true;
-      REXLOG_INFO("{} the car's box in the camera's space is not known at the first frame that wanted it (frame {}: no car in the frame, or the car is within "
-                  "half a metre of the camera's plane): the screen-space passes run there; counted in the census",
+      REXLOG_INFO("{} the car's box in the camera's space is not known at the first frame that wanted it (frame {}): the screen-space passes run there; counted in the census",
                   kPrefix, in.frame);
     }
     return result;

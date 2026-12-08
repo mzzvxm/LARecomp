@@ -310,10 +310,7 @@ struct Candidate {
   float box_max[3] = {};
 };
 
-// What the frame's camera says (car_frame.h Frame::view and view_projection). Frame::view is the occlusion's view space BY CONSTRUCTION (car_frame_rules.h CameraFromBank: the game's view with z
-// negated: x right, y up, z forward), and a run says so ("[car rt] the frame's camera matrix has z forward, as the occlusion's view space has it: used as it is"), so `flip_z` is false. It is
-// not decided from the frame the way the ray traced scene does (car_rt_scene.cpp: which side of the camera's plane the car's origin is on): a camera ahead of the car's origin (a bumper or a hood
-// camera) has the origin behind its plane and the rule would flip a view that is right. A caller that has the game's own matrix (z backward) says flip_z.
+// CarFrame's view is already in the occlusion's view space (x right, y up, z forward). A caller with the game's backward-Z view sets flip_z.
 struct Camera {
   temporal::Mat4 view;
   temporal::Mat4 view_projection;
