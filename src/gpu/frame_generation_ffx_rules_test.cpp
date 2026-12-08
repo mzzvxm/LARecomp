@@ -56,6 +56,12 @@ int main() {
              "deferred switch logged or consumed HDR before parking")) return 1;
 
   std::atomic<bool> timeout{false};
+  const bool marked = MarkPacerTimeout(false, timeout);
+  if (!check(marked && PacerStopPending(timeout, true, true) &&
+                 !PacerStopPending(timeout, true, false) &&
+                 !PacerStopPending(timeout, false, true) && !PacerStopPending(false, true, true),
+             "a timed-out stop retried before the pacer exited or skipped a different wait")) return 1;
+  timeout = false;
   PacerRecovery recovery;
   recovery.Update(true, true, true, false);
   if (!check(!MarkPacerTimeout(true, timeout) && !timeout && !recovery.CanGenerate(true, false),
