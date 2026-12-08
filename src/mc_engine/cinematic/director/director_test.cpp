@@ -1267,6 +1267,30 @@ static void TestTakeStreaming() {
     }
 }
 
+static void TestHeldSceneStartup() {
+    SceneClock clock({.settle_ticks = 2});
+    for (const bool staged_load : {false, true}) {
+        clock.Arm();
+        const auto tick_held = [&] {
+            return clock.Advance(true, SceneHoldPausesClock(clock.state(), staged_load), 0.1, 10.0);
+        };
+        Check(!tick_held().started, "one ready update never starts a held scene");
+        const auto settled = tick_held();
+        if (staged_load) {
+            Check(settled.started && settled.state == SceneClock::State::kRunning && settled.t == 0.0,
+                  "a staged load starts at zero after the world settles while held");
+            const auto next = tick_held();
+            Check(!next.started && !next.advanced && next.t == 0.0, "the staged scene stays held after starting");
+        } else {
+            Check(!settled.started && settled.state == SceneClock::State::kWaiting,
+                  "an ordinary held scene stays waiting after enough ready updates");
+            Check(!clock.Advance(true, false, 0.1, 10.0).started, "ordinary startup begins settling on release");
+            const auto released = clock.Advance(true, false, 0.1, 10.0);
+            Check(released.started && released.t == 0.0, "ordinary startup raises started at zero after release");
+        }
+    }
+}
+
 static void TestTakeAdoption() {
     SceneTransport scene{.state = SceneState::kRunning, .held = true};
     Check(CanAdoptTakeStart(scene, true, false), "reuse the staged scene held at zero while its world runs");
@@ -1407,6 +1431,7 @@ int main() {
     Check(!settle.Observe(true, 1, 8), "a renderer counter reset does not underflow");
     Check(settle.Observe(true, 11, 8), "settling completes on the new counter");
     TestTakeStreaming();
+    TestHeldSceneStartup();
     TestTakeAdoption();
     TestTakeStart();
     TestLoadingBadge();
