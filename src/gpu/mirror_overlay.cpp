@@ -519,7 +519,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
       last = rules::Why::kGeometry;
       continue;
     }
-    const auto bias = rules::ReplayBias(cabin, {d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp});
+    const rules::RasterBias bias{d->depth_bias, d->depth_bias_slope, d->depth_bias_clamp};
     const uint32_t variant = rules::Variant(sm::VariantKey(kind, uint32_t(geo.topology), d->position_stride), sample_index, test);
     const auto choice = biased_variants_.Select(variant, bias);
     if (choice.why != rules::Why::kDraw) {
@@ -528,7 +528,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
       bool& logged = bias_skip == rules::Why::kBiasLimit ? bias_limit_logged_ : bias_collision_logged_;
       if (!logged) {
         logged = true;
-        REXLOG_WARN("{} {}: skipping the cabin glass for '{}' (reported once)", kPrefix, rules::WhyName(bias_skip), VariantName(variant, bias));
+        REXLOG_WARN("{} {}: skipping the glass for '{}' (reported once)", kPrefix, rules::WhyName(bias_skip), VariantName(variant, bias));
       }
       continue;
     }
@@ -612,7 +612,7 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     Count(bias_skip == rules::Why::kDraw ? last : bias_skip);
     return false;
   }
-  // Count a skipped cabin glass even when the frame can still draw a side mirror.
+  // Count a skipped pane even when the frame can still draw another mirror.
   if (bias_skip != rules::Why::kDraw) ++why_[size_t(bias_skip)];
 
   // The pass: the main colour and the main depth bound together, the colour as it is blended over, the depth read (and never written: the pipeline).
