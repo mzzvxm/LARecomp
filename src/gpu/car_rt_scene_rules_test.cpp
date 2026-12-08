@@ -136,21 +136,14 @@ void TestTransform() {
   Check(!rr::PackInstanceTransform(nan, tp::Identity(), false, sc), "a matrix that is not a number is refused");
 }
 
-void TestViewSign() {
-  // The game's camera at the origin looking down -z: the car at (0, 0, -5) is in front (z = -5 in the game's view space).
-  const double car_game[3] = {0, 0, -5};
-  Check(rr::ViewZSign(tp::Identity(), car_game) == -1, "a car along -z is on the game's side");
-  const double car_ao[3] = {0, 0, 5};
-  Check(rr::ViewZSign(tp::Identity(), car_ao) == 1, "a car along +z is on the AO's side");
-  const double at_camera[3] = {0, 0.2, 0.1};
-  Check(rr::ViewZSign(tp::Identity(), at_camera) == 0, "a car at the camera's plane cannot be told");
-  // With the camera moved the sign is that of the view-space z.
-  const tp::Mat4 view = Translation(0, 0, 20);
-  const double world[3] = {0, 0, -30};
-  Check(rr::ViewZSign(view, world) == -1, "the sign follows the view matrix, not the world's z");
-  // The flipped matrix of the game's view puts the car at +z.
+void TestCameraPlane() {
+  // A z-forward car draw and the game's -z view place the same scene on the same side of the camera.
+  tp::Mat4 draw_view = tp::Identity();
+  draw_view.m[2][2] = -1.0;
   float t[3][4];
-  Check(rr::PackInstanceTransform(Translation(0, 0, -5), tp::Identity(), true, t) && t[2][3] == 5.0f, "flipping a car 5 m in front gives z = +5");
+  Check(rr::PackInstanceTransform(Translation(0, 0, -5), tp::Identity(), true, t) && t[2][3] == 5.0f, "a backward-Z view is flipped");
+  Check(rr::PackInstanceTransform(Translation(0, 0, -5), draw_view, false, t) && t[2][3] == 5.0f, "a forward-Z view puts a car ahead at positive Z");
+  Check(rr::PackInstanceTransform(Translation(0, 0, 5), draw_view, false, t) && t[2][3] == -5.0f, "a car behind the camera keeps negative Z");
 }
 
 void TestMasks() {
@@ -809,6 +802,8 @@ void TestSpirvBuild(const std::string& folder) {
   }
   // the guards that held Vulkan back
   const std::string scene = ReadAll(folder + "/car_rt_scene.cpp") + ReadAll(folder + "/car_rt_scene_rules.h") + ReadAll(folder + "/car_rt_scene.h");
+  Check(has(scene, "const bool flip_z = !player_drawn && predicted_flip_z;"),
+        "the scene only converts Z for a predicted view, never for the player draw's forward-Z view");
   Check(!scene.empty() && !has(scene, "waits for Plume") && !has(scene, "kCapsHaveRayQuery") && !has(scene, "CapsRayQuery"),
         "no guard of the car ray tracing waits for a Plume with ray queries any more");
   Check(has(ReadAll(folder + "/car_rt_scene.cpp"), "rr::UnsupportedReason(caps, vulkan, waves)") && has(ReadAll(folder + "/car_rt_scene_rules.h"), "!caps.rayQuery"),
@@ -881,7 +876,7 @@ void TestWaveOpsInShaders(const std::string& folder) {
 
 int main(int argc, char** argv) {
   TestTransform();
-  TestViewSign();
+  TestCameraPlane();
   TestMasks();
   TestMesh();
   TestAllocator();

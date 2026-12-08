@@ -495,7 +495,6 @@ class CarRtScene final : public car_frame::Listener {
   bool trigger_seen_ = false;
   bool check_due_ = false;  // this frame's top level was built and the check is on: OnAfterOcclusion records it
   CarRtView view_;
-  int flip_state_ = 0;  // 1: the frame's camera has z backward (the game's own) and is flipped; -1: z forward already; 0 not decided yet
   uint32_t staged_triangles_ = 0;        // read this frame
   uint32_t staged_triangles_other_ = 0;  // ... of them for other cars (their own budget inside it)
   CarRtInstances instances_;  // the frame's instance list: the player's draws and the other cars' (car_rt_instances.h)
