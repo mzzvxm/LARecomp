@@ -22,6 +22,7 @@
 
 #include "device_fault_format.h"
 #include "present_rules.h"
+#include "settings/larecomp_app_settings.h"
 #include "swap_chain_rules.h"
 #include "temporal_dlss.h"
 #include "uma_budget.h"
@@ -122,7 +123,10 @@ void SetCreationCallbacks(CreationCallbacks callbacks) {
 
 std::unique_ptr<plume::RenderInterface> CreateInterface() {
   auto callbacks = creation_callbacks;
-  if (!callbacks) callbacks = xess::BeginVulkanRequirements();
+  if (!callbacks) {
+    callbacks = xess::BeginVulkanRequirements(larecomp::settings::debug_menu.Get() &&
+                                              larecomp::settings::mcla_test_xess_sr.Get());
+  }
   plume::VulkanInterfaceHooks hooks;
 #if defined(LARECOMP_PLUME_STREAMLINE)
   // Streamline supplies the Vulkan entry points when it owns device creation.

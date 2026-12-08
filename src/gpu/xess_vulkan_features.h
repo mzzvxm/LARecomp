@@ -60,7 +60,6 @@ class VulkanFeatures {
   }
 
   void MergePromotedFeatures() {
-    using enum VkStructureType;
 #define XESS_MERGE_BIT(field) combined.field |= individual.field
     auto& v11 = std::get<Slot<VkPhysicalDeviceVulkan11Features, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES>>(slots_).value;
     if (v11.sType) {
@@ -76,7 +75,6 @@ class VulkanFeatures {
     if (v12.sType) {
       Merge<VkPhysicalDeviceDescriptorIndexingFeatures, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES>(v12,
           [](auto& combined, const auto& individual) {
-            combined.descriptorIndexing = VK_TRUE;
             XESS_MERGE_BIT(shaderInputAttachmentArrayDynamicIndexing);
             XESS_MERGE_BIT(shaderUniformTexelBufferArrayDynamicIndexing);
             XESS_MERGE_BIT(shaderStorageTexelBufferArrayDynamicIndexing);
