@@ -1414,6 +1414,10 @@ void PbrLightChecks() {
       const auto body_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, body);
       Check(world_lamp.x > 0.0f && body_lamp.x == world_lamp.x, "the finish's headlight response leaves the street lamp alone");
     }
+    for (const uint32_t cls : {GB_CLASS_WORLD, GB_CLASS_GLASS, GB_CLASS_INTERIOR, GB_CLASS_SKIN}) {
+      const auto material = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, true);
+      Check(material.headlight_response == 1.0f, "the vehicle flag alone does not change a non-finish material's headlight response");
+    }
     const auto road = hlsl_shim::LpMakeMaterial(0.3f, GB_CLASS_ROAD, false, pbr_on, false);
     const auto road_lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, road);
     const auto road_full = pbr_on ? hlsl_shim::LpPixelLightPbr(headlight, receiver_globals, plate, rear, white, 1.0f, road)
@@ -2182,6 +2186,9 @@ void SourceChecks(const std::string& src) {
   Check(Count(shader_blobs, "local_light_ps.hlsl.") == 2 && Count(shader_blobs, "local_light_ms_ps.hlsl.") == 2, "host_shaders.cpp includes the two compilations for both back ends");
   Check(Has(shaders_h, "LocalLightPixelShader(bool multisampled)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ms_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ps)"),
         "host_shaders.h hands out the blob by the host's sample count");
+  Check(Has(ps, "vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;") &&
+            Has(ps, "LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle)"),
+        "the local light pass supplies the receiver's RT3 vehicle flag to the material");
   // the shader's bindings are the layout's: the buffer at (t0, space4) = set 4, the push at (b0, space5), the textures at spaces 0-3 (host_pass_common.hlsli)
   Check(Has(ps, "ByteAddressBuffer g_lights : register(t0, space4);") && Has(ps, "ConstantBuffer<LocalLightPush> g_push : register(b0, space5);") && Has(ps, "[[vk::push_constant]] ConstantBuffer<LocalLightPush> g_push;"),
         "the shader's buffer is at (t0, space4) and its push block at (b0, space5)");
