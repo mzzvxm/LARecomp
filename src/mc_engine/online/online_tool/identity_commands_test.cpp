@@ -318,6 +318,11 @@ std::vector<std::string> With(std::vector<std::string> base, const std::vector<s
     return base;
 }
 
+// The scratch game's file name. The guard matches running processes by file name and counts one it cannot
+// inspect as possibly the game, so a real game running on the same PC (for example under another account)
+// must not share the fixture's name.
+constexpr const char* kFixtureGameName = "larecomp-identity-fixture.exe";
+
 // ---- profiles and the fake game ---------------------------------------------------------------------------------
 
 struct TestProfile {
@@ -348,7 +353,7 @@ TestProfile MakeProfile(const fs::path& root, const std::string& gamertag, uint8
     p.identity_dir = root / "identity";
     p.saves = root / "saves";
     p.config = root / "game" / "larecomp.toml";
-    p.game_exe = root / "game" / "larecomp.exe";
+    p.game_exe = root / "game" / kFixtureGameName;
     fs::create_directories(p.saves / gamertag);
     fs::create_directories(p.config.parent_path());
     const uint64_t xuid = 0xB13E000000000000ull | (0x1000ull * base) | 0x77;
@@ -678,7 +683,7 @@ void TestCore(const fs::path& tmp) {
 // ---- the closed-game rule -----------------------------------------------------------------------------------------
 
 void TestGuard(const fs::path& tmp, const std::string& self_exe) {
-    const fs::path exe = tmp / "guard" / "larecomp.exe";
+    const fs::path exe = tmp / "guard" / kFixtureGameName;
     const fs::path runtime = tmp / "runtime";
 #ifndef _WIN32
     setenv("XDG_RUNTIME_DIR", runtime.string().c_str(), 1);
@@ -698,7 +703,7 @@ void TestGuard(const fs::path& tmp, const std::string& self_exe) {
         for (char& c : slashes) c = c == '\\' ? '/' : c;
         Check(ot::LookForGame(slashes).running, "the same path with forward slashes is the same game");
 #endif
-        const fs::path other = tmp / "guard2" / "larecomp.exe";
+        const fs::path other = tmp / "guard2" / kFixtureGameName;
         Check(!ot::LookForGame(other.string()).running, "another install's game is not this one");
     }
     look = ot::LookForGame(exe.string());
