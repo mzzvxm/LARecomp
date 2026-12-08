@@ -53,6 +53,10 @@ void RtSceneService::Shutdown() {
   hit_ = nullptr;
 }
 
+float RtSceneService::SafeCityReceiverRange() const {
+  return city_ ? city_->SafeRange() : 0.0f;
+}
+
 void RtSceneService::Want(rt_scene::Consumer who, const rt_scene::Needs& needs) {
   board_.Want(who, needs);
   if (needs.cars && cars_ != nullptr) {

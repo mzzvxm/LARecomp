@@ -184,7 +184,7 @@ class Renderer final : public RenderThread::Executor {
   void BeginShutdown();
   static bool ShuttingDown() { return shutting_down_.load(std::memory_order_acquire); }
   // Lifecycle thread. Implies BeginShutdown. Pass fast_exit only for the process-lifetime renderer.
-  void Shutdown(bool fast_exit = false);
+  bool Shutdown(bool fast_exit = false);
 
   // Where the guest capture writes. Valid after Initialize, for the life of
   // the renderer.
@@ -227,6 +227,8 @@ class Renderer final : public RenderThread::Executor {
   bool HandleHudMapRecord(const RecordHeader& header, const uint8_t* payload);
   void FlushHudMapRecords(MapRecord map_record);
   void OnIdle() override;
+  void OnRenderThreadExit() override;
+  void AbandonShutdownFrame();
   int64_t DeferredDue() const override { return deferred_.pending ? deferred_.due : 0; }
   void RunDeferred() override { FlushDeferredPresent(/*wait=*/false); }
   // The swap chain's present of a submitted frame, and what follows it for a guest frame:
@@ -235,8 +237,8 @@ class Renderer final : public RenderThread::Executor {
   // `latency_frame` the frame the reducer's present markers name (latency::DetachRenderFrame).
   // `prior_deadline_wait` is the time this frame spent waiting for its predecessor's deadline.
   void PresentNow(uint32_t image, PresentSource source, int64_t target, int64_t due,
-                  int64_t ready, uint64_t guest_present, uint64_t latency_frame, PresentPath path,
-                  int64_t prior_deadline_wait = 0);
+                  int64_t ready, uint64_t guest_present, uint64_t latency_frame,
+                  latency::FrameId xell_frame, PresentPath path, int64_t prior_deadline_wait = 0);
   void ReportDroppedPresents(uint64_t count) const;
   // A held present (deferred_) goes out: at once, or with `wait` not before its time.
   // With `measure_deadline_wait`, returns QPC ticks spent waiting up to that deadline.
@@ -485,6 +487,7 @@ class Renderer final : public RenderThread::Executor {
     int64_t ready = 0;
     uint64_t guest_present = 0;
     uint64_t latency_frame = 0;
+    latency::FrameId xell_frame;
     PresentPath path = PresentPath::kDefault;
     int64_t prior_deadline_wait = 0;
   };

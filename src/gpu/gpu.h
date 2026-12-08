@@ -338,8 +338,9 @@ float UiAlpha();
 // stops the render thread (with a deadline), drains the GPU and releases its objects,
 // then hands the retired fence back to the vblank thread. With fast_exit and the
 // opt-in setting, the process-lifetime renderer keeps its final GPU objects for OS cleanup.
-// Safe to call more than once.
-void Shutdown(bool fast_exit = false);
+// Returns true when the renderer and its workers were retained and the process must exit
+// without running driver DLL finalizers. Safe to call more than once.
+bool Shutdown(bool fast_exit = false);
 
 // Where the renderer's Shutdown() is, for the close watchdog (larecomp_app.cpp, close_watchdog.h): any thread, no lock, never blocks.
 // A close whose renderer is moving, or is inside the driver's own teardown call, is slow, not hung. `quiet_ms` counts from the
@@ -413,6 +414,8 @@ struct UpscalerAvailability {
   bool dlss = false;                // can run on this PC now: listed under Upscaling
   bool dlss_needs_setup = false;    // an NVIDIA RTX card, files missing: listed greyed
   bool dlss_after_restart = false;  // listed; runs from the next start
+  bool xess_probe_enabled = false;
+  bool xess_probed = false;
   // DLSS takes a render size of its own for each mode at an output size (Ultra Performance's is exact,
   // the others lie in a range), so a mode can be unable to run at the output the renderer works at:
   // Ultra Performance needs a scene of a third of the output, which is under the 0.5x the scene is
@@ -439,6 +442,7 @@ struct UpscalerAvailability {
       case Upscaler::kFsr31:
       case Upscaler::kFsr4: return probed;
       case Upscaler::kDlss: return dlss_probed;
+      case Upscaler::kXeSS: return xess_probed;
       default: return false;
     }
   }
@@ -526,7 +530,7 @@ bool RtGiResourcePressure();
 // scene's first targets are made for the choice read once at the start: the upscaler and mode
 // chosen, and whether this PC can run that upscaler (known when the upscaler probe has ended).
 // `ratio` is the mode's output over render, per axis (1 when no upscaler runs); the renderer turns
-// it into the scene's scale (render_scale.h ChooseSceneScale). The host's MSAA level is decided from
+// the startup decision into the scene's scale (upscale_sizes.h). The host's MSAA level is decided from
 // it too (EdramTargets::DecideScene: 1 when `runs`). A change of upscaler or mode afterwards is made
 // live by the temporal system at a frame boundary (temporal.h, "Changing the path"), and the MSAA
 // level follows it (msaa_level.h).

@@ -27,6 +27,7 @@
 #include "frame.h"
 #include "host_precache.h"
 #include "host_shaders.h"
+#include "nrd_bounce_live.h"
 #include "pass_timing.h"
 #include "ray_regen.h"
 #include "ray_regen_plan.h"
@@ -49,6 +50,25 @@ constexpr uint32_t kStatsEvery = 10;                // a census frame: the count
 
 using Layout = plume::RenderTextureLayout;
 namespace Stage = plume::RenderBarrierStage;
+
+denoiser_capture::Camera BounceCamera(const GiPixel::Inputs& in) {
+  const auto& view = *in.camera;
+  rgd::CameraInputs camera;
+  std::memcpy(camera.right, view.right, sizeof camera.right);
+  std::memcpy(camera.up, view.up, sizeof camera.up);
+  std::memcpy(camera.forward, view.forward, sizeof camera.forward);
+  std::memcpy(camera.position, view.position, sizeof camera.position);
+  std::memcpy(camera.lin, view.lin, sizeof camera.lin);
+  camera.tan_half_fov[0] = view.tan_x;
+  camera.tan_half_fov[1] = view.tan_y;
+  const auto matrices = rgd::BuildCamera(camera, true);
+  denoiser_capture::Camera result;
+  result.jitter = in.capture_jitter;
+  std::ranges::copy(matrices.view, result.world_to_view.begin());
+  std::ranges::copy(matrices.projection, result.view_to_clip.begin());
+  for (size_t i = 0; i < 16; i += 4) result.view_to_clip[i + 2] = result.view_to_clip[i + 3] - result.view_to_clip[i + 2];
+  return result;
+}
 
 }  // namespace
 
@@ -109,7 +129,7 @@ void GiPixel::Initialize(Device& device, FrameRing& frames, BindlessHeap& heap, 
 }
 
 bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
-  // THE PASS SET: rows, the four images as storage, the counters (registers unique inside the set: gi_pixel_rules.h).
+  // THE PASS SET: rows, storage images and counters (registers in gi_pixel_rules.h).
   pass_set_builder_.begin();
   rows_index_ = pass_set_builder_.addByteAddressBuffer(rules::kBindRows);
   signal_index_ = pass_set_builder_.addReadWriteTexture(rules::kBindSignal);
@@ -117,6 +137,7 @@ bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
   normal_index_ = pass_set_builder_.addReadWriteTexture(rules::kBindNormal);
   hit_index_ = pass_set_builder_.addReadWriteTexture(rules::kBindHit);
   stats_index_ = pass_set_builder_.addReadWriteByteAddressBuffer(rules::kBindStats);
+  direction_index_ = pass_set_builder_.addReadWriteTexture(rules::kBindDirection);
   pass_set_builder_.end();
 
   // The trace: the bindless textures (plain, and as multisampled planes), the samplers, the pass set, the ray tracing set, the push block.
@@ -148,6 +169,7 @@ bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
 }
 
 void GiPixel::FinishCapture() {
+  capture_spec_.reset();
   if (denoiser_capture_) {
     denoiser_capture_->Shutdown();
     denoiser_capture_.reset();
@@ -162,6 +184,7 @@ void GiPixel::Shutdown() {
     passes_->precache().Stop();  // the host builder's functions name this object's layout and shaders: stop it first
   }
   denoise_.Shutdown();
+  bounce_nrd_.reset();
   regen_pass_.Shutdown();
   regen_initialized_ = regen_ran_ = false;
   regen_previous_ = {};
@@ -175,6 +198,7 @@ void GiPixel::Shutdown() {
   }
   normal_ = HostImage{};
   hit_ = HostImage{};
+  direction_ = HostImage{};
   stats_.reset();
   readback_.reset();
   readback_busy_ = false;
@@ -254,6 +278,7 @@ void GiPixel::RetireSets() {
 }
 
 void GiPixel::ReleaseImages() {
+  if (bounce_nrd_) bounce_nrd_->Release();
   RetireSets();
   if (passes_) {
     if (signal_.texture) passes_->ReleaseImage(signal_);
@@ -262,6 +287,7 @@ void GiPixel::ReleaseImages() {
     }
     if (normal_.texture) passes_->ReleaseImage(normal_);
     if (hit_.texture) passes_->ReleaseImage(hit_);
+    if (direction_.texture) passes_->ReleaseImage(direction_);
   }
   ++image_serial_;
   image_width_ = image_height_ = 0;
@@ -295,6 +321,14 @@ bool GiPixel::EnsureImages(uint32_t width, uint32_t height) {
   return true;
 }
 
+void GiPixel::PrepareDirection(bool wanted) {
+  if (wanted == bool(direction_.texture)) return;
+  if (wanted && !passes_->EnsureImage(direction_, image_width_, image_height_, plume::RenderFormat::R16G16B16A16_FLOAT,
+                                      "gi pixel sampled direction", kImageFlags)) return;
+  RetireSets();
+  if (!wanted) passes_->ReleaseImage(direction_);
+}
+
 bool GiPixel::EnsureSlot(uint32_t frame_slot) {
   Slot& s = slots_[frame_slot];
   if (!s.rows) {
@@ -311,7 +345,8 @@ bool GiPixel::EnsureSlot(uint32_t frame_slot) {
     if (s.set[p] && frames_) {
       frames_->Retire(std::move(s.set[p]));
     }
-    s.set[p] = device_->CreateDescriptorSet(pass_set_builder_, rules::kSetViews, 0, "gi pixel set");  // six views: D3D12 sizes a set by this count. CHECK (run): the debug layer accepts it
+    // D3D12 sizes the set by this count.
+    s.set[p] = device_->CreateDescriptorSet(pass_set_builder_, rules::kSetViews, 0, "gi pixel set");
     if (!s.set[p]) {
       return false;
     }
@@ -321,6 +356,9 @@ bool GiPixel::EnsureSlot(uint32_t frame_slot) {
     s.set[p]->setTexture(normal_index_, normal_.texture.get(), Layout::GENERAL, normal_.view.get());
     s.set[p]->setTexture(hit_index_, hit_.texture.get(), Layout::GENERAL, hit_.view.get());
     s.set[p]->setBuffer(stats_index_, stats_.get(), rules::kStatBytes);
+    // An inactive direction binding names the signal UAV. The shader only writes u6 with a real direction image.
+    const auto& direction = direction_.texture ? direction_ : signal_;
+    s.set[p]->setTexture(direction_index_, direction.texture.get(), Layout::GENERAL, direction.view.get());
     s.set_key[p] = key;
   }
   return true;
@@ -331,6 +369,7 @@ uint64_t GiPixel::HeldBytes() const {
   if (signal_.texture) {
     bytes += uint64_t(image_width_) * image_height_ * 28u;   // signal 8, two depth guides 8, normal 8, hit 4
   }
+  if (direction_.texture) bytes += uint64_t(direction_.width) * direction_.height * 8u;
   bytes += denoise_.HeldBytes();
   for (const Slot& s : slots_) {
     bytes += s.rows ? rules::kBufferAlloc : 0u;
@@ -349,6 +388,8 @@ bool GiPixel::Begin(const Inputs& in) {
   replay_recording_ = false;
   replay_resize_ = false;
   frame_ = in.frame;
+  // The guest can start a take between preparing and recording the trace.
+  capture_spec_ = mc::cinematic::DenoiserInputCaptureSpec();
   if (!ready_ || !in.field || !in.rows || !in.camera || in.frame_slot >= kFramesInFlight) {
     return false;
   }
@@ -424,7 +465,11 @@ bool GiPixel::Begin(const Inputs& in) {
     }
     if (feeding != replay_feeding_ || (replay_recording_ && replay_->needs_new_history())) ReleaseImages();
     replay_feeding_ = feeding;
-    facts.resources_ok = width <= 0xFFFFu && height <= 0xFFFFu && EnsureImages(width, height) && EnsureSlot(in.frame_slot);
+    facts.resources_ok = width <= 0xFFFFu && height <= 0xFFFFu && EnsureImages(width, height);
+    if (facts.resources_ok) {
+      PrepareDirection(route_plan_.try_nrd_after_vendor || capture_spec_);
+      facts.resources_ok = EnsureSlot(in.frame_slot);
+    }
     plan = gi_pixel::Decide(facts);
   }
   plan_ = plan;
@@ -534,11 +579,20 @@ void GiPixel::SelectRoute(bool replay_raw) {
     // An owned replay excludes vendor work but allows the live NRD comparison.
     route.choice = Choice::kOwned;
   }
+  if (route.choice == Choice::kNrd && !replay_recording_) {
+    if (!bounce_nrd_) bounce_nrd_ = std::make_unique<BounceNrdPass>(*device_, *frames_, *heap_, *passes_);
+    route.has_adapter = true;
+    route.component_ready = bounce_nrd_->available();
+    route.guides_ready = !in_.multisampled;
+  } else if (bounce_nrd_) {
+    bounce_nrd_->Release();
+  }
   route_plan_ = Select(route);
   route_outcome_ = {};
 }
 
 void GiPixel::FinishRoute() {
+  if (bounce_nrd_) bounce_nrd_->FinishRecording();
   using namespace denoiser;
   if (!route_work_) return;
   const auto status = *route_work_->work;
@@ -568,15 +622,20 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
     return;
   }
   if (reference_ && denoiser_reference::Active()) reference_->BindLiveProbes(*slot.rows, in_.frame);
-  const plume::RenderTextureBarrier writes[4] = {{signal_.texture.get(), Layout::GENERAL}, {depth_[parity_].texture.get(), Layout::GENERAL}, {normal_.texture.get(), Layout::GENERAL}, {hit_.texture.get(), Layout::GENERAL}};
+  const plume::RenderTextureBarrier writes[] = {
+      {signal_.texture.get(), Layout::GENERAL}, {depth_[parity_].texture.get(), Layout::GENERAL},
+      {normal_.texture.get(), Layout::GENERAL}, {hit_.texture.get(), Layout::GENERAL},
+      {direction_.texture.get(), Layout::GENERAL}};
   const plume::RenderBufferBarrier buffers[1] = {{stats_.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE}};
-  list->barriers(Stage::COMPUTE, buffers, 1, writes, 4);
+  list->barriers(Stage::COMPUTE, buffers, 1, writes, direction_.texture ? 5 : 4);
   signal_.layout = normal_.layout = hit_.layout = depth_[parity_].layout = Layout::GENERAL;
+  if (direction_.texture) direction_.layout = Layout::GENERAL;
   rules::Push push = {};
   push.slots[0] = in_.depth_slot;
   push.slots[1] = in_.normal_slot;
   push.slots[2] = in_.albedo_slot;
   push.slots[3] = in_.lin_slot;
+  push.info[0] = direction_.texture != nullptr;
   push.info[2] = in_.sample0;
   list->setComputePipelineLayout(layout_.get());
   list->setComputeDescriptorSet(heap_->texture_set(), rules::kTextureSet);
@@ -592,15 +651,13 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
     if (!reference_) reference_ = std::make_unique<denoiser_reference::Pass>(*device_, *frames_, *heap_, *passes_, *car_scene_);
     reference_->Record(*list, in_, push, image_width_, image_height_, signal_, *field_, *world_, *hit_scene_, *slot.rows);
   }
-  if (mc::cinematic::DenoiserInputCaptureActive()) RecordCapture(*list);
+  if (capture_spec_) RecordCapture(*list);
 }
 
 void GiPixel::RecordCapture(plume::RenderCommandList& list) {
   namespace dc = denoiser_capture;
-  const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
-  if (!spec) return;
   if (!denoiser_capture_) denoiser_capture_ = std::make_unique<dc::Readback>(*device_, *frames_);
-  if (!denoiser_capture_->Active(spec)) return;
+  if (!denoiser_capture_->Active(capture_spec_)) return;
 
   // These declarations describe the trace's storage writes, including its
   // probe fallback on a miss and its explicit zero-depth excluded pixels.
@@ -615,7 +672,9 @@ void GiPixel::RecordCapture(plume::RenderCommandList& list) {
   static constexpr std::array hit{"distance"sv, "validity"sv}, hit_units{"m"sv, "1"sv},
       hit_axes{"ray"sv, "none"sv};
   static constexpr auto traced = "bounce.view_depth Z > 0; trace skips sky, vehicle-marked pixels and excluded surfaces"sv;
-  static constexpr std::array<dc::PlaneType, 4> types{{
+  static constexpr std::array direction{"X"sv, "Y"sv, "Z"sv, "source"sv};
+  static constexpr std::array direction_axes{"world"sv, "world"sv, "world"sv, "none"sv};
+  static constexpr std::array<dc::PlaneType, 5> types{{
       {"bounce.signal", "f16", 8, rgb_a, rgb_units, no_axes,
        "pre-exposure diffuse irradiance term, multiplied by receiver albedo later; A is zero; miss uses the probe field",
        traced},
@@ -626,6 +685,8 @@ void GiPixel::RecordCapture(plume::RenderCommandList& list) {
       {"bounce.hit", "f16", 4, hit, hit_units, hit_axes,
        "ray length from the offset trace origin; 4096 is the probe fallback (miss or unusable hit); zero on skip",
        "validity 1 means traced, including fallback; validity 0 means skipped"},
+      {"bounce.sample_direction", "f16", 8, direction, normal_units, direction_axes,
+       "unit cosine-weighted ray direction; source 1 is a shaded hit and -1 is probe fallback", traced},
   }};
   const dc::Rect grid{0, 0, image_width_, image_height_};
   dc::Effect effect;
@@ -648,15 +709,6 @@ void GiPixel::RecordCapture(plume::RenderCommandList& list) {
   for (const auto& type : types) effect.planes.push_back({&type, grid, grid});
 
   const gi_apply::Frame& view = *in_.camera;
-  rgd::CameraInputs camera;
-  std::memcpy(camera.right, view.right, sizeof camera.right);
-  std::memcpy(camera.up, view.up, sizeof camera.up);
-  std::memcpy(camera.forward, view.forward, sizeof camera.forward);
-  std::memcpy(camera.position, view.position, sizeof camera.position);
-  std::memcpy(camera.lin, view.lin, sizeof camera.lin);
-  camera.tan_half_fov[0] = tan_[0];
-  camera.tan_half_fov[1] = tan_[1];
-  const auto matrices = rgd::BuildCamera(camera, true);
   dc::Frame frame;
   frame.id = frame_;
   frame.render = {0, 0, in_.render[0], in_.render[1]};
@@ -664,16 +716,8 @@ void GiPixel::RecordCapture(plume::RenderCommandList& list) {
   frame.ambient_luma = view.ambient;
   frame.sun_luma = view.sun;
   frame.exposure_bias = in_.capture_exposure_bias;
-  frame.camera.emplace();
-  frame.camera->jitter = in_.capture_jitter;
-  // The native row-vector matrices have the same storage as their
-  // transposes for column vectors in column-major order.
-  std::ranges::copy(matrices.view, frame.camera->world_to_view.begin());
-  std::ranges::copy(matrices.projection, frame.camera->view_to_clip.begin());
-  // The guest stores 1 - clip.z / clip.w in its depth plane (ScreenCamera).
-  auto& projection = frame.camera->view_to_clip;
-  for (size_t i = 0; i < 16; i += 4) projection[i + 2] = projection[i + 3] - projection[i + 2];
-  const std::array<const HostImage*, 4> images{&signal_, &depth_[parity_], &normal_, &hit_};
+  frame.camera = BounceCamera(in_);
+  const std::array<const HostImage*, 5> images{&signal_, &depth_[parity_], &normal_, &hit_, &direction_};
   auto guide_view = dc::MakeBounceGuideView(*frame.camera, view.position, frame.render, grid,
                                            effect.trace_divisor);
   denoiser_capture_->RecordBounce(list, std::move(frame), std::move(effect), images, guide_view);
@@ -691,8 +735,27 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     result_ = RecordRegen(list);
   }
   const bool regen_ok = result_ != nullptr;
+  if (!regen_ok && route_plan_.try_nrd_after_vendor) {
+    namespace dc = denoiser_capture;
+    using denoiser_history::Cause;
+    const auto& view = *in_.camera;
+    const uint32_t stride = in_.render[0] == in_.traced[0] && in_.render[1] == in_.traced[1] ? 1u : 2u;
+    const auto guide = dc::MakeBounceGuideView(BounceCamera(in_), view.position,
+        {0, 0, in_.render[0], in_.render[1]}, {0, 0, image_width_, image_height_}, stride);
+    const auto& move = field_->move();
+    const Cause reset = (move.cut ? Cause::kCameraCut : Cause::kNone) |
+                        (move.relight ? Cause::kRelight : Cause::kNone);
+    result_ = bounce_nrd_->Record(*list, {guide, view, signal_, direction_, hit_, depth_[parity_], normal_,
+        in_.render[0], in_.render[1], in_.depth_slot, in_.normal_slot, in_.albedo_slot, in_.lin_slot, stride, in_.frame, reset});
+    route_outcome_.nrd = result_ ? denoiser::NrdResult::kRecorded : denoiser::NrdResult::kRecordFailed;
+  }
+  const bool nrd_ok = result_ && !regen_ok;
   if (regen_ok) {
     params_.raw = true;  // Use the original traced-depth mask. AMD alpha is hit distance, not history length.
+  } else if (nrd_ok) {
+    params_.resolved = true;
+    params_.width = in_.render[0];
+    params_.height = in_.render[1];
   } else if (plan_.denoise) {
     rules::DenoiseView v;
     v.signal_slot = signal_.slot;
@@ -718,7 +781,7 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     stage.height = image_height_;
     stage.push = rules::MakePush(v);
     stage.patch = rt_denoise::plain::PatchFor();
-    stage.history_valid = history_ok_;
+    stage.history_valid = history_ok_ && (!last_route_ || last_route_->used != denoiser::Route::kNrd);
     stage.iterations = rt_denoise::v2::kDiffuseIterations;
     result_ = denoise_.RecordV2(stage);
     filter_recorded = result_ != nullptr;
@@ -757,7 +820,7 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   const plume::RenderTextureBarrier reads[2] = {{depth_[parity_].texture.get(), Layout::SHADER_READ}, {normal_.texture.get(), Layout::SHADER_READ}};
   list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, reads, 2);
   depth_[parity_].layout = normal_.layout = Layout::SHADER_READ;
-  route_outcome_.owned = result_ && !plan_.raw && !regen_ok;
+  route_outcome_.owned = result_ && !plan_.raw && !regen_ok && !nrd_ok;
   route_outcome_.raw = result_ && plan_.raw;
   if (regen_ok) route_outcome_.vendor = denoiser::VendorResult::kAccepted;
   if (replay_recording_ && result_) {

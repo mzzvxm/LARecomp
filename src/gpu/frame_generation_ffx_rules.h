@@ -20,18 +20,20 @@ struct PairTiming {
 };
 
 constexpr PairTiming RealPresentTiming(bool has_generated, bool generated_presented,
-                                      int64_t shown_at, int64_t delay, int64_t now) {
+                                      int64_t shown_at, int64_t delay, int64_t now,
+                                      bool pace_from_attempts = false) {
   const bool count = has_generated && generated_presented;
-  return {count && shown_at != 0 ? shown_at + delay : now, count};
+  const bool paced = has_generated && (generated_presented || pace_from_attempts);
+  return {paced && shown_at != 0 ? shown_at + delay : now, count};
 }
 
 // Windows historically paces from the attempted present, even on a failed call.
-template <bool CountAttempts, class PresentGenerated>
+template <bool PaceFromAttempts, class PresentGenerated>
 constexpr PairTiming PresentPair(bool has_generated, int64_t delay, int64_t now,
                                  PresentGenerated present_generated) {
   bool presented = false;
   const int64_t shown_at = has_generated ? present_generated(&presented) : 0;
-  return RealPresentTiming(has_generated, CountAttempts || presented, shown_at, delay, now);
+  return RealPresentTiming(has_generated, presented, shown_at, delay, now, PaceFromAttempts);
 }
 
 enum class PacerWait { kAcquire, kFrameFence, kCopyFence, kDrainFence, kPause, kStop };

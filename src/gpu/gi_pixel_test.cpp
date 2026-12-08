@@ -481,8 +481,8 @@ void LayoutChecks() {
         "LAYOUT: the pixel rows follow the apply's buffer (the field's 20 rows and its 9) and fit the upload buffer");
   Check(gp::kPixelRows == 3 && gp::kBufferBytes == 512 && gp::kBufferAlloc == 512, "LAYOUT: three rows after the apply's 29 (the surface lights' rows are gone: the world frame's emitters are the cars' lamps)");
   Check(sizeof(gp::Push) == sizeof(ga::Push) && sizeof(gp::Push) == 32 && gp::kPushSpace == 5, "LAYOUT: the push block is the apply's shape, 32 bytes, at space 5");
-  const std::set<uint32_t> binds = {gp::kBindRows, gp::kBindSignal, gp::kBindDepth, gp::kBindNormal, gp::kBindHit, gp::kBindStats};
-  Check(binds.size() == 6 && gp::kSetViews == 6, "LAYOUT: six distinct registers in the pass set, and D3D12 is told six views");
+  const std::set<uint32_t> binds = {gp::kBindRows, gp::kBindSignal, gp::kBindDepth, gp::kBindNormal, gp::kBindHit, gp::kBindStats, gp::kBindDirection};
+  Check(binds.size() == gp::kSetViews && gp::kSetViews == 7, "LAYOUT: seven distinct registers in the pass set");
   Check(gp::kTextureSet == 0 && gp::kTextureMsSet == 1 && gp::kSamplerSet == 2 && gp::kPassSet == 3 && gp::kSceneSet == 4, "LAYOUT: the sets are in the order the shader declares them");
   const std::set<uint32_t> stats = {gp::kStatPixels, gp::kStatHits, gp::kStatCarHits, gp::kStatMisses, gp::kStatSkipped, gp::kStatNoData};
   Check(stats.size() == 6 && *stats.rbegin() < gp::kStatWords && gp::kStatBytes == gp::kStatWords * 4, "LAYOUT: the counters are distinct words inside the counter buffer");
@@ -598,7 +598,11 @@ void RawChecks() {
       if (i == size_t(gi::kRowPixel) * 4 + 3) continue;
       only_the_bit = only_the_bit && plain.words[i] == raw.words[i];
     }
-    Check(plain.words[gi::kRowPixel * 4 + 3] == 0 && raw.words[gi::kRowPixel * 4 + 3] == 1 && only_the_bit, "RAW: row 7's last word is the raw bit (0 in a plain frame, as before G6), and nothing else of the frame's rows moves");
+    Check(plain.words[gi::kRowPixel * 4 + 3] == 0 && raw.words[gi::kRowPixel * 4 + 3] == 1 && only_the_bit, "RAW: row 7 keeps the raw bit at bit zero");
+    shown.pixel.raw = false;
+    shown.pixel.resolved = true;
+    const gi::GpuGiFrame resolved = gi::MakeGpuFrame(shown);
+    Check(resolved.words[gi::kRowPixel * 4 + 3] == 2, "SH: the resolved flag has its own bit");
     gi::GiFrame none;
     none.pixel.raw = true;   // a frame without the pixel image never writes row 7 (raw or not)
     const gi::GpuGiFrame empty = gi::MakeGpuFrame(none);
@@ -738,7 +742,7 @@ void SourceChecks() {
   Check(!Has(trace, "CityHitResolve(") && !Has(trace, "CITY_HIT_P_SCREEN"), "The trace skips the screen-colour term");
 
   // the apply
-  Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 3 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
+  Check(Has(apply_ps, "#include \"gi_pixel_common.hlsli\"") && CountOf(apply_ps, "GiaPixelTerm(") == 4 && Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(p, t, n, fr))") &&
             Has(apply_ps, "GiaLookupNetMixed(s, n, fr, GiaPixelTerm(pixel, t, n, fr))") && Has(apply_ps, "if (!GiPixelPresent())") && Has(apply_ps, "GipTapWeight(bilinear, d, GiaDepthWeight(t, d), GiaNormalWeight(nv, gn))"),
         "APPLY: the lookup (at the traced size and at the picture's) mixes the pass's term in through GipMix, reading nothing where the frame has no pixel image; the reduced image is read by four taps");
   Check(Has(common, "GipMix(float3 eField, float3 ePixel, float w)") && Has(apply_ps, "GipMix(s.irradiance,"), "APPLY: the mix is the twin's");
@@ -751,6 +755,12 @@ void SourceChecks() {
   Check(at_depth != std::string::npos && at_pixel_call > at_depth && at_push > at_pixel_call, "APPLY: the main depth is in the shader-read layout before the pixel pass, and the lookup's push block comes after it");
 
   // the host
+  const size_t begin_capture = At(host_cpp, "capture_spec_ = mc::cinematic::DenoiserInputCaptureSpec();", At(host_cpp, "bool GiPixel::Begin("));
+  const size_t prepare_direction = At(host_cpp, "PrepareDirection(route_plan_.try_nrd_after_vendor || capture_spec_);", begin_capture);
+  const size_t record_capture = At(host_cpp, "if (capture_spec_) RecordCapture(*list);", prepare_direction);
+  Check(begin_capture < prepare_direction && prepare_direction < record_capture && record_capture != std::string::npos &&
+            Has(host_cpp, "denoiser_capture_->Active(capture_spec_)"),
+        "CAPTURE: preparation and recording consume the same take snapshot when the guest starts mid-frame");
   Check(Has(host_cpp, "facts.raw = in.raw;") && !Has(host_cpp, "facts.raw = false;") && !Has(host_cpp, "NoteConsumer(") && !Has(host_cpp, "kRtGi") && Has(host_h, "bool raw = false;") && Has(host_h, "RawModes().RtGi()"),
         "RAW: the host takes the frame's raw flag from its caller (GiApply) and does not register the consumer itself");
   Check(Has(rr_rules, "{\"ray traced bounce light\", true, false}") && !Has(rr_rules, "{\"ray traced bounce light\", false"), "RAW: the Ray Reconstruction table's bounce light has raw_mode_built = true and AUTO does not trust RR with it (CITY-RT G6)");
@@ -772,8 +782,9 @@ void SourceChecks() {
   {
     // the apply: the raw flag of the row picks the weight, in both reads; the plain weight is untouched
     Check(Has(apply_ps, "row.raw != 0u ? GipRawWeight(d) : GipWeight(e.w, d)") && Has(apply_ps, "(row.raw != 0u ? GipRawWeight(1.0f) : GipWeight(lengthSum / wSum, 1.0f)) * saturate(cover)") &&
-              Has(common, "float GipRawWeight(float depthGuide)") && Has(common, "#define GIP_RAW_WEIGHT 1.0f") && Has(gi_common, "p.raw = r.w & 1u;") && Has(gi_common, "    uint raw;\n};"),
-          "RAW: the apply's two reads (nearest, and the four depth and normal weighted taps) take GipRawWeight where the row says raw, the history weight otherwise; the row's last word is the flag");
+              Has(common, "float GipRawWeight(float depthGuide)") && Has(common, "#define GIP_RAW_WEIGHT 1.0f") &&
+              Has(gi_common, "p.raw = r.w & 1u;") && Has(gi_common, "p.resolved = r.w & 2u;"),
+          "RAW: the nearest and four-tap reads keep the raw weight, and the resolved flag decodes separately");
     Check(Has(apply_cpp, "pixel_in.raw = raw_requested;") &&
               Has(apply_cpp, "OnTriggerImpl(summary, list, gbuffer_published, frame_slot, raw_requested, regen_jitter,") &&
               Has(apply_cpp, "const HostImage* GiApply::RawHitImage() const {") && Has(apply_cpp, "return out.valid && out.frame == frame_ ? out.hit : nullptr;") && Has(apply_h, "bool pixel_pass_wanted() const { return pixel_wanted_; }") &&
@@ -820,8 +831,8 @@ void SourceChecks() {
   Check(!Has(host_cpp, "PickLights") && !Has(host_cpp, "lights_") && Has(host_cpp, "world_->current().decoded.emitter_count") && Has(host_cpp, "HostPrecache::kGiPixel") && Has(host_cpp, "AddLive(") && Has(host_cpp, "history_ok_ = have_prev_ && prev_frame_ + 1 == in.frame") &&
             Has(host_cpp, "move.cut || move.relight") && Has(host_cpp, "const uint32_t scale = (in.traced[0] != in.render[0] || in.traced[1] != in.render[1]) ? 2u : 1u;"),
         "HOST: no surface lights of the manager's frame (the emitters), the pipelines made in the background, the history only from the previous frame without a cut, the traced-to-picture scale");
-  Check(Has(host_cpp, "rules::kSetViews, 0, \"gi pixel set\"") && Has(host_cpp, "plume::RenderFormat::R32_FLOAT") && Has(host_cpp, "plume::RenderFormat::R16G16_FLOAT") && Has(host_cpp, "signal_.slot <= 0xFFFEu") && CountOf(host_cpp, "->setTexture(") == 4,
-        "HOST: six views in the pass set, the four image formats the shader declares, 16 bit slots for the denoiser's words");
+  Check(Has(host_cpp, "rules::kSetViews, 0, \"gi pixel set\"") && Has(host_cpp, "plume::RenderFormat::R32_FLOAT") && Has(host_cpp, "plume::RenderFormat::R16G16_FLOAT") && Has(host_cpp, "signal_.slot <= 0xFFFEu") && CountOf(host_cpp, "->setTexture(") == 5,
+        "HOST: seven views in the pass set, including the five images, 16 bit slots for the denoiser's words");
   Check(CountOf(host_cpp, "Mark(") == 2 && Has(host_cpp, "Mark(list, \"ray regen bounce denoise\")") && Has(host_cpp, "Mark(list, \"rt gi denoise\")"),
         "HOST: the vendor dispatch has a nested timing span, then returns to the GI denoise label");
 

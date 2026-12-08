@@ -106,6 +106,19 @@ bool RefusedSpace(dc::TakeSpec spec) {
          !std::filesystem::exists(spec.directory / "manifest.json");
 }
 
+bool TakeStartingDuringTrace() {
+  dc::TakeSpec take;
+  take.first_update = 20;
+  const dc::TakeSpec* active = nullptr;
+  const auto* before_start = active;
+  active = &take;
+  using dc::PresentedFrame;
+  return dc::DecidePresentedFrame(true, 19, active->first_update, 0, before_start != nullptr) == PresentedFrame::kIgnore &&
+         dc::DecidePresentedFrame(true, 20, active->first_update, 0, false) == PresentedFrame::kMissing &&
+         dc::DecidePresentedFrame(true, 21, active->first_update, 1, false) == PresentedFrame::kMissing &&
+         dc::DecidePresentedFrame(true, 20, active->first_update, 0, true) == PresentedFrame::kAccept;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -130,6 +143,10 @@ int main(int argc, char** argv) {
   if (std::filesystem::exists(path, error) || std::filesystem::exists(failed, error) ||
       std::filesystem::exists(space, error) || error) {
     std::cerr << "test directories must be new\n";
+    return 1;
+  }
+  if (!TakeStartingDuringTrace()) {
+    std::cerr << "denoiser take start did not ignore a frame before the first update or catch a missing required frame\n";
     return 1;
   }
   const bool passed = GoodTake(spec) && FailedTake(spec) && RefusedSpace(spec);

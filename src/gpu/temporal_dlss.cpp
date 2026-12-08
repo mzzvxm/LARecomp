@@ -1185,6 +1185,8 @@ struct SideKit {
   bool usable = false;
 };
 
+enum class WarmupResult { kCompleted, kRefused, kDeviceLost };
+
 // The four images of the warm-up dispatch, the sizes of the request (the render size for the colour,
 // the depth and the vectors, the output's for the output). Made on the render thread (Device::Create*),
 // handed to the worker with the request, destroyed once its list has finished on the GPU.
@@ -1271,7 +1273,7 @@ TemporalInputs MakeWarmupInputs(const BackendRequest& request, const WarmImages&
 
 struct DlssBackend::Impl {
   // ---- set by Probe
-  Device* device = nullptr;
+  Device* device = nullptr;  // renderer owns it through the worker join in Shutdown
   FrameRing* frames = nullptr;
   Backend api = Backend::kD3D12;
   backend::NativeDevice native;
@@ -1373,6 +1375,10 @@ struct DlssBackend::Impl {
   void StartWorkerLocked();
   void WorkerMain();
   void JobLoop();
+  bool DeviceLost() const { return device && device->IsLost(); }
+  // Under `mu`: a loss at handoff cancels this job's result and all further builds. The
+  // worker keeps the contexts for ordered teardown when Shutdown stops and joins it.
+  bool DiscardLostBuildLocked(std::shared_ptr<Context>& made);
   // Under `mu`: a context is wanted and not there yet, for the current slot and the prepared one.
   bool WantCurrentLocked() const { return want && !ctx && !status.failed; }
   bool WantNextLocked() const { return next_want && !next_ctx && !status.failed; }
@@ -1427,7 +1433,8 @@ struct DlssBackend::Impl {
   // could not be made is `created == false` with `why` set, never "the first frame makes it".
   std::shared_ptr<Context> Build(const BackendRequest& request, WarmImages* images, SideKit* side,
                                  std::string* why, bool prewarm, bool* refused);
-  bool Warmup(Context& context, WarmImages& images, SideKit& side, std::string* error);
+  WarmupResult Warmup(Device& warm_device, Context& context, WarmImages& images, SideKit& side,
+                      std::string* error);
   // `wait` false (a frame's dispatch on the render thread): Streamline's mutex is tried first, and
   // when the worker holds it to make a feature (`building`) `*busy` is set and nothing is recorded.
   std::string Evaluate(void* native_list, Context& context, const TemporalInputs& in, bool wait,
@@ -2053,8 +2060,15 @@ std::shared_ptr<Context> DlssBackend::Impl::MakeContext(const BackendRequest& re
 std::shared_ptr<Context> DlssBackend::Impl::Build(const BackendRequest& request,
                                                   WarmImages* images, SideKit* side,
                                                   std::string* why, bool prewarm, bool* refused) {
+  if (!device || device->CheckLost("DLSS context build")) {
+    return {};
+  }
   std::shared_ptr<Context> context = MakeContext(request, why, prewarm, refused);
   if (!context) {
+    return {};
+  }
+  if (device->CheckLost("before DLSS warm-up")) {
+    FreeContext(*context);
     return {};
   }
   if (request.ray_reconstruction) {
@@ -2084,7 +2098,12 @@ std::shared_ptr<Context> DlssBackend::Impl::Build(const BackendRequest& request,
   }
   const auto started = std::chrono::steady_clock::now();
   std::string error;
-  if (!Warmup(*context, *images, *side, &error)) {
+  const WarmupResult result = Warmup(*device, *context, *images, *side, &error);
+  if (result == WarmupResult::kDeviceLost) {
+    FreeContext(*context);
+    return {};
+  }
+  if (result == WarmupResult::kRefused) {
     if (request.ray_reconstruction) {
       *why = "its feature could not be made in the background: " + error;
       FreeContext(*context);
@@ -2144,16 +2163,22 @@ std::shared_ptr<Context> DlssBackend::Impl::Build(const BackendRequest& request,
 // CHECK: that reading. Run the vv9 cycle again with NVIDIA's DLSS model override off (sl.log then
 // names another preset for Performance and the messages should be gone), or without the PERFORMANCE
 // steps (nothing expected). A message for a feature of preset K means it is something else.
-bool DlssBackend::Impl::Warmup(Context& context, WarmImages& images, SideKit& side,
-                               std::string* error) {
+WarmupResult DlssBackend::Impl::Warmup(Device& warm_device, Context& context, WarmImages& images,
+                                      SideKit& side, std::string* error) {
+  if (warm_device.IsLost()) {
+    return WarmupResult::kDeviceLost;
+  }
   const TemporalInputs in = MakeWarmupInputs(context.request, images);
   plume::RenderCommandList* list = side.list.get();
   list->begin();
   void* native_list = backend::NativeListHandle(list);
   if (!native_list) {
     list->end();
+    if (warm_device.CheckLost("DLSS warm-up native list")) {
+      return WarmupResult::kDeviceLost;
+    }
     *error = "the side command list has no native object";
-    return false;
+    return WarmupResult::kRefused;
   }
   // The same states a frame's dispatch has the images in (temporal.cpp RecordUpscale).
   namespace Stage = plume::RenderBarrierStage;
@@ -2176,12 +2201,20 @@ bool DlssBackend::Impl::Warmup(Context& context, WarmImages& images, SideKit& si
   *error = Evaluate(native_list, context, in, /*wait=*/true, &busy);
   backend::InvalidateAfterExternalWork(list);
   list->end();
+  if (warm_device.CheckLost("before DLSS warm-up submit")) {
+    return WarmupResult::kDeviceLost;
+  }
   if (!error->empty()) {
-    return false;
+    return WarmupResult::kRefused;
   }
   side.queue->executeCommandLists(list, side.fence.get());
+  if (warm_device.CheckLost("after DLSS warm-up submit")) {
+    return WarmupResult::kDeviceLost;
+  }
+  // Like FrameRing::WaitSlot, check whether the void wait actually completed on a live device.
   side.queue->waitForCommandFence(side.fence.get());
-  return true;
+  return warm_device.CheckLost("after DLSS warm-up fence wait") ? WarmupResult::kDeviceLost
+                                                              : WarmupResult::kCompleted;
 }
 
 // ---------------------------------------------------------------------------
@@ -2189,7 +2222,7 @@ bool DlssBackend::Impl::Warmup(Context& context, WarmImages& images, SideKit& si
 // ---------------------------------------------------------------------------
 // DLSS gives each mode one render size for an output size, with a range around it for every mode but
 // Ultra Performance (SceneFits), and the scene is drawn at a size of the scale grid, 0.5x of the
-// guest's 1280x720 at the least (render_scale.h ChooseSceneScale), so some modes cannot run at some
+// guest's 1280x720 at the least (upscale_sizes.h SolveUpscaleSize), so some modes cannot run at some
 // outputs: Ultra Performance needs a third of the output, which is under 0.5x for an output under
 // 1.5x (1280x720: 427x240 against 640x360) and between two steps of the grid at 2560x1440 (853x480
 // against 832x468); it fits at 1920x1080 (640x360) and at 3840x2160 (1280x720). Such a mode is not a
@@ -2335,6 +2368,19 @@ void DlssBackend::Impl::RunFitJob(std::unique_lock<std::mutex>& lock) {
   }
 }
 
+bool DlssBackend::Impl::DiscardLostBuildLocked(std::shared_ptr<Context>& made) {
+  const bool lost = device && device->CheckLost("DLSS context handoff");
+  if (rr::CanPublishWarmupResult(device != nullptr, lost)) {
+    return false;
+  }
+  if (made) {
+    doomed.push_back(std::move(made));
+  }
+  DropPrewarmLocked();
+  REXLOG_INFO("{} discarded the context build result after device loss", kPrefix);
+  return true;
+}
+
 // The worker after the start-up: makes the context that is wanted, frees the contexts that are
 // done with. Streamline calls that take seconds (the creation of a feature) happen here and
 // nowhere else, with no lock but Runtime::mu held, which only this thread and a frame's own
@@ -2343,11 +2389,15 @@ void DlssBackend::Impl::JobLoop() {
   std::unique_lock lock(mu);
   for (;;) {
     cv.wait(lock, [this] {
-      return stop || FitJobLocked() || !doomed.empty() || WantCurrentLocked() || WantNextLocked() ||
-             WantCompanionLocked() || PrewarmJobLocked();
+      return stop || (!DeviceLost() &&
+                      (FitJobLocked() || !doomed.empty() || WantCurrentLocked() || WantNextLocked() ||
+                       WantCompanionLocked() || PrewarmJobLocked()));
     });
     if (stop) {
       break;
+    }
+    if (DeviceLost()) {
+      continue;
     }
     const auto work = device->BeginPipelineWork();
     if (!work) {
@@ -2384,9 +2434,12 @@ void DlssBackend::Impl::JobLoop() {
       bool refused = false;
       std::shared_ptr<Context> made =
           Build(request, images.get(), side, &why, /*prewarm=*/false, &refused);
-      images.reset();  // Build waited for the side queue: the GPU is done with them
+      images.reset();  // Build completed the side work, skipped it, or detected removal.
       lock.lock();
       building = false;
+      if (DiscardLostBuildLocked(made)) {
+        continue;  // Device owns the loss report. The renderer sees its latch on the render thread.
+      }
       if (!made && refused && for_comp) {
         // Ray Reconstruction does not take this size (the sizes DLSS takes for a mode are its own list): not a failure of DLSS or of RR, and not asked again for it. Another request is tried.
         comp_refused_set = true;
@@ -2452,13 +2505,16 @@ void DlssBackend::Impl::JobLoop() {
       bool refused = false;
       std::shared_ptr<Context> made =
           Build(request, images.get(), side, &why, /*prewarm=*/true, &refused);
-      images.reset();  // Build waited for the side queue: the GPU is done with them
-      const bool created = made && made->created;
-      const uint64_t made_ms = made ? made->made_ms : 0;
-      const uint64_t made_mb = made ? made->bytes >> 20 : 0;
+      images.reset();  // Build completed the side work, skipped it, or detected removal.
       lock.lock();
       building = false;
       prewarm_busy = false;
+      if (DiscardLostBuildLocked(made)) {
+        continue;
+      }
+      const bool created = made && made->created;
+      const uint64_t made_ms = made ? made->made_ms : 0;
+      const uint64_t made_mb = made ? made->bytes >> 20 : 0;
       if (!made && refused) {
         RecordFitLocked(request.mode, request.output_size, request.render_size, false, why);
       }
@@ -2531,7 +2587,7 @@ void DlssBackend::Request(const BackendRequest& request) {
   }
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed || i.status.state != BackendState::kAvailable) {
+    if (i.DeviceLost() || i.status.failed || i.status.state != BackendState::kAvailable) {
       return;
     }
     // The settings ask for DLSS: the pre-warm is over (its next steps would only delay the context
@@ -2564,7 +2620,7 @@ void DlssBackend::Request(const BackendRequest& request) {
   std::vector<std::shared_ptr<Context>> retire;
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed || i.stop) {
+    if (i.DeviceLost() || i.status.failed || i.stop) {
       return;
     }
     if (i.ctx && !(i.ctx->request == request)) {
@@ -2583,7 +2639,7 @@ void DlssBackend::Request(const BackendRequest& request) {
 bool DlssBackend::Ready(const BackendRequest& request) const {
   const Impl& i = *impl_;
   std::lock_guard lock(i.mu);
-  return i.ctx && i.ctx->request == request && !i.status.failed;
+  return !i.DeviceLost() && i.ctx && i.ctx->request == request && !i.status.failed;
 }
 
 void DlssBackend::AskModes(const ModeSizes& sizes) {
@@ -2645,7 +2701,7 @@ void DlssBackend::Prepare(const BackendRequest& request) {
   std::vector<std::shared_ptr<Context>> retire;
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed || i.status.state != BackendState::kAvailable) {
+    if (i.DeviceLost() || i.status.failed || i.status.state != BackendState::kAvailable) {
       return;
     }
     // A live change to DLSS: the pre-warm is over (see Request).
@@ -2683,7 +2739,7 @@ void DlssBackend::Prepare(const BackendRequest& request) {
   std::unique_ptr<WarmImages> images = i.MakeImages(request);
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed || i.stop) {
+    if (i.DeviceLost() || i.status.failed || i.stop) {
       return;
     }
     i.next_want = true;
@@ -2696,7 +2752,7 @@ void DlssBackend::Prepare(const BackendRequest& request) {
 bool DlssBackend::PreparedReady(const BackendRequest& request) const {
   const Impl& i = *impl_;
   std::lock_guard lock(i.mu);
-  if (i.status.failed) {
+  if (i.DeviceLost() || i.status.failed) {
     return false;
   }
   return (i.ctx && i.ctx->request == request) || (i.next_ctx && i.next_ctx->request == request);
@@ -2707,7 +2763,7 @@ bool DlssBackend::Commit(const BackendRequest& request) {
   std::vector<std::shared_ptr<Context>> retire;
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed) {
+    if (i.DeviceLost() || i.status.failed) {
       return false;
     }
     if (i.ctx && i.ctx->request == request) {
@@ -2781,7 +2837,7 @@ bool DlssBackend::PrewarmNext(UpscaleMode* mode) {
     if (!i.prewarm_pending.load(std::memory_order_acquire)) {
       return false;
     }
-    if (i.status.failed || i.stop) {
+    if (i.DeviceLost() || i.status.failed || i.stop) {
       i.DropPrewarmLocked();  // the failure was said by whoever made it
       return false;
     }
@@ -2817,8 +2873,8 @@ void DlssBackend::Prewarm(const BackendRequest& request) {
   {
     std::lock_guard lock(i.mu);
     if (!i.prewarm_pending.load(std::memory_order_acquire) || !i.init_done || i.prewarm_busy ||
-        i.prewarm_modes.empty() || i.prewarm_modes.front() != request.mode || i.status.failed ||
-        i.stop) {
+        i.prewarm_modes.empty() || i.prewarm_modes.front() != request.mode || i.DeviceLost() ||
+        i.status.failed || i.stop) {
       return;
     }
     // A mode DLSS does not take at these sizes has nothing to warm up: no images are made for it.
@@ -2867,7 +2923,7 @@ void DlssBackend::Prewarm(const BackendRequest& request) {
   uint32_t total = 0;
   {
     std::lock_guard lock(i.mu);
-    if (!i.prewarm_pending.load(std::memory_order_acquire) || i.stop) {
+    if (!i.prewarm_pending.load(std::memory_order_acquire) || i.DeviceLost() || i.stop) {
       return;  // dropped while the images were made (a real request): they go with `images`
     }
     if (!images) {
@@ -3038,6 +3094,13 @@ std::string DlssBackend::Impl::Evaluate(void* native_list, Context& context,
   }
   if (has_transparency && (tag_bits & 4u) != 0) {
     inputs[input_count++] = &transparency_tag;
+  }
+  // A normal SR warm-up refusal can leave a first-frame creation pending. Probe before that
+  // retry, including when removal happened after the worker handed the uncreated context over.
+  if (DeviceLost() || (!wait && !context.created && !context.dispatched && device &&
+                       device->CheckLost("DLSS first foreground evaluation"))) {
+    *busy = true;
+    return "the graphics device is lost";
   }
   result = rt.api.evaluate(sl::kFeatureDLSS, *token, inputs, input_count, native_list);
   if (result != sl::Result::eOk) {
@@ -3298,6 +3361,9 @@ bool DlssBackend::Upscale(plume::RenderCommandList* list, const TemporalInputs& 
   std::shared_ptr<Context> companion;
   {
     std::lock_guard lock(i.mu);
+    if (i.DeviceLost()) {
+      return false;
+    }
     context = i.ctx;
     if (in.ray_reconstruction && !i.rr_dropped) {
       companion = i.comp_ctx;
@@ -3411,7 +3477,8 @@ void DlssBackend::RequestCompanion(const BackendRequest& request) {
   }
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed || i.status.state != BackendState::kAvailable || i.stop || i.rr_dropped || !i.init_done) {
+    if (i.DeviceLost() || i.status.failed || i.status.state != BackendState::kAvailable || i.stop ||
+        i.rr_dropped || !i.init_done) {
       return;
     }
     if (i.comp_want && i.comp_request == request) {
@@ -3426,7 +3493,7 @@ void DlssBackend::RequestCompanion(const BackendRequest& request) {
   std::vector<std::shared_ptr<Context>> retire;
   {
     std::lock_guard lock(i.mu);
-    if (i.status.failed || i.stop || i.rr_dropped) {
+    if (i.DeviceLost() || i.status.failed || i.stop || i.rr_dropped) {
       return;
     }
     if (i.comp_ctx && !(i.comp_ctx->request == request)) {
@@ -3457,7 +3524,8 @@ void DlssBackend::ReleaseCompanion() {
 bool DlssBackend::CompanionReady(const BackendRequest& request) const {
   const Impl& i = *impl_;
   std::lock_guard lock(i.mu);
-  return i.comp_ctx && i.comp_ctx->request == request && !i.status.failed && !i.rr_dropped;
+  return !i.DeviceLost() && i.comp_ctx && i.comp_ctx->request == request && !i.status.failed &&
+         !i.rr_dropped;
 }
 
 void DlssBackend::Impl::DropRr(const std::string& why) {

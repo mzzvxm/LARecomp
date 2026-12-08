@@ -14,6 +14,9 @@
 #endif
 #include "vulkan_pipeline_cache.h"
 #include "windows_floor.h"
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+#include "xess_sr_vulkan.h"
+#endif
 
 #include <fstream>
 #include <mutex>
@@ -182,6 +185,12 @@ bool Device::Initialize(const Options& options) {
     if (Open(options)) {
       return true;
     }
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+    if (backend == Backend::kVulkan && xess::RetryVulkanWithoutXeSS()) {
+      REXLOG_WARN("[gpu] XeSS-SR Vulkan requirements were refused; retrying Vulkan without them");
+      if (Open(options)) return true;
+    }
+#endif
     // A Vulkan interface or device that was made through NVIDIA Streamline's hook (DLSS is the
     // choice, temporal_dlss.h) and could not be made: once more without it, before another
     // backend is tried. DLSS is then off for the rest of the process.
@@ -227,7 +236,9 @@ bool Device::Open(const Options& options) {
 
   // NVIDIA Streamline on Vulkan has to start before the instance exists (only when DLSS is the
   // saved choice, on an NVIDIA GPU; nothing otherwise, and nothing on D3D12).
-  dlss::BeforeDevice(ActiveBackend(), options.preferred_adapter);
+  if (ActiveBackend() != Backend::kVulkan || !dlss::VulkanInstanceProcAddr()) {
+    dlss::BeforeDevice(ActiveBackend(), options.preferred_adapter);
+  }
 
   interface_ = backend::CreateInterface();
   if (!interface_) {
@@ -403,7 +414,9 @@ bool Device::Open(const Options& options) {
 void Device::Shutdown(const std::function<void(const char*)>& part) {
   if (vulkan_pipeline_cache_) {
     if (part) part("the Vulkan pipeline cache");
-    SaveVulkanPipelineCache();
+    // The caller has stopped all workers. The final save owns the cache and
+    // still runs if the renderer closed admission for background reads.
+    vulkan_pipeline_cache_->Save(*device_, IsLost());
     vulkan_pipeline_cache_->LogSummary();
     vulkan_pipeline_cache_.reset();
   }
@@ -746,12 +759,17 @@ void Device::AppendLossReport(std::span<const std::string> lines) {
 }
 
 void Device::MaybeForceRemoval() {
-  if (force_removal_attempted_ || loss_report_path_.empty() || frame() < 120 ||
+  if (force_removal_attempted_ || loss_report_path_.empty() ||
       !larecomp::settings::mcla_gpu_force_device_removal.Get() || !device_ || IsLost()) {
     return;
   }
+  const uint64_t submitted_frame = frame();
+  if (submitted_frame < static_cast<uint64_t>(larecomp::settings::mcla_gpu_force_device_removal_frame.Get())) {
+    return;
+  }
   force_removal_attempted_ = true;
-  REXLOG_WARN("[gpu] mcla_gpu_force_device_removal: requesting removal after frame submit");
+  REXLOG_WARN("[gpu] mcla_gpu_force_device_removal: requesting removal after frame submit (frame {})",
+              submitted_frame);
   if (!backend::ForceDeviceRemoval(device_.get())) {
     REXLOG_WARN("[gpu] this backend or runtime cannot force device removal");
   }

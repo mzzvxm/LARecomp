@@ -521,6 +521,7 @@ void MCLAFrameStart() {
     // read back. Two atomic loads and a cvar read when nothing asks.
     mc::cinematic::CaptureGate();
     mcla::gpu::latency::OnFrameStart();
+    mcla::gpu::latency::XellFrameStart();
     // After the driver's wait.
     last_start_us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
