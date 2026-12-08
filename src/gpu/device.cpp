@@ -218,7 +218,9 @@ bool Device::Open(const Options& options) {
 
   // NVIDIA Streamline on Vulkan has to start before the instance exists (only when DLSS is the
   // saved choice, on an NVIDIA GPU; nothing otherwise, and nothing on D3D12).
-  dlss::BeforeDevice(ActiveBackend(), options.preferred_adapter);
+  if (ActiveBackend() != Backend::kVulkan || !dlss::VulkanInstanceProcAddr()) {
+    dlss::BeforeDevice(ActiveBackend(), options.preferred_adapter);
+  }
 
   interface_ = backend::CreateInterface();
   if (!interface_) {
