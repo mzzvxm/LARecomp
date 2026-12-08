@@ -493,18 +493,23 @@ inline constexpr bool AutoWanted(Class c) { return c != Class::kLow; }
 // ---------------------------------------------------------------------------
 
 inline constexpr int64_t kIdleDropMs = 3000;   // idle image release during play
-inline constexpr uint32_t kMaxHeldMs = 100;   // wall-clock limit for a held picture during play
+inline constexpr uint32_t kMaxHeldMs = 100;
+// The guest can ask to hold seven updates between draws at its longest fixed cadence.
+inline constexpr uint64_t kHitchHeldFrames = 7;
 
 // A take's empty mirror phase asks to reuse its picture on that update. Writing the previous
 // frame can take arbitrarily long without advancing the update cadence.
 class PictureAge {
  public:
-  constexpr PictureAge(uint32_t ms, bool capture_take) : ms_(ms), capture_take_(capture_take) {}
+  constexpr PictureAge(uint32_t ms, uint64_t frames, bool capture_take)
+      : ms_(ms), frames_(frames), capture_take_(capture_take) {}
   constexpr uint32_t Milliseconds() const { return ms_; }
-  constexpr bool Current() const { return capture_take_ || ms_ <= kMaxHeldMs; }
+  // The renderer can stall after the guest has already asked to hold the next update.
+  constexpr bool Current() const { return capture_take_ || ms_ <= kMaxHeldMs || frames_ <= kHitchHeldFrames; }
 
  private:
   uint32_t ms_;
+  uint64_t frames_;
   bool capture_take_;
 };
 
@@ -521,9 +526,13 @@ struct Lifetime {
   }
 };
 
-// Both readers keep the requested picture for the take's scheduled held updates.
-inline constexpr bool StampDue(bool whole, PictureAge age, bool rect_valid, bool stamp_wanted) {
-  return whole && rect_valid && stamp_wanted && age.Current();
+enum class HudStamp : uint8_t { kNone, kPicture, kClear };
+
+// A redirected HUD view without a usable picture needs the rear phase's black clear.
+// Otherwise the copy would pick up the main camera's colour at the mirror rectangle.
+inline constexpr HudStamp HudStampFor(bool whole, PictureAge age, bool rect_valid, bool stamp_wanted) {
+  if (!rect_valid || !stamp_wanted) return HudStamp::kNone;
+  return whole && age.Current() ? HudStamp::kPicture : HudStamp::kClear;
 }
 
 // ---------------------------------------------------------------------------
