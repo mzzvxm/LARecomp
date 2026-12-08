@@ -691,10 +691,10 @@ size_t CountOf(const std::string& text, const std::string& needle) {
 }
 
 void SourceChecks() {
-  std::string trace, common, apply_ps, apply_cpp, apply_h, host_h, host_cpp, cmake, shaders_h, order_h, renderer_cpp, renderer_h, precache_h, rr_rules, gi_common, frame_h, rules_h, denoise_ps, denoise_pt;
+  std::string trace, common, apply_ps, apply_cpp, apply_h, host_h, host_cpp, cmake, shaders_h, shader_blobs, order_h, renderer_cpp, renderer_h, precache_h, rr_rules, gi_common, frame_h, rules_h, denoise_ps, denoise_pt;
   const bool read = Slurp(g_dir + "/hlsl/gi_pixel_trace_cs.hlsl", &trace) && Slurp(g_dir + "/hlsl/gi_pixel_common.hlsli", &common) && Slurp(g_dir + "/hlsl/gi_apply_ps.hlsl", &apply_ps) &&
                     Slurp(g_dir + "/gi_apply.cpp", &apply_cpp) && Slurp(g_dir + "/gi_apply.h", &apply_h) && Slurp(g_dir + "/gi_pixel.h", &host_h) && Slurp(g_dir + "/gi_pixel.cpp", &host_cpp) &&
-                    Slurp(g_dir + "/CMakeLists.txt", &cmake) && Slurp(g_dir + "/host_shaders.h", &shaders_h) && Slurp(g_dir + "/frame_order.h", &order_h) && Slurp(g_dir + "/renderer.cpp", &renderer_cpp) &&
+                    Slurp(g_dir + "/CMakeLists.txt", &cmake) && Slurp(g_dir + "/host_shaders.h", &shaders_h) && Slurp(g_dir + "/host_shaders.cpp", &shader_blobs) && Slurp(g_dir + "/frame_order.h", &order_h) && Slurp(g_dir + "/renderer.cpp", &renderer_cpp) &&
                     Slurp(g_dir + "/renderer.h", &renderer_h) && Slurp(g_dir + "/host_precache.h", &precache_h) && Slurp(g_dir + "/dlss_rr_rules.h", &rr_rules) && Slurp(g_dir + "/hlsl/gi_common.hlsli", &gi_common) &&
                     Slurp(g_dir + "/gi_frame.h", &frame_h) && Slurp(g_dir + "/gi_pixel_rules.h", &rules_h) && Slurp(g_dir + "/hlsl/rt_denoise_plain_spatial_cs.hlsl", &denoise_ps) &&
                     Slurp(g_dir + "/hlsl/rt_denoise_plain_temporal_cs.hlsl", &denoise_pt);
@@ -832,7 +832,7 @@ void SourceChecks() {
         "BUILD: the host, the two trace compiles (shader model 6.5), the two diffuse denoiser compiles and the test are in CMakeLists.txt");
   Check(Has(denoise_ps, "-D RT_DN_PROFILE=RT_DN_PROFILE_DIFFUSE") && Has(denoise_pt, "RT_DN_PASS_TEMPORAL"), "BUILD: the plain stages' own words name the diffuse compile");
   for (const char* stem : {"gi_pixel_trace_cs", "gi_pixel_trace_ms_cs", "rt_denoise_diffuse_spatial_cs", "rt_denoise_diffuse_temporal_cs"}) {
-    Check(CountOf(shaders_h, std::string("#include \"") + stem + ".hlsl.dxil.h\"") == 1 && CountOf(shaders_h, std::string("#include \"") + stem + ".hlsl.spirv.h\"") == 1, std::string("BUILD: host_shaders.h includes ") + stem + " once for each backend");
+    Check(CountOf(shader_blobs, std::string("#include \"") + stem + ".hlsl.dxil.h\"") == 1 && CountOf(shader_blobs, std::string("#include \"") + stem + ".hlsl.spirv.h\"") == 1, std::string("BUILD: host_shaders.cpp includes ") + stem + " once for each backend");
   }
   Check(Has(shaders_h, "GiPixelTraceShader(bool multisampled)") && Has(shaders_h, "RtDenoiseDiffuseShader(bool temporal)") && Has(shaders_h, "RtDenoisePlainShader(bool temporal)"), "BUILD: the accessors, the specular ones kept");
 
