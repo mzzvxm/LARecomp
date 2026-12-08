@@ -43,7 +43,6 @@ uint32_t ReadHistoryCap() {
 }
 
 uint32_t RawScale() {
-  //
   return larecomp::settings::mcla_gpu_rtao_raw_scale.Get() == 1 ? 1u : 2u;
 }
 }  // namespace rtao_denoise
@@ -124,7 +123,6 @@ const HostImage* RtAoDenoise::Record(const Frame& in, uint32_t history_limit) {
   // AO makes the shared vehicle table compute-readable before the trace.
   //
   // RtAo::RecordFilter marks the timing span.
-  //
   RtDenoise::Frame v2 = pass;
   v2.iterations = rt_denoise::v2::kAmbientIterations;
   if (in.motion_still) {

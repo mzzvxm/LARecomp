@@ -204,7 +204,6 @@ void ReadDevice(GpuFacts& out, const Device& device) {
     ReadD3dCaps(out, *static_cast<ID3D12Device*>(native.device));
   } else {
     // DXGI's dotted driver version is also what the Windows L0 reader sees on a Vulkan start.
-    //
     GpuFacts windows;
     ReadDxgiAdapters(windows, 0, /*read_uma=*/false);
     const auto match = std::ranges::find_if(windows.adapters, [&](const Adapter& adapter) {
@@ -415,8 +414,6 @@ void RefreshGpuFacts(GpuFacts& out) {
   else out.ray_regen.reset();
 
   // A lazy provider can remain unanswered until its row is used. It can update a final file later.
-  //
-  //
   out.pending = (kFfxBuilt && !upscalers.probed) || (kDlssBuilt && !upscalers.dlss_probed) ||
                 !fg.probed || !dlss_fg.probed ||
                 (out.denoiser == "nvidia" && rr.asked && !rr.queried);

@@ -106,7 +106,7 @@ void RunOnFixture() {
   // The ray of version 4 (src/gpu/car_selfrefl_rules.h has the same arithmetic, which car_selfrefl_rules_test.cpp checks): the
   // numbers in the helper are the ones of that header. Version 5 adds the host's ray traced image in front of the march, version 6 reads it with a 3x3 B-spline.
   Check(sp::kCarSelfReflVariantVersion == 13, "the stamp rebuilds the variant for safe descriptor indices");
-  // Version 10 (RT-PARKED-PAINT): a draw with the flag bit 2 reads the history's distance as abs(a) in the self-test and in the lookup of the ray traced image, and nothing else changes
+  // Version 10: flag bit 2 makes the self-test and the ray traced lookup read the history's distance as abs(a). The rest of the shader is unchanged.
   // (src/gpu/car_selfrefl_rules.h PaintHistoryDistance is the same arithmetic).
   Check(Contains(text, "const float ownDistance = ((slots.w & 4u) != 0u) ? abs(own.a) : own.a;") && Contains(text, "if (!(ownDistance > 0.0) || agreement <= 0.0)") &&
             Contains(text, "const float agreement = 1.0 - smoothstep(0.5 * tolerance, tolerance, abs(ownDistance - start.w));"),
@@ -177,7 +177,7 @@ void RunOnFixture() {
   Check(Contains(text, "if (view == 6u)") && Contains(text, "if (view == 7u)") && Contains(text, "return hit.colour * CarReflCoatAmount(hit);"),
         "version 8: the debug views 6 (the layer's amount) and 7 (what it adds)");
   Check(Contains(text, "static const float kCarReflAmountViewGain = 64.0;") && Contains(text, "return float3(amount, amount, amount) * (unit * kCarReflAmountViewGain);"),
-        "RT-HIT-SHADING-6: the debug view 6 writes the amount 64 times the target's unit (rthit4's pictures showed it at the unit as codes 2 to 4: no ramp could be read off them)");
+        "the debug view 6 writes the amount 64 times the target's unit (a capture showed it at the unit as codes 2 to 4: no ramp could be read off them)");
   Check(Contains(text, "if (rt.use > 0.5)") && text.find("if (rt.use > 0.5)") < text.find("CarReflSum sum = (CarReflSum)0;"),
         "an answer from the image returns before the march's loop");
   Check(Contains(text, "if (view == 5u)") && Contains(text, "float rt;"), "the debug view 5 and the result's field for it");
@@ -273,7 +273,7 @@ void RunOnTrafficFixture() {
   const size_t traffic_from = text.find("// LARecomp variant car_selfrefl"), traffic_to = text.find("[shader(\"pixel\")]");
   std::string traffic_helper = traffic_from == std::string::npos ? std::string() : text.substr(traffic_from, traffic_to - traffic_from);
   const std::string no_image =
-      "    // The traffic paint (RT-TRAFFIC-REFL, version 9): the host's ray traced image is its only source, a frame without one is the game's paint.\n"
+      "    // The traffic paint (version 9): the host's ray traced image is its only source, a frame without one is the game's paint.\n"
       "    if ((g_CarReflC.w & 1u) == 0u)\n"
       "    {\n"
       "        return result;\n"

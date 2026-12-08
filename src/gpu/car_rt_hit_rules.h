@@ -39,7 +39,6 @@
 // Reflection checks on D3D12 and Vulkan:
 // Compare a neighbouring car's shaded flank and sharp clear-coat reflection in a fixed scene.
 //
-//
 // Control the terms with scene settings or launch options:
 //    mcla_gpu_car_rt_clearcoat 0 (no coat), mcla_gpu_car_rt_hit_reach 4 (the old reach), mcla_gpu_car_rt_hit_cascade false, mcla_gpu_car_rt_hit_shading false (the old stand-in).
 // For timing, enable mcla_gpu_pass_timing and use the same fixed scene at 1920x1080
@@ -253,9 +252,6 @@ inline float DenoiseScale(float w) { return 1.0f - DecodeAuxSharp(w); }
 // THE PASS/RULE PAIR: car_rt_refl_cs.hlsl and car_rt_refl_opp.hlsli (MirrorShare, ConeHitCounts, the sign), car_rt_hit_shade.hlsli (their helpers); the paint: shaderpack/variants/car_selfrefl.cpp (version 8:
 // CarReflCoat, g_CarReflC.w bit 1 = kCoatLayerFlag of car_selfrefl_rules.h, debug views 6 and 7). Switch: mcla_gpu_car_rt_coat_layer (debug).
 // View 6 isolates the clear-coat layer so its edge can be compared with the glossy cone.
-//
-//
-//
 
 // The mirror's least share of a texel whose mirror ray hit another car.
 inline constexpr float kOthersSharpShare = 0.9f;
@@ -289,7 +285,6 @@ inline float CoatLayerMix(float paint, float car_colour, float amount) { return 
 // slots.w of the push: the cone's rays (1 to 4) from bit 8 (bits 16 and 17 are the stats flag and the blue flag) and the cone pattern's phase, 0..1023, in bits 18 to 27 (the scene's noise index
 // masked like the other effects' frame terms; it was 0..7 in the low byte, which repeated the cone's pattern every 8 frames and left a third of its noise as a 7.5 Hz shimmer under the history's weight of 0.75).
 // The push block stores the cone pattern phase in bits 18 through 27.
-//
 inline constexpr uint32_t kPhaseShift = 18;
 inline constexpr uint32_t kPhaseMask = 1023u;
 inline uint32_t PackPhaseRays(uint32_t phase, uint32_t rays) { return ((phase & kPhaseMask) << kPhaseShift) | (std::clamp<uint32_t>(rays, 1u, 4u) << 8); }

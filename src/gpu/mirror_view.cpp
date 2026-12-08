@@ -80,7 +80,7 @@ void NoteMirrorPhase(bool begin, bool hud_stamp) {
   static std::atomic<bool> g_open{false};  // trivially destructible: nothing to leak at the hard exit
   if (begin) {
     g_open.store(true, std::memory_order_relaxed);
-    // The phase's own field goes with its begin (MV-J2): the camera of this phase was built just before, on this thread, so the latest camera facts are its (mirror_view_link.h PhaseField).
+    // The phase's own field goes with its begin: the camera of this phase was built just before, on this thread, so the latest camera facts are its (mirror_view_link.h PhaseField).
     OnGuestSceneComposited(hud_stamp ? mirror_view::kMarkerBegin : mirror_view::kMarkerBeginNoStamp,
                           mirror_view::PackPhaseField(mirror_view::PhaseFieldOf(mirror_view::CurrentCamera())));
   } else if (g_open.exchange(false, std::memory_order_relaxed)) {

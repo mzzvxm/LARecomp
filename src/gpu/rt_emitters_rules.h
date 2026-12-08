@@ -25,12 +25,6 @@
 // static count and the groups are row 44 of gRtWorld (rt_world_frame_rules.h kRowEmitters).
 //
 //
-//
-//
-//
-//
-//
-//
 // Pure: no renderer, no guest, no SDK. rt_emitters_rules_test.cpp holds it.
 // ===========================================================================
 

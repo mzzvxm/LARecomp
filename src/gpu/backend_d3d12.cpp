@@ -71,7 +71,6 @@ void __stdcall OnD3D12DebugMessage(D3D12_MESSAGE_CATEGORY category,
   switch (severity) {
     case D3D12_MESSAGE_SEVERITY_CORRUPTION:
     case D3D12_MESSAGE_SEVERITY_ERROR:
-      //
       PipelineDebugCapture::Append(description);
       REXLOG_ERROR("[gpu] D3D12 debug layer (category {}, id {}): {}",
                    static_cast<int>(category), static_cast<int>(id),
@@ -697,7 +696,6 @@ void RecordCrashPass(plume::RenderCommandList* list, std::string_view label) {
   }
   // Same UTF-16 PIX encoding as Plume's BeginEvent. A point marker makes the
   // pass boundary self-contained when a logical frame uses multiple lists.
-  //
   std::wstring text(device_fault::kDredPassPrefix.begin(), device_fault::kDredPassPrefix.end());
   text.append(label.begin(), label.end());
   commands->d3d->SetMarker(0, text.c_str(), UINT((text.size() + 1) * sizeof(wchar_t)));
@@ -710,7 +708,6 @@ bool ForceDeviceRemoval(plume::RenderDevice* device) {
       !removable) {
     return false;
   }
-  //
   removable->RemoveDevice();
   return true;
 }
@@ -949,7 +946,6 @@ PresentResult PresentNowait(plume::RenderSwapChain* swap_chain) {
                        (chain->swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
   const UINT flags = DXGI_PRESENT_DO_NOT_WAIT | (tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
   static_assert(kDxgiWasStillDrawing == DXGI_ERROR_WAS_STILL_DRAWING);
-  //
   const ScopedGpuWaitDetail detail(GpuWaitKind::kPresentCall);
   return ClassifyDxgiPresentNowait(chain->d3d->Present(interval, flags));
 }
@@ -1236,7 +1232,6 @@ WaveOps QueryWaveOps(plume::RenderDevice* device) {
     return out;
   }
   // WaveOps is the one answer for the wave intrinsics of shader model 6.0 (basic, vote, ballot, reductions) in every stage; a query that fails says nothing.
-  //
   D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
   if (FAILED(dev->d3d->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1)))) {
     return out;

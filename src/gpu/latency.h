@@ -187,8 +187,11 @@ void PollXellReset(Device& device);
 // the frame bookkeeping.
 void Initialize(Device& device, SwapChain& swap_chain);
 // After the render thread stopped, before the swap chain goes: the driver is
-// told to leave the mode and the vendor's objects are released.
-void Shutdown(bool keep_streamline = false);
+// told to leave the mode and the vendor's objects are released on orderly exit.
+// On a retained exit, stops publishing reducers and returns whether their
+// window references were detached without waiting on a call in progress.
+enum class ShutdownMode { kOrderly, kRetainedWindow };
+bool Shutdown(ShutdownMode mode = ShutdownMode::kOrderly);
 
 // A guest frame's command list was opened (its first scene record, or its
 // present when it had none): RENDERSUBMIT_START.

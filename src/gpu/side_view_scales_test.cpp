@@ -11,7 +11,6 @@
 //
 // The side-view tests define expected Auto scales independently of the implementation tables.
 // Changing a class default or a scale rule in the headers requires updating the corresponding expectation.
-//
 
 #include <cstdint>
 #include <cstdio>

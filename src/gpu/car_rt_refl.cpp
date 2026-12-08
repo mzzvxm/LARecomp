@@ -398,7 +398,7 @@ void CarRtRefl::BeginFrame(bool reflection_on, bool garage) {
   if (!garage) city_.BeginFrame(true, one_ray_);  // the city in the reflections (the setting's cell; the scene service's wants)
 }
 
-// RT-PARKED-PAINT: see car_rt_refl.h. The view is the one OnHistory will trace against (the scene built it before the trigger).
+// see car_rt_refl.h. The view is the one OnHistory will trace against (the scene built it before the trigger).
 std::vector<car_rt_parked_paint::Mark> CarRtRefl::ParkedMarks(const HistoryInfo& info) {
   if (!active_ || !ready_ || !scene_ || !info.image || !info.image->texture || info.image->slot == kNoSlot) {
     return {};
@@ -518,7 +518,6 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
   const bool stable_held = stable_[0].texture || stable_[1].texture;
   const bool stable_size_ok = stable_[0].width == history.width && stable_[0].height == history.height && stable_[1].width == history.width && stable_[1].height == history.height;
   // Retain the allocated history images across short gaps while a temporal upscaler takes the frame.
-  //
   const bool stable_gap = !v2_paint && car_rt_refl::DenoisePassCount(int(larecomp::settings::mcla_gpu_car_selfrefl_rt_denoise.Get()), tan_half) > 0 && info.upscaler && noise_resolve::ResolveOn(larecomp::settings::mcla_gpu_noise_resolve_no_upscaler.Get(), larecomp::settings::mcla_gpu_noise_resolve_cone.Get());
   const noise_resolve::HistoryImages stable_keep = stable_life_.Frame(resolve_history, stable_gap, stable_held, stable_size_ok);
   if (!resolve_history && stable_held && stable_keep != noise_resolve::HistoryImages::kKeep) {
@@ -624,8 +623,6 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
     }
     current = car_rt_opp_refl::MergeRects(std::move(current), std::numeric_limits<uint32_t>::max());
   }
-  //
-  //
   const auto trace_regions = paint::PaintDispatch(trace_coverage_, image_.serial, current, full, one_ray);
   for (const paint::PaintRect& rect : trace_regions) {
     const TracePush trace_push{push, {uint32_t(rect.x0), uint32_t(rect.y0), info.tile_slot + 1u, 0u}};
@@ -730,7 +727,6 @@ bool CarRtRefl::OnHistory(plume::RenderCommandList* list, const HistoryInfo& inf
                              stable_coat_ == level.coat && stable_exp_bias_ == info.exp_bias && stable_frame_ + 1 == info.frame &&
                              stable_[0].width == history.width && stable_[0].height == history.height &&
                              car_rt_refl::ConeHistoryMatches(stable_garage_, info.garage, stable_pose_, pose);
-      //
       stable_pose_ = pose;
       stable_garage_ = info.garage;
       const float keep = have_last ? noise_resolve::ConeHistoryWeight(stable_frames_) : 0.0f;

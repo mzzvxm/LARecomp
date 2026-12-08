@@ -9,7 +9,6 @@
 // at the same moment (the ambient task) may read a half-written pair once: the draw is then one arbitrary number, nothing else happens.
 //
 //
-//
 
 #include "scene_seed_runtime.h"
 

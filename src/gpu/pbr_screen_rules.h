@@ -1,6 +1,5 @@
 // CPU counterpart of hlsl/pbr_screen_common.hlsli and the setting for the shared lighting model.
 //
-//
 // The helpers use the shared C++ BRDF (pbr_brdf_rules.h, namespace larecomp::gpu::pbr) for roughness, metalness, class reflectance and the split sum. The
 // test (src/gpu/pbr_screen_test.cpp) compiles the .hlsli AND the contract's header as C++ and checks each function against this twin on random pixels, and against the definitions (a metal's weight is its
 // albedo's split sum and tints; a dielectric's is grey; an emissive pixel reflects nothing; a pure metal takes no diffuse light; the calibration of the diffuse share ...).

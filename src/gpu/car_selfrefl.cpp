@@ -333,7 +333,6 @@ void CarSelfRefl::BeginFrame(gbuffer::PauseFxView pause_fx) {
   }
   // Reports whether the ray-traced reflections can run this frame to the denoiser setting (denoiser_setting.h). Reflections are a Ray Reconstruction consumer
   // (rr::kConsumers). The temporal system reads the consumer state before this call (frame_order.h kBeginTemporal, kBeginCarRefl), so the plan lags by one frame. This call sets a flag.
-  //
   denoiser::NoteConsumer(rr::Consumer::kCarRtReflections, rt_ && rt_->active());
 }
 
@@ -690,7 +689,6 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
     FillCityScreen(&info.screen);
   }
   pass_timing_->Mark(list, "car history");
-  //
   const bool tiled = tile_pipeline && RecordTiles(list, tile_pipeline, pipeline, push, shared);
   if (!tiled) {
     tile_history_serial_ = 0;
@@ -701,7 +699,7 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
     ++passes_shared_;
   }
   if (rt_ && summary.stencil_slot != kNoSlot) {
-    // RT-PARKED-PAINT: the parked cars' texels, marked before the car dump reads the image and before the ray traced pass reads it
+    // the parked cars' texels, marked before the car dump reads the image and before the ray traced pass reads it
     const std::vector<car_rt_parked_paint::Mark> marks = rt_->ParkedMarks(info);
     if (!marks.empty()) {
       RecordMarks(list, pipeline, push, marks);
@@ -721,7 +719,7 @@ bool CarSelfRefl::RecordHistory(const ResolveCache::Summary& summary, plume::Ren
   return true;
 }
 
-// RT-PARKED-PAINT: one draw of the history pass in its mark mode (hlsl/car_history_ps.hlsl) for each mark, into the image the pass just made. The scissor is the car's rectangle in history texels; the push is
+// one draw of the history pass in its mark mode (hlsl/car_history_ps.hlsl) for each mark, into the image the pass just made. The scissor is the car's rectangle in history texels; the push is
 // the pass's own with the mode, and the car's near and far view distance as float bits. Cheap by construction: only the pixels inside a parked car's rectangle run, and each reads the stencil first.
 void CarSelfRefl::RecordMarks(plume::RenderCommandList* list, plume::RenderPipeline* pipeline, const Push& base, const std::vector<car_rt_parked_paint::Mark>& marks) {
   std::vector<Push> pushes;
@@ -780,9 +778,6 @@ void CarSelfRefl::FillCityScreen(CityRefl::ScreenIn* out) const {
   out->valid = levels != 0;
 }
 
-//
-//
-//
 const HostImage* CarSelfRefl::SharedColour(uint32_t render_width, uint32_t render_height) const {
   if (source_ == 1 || !screen_ || !screen_->Frame().Has(screen::kColourPost)) {
     return nullptr;
@@ -817,7 +812,7 @@ void CarSelfRefl::FillConstants(const XenosState& state, bool upscaler_running, 
   // The vehicle this draw belongs to: the ID its stencil write names (4 ID + {0, 1}).
   const uint32_t ids = temporal::StencilIdsWritten(state) & ~1u & ((1u << temporal::kVehicleIds) - 1u);
   const bool traffic_paint = car_rt_instances::PaintKindOf(ps_identity) == car_rt_instances::PaintKind::kTraffic;
-  // RT-PARKED-PAINT: a draw of the traffic paint that writes no vehicle ID is a PARKED car's (a moving one has an ID): it is given the constants of a still car, and the flag that says its history texels
+  // a draw of the traffic paint that writes no vehicle ID is a PARKED car's (a moving one has an ID): it is given the constants of a still car, and the flag that says its history texels
   // hold the negated distance (the history pass's marks of the cars the opponents' pass traces). A car with no mark has no texel at its place: the variant's self-test finds none and the game's paint stays.
   const bool parked = !pause_view_ && car_rt_parked_paint::StillConstantsFor(ids, traffic_paint, larecomp::settings::mcla_gpu_car_rt_parked_paint.Get());
   if (ids == 0) {
@@ -852,7 +847,7 @@ void CarSelfRefl::FillConstants(const XenosState& state, bool upscaler_running, 
     ++paint_parked_;
     if (!parked_logged_) {
       parked_logged_ = true;
-      REXLOG_INFO("{} the first draw of the traffic paint with no vehicle stencil ID given the constants of a still car (RT-PARKED-PAINT, mcla_gpu_car_rt_parked_paint): frame {}, history of frame {}, RT0 exponent "
+      REXLOG_INFO("{} the first draw of the traffic paint with no vehicle stencil ID given the constants of a still car (mcla_gpu_car_rt_parked_paint): frame {}, history of frame {}, RT0 exponent "
                   "bias {}, ray traced image {}",
                   kPrefix, frame_, history_frame_, exp_bias, rt_ && rt_->SlotFor(history_frame_) != car_selfrefl::kNoRtImage ? "yes" : "none (the game's paint stays)");
     }
@@ -948,8 +943,8 @@ void CarSelfRefl::Census() {
               paint_draws_, paint_with_history_, paint_motion_, paint_no_id_, paint_with_rt_, traffic_with_id_, traffic_no_id_,
               car_rt_instances::NoStencilNote(traffic_with_id_, traffic_no_id_), double(HeldBytes()) / (1024.0 * 1024.0),
               rt_ ? rt_->CensusText() : std::string());
-  // RT-PARKED-PAINT: the parked cars' marks and paint draws since the start (the words rtnext_post.py reads)
-  REXLOG_INFO("{} parked paint (RT-PARKED-PAINT), frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {} ({} marks in all, at most {} a frame, {} history texels of their rectangles); traffic paint draws given the "
+  // the parked cars' marks and paint draws since the start (the counters reported by the census)
+  REXLOG_INFO("{} parked paint, frame {}: mcla_gpu_car_rt_parked_paint {}; history passes with marks {} of {} ({} marks in all, at most {} a frame, {} history texels of their rectangles); traffic paint draws given the "
               "constants of a still car {} ({} of them with the ray traced image)",
               kPrefix, frame_, larecomp::settings::mcla_gpu_car_rt_parked_paint.Get() ? "on" : "off", mark_frames_, passes_run_, marks_made_, marks_most_, mark_texels_, paint_parked_, paint_parked_rt_);
   census_paint_ = paint_draws_;

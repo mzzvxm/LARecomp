@@ -3,7 +3,6 @@
 // The call shim for the game's script natives: see native_call.h for the convention. The call is
 // rex::ppc::GuestToHostFunction<void>(wrapper, context), also used to start scripts in cutscene_gallery.cpp.
 //
-//
 
 #include "native_call.h"
 

@@ -148,7 +148,6 @@ void EmitterTwinChecks(Lcg& rng) {
   }
   // the estimate: over a stratified set of noise the one emitter's estimate averages to the sum of the emitters that are not blocked (the same as the lamps' estimator); with the cap, to the capped sum when none is
   // blocked. Keep lit emitters on both sides of the wall (x > 3 is blocked) for every run.
-  //
   {
     const std::vector<hlsl_shim::EmitterRec> list = {
         {{-1.0f, 2.5f, 6.0f}, {0.2f, 0.1f, 0.3f}, 80.0f, 4.0f},

@@ -20,7 +20,6 @@
 // THE PIXEL'S OWN COLOUR is not read (the pass adds to the render target: it cannot sample it). The ceiling's room is therefore `cap x (ambient + sun) - luma(albedo) x T` with
 // T = ambient + sun x N.L (the light the game's constants say falls on it, without the sun's shadow and without the lamps): a pixel a lamp already fills keeps more room than it has.
 //
-//
 // THE AO'S ORDER. The occlusion's apply multiplies the pixel's colour by its factor first (the ambient's share of the light, contact shadows); this pass runs after it and multiplies its OWN
 // term by the occlusion's visibility (the near mask: contact scale, which the probes' 2 m spacing cannot see): lerp(1, ao_seen, saturate(strength x fade)), ao_seen the denoised
 // visibility (raised to the paint power on a vehicle's pixel), fade the occlusion's distance fade; the visibility image is the occlusion's own, so the sun share is NOT in it (the bounce is
@@ -44,7 +43,6 @@
 //
 // THIS FILE IS THE TWIN of hlsl/gi_apply_common.hlsli: gi_apply_test.cpp compiles the .hlsli as C++ and compares each function with the one here on random inputs. It includes nothing of Plume
 // or ReXGlue. Threading: render thread only (plain data and pure functions).
-//
 //
 // ===========================================================================
 

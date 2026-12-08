@@ -303,7 +303,7 @@ void RecordChecks() {
     const HitMaterial u = HitMaterial::Unpack(words);
     bool ok = u.word == m.word && u.texture == m.texture && u.layer == m.layer && u.key == m.key && u.shader_hash == m.shader_hash && u.emissive == m.emissive && u.grey_in_red == m.grey_in_red;
     for (int c = 0; c < 3; ++c) ok = ok && NearlyEqual(u.tint[c], m.tint[c], 1.0 / 1023.0, 0) && NearlyEqual(u.average[c], m.average[c], 1.0 / 1023.0, 0);
-    // the tint word's two spare bits are zero (a material that does not glow); the average word's bit 30 is the packed road's flag and bit 31 is zero (RT-GREEN-BAND)
+    // the tint word's two spare bits are zero (a material that does not glow); the average word's bit 30 is the packed road's flag and bit 31 is zero
     ok = ok && (words[2] >> 30) == 0 && (words[3] >> 31) == 0 && ((words[3] >> kMaterialGreyInRedShift) & 1u) == (m.grey_in_red ? 1u : 0u);
     ByteWriter w;
     m.Write(w);
@@ -342,7 +342,7 @@ void RecordChecks() {
     Check(kGlowNight == 0 && kGlowLens == 1 && kGlowAlways == 2 && kGlowKinds == 3 && kGlowShift == 30, "the glow kinds' numbers");
   }
   {
-    // RT-GREEN-BAND: the packed road's flag is bit 30 of the average word and changes nothing else in the record: the average's ten bit channels, the tint, the glow kind and every other word
+    // the packed road's flag is bit 30 of the average word and changes nothing else in the record: the average's ten bit channels, the tint, the glow kind and every other word
     // read the same with and without it
     int wrong = 0;
     Lcg grey_rng;
@@ -974,7 +974,7 @@ void DecodeChecks() {
       hm.average[c] = rng.Range(0.0f, 1.5f);
     }
     hm.emissive = m % 6 == 0 ? rng.Range(0.5f, 20.0f) : 0.0f;
-    hm.grey_in_red = m % 5 == 2;  // RT-GREEN-BAND: the packed roads
+    hm.grey_in_red = m % 5 == 2;  // the packed roads
     hm.Pack(&material_words[size_t(m) * 8]);
   }
   std::vector<HitTexture> texture_list(textures);

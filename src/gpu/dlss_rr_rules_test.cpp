@@ -884,7 +884,7 @@ void CheckPluginAndParsers() {
   row.raw_mode_built = AnyRawModeBuilt(none_built);
   Check(!WantRrPlugin(row) && !PluginWantedByChoice(row), "a table with no raw mode: the plugin is not asked for");
   row.raw_mode_built = AnyRawModeBuilt();
-  Check(WantRrPlugin(row) && PluginWantedByChoice(row), "the shipped table has raw modes (RR-INT): AUTO's start asks for the plugin");
+  Check(WantRrPlugin(row) && PluginWantedByChoice(row), "the shipped table has raw modes: AUTO's start asks for the plugin");
   row.setting = Denoiser::kRr;
   Check(WantRrPlugin(row), "the row's RR: asked for");
   row.setting = Denoiser::kOurs;
@@ -931,19 +931,19 @@ void CheckConsumers() {
   const bool built[kConsumerCount] = {true, true, true, true, true, true};
   for (size_t i = 0; i < kConsumerCount; ++i) {
     Check(kConsumers[i].raw_mode_built == built[i], std::string("today ") + kConsumers[i].name + (built[i] ? " has a raw mode" : " has none (the effect does not exist yet)"));
-    Check(!kConsumers[i].auto_uses_rr, std::string("today ") + kConsumers[i].name + ": AUTO does not trust RR with it before the RR-6 A/B");
+    Check(!kConsumers[i].auto_uses_rr, std::string("today ") + kConsumers[i].name + ": AUTO leaves Ray Reconstruction off pending an A/B comparison");
     Check(!kConsumers[i].auto_uses_rr || kConsumers[i].raw_mode_built, std::string(kConsumers[i].name) + ": AUTO trusts RR only with an effect that has a raw mode");
     Check(kConsumers[i].name != nullptr && kConsumers[i].name[0] != '\0', "every consumer has a name");
   }
   Check(kConsumers[size_t(Consumer::kSsr)].raw_mode_built && kConsumers[size_t(Consumer::kCarRtReflections)].raw_mode_built && kConsumers[size_t(Consumer::kCityRtReflections)].raw_mode_built, "SSR, the cars' ray traced reflections and the city's are the three with a raw mode");
   Check(kConsumers[size_t(Consumer::kRtGi)].raw_mode_built && !kConsumers[size_t(Consumer::kRtGi)].auto_uses_rr && std::string(InfoOf(Consumer::kRtGi).name) == "ray traced bounce light",
-        "the bounce light's per-pixel pass has a raw mode (CITY-RT G6) and AUTO does not trust RR with it before the RR-6 A/B");
+        "the bounce light's per-pixel pass has a raw mode and AUTO leaves Ray Reconstruction off pending an A/B comparison");
   Check(kConsumers[size_t(Consumer::kRtLights)].raw_mode_built && !kConsumers[size_t(Consumer::kRtLights)].auto_uses_rr && std::string(InfoOf(Consumer::kRtLights).name) == "ray traced light visibility",
-        "the ray traced light visibility has a raw mode (RT-LIGHTS-D1 part 2: RtLights::SetRawMode) and AUTO does not trust RR with it before the D4 A/B (C11)");
+        "the ray traced light visibility has a raw mode (RtLights::SetRawMode) and AUTO leaves Ray Reconstruction off pending an A/B comparison");
   Check(AnyConsumerOn(ConsumerBit(Consumer::kRtLights)) && !AnyAutoConsumerOn(ConsumerBit(Consumer::kRtLights)), "the light visibility on: a consumer, not one AUTO trusts");
   Check(AnyConsumerOn(ConsumerBit(Consumer::kSsr)) && AnyConsumerOn(ConsumerBit(Consumer::kCarRtReflections)) && AnyConsumerOn(ConsumerBit(Consumer::kCityRtReflections)) && AnyConsumerOn(kAllConsumers), "SSR on, the cars' reflections on, the city's on: a consumer is on");
-  Check(!AnyConsumerOn(0u) && AnyConsumerOn(ConsumerBit(Consumer::kRtGi)), "nothing on: no consumer; the bounce light's pass on (CITY-RT G6): a consumer");
-  Check(!AnyAutoConsumerOn(kAllConsumers) && !AnyAutoConsumerOn(ConsumerBit(Consumer::kSsr)), "all six on: AUTO still has no consumer it trusts (RR-6's A/B flips auto_uses_rr)");
+  Check(!AnyConsumerOn(0u) && AnyConsumerOn(ConsumerBit(Consumer::kRtGi)), "nothing on: no consumer; the bounce light's pass on: a consumer");
+  Check(!AnyAutoConsumerOn(kAllConsumers) && !AnyAutoConsumerOn(ConsumerBit(Consumer::kSsr)), "all six on: AUTO still has no enabled consumer (the A/B comparison informs auto_uses_rr)");
   Check(ConsumerBit(Consumer::kSsr) == 1u && ConsumerBit(Consumer::kCarRtReflections) == 2u && ConsumerBit(Consumer::kCityRtReflections) == 4u && ConsumerBit(Consumer::kRtGi) == 8u && ConsumerBit(Consumer::kRtLights) == 16u, "the bits");
   Check(std::string(InfoOf(Consumer::kSsr).name) == "screen-space reflections", "InfoOf");
   // The rules over a made-up table with cells flipped: SSR built and trusted, the car's reflections built and not trusted, the city's reflections trusted but not built (an A/B verdict that came before the raw
@@ -1368,14 +1368,14 @@ void CheckRawModes() {
     const RawModes gi_only = RawModesOf(ok, false, false, true);
     const RawModes gi_off = RawModesOf(ok, true, true, false);
     Check(both.RtGi() && gi_only.RtGi() && !gi_only.Ssr() && !gi_only.CarRefl() && !gi_off.RtGi() && gi_off.rt_gi == RawWhy::kSwitchOff && gi_off.Ssr() && gi_off.CarRefl() && none.RtGi(),
-          "CITY-RT G6: the bounce light's pass has its own switch: on it is raw beside the others (and by default), off it keeps its own filter while the other two stay raw");
+          "the bounce light's pass has its own switch: on it is raw beside the others (and by default), off it keeps its own filter while the other two stay raw");
     Check(!(gi_only == gi_off) && RawModesOf(ok, true, true, true) == both, "the bounce light's switch is part of the modes' comparison");
     // The fifth switch controls ray-traced light visibility independently. The default call enables raw mode for it.
     const RawModes lights_only = RawModesOf(ok, false, false, false, true);
     const RawModes lights_off = RawModesOf(ok, true, true, true, false);
     Check(both.RtLights() && lights_only.RtLights() && !lights_only.Ssr() && !lights_only.CarRefl() && !lights_only.RtGi() && !lights_off.RtLights() && lights_off.rt_lights == RawWhy::kSwitchOff && lights_off.Ssr() &&
               lights_off.CarRefl() && lights_off.RtGi() && none.RtLights(),
-          "RT-LIGHTS-D1: the light visibility has its own switch: on it is raw beside the others (and by default), off it keeps its own filter while the others stay raw");
+          "the light visibility has its own switch: on it is raw beside the others (and by default), off it keeps its own filter while the others stay raw");
     Check(!(lights_only == lights_off) && RawModesOf(ok, true, true, true, true) == both, "the light visibility's switch is part of the modes' comparison");
     const RawModes ao_off = RawModesOf(ok, true, true, true, true, false);
     Check(both.RtAo() && !ao_off.RtAo() && ao_off.rt_ao == RawWhy::kSwitchOff && ao_off.RtLights() && both != ao_off,
@@ -1388,7 +1388,7 @@ void CheckRawModes() {
   }
   Check(RawSwitchOn(1) && RawSwitchOn(2) && !RawSwitchOn(0), "the debug switches: 0 off, anything else on (the default is 1)");
   // the bounce light's switch has a third value: 2 is raw without the hit distance
-  Check(BounceHitWanted(1) && !BounceHitWanted(2) && BounceHitWanted(0) && RawSwitchOn(2), "CITY-RT G6: the bounce light's switch: 1 raw with the hit distance (the default), 2 raw without it (and still raw), 0 ours");
+  Check(BounceHitWanted(1) && !BounceHitWanted(2) && BounceHitWanted(0) && RawSwitchOn(2), "the bounce light's switch: 1 raw with the hit distance (the default), 2 raw without it (and still raw), 0 ours");
   Check(int(RawEffect::kCount) == 5 && std::string(RawEffectName(RawEffect::kRtGi)) == "the bounce light's per-pixel pass" && std::string(RawEffectName(RawEffect::kRtLights)) == "the ray traced light visibility",
         "five raw effects, preserving the original effect indices");
   Check(ConsumerOfEffect(RawEffect::kRtAo) == Consumer::kRtAo &&

@@ -65,7 +65,7 @@ namespace larecomp::shaderpack {
 
 // Hand bumped: the edits, the helper or the checks of this variant (its stamp line variants_headlight_version).
 // 2: the beam's calibration (peak 2.0, half distance 26 m: the road is lit out to 40 m), a new helper text: the packs are built again.
-// 3: the shadow lookup is a soft box of 3 x 3 texels instead of four point compares (LIGHT-SHADOW-SHAPE, 2026-11-20): a new helper text.
+// 3: the shadow lookup is a soft box of 3 x 3 texels instead of four point compares: a new helper text.
 // 4: a light has up to two shadow views, one for each headlamp of its car, and its share is their mean; eight views and a second view table in the block, 1072 bytes
 // instead of 672: a new helper text and a new block, and the G-buffer's block after it (the composed shaders) moves from byte 1280 to 1680.
 // 5: the shadow lookup is four Gathers of the 4 x 4 footprint compared at the receiver's plane, a contact hardening box and a fade at the view's border, instead of the 3 x 3 box

@@ -5,7 +5,7 @@
 // Reflections on the surfaces that show them in the screen's own picture: the wet road at night, the sidewalk, glass, metal, water. A Hi-Z ray march of the shared depth at HALF the picture's size, one
 // GGX-sampled ray a pixel (two at ultra), the colour of what it hits read from the shared colour_post, an accumulation over frames by the virtual image's reprojection, and an additive resolve into the
 // main colour at the picture's size. THE ROW: REFLECTIONS ON SURFACES, GRAPHICS > REFLECTIONS (mcla_gpu_ssr: auto, off, high, ultra); OFF by default because `auto` is the GPU class's cell
-// (gpu_class.h Effect::kSsr) and every cell is off until the owner has seen the pictures (the prepared cells are in gpu_class.h).
+// (gpu_class.h Effect::kSsr) and every class currently defaults to off.
 //   LEVELS      what each changes (ssr_rules.h NumbersOf): HIGH one ray a pixel, up to 40 Hi-Z steps, the history weight 0.90 (a mean of about 10 frames); ULTRA two rays a pixel (their mean: the trace
 //               shader's), up to 64 steps, 0.92 (about 12 frames). The size is the same for both: the images are HALF the picture's (11.9 MiB at 1080p, 47.5 MiB at 4K), the
 //               resolve into the colour is at the picture's size. The temporal part (clip, edge rule, vehicle rows) is part of both levels; the debug settings below tune it.

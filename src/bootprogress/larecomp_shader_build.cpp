@@ -503,10 +503,6 @@ class CommandLineSink final : public AppSink {
 
 }  // namespace
 
-//
-//
-//
-//
 int RunCommandLine(const std::filesystem::path& game_root) {
 #if defined(LARECOMP_HAS_GPU)
   // The folder the game itself will look in: shader_pack_dir, else the one OnConfigurePaths gave

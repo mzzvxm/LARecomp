@@ -105,7 +105,6 @@ inline void SetNote(Hook hook) {
 
 // Runs the note hook now, once (EndNow then skips it). The off switch's path (mcla_fast_exit=false) calls it before main returns: the SDK's
 // main wrapper closes its logger after main, leaving no logger for the C runtime's atexit handler.
-//
 inline void RunNote() {
   detail::State& s = detail::S();
   Hook note = nullptr;

@@ -663,7 +663,6 @@ enum class Resized {
 // for), and a size it will not give is said in the log instead of being left silent.
 // SetWindowPos uses the physical pixels SDL reports after setting per-monitor DPI awareness.
 //
-//
 // The log line below reports DPI awareness and
 // the scaling; "DPI unaware" there would mean every size in this file is virtualised.
 Resized ResizeWindow(HWND hwnd, Size want) {
@@ -993,9 +992,6 @@ void CentreWindow(SDL_Window* sdl, int client_width, int client_height) {
 // while the window is fullscreen or maximised (the SDL_SetWindowSize documentation), and answers
 // after the compositor has: so this says whether the window should be looked at again, and on the
 // last look says what became of the ask. False: the window has the size, or there is nothing to do.
-//
-//
-//
 bool ResizeWindow(SDL_Window* sdl, Size want, bool last_look) {
   if (!sdl || want.empty()) return false;
   const SDL_WindowFlags flags = SDL_GetWindowFlags(sdl);

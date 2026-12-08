@@ -11,7 +11,6 @@
 // zero: a light of no range. The rows are read as a StructuredBuffer<LlGpuLight> bound from `GpuLightHandles::lights_offset + LL_BUFFER_HEADER_BYTES` (element i is the light of
 // slot i). A ByteAddressBuffer reads count at lights_offset. Passes that loop over LL_MAX_LIGHTS do not need count.
 //
-//
 // THE TEXT must not use the names of the game's registers (r0..r31, c0..c255, p0, ps, a0, aL): every name here starts with Ll or LL_.
 
 #ifndef LARECOMP_LIGHT_LAWS_HLSLI

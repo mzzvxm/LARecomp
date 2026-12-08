@@ -165,7 +165,7 @@ inline ResidentRead ResidentLevel(float level, uint32_t first_mip, uint32_t mip_
 }
 
 // A texel as the material's albedo reads it (hlsl CityHitTexelAlbedo): the colour, or for a road's packed diffuse (`grey_in_red`: (grey, specular mask, nothing), citypack GroupGreyInRed) its red
-// channel as a grey. Read as a colour that texture is green or orange (RT-GREEN-BAND: the lime band along the lower half of the ray traced car paint).
+// channel as a grey. Read as a colour that texture is green or orange (as seen in the lime band along the lower half of the ray traced car paint).
 inline V3 TexelAlbedo(bool grey_in_red, V3 texel) { return grey_in_red ? V3{texel.x, texel.x, texel.x} : texel; }
 
 // The albedo from what was read: `texel` the diffuse at the level (rgb, in the picture's linear units), `textured` whether the texture path applies, the tint, the average, the vertex

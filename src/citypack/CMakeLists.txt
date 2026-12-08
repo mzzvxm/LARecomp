@@ -41,7 +41,6 @@ target_compile_features(larecomp_citypack PUBLIC cxx_std_23)
 target_include_directories(larecomp_citypack PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # guest_hash.cpp uses header-only xxHash (XXH_INLINE_ALL). Texture dumps and material table rows use the same XXH3-64 key.
 # The renderer and shader pack share an xxHash include directory. Set LARECOMP_XXHASH_INCLUDE_DIR to override the SDK's thirdparty/xxHash.
-#
 set(LARECOMP_XXHASH_INCLUDE_DIR "" CACHE PATH "Folder with xxhash.h (empty: LAR-XenosRecomp's)")
 get_filename_component(_larecomp_citypack_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(LARECOMP_XENOSRECOMP_DIR "${_larecomp_citypack_root}/thirdparty/LAR-XenosRecomp"
