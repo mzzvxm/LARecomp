@@ -718,14 +718,22 @@ bool RunStage(const sp::VariantDef& def, const std::vector<StageCase>& cases, Fa
     }
     return false;
   };
-  hooks.compile = [&](const std::string& hlsl, uint32_t spec, const std::string& label, sp::StageBlobs* blobs, std::string* why) { return compiler->Compile(hlsl, spec, label, blobs, why); };
   hooks.warn = [&](const std::string& line) { warnings->push_back(line); };
   const chain::FeatureInfo* row = chain::Find(def.feature);
   if (row == nullptr) {
     *error = "the stage has no row";
     return false;
   }
-  return sp::BuildStageShaders(def, *row, {}, targets, *sink, hooks, out, error);
+  sp::StagePlan plan{&def};
+  std::vector<sp::StageCompile> jobs;
+  sp::PlanStageShaders(def, *row, targets, hooks, &plan, &jobs, &plan.error);
+  std::vector<bool> ready(jobs.size());
+  return sp::BuildStageShaders(plan, jobs, *sink, [&](size_t index) {
+    auto& job = jobs[index];
+    if (!ready[index]) job.verdict = compiler->Compile(job.hlsl, job.spec, job.label, &job.blobs, &job.error);
+    ready[index] = true;
+    return true;
+  }, hooks, out, error);
 }
 
 void CheckPerShaderFailure() {
@@ -849,8 +857,9 @@ void CheckPerShaderFailure() {
   Check(sp::FateOf(ok_result) == sp::ShaderFate::kBuilt && sp::FateOf(skip) == sp::ShaderFate::kLeftOut && sp::FateOf(bad) == sp::ShaderFate::kFailed, "the fate follows the transform's ok / skip flags");
   // the builder goes through the loop for every shader of a stage (variant_pack.cpp), and only dxc's own rejection of a text is a shader's failure there (the rest of the compile's failures stop the stage)
   const std::string builder = ReadFile(std::string(__FILE__).substr(0, std::string(__FILE__).rfind("variants")) + "variant_pack.cpp");
-  Check(!builder.empty() && builder.find("BuildStageShaders(def, *row, vs_keys, targets, sink, hooks, &stage_shaders, error)") != std::string::npos &&
-            builder.find("return CompileChecked(worker, cancelled, formats, stage, hlsl, spec, label, &blobs->dxil, &blobs->spirv, why);") != std::string::npos &&
+  Check(!builder.empty() && builder.find("PlanStageShaders(def, *row, targets, hooks, plan, jobs, error)") != std::string::npos &&
+            builder.find("MergeVariantStages(plans, jobs, sink, wait, hooks, accept)") != std::string::npos &&
+            builder.find("return CompileChecked(worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label,") != std::string::npos &&
             builder.find("case DxcError::kCompileFailed: return CompileVerdict::kFailed;") != std::string::npos,
         "the builder runs the stage loop with the real compiler, and only dxc's own rejection is a shader's failure");
 }
