@@ -34,6 +34,7 @@ class CreationLoader {
 
   // Plume's Volk dispatch is process-wide. Start only after the previous interface and
   // device are gone. Keep next and its owning module valid until the new ones are gone.
+  // The two create lookups write attempt state and belong to the creation thread.
   static PFN_vkGetInstanceProcAddr Begin(PFN_vkGetInstanceProcAddr next, CreationCallbacks callbacks,
                                         const char* loader, Report report = nullptr) {
     attempt_ = {next, callbacks, loader, report};
