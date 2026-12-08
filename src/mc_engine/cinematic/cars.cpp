@@ -89,6 +89,7 @@
 #endif
 
 #include "car_spawn.h"
+#include "scene_wheels.h"
 #include "capture_mode.h"
 #include "director/director_math.h"
 #include "discord_rpc/discord_rpc.h"  // RpcInFreeRoam: the game's state machine is in Cruising
@@ -1749,6 +1750,30 @@ bool SceneCarsReadyForTake(std::string* waiting_for) {
     return CarsSettled(true, waiting_for);
 }
 
+unsigned ResetSceneWheels() {
+    uint8_t* base = Membase();
+    if (!base) return 0;
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    const auto word = [base](uint32_t field) { return Mapped(field, 4) ? R32(base, field) : 0u; };
+    const auto read = [base](uint32_t field) -> std::optional<float> {
+        return Mapped(field, 4) ? std::optional(RF(base, field)) : std::nullopt;
+    };
+    const auto clear = [base](uint32_t field) { std::memset(base + field, 0, 4); };
+    unsigned reset = 0;
+    for (const CarEntry& entry : g.dir.registry().entries()) {
+        const auto placement = g.dir.PlacementOf(entry.id, g.path_clock);
+        if (placement.route_controlled) continue;
+        if (entry.is_player && std::none_of(g.keys.begin(), g.keys.end(), [](const CarKey& key) {
+                return key.applied && key.cmd.id == "player" && key.cmd.verb == CarVerb::kPlace;
+            })) continue;
+        const uint32_t racer = entry.is_player ? PlayerRacer(base) : placement.racer;
+        const uint32_t entity = racer ? word(racer + kRacerEntityAt) : 0;
+        const uint32_t vehicle = entity ? word(entity + 8) : 0;
+        if (vehicle) reset += scene_wheels::Reset(vehicle, placement.hold_final_update.has_value(), word, read, clear);
+    }
+    return reset;
+}
+
 uint64_t SceneCarPlacementProgress() {
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
     return g.dir.placement_progress();
@@ -1846,6 +1871,7 @@ std::vector<std::string> ListCarModels() { return {}; }
 bool SceneCarsSettled(std::string*) { return true; }
 void PrepareSceneCarsForTake(double) {}
 bool SceneCarsReadyForTake(std::string*) { return true; }
+unsigned ResetSceneWheels() { return 0; }
 uint64_t SceneCarPlacementProgress() { return 0; }
 std::vector<TakeCarState> ReadTakeCarStates() { return {}; }
 std::vector<SceneRouteInfo> ListSceneRoutes() { return {}; }

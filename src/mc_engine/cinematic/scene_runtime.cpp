@@ -106,7 +106,9 @@
 #include "cars.h"
 #include "director/director.h"
 #include "director/session_settle.h"
+#include "gpu/env_hold_link.h"
 #include "gpu/gfx_preset_apply.h"
+#include "gpu/gpu.h"
 #include "gpu/scene_noise.h"
 #endif
 
@@ -374,6 +376,13 @@ struct Runner {
     bool dir_held = false;      // the transport holds the clock (a pause or a seek)
     bool dir_frozen = false;    // ... and the world is held at the engine's time scale floor
     bool dir_staged_start = false;
+    bool director_load = false;
+    bool capture_ready = false;
+    int64_t capture_wait_since = 0;
+#if defined(LARECOMP_HAS_GPU)
+    uint64_t settled_env = 0;
+    uint64_t capture_env = 0;
+#endif
     double dir_pin = -1.0;      // >= 0: the clock is put at this time every update (a seek; it stays until play, pause or another seek)
     int dir_steps = 0;          // updates still to run of a step: the clock moves and the world runs for them, then the hold is back
     bool dir_override_on = false;
@@ -392,6 +401,7 @@ struct Runner {
 };
 Runner& g = larecomp::Leak<Runner>();
 std::string& g_hold_load = larecomp::Leak<std::string>();
+std::string& g_director_load = larecomp::Leak<std::string>();
 
 // District scripts finish clearing asynchronously. Keep the pending restoration
 // across a scene change or disarm, while the same free-roam world is still up.
@@ -808,6 +818,7 @@ void FlushState(const uint8_t* base);  // below, with the state line
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
     CaptureSceneInterrupted();
+    SetScenePreviewStep(0.0);
 #if defined(LARECOMP_HAS_GPU)
     ReleasePresets();
 #endif
@@ -828,17 +839,31 @@ void ReleaseAll(const char* why) {
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
 void ReleaseEvents() {
     CaptureSceneInterrupted();
+    SetScenePreviewStep(0.0);
     statelog::SceneEnd();
     RestoreCvars();
     EndAppliers();
     LogUnapplied();
 }
 
+void ApplyScenePreviewStep() {
+    // The car must settle with the same timing that the scene declares for a take.
+    const double step = g.director_load && g.scene.capture_fps > 0.0 ? g.scene.step : 0.0;
+    SetScenePreviewStep(step);
+    if (step > 0.0) LARECOMP_APP_INFO("[scene] Director capture warm-up step {:.6f} ms", step * 1000.0);
+}
+
 void BeginScene(const char* why) {
     g.dir_staged_start = false;
+    ApplyScenePreviewStep();
+    g.capture_ready = false;
+    g.capture_wait_since = 0;
     g.cursor.Reset();
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
+    g.settled_env = 0;
+    g.capture_env = 0;
+    if (g.director_load && mcla::gpu::Enabled()) mcla::gpu::env_hold::g_scene_refresh.Request();
 #endif
     g.next_state_log = 0.0;
     g.state_pending = false;
@@ -958,6 +983,7 @@ void SoftReload(Scene&& next, const char* by) {
     const double t = g.clock.time();
     RestoreCvars();
     g.scene = std::move(next);
+    ApplyScenePreviewStep();
     g.have_scene = true;
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
@@ -1107,7 +1133,8 @@ void Restart(const char* why, bool world_ready) {
 
 // One update of a loaded scene.
 void Step(uint8_t* base, bool staged_load) {
-    if (g.state == SceneState::kFinished && g.restart_seen == larecomp::settings::mcla_scene_restart.Get()) return;  // handed back; nothing more to do
+    if ((g.state == SceneState::kFinished || g.state == SceneState::kFailed) &&
+        g.restart_seen == larecomp::settings::mcla_scene_restart.Get()) return;
     const bool ready = WorldReady(base);
     const bool paused = GamePaused(base);
     const float dt = RF(base, kGuestUnscaledDelta);
@@ -1127,8 +1154,22 @@ void Step(uint8_t* base, bool staged_load) {
     const bool was_ready = g.ready_open;
     bool gate_wait = false;
     if (!g.ready_open && g.clock.state() == SceneClock::State::kRunning && g.clock.time() <= 0.0 && g.dir_pin < 0.0) {
-        const bool settled = g.updates - g.begin_update >= 4 && g_ready_gate && g_ready_gate();
+        bool settled = g.updates - g.begin_update >= 4 && g_ready_gate && g_ready_gate();
         const bool overdue = NowMs() - g.ready_since_ms > kReadyGateMaxMs;
+#if defined(LARECOMP_HAS_GPU)
+        if (settled && !warming && g.director_load && mcla::gpu::Enabled() &&
+            larecomp::settings::mcla_gpu_env_hold.Get()) {
+            auto& refresh = mcla::gpu::env_hold::g_scene_refresh;
+            if (!g.settled_env) g.settled_env = refresh.Request();
+            settled = !refresh.Pending(g.settled_env);
+            if (settled) LARECOMP_APP_INFO("[scene] refreshed the environment map after car and streaming readiness");
+            if (!settled && overdue) {
+                ReleaseAll("the scene environment map did not refresh");
+                g.state = SceneState::kFailed;
+                return;
+            }
+        }
+#endif
         if (settled || overdue) {
             g.ready_open = true;
             if (overdue && !settled && !g.ready_warned) {
@@ -1152,7 +1193,7 @@ void Step(uint8_t* base, bool staged_load) {
         if (g.scene.capture_fps > 0.0) {
             scene_dt = capture::StepToTakeKey(g.clock.time(), scene_dt, g.scene.capture_from, !was_ready && g.ready_open);
         }
-        const bool clock_paused = paused || gate_wait || warming ||
+        const bool clock_paused = paused || gate_wait || warming || g.capture_wait_since != 0 ||
                                   (hold_clock && SceneHoldPausesClock(g.clock.state(), g.dir_staged_start));
         st = g.clock.Advance(ready, clock_paused, scene_dt, duration);
         double still = larecomp::settings::mcla_scene_t.Get();
@@ -1177,6 +1218,12 @@ void Step(uint8_t* base, bool staged_load) {
     g.paused = paused;
     if (ready) RunAt(g.clock.time(), base);
     else StandDownTimeScale();
+    if (g.capture_wait_since && NowMs() - g.capture_wait_since > kReadyGateMaxMs) {
+        ReleaseAll("the Director scene did not settle for capture");
+        g.state = SceneState::kFailed;
+        g.clock.Disarm();
+        return;
+    }
     if (g.dir_steps > 0 && ready && !warming) --g.dir_steps;  // one update of a step is done
 #if defined(LARECOMP_HAS_GPU)
     if (g.preset.failed) {
@@ -1209,12 +1256,35 @@ SceneWant& g_want = larecomp::Leak<SceneWant>(SceneWant::Source{
 // ---------------------------------------------------------------- the public side
 
 void SceneRequestFile(const std::string& path, bool hold_at_start) {
+    g_director_load = path;
     g_hold_load = hold_at_start ? path : std::string();
     if (larecomp::cvar::GetFlagByName("mcla_scene") == path && CurrentSceneState() != SceneState::kOff) {
         larecomp::cvar::SetFlagByName("mcla_scene_restart", std::to_string(larecomp::settings::mcla_scene_restart.Get() + 1));
     } else {
         larecomp::cvar::SetFlagByName("mcla_scene", path);
     }
+}
+
+bool PrepareDirectorSceneCapture(std::optional<bool> streamed) {
+#if defined(LARECOMP_HAS_GPU)
+    if (!g.director_load || g.capture_ready || CaptureTakeActive()) return true;
+    if (!g.capture_wait_since) {
+        g.capture_wait_since = NowMs();
+        return false;  // let the current update's car keys run before checking readiness
+    }
+    if (!(streamed ? *streamed : g_ready_gate && g_ready_gate()) || !SceneCarsReadyForTake()) return false;
+    auto& refresh = mcla::gpu::env_hold::g_scene_refresh;
+    if (!g.capture_env) {
+        LARECOMP_APP_INFO("[scene] reset {} stationary wheels for capture", ResetSceneWheels());
+        g.capture_env = refresh.Request();
+    }
+    if (mcla::gpu::Enabled() && larecomp::settings::mcla_gpu_env_hold.Get() && refresh.Pending(g.capture_env)) {
+        return false;
+    }
+    g.capture_wait_since = 0;
+    g.capture_ready = true;
+#endif
+    return true;
 }
 
 void TickScene() {
@@ -1232,6 +1302,7 @@ void TickScene() {
 #endif
     const std::string& want = g_want.Wanted();
     if (want.empty()) {
+        g_director_load.clear();
         g_hold_load.clear();
         if (g.armed) Disarm("mcla_scene was cleared");
         if (g_racer_hold.releasing) ApplyRacers(-1, Membase());
@@ -1240,6 +1311,10 @@ void TickScene() {
     uint8_t* base = Membase();
     if (!base) return;
     if (!g.armed || want != g.requested) Arm(want);
+    if (!g_director_load.empty()) {
+        g.director_load = want == g_director_load;
+        g_director_load.clear();
+    }
     bool staged_load = false;
     if (!g_hold_load.empty()) {
         staged_load = want == g_hold_load;
@@ -1550,6 +1625,7 @@ void MCLATimeScaleOverride(PPCRegister& f13) {}
 namespace mc::cinematic {
 void TickScene() {}
 void SceneRequestFile(const std::string&, bool) {}
+bool PrepareDirectorSceneCapture(std::optional<bool>) { return true; }
 SceneState CurrentSceneState() { return SceneState::kOff; }
 const char* SceneStateName(SceneState) { return "off"; }
 bool SceneDone() { return false; }

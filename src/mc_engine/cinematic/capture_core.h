@@ -42,6 +42,8 @@ inline constexpr double kMaxFps = 1000.0;
 double ClampFps(double fps);
 // The step as the game's ticks, rounded to the nearest; 0 when `fps` is not set. 60 fps is 831250 ticks.
 uint64_t StepTicksForFps(double fps);
+// A Director scene can supply the timer's preview step. An explicit transport rate has priority.
+uint64_t ScenePreviewStepTicks(double scene_step, double explicit_fps);
 // The rate a step in ticks stands for, to six decimals (what the log and the take's files say).
 double FpsForStepTicks(uint64_t ticks);
 // The step in milliseconds for `ticks`.
