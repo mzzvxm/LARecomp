@@ -804,7 +804,6 @@ VariantTransformResult TransformCarSelfReflHlsl(const VariantShader& shader, std
   }
 
   // 2. The anchored edits: the local result, the constants of both backends and the helper.
-  //
   if (!AddLocalConstantsAndHelper(text, shader, ctx, &error, std::string(kSpecularOcclusionHlsl) + std::string(kHelper))) {
     result.error = error;
     return result;
