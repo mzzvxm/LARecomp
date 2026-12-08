@@ -170,6 +170,7 @@ void ResetOnlyAfterWrap() {
   FrameIds ids(UINT32_MAX - 2);
   RecordingReducer reducer;
   Check(ids.Attach(), "attach near wrap");
+  Check(!ids.ReadyToReset(), "an empty attached tracker needs a pending wrap to reset");
   const auto before = ids.Start(kEpoch);
   Check(XellFrameId(before) == UINT32_MAX - 1 && !ids.NeedsReset(), "penultimate sdk id");
   const auto last = ids.Start(kEpoch);
@@ -181,6 +182,7 @@ void ResetOnlyAfterWrap() {
         "last id still completes before reset");
   Check(ids.ReadyToReset(), "wrap can fence the queue after the last present");
   ids.Detach();
+  Check(ids.NeedsReset() && !ids.ReadyToReset(), "a drained tracker at wrap must stay attached to reset");
   Check(ids.Quiesced() && ids.Attach(), "quiesce before replacing the session");
   const auto first = ids.Start(kEpoch);
   Check(first.value == uint64_t{UINT32_MAX} + 1 && XellFrameId(first) == 1 && !ids.NeedsReset(),
