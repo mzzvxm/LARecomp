@@ -220,7 +220,7 @@ void CheckPinnedOrder() {
             Before(Step::kBeginGiApply, Step::kBeginAo),
         "the probe field starts its frame, then its apply declares (it reads whether the field runs), both before the G-buffer and the screen owner read (and before the AO asks the plan)");
   Check(Before(Step::kBeginLocalLights, Step::kBeginSsr) && Before(Step::kBeginSsr, Step::kBeginGBuffer) && Before(Step::kBeginSsr, Step::kBeginScreen) && Before(Step::kBeginSsr, Step::kBeginAo),
-        "GB-I3: the reflections declare right after the light pass and before the G-buffer and the screen owner read (and before the AO asks the plan)");
+        "the reflections declare right after the light pass and before the G-buffer and the screen owner read (and before the AO asks the plan)");
   // the reflections' place at the trigger: the last pass that adds to the colour, right after the capture it reads
   {
     const size_t capture = PosOf(Step::kColourPost);
@@ -232,7 +232,7 @@ void CheckPinnedOrder() {
     // the shafts and the volume record before the capture and write no colour at the trigger in the play view (composites at the end-of-scene copy)
     Check(Before(Step::kShafts, Step::kColourPost) && Before(Step::kVolume, Step::kColourPost) && fo::RowOf(Step::kAtmosphereComposite).phase == Phase::kEndOfScene,
           "the sun shafts' and the volume's passes are before the capture, their composites at the end of the scene (after the reflections)");
-    Check(fo::RowOf(Step::kShafts).note[0] != '\0' && std::string(fo::RowOf(Step::kShafts).note).find("GB-I3 keeps that") != std::string::npos, "the shafts' row says why they stay before the capture");
+    Check(fo::RowOf(Step::kShafts).note[0] != '\0' && std::string(fo::RowOf(Step::kShafts).note).find("composite the shafts right here, at the trigger") != std::string::npos, "the shafts' row says why they stay before the capture");
     // the car history's dependency on SSR carries the reason
     bool car_after_ssr = false;
     for (const fo::Dep& dep : fo::RowOf(Step::kCarHistory).deps) car_after_ssr = car_after_ssr || (dep.before == Step::kSsr && std::string(dep.why).find("vehicle's pixels only") != std::string::npos);
@@ -256,7 +256,7 @@ void CheckPinnedOrder() {
   Check(fo::RowOf(Step::kGiApply).makes == fo::data::kRrHitGi && Before(Step::kGiApply, Step::kRrGuides) && fo::data::kRrHitGi == (1u << 27) && fo::data::kLightsBefore == (1u << 28) && fo::data::kLightHistory == (1u << 29) &&
             fo::data::kMirrorView == (1u << 30) && fo::data::kRtAoSignal == (1u << 31) &&
             std::strcmp(fo::data::NameOf(fo::data::kRrHitGi), "RR hit distance (bounce light)") == 0,
-        "CITY-RT G6: the bounce light's per-pixel pass's hit distance image is made by the field's apply at the trigger (a soft read of the guide pass at the anchor: only the frames the pass ran raw have it)");
+        "the bounce light's per-pixel pass's hit distance image is made by the field's apply at the trigger (a soft read of the guide pass at the anchor: only the frames the pass ran raw have it)");
   Check(fo::RowOf(Step::kRrGuides).reads == fo::data::kPlanes && fo::RowOf(Step::kRrGuides).makes == fo::data::kRrGuides && fo::RowOf(Step::kRrGuidesView).reads == fo::data::kRrGuides &&
             fo::RowOf(Step::kRrGuidesView).makes == 0,
         "RR-2: the guide pass reads the planes and makes the guides; the view reads the guides and makes nothing");
@@ -285,7 +285,7 @@ void CheckWants() {
   Check(ssr.wants_planes == mcla::gpu::ssr::WantedPlanes(mcla::gpu::ssr::Level::kHigh) && ssr.wants_planes == mcla::gpu::ssr::WantedPlanes(mcla::gpu::ssr::Level::kUltra),
         "the reflections' row wants the planes ssr_rules.h asks for at high and at ultra");
   Check(mcla::gpu::ssr::WantedProducts(mcla::gpu::ssr::Level::kOff) == 0 && mcla::gpu::ssr::WantedPlanes(mcla::gpu::ssr::Level::kOff) == 0 && !mcla::gpu::ssr::WantsCamera(mcla::gpu::ssr::Level::kOff),
-        "GB-I3: while REFLECTIONS ON SURFACES is off the effect wants no product, no plane and no camera (GBuffer::Want(kReflections) is 0)");
+        "while REFLECTIONS ON SURFACES is off the effect wants no product, no plane and no camera (GBuffer::Want(kReflections) is 0)");
   // the table's screen wants as the frame's plan sees them
   sc::Wants wants;
   wants.Set(sc::Consumer::kLocalLights, ll.wants_screen);
@@ -315,7 +315,7 @@ void CheckWants() {
   Check(fo::rules::WantLag(Step::kBeginLocalLights, kPlanes) == 0 && fo::rules::WantLag(Step::kBeginLocalLights, kScreen) == 0 && fo::rules::WantLag(Step::kBeginLocalLights, kLights) == 0,
         "the light pass's wants are read in the frame they are made (lag 0)");
   Check(fo::rules::WantLag(Step::kBeginSsr, kPlanes) == 0 && fo::rules::WantLag(Step::kBeginSsr, kScreen) == 0,
-        "GB-I3: the reflections' wants are read in the frame they are made (lag 0: the planes, the Hi-Z and the capture are there in the frame the setting changes; it was 1 while the call stood after the owners')");
+        "the reflections' wants are read in the frame they are made (lag 0: the planes, the Hi-Z and the capture are there in the frame the setting changes; it was 1 while the call stood after the owners')");
   Check(fo::rules::WantLag(Step::kBeginAo, kPlanes) == 0 && fo::rules::WantLag(Step::kBeginAo, kScreen) == 1, "the AO declares its planes for the current frame");
   // The guide pass requests planes before the G-buffer plans the frame.
   Check(fo::RowOf(Step::kRrGuides).wants_planes == gb::ConsumerPlanes(gb::Consumer::kRayReconstruction) && gb::ConsumerPlanes(gb::Consumer::kRayReconstruction) == gb::kAllPlanes &&
@@ -887,7 +887,7 @@ void CheckSources(const std::string& gpu) {
     for (const char* more : ssr_row.more_labels) {
       if (more != nullptr) own.push_back(more);
     }
-    Check(own == std::vector<std::string>({"ssr trace", "ssr rt", "ssr temporal", "ssr denoise", "ssr apply"}), "the reflections' own labels are the three passes', the ray traced fallback's (CITY-RT R4) and its denoiser's (R6; the chains sum the labels that start with 'ssr ')");
+    Check(own == std::vector<std::string>({"ssr trace", "ssr rt", "ssr temporal", "ssr denoise", "ssr apply"}), "the reflections' own labels are the three passes', the ray traced fallback's and its denoiser's. The chains sum the labels that start with 'ssr '");
     for (const std::string& label : own) Check(label.rfind("ssr ", 0) == 0, "own label '" + label + "' starts with 'ssr '");
     Check(std::string(ssr_row.closing_label) == "after ssr" && std::string(ssr_row.closing_label).rfind("ssr ", 0) != 0, "the closing label 'after ssr' is not in that sum");
     for (const char* label : fo::cost::kReflectionsProductLabels) {

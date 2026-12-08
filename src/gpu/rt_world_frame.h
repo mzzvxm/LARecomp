@@ -38,7 +38,7 @@
 //   4. The calibration: a pass that counts the library's samples (CITY_HIT_STAT_ADD, rt_hit_calibration.h) hands its counters to AddCalibration(words) once its readback is back; the host
 //      closes a window every kWindowFrames frames and the class gains of the rows follow (clamped 0.5 to 3 against the model, the glowing class' 1/4 to 64). One window for every consumer.
 //
-// WHEN THE ROWS ARE MADE (the renderer's wiring; scene.cpp and car_rt_scene.cpp each have one or two calls, marked CITY-RT FRAME):
+// WHEN THE ROWS ARE MADE (the renderer's wiring; scene.cpp and car_rt_scene.cpp each have one or two calls):
 //   BeginFrame(frame)       the scene's frame start: the frame's inputs are forgotten
 //   SetSunCascades          the scene's trigger block, from the volumetric light's collector (the same object it hands the car scene)
 //   NoteView(view, flip_z)  the top level's builder (CarRtScene::OnResolve, both paths: with the car's camera, or the predicted one for the city alone) says which view space the top level is in:

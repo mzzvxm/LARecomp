@@ -614,7 +614,7 @@ inline SpeedMatch MatchHandheld(uint32_t vendor, std::string_view name) {
 //     fast RX 5700 XT) has none. The flag is only logged ("[gpu] class: ... ray tracing yes/no").
 //   * A timing probe at the start would measure the real speed, but an idle card's clocks are low, the first
 // cutoffs would need calibration with slower cards.
-//     thresholds need the logs of weak cards (BACKLOG O1) that nobody has sent yet.
+//     thresholds still need measurements from lower-performance GPUs.
 struct AdapterFacts {
   bool uma = false;         // the GPU shares memory with the CPU (D3D12 UMA; Vulkan integrated with host-visible local memory)
   bool integrated = false;  // the backend names the device type integrated (Vulkan; D3D12 never says)

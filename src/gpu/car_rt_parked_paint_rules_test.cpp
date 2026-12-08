@@ -1,4 +1,4 @@
-// Check of the parked cars' own ray traced paint (car_rt_parked_paint_rules.h, RT-PARKED-PAINT): the history's alpha (a vehicle's distance, a parked car's negated one, what each reader makes of it), the rule
+// Check of the parked cars' own ray traced paint (car_rt_parked_paint_rules.h): the history's alpha (a vehicle's distance, a parked car's negated one, what each reader makes of it), the rule
 // that marks a texel (the stencil gives no ID, the distance is inside the car's box's range), the box's depth range, the plan of the marks over the traffic plan's admission (only the parked cars the
 // opponents' pass will trace, nearest first, within the cap), the constants of a still car and the flag that goes with them (and what the paint variant makes of the history's distance with and without it),
 // the paint bit, the record's radius and the box's flags of a parked car in the instance list, and that the history pass, the ray traced passes, the host, the variant and the settings hold the header's

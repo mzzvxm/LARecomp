@@ -69,7 +69,7 @@ void ReadLampBodies(const larecomp::gpu::car_lights::CarLightsFrame& lamps, car_
 car_lamp_body::NeonBody ReadNeonBody(const larecomp::gpu::neon_light::NeonCar& car);
 
 // ---------------------------------------------------------------------------
-// PRODUCTION (RT-MODEL-CARS phase 2): the cars of the ray traced scene from the cars' own model data
+// PRODUCTION: the cars of the ray traced scene from the cars' own model data
 // ---------------------------------------------------------------------------
 // The scene asks for it with its other cars. Main draws walk the cars near the selection origin while guest memory can be read.
 // The structure of a car's walk is cached per vehicle and made
@@ -81,7 +81,7 @@ struct Production {
   bool on = false;
   car_rt_instances::Limits limits;
   car_model_rt::Mode mode = car_model_rt::Mode::kOff;
-  // RT-MODEL-PARTS: the traffic and parked cars (the renderer's ambient client's items) are walked too, within this many (0: none; car_model_parts_rt_rules.h TrafficCarsFor),
+  // the traffic and parked cars (the renderer's ambient client's items) are walked too, within this many (0: none; car_model_parts_rt_rules.h TrafficCarsFor),
   // and the racers' wheels (the wheel manager's tyre and rim, placed four times) are part of every racer's walk.
   uint32_t traffic_cars = 0;
   bool wheels = true;
@@ -108,7 +108,7 @@ struct WalkedCar {
   std::vector<car_model_rt::Part> parts;         // the geometries the scene takes, largest first, with their placements of this frame
   std::vector<car_model_rt::PoseSet> poses;      // for the calibration (only in the frames that calibrate): one per (part entry, bone)
   std::vector<int32_t> pose_of_geometry;         // by geometry index into `walk->geometries`: the place in `poses`, -1 none
-  // RT-MODEL-PARTS. A racer: the four wheels' matrices read in the walk's call (in the frames that place the car's parts or calibrate: wheels_read). A traffic car: its pose
+  // A racer: the four wheels' matrices read in the walk's call (in the frames that place the car's parts or calibrate: wheels_read). A traffic car: its pose
   // data (the root and the bones of its item's block, the car's render-copy matrix), and the raw palette colour for the log (unused: its meaning is not known).
   bool wheels_read = false;
   car_model_walk::WheelMatrices wheel_matrices;
@@ -140,7 +140,7 @@ struct ProofReport {
   bool player_included = false;
   uint32_t walked_cars = 0;       // cars in this frame's walk
   uint32_t drawn_cars = 0;        // ... that the frame draws
-  // RT-MODEL-PARTS: the wheels' and the traffic's placement against the draws (pairs of a walked geometry and the draw of it, in the view space of the top level)
+  // the wheels' and the traffic's placement against the draws (pairs of a walked geometry and the draw of it, in the view space of the top level)
   uint32_t wheel_pairs[2] = {};   // tyre, rim
   double wheel_mean[2] = {}, wheel_worst[2] = {};
   uint32_t traffic_pairs = 0;
@@ -195,7 +195,7 @@ class Walker {
   // The pose the placements are made with, and how it was chosen.
   car_model_rt::Pose pose() const { return calibration_.decided() ? calibration_.chosen() : car_model_rt::kDefaultPose; }
   const car_model_rt::PoseCalibration& calibration() const { return calibration_; }
-  // RT-MODEL-PARTS: the wheels' calibration (a hypothesis per kind), the traffic's, and what the last production walk found of the traffic.
+  // the wheels' calibration (a hypothesis per kind), the traffic's, and what the last production walk found of the traffic.
   const car_model_parts::WheelCalibration& wheel_calibration() const { return wheel_calibration_; }
   const car_model_parts::TrafficCalibration& traffic_calibration() const { return traffic_calibration_; }
   struct TrafficScan {
@@ -232,7 +232,7 @@ class Walker {
     bool renderer = false, client = false;
     uint32_t types = 0, instances = 0;
     uint32_t client_object = 0, client_mask = 0;
-    bool ambient_renderer = false, ambient_client = false, ambient_truncated = false;  // the traffic client (RT-MODEL-PARTS)
+    bool ambient_renderer = false, ambient_client = false, ambient_truncated = false;  // the traffic client
     uint32_t ambient_items = 0, ambient_unreadable = 0;
     uint32_t ambient_models = 0, ambient_flat = 0, ambient_foreign = 0, ambient_mismatched = 0;  // the client's list: model nodes, items that are nodes themselves, nodes that are neither, items whose model word is another node
     uint32_t ambient_fail[car_model_walk::kAmbientFailCount] = {};  // the unreadable items by AmbientFail
@@ -256,7 +256,7 @@ class Walker {
   void NoteDraw(const DrawView& view, const XenosState& state, uint32_t id, const temporal::Mat4* world);
   car_model_rt::UnclaimedTracker& Claims() { return production_now_.independent ? camera_claims_ : claims_; }
   void LogSamples(const CarWalk& car, const CarMatch& match, uint32_t car_index, const FrameMatch& frame);
-  // The debug walk's lines about the wheels of a racer and the item and pose of a traffic car (RT-MODEL-PARTS).
+  // The debug walk's lines about the wheels of a racer and the item and pose of a traffic car.
   void LogParts(const CarWalk& car, const Found& found, uint32_t car_index, uint32_t found_index, const FrameMatch& frame);
 
   bool active_ = false;
