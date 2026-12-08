@@ -36,6 +36,7 @@
 
 #include "car_registry.h"
 #include "capture_visual.h"
+#include "scene_capture_resets.h"
 #include <memory>
 
 namespace mcla::gpu::denoiser_capture { struct TakeSpec; }
@@ -48,7 +49,7 @@ inline constexpr uint64_t kNoClockFrame = ~0ull;
 // A Director take seeks while held, then waits for fresh car placements before recording.
 void PrepareSceneCarsForTake(double scene_t);
 bool SceneCarsReadyForTake(std::string* waiting_for = nullptr);
-unsigned ResetSceneWheels();
+SceneWheelReset ResetSceneWheels();
 uint64_t SceneCarPlacementProgress();
 
 // A take gives the scene's cars another interval when a spawn completes or suspension settlement progresses.
