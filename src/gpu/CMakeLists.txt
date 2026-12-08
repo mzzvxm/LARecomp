@@ -941,6 +941,7 @@ add_executable(larecomp_denoiser_take_test EXCLUDE_FROM_ALL denoiser_take_test.c
     ../mc_engine/cinematic/director/json.cpp)
 target_include_directories(larecomp_denoiser_take_test PRIVATE ..)
 target_compile_features(larecomp_denoiser_take_test PRIVATE cxx_std_23)
+add_executable(larecomp_denoiser_capture_room_test EXCLUDE_FROM_ALL denoiser_capture_room_test.cpp)
 add_executable(larecomp_denoiser_history_test EXCLUDE_FROM_ALL
     denoiser_history_test.cpp denoiser_history.cpp temporal_cut.cpp cut_request.cpp)
 target_include_directories(larecomp_denoiser_history_test PRIVATE ..)
