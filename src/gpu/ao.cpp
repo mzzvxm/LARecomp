@@ -29,6 +29,7 @@
 #include "car_frame.h"
 #include "capture_readback.h"
 #include "mc_engine/cinematic/capture_mode.h"
+#include "hlsl/ao_contact_flags.hlsli"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
@@ -192,7 +193,6 @@ static_assert(kBindlessTextureCount <= (1u << kCarSunSlotShift), "a bindless slo
 // The sun's elevation gate: no contact shadows at this many degrees and below (the night's light
 // points up, 19 h is at 2.5 degrees with a grey sun), all of them from kGateFullDegrees.
 constexpr double kGateOffDegrees = 3.0;
-constexpr uint32_t kContactCarMapWorld = 1u << 23;  // in ao_contact_ps only
 constexpr double kGateFullDegrees = 12.0;
 // The wetness gate (VS c43.x: 0.095 dry, 1.17 in rain): full strength up to kWetDry, none from
 // kWetDry + kWetSpan.
@@ -4664,7 +4664,7 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   march_push.slots[1] = (push.slots[1] & 0xFFFF0000u) | cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode);
   march_push.light[3] = c.map_owns ? c.march_strength : (mask_slot == kNoSlot ? 0.0f : float(mask_slot + 1u));
   if (c.map_owns) {
-    march_push.slots2[2] |= kContactCarMapWorld;
+    march_push.slots2[2] |= contact_trace::kCarMapWorldFlag;
   }
   DrawPass(list, contact_raw, march, march_push);
   push.slots[0] = base.slots[0];
