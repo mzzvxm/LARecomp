@@ -818,6 +818,7 @@ void FlushState(const uint8_t* base);  // below, with the state line
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
     CaptureSceneInterrupted();
+    SetScenePreviewStep(0.0);
 #if defined(LARECOMP_HAS_GPU)
     ReleasePresets();
 #endif
@@ -838,14 +839,23 @@ void ReleaseAll(const char* why) {
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
 void ReleaseEvents() {
     CaptureSceneInterrupted();
+    SetScenePreviewStep(0.0);
     statelog::SceneEnd();
     RestoreCvars();
     EndAppliers();
     LogUnapplied();
 }
 
+void ApplyScenePreviewStep() {
+    // The car must settle with the same timing that the scene declares for a take.
+    const double step = g.director_load && g.scene.capture_fps > 0.0 ? g.scene.step : 0.0;
+    SetScenePreviewStep(step);
+    if (step > 0.0) LARECOMP_APP_INFO("[scene] Director capture warm-up step {:.6f} ms", step * 1000.0);
+}
+
 void BeginScene(const char* why) {
     g.dir_staged_start = false;
+    ApplyScenePreviewStep();
     g.capture_ready = false;
     g.capture_wait_since = 0;
     g.cursor.Reset();
@@ -973,6 +983,7 @@ void SoftReload(Scene&& next, const char* by) {
     const double t = g.clock.time();
     RestoreCvars();
     g.scene = std::move(next);
+    ApplyScenePreviewStep();
     g.have_scene = true;
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
