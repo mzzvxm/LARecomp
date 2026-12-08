@@ -1,9 +1,8 @@
 #pragma once
 // ===========================================================================
-// LARecomp shader pack builder -- one stage applied to each of its shaders (the loop of variant_pack.cpp BuildVariant)
+// LARecomp shader pack builder -- plan a stage's compiles and merge their results in target order.
 // ===========================================================================
-// The loop that turns a stage's shaders into pack entries lives here, with the three things it needs from outside given as hooks, so a test can run it with a fake translator and a fake
-// compiler (variants/gbuffer_night_test.cpp): the real hooks are TranslateContainer, CompileChecked (dxc, variant_pack.cpp) and the log.
+// The planner and merge take hooks for translation, compile results, progress and warnings, so they can be exercised without DXC or game files.
 //
 // What becomes of each shader is its own (variant_shader_fate.h):
 // - If the stage edits do not apply to the shader text, skip that variant, warn and continue.
@@ -73,10 +72,38 @@ enum class CompileVerdict : uint8_t { kOk, kFailed, kStop };
 struct StageHooks {
   // The translator's text of a shader's container (TranslateContainer).
   std::function<bool(const ShaderSource& source, TranslatedShader* out, std::string* error)> translate;
-  // One compile of `hlsl` with the spec value (0, or the shader's whole mask) for every format asked, and the checks of the blobs (CompileChecked). `label` decorates the messages.
-  std::function<CompileVerdict(const std::string& hlsl, uint32_t spec, const std::string& label, StageBlobs* blobs, std::string* error)> compile;
   // One line for the log, a warning.
   std::function<void(const std::string& line)> warn;
+};
+
+struct StageCompile {
+  std::string hlsl;
+  uint32_t spec;
+  std::string label;
+  ShaderStage stage;
+  size_t first_target;
+  StageBlobs blobs;
+  std::string error;
+  CompileVerdict verdict = CompileVerdict::kFailed;
+  bool threw = false;
+};
+
+inline constexpr size_t kNoStageCompile = size_t(-1);
+
+struct PlannedTarget {
+  Target target;
+  VariantTransformResult edit;
+  uint32_t spec_mask;
+  size_t zero = kNoStageCompile;
+  size_t twin = kNoStageCompile;
+};
+
+struct StagePlan {
+  const VariantDef* def;
+  std::array<uint64_t, kVariantVertexShaders> vs_keys{};
+  std::vector<PlannedTarget> targets;
+  std::vector<std::string> warnings;
+  std::string error;  // a terminal planning error, after the targets above
 };
 
 // The first line of a compiler's message that says what is wrong: the first one with "error:" in it (dxc: "<file>:<line>:<col>: error: ..."), else the first line that is not empty (the header
@@ -106,46 +133,6 @@ inline std::string FirstErrorLine(std::string_view text, size_t max_chars = 240)
   return out;
 }
 
-// The compiles of one stage, once per text: the same edited text gives the same blobs (the shadow collector's 147 shaders are four texts). A text that failed is remembered too, so the shaders
-// that share it fail at once instead of asking the compiler again. Spec variant 0 and the spec variant 1 twin are kept apart (the twin's key adds the shader's spec mask).
-class StageCompiles {
- public:
-  explicit StageCompiles(const StageHooks& hooks) : hooks_(hooks) {}
-
-  // *blobs points into the cache (valid until this object goes). On kFailed / kStop *error says why.
-  CompileVerdict Get(const std::string& hlsl, uint32_t spec, const std::string& label, const StageBlobs** blobs, std::string* error) {
-    const bool twin = spec != 0;
-    const std::string key = twin ? hlsl + std::format("\n//spec {}", spec) : hlsl;
-    auto& done = twin ? twin_ : zero_;
-    if (const auto found = done.find(key); found != done.end()) {
-      *blobs = &found->second;
-      return CompileVerdict::kOk;
-    }
-    auto& bad = twin ? twin_failed_ : zero_failed_;
-    if (const auto found = bad.find(key); found != bad.end()) {
-      *error = found->second;
-      return CompileVerdict::kFailed;
-    }
-    StageBlobs made;
-    const CompileVerdict verdict = hooks_.compile(hlsl, spec, label, &made, error);
-    if (verdict == CompileVerdict::kOk) {
-      *blobs = &done.emplace(key, std::move(made)).first->second;
-    } else if (verdict == CompileVerdict::kFailed) {
-      bad.emplace(key, *error);
-    }
-    return verdict;
-  }
-  size_t compiles() const { return zero_.size(); }
-  size_t twin_compiles() const { return twin_.size(); }
-
- private:
-  const StageHooks& hooks_;
-  std::unordered_map<std::string, StageBlobs> zero_;   // by the variant's HLSL
-  std::unordered_map<std::string, StageBlobs> twin_;   // by the HLSL and the spec mask
-  std::unordered_map<std::string, std::string> zero_failed_;
-  std::unordered_map<std::string, std::string> twin_failed_;
-};
-
 // What BuildStageShaders made.
 struct StageShaders {
   std::vector<VariantPackNewEntry> made;  // entries of the shaders that were made (variant 0 and, with a twin, variant 1), in target order
@@ -155,19 +142,14 @@ struct StageShaders {
   size_t twin_compiles = 0;               // distinct texts compiled for the spec variant 1 twin
 };
 
-// The stage `def` applied to its `targets` (in order): translate, edit, compile, entries. `row` is the stage's row of the chain's table, `vs_keys` the vertex shaders its pixel shaders are drawn
-// with. False with *error for what stops the stage (a container that does not translate, a shader of the wrong stage, a cancel, a compile the hooks call kStop); a shader that loses only its own
-// variant is in out->fates and does not. Every target takes one progress step, made or not.
-inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& row, const std::array<uint64_t, kVariantVertexShaders>& vs_keys, const std::vector<Target>& targets, ProgressSink& sink,
-                              const StageHooks& hooks, StageShaders* out, std::string* error) {
+inline bool PlanStageShaders(const VariantDef& def, const chain::FeatureInfo& row, const std::vector<Target>& targets,
+                             const StageHooks& hooks, StagePlan* plan, std::vector<StageCompile>* jobs, std::string* error) {
   const ShaderStage stage = def.vertex ? ShaderStage::kVertex : ShaderStage::kPixel;
   const char* const stage_text = def.vertex ? "vertex" : "pixel";
   const StageContext context = SoloContext(def.feature);
-  StageCompiles compiles(hooks);
-  StageShaders& made = *out;
+  std::unordered_map<std::string, size_t> zero_jobs, twin_jobs;
   for (const Target& target : targets) {
     const ShaderSource* source = target.source;
-    const std::string key_hex = Hex64(source->key);
     TranslatedShader translated;
     if (!hooks.translate(*source, &translated, error)) {
       *error = source->name + ": " + *error;
@@ -177,7 +159,40 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
       *error = std::format("{} is not a {} shader", source->name, stage_text);
       return false;
     }
-    const VariantTransformResult variant = def.transform(target.shader, translated.hlsl, context);
+    const size_t target_index = plan->targets.size();
+    auto& shader = plan->targets.emplace_back(PlannedTarget{target, def.transform(target.shader, translated.hlsl, context), translated.spec_mask});
+    if (FateOf(shader.edit) != ShaderFate::kBuilt) continue;
+    const std::string hlsl = std::move(shader.edit.hlsl);
+    // Assign the first target's label to each distinct text and spec, including when that compile fails.
+    const auto add = [&](uint32_t spec, auto& seen, std::string key) {
+      const auto [it, inserted] = seen.try_emplace(std::move(key), jobs->size());
+      if (inserted) {
+        const auto label = std::format("{} [{}] ({} variant{})", source->name, Hex64(source->key), def.name, spec ? ", spec variant 1" : "");
+        jobs->push_back({hlsl, spec, label, stage, target_index, {}, {}});
+      }
+      return it->second;
+    };
+    shader.zero = add(0, zero_jobs, hlsl);
+    if (row.spec_twin && translated.spec_mask != 0) {
+      shader.twin = add(translated.spec_mask, twin_jobs, hlsl + std::format("\n//spec {}", translated.spec_mask));
+    }
+  }
+  return true;
+}
+
+// Read only ready jobs, in target order. The caller supplies the wait, and every target
+// processed before a fatal error takes one progress step.
+inline bool BuildStageShaders(const StagePlan& plan, const std::vector<StageCompile>& jobs, ProgressSink& sink,
+                              const auto& wait, const StageHooks& hooks, StageShaders* out, std::string* error) {
+  const VariantDef& def = *plan.def;
+  const auto& vs_keys = plan.vs_keys;
+  StageShaders& made = *out;
+  for (size_t i = 0; i < plan.targets.size(); ++i) {
+    const PlannedTarget& shader = plan.targets[i];
+    const Target& target = shader.target;
+    const ShaderSource* source = target.source;
+    const std::string key_hex = Hex64(source->key);
+    const VariantTransformResult& variant = shader.edit;
     const ShaderFate fate = made.fates.Note(source->name, key_hex, variant);
     if (fate == ShaderFate::kLeftOut) {
       sink.Step(source->name);
@@ -189,7 +204,7 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
       sink.Step(source->name);
       continue;
     }
-    if (sink.Cancelled()) {
+    if (sink.Cancelled() || !wait(shader.zero)) {
       *error = "The shader build was cancelled.";
       return false;
     }
@@ -198,21 +213,30 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
     // (the row's spec_twin) and a shader with a spec mask, the same text compiled with the shader's own mask, for the draws that have the alpha test or alpha to coverage on (a pixel shader), or
     // the packed normal (a vertex shader). A shader with no spec mask has no spec variant 1 in the main pack either, so it has no twin. Both are compiled before anything of the shader is kept:
     // a shader whose text does not compile in either has no variant at all (local light replay-DXC), never half of one.
-    const bool want_twin = row.spec_twin && translated.spec_mask != 0;
-    const StageBlobs* zero = nullptr;
+    const StageCompile& base = jobs[shader.zero];
+    const bool want_twin = base.verdict == CompileVerdict::kOk && shader.twin != kNoStageCompile;
+    const StageBlobs* zero = &base.blobs;
     const StageBlobs* twin = nullptr;
-    std::string compile_error;
-    CompileVerdict verdict = compiles.Get(variant.hlsl, 0, std::format("{} [{}] ({} variant)", source->name, key_hex, def.name), &zero, &compile_error);
-    if (verdict == CompileVerdict::kOk && want_twin) {
-      verdict = compiles.Get(variant.hlsl, translated.spec_mask, std::format("{} [{}] ({} variant, spec variant 1)", source->name, key_hex, def.name), &twin, &compile_error);
+    if (base.verdict == CompileVerdict::kOk && base.first_target == i) ++made.compiles;
+    if (want_twin) {
+      if (!wait(shader.twin)) {
+        *error = "The shader build was cancelled.";
+        return false;
+      }
+      const StageCompile& spec = jobs[shader.twin];
+      twin = &spec.blobs;
+      if (spec.verdict == CompileVerdict::kOk && spec.first_target == i) ++made.twin_compiles;
     }
+    const StageCompile& result = want_twin ? jobs[shader.twin] : base;
+    const CompileVerdict verdict = result.verdict;
     if (verdict == CompileVerdict::kStop) {
-      *error = compile_error;
+      *error = result.error;
       return false;
     }
     if (verdict == CompileVerdict::kFailed) {
       // The edited text of THIS shader does not compile: it keeps the game's own shader, one warning with dxc's first error line, and the stage goes on (local light replay-DXC).
-      const std::string why = "its edited text did not compile: " + FirstErrorLine(compile_error);
+      const std::string why = "its edited text did not compile: " +
+                              (result.threw ? "exception while compiling " + result.label : FirstErrorLine(result.error));
       made.fates.CompileFailed(source->name, key_hex, why);
       hooks.warn(FailedShaderLine(def.name, source->name, key_hex, why));
       sink.Step(source->name);
@@ -240,11 +264,22 @@ inline bool BuildStageShaders(const VariantDef& def, const chain::FeatureInfo& r
       made.made.push_back(std::move(at));
     }
     made.fates.Built();
-    made.solo.push_back({def.feature, source->key, def.vertex, translated.spec_mask, target.shader, source});
+    made.solo.push_back({def.feature, source->key, def.vertex, shader.spec_mask, target.shader, source});
     sink.Step(source->name);
   }
-  made.compiles = compiles.compiles();
-  made.twin_compiles = compiles.twin_compiles();
+  *error = plan.error;
+  return error->empty();
+}
+
+inline bool MergeVariantStages(const std::vector<StagePlan>& plans, const std::vector<StageCompile>& jobs,
+                               ProgressSink& sink, const auto& wait, const StageHooks& hooks, const auto& accept) {
+  for (const StagePlan& plan : plans) {
+    for (const std::string& warning : plan.warnings) hooks.warn(warning);
+    StageShaders made;
+    std::string error;
+    const bool ok = BuildStageShaders(plan, jobs, sink, wait, hooks, &made, &error);
+    if (!accept(plan, ok, made, error)) return false;
+  }
   return true;
 }
 
