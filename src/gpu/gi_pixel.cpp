@@ -169,6 +169,7 @@ bool GiPixel::MakeLayoutsAndShaders(CarRtScene& scene) {
 }
 
 void GiPixel::FinishCapture() {
+  capture_spec_.reset();
   if (denoiser_capture_) {
     denoiser_capture_->Shutdown();
     denoiser_capture_.reset();
@@ -386,6 +387,8 @@ bool GiPixel::Begin(const Inputs& in) {
   replay_recording_ = false;
   replay_resize_ = false;
   frame_ = in.frame;
+  // The guest can start a take between preparing and recording the trace.
+  capture_spec_ = mc::cinematic::DenoiserInputCaptureSpec();
   if (!ready_ || !in.field || !in.rows || !in.camera || in.frame_slot >= kFramesInFlight) {
     return false;
   }
@@ -463,7 +466,7 @@ bool GiPixel::Begin(const Inputs& in) {
     replay_feeding_ = feeding;
     facts.resources_ok = width <= 0xFFFFu && height <= 0xFFFFu && EnsureImages(width, height);
     if (facts.resources_ok) {
-      PrepareDirection(route_plan_.try_nrd_after_vendor || mc::cinematic::DenoiserInputCaptureActive());
+      PrepareDirection(route_plan_.try_nrd_after_vendor || capture_spec_);
       facts.resources_ok = EnsureSlot(in.frame_slot);
     }
     plan = gi_pixel::Decide(facts);
@@ -647,15 +650,13 @@ void GiPixel::RecordTrace(plume::RenderCommandList* list) {
     if (!reference_) reference_ = std::make_unique<denoiser_reference::Pass>(*device_, *frames_, *heap_, *passes_, *car_scene_);
     reference_->Record(*list, in_, push, image_width_, image_height_, signal_, *field_, *world_, *hit_scene_, *slot.rows);
   }
-  if (mc::cinematic::DenoiserInputCaptureActive()) RecordCapture(*list);
+  if (capture_spec_) RecordCapture(*list);
 }
 
 void GiPixel::RecordCapture(plume::RenderCommandList& list) {
   namespace dc = denoiser_capture;
-  const auto spec = mc::cinematic::DenoiserInputCaptureSpec();
-  if (!spec) return;
   if (!denoiser_capture_) denoiser_capture_ = std::make_unique<dc::Readback>(*device_, *frames_);
-  if (!denoiser_capture_->Active(spec)) return;
+  if (!denoiser_capture_->Active(capture_spec_)) return;
 
   // These declarations describe the trace's storage writes, including its
   // probe fallback on a miss and its explicit zero-depth excluded pixels.
