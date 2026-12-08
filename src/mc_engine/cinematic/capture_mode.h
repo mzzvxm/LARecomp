@@ -178,8 +178,10 @@ CaptureStatus CaptureGetStatus();
 // ---------------------------------------------------------------------------------------------------------------- fixed step
 
 // The step the engine timer is to be given every update, in the game's own ticks (49.875 MHz), or 0 when none is set: the
-// running take's, else mcla_fixed_step_fps's. Game thread (hooks/frame_timing.cpp MCLAFrameDelta).
+// running take's, else the explicit transport rate or the authored preview step.
 uint64_t FixedStepTicks();
+// A Director-loaded scene's preview step in seconds. Zero releases it.
+void SetScenePreviewStep(double seconds);
 // A fixed step is in force: the FPS limiter, the step cap and frame pacing stand aside. Any thread.
 bool FixedStepActive();
 // The updates the game thread has started: CaptureGate counts one before every update, in every mode (a take, the fixed step alone, or neither).
