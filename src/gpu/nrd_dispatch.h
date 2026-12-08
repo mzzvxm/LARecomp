@@ -52,6 +52,15 @@ struct NrdDiffusePlanes {
   NrdPlane output_direction;  // Storage-capable, like the SH0 output.
 };
 
+struct NrdSigmaPlanes {
+  NrdPlane motion;
+  NrdPlane normal_roughness;
+  NrdPlane view_z;
+  NrdPlane penumbra;
+  // SIGMA reads its encoded output as history when stabilization is enabled.
+  NrdPlane output;
+};
+
 struct NrdAllocationBytes {
   // Unpadded texture texel bytes or the requested buffer size.
   uint64_t logical = 0;
@@ -136,6 +145,10 @@ class NrdDispatch {
       std::shared_ptr<const void> module, uint16_t width, uint16_t height,
       const nrd::ReblurSettings& settings, NrdAllocationProbe probe = {},
       std::ostream* log = nullptr, InspectShader inspect_shader = nullptr, bool spherical_harmonics = false);
+  static std::unique_ptr<NrdDispatch> CreateSigma(
+      plume::RenderDevice& device, plume::RenderShaderFormat format, NrdApi api,
+      std::shared_ptr<const void> module, uint16_t width, uint16_t height,
+      std::ostream* log = nullptr);
   ~NrdDispatch();
 
   // Failure records no NRD commands and returns no output. The caller owns the
@@ -149,6 +162,9 @@ class NrdDispatch {
                                 const NrdReferencePlanes& planes);
   std::unique_ptr<Frame> RecordDiffuse(plume::RenderCommandList& list, const nrd::CommonSettings& common,
                                       const NrdDiffusePlanes& planes, const NrdRecordOptions& options = {});
+  std::unique_ptr<Frame> RecordSigma(plume::RenderCommandList& list, const nrd::CommonSettings& common,
+                                    const nrd::SigmaSettings& settings, const NrdSigmaPlanes& planes,
+                                    const NrdRecordOptions& options = {});
 
  private:
   struct ExternalPlanes;
@@ -158,7 +174,8 @@ class NrdDispatch {
       nrd::Denoiser denoiser, const void* settings, NrdAllocationProbe probe,
       std::ostream* log, InspectShader inspect_shader);
   std::unique_ptr<Frame> RecordPasses(plume::RenderCommandList& list, const nrd::CommonSettings& common,
-                                      const ExternalPlanes& planes, const NrdRecordOptions& options);
+                                    const ExternalPlanes& planes, const NrdRecordOptions& options,
+                                    const void* denoiser_settings = nullptr);
   explicit NrdDispatch(std::shared_ptr<State> state);
   std::shared_ptr<State> state_;
 };

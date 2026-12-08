@@ -212,6 +212,7 @@ endif()
 foreach(input "nrd/CMakeLists.txt" "nrd/bounce_shaders.cpp" "nrd/bounce_dispatch.cpp" "nrd/plume_abi.cmake"
         "../src/gpu/nrd_bounce_api.h" "../src/gpu/nrd_dispatch.h" "../src/gpu/nrd_dispatch.cpp"
         "../src/gpu/denoiser_history.h" "../src/gpu/hlsl/nrd_bounce_cs.hlsl"
+        "../src/gpu/nrd_sigma_api.h" "../src/gpu/hlsl/nrd_sigma_cs.hlsl"
         "../src/gpu/hlsl/bindless_slots.hlsli" "../src/gpu/hlsl/gbuffer_common.hlsli"
         "../thirdparty/plume/plume_render_interface.h" "../thirdparty/plume/plume_render_interface_types.h"
         "../thirdparty/plume/plume_render_interface_builders.h")
