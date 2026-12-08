@@ -576,11 +576,9 @@ void TestPushRefusals() {
     shifted.m[3][0] = 0.05;  // an offset of x' that is not a w one
     in.view_projection = tp::Mul(w.view, shifted);
     Check(mo::MakePush(in, &out) == mo::PushResult::kProjection, "a constant offset in clip x is refused");
-    in.allow_translation_roundoff = true;
-    Check(mo::MakePush(in, &out) == mo::PushResult::kProjection, "a real clip offset is refused with roundoff enabled");
     shifted.m[3][0] = 5e-5;
     in.view_projection = tp::Mul(w.view, shifted);
-    Check(mo::MakePush(in, &out) == mo::PushResult::kOk, "a float translation residual is accepted for a scripted cabin camera");
+    Check(mo::MakePush(in, &out) == mo::PushResult::kOk, "the replay accepts a float translation residual");
     // an off-centre projection and a w' = -z one (a view space with z backward) are fine: the scale makes w' = z
     in = InputsFor(w, w.left, pose);
     ProjSpec off = w.proj;
@@ -617,15 +615,14 @@ void TestSideNeed() {
   translated.m[3][0] = 800.0;
   auto rounded = tp::Mul(translated, ProjectionAo(w.proj));
   rounded.m[3][0] += 0.00008;
-  const mg::NeedState cabin{true, 4, 115};
   const mg::NeedState both{true, 6, 115};
-  Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == cabin,
-        "world-origin cancellation at float precision keeps the cabin reader");
-  Check(mo::UpdateSideNeed(hold, right, true, translated, rounded) == found,
-        "the side-only projection check is unchanged");
+  Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == both,
+        "world-origin cancellation at float precision keeps both readers");
+  Check(mo::UpdateSideNeed(hold, right, true, translated, rounded) == right,
+        "the chase projection keeps its side-only request despite float roundoff");
   rounded.m[3][0] += 0.05;
   Check(mo::UpdateSideNeed(hold, both, true, translated, rounded) == found,
-        "a real translation in the cabin projection still withdraws the request");
+        "a real translation in the projection still withdraws the request");
 }
 
 void TestPushValues() {

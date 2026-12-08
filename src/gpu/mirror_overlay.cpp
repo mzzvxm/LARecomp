@@ -14,7 +14,6 @@
 #include <rex/logging/log_category.h>
 
 #include "backend.h"
-#include "mc_engine/camera/final_camera.h"
 #include "descriptors.h"
 #include "device.h"
 #include "frame.h"
@@ -438,7 +437,6 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
   FinishViewPose(*in.frame);
   const uint64_t cabin_key = glass.glass[cab::kGlassIndex].mesh_key;
   const bool cabin_needed = (glass.need.mask & cab::kReader) != 0;
-  const bool scripted_cabin = mc::final_camera::CurrentPlayerCarView() == mc::final_camera::PlayerCarView::kCabin;
   if (!cabin_needed) LogCabin(0, {});
   rules::Facts facts(picture.age);
   facts.setting_on = on_;
@@ -544,7 +542,6 @@ bool MirrorOverlay::Record(plume::RenderCommandList* list, const Inputs& in, Edr
     push.model_to_world = d->model_to_world;
     push.view = in.frame->view;
     push.view_projection = in.frame->view_projection;
-    push.allow_translation_roundoff = cabin || scripted_cabin;
     for (int c = 0; c < 3; ++c) {
       push.ndc_scale[c] = d->viewport.ndc_scale[c];
       push.ndc_offset[c] = d->viewport.ndc_offset[c];
