@@ -293,6 +293,14 @@ class VulkanReducer final : public Reducer {
     }
   }
 
+  bool DetachSwapChainForExit() override {
+    std::unique_lock lock(mutex_, std::try_to_lock);
+    if (!lock.owns_lock()) return false;
+    shut_down_ = true;
+    swap_chain_ = nullptr;
+    return true;
+  }
+
   // After the calls in progress (the wait for the driver's signal is bounded) and for good.
   void Shutdown() override {
     std::unique_lock semaphore_lock(semaphore_mutex_);
