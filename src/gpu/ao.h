@@ -828,7 +828,10 @@ class AmbientOcclusion {
   // or when the frame has no light constants.
   struct ContactPlan {
     Mode mode = Mode::kOff;
-    float strength = 0.0f;         // the setting's, times the elevation and the wetness gates
+    float strength = 0.0f;         // range of the loss the apply can represent
+    float march_strength = 0.0f;   // the setting's, times the elevation and the wetness gates
+    bool map_owns = false;
+    bool held_light = false;
     float length = 0.6f;           // the ray's length, world units
     float thickness = 0.3f;        // how far in front of a step a surface may be and still hide it
     uint32_t steps = 8;
@@ -1316,6 +1319,8 @@ class AmbientOcclusion {
   float contact_gate_sun_ = 0.0f;
   float contact_gate_wet_ = 0.0f;
   float contact_strength_ = 0.0f;
+  LightRaw contact_map_light_{};
+  bool contact_map_owned_ = false;
   bool contact_mask_ = false;         // the last contact frame had the mask
   uint64_t contact_runs_ = 0;
   uint64_t contact_mask_frames_ = 0;
