@@ -312,6 +312,7 @@
 {"mcla_gpu_city_rt_alpha_ref", "MCLA/GPU"},
 {"mcla_gpu_city_rt_alpha_view", "MCLA/GPU"},
 {"mcla_gpu_city_rt_build_budget", "MCLA/GPU"},
+{"mcla_gpu_city_rt_distance_view", "MCLA/GPU"},
 {"mcla_gpu_city_rt_fixed_selection", "MCLA/GPU"},
 {"mcla_gpu_city_rt_car_coverage", "MCLA/GPU"},
 {"mcla_gpu_city_rt_compaction", "MCLA/GPU"},

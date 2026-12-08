@@ -1522,6 +1522,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_city_rt_distance_view": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Debug: replace city sun visibility with the nearest accepted hit along the centre of the sun disc. \"\n    \"In the contact shadows' view 7, black is untraced, white is a miss, and grey encodes 0 to 8 metres. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_city_rt_fixed_selection": {
   "type": "bool",
   "default": "true",
