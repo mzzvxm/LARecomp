@@ -2,7 +2,7 @@
 
 #include "temporal_backend.h"
 
-#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#ifdef LARECOMP_XESS_ENABLED
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -23,11 +23,14 @@
 #include "vram_room.h"
 #include "xess_api.h"
 #include "xess_loader.h"
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+#include "xess_sr_vulkan.h"
+#endif
 #endif
 
 namespace mcla::gpu {
 
-#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#ifdef LARECOMP_XESS_ENABLED
 namespace {
 
 constexpr xess_quality_settings_t kXeSSQuality[] = {
@@ -47,7 +50,6 @@ static_assert(kXeSSQuality[size_t(UpscaleMode::kNativeAa)] == XESS_QUALITY_SETTI
 using LimitsTable = std::array<std::optional<XeSSInputLimits>, std::size(kXeSSQuality)>;
 constexpr uint32_t kInitFlags = XESS_INIT_FLAG_INVERTED_DEPTH | XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
 static_assert(kInitFlags == ((1u << 1) | (1u << 8)));
-std::mutex g_sdk_mutex;
 std::mutex g_limits_mutex;
 std::map<std::pair<uint32_t, uint32_t>, LimitsTable> g_limits;
 
@@ -64,7 +66,7 @@ bool HasLimitsTable(UpscaleExtent size) {
 
 template <typename Call>
 xess_result_t SdkCall(Device& device, Call call) {
-  std::lock_guard lock(g_sdk_mutex);
+  std::lock_guard lock(xess::SrMutex());
   if (device.CheckLost("XeSS-SR")) return XESS_RESULT_ERROR_DEVICE;
   return call();
 }
@@ -101,6 +103,18 @@ void QuerySizes(Device& device, const xess::SrApi& api, xess_context_handle_t co
   g_limits.emplace(std::pair{size.width, size.height}, std::move(table));
 }
 
+xess_vk_image_view_info VulkanImage(const TemporalImage& image, bool output) {
+  const auto native = backend::NativeImageOf(image.texture, output ? backend::ImageUse::kStorage
+                                                                 : backend::ImageUse::kComputeRead);
+  if (!native.resource || !native.view || !image.width || !image.height ||
+      native.mip_levels != 1 || native.array_layers != 1) return {};
+  // The temporal depth input is an R32_FLOAT colour image, so every view here
+  // covers one colour subresource. The frame owns these views through completion.
+  return {reinterpret_cast<VkImageView>(native.view), reinterpret_cast<VkImage>(native.resource),
+          {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, VkFormat(native.native_format),
+          image.width, image.height};
+}
+
 class XeSSSrBackend final : public TemporalBackend {
  public:
   ~XeSSSrBackend() override { Shutdown(); }
@@ -113,7 +127,8 @@ class XeSSSrBackend final : public TemporalBackend {
     PublishXeSSProbe(true, false);
     device_ = &device;
     frames_ = &frames;
-    native_ = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
+    native_ = backend::NativeDeviceOf(device.device());
+    vulkan_ = ActiveBackend() == Backend::kVulkan;
     worker_ = std::jthread([this](std::stop_token stop) { Run(stop); });
   }
   BackendStatus Status() const override {
@@ -157,17 +172,30 @@ class XeSSSrBackend final : public TemporalBackend {
     if (!Ready(request_) || in.render_size[0] != request_.render_size[0] ||
         in.render_size[1] != request_.render_size[1] || in.output_size[0] != request_.output_size[0] ||
         in.output_size[1] != request_.output_size[1]) return false;
-    auto* native = static_cast<ID3D12GraphicsCommandList*>(backend::NativeListHandle(list));
-    const auto params = XeSSExecuteParams<xess_d3d12_execute_params_t>(in, !dispatched_,
-        [](const plume::RenderTexture* texture) {
-          return static_cast<ID3D12Resource*>(backend::NativeTextureHandle(texture));
-        });
+    void* native = backend::NativeListHandle(list);
+    if (!native) return false;
     auto work = frames_->TrackWork();
     if (!work) return false;
     work_[frames_->slot()] = std::move(work);
-    if (!Succeeded("xessD3D12Execute", SdkCall(*device_, [&] {
-          return api_->xessD3D12Execute(context_, native, &params);
-        }))) return false;
+    if (vulkan_) {
+      const auto params = XeSSVulkanExecuteParams<xess_vk_execute_params_t>(in, !dispatched_, VulkanImage);
+      if (!params.colorTexture.imageView || !params.velocityTexture.imageView ||
+          !params.depthTexture.imageView || !params.outputTexture.imageView) {
+        Fail("Vulkan inputs need single-subresource image views");
+        return false;
+      }
+      if (!Succeeded("xessVKExecute", SdkCall(*device_, [&] {
+            return api_->xessVKExecute(context_, static_cast<VkCommandBuffer>(native), &params);
+          }))) return false;
+    } else {
+      const auto params = XeSSExecuteParams<xess_d3d12_execute_params_t>(in, !dispatched_,
+          [](const plume::RenderTexture* texture) {
+            return static_cast<ID3D12Resource*>(backend::NativeTextureHandle(texture));
+          });
+      if (!Succeeded("xessD3D12Execute", SdkCall(*device_, [&] {
+            return api_->xessD3D12Execute(context_, static_cast<ID3D12GraphicsCommandList*>(native), &params);
+          }))) return false;
+    }
     dispatched_ = true;
     return true;
   }
@@ -234,6 +262,35 @@ class XeSSSrBackend final : public TemporalBackend {
     return false;
   }
 
+  const char* CreateName() const { return vulkan_ ? "xessVKCreateContext" : "xessD3D12CreateContext"; }
+
+  xess_result_t CreateContext(xess_context_handle_t* context) const {
+    return SdkCall(*device_, [&] {
+      if (vulkan_) {
+        return api_->xessVKCreateContext(static_cast<VkInstance>(native_.instance),
+            static_cast<VkPhysicalDevice>(native_.physical_device), static_cast<VkDevice>(native_.device), context);
+      }
+      return api_->xessD3D12CreateContext(static_cast<ID3D12Device*>(native_.device), context);
+    });
+  }
+
+  xess_result_t InitContext(xess_2d_t output, xess_quality_settings_t quality) const {
+    return SdkCall(*device_, [&] {
+      if (vulkan_) {
+        xess_vk_init_params_t params{};
+        params.outputResolution = output;
+        params.qualitySetting = quality;
+        params.initFlags = kInitFlags;
+        return api_->xessVKInit(context_, &params);
+      }
+      xess_d3d12_init_params_t params{};
+      params.outputResolution = output;
+      params.qualitySetting = quality;
+      params.initFlags = kInitFlags;
+      return api_->xessD3D12Init(context_, &params);
+    });
+  }
+
   void Advance(const BackendRequest& request) {
     if (Status().failed || device_->IsLost() || Ready(request)) return;
     if (context_ && !(request_ == request) && !RetireContext()) return;
@@ -243,15 +300,14 @@ class XeSSSrBackend final : public TemporalBackend {
       initialized_ = false;
       temporary_bytes_.reset();
       retry_room_at_ = {};
-      if (!Succeeded("xessD3D12CreateContext", SdkCall(*device_, [&] {
-            return api_->xessD3D12CreateContext(native_, &context_);
-          }))) return;
+      if (!Succeeded(CreateName(), CreateContext(&context_))) return;
       if (!context_) {
-        Fail("xessD3D12CreateContext failed: 0 (no context)");
+        Fail(std::string(CreateName()) + " failed: 0 (no context)");
         return;
       }
-      if (!Succeeded("xessD3D12BuildPipelines", SdkCall(*device_, [&] {
-            return api_->xessD3D12BuildPipelines(context_, nullptr, false, kInitFlags);
+      if (!Succeeded(vulkan_ ? "xessVKBuildPipelines" : "xessD3D12BuildPipelines", SdkCall(*device_, [&] {
+            return vulkan_ ? api_->xessVKBuildPipelines(context_, VK_NULL_HANDLE, false, kInitFlags)
+                           : api_->xessD3D12BuildPipelines(context_, nullptr, false, kInitFlags);
           }))) return;
     }
     if (initialized_) {
@@ -263,14 +319,11 @@ class XeSSSrBackend final : public TemporalBackend {
     const auto code = SdkCall(*device_, [&] { return api_->xessGetPipelineBuildStatus(context_); });
     if (code == XESS_RESULT_ERROR_OPERATION_IN_PROGRESS ||
         !Succeeded("xessGetPipelineBuildStatus", code)) return;
-    xess_d3d12_init_params_t params{};
-    params.outputResolution = {request.output_size[0], request.output_size[1]};
-    params.qualitySetting = kXeSSQuality[size_t(request.mode)];
-    params.initFlags = kInitFlags;
+    const xess_2d_t output{request.output_size[0], request.output_size[1]};
     if (!temporary_bytes_) {
       xess_properties_t properties{};
       const auto code = SdkCall(*device_, [&] {
-        return api_->xessGetProperties(context_, &params.outputResolution, &properties);
+        return api_->xessGetProperties(context_, &output, &properties);
       });
       if (device_->IsLost()) return;
       temporary_bytes_ = properties.tempBufferHeapSize + properties.tempTextureHeapSize;
@@ -292,10 +345,10 @@ class XeSSSrBackend final : public TemporalBackend {
       return;
     }
     const auto began = std::chrono::steady_clock::now();
-    const auto init = SdkCall(*device_, [&] { return api_->xessD3D12Init(context_, &params); });
+    const auto init = InitContext(output, kXeSSQuality[size_t(request.mode)]);
     const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began);
     if (ms.count() > 50) REXLOG_WARN("[gpu] xess-sr: Init held the render thread for {:.1f} ms", ms.count());
-    if (!Succeeded("xessD3D12Init", init)) return;
+    if (!Succeeded(vulkan_ ? "xessVKInit" : "xessD3D12Init", init)) return;
     initialized_ = true;
     const auto after = device_->QueryVideoMemory();
     const uint64_t delta = after.used > before.used ? after.used - before.used : 0;
@@ -326,12 +379,18 @@ class XeSSSrBackend final : public TemporalBackend {
 
   void Run(std::stop_token stop) {
     auto& device = *device_;
-    if (!native_ || device.IsLost()) {
-      EndProbe("no usable D3D12 device");
+    if (!native_.device || device.IsLost()) {
+      EndProbe("no usable graphics device");
       return;
     }
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+    if (vulkan_ && !xess::VulkanRequirementsEnabled(static_cast<VkDevice>(native_.device))) {
+      EndProbe("the Vulkan device was created without the XeSS requirements");
+      return;
+    }
+#endif
     {
-      std::lock_guard lock(g_sdk_mutex);
+      std::lock_guard lock(xess::SrMutex());
       if (device.IsLost()) return;
       api_ = xess::GetSrApi();
     }
@@ -341,9 +400,9 @@ class XeSSSrBackend final : public TemporalBackend {
       return;
     }
     xess_context_handle_t context = nullptr;
-    const auto code = SdkCall(device, [&] { return api_->xessD3D12CreateContext(native_, &context); });
+    const auto code = CreateContext(&context);
     if (code != XESS_RESULT_SUCCESS || !context) {
-      EndProbe("xessD3D12CreateContext failed: " + std::to_string(int(code)) +
+      EndProbe(std::string(CreateName()) + " failed: " + std::to_string(int(code)) +
                (context ? "" : " without a context"));
       return;
     }
@@ -392,7 +451,8 @@ class XeSSSrBackend final : public TemporalBackend {
   std::jthread worker_;
   Device* device_ = nullptr;
   FrameRing* frames_ = nullptr;
-  ID3D12Device* native_ = nullptr;
+  backend::NativeDevice native_;
+  bool vulkan_ = false;
   const xess::SrApi* api_ = nullptr;
   xess_context_handle_t context_ = nullptr;
   BackendRequest request_;
@@ -420,6 +480,7 @@ std::optional<XeSSInputLimits> ReadXeSSInputLimits(UpscaleExtent output, Upscale
 }
 
 void ClearXeSSGraphicsBindings(plume::RenderCommandList* list) {
+  if (ActiveBackend() != Backend::kD3D12) return;
   auto* native = static_cast<ID3D12GraphicsCommandList*>(backend::NativeListHandle(list));
   if (native) native->SetGraphicsRootSignature(nullptr);
 }
