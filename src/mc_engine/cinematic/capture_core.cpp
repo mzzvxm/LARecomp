@@ -24,6 +24,11 @@ uint64_t StepTicksForFps(double fps) {
     return static_cast<uint64_t>(std::llround((1.0 / f) / kGameTickSeconds));
 }
 
+uint64_t ScenePreviewStepTicks(double scene_step, double explicit_fps) {
+    if (const uint64_t ticks = StepTicksForFps(explicit_fps)) return ticks;
+    return scene_step > 0.0 ? StepTicksForFps(1.0 / scene_step) : 0;
+}
+
 double FpsForStepTicks(uint64_t ticks) {
     if (ticks == 0) return 0.0;
     return std::round(1.0 / (static_cast<double>(ticks) * kGameTickSeconds) * 1e6) / 1e6;

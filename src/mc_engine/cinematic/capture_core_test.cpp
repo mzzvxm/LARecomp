@@ -82,6 +82,9 @@ void TestStep() {
     CheckU(StepTicksForFps(std::nan("")), 0, "NaN is not set");
     CheckU(StepTicksForFps(5.0), StepTicksForFps(10.0), "below 10 fps the step is 10 fps's");
     CheckU(StepTicksForFps(5000.0), StepTicksForFps(1000.0), "above 1000 fps the step is 1000 fps's");
+    CheckU(ScenePreviewStepTicks(1.0 / 60.0, 0.0), 831250, "the authored step also fixes the preview timer");
+    CheckU(ScenePreviewStepTicks(1.0 / 60.0, 30.0), 1662500, "an explicit transport rate overrides the scene step");
+    CheckU(ScenePreviewStepTicks(0.0, 0.0), 0, "releasing a scene leaves no preview step");
     CheckNum(ClampFps(0.0), 0.0, "ClampFps(0)");
     CheckNum(ClampFps(60.0), 60.0, "ClampFps(60)");
     CheckNum(ClampFps(1e9), kMaxFps, "ClampFps clamps up");

@@ -94,6 +94,17 @@ void RefreshRules() {
   Check(Decide(limits, now, capture, true) == Decision::kMissing, "invalid captured camera fails open");
 }
 
+void SceneRefreshRules() {
+  mcla::gpu::env_hold::SceneRefresh refresh;
+  Check(!refresh.Pending(refresh.Current()), "normal play has no scene refresh pending");
+  const auto load = refresh.Request();
+  const auto settled = refresh.Request();
+  refresh.Complete(load);
+  Check(refresh.Pending(settled), "a buffered draw from before readiness cannot release the settled scene");
+  refresh.Complete(settled);
+  Check(!refresh.Pending(settled), "a resolved draw of the settled scene permits holding again");
+}
+
 void MovingAndSettling() {
   Limits limits;
   Sample capture{.camera = {{0, 0, 0}, {0, 0, 1}, {0, 1, 0}}};
@@ -227,6 +238,7 @@ void RadarIdentity() {
 
 int main() {
   RefreshRules();
+  SceneRefreshRules();
   MovingAndSettling();
   MapRefreshRules();
   RadarIdentity();
