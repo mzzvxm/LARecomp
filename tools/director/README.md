@@ -23,12 +23,20 @@ python -I -B tools/director/scene_tool.py launch --exe path/to/larecomp.exe --ga
 All three paths must exist when supplied. Relative paths are resolved from the
 directory where you run the tool. Omitted options use the game's defaults.
 
-The game writes the connection file beside the executable. Launch puts logs and
-capture output under `director-work/` there. If you start the game yourself, add
-`--mcla_director=true --mcla_director_info=director.json`. The tools search the
-current directory and `--game-dir`. Use `--attach` with the info file or its
-directory to select a specific instance. Give the agent that path and keep
-the file and token local.
+The game writes `director.json` beside the executable by default. Launch puts
+logs and captures under `director-work/` there. Use `--info-file` to choose a
+writable location for the connection file and `--work-dir` to place the logs
+and captures there too. Launch prints the absolute connection file path, also
+available as `info` in the JSON output. Pass that path to `--attach`.
+
+~~~sh
+python -I -B tools/director/scene_tool.py launch --exe path/to/larecomp.exe --info-file "path/to/test run/connection.json" --work-dir "path/to/test run"
+python -I -B tools/director/scene_tool.py cmd help --attach "path/to/test run/connection.json"
+~~~
+
+If you start the game yourself, add `--mcla_director=true --mcla_director_info=director.json`.
+The tools search the current directory and `--game-dir` for `director.json`.
+You can also pass its directory to `--attach`. Keep the file and token local.
 
 Point the agent at this folder, the [scene authoring guide](../../documentation/SCENE-AUTHORING.md)
 and the [Director protocol](../../documentation/DIRECTOR-PROTOCOL.md).
