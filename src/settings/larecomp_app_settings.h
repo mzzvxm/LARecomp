@@ -119,7 +119,9 @@ class AppSettings final : public rex::SettingOwner {
               "Requires debug_menu. Read at startup. Applies with frame generation off.",
               rex::kInitOnly, rex::kDebugOnly);
   REX_SETTING(bool, mcla_test_xell_passthrough, false,
-              "Send frame markers to XeLL without enabling its pacing.", rex::kInitOnly, rex::kDebugOnly);
+              "Send frame markers to XeLL without enabling its pacing. "
+              "Requires debug_menu. Read at startup. D3D12 only.",
+              rex::kInitOnly, rex::kDebugOnly);
 
   ValidatedString frame_step_cap{
       this, "frame_step_cap", "adaptive",

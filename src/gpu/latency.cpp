@@ -537,7 +537,8 @@ void Initialize(Device& device, SwapChain& swap_chain) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == ::mcla::gpu::Backend::kD3D12) {
     reducer = CreateD3D12Reducer(device.device(), why);
-    if (larecomp::settings::mcla_test_xell_passthrough.Get()) {
+    if (larecomp::settings::debug_menu.Get() &&
+        larecomp::settings::mcla_test_xell_passthrough.Get()) {
       auto xell = CreateXellReducer(device, swap_chain);
       std::lock_guard lock(m.xell_mutex);
       if (xell && m.xell_ids.Attach()) {
