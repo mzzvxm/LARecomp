@@ -704,7 +704,7 @@ void TemporalSystem::ReadRenderScale() {
   }
   // While a temporal upscaler is the active choice its output is the screen's, the window's 16:9 area,
   // whatever mcla_gpu_resolution_scale and an FSR1 preset say; the scene is then drawn at the vendor's
-  // ratio of it (SwitchPath, ChooseSceneScale). The settings' own scale comes back when it is off.
+  // ratio of it (SwitchPath, SolveUpscaleSize). The settings' own scale comes back when it is off.
   // Without a window size (checked above only for a choice made from the window) the settings' scale
   // stays what is wanted.
   const bool upscaling = UpscalerOwnsOutput() && choice.window_width != 0 && choice.window_height != 0;

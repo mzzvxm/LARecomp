@@ -2189,7 +2189,7 @@ bool DlssBackend::Impl::Warmup(Context& context, WarmImages& images, SideKit& si
 // ---------------------------------------------------------------------------
 // DLSS gives each mode one render size for an output size, with a range around it for every mode but
 // Ultra Performance (SceneFits), and the scene is drawn at a size of the scale grid, 0.5x of the
-// guest's 1280x720 at the least (render_scale.h ChooseSceneScale), so some modes cannot run at some
+// guest's 1280x720 at the least (upscale_sizes.h SolveUpscaleSize), so some modes cannot run at some
 // outputs: Ultra Performance needs a third of the output, which is under 0.5x for an output under
 // 1.5x (1280x720: 427x240 against 640x360) and between two steps of the grid at 2560x1440 (853x480
 // against 832x468); it fits at 1920x1080 (640x360) and at 3840x2160 (1280x720). Such a mode is not a

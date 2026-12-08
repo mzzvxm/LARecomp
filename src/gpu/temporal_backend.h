@@ -210,7 +210,7 @@ bool UpscalerDebugView(Upscaler upscaler);
 
 // Whether a runtime takes a mode at an output size. DLSS gives each mode one render size for an
 // output size (Ultra Performance exactly, the others a range around it) and the scene is drawn at a
-// size of the scale grid (render_scale.h ChooseSceneScale: multiples of 1/20 of the guest's 1280x720,
+// size of the scale grid (upscale_sizes.h SolveUpscaleSize: multiples of 1/20 of the guest's 1280x720,
 // 0.5x at the least), so a mode can be refused for a size only the grid cannot make: Ultra
 // Performance at 1280x720 (it needs 427x240) or at 2560x1440 (853x480, the grid gives 832x468).
 // FidelityFX takes any size.

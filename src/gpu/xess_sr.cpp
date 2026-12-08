@@ -3,9 +3,12 @@
 #include "temporal_backend.h"
 
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#include <array>
 #include <condition_variable>
+#include <iterator>
 #include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include <utility>
