@@ -35,6 +35,7 @@
 #include "upscaler_load_policy.h"
 #include "upscaler_math.h"
 #include "vram_room.h"
+#include "xess_sr.h"
 
 
 
@@ -246,6 +247,9 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
   if (dlss_) {
     dlss_->Probe(device, frames);
   }
+  xess_probe_enabled_ = ActiveBackend() == Backend::kD3D12 &&
+                        larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xess_sr.Get();
+  if (xess_probe_enabled_) UpdateXeSSProbe(ReadUpscalerSettings());
   // AMD FSR Ray Regeneration: the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
   // the device is a Radeon on Direct3D 12 (never on any other PC); a row that leaves OURS later opens it live (the plan: ray_regen_plan.h).
   rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());
@@ -271,6 +275,8 @@ void TemporalSystem::Shutdown() {
     dlss_->Shutdown();
     dlss_.reset();
   }
+  xess_.reset();
+  xess_probe_enabled_ = false;
   PublishRunningUpscaler(Upscaler::kOff);
   PublishKeptUpscaler(Upscaler::kOff);
   PublishUpscalerSwitching(false);
@@ -455,8 +461,26 @@ bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& avail
   return BackendFor(upscaler) && available.CanRun(upscaler);
 }
 
+void TemporalSystem::UpdateXeSSProbe(const UpscalerSettings& settings) {
+  if (!xess_probe_enabled_ || settings.upscaler != Upscaler::kXeSS || device_->IsLost()) return;
+  const bool first = !xess_;
+  if (first) {
+    xess_ = MakeXeSSSrBackend();
+    if (!xess_) {
+      xess_probe_enabled_ = false;  // No kit in this build.
+      return;
+    }
+  }
+  uint32_t guest[2] = {kAssumedScreenWidth, kAssumedScreenHeight};
+  GuestFrameSize(guest, /*quiet=*/true);
+  const Scale output = UpscalerOutputScale(edram_->resolution_scale());
+  xess_->Prepare(RequestFor(Upscaler::kXeSS, settings.mode, guest, output));
+  if (first) xess_->Probe(*device_, *frames_);
+}
+
 void TemporalSystem::ReadUpscalerChoice() {
   settings_ = ReadUpscalerSettings();
+  UpdateXeSSProbe(settings_);
   const UpscalerAvailability available = GetUpscalerAvailability();
   Upscaler effective = Upscaler::kOff;
   const TemporalBackend* chosen_backend = BackendFor(settings_.upscaler);
@@ -523,12 +547,18 @@ bool TemporalSystem::GuestFrameSize(uint32_t out[2], bool quiet) const {
 BackendRequest TemporalSystem::RequestFor(Upscaler upscaler, UpscaleMode mode,
                                           const uint32_t guest[2], Scale output) const {
   const UpscaleExtent extent{guest[0], guest[1]};
-  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, upscaler, mode);
   const UpscaleExtent target = UpscaleSizeAt(output, extent);
+  const auto limits = upscaler == Upscaler::kXeSS ? ReadXeSSInputLimits(target, mode) : std::nullopt;
+  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, upscaler, mode, limits);
   BackendRequest request;
   request.upscaler = upscaler;
   request.mode = mode;
   request.debug_view = UpscalerDebugView(upscaler);
+  if (upscaler == Upscaler::kXeSS) {
+    request.xess_output_scale = output;
+    request.xess_guest_size[0] = guest[0];
+    request.xess_guest_size[1] = guest[1];
+  }
   // The request of the current (and the prepared) context is always Super Resolution's: Ray Reconstruction is the companion's (ManageRrContext), so a live switch between them never
   // breaks the upscaler's own context.
   // The same two edges the anchor reports for a frame (OnAnchor: the main view at the scene's
@@ -913,7 +943,9 @@ bool TemporalSystem::SwitchPath(plume::RenderCommandList* list, Upscaler to, Ups
   const UpscaleMode from_mode = mode_in_use_;
   const Scale output_before = edram_->resolution_scale();
   const UpscaleExtent extent = guest ? UpscaleExtent{guest[0], guest[1]} : UpscaleExtent{};
-  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, to, mode);
+  const auto limits = to == Upscaler::kXeSS ? ReadXeSSInputLimits(UpscaleSizeAt(output, extent), mode)
+                                           : std::nullopt;
+  const UpscaleSizing sizing = SolveUpscaleSize(output, extent, to, mode, limits);
   if (sizing.verdict != UpscaleSizeVerdict::kReady) return false;
   const SceneScaleChoice& choice = sizing.scene;
   const Scale scene_before = edram_->SceneScale();
