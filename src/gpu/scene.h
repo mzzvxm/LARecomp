@@ -952,7 +952,6 @@ class Scene {
   bool profile_ = false;
   bool scale_depth_bias_ = true;  // mcla_gpu_scale_depth_bias, read each frame
   uint64_t preset_generation_ = 0;
-  uint64_t scene_env_refresh_ = 0;
   gfx_preset::Preset rendered_preset_ = gfx_preset::Preset::kCustom;
   bool preset_cut_ = false;
   bool preset_anchor_ = false;
