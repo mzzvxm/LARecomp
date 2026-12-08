@@ -240,7 +240,7 @@ void CheckPinnedOrder() {
   }
   Check(Before(Step::kBeginLights, Step::kDrawSidecar), "the frame's lights are made before the draws");
   // The guide pass uses the planes declared before the G-buffer's frame boundary.
-  Check(Before(Step::kBeginTemporal, Step::kBeginScreen) && Before(Step::kBeginAo, Step::kBeginGBuffer), "RR-2: the G-buffer samples AO and the temporal system after they publish their wants");
+  Check(Before(Step::kBeginTemporal, Step::kBeginScreen) && Before(Step::kBeginAo, Step::kBeginGBuffer), "the G-buffer samples AO and the temporal system after they publish their wants");
   Check(Before(Step::kAtmosphereComposite, Step::kRrGuides) && Before(Step::kGBufferPublish, Step::kRrGuides) && Before(Step::kRrGuides, Step::kPresentWorld) &&
             fo::RowOf(Step::kRrGuides).phase == Phase::kAnchor && PosOf(Step::kUpscale) == PosOf(Step::kRrGuides) + 1 && PosOf(Step::kRrGuidesView) == PosOf(Step::kUpscale) + 1 &&
             PosOf(Step::kAnchorHalfScene) == PosOf(Step::kRrGuidesView) + 1 &&
@@ -249,17 +249,17 @@ void CheckPinnedOrder() {
   Check(fo::RowOf(Step::kUpscale).phase == Phase::kAnchor && fo::RowOf(Step::kUpscale).kind == Kind::kScanned && std::strcmp(fo::RowOf(Step::kUpscale).file, "temporal.cpp") == 0 &&
             fo::RowOf(Step::kUpscale).soft_reads == fo::data::kRrGuides && fo::RowOf(Step::kUpscale).reads == 0 && fo::RowOf(Step::kUpscale).makes == 0 &&
             fo::RowOf(Step::kUpscale).deps[0].before == Step::kRrGuides,
-        "RR-3: the upscale is a scanned anchor step in temporal.cpp that reads the guides only where they are there (a Super Resolution frame has none) and makes no shared data");
+        "the upscale is a scanned anchor step in temporal.cpp that reads the guides only where they are there (a Super Resolution frame has none) and makes no shared data");
   Check(fo::RowOf(Step::kSsr).makes == fo::data::kRrHitSsr && fo::RowOf(Step::kRrGuides).soft_reads == (fo::data::kRrHitSsr | fo::data::kRrHitCar | fo::data::kRrHitGi) && Before(Step::kSsr, Step::kRrGuides) && Before(Step::kCarHistory, Step::kRrGuides) &&
             (fo::RowOf(Step::kCarHistory).makes & fo::data::kRrHitCar) != 0,
-        "RR-4: the reflections' hit distance image is made at the trigger by the effect (a soft read of the guide pass at the anchor: only the frames the effect ran raw have it)");
+        "the reflections' hit distance image is made at the trigger by the effect (a soft read of the guide pass at the anchor: only the frames the effect ran raw have it)");
   Check(fo::RowOf(Step::kGiApply).makes == fo::data::kRrHitGi && Before(Step::kGiApply, Step::kRrGuides) && fo::data::kRrHitGi == (1u << 27) && fo::data::kLightsBefore == (1u << 28) && fo::data::kLightHistory == (1u << 29) &&
             fo::data::kMirrorView == (1u << 30) && fo::data::kRtAoSignal == (1u << 31) &&
             std::strcmp(fo::data::NameOf(fo::data::kRrHitGi), "RR hit distance (bounce light)") == 0,
         "the bounce light's per-pixel pass's hit distance image is made by the field's apply at the trigger (a soft read of the guide pass at the anchor: only the frames the pass ran raw have it)");
   Check(fo::RowOf(Step::kRrGuides).reads == fo::data::kPlanes && fo::RowOf(Step::kRrGuides).makes == fo::data::kRrGuides && fo::RowOf(Step::kRrGuidesView).reads == fo::data::kRrGuides &&
             fo::RowOf(Step::kRrGuidesView).makes == 0,
-        "RR-2: the guide pass reads the planes and makes the guides; the view reads the guides and makes nothing");
+        "the guide pass reads the planes and makes the guides; the view reads the guides and makes nothing");
 }
 
 void CheckWants() {
@@ -320,13 +320,13 @@ void CheckWants() {
   // The guide pass requests planes before the G-buffer plans the frame.
   Check(fo::RowOf(Step::kRrGuides).wants_planes == gb::ConsumerPlanes(gb::Consumer::kRayReconstruction) && gb::ConsumerPlanes(gb::Consumer::kRayReconstruction) == gb::kAllPlanes &&
             fo::RowOf(Step::kRrGuides).wants_screen == 0 && !fo::RowOf(Step::kRrGuides).wants_lights,
-        "RR-2: the guide pass wants the three planes (gbuffer_rules.h kRayReconstruction) and no screen product");
+        "the guide pass wants the three planes (gbuffer_rules.h kRayReconstruction) and no screen product");
   Check(fo::rules::WantLag(Step::kBeginTemporal, kPlanes) == 0 && fo::RowOf(Step::kBeginTemporal).declares_for == Step::kRrGuides,
-        "RR-2: the guide pass's want of the planes is applies to this frame's draws");
+        "the guide pass's request for the planes applies to this frame's draws");
   {
     gb::ConsumerStates rr_on;
     rr_on.ray_reconstruction = true;
-    Check(gb::AutoPlanes(rr_on) == gb::kAllPlanes && std::string(gb::ConsumerName(gb::Consumer::kRayReconstruction)) == "ray reconstruction", "RR-2: the auto policy makes all three planes while the guide pass is wanted");
+    Check(gb::AutoPlanes(rr_on) == gb::kAllPlanes && std::string(gb::ConsumerName(gb::Consumer::kRayReconstruction)) == "ray reconstruction", "the auto policy makes all three planes while the guide pass is wanted");
   }
   Check(fo::rules::WantLag(Step::kBeginCarRefl, kScreen) == 0, "colour_post reflects the current frame's car reflection request");
   Check(fo::rules::WantLag(Step::kBeginAo, kLights) == 0 || true, "(no step reads a light want after the AO's: the manager's want is the light pass's alone)");
@@ -772,7 +772,7 @@ void CheckSources(const std::string& gpu) {
   ascending(Phase::kEndOfScene, "scene.cpp", "the end-of-scene composites stand in the table's order");
   ascending(Phase::kPresent, "scene.cpp", "the present's calls stand in the table's order");
   ascending(Phase::kTrigger, "ao.cpp", "the steps of the AO's frame stand in ao.cpp in the table's order");
-  ascending(Phase::kAnchor, "temporal.cpp", "RR-2: the anchor's calls stand in temporal.cpp in the table's order");
+  ascending(Phase::kAnchor, "temporal.cpp", "the anchor's calls stand in temporal.cpp in the table's order");
   {
     // the guide pass is called from RecordUpscale before the backend gets the frame, the view after the backend ran (and failed frames never get one); the pass's wants are declared by its owner
     const std::string& temporal = text_of("temporal.cpp");
@@ -781,22 +781,22 @@ void CheckSources(const std::string& gpu) {
     const size_t upscale = At(temporal, "backend->Upscale(list, in)", record);
     const size_t view = pos[PosOf(Step::kRrGuidesView)];
     Check(record != std::string::npos && pass != std::string::npos && upscale != std::string::npos && view != std::string::npos && record < pass && pass < upscale && upscale < view,
-          "RR-2: temporal.cpp's RecordUpscale calls the guide pass before the backend's Upscale and the debug view after it");
+          "temporal.cpp's RecordUpscale calls the guide pass before the backend's Upscale and the debug view after it");
     Check(Has(temporal, "rr_pass_->BeginFrame(rr_guides::PassWanted(rr_plan_, RrGuides::ViewSetting(), effective_ != Upscaler::kOff));") && Has(text_of("scene.cpp"), "temporal_->BeginFrame(slot, list)"),
-          "RR-2: the frame boundary tells the guide pass whether it is wanted, from the plan, the view setting and whether an upscaler runs");
+          "the frame boundary tells the guide pass whether it is wanted, from the plan, the view setting and whether an upscaler runs");
     // The hand-over and the choice. The guide pass's images go to NoteRrGuides inside RecordRrGuides; the dispatch is chosen after the pass and before the backend is called; the census notes it
     // after; the Ray Reconstruction context follows the Super Resolution request at the frame boundary, and the current slot's request is never Ray Reconstruction's.
     {
       const size_t choose = At(temporal, "ChooseRrDispatch();", record);
       const size_t note = At(temporal, "NoteRrDispatch(dispatch, used_rr, width, height, out_width, out_height);", record);
-      Check(Has(temporal, "NoteRrGuides(rr_pass_->guides(), made && rr_pass_->ready()"), "RR-3: RecordRrGuides hands the guide pass's images to NoteRrGuides");
+      Check(Has(temporal, "NoteRrGuides(rr_pass_->guides(), made && rr_pass_->ready()"), "RecordRrGuides hands the guide pass's images to NoteRrGuides");
       Check(choose != std::string::npos && choose > pass && choose < upscale && note != std::string::npos && note > upscale,
-            "RR-3: RecordUpscale chooses the dispatch after the guide pass and before the backend's Upscale, and notes it after");
+            "RecordUpscale chooses the dispatch after the guide pass and before the backend's Upscale, and notes it after");
       Check(Has(temporal, "backend->Request(request);\n    request_ = request;\n    request_made_ = true;\n    ManageRrContext(request);"),
-            "RR-3: the Ray Reconstruction context follows the Super Resolution request at the frame boundary");
+            "the Ray Reconstruction context follows the Super Resolution request at the frame boundary");
       Check(!Has(temporal, "request.ray_reconstruction = rr_plan_") && !Has(temporal, "request->ray_reconstruction = rr_plan_"),
-            "RR-3: the current slot's request is Super Resolution's (Ray Reconstruction is the companion's, never a change of the upscaler's own context)");
-      Check(Has(temporal, "rr::RuntimePhaseCount(from_runtime, frame_.ratio, rr_may_run)"), "RR-3: the jitter sequence is 32 positions or more while Ray Reconstruction may run");
+            "the current slot's request is Super Resolution's (Ray Reconstruction is the companion's, never a change of the upscaler's own context)");
+      Check(Has(temporal, "rr::RuntimePhaseCount(from_runtime, frame_.ratio, rr_may_run)"), "the jitter sequence is 32 positions or more while Ray Reconstruction may run");
     }
     // The G-buffer plans its draws after both AO and RR have declared their wants.
     const size_t gbuffer_begin = At(scene, "gbuffer_->BeginFrame(frame_serial_, pause_fx_candidate)");

@@ -1316,7 +1316,7 @@ inline bool MaskSkipOn(bool fast, bool filter_in_apply, bool has_mask, bool debu
 inline float CarSunVisibility(bool vehicle, float mask_visibility) { return vehicle ? 1.0f : mask_visibility; }
 
 // ---------------------------------------------------------------------------
-// a car's own sun visibility: the game's car sun image (CAR-SUNVIS, 2026-11-19)
+// a car's own sun visibility: the game's car sun image
 // ---------------------------------------------------------------------------
 //
 // THE QUESTION. A car in a building's shade got the contact term of a lit car (the line above). The game's own colour knows better: every car shader

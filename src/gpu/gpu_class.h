@@ -612,9 +612,8 @@ inline SpeedMatch MatchHandheld(uint32_t vendor, std::string_view name) {
 //   * No ray tracing hardware (caps.raytracing false) would cap a card at kMid: a generation cue with no
 //     table, but a driver that reports false on a card that has it would drop a fast card, and RDNA 1 (the
 //     fast RX 5700 XT) has none. The flag is only logged ("[gpu] class: ... ray tracing yes/no").
-//   * A timing probe at the start would measure the real speed, but an idle card's clocks are low, the first
-// cutoffs would need calibration with slower cards.
-//     thresholds still need measurements from lower-performance GPUs.
+//   * A startup timing probe could measure throughput. Idle clocks can skew that result, and the
+//     initial thresholds need calibration with measurements from lower-performance GPUs.
 struct AdapterFacts {
   bool uma = false;         // the GPU shares memory with the CPU (D3D12 UMA; Vulkan integrated with host-visible local memory)
   bool integrated = false;  // the backend names the device type integrated (Vulkan; D3D12 never says)

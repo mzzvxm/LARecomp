@@ -884,7 +884,7 @@ void CheckPluginAndParsers() {
   row.raw_mode_built = AnyRawModeBuilt(none_built);
   Check(!WantRrPlugin(row) && !PluginWantedByChoice(row), "a table with no raw mode: the plugin is not asked for");
   row.raw_mode_built = AnyRawModeBuilt();
-  Check(WantRrPlugin(row) && PluginWantedByChoice(row), "the shipped table has raw modes (RR-INT): AUTO's start asks for the plugin");
+  Check(WantRrPlugin(row) && PluginWantedByChoice(row), "the shipped table has raw modes: AUTO's start asks for the plugin");
   row.setting = Denoiser::kRr;
   Check(WantRrPlugin(row), "the row's RR: asked for");
   row.setting = Denoiser::kOurs;
@@ -931,19 +931,19 @@ void CheckConsumers() {
   const bool built[kConsumerCount] = {true, true, true, true, true, true};
   for (size_t i = 0; i < kConsumerCount; ++i) {
     Check(kConsumers[i].raw_mode_built == built[i], std::string("today ") + kConsumers[i].name + (built[i] ? " has a raw mode" : " has none (the effect does not exist yet)"));
-    Check(!kConsumers[i].auto_uses_rr, std::string("today ") + kConsumers[i].name + ": AUTO does not trust RR with it before the RR-6 A/B");
+    Check(!kConsumers[i].auto_uses_rr, std::string("today ") + kConsumers[i].name + ": AUTO leaves Ray Reconstruction off pending an A/B comparison");
     Check(!kConsumers[i].auto_uses_rr || kConsumers[i].raw_mode_built, std::string(kConsumers[i].name) + ": AUTO trusts RR only with an effect that has a raw mode");
     Check(kConsumers[i].name != nullptr && kConsumers[i].name[0] != '\0', "every consumer has a name");
   }
   Check(kConsumers[size_t(Consumer::kSsr)].raw_mode_built && kConsumers[size_t(Consumer::kCarRtReflections)].raw_mode_built && kConsumers[size_t(Consumer::kCityRtReflections)].raw_mode_built, "SSR, the cars' ray traced reflections and the city's are the three with a raw mode");
   Check(kConsumers[size_t(Consumer::kRtGi)].raw_mode_built && !kConsumers[size_t(Consumer::kRtGi)].auto_uses_rr && std::string(InfoOf(Consumer::kRtGi).name) == "ray traced bounce light",
-        "the bounce light's per-pixel pass has a raw mode and AUTO does not trust RR with it by default");
+        "the bounce light's per-pixel pass has a raw mode and AUTO leaves Ray Reconstruction off pending an A/B comparison");
   Check(kConsumers[size_t(Consumer::kRtLights)].raw_mode_built && !kConsumers[size_t(Consumer::kRtLights)].auto_uses_rr && std::string(InfoOf(Consumer::kRtLights).name) == "ray traced light visibility",
-        "the ray traced light visibility has a raw mode (RtLights::SetRawMode) and AUTO does not trust RR with it by default");
+        "the ray traced light visibility has a raw mode (RtLights::SetRawMode) and AUTO leaves Ray Reconstruction off pending an A/B comparison");
   Check(AnyConsumerOn(ConsumerBit(Consumer::kRtLights)) && !AnyAutoConsumerOn(ConsumerBit(Consumer::kRtLights)), "the light visibility on: a consumer, not one AUTO trusts");
   Check(AnyConsumerOn(ConsumerBit(Consumer::kSsr)) && AnyConsumerOn(ConsumerBit(Consumer::kCarRtReflections)) && AnyConsumerOn(ConsumerBit(Consumer::kCityRtReflections)) && AnyConsumerOn(kAllConsumers), "SSR on, the cars' reflections on, the city's on: a consumer is on");
   Check(!AnyConsumerOn(0u) && AnyConsumerOn(ConsumerBit(Consumer::kRtGi)), "nothing on: no consumer; the bounce light's pass on: a consumer");
-  Check(!AnyAutoConsumerOn(kAllConsumers) && !AnyAutoConsumerOn(ConsumerBit(Consumer::kSsr)), "all six on: AUTO still has no consumer it trusts (RR-6's A/B flips auto_uses_rr)");
+  Check(!AnyAutoConsumerOn(kAllConsumers) && !AnyAutoConsumerOn(ConsumerBit(Consumer::kSsr)), "all six on: AUTO still has no enabled consumer (the A/B comparison informs auto_uses_rr)");
   Check(ConsumerBit(Consumer::kSsr) == 1u && ConsumerBit(Consumer::kCarRtReflections) == 2u && ConsumerBit(Consumer::kCityRtReflections) == 4u && ConsumerBit(Consumer::kRtGi) == 8u && ConsumerBit(Consumer::kRtLights) == 16u, "the bits");
   Check(std::string(InfoOf(Consumer::kSsr).name) == "screen-space reflections", "InfoOf");
   // The rules over a made-up table with cells flipped: SSR built and trusted, the car's reflections built and not trusted, the city's reflections trusted but not built (an A/B verdict that came before the raw
