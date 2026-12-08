@@ -2,7 +2,7 @@
 
 #include "scene.h"
 #include "denoiser_reference_request.h"
-#include "denoiser_router.h"
+#include "denoiser_setting.h"
 #include "car_body_decal_link.h"
 
 #include <algorithm>
