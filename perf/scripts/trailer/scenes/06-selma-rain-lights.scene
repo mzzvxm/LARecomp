@@ -1,4 +1,4 @@
-# CHECK: Selma curb pose from rr6-ssr-wet-night.scene. Confirm the lamps are visible and rain does not jump at a wipe.
+# Selma curb at night. Confirm the lamps are visible and the rain stays aligned through the wipes.
 scene showcase-06-selma-rain-lights fps 30 step 1/30
 world hour 23 hold weather stormy traffic off peds off parked off police off timescale 0.01
 hud off

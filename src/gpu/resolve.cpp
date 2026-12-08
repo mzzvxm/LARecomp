@@ -75,7 +75,7 @@ const SamplePosition* Positions(uint32_t samples) {
 // Guest sample `s` of a `guest`-sample target: the host sample of a
 // `host`-sample texture that stands for it. With the guest's count it is
 // Xenia's order (2x: guest 0 is host 1; 4x: guest s is host
-// ((s & 1) << 1) | (s >> 1)); with another count (M6d.2) the host sample
+// ((s & 1) << 1) | (s >> 1)); with another count the host sample
 // nearest to where that one sits, which for fewer host samples than the guest's
 // is the host sample two or more guest samples share (4x on 2: guest 0 and 1 on
 // host 1, guest 2 and 3 on host 0); with one host sample, that one.
@@ -492,10 +492,10 @@ void ResolveCache::DrainInvalidations() {
   }
   for (Product* p : scratch_hits_) {
     if (p->active) {
-      // The guest wrote into what it rendered: its own bytes win (M5 writes the
+      // The guest wrote into what it rendered: its own bytes win (the CPU lock path can write the
       // image back so a partial write merges instead). MCLA's vinyl work area
       // is locked and distilled in place by the CPU: what it read
-      // there was not the image, since memory does not hold it until M5.
+      // there was not the image, since memory does not hold it until the lock path writes it back.
       ++stats_.deactivated_by_cpu;
       if (watch::Active() && watch::TouchesKey(p->key)) {
         watch::Log(std::format("product {} deactivated: the CPU wrote into it", p->key.Describe()));
@@ -504,7 +504,7 @@ void ResolveCache::DrainInvalidations() {
         ++cpu_writes_logged_;
         REXLOG_WARN("[gpu] resolve: the CPU wrote into the product {}; it is deactivated and the "
                     "texture is decoded from memory again -- whatever the CPU read there was not "
-                    "the image (write-back on Lock, M5){}",
+                    "the image (write-back on Lock){}",
                     p->key.Describe(),
                     cpu_writes_logged_ == 4 ? " (further ones counted, not logged)" : "");
       }
@@ -562,11 +562,11 @@ ResolveCache::Product* ResolveCache::Find(const TextureKey& key, uint32_t image_
     }
     ++stats_.found_incomplete;
     if (incomplete_logged_.size() < 16 && incomplete_logged_.insert(p->key).second) {
-      // TODO(M5.2): refresh such a level from the resolve memory before the read
+      // TODO: refresh such a level from the resolve memory before the read
       // (0 in the measured scenes).
       REXLOG_ERROR("[gpu] resolve: {} is read with level {} not wholly written since the product "
                    "was activated ({} of {} 8x8 cells); the rest is what the product held, not "
-                   "what memory holds there (TODO M5.2; reported once)",
+                   "what memory holds there (reported once)",
                    p->key.Describe(), level, p->coverage[level].covered,
                    p->coverage[level].cells_x * p->coverage[level].cells_y);
     }
@@ -840,7 +840,7 @@ void ResolveCache::DrainInherited() {
       if (!recent_lost_logged_) {
         recent_lost_logged_ = true;
         REXLOG_ERROR("[gpu] resolve: inherited copy number {} left the last {} copies before the "
-                     "EDRAM map answered; what it wrote is not marked (TODO M5.2d; reported "
+                     "EDRAM map answered; what it wrote is not marked (reported "
                      "once)",
                      id, kRecentResolves);
       }
@@ -1357,7 +1357,7 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
       if (key.dimension != uint8_t(xe::DataDimension::k2DOrStacked) || key.stacked ||
           r.dest_slice != 0 || level > key.mip_max_level) {
         Fail(Failure::kDestination,
-             std::format("{}: dimension {}, stacked {}, slice {}, level {} (TODO M5)",
+             std::format("{}: dimension {}, stacked {}, slice {}, level {}",
                          key.Describe(), key.dimension, key.stacked, r.dest_slice, level));
         break;
       }
@@ -1503,7 +1503,7 @@ ResolveCache::Summary ResolveCache::Execute(const ResolveRecord& r,
                                                  src_key.samples));
         break;
       }
-      // mcla_gpu_census_scale (M6e.0): a copy of an image of the screen that
+      // mcla_gpu_census_scale: a copy of an image of the screen that
       // lands away from where it was read. At a fractional scale its host
       // offset is rounded, so these are the copies a rounding can move.
       if (census_scale_ && (dx != 0 || dy != 0) && edram_->IsScreenImage(src_size)) {

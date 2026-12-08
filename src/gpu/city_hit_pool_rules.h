@@ -20,7 +20,7 @@
 //
 // THE LIFE OF A BLOCK (city_rt_scene.cpp BuildStaged, the device side of this): the worker reads the sector detail's base mesh and its hit blob; at the history trigger PlanPoolBlock
 // sizes the block, Place gives it a range, FillPoolBlock writes the bytes into staging, a copy takes them to the pool, the structure is BUILT OVER the block's own positions and
-// indices (the pool is the build's input: nothing is uploaded twice and nothing is given back after the build, as M1 did), Commit makes the sector table's row valid. Eviction: Evict
+// indices (the pool is the build's input: nothing is uploaded twice and nothing is given back after the build), Commit makes the sector table's row valid. Eviction: Evict
 // clears the row (the next frame's table copy says "no hit data here"), the structure goes to the FrameRing's retirement, and the range comes back through FrameRing::RetireAction so
 // that no frame in flight can read bytes a new block is being copied over.
 //
@@ -59,7 +59,7 @@ struct PoolBudget {
   bool on() const { return capacity != 0; }
 };
 
-// M2 section 8: hit pool 17-40 / 33-61 (+17 for the far lod) / 88-133 (+17) MB of data at the three levels, staged 9 / 17 / 20 MiB a frame; the buffers are the sizes the format header
+// hit pool 17-40 / 33-61 (+17 for the far lod) / 88-133 (+17) MB of data at the three levels, staged 9 / 17 / 20 MiB a frame; the buffers are the sizes the format header
 // names, "64 to 256 MiB": the data at p90 is under half of each, the rest is room for the ring's movement and for fragmentation.
 constexpr PoolBudget PoolBudgetFor(gpu_class::GpuClass, Level level) {
   if (level == Level::kOff) return {};

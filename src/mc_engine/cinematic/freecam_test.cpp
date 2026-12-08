@@ -4,8 +4,7 @@
 //   cmake --build <build dir> --target larecomp_freecam_test     (CMakeLists.txt)
 //   <build dir>/larecomp_freecam_test                             the checks
 //   <build dir>/larecomp_freecam_test --raw flight.cam.csv        no checks: reads a raw track file and says what is in it (exit 1 when it is not one)
-//   <build dir>/larecomp_freecam_test --synth flight.cam.csv      no checks: flies a scripted pad flight (the same moves as tours\cin-fly.tour:
-//                                                                 forward and turns, a climb, a tilt, a zoom, a cut) and writes the raw track
+//   <build dir>/larecomp_freecam_test --synth flight.cam.csv      flies a scripted pad flight and writes its raw track
 //   <build dir>/larecomp_freecam_test --compare flight.cam.csv flight.scene [--max-pos m] [--max-aim deg] [--max-roll deg] [--max-fov deg]
 //                                                                 evaluates the scene's camera track with the real rig at every sample's time and
 //                                                                 says how far it is from the raw track (exit 1 over a bound): the replay follows the flight
@@ -797,8 +796,8 @@ struct Script {
     int length = 0;
 };
 
-// The same moves as tours\cin-fly.tour (the chord of the recording at the start and at the end, forward and turns, a climb, a tilt, a zoom,
-// a cut mark, home is left out: it needs the game's camera).
+// Script a recording with forward motion, turns, a climb, a tilt, a zoom and a cut.
+// The home command requires the game's camera.
 Script FlightScript() {
     Script s;
     s.moves = {
@@ -956,7 +955,7 @@ bool SceneCameraAt(const std::string& scene_text, double t, View* out, std::stri
 }
 
 // One camera through the whole path of a recorded flight, the way the game's glue and the tools do it: the slots' rows (float32, as the game's memory holds
-// them) -> the pose the recorder samples (freecam_runtime.cpp's GameCamera) -> the raw file's text -> the scene's `cam` line (scene_cam.py writes the same words) ->
+// them) -> the pose the recorder samples (freecam_runtime.cpp's GameCamera) -> the recorded text -> a scene's matching cam key ->
 // the scene's camera (the rig, camera_runtime.cpp) -> the slots' rows the scene camera's hook writes.
 struct Trip {
     bool ok = false;
@@ -1052,7 +1051,7 @@ void TestSlotRows() {
         Check(bad == 0, "slot rows -> pose -> raw file -> scene key -> scene camera -> slot rows comes back (" + std::to_string(bad) + " of " + std::to_string(total) + " off)");
     }
 
-    // 3. the game's own camera (the E5 run's chase camera at the car's spawn, with the numbers and the sides of camera_test.cpp's TestSlotRows) goes round the
+    // 3. the game's own camera (the chase camera at the car's spawn, with the numbers and the sides of camera_test.cpp's TestSlotRows) goes round the
     // same trip and still looks at its car, with the two cars on the sides the first smoke run's picture shows. The rows are the game's: right = up x back
     // (menu_camera.cpp's recipe), made orthonormal because four decimals of a printed row are not exactly a rotation.
     {

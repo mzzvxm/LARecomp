@@ -2,8 +2,8 @@
 // ===========================================================================
 // MCLA GPU renderer -- the ray tracing scene service
 // ===========================================================================
-// ONE place decides what the ray tracing scene holds each frame, and any consumer asks it: the car effects, the city's sun shadows, M2's reflections (the car paint, glass and chrome, the
-// screen space reflections' fallback), M3's probes. The rules are rt_scene_rules.h (the wants, the plan, the camera predictor; rt_scene_rules_test.cpp); this class is their device side:
+// ONE place decides what the ray tracing scene holds each frame, and any consumer asks it: the car effects, the city's sun shadows, reflections (the car paint, glass and chrome, the
+// screen space reflections' fallback), the irradiance probes. The rules are rt_scene_rules.h (the wants, the plan, the camera predictor; rt_scene_rules_test.cpp); this class is their device side:
 //
 //   Want(consumer, needs)   a consumer needs the scene in this frame: the player's car (CarFrame collects its draws only while asked), the city's structures at a level, the city's hit data
 //                           at a level. A want counts for its frame and the next; a scene nobody asks for during 600 frames is given back (the structures and the pool each know when).

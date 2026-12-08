@@ -1,5 +1,5 @@
 //
-// The pure half of a take's sound (trailer toolkit M2c). See capture_audio_core.h.
+// The pure half of a take's sound. See capture_audio_core.h.
 //
 
 #include "capture_audio_core.h"

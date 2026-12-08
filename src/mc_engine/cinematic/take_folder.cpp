@@ -1,5 +1,5 @@
 //
-// The pure half of the take folder (trailer toolkit M2b). See take_folder.h.
+// The pure half of the take folder. See take_folder.h.
 //
 
 #include "take_folder.h"

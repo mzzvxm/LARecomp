@@ -1,11 +1,11 @@
 #pragma once
 //
-// The scene's cars as a script of native calls (trailer toolkit, work package M4b): the order, the waits and the clean-up of the
-// calls E4 proved in free roam, as pure state machines. They know nothing of the game: each Poll hands back the one native
+// The scene's cars as a script of native calls: the order, the waits and the clean-up of the
+// native calls tested in free roam, as pure state machines. They know nothing of the game: each Poll hands back the one native
 // call to make now (or nothing), the game side (cars.cpp) makes it and Reports what it returned. cars_test.cpp drives them
 // against a pretend game.
 //
-// A SPAWN (E4, round 3: e4-spawn, e4-spawn-name, e4-spawn-profile; every step below ran in a free-roam game without a refusal):
+// A SPAWN:
 //   the model route   LookupCar(name) -> index (-1: no such car) ; the game's own copy of the name from the car table ;
 //   the garage route  LocalOptions_GetNumValidVehicleProfiles, LocalOptions_GetVehicleProfile(slot) -> the profile's mcCarConfig
 //   OpponentManager_CreateOpponent                       a node off the manager's pool (0: the pool is empty)
@@ -20,7 +20,7 @@
 // A car is deleted only when the whole spawn ran: a delete asked for earlier waits for it (a half-made opponent is not a state
 // the game's own code ever deletes from). A failed spawn after AddOpponentToWorld deletes itself.
 //
-// THE PLAYER'S CAR (E4, e4-changecar): LocalOptions_GetVehicleProfile(slot) and Racer_ChangeCarByConfig(player, config) dress it
+// THE PLAYER'S CAR: LocalOptions_GetVehicleProfile(slot) and Racer_ChangeCarByConfig(player, config) dress it
 // live; the profile it wore before comes back through the same calls when the scene ends.
 //
 // AN AMBIENT CAR (`car <id> ambient`, ambient_car.h has what the game does): AmbientMgr_AddAmbientToLayout(model, position, layout angle) -> the layout item's id,
@@ -35,14 +35,14 @@
 // his own placement has been made and his matrix read again; a spawned car once it is ready; an ambient car once it is placed), then works the place out in that car's frame
 // (ResolveRelative) and starts the spawn or the placement as if the scene had given the world position. No call is made for the waiting; kNearGiveUpMs bounds it.
 //
-// A PATH (package M4c): `car <id> path <route> [speed <x>] [mode brain|kinematic]` on a car that is ready, and `car <id> stop`.
+// A PATH: `car <id> path <route> [speed <x>] [mode brain|kinematic]` on a car that is ready, and `car <id> stop`.
 //   kinematic   the car is put on the route at every update with Racer_Teleport(racer, position, heading, speed): the place is a function
 //               of the path clock (the scene's time as the game's time scale makes it), the heading is the route's and the speed is the
 //               route's speed, so the wheels and the body have the velocity of the drive. PathDrive::PollTeleport hands out the call; the
 //               game side makes one for each car that is due, every update (they are not the one-call-an-update spawn steps).
 //   brain       the game's own cruising AI (sub_82744AE0, the traffic driver): BrainFactory_CreateBrainCruising, SetSpeed, SetDestSpeed,
 //               SetLooping(false), AppendDest for each destination (at most 48), then BrainCruising_DriveToNearestRail, the call that takes the
-//               brain out of its idle state (E4 never made it: after Create / SetSpeed / AppendDest the brain's state stays 0, which holds the brake
+//               brain out of its idle state (after Create / SetSpeed / AppendDest the brain's state stays 0, which holds the brake
 //               and no throttle; HasReachedGoal is `state == 6`). The brain drives the lanes of the traffic network, not the exact polyline.
 //               The brain is deleted (BrainFactory_DeleteBrain) before the car's opponent is.
 //
@@ -82,7 +82,7 @@ enum class Native : uint8_t {
     kGetPosition,          // Racer_GetPosition(racer, vec) -> vector slot
     kDeleteOpponent,       // OpponentManager_DeleteOpponent(opp)
     kChangeCarByConfig,    // Racer_ChangeCarByConfig(racer, config*)
-    // a path in brain mode (M4c)
+    // a path in brain mode
     kCreateBrain,          // BrainFactory_CreateBrainCruising(racer) -> brain*
     kBrainSetSpeed,        // BrainCruising_SetSpeed(brain, float m/s)
     kBrainSetDestSpeed,    // BrainCruising_SetDestSpeed(brain, float m/s)
@@ -131,14 +131,14 @@ struct CarEvent {
 
 struct CarTiming {
     int64_t gap_ms = 250;               // between two steps of a spawn
-    int64_t load_to_add_ms = 2000;      // E4 waited 2.5 s between the load and the add; the load state stays 0 until the add
+    int64_t load_to_add_ms = 2000;      // Testing used 2.5 s between load and add; the load state stays 0 until the add
     int64_t stream_poll_ms = 250;       // between two reads of the load state
-    int64_t stream_timeout_ms = 20000;  // after the add: the car should be streamed in well inside this (E4: 0.5 s)
-    int64_t lock_to_teleport_ms = 500;  // E4: 1 s
+    int64_t stream_timeout_ms = 20000;  // after the add: the car should be streamed in well inside this (0.5 s)
+    int64_t lock_to_teleport_ms = 500;  // 1 s
     int64_t delete_hold_ms = 1500;      // a finished spawn is not deleted before this
-    int64_t delete_settle_ms = 600;     // E4: the manager is clean 0.25 s after the delete
-    int64_t dress_settle_ms = 3000;     // the dressed player's car finishes streaming its parts a few seconds after the change (E4)
-    int64_t brain_gap_ms = 100;         // between two natives of a brain program (E4 waited 10 updates between them)
+    int64_t delete_settle_ms = 600;     // the manager is clean 0.25 s after the delete
+    int64_t dress_settle_ms = 3000;     // the dressed player's car finishes streaming its parts a few seconds after the change
+    int64_t brain_gap_ms = 100;         // between two natives of a brain program
     int64_t reached_poll_ms = 500;      // between two reads of HasReachedGoal
     double path_log_s = 0.5;            // path time between two progress lines of a path
 };
@@ -325,7 +325,7 @@ class Dresser {
 // ---------------------------------------------------------------------------------------------------------------- a path
 
 // What the brain of a car says about itself, read from the game's memory by the game side: the state byte at brain+1708 and the
-// index of the destination it heads for at brain+1656 (E4's brain object; CHECK: read from sub_82746340, not seen in a game).
+// index of the destination it heads for at brain+1656 (The brain layout was read from sub_82746340, not seen in a game).
 const char* BrainStateName(int state);
 
 // One car's path: the route, the speed, which way it is driven, and what is left to do. Pure; the Director owns one per scene car.
@@ -471,7 +471,7 @@ class Director {
     // The game side found the racer gone from the opponent manager (the world was rebuilt): nothing more is called on it.
     void MarkLost(uint32_t racer);
 
-    // ---- paths (M4c). The kinematic cars are put on their routes every update, not one a poll: the game side asks for all that are due
+    // ---- paths. The kinematic cars are put on their routes every update, not one a poll: the game side asks for all that are due
     // (after the poll's own call, if any) and makes each call.
     struct TeleportDue {
         std::string car;

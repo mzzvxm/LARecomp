@@ -150,7 +150,7 @@ bool VerifySwapBankToHost() {
   }
   g_swap_scalar = true;
   REXLOG_ERROR("[gpu] constants: the vector bank swap differs from the scalar one; the scalar "
-               "swap is used from now on (M6a.1)");
+               "swap is used from now on");
   return false;
 }
 

@@ -4,7 +4,7 @@
 // ===========================================================================
 // A byte ring of variable-size records (records.h) between the guest threads
 // that capture D3D calls and the render thread that executes them. Replaces
-// M1/M2's fixed-slot ring, which cannot carry thousands of draws a frame of
+// a fixed-slot ring, which cannot carry thousands of draws a frame of
 // variable size.
 //
 // Producer: any guest thread, serialized by the producer lock for the whole

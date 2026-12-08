@@ -1,6 +1,6 @@
 #pragma once
 //
-// The game's own UI on and off for a trailer (trailer toolkit, work package M1c). The renderer keeps the UI the game draws
+// The game's own UI on and off for a trailer. The renderer keeps the UI the game draws
 // (HUD, map, phone, prompts, gamertags, world icons, subtitles) as a layer of its own and shows the 3D picture plus that layer
 // times an alpha: 1 is the game's frame, 0 the picture with no UI, in between a fade (src/gpu/ui_fade.h). The alpha is the
 // debug-only cvar mcla_cin_hud_alpha, which has a row on the DEBUG menu's TOOLS page and which a scene sets through
@@ -9,7 +9,7 @@
 //
 // At alpha 1 nothing runs: the renderer does not even ask for the layers.
 //
-// For the scene runner (M1a), which evaluates a HudTrack (hud_track.h) on every update:
+// For the scene runner, which evaluates a HudTrack (hud_track.h) on every update:
 //   ArmHud(true) when the scene has HUD keys, so that the renderer has made its pipeline and images before the first key
 //   (otherwise that frame pays for them); SetHudAlpha(track.AlphaAt(t), 0) on every update (a value that has not changed
 //   costs a compare); ReleaseHud() when the scene ends or is replaced, which puts the alpha back to what it was before the
