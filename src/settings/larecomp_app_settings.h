@@ -124,7 +124,7 @@ class AppSettings final : public rex::SettingOwner {
               rex::kInitOnly, rex::kDebugOnly);
   REX_SETTING(bool, mcla_test_xess_sr, false,
               "Enable XeSS upscaling when selected. "
-              "Requires debug_menu. Read at startup. D3D12 only.",
+              "Requires debug_menu. Read at startup. Windows only.",
               rex::kInitOnly, rex::kDebugOnly);
 
   ValidatedString frame_step_cap{
