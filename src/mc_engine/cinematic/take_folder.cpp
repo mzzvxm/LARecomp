@@ -521,6 +521,17 @@ std::string BuildTakeJson(const TakeReport& r) {
     } else {
         j.Null();  // a take from the debug setting, no scene
     }
+    if (r.scene_resets.environment_epoch || r.scene_resets.wheels.count) {
+        j.Key("capture_resets");
+        j.BeginObject();
+        j.Field("environment_epoch", r.scene_resets.environment_epoch);
+        j.Field("environment_map", r.scene_resets.environment_map);
+        j.Field("car_reflection_history", r.scene_resets.car_reflection_history);
+        j.Field("ssr_history", r.scene_resets.ssr_history);
+        j.Field("wheels", r.scene_resets.wheels.count);
+        j.Field("all_scene_car_wheels", r.scene_resets.wheels.all);
+        j.EndObject();
+    }
 
     j.Key("exe");
     j.BeginObject();

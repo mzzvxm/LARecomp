@@ -225,6 +225,7 @@ struct Take {
     double luma_scene_duration = -1.0;
     bool scene_running = false;
     std::string scene_name, scene_source, scene_fnv;  // a copy of the file is in the folder when scene_fnv is set
+    SceneCaptureResets scene_resets;
     std::vector<std::pair<std::string, std::string>> cvars;  // the settings that differ from their defaults, at the start
     Clock::time_point t0;
     bool virtual_clock = false;
@@ -967,6 +968,7 @@ void WriteTakeJson(const Take& t, const Outcome& o) {
     r.scene_fnv64 = t.scene_fnv;
     r.first_scene_t = t.scene_clock.t0;
     r.scene_step_s = t.scene_clock.step;
+    r.scene_resets = t.scene_resets;
     const ExeInfo& exe = GetExeInfo();
     r.exe_path = exe.path;
     r.exe_commit = exe.commit;
@@ -1380,6 +1382,8 @@ void BeginTake(uint64_t u0, double fps) {
     StartDenoiserInputCapture(t);
     StartDenoiserReplay(t);
 #endif
+    if (t.scene_running) t.scene_resets = ConsumeSceneCaptureResets();
+    SetScenePreviewStep(0.0);
     g_take_active.store(true, std::memory_order_release);
     if (t.visual.mask) {
         std::lock_guard lock(g_visual_mutex);

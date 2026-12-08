@@ -21,19 +21,36 @@ struct Eye {
   uint64_t refresh = 0;
 };
 
+enum Reset : uint64_t { kEnvironment = 1, kCarReflection = 2, kSsr = 4 };
+
 // A render packet can finish after the game thread has requested a newer scene.
 class SceneRefresh {
  public:
   uint64_t Request() { return requested_.fetch_add(1, std::memory_order_acq_rel) + 1; }
   uint64_t Current() const { return requested_.load(std::memory_order_acquire); }
-  bool Pending(uint64_t request) const { return completed_.load(std::memory_order_acquire) < request; }
-  void Complete(uint64_t request) {
-    if (request == Current()) completed_.store(request, std::memory_order_release);
+  bool Pending(uint64_t request) const {
+    return (completed_.load(std::memory_order_acquire) >> kResetBits) < request &&
+           abandoned_.load(std::memory_order_acquire) < request;
+  }
+  void Abandon(uint64_t request) {
+    if (request == Current()) abandoned_.store(request, std::memory_order_release);
+  }
+  uint64_t Resets(uint64_t request) const {
+    const uint64_t completed = completed_.load(std::memory_order_acquire);
+    return (completed >> kResetBits) == request ? completed & ((1u << kResetBits) - 1) : 0;
+  }
+  template <class ResetHistories>
+  void Complete(uint64_t request, ResetHistories reset_histories) {
+    if (request != Current() || !Pending(request)) return;
+    // Publish the masks with the resolved probe's epoch in one store.
+    completed_.store((request << kResetBits) | kEnvironment | reset_histories(), std::memory_order_release);
   }
 
  private:
+  static constexpr unsigned kResetBits = 3;
   std::atomic<uint64_t> requested_{0};
   std::atomic<uint64_t> completed_{0};
+  std::atomic<uint64_t> abandoned_{0};
 };
 inline SceneRefresh g_scene_refresh;
 
