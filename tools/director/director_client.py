@@ -5,7 +5,6 @@ See documentation/DIRECTOR-PROTOCOL.md for the command and event formats.
 import argparse
 import json
 import os
-import queue
 import socket
 import struct
 import sys
@@ -14,6 +13,7 @@ import time
 import zlib
 import hmac
 import secrets
+from collections import deque
 from pathlib import Path
 
 PROTO = 1
@@ -40,7 +40,8 @@ class DirectorClient:
         self._lock = threading.Lock()
         self._next_id = 1
         self._waiters = {}
-        self._events = queue.Queue()
+        self._events = deque()
+        self._events_ready = threading.Condition(self._lock)
         self._closed = False
         self._buf = b""
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
@@ -68,7 +69,15 @@ class DirectorClient:
         self.close()
 
     def close(self):
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            for ev, box in self._waiters.values():
+                box.update({"ok": False, "error": {"code": "failed", "msg": "connection closed"}})
+                ev.set()
+            self._waiters.clear()
+            self._events_ready.notify_all()
         try:
             self._sock.shutdown(socket.SHUT_RDWR)
         except OSError:
@@ -79,61 +88,69 @@ class DirectorClient:
             pass
 
     def _read_loop(self):
-        while not self._closed:
-            try:
-                chunk = self._sock.recv(65536)
-            except OSError:
-                break
-            if not chunk:
-                break
-            self._buf += chunk
-            while b"\n" in self._buf:
-                line, self._buf = self._buf.split(b"\n", 1)
-                line = line.strip()
-                if not line:
-                    continue
+        try:
+            while not self._closed:
                 try:
-                    obj = json.loads(line.decode("utf-8"))
-                except ValueError:
-                    continue
-                if "event" in obj:
-                    self._events.put(obj)
-                else:
-                    with self._lock:
-                        w = self._waiters.pop(obj.get("id"), None)
-                    if w is not None:
-                        w[1].update(obj)
-                        w[0].set()
-        self._closed = True
-        with self._lock:
-            ws = list(self._waiters.values())
-            self._waiters.clear()
-        for ev, box in ws:
-            box.update({"ok": False, "error": {"code": "failed", "msg": "connection closed"}})
-            ev.set()
+                    chunk = self._sock.recv(65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                self._buf += chunk
+                while b"\n" in self._buf:
+                    line, self._buf = self._buf.split(b"\n", 1)
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    if "event" in obj:
+                        with self._events_ready:
+                            if self._closed:
+                                return
+                            self._events.append(obj)
+                            self._events_ready.notify()
+                    else:
+                        with self._lock:
+                            waiter = self._waiters.pop(obj.get("id"), None)
+                            if waiter is not None:
+                                ev, box = waiter
+                                box.update(obj)
+                                ev.set()
+        finally:
+            self.close()
 
     def _request(self, obj, timeout=30.0):
         with self._lock:
+            if self._closed:
+                raise DirectorError("failed", "connection closed")
             rid = self._next_id
             self._next_id += 1
-            obj = dict(obj)
-            obj["id"] = rid
+        obj = dict(obj)
+        obj["id"] = rid
+        data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+        if len(data) > MAX_LINE:
+            raise DirectorError("bad_args", "request longer than 1 MiB")
+        with self._lock:
+            if self._closed:
+                raise DirectorError("failed", "connection closed")
             ev, box = threading.Event(), {}
             self._waiters[rid] = (ev, box)
         try:
-            data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-            if len(data) > MAX_LINE:
-                raise DirectorError("bad_args", "request longer than 1 MiB")
             try:
                 self._sock.sendall(data)
             except OSError as e:
                 raise DirectorError("failed", f"send failed: {e}") from e
-            if not ev.wait(timeout):
-                raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
-            return box
+            ev.wait(timeout)
         finally:
             with self._lock:
-                self._waiters.pop(rid, None)
+                pending = self._waiters.pop(rid, None)
+        # Reply and close publish the result under the same lock as timeout cleanup.
+        if pending is not None:
+            raise DirectorError("timeout", f"no reply to {obj.get('cmd')} in {timeout} s (client side)")
+        return box
 
     def request(self, cmd, args=None, wait=None, timeout_s=None, timeout=None):
         """The raw reply object ({"id", "ok", "result" | "error"}); never raises for an error reply."""
@@ -159,27 +176,42 @@ class DirectorClient:
     def help(self, cmd=None):
         return self.call("help", **({"cmd": cmd} if cmd else {}))
 
+    def _next_event(self, timeout):
+        with self._events_ready:
+            self._events_ready.wait_for(lambda: self._events or self._closed, timeout)
+            if self._events:
+                return self._events.popleft()
+            if self._closed:
+                raise DirectorError("failed", "connection closed")
+            return None
+
     def events(self, timeout=0.0):
         """Yields the events that are queued; with a timeout, waits that long for the next one (and goes on while they keep coming)."""
         while True:
             try:
-                yield self._events.get(timeout=timeout) if timeout else self._events.get_nowait()
-            except queue.Empty:
+                ev = self._next_event(timeout)
+            except DirectorError:
                 return
+            if ev is None:
+                return
+            yield ev
 
     def wait_event(self, name, pred=None, timeout=30.0):
-        """The next event called `name` (for which pred(event) is true); DirectorError(timeout) when none comes."""
+        """Wait for a matching event. Raise DirectorError on timeout or when the connection closes."""
         end = time.monotonic() + timeout
         while True:
             left = end - time.monotonic()
             if left <= 0:
-                raise DirectorError("timeout", f"no '{name}' event in {timeout} s (client side)")
-            try:
-                ev = self._events.get(timeout=left)
-            except queue.Empty:
-                continue
+                with self._lock:
+                    if self._closed:
+                        raise DirectorError("failed", "connection closed")
+                break
+            ev = self._next_event(left)
+            if ev is None:
+                break
             if ev.get("event") == name and (pred is None or pred(ev)):
                 return ev
+        raise DirectorError("timeout", f"no '{name}' event in {timeout} s (client side)")
 
 
 def pid_alive(pid):
@@ -235,7 +267,7 @@ COMMANDS = {
     "transport.seek": _c("transport", "pin the clock at t", [("t", "number", True, ""), ("settle_frames", "int", False, "default 20")], "{t,paused,frozen,scrubbable,scrub_hint,settled}"),
     "transport.step": _c("transport", "run N updates while paused", [("frames", "int", False, "default 1")], "{t,frames}"),
     "transport.mode": _c("transport", "fixed step on or off", [("fixed", "bool", False, ""), ("fps", "number", False, "")], "{mode,fps,step}"),
-    "scene.load": _c("scene", "arm a scene file", [("path", "string", True, "")], "{path,state}"),
+    "scene.load": _c("scene", "arm a scene file", [("path", "string", True, ""), ("hold", "bool", False, "hold at zero")], "{path,state}"),
     "scene.get": _c("scene", "the scene as parsed", [("text", "bool", False, "")], "{path,name,rev,hash,events,diagnostics,car_ids,duration,fps,text?}"),
     "scene.edit": _c("scene", "line-addressed text patches", [("base_rev", "int", True, ""), ("ops", "array", True, ""), ("allow_errors", "bool", False, "")],
                      "{rev,hash,lines,changed,errors}"),
@@ -283,7 +315,7 @@ COMMANDS = {
     "shot": _c("capture", "a clean engine frame as a PNG", [("path", "string", True, ""), ("size", "any", False, ""), ("t", "number", False, "")], "{path,width,height,t,bytes,frame}"),
     "shot.schedule": _c("capture", "stills at exact scene times during a play-through", [("times", "array", True, ""), ("dir", "string", True, "")], "{count,dir}"),
     "take.render": _c("capture", "start a take", [("fps", "number", True, ""), ("sink", "string", False, ""), ("name", "string", False, ""), ("from", "number", False, ""),
-                                                 ("to", "number", False, "")], "{name,fps,sink,from,to}"),
+                                                 ("to", "number", False, ""), ("reuse_start", "bool", False, "reuse a scene held at zero")], "{name,fps,sink,from,to}"),
     "take.status": _c("capture", "the take", [], "{active,name,folder,fps,frames,state,error?,last}"),
 }
 
@@ -1055,7 +1087,7 @@ class MockServer:
         self.scene_path, self.text = p.resolve(), p.read_text(encoding="utf-8")
         self.rev += 1
         self.undo, self.redo = [], []
-        self.sim_t, self.state, self.playing, self.frozen = 0.0, "running", True, False
+        self.sim_t, self.state, self.playing, self.frozen = 0.0, "running", not a.get("hold", False), False
         self.cars = {k: v for k, v in self.cars.items() if k == "player"}
         self._sync_cars_from_text()
         self._publish("scene.state", state="running", t=0.0, path=str(self.scene_path))

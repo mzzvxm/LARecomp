@@ -5,11 +5,17 @@
 #include <cstdint>
 #include <optional>
 
+#include "../scene_runtime.h"
 #include "session_settle.h"
 
 namespace mc::cinematic::director {
 
 enum class TakeStartAction { kHold, kSeek, kStart, kFailBadge, kFailWorld, kFailTime, kFailCars, kFailSettle };
+
+inline bool CanAdoptTakeStart(const SceneTransport& scene, bool reuse_start, bool preset_pass) {
+    return reuse_start && !preset_pass && scene.state == SceneState::kRunning && scene.t == 0.0 &&
+           scene.held && !scene.frozen && !scene.pinned && scene.pending_steps == 0;
+}
 
 struct TakeStreaming {
     static constexpr float kNoPendingSector = 100'000.0f;

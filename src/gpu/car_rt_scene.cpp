@@ -643,23 +643,8 @@ bool CarRtScene::OnResolve(const ResolveRecord& record, const ResolveCache::Summ
     car_frame_->SetOtherCarView(predicted_view);
   }
 
-  // The camera's z. The frame says its camera is the AO's view space (z forward); the game's own view matrix looks down -z. The
-  // player's car is in front of the camera, so which side of the camera's plane it is on says which one this is.
-  // CHECK: Frame::view's x (right) and y (up) are taken as the AO's; the first check run says (a mirrored x or a wrong y leaves the
-  // coverage near 0 and the view 1 all magenta), and the log line below says which z it found.
-  if (player_drawn) {
-    const double position[3] = {frame.player_world.m[3][0], frame.player_world.m[3][1], frame.player_world.m[3][2]};
-    const int sign = rr::ViewZSign(frame.view, position);
-    if (sign != 0) {
-      const int state = sign < 0 ? 1 : -1;
-      if (state != flip_state_) {
-        flip_state_ = state;
-        REXLOG_INFO("{} the frame's camera matrix has z {}: {}", kPrefix, state == 1 ? "backward, as the game's own view matrix has it" : "forward, as the occlusion's view space has it",
-                    state == 1 ? "the instances' z is flipped into the occlusion's view space" : "used as it is");
-      }
-    }
-  }
-  const bool flip_z = player_drawn ? flip_state_ == 1 : predicted_flip_z;
+  // CameraFromBank already makes the car draw's view forward-Z. Its origin can be behind the camera in a bumper or free view.
+  const bool flip_z = !player_drawn && predicted_flip_z;
   const car_model_walk::ProofReport proof = walker.Resolve(frame.view, flip_z, &frame.other_cars);
   if (!player_drawn && frame.other_cars.empty()) {
     const bool walked_car = std::any_of(walker.walked().begin(), walker.walked().end(), [&](const auto& car) {

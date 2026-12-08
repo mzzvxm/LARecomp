@@ -69,6 +69,7 @@ add_library(larecomp_gpu OBJECT
     gi_apply.cpp
     vpl.cpp
     gi_pixel.cpp
+    nrd_bounce_live.cpp
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
@@ -97,6 +98,7 @@ add_library(larecomp_gpu OBJECT
     headlight_rig.cpp
     input_layout.cpp
     latency.cpp
+    latency_frame_ids.cpp
     lamp_shadows.cpp
     latency_streamline.cpp
     layout.cpp
@@ -153,6 +155,7 @@ add_library(larecomp_gpu OBJECT
     sync_builds.cpp
     temporal.cpp
     temporal_backend.cpp
+    xess_sr.cpp
     temporal_camera.cpp
     temporal_cut.cpp
     temporal_mv.cpp
@@ -1066,11 +1069,15 @@ if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
     target_link_libraries(larecomp_swap_chain_hook_test PRIVATE plume d3d12 dxgi user32)
 endif()
 if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
-    target_sources(larecomp_gpu PRIVATE backend_vulkan.cpp)
+    target_sources(larecomp_gpu PRIVATE backend_vulkan.cpp xess_sr_vulkan.cpp)
     add_executable(larecomp_vulkan_creation_loader_test EXCLUDE_FROM_ALL vulkan_creation_loader_test.cpp)
     target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
+
+add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
+    latency_xell_reducer_test.cpp latency_frame_ids.cpp)
+target_link_libraries(larecomp_latency_xell_reducer_test PRIVATE Threads::Threads)
 
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
@@ -1227,6 +1234,46 @@ endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
 target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+add_library(larecomp_xess_loader STATIC xess_loader.cpp)
+target_compile_features(larecomp_xess_loader PRIVATE cxx_std_23)
+target_link_libraries(larecomp_gpu PRIVATE larecomp_xess_loader)
+# Build larecomp_xess_loader_test and run the resulting executable. With the
+# Windows kit enabled, pass the staged game directory and a new scratch directory.
+# The archive and pin cases are run with:
+# cmake -Darchive=<official ZIP> -Doutput=<new scratch directory> -P src/gpu/xess_pins_test.cmake
+add_executable(larecomp_xess_loader_test EXCLUDE_FROM_ALL xess_loader_test.cpp)
+target_compile_features(larecomp_xess_loader_test PRIVATE cxx_std_23)
+target_link_libraries(larecomp_xess_loader_test PRIVATE larecomp_xess_loader)
+if(LARECOMP_XESS_KIT)
+    configure_file(xess_pins.h.in xess_pins.h @ONLY)
+    set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE latency_d3d12.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE xess_sr.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    set_property(SOURCE xess_sr_vulkan.cpp APPEND PROPERTY COMPILE_DEFINITIONS LARECOMP_XESS_ENABLED=1)
+    set_property(SOURCE xess_sr_vulkan.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${LARECOMP_XESS_KIT}/inc")
+    target_compile_definitions(larecomp_xess_loader PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_compile_definitions(larecomp_xess_loader_test PRIVATE LARECOMP_XESS_ENABLED=1)
+    target_include_directories(larecomp_xess_loader PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    # Use the same Vulkan headers as the renderer.
+    target_include_directories(larecomp_xess_loader SYSTEM PRIVATE
+        "${LARECOMP_XESS_KIT}/inc" "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_link_libraries(larecomp_xess_loader PRIVATE bcrypt)
+    if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
+        add_executable(larecomp_xess_vulkan_requirements_test EXCLUDE_FROM_ALL
+            xess_vulkan_requirements_test.cpp xess_sr_vulkan.cpp)
+        target_compile_features(larecomp_xess_vulkan_requirements_test PRIVATE cxx_std_23)
+        target_compile_definitions(larecomp_xess_vulkan_requirements_test PRIVATE LARECOMP_XESS_ENABLED=1 NOMINMAX)
+        target_include_directories(larecomp_xess_vulkan_requirements_test SYSTEM PRIVATE
+            "${LARECOMP_XESS_KIT}/inc" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
+    endif()
+endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU"
+   AND (MINGW OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    include("${CMAKE_SOURCE_DIR}/cmake/nrd/plume_abi.cmake")
+    larecomp_nrd_plume_abi(nrd_plume_abi "${CMAKE_SOURCE_DIR}/thirdparty/plume")
+    target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_NRD_PLUME_ABI="${nrd_plume_abi}")
+endif()
 foreach(_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_gpu PRIVATE LARECOMP_GPU_HAS_${_backend}=1)
 endforeach()
@@ -1267,7 +1314,7 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 # These passes include their own generated arrays.
 set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
-    denoiser_bounce_guides_cs local_shadow_view_ps mirror_overlay_vs
+    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
     mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
@@ -1696,6 +1743,8 @@ larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs
 larecomp_gpu_host_shader_rt(denoiser_reference_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(denoiser_reference_ms_cs cs_6_5 SOURCE denoiser_reference_cs DEFINES GIP_MS=1)
 larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
+larecomp_gpu_host_shader(denoiser_bounce_live_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
+    DEFINES BOUNCE_LIVE_GUIDES=1)
 # The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.
 foreach(ms 0 1)

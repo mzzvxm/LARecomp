@@ -53,6 +53,7 @@ struct Dispatch {
 struct ExternalResource {
   nrd::ResourceType type;
   NrdPlane plane;
+  bool output = false;
 };
 
 const char* ResourceName(nrd::ResourceType type) {
@@ -64,6 +65,10 @@ const char* ResourceName(nrd::ResourceType type) {
     case nrd::ResourceType::IN_VIEWZ: return "IN_VIEWZ";
     case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return "IN_DIFF_RADIANCE_HITDIST";
     case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return "OUT_DIFF_RADIANCE_HITDIST";
+    case nrd::ResourceType::IN_DIFF_SH0: return "IN_DIFF_SH0";
+    case nrd::ResourceType::IN_DIFF_SH1: return "IN_DIFF_SH1";
+    case nrd::ResourceType::OUT_DIFF_SH0: return "OUT_DIFF_SH0";
+    case nrd::ResourceType::OUT_DIFF_SH1: return "OUT_DIFF_SH1";
     case nrd::ResourceType::PERMANENT_POOL: return "permanent";
     case nrd::ResourceType::TRANSIENT_POOL: return "transient";
     default: return "unknown";
@@ -229,9 +234,9 @@ std::unique_ptr<NrdDispatch> NrdDispatch::CreateReference(
 std::unique_ptr<NrdDispatch> NrdDispatch::CreateDiffuse(
     RenderDevice& device, RenderShaderFormat format, NrdApi api, std::shared_ptr<const void> module,
     uint16_t width, uint16_t height, const nrd::ReblurSettings& settings, NrdAllocationProbe probe,
-    std::ostream* log, InspectShader inspect_shader) {
-  return Create(device, format, api, std::move(module), width, height, nrd::Denoiser::REBLUR_DIFFUSE, &settings,
-                probe, log, inspect_shader);
+    std::ostream* log, InspectShader inspect_shader, bool spherical_harmonics) {
+  const auto method = spherical_harmonics ? nrd::Denoiser::REBLUR_DIFFUSE_SH : nrd::Denoiser::REBLUR_DIFFUSE;
+  return Create(device, format, api, std::move(module), width, height, method, &settings, probe, log, inspect_shader);
 }
 
 std::unique_ptr<NrdDispatch> NrdDispatch::Create(
@@ -428,21 +433,26 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::Record(
     RenderCommandList& list, const nrd::CommonSettings& common, const NrdReferencePlanes& planes) {
   if (state_->denoiser != nrd::Denoiser::REFERENCE) return Fail(state_->log, "expected REFERENCE instance");
   const ExternalResource resources[] = {
-      {nrd::ResourceType::IN_SIGNAL, planes.input}, {nrd::ResourceType::OUT_SIGNAL, planes.output}};
+      {nrd::ResourceType::IN_SIGNAL, planes.input}, {nrd::ResourceType::OUT_SIGNAL, planes.output, true}};
   return RecordPasses(list, common, {resources, planes.output}, {});
 }
 
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
     RenderCommandList& list, const nrd::CommonSettings& common, const NrdDiffusePlanes& planes,
     const NrdRecordOptions& options) {
-  if (state_->denoiser != nrd::Denoiser::REBLUR_DIFFUSE) return Fail(state_->log, "expected REBLUR_DIFFUSE instance");
+  const bool sh = state_->denoiser == nrd::Denoiser::REBLUR_DIFFUSE_SH;
+  if (!sh && state_->denoiser != nrd::Denoiser::REBLUR_DIFFUSE) return Fail(state_->log, "expected diffuse REBLUR instance");
+  using enum nrd::ResourceType;
   const ExternalResource resources[] = {
-      {nrd::ResourceType::IN_MV, planes.motion},
-      {nrd::ResourceType::IN_NORMAL_ROUGHNESS, planes.normal_roughness},
-      {nrd::ResourceType::IN_VIEWZ, planes.view_z},
-      {nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, planes.radiance_hit_distance},
-      {nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, planes.output}};
-  return RecordPasses(list, common, {resources, planes.output}, options);
+      {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
+      {sh ? IN_DIFF_SH0 : IN_DIFF_RADIANCE_HITDIST, planes.radiance_hit_distance},
+      {sh ? OUT_DIFF_SH0 : OUT_DIFF_RADIANCE_HITDIST, planes.output, true},
+      {IN_DIFF_SH1, planes.direction}, {OUT_DIFF_SH1, planes.output_direction, true}};
+  if (sh && (!planes.direction.texture || !planes.direction.view ||
+             !planes.output_direction.texture || !planes.output_direction.view))
+    return Fail(state_->log, "missing diffuse SH coefficient plane");
+  const auto active = std::span(resources).first(sh ? std::size(resources) : std::size(resources) - 2);
+  return RecordPasses(list, common, {active, planes.output}, options);
 }
 
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
@@ -451,14 +461,18 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
   auto& state = *state_;
   if (state.history == State::History::Discarded) return Fail(state.log, "recording discarded. Recreate dispatcher and clear history");
   if (state.history == State::History::AwaitingSubmission) return Fail(state.log, "previous recording awaits submission");
-  for (const auto& [type, plane] : planes.resources) {
+  for (const auto& [type, plane, output] : planes.resources) {
     if (!plane.texture || !plane.view) {
       if (state.log) *state.log << "NRD: missing " << ResourceName(type) << '\n';
       return {};
     }
   }
-  for (const auto& [type, plane] : planes.resources.first(planes.resources.size() - 1)) {
-    if (plane.texture == planes.output.texture) return Fail(state.log, "input and output alias");
+  for (const auto& output : planes.resources) {
+    if (!output.output) continue;
+    const auto alias = std::ranges::find_if(planes.resources, [&](const ExternalResource& other) {
+      return &output != &other && output.plane.texture == other.plane.texture;
+    });
+    if (alias != planes.resources.end()) return Fail(state.log, "input and output alias");
   }
   if (common.resourceSize[0] != state.width || common.resourceSize[1] != state.height) {
     return Fail(state.log, "resource size changed");

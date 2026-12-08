@@ -67,13 +67,19 @@ class AppSettings final : public rex::SettingOwner {
               rex::Allowed("auto", "on", "off"), rex::kRequiresRestart, rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_force_device_removal, false,
-              "D3D12 test: remove the game's graphics device after a submitted frame, once from frame 120 onward. "
+              "D3D12 test: remove the game's graphics device once after submitting "
+              "mcla_gpu_force_device_removal_frame or a later frame. "
               "The picture stops and the game needs a restart. Live. Vulkan requires an external driver reset.",
               rex::kDebugOnly);
 
+  REX_SETTING(rex::i32, mcla_gpu_force_device_removal_frame, 120,
+              "First submitted frame eligible for the forced device removal test, 120 by default. Live.",
+              rex::kDebugOnly, rex::Range{1, 2147483647});
+
   REX_SETTING(bool, mcla_skip_gpu_teardown, true,
               "Leave the final GPU objects for the OS to reclaim at process exit. Requires mcla_fast_exit. "
-              "GPU validation, the debug layer, debug builds and device loss use full teardown. Read at quit. "
+              "GPU validation, the debug layer and debug builds use full teardown on a healthy device. "
+              "After device loss, objects still used by workers stay alive until process exit. Read at quit. "
               "Turning this off also disables D3D12 driver background work from the next start.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_skip_car_body_decal, false,
@@ -118,6 +124,14 @@ class AppSettings final : public rex::SettingOwner {
               "Test DXGI maximum frame latency of one on the D3D12 swap chain. "
               "Requires debug_menu. Read at startup. Applies with frame generation off.",
               rex::kInitOnly, rex::kDebugOnly);
+  REX_SETTING(bool, mcla_test_xell_passthrough, false,
+              "Send frame markers to XeLL without enabling its pacing. "
+              "Requires debug_menu. Read at startup. D3D12 only.",
+              rex::kInitOnly, rex::kDebugOnly);
+  REX_SETTING(bool, mcla_test_xess_sr, false,
+              "Enable XeSS upscaling when selected. "
+              "Requires debug_menu. Read at startup. Windows only.",
+              rex::kInitOnly, rex::kDebugOnly);
 
   ValidatedString frame_step_cap{
       this, "frame_step_cap", "adaptive",
@@ -143,6 +157,7 @@ constinit inline auto& debug_menu = g_app.debug_menu;
 constinit inline auto& mcla_gpu_force_refusal = g_app.mcla_gpu_force_refusal;
 constinit inline auto& mcla_gpu_crash_diag = g_app.mcla_gpu_crash_diag;
 constinit inline auto& mcla_gpu_force_device_removal = g_app.mcla_gpu_force_device_removal;
+constinit inline auto& mcla_gpu_force_device_removal_frame = g_app.mcla_gpu_force_device_removal_frame;
 constinit inline auto& mcla_skip_gpu_teardown = g_app.mcla_skip_gpu_teardown;
 constinit inline auto& mcla_gpu_skip_car_body_decal = g_app.mcla_gpu_skip_car_body_decal;
 constinit inline auto& mcla_gpu_use_game_car_body_decal = g_app.mcla_gpu_use_game_car_body_decal;
@@ -154,6 +169,8 @@ constinit inline auto& mcla_test_present_nowait = g_app.mcla_test_present_nowait
 constinit inline auto& mcla_performance_card_log = g_app.mcla_performance_card_log;
 constinit inline auto& mcla_gpu_cross_adapter_present = g_app.mcla_gpu_cross_adapter_present;
 constinit inline auto& mcla_test_d3d12_latency_one = g_app.mcla_test_d3d12_latency_one;
+constinit inline auto& mcla_test_xell_passthrough = g_app.mcla_test_xell_passthrough;
+constinit inline auto& mcla_test_xess_sr = g_app.mcla_test_xess_sr;
 constinit inline auto& frame_step_cap = g_app.frame_step_cap;
 constinit inline auto& rmr_server_port = g_app.rmr_server_port;
 

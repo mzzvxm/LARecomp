@@ -32,6 +32,7 @@
 #include <type_traits>
 
 #include "guest_device.h"
+#include "latency_frame_ids.h"
 
 namespace mcla::gpu {
 
@@ -126,6 +127,7 @@ struct PresentRecord {
   int64_t target_qpc = 0;
   // Capture mode: gpu.h SetNextPresentTag's tag for this frame (mc_engine/cinematic/capture_core.h), 0 = none.
   uint64_t tag = 0;
+  latency::FrameId xell_frame;
   GuestHitchTiming hitch;
   GuestFrameStats stats;
   uint8_t front_buffer_header[guest::kTextureHeaderBytes] = {};

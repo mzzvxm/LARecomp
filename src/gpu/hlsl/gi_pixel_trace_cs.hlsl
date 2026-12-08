@@ -14,7 +14,8 @@
 // space normal facing the camera (roughness 1: diffuse), and the hit distance with the share 1.
 //
 // Layout (gi_pixel.cpp): set 0 (space0) the bindless Texture2D<float4>[], set 1 (space1) the same as Texture2DMS<float4>[] (GIP_MS 1: the planes at the host's MSAA level), set 2 (space2) the samplers
-// (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide, u4 the hit image, u5 the counters; set 4
+// (0 = linear clamp), set 3 (space3) this pass's own: t0 the rows (the apply's buffer then the pixel rows), u1 the signal, u2 the depth guide, u3 the normal guide,
+// u4 the hit image, u5 the counters, u6 the sampled direction and source; set 4
 // (space4) the ray tracing set (the car scene's t0..t5, the hit data's t6..t9, the world frame's t10, t11: CAR_RT_SPACE 4); the push block at (b0, space5). Shader Model 6.5, SPIR-V 1.5 for Vulkan 1.2.
 
 #ifndef GIP_REFERENCE
@@ -54,13 +55,17 @@ RWTexture2D<float2> g_hit : register(u4, space3);
 #include "denoiser_reference_buffers.hlsli"
 #else
 RWByteAddressBuffer g_stats : register(u5, space3);
+#ifdef __spirv__
+[[vk::image_format("rgba16f")]]
+#endif
+RWTexture2D<float4> g_direction : register(u6, space3);
 #endif
 
 struct GipPush
 {
     // x the main depth plane's slot, y RT1's, z RT2's, w the occlusion's linear depth (traced size: the vehicle mark)
     uint4 slots;
-    // z the host sample that is the guest's sample 0
+    // x write the sampled direction, z the host sample that is the guest's sample 0
     uint4 info;
 #if GIP_REFERENCE
     uint4 crop;      // x, y, width, height on the original effect grid
@@ -273,6 +278,8 @@ void main(uint3 id : SV_DispatchThreadID)
     if (!signal)
     {
         GipWriteNone(p);
+        if (g_push.info.x != 0u)
+            g_direction[p] = 0.0f;
         skipped = 1u;
     }
     else
@@ -399,6 +406,8 @@ void main(uint3 id : SV_DispatchThreadID)
         g_depth[p] = t;
         g_normal[p] = float4(nv, 1.0f);
         g_hit[p] = float2(GipHitDistance(true, anyHit, hit.t), 1.0f);
+        if (g_push.info.x != 0u)
+            g_direction[p] = float4(dirWorld, counted ? 1.0f : -1.0f);
     }
 
     // the census: one atomic a counter a wave

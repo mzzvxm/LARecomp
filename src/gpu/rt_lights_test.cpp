@@ -707,6 +707,13 @@ hs::float3 WorldPoint(hs::float3 view, hs::float3 camera, const Axes& ax) {
 }
 
 void TestGeometry() {
+  constexpr uint32_t cars = 0x7f;
+  constexpr uint32_t city = 0x80;
+  CHECK(hs::RtvOccluderMask({0, 0, 8}, 0, cars, city) == cars);
+  CHECK(hs::RtvOccluderMask({0, 0, 8}, 10, cars, city) == (cars | city));
+  CHECK(hs::RtvOccluderMask({8, 0, 8}, 10, cars, city) == cars);
+  CHECK(hs::RtvOccluderMask({6, 0, 8}, 10, cars, city) == cars);
+
   Lcg rng;
   // the world to view move is the inverse of the world frame's view to world
   for (int i = 0; i < 2000; ++i) {
@@ -1949,7 +1956,8 @@ void TestHalfSize(bool print) {
 // Raw frames for Ray Reconstruction and the associated table fields
 // ---------------------------------------------------------------------------
 void TestRawFrame() {
-  CHECK(offsetof(rl::GpuRtHeader, step) == 28 && offsetof(rl::GpuRtHeader, traced_width) == 48 && offsetof(rl::GpuRtHeader, traced_height) == 52 && sizeof(rl::GpuRtHeader) == 64);
+  CHECK(offsetof(rl::GpuRtHeader, step) == 28 && offsetof(rl::GpuRtHeader, city_safe_range) == 44 && offsetof(rl::GpuRtHeader, traced_width) == 48 &&
+        offsetof(rl::GpuRtHeader, traced_height) == 52 && sizeof(rl::GpuRtHeader) == 64);
   CHECK(rl::kMaskFlagRrRaw == 8u && (rl::kMaskFlagRrRaw & (rl::kMaskFlagValid | rl::kMaskFlagRawView | rl::kMaskFlagView)) == 0u);
   // a filtered frame: the table's slots are RtDenoise's results, the raw slots the signal's; a raw frame: both are the signal's and the flag says so
   rl::MaskInputs in;
@@ -2053,7 +2061,8 @@ void TestShaderText(const std::string& src) {
   CHECK(Has(cs, "#include \"blue_noise_frame.hlsli\"") && Has(cs, "BlueNoiseFrame2(int(pixel.x), int(pixel.y), sampleIndex)") && Has(cs, "RtvSampleIndex(frame, i, kRtvSlotPair)") &&
         Has(cs, "RtvSampleIndex(frame, i, kRtvSlotCoin)") && Has(cs, "RtvSampleIndex(frame, i, k)") && Has(cs, "kFlagBlue"));
   // a ray: accept the first hit, the city's mask and the cars' parts, the stop short from the light's row
-  CHECK(Has(cs, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") && Has(cs, "RTV_CITY_MASK | CAR_RT_MASK_ALL") && Has(cs, "RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort)"));
+  CHECK(Has(cs, "RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH") && Has(cs, "RtvOccluderMask(P, h2.w, CAR_RT_MASK_ALL, RTV_CITY_MASK)") &&
+        Has(cs, "TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, mask, desc)") && Has(cs, "RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort)"));
   // the identity checks and the guides
   CHECK(Has(cs, "(flags & kFlagCheckVisible) != 0u") && Has(cs, "(flags & kFlagCheckBlocked) != 0u") && Has(cs, "g_normal[id.xy] = float4(normal, signal ? 1.0 : 0.0);") && Has(cs, "g_depth[id.xy] = world ? t : 0.0;"));
   // the noise is indexed by the mask texel (the blue noise tile at the texel), the signals are written at the texel
@@ -2276,6 +2285,7 @@ void TestSources(const std::string& src) {
   }
   // the shared noise, at the light's own sample, in the rows' flags
   CHECK(Has(host, "(blue_ ? rt::kFlagBlue : 0u)") && Has(host, "header.rays = rays_;") && Has(host, "header.max_range = rt::kMaxRangeMetres;"));
+  CHECK(Has(host, "header.city_safe_range = service_->SafeCityReceiverRange();"));
 }
 
 }  // namespace

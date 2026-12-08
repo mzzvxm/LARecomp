@@ -73,7 +73,7 @@ class Device;
 class FrameRing;
 class PassTiming;
 class RtWorldFrame;
-namespace denoiser_capture { class Readback; }
+namespace denoiser_capture { class Readback; struct TakeSpec; }
 namespace denoiser_replay { class Session; }
 namespace denoiser_reference { class Pass; }
 
@@ -164,6 +164,7 @@ class GiPixel {
   plume::RenderPipeline* Pipeline(uint32_t variant);
   bool PipelineReady(uint32_t variant);
   bool EnsureImages(uint32_t width, uint32_t height);
+  void PrepareDirection(bool wanted);
   bool EnsureSlot(uint32_t frame_slot);
   void ReleaseImages();
   void RetireSets();
@@ -198,6 +199,7 @@ class GiPixel {
   std::array<bool, kVariantCount> listed_ = {};
   plume::RenderDescriptorSetBuilder pass_set_builder_;
   uint32_t rows_index_ = 0, signal_index_ = 0, depth_index_ = 0, normal_index_ = 0, hit_index_ = 0, stats_index_ = 0;
+  uint32_t direction_index_ = 0;
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::array<std::unique_ptr<plume::RenderShader>, kVariantCount> shaders_;
   std::array<std::unique_ptr<plume::RenderPipeline>, kVariantCount> pipelines_;
@@ -215,12 +217,15 @@ class GiPixel {
   std::array<HostImage, 2> depth_;
   HostImage normal_;
   HostImage hit_;
+  HostImage direction_;
   uint64_t image_serial_ = 0;
   uint32_t image_width_ = 0, image_height_ = 0;
   uint32_t idle_frames_ = 0;
   std::unique_ptr<plume::RenderBuffer> stats_;
   std::unique_ptr<plume::RenderBuffer> readback_;
   std::unique_ptr<denoiser_capture::Readback> denoiser_capture_;
+  std::shared_ptr<const denoiser_capture::TakeSpec> capture_spec_;
+  std::unique_ptr<class BounceNrdPass> bounce_nrd_;
   std::unique_ptr<denoiser_replay::Session> replay_;
   bool replay_recording_ = false;
   bool replay_feeding_ = false;

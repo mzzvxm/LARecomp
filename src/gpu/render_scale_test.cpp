@@ -21,6 +21,7 @@
 #include "render_scale.h"
 
 using namespace mcla::gpu;
+using mcla::gpu::detail::RoundSceneRatio;
 
 namespace {
 
@@ -225,21 +226,21 @@ void TheSceneScale() {
       {8, 2.0, 8, true},       // an output already below the floor is not raised above itself (limited: 4 would be below it)
   };
   for (const Case& c : cases) {
-    const SceneScaleChoice r = ChooseSceneScale(Scale{c.output}, c.ratio);
+    const SceneScaleChoice r = RoundSceneRatio(Scale{c.output}, c.ratio);
     const std::string at = "output " + std::to_string(c.output) + " ratio " + std::to_string(c.ratio);
     CheckN(r.scale.n, c.scene, "scene scale at " + at);
     Check(r.limited == c.limited, "scene scale limited flag at " + at);
   }
   const double odd[] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 0.0, -2.0};
   for (double v : odd) {
-    CheckN(ChooseSceneScale(Scale{40}, v).scale.n, 40, "a ratio that is no ratio (" + std::to_string(v) + ") leaves the output's scale");
+    CheckN(RoundSceneRatio(Scale{40}, v).scale.n, 40, "a ratio that is no ratio (" + std::to_string(v) + ") leaves the output's scale");
   }
-  const SceneScaleChoice none = ChooseSceneScale(Scale::None(), 2.0);
+  const SceneScaleChoice none = RoundSceneRatio(Scale::None(), 2.0);
   Check(none.scale.none() && none.wanted == 1.0, "no output scale: nothing to divide");
   // output over the grid's render size, as the log prints it.
-  const SceneScaleChoice q = ChooseSceneScale(Scale{60}, 1.7);
+  const SceneScaleChoice q = RoundSceneRatio(Scale{60}, 1.7);
   Check(std::abs(q.actual_ratio(Scale{60}) - 60.0 / 35.0) < 1e-12, "the ratio the grid made: 60 / 35");
-  Check(ChooseSceneScale(Scale{30}, 1.0).actual_ratio(Scale{30}) == 1.0, "no division: ratio 1");
+  Check(RoundSceneRatio(Scale{30}, 1.0).actual_ratio(Scale{30}) == 1.0, "no division: ratio 1");
   CheckN(SceneScaleChoice{}.scale.n, 20, "a default choice has the unit scale");
   CheckN(kMinSceneScale.n, kMinRenderScale.n, "the scene's floor is the render scale's");
 }

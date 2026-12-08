@@ -49,12 +49,53 @@ set(NRD_SHADERS_PATH "${NRD_WORK}/generated-shaders" CACHE STRING "")
 add_subdirectory("${NRD_WORK}/nrd" nrd)
 
 get_filename_component(game "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(bounce_shader_dir "${game}/src/gpu/hlsl")
+set(bounce_shader "${bounce_shader_dir}/nrd_bounce_cs.hlsl")
+set(bounce_formats spirv)
+set(bounce_headers)
+set(bounce_dxc "${NRD_DXC}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(PREPEND bounce_dxc "${CMAKE_COMMAND}" -E env --modify
+         "LD_LIBRARY_PATH=path_list_prepend:${NRD_WORK}/dxc/lib")
+endif()
+if(WIN32)
+    list(APPEND bounce_formats dxil)
+endif()
+foreach(entry Pack Resolve)
+    foreach(format IN LISTS bounce_formats)
+        set(variable "nrd_bounce_${entry}_${format}")
+        set(header "${CMAKE_CURRENT_BINARY_DIR}/${variable}.h")
+        set(arguments)
+        if(format STREQUAL spirv)
+            set(arguments -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.2)
+        endif()
+        add_custom_command(OUTPUT "${header}"
+            COMMAND ${bounce_dxc} -T cs_6_0 -E "${entry}" -O3 -WX ${arguments}
+                    -I "${NRD_WORK}/nrd/Shaders" -Vn "${variable}" -Fh "${header}" "${bounce_shader}"
+            DEPENDS "${bounce_shader}" "${bounce_shader_dir}/bindless_slots.hlsli"
+                    "${bounce_shader_dir}/gbuffer_common.hlsli" "${NRD_WORK}/nrd/Shaders/NRD.hlsli"
+                    "${NRD_WORK}/nrd/Shaders/NRDConfig.hlsli" "${NRD_DXC}"
+            VERBATIM)
+        list(APPEND bounce_headers "${header}")
+    endforeach()
+endforeach()
+add_custom_target(larecomp_nrd_bounce_shaders DEPENDS ${bounce_headers})
+add_dependencies(NRD larecomp_nrd_bounce_shaders)
+include(plume_abi.cmake)
+larecomp_nrd_plume_abi(plume_abi "${game}/thirdparty/plume")
+target_sources(NRD PRIVATE bounce_shaders.cpp bounce_dispatch.cpp
+    "${game}/src/gpu/nrd_dispatch.cpp")
+target_compile_features(NRD PRIVATE cxx_std_23)
+target_compile_definitions(NRD PRIVATE NRD_PLUME_ABI="${plume_abi}" NOMINMAX)
+target_include_directories(NRD PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${game}/src/gpu")
+target_include_directories(NRD SYSTEM PRIVATE "${game}/thirdparty/plume")
 add_executable(larecomp_nrd_component_test EXCLUDE_FROM_ALL
     "${game}/src/gpu/nrd_component.cpp"
     "${game}/src/gpu/nrd_component_test.cpp")
 target_compile_features(larecomp_nrd_component_test PRIVATE cxx_std_20)
 set_property(TARGET larecomp_nrd_component_test PROPERTY CXX_SCAN_FOR_MODULES OFF)
-target_compile_definitions(larecomp_nrd_component_test PRIVATE NRD_TOOLCHAIN_KEY="${NRD_TOOLCHAIN_KEY}")
+target_compile_definitions(larecomp_nrd_component_test PRIVATE
+    NRD_TOOLCHAIN_KEY="${NRD_TOOLCHAIN_KEY}" NRD_PLUME_ABI="${plume_abi}")
 target_include_directories(larecomp_nrd_component_test PRIVATE "${game}/src")
 target_include_directories(larecomp_nrd_component_test SYSTEM PRIVATE
     "${NRD_WORK}/nrd/Include" "${game}/thirdparty/plume")

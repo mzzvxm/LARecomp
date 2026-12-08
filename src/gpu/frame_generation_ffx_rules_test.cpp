@@ -17,7 +17,7 @@ int main() {
   const auto linux_pair = PresentPair<false>(true, 40, 80, failed_present);
   const auto windows_pair = PresentPair<true>(true, 40, 80, failed_present);
   if (linux_pair.real_due != 80 || linux_pair.count_generated ||
-      windows_pair.real_due != 140 || !windows_pair.count_generated ||
+      windows_pair.real_due != 140 || windows_pair.count_generated ||
       RealPresentTiming(false, true, 100, 40, 80).count_generated ||
       RealPresentTiming(true, true, 100, 40, 80).real_due != 140 ||
       RealPresentTiming(true, true, 0, 40, 80).real_due != 80) {
