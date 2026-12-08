@@ -1331,6 +1331,12 @@ def positive_seconds(value):
     return seconds
 
 
+def nonempty_path(value):
+    if not value:
+        raise argparse.ArgumentTypeError("expected a non-empty path")
+    return Path(value)
+
+
 def wait_info(proc, info_path, timeout):
     deadline = time.monotonic() + timeout
     while True:
@@ -1366,6 +1372,16 @@ def cmd_launch(a):
     root = Path(a.work_dir).expanduser().resolve() if a.work_dir else exe.parent / WORK_FOLDER
     cmd = [str(exe), "--mcla_director=true", f"--mcla_director_info={info_path}",
            f"--mcla_director_root={root}", f"--mcla_capture_dir={root / 'captures'}"]
+    for flag, supplied, is_dir in (("game_data_root", a.game_data_root, True),
+                                   ("user_data_root", a.user_data_root, True),
+                                   ("config_file", a.config_file, False)):
+        if supplied is None:
+            continue
+        path = supplied.expanduser().resolve()
+        if not (path.is_dir() if is_dir else path.is_file()):
+            kind = "directory" if is_dir else "file"
+            raise ToolError("not_found", f"--{flag.replace('_', '-')}: expected an existing {kind}: {path}")
+        cmd.append(f"--{flag}={path}")
     if a.scene:
         cmd.append(f"--mcla_scene={resolve_scene(a.scene)}")
     if a.ffmpeg:
@@ -1373,7 +1389,6 @@ def cmd_launch(a):
         cmd.append(f"--mcla_capture_ffmpeg={sr.find_ffmpeg(a.ffmpeg)}")
     root.mkdir(parents=True, exist_ok=True)
     log = root / "launch.log"
-    #
     with log.open("ab") as output:
         proc = subprocess.Popen(cmd, cwd=exe.parent, stdin=subprocess.DEVNULL,
                                 stdout=output, stderr=subprocess.STDOUT,
@@ -2432,6 +2447,9 @@ def build_parser():
 
     p = mk("launch", cmd_launch, "start one game and wait for its Director to listen")
     p.add_argument("--exe", required=True, help="path to the game executable")
+    p.add_argument("--game-data-root", type=nonempty_path, metavar="DIR", help="existing game data directory")
+    p.add_argument("--user-data-root", type=nonempty_path, metavar="DIR", help="existing user data directory")
+    p.add_argument("--config-file", type=nonempty_path, metavar="FILE", help="existing game configuration file")
     p.add_argument("--scene", help="scene file or recipe to arm at startup")
     p.add_argument("--work-dir", help="output folder (default: director-work beside the executable)")
     p.add_argument("--ffmpeg", help="FFmpeg executable (default: the game's FFmpeg setting, normally PATH)")

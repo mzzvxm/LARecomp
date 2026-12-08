@@ -253,6 +253,48 @@ def session_suite(st, dc):
             self.assertEqual(result["error"]["code"], "timeout")
             proc.terminate.assert_called_once()
 
+        def test_launch_explicit_roots(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            game_data = self.root / "Game data \u00e9"
+            user_data = self.root / "User data \u96ea"
+            config = user_data / "Test settings.toml"
+            game_data.mkdir()
+            user_data.mkdir()
+            config.touch()
+            self.addCleanup(os.chdir, Path.cwd())
+            os.chdir(self.root)
+            proc = Mock(pid=os.getpid())
+            proc.poll.return_value = None
+
+            def start(*_args, **_kwargs):
+                self.mock.write_info(self.path)
+                return proc
+
+            with patch.object(st.subprocess, "Popen", side_effect=start) as popen:
+                rc, receipt = self.cli("launch", "--exe", exe, "--game-data-root", game_data.name,
+                                       "--user-data-root", user_data, "--config-file", config.relative_to(self.root))
+            self.assertEqual(rc, st.EXIT_OK, receipt)
+            self.assertEqual(popen.call_args.args[0][-3:], [f"--game_data_root={game_data}",
+                                                           f"--user_data_root={user_data}", f"--config_file={config}"])
+
+        def test_launch_refuses_invalid_roots(self):
+            exe = self.game_dir / "larecomp.exe"
+            exe.touch()
+            with patch.object(st.subprocess, "Popen") as popen:
+                for option, wrong_kind in (("--game-data-root", exe), ("--user-data-root", exe), ("--config-file", self.root)):
+                    for path in (wrong_kind, self.root / "missing"):
+                        with self.subTest(option=option, path=path):
+                            rc, receipt = self.cli("launch", "--exe", exe, option, path)
+                            self.assertEqual(rc, st.EXIT_USAGE, receipt)
+                            self.assertEqual(receipt["error"]["code"], "not_found")
+                    with self.subTest(option=option, path=""), contextlib.redirect_stderr(io.StringIO()) as err:
+                        with self.assertRaises(SystemExit):
+                            self.cli("launch", "--exe", exe, option, "")
+                        self.assertIn("expected a non-empty path", err.getvalue())
+                popen.assert_not_called()
+            self.assertFalse((self.game_dir / "director-work").exists())
+
         def test_launch_reports_exit(self):
             exe = self.game_dir / "larecomp.exe"
             exe.touch()
