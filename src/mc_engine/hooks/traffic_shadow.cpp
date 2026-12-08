@@ -43,6 +43,7 @@
 #include <rex/ppc/recompiled_code.h>
 #include <rex/kernel/title_runtime.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -55,6 +56,7 @@
 #include "guest_timing.h"
 #include "larecomp_log.h"
 #include "larecomp_guest.h"
+#include "rear_view_cheap.h"
 #if defined(LARECOMP_HAS_GPU)
 #include "gpu/car_shadow_map_rules.h"
 #include "gpu/cascade_schedule.h"
@@ -538,10 +540,149 @@ void Patch_AmbientCascadeClient(PPCRegister& r11, PPCRegister& r30, PPCRegister&
 #endif
 }
 
+#if defined(LARECOMP_HAS_GPU)
+namespace {
+
+constexpr uint32_t kMirrorPhase = 0x1000000u;
+constexpr uint32_t kAmbientMirrorLodPrep = 0x827932D8u;
+constexpr uint32_t kAmbientItemVtable = 0x820D9254u;
+constexpr uint32_t kItemModel = 20u;
+constexpr uint32_t kItemLodFlags = 556u;
+constexpr size_t kMirrorTrafficLimit = 4;
+
+struct AmbientViewState {
+    uint32_t lod, depth;
+    uint8_t flags;
+
+    static AmbientViewState Read(const uint8_t* base, uint32_t item) {
+        return {ReadGuestU32(base, item + kItemLod), ReadGuestU32(base, item + kItemDepth), base[item + kItemLodFlags]};
+    }
+
+    void Write(uint8_t* base, uint32_t item) const {
+        WriteGuestU32(base, item + kItemLod, lod);
+        WriteGuestU32(base, item + kItemDepth, depth);
+        base[item + kItemLodFlags] = flags;
+    }
+};
+
+struct MirrorTraffic {
+    struct Car { uint32_t item; AmbientViewState view; };
+    std::array<Car, kMirrorTrafficLimit> cars{};
+    size_t count = 0;
+    bool ready = true;
+    bool preparing = false;
+};
+thread_local MirrorTraffic mirror_traffic;
+
+void SelectMirrorTraffic(uint8_t* base, uint32_t r13) {
+    mirror_traffic.ready = true;
+    auto* runtime = REX_RUNTIME();
+    auto* prep = runtime ? runtime->FindFunction(kAmbientMirrorLodPrep).value_or(nullptr) : nullptr;
+    if (!prep) return;
+    const uint32_t renderer = ReadGuestU32(base, ts::kRendererGlobal);
+    const uint32_t buffer = ReadGuestU32(base, ts::kAmbientBufferGlobal);
+    if (!PlausiblePtr(renderer) || !ts::AmbientBufferValid(buffer)) return;
+    constexpr uint32_t kTrafficClient = 128u + 4u * 9u;
+    const uint32_t client = ReadGuestU32(base, renderer + kTrafficClient);
+    if (!PlausiblePtr(client) || ReadGuestU32(base, client) != ts::kAmbientClientVtable) return;
+    float eye[3];
+    if (!ReadViewportEye(base, ReadGuestU32(base, ts::kCurrentViewportGlobal), eye)) return;
+    const bool render_copy = ThreadReadsRenderCopy(base, r13);
+    const uint32_t translation = ts::AmbientMatrixOffset(render_copy, buffer) + ts::kAmbientTranslation;
+    const double far_m = larecomp::settings::rearview_far.Get();
+    namespace cheap = larecomp::rearview_cheap;
+    std::array<cheap::RankedCar, 256> candidates;
+    size_t count = 0;
+    size_t visited = 0;
+    size_t types = 0;
+    for (uint32_t type = ReadGuestU32(base, client + 8); PlausiblePtr(type) && types++ < 64; type = ReadGuestU32(base, type + 12)) {
+        for (uint32_t item = ReadGuestU32(base, type + 20); PlausiblePtr(item) && visited++ < candidates.size(); item = ReadGuestU32(base, item + 8)) {
+            if (ReadGuestU32(base, item) != kAmbientItemVtable || !ItemBlock(base, item)) continue;
+            const uint32_t car = ReadGuestU32(base, item + kItemCar);
+            const uint32_t model = ReadGuestU32(base, item + kItemModel);
+            if (!PlausiblePtr(car) || !PlausiblePtr(model)) continue;
+            const uint32_t models = ReadGuestU32(base, item + kItemModels);
+            if (!ts::AmbientEligible({base[item + kItemEnabled], base[car + kCarFlags],
+                                      int32_t(ReadGuestU32(base, models + kModelCount)), 0})) continue;
+            float metres_squared = 0.0f;
+            for (uint32_t axis = 0; axis < 3; ++axis) {
+                const float delta = ReadGuestF32(base, car + translation + 4u * axis) - eye[axis];
+                metres_squared += delta * delta;
+            }
+            if (cheap::InRange(metres_squared, far_m)) candidates[count++] = {metres_squared, item};
+        }
+    }
+    std::sort(candidates.begin(), candidates.begin() + count);
+    for (size_t i = 0; i < count && mirror_traffic.count < mirror_traffic.cars.size(); ++i) {
+        const uint32_t item = candidates[i].item;
+        if (i > 0 && candidates[i - 1].item == item) continue;
+        const auto main = AmbientViewState::Read(base, item);
+        mirror_traffic.preparing = true;
+        larecomp::guest::Call<void>(prep, item, 1u);
+        auto rear = AmbientViewState::Read(base, item);
+        mirror_traffic.preparing = false;
+        main.Write(base, item);
+        const int lod = ts::MirrorBodyLod(int32_t(rear.lod));
+        if (lod < 0) continue;
+        rear.lod = uint32_t(lod);
+        mirror_traffic.cars[mirror_traffic.count++] = {item, rear};
+    }
+}
+
+// The regular body pass sets shader variables and writes camera-dependent draw scratch.
+// Keep the ambient item's forward-view LOD, part state and lighting intact across the mirror.
+template <size_t Size>
+struct RestoreDrawScratch {
+    std::array<uint8_t, Size> saved;
+    uint8_t* address;
+    explicit RestoreDrawScratch(uint8_t* a) : address(a) { std::memcpy(saved.data(), a, Size); }
+    ~RestoreDrawScratch() { std::memcpy(address, saved.data(), Size); }
+};
+
+}  // namespace
+#endif
+
+void BeginMirrorTraffic(bool enabled) {
+#if defined(LARECOMP_HAS_GPU)
+    mirror_traffic.count = 0;
+    mirror_traffic.ready = !enabled;
+#else
+    (void)enabled;
+#endif
+}
+
+void Patch_MirrorTrafficCullBits(PPCRegister& r3) {
+#if defined(LARECOMP_HAS_GPU)
+    if (mirror_traffic.preparing) r3.u64 &= ~uint64_t(0x14000000u);
+#else
+    (void)r3;
+#endif
+}
+
 // Includes both the gate and the original ambient item draw it can open.
 #if defined(LARECOMP_HAS_GPU)
 REX_EXTERN(__imp__rex_sub_82793360);
 extern "C" REX_FUNC(rex_sub_82793360) {
+    if (ctx.r4.u32 == kMirrorPhase) {
+        const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);
+        if (!mirror_traffic.ready) SelectMirrorTraffic(base, ctx.r13.u32);
+        const uint32_t item = ctx.r3.u32;
+        for (size_t i = 0; i < mirror_traffic.count; ++i) {
+            const auto& car = mirror_traffic.cars[i];
+            if (car.item != item) continue;
+            const auto main = AmbientViewState::Read(base, item);
+            const RestoreDrawScratch<132> parts(base + item + 40);
+            const RestoreDrawScratch<12> tint(base + item + 512);
+            const RestoreDrawScratch<112> lighting(base + item + 576);
+            const RestoreDrawScratch<1> model_flag(base + ReadGuestU32(base, item + kItemModel) + 56);
+            car.view.Write(base, item);
+            ctx.r4.u64 = ts::kAmbientBodyPhase;
+            __imp__rex_sub_82793360(ctx, base);
+            main.Write(base, item);
+            break;
+        }
+        return;
+    }
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kCascadeCarDraws,
                                         mc::guest_timing::active_frame && ts::CascadeIndex(ctx.r4.u32) != 0);
     __imp__rex_sub_82793360(ctx, base);
@@ -810,6 +951,8 @@ void Patch_AmbientCascadeClient(PPCRegister& r11, PPCRegister& r30, PPCRegister&
 void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13) {}
 void Patch_AmbientCascadeWorld(PPCRegister& r3, PPCRegister& r18, PPCRegister& r27) {}
 void Patch_AmbientDecalPose(PPCRegister& r4, PPCRegister& r31) {}
+void Patch_MirrorTrafficCullBits(PPCRegister&) {}
+void BeginMirrorTraffic(bool) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET
 
 #if defined(LARECOMP_HAS_GPU) && !defined(REXGLUE_HAS_XEO3_TARGET)
