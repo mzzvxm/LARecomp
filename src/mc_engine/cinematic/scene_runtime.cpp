@@ -390,6 +390,7 @@ struct Runner {
 #endif
 };
 Runner& g = larecomp::Leak<Runner>();
+std::string& g_hold_load = larecomp::Leak<std::string>();
 
 // District scripts finish clearing asynchronously. Keep the pending restoration
 // across a scene change or disarm, while the same free-roam world is still up.
@@ -1148,7 +1149,9 @@ void Step(uint8_t* base) {
         if (g.scene.capture_fps > 0.0) {
             scene_dt = capture::StepToTakeKey(g.clock.time(), scene_dt, g.scene.capture_from, !was_ready && g.ready_open);
         }
-        st = g.clock.Advance(ready, paused || hold_clock || gate_wait || warming, scene_dt, duration);
+        // A held timeline can finish startup while the game runs. A paused world cannot.
+        const bool clock_paused = paused || (hold_clock && g.dir_frozen) || gate_wait || warming;
+        st = g.clock.Advance(ready, clock_paused, hold_clock ? 0.0 : scene_dt, duration);
         double still = larecomp::settings::mcla_scene_t.Get();
         if (still < 0.0) still = g.dir_pin;
         if (still >= 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(still, duration);
@@ -1202,6 +1205,15 @@ SceneWant& g_want = larecomp::Leak<SceneWant>(SceneWant::Source{
 
 // ---------------------------------------------------------------- the public side
 
+void SceneRequestFile(const std::string& path, bool hold_at_start) {
+    g_hold_load = hold_at_start ? path : std::string();
+    if (larecomp::cvar::GetFlagByName("mcla_scene") == path && CurrentSceneState() != SceneState::kOff) {
+        larecomp::cvar::SetFlagByName("mcla_scene_restart", std::to_string(larecomp::settings::mcla_scene_restart.Get() + 1));
+    } else {
+        larecomp::cvar::SetFlagByName("mcla_scene", path);
+    }
+}
+
 void TickScene() {
     scenery::SetUpdateTime(scenery::kGameTime);
     statelog::Tick();  // the per-update state log (mcla_state_log or a scene's `statelog on`): the row is the state after the update before; one string test when off
@@ -1217,6 +1229,7 @@ void TickScene() {
 #endif
     const std::string& want = g_want.Wanted();
     if (want.empty()) {
+        g_hold_load.clear();
         if (g.armed) Disarm("mcla_scene was cleared");
         if (g_racer_hold.releasing) ApplyRacers(-1, Membase());
         return;
@@ -1224,6 +1237,13 @@ void TickScene() {
     uint8_t* base = Membase();
     if (!base) return;
     if (!g.armed || want != g.requested) Arm(want);
+    if (!g_hold_load.empty()) {
+        if (want == g_hold_load) {
+            SceneHold(true, false);
+            g.dir_pin = -1.0;
+        }
+        g_hold_load.clear();
+    }
     PollFile();
     if (g.have_scene) Step(base);
     if (g_racer_hold.releasing) ApplyRacers(-1, base);
@@ -1519,6 +1539,7 @@ void MCLATimeScaleOverride(PPCRegister& f13) {}
 
 namespace mc::cinematic {
 void TickScene() {}
+void SceneRequestFile(const std::string&, bool) {}
 SceneState CurrentSceneState() { return SceneState::kOff; }
 const char* SceneStateName(SceneState) { return "off"; }
 bool SceneDone() { return false; }
