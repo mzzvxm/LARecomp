@@ -97,7 +97,7 @@ clock and the cars are kept, only a car whose statement changed is made again). 
 ### scene
 | Command | Args -> result |
 |---|---|
-| `scene.load` | `{path}` -> `{path, state}`. Arms that scene file (a path, or a name looked up next to the game and in `scenes`). With `wait:"settled"` the reply comes when it runs. |
+| `scene.load` | `{path, hold?}` -> `{path, state}`. Arms that scene file (a path, or a name looked up next to the game and in `scenes`). With `hold:true`, the scene starts held at zero while the world updates. With `wait:"settled"` the reply comes when it runs. |
 | `scene.unload` | `{}` -> `{}`. Unloads the scene and restores the settings it held before replying. |
 | `scene.freeze` | `{t}` -> transport fields. Pins an authored scene with traffic and pedestrians off, a held hour and weather, and repeatable seeds. Uses the transport's held-world time floor. |
 | `scene.setting` | `{name, value?}` -> `{value}`. Reads a live setting, or applies and reads it back. Uses the scene's setting restrictions and restores the original value and its save provenance on unload. |
@@ -162,7 +162,9 @@ Always `{ok, result|error}`; `query.ground` says `not streamed` where the world 
 |---|---|
 | `shot` | `{path, size?, t?}` -> `{path, width, height, t, bytes, frame}`. A clean engine frame (no overlay, no ImGui) as a PNG, at the engine's 1:1 size (`size` is a hint: the result says the real one). With `t` it seeks there first and waits for the world to settle. |
 | `shot.schedule` | `{times:[...], dir}` -> `{count, dir}`. Stills at exact scene times during one play-through (it plays the scene if it is paused; needs the fixed step, else `not_ready`); an event `shot.done` for each. `{times:[]}` cancels. |
-| `take.render` | `{fps, sink?, name?, from?, to?, presets?}` -> `{name, fps, sink, from, to, presets?}`. Starts a take from `from` to `to` (default the whole scene). Emits `take.progress` and `take.done`. See [graphics presets](#graphics-presets) for per-preset outputs. |
+| `take.render` | `{fps, sink?, name?, from?, to?, presets?, reuse_start?}` -> `{name, fps, sink, from, to, presets?}`. Starts a take from `from` to `to` (default the whole scene). Emits `take.progress` and `take.done`. See [graphics presets](#graphics-presets) for per-preset outputs. |
+
+To reuse a staged scene's first play-through, send `scene.load` with `hold:true` and `wait:"settled"`, then send `take.render` with `reuse_start:true`. The take reuses a running scene held at zero with no freeze, seek or pending step. Other takes and preset passes restart the scene before the readiness checks.
 | `take.status` | `{}` -> `{active, name, folder, fps, frames, state, error?, last}` |
 
 `take.render` acknowledges the request before recording. It holds the scene clock at zero while the game's own clock keeps running. Traffic, signals, pedestrians, and aircraft can differ between repeated takes of one cut. An authored `timescale` applies from the start of recording. The Director waits for the game's loading badge to go away and for final car placement. An empty streaming queue is ready. If a sector is pending, it must be outside the game's 100 m load radius, and the streamer must have more than four consecutive quiet updates. The ready view then gets 22 guest presents and 0.6 seconds of game time for streamed details to finish fading in. For a positive `from`, the Director seeks and repeats the wait at that exact time for the new view. `take.render` uses these waits even when the scene contains authored `capture` keys. An authored `capture` key starts a recording through the scene's own ready gate.
