@@ -108,7 +108,7 @@ ReplaceRead ReadDuringReplace(const fs::path& path) {
   while ((ok = ReadFile(file, buffer, sizeof(buffer), &count, nullptr)) && count != 0) {
     bytes.append(buffer, count);
   }
-  CloseHandle(file);
+  const bool closed = CloseHandle(file) != 0;
 #else
   std::FILE* file = std::fopen(path.c_str(), "rb");
   if (!file) return {(errno == ENOENT || errno == ENOTDIR) ? ReadResult::kMissing : ReadResult::kError, {}};
@@ -117,9 +117,9 @@ ReplaceRead ReadDuringReplace(const fs::path& path) {
     bytes.append(buffer, count);
   }
   const bool ok = std::ferror(file) == 0;
-  std::fclose(file);
+  const bool closed = std::fclose(file) == 0;
 #endif
-  if (!ok) return {ReadResult::kError, {}};
+  if (!ok || !closed) return {ReadResult::kError, {}};
   return {ReadResult::kRead, std::move(bytes)};
 }
 
@@ -580,6 +580,63 @@ void TestWriteFileReplacing(const fs::path& dir) {
   CHECK(waits == 2 * (options.max_attempts - 1));
 }
 
+void TestMarkerWriteFailures(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const fs::path folder = dir / "marker-write-errors";
+  const fs::path marker = folder / kInstallPathFile;
+  const fs::path original = dir / "Original Game";
+  const fs::path replacement = dir / "New Game";
+  const struct {
+    TempFileStep step;
+    bool same_bytes;
+    const char* label;
+  } cases[] = {
+      {TempFileStep::kWrite, false, "write"},
+      {TempFileStep::kFlush, false, "flush"},
+      {TempFileStep::kClose, false, "close"},
+      {TempFileStep::kClose, true, "close with identical bytes"},
+  };
+  std::string why;
+  for (const auto& test : cases) {
+    CHECK(WriteRememberedInstallPath(folder, original, why));
+    const std::string before = Read(marker);
+    CHECK(!before.empty());
+    const fs::path& next = test.same_bytes ? original : replacement;
+    int injected = 0;
+    int moves = 0;
+    const MoveHooks hooks{
+        .try_move = [&](const fs::path&, const fs::path&, std::string*) {
+          ++moves;
+          return MoveError::kOther;
+        },
+        .wait = {},
+        .after_temp_file_step = [&](TempFileStep step, std::ofstream& file, const fs::path& temp) {
+          if (step != test.step) return;
+          CHECK(temp != marker && temp.parent_path() == folder);
+          CHECK(file.good());
+          CHECK(file.is_open() == (step != TempFileStep::kClose));
+          if (step == TempFileStep::kClose) {
+            const auto bytes = next.u8string();
+            CHECK(Read(temp) == std::string(bytes.begin(), bytes.end()));
+          }
+          ++injected;
+          file.setstate(std::ios::failbit);
+        },
+    };
+    why.clear();
+    CHECK(!WriteRememberedInstallPath(folder, next, why, hooks));
+    CHECK(injected == 1);
+    CHECK(moves == 0);
+    CHECK(why.find("cannot write or close ") == 0);
+    CHECK(Read(marker) == before);
+    CHECK(CountTemps(folder) == 0);
+    CHECK(WriteRememberedInstallPath(folder, next, why));
+    CHECK(ReadRememberedInstallPath(folder) == next);
+    CHECK(CountTemps(folder) == 0);
+    std::printf("  marker %s failure: %d injected, %d moves\n", test.label, injected, moves);
+  }
+}
+
 void TestRememberedInstallPath(const fs::path& dir) {
   using namespace larecomp::iso_install;
   const fs::path folder = dir / "remembered-install";
@@ -603,6 +660,10 @@ void TestRememberedInstallPath(const fs::path& dir) {
   CHECK(WriteRememberedInstallPath(folder, original, why));
   CHECK(Read(marker) == bytes_of(original));
   CHECK(ReadRememberedInstallPath(folder) == original);
+  CHECK(!WriteRememberedInstallPath(folder, {}, why));
+  CHECK(why == "game install directory is empty");
+  CHECK(Read(marker) == bytes_of(original));
+  CHECK(CountTemps(folder) == 0);
   CHECK(WriteRememberedInstallPath(folder, original, why));
   CHECK(Read(marker) == bytes_of(original));
   Write(marker, bytes_of(original) + "\nignored second line\n");
@@ -668,6 +729,14 @@ void TestRememberedInstallPath(const fs::path& dir) {
   refuse_then_retry("injected busy refusal", first, second,
                     [&] { return injected_refusal(second, MoveError::kBusy); });
 #endif
+}
+
+void TestInstallerUsesMarkerWriter() {
+  const auto source = Read(fs::path(__FILE__).parent_path() / "../isoinstaller/larecomp_iso_installer.cpp");
+  const auto install = source.find("InstallWizardDialog::InstallCallback MakeIsoInstall(");
+  CHECK(install != std::string::npos);
+  CHECK(source.find("iso_install::WriteRememberedInstallPath(user_data_root, game_root, why)", install) !=
+        std::string::npos);
 }
 
 // Six writers with different whole files (two games with different pipeline records, say) replace one target: whoever is last wins, and the file is whole.
@@ -881,7 +950,9 @@ int main(int argc, char** argv) {
   TestRace(dir);
   TestUniqueTempPath(dir);
   TestWriteFileReplacing(dir);
+  TestMarkerWriteFailures(dir);
   TestRememberedInstallPath(dir);
+  TestInstallerUsesMarkerWriter();
   TestRaceDifferentFiles(dir);
   TestReplaceReader(dir);
   TestReaderDuringReplace(dir);

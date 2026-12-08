@@ -30,6 +30,10 @@ inline bool WriteRememberedInstallPath(const std::filesystem::path& user_data_ro
     why = "user data directory is empty";
     return false;
   }
+  if (game_root.empty()) {
+    why = "game install directory is empty";
+    return false;
+  }
   const std::u8string utf8_path = game_root.u8string();
   return os::Succeeded(os::WriteFileReplacing(user_data_root / kInstallPathFile,
                                                utf8_path.data(), utf8_path.size(), &why, {}, hooks));

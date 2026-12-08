@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <iosfwd>
 #include <string>
 
 namespace larecomp::os {
@@ -74,19 +75,22 @@ struct MoveOptions {
   int retry_ms = 40;
 };
 
-// What the tests replace: one try to move, and the wait between tries. Left empty they are the real ones.
+enum class TempFileStep { kWrite, kFlush, kClose };
+
+// Tests can replace a move or wait, and inject an error after a successful temporary-file step.
 struct MoveHooks {
   std::function<MoveError(const std::filesystem::path& from, const std::filesystem::path& to, std::string* why)> try_move;
   std::function<void(int ms)> wait;
+  std::function<void(TempFileStep, std::ofstream&, const std::filesystem::path&)> after_temp_file_step{};
 };
 
 // Moves `temp` over `target` as the header above says. `why` (may be null) gets the system's reason for a kFailed. `attempts` (may be null) gets the number of tries made.
 MoveResult MoveIntoPlace(const std::filesystem::path& temp, const std::filesystem::path& target, std::string* why, const MoveOptions& options = {},
                          const MoveHooks& hooks = {}, int* attempts = nullptr);
 
-// Writes `size` bytes at `data` to a temporary file of its own beside `target` (the folder is made when it is missing), then MoveIntoPlace. The temporary file is gone
-// afterwards, whatever came out. `why` (may be null) gets the reason for a kFailed: what could not be written, or the move's. `data` may be null when `size` is 0 (an
-// empty file).
+// Writes `size` bytes at `data` to a temporary file of its own beside `target` (the folder is made when missing).
+// Publishes only after the write, flush and close succeed. Cleans up the temporary file on failure if the filesystem allows it.
+// `why` may be null. `data` may be null for an empty file.
 MoveResult WriteFileReplacing(const std::filesystem::path& target, const void* data, size_t size, std::string* why, const MoveOptions& options = {},
                               const MoveHooks& hooks = {});
 
