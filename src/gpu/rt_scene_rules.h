@@ -342,7 +342,7 @@ class CameraPredictor {
   }
 
   // True when the view looks down -z (the game's own view matrix: the instance transform flips z), false when it already has z forward. Judged by a point kProbeMetres ahead of
-  // the camera along minus row 2 of the pose: its z in the view is negative in the game's convention. The same test as car_rt_scene_rules.h ViewZSign, with the camera for the car.
+  // the camera along minus row 2 of the pose: its z in the view is negative in the game's convention.
   static bool LooksDownMinusZ(const temporal::Mat4& view, const temporal::Mat4& view_inverse) {
     double ahead[3];
     for (int k = 0; k < 3; ++k) ahead[k] = view_inverse.m[3][k] - view_inverse.m[2][k] * kProbeMetres;
