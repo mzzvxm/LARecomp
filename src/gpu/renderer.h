@@ -301,10 +301,10 @@ class Renderer final : public RenderThread::Executor {
   void DrawPresentInto(plume::RenderCommandList* list, uint32_t slot, HostImage& target,
                        uint32_t width, uint32_t height);
 
-  // mcla_gpu_hdr is live. At a frame boundary (no list open; not inside a present) the output the
-  // setting and the display ask for (hdr.h SwitchWanted) is compared with the swap chain's, and a
-  // difference is switched at once: SwitchHdr. A swap chain that was lost is made again here too.
-  // True when the swap chain was changed. Render thread.
+  // At a frame boundary, recover a lost chain or apply the live HDR and frame-generation settings
+  // in that order. True when the swap chain changed. Render thread.
+  bool ApplySwapChainSettings();
+  bool RecoverSwapChain();
   bool ApplyHdrSetting();
   bool SwitchHdr(bool to_hdr, const std::string& why);
   // After the swap chain was made again (a switch, or recovering a lost chain): the passes use the
@@ -316,7 +316,7 @@ class Renderer final : public RenderThread::Executor {
   // cannot, with the layers off: the HDR output then shows the front buffer (stage 1).
   bool SetUpHdrScene(bool layers_ok);
   // The HUD fade (ui_fade.h, ui_fade.cpp), at a frame boundary on the render thread, next to
-  // ApplyHdrSetting: follows mcla_cin_hud_alpha (a change moves over the seconds SetUiAlphaFade
+  // ApplySwapChainSettings: follows mcla_cin_hud_alpha (a change moves over the seconds SetUiAlphaFade
   // left, or at once), asks for the frame layers and has the present compose them while the alpha
   // is below 1 or the layer is armed (ArmUiLayer), and gives the alpha to the layers' consumers.
   // At alpha 1 with nothing armed it is a cvar read and a compare. True when what the present shows
@@ -451,7 +451,7 @@ class Renderer final : public RenderThread::Executor {
   // Inside ExecutePresent: OpenFrameList then must not switch the output (the back buffer is
   // acquired).
   bool presenting_ = false;
-  // When a lost swap chain was last tried again (ApplyHdrSetting), once a second at most.
+  // The last attempt to recover a lost swap chain, retried at most once a second.
   std::chrono::steady_clock::time_point swap_chain_retry_{};
   bool swap_chain_lost_logged_ = false;
   // The internal resolution scale chosen at Initialize from the swap chain's size. It is the start's:

@@ -22,4 +22,18 @@ constexpr bool ShouldRebuildSwapChain(const SwapChainState& current, const SwapC
   return needs_recovery || current != requested;
 }
 
+// A missing chain owns this boundary even if recovery is deferred or succeeds.
+template <class Lost, class Recover, class ApplyHdr, class ApplyFrameGeneration>
+bool ApplySwapChainBoundary(Lost lost, Recover recover, ApplyHdr apply_hdr,
+                            ApplyFrameGeneration apply_frame_generation) {
+  if (lost()) return recover();
+  const bool hdr_changed = apply_hdr();
+  const bool frame_generation_changed = !lost() && apply_frame_generation();
+  return hdr_changed || frame_generation_changed;
+}
+
+constexpr bool StartsSwapChainBoundaryAtPresent(bool frame_open, bool guest_present) {
+  return !frame_open && guest_present;
+}
+
 }  // namespace mcla::gpu

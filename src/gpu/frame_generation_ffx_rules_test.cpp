@@ -31,6 +31,7 @@ int main() {
                            Limit{PacerWait::kCopyFence, 1s, "copy fence"},
                            Limit{PacerWait::kDrainFence, 1s, "drain fence"},
                            Limit{PacerWait::kPause, 5s, "pause"},
+                           Limit{PacerWait::kRetainedStop, 2s, "retained stop"},
                            Limit{PacerWait::kStop, 3s, "stop"}}) {
     bool real_only = false;
     auto clock = 0ms;

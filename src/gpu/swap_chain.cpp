@@ -526,6 +526,17 @@ bool SwapChain::BuildPerImageObjects() {
   }
   framebuffers_ = std::move(framebuffers);
   render_semaphores_ = std::move(render_semaphores);
+#if defined(_WIN32) && defined(LARECOMP_GPU_HAS_VULKAN)
+  if (ActiveBackend() == Backend::kVulkan) {
+    const auto& vk = static_cast<const plume::VulkanSwapChain&>(*swap_chain_);
+    REXLOG_INFO("[gpu] Vulkan swap chain: format={} color_space={} present_mode={} "
+                "min_images={} images={} composite_alpha={:#x} nv_latency_create={}",
+                static_cast<int>(vk.createInfo.imageFormat),
+                static_cast<int>(vk.createInfo.imageColorSpace),
+                static_cast<int>(vk.createdPresentMode), vk.createInfo.minImageCount, count,
+                static_cast<unsigned>(vk.createInfo.compositeAlpha), vk.latencyMode);
+  }
+#endif
   return true;
 }
 
