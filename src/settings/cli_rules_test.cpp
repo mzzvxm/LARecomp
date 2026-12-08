@@ -214,7 +214,7 @@ void TestLauncherFlags() {
   CHECK(RouteOf("build_city_pack", setup_actions) == Route::kSdk && RouteOf("build_shader_packs", setup_actions) == Route::kSdk);
   CHECK(RouteOf("build_city_pack_force", setup_actions) == Route::kSetting);
   CHECK(Run("build_city_pack_force", std::nullopt, kBatch).verdict == Verdict::kApply);
-  // ... and the hit data's (CITY-HIT-ACTION): --build_city_hit and --check_city_hit are actions the SDK keeps, their two switches settings that wait for OnConfigure
+  // ... and the hit-data actions: --build_city_hit and --check_city_hit are actions the SDK keeps, their two switches settings that wait for OnConfigure
   CHECK(RouteOf("build_city_hit", setup_actions) == Route::kSdk && RouteOf("check_city_hit", setup_actions) == Route::kSdk);
   CHECK(RouteOf("build_city_hit_force", setup_actions) == Route::kSetting && RouteOf("check_city_hit_deep", setup_actions) == Route::kSetting);
   for (const auto& value : {std::optional<std::string>{}, std::optional<std::string>{"true"}}) {
@@ -283,7 +283,7 @@ void TestSplit() {
   CHECK(RouteOf("vsync", actions) == Route::kSetting);
   CHECK(RouteOf("no-vsync", actions) == Route::kSetting);
 
-  // What the launcher's city data step passes (CITY-HIT-ACTION): the actions and the game folder go to the SDK as typed, the two switches stay settings, in the order typed.
+  // What the launcher's city data step passes: the actions and the game folder go to the SDK as typed, the two switches stay settings, in the order typed.
   const std::vector<Option> city = {{"build_city_hit", std::nullopt}, {"build_city_hit_force", "true"}, {"check_city_hit", std::nullopt},
                                     {"game_data_root", "D:/My Game"}, {"check_city_hit_deep", "true"}};
   const Split city_split = SplitCommandLine(city, std::vector<std::string>{}, actions);

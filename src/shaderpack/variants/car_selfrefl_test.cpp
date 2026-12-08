@@ -106,7 +106,7 @@ void RunOnFixture() {
   // The ray of version 4 (src/gpu/car_selfrefl_rules.h has the same arithmetic, which car_selfrefl_rules_test.cpp checks): the
   // numbers in the helper are the ones of that header. Version 5 adds the host's ray traced image in front of the march, version 6 reads it with a 3x3 B-spline.
   Check(sp::kCarSelfReflVariantVersion == 13, "the stamp rebuilds the variant for safe descriptor indices");
-  // Version 10: a draw with the flag bit 2 reads the history's distance as abs(a) in the self-test and in the lookup of the ray traced image
+  // Version 10: flag bit 2 makes the self-test and the ray traced lookup read the history's distance as abs(a). The rest of the shader is unchanged.
   // (src/gpu/car_selfrefl_rules.h PaintHistoryDistance is the same arithmetic).
   Check(Contains(text, "const float ownDistance = ((slots.w & 4u) != 0u) ? abs(own.a) : own.a;") && Contains(text, "if (!(ownDistance > 0.0) || agreement <= 0.0)") &&
             Contains(text, "const float agreement = 1.0 - smoothstep(0.5 * tolerance, tolerance, abs(ownDistance - start.w));"),

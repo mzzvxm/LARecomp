@@ -3301,7 +3301,7 @@ void SkipLeavesACarsPixels() {
 constexpr double kShadeStored = 0.2;  // a stored value under the floor of 0.25 (51 of 255): a car sun visibility of exactly 0
 
 // ---------------------------------------------------------------------------
-// a car's own sun visibility: the game's car sun image (CAR-SUNVIS, 2026-11-19; contact_trace.h "a car's own sun visibility")
+// a car's own sun visibility: the game's car sun image (contact_trace.h "a car's own sun visibility")
 // ---------------------------------------------------------------------------
 
 // The game's image as the car shaders fetch it: 256 x 256 texels of one metre, UNORM 8, the centre at the truncated camera, bilinear and clamped. `stored(x, z)` is
