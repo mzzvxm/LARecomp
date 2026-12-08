@@ -187,7 +187,7 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
             }
         }
     }
-    g_env_view_eye = {now.camera.position, hold::Positioned(now.camera)};
+    g_env_view_eye = {now.camera.position, hold::Positioned(now.camera), env::g_scene_refresh.Current()};
     if (!enabled) {
         g_env_have_capture = false;
         return;
@@ -206,7 +206,8 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer) {
     now.cut = mcla::gpu::cut::Global().Pending();
 
     // CHECK: inspect both APIs on a fast turn and across tunnel/menu transitions.
-    if (hold::Decide({}, g_env_capture, now, g_env_have_capture && ready) == hold::Decision::kHold) {
+    const bool can_hold = g_env_have_capture && ready && !env::g_scene_refresh.Pending(g_env_view_eye.refresh);
+    if (hold::Decide({}, g_env_capture, now, can_hold) == hold::Decision::kHold) {
         effective.u64 &= ~uint64_t(kEnvPhases);
         g_env_marker = env::kHeld;
         return;

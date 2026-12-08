@@ -138,7 +138,7 @@ void RegisterScene() {
                 if (st == SceneState::kFailed) return d.Fail(ErrorCode::kFailed, "the scene did not load: scene.get shows its diagnostics, log.tail the [scene] lines");
                 if (internal::TickCount() < since + 5) return;
                 std::string why;
-                if (!internal::WorldSettled(since, 20, &why)) return;
+                if (!internal::WorldSettled(since, 20, &why) || GetSceneTransport().holding_for_ready) return;
                 result->Set("state", SceneStateName(st));
                 result->Set("path", internal::Doc().path);
                 d.Done(*result);
