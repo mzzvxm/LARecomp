@@ -319,18 +319,103 @@ void TestCrashDiagnostics() {
   CheckNum(CrashDiagnosticsEnabled("off", false), false, "off without a device loss");
   CheckNum(CrashDiagnosticsEnabled("off", true), false, "off after a device loss");
   CheckNum(CrashDiagnosticsEnabled("invalid", true), false, "unknown mode");
+}
 
+void TestLossMarkerHandoff() {
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-  const auto marker = std::filesystem::temp_directory_path() /
-      std::format("larecomp_device_fault_test_{}.loss", stamp);
+  const auto fixture = std::filesystem::temp_directory_path() /
+      std::format("larecomp_device_fault_test_{}", stamp);
   std::error_code error;
-  const bool created = static_cast<bool>(std::ofstream(marker));
-  CheckNum(created, true, "create the previous session's marker");
-  CheckNum(ConsumeLossMarker(marker, error), true, "one session consumes the marker");
-  CheckNum(bool(error), false, "marker consumed successfully");
-  CheckNum(ConsumeLossMarker(marker, error), false, "next session sees no marker");
-  CheckNum(bool(error), false, "missing marker is normal");
+  const bool created = std::filesystem::create_directory(fixture, error);
+  CheckNum(created, true, "create an isolated marker directory");
+  if (!created) {
+    return;
+  }
+
+  // A device opening successfully still leaves swap chain, renderer resources
+  // and render thread startup ahead. Only the usable renderer retires the marker.
+  struct Case {
+    const char* name;
+    std::string_view mode;
+    bool game;
+    bool seed;
+    std::vector<bool> opens;
+    bool renderer_ready;
+    bool fresh_loss;
+    bool device_lost;
+    bool diagnostics;
+    bool retired;
+    bool remains;
+  };
+  const Case cases[] = {
+      {"clean Auto",                 "auto", true,  false, {true},         true,  false, false, false, false, false},
+      {"first usable Auto",          "auto", true,  true,  {true},         true,  false, false, true,  true,  false},
+      {"Vulkan retry opens",         "auto", true,  true,  {false, true},  true,  false, false, true,  true,  false},
+      {"fallback backend opens",    "auto", true,  true,  {false, false, true}, true, false, false, true, true, false},
+      {"all opens fail",             "auto", true,  true,  {false, false}, false, false, false, true,  false, true },
+      {"renderer fails after open",  "auto", true,  true,  {true},         false, false, false, true,  false, true },
+      {"fresh loss during startup",  "auto", true,  true,  {true},         true,  true,  false, true,  false, true },
+      {"only a fresh loss",          "auto", true,  false, {true},         true,  true,  false, false, false, true },
+      {"startup device already lost", "auto", true, true,  {true},         true,  false, true,  true,  false, true },
+      {"prebuild or machine probe",  "on",   false, true,  {true},         true,  false, false, false, false, true },
+      {"explicit On succeeds",       "on",   true,  false, {true},         true,  false, false, true,  false, false},
+      {"explicit On fails",          "on",   true,  true,  {false},        false, false, false, true,  false, true },
+      {"explicit Off succeeds",      "off",  true,  true,  {true},         true,  false, false, false, true,  false},
+      {"explicit Off fails",         "off",  true,  true,  {false},        false, false, false, false, false, true },
+  };
+  const auto marker = fixture / "gpu-device-lost";
+  for (const Case& test : cases) {
+    const std::string name(test.name);
+    if (test.seed) {
+      CheckNum(bool(std::ofstream(marker)), true, name + ": seed the legacy marker");
+    }
+    auto pending = ObserveLossMarker(test.game, marker, error);
+    CheckNum(bool(error), false, name + ": observe marker");
+    const bool requested = test.game && CrashDiagnosticsEnabled(test.mode, pending.has_value());
+    CheckNum(requested, test.diagnostics, name + ": diagnostics before first open");
+    bool opened = false;
+    for (bool succeeds : test.opens) {
+      CheckNum(std::filesystem::exists(marker), test.seed, name + ": marker at each open");
+      if (succeeds) {
+        opened = true;
+        break;
+      }
+    }
+    if (test.fresh_loss) {
+      CheckNum(WriteLossMarker(marker), true, name + ": persist new loss");
+    }
+    bool retired = false;
+    if (opened && test.renderer_ready) {
+      retired = RetireLossMarker(marker, pending, test.device_lost, error);
+    }
+    CheckNum(bool(error), false, name + ": complete startup");
+    CheckNum(retired, test.retired, name + ": successful handoffs");
+    CheckNum(std::filesystem::exists(marker), test.remains, name + ": marker count after startup");
+
+    auto next = ObserveLossMarker(true, marker, error);
+    CheckNum(CrashDiagnosticsEnabled("auto", next.has_value()), test.remains,
+             name + ": next game uses Auto");
+    CheckNum(RetireLossMarker(marker, next, false, error), test.remains, name + ": next game handoff");
+    CheckNum(RetireLossMarker(marker, next, false, error), false, name + ": one handoff per marker");
+    auto later = ObserveLossMarker(true, marker, error);
+    CheckNum(CrashDiagnosticsEnabled("auto", later.has_value()), false,
+             name + ": later game no longer reports the old loss");
+  }
+
+  CheckNum(WriteLossMarker(marker), true, "seed overlapping game starts");
+  auto first = ObserveLossMarker(true, marker, error);
+  auto second = ObserveLossMarker(true, marker, error);
+  CheckNum(RetireLossMarker(marker, first, false, error), true, "first usable renderer retires old loss");
+  CheckNum(WriteLossMarker(marker), true, "recreate marker after another loss");
+  CheckNum(RetireLossMarker(marker, second, false, error), false, "overlapping startup preserves recreated marker");
+  CheckNum(std::filesystem::exists(marker), true, "recreated marker count");
+  auto next = ObserveLossMarker(true, marker, error);
+  CheckNum(RetireLossMarker(marker, next, false, error), true, "next renderer retires recreated marker");
+  auto lock_path = marker;
+  lock_path += ".lock";
   std::filesystem::remove(marker, error);
+  std::filesystem::remove(lock_path, error);
+  CheckNum(std::filesystem::remove(fixture, error), true, "remove isolated marker fixture");
 }
 
 #if defined(_WIN32)
@@ -393,6 +478,7 @@ int main() {
   TestDredHistory();
   TestDredPageFault();
   TestCrashDiagnostics();
+  TestLossMarkerHandoff();
 #if defined(_WIN32)
   TestD3D12QueryReadback();
 #endif

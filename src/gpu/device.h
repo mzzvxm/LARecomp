@@ -33,6 +33,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -74,6 +75,8 @@ class Device {
   // tried -- logged as an error, and fell_back() says so to the caller, who
   // tells the user. False when no backend opens.
   bool Initialize(const Options& options);
+  // Called once the game renderer has started its render thread.
+  void CompleteGameStartup();
   // Releases the queue, the device and the interface, in that order. Everything
   // created from this device must already be gone. `part`, when given, is called
   // before the cache save and each release (the caller times these stages).
@@ -260,6 +263,7 @@ class Device {
   bool force_removal_attempted_ = false;  // render thread
   bool query_readback_warned_ = false;    // render thread
   std::filesystem::path loss_marker_path_;
+  std::optional<std::string> startup_loss_marker_;
   std::filesystem::path loss_report_path_;
   std::mutex loss_report_mutex_;
   // Caller holds loss_report_mutex_.
