@@ -48,6 +48,8 @@ class RtSceneService {
   bool Wants(rt_scene::Consumer consumer) const { return board_.Wants(consumer); }
   bool CityWanted() const { return board_.CityWanted(); }
   bool MainCameraWanted() const { return board_.MainCameraWanted(); }
+  // Radius around the city TLAS camera where the receiver has matching detail.
+  float SafeCityReceiverRange(float game_hi_radius) const;
 
   // The game's camera (scene.cpp, at the anchor draw): its pose of this frame. `cut`: the scene asked for a camera cut.
   void NoteAnchor(const ConstantBanks::Banks& banks, bool cut);
