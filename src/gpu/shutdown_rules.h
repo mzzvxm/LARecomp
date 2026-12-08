@@ -32,6 +32,23 @@ constexpr bool RetainRendererAtExit(bool device_lost, uint32_t admitted_work, bo
   return device_lost || admitted_work != 0 || autosaving;
 }
 
+struct RetainedWindowTeardown {
+  bool detach_latency;
+  bool drain_queues;
+  bool native_surface;
+
+  constexpr bool CanReleaseSwapChain(bool latency_detached, bool queues_drained) const {
+    return detach_latency && native_surface && latency_detached && (!drain_queues || queues_drained);
+  }
+};
+
+constexpr RetainedWindowTeardown PlanRetainedWindowTeardown(
+    bool device_lost, bool presentation_stopped, bool vulkan, bool interposed) {
+  const bool native_surface = vulkan && !interposed;
+  return {presentation_stopped && (device_lost || vulkan),
+          presentation_stopped && !device_lost && native_surface, native_surface};
+}
+
 // Close and build admission use the same atomic word. Once Close sees zero
 // active builds, nobody can enter a driver compile while shutdown joins them.
 class PipelineBuildGate {

@@ -85,6 +85,8 @@ class Reducer {
   // overlap them; they wait in between. Nothing on D3D12.
   virtual void BeginSwapChainUse() {}
   virtual void EndSwapChainUse() {}
+  // Detach any window reference without waiting for a driver call.
+  virtual bool DetachSwapChainForExit() { return true; }
   // Releases what the vendor's API holds; after it every call does nothing.
   virtual void Shutdown() {}
 };
