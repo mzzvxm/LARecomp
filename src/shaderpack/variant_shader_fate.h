@@ -2,7 +2,7 @@
 // ===========================================================================
 // LARecomp shader pack builder -- what becomes of one shader when a stage's edits are applied to its text
 // ===========================================================================
-// A stage (a VariantDef) is applied to every shader it names. For each one its transform answers one of three things, and the builder (variant_pack.cpp BuildVariant) acts on the answer for THAT
+// A stage (a VariantDef) is applied to every shader it names. For each one its transform answers one of three things, and the stage merge (BuildStageShaders) acts on the answer for THAT
 // shader alone:
 //
 //   built     the edits fit: the shader gets the stage's variant.

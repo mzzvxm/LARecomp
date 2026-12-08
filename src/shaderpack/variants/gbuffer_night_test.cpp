@@ -859,7 +859,7 @@ void CheckPerShaderFailure() {
   const std::string builder = ReadFile(std::string(__FILE__).substr(0, std::string(__FILE__).rfind("variants")) + "variant_pack.cpp");
   Check(!builder.empty() && builder.find("PlanStageShaders(def, *row, targets, hooks, plan, jobs, error)") != std::string::npos &&
             builder.find("MergeVariantStages(plans, jobs, sink, wait, hooks, accept)") != std::string::npos &&
-            builder.find("return CompileChecked(worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label,") != std::string::npos &&
+            builder.find("return CompileChecked(*worker, stopped, formats, job.stage, job.hlsl, job.spec, job.label,") != std::string::npos &&
             builder.find("case DxcError::kCompileFailed: return CompileVerdict::kFailed;") != std::string::npos,
         "the builder runs the stage loop with the real compiler, and only dxc's own rejection is a shader's failure");
 }
