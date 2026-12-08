@@ -19,7 +19,6 @@
 //
 // The key is the XXH3-64 of the entry's base-level bytes in guest layout.
 //
-//
 // Compiled only where texture_set.h is (the two packages are on separate branches until they are merged: __has_include); LARECOMP_HIT_HAS_TEXTURE_SET says so.
 // ===========================================================================
 
