@@ -153,6 +153,11 @@ inline uint32_t MaterialWord(float smoothness, SurfaceClass cls, uint32_t flags,
 // The two bytes of RT3 for a word.
 inline uint32_t MaterialRt3Smoothness(uint32_t word) { return word & 255u; }
 inline uint32_t MaterialRt3ClassAndFlags(uint32_t word) { return (word >> kMaterialClassShift) & 255u; }
+
+// The retail pack's xAmbientVehicle::PSMultiLight is the sole vehicle pixel shader that sums the street-lamp grid.
+constexpr uint32_t VehicleLampGridMode(uint64_t pixel_key) {
+  return pixel_key == 0xFC6118250A283237ull ? kModeVehicleLampGrid : 0u;
+}
 inline uint32_t MaterialLitByte(uint32_t word) { return (word >> kMaterialLitShift) & 255u; }
 // The consumer's side, from the stored bytes.
 inline SurfaceClass ClassOfByte(uint32_t class_and_flags) { return SurfaceClass(class_and_flags & kClassMask); }
