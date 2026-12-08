@@ -683,11 +683,20 @@ void TestOwner() {
   Check(!off.owns && off.valid_run == 0, "mcla_gpu_car_shadow_map_owns off: never");
   // The gates of the contact shadows (ao.cpp): full strength needs the sun at 12 degrees or more (kGateFullDegrees) and a dry road.
   Check(cs::kOwnTakeStrength <= 1.0f && cs::kOwnTakeStrength > cs::kOwnKeepStrength, "the take level is over the keep level and not over 1");
-  // The cell the hook reads.
-  cs::PublishOwner(true);
-  Check(cs::PlayerShadowIsTheMaps(), "the published ownership is what the hook reads");
-  cs::PublishOwner(false);
-  Check(!cs::PlayerShadowIsTheMaps(), "and it is given up the same way");
+  cs::FrameOwners frames;
+  Check(!frames.Submit(10), "the guest submits a caster before the take");
+  frames.RequestMap(true);
+  Check(!frames.Submit(10) && !frames.MapRequired(10), "a take cannot change the remaining cascades of an earlier frame");
+  Check(frames.Submit(11) && frames.Submit(12), "the next two guest frames omit their caster");
+  frames.RequestMap(false);
+  Check(frames.Submit(12), "a release cannot change the remaining cascades of a frame in flight");
+  for (uint64_t frame : {11, 12}) {
+    Check(frames.MapRequired(frame), "a released request still covers submitted frames without a guest caster");
+    Check(cs::CoverageStrength(frames.MapRequired(frame), 0.0f) == 1.0f, "zero contact strength still covers the missing guest caster");
+  }
+  Check(!frames.Submit(13) && !frames.MapRequired(13), "the guest resumes on the first uncovered frame");
+  Check(cs::CoverageStrength(frames.MapRequired(13), 0.0f) == 0.0f, "the strength gate resumes with the guest caster");
+  Check(!frames.MapRequired(19), "an unstamped frame cannot match a recycled entry");
 }
 
 void TestRasterReuse() {

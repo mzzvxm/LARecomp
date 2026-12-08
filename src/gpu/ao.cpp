@@ -29,6 +29,7 @@
 #include "car_frame.h"
 #include "capture_readback.h"
 #include "mc_engine/cinematic/capture_mode.h"
+#include "hlsl/ao_contact_flags.hlsli"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "mc_engine/camera/final_camera.h"
 #include "mc_engine/camera/menu_camera.h"
@@ -2998,7 +2999,7 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
   if (!plan_rtao)
     UpdateLook();
   Push base;
-  FillPush(&base, summary, plan, have_light ? &light : nullptr);
+  FillPush(&base, summary, plan, plan.contact.held_light ? &contact_map_light_ : (have_light ? &light : nullptr));
   const bool match_gi_samples = plan.gi.on && ssgi_cabin_samples_;
   if ((contact || match_gi_samples) && car_frame_ && summary.stencil_slot != kNoSlot) {
     // Play and pause draws both collect a fresh CarFrame against their own stencil writes.
@@ -4144,6 +4145,11 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
   plan->contact = ContactPlan{};
   ContactState state = ContactState::kOff;
   const bool garage = menu_world::GarageFxRuns(trigger_world_, pause_fx_);
+  const bool map_owns = !garage && car_shadow_map_ && car_shadow_map_->View().world_caster;
+  if (map_owns != contact_map_owned_) {
+    contact_hist_.valid = false;
+    contact_map_owned_ = map_owns;
+  }
   const auto finish = [&] {
     contact_state_ = state;
     if (uint32_t(state) != contact_state_logged_) {
@@ -4176,28 +4182,21 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
       }
     }
   };
-  if (contact_mode_ == Mode::kOff) {
+  if (contact_mode_ == Mode::kOff && !map_owns) {
     finish();
     return;
   }
   LightRaw light;
   uint32_t with_it = 0;
-  float ambient[3], sun[3], dir[3];
-  if (!PickLight(&light, &with_it)) {
-    state = ContactState::kNoLight;
-    finish();
-    return;
+  float ambient[3] = {}, sun[3] = {}, dir[3] = {};
+  if (PickLight(&light, &with_it)) {
+    DecodeLight(light, ambient, sun, dir);
   }
-  DecodeLight(light, ambient, sun, dir);
   const double length = Length3(dir);
-  if (!std::isfinite(length) || length < 0.5) {
-    state = ContactState::kNoLight;
-    finish();
-    return;
-  }
+  const bool has_direction = std::isfinite(length) && length >= 0.5;
   // VS c16 is the direction the light travels, so the sun's height above the horizon is -c16.y: noon
   // is +0.867 (60 degrees), 19 h 2.5 degrees, the night's light points up (negative here).
-  const double sin_elevation = std::clamp(-double(dir[1]) / length, -1.0, 1.0);
+  const double sin_elevation = has_direction ? std::clamp(-double(dir[1]) / length, -1.0, 1.0) : -1.0;
   const double elevation = std::asin(sin_elevation) * 180.0 / 3.14159265358979323846;
   float wet = 0.0f;
   PickWet(&wet);  // none readable: dry
@@ -4207,15 +4206,25 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
   contact_gate_wet_ = 1.0f - std::clamp((wet - kWetDry) / kWetSpan, 0.0f, 1.0f);
   const float setting = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_strength.Get(), 0.0, 2.0));
   contact_strength_ = contact_trace::LightStrength(setting, contact_gate_sun_, contact_gate_wet_, garage);
-  if (!(contact_strength_ > 0.002f) || !(Luma(sun) > 1e-4f)) {
-    state = ContactState::kGated;
+  const bool lit = has_direction && Luma(sun) > 1e-4f;
+  const bool active = contact_mode_ != Mode::kOff && lit && contact_strength_ > 0.002f;
+  state = active ? ContactState::kActive : has_direction ? ContactState::kGated : ContactState::kNoLight;
+  if (!active && !map_owns) {
     finish();
     return;
   }
-  state = ContactState::kActive;
   ContactPlan& c = plan->contact;
-  c.mode = contact_mode_;
-  c.strength = contact_strength_;
+  c.mode = contact_mode_ == Mode::kOff ? Mode::kUltra : contact_mode_;
+  c.map_owns = map_owns;
+  c.march_strength = active ? contact_strength_ : 0.0f;
+  c.strength = car_shadow_map::CoverageStrength(map_owns, c.march_strength);
+  // A submitted map caster can outlive the row that qualified it. Use the last usable sun until the guest resumes.
+  c.held_light = map_owns && (!lit || elevation < kGateOffDegrees);
+  if (c.held_light) {
+    DecodeLight(contact_map_light_, ambient, sun, dir);
+  } else if (!garage && lit && elevation >= kGateOffDegrees) {
+    contact_map_light_ = light;
+  }
   c.indoor = garage;
   // The ray grows with a low sun (its shadows are long): 0.7 / tan(elevation), 1 to 3 times.
   c.length = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_length.Get(), 0.1, 3.0) *
@@ -4234,7 +4243,7 @@ void AmbientOcclusion::PlanContact(Plan* plan) {
     c.fade_start = 0.5f * c.fade_end;
   }
   c.mask_gain = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_mask_gain.Get(), 0.5, 4.0));
-  c.under_vehicle = float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_vehicles.Get(), 0.0, 1.0));
+  c.under_vehicle = active ? float(std::clamp(larecomp::settings::mcla_gpu_contact_shadows_vehicles.Get(), 0.0, 1.0)) : 0.0f;
   c.light_chroma = contact_trace::PackChroma(ambient, sun);  // the shadow takes the sun's colour away, not a grey share of it (contact_trace.h)
   c.fast = larecomp::settings::mcla_gpu_contact_shadows_fast.Get();
   finish();
@@ -4653,6 +4662,10 @@ vis::ContactSource<HostImage> AmbientOcclusion::RecordContact(
   // The march does not read the host sample. The denoise and history keep the original push.
   Push march_push = push;
   march_push.slots[1] = (push.slots[1] & 0xFFFF0000u) | cabin_shadow::CabinSourceMode(plan.cabin_shadow_mode);
+  march_push.light[3] = c.map_owns ? c.march_strength : (mask_slot == kNoSlot ? 0.0f : float(mask_slot + 1u));
+  if (c.map_owns) {
+    march_push.slots2[2] |= contact_trace::kCarMapWorldFlag;
+  }
   DrawPass(list, contact_raw, march, march_push);
   push.slots[0] = base.slots[0];
   push.slots2[2] &= ~(car_rt_ao::kContactFlag | car_rt_ao::kContactViewFlag);
