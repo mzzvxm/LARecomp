@@ -423,11 +423,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     const denoiser_capture::Rect rect{0, 0, in.depth->width, in.depth->height};
     denoiser_capture::GuideView guide{{}, {}, rect, rect};
     guide.camera.jitter = std::array{0.0f, 0.0f};
-    float sun[3];
-    for (size_t i = 0; i < 3; ++i) {
-      guide.position[i] = float(camera.position[i]);
-      sun[i] = float(camera.right[i] * push.light[0] + camera.up[i] * push.light[1] + camera.forward[i] * push.light[2]);
-    }
+    for (size_t i = 0; i < 3; ++i) guide.position[i] = float(camera.position[i]);
     // The trace uses positive view Z. Give NRD the matching non-reversed projection.
     for (size_t row = 0; row < 4; ++row) {
       for (size_t column = 0; column < 4; ++column) {
@@ -438,7 +434,10 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     }
     guide.camera.view_to_clip[0] = 1.0f / in.tan_x;
     guide.camera.view_to_clip[5] = 1.0f / in.tan_y;
-    sigma_image = sigma_->Record(*list, *in.depth, image_, guide, sun, push.light[3], in.frame, in.camera_cut);
+    float world_sun[3];
+    if (SigmaWorldDirection(guide.camera.world_to_view, push.light, world_sun)) {
+      sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, in.camera_cut);
+    }
     if (!sigma_image) dispatch(false);
   }
   if ((check || alpha_view) && !readback_busy_ && in.frame >= next_readback_) {

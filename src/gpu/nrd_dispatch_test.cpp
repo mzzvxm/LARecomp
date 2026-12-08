@@ -1,5 +1,7 @@
 #include "nrd_dispatch.h"
 #include "denoiser_history.h"
+#include "nrd_component.h"
+#include "nrd_sigma_api.h"
 
 #include <plume_render_interface_builders.h>
 #include <plume_vulkan.h>
@@ -18,10 +20,13 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1768,8 +1773,12 @@ bool RunDiffuseSh(RenderDevice& device, RenderShaderFormat format) {
   return Fail("record both diffuse SH coefficient planes");
 }
 
+#include "nrd_sigma_fixture.inl"
+
+using DispatchFixture = bool (*)(RenderDevice&, RenderShaderFormat);
+
 bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, bool history_fixture = false,
-               bool spherical_harmonics = false) {
+               bool spherical_harmonics = false, DispatchFixture fixture = nullptr) {
   VulkanValidation validation;
   validation.need_timeline = filter || history_fixture;
   auto render_interface = validation.Open();
@@ -1783,6 +1792,7 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, b
     const bool format_ok = device && CheckVulkanFormat(*device, validation.device_features) &&
                            ((!filter && !replay && !spherical_harmonics) || CheckFilterFormats(*device, format));
     if (!format_ok) passed = Fail("Vulkan device or format support");
+    else if (fixture) passed = fixture(*device, format);
     else if (history_fixture) passed = RunHistory(*device, format, replay);
     else if (replay) passed = RunReplay(*device, format, replay);
     else if (spherical_harmonics) passed = RunDiffuseSh(*device, format);
@@ -1801,7 +1811,7 @@ bool RunVulkan(const char* adapter, bool filter, const char* replay = nullptr, b
 
 #if defined(_WIN32)
 bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* replay = nullptr, bool history_fixture = false,
-              bool spherical_harmonics = false) {
+              bool spherical_harmonics = false, DispatchFixture fixture = nullptr) {
   if (!EnableD3D12Validation(gpu_based)) return false;
   auto render_interface = CreateD3D12Interface();
   constexpr auto format = RenderShaderFormat::DXIL;
@@ -1816,7 +1826,8 @@ bool RunD3D12(const char* adapter, bool filter, bool gpu_based, const char* repl
     std::cout << "D3D12 debug layer active; adapter=" << device->getDescription().name << " device-cycle=" << cycle << '\n';
     if (!CheckD3D12Format(*device) || ((filter || replay || spherical_harmonics) && !CheckFilterFormats(*device, format))) {
       passed = Fail("D3D12 format support");
-    } else if (history_fixture) passed = RunHistory(*device, format, replay);
+    } else if (fixture) passed = fixture(*device, format);
+    else if (history_fixture) passed = RunHistory(*device, format, replay);
     else if (replay) passed = RunReplay(*device, format, replay);
     else if (spherical_harmonics) passed = RunDiffuseSh(*device, format);
     else if (!filter) passed = RunReference(*device, format);
@@ -1845,6 +1856,14 @@ int main(int argc, char** argv) {
     const bool filter = fixture == "filter";
     const char* adapter = argc >= 4 ? argv[3] : "";
     const bool gpu_based = argc == 5 && std::string_view(argv[4]) == "--gpu-validation";
+    if (fixture == "sigma" && argc < 5) {
+#if defined(LARECOMP_NRD_TEST_HAS_VULKAN)
+      if (backend == "vulkan") return RunVulkan(adapter, false, nullptr, false, false, RunSigma) ? 0 : 1;
+#endif
+#if defined(LARECOMP_NRD_TEST_HAS_D3D12)
+      if (backend == "d3d12") return RunD3D12(adapter, false, false, nullptr, false, false, RunSigma) ? 0 : 1;
+#endif
+    }
     if ((fixture == "replay" || fixture == "history") && argc >= 4) {
       const bool history_fixture = fixture == "history";
       const char* replay_adapter = argc == 5 ? argv[4] : "";
@@ -1867,7 +1886,7 @@ int main(int argc, char** argv) {
 #endif
     }
   }
-  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter|diffuse-sh} [adapter]\n"
+  std::cerr << "Usage: larecomp_nrd_dispatch_test {d3d12|vulkan} {reference|filter|diffuse-sh|sigma} [adapter]\n"
                "       larecomp_nrd_dispatch_test {d3d12|vulkan} {replay|history} <bounce guide stream> [adapter]\n"
                "Use d3d12 filter <adapter> --gpu-validation for the GPU validation run.\n";
   return 2;
