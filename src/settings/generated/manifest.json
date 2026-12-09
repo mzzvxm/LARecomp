@@ -3660,7 +3660,7 @@
   "type": "std::string",
   "default": "\"game\"",
   "category": "MCLA/GPU",
-  "help": "\"Anisotropic texture filtering: game (the game's own fetch constants), off, 2, 4, 8 or 16. \"\n    \"Applies to mipmapped textures whose min, mag and mip filters are all linear. Live.\"",
+  "help": "\"Sharpens surface textures viewed at an angle. \"\n    \"Choose game (original filtering), off, 2, 4, 8 or 16. Changes apply immediately.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
