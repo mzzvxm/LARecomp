@@ -361,7 +361,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   using denoiser::Route;
   const bool live = !check && !alpha_view && !distance_view;
   const bool wants_sigma = live && denoiser::ReadOverride().For(denoiser::Site::kCitySun) == Choice::kNrd;
-  if (wants_sigma && !sigma_) sigma_ = std::make_unique<CitySunSigma>(*device_, *frames_, *passes_);
+  if (wants_sigma && !sigma_) sigma_ = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_);
   auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
       .has_adapter = wants_sigma, .component_ready = wants_sigma && sigma_->available(), .guides_ready = bool(in.camera)});
   if (!wants_sigma) sigma_over_cap_ = false;
