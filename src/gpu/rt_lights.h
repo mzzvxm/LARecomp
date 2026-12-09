@@ -44,6 +44,7 @@
 
 #include <plume_render_interface.h>
 
+#include "denoiser_router.h"
 #include "frame.h"
 #include "gi_pixel_rules.h"
 #include "host_passes.h"
@@ -61,6 +62,7 @@ class CarRtScene;
 struct CarRtView;
 class Device;
 class FrameRing;
+class NrdSigmaPass;
 class PassTiming;
 class RtSceneService;
 class RtWorldFrame;
@@ -77,12 +79,13 @@ class RtLights {
     float up[3] = {0, 1, 0};
     float forward[3] = {0, 0, 1};
     float tan_x = 0.0f, tan_y = 0.0f;    // the lens
+    float lin[4] = {};
     uint32_t traced[2] = {0, 0};         // the occlusion's traced size
     uint32_t render[2] = {0, 0};         // the picture's size
     uint32_t lin_slot = larecomp::gpu::kNoLightSlot;   // the occlusion's linear depth image's bindless slot (the screen products' lin_depth_slot[0])
   };
 
-  RtLights() = default;
+  RtLights();
   ~RtLights();
   RtLights(const RtLights&) = delete;
   RtLights& operator=(const RtLights&) = delete;
@@ -147,6 +150,8 @@ class RtLights {
   bool EnsureSlot(uint32_t frame_slot);
   bool MakeDistancePipeline();
   void RecordDistance(plume::RenderCommandList& list, const CarRtView& view, Slot& slot);
+  void RecordSigma(plume::RenderCommandList& list);
+  void FinishSigma();
   void ReleaseImages();
   void RecordRaw(plume::RenderCommandList* list);
   larecomp::gpu::rt_lights::MaskInputs MakeMaskInputs() const;
@@ -161,6 +166,18 @@ class RtLights {
   BindlessHeap* heap_ = nullptr;
   HostPasses* passes_ = nullptr;
   PassTiming* pass_timing_ = nullptr;
+  std::unique_ptr<NrdSigmaPass> sigma_;
+  struct SigmaWork {
+    FrameWork work;
+    denoiser::Plan plan;
+    denoiser::Outcome outcome;
+    uint64_t frame;
+  };
+  std::optional<SigmaWork> sigma_work_;
+  std::optional<denoiser::Result> sigma_route_;
+  bool sigma_requested_ = false;
+  uint64_t sigma_light_ = 0;
+  std::array<float, 4> sigma_emitter_{};
   CarRtScene* car_scene_ = nullptr;
   RtWorldFrame* world_ = nullptr;
   RtSceneService* service_ = nullptr;
