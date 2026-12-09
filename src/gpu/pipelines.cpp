@@ -586,7 +586,8 @@ void Pipelines::Shutdown() {
   prebuild_precached_.clear();
   records_.clear();
   warm_costs_.clear();
-  warm_order_dirty_ = false;
+  warm_order_generation_ = 0;
+  saved_cache_ = {};
   setup_copies_.clear();
   setup_copy_source_.clear();
   recorded_.clear();
@@ -609,7 +610,11 @@ size_t Pipelines::StopForProcessExit() {
   RequestPrecacheStop();
   // No new autosave can begin after the render thread stops. A driver-cache
   // read uses a different file. A guest snapshot can still publish to ours.
-  if (CanSaveGuestRecordsAtExit(autosave_.load(std::memory_order_acquire))) FinishSession();
+  const PipelineAutosave autosave = autosave_.load(std::memory_order_acquire);
+  if (CanSaveGuestRecordsAtExit(autosave)) {
+    if (autosave == PipelineAutosave::kIdle) ApplyAutosaveResult();
+    FinishSession();
+  }
   return size_t(autosave_thread_.joinable()) +
          std::count_if(workers_.begin(), workers_.end(),
                        [](const std::thread& worker) { return worker.joinable(); });
@@ -1450,14 +1455,14 @@ void Pipelines::LoadRecords() {
   // no draw asks for once the bias is dynamic.
   const Backend other = ActiveBackend() == Backend::kD3D12 ? Backend::kVulkan : Backend::kD3D12;
   own_file_records_ = LoadFile(cache_path_, ActiveBackend(), dynamic_depth_bias_);
-  saved_records_ = own_file_records_;
+  saved_cache_ = {own_file_records_, 0};
   LoadFile(other_cache_path_, other, dynamic_depth_bias_);
   // Then the starter list that ships beside the pack (tools/pipelines): what
   // play usually needs, so a first start makes it here rather than at draw time.
   // It is a D3D12 list whose keys keep their static depth bias.
   LoadFile(starter_path_, Backend::kD3D12, dynamic_depth_bias_);
   loaded_records_ = records_.size();
-  last_save_ = std::chrono::steady_clock::now();
+  last_save_attempt_ = std::chrono::steady_clock::now();
 }
 
 size_t Pipelines::LoadFile(const std::filesystem::path& path, Backend backend, bool zero_bias) {
@@ -1654,7 +1659,11 @@ std::vector<uint8_t> Pipelines::SerializeRecords(bool prioritize_slow) const {
   return out;
 }
 
-void Pipelines::WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records,
+Pipelines::CacheGeneration Pipelines::CurrentCacheGeneration(bool prioritize_slow) const {
+  return {records_.size(), prioritize_slow ? warm_order_generation_ : 0};
+}
+
+bool Pipelines::WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records,
                                size_t layouts) const {
   // A temporary name of its own and one step over the old file (os/file_replace.h): the games of a test batch share this folder, and the autosave thread and the
   // end-of-session save of one game must not share a temporary file either. The other game's file in place is replaced by this one's (its records were loaded
@@ -1662,27 +1671,35 @@ void Pipelines::WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records
   std::string why;
   if (!larecomp::os::Succeeded(larecomp::os::WriteFileReplacing(cache_path_, bytes.data(), bytes.size(), &why))) {
     REXLOG_ERROR("[gpu] pipelines: the cache {} could not be written: {}", cache_path_.string(), why);
-    return;
+    return false;
   }
   REXLOG_INFO("[gpu] pipelines: {} records ({} new this session, {} from the other API's file) "
               "and {} layouts written to {}",
               records, records - loaded_records_, loaded_records_ - own_file_records_, layouts,
               cache_path_.string());
+  return true;
 }
 
 void Pipelines::SaveRecords() {
-  // Written even when an autosave holds everything already: one that failed
-  // would otherwise lose the session's records.
   const bool prioritize_slow = larecomp::settings::mcla_gpu_pipeline_warm.Get();
-  if (records_.size() == own_file_records_ && (!prioritize_slow || warm_costs_.empty())) {
-    return;  // nothing beyond what this API's file already holds
+  const CacheGeneration generation = CurrentCacheGeneration(prioritize_slow);
+  if (generation.NeedsSave(saved_cache_) &&
+      WriteCacheFile(SerializeRecords(prioritize_slow), generation.records, stored_layouts_.size())) {
+    saved_cache_ = generation;
   }
-  WriteCacheFile(SerializeRecords(prioritize_slow), records_.size(), stored_layouts_.size());
+}
+
+void Pipelines::ApplyAutosaveResult() {
+  if (autosave_written_) {
+    saved_cache_ = *autosave_written_;
+    autosave_written_.reset();
+  }
 }
 
 void Pipelines::JoinAutosave() {
   if (autosave_thread_.joinable()) {
     autosave_thread_.join();
+    ApplyAutosaveResult();
   }
 }
 
@@ -1690,6 +1707,7 @@ void Pipelines::Autosave() {
   if (!persist_ || Autosaving()) {
     return;
   }
+  JoinAutosave();  // account for the finished snapshot before checking for more work
   // A draw can claim the last entry before creating its pipeline. Check at EndFrame
   // and do the snapshot and file I/O off the render thread.
   const bool save_vulkan = !vulkan_cache_after_precache_ &&
@@ -1698,30 +1716,30 @@ void Pipelines::Autosave() {
   constexpr auto kInterval = std::chrono::seconds(30);
   std::vector<uint8_t> bytes;
   const bool prioritize_slow = larecomp::settings::mcla_gpu_pipeline_warm.Get();
-  if (records_.size() != saved_records_ || (prioritize_slow && warm_order_dirty_)) {
+  const CacheGeneration generation = CurrentCacheGeneration(prioritize_slow);
+  if (generation.NeedsSave(saved_cache_)) {
     const auto now = std::chrono::steady_clock::now();
-    if (now - last_save_ >= kInterval) {
+    if (now - last_save_attempt_ >= kInterval) {
       const hitch::Scope snapshot(hitch::Event::kCacheSnapshot);
       bytes = SerializeRecords(prioritize_slow);
-      if (prioritize_slow) warm_order_dirty_ = false;
-      last_save_ = now;
-      saved_records_ = records_.size();
+      last_save_attempt_ = now;
     }
   }
   if (!save_vulkan && bytes.empty()) {
     return;
   }
   vulkan_cache_after_precache_ |= save_vulkan;
-  JoinAutosave();  // finished: only the handle is left
   autosave_.store(PipelineAutosaveFor(!bytes.empty()), std::memory_order_release);
   autosave_thread_ = std::thread(
-      [this, save_vulkan, bytes = std::move(bytes), records = records_.size(),
+      [this, save_vulkan, bytes = std::move(bytes), generation,
        layouts = stored_layouts_.size()] {
         const hitch::WorkerScope save(hitch::Work::kPipelineIo);
         if (save_vulkan) {
           device_->SaveVulkanPipelineCache();
         }
-        if (!bytes.empty()) WriteCacheFile(bytes, records, layouts);
+        if (!bytes.empty() && WriteCacheFile(bytes, generation.records, layouts)) {
+          autosave_written_ = generation;
+        }
         autosave_.store(PipelineAutosave::kIdle, std::memory_order_release);
       });
 }
@@ -2418,7 +2436,7 @@ plume::RenderPipeline* Pipelines::Resolve(const PipelineKey& key, const Pipeline
         auto& cost = warm_costs_[PersistentKey(key, stored)];
         if (elapsed > cost) {
           cost = elapsed;
-          warm_order_dirty_ = true;
+          ++warm_order_generation_;
         }
       }
     }

@@ -1,0 +1,91 @@
+"""Exercise guest pipeline autosave against scratch files with a fake clock."""
+
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+FIXTURE = Path(__file__).with_name("cache_autosave_fixture.cpp").resolve()
+ROOT = FIXTURE.parents[2]
+
+
+def slice_source(source, start, end):
+    begin = source.index(start)
+    return source[begin:source.index(end, begin + len(start))]
+
+
+def replace_once(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f"source text must match exactly once: {old!r}")
+    return source.replace(old, new)
+
+
+def extract():
+    cpp = (ROOT / "src/gpu/pipelines.cpp").read_text(encoding="utf-8")
+    header = (ROOT / "src/gpu/pipelines.h").read_text(encoding="utf-8")
+    draw_state = (ROOT / "src/gpu/draw_state.h").read_text(encoding="utf-8")
+    write_methods = slice_source(cpp, "std::vector<uint8_t> Pipelines::SerializeRecords(", "\nvoid Pipelines::Report(")
+    signature = "Pipelines::SerializeRecords(bool prioritize_slow) const {"
+    write_methods = replace_once(write_methods, signature, signature + "\n  fixture::Snapshot();")
+    write_methods = replace_once(write_methods, "larecomp::os::WriteFileReplacing(", "fixture::Publish(")
+    return "\n".join([
+        slice_source(cpp, "constexpr char kCacheMagic", "// Reads what the file holds"),
+        slice_source(draw_state, "inline constexpr uint32_t kColorTargetCount", "\n"),
+        slice_source(header, "struct PipelineKey {", "// The blend words"),
+        "struct Pipelines {",
+        slice_source(header, "  struct StoredLayout {", "\n  void Report("),
+        slice_source(header, "  static void SerializeLayout(", "\n  // The description of"),
+        slice_source(header, "  bool Autosaving() const", "\n  // Stop taking new work"),
+        """
+        void Autosave();
+        size_t StopForProcessExit();
+        void FinishSession();
+        void RequestPrecacheStop() {}
+        void LogAndClearDrawUses() {}
+        PipelineKey PersistentKey(const PipelineKey& key, uint32_t stored) const;
+        size_t initial_records = 0;
+        Device* device_ = nullptr;
+        Device* shaders_ = nullptr;
+        bool dynamic_depth_bias_ = false;
+        std::atomic<bool> persist_{false};
+        fs::path cache_path_, other_cache_path_, starter_path_;
+        sync_build_log::Counters sync_log_;
+        int handovers_ = 0, made_here_too_ = 0;
+        std::vector<int> precached_;
+        std::vector<std::thread> workers_;
+        std::atomic<size_t> precache_finished_{0};
+        """,
+        slice_source(header, "  std::vector<std::unique_ptr<StoredLayout>> stored_layouts_;", "\n  // Precache:"),
+        "};",
+        slice_source(cpp, "size_t PipelineKeyHash::operator()", "\nPipelines::~Pipelines"),
+        slice_source(cpp, "size_t Pipelines::StopForProcessExit()", "\n// -----"),
+        slice_source(cpp, "void Pipelines::SerializeLayout(", "\nuint32_t Pipelines::StoreLayout("),
+        slice_source(cpp, "PipelineKey Pipelines::PersistentKey(", "\nvoid Pipelines::RecordPipeline("),
+        slice_source(cpp, "void Pipelines::RecordStored(", "\n// -----"),
+        slice_source(cpp, "void Pipelines::LoadRecords()", "\nsize_t Pipelines::LoadFile("),
+        write_methods,
+    ]).replace("std::chrono::steady_clock", "fixture::Clock")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cxx", default="clang++")
+    parser.add_argument("--plume", type=Path, required=True, help="pinned Plume header directory")
+    parser.add_argument("--xxhash", type=Path, required=True, help="xxHash header directory")
+    args = parser.parse_args()
+
+    with tempfile.TemporaryDirectory(prefix="pipeline-cache-autosave-") as temp:
+        scratch = Path(temp)
+        (scratch / "cache_autosave_source.inc").write_text(extract(), encoding="utf-8")
+        exe = scratch / "cache_autosave_fixture.exe"
+        command = [args.cxx, "-std=c++23", "-DNOMINMAX", "-DLARECOMP_GPU_HAS_D3D12=1", "-DLARECOMP_GPU_HAS_VULKAN=1"]
+        for include in (scratch, ROOT / "src", args.plume.resolve(), args.xxhash.resolve()):
+            command.extend(["-I", str(include)])
+        command.extend([str(FIXTURE), str(ROOT / "src/os/file_replace.cpp"), "-o", str(exe)])
+        subprocess.run(command, cwd=scratch, check=True, timeout=60)
+        return subprocess.run([str(exe), str(scratch)], cwd=scratch, timeout=15).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
