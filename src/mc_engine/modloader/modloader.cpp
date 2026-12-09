@@ -5874,7 +5874,10 @@ void Init() {
 
     std::error_code ec;
     const bool have_models = std::filesystem::is_directory(models_dir, ec);
-    if (have_models) larecomp::browser::download::SweepStaleModDownloads(models_dir);
+    if (have_models) {
+        larecomp::browser::download::SweepStaleModDownloads(models_dir);
+        larecomp::browser::download::RestorePendingMods(models_dir);
+    }
     // Only one of the three names is read; a mod left in another one would
     // otherwise just stop loading.
     for (const char* other : {"modloader", "mods", "models"}) {

@@ -659,7 +659,16 @@ void TestBlockedRestoreCanBeRetried(const fs::path& area) {
   const auto moved_competitor = area / "competing";
   CHECK(!RenameLocalModNoReplace(final, moved_competitor));
 
-  // A retry recovers the original before it attempts another publication.
+  bool restored = false;
+  bool saw_original = false;
+  CHECK(VisitInstalledModDirectories(root, [&](const fs::path& dir) {
+    if (dir == final) saw_original = ReadModFiles(dir) == kPreviousMod;
+    return true;
+  }, restored) == LocalScanState::kComplete);
+  CHECK(restored && saw_original);
+  CHECK(ReadModFiles(root) == before);
+
+  // A later failed update still leaves the recovered copy in place.
   {
     std::error_code ec;
     const ModDownloadAttempt retry(final, ec);
@@ -704,6 +713,35 @@ void TestDownloadAttemptIsolation(const fs::path& root) {
   CHECK(ReadModFiles(first.BackupDir()) == kPreviousMod);
 }
 
+void TestRestoreRecordSelection(const fs::path& root) {
+  using namespace larecomp::browser::download;
+  const auto final = root / "Test.Mod";
+  const auto pending = ModSibling(final, ".restore_");
+  const auto first = root / ".old_Test.Mod_1_1";
+  const auto second = root / ".old_Test.Mod_2_2";
+  MakeDir(root);
+  CHECK(!RecordPendingRestore(final, first));
+  CHECK(!RestorePendingMods(root));
+  CHECK(!fs::exists(pending));
+
+  MakeFile(pending);
+  CHECK(RecordPendingRestore(final, first));
+  CHECK(ReadBytes(pending) == "x");
+  CHECK(fs::remove(pending));
+
+  WriteModFiles(first, kPreviousMod);
+  WriteModFiles(second, kIncomingMod);
+  CHECK(!RecordPendingRestore(final, first) && !RecordPendingRestore(final, second));
+  MakeDir(pending / ".old_Unrelated_3_3");
+  const auto ambiguous = RestorePendingMod(final);
+  CHECK(ambiguous.find(Leaf(first)) != std::string::npos && ambiguous.find(Leaf(second)) != std::string::npos);
+  CHECK(!fs::exists(final));
+  CHECK(RestoreSelectedMod(final, first).empty());
+  CHECK(ReadModFiles(final) == kPreviousMod && ReadModFiles(second) == kIncomingMod);
+  CHECK(RestorePendingMod(final).empty());
+  CHECK(IsDir(pending / ".old_Unrelated_3_3"));
+}
+
 }  // namespace
 
 int main() {
@@ -731,6 +769,7 @@ int main() {
   TestUpdatePublicationFailureRestoresPrevious(root / "failed-update");
   TestBlockedRestoreCanBeRetried(root / "blocked-restore");
   TestDownloadAttemptIsolation(root / "separate-attempts");
+  TestRestoreRecordSelection(root / "restore-selection");
   fs::remove_all(root, ec);
   CHECK(!ec);
 
