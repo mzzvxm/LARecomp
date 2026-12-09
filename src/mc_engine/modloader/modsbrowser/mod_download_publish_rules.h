@@ -49,12 +49,17 @@ inline bool SameModName(std::string_view a, std::string_view b) {
 }
 
 inline void SweepStaleModDownloads(const fs::path& root, std::string_view mod = {}) {
+    constexpr std::string_view prefix = ".download_";
     std::error_code walk_error;
     std::vector<fs::path> candidates;
     for (fs::directory_iterator it(root, walk_error), end; !walk_error && it != end; it.increment(walk_error)) {
         try {
             const auto leaf = Utf8(it->path().filename());
-            const auto name = NumberedModName(leaf, ".download_");
+            auto name = NumberedModName(leaf, prefix);
+            if (name.empty() && leaf.starts_with(prefix)) {
+                const auto legacy_name = std::string_view(leaf).substr(prefix.size());
+                if (ValidModName(legacy_name)) name = legacy_name;
+            }
             if (!name.empty() && (mod.empty() || SameModName(name, mod))) candidates.push_back(it->path());
         } catch (const std::system_error&) {
             // An unrepresentable name cannot be a download staging folder.
@@ -165,6 +170,42 @@ inline std::vector<fs::path> ReadRestoreMarkers(const fs::path& final_dir, std::
     return markers;
 }
 
+inline std::error_code RemoveRestoreMarker(const fs::path& marker) {
+    std::error_code error;
+    fs::remove(marker, error);
+    if (error) return error;
+    fs::remove(marker.parent_path(), error);
+    return {};
+}
+
+inline std::error_code DeleteModBackup(const fs::path& backup) {
+    const auto leaf = Utf8(backup.filename());
+    const auto name = NumberedModName(leaf, ".old_");
+    std::error_code error;
+    if (name.empty()) {
+        fs::remove_all(backup, error);
+        return error;
+    }
+
+    const auto final_dir = backup.parent_path() / name;
+    const auto markers = ReadRestoreMarkers(final_dir, error);
+    if (error) return error;
+
+    // Move the copy out of reach of a concurrent restore before deleting its files.
+    const ModDownloadAttempt discard(final_dir, error);
+    if (error) return error;
+    const auto discarded = discard.StagedDir() / "backup";
+    error = mc::modloader::RenameLocalModNoReplace(backup, discarded);
+    if (error && error != std::errc::no_such_file_or_directory) return error;
+    fs::remove_all(discarded, error);
+    if (error) return error;
+
+    for (const auto& marker : markers) {
+        if (SameModName(Utf8(marker.filename()), leaf)) return RemoveRestoreMarker(marker);
+    }
+    return {};
+}
+
 template <class Rename>
 std::string RestoreMarkedMod(const fs::path& final_dir, const fs::path& marker, const Rename& rename,
                              bool* restored = nullptr) {
@@ -182,9 +223,8 @@ std::string RestoreMarkedMod(const fs::path& final_dir, const fs::path& marker, 
         }
         if (restored) *restored = true;
     }
-    fs::remove(marker, error);
+    error = RemoveRestoreMarker(marker);
     if (error) return "Cannot remove restore record '" + Utf8(marker) + "' (" + error.message() + ").";
-    fs::remove(marker.parent_path(), error);
     return {};
 }
 
