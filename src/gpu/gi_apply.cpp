@@ -612,7 +612,9 @@ bool GiApply::OnTriggerImpl(const ResolveCache::Summary& summary, plume::RenderC
   if (composite && !view_run) {
     pending_ = draw;
   } else {
+    if (pixel_ran && !view_run) pixel_->ReferenceApplyBegin(*list, *colour->texture, colour->format, colour->layout, colour->host_samples);
     DrawAdd(list, draw);
+    if (pixel_ran && !view_run) pixel_->ReferenceApplyEnd(*list);
     if (pixel_ran) pixel_->ReplayResolveEnd(*list);
   }
 
