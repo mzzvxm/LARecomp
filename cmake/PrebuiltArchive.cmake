@@ -4,7 +4,6 @@ if(CMAKE_SCRIPT_MODE_FILE)
     return()
 endif()
 
-option(LARECOMP_PUBLIC_ARCHIVE_ONLY "Build the public archive without a game" OFF)
 set(LARECOMP_PUBLIC_ARCHIVE "" CACHE FILEPATH "Link a public archive from a package into larecomp")
 set(LARECOMP_PREBUILT_ROOTS "" CACHE STRING "Additional toolchain roots to remove from archive paths")
 

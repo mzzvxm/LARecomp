@@ -11,6 +11,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(cmake/FetchNrd.cmake)
+option(LARECOMP_PUBLIC_ARCHIVE_ONLY "Build the public archive without a game" OFF)
 include(cmake/PrebuiltArchive.cmake)
 
 option(LARECOMP_ASAN "Instrument the Windows host and Plume with AddressSanitizer" OFF)
@@ -1155,7 +1156,7 @@ if(REXGLUE_ENABLE_XEO3_TARGET)
     # larecomp_config_xeo3.toml stay for whoever picks it up again, with their own [rexcrt] table (a [shim] now).
     message(FATAL_ERROR "REXGLUE_ENABLE_XEO3_TARGET: the XEO3 DLL target is not part of rexglue 0.11")
 else()
-    set(_larecomp_local_host src/mc_engine/hooks/race_line.cpp)
+    set(_larecomp_local_host src/mc_engine/hooks/race_line.cpp src/mc_engine/modloader/xcompress.cpp)
     if(LARECOMP_PUBLIC_ARCHIVE)
         set(LARECOMP_SOURCES ${_larecomp_local_host})
     endif()
@@ -1399,6 +1400,7 @@ else()
     endif()
     target_link_libraries(larecomp PRIVATE larecomp_sdl3)
 
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # libmspack (LGPL-2.1, https://github.com/kyz/libmspack, v1.12): lzxd.c only, the LZX decoder of the modloader's
     # xcompress.cpp (the game's XCompress streams). It was reached as rex/system/lzx.h up to 0.10; in 0.11 the SDK's LZX
     # code (src/filesystem/lzx.cpp) is private to rexfilesystem, so LARecomp builds the decoder itself, as the SDK does
@@ -1435,8 +1437,7 @@ else()
     endforeach()
     set_source_files_properties(src/mc_engine/modloader/xcompress.cpp PROPERTIES
         INCLUDE_DIRECTORIES "${LARECOMP_MSPACK_DIR}")
-    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
-        target_link_libraries(larecomp PRIVATE larecomp_mspack)
+    target_link_libraries(larecomp PRIVATE larecomp_mspack)
     endif()
 
     # No GTK: the ISO installer and the save importer ask the SDK's file dialog (SDL3's: the xdg desktop portal, then zenity) on Linux and show a
@@ -2076,10 +2077,10 @@ else()
     target_compile_features(larecomp_shutdown_signals_test PRIVATE cxx_std_23)
     target_link_libraries(larecomp_shutdown_signals_test PRIVATE Threads::Threads)
 
-    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # BS-G game runtime staging. Each copy records its output in the manifest.
     # Enumerate source assets rather than staging the build's entire assets/
     # folder, which can also contain the player's codegen inputs.
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/assets")
         file(GLOB_RECURSE _larecomp_assets LIST_DIRECTORIES FALSE CONFIGURE_DEPENDS
             RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src/assets" "${CMAKE_CURRENT_SOURCE_DIR}/src/assets/*")
