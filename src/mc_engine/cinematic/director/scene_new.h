@@ -133,9 +133,11 @@ public:
     bool UseSelectedCamera() {
         return Release("Free camera handover cancelled. Using the selected camera.");
     }
-    bool Expire(Clock::time_point now) {
-        return loaded_ && !freecam_visible_ && now >= deadline_ &&
-               Release("Free camera handover timed out. Using the current camera.");
+    bool Tick(Clock::time_point now, const auto& disable_free_camera) {
+        if (!loaded_ || freecam_visible_ || now < deadline_ ||
+            !Release("Free camera handover timed out. Using the current camera.")) return false;
+        disable_free_camera();
+        return true;
     }
     std::string_view Notice() const {
         if (fallback_) return fallback_;
