@@ -12,9 +12,9 @@
 #include <functional>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
+#include "install_wizard_worker_rules.h"
 #include "larecomp_dialog.h"
 #include "os/file_pick.h"
 
@@ -46,14 +46,7 @@ class InstallWizardDialog final : public ui::ImGuiDialog {
   void OnDraw(ImGuiIO& io) override;
 
  private:
-  enum class State {
-    kWaitingForSource,
-    kInstalling,
-    kInstalled,
-    kFailed,
-  };
-
-  // The install directory box as the path to install to; false (the dialog is then in its failed state) when it is empty.
+  // Read the install directory box and show an error when it is empty.
   bool CheckInstallDirectory();
   void PickSourceAndInstall();
   // The typed path fallback: the path box's text checked as a file (os::ParseTypedPath), then the install.
@@ -72,18 +65,16 @@ class InstallWizardDialog final : public ui::ImGuiDialog {
   PickSourceCallback pick_source_;
   InstallCallback install_;
   CompleteCallback complete_;
-  std::thread install_thread_;
-  std::atomic<bool> install_done_{false};
-  std::atomic<bool> install_ok_{false};
   std::atomic<uint64_t> copied_bytes_{0};
   std::atomic<uint64_t> total_bytes_{0};
-  State state_ = State::kWaitingForSource;
   std::filesystem::path source_path_;
   std::filesystem::path target_path_;
   std::string status_;
   std::string error_;
   std::mutex current_file_mutex_;
   std::string current_file_;
+  // Destroy the worker first so it joins before any members it uses are destroyed.
+  InstallWizardWorker worker_;
 };
 
 }  // namespace larecomp
