@@ -10212,7 +10212,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Online",
-  "help": "\"Sessions of more than 8 players keep damage, debris, world props and the \"\n    \"default session settings that MCLA turns off above 8. Applies to the next \"\n    \"session you host.\"",
+  "help": "\"Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the \"\n    \"default session settings that MCLA turns off above 8. Applies to the next \"\n    \"session you host or join.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
@@ -12885,6 +12885,17 @@
   "traits": [
    "rex::kDebugOnly",
    "rex::kRequiresRestart"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
+ "garage_vehicle_sort": {
+  "type": "i32",
+  "default": "0",
+  "category": "MCLA/Patches",
+  "help": "\"Order of the garage's manage-vehicles list, changed there with Y: 0 the save's own, \"\n    \"1 recently bought, 2 name, 3 class, 4 group, 5 performance, 6 type. Only that screen: the \"\n    \"save keeps every car where it is.\"",
+  "traits": [
+   "rex::Range{0, 6}"
   ],
   "comments": [],
   "pp_depth": 0

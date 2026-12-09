@@ -27983,16 +27983,39 @@ registers = ["r3"]
 
 
 # Big sessions (src/mc_engine/online/session_limits.cpp): the "MaxPlayers > 8" tests of
-# CreateGame (flag at netMgr+756) and of the session defaults (jumptable case 3).
-# r11 is zeroed before use when net_lift_big_session_limits is on.
+# CreateGame and JoinGame (flag at netMgr+756) and of the session defaults (jumptable case 3).
+# The register is zeroed before use when net_lift_big_session_limits is on.
 [[midasm_hook]]
 address = 0x8226BBE4
 name = "Hook_NetBigSessionFlag"
 registers = ["r11"]
 
 [[midasm_hook]]
+address = 0x8226BDB4
+name = "Hook_NetBigSessionJoinFlag"
+registers = ["r8"]
+
+# Custom number plates sent to other players (src/mc_engine/online/privileges.cpp):
+# the "plate verified" test of sub_822761D0.
+[[midasm_hook]]
+address = 0x82276224
+name = "Hook_NetPlateVerified"
+registers = ["r8"]
+
+[[midasm_hook]]
 address = 0x8228A0F0
 name = "Hook_NetBigSessionDefault"
+registers = ["r11"]
+
+# The Traffic row of the "create match" menu: on opening and on a MaxPlayers change.
+[[midasm_hook]]
+address = 0x82658650
+name = "Hook_NetBigSessionTrafficRow"
+registers = ["r11"]
+
+[[midasm_hook]]
+address = 0x82656B60
+name = "Hook_NetBigSessionTrafficRow"
 registers = ["r11"]
 
 # The frame-pacing thread woken when the main thread waits for it (hooks/pump_wake.cpp).
@@ -28636,6 +28659,48 @@ jump_address_on_true = 0x826B00F0
 address = 0x826A72E8
 name = "OwnedCarsUi_826A72E8"
 registers = ["r21"]
+after_instruction = true
+
+# Y in the garage's manage-ride list sorts the rows only (src/mc_engine/hooks/vehicle_sort.cpp):
+# these turn a row into its owned slot, and the current slot into its row.
+[[midasm_hook]]
+address = 0x826A7378
+name = "VehicleSort_826A7378"
+registers = ["r15", "r29", "r30"]
+
+[[midasm_hook]]
+address = 0x826A73B0
+name = "VehicleSort_826A73B0"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826A7670
+name = "VehicleSort_826A7670"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826A77A0
+name = "VehicleSort_826A77A0"
+registers = ["r30"]
+
+[[midasm_hook]]
+address = 0x826A7DEC
+name = "VehicleSort_826A7DEC"
+registers = ["r22"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826A9908
+name = "VehicleSort_826A9908"
+registers = ["r26", "r28"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x826AE7D8
+name = "VehicleSort_826AE7D8"
+registers = ["r31", "r29"]
 after_instruction = true
 
 # Host MaxPlayers 2..31 through the game's own host menu (src/mc_engine/online/max_players.cpp).
