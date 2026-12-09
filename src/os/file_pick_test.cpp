@@ -3,15 +3,21 @@
 // names a file. No game, no SDK, no GTK, no window.
 //
 //   cmake --build <dir> --target larecomp_file_pick_test, then run it (exit 0 = passed).
-//   Or by hand:  clang++ -std=c++23 -I src src/os/file_pick_test.cpp src/os/file_pick.cpp
+// Includes the ISO wizard's worker lifecycle without opening the dialog.
+//   Or by hand: clang++ -std=c++23 -pthread -I src src/os/file_pick_test.cpp src/os/file_pick.cpp
 
+#include "isoinstaller/install_wizard_worker_rules.h"
 #include "os/file_pick.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if defined(_WIN32)
@@ -103,6 +109,114 @@ void TestUnavailableText() {
   CHECK(!Contains(bare, " ("));
   CHECK(Contains(bare, "Type the path of the save below instead."));
   CHECK(Contains(os::UnavailableText("  the portal is gone\n", "x"), "(the portal is gone)"));
+}
+
+using WizardWorker = larecomp::InstallWizardWorker;
+using WizardState = WizardWorker::State;
+
+void TestWizardWorkerFailures() {
+  std::atomic<int> installs = 0;
+  int completions = 0;
+  WizardWorker worker;
+  const auto complete = [&] { ++completions; };
+  const auto install = [&](std::string&) {
+    ++installs;
+    return true;
+  };
+  const auto check_failure = [&](const std::string& error) {
+    CHECK(worker.state() == WizardState::kInstalling);
+    CHECK(!worker.CanStart());
+    worker.CompleteInstall(complete);
+    worker.Join();
+    const auto result = worker.Finish();
+    CHECK(result && !result->ok);
+    CHECK(result && result->error == error);
+    CHECK(worker.state() == WizardState::kFailed);
+    CHECK(worker.CanStart());
+    CHECK(!worker.Finish());
+    worker.CompleteInstall(complete);
+    CHECK(completions == 0);
+  };
+
+  CHECK(worker.CanStart());
+  CHECK(!worker.Finish());
+  worker.CompleteInstall(complete);
+
+  const std::system_error launch_error(std::make_error_code(std::errc::resource_unavailable_try_again),
+                                       "thread fixture");
+  worker.Start(install, [&](auto) -> std::thread { throw launch_error; });
+  check_failure(std::string("Unable to start the installation worker. ") + launch_error.what());
+  CHECK(installs == 0);
+
+  const fs::filesystem_error callback_error("inspection fixture", fs::path("fixture.iso"),
+                                            std::make_error_code(std::errc::permission_denied));
+  worker.Start([&](std::string&) -> bool { throw callback_error; });
+  check_failure(std::string("Game file installation stopped unexpectedly. ") + callback_error.what());
+
+  worker.Start(install, [](auto) -> std::thread { throw 1; });
+  check_failure("Unable to start the installation worker. An unknown error occurred.");
+  CHECK(installs == 0);
+  worker.Start([](std::string&) -> bool { throw 1; });
+  check_failure("Game file installation stopped unexpectedly. An unknown error occurred.");
+
+  worker.Start([](std::string&) { return false; });
+  check_failure("Unable to install the game files.");
+  worker.Start([](std::string& error) {
+    error = "The selected file is not a recognized Xbox 360 game ISO.";
+    return false;
+  });
+  check_failure("The selected file is not a recognized Xbox 360 game ISO.");
+
+  worker.Start(install);
+  worker.CompleteInstall(complete);
+  CHECK(completions == 0);
+  worker.Join();
+  const auto result = worker.Finish();
+  CHECK(result && result->ok && result->error.empty());
+  CHECK(worker.state() == WizardState::kInstalled);
+  CHECK(!worker.CanStart());
+  CHECK(installs == 1);
+  CHECK(!worker.Finish());
+  worker.CompleteInstall([&] {
+    CHECK(worker.state() == WizardState::kCompleted);
+    complete();
+    worker.CompleteInstall(complete);
+  });
+  worker.CompleteInstall(complete);
+  CHECK(completions == 1);
+}
+
+void TestWizardWorkerLifetime() {
+  std::promise<void> release;
+  auto released = release.get_future();
+  std::atomic<int> installs = 0;
+  WizardWorker worker;
+  worker.Start([&](std::string&) {
+    if (released.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return false;
+    ++installs;
+    return true;
+  });
+  CHECK(!worker.Finish());
+  bool duplicate_launch = false;
+  worker.Start([](std::string&) { return false; }, [&](auto) {
+    duplicate_launch = true;
+    return std::thread{};
+  });
+  CHECK(!duplicate_launch);
+  release.set_value();
+  worker.Join();
+  CHECK(installs == 1);
+  const auto result = worker.Finish();
+  CHECK(result && result->ok);
+
+  {
+    WizardWorker closing_worker;
+    closing_worker.Start([&](std::string&) {
+      ++installs;
+      return true;
+    });
+  }
+  CHECK(installs == 2);
 }
 
 void TestTypedPath(const fs::path& dir) {
@@ -201,6 +315,8 @@ void TestTypedPath(const fs::path& dir) {
 int main() {
   TestDialogAnswer();
   TestUnavailableText();
+  TestWizardWorkerFailures();
+  TestWizardWorkerLifetime();
 
   // The files the typed path is checked against: a scratch folder with a plain file, one with a space in its name, a folder and (off Windows) one with a %.
   std::error_code ec;
