@@ -25523,11 +25523,18 @@ name = "Patch_RearViewCullBits"
 registers = ["r3"]
 after_instruction = false
 
-# Ambient LOD also consults the forward view's culling after testing the rear frustum.
+# Ambient LOD consults forward culling after testing the rear frustum. Keep that frustum and use the main LOD cutoffs.
 [[midasm_hook]]
 address = 0x827903A4
-name = "Patch_MirrorTrafficCullBits"
-registers = ["r3"]
+name = "Patch_MirrorTrafficLod"
+registers = ["r3", "r28"]
+after_instruction = false
+
+# The model draw takes its material group from the renderer's phase. Select transparent meshes inside the rear pass.
+[[midasm_hook]]
+address = 0x82791774
+name = "Patch_MirrorTrafficMaterialGroup"
+registers = ["r28"]
 after_instruction = false
 
 # The rear-view mirror's cheaper options use hooks/rear_view.cpp and hooks/rear_view_cheap.h. Four hooks; every one is a

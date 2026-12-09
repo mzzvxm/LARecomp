@@ -1,4 +1,5 @@
 // Traffic and AI cars cast into the sun's shadow cascades (the TRAFFIC SHADOWS setting).
+// Ambient traffic also uses the lit body pass in the shared rear view.
 //
 // The story, the guest facts and the rule that picks the cars are in gpu/traffic_shadow.h (pure, with its
 // own check). This file is the part that touches the guest, in two routes:
@@ -548,22 +549,33 @@ namespace {
 constexpr uint32_t kMirrorPhase = 0x1000000u;
 constexpr uint32_t kAmbientMirrorLodPrep = 0x827932D8u;
 constexpr uint32_t kAmbientItemVtable = 0x820D9254u;
+constexpr uint32_t kGetRenderState = 0x8217FED0u;
+constexpr uint32_t kSetRenderState = 0x8217F768u;
+constexpr uint32_t kAlphaBlendState = 8u;
 constexpr uint32_t kItemModel = 20u;
 constexpr uint32_t kItemLodFlags = 556u;
+constexpr uint8_t kMirrorLodFlag = 0x20u;
 constexpr size_t kMirrorTrafficLimit = 4;
 
 struct AmbientViewState {
     uint32_t lod, depth;
-    uint8_t flags;
+    bool mirror_lod_flag;
 
     static AmbientViewState Read(const uint8_t* base, uint32_t item) {
-        return {ReadGuestU32(base, item + kItemLod), ReadGuestU32(base, item + kItemDepth), base[item + kItemLodFlags]};
+        return {ReadGuestU32(base, item + kItemLod), ReadGuestU32(base, item + kItemDepth),
+                (base[item + kItemLodFlags] & kMirrorLodFlag) != 0};
     }
 
     void Write(uint8_t* base, uint32_t item) const {
         WriteGuestU32(base, item + kItemLod, lod);
         WriteGuestU32(base, item + kItemDepth, depth);
-        base[item + kItemLodFlags] = flags;
+        // Rear LOD prep owns this bit. The update thread owns other bits in the byte.
+        std::atomic_ref flags(base[item + kItemLodFlags]);
+        if (mirror_lod_flag) {
+            flags.fetch_or(kMirrorLodFlag, std::memory_order_relaxed);
+        } else {
+            flags.fetch_and(uint8_t(~kMirrorLodFlag), std::memory_order_relaxed);
+        }
     }
 };
 
@@ -573,6 +585,7 @@ struct MirrorTraffic {
     size_t count = 0;
     bool ready = true;
     bool preparing = false;
+    bool transparent = false;
 };
 thread_local MirrorTraffic mirror_traffic;
 
@@ -653,36 +666,75 @@ void BeginMirrorTraffic(bool enabled) {
 #endif
 }
 
-void Patch_MirrorTrafficCullBits(PPCRegister& r3) {
+void Patch_MirrorTrafficLod(PPCRegister& r3, PPCRegister& r28) {
 #if defined(LARECOMP_HAS_GPU)
-    if (mirror_traffic.preparing) r3.u64 &= ~uint64_t(0x14000000u);
+    if (!mirror_traffic.preparing) return;
+    r3.u64 &= ~uint64_t(0x14000000u);
+    r28.u64 = 0;  // The rear frustum was read before this hook. Use the main view's LOD thresholds.
 #else
-    (void)r3;
+    (void)r3; (void)r28;
+#endif
+}
+
+void Patch_MirrorTrafficMaterialGroup(PPCRegister& r28) {
+#if defined(LARECOMP_HAS_GPU)
+    if (mirror_traffic.transparent) r28.u64 = 1;
+#else
+    (void)r28;
 #endif
 }
 
 // Includes both the gate and the original ambient item draw it can open.
 #if defined(LARECOMP_HAS_GPU)
 REX_EXTERN(__imp__rex_sub_82793360);
+namespace {
+
+void DrawMirrorTraffic(PPCContext& ctx, uint8_t* base, const MirrorTraffic::Car& car) {
+    const uint32_t item = car.item;
+    const auto main = AmbientViewState::Read(base, item);
+    const RestoreDrawScratch<132> parts(base + item + 40);
+    const RestoreDrawScratch<12> tint(base + item + 512);
+    const RestoreDrawScratch<112> lighting(base + item + 576);
+    const RestoreDrawScratch<1> model_flag(base + ReadGuestU32(base, item + kItemModel) + 56);
+    car.view.Write(base, item);
+    ctx.r3.u64 = item;
+    ctx.r4.u64 = ts::kAmbientBodyPhase;
+    __imp__rex_sub_82793360(ctx, base);
+    main.Write(base, item);
+}
+
+void DrawTransparentMirrorTraffic(PPCContext& ctx, uint8_t* base) {
+    if (mirror_traffic.count == 0) return;
+    auto* runtime = REX_RUNTIME();
+    if (!runtime) return;
+    auto* get = runtime->FindFunction(kGetRenderState).value_or(nullptr);
+    auto* set = runtime->FindFunction(kSetRenderState).value_or(nullptr);
+    if (!get || !set) return;
+
+    // The rear pass deliberately disables blending at 0x82308264. Enable it only
+    // for the transparent materials, keeping their own blend factors. Draw the
+    // transparent parts far to near over the opaque cars.
+    const uint32_t saved = larecomp::guest::Call<uint32_t>(get, kAlphaBlendState);
+    larecomp::guest::Call<void>(set, kAlphaBlendState, 1u);
+    mirror_traffic.transparent = true;
+    for (size_t i = mirror_traffic.count; i > 0; --i) {
+        DrawMirrorTraffic(ctx, base, mirror_traffic.cars[i - 1]);
+    }
+    mirror_traffic.transparent = false;
+    larecomp::guest::Call<void>(set, kAlphaBlendState, saved);
+}
+
+}  // namespace
+
 extern "C" REX_FUNC(rex_sub_82793360) {
     if (ctx.r4.u32 == kMirrorPhase) {
         const mc::guest_timing::Scope timing(mc::guest_timing::Section::kMirrorHooks);
-        if (!mirror_traffic.ready) SelectMirrorTraffic(base, ctx.r13.u32);
-        const uint32_t item = ctx.r3.u32;
+        if (mirror_traffic.ready) return;
+        SelectMirrorTraffic(base, ctx.r13.u32);
         for (size_t i = 0; i < mirror_traffic.count; ++i) {
-            const auto& car = mirror_traffic.cars[i];
-            if (car.item != item) continue;
-            const auto main = AmbientViewState::Read(base, item);
-            const RestoreDrawScratch<132> parts(base + item + 40);
-            const RestoreDrawScratch<12> tint(base + item + 512);
-            const RestoreDrawScratch<112> lighting(base + item + 576);
-            const RestoreDrawScratch<1> model_flag(base + ReadGuestU32(base, item + kItemModel) + 56);
-            car.view.Write(base, item);
-            ctx.r4.u64 = ts::kAmbientBodyPhase;
-            __imp__rex_sub_82793360(ctx, base);
-            main.Write(base, item);
-            break;
+            DrawMirrorTraffic(ctx, base, mirror_traffic.cars[i]);
         }
+        DrawTransparentMirrorTraffic(ctx, base);
         return;
     }
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kCascadeCarDraws,
@@ -953,7 +1005,8 @@ void Patch_AmbientCascadeClient(PPCRegister& r11, PPCRegister& r30, PPCRegister&
 void Patch_AmbientCascadeDraw(PPCRegister& r3, PPCRegister& r4, PPCRegister& r13) {}
 void Patch_AmbientCascadeWorld(PPCRegister& r3, PPCRegister& r18, PPCRegister& r27) {}
 void Patch_AmbientDecalPose(PPCRegister& r4, PPCRegister& r31) {}
-void Patch_MirrorTrafficCullBits(PPCRegister&) {}
+void Patch_MirrorTrafficLod(PPCRegister&, PPCRegister&) {}
+void Patch_MirrorTrafficMaterialGroup(PPCRegister&) {}
 void BeginMirrorTraffic(bool) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET
 
