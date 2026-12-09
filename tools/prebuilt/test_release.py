@@ -14,8 +14,9 @@ API = f'repos/{REPO}/releases'
 TAG = f'code-{COMMIT[:12]}'
 
 
-def row(number, *, draft=True, tag=None, commit=COMMIT, assets=()):
-    return {'id': number, 'draft': draft, 'tag_name': tag or f'code-{number:012x}',
+def row(number, *, draft=True, tag=None, name=None, commit=COMMIT, assets=()):
+    tag = tag or f'code-{number:012x}'
+    return {'id': number, 'draft': draft, 'tag_name': tag, 'name': tag if name is None else name,
             'target_commitish': commit, 'assets': list(assets),
             'created_at': f'2026-01-{number:02d}T00:00:00Z'}
 
@@ -26,15 +27,21 @@ def missing():
 
 class ReleaseTests(unittest.TestCase):
     def test_prune_spares_published_and_other_drafts_and_refetches_before_delete(self):
-        releases = [row(1, draft=False), row(2, tag='other-draft'), row(3), row(4), row(5), row(6)]
-        with patch('release.gh', side_effect=[[releases], row(7, tag=TAG), row(4), None, row(3, draft=False)]) as gh:
-            self.assertEqual(prepare(REPO, COMMIT), 7)
+        releases = [row(1, draft=False), row(2, tag='other-draft'), row(3, tag='code-notes'),
+                    row(4, name='Contributor build'), row(5), row(6), row(7), row(8), row(9)]
+        with patch('release.gh', side_effect=[
+            [releases], row(10, tag=TAG), row(7), None, row(6, name='Renamed'), row(5, draft=False),
+        ]) as gh:
+            self.assertEqual(prepare(REPO, COMMIT), 10)
+        self.assertEqual(json.loads(gh.call_args_list[1].kwargs['body'])['make_latest'], 'false')
         self.assertEqual([call.args for call in gh.call_args_list[2:]], [
-            ('api', f'{API}/4'), ('api', '--method', 'DELETE', f'{API}/4'), ('api', f'{API}/3'),
+            ('api', f'{API}/7'), ('api', '--method', 'DELETE', f'{API}/7'),
+            ('api', f'{API}/6'), ('api', f'{API}/5'),
         ])
 
     def test_existing_conflicting_tag_refuses_without_mutating_releases(self):
-        for tagged in (row(7, tag=TAG, draft=False), row(7, tag=TAG, commit='2' * 40)):
+        for tagged in (row(7, tag=TAG, draft=False), row(7, tag=TAG, commit='2' * 40),
+                       row(7, tag=TAG, name='Renamed')):
             with (self.subTest(tagged=tagged), patch('release.gh', return_value=[[tagged]]) as gh,
                   self.assertRaisesRegex(ValueError, 'exists')):
                 prepare(REPO, COMMIT)
@@ -59,11 +66,11 @@ class ReleaseTests(unittest.TestCase):
             asset = Path(folder) / 'asset.zip'
             asset.write_bytes(b'package')
             digest = f'sha256:{sha256_file(asset)}'
-            existing = {'name': asset.name, 'digest': digest}
+            existing = {'name': asset.name, 'state': 'uploaded', 'digest': digest}
             with patch('release.gh', return_value=row(7, tag=TAG, assets=[existing])) as gh:
                 upload(REPO, COMMIT, 7, asset)
                 gh.assert_called_once_with('api', f'{API}/7')
-            for entry in ({'name': asset.name}, {**existing, 'digest': 'sha256:different'}):
+            for entry in ({'name': asset.name, 'state': 'uploaded'}, {**existing, 'digest': 'sha256:different'}):
                 with self.subTest(entry=entry), patch('release.gh', return_value=row(7, tag=TAG, assets=[entry])) as gh:
                     with self.assertRaisesRegex(ValueError, 'different bytes'):
                         upload(REPO, COMMIT, 7, asset)
@@ -76,6 +83,20 @@ class ReleaseTests(unittest.TestCase):
         gh.assert_called_with('api', '--method', 'POST',
                               f'https://uploads.github.com/{API}/7/assets?name=package.zip',
                               '--header', 'Content-Type: application/octet-stream', '--input', str(asset))
+
+    def test_upload_retries_partial_asset_only_in_the_owned_draft(self):
+        asset = Path('package.zip')
+        partial = {'name': asset.name, 'id': 13, 'state': 'starter'}
+        endpoint = f'{API}/7'
+        for deleted in (None, missing()):
+            with patch('release.gh', side_effect=[row(7, tag=TAG, assets=[partial]), deleted, {}]) as gh:
+                upload(REPO, COMMIT, 7, asset)
+            self.assertEqual(gh.call_args_list[1].args, ('api', '--method', 'DELETE', f'{API}/assets/13'))
+            self.assertEqual(gh.call_args_list[2].args[:3], ('api', '--method', 'POST'))
+        draft = row(7, tag=TAG, name='Renamed', assets=[partial])
+        with patch('release.gh', return_value=draft) as gh, self.assertRaisesRegex(ValueError, 'draft'):
+            upload(REPO, COMMIT, 7, asset)
+        gh.assert_called_once_with('api', endpoint)
 
     def packages(self, folder):
         entries = []
@@ -97,6 +118,8 @@ class ReleaseTests(unittest.TestCase):
                          {'schema': 1, 'commit': COMMIT, 'packages': entries})
         with self.assertRaisesRegex(ValueError, 'one entry for each'):
             make_index(REPO, COMMIT, entries[:3], assets)
+        windows = [entry for entry in entries if entry['os'] == 'windows']
+        self.assertEqual(make_index(REPO, COMMIT, windows, assets, platforms=('windows',))['packages'], windows)
         with self.assertRaisesRegex(ValueError, 'Invalid package key'):
             make_index(REPO, COMMIT, [{**entries[0], 'key_sha256': 'wrong'}, *entries[1:]], assets)
         with self.assertRaisesRegex(ValueError, 'does not match the uploaded asset'):
@@ -119,7 +142,8 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(asset.name, f'code-prebuilt-{COMMIT[:12]}.json')
                     self.assertEqual(json.loads(asset.read_text(encoding='utf-8'))['packages'], entries)
                 else:
-                    self.assertEqual(args[2:], ('PATCH', endpoint, '--field', 'draft=false'))
+                    self.assertEqual(args[2:], ('PATCH', endpoint, '--field', 'draft=false',
+                                                '--raw-field', 'make_latest=false'))
                 return None
 
             with self.subTest(publish=publish), patch('release.gh', side_effect=fake_gh):

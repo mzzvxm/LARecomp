@@ -33,7 +33,8 @@ class Metadata(unittest.TestCase):
             sdk_pin({'sdkPrebuiltLinux': linux}, commit, 'linux')
 
     def test_prune_only_old_code_drafts(self):
-        releases = [dict(tag_name=f'code-{i:012x}', id=i, draft=True, created_at=f'2026-12-0{i}')
+        releases = [{'tag_name': f'code-{i:012x}', 'name': f'code-{i:012x}',
+                     'id': i, 'draft': True, 'created_at': f'2026-12-0{6-i}'}
                     for i in range(1, 6)]
         releases[0]['draft'] = False
         releases.append(dict(tag_name='sdk-123', id=0, draft=True, created_at='2026-01-01'))
