@@ -1134,13 +1134,9 @@ void Disarm(const char* why) {
     LARECOMP_APP_INFO("[scene] off ({})", why);
 }
 
-bool CanStartScene() {
-    return !g_observer || !g_observer->can_start || g_observer->can_start(g.path);
-}
-
 void Restart(const char* why, bool world_ready) {
     ReleaseEvents();
-    if (world_ready && CanStartScene()) {
+    if (world_ready && SceneCanStart(g_observer, g.path)) {
         g.clock.Restart();
         g.state = SceneState::kRunning;
         BeginScene(why);
@@ -1212,10 +1208,9 @@ void Step(uint8_t* base, bool staged_load) {
         if (g.scene.capture_fps > 0.0) {
             scene_dt = capture::StepToTakeKey(g.clock.time(), scene_dt, g.scene.capture_from, !was_ready && g.ready_open);
         }
-        const bool waiting_for_camera = g.clock.state() == SceneClock::State::kWaiting && !CanStartScene();
-        const bool clock_paused = paused || gate_wait || warming || g.capture_wait_since != 0 || waiting_for_camera ||
+        const bool clock_paused = paused || gate_wait || warming || g.capture_wait_since != 0 ||
                                   (hold_clock && SceneHoldPausesClock(g.clock.state(), g.dir_staged_start));
-        st = g.clock.Advance(ready, clock_paused, scene_dt, duration);
+        st = AdvanceSceneClock(g.clock, g_observer, g.path, ready, clock_paused, scene_dt, duration);
         double still = larecomp::settings::mcla_scene_t.Get();
         if (still < 0.0) still = g.dir_pin;
         if (still >= 0.0 && g.clock.state() == SceneClock::State::kRunning) g.clock.SetTime(still, duration);
