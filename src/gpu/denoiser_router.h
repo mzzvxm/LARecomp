@@ -72,7 +72,7 @@ enum class Route { kFallback, kOwned, kNrd, kRayReconstruction, kRayRegeneration
 enum class Reason {
   kNoInputs, kForcedOwned, kReplayRaw, kVendorAccepted, kVendorDeclined, kVendorIneligible, kVendorRawFallback,
   kNoAdapter, kNrdUnavailable, kMissingGuides, kNrdStartFailed, kNrdRecordFailed,
-  kNrdAccepted, kPending, kDropped, kOwnedFailed,
+  kNrdAccepted, kPending, kDropped, kOwnedFailed, kSigmaKernelLimit,
 };
 
 constexpr const char* Name(Route route) {
@@ -105,6 +105,7 @@ constexpr const char* Name(Reason reason) {
     case Reason::kPending: return "awaiting-submit";
     case Reason::kDropped: return "recording-dropped";
     case Reason::kOwnedFailed: return "owned-did-not-record";
+    case Reason::kSigmaKernelLimit: return "sigma-kernel-limit";
   }
   return "no-rt-inputs";
 }

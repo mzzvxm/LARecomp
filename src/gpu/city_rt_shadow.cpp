@@ -159,14 +159,11 @@ bool CityRtShadow::MakeLayoutAndShader(bool sigma) {
   return counters_ && readback_;
 }
 
-std::unique_ptr<plume::RenderDescriptorSet> CityRtShadow::PrepareSigma(const Inputs& in) {
-  if (sigma_start_failed_) return {};
-  if (!sigma_->Prepare(in.depth->width, in.depth->height)) return {};
-  if (!sigma_pipeline_ && !MakeLayoutAndShader(true)) return {};
-  auto set = device_->CreateDescriptorSet(sigma_builder_, 3, 0, "city sun blocker trace set");
+std::unique_ptr<plume::RenderDescriptorSet> CityRtShadow::MakeSigmaSet(const HostImage& output) {
+  auto set = device_->CreateDescriptorSet(sigma_builder_, 3, 0, "city sun trace set");
   if (set) {
     const auto& distance = sigma_->distance();
-    set->setTexture(0, image_.texture.get(), plume::RenderTextureLayout::GENERAL, image_.view.get());
+    set->setTexture(0, output.texture.get(), plume::RenderTextureLayout::GENERAL, output.view.get());
     set->setBuffer(1, counters_.get(), kCounterBytes);
     set->setTexture(2, distance.texture.get(), plume::RenderTextureLayout::GENERAL, distance.view.get());
   }
@@ -196,7 +193,8 @@ void CityRtShadow::Shutdown() {
   FinishSigmaRoute();
   sigma_route_work_.reset();
   sigma_last_route_.reset();
-  sigma_start_failed_ = false;
+  sigma_start_failures_ = 0;
+  sigma_over_cap_ = false;
   denoise_.Shutdown();
   sigma_.reset();
   sigma_pipeline_.reset();
@@ -364,10 +362,28 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   const bool live = !check && !alpha_view && !distance_view;
   const bool wants_sigma = live && denoiser::ReadOverride().For(denoiser::Site::kCitySun) == Choice::kNrd;
   if (wants_sigma && !sigma_) sigma_ = std::make_unique<CitySunSigma>(*device_, *frames_, *passes_);
-  const auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
+  auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
       .has_adapter = wants_sigma, .component_ready = wants_sigma && sigma_->available(), .guides_ready = bool(in.camera)});
-  auto sigma_set = route.try_nrd_after_vendor ? PrepareSigma(in) : nullptr;
-  if (route.try_nrd_after_vendor && !sigma_set) sigma_start_failed_ = true;
+  if (!wants_sigma) sigma_over_cap_ = false;
+  const bool sample_cap = !readback_busy_ && in.frame >= next_readback_;
+  std::unique_ptr<plume::RenderDescriptorSet> sigma_set, sigma_guard_set;
+  const bool survey = route.try_nrd_after_vendor && (!sigma_over_cap_ || sample_cap);
+  if (survey && sigma_start_failures_ < 3) {
+    if (sigma_->Prepare(in.depth->width, in.depth->height) && (sigma_pipeline_ || MakeLayoutAndShader(true))) {
+      sigma_set = MakeSigmaSet(image_);
+      if (!sigma_over_cap_) sigma_guard_set = MakeSigmaSet(sigma_->resolved());
+    }
+    if (sigma_set && (sigma_over_cap_ || sigma_guard_set)) {
+      sigma_start_failures_ = 0;
+    } else {
+      sigma_set.reset();
+      ++sigma_start_failures_;
+    }
+  }
+  if (route.try_nrd_after_vendor && sigma_over_cap_) {
+    route.try_nrd_after_vendor = false;
+    route.otherwise = denoiser::Reason::kSigmaKernelLimit;
+  }
   denoiser::Outcome outcome;
   const uint32_t rays = distance_view ? 1u : rules::RaysFor(level_ == city_rt::Level::kUltra, larecomp::settings::mcla_gpu_city_rt_rays.Get());
   const float sun_scale = rules::ClampSunScale(larecomp::settings::mcla_gpu_city_rt_sun.Get());
@@ -418,39 +434,47 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
 
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
-  const auto dispatch = [&](bool sigma) {
-    pass_timing_->Mark(list, check ? "city rt check" : sigma ? "city sun blocker trace" : "city rt shadow");
+  const auto dispatch = [&](bool sigma, bool guard = false) {
+    pass_timing_->Mark(list, check ? "city rt check" : guard ? "city sun kernel fallback" : sigma ? "city sun blocker trace" : "city rt shadow");
+    auto& output = guard ? sigma_->resolved() : image_;
     // The depth image was left readable by the pixel pass that made it, and the car's image by its compute pass; this compute shader reads them (a layout both can read) and
     // writes the output as a storage image that the pixel passes after it read.
     {
       const plume::RenderTextureBarrier read(in.depth->texture.get(), Layout::SHADER_READ);
       list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, &read, 1);
-      const plume::RenderTextureBarrier write(image_.texture.get(), Layout::GENERAL);
+      const plume::RenderTextureBarrier write(output.texture.get(), Layout::GENERAL);
       list->barriers(Stage::COMPUTE, nullptr, 0, &write, 1);
       if (sigma) list->barriers(Stage::COMPUTE, plume::RenderTextureBarrier(sigma_->distance().texture.get(), Layout::GENERAL));
-      image_.layout = Layout::GENERAL;
+      output.layout = Layout::GENERAL;
       list->barriers(Stage::COMPUTE, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE));
     }
     // CHECK: CarRtScene leaves the top level built, and readable by a compute shader, when View().valid (a barrier after its build): the city's structures are built in the same list
     // before it (CityRtScene::Prepare ends with a barrier that makes them readable by the build).
     list->setComputePipelineLayout(sigma ? sigma_layout_.get() : layout_.get());
     list->setComputeDescriptorSet(heap_->texture_set(), kTextureSet);
-    list->setComputeDescriptorSet(sigma ? sigma_set.get() : set_.get(), kOutputSet);
+    list->setComputeDescriptorSet(guard ? sigma_guard_set.get() : sigma ? sigma_set.get() : set_.get(), kOutputSet);
     list->setComputeDescriptorSet(view.set, kSceneSet);
     list->setPipeline(sigma ? sigma_pipeline_.get() : pipeline);
-    list->setComputePushConstants(0, &push, 0, sizeof(push));
+    auto args = push;
+    if (sigma && !guard) {
+      args.slots[3] |= rules::kFlagSigmaClear;
+      list->setComputePushConstants(0, &args, 0, sizeof(args));
+      list->dispatch(1, 1, 1);
+      list->barriers(Stage::COMPUTE, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE));
+    }
+    args.slots[3] = push.slots[3] | (guard ? rules::kFlagSigmaFallback : 0u);
+    list->setComputePushConstants(0, &args, 0, sizeof(args));
     list->dispatch((image_.width + kGroup - 1) / kGroup, (image_.height + kGroup - 1) / kGroup, 1);
     {
-      const plume::RenderTextureBarrier read(image_.texture.get(), Layout::SHADER_READ);
+      const plume::RenderTextureBarrier read(output.texture.get(), Layout::SHADER_READ);
       list->barriers(sigma ? Stage::GRAPHICS_AND_COMPUTE : Stage::GRAPHICS, nullptr, 0, &read, 1);
-      image_.layout = Layout::SHADER_READ;
+      output.layout = Layout::SHADER_READ;
     }
   };
-  dispatch(bool(sigma_set));
+  if (sigma_set) dispatch(true);
   const HostImage* sigma_image = nullptr;
-  if (sigma_set) {
+  if (sigma_set && route.try_nrd_after_vendor) {
     outcome.nrd = NrdResult::kRecordFailed;
-    frames_->Retire(std::move(sigma_set));
     pass_timing_->Mark(list, "city sun SIGMA");
     const auto& camera = *in.camera;
     const denoiser_capture::Rect rect{0, 0, in.depth->width, in.depth->height};
@@ -474,20 +498,28 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
       const bool reset = in.camera_cut || handoff.nrd != denoiser_history::Cause::kNone;
       sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, reset);
     }
-    if (sigma_image) outcome.nrd = NrdResult::kRecorded;
-    else dispatch(false);
+    if (sigma_image) {
+      outcome.nrd = NrdResult::kRecorded;
+      // The GPU already knows whether this frame fits. Keep the whole disc
+      // trace, including the lit shoulder where the centre ray can miss.
+      dispatch(true, true);
+    }
   }
+  if (!sigma_image) dispatch(false);
   outcome.owned = !sigma_image && live;
   if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
     if (auto work = frames_->TrackWork()) sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame};
   }
-  if ((check || alpha_view) && !readback_busy_ && in.frame >= next_readback_) {
+  const bool sigma_survey = bool(sigma_set);
+  if (sigma_set) frames_->Retire(std::move(sigma_set));
+  if (sigma_guard_set) frames_->Retire(std::move(sigma_guard_set));
+  if ((check || alpha_view || sigma_survey) && sample_cap) {
     list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
     list->copyBufferRegion(plume::RenderBufferReference(readback_.get(), 0), plume::RenderBufferReference(counters_.get(), 0), kCounterBytes);
     readback_busy_ = true;
-    next_readback_ = in.frame + kReadbackEveryFrames;
-    frames_->RetireAction([this, frame = in.frame, generation = generation_, width = in.depth->width, height = in.depth->height, instances = city.instances, check, alpha_view] {
-      ProcessReadback(frame, generation, width, height, instances, check, alpha_view);
+    next_readback_ = in.frame + (sigma_survey ? (sigma_over_cap_ ? 8 : 1) : kReadbackEveryFrames);
+    frames_->RetireAction([this, frame = in.frame, generation = generation_, width = in.depth->width, height = in.depth->height, instances = city.instances, check, alpha_view, sigma_survey] {
+      ProcessReadback(frame, generation, width, height, instances, check, alpha_view, sigma_survey);
     });
   }
 
@@ -579,7 +611,7 @@ void CityRtShadow::ReleaseImage() {
   image_for_[0] = image_for_[1] = 0;
 }
 
-void CityRtShadow::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t width, uint32_t height, uint32_t instances, bool check, bool alpha_view) {
+void CityRtShadow::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t width, uint32_t height, uint32_t instances, bool check, bool alpha_view, bool sigma_survey) {
   readback_busy_ = false;
   if (generation != generation_ || !readback_) {
     return;
@@ -592,6 +624,10 @@ void CityRtShadow::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t
   uint32_t words[rules::kStatWords];
   std::memcpy(words, mapped, sizeof(words));
   readback_->unmap();
+  if (sigma_survey) {
+    sigma_over_cap_ = words[rules::kStatSigmaCap] != 0;
+    return;
+  }
   // The counters are never cleared: the interval's words are the difference to the last readback (the first readback has no baseline and says only that it is one).
   if (!have_last_words_) {
     std::memcpy(last_words_, words, sizeof(last_words_));
