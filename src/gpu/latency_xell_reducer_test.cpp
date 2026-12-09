@@ -1,6 +1,7 @@
 #include "latency_frame_ids.h"
 #include "latency_xell_pacing.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <latch>
@@ -41,6 +42,51 @@ struct RecordingReducer {
     for (Phase phase : through_submit) Check(Send(ids, id, phase), "phase through render submit");
   }
 };
+
+void LimitEveryMarker() {
+  constexpr uint32_t limit = kXellLastFrameId;
+  FrameIds ids(uint64_t{limit} - 3);
+  std::vector<uint32_t> sent;
+  const auto send = [&](FrameId id, Phase phase) {
+    return ids.Advance(id, kEpoch, phase, [&] {
+      const auto native = XellFrameId(id);
+      sent.push_back(native);
+      return native != 0 && native <= limit;
+    });
+  };
+  const auto frame = [&] {
+    const auto id = ids.Start(kEpoch);
+    if (!id) return id;
+    for (auto phase : through_submit) Check(send(id, phase), "each XeLL phase uses an in-range ID");
+    Check(send(id, Phase::kPresentStart) && send(id, Phase::kPresentEnd),
+          "both present phases use the same in-range ID");
+    return id;
+  };
+  Check(ids.Attach(), "attach the limited frame stream");
+  Check(!send({}, Phase::kSleep) && sent.empty(), "zero never reaches the reducer");
+  frame();
+  frame();
+  const auto last = frame();
+  Check(XellFrameId(last) == limit && ids.NeedsReset() && ids.ReadyToReset(),
+        "the last allowed ID requests a reset after present");
+  const auto forbidden = frame();
+  Check(!forbidden, "no frame is admitted beyond the limit");
+  ids.Detach();
+  struct Chain { bool using_xess_proxy() const { return true; } } chain;
+  auto game = std::make_shared<RecordingReducer>();
+  auto proxy = game;
+  Check(ids.Quiesced() && ReplaceXellForChain(chain, [&] {
+    proxy.reset();
+    const bool replaced = ReplaceUnsharedXell(game, [] { return std::make_shared<RecordingReducer>(); });
+    proxy = game;
+    return replaced;
+  }, [] { return false; }, [] { return true; }) && proxy == game && ids.Attach(),
+        "the drained proxy and game attach the same new context");
+  const auto first = frame();
+  Check(XellFrameId(first) == 1, "the first ID of the new context is one");
+  Check(!sent.empty() && *std::max_element(sent.begin(), sent.end()) == limit,
+        "the SDK sees the complete allowed range and nothing beyond it");
+}
 
 void PairAcrossDelayedPresent() {
   FrameIds ids;
@@ -168,15 +214,15 @@ void SupersedeUpdateWhileSleeping() {
 }
 
 void ResetOnlyAfterWrap() {
-  FrameIds ids(UINT32_MAX - 2);
+  FrameIds ids(kXellLastFrameId - 2);
   auto reducer = std::make_shared<RecordingReducer>();
   auto proxy = reducer;
   Check(ids.Attach(), "attach near wrap");
   Check(!ids.ReadyToReset(), "an empty attached tracker needs a pending wrap to reset");
   const auto before = ids.Start(kEpoch);
-  Check(XellFrameId(before) == UINT32_MAX - 1 && !ids.NeedsReset(), "penultimate sdk id");
+  Check(XellFrameId(before) == kXellLastFrameId - 1 && !ids.NeedsReset(), "penultimate sdk id");
   const auto last = ids.Start(kEpoch);
-  Check(XellFrameId(last) == UINT32_MAX && ids.NeedsReset(), "last sdk id requires reset");
+  Check(XellFrameId(last) == kXellLastFrameId && ids.NeedsReset(), "last sdk id requires reset");
   Check(!ids.ReadyToReset(), "wrap cannot start while the last frame is live");
   Check(!ids.Start(kEpoch) && !ids.Attach(), "no new token or reset while attached at wrap");
   reducer->Submit(ids, last);
@@ -201,7 +247,7 @@ void ResetOnlyAfterWrap() {
   proxy = reducer;
   Check(ids.Attach(), "attach the rebuilt proxy and marker stream to the replacement");
   const auto first = ids.Start(kEpoch);
-  Check(first.value == uint64_t{UINT32_MAX} + 1 && XellFrameId(first) == 1 && !ids.NeedsReset(),
+  Check(first.value == uint64_t{kXellLastFrameId} + 1 && XellFrameId(first) == 1 && !ids.NeedsReset(),
         "sdk id wraps after reset while the wide id advances");
   Check(proxy == reducer && !proxy->Send(ids, last, Phase::kSleep) && reducer->Send(ids, first, Phase::kSleep),
         "old token remains invalid across reattachment with the same epoch");
@@ -211,7 +257,7 @@ void ResetOnlyAfterWrap() {
 }
 
 void ResetWithProxy() {
-  FrameIds ids(UINT32_MAX - 1);
+  FrameIds ids(kXellLastFrameId - 1);
   auto game = std::make_shared<RecordingReducer>();
   auto proxy = game;
   XellPacing pacing;
@@ -277,9 +323,15 @@ void ResetWithProxy() {
   Check(!RecoverXellAfterProxy(pending, false, [] { return true; }), "recovery creates only once");
 
   FrameIds debug_ids;
-  debug_ids.TestNearWrap();
-  Check(debug_ids.Attach(), "attach the test frame stream");
-  Check(debug_ids.Start(kEpoch).value == uint64_t{UINT32_MAX} - 119,
+  Check(debug_ids.Attach(), "attach the original context");
+  const auto ordinary = debug_ids.Start(kEpoch);
+  Check(XellFrameId(ordinary) == 1 && !debug_ids.TestNearWrap(),
+        "a live context cannot jump to the limit");
+  debug_ids.Detach();
+  Check(debug_ids.TestNearWrap(), "request a near-limit start on a detached context");
+  Check(debug_ids.Attach(), "attach the fresh context");
+  Check(!debug_ids.TestNearWrap(), "a live context cannot jump to the limit");
+  Check(debug_ids.Start(kEpoch).value == uint64_t{kXellLastFrameId} - 119,
         "the debug request starts close to the wrap");
 }
 
@@ -320,6 +372,7 @@ void DetachWhileSleeping() {
 }  // namespace
 
 int main() {
+  LimitEveryMarker();
   PairAcrossDelayedPresent();
   RejectOldOrFailedFrames();
   RetireCompletedAndDiscardedFrames();
