@@ -393,6 +393,10 @@ bool LocalLights::rt_lights_wanted() const {
   return rt_lights_ != nullptr && rt_lights_->wanted();
 }
 
+const HostImage* LocalLights::CaptureShadowDistance() const {
+  return rt_lights_ ? rt_lights_->CaptureDistance(frame_) : nullptr;
+}
+
 void LocalLights::SetRtRawMode(bool raw) {
   if (rt_lights_ != nullptr) {
     rt_lights_->SetRawMode(raw);

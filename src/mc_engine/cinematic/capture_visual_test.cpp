@@ -108,7 +108,7 @@ void Options() {
     reader.join();
     Check(observed.load() && !mismatch.load(std::memory_order_relaxed),
           "overlapping slot reuse never returns another frame's mask");
-    enum class Format { R8G8B8A8_UNORM, R16G16_FLOAT, R16_FLOAT, R32_FLOAT, R16G16B16A16_FLOAT, Other };
+    enum class Format { R8G8B8A8_UNORM, R16G16_FLOAT, R16_FLOAT, R32_FLOAT, R16G16B16A16_FLOAT, R32G32B32A32_FLOAT, Other };
     Check(vis::CaptureFormatMatches(vis::kShadowMask, Format::R8G8B8A8_UNORM) &&
           !vis::CaptureFormatMatches(vis::kShadowMask, Format::Other) &&
           vis::CaptureFormatMatches(vis::kShadowCar, Format::R16G16_FLOAT) &&
@@ -121,7 +121,9 @@ void Options() {
           vis::CaptureFormatMatches(vis::kDepth, Format::R32_FLOAT) &&
           !vis::CaptureFormatMatches(vis::kDepth, Format::R16_FLOAT) &&
           vis::CaptureFormatMatches(vis::kMirror, Format::R16G16B16A16_FLOAT) &&
-          !vis::CaptureFormatMatches(vis::kMirror, Format::Other), "capture format gates");
+          !vis::CaptureFormatMatches(vis::kMirror, Format::Other) &&
+          vis::CaptureFormatMatches(vis::kLocalShadowHit, Format::R32G32B32A32_FLOAT) &&
+          !vis::CaptureFormatMatches(vis::kLocalShadowHit, Format::R16G16B16A16_FLOAT), "capture format gates");
     Check(vis::CaptureChannel(vis::kShadowMask, 3) == 3 && vis::CaptureChannel(vis::kShadowCar, 0) == 2 &&
           vis::CaptureChannel(vis::kShadowRtSun, 0) == 1 && vis::CaptureChannel(vis::kShadowContact, 3) == 0,
           "capture channels");
@@ -243,6 +245,7 @@ void Options() {
         {vis::kShadowContact, "shadow_contact", "f16le", "visibility", 1, 2},
         {vis::kDepth, "depth", "f32le", "view-depth-metres", 1, 4},
         {vis::kMirror, "mirror", "f16le", "linear-scene", 3, 2},
+        {vis::kLocalShadowHit, "local_shadow_hit", "f32le", "local-shadow-metres", 4, 4},
     };
     for (const auto& e : expected) {
         const auto& s = vis::kStreams[e.id];

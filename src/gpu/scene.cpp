@@ -4985,6 +4985,10 @@ void Scene::Add(Stats& into, const Stats& from) const {
 }
 
 void Scene::CollectVisualSources(VisualSources& sources) const {
+  if (local_lights_ && (visual_mask_ & vis::Bit(vis::kLocalShadowHit))) {
+    sources.images[vis::kLocalShadowHit] = VisualSource::Image(local_lights_->CaptureShadowDistance());
+    sources.images[vis::kLocalShadowHit].stage = vis::Stage::kRaw;
+  }
   if (vol_ && (visual_mask_ & vis::Bit(vis::kVol))) {
     sources.images[vis::kVol] = VisualSource::Image(vol_->CaptureLight());
     if (!sources.images[vis::kVol].texture && vol_->CaptureEmpty()) sources.empty |= vis::Bit(vis::kVol);

@@ -58,6 +58,7 @@ namespace mcla::gpu {
 
 class BindlessHeap;
 class CarRtScene;
+struct CarRtView;
 class Device;
 class FrameRing;
 class PassTiming;
@@ -112,6 +113,9 @@ class RtLights {
   // not picked is taken out). True when the pass will run this frame (RecordTrace and RecordDenoise follow, then Masks()).
   bool Plan(const Inputs& in, larecomp::gpu::local_lights::Selection* selection);
   void RecordTrace(plume::RenderCommandList* list);
+  const HostImage* CaptureDistance(uint64_t frame) const {
+    return distance_frame_ == frame && distance_.texture ? &distance_ : nullptr;
+  }
   void RecordDenoise(plume::RenderCommandList* list);   // the filter; in a raw frame (SetRawMode) no filter: the light pass reads the signal
   // What the light pass is handed: valid only after RecordDenoise of a frame that ran.
   const larecomp::gpu::rt_lights::MaskFrame& Masks() const { return masks_; }
@@ -141,6 +145,8 @@ class RtLights {
   bool PipelineReady();
   bool EnsureImages(uint32_t width, uint32_t height, uint32_t groups);
   bool EnsureSlot(uint32_t frame_slot);
+  bool MakeDistancePipeline();
+  void RecordDistance(plume::RenderCommandList& list, const CarRtView& view, Slot& slot);
   void ReleaseImages();
   void RecordRaw(plume::RenderCommandList* list);
   larecomp::gpu::rt_lights::MaskInputs MakeMaskInputs() const;
@@ -167,6 +173,13 @@ class RtLights {
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::unique_ptr<plume::RenderShader> shader_;
   std::unique_ptr<plume::RenderPipeline> pipeline_;
+  plume::RenderDescriptorSetBuilder distance_builder_;
+  std::unique_ptr<plume::RenderPipelineLayout> distance_layout_;
+  std::unique_ptr<plume::RenderPipeline> distance_pipeline_;
+  HostImage distance_;
+  uint64_t distance_frame_ = 0;
+  uint64_t distance_light_ = 0;
+  bool distance_pipeline_failed_ = false;
   std::array<Slot, kFramesInFlight> slots_;
   std::array<RtDenoise, larecomp::gpu::rt_lights::kMaxImages> denoise_;   // one a group of three lights: instances 2 to 4
 

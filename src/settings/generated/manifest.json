@@ -7347,7 +7347,7 @@
   "type": "std::string",
   "default": "\"\"",
   "category": "MCLA/Cinematic",
-  "help": "\"Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts,shadow_mask,shadow_car,shadow_rt_sun,shadow_contact,depth,mirror. Empty or off disables buffer capture.\"",
+  "help": "\"Visual comparison buffers to write during a take: all or comma-separated final,hdr,ao,refl,gi,class,motion,reflhit,roadrefl,vol,shafts,shadow_mask,shadow_car,shadow_rt_sun,shadow_contact,depth,mirror,local_shadow_hit. Empty or off disables buffer capture.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
