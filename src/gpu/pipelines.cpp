@@ -515,6 +515,12 @@ Pipelines::SetupResult Pipelines::PrecacheForSetup(ShaderStore& shaders,
     result.outcome = SetupOutcome::kEmpty;
     return result;
   }
+  // A matching stamp can outlive the API's list. Publish the list before checking the stamp
+  // or starting compilation, since device teardown can also save the native cache.
+  if (SaveRecords() == CacheSaveResult::kFailed) {
+    result.outcome = SetupOutcome::kListSaveFailed;
+    return result;
+  }
   if (options.wanted && !options.wanted(result.list)) {
     result.outcome = SetupOutcome::kNotWanted;
     return result;
@@ -566,9 +572,6 @@ Pipelines::SetupResult Pipelines::PrecacheForSetup(ShaderStore& shaders,
                               Clock::now() - start)
                               .count()) /
                    1000.0;
-  // As the game does at its exit: this API's file now holds the other API's records and the
-  // starter list too (nothing is written when it already did).
-  SaveRecords();
   result.outcome = SetupOutcome::kBuilt;
   return result;
 }
@@ -1680,13 +1683,17 @@ bool Pipelines::WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records
   return true;
 }
 
-void Pipelines::SaveRecords() {
+Pipelines::CacheSaveResult Pipelines::SaveRecords() {
   const bool prioritize_slow = larecomp::settings::mcla_gpu_pipeline_warm.Get();
   const CacheGeneration generation = CurrentCacheGeneration(prioritize_slow);
-  if (generation.NeedsSave(saved_cache_) &&
-      WriteCacheFile(SerializeRecords(prioritize_slow), generation.records, stored_layouts_.size())) {
-    saved_cache_ = generation;
+  if (!generation.NeedsSave(saved_cache_)) {
+    return CacheSaveResult::kUnchanged;
   }
+  if (!WriteCacheFile(SerializeRecords(prioritize_slow), generation.records, stored_layouts_.size())) {
+    return CacheSaveResult::kFailed;
+  }
+  saved_cache_ = generation;
+  return CacheSaveResult::kWritten;
 }
 
 void Pipelines::ApplyAutosaveResult() {

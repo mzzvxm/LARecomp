@@ -14,12 +14,14 @@
 //
 // Plume needs no window to make a device: D3D12 never asks for one, and Vulkan checks a queue's
 // present support only when a swap chain is made. The pipelines are made by the same code the
-// game's workers run (Pipelines::BuildPrecached), all processors but one, at normal priority; each
-// is dropped as soon as it exists, because what the player gains is the driver's own cache (D3D12
-// and Vulkan drivers keep compiled pipelines on disk, keyed by shader, state and driver version;
-// Plume passes no VkPipelineCache and no D3D12 pipeline library, so that is the only cache there
-// is). At the end the record file the game reads at its next start is written, as the game does at
-// its exit.
+// game's workers run (Pipelines::BuildPrecached). Setup runs its workers at normal priority
+// and drops each pipeline after building it to warm the driver cache and, when available on
+// Vulkan, the persistent native pipeline cache.
+//
+// Guest list. Setup loads both APIs' saved records and the shipped starter list. An empty list
+// returns kNoList. Otherwise setup prepares the selected API's guest list
+// (cache/mcla_gpu_pipelines_<api>.bin) before checking the stamp or starting compilation. It
+// reuses an up-to-date list without writing it and saves the merged records when a write is needed.
 //
 // Sample counts. The list holds each pipeline at the count its draw's targets had when it was
 // recorded (the main view's 2 samples, the pause menu's and the map's 4, everything else 1). The
@@ -37,17 +39,24 @@
 //
 // Skipping. A stamp next to the cache file (cache/mcla_gpu_pipelines_<api>.stamp) says what the
 // last prebuild was made for: this exe, the graphics API, the adapter and its driver version, the
-// shader packs, the sample counts, and the list of pipelines. A start whose stamp is that same
-// text does nothing but open the device and read the list (about a second). A new driver, a new
-// pack, a new exe, another MSAA level or upscaler choice, or a list that grew (the game recorded
-// pipelines of its own) builds again; the driver answers the old ones from its cache, so it is
-// quick. The stamp cannot know that the player cleared the driver's shader cache (Windows' Disk
-// Cleanup does); precache_pipelines_force builds regardless.
-// With Vulkan persistence, an ordinary matching stamp also needs a loaded native cache with a
-// payload. If a successful prebuild publishes only the Vulkan header, setup records that driver
-// outcome and the native cache name in a stamp comment. A repeat with the same key and cache
-// identity returns "not needed" when the cache still holds only its header. The game prepares the
-// pipelines at startup.
+// shader packs, the sample counts, and the list of pipelines. Once the guest list is ready, a
+// matching stamp returns kUpToDate on D3D12 and on Vulkan when native persistence is unavailable.
+// With native Vulkan persistence, a matching stamp and a loaded cache payload return kUpToDate.
+// If a build saves only the Vulkan header, setup records that outcome and the native cache name
+// in the stamp. That build returns kBuilt if publication succeeds. A repeat returns kNotNeeded
+// when the stamp key and cache name match and setup loaded a valid header-only cache. In that
+// case, the game prepares its pipelines at startup. Otherwise setup builds. The
+// precache_pipelines_force option bypasses the stamp check once the guest list is ready.
+//
+// Publication. After joining its workers, setup requires at least one ready pipeline before
+// publishing the build outputs. When native Vulkan persistence is available, setup explicitly
+// requests a cache save before publishing the stamp. Otherwise it publishes the stamp directly.
+// Setup returns kFailed with a reason in PrebuildResult if a required guest-list, Vulkan cache
+// or stamp write fails, or if compilation finishes without a ready pipeline. The command line
+// reports "failed" and exits 1.
+// A failed stamp write can leave the guest list and native cache from this run in place. The game
+// autosaves its pipeline records during play. Vulkan device teardown can save the native cache
+// independently of setup's explicit publication, including on failure.
 //
 // Not covered: the renderer's own pipelines (resolve conversions, decode, host_precache.h; about
 // 40 of them, 2 s on a warm driver cache): they need the resolve and texture components, which need
@@ -85,15 +94,15 @@ struct PrebuildEvents {
 };
 
 enum class PrebuildStatus : uint8_t {
-  kBuilt,       // ok: the pipelines were made
-  kUpToDate,    // ok: the stamp says it was done for this driver, pack and exe
-  kNotNeeded,   // ok: setup has nothing to prepare or the Vulkan driver supplied no payload
-  kNoList,      // ok: nothing is listed (no starter list, no cache file): nothing to make
+  kBuilt,       // Setup made pipelines and published the preparation stamp.
+  kUpToDate,    // The matching stamp and applicable cache allow setup to skip compilation.
+  kNotNeeded,   // Setup is disabled or a matching Vulkan cache has only its header.
+  kNoList,      // No usable guest pipeline records were loaded.
   kNoPack,      // failed: no shader pack to make the pipelines from
   kNoDevice,    // failed: no graphics device could be made (for the asked backend)
   kBadOption,   // failed: precache_pipelines_backend is not auto, d3d12 or vulkan, or not built in
   kStalled,     // failed: no pipeline finished for three minutes (the process must end at once)
-  kFailed,      // failed: preparation or publication failed
+  kFailed,      // Setup made no pipelines or a required publication failed.
   kNotReady,    // failed: the pipelines could not be started (a bug)
 };
 // The status as a line of the output: "ok", "up to date", ...

@@ -309,6 +309,9 @@ PrebuildResult PrebuildPipelines(const PrebuildOptions& options, const PrebuildE
       return Fail(result, PrebuildStatus::kNoList,
                   "No pipelines are listed yet (the starter list is missing and the game has not "
                   "recorded any), so there is nothing to prepare.");
+    case Pipelines::SetupOutcome::kListSaveFailed:
+      return Fail(result, PrebuildStatus::kFailed,
+                  "The guest pipeline list could not be written. See the log for details.");
     case Pipelines::SetupOutcome::kNotWanted:
       if (stamp == PrebuildStamp::kHeaderOnly) {
         return Fail(result, PrebuildStatus::kNotNeeded,
