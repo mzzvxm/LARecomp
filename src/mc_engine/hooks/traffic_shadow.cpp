@@ -1,4 +1,5 @@
 // Traffic and AI cars cast into the sun's shadow cascades (the TRAFFIC SHADOWS setting).
+// Ambient traffic also uses the lit body pass in the shared rear view.
 //
 // The story, the guest facts and the rule that picks the cars are in gpu/traffic_shadow.h (pure, with its
 // own check). This file is the part that touches the guest, in two routes:
@@ -550,20 +551,28 @@ constexpr uint32_t kAmbientMirrorLodPrep = 0x827932D8u;
 constexpr uint32_t kAmbientItemVtable = 0x820D9254u;
 constexpr uint32_t kItemModel = 20u;
 constexpr uint32_t kItemLodFlags = 556u;
+constexpr uint8_t kMirrorLodFlag = 0x20u;
 constexpr size_t kMirrorTrafficLimit = 4;
 
 struct AmbientViewState {
     uint32_t lod, depth;
-    uint8_t flags;
+    bool mirror_lod_flag;
 
     static AmbientViewState Read(const uint8_t* base, uint32_t item) {
-        return {ReadGuestU32(base, item + kItemLod), ReadGuestU32(base, item + kItemDepth), base[item + kItemLodFlags]};
+        return {ReadGuestU32(base, item + kItemLod), ReadGuestU32(base, item + kItemDepth),
+                (base[item + kItemLodFlags] & kMirrorLodFlag) != 0};
     }
 
     void Write(uint8_t* base, uint32_t item) const {
         WriteGuestU32(base, item + kItemLod, lod);
         WriteGuestU32(base, item + kItemDepth, depth);
-        base[item + kItemLodFlags] = flags;
+        // Rear LOD prep owns this bit. The update thread owns other bits in the byte.
+        std::atomic_ref flags(base[item + kItemLodFlags]);
+        if (mirror_lod_flag) {
+            flags.fetch_or(kMirrorLodFlag, std::memory_order_relaxed);
+        } else {
+            flags.fetch_and(uint8_t(~kMirrorLodFlag), std::memory_order_relaxed);
+        }
     }
 };
 
