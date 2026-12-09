@@ -94,6 +94,7 @@ inline constexpr uint32_t kFlagOcclusion = 1u << 1;   // OcclusionInfo was read:
 inline constexpr uint32_t kFlagShadow = 1u << 2;      // Local light replay: the shadow view table is in the buffer and its atlas is there: a light with views of the atlas is shadowed
 inline constexpr uint32_t kFlagLampShadow = 1u << 3;  // Street lamp shadows: the street lamps' table is in the buffer and its atlas is there: a lamp's light with views is shadowed (or, for a lamp the game lights, its shadowed share taken away)
 inline constexpr uint32_t kFlagRtMask = 1u << 4;      // Local light ray tracing: the ray traced visibility's table is in the buffer and its images are this frame's: a light with a channel reads it
+inline constexpr uint32_t kFlagFullHeadlightResponse = 1u << 5;
 // The camera projects the picture, which can be smaller than the tiled plane.
 inline constexpr std::array<uint32_t, 2> RenderSize(std::array<uint32_t, 2> picture, uint32_t plane_width, uint32_t plane_height) {
   return {picture[0] <= plane_width ? picture[0] : 0u, picture[1] <= plane_height ? picture[1] : 0u};
@@ -382,7 +383,8 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
   m.f0 = pbr::F0OfClass(surface_class);
   m.on = pbr_on;
   if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
-    m.headlight_response = 0.0625f;
+    // The Sunset white and dark rear-paint sweep from 5.5 to 65 m set the response. Keep this in step with LP_BODY_HEADLIGHT_RESPONSE.
+    m.headlight_response = 0.03125f;
   }
   return m;
 }

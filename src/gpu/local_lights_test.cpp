@@ -238,6 +238,7 @@ void LayoutChecks(const std::string& hlsli) {
   Check(lp::kLampOffset % 16 == 0 && lp::kLampOffset == lp::kShadowOffset + lp::kShadowBytes, "the lamps' table follows the headlights' table, 16 byte aligned");
   // Local light ray tracing: the ray traced visibility's table after the lamps' (hlsl/rt_mask_read.hlsli reads it through the pass's own loads)
   want("LP_FLAG_RT_MASK", lp::kFlagRtMask);
+  want("LP_FLAG_FULL_HEADLIGHT_RESPONSE", lp::kFlagFullHeadlightResponse);
   want("LP_RT_OFFSET", lp::kRtOffset);
   want("LP_RT_BYTES", lp::kRtBytes);
   want("LP_NEON_BODY_OFFSET", lp::kNeonBodyOffset);
@@ -1409,10 +1410,14 @@ void PbrLightChecks() {
       const auto full = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, world);
       const auto reduced = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, body);
       Check(full.x > 0.0f && reduced.x > 0.0f, "the close headlight still lights the vehicle finish");
-      CheckRel(reduced.x, full.x * 0.0625, 1.0e-6, 1.0e-7, "the vehicle finish takes the calibrated headlight response");
+      CheckRel(reduced.x, full.x * 0.03125, 1.0e-6, 1.0e-7, "the vehicle finish takes the calibrated headlight response");
       const auto world_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, world);
       const auto body_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, body);
       Check(world_lamp.x > 0.0f && body_lamp.x == world_lamp.x, "the finish's headlight response leaves the street lamp alone");
+    }
+    for (const uint32_t cls : {GB_CLASS_WORLD, GB_CLASS_GLASS, GB_CLASS_INTERIOR, GB_CLASS_SKIN}) {
+      const auto material = hlsl_shim::LpMakeMaterial(0.7f, cls, false, pbr_on, true);
+      Check(material.headlight_response == 1.0f, "the vehicle flag alone does not change a non-finish material's headlight response");
     }
     const auto road = hlsl_shim::LpMakeMaterial(0.3f, GB_CLASS_ROAD, false, pbr_on, false);
     const auto road_lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, road);
@@ -2182,6 +2187,12 @@ void SourceChecks(const std::string& src) {
   Check(Count(shader_blobs, "local_light_ps.hlsl.") == 2 && Count(shader_blobs, "local_light_ms_ps.hlsl.") == 2, "host_shaders.cpp includes the two compilations for both back ends");
   Check(Has(shaders_h, "LocalLightPixelShader(bool multisampled)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ms_ps)") && Has(shaders_h, "MCLA_GPU_HOST_SHADER_BLOB(local_light_ps)"),
         "host_shaders.h hands out the blob by the host's sample count");
+  Check(Has(ps, "vehicle = (GbRt3Flags(rt3.xy) & uint(GB_FLAG_VEHICLE)) != 0u;") &&
+            Has(ps, "LpMakeMaterial(GbRt3Smoothness(rt3.xy), surface_class, GbRt3MetalFlag(rt3.xyz), (g_push.info.w & uint(LP_PUSH_NO_PBR)) == 0u, vehicle && attenuate_headlights)"),
+        "the local light pass supplies the receiver's RT3 vehicle flag to the material");
+  Check(Has(cpp, "if (!larecomp::settings::mcla_gpu_headlight_vehicle_response.Get()) {\n    in.flags |= ll::kFlagFullHeadlightResponse;") &&
+            Has(ps, "const bool attenuate_headlights = (flags & LP_FLAG_FULL_HEADLIGHT_RESPONSE) == 0u;"),
+        "the debug bypass restores full headlight strength through the pass header");
   // the shader's bindings are the layout's: the buffer at (t0, space4) = set 4, the push at (b0, space5), the textures at spaces 0-3 (host_pass_common.hlsli)
   Check(Has(ps, "ByteAddressBuffer g_lights : register(t0, space4);") && Has(ps, "ConstantBuffer<LocalLightPush> g_push : register(b0, space5);") && Has(ps, "[[vk::push_constant]] ConstantBuffer<LocalLightPush> g_push;"),
         "the shader's buffer is at (t0, space4) and its push block at (b0, space5)");
