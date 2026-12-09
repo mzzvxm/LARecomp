@@ -12,6 +12,7 @@
 #include "device.h"
 #include "frame.h"
 #include "latency.h"
+#include "swap_chain_rules.h"
 #include "thread_load.h"
 
 #if defined(_WIN32)
@@ -27,6 +28,10 @@
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 #include <plume_vulkan.h>
+#endif
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#include "latency_backend.h"
+#include "xess_api.h"
 #endif
 
 namespace mcla::gpu {
@@ -156,6 +161,98 @@ struct SwapChain::DisplayProbe {
 };
 #endif
 
+struct SwapChain::XessProxy {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  const xess::FgApi& api;
+  Device& device;
+  std::shared_ptr<latency::XellReducer> xell;
+  xefg_swapchain_handle_t context = nullptr;
+
+  static bool Check(const char* step, xefg_swapchain_result_t result) {
+    if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS) return true;
+    REXLOG_WARN("[gpu] XeSS FG: {} failed ({})", step, int(result));
+    return false;
+  }
+
+  static bool Release(std::unique_ptr<XessProxy>& proxy) {
+    if (proxy && proxy->context) {
+      if (proxy->device.CheckLost("before XeSS proxy teardown") ||
+          !Check("destroy", proxy->api.xefgSwapChainDestroy(proxy->context))) {
+        // The SDK can still need XeLL and the device after a lost device or failed destroy.
+        (void)proxy.release();
+        return false;
+      } else {
+        REXLOG_INFO("[gpu] XeSS FG: context released before XeLL");
+      }
+    }
+    proxy.reset();
+    return true;
+  }
+
+  static std::unique_ptr<XessProxy> Prepare(Device& device,
+                                           std::shared_ptr<latency::XellReducer> xell) {
+    const auto* api = xess::GetFgApi();
+    if (!api || !xell || !xell->Context()) {
+      REXLOG_WARN("[gpu] XeSS FG: the frame generation or XeLL runtime is unavailable");
+      return {};
+    }
+    auto proxy = std::make_unique<XessProxy>(*api, device, std::move(xell));
+    auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
+    xefg_swapchain_properties_t properties{};
+    if (Check("create context", api->xefgSwapChainD3D12CreateContext(native, &proxy->context)) &&
+        proxy->context &&
+        !device.CheckLost("XeSS context creation") &&
+        Check("register logging", api->xefgSwapChainSetLoggingCallback(
+            proxy->context, XEFG_SWAPCHAIN_LOGGING_LEVEL_WARNING,
+            [](const char* message, xefg_swapchain_logging_level_t, void*) {
+              REXLOG_WARN("[gpu] XeSS FG: {}", message);
+            }, nullptr)) &&
+        Check("attach XeLL", api->xefgSwapChainSetLatencyReduction(proxy->context, proxy->xell->Context())) &&
+        !device.CheckLost("XeSS latency attachment") &&
+        Check("query properties", api->xefgSwapChainGetProperties(proxy->context, &properties)) &&
+        !device.CheckLost("XeSS context properties") &&
+        properties.maxSupportedInterpolations) {
+      REXLOG_INFO("[gpu] XeSS FG: supports up to {} interpolations", properties.maxSupportedInterpolations);
+      return proxy;
+    }
+    Release(proxy);
+    return {};
+  }
+
+  static plume::D3D12SwapChainCreateResult Create(
+      void* data, HWND window, const DXGI_SWAP_CHAIN_DESC1& desc,
+      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen, IDXGIFactory4* factory,
+      ID3D12CommandQueue* queue) {
+    auto& proxy = *static_cast<XessProxy*>(data);
+    auto& api = proxy.api;
+    xefg_swapchain_d3d12_init_params_t params{};
+    params.initFlags = XEFG_SWAPCHAIN_INIT_FLAG_INVERTED_DEPTH;
+    params.maxInterpolatedFrames = 1;
+    params.creationNodeMask = params.visibleNodeMask = 1;
+    params.uiMode = XEFG_SWAPCHAIN_UI_MODE_AUTO;
+    xefg_swapchain_properties_t properties{};
+    if (!Check("query swap chain requirements", api.xefgSwapChainD3D12GetProperties(
+              proxy.context, &params, desc.Width, desc.Height, desc.Format, &properties)) ||
+        proxy.device.CheckLost("XeSS swap chain requirements")) return {};
+    const auto memory = proxy.device.QueryVideoMemory();
+    const auto required = properties.tempBufferHeapSize + properties.tempTextureHeapSize +
+                          properties.constantBufferSize;
+    if (memory.budget && required > memory.budget - std::min(memory.used, memory.budget)) {
+      REXLOG_WARN("[gpu] XeSS FG: insufficient local video memory for the proxy");
+      return {};
+    }
+    ComPtr<IDXGISwapChain4> chain;
+    // The SDK starts disabled. Plume takes exactly the reference returned here.
+    if (!Check("initialize proxy", api.xefgSwapChainD3D12InitFromSwapChainDesc(
+              proxy.context, window, &desc, fullscreen, queue, factory, &params)) ||
+        proxy.device.CheckLost("XeSS swap chain initialization") ||
+        !Check("get proxy", api.xefgSwapChainD3D12GetSwapChainPtr(proxy.context, IID_PPV_ARGS(&chain))) ||
+        !chain || proxy.device.CheckLost("XeSS proxy acquisition")) return {};
+    return {S_OK, chain.Detach(), false, false};
+  }
+#endif
+};
+
 SwapChain::SwapChain() = default;
 
 SwapChain::~SwapChain() {
@@ -232,6 +329,7 @@ plume::RenderCommandQueue* SwapChain::Queue() const {
 }
 
 bool SwapChain::MakeChain(bool hdr10) {
+  if (device_->IsLost()) return false;
   ++display_revision_;
   recovery_requested_.store(false, std::memory_order_release);
   format_ = kSdrFormat;
@@ -246,6 +344,18 @@ bool SwapChain::MakeChain(bool hdr10) {
   const uint32_t latency = SwapChainFrameLatency(kFramesInFlight, factory.wrapped(),
                                                  test_d3d12_latency_one_ && !queue_);
   const auto create_chain = [&](const plume::RenderSwapChainDesc& desc) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+    if (xess_proxy_) {
+      return CreateSwapChainWithFallback([&] {
+        return static_cast<plume::D3D12CommandQueue*>(Queue())->createSwapChain(
+            desc, {xess_proxy_.get(), XessProxy::Create});
+      }, [&] {
+        if (!XessProxy::Release(xess_proxy_) || device_->IsLost()) return false;
+        REXLOG_WARN("[gpu] XeSS FG: proxy refused; trying an ordinary swap chain");
+        return true;
+      }, [&] { return Queue()->createSwapChain(desc); });
+    }
+#endif
 #if defined(LARECOMP_GPU_HAS_D3D12)
     if (ActiveBackend() == Backend::kD3D12 && !factory_wrapper_ &&
         larecomp::settings::mcla_gpu_d3d12_chain_hook.Get()) {
@@ -297,16 +407,17 @@ bool SwapChain::MakeChain(bool hdr10) {
     // rebuilds it. Anything else empty here is a failure.
     if (swap_chain_->getWidth() != 0 && swap_chain_->getHeight() != 0) {
       REXLOG_ERROR("[gpu] the swap chain came back empty");
-      swap_chain_.reset();
+      ReleaseNativeChain();
       return false;
     }
     REXLOG_WARN("[gpu] window has no area yet; the swap chain is built at the first present");
     return true;
   }
   if (!BuildPerImageObjects()) {
-    swap_chain_.reset();
+    ReleaseNativeChain();
     return false;
   }
+  if (using_xess_proxy()) REXLOG_INFO("[gpu] XeSS FG: pass-through proxy installed");
   REXLOG_INFO("[gpu] swap chain {}x{}, {} buffers, latency {}, vsync {}, present wait {}, {}",
               width(), height(), image_count(), latency, vsync_ ? "on" : "off",
               present_wait_ ? "on" : "off", hdr_ ? "HDR10" : "SDR");
@@ -320,7 +431,34 @@ bool SwapChain::MakeChain(bool hdr10) {
 //
 //
 SwapChain::Recreated SwapChain::Recreate(bool hdr10, bool vsync) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  if (xess_proxy_) {
+    const auto xell = xess_proxy_->xell;
+    return RecreateOn(nullptr, hdr10, vsync, [&] {
+      if (!device_->IsLost()) xess_proxy_ = XessProxy::Prepare(*device_, xell);
+    });
+  }
+#endif
   return RecreateOn(queue_, hdr10, vsync);
+}
+
+bool SwapChain::InstallXessProxy(bool vsync) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  if (ActiveBackend() == Backend::kD3D12) {
+    if (device_->CheckLost("before XeSS proxy preparation")) return false;
+    auto xell = latency::RetainXell();
+    if (!xell) xell = latency::CreateXellReducer(*device_, *this, /*pass_through=*/true);
+    if (device_->CheckLost("after preparing XeLL for the proxy")) return false;
+    auto next = XessProxy::Prepare(*device_, std::move(xell));
+    if (!next) return false;
+    RecreateOn(nullptr, hdr_, vsync, [&] { xess_proxy_ = std::move(next); });
+    return true;
+  }
+#else
+  (void)vsync;
+#endif
+  REXLOG_WARN("[gpu] XeSS FG: the pass-through proxy requires Direct3D 12 and the XeSS runtime");
+  return false;
 }
 
 SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, bool hdr10,
@@ -349,6 +487,9 @@ void SwapChain::ReleaseNativeChain() {
   framebuffers_.clear();
   render_semaphores_.clear();
   swap_chain_.reset();
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  XessProxy::Release(xess_proxy_);
+#endif
 }
 
 void SwapChain::Shutdown() {
@@ -369,6 +510,9 @@ bool SwapChain::Rebuild() {
   if (!swap_chain_) {
     return false;
   }
+  if (using_xess_proxy() && recovery_requested()) {
+    return RecreateOn(nullptr, hdr_, vsync_) != Recreated::kLost;
+  }
   // The pacer is paused: any pending failure referred to the buffers being replaced.
   recovery_requested_.store(false, std::memory_order_release);
   // Plume's D3D12 resize() releases the back buffers, so nothing may still
@@ -388,12 +532,12 @@ bool SwapChain::Rebuild() {
                    swap_chain_->getHeight());
     }
   }
-  if (!CanResizeInPlace(*swap_chain_)) {
+  if (!CanResizeInPlace(*swap_chain_) || (using_xess_proxy() && width() && height())) {
     // A failed ResizeBuffers or GetBuffer can leave DXGI's wrappers with no resources.
     // Use the renderer's lost-chain retry. The Vulkan reducer keeps its chain wrapper.
     //
     REXLOG_ERROR("[gpu] swap chain cannot resize in place; recreating");
-    swap_chain_.reset();
+    ReleaseNativeChain();
   }
   return false;
 }

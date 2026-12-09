@@ -310,6 +310,7 @@ class Renderer final : public RenderThread::Executor {
   // Apply the live mcla_gpu_hdr choice and display support at this frame boundary.
   bool ApplyHdrSetting();
   bool SwitchHdr(bool to_hdr, const std::string& why);
+  bool SwitchXessProxy(bool on);
   // After the swap chain was made again (a switch, or recovering a lost chain): the passes use the
   // set for its format, the HDR scene (layers, float scene, tone map) comes up or goes down with it,
   // the sizes are published, the metadata is sent again.
@@ -413,6 +414,7 @@ class Renderer final : public RenderThread::Executor {
   TextureCache textures_;   // textures decoded from guest memory
   VideoMemoryBudget vram_;  // releases what is unused when video memory runs short
   SwapChain swap_chain_;
+  bool xess_proxy_failed_ = false;
   PresentPass present_;     // the guest's front buffer on the window
   PostAa post_;             // the scene's anti-aliasing before the UI
   FrameLayers layers_;      // the frame's scene and UI as two layers (HDR output, frame generation)

@@ -140,6 +140,25 @@ int main(int argc, char** argv) {
         FrameGenerationChainReady(true, true, true) && FrameGenerationChainReady(true, false, false),
         "DLSS needs a working wrapped chain on D3D12 and a working chain on Vulkan");
 
+  const auto create_xess_chain = [&](bool supported, bool retired) {
+    calls.clear();
+    return CreateSwapChainWithFallback([&] {
+      calls += 'X';
+      return supported ? 2 : 0;
+    }, [&] {
+      calls += 'D';
+      return retired;
+    }, [&] {
+      calls += 'P';
+      return 1;
+    });
+  };
+  check(create_xess_chain(true, true) == 2 && calls == "X", "an adopted XeSS proxy is the only chain");
+  check(create_xess_chain(false, true) == 1 && calls == "XDP",
+        "a refused XeSS proxy retires before plain creation");
+  check(create_xess_chain(false, false) == 0 && calls == "XD",
+        "an unsafe XeSS retirement does not attempt plain creation");
+
   const auto dir = argc > 1 ? std::filesystem::path(argv[1])
                             : std::filesystem::path(__FILE__).parent_path();
   const std::ifstream input(dir / "renderer.cpp");
@@ -152,6 +171,7 @@ int main(int argc, char** argv) {
   const auto rebuild = FunctionBody(source, "bool Renderer::RebuildSwapChain()");
   const auto hdr = FunctionBody(source, "bool Renderer::SwitchHdr(");
   const auto apply = FunctionBody(source, "bool Renderer::ApplyFrameGenerationSetting()");
+  const auto shutdown = FunctionBody(source, "bool Renderer::Shutdown(");
   const auto switch_fsr = FunctionBody(source, "bool Renderer::SwitchFrameGeneration(");
   const auto switch_dlss = FunctionBody(source, "bool Renderer::SwitchDlssFrameGeneration(");
   check(Before(open, "ApplySwapChainSettings();", "frames_.Begin()"), "frame open applies settings");
@@ -224,6 +244,17 @@ int main(int argc, char** argv) {
             Before(apply, "ChooseFrameGenerationTransition(requested, !swap_chain_.empty(),",
                    "SwitchDlssFrameGeneration(transition.change,"),
         "renderer executes the common owner decision for both providers");
+  check(Before(apply, "{Provider::kXeSS, xess_active, xess}", "SwitchXessProxy("),
+        "XeSS takes and releases the chain through the common owner decision");
+  check(Before(shutdown, "retain_if_lost(\"after the first idle wait\")", "swap_chain_.ReleaseNativeChain();") &&
+            Before(shutdown, "swap_chain_.ReleaseNativeChain();", "latency::ReleaseXell();"),
+        "healthy shutdown releases the XeSS chain before XeLL and lost shutdown retains both");
+  const std::ifstream chain_input(dir / "swap_chain.cpp");
+  const std::string chain_source(std::istreambuf_iterator<char>{chain_input.rdbuf()}, {});
+  const auto release_chain = FunctionBody(chain_source, "void SwapChain::ReleaseNativeChain()");
+  check(Before(release_chain, "framebuffers_.clear();", "swap_chain_.reset();") &&
+            Before(release_chain, "swap_chain_.reset();", "XessProxy::Release(xess_proxy_);"),
+        "the back buffers and Plume proxy reference are gone before SDK destruction");
   const auto wrapper_start = switch_dlss.find("if (on && !FrameGenerationChainReady(");
   const auto wrapper_check = wrapper_start == std::string_view::npos ? std::string_view{}
                                                                     : switch_dlss.substr(wrapper_start);
