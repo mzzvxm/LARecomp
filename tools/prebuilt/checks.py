@@ -95,7 +95,7 @@ def compiled_dependencies(log, build, objects):
             if current in objects:
                 covered.add(current)
         elif line.strip() and current in objects:
-            yield (build / line.strip()).resolve()
+            yield build / line.strip()
     if objects - covered:
         missing = ', '.join(str(path) for path in sorted(objects - covered)[:5])
         raise ValueError(f'archive objects lack current compiler dependency records: {missing}')
@@ -150,7 +150,8 @@ def check_archive(args):
     inputs = {(build / line).resolve() for line in output(*ninja, 'inputs', TARGET).splitlines() if line}
     objects = object_paths(inputs, build)
     check_members(objects, output(str(args.ar), 't', str(archive)).splitlines())
-    inputs.update(compiled_dependencies(output(*ninja, 'deps'), build, objects))
+    headers = set(compiled_dependencies(output(*ninja, 'deps'), build, objects))
+    inputs.update(path.resolve() for path in headers)
     tracked = None
     if getattr(args, 'tracked', False):
         entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
