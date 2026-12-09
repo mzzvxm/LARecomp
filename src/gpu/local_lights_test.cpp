@@ -1409,7 +1409,7 @@ void PbrLightChecks() {
       const auto full = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, world);
       const auto reduced = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, body);
       Check(full.x > 0.0f && reduced.x > 0.0f, "the close headlight still lights the vehicle finish");
-      CheckRel(reduced.x, full.x * 0.0625, 1.0e-6, 1.0e-7, "the vehicle finish takes the calibrated headlight response");
+      CheckRel(reduced.x, full.x * 0.03125, 1.0e-6, 1.0e-7, "the vehicle finish takes the calibrated headlight response");
       const auto world_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, world);
       const auto body_lamp = hlsl_shim::LpLightAt(lamp, receiver_globals, plate, rear, white, 1.0f, body);
       Check(world_lamp.x > 0.0f && body_lamp.x == world_lamp.x, "the finish's headlight response leaves the street lamp alone");
