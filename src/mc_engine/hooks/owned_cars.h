@@ -49,6 +49,10 @@ void AfterLoad(uint8_t* base, uint32_t parts_room);
 // true when the include was one of the owned-vehicle lists.
 bool OwnedCarsUi_RaiseIncludeCount(uint8_t* base, uint32_t src_addr, uint32_t count_addr);
 
+// vehicle_sort.cpp: around the game's ListOwnedVehicles.
+void VehicleSortBeginList(PPCContext& ctx, uint8_t* base);
+void VehicleSortEndList();
+
 // showroom.cpp: grows `_global.menu.elements` of the loaded movie `movie_name`
 // (under 64 bytes with its null) to `want` elements. Returns the length
 // afterwards, -1 when the movie or the array is not there.

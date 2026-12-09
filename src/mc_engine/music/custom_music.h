@@ -20,7 +20,8 @@
 // nothing.
 //
 // Names come from the file name read as "Artist - Title", the same convention
-// the shipped songs follow. A manifest.txt beside the files overrides that:
+// the shipped songs follow, except that the radio shows the ID3 artist and title
+// when the file has a title tag. A manifest.txt beside the files overrides both:
 //
 //   genre = ROCK                       applies to every file in this folder
 //

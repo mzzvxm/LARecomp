@@ -494,8 +494,8 @@ help = "Use the texture mods (<mods>/<Mod>/textures_replace/)."
 help = "Raise the front/rear BUMPER vinyl caps from 16 to 31 layers each (64/64/64/31/31)."
 
 [rows.PM_RxBigSession]
-apply_note = "The game reads this choice when you next host a session."
-help = "Sessions of more than 8 players keep damage, debris, world props and the default session settings that MCLA turns off above 8."
+apply_note = "The game reads this choice when you next host or join a session."
+help = "Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the default session settings that MCLA turns off above 8."
 
 [rows.PM_RxStartGarage]
 apply_note = "The game places the car at the selected garage on the next start."
