@@ -98,6 +98,7 @@ std::filesystem::path SceneFolder();
 bool ResolveWritePath(std::string_view user, bool under_scene, std::filesystem::path* out, std::string* error);
 void SelectFreeCamera();
 void SelectFreeCameraOnLoad(const std::string& path);
+void CancelNewSceneCameraWait();
 std::string Utf8(const std::filesystem::path& p);
 std::filesystem::path FromUtf8(const std::string& s);
 

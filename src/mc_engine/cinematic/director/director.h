@@ -262,6 +262,7 @@ struct SnapTransport {
     bool scrubbable = true;     // a seek is exact: no brain car, traffic or peds in the scene
     std::string scrub_hint;     // why not
     bool holding_for_ready = false;  // before t = 0 the clock waits for the cars and the streaming
+    std::string camera_start_notice;
 };
 struct Snapshot {
     uint64_t serial = 0;  // counts publishes

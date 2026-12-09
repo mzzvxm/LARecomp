@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -101,18 +102,23 @@ inline Schema SceneNewSchema() {
 
 class NewSceneCamera {
 public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto kWait = std::chrono::seconds(10);
+
     void Arm(std::string path) {
         *this = {};
         path_ = std::move(path);
     }
-    bool Pending() const { return !path_.empty(); }
-    bool OnLoaded(std::string_view path, bool ok) {
+    bool HasRequest() const { return !path_.empty(); }
+    bool Pending() const { return HasRequest() && !fallback_; }
+    bool OnLoaded(std::string_view path, bool ok, Clock::time_point now = Clock::now()) {
         if (!Pending() || path != path_ || loaded_) return false;
         if (!ok) {
             *this = {};
             return false;
         }
         loaded_ = true;
+        deadline_ = now + kWait;
         return true;
     }
     void NoteCamera(bool freecam) {
@@ -121,17 +127,37 @@ public:
     bool CanStart(std::string_view path) const {
         return !Pending() || path != path_ || (loaded_ && freecam_visible_);
     }
+    bool UseSelectedCamera() {
+        return Release("Free camera handover cancelled. Using the selected camera.");
+    }
+    bool Expire(Clock::time_point now) {
+        return loaded_ && !freecam_visible_ && now >= deadline_ &&
+               Release("Free camera handover timed out. Using the current camera.");
+    }
+    std::string_view Notice() const {
+        if (fallback_) return fallback_;
+        if (Pending() && loaded_ && !freecam_visible_) return "Waiting for the free camera to take over.";
+        return {};
+    }
     void OnStarted(std::string_view path) {
-        if (path == path_) *this = {};
+        if (path == path_ && Pending()) *this = {};
     }
     void KeepFor(std::string_view path) {
         if (path != path_) *this = {};
     }
 
 private:
+    bool Release(const char* notice) {
+        if (!Pending()) return false;
+        fallback_ = notice;
+        return true;
+    }
+
     std::string path_;
     bool loaded_ = false;
     bool freecam_visible_ = false;
+    Clock::time_point deadline_{};
+    const char* fallback_ = nullptr;
 };
 
 }  // namespace mc::cinematic::director
