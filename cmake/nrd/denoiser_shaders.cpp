@@ -28,7 +28,7 @@ NRD_LOCAL_EXPORT const void* LarecompNrdBounceShaderV1(
   return resolve ? nrd_bounce_Resolve_spirv : nrd_bounce_Pack_spirv;
 }
 
-NRD_LOCAL_EXPORT const void* LarecompNrdSigmaShaderV1(
+NRD_LOCAL_EXPORT const void* LarecompNrdSigmaShaderV2(
     uint32_t resolve, uint32_t spirv, uint32_t* bytes) noexcept {
   if (!bytes || resolve > 1 || spirv > 1) return nullptr;
   *bytes = 0;
