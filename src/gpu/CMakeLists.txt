@@ -1087,6 +1087,7 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
     target_sources(larecomp_gpu PRIVATE latency_vulkan.cpp)
 endif()
 
+# BEGIN KIT SOURCES
 # The temporal upscaler's FidelityFX backend (temporal_ffx.h): only when the top-level CMake found
 # the SDK (LARECOMP_FFX_SDK_DIR); LARECOMP_FFX_KIT is its Kits/FidelityFX folder. Without it
 # temporal_backend.cpp makes no backend and none of this is compiled. The D3D12 and Vulkan headers
@@ -1174,6 +1175,7 @@ if(LARECOMP_DLSS_LINUX_KIT)
         ${_larecomp_ngx_cxx_runtime} -l:libstdc++.so.6 ${CMAKE_DL_LIBS})
     unset(_larecomp_ngx_cxx_runtime)
 endif()
+# END KIT SOURCES
 # Plume's creation hooks for Streamline on Vulkan and the usage flags it keeps of an image
 # (Plume's larecomp branch: PR #10 and PR #8, both in the pin): a Plume without them leaves DLSS out
 # of the Vulkan backend (D3D12 needs neither).
@@ -1791,5 +1793,17 @@ larecomp_gpu_host_shader(resolve_memory_ps ps_6_0)
 larecomp_gpu_host_shader(resolve_memory_vertex_cs cs_6_0)
 
 if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)
-    larecomp_partition_renderer(larecomp_gpu)
+    # Machine facts use the renderer's backend headers and provider build flags.
+    target_sources(larecomp_gpu PRIVATE "${CMAKE_SOURCE_DIR}/src/machine_facts/gpu_facts.cpp")
+    larecomp_check_kit_sources("${CMAKE_CURRENT_LIST_FILE}")
+    get_target_property(sources larecomp_gpu SOURCES)
+    larecomp_partition_sources(larecomp_gpu sources ${sources})
+    set_property(TARGET larecomp_gpu PROPERTY SOURCES "${sources}")
+    if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        target_compile_definitions(larecomp_gpu PRIVATE ${LARECOMP_PREBUILT_DEFINES})
+    else()
+        target_sources(larecomp_gpu PRIVATE prebuilt_adapters.cpp)
+    endif()
+    get_target_property(sources larecomp_xess_loader SOURCES)
+    larecomp_check_local_sources(larecomp_xess_loader ${sources})
 endif()

@@ -32,23 +32,15 @@ BUILD_INPUTS = (
     'src/shaderpack/generated/*_bytes.inc', 'src/gpu/shaders/*.hlsl.dxil.h',
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
-LOCAL_SOURCES = {
-    'race_line.cpp', 'race_line_twin_gen.h', 'xcompress.cpp', 'latency_d3d12.cpp', 'xess_loader.cpp',
-    'xess_sr.cpp', 'xess_sr_vulkan.cpp', 'temporal_ffx.cpp', 'temporal_ffx_dx12.cpp',
-    'temporal_ffx_vk.cpp', 'frame_generation_ffx.cpp', 'ray_regen.cpp',
-    'temporal_dlss.cpp', 'temporal_dlss_ngx.cpp', 'prebuilt_adapters.cpp',
-    'nrd_dispatch.cpp', 'bounce_dispatch.cpp', 'gpu_facts.cpp', 'temporal_backend.cpp',
-    'ray_regen_plan.cpp', 'gi_apply.cpp',
-}
 LOCAL_HEADERS = ('ffx_', 'xess_', 'sl_', 'nvsdk_ngx')
 VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess'}
 
 
-def forbidden(path):
+def forbidden(path, local_sources):
     name = path.name.casefold()
-    return (name.removesuffix('.obj').removesuffix('.o') in LOCAL_SOURCES
+    return (name.removesuffix('.obj').removesuffix('.o') in local_sources
             or path.suffix.lower() in {'.xex', '.rpf', '.iso', '.pack', '.pch', '.gch'}
-            or name in {'sl.h', 'nrd.h', 'nrd.hlsli'}
+            or name in {'sl.h', 'nrd.h', 'nrd.hlsli', 'nvapi.h', 'race_line_twin_gen.h'}
             or (path.suffix in {'.h', '.hpp', '.hlsli'} and name.startswith(LOCAL_HEADERS)
                 and name not in {'ffx_a.h', 'ffx_fsr1.h', 'xess_loader.h', 'xess_sr.h',
                                  'xess_sr_vulkan.h', 'xess_rules.h', 'xess_fg_rules.h',
@@ -63,12 +55,12 @@ def matches(path, patterns):
     return any(fnmatchcase(path, pattern) for pattern in patterns)
 
 
-def object_paths(inputs, build):
+def object_paths(inputs, build, local_sources=()):
     objects = set()
     for path in inputs:
         if path.suffix not in {'.obj', '.o'}:
             continue
-        if (not path.is_relative_to(build) or forbidden(path)
+        if (not path.is_relative_to(build) or forbidden(path, local_sources)
                 or not matches(path.relative_to(build).as_posix(), OBJECT_TARGETS)):
             raise ValueError(f'archive object is outside the public target set: {path}')
         objects.add(path)
@@ -101,11 +93,11 @@ def compiled_dependencies(log, build, objects):
         raise ValueError(f'archive objects lack current compiler dependency records: {missing}')
 
 
-def check_closure(inputs, source, build, trusted_roots, tracked=None):
+def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sources=()):
     roots = [source, build, *trusted_roots]
     for path in sorted(set(inputs)):
         relative = next((path.relative_to(root) for root in roots if path.is_relative_to(root)), path)
-        if forbidden(path) or any(part.casefold() in VENDOR_DIRS for part in relative.parts):
+        if forbidden(path, local_sources) or any(part.casefold() in VENDOR_DIRS for part in relative.parts):
             raise ValueError(f'archive depends on a local-only input: {path}')
         if path.is_relative_to(build):
             relative = path.relative_to(build).as_posix()
@@ -146,9 +138,13 @@ def check_strings(archive, roots):
 def check_archive(args):
     source, build = args.source.resolve(), args.build.resolve()
     archive = build / 'larecomp-public.a'
+    registry = (build / 'prebuilt-local-sources.txt').read_text(encoding='utf-8')
+    local_sources = {Path(source).name.casefold() for source in registry.splitlines()}
+    if not local_sources:
+        raise ValueError('The local source registry is empty.')
     ninja = [str(args.ninja), '-C', str(build), '-t']
     inputs = {(build / line).resolve() for line in output(*ninja, 'inputs', TARGET).splitlines() if line}
-    objects = object_paths(inputs, build)
+    objects = object_paths(inputs, build, local_sources)
     check_members(objects, output(str(args.ar), 't', str(archive)).splitlines())
     headers = set(compiled_dependencies(output(*ninja, 'deps'), build, objects))
     inputs.update(path.resolve() for path in headers)
@@ -156,7 +152,7 @@ def check_archive(args):
     if getattr(args, 'tracked', False):
         entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
         tracked = {source / entry for entry in entries if entry}
-    check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked)
+    check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources)
     check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
     print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
 
