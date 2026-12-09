@@ -1117,6 +1117,8 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(f64, mcla_gpu_headlight_strength, 1.0, "Diagnostic: how strong the headlights are, a number their light is multiplied by (1: the built-in look; 0: none). "
     "Live.", rex::kDebugOnly, rex::Range{0.0, 8.0});
 
+  REX_SETTING(bool, mcla_gpu_headlight_vehicle_response, true, "Use the calibrated deferred headlight response on vehicle finishes. Off uses full beam strength on those finishes. Live.", rex::kDebugOnly);
+
   REX_SETTING(f64, mcla_gpu_headlight_range, 70.0, "Diagnostic: how far a headlight reaches, in metres (the light falls to nothing there). Live.", rex::kDebugOnly, rex::Range{10.0, 200.0});
 
   REX_SETTING(f64, mcla_gpu_headlight_cone, 38.0, "Diagnostic: the headlight cone's outer half angle in degrees (the full light is inside a third of it). Live.", rex::kDebugOnly, rex::Range{10.0, 70.0});
@@ -2380,6 +2382,7 @@ constinit inline auto& mcla_gpu_headlight_log = g_gpu.mcla_gpu_headlight_log;
 constinit inline auto& mcla_gpu_headlight_night = g_gpu.mcla_gpu_headlight_night;
 constinit inline auto& mcla_gpu_headlight_range = g_gpu.mcla_gpu_headlight_range;
 constinit inline auto& mcla_gpu_headlight_strength = g_gpu.mcla_gpu_headlight_strength;
+constinit inline auto& mcla_gpu_headlight_vehicle_response = g_gpu.mcla_gpu_headlight_vehicle_response;
 constinit inline auto& mcla_gpu_headlights = g_gpu.mcla_gpu_headlights;
 constinit inline auto& mcla_gpu_neon_light = g_gpu.mcla_gpu_neon_light;
 constinit inline auto& mcla_gpu_light_bounce = g_gpu.mcla_gpu_light_bounce;
