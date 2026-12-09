@@ -21,7 +21,7 @@ jobs:
     outputs:
       release-id: ${{ steps.prepare.outputs.release-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: prepare
@@ -41,18 +41,67 @@ jobs:
       platform: ${{ matrix.platform }}
       cpu: ${{ matrix.cpu }}
 
-  release-build:
+  release-linux-baseline:
     if: github.ref == 'refs/heads/main'
     needs: draft
     permissions:
       contents: write
     uses: ./.github/workflows/prebuilt-build.yml
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [linux, windows]
-        cpu: [baseline, x86-64-v3]
     with:
-      platform: ${{ matrix.platform }}
-      cpu: ${{ matrix.cpu }}
+      platform: linux
+      cpu: baseline
       release-id: ${{ needs.draft.outputs.release-id }}
+
+  release-linux-v3:
+    if: github.ref == 'refs/heads/main'
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/prebuilt-build.yml
+    with:
+      platform: linux
+      cpu: x86-64-v3
+      release-id: ${{ needs.draft.outputs.release-id }}
+
+  release-windows-baseline:
+    if: github.ref == 'refs/heads/main'
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/prebuilt-build.yml
+    with:
+      platform: windows
+      cpu: baseline
+      release-id: ${{ needs.draft.outputs.release-id }}
+
+  release-windows-v3:
+    if: github.ref == 'refs/heads/main'
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/prebuilt-build.yml
+    with:
+      platform: windows
+      cpu: x86-64-v3
+      release-id: ${{ needs.draft.outputs.release-id }}
+
+  index:
+    if: github.ref == 'refs/heads/main'
+    needs: [draft, release-linux-baseline, release-linux-v3, release-windows-baseline, release-windows-v3]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify uploaded packages and write the release index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.draft.outputs.release-id }}
+          ENTRY_LINUX_BASELINE: ${{ needs.release-linux-baseline.outputs.entry }}
+          ENTRY_LINUX_X86_64_V3: ${{ needs.release-linux-v3.outputs.entry }}
+          ENTRY_WINDOWS_BASELINE: ${{ needs.release-windows-baseline.outputs.entry }}
+          ENTRY_WINDOWS_X86_64_V3: ${{ needs.release-windows-v3.outputs.entry }}
+          PUBLISH_PREBUILT_CODE: ${{ vars.PUBLISH_PREBUILT_CODE }}
+        run: python3 -B tools/prebuilt/release.py finalize --release-id "$RELEASE_ID"
