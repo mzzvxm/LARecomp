@@ -1108,9 +1108,15 @@ add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
     latency_xell_reducer_test.cpp latency_frame_ids.cpp)
 target_link_libraries(larecomp_latency_xell_reducer_test PRIVATE Threads::Threads)
 add_executable(larecomp_latency_xell_pacing_test EXCLUDE_FROM_ALL latency_xell_pacing_test.cpp)
+add_executable(larecomp_xess_fg_submission_test EXCLUDE_FROM_ALL xess_fg_submission_test.cpp)
+target_compile_features(larecomp_xess_fg_submission_test PRIVATE cxx_std_20)
 if(LARECOMP_XESS_KIT AND "D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_latency_xell_pacing_test PRIVATE LARECOMP_XESS_ENABLED=1 NOMINMAX)
     target_include_directories(larecomp_latency_xell_pacing_test SYSTEM PRIVATE "${LARECOMP_XESS_KIT}/inc")
+    add_executable(larecomp_xess_fg_sdk_tags_test EXCLUDE_FROM_ALL xess_fg_sdk_tags_test.cpp)
+    target_compile_features(larecomp_xess_fg_sdk_tags_test PRIVATE cxx_std_20)
+    target_compile_definitions(larecomp_xess_fg_sdk_tags_test PRIVATE NOMINMAX)
+    target_include_directories(larecomp_xess_fg_sdk_tags_test SYSTEM PRIVATE "${LARECOMP_XESS_KIT}/inc")
 endif()
 
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
