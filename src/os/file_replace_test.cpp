@@ -373,7 +373,7 @@ void TestDecision(const fs::path& dir) {
     CHECK(attempts == options.max_attempts);
     CHECK(!fs::exists(temp));
     CHECK(Read(target) == theirs);
-    CHECK(why.find("access denied") != std::string::npos && why.find("other bytes") != std::string::npos);
+    CHECK(why == "access denied");
   }
   // busy for ever and nothing in place: a failure
   {
@@ -910,6 +910,87 @@ void TestIsoRefusesUnsafePathsBeforeSweeping(const fs::path& dir) {
   }
 }
 
+void TestIsoBusyMoveKeepsCompleteCopy(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto root = dir / "iso-still-busy";
+  const auto target = root / "archive.bin";
+  fs::path complete;
+  const std::array<IsoEntry, 1> entries{{{"archive.bin", 0, 1}}};
+  const MoveHooks held{
+      .try_move = [&](const fs::path& temp, const fs::path&, std::string* why) {
+        complete = temp;
+        *why = "sharing violation";
+        return MoveError::kBusy;
+      },
+      .wait = [](int) {},
+  };
+  std::atomic<uint64_t> copied{0};
+  std::string error;
+  CHECK(!ExtractIsoEntries(root, entries, [](uint64_t, std::span<uint8_t> chunk) {
+    chunk.front() = 'x';
+    return true;
+  }, copied, {}, error, held));
+  CHECK(error.find("sharing violation") != std::string::npos);
+  CHECK(error.find("complete copy was kept") != std::string::npos);
+  CHECK(!fs::exists(target));
+  CHECK(Read(complete) == "x");
+  CHECK(copied == 1);
+  CHECK(MoveIntoPlace(complete, target, &error) == MoveResult::kMoved);
+  CHECK(Read(target) == "x");
+  CHECK(CountTemps(root) == 0);
+}
+
+#if defined(_WIN32)
+void TestIsoWaitsForClosedTemporary(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto root = dir / "iso-scanner";
+  const auto target = root / "archive.bin";
+  const std::string bytes = "complete archive";
+  const std::array<IsoEntry, 1> entries{{{"archive.bin", 0, bytes.size()}}};
+  HANDLE scanner = INVALID_HANDLE_VALUE;
+  fs::path temporary;
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point opened;
+  std::chrono::milliseconds waited{0};
+  const MoveHooks hooks{
+      .wait = [&](int ms) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        waited += std::chrono::milliseconds(ms);
+        // Hold the real Windows handle through the review's two-second contention case.
+        if (scanner != INVALID_HANDLE_VALUE && waited >= std::chrono::seconds(2)) {
+          CHECK(Read(temporary) == bytes);
+          CHECK(!fs::exists(target));
+          CHECK(CloseHandle(scanner) != 0);
+          scanner = INVALID_HANDLE_VALUE;
+        }
+      },
+      .after_temp_file_step = [&](TempFileStep step, std::ofstream&, const fs::path& temp) {
+        if (step != TempFileStep::kClose) return;
+        temporary = temp;
+        scanner = HoldOpen(temp);
+        CHECK(scanner != INVALID_HANDLE_VALUE);
+        opened = Clock::now();
+      },
+  };
+  std::atomic<uint64_t> copied{0};
+  std::string error;
+  int reads = 0;
+  CHECK(ExtractIsoEntries(root, entries, [&](uint64_t offset, std::span<uint8_t> chunk) {
+    ++reads;
+    if (offset != 0 || chunk.size() != bytes.size()) return false;
+    std::memcpy(chunk.data(), bytes.data(), chunk.size());
+    return true;
+  }, copied, {}, error, hooks));
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - opened);
+  if (scanner != INVALID_HANDLE_VALUE) CloseHandle(scanner);
+  CHECK(waited >= std::chrono::seconds(2) && elapsed >= std::chrono::seconds(2));
+  CHECK(reads == 1 && copied == bytes.size());
+  CHECK(Read(target) == bytes);
+  CHECK(CountTemps(root) == 0);
+  std::printf("  ISO publication with a held temporary: %lld ms\n", static_cast<long long>(elapsed.count()));
+}
+#endif
+
 void TestInstallerUsesMarkerWriter() {
   // The installer needs an ISO, so pin its publication call inside the extraction callback.
   const auto source = Read(fs::path(__FILE__).parent_path() / "../isoinstaller/larecomp_iso_installer.cpp");
@@ -1181,6 +1262,10 @@ int main(int argc, char** argv) {
   TestIsoExtractPublication(dir);
   TestIsoExtractSweepsInterruptedCopy(dir);
   TestIsoRefusesUnsafePathsBeforeSweeping(dir);
+  TestIsoBusyMoveKeepsCompleteCopy(dir);
+#if defined(_WIN32)
+  TestIsoWaitsForClosedTemporary(dir);
+#endif
   TestSweep(dir);
   TestSame(dir);
   TestRetryRule();

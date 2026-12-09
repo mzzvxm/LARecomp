@@ -690,7 +690,7 @@ BuildResult BuildCityPack(const BuildRequest& request, ProgressSink* sink_in) {
 
   {
     std::string why;
-    if (os::MoveIntoPlace(temp_path, result.pack_path, &why) == os::MoveResult::kFailed) return fail("the pack could not be moved into place: " + why);
+    if (os::MoveIntoPlace(temp_path, result.pack_path, &why, os::kLargeFileMoveOptions) == os::MoveResult::kFailed) return fail("the pack could not be moved into place: " + why);
   }
 
   StampInputs stamp_in = stamp_base;
