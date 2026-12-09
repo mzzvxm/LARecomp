@@ -1,7 +1,7 @@
 #pragma once
 
 #include "host_passes.h"
-#include "xess_frame_rules.h"
+#include "fg_xess_frame_rules.h"
 
 namespace mcla::gpu {
 

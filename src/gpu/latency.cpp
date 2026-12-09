@@ -127,6 +127,7 @@ struct Module {
 
   std::atomic<bool> xell_active{false};
   XellPacingState xell_state;
+  XellFgHandover xell_fg_handover;
   std::atomic<bool> xell_handover_paced{false};
   std::mutex xell_mutex;
   bool xell_standalone = false;
@@ -171,6 +172,7 @@ struct Module {
   std::atomic<uint64_t> sleep_us{0};
 
   UpdateState update;  // the update thread
+  bool xell_fg_disable_reported = false;  // the update thread
   uint32_t update_epoch = 0;
   // The host render thread: the marked frame it is recording (0: none), and whether the present
   // in progress is an idle one.
@@ -186,6 +188,10 @@ struct Module {
 Module& M() {
   static Module& module = larecomp::Leak<Module>();
   return module;
+}
+
+void MarkOtherReducer(const std::shared_ptr<Reducer>& reducer, Marker marker, uint64_t frame) {
+  M().xell_fg_handover.Marker([&] { reducer->SetMarker(marker, frame); });
 }
 
 thread_local FrameId xell_update;
@@ -267,6 +273,7 @@ void ApplyMode(UpdateState& u, Reducer& reducer, bool on, bool boost, uint64_t n
   }
   if (!on) {
     // The driver would not leave the mode; nothing more can be done about it.
+    M().xell_fg_handover.Block();
     u.applied_on = false;
     u.applied_boost = false;
     return;
@@ -276,7 +283,7 @@ void ApplyMode(UpdateState& u, Reducer& reducer, bool on, bool boost, uint64_t n
     REXLOG_WARN("[gpu] low latency: the driver refused {}'s mode {} times; it stays off until the "
                 "game is started again",
                 reducer.Name(), kMaxRefusals);
-    reducer.SetMode(false, false);
+    if (!reducer.SetMode(false, false)) M().xell_fg_handover.Block();
     u.applied_on = false;
     u.applied_boost = false;
     return;
@@ -298,7 +305,7 @@ void WatchWait(UpdateState& u, Reducer& reducer, uint64_t waited_us, uint64_t no
                 u.backoff_us / 1'000'000);
     u.backoff_us = std::min(u.backoff_us * 2, kMaxBackoffUs);
     u.long_history = 0;
-    reducer.SetMode(false, false);
+    if (!reducer.SetMode(false, false)) M().xell_fg_handover.Block();
     u.applied_on = false;
     u.applied_boost = false;
   } else if (!is_long && u.on_since_us && now - u.on_since_us > kHealthyUs) {
@@ -330,7 +337,7 @@ Health CurrentHealth() {
 
 void OnFrameStart() {
   Module& m = M();
-  if (!m.counting.load(std::memory_order_acquire)) {
+  if (!m.counting.load(std::memory_order_acquire) || m.xell_fg_handover.Stopped()) {
     return;
   }
   const std::shared_ptr<Reducer> reducer = m.Get();
@@ -359,6 +366,32 @@ void OnFrameStart() {
     m.mode_applied.store(false, std::memory_order_relaxed);
     m.sleeps.store(0, std::memory_order_relaxed);
   }
+  if (m.xell_fg_handover.Requested() && m.xell_fg_handover.Quiesce([&] {
+        const uint64_t now = NowUs();
+        if (now < u.retry_at_us) return false;
+        if (!reducer->DisableForXell()) {
+          const bool busy = reducer->Busy();
+          if (!busy) m.xell_fg_handover.Block();
+          u.retry_at_us = now + kBusyRetryUs;
+          if (!m.xell_fg_disable_reported) {
+            REXLOG_WARN("[gpu] XeLL: {} could not leave its latency mode{}", reducer->Name(),
+                        busy ? "; trying again" : "; frame generation is unavailable");
+            m.xell_fg_disable_reported = true;
+          }
+          return false;
+        }
+        u.applied_on = u.applied_boost = false;
+        m.mode_applied.store(false, std::memory_order_release);
+        m.xell_fg_disable_reported = false;
+        REXLOG_INFO("[gpu] XeLL: {} is off for frame generation", reducer->Name());
+        return true;
+      })) {
+    const uint64_t id = ++u.started;
+    m.ring_start_us[id % kRing].store(NowUs(), std::memory_order_relaxed);
+    m.ring_marked[id % kRing].store(false, std::memory_order_relaxed);
+    m.published.store(id, std::memory_order_release);
+    return;
+  }
   // RearmDriver: the device's own reducer (not Streamline's) goes through the neutral mode first.
   if (m.rearm_request.load(std::memory_order_relaxed) &&
       !g_streamline_on.load(std::memory_order_relaxed) &&
@@ -383,7 +416,7 @@ void OnFrameStart() {
     // This reducer is the last to write the driver's sleep mode, and writes the neutral one (what
     // Streamline's Reflex left in it is the mode off already, but not from this reducer's call).
     u.neutral_told = true;
-    reducer->SetMode(false, false);
+    if (!reducer->SetMode(false, false)) m.xell_fg_handover.Block();
   }
   if (on != u.applied_on || (on && boost != u.applied_boost)) {
     if (now >= u.retry_at_us) {
@@ -440,8 +473,8 @@ void OnFrameStart() {
   if (marked) {
     // The input sample is taken at the frame's start too: the game reads its pad in the update
     // that follows the engine timer, and nothing in a frame comes before the timer.
-    reducer->SetMarker(Marker::kSimulationStart, id);
-    reducer->SetMarker(Marker::kInputSample, id);
+    MarkOtherReducer(reducer, Marker::kSimulationStart, id);
+    MarkOtherReducer(reducer, Marker::kInputSample, id);
   }
 }
 
@@ -456,7 +489,7 @@ void OnGuestSwap() {
     return;
   }
   if (const std::shared_ptr<Reducer> reducer = m.Get()) {
-    reducer->SetMarker(Marker::kSimulationEnd, id);
+    MarkOtherReducer(reducer, Marker::kSimulationEnd, id);
   }
 }
 
@@ -468,6 +501,14 @@ std::shared_ptr<XellReducer> RetainXell() {
 }
 
 bool XellOwnsPacing() { return M().xell_state.OwnsPacing(); }
+void RequestXellFgHandover(bool wanted) {
+  auto& m = M();
+  m.xell_fg_handover.Request(wanted);
+  if (wanted && !m.counting.load(std::memory_order_acquire)) {
+    m.xell_fg_handover.Quiesce([] { return true; });
+  }
+}
+bool XellFgHandoverReady() { return M().xell_fg_handover.Ready(); }
 bool XellBlocksSchedule() { return M().xell_state.BlocksSchedule(); }
 bool XellPacedUpdate() { return xell_update_paced; }
 bool XellPacedHandOver() { return M().xell_handover_paced.load(std::memory_order_acquire); }
@@ -548,6 +589,7 @@ void StopXellFrames() {
   auto& m = M();
   std::lock_guard lock(m.xell_mutex);
   m.xell_pacing.Stop();
+  m.xell_fg_handover.Stop();
   m.xell_state.Stop();
   PauseXellFrames(m);
   if (const auto failures = m.xell_state.TakeMarkerFailures()) {
@@ -667,6 +709,7 @@ void ReleaseXell() {
 void Initialize(Device& device, SwapChain& swap_chain) {
   Module& m = M();
   Shutdown();
+  m.xell_fg_handover.Reset();
   std::string why;
   std::shared_ptr<Reducer> reducer;
 #if defined(LARECOMP_GPU_HAS_D3D12)
@@ -727,6 +770,7 @@ void Initialize(Device& device, SwapChain& swap_chain) {
 bool Shutdown(ShutdownMode mode) {
   Module& m = M();
   m.counting.store(false, std::memory_order_release);
+  m.xell_fg_handover.Request(false);
   std::shared_ptr<Reducer> reducer;
   std::shared_ptr<Reducer> base;
   {
@@ -777,7 +821,7 @@ void OnRenderFrameOpen() {
   }
   if (const std::shared_ptr<Reducer> reducer = m.Get()) {
     m.render_id = id;
-    reducer->SetMarker(Marker::kRenderSubmitStart, id);
+    MarkOtherReducer(reducer, Marker::kRenderSubmitStart, id);
   }
 }
 
@@ -787,7 +831,7 @@ void OnRenderSubmitted() {
     return;
   }
   if (const std::shared_ptr<Reducer> reducer = m.Get()) {
-    reducer->SetMarker(Marker::kRenderSubmitEnd, m.render_id);
+    MarkOtherReducer(reducer, Marker::kRenderSubmitEnd, m.render_id);
   }
 }
 
@@ -797,7 +841,7 @@ void OnPresentBegin() {
     return;
   }
   if (const std::shared_ptr<Reducer> reducer = m.Get()) {
-    reducer->SetMarker(Marker::kPresentStart, m.render_id);
+    MarkOtherReducer(reducer, Marker::kPresentStart, m.render_id);
   }
 }
 
@@ -809,7 +853,7 @@ void OnPresentEnd() {
     return;
   }
   if (const std::shared_ptr<Reducer> reducer = m.Get()) {
-    reducer->SetMarker(Marker::kPresentEnd, id);
+    MarkOtherReducer(reducer, Marker::kPresentEnd, id);
   }
 }
 
@@ -824,6 +868,7 @@ bool UseStreamline(bool on) {
     }
     old = m.reducer;
   }
+  m.xell_fg_handover.Invalidate();
   if (on) {
     // A switch back that was asked for and not taken yet is not for Streamline's reducer.
     m.rearm_request.store(false, std::memory_order_release);
@@ -839,7 +884,7 @@ bool UseStreamline(bool on) {
   // The old reducer is left (it was told its mode; the driver takes the mode away), the new one is
   // taken at the update thread's next frame start.
   if (old && m.mode_applied.load(std::memory_order_relaxed)) {
-    old->SetMode(false, false);
+    if (!old->SetMode(false, false)) m.xell_fg_handover.Block();
   }
   {
     std::lock_guard lock(m.mutex);
@@ -864,6 +909,7 @@ bool UseStreamline(bool on) {
       m.kind.store(m.reducer->IsReflex() ? Kind::kReflex : Kind::kAntiLag, std::memory_order_relaxed);
       m.auto_on.store(m.reducer->OnByDefault(), std::memory_order_relaxed);
     }
+    m.xell_fg_handover.Invalidate();
     m.epoch.fetch_add(1, std::memory_order_release);
   }
   REXLOG_INFO("[gpu] low latency: the reducer is {} now",
@@ -937,7 +983,7 @@ void OnPresentBegin(uint64_t frame_id) {
     return;
   }
   if (const std::shared_ptr<Reducer> reducer = M().Get()) {
-    reducer->SetMarker(Marker::kPresentStart, frame_id);
+    MarkOtherReducer(reducer, Marker::kPresentStart, frame_id);
   }
 }
 
@@ -946,7 +992,7 @@ void OnPresentEnd(uint64_t frame_id) {
     return;
   }
   if (const std::shared_ptr<Reducer> reducer = M().Get()) {
-    reducer->SetMarker(Marker::kPresentEnd, frame_id);
+    MarkOtherReducer(reducer, Marker::kPresentEnd, frame_id);
   }
 }
 

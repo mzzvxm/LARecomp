@@ -57,6 +57,8 @@ class Reducer {
   // The mode: on or off, and boost. False when the driver refused it. The vendor's own frame
   // limit is left at none (latency.h: the frame rate limit). Called by the update thread only.
   virtual bool SetMode(bool on, bool boost) = 0;
+  // Handover needs confirmation that the previous mode actually left the driver.
+  virtual bool DisableForXell() { return SetMode(false, false); }
   // The last SetMode that returned false did not reach the vendor's API because something else held
   // it for seconds (NVIDIA Streamline making a DLSS feature): not a refusal, the caller asks again
   // soon without counting it. Update thread, right after SetMode.

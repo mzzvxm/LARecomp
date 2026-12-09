@@ -8,7 +8,7 @@
 
 #include "xess_api.h"
 #include "xess_loader.h"
-#include "xess_vulkan_features.h"
+#include "vulkan_xess_features.h"
 #endif
 
 namespace mcla::gpu::xess {
