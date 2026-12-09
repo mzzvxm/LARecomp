@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from package import sha256_file
+
 
 def code_draft(release):
     return release['draft'] and release['tag_name'].startswith('code-')
@@ -51,7 +53,12 @@ def upload(repo, commit, release_id, asset):
     release = gh('api', f'repos/{repo}/releases/{release_id}')
     if not code_draft(release) or release['target_commitish'] != commit or release['tag_name'] != f'code-{commit[:12]}':
         raise ValueError(f'Release {release_id} is not this commit’s draft')
-    subprocess.run(['gh', 'release', 'upload', release['tag_name'], str(asset), '--repo', repo, '--clobber'],
+    existing = next((entry for entry in release['assets'] if entry['name'] == asset.name), None)
+    if existing:
+        if existing.get('digest') != f'sha256:{sha256_file(asset)}':
+            raise ValueError(f'{asset.name} already exists with different bytes in the draft')
+        return
+    subprocess.run(['gh', 'release', 'upload', release['tag_name'], str(asset), '--repo', repo],
                    check=True, timeout=300)
 
 
