@@ -566,6 +566,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     }
     rin.tan_x = sf.camera.tan_half_fov[0];
     rin.tan_y = sf.camera.tan_half_fov[1];
+    std::ranges::copy(sf.camera.lin, rin.lin);
     rin.traced[0] = sf.traced[0];
     rin.traced[1] = sf.traced[1];
     rin.render[0] = width;

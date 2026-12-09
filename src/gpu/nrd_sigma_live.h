@@ -1,34 +1,44 @@
 #pragma once
 
+#include <optional>
+
 #include "denoiser_bounce_guides.h"
 #include "frame.h"
 #include "nrd_sigma_api.h"
 
 namespace mcla::gpu {
 
-class CitySunSigma {
+class NrdSigmaPass {
  public:
-  CitySunSigma(Device& device, FrameRing& frames, HostPasses& passes);
-  ~CitySunSigma();
+  enum class Mode { kSun, kLocal };
+  struct LocalShadow {
+    const HostImage& hit;
+    const HostImage& normal;
+    uint32_t channel;
+  };
+  NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes, Mode mode = Mode::kSun);
+  ~NrdSigmaPass();
   bool available() const { return bool(api_); }
   bool Prepare(uint32_t width, uint32_t height);
   HostImage& distance() { return distance_; }
   HostImage& resolved() { return resolved_; }
   const HostImage* Record(plume::RenderCommandList& list, const HostImage& depth, const HostImage& legacy,
                           const denoiser_capture::GuideView& camera, const float (&sun)[3], float tangent,
-                          uint64_t frame, bool reset);
-  void FinishRecording();
+                          uint64_t frame, bool reset, const LocalShadow* local = nullptr);
+  std::optional<FrameWorkStatus> FinishRecording();
   void Release();
 
  private:
   struct Api;
   struct State;
   void Convert(plume::RenderCommandList& list, plume::RenderDescriptorSet& set, bool resolve,
-               const HostImage& signal, const HostImage& legacy, HostImage& output, float tangent);
+               const HostImage& signal, const HostImage& legacy, HostImage& output, float tangent,
+               const LocalShadow* local, const HostImage& depth);
 
   Device& device_;
   FrameRing& frames_;
   HostPasses& passes_;
+  Mode mode_;
   std::shared_ptr<const Api> api_;
   std::unique_ptr<State> state_;
   std::shared_ptr<void> recording_;
