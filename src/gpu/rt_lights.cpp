@@ -7,7 +7,6 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <utility>
@@ -51,13 +50,6 @@ namespace rgd = rayregen::guides;
 namespace vis = mc::cinematic::capture::visual;
 
 constexpr const char* kPrefix = "[rt lights]";
-bool SigmaHistoryFree() {
-  static const bool enabled = [] {
-    const char* value = std::getenv("LARECOMP_NRD_LOCAL_HISTORY_FREE");
-    return value && std::string_view(value) == "1";
-  }();
-  return enabled;
-}
 constexpr plume::RenderBufferFlags kStorageFlags = plume::RenderBufferFlag::STORAGE | plume::RenderBufferFlag::UNORDERED_ACCESS;
 constexpr plume::RenderTextureFlags kImageFlags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
 // A copy of the game's lamp list this old is not the list any more (the hook is not running, a menu, a day with the hook idle): the lamp shadows' number.
@@ -175,6 +167,7 @@ void RtLights::Shutdown() {
   sigma_work_.reset();
   sigma_route_.reset();
   sigma_eligible_ = sigma_submitted_ = 0;
+  sigma_history_free_mode_ = false;
   if (passes_) {
     passes_->precache().Stop();  // the host builder's functions name this object's layout and shader: stop it first
   }
@@ -761,13 +754,13 @@ void RtLights::FinishSigma() {
   const uint32_t submitted = result.used == denoiser::Route::kNrd ? std::popcount(work.used) : 0;
   if (submitted != sigma_submitted_ || work.eligible != sigma_eligible_) {
     REXLOG_INFO("{} SIGMA frame {} submitted {} of {} eligible lights ({})", kPrefix, work.frame, submitted,
-                work.eligible, SigmaHistoryFree() ? "history-free" : "stable");
+                work.eligible, sigma_history_free_mode_ ? "history-free" : "stable");
     sigma_submitted_ = submitted;
     sigma_eligible_ = work.eligible;
   }
   const uint32_t reassigned = work.reassigned & work.used;
   const uint32_t restarted = work.restarted & work.used;
-  if (submitted && (reassigned || (restarted && !SigmaHistoryFree()))) {
+  if (submitted && (reassigned || (restarted && !sigma_history_free_mode_))) {
     REXLOG_INFO("{} SIGMA frame {} restarted slots {:#x}, reassigned slots {:#x}", kPrefix,
                 work.frame, restarted, reassigned);
   }
@@ -793,6 +786,12 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
     return;
   }
   if (sigma_work_) return;
+  const bool history_free = larecomp::settings::mcla_gpu_rt_lights_history_free.Get();
+  if (history_free != sigma_history_free_mode_) {
+    ReleaseSigma();
+    sigma_history_free_mode_ = history_free;
+    sigma_eligible_ = sigma_submitted_ = 0;
+  }
   uint32_t active = 0;
   for (uint32_t i = 0; i < light_count_; ++i) {
     if (rt::SigmaEligible(rows_[i].flags)) active |= 1u << rows_[i].channel;
@@ -804,7 +803,6 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
       slot.light = 0;
     }
   }
-  const bool history_free = SigmaHistoryFree();
   auto& adapter = history_free ? sigma_history_free_ : sigma_[0].pass;
   if (active && !adapter) {
     const auto mode = history_free ? NrdSigmaPass::Mode::kLocalHistoryFree : NrdSigmaPass::Mode::kLocal;
