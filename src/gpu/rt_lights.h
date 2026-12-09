@@ -173,6 +173,8 @@ class RtLights {
     std::array<float, 4> emitter{};
   };
   std::array<SigmaSlot, larecomp::gpu::rt_lights::kMaxLights> sigma_;
+  std::unique_ptr<NrdSigmaPass> sigma_history_free_;
+  std::array<std::array<HostImage, 2>, larecomp::gpu::rt_lights::kMaxImages> sigma_resolve_;
   struct SigmaWork {
     FrameWork work;
     denoiser::Plan plan;
