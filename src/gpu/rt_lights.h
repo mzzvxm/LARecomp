@@ -122,6 +122,8 @@ class RtLights {
   void RecordDenoise(plume::RenderCommandList* list);   // the filter; in a raw frame (SetRawMode) no filter: the light pass reads the signal
   // What the light pass is handed: valid only after RecordDenoise of a frame that ran.
   const larecomp::gpu::rt_lights::MaskFrame& Masks() const { return masks_; }
+  bool HasSigmaWork() const { return sigma_work_.has_value(); }
+  void ConfirmSigmaMasks(const larecomp::gpu::rt_lights::MaskFrame& masks, uint32_t drawn_channels);
   bool ran_this_frame() const { return ran_frame_ == frame_; }
 
   // A guest present: the interval line, the denoisers' frame boundary and the idle count.
@@ -181,9 +183,11 @@ class RtLights {
     denoiser::Outcome outcome;
     uint64_t frame;
     uint32_t eligible;
-    uint32_t recorded;
-    uint32_t restarted;
-    uint32_t reassigned;
+    uint32_t used = 0;
+    uint32_t restarted = 0;
+    uint32_t reassigned = 0;
+    std::array<uint32_t, larecomp::gpu::rt_lights::kMaxImages> slots{};
+    std::array<uint32_t, larecomp::gpu::rt_lights::kMaxImages> channels{};
   };
   std::optional<SigmaWork> sigma_work_;
   std::optional<denoiser::Result> sigma_route_;
