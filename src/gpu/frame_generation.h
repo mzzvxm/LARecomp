@@ -258,7 +258,7 @@ class FrameGeneration {
   // Reads the setting and what the runtime says, publishes both (the menu reads them), asks the
   // temporal system for the vectors and the frame layers for their layers while the setting is on,
   // and says which way the renderer should switch the swap chain.
-  Change Poll();
+  Change Poll(bool can_switch_on);
   // kOn, before the swap chain is made again: the present queue, its lists and fences, the copy
   // pipeline for `format`. False (logged, frame generation off for the session) when one cannot be
   // made.
@@ -277,18 +277,18 @@ class FrameGeneration {
   bool WantsVsync() const;
   // The pacer parks until ResumePacer. On a live device the present queue drains before the
   // render thread recreates or resizes the swap chain. No-op while the pacer does not run.
-  bool PausePacer(bool require_parked = false);
+  bool PausePacer();
   void ResumePacer();
   bool PresentationBlocked() const {
     return active_ && (pacer_timed_out_.load() || FrameGenerationWindowHidden() || recovery_.window_pause);
   }
   void NoteRealPresent(bool ok);
   void ReportNextGeneratedPresent();
-  // The pacer is paused for the life of the scope.
+  // A successful park pauses the pacer for the life of the scope.
+  // An unfinished park leaves the request in place for the next boundary.
   class PauseScope {
    public:
-    explicit PauseScope(FrameGeneration& fg, bool require_parked = false)
-        : fg_(fg), parked_(fg.PausePacer(require_parked)) {}
+    explicit PauseScope(FrameGeneration& fg) : fg_(fg), parked_(fg.PausePacer()) {}
     ~PauseScope() { if (parked_) fg_.ResumePacer(); }
     explicit operator bool() const { return parked_; }
     PauseScope(const PauseScope&) = delete;
@@ -407,7 +407,7 @@ class FrameGeneration {
   bool DrainPresentQueue();
   bool WaitFence(plume::RenderCommandFence* fence, ffx_fg::PacerWait kind,
                  const char* before, const char* after);
-  void PacerTimedOut(const char* wait);
+  void PacerTimedOut(const char* wait, bool even_if_hidden = false);
 #ifndef _WIN32
   plume::RenderCommandFence* pending_pacer_fence_ = nullptr;
 #endif

@@ -370,7 +370,7 @@ void FrameGeneration::Publish(bool setting) {
   }
 }
 
-FrameGeneration::Change FrameGeneration::Poll() {
+FrameGeneration::Change FrameGeneration::Poll(bool can_switch_on) {
   if (!initialized_) {
     return Change::kNone;
   }
@@ -393,7 +393,7 @@ FrameGeneration::Change FrameGeneration::Poll() {
     if (active_) {
       wanted = !memory_blocked_;  // set by Generate, AcquireSlot or the line above: switched off
     } else if (!switching_on_) {
-      wanted = RoomToSwitchOn();
+      wanted = can_switch_on && RoomToSwitchOn();
     }
   }
   wanted_ = wanted;
@@ -1085,7 +1085,7 @@ std::string FrameGeneration::TakeSummary() {
 // the pacer
 // ---------------------------------------------------------------------------
 
-bool FrameGeneration::PausePacer([[maybe_unused]] bool require_parked) {
+bool FrameGeneration::PausePacer() {
   {
     std::unique_lock lock(mu_);
     if (!running_) {
@@ -1093,28 +1093,14 @@ bool FrameGeneration::PausePacer([[maybe_unused]] bool require_parked) {
     }
     pause_ = true;
     cv_.notify_all();
-#ifdef _WIN32
-    const bool parked =
-        cv_.wait_for(lock, std::chrono::seconds(5), [this] { return !running_ || (idle_ && queue_.empty()); });
-    if (!parked) {
-      if (require_parked) {
-        pause_ = false;
-        cv_.notify_all();
-        return false;
-      }
-      REXLOG_WARN("[gpu] frame generation: the pacer did not stop presenting in 5 s; the swap chain "
-                  "is changed under it");
-    }
-#else
     const auto parked = [this] { return !running_ || (idle_ && queue_.empty()); };
-    // Once timed out, poll on later frames while the pacer retains the swap chain.
-    if (!parked() && (FrameGenerationWindowHidden() || pacer_timed_out_.load() || !ffx_fg::WaitOrFallBack(ffx_fg::PacerWait::kPause,
-        [&](auto limit) { return cv_.wait_for(lock, limit, parked); },
-        [&] { PacerTimedOut("pause"); }))) return false;
-#endif
+    // Leave the pause requested after a timeout so the next boundary can observe it parked.
+    if (!ffx_fg::WaitForPacerPark(parked(), FrameGenerationWindowHidden(), pacer_timed_out_.load(),
+          [&](auto limit) { return cv_.wait_for(lock, limit, parked); },
+          [&] { PacerTimedOut("pause", /*even_if_hidden=*/true); })) return false;
   }
 #ifdef _WIN32
-  if (!DrainPresentQueue() && require_parked) {
+  if (!DrainPresentQueue()) {
     ResumePacer();
     return false;
   }
@@ -1148,8 +1134,8 @@ void FrameGeneration::ReportNextGeneratedPresent() {
   report_next_generated_present_ = true;
 }
 
-void FrameGeneration::PacerTimedOut(const char* wait) {
-  if (ffx_fg::MarkPacerTimeout(FrameGenerationWindowHidden(), pacer_timed_out_)) {
+void FrameGeneration::PacerTimedOut(const char* wait, bool even_if_hidden) {
+  if (ffx_fg::MarkPacerTimeout(!even_if_hidden && FrameGenerationWindowHidden(), pacer_timed_out_)) {
     REXLOG_WARN("[gpu] frame generation: {} timed out; switching to real frames when the queue drains", wait);
     cv_.notify_all();
   }

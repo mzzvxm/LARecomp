@@ -1650,7 +1650,7 @@ bool Renderer::RebuildSwapChain() {
   }
   // With frame generation the pacer presents: it stops first, and the present queue's work (every
   // image it copied or presented) is waited for.
-  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
+  const FrameGeneration::PauseScope pause(fg_);
   if (!pause) return false;
   // The back buffers are about to be released (and on D3D12 Release()d by
   // Plume's resize): nothing in flight may still write them.
@@ -1829,7 +1829,7 @@ bool Renderer::MaybeForceSwapChainLoss() {
     return false;
   }
   FlushDeferredPresent(/*wait=*/true);
-  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
+  const FrameGeneration::PauseScope pause(fg_);
   if (!pause) {
     REXLOG_WARN("[gpu] forced swap chain loss skipped: frame generation pacer did not park and drain");
     return false;
@@ -1863,7 +1863,7 @@ bool Renderer::RecoverSwapChain() {
   swap_chain_retry_ = now;
   // The window pause clears when frame generation switches off. A lost chain
   // defers that switch, so recover it after parking the pacer even if the pause is set.
-  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
+  const FrameGeneration::PauseScope pause(fg_);
   if (!pause) return false;
   frames_.WaitIdle();
   SwapChain::Recreated result;
@@ -1990,6 +1990,7 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   //    generation the pacer is paused for it (the new chain stays on the present queue).
 #ifdef _WIN32
   const FrameGeneration::PauseScope fg_pause(fg_);
+  if (!fg_pause) return false;
 #endif
   frames_.WaitIdle();
   SwapChain::Recreated result;
@@ -2310,7 +2311,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
   frame_generation_waits_for_xell_ = false;
   if (ShuttingDown() || device_.IsLost()) return false;
   using Provider = FrameGenerationProvider;
-  const auto fsr = fg_.Poll();
+  const auto fsr = fg_.Poll(!dlssg_.active());
   const auto dlss = dlssg_.Poll();
   const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
   const auto transition = ChooseFrameGenerationTransition(requested, !swap_chain_.empty(), {
@@ -2362,7 +2363,15 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
   {
     // The latency reducer's calls that name the chain wait until the new one is in.
     latency::SwapChainChange latency_change;
-    swap_chain_.SetFactoryWrapper(on ? &dlss::UpgradeFactory : nullptr);
+    auto wrap_factory = on ? &dlss::UpgradeFactory : nullptr;
+    if (on && ActiveBackend() == Backend::kD3D12 && larecomp::settings::debug_menu.Get() &&
+        larecomp::settings::mcla_test_dlss_wrapper_refusal.Get()) {
+      wrap_factory = +[](void**) {
+        REXLOG_INFO("[gpu] dlss frame generation: the test declined factory wrapping");
+        return false;
+      };
+    }
+    swap_chain_.SetFactoryWrapper(wrap_factory);
     result = swap_chain_.RecreateOn(nullptr, hdr,
                                     on ? dlssg_.WantsVsync() : larecomp::settings::mcla_gpu_vsync.Get(),
                                     on ? std::function<void()>{}
@@ -2421,22 +2430,16 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
     REXLOG_INFO("[gpu] frame generation: switching {} (the swap chain is made again on the {} queue)",
                 on ? "on" : "off", on ? "present" : "render");
   };
-#ifdef _WIN32
-  begin_switch();
-  if (on && !fg_.PrepareSwitchOn(swap_chain_.format())) return false;
-#endif
   // The swap chain on the other queue: nothing in flight may name the back buffers (on the render
   // queue by WaitIdle, on the present queue by the pacer's pause), and the latency reducer's calls
   // that name the chain wait until the new one is in.
   const bool hdr = swap_chain_.hdr();
   bool ok = true;
   {
-    const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
+    const FrameGeneration::PauseScope pause(fg_);
     if (!pause) return false;
-#ifndef _WIN32
     begin_switch();
     if (on && !fg_.PrepareSwitchOn(swap_chain_.format())) return false;
-#endif
     frames_.WaitIdle();
     if (device_.CheckLost("before FSR frame generation swap chain switch")) return false;
     SwapChain::Recreated result;
