@@ -967,6 +967,7 @@ bool Renderer::Shutdown(bool fast_exit) {
   capture_readback_.Shutdown();
   hdr_tone_.Shutdown();
   hdr_scene_.Shutdown();
+  xess_inputs_.Release(passes_, frames_);
   layers_.Shutdown();
   overlay_.Shutdown();
   if (!join_if_alive("joining the present pipeline builder", [this] { present_.Shutdown(); })) return true;
@@ -1542,6 +1543,10 @@ plume::RenderCommandList* Renderer::OpenFrameList() {
   }
   heap_.RecordPendingBarriers(list);
   occlusion_.BeginFrame(list, slot);
+  const bool xess = swap_chain_.using_xess_proxy();
+  temporal_.RequestVectorsForXessFrameGeneration(xess);
+  layers_.Request(FrameLayers::kRequesterXessFrameGeneration, xess);
+  if (!xess) xess_inputs_.Release(passes_, frames_);
   scene_.BeginFrame(list, slot);
   if (device_.IsLost()) {
     frames_.Abandon();
@@ -2691,7 +2696,8 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
   timing_.Mark(list, slot, GpuTiming::kOverlayBegin);
   pass_timing_.Mark(list, "overlay");
   markers_.Push(list, "Overlay", PerfMarkers::kPhase);
-  overlay_draws_ += overlay_.Draw(list, slot, swap_chain_.width(), swap_chain_.height());
+  const auto overlay_draws = overlay_.Draw(list, slot, swap_chain_.width(), swap_chain_.height());
+  overlay_draws_ += overlay_draws;
   markers_.Pop(list, PerfMarkers::kPhase);
   timing_.Mark(list, slot, GpuTiming::kOverlayEnd);
   list->setFramebuffer(nullptr);
@@ -2711,6 +2717,17 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     args.back_buffers = swap_chain_.image_count();
     args.hdr = swap_chain_.hdr();
     dlssg_.Record(list, args);
+  }
+  if (swap_chain_.using_xess_proxy()) {
+    // The back buffer can show overlays and diagnostic views which the separated layers lack.
+    if (source == PresentSource::kGuest && !present_tag_ && !overlay_draws &&
+        !larecomp::settings::mcla_gpu_hdr_layers_view.Get() &&
+        !larecomp::settings::mcla_gpu_hdr_test_pattern.Get()) {
+      xess_inputs_.Record(list, frames_, passes_, layers_, present_, temporal_,
+                          {swap_chain_.width(), swap_chain_.height()}, swap_chain_.format(), swap_chain_.hdr());
+    } else {
+      xess_inputs_.Skip();
+    }
   }
   markers_.PopAll(list);  // Frame
   timing_.Mark(list, slot, GpuTiming::kFrameEnd);

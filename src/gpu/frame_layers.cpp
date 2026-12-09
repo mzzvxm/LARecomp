@@ -12,6 +12,7 @@
 #include "draw_state.h"
 #include "host_shaders.h"
 #include "pass_timing.h"
+#include "present.h"
 #include "texture_bytes.h"
 
 namespace mcla::gpu {
@@ -19,6 +20,15 @@ namespace mcla::gpu {
 namespace {
 
 constexpr plume::RenderFormat kLayerFormat = plume::RenderFormat::R8G8B8A8_UNORM;
+
+struct FrameGenerationUiPush {  // hlsl/dlssg_ui_ps.hlsl
+  uint32_t ui, ramp, src_width, src_height;
+  float origin_x, origin_y, scale_x, scale_y;
+  float hdr_white, hdr_peak, hdr_knee;
+  uint32_t hdr_flags, gap;
+  float ui_alpha;
+};
+static_assert(sizeof(FrameGenerationUiPush) <= HostPasses::kPushConstantBytes);
 
 const char* CauseName(FrameLayers::Cause cause) {
   switch (cause) {
@@ -788,6 +798,39 @@ void FrameLayers::OnGuestPresent() {
 
 FrameLayers::Frame FrameLayers::presentable() const {
   return presented_;
+}
+
+bool FrameLayers::DrawFrameGenerationImages(plume::RenderCommandList* list, PresentPass& present,
+                                           const Frame& layer, const HostImage* float_scene,
+                                           HostImage& hudless, HostImage& ui,
+                                           plume::RenderPipeline& pipeline, bool hdr) {
+  present.PrepareImage(list, hudless.width, hudless.height,
+                       float_scene ? *float_scene : *layer.hudless, float_scene != nullptr, layer.gap);
+  if (!present.source_ready()) return false;
+
+  list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                 plume::RenderTextureBarrier(hudless.texture.get(), plume::RenderTextureLayout::COLOR_WRITE));
+  list->setFramebuffer(hudless.framebuffer.get());
+  list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
+  present.Draw(list, hudless.width, hudless.height);
+  list->setFramebuffer(nullptr);
+
+  // Put the premultiplied UI in the same fitted rectangle and output colour space as the scene.
+  uint32_t x = 0, y = 0, w = 0, h = 0;
+  present.LastFit(&x, &y, &w, &h);
+  FrameGenerationUiPush push{layer.ui->slot, present.ramp_slot(), layer.width, layer.height,
+                            float(x), float(y), w ? float(layer.width) / float(w) : 1.0f,
+                            h ? float(layer.height) / float(h) : 1.0f,
+                            0.0f, 0.0f, 0.0f, 0, layer.gap, UiAlphaFor(layer)};
+  if (hdr) {
+    const HdrLevels& levels = present.hdr_levels();
+    push.hdr_white = levels.white;
+    push.hdr_peak = levels.peak;
+    push.hdr_knee = levels.knee;
+    push.hdr_flags = levels.flags & 1u;
+  }
+  passes_->DrawInto(list, ui, &pipeline, &push, sizeof(push), /*clear=*/true);
+  return true;
 }
 
 const HostImage* FrameLayers::FloatSceneOf(const Frame& frame, uint32_t width,
