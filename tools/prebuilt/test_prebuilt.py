@@ -65,8 +65,9 @@ class Fixture(unittest.TestCase):
             check_strings(self.archive, [self.source])
 
     def package_key(self, toolchain):
-        key = dict(game_commit='1' * 40, sdk_commit='2' * 40, defines=['FEATURE'], cpu_level='baseline',
-                   toolchain=toolchain, archive_version=1, preset='release')
+        platform = 'linux' if toolchain == 'linux-kit-5' else 'windows'
+        key = dict(commit='1' * 40, sdk_commit='2' * 40, defines=['FEATURE'], cpu_level='baseline',
+                   toolchain=toolchain, format=1, os=platform)
         (self.build / 'prebuilt-key.json').write_text(json.dumps(key), encoding='utf-8')
         self.archive.write_bytes(b'public code')
         for file in LICENSES:
@@ -77,19 +78,23 @@ class Fixture(unittest.TestCase):
 
     def assert_manifest(self, data, key):
         manifest = json.loads(data)
-        self.assertEqual(manifest['key'], key)
-        self.assertEqual(manifest['id'], identity(dict(reversed(list(key.items())))))
-        self.assertEqual(manifest['archive_sha256'], hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        self.assertEqual({name: manifest.pop(name) for name in key}, key)
+        self.assertEqual(identity(key), identity(dict(reversed(list(key.items())))))
+        self.assertEqual(manifest.pop('sha256'), hashlib.sha256(self.archive.read_bytes()).hexdigest())
+        self.assertEqual(manifest.pop('size'), self.archive.stat().st_size)
         self.assertEqual(manifest['runner'], {'image': 'runner', 'version': '42'})
+        self.assertEqual(set(manifest), {'runner'})
 
     def test_windows_package_and_missing_licence(self):
         key = self.package_key('llvm-mingw-20250709')
         output = self.root / 'packages'
         asset = write_package(self.source, self.build, output, 'runner', '42')
+        self.assertEqual(asset.name, 'larecomp-code-111111111111-windows-x86_64-baseline.zip')
         with zipfile.ZipFile(asset) as zip:
             self.assertEqual(len(zip.namelist()), len(LICENSES) + 2)
             self.assert_manifest(zip.read('manifest.json'), key)
             self.assertEqual(zip.read('larecomp-public.a'), self.archive.read_bytes())
+            self.assertIn('LICENSES/LICENSE', zip.namelist())
         (self.source / 'LICENSE').unlink()
         with self.assertRaisesRegex(ValueError, 'licence file'):
             write_package(self.source, self.build, output, 'runner', '42')
@@ -98,11 +103,12 @@ class Fixture(unittest.TestCase):
     def test_linux_package(self):
         key = self.package_key('linux-kit-5')
         asset = write_package(self.source, self.build, self.root / 'packages', 'runner', '42')
+        self.assertEqual(asset.name, 'larecomp-code-111111111111-linux-x86_64-baseline.tar.br')
         tar = self.root / 'package.tar'
         subprocess.run(['brotli', '-d', '-o', tar, asset], check=True)
         with tarfile.open(tar) as bundle:
             self.assertTrue(all(member.isfile() for member in bundle))
-            self.assertIn('licenses/ffx-fsr1/LICENSE.txt', bundle.getnames())
+            self.assertIn('LICENSES/ffx-fsr1/LICENSE.txt', bundle.getnames())
             self.assert_manifest(bundle.extractfile('manifest.json').read(), key)
 
 if __name__ == '__main__':
