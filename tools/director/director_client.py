@@ -4,6 +4,7 @@ See documentation/DIRECTOR-PROTOCOL.md for the command and event formats.
 """
 import argparse
 import json
+import math
 import os
 import socket
 import struct
@@ -1392,10 +1393,28 @@ class MockServer:
         base = self._safe_path(a["dir"])
         if base is None:
             return self._err("refused", "the dir must be relative, with no '..' and no drive")
-        if not self.fixed and a["times"]:
+        if a["times"] and (not self.fixed or not math.isfinite(self.fps) or self.fps <= 0.0):
             return self._err("not_ready", "shot.schedule needs the fixed step: call transport.mode {fixed:true} first (the stills must fall on the take's frames)")
         times = sorted(float(t) for t in a["times"])
-        self.schedule = [(t, base / f"t{int(t * 1000 + 0.5):06d}-{i + 1:04d}.png", i + 1, len(times)) for i, t in enumerate(times)]
+        buckets = []
+        for t in times:
+            scaled = t * 1000.0
+            index = (t - self.sim_t) / (1.0 / self.fps) - 0.5
+            if not (0.0 <= scaled < 2**63 and -2**63 <= index < 2**63):
+                return self._err("bad_args", "shot.schedule: a time is too large to schedule")
+            fraction, whole = math.modf(scaled)
+            milliseconds = int(whole) + (fraction >= 0.5)
+            step = max(1, math.ceil(index))
+            if buckets:
+                if milliseconds == buckets[-1][0]:
+                    return self._err("bad_args", "shot.schedule: two times round to the same PNG millisecond")
+                if step == buckets[-1][1]:
+                    return self._err("bad_args", "shot.schedule: two times select the same fixed step")
+            buckets.append((milliseconds, step))
+        self.schedule = [
+            (t, base / f"t{ms:06d}-{i:04d}.png", i, len(times))
+            for i, (t, (ms, _)) in enumerate(zip(times, buckets), 1)
+        ]
         return self._ok({"count": len(times), "dir": str(base)})
 
     def _cmd_take_render(self, a, ctx):
