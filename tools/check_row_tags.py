@@ -32,7 +32,7 @@ PARTLY_LIVE = {
     "language": "the text table reloads at once; the language the UI movies were given and the mapper's flags are read at start (pause_menu.cpp ApplyLanguageNow)",
 }
 
-SUFFIX_TEXT = re.compile(r'^\s*\(([A-Z0-9 ]+)\)\s*$')   # " (RESTART)", " (NEXT START)", " (NEXT HOST)", " (ON RELOAD)"
+SUFFIX_TEXT = re.compile(r'^\s*\(([A-Z0-9 ]+)\)\s*$')   # " (RESTART)", " (NEXT START)", " (NEXT LOBBY)", " (ON RELOAD)"
 CATALOG_CALL = re.compile(r'\b(Toggle|Pick|Num|Pct|Slider|Text|Choice)\(\s*"(\w+)"')
 CATALOG_TAGS = ("Restart", "OnReload", "NextHost")
 
@@ -184,7 +184,7 @@ def selftest():
     check(judge_pause([row("skip_intro", [], True)], restart) == [], "T2: a dynamic suffix counts")
     check(len(judge_pause([row("mcla_gpu_ao", ["RESTART"])], restart)) == 1, "T1: RESTART on a live setting fails")
     check(judge_pause([row("language", ["RESTART"])], restart) == [], "T1: PARTLY_LIVE is allowed")
-    check(judge_pause([row("net_lift_big_session_limits", ["NEXT HOST"])], restart) == [], "NEXT HOST on a live setting is allowed")
+    check(judge_pause([row("net_lift_big_session_limits", ["NEXT LOBBY"])], restart) == [], "NEXT LOBBY on a live setting is allowed")
     sample = 'Toggle("disable_msaa", "MSAA", "d", inverted: true, tag: Restart),\nToggle("perf_no_trees", "F", "d", tag: OnReload),\nToggle("a_live", "A", "x \\"Restart\\" y"),'
     rows = catalog_rows(sample)
     check(rows == [("disable_msaa", "Restart"), ("perf_no_trees", "OnReload"), ("a_live", None)], f"the catalog parser reads the tags and ignores strings: {rows}")
