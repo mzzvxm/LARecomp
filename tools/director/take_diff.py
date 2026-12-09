@@ -540,8 +540,8 @@ def curve(paths, at, cols, start):
 POSE_WORDS = (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14)   # the twelve matrix words that are logged (the fourth word of each row is padding)
 MAX_CARS = 6
 # Compared as the time elapsed since the first compared row (two takes reach the scene at different game ages: the absolute clocks differ by the offset).
-RELATIVE = ("frame_ctr", "clock_total", "clock_game", "mode_timer")
-CLOCK_COLS = {"scene_t", "dt", "dt_unscaled", "time_scale", "frame_ctr", "clock_total", "clock_game", "mode_timer"}
+RELATIVE = ("frame_ctr", "capture_update", "clock_total", "clock_game", "mode_timer")
+CLOCK_COLS = {"scene_t", "dt", "dt_unscaled", "time_scale", *RELATIVE}
 WORLD_COLS = {"weather", "paused", "live", "scene_state"}
 COUNT_COLS = {"p_ok", "cam_ok", "n_cars"}
 META2 = {"tick", "mark", "wall_ms", "lost"}
@@ -567,7 +567,7 @@ def col_class(name):
         return "meta"
     if name in CLOCK_COLS:
         return "clock"
-    if name == "rng":
+    if name == "rng" or name.startswith("rng_"):
         return "rng"
     if name == "hour":
         return "hour"
@@ -825,7 +825,7 @@ def compare_tol(a, b, align=None, tol_spec="", clocks=False, rng=False, strict=F
             d = abs((va[k] - a0) - (vb[k] - b0))
             if d != d:
                 d = float("inf")
-            slack = 0.0 if c == "frame_ctr" else 2.0 * (f32_ulp(va[k]) + f32_ulp(vb[k]))
+            slack = 0.0 if c in ("frame_ctr", "capture_update") else 2.0 * (f32_ulp(va[k]) + f32_ulp(vb[k]))
             if d > slack:
                 if st.first_diff is None:
                     st.first_diff = k
@@ -1102,10 +1102,13 @@ def v2_columns():
 
 
 def synth2(path, rows=300, wait=20, dt=1 / 60, fixed=True, jitter=0.0, drift=None, car_drift=None, rng_seed=12345, rng_jump=None, mark_at=None,
-           finish_at=None, lost_at=None, closed=True, clock_skew=0.0, scene=True, extra_col=None, speed=0.00022, n_cars=2, rot_off=None):
+           finish_at=None, lost_at=None, closed=True, clock_skew=0.0, scene=True, extra_col=None, speed=0.00022, n_cars=2, rot_off=None,
+           script_seed=None):
     """A made-up v2 log: `wait` rows with the scene waiting, then the scene running; a parked player car (x jitters by `jitter` metres, from `drift`=(row,
     metres) on it has moved), two scene cars, a camera that never moves. `fixed` = dt is one value; else it varies a little from row to row."""
     cols = v2_columns() + ([extra_col] if extra_col else [])
+    if script_seed is not None:
+        cols.append("rng_script_lo")
     lines = [f"#statelog v2 scene={'park' if scene else '-'} started=20261113-120000 fixed_step_fps={1 / dt:g} step_ticks=831250 tick_seconds=2.005012512e-08" if fixed
              else "#statelog v2 scene=park started=20261113-120000 fixed_step_fps=0 step_ticks=0 tick_seconds=2.005012512e-08", ",".join(cols)]
     chain = 0
@@ -1122,6 +1125,8 @@ def synth2(path, rows=300, wait=20, dt=1 / 60, fixed=True, jitter=0.0, drift=Non
              "clock_total": f"{(i * dt * (1 + clock_skew)):.9g}", "clock_game": f"{(i * dt):.9g}", "mode_timer": f"{(30 + i * dt * (1 + clock_skew)):.9g}",
              "rng": rng_seed + i + (rng_jump or 0), "hour": 17.3999996, "weather": 0, "paused": 0, "live": 1, "p_ok": 1,
              "p_speed": f"{speed:.9g}", "cam_ok": 1, "n_cars": n_cars}
+        if script_seed is not None:
+            v["rng_script_lo"] = script_seed + i
         pose = {0: -0.880069196, 1: 0.0443580896, 2: -0.472769111, 4: 0.0215489343, 5: 0.998332322, 6: 0.0535558723, 8: 0.474356323, 9: 0.0369452015,
                 10: -0.879557371, 12: px, 13: 17.5570717, 14: -808.407166}
         if rot_off:   # (offset, slope a scene row): the player's rotation cell p_m1 is `offset` off in every row (a rest pose from before the scene) and drifts by `slope` a row of the scene
@@ -1225,6 +1230,12 @@ def selftest_v2(run, check, p, exe=None):
           and "not in the verdict, rng: differs from row 0" in text and "not in the verdict, clock_total: differs from row 1" in text, text)
     rc, text = run([p("v_r1.csv"), p("v_r2.csv"), "--rng"])
     check("v2: --rng puts the generator in the verdict", rc == 1 and "rng" in text, text)
+    synth2(p("v_script_a.csv"), script_seed=19)
+    synth2(p("v_script_b.csv"), script_seed=23)
+    rc, text = run([p("v_script_a.csv"), p("v_script_b.csv")])
+    check("v2: new generator columns are excluded by default", rc == 0, text)
+    rc, text = run([p("v_script_a.csv"), p("v_script_b.csv"), "--strict"])
+    check("v2: strict comparison names the changed script generator field", rc == 1 and "rng_script_lo" in text, text)
     rc, text = run([p("v_r1.csv"), p("v_r2.csv"), "--clocks"])
     check("v2: --clocks puts the clocks in the verdict", rc == 1 and "FIRST DIVERGENCE" in text, text)
     synth2(p("v_x1.csv"), clock_skew=0.0)

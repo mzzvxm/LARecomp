@@ -25,6 +25,8 @@
 
 namespace mc::cinematic::statelog {
 
+struct WheelSample;
+
 // Once per game update on the game thread (Patch_DeltaTimePre), before the scene runner's own step: the row is the state after the
 // update before it.
 void Tick();
@@ -43,7 +45,7 @@ void SetTakeFolder(const std::string& folder);
 // matrix (right, up, back, position, 16 floats: the entity's world matrix) of car `index` and says whether it has a pose this update.
 struct CarSource {
     size_t (*count)();
-    bool (*get)(size_t index, char* id, size_t id_size, float matrix[16]);
+    bool (*get)(size_t index, char* id, size_t id_size, float matrix[16], WheelSample& wheels);
 };
 bool RegisterCarSource(const CarSource* source);
 

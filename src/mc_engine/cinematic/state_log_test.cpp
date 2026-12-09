@@ -112,8 +112,8 @@ Sample Parked(uint64_t tick) {
 
 void TestColumns() {
     const std::vector<std::string> names = ColumnNames();
-    // 4 meta + 2 scene + 7 clock + 5 world + (1 + 12 + 1) player + (1 + 12) camera + 1 + 6 cars x 14 + 6 hashes
-    const size_t want = 4 + 2 + 7 + 5 + 14 + 13 + 1 + 6 * 14 + 6;
+    constexpr size_t wheels = 2 + 4 * 4;
+    const size_t want = 4 + 2 + 8 + 18 + 14 + wheels + 13 + 1 + 6 * (14 + wheels) + 6;
     Check(names.size() == want, "the column count is " + std::to_string(want) + " (got " + std::to_string(names.size()) + ")");
     std::set<std::string> unique(names.begin(), names.end());
     Check(unique.size() == names.size(), "every column name is unique");
@@ -174,6 +174,14 @@ void TestRow() {
     withCars.car[0].m[12] = 817.0f;
     withCars.car[0].m[13] = 17.6f;
     withCars.car[0].m[14] = -797.3f;
+    withCars.capture_update = 812;
+    withCars.visual.lo = 0x12345678u;
+    withCars.config.hi = 36;
+    withCars.script.lo = 0xFFFFFFFFu;
+    withCars.p_wheels.contacts = 0;
+    withCars.p_wheels.wheel[0].height = -0.5f;
+    withCars.car[0].wheels.count = 4;
+    withCars.car[0].wheels.wheel[3].spin = 1.25f;
     SetId(withCars.car[1], "a,b\n\"c\"");  // a hostile id
     Chain c2;
     const std::string r2 = RowText(withCars, &c2);
@@ -183,6 +191,14 @@ void TestRow() {
     Check(std::strtof(Field(r2, "c0_m12").c_str(), nullptr) == 817.0f, "car position x");
     CheckEq(Field(r2, "c1_id"), "a;b;;c;", "a comma, a line break and quotes in an id become ';'");
     CheckEq(Field(r2, "n_cars"), "2", "n_cars");
+    CheckEq(Field(r2, "capture_update"), "812", "capture update can be joined with the take");
+    CheckEq(Field(r2, "rng_visual_lo"), "305419896", "visual generator");
+    CheckEq(Field(r2, "rng_config_hi"), "36", "configuration generator");
+    CheckEq(Field(r2, "rng_script_lo"), "4294967295", "script generator preserves all bits");
+    CheckEq(Field(r2, "p_w0_y"), "-0.5", "player tyre height");
+    CheckEq(Field(r2, "p_contacts"), "0", "observed zero contacts");
+    CheckEq(Field(r2, "c0_w3_spin"), "1.25", "scene car wheel spin");
+    CheckEq(Field(r2, "c1_contacts"), "", "unavailable contacts");
 
     // a mark with a comma
     Sample marked = Parked(7);
@@ -224,6 +240,8 @@ void TestHashes() {
     CheckEq(Field(rb, "hash"), Field(ra, "hash"), "the hash leaves out the clocks, the generator, the scene clock, the wall time and the padding");
     CheckEq(Field(rb, "chain"), Field(ra, "chain"), "so the chains agree too");
     CheckEq(Field(rb, "h_player"), Field(ra, "h_player"), "and the player group");
+    t.p_wheels.wheel[0].angle = 0.0f;
+    Check(Field(RowText(t, nullptr), "h_player") != Field(ra, "h_player"), "observed zero wheel angle differs from a missing reading");
 
     // 1e-7 m of a position changes the hash
     Sample p = Parked(5);
