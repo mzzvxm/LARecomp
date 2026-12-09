@@ -292,6 +292,10 @@ add_executable(larecomp_stencil_ref_test EXCLUDE_FROM_ALL stencil_ref_test.cpp)
 
 # Vulkan pipeline cache file identity and snapshot rules, standalone like pipeline_wait_test.
 add_executable(larecomp_vulkan_pipeline_cache_test EXCLUDE_FROM_ALL vulkan_pipeline_cache_test.cpp)
+# When the pipeline prebuild's Vulkan cache save or stamp write fails, the setup action reports failed and keeps the previous stamp
+# (pipeline_prebuild_publish_rules.h): cmake --build <dir> --target larecomp_pipeline_prebuild_publish_rules_test, then run it (exit 0 = passed).
+add_executable(larecomp_pipeline_prebuild_publish_rules_test EXCLUDE_FROM_ALL pipeline_prebuild_publish_rules_test.cpp ../os/file_replace.cpp)
+target_include_directories(larecomp_pipeline_prebuild_publish_rules_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 # The capture sync's counting and decision (sync_builds.h) have a check that needs no renderer:
 #   cmake --build <dir> --target larecomp_sync_builds_test, then run src/gpu/larecomp_sync_builds_test (exit 0 = passed).
 add_executable(larecomp_sync_builds_test EXCLUDE_FROM_ALL sync_builds_test.cpp)
