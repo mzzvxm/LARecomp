@@ -444,14 +444,19 @@ void Device::Shutdown(const std::function<void(const char*)>& part) {
   debug_layer_ = false;
 }
 
-bool Device::LoadedVulkanPipelineCache() const {
-  return vulkan_pipeline_cache_ && vulkan_pipeline_cache_->loaded();
+std::string Device::PersistentVulkanPipelineCacheName() const {
+  return vulkan_pipeline_cache_ ? vulkan_pipeline_cache_->filename() : std::string();
 }
 
-bool Device::SaveVulkanPipelineCache() {
-  if (!vulkan_pipeline_cache_) return true;
+uint64_t Device::LoadedVulkanPipelineCacheBytes() const {
+  return vulkan_pipeline_cache_ ? vulkan_pipeline_cache_->loaded_bytes() : 0;
+}
+
+vulkan_pipeline_cache::SaveResult Device::SaveVulkanPipelineCache() {
+  using vulkan_pipeline_cache::SaveResult;
+  if (!vulkan_pipeline_cache_) return SaveResult::kUnavailable;
   const auto work = BeginPipelineWork();
-  return work && vulkan_pipeline_cache_->Save(*device_, IsLost());
+  return work && device_ ? vulkan_pipeline_cache_->Save(*device_, IsLost()) : SaveResult::kFailed;
 }
 
 std::unique_ptr<plume::RenderTexture> Device::CreateTexture(const plume::RenderTextureDesc& desc,

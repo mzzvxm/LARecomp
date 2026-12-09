@@ -43,6 +43,11 @@
 // pipelines of its own) builds again; the driver answers the old ones from its cache, so it is
 // quick. The stamp cannot know that the player cleared the driver's shader cache (Windows' Disk
 // Cleanup does); precache_pipelines_force builds regardless.
+// With Vulkan persistence, an ordinary matching stamp also needs a loaded native cache with a
+// payload. If a successful prebuild publishes only the Vulkan header, setup records that driver
+// outcome and the native cache name in a stamp comment. A repeat with the same key and cache
+// identity returns "not needed" when the cache still holds only its header. The game prepares the
+// pipelines at startup.
 //
 // Not covered: the renderer's own pipelines (resolve conversions, decode, host_precache.h; about
 // 40 of them, 2 s on a warm driver cache): they need the resolve and texture components, which need
@@ -80,9 +85,9 @@ struct PrebuildEvents {
 };
 
 enum class PrebuildStatus : uint8_t {
-  kBuilt,       // ok: the pipelines were made and the cache files written
+  kBuilt,       // ok: the pipelines were made
   kUpToDate,    // ok: the stamp says it was done for this driver, pack and exe
-  kNotNeeded,   // ok: the Plume renderer is off, or the pipeline cache is (nothing to prepare)
+  kNotNeeded,   // ok: setup has nothing to prepare or the Vulkan driver supplied no payload
   kNoList,      // ok: nothing is listed (no starter list, no cache file): nothing to make
   kNoPack,      // failed: no shader pack to make the pipelines from
   kNoDevice,    // failed: no graphics device could be made (for the asked backend)

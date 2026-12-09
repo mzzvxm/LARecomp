@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace mcla::gpu::vulkan_pipeline_cache {
 
@@ -62,8 +63,41 @@ constexpr bool Warm(uint64_t loaded_bytes) {
   return loaded_bytes > kHeaderSize;
 }
 
-constexpr bool CanUsePrebuildStamp(bool stamp_matches, bool persistent_cache, bool cache_loaded) {
-  return stamp_matches && (!persistent_cache || cache_loaded);
+enum class SaveResult : uint8_t {
+  kFailed,
+  kUnavailable,
+  kHeaderOnly,
+  kPayload,
+};
+
+enum class PrebuildStamp : uint8_t {
+  kBuild,
+  kUpToDate,
+  kHeaderOnly,
+};
+
+// An ordinary stamp predates this optional comment and still works with a loaded payload.
+// Only setup can write the comment, after it makes pipelines and publishes a header-only
+// snapshot. A matching comment and header let a repeat return the no-payload outcome.
+inline constexpr std::string_view kHeaderOnlyStamp = "# vulkan_cache=header-only ";
+
+constexpr PrebuildStamp CheckPrebuildStamp(std::string_view stamp, std::string_view expected,
+                                          std::string_view cache_name, uint64_t loaded_bytes) {
+  if (!stamp.starts_with(expected)) {
+    return PrebuildStamp::kBuild;
+  }
+  if (cache_name.empty() || Warm(loaded_bytes)) {
+    return PrebuildStamp::kUpToDate;
+  }
+  const auto comment = stamp.substr(expected.size());
+  if (loaded_bytes == kHeaderSize && comment.starts_with(kHeaderOnlyStamp)) {
+    const auto name = comment.substr(kHeaderOnlyStamp.size());
+    const auto end = name.find('\n');
+    if (end != std::string_view::npos && name.substr(0, end) == cache_name) {
+      return PrebuildStamp::kHeaderOnly;
+    }
+  }
+  return PrebuildStamp::kBuild;
 }
 
 }  // namespace mcla::gpu::vulkan_pipeline_cache
