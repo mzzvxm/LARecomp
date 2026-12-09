@@ -46,9 +46,8 @@ class Fixture(unittest.TestCase):
         ):
             relative = obj.relative_to(self.build).as_posix()
             records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n{deps}'
-            with patch('checks.output', side_effect=[relative, obj.name, records]):
-                with self.assertRaisesRegex(ValueError, reason):
-                    check_archive(args)
+            with patch('checks.output', side_effect=[relative, obj.name, records]), self.assertRaisesRegex(ValueError, reason):
+                check_archive(args)
 
     @unittest.skipUnless(shutil.which('cmake'), 'CMake is required for the source partition test')
     def test_a_new_inactive_kit_source_must_be_classified_in_both_modes(self):
@@ -70,7 +69,7 @@ class Fixture(unittest.TestCase):
                 subprocess.run(command, check=True, capture_output=True, text=True)
                 fixture.write_text(gpu.replace(needle, needle + '\n    target_sources(larecomp_gpu PRIVATE temporal_xyz.cpp)'),
                                    encoding='utf-8')
-                planted = subprocess.run(command, capture_output=True, text=True)
+                planted = subprocess.run(command, check=False, capture_output=True, text=True)
                 self.assertNotEqual(planted.returncode, 0)
                 self.assertIn('Renderer kit source src/gpu/temporal_xyz.cpp must be listed as local', planted.stderr)
 
@@ -108,8 +107,8 @@ class Fixture(unittest.TestCase):
 
     def package_key(self, toolchain):
         platform = 'linux' if toolchain == 'linux-kit-5' else 'windows'
-        key = dict(commit='1' * 40, sdk_commit='2' * 40, defines=['FEATURE'], cpu_level='baseline',
-                   toolchain=toolchain, format=1, os=platform)
+        key = {'commit': '1' * 40, 'sdk_commit': '2' * 40, 'defines': ['FEATURE'], 'cpu_level': 'baseline',
+               'toolchain': toolchain, 'format': 1, 'os': platform}
         (self.build / 'prebuilt-key.json').write_text(json.dumps(key), encoding='utf-8')
         self.archive.write_bytes(b'public code')
         for file in LICENSES:
