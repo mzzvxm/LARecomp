@@ -556,6 +556,9 @@ inline HostShaderBlob RtAoTraceShader(bool ms) {
 inline HostShaderBlob RtLightsTraceShader() {
   return MCLA_GPU_HOST_SHADER_BLOB(rt_lights_trace_cs);
 }
+inline HostShaderBlob RtLightsDistanceShader() {
+  return MCLA_GPU_HOST_SHADER_BLOB(rt_lights_distance_cs);
+}
 
 // The city hit data's probe (city_hit_probe.h): reads the pool and the tables through the ray tracing descriptor set's t6..t9.
 inline HostShaderBlob CityHitProbeShader() {

@@ -1720,6 +1720,7 @@ larecomp_gpu_host_shader_rt(city_rt_sigma_trace_cs cs_6_5 SOURCE city_rt_shadow_
 # The ray traced visibility of the top K lights (rt_lights.h): one compute pass over the occlusion's linear depth, a ray a pixel to each light that reaches it, into the visibility images the
 # light pass reads. Shader Model 6.5 (wave intrinsics for the counters), SPIR-V 1.5 on Vulkan like the city shadows'.
 larecomp_gpu_host_shader_rt(rt_lights_trace_cs cs_6_5)
+larecomp_gpu_host_shader_rt(rt_lights_distance_cs cs_6_5 SOURCE rt_lights_trace_cs DEFINES RTV_DISTANCE=1)
 
 # World ray-traced ambient occlusion sources
 target_sources(larecomp_gpu PRIVATE rtao.cpp)
