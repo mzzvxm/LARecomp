@@ -35,6 +35,7 @@
 #include "display_refresh.h"
 #include "draw_decode.h"
 #include "draw_state.h"
+#include "frame_generation_switch.h"
 #include "gpu.h"
 #include "gi_setting.h"
 #include "citypack/pack_format.h"
@@ -1639,21 +1640,22 @@ bool Renderer::WantsSwapChainVsync() const {
 }
 
 bool Renderer::RebuildSwapChain() {
+  if (ShuttingDown() || device_.IsLost()) return false;
   if (dlssg_.active()) {
     // DLSS frame generation must be off before any change of the window, and the proxy chain is not
     // resized: it is switched off, which makes the chain again, plain, at the window's size; frame
     // generation comes back by itself once the window has been still (DlssFrameGeneration::kSettle).
-    if (SwitchDlssFrameGeneration(DlssFrameGeneration::Change::kOff, /*resize=*/true)) {
-      return !swap_chain_.empty();
-    }
+    return SwitchDlssFrameGeneration(DlssFrameGeneration::Change::kOff, /*resize=*/true) &&
+           !swap_chain_.empty();
   }
   // With frame generation the pacer presents: it stops first, and the present queue's work (every
   // image it copied or presented) is waited for.
-  const FrameGeneration::PauseScope pause(fg_);
+  const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
   if (!pause) return false;
   // The back buffers are about to be released (and on D3D12 Release()d by
   // Plume's resize): nothing in flight may still write them.
   frames_.WaitIdle();
+  if (device_.CheckLost("before swap chain rebuild")) return false;
   // Vulkan's swap chain handle changes inside: the latency reducer's calls wait for it.
   latency::SwapChainChange latency_change;
   if (!swap_chain_.Rebuild()) {
@@ -2306,26 +2308,23 @@ void Renderer::ExecutePresent(PresentSource source) {
 
 bool Renderer::ApplyFrameGenerationSetting() {
   frame_generation_waits_for_xell_ = false;
-  const auto xell_holds_frame = [this] { return latency::XellOwnsPacing() || present_xell_paced_; };
-  const FrameGeneration::Change change = fg_.Poll();
-#ifndef _WIN32
-  if (change == FrameGeneration::Change::kOn && swap_chain_.empty()) return false;
-#endif
-  if (change != FrameGeneration::Change::kNone) {
-    if (change == FrameGeneration::Change::kOn && xell_holds_frame()) {
-      frame_generation_waits_for_xell_ = true;
-      return false;
-    }
-    return SwitchFrameGeneration(change);
+  if (ShuttingDown() || device_.IsLost()) return false;
+  using Provider = FrameGenerationProvider;
+  const auto fsr = fg_.Poll();
+  const auto dlss = dlssg_.Poll();
+  const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
+  const auto transition = ChooseFrameGenerationTransition(requested, !swap_chain_.empty(), {
+      {Provider::kFsr, fg_.active(), fsr},
+      {Provider::kDlss, dlssg_.active(), dlss},
+  });
+  if (transition.change == FrameGenerationChange::kOn &&
+      (latency::XellOwnsPacing() || present_xell_paced_)) {
+    frame_generation_waits_for_xell_ = true;
+    return false;
   }
-  // The two never run together: the setting names one of them (FSR's Poll ignores "dlss").
-  const DlssFrameGeneration::Change dlss_change = dlssg_.Poll();
-  if (dlss_change != DlssFrameGeneration::Change::kNone) {
-    if (dlss_change == DlssFrameGeneration::Change::kOn && xell_holds_frame()) {
-      frame_generation_waits_for_xell_ = true;
-      return false;
-    }
-    return SwitchDlssFrameGeneration(dlss_change, /*resize=*/false);
+  if (transition.provider == Provider::kFsr) return SwitchFrameGeneration(transition.change);
+  if (transition.provider == Provider::kDlss) {
+    return SwitchDlssFrameGeneration(transition.change, /*resize=*/false);
   }
   return false;
 }
@@ -2358,6 +2357,7 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
   const bool hdr = swap_chain_.hdr();
   bool ok = true;
   frames_.WaitIdle();
+  if (device_.CheckLost("before DLSS frame generation swap chain switch")) return false;
   SwapChain::Recreated result;
   {
     // The latency reducer's calls that name the chain wait until the new one is in.
@@ -2369,7 +2369,9 @@ bool Renderer::SwitchDlssFrameGeneration(DlssFrameGeneration::Change change, boo
                                        : std::function<void()>([this] { dlssg_.BeforePlainChain(); }));
     latency_change.Replaced(swap_chain_);
   }
-  if (result == SwapChain::Recreated::kLost && on) {
+  if (on && !FrameGenerationChainReady(result != SwapChain::Recreated::kLost,
+                                       ActiveBackend() == Backend::kD3D12,
+                                       swap_chain_.through_wrapper())) {
     // Streamline's proxy chain could not be made: the plain chain is made again, and frame
     // generation is off for the session.
     ok = false;
@@ -2429,12 +2431,14 @@ bool Renderer::SwitchFrameGeneration(FrameGeneration::Change change) {
   const bool hdr = swap_chain_.hdr();
   bool ok = true;
   {
-    const FrameGeneration::PauseScope pause(fg_);
+    const FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);
+    if (!pause) return false;
 #ifndef _WIN32
-    if (!ffx_fg::BeginParkedSwitch(bool(pause), begin_switch)) return false;
+    begin_switch();
     if (on && !fg_.PrepareSwitchOn(swap_chain_.format())) return false;
 #endif
     frames_.WaitIdle();
+    if (device_.CheckLost("before FSR frame generation swap chain switch")) return false;
     SwapChain::Recreated result;
     {
       latency::SwapChainChange latency_change;

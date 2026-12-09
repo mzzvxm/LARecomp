@@ -101,6 +101,7 @@
 
 #include <plume_render_interface.h>
 
+#include "frame_generation_switch.h"
 #include "host_passes.h"
 #include "latency.h"
 #include "textures.h"
@@ -155,7 +156,7 @@ class DlssFrameGeneration {
   void Shutdown(SwapChain& swap_chain);
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
-  enum class Change : uint8_t { kNone, kOn, kOff };
+  using Change = FrameGenerationChange;
   // Reads the setting and what Streamline says, publishes both (the menu reads them), asks the
   // temporal system for the vectors and the frame layers for their layers while the setting is on
   // and the plugin can run, and says which way the renderer should switch the swap chain.
