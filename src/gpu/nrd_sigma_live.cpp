@@ -120,7 +120,7 @@ bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
   }
   if (!passes_.EnsureImage(penumbra_, width, height, Format::R16_FLOAT, "city sun penumbra", kStorage) ||
       !passes_.EnsureImage(encoded_, width, height, Format::R8_UNORM, "city sun encoded shadow", kStorage) ||
-      (mode_ == Mode::kSun && !passes_.EnsureImage(distance_, width, height, Format::R16G16B16A16_FLOAT, "city sun blocker distance", kStorage)) ||
+      (mode_ == Mode::kSun && !passes_.EnsureImage(distance_, width, height, plume::RenderFormat::R16G16B16A16_FLOAT, "city sun blocker distance", kStorage)) ||
       !passes_.EnsureImage(resolved_, width, height, Format::R8G8B8A8_UNORM, "city sun resolved visibility", kStorage)) return false;
   state_ = std::move(next);
   return true;
@@ -178,6 +178,11 @@ const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const Host
       continuing ? NrdBounceHistory::kContinue : NrdBounceHistory::kClearAndRestart};
   void* recorded = api_->dispatch.record(state_->instance, list, settings, sun, planes);
   if (!recorded) {
+    if (local) {
+      // The light pass still reads the owned image when SIGMA declines this frame.
+      list.barriers(Stage::GRAPHICS_AND_COMPUTE,
+                    plume::RenderTextureBarrier(legacy.texture.get(), Layout::SHADER_READ));
+    }
     submitted_ = false;
     return nullptr;
   }
