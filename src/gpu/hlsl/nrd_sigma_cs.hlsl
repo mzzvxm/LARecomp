@@ -25,9 +25,10 @@ void Pack(uint3 id : SV_DispatchThreadID)
     g_penumbra.GetDimensions(size.x, size.y);
     if (any(id.xy >= size)) return;
     // The trace uses zero for an excluded receiver and FP16 max for a miss.
-    // The packer halves its input product. Supply the disc diameter in tangent units
-    // so the packed world-space radius is distance times tan(angular radius).
-    g_penumbra[id.xy] = SIGMA_FrontEnd_PackPenumbra(g_signal.Load(int3(id.xy, 0)), 2.0 * g_light.tangent);
+    // The packer halves its input product. Expand the physical disc radius by 1.5
+    // to match the disc's 10–90% edge with SIGMA's weighted spatial samples.
+    const float diameter = 2.0 * g_light.tangent;
+    g_penumbra[id.xy] = SIGMA_FrontEnd_PackPenumbra(g_signal.Load(int3(id.xy, 0)), 1.5 * diameter);
 }
 
 [numthreads(8, 8, 1)]
