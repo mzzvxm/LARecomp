@@ -50,6 +50,7 @@
 #include "gfx_preset_apply.h"
 
 #include <utility>
+#include "aniso_rules.h"
 #include "cpu_timing.h"
 #include "cycles.h"
 #include "descriptors.h"
@@ -2157,7 +2158,14 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   }
   const uint32_t ps_fetch_mask = d.ps ? d.ps->texture_fetch_mask : 0u;
   const uint32_t fetch_mask = d.vs->texture_fetch_mask | ps_fetch_mask;
-  FillTextureTables(view, fetch_mask, scale, shared, d.scene ? SceneBias() : 0);
+  uint32_t surface_fetch_mask = 0;
+  if (ps_fetch_mask && d.key.color_count != 0) {
+    const bool ui = (!mirror_redirect && UiSharpContext(view, s) != ui_sharp::Context::kNone) ||
+                    side_views::Classify(ColorEdramKey(s, 0), r.target_size_bits) == SideView::kUiMap;
+    const bool post = aniso::IsPostPixelShader(r.ps_identity) || r.ps_identity == temporal::kToneMapPs;
+    surface_fetch_mask = aniso::SurfaceFetchMask(ps_fetch_mask, edram_->scene_phase() || mirror_redirect, ui, post);
+  }
+  FillTextureTables(view, fetch_mask, surface_fetch_mask, scale, shared, d.scene ? SceneBias() : 0);
   if (title_puddle_capture_ && title_puddle_capture_->Wants(r.ps_identity) && list_ && resolve_ && upload_) {
     if (title_puddle_capture_->NeedsUpload()) BindFramebuffer(list_, nullptr);
     title_puddle_capture_->Record(*list_, *resolve_, *upload_, slot_, view,
@@ -2616,7 +2624,7 @@ int32_t Scene::SceneBias() {
   return scene_bias_;
 }
 
-void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale scale,
+void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, uint32_t surface_fetch_mask, Scale scale,
                               SharedConstants& sc, int32_t bias) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kTextureTables);
   // Write notifications first: a memoized binding must not outlive a write.
@@ -2625,6 +2633,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
   const bool raw_fetch_keys = fetch_memo_raw_;
   for (uint32_t mask = fetch_mask; mask != 0; mask &= mask - 1) {
     const uint32_t slot = uint32_t(std::countr_zero(mask));
+    const bool surface_pixel_fetch = (surface_fetch_mask & (1u << slot)) != 0;
     uint32_t dwords[6];
     const void* key = raw_fetch_keys ? view.FetchBytes(slot) : static_cast<const void*>(dwords);
     //
@@ -2634,7 +2643,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
     const auto holds = [&](const FetchMemo& m) {
       return m.epoch == textures_->epoch() && (m.frame == 0 || m.frame == frame_serial_) &&
              m.generation == textures_->ProductGeneration(m.page) && m.scale == scale &&
-             m.bias == bias && m.key.Matches(key);
+             m.bias == bias && m.surface_pixel_fetch == surface_pixel_fetch && m.key.Matches(key);
     };
     // The slot's last entry first, then the set.
     FetchMemo* hit = nullptr;
@@ -2649,7 +2658,8 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
       for (uint32_t d : dwords) {
         h = (h ^ d) * 0x9E3779B97F4A7C15ull;
       }
-      FetchMemo* set = &fetch_memo_[(size_t(h >> 40) & (kFetchMemoSets - 1)) * kFetchMemoWays];
+      const size_t set_index = (size_t(h >> 40) ^ size_t(surface_pixel_fetch)) & (kFetchMemoSets - 1);
+      FetchMemo* set = &fetch_memo_[set_index * kFetchMemoWays];
       victim = set;
       for (size_t way = 0; way < kFetchMemoWays; ++way) {
         FetchMemo& candidate = set[way];
@@ -2687,6 +2697,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
     FetchMemo fresh;
     fresh.key.Set(key);
     fresh.is_texture = fetch.is_texture;
+    fresh.surface_pixel_fetch = surface_pixel_fetch;
     if (!fetch.is_texture) {
       // The shader samples a slot the guest left without a texture: the null
       // texture is read, as an invalid fetch reads zeros.
@@ -2711,7 +2722,12 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
         mip_min = uint32_t(std::clamp(int32_t(mip_min) + bound.lod_shift, 0, top));
         mip_max = uint32_t(std::clamp(int32_t(mip_max) + bound.lod_shift, 0, top));
       }
-      fresh.sampler = samplers_->Get(dwords, mip_min, mip_max, bias, bound.linear_filter);
+      const bool bound_2d = (bound.slot & ~kTextureGammaBit) != kNullTexture2DSlot &&
+                            fetch.key.dimension == uint8_t(xe::DataDimension::k2DOrStacked) && !fetch.key.stacked;
+      const bool depth_format = fetch.key.format == uint32_t(xe::TextureFormat::k_24_8) ||
+                                fetch.key.format == uint32_t(xe::TextureFormat::k_24_8_FLOAT);
+      const bool surface_sample = aniso::SurfaceSample(surface_pixel_fetch, bound_2d, bound.from_product, depth_format);
+      fresh.sampler = samplers_->Get(dwords, mip_min, mip_max, surface_sample, bias, bound.linear_filter);
       if (watch::Active() && watch::TouchesKey(fetch.key)) {
         watch::Log(std::format("fetch s{} ps {:016x} {} -> texture slot {}{}{}", slot,
                                watch::CurrentPs(), fetch.key.Describe(), bound.slot,

@@ -14,14 +14,12 @@
 // are used).
 //
 // Each distinct description gets one sampler and one bindless sampler slot for
-// the life of the renderer (27 distinct in the measured frames).
+// the life of the renderer.
 //
 // mcla_gpu_anisotropy (live): game | off | 2 | 4 | 8 | 16. Anything but game
-// replaces the fetch's anisotropy on a description that can take it --
-// mips to filter between (mip_max > mip_min), no base map, and min, mag and
-// mip filters all linear (reblue's rule: an anisotropic host filter is linear
-// in all three on Direct3D 12, so a point filter would turn linear there and
-// not on Vulkan). Render targets' products have no mips and never take it.
+// replaces the fetch's anisotropy on surface pixel reads with trilinear
+// filtering and more than one accessible mip. The game owns anisotropy for
+// other reads, including the environment map's mip chain.
 // The descriptions are keyed with the result, so a change makes new samplers;
 // FrameSettingChanged tells the scene to forget the slots it memoized.
 //
@@ -61,7 +59,7 @@ class Samplers {
   // scene's draws while an upscaler has it drawn smaller than the output
   // (Scene::SceneBias); 0 for every other draw.
   uint32_t Get(const uint32_t fetch[6], uint32_t mip_min, uint32_t mip_max,
-               int32_t extra_bias = 0, bool force_linear = false);
+               bool surface_sample, int32_t extra_bias, bool force_linear);
 
   size_t size() const { return slots_.size(); }
 
@@ -76,8 +74,7 @@ class Samplers {
     uint8_t aniso = 0;           // xenos::AnisoFilter, 0 = off
     uint8_t border = 0;          // xenos::BorderColor
     uint8_t mip_min = 0, mip_max = 0;
-    int16_t lod_bias = 0;        // 5 fractional bits
-    int8_t extra_bias = 0;       // the same unit, added to it (Get's extra_bias)
+    float lod_bias = 0.0f;       // effective native bias in mip levels
     uint64_t Key() const;
   };
 
@@ -85,6 +82,7 @@ class Samplers {
   BindlessHeap* heap_ = nullptr;
   // The device can make mirror-once addressing (sampler_modes.h); without it the guest's mirror-clamp modes are mirrored repeat.
   bool mirror_once_ = true;
+  float lod_bias_limit_ = 0.0f;
   std::unordered_map<uint64_t, uint32_t> slots_;  // description key -> bindless slot
   std::vector<std::unique_ptr<plume::RenderSampler>> samplers_;
   uint32_t reported_ = 0;

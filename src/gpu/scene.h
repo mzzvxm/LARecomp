@@ -412,7 +412,7 @@ class Scene {
   // larger one is read through its reduced copy (TextureCache::Bind2D). `bias`: the extra mip
   // bias of the draw's samplers, in 1/32 levels (SceneBias for a draw into the scene's identity
   // while it is drawn smaller than the output, else 0).
-  void FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale scale,
+  void FillTextureTables(const DrawView& view, uint32_t fetch_mask, uint32_t surface_fetch_mask, Scale scale,
                          SharedConstants& sc, int32_t bias);
   // The mip bias of the scene's draws while the scene is drawn at a scale below the images of the
   // screen's, in 1/32 levels: log2(render scale / output scale), the levels the output size would
@@ -696,6 +696,7 @@ class Scene {
     uint32_t sampler = 0;
     uint8_t dimension = 0;  // xenos::DataDimension
     bool is_texture = false;
+    bool surface_pixel_fetch = false;
     uint32_t page = 0;        // physical page whose product generation it saw
     uint32_t generation = 0;
     Scale scale = Scale::None();  // the reading draw's targets' scale (a product may bind reduced)

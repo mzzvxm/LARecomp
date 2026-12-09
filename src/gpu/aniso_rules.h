@@ -9,15 +9,16 @@
 //
 //   ParseText   the setting's word as a level: `game` (or anything that is not a level) is kGame, off / 1 / 1x is off, 2, 4, 8
 //               and 16 (with or without a trailing x, any case, any spaces) are those levels.
-//   Eligible    which of the game's samplers the setting is allowed to change: only a trilinear sampler with a mip chain to
-//               filter between. A sampler the game made point-sampled, nearest-mip or base-map-only stays as it is: forcing
-//               anisotropy on it would turn a deliberate nearest-neighbour or a HUD's base-map lookup into a blur.
+//   Eligible    which of the game's samplers the setting is allowed to change: a trilinear sampler with a mip chain on a
+//               surface pixel fetch. The host evaluates minification from the shader's texture footprint.
 //   Effective   the level a sampler gets: the setting's for an eligible sampler, the game's own otherwise.
 //   MaxAnisotropy  the host's maximum anisotropy for a level (1, 2, 4, 8, 16).
 //
 // The levels are the values of rex::xenos::AnisoFilter (the fetch constant's field): samplers.cpp checks them with static_asserts.
 // ===========================================================================
 
+#include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstdint>
 #include <string>
@@ -63,10 +64,39 @@ inline const char* Name(int32_t level) {
   return "?";
 }
 
-// The sampler the setting may change: a trilinear one (magnification, minification and mip filter all linear) with a mip chain
-// to filter between (the sampled range has more than one level) that is not base-map-only.
-constexpr bool Eligible(uint32_t mip_min, uint32_t mip_max, bool mip_base_map, bool mag_linear, bool min_linear, bool mip_linear) {
-  return mip_max > mip_min && !mip_base_map && mag_linear && min_linear && mip_linear;
+// Resolve products include the environment map's mip chain, screen copies and depth products.
+// A vertex-only lookup has no pixel footprint. The sampler still follows the guest fetch in these cases.
+constexpr bool SurfaceSample(bool surface_pixel_fetch, bool bound_2d, bool from_product, bool depth_format) {
+  return surface_pixel_fetch && bound_2d && !from_product && !depth_format;
+}
+
+// Guest downsample, exposure and bloom shaders can run in the scene phase.
+constexpr bool IsPostPixelShader(uint64_t ps) {
+  switch (ps) {
+    case 0xF43F1D5258D0F6EFull:  // Half-size downsample.
+    case 0x2B02DF417CD9A6C5ull:  // Quarter-size downsample.
+    case 0x3CEC0BB4CCD2BBBEull:  // Exposure sample.
+    case 0xDBC24CB4570716CEull:  // Exposure reduce.
+    case 0x6E8A8DC8F30D9F3Cull:  // Exposure exponential reduce.
+    case 0x58CFC48EC906D6E7ull:  // Exposure adaptation.
+    case 0xC59DD1CDC115B6A8ull:  // Bloom bright pass.
+    case 0xBF2ABD24C5329903ull:  // Horizontal bloom blur.
+    case 0x80ED62377E87264Aull:  // Vertical bloom blur.
+    case 0x45966E8850FF24B3ull:  // Exposure scratch.
+      return true;
+    default:
+      return false;
+  }
+}
+
+constexpr uint32_t SurfaceFetchMask(uint32_t pixel_fetch_mask, bool material_phase, bool ui, bool post) {
+  return material_phase && !ui && !post ? pixel_fetch_mask : 0;
+}
+
+// Linear mag/min/mip preserves the guest's choice of filter when the host makes an anisotropic sampler.
+constexpr bool Eligible(bool surface_sample, uint32_t mip_min, uint32_t mip_max, bool mip_base_map,
+                        bool mag_linear, bool min_linear, bool mip_linear) {
+  return surface_sample && mip_max > mip_min && !mip_base_map && mag_linear && min_linear && mip_linear;
 }
 
 // The level a sampler is made with: `override_` (a level, or kGame) for an eligible sampler, the game's own `game_level` for any other.
@@ -77,6 +107,22 @@ constexpr uint32_t Effective(int32_t override_, bool eligible, uint32_t game_lev
 // The host's maximum anisotropy: 1 for off and for 1:1, then 2, 4, 8, 16.
 constexpr uint32_t MaxAnisotropy(uint32_t level) {
   return level == 0 ? 1u : (1u << (level - 1));
+}
+
+// Combine the guest bias and the signed 8-bit scene bias in 1/32 mip levels.
+constexpr int32_t LodBiasUnits(int32_t guest_bias, int32_t extra_bias) {
+  return guest_bias + std::clamp(extra_bias, -128, 127);
+}
+
+// Vulkan can report a limit between two guest bias steps. Keep the exact
+// device limit when it binds, and leave every in-range bias on the guest grid.
+constexpr float EffectiveLodBias(int32_t bias_units, float limit) {
+  return std::clamp(float(bias_units) * (1.0f / 32.0f), -limit, limit);
+}
+
+// Key the float written to the native description, including fractional limits.
+constexpr uint32_t LodBiasKey(float bias) {
+  return std::bit_cast<uint32_t>(bias);
 }
 
 }  // namespace mcla::gpu::aniso
