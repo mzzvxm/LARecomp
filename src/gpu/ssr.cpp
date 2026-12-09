@@ -48,7 +48,7 @@ constexpr plume::RenderFormat kConfidenceFormat = plume::RenderFormat::R8G8_UNOR
 constexpr plume::RenderTextureFlags kTraceRtFlags = plume::RenderTextureFlag::RENDER_TARGET | plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
 constexpr plume::RenderFormat kCaptureHitFormat = plume::RenderFormat::R32_UINT;
 constexpr plume::RenderFormat kCaptureRoadFormat = plume::RenderFormat::R16G16_FLOAT;
-constexpr uint32_t kCapturePlanarBit = 0x20000000u;  // SSR_REFLHIT_PLANAR_BIT; outside PackRoadView's fields
+constexpr uint32_t kCapturePlanarBit = 0x80000000u;  // SSR_REFLHIT_PLANAR_BIT; outside PackRoadView's fields
 static_assert((ssr::PackRoadView(0xFFFFu, ssr::roadview::kMaxSamples, ssr::roadview::kMaxSide) & kCapturePlanarBit) == 0);
 
 EdramKey RoadViewKey() {

@@ -145,6 +145,17 @@ void TheClassThatFollowsTheRenderScale() {
   CheckN(side_views::OutputScale(Scale{10}).n, 20, "a scale under 1x: the guest's size");
 }
 
+void TheRoadReflectionDensity() {
+  const auto side = [](Scale level, Scale output) {
+    return RoadReflectionScale(level, output).Edge(256);
+  };
+  Check(side(Scale{}, Scale::Whole(3)) == 256, "game road view keeps the original size");
+  Check(side(Scale::Whole(2), Scale::Whole(1)) == 512, "high has the original 720p density");
+  Check(side(Scale::Whole(2), Scale::Whole(2)) == 1024, "high keeps its density at 1440p");
+  Check(side(Scale::Whole(2), Scale::Whole(3)) == 1536, "high keeps its density at 2160p");
+  Check(side(Scale::Whole(3), Scale::Whole(3)) == 1536, "ultra is capped at 1536");
+}
+
 void TheDeclaredSizes() {
   // D3DSurface SizeBits: width - 1 in bits 31..18, height - 1 in bits 17..3.
   auto bits = [](uint32_t w, uint32_t h) { return ((w - 1) << 18) | ((h - 1) << 3); };
@@ -179,6 +190,7 @@ int main() {
   ALiveChangeIsAnotherScale();
   TheStepDownWhenTheMemoryIsShort();
   TheClassThatFollowsTheRenderScale();
+  TheRoadReflectionDensity();
   TheDeclaredSizes();
   TheRegistry();
   if (g_failed != 0) {
