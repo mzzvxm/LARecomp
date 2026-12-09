@@ -34,6 +34,7 @@
 #include "hooks.h"
 #include "hooks_internal.h"
 #include "guest_timing.h"
+#include "frame_limit.h"
 #include "mc_engine/camera/camera_trace.h"
 #include "settings/step_cap.h"
 #include "../cinematic/capture_mode.h"
@@ -180,7 +181,7 @@ static void HoldUntimedSwap(bool timed) {
 // fixed 60 Hz timer), so this is kept only for correctness of the swap packet.
 // It runs once per swap (sub_824199B0), which makes it where the swaps the
 // engine timer never saw are paced, and, with pace_at_swap, the game's frames.
-static void EnforceFrameLimit();
+static void EnforceFrameLimit(bool xell_paced = false);
 bool Patch_60FPS_Byte(PPCRegister& r11) {
     const bool timed = g_timer_since_swap.exchange(false, std::memory_order_relaxed);
     // frame_pacing: the renderer holds the frame to its planned time instead,
@@ -191,7 +192,11 @@ bool Patch_60FPS_Byte(PPCRegister& r11) {
         // Bound to the first thread that presents one, the render thread.
         static const std::thread::id owner = std::this_thread::get_id();
         if (std::this_thread::get_id() == owner) {
+#if defined(LARECOMP_HAS_GPU)
+            EnforceFrameLimit(mcla::gpu::latency::XellPacedHandOver());
+#else
             EnforceFrameLimit();
+#endif
         }
     }
 #if defined(LARECOMP_HAS_GPU)
@@ -219,13 +224,7 @@ bool Patch_60FPS_Byte(PPCRegister& r11) {
 std::atomic<uint64_t> g_limiter_spin_us{0};
 std::atomic<uint64_t> g_limiter_spins{0};
 
-static void EnforceFrameLimit() {
-    // MCLA_FPS_CAP overrides the cvar. Read once: environment variables cannot
-    // change after process start, and this runs on every single frame.
-    static const int32_t env_limit = [] {
-        if (const auto e = larecomp::os::ReadEnvironment("MCLA_FPS_CAP")) return std::atoi(e->c_str());
-        return -1;
-    }();
+static void EnforceFrameLimit(bool xell_paced) {
     // The pacing deadline. File-scope-static across calls, so it has to be
     // reset when pacing is off - otherwise switching FPS LIMIT to UNCAPPED and
     // back leaves a deadline minutes in the past. The catch-up clause at the
@@ -233,11 +232,15 @@ static void EnforceFrameLimit() {
     // stale value is load-bearing; clearing it here keeps the invariant simple.
     static uint64_t next_us = 0;
 
-    int32_t limit = (env_limit >= 0) ? env_limit : larecomp::settings::fps_limit.Get();
+    if (xell_paced) {
+        next_us = 0;
+        return;
+    }
+    int32_t limit = mc::pacing::FpsLimit();
 #if defined(LARECOMP_HAS_GPU)
     // With frame generation running the cap is its own, in rendered frames (the frames shown are twice
     // as many): HALF DISPLAY by default. MCLA_FPS_CAP overrides the chosen rendered-frame limit.
-    if (env_limit < 0) {
+    if (mc::pacing::FpsLimitOverride() < 0) {
         limit = mcla::gpu::FrameGenerationFpsLimit(limit);
         // DLSS frame generation's cap (the same setting; HALF DISPLAY is the display's rate over its
         // multiplier). Only one of the two runs.
@@ -520,7 +523,7 @@ void MCLAFrameStart() {
     // read back. Two atomic loads and a cvar read when nothing asks.
     mc::cinematic::CaptureGate();
     mcla::gpu::latency::OnFrameStart();
-    mcla::gpu::latency::XellFrameStart();
+    mcla::gpu::latency::XellFrameStart(!mc::pacing::Active() && !mc::cinematic::FixedStepActive());
     // After the driver's wait.
     last_start_us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
@@ -591,7 +594,11 @@ void MCLAFrameDelta(PPCRegister& r8) {
     // midnightclub fork calls both unconditionally for the same reason.
     // With pace_at_swap the limiter waits at the swap instead (Patch_60FPS_Byte).
     if (!larecomp::settings::pace_at_swap.Get() && !mc::pacing::Active() && game_thread && fixed_step == 0) {
+#if defined(LARECOMP_HAS_GPU)
+        EnforceFrameLimit(mcla::gpu::latency::XellPacedUpdate());
+#else
         EnforceFrameLimit();
+#endif
     }
     g_timer_since_swap.store(true, std::memory_order_relaxed);  // see HoldUntimedSwap
     if (game_thread) mc::guest_timing::BeginUpdate();

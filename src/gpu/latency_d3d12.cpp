@@ -420,6 +420,7 @@ class D3D12Xell final : public XellReducer {
   }
 
   void* Context() const override { return context_; }
+  bool ResetFailed() const override { return reset_failed_; }
   bool SetMode(XellMode mode) override {
     const auto result = ApplyMode(mode);
     if (result == XELL_RESULT_SUCCESS) return true;
@@ -435,7 +436,7 @@ class D3D12Xell final : public XellReducer {
         ? api_.xellSleep(context_, XellFrameId(id))
         : api_.xellAddMarkerData(context_, XellFrameId(id), markers[static_cast<size_t>(phase) - 1]);
     if (result != XELL_RESULT_SUCCESS && !reported_failure_.exchange(true)) {
-      REXLOG_WARN("[gpu] XeLL pass-through call failed: {}", XellFailure(result));
+      REXLOG_WARN("[gpu] XeLL driver call failed: {}", XellFailure(result));
     }
     return result == XELL_RESULT_SUCCESS;
   }
@@ -480,7 +481,20 @@ class D3D12Xell final : public XellReducer {
 
 }  // namespace
 
-std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain) {
+const char* XellAdapterRefusal(const Device& device) {
+  if (device.description().vendor != plume::RenderDeviceVendor::INTEL) return "unsupported device (not Intel)";
+  if (std::string_view(device.description().name).find("Arc") == std::string_view::npos) {
+    return "unsupported device (Intel Arc required)";
+  }
+  return nullptr;
+}
+
+std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through) {
+  const char* adapter_refusal = XellAdapterRefusal(device);
+  if (adapter_refusal && !pass_through) {
+    REXLOG_INFO("[gpu] XeLL standalone: {}", adapter_refusal);
+    return {};
+  }
 #ifdef LARECOMP_XESS_ENABLED
   const auto* api = xess::GetLlApi();
   if (!api) {
@@ -494,10 +508,8 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain)
   if (chain.present_topology() != PresentTopology::kSameAdapter) {
     verdict = chain.present_topology() == PresentTopology::kCrossAdapter
                   ? "wrong display (cross-adapter)" : "wrong display (topology unknown)";
-  } else if (device.description().vendor != plume::RenderDeviceVendor::INTEL) {
-    verdict = "unsupported device (not Intel)";
-  } else if (std::string_view(device.description().name).find("Arc") == std::string_view::npos) {
-    verdict = "unsupported device (Intel Arc required)";
+  } else if (adapter_refusal) {
+    verdict = adapter_refusal;
   } else if (!reducer) {
     verdict = why;
   }
