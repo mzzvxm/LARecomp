@@ -1247,6 +1247,8 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(std::string, mcla_gpu_rt_lights, "off", "Ray traces shadows from nearby headlights, neon and street lamps in the deferred light pass. Live.", rex::Allowed("auto", "off", "on"));
 
+  REX_SETTING(bool, mcla_gpu_rt_lights_history_free, false, "Debug: Run local NRD shadows without per-light history for comparison. Live.", rex::kDebugOnly);
+
   REX_SETTING(i32, mcla_gpu_rt_lights_k, 0, "Debug: how many lights get a ray (the top K), 1 to 9; 0 (the default) is the level's (3, and 6 at the largest LIGHT SHADOWS level). A group of three lights is one "
     "set of images: 1 to 3 lights cost one group, 4 to 6 two, 7 to 9 three. Headlights come first, then neon, then the nearest street lamps. Live.", rex::kDebugOnly, rex::Range{0, 9});
 
@@ -2416,6 +2418,7 @@ constinit inline auto& mcla_gpu_rtao_check = g_gpu.mcla_gpu_rtao_check;
 constinit inline auto& mcla_gpu_rtao_view = g_gpu.mcla_gpu_rtao_view;
 constinit inline auto& mcla_gpu_rtao_blend_car = g_gpu.mcla_gpu_rtao_blend_car;
 constinit inline auto& mcla_gpu_rt_lights = g_gpu.mcla_gpu_rt_lights;
+constinit inline auto& mcla_gpu_rt_lights_history_free = g_gpu.mcla_gpu_rt_lights_history_free;
 constinit inline auto& mcla_gpu_rt_lights_k = g_gpu.mcla_gpu_rt_lights_k;
 constinit inline auto& mcla_gpu_rt_lights_radius = g_gpu.mcla_gpu_rt_lights_radius;
 constinit inline auto& mcla_gpu_rt_lights_rays = g_gpu.mcla_gpu_rt_lights_rays;
