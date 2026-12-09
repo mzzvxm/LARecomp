@@ -144,9 +144,15 @@ float3 NormalFromDepth(int2 p, int2 size, float tc, float3 pc, float2 tanHalf)
 // What the top level holds between the ray's origin and its end: 0 nothing, 1 the city's shell, 2 a car.
 // Visibility can stop at the first accepted hit. Distance needs the nearest accepted hit.
 // A non-opaque candidate blocks when its coin is under one half.
+#if RTV_DISTANCE
 uint TraceKind(RtvRay ray, float coinNoise, uint mask, out float hit)
+#else
+uint TraceKind(RtvRay ray, float coinNoise, uint mask)
+#endif
 {
+#if RTV_DISTANCE
     hit = 0.0;
+#endif
     if (ray.tMax <= 0.0)
     {
         return 0u;
@@ -176,7 +182,9 @@ uint TraceKind(RtvRay ray, float coinNoise, uint mask, out float hit)
     {
         return 0u;
     }
+#if RTV_DISTANCE
     hit = query.CommittedRayT();
+#endif
     return (query.CommittedInstanceID() & RTV_INSTANCE_CITY) != 0u ? 1u : 2u;
 }
 
@@ -280,12 +288,12 @@ void main(uint3 id : SV_DispatchThreadID)
             {
                 continue;
             }
-            const float coinNoise = PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotCoin), flags).x;
 #if RTV_DISTANCE
             // A single disc cannot represent a channel shared by two emitters.
             if (pair) continue;
             const RtvRay ray = RtvMakeRay(P, N, lift, lampPos, 0.0, float2(0.0, 0.0), stopShort);
             if (ray.tMax <= 0.0) continue;
+            const float coinNoise = PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotCoin), flags).x;
             float hit;
             const uint kind = TraceKind(ray, coinNoise, mask, hit);
             const float blocker = kind == 0u ? 65504.0 : length(ray.origin - P + ray.direction * hit);
@@ -300,6 +308,7 @@ void main(uint3 id : SV_DispatchThreadID)
             }
             const float pick = pair ? PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotPair), flags).x : 0.0;
             const float3 lampPoint = RtvLampPoint(lampPos, pairOffset, pair, pick);
+            const float coinNoise = PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotCoin), flags).x;
             uint blocked = 0u;
             [loop]
             for (uint k = 0u; k < rays; ++k)
@@ -307,8 +316,7 @@ void main(uint3 id : SV_DispatchThreadID)
                 const float2 noise = PixelNoise(id.xy, RtvSampleIndex(frame, i, k), flags);
                 const float2 disc = RtvDiscSample(k, rays, noise.x, noise.y);
                 const RtvRay ray = RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort);
-                float unused_hit;
-                const uint kind = TraceKind(ray, coinNoise, mask, unused_hit);
+                const uint kind = TraceKind(ray, coinNoise, mask);
                 blocked += kind != 0u ? 1u : 0u;
                 blockedCity += kind == 1u ? 1u : 0u;
                 blockedCar += kind == 2u ? 1u : 0u;
