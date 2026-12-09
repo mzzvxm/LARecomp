@@ -11,8 +11,10 @@
 #include <initializer_list>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -112,6 +114,16 @@ struct WeatherWait {
     std::function<void()> signal = {};
 };
 
+struct WeatherSample {
+    int index;
+    std::string_view location;
+    bool operator==(const WeatherSample&) const = default;
+};
+
+constexpr WeatherSample kPrevious{1, "Previous City"};
+constexpr WeatherSample kObsolete{2, "Obsolete City"};
+constexpr WeatherSample kCurrent{3, "Current City"};
+
 class WeatherWorkerTest {
 public:
     void Enable(bool enabled, bool changed = true) {
@@ -124,7 +136,7 @@ public:
         wake_.Stop();
     }
 
-    void Run(std::initializer_list<WeatherWait> waits, const std::function<bool()>& fetch) {
+    void Run(std::initializer_list<WeatherWait> waits, const std::function<std::optional<WeatherSample>()>& fetch) {
         FakeWait cv{waits.begin(), waits.end()};
         std::unique_lock lock(mutex_);
         try {
@@ -132,6 +144,9 @@ public:
                 if (lock.owns_lock()) throw UnexpectedWeatherWait{};
                 ++fetches;
                 return fetch();
+            }, [&](const WeatherSample& sample) {
+                Check(lock.owns_lock(), "publication holds the same lock as mode changes");
+                applied.push_back(sample);
             });
         } catch (const UnexpectedWeatherWait&) {
             Check(false, "weather worker follows the scripted waits and releases its lock to fetch");
@@ -140,6 +155,7 @@ public:
     }
 
     int fetches = 0;
+    std::vector<WeatherSample> applied;
 
 private:
     struct FakeWait {
@@ -177,7 +193,10 @@ void CheckWeatherWake() {
             {0, false, [&] { worker.Enable(true); worker.Enable(true, false); }},
             {60},
             {60, false, [&] { worker.Stop(); }},
-        }, [&] { return worker.fetches != 1 || first_ok; });
+        }, [&]() -> std::optional<WeatherSample> {
+            if (worker.fetches == 1 && !first_ok) return std::nullopt;
+            return kCurrent;
+        });
         Check(worker.fetches == 3, "one immediate fetch on re-enable, followed by the regular poll");
     }
 
@@ -186,15 +205,42 @@ void CheckWeatherWake() {
     active.Run({{60, true}, {60, true}, {0, false, [&] { active.Stop(); }}}, [&] {
         active.Enable(false);
         if (active.fetches == 1) active.Enable(true);
-        return true;
+        return kCurrent;
     });
     Check(active.fetches == 2, "a re-enable during a fetch survives until the worker is free");
 
     WeatherWorkerTest cancelled;
     cancelled.Enable(true);
     cancelled.Enable(false);
-    cancelled.Run({{0, false, [&] { cancelled.Stop(); }}}, [] { return true; });
+    cancelled.Run({{0, false, [&] { cancelled.Stop(); }}}, [] { return kObsolete; });
     Check(cancelled.fetches == 0, "disabling before the worker runs cancels the queued fetch");
+}
+
+void CheckWeatherRejections() {
+    for (const bool reenable : {false, true}) {
+        WeatherWorkerTest worker;
+        worker.Enable(true);
+        const auto fetch = [&] {
+            if (worker.fetches == 1) return kPrevious;
+            if (worker.fetches == 2) {
+                worker.Enable(false);
+                if (reenable) worker.Enable(true);
+                return kObsolete;
+            }
+            Check(worker.applied == std::vector{kPrevious}, "the old index and city stay unpublished during the new fetch");
+            return kCurrent;
+        };
+        if (reenable) worker.Run({{60, true}, {60}, {60, true}, {60, false, [&] { worker.Stop(); }}}, fetch);
+        else worker.Run({{60, true}, {60}, {0, false, [&] { worker.Stop(); }}}, fetch);
+        const auto expected = reenable ? std::vector{kPrevious, kCurrent} : std::vector{kPrevious};
+        Check(worker.fetches == (reenable ? 3 : 2), "only re-enable schedules another fetch after a stale result");
+        Check(worker.applied == expected, "only the current enable session publishes its index and city");
+    }
+
+    WeatherWorkerTest stopping;
+    stopping.Enable(true);
+    stopping.Run({{60, true}}, [&] { stopping.Stop(); return kObsolete; });
+    Check(stopping.applied.empty(), "stopping rejects the in-flight result");
 }
 
 }  // namespace
@@ -204,6 +250,7 @@ int main() {
     CheckSources();
     CheckHooks(root);
     CheckWeatherWake();
+    CheckWeatherRejections();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

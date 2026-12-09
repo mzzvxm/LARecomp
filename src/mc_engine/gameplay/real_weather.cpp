@@ -12,8 +12,8 @@
 //
 // Everything happens on one background thread that sleeps between polls, so the
 // render thread never blocks on the network. The thread is created the first
-// time the feature is enabled and idles when it is switched off — with
-// weather != "real" nothing is ever sent.
+// time REAL is enabled and idles when it is switched off. An admitted poll
+// can finish, and leaving REAL discards its result.
 //
 // Note the obvious: resolving the location by IP means the request itself
 // carries the machine's public IP to those two services. That is the whole
@@ -31,8 +31,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "larecomp_log.h"
 #include "os/curl_get.h"
@@ -207,14 +209,19 @@ int WmoToWeatherIndex(int code) {
     return 1;                                // anything unexpected: Cloudy
 }
 
-bool FetchOnce() {
+struct WeatherResult {
+    int index;
+    std::string location;
+};
+
+std::optional<WeatherResult> FetchOnce() {
     std::string geo = HttpsGet(L"ipapi.co", L"/json/");
     double lat = 0.0, lon = 0.0;
     if (geo.empty() || !JsonNumber(geo, "latitude", &lat) ||
         !JsonNumber(geo, "longitude", &lon)) {
         LARECOMP_APP_INFO("[RealWeather] location lookup failed (body: {})",
                           geo.empty() ? std::string("<empty>") : geo.substr(0, 200));
-        return false;
+        return std::nullopt;
     }
 
     std::string city;
@@ -229,21 +236,21 @@ bool FetchOnce() {
     if (wx.empty() || !JsonNumberIn(wx, "current", "weather_code", &code)) {
         LARECOMP_APP_INFO("[RealWeather] forecast fetch failed (body: {})",
                           wx.empty() ? std::string("<empty>") : wx.substr(0, 200));
-        return false;
+        return std::nullopt;
     }
 
-    int idx = WmoToWeatherIndex(static_cast<int>(code));
-    g_index.store(idx, std::memory_order_relaxed);
-
+    const int idx = WmoToWeatherIndex(static_cast<int>(code));
+    if (city.empty()) city = "unknown";
     static const char* kNames[] = {"NICE", "CLOUDY", "STORMY", "FOGGY"};
-    {
-        std::lock_guard<std::mutex> lock(g_loc_mutex);
-        g_location = city.empty() ? "unknown" : city;
-    }
-    LARECOMP_APP_INFO("[RealWeather] {} ({:.2f}, {:.2f}): WMO {} -> {}",
-                      city.empty() ? "unknown" : city, lat, lon,
-                      static_cast<int>(code), kNames[idx]);
-    return true;
+    LARECOMP_APP_INFO("[RealWeather] {} ({:.2f}, {:.2f}): WMO {} -> {} (forecast received)",
+                      city, lat, lon, static_cast<int>(code), kNames[idx]);
+    return WeatherResult{idx, std::move(city)};
+}
+
+void PublishWeather(WeatherResult& result) {
+    std::lock_guard lock(g_loc_mutex);
+    g_location = std::move(result.location);
+    g_index.store(result.index, std::memory_order_relaxed);
 }
 
 // The production poller has process lifetime. A fetch already admitted can finish.
@@ -255,7 +262,7 @@ public:
             if (enabled && !thread_.joinable()) {
                 thread_ = std::thread([this] {
                     std::unique_lock<std::mutex> lock(mutex_);
-                    wake_.Run(lock, cv_, FetchOnce);
+                    wake_.Run(lock, cv_, FetchOnce, PublishWeather);
                 });
             }
             if (!wake_.SetEnabled(enabled)) return;
