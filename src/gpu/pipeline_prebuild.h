@@ -93,7 +93,7 @@ enum class PrebuildStatus : uint8_t {
   kNoDevice,    // failed: no graphics device could be made (for the asked backend)
   kBadOption,   // failed: precache_pipelines_backend is not auto, d3d12 or vulkan, or not built in
   kStalled,     // failed: no pipeline finished for three minutes (the process must end at once)
-  kFailed,      // failed: not one pipeline of the list could be made
+  kFailed,      // failed: preparation or publication failed
   kNotReady,    // failed: the pipelines could not be started (a bug)
 };
 // The status as a line of the output: "ok", "up to date", ...
