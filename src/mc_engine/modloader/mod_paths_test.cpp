@@ -1,24 +1,30 @@
-// A check of mod folder lookups, Installed Mods scans, switches and update publication. Build:
+// A check of mod folder lookups, browser scans, switches and update publication. Build:
 //   cmake --build <build dir> --target larecomp_mod_paths_test, then run it; exit 0 = passed.
 // On a case-insensitive file system (Windows, macOS) the folder scans cannot tell the spellings apart, so the checks that need a Linux file system
 // are made only where a probe finds one; PickNoCase and the other pure rules are checked everywhere.
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "modloader.h"
 #include "modsbrowser/local_mod_scan_rules.h"
 #include "modsbrowser/local_mod_switch_rules.h"
+#include "modsbrowser/local_remote_scan_rules.h"
 #include "modsbrowser/mod_download_publish_rules.h"
 
 namespace fs = std::filesystem;
@@ -54,6 +60,116 @@ bool IsDir(const fs::path& p) {
 }
 
 std::string Leaf(const fs::path& p) { return p.filename().string(); }
+
+struct HeldModScan {
+  std::function<void()> work;
+  int starts = 0;
+
+  void operator()(std::function<void()> task) {
+    ++starts;
+    CHECK(!work);
+    if (!work) work = std::move(task);
+  }
+
+  void Finish() {
+    auto task = std::exchange(work, {});
+    CHECK(task);
+    if (task) task();
+  }
+};
+
+void TestModScanCoalescing() {
+  LatestModScan<int> installed, available;
+  HeldModScan local, remote;
+  installed.Request([] { return 0; });
+  available.Request([] { return 0; });
+  CHECK(!installed.Poll(local) && !available.Poll(remote));
+  for (int refresh = 1; refresh <= 20; ++refresh) {
+    installed.Request([refresh] { return refresh; });
+    available.Request([refresh] { return refresh; });
+    CHECK(!installed.Poll(local) && !available.Poll(remote));
+  }
+  CHECK(local.starts == 1 && remote.starts == 1);
+
+  local.Finish();
+  CHECK(!installed.Poll(local));
+  local.Finish();
+  const auto latest = installed.Poll(local);
+  CHECK(latest && latest->result == 20);
+  CHECK(!installed.Scanning() && available.Scanning());
+  CHECK(local.starts == 2 && remote.starts == 1);
+
+  installed.Request([] { return 21; });
+  CHECK(!installed.Poll(local));
+  local.Finish();
+  installed.Discard();
+  available.Discard();
+  CHECK(!installed.Poll(local) && !installed.Scanning() && !available.Scanning());
+  available.Request([] { return 22; });
+  CHECK(!available.Poll(remote) && remote.starts == 1);
+  remote.Finish();
+  CHECK(!available.Poll(remote));
+  remote.Finish();
+  const auto reopened = available.Poll(remote);
+  CHECK(reopened && reopened->result == 22);
+  CHECK(remote.starts == 2 && !available.Scanning());
+}
+
+void TestModScanFailuresAndLifetime() {
+  const auto unavailable = std::make_error_code(std::errc::resource_unavailable_try_again);
+  LatestModScan<int> scan;
+  HeldModScan backend;
+  scan.Request([] { return 3; });
+  const auto launch_failure = scan.Poll([&](auto) { throw std::system_error(unavailable); });
+  CHECK(launch_failure && !launch_failure->result && !scan.Scanning());
+  scan.Request([&]() -> int { throw std::system_error(unavailable); });
+  CHECK(!scan.Poll(backend));
+  backend.Finish();
+  const auto execution_failure = scan.Poll(backend);
+  CHECK(execution_failure && !execution_failure->result && !scan.Scanning());
+
+  int executed = 0;
+  {
+    LatestModScan<int> closing;
+    closing.Request([&] { return ++executed; });
+    CHECK(!closing.Poll(backend));
+    closing.Request([&] { return executed += 10; });
+  }
+  backend.Finish();
+  CHECK(executed == 1);
+}
+
+void TestModScanChildrenJoinOnFailure() {
+  const auto unavailable = std::make_error_code(std::errc::resource_unavailable_try_again);
+  std::promise<void> release;
+  const auto gate = release.get_future().share();
+  std::atomic<int> completed{0};
+  int launches = 0;
+  bool caught = false;
+  try {
+    RunModScanChildren(6, [&] {
+      if (gate.wait_for(std::chrono::seconds(2)) == std::future_status::ready) ++completed;
+    }, [&](auto work) {
+      if (++launches == 3) {
+        release.set_value();
+        throw std::system_error(unavailable);
+      }
+      return std::jthread(std::move(work));
+    });
+  } catch (const std::system_error& error) {
+    caught = error.code() == unavailable;
+  }
+  CHECK(caught && launches == 3 && completed == 2);
+
+  caught = false;
+  completed = 0;
+  try {
+    RunModScanChildren(6, [&] { if (++completed == 1) throw std::system_error(unavailable); });
+  } catch (const std::system_error& error) {
+    caught = error.code() == unavailable;
+  }
+  CHECK(caught && completed == 6);
+}
 
 void TestPureRules() {
   CHECK(LowerAscii('A') == 'a');
@@ -533,6 +649,9 @@ int main() {
   TestPureRules();
   TestReserved();
   TestLocalScanErrors();
+  TestModScanCoalescing();
+  TestModScanFailuresAndLifetime();
+  TestModScanChildrenJoinOnFailure();
 
   const fs::path root = fs::temp_directory_path() /
                         ("larecomp_mod_paths_test_" +

@@ -8,10 +8,10 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
-#include <thread>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -32,6 +32,7 @@
 #include "../../online/server_browser/browser_client.h"
 #include "local_mod_scan_rules.h"
 #include "local_mod_switch_rules.h"
+#include "local_remote_scan_rules.h"
 #include "mod_download.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/modloader/modloader.h"
@@ -70,6 +71,7 @@ std::string Utf8(const fs::path& p) {
 // ------------------------------------------------------------- installed ---
 
 using mc::modloader::LocalScanState;
+using mc::modloader::LatestModScan;
 
 struct LocalMod {
     std::string name;    // without the prefix
@@ -155,14 +157,11 @@ std::vector<Available> ScanServers(const br::Snapshot& snap, const fs::path& mod
     for (const auto& s : snap.servers)
         if (s.answered && s.http_port && (s.mods_required + s.mods_optional) > 0) servers.push_back(&s);
     std::vector<br::ModCheck> checks(servers.size());
-    std::vector<std::thread> pool;
     std::atomic<size_t> next{0};
-    for (int i = 0; i < 6 && size_t(i) < servers.size(); ++i)
-        pool.emplace_back([&] {
-            for (size_t k; (k = next.fetch_add(1)) < servers.size();)
-                checks[k] = br::CheckServerMods(servers[k]->host, servers[k]->http_port, true, true, models_dir);
-        });
-    for (auto& t : pool) t.join();
+    mc::modloader::RunModScanChildren(std::min<size_t>(6, servers.size()), [&] {
+        for (size_t k; (k = next.fetch_add(1)) < servers.size();)
+            checks[k] = br::CheckServerMods(servers[k]->host, servers[k]->http_port, true, true, models_dir);
+    });
 
     std::map<std::string, Available> by_name;
     for (size_t k = 0; k < servers.size(); ++k) {
@@ -216,6 +215,7 @@ public:
     explicit ModBrowserDialog(rex::ui::IUISystem& ui) : ui_(&ui) { g_mod_dialog = this; }
     ~ModBrowserDialog() override {
         g_mod_dialog = nullptr;
+        g_mod_open.store(false);
         pad_block_.Set(false);
     }
 
@@ -279,13 +279,6 @@ protected:
     }
 
 private:
-    struct Results {
-        std::atomic<bool> local_ready{false};
-        std::atomic<bool> remote_ready{false};
-        LocalScan local;
-        std::vector<Available> remote;
-    };
-
     void Open_() {
         // CHECK: Trace the executable lookup in game across open, refresh and reopen.
         models_dir_ = mc::modloader::ModRootDir(rex::platform::GetExecutableFolder());
@@ -300,6 +293,9 @@ private:
 
     void Close_() {
         g_mod_open.store(false);
+        local_scan_.Discard();
+        remote_scan_.Discard();
+        remote_wait_since_.reset();
         pad_block_.Set(false);
         client_.SetAutoRefresh(false);
         auto& io = ui_->GetImGuiIO();
@@ -308,26 +304,24 @@ private:
         ReleaseBrowserGamepad();
     }
 
-    // Local folders now; the servers once the server list has come in.
+    // Local changes also invalidate any in-flight comparison against the old files.
     void Rescan(bool servers_too = true) {
-        auto r = std::make_shared<Results>();
-        results_ = r;
-        scanning_local_ = true;
-        scanning_remote_ = servers_too;
-        remote_started_ = false;
-        std::thread([r, models_dir = models_dir_] {
-            r->local = ScanLocal(models_dir);
-            r->local_ready.store(true);
-        }).detach();
-        if (servers_too) remote_wait_since_ = std::chrono::steady_clock::now();
+        local_scan_.Request([models_dir = models_dir_] { return ScanLocal(models_dir); });
+        remote_scan_.Discard();
+        remote_wait_since_.reset();
+        if (servers_too) {
+            remote_failed_ = false;
+            remote_wait_since_ = std::chrono::steady_clock::now();
+        }
     }
 
+    bool ScanningRemote() const { return remote_wait_since_.has_value() || remote_scan_.Scanning(); }
+
     void TakeResults() {
-        if (!results_) return;
-        if (scanning_local_ && results_->local_ready.load()) {
-            local_ = std::move(results_->local.mods);
-            local_state_ = results_->local.state;
-            scanning_local_ = false;
+        if (auto done = local_scan_.Poll()) {
+            auto result = std::move(done->result).value_or(LocalScan{{}, LocalScanState::kInaccessible});
+            local_ = std::move(result.mods);
+            local_state_ = result.state;
             const char* status = "complete";
             if (local_state_ == LocalScanState::kPartial) status = "partial";
             if (local_state_ == LocalScanState::kInaccessible) status = "inaccessible";
@@ -335,23 +329,23 @@ private:
             for (const auto& m : local_) MakeTexture("local:" + m.folder, m.image);
         }
         // The servers' manifests once their list is in (or after 4 s anyway).
-        const br::Snapshot snap = client_.Take();
-        if (scanning_remote_ && !remote_started_ &&
-            ((!snap.refreshing && snap.generation > 1) ||
-             std::chrono::steady_clock::now() - remote_wait_since_ > std::chrono::seconds(4))) {
-            remote_started_ = true;
-            auto r = results_;
-            std::thread([r, snap, models_dir = models_dir_] {
-                r->remote = ScanServers(snap, models_dir);
-                r->remote_ready.store(true);
-            }).detach();
+        if (remote_wait_since_) {
+            auto snap = client_.Take();
+            if ((!snap.refreshing && snap.generation > 1) ||
+                std::chrono::steady_clock::now() - *remote_wait_since_ > std::chrono::seconds(4)) {
+                remote_scan_.Request([snap = std::move(snap), models_dir = models_dir_] {
+                    return ScanServers(snap, models_dir);
+                });
+                remote_wait_since_.reset();
+            }
         }
-        if (scanning_remote_ && remote_started_ && results_->remote_ready.load()) {
-            remote_ = std::move(results_->remote);
-            scanning_remote_ = false;
-            remote_started_ = false;
-            for (const auto& a : remote_)
-                for (const auto& o : a.offers) MakeTexture("remote:" + a.name + "@" + o.server, o.mod.image);
+        if (auto done = remote_scan_.Poll()) {
+            remote_failed_ = !done->result;
+            if (done->result) {
+                remote_ = std::move(*done->result);
+                for (const auto& a : remote_)
+                    for (const auto& o : a.offers) MakeTexture("remote:" + a.name + "@" + o.server, o.mod.image);
+            }
         }
     }
 
@@ -442,7 +436,7 @@ private:
         ImGui::SetNextItemWidth(240.0f);
         ImGui::InputTextWithHint("##search", "Search mods...", search_, sizeof(search_));
         ImGui::SameLine();
-        if (ImGui::Button(scanning_local_ || scanning_remote_ ? "Scanning..." : "Refresh")) {
+        if (ImGui::Button(local_scan_.Scanning() || ScanningRemote() ? "Scanning...###refresh" : "Refresh###refresh")) {
             client_.Refresh();
             Rescan();
         }
@@ -510,7 +504,7 @@ private:
     }
 
     void DrawInstalled() {
-        if (scanning_local_) {
+        if (local_scan_.Scanning()) {
             ImGui::TextDisabled("Reading %s/...", models_dir_name_.c_str());
             if (local_.empty()) return;
         } else if (local_state_ == LocalScanState::kInaccessible) {
@@ -578,9 +572,13 @@ private:
     }
 
     void DrawAvailable() {
-        if (scanning_remote_ && remote_.empty()) {
+        if (ScanningRemote() && remote_.empty()) {
             ImGui::TextDisabled("Asking the servers for their mods...");
             return;
+        }
+        if (remote_failed_) {
+            ImGui::TextColored(kAmber, "Could not scan servers for mods.");
+            if (remote_.empty()) return;
         }
         if (remote_.empty()) {
             ImGui::TextDisabled("No server offers mods right now (or none answered).");
@@ -682,11 +680,10 @@ private:
     br::Client client_;
     fs::path models_dir_;
     std::string models_dir_name_;
-    std::shared_ptr<Results> results_;
-    bool scanning_local_ = false;
-    bool scanning_remote_ = false;
-    bool remote_started_ = false;
-    std::chrono::steady_clock::time_point remote_wait_since_{};
+    LatestModScan<LocalScan> local_scan_;
+    LatestModScan<std::vector<Available>> remote_scan_;
+    std::optional<std::chrono::steady_clock::time_point> remote_wait_since_;
+    bool remote_failed_ = false;
     LocalScanState local_state_ = LocalScanState::kComplete;
     std::vector<LocalMod> local_;
     std::vector<Available> remote_;
