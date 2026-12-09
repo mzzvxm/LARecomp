@@ -43,6 +43,96 @@ struct RecordingReducer {
   }
 };
 
+void RecoverAnIsolatedMarkerFailure() {
+  FrameIds ids;
+  XellPacingState state;
+  state.SetOwner(true);
+  Check(ids.Attach(), "attach the marker-failure fixture");
+  bool paced = false;
+  std::vector<std::pair<uint64_t, Phase>> calls;
+  auto send = [&](FrameId id, Phase phase, bool accepted = true) {
+    return ids.Advance(id, kEpoch, phase, [&] {
+      return state.Emit(id, phase, true, paced, [&] {
+        calls.emplace_back(id.value, phase);
+        return accepted;
+      });
+    });
+  };
+  auto submit = [&](FrameId id) {
+    for (auto phase : through_submit) Check(send(id, phase), "ordered call before present");
+  };
+  auto first = ids.Start(kEpoch), second = FrameId{};
+  submit(first);
+  second = ids.Start(kEpoch);
+  submit(second);
+  Check(send(second, Phase::kPresentStart, false) == false && !state.Failed(),
+        "one rejected present marker keeps pacing available");
+  Check(state.MarkerFailures() == 1, "the rejected marker is counted");
+  Check(send(first, Phase::kPresentStart) && send(first, Phase::kPresentEnd),
+        "an older present can finish after a rejected marker");
+  const auto third = ids.Start(kEpoch);
+  Check(send(third, Phase::kSleep) && !send(third, Phase::kSimulationStart, false) && state.Failed(),
+        "a second failed frame still stops pacing despite an older successful present");
+  Check(state.MarkerFailures() == 2, "both rejected markers are counted");
+  Check(state.TakeMarkerFailures() == 2 && state.MarkerFailures() == 0,
+        "the summary consumes the marker failure count once");
+  Check(calls.front() == std::pair(first.value, Phase::kSleep), "sleep is the first call for the frame");
+  state.ResetFailure();
+  Check(!state.Failed(), "a new context clears the failure streak");
+  const auto healthy = ids.Start(kEpoch);
+  submit(healthy);
+  Check(send(healthy, Phase::kPresentStart) && send(healthy, Phase::kPresentEnd),
+        "a complete frame follows the rebuilt context");
+  const auto after = ids.Start(kEpoch);
+  Check(!send(after, Phase::kSleep, false) && state.Failed() && !paced,
+        "a failed sleep immediately returns pacing for that frame");
+  ids.Detach();
+}
+
+void RecoverEveryMarkerPhase() {
+  constexpr std::array phases = {Phase::kSimulationStart, Phase::kInputSample, Phase::kSimulationEnd,
+      Phase::kRenderSubmitStart, Phase::kRenderSubmitEnd, Phase::kPresentStart, Phase::kPresentEnd};
+  for (const auto refused : phases) {
+    FrameIds ids;
+    XellPacingState state;
+    bool paced = false;
+    state.SetOwner(true);
+    Check(ids.Attach(), "attach for a rejected marker");
+    auto run = [&](Phase fail) {
+      const auto id = ids.Start(kEpoch);
+      for (auto phase : {Phase::kSleep, Phase::kSimulationStart, Phase::kInputSample,
+                         Phase::kSimulationEnd, Phase::kRenderSubmitStart, Phase::kRenderSubmitEnd,
+                         Phase::kPresentStart, Phase::kPresentEnd}) {
+        const bool ok = ids.Advance(id, kEpoch, phase, [&] {
+          return state.Emit(id, phase, true, paced, [&] { return phase != fail; });
+        });
+        if (!ok) return;
+      }
+    };
+    run(refused);
+    Check(!state.Failed() && state.MarkerFailures() == 1, "one marker failure is tolerated and counted");
+    run(Phase::kSleep);  // An unsuccessful sleep is never tolerated.
+    Check(state.Failed() && !paced, "sleep failure always restores ordinary pacing");
+    state.ResetFailure();
+    run(refused);
+    run(static_cast<Phase>(255));  // A complete later frame clears the marker-failure streak.
+    run(refused);
+    Check(!state.Failed(), "one completed frame clears an earlier marker failure");
+  }
+  XellPacingState state;
+  bool paced = false;
+  state.Emit({1, kEpoch, 0}, Phase::kSimulationStart, true, paced, [] { return false; });
+  state.SetOwner(true);
+  state.Emit({2, kEpoch, 0}, Phase::kSimulationStart, true, paced, [] { return false; });
+  Check(!state.Failed() && state.MarkerFailures() == 2,
+        "taking ownership resets the pass-through streak but retains its count");
+  XellPacingState reordered;
+  reordered.SetOwner(true);
+  reordered.Emit({9, kEpoch, 0}, Phase::kPresentStart, true, paced, [] { return false; });
+  reordered.Emit({8, kEpoch, 0}, Phase::kPresentStart, true, paced, [] { return false; });
+  Check(reordered.Failed(), "two failed in-flight frames stop pacing even when their results reorder");
+}
+
 void LimitEveryMarker() {
   constexpr uint32_t limit = kXellLastFrameId;
   FrameIds ids(uint64_t{limit} - 3);
@@ -372,6 +462,8 @@ void DetachWhileSleeping() {
 }  // namespace
 
 int main() {
+  RecoverAnIsolatedMarkerFailure();
+  RecoverEveryMarkerPhase();
   LimitEveryMarker();
   PairAcrossDelayedPresent();
   RejectOldOrFailedFrames();

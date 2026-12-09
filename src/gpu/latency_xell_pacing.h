@@ -1,10 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <utility>
+
+#include "latency_frame_ids.h"
 
 namespace mcla::gpu::latency {
 
@@ -38,32 +42,72 @@ class XellPacingState {
     return draining_.load(std::memory_order_acquire) || OwnsPacing();
   }
   bool Failed() const { return failed_.load(std::memory_order_acquire); }
-  void ResetFailure() { failed_.store(false, std::memory_order_relaxed); }
+  void ResetFailure() {
+    std::lock_guard lock(marker_mutex_);
+    last_failed_ = previous_failed_ = last_completed_ = 0;
+    failed_markers_ = 0;
+    failed_.store(false, std::memory_order_release);
+  }
+  uint64_t MarkerFailures() const { return marker_failures_.load(std::memory_order_relaxed); }
+  uint64_t TakeMarkerFailures() { return marker_failures_.exchange(0, std::memory_order_relaxed); }
 
   void SetDraining(bool draining) { draining_.store(draining, std::memory_order_release); }
-  void SetOwner(bool owner) { owner_.store(owner, std::memory_order_release); }
+  void SetOwner(bool owner) {
+    if (owner && !OwnsPacing()) {
+      std::lock_guard lock(marker_mutex_);
+      last_failed_ = previous_failed_ = last_completed_ = 0;
+      failed_markers_ = 0;
+    }
+    owner_.store(owner, std::memory_order_release);
+  }
   void Stop() {
     SetOwner(false);
     SetDraining(false);
   }
 
-  bool Emit(bool sleep, bool allow_pacing, bool& update_paced, const auto& emit) {
+  bool Emit(FrameId id, FramePhase phase, bool allow_pacing, bool& update_paced, const auto& emit) {
+    const bool sleep = phase == FramePhase::kSleep;
     const bool pacing = OwnsPacing();
     if (sleep) {
       if (pacing && (!allow_pacing || Failed())) return false;
       // Keep this frame's owner even if mode changes before the timer or swap.
       update_paced = pacing;
     }
-    if (emit()) return true;
-    if (sleep) update_paced = false;
-    if (pacing) failed_.store(true, std::memory_order_release);
-    return false;
+    const bool accepted = emit();
+    if (sleep) {
+      if (!accepted) {
+        update_paced = false;
+        if (pacing) failed_.store(true, std::memory_order_release);
+      }
+      return accepted;
+    }
+    if (accepted && phase != FramePhase::kPresentEnd) return true;
+    std::lock_guard lock(marker_mutex_);
+    if (accepted && phase == FramePhase::kPresentEnd) {
+      last_completed_ = std::max(last_completed_, id.value);
+      if (id.value > last_failed_) failed_markers_ = 0;
+    } else if (!accepted) {
+      marker_failures_.fetch_add(1, std::memory_order_relaxed);
+      if (id.value > last_completed_ && id.value != last_failed_ && id.value != previous_failed_) {
+        previous_failed_ = id.value;
+        last_failed_ = std::max(last_failed_, id.value);
+        ++failed_markers_;
+      }
+      if (pacing && failed_markers_ >= 2) failed_.store(true, std::memory_order_release);
+    }
+    return accepted;
   }
 
  private:
   std::atomic<bool> owner_{false};
   std::atomic<bool> draining_{false};
   std::atomic<bool> failed_{false};
+  std::atomic<uint64_t> marker_failures_{0};
+  std::mutex marker_mutex_;
+  uint64_t last_failed_ = 0;
+  uint64_t previous_failed_ = 0;
+  uint64_t last_completed_ = 0;
+  uint32_t failed_markers_ = 0;
 };
 
 // After the marker gate and GPU have drained, retire the old SDK handle before
