@@ -34,20 +34,32 @@ def sha256_file(path):
 
 
 def identity(key):
-    canonical = json.dumps(key, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    canonical = json.dumps(key, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     return hashlib.sha256(canonical).hexdigest()
+
+
+def asset_name(key):
+    platform = key['os']
+    suffix = {'windows': 'zip', 'linux': 'tar.br'}[platform]
+    return f'larecomp-code-{key["commit"][:12]}-{platform}-x86_64-{key["cpu_level"]}.{suffix}'
+
+
+def asset_entry(repo, asset, key):
+    tag = f'code-{key["commit"][:12]}'
+    return {'os': key['os'], 'cpu_level': key['cpu_level'], 'asset': asset.name,
+            'url': f'https://github.com/{repo}/releases/download/{tag}/{asset.name}',
+            'size': asset.stat().st_size, 'sha256': sha256_file(asset),
+            'key': key, 'key_sha256': identity(key)}
 
 
 def write_package(source, build, output, image, image_version, *, brotli='brotli'):
     key = json.loads((build / 'prebuilt-key.json').read_text(encoding='utf-8'))
-    package_id = identity(key)
     archive = build / 'larecomp-public.a'
-    platform = {'llvm-mingw-20250709': 'windows', 'linux-kit-5': 'linux'}[key['toolchain']]
-    suffix = 'zip' if platform == 'windows' else 'tar.br'
-    basename = f'code-{key["game_commit"][:12]}-{platform}-{key["cpu_level"]}.{suffix}'
+    platform = key['os']
+    basename = asset_name(key)
     output.mkdir(parents=True, exist_ok=True)
-    manifest = {'key': key, 'id': package_id, 'archive_sha256': sha256_file(archive),
-                'archive_size': archive.stat().st_size, 'runner': {'image': image, 'version': image_version}}
+    manifest = {**key, 'sha256': sha256_file(archive), 'size': archive.stat().st_size,
+                'runner': {'image': image, 'version': image_version}}
     with tempfile.TemporaryDirectory(dir=output) as folder:
         scratch = Path(folder)
         record = scratch / 'manifest.json'
@@ -59,7 +71,7 @@ def write_package(source, build, output, image, image_version, *, brotli='brotli
             path = source / name
             if not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
                 raise ValueError(f'Package licence file is missing or outside the source: {name}')
-            label = f'licenses/{name.removeprefix("thirdparty/")}' if name.startswith('thirdparty/') else name
+            label = f'LICENSES/{name.removeprefix("thirdparty/")}'
             files.append((path, label))
         package = scratch / basename
         if platform == 'windows':

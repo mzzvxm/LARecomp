@@ -12,6 +12,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(cmake/FetchNrd.cmake)
 option(LARECOMP_PUBLIC_ARCHIVE_ONLY "Build the public archive without a game" OFF)
+set(LARECOMP_PUBLIC_ARCHIVE "" CACHE FILEPATH "Link a public archive from a package into larecomp")
 include(cmake/PrebuiltArchive.cmake)
 
 option(LARECOMP_ASAN "Instrument the Windows host and Plume with AddressSanitizer" OFF)
@@ -1280,6 +1281,9 @@ else()
     larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>" program)
     if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
         larecomp_stage_sdk_runtime(larecomp)
+    endif()
+    if(LARECOMP_PUBLIC_ARCHIVE)
+        larecomp_stage_prebuilt_licences(larecomp)
     endif()
 
     # Third-party code that rexglue 0.10 installed for every program and 0.11 keeps private. Each is a submodule of
