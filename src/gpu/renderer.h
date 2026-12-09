@@ -479,6 +479,8 @@ class Renderer final : public RenderThread::Executor {
   // executing the next frame's records meanwhile; the next present, a rebuild or
   // the shutdown present it first.
   int64_t present_target_ = 0;
+  bool present_xell_paced_ = false;
+  bool frame_generation_waits_for_xell_ = false;
   // Capture mode: the tag of the guest present being executed (gpu.h SetNextPresentTag), 0 = none, and the take's readback
   // (capture_readback.h).
   uint64_t present_tag_ = 0;

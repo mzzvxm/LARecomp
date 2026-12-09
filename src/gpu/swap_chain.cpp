@@ -203,6 +203,7 @@ void SwapChain::RefreshPresentTopology() {
   const HMONITOR monitor = window_ ? MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST) : nullptr;
   if (probe.render_luid && monitor) {
     const bool refresh_factory = !probe.factory || !probe.factory->IsCurrent();
+    if (refresh_factory || monitor != probe.monitor) ++display_revision_;
     if (refresh_factory &&
         FAILED(CreateDXGIFactory1(IID_PPV_ARGS(probe.factory.ReleaseAndGetAddressOf())))) {
       probe.factory.Reset();
@@ -215,6 +216,7 @@ void SwapChain::RefreshPresentTopology() {
   }
   probe.monitor = monitor;
   const auto topology = ClassifyPresentTopology(probe.render_luid, probe.output_luid);
+  if (topology != present_topology_) ++display_revision_;
   if (first || topology != present_topology_) {
     const char* name = topology == PresentTopology::kCrossAdapter ? "cross-adapter"
                        : topology == PresentTopology::kSameAdapter ? "same-adapter" : "unknown";
@@ -230,6 +232,7 @@ plume::RenderCommandQueue* SwapChain::Queue() const {
 }
 
 bool SwapChain::MakeChain(bool hdr10) {
+  ++display_revision_;
   recovery_requested_.store(false, std::memory_order_release);
   format_ = kSdrFormat;
   hdr_ = false;
@@ -375,6 +378,7 @@ bool SwapChain::Rebuild() {
   if (CanResizeInPlace(*swap_chain_)) {
     const bool resized = swap_chain_->resize();
     if (resized && BuildPerImageObjects()) {
+      ++display_revision_;
       REXLOG_INFO("[gpu] swap chain rebuilt at {}x{}", width(), height());
       return true;
     }
@@ -434,6 +438,15 @@ PresentResult SwapChain::Present(uint32_t image, PresentPath path, int64_t* pres
   PresentResult result;
   if (path == PresentPath::kDxgiNowait) {
     result = backend::PresentD3D12Nowait(swap_chain_.get());
+#if defined(LARECOMP_GPU_HAS_D3D12)
+  } else if (path == PresentPath::kD3D12Xell) {
+    const auto& chain = static_cast<const plume::D3D12SwapChain&>(*swap_chain_);
+    const UINT flags = !vsync_ && (chain.swapChainFlags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
+                           ? DXGI_PRESENT_ALLOW_TEARING : 0;
+    const ScopedGpuWaitDetail detail(GpuWaitKind::kPresentCall);
+    result = SUCCEEDED(chain.d3d->Present(XellPresentInterval(vsync_), flags))
+                 ? PresentResult::kPresented : PresentResult::kFailed;
+#endif
   } else {
     plume::RenderCommandSemaphore* waits[] = {render_semaphores_[image].get()};
     // Plume's call includes its own Vulkan queue lock. The other waits are measured separately.

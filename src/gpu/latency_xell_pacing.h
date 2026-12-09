@@ -7,6 +7,7 @@ namespace mcla::gpu::latency {
 struct XellMode {
   bool enabled = false;
   uint32_t interval_us = 0;
+  uint64_t output_revision = 0;
 
   bool operator==(const XellMode&) const = default;
 };

@@ -9,7 +9,7 @@ namespace mcla::gpu {
 enum class PresentResult : uint8_t { kPresented, kDropped, kFailed };
 enum class AcquireResult : uint8_t { kAcquired, kUnavailable, kFailed };
 enum class PresentTopology : uint8_t { kUnknown, kSameAdapter, kCrossAdapter };
-enum class PresentPath : uint8_t { kDefault, kDxgiNowait, kVulkanTryAcquire };
+enum class PresentPath : uint8_t { kDefault, kDxgiNowait, kVulkanTryAcquire, kD3D12Xell };
 
 constexpr PresentTopology ClassifyPresentTopology(uint64_t render_luid, uint64_t output_luid) {
   if (!render_luid || !output_luid) {
@@ -26,12 +26,14 @@ struct PresentPolicy {
   bool frame_generation;
   bool capture_frame;
   bool dxgi_nowait_test;
+  bool xell_paced = false;
 };
 
 constexpr PresentPath ChoosePresentPath(PresentTopology topology, const PresentPolicy& policy) {
   if (policy.frame_generation) {
     return PresentPath::kDefault;
   }
+  if (policy.d3d12 && policy.xell_paced) return PresentPath::kD3D12Xell;
   if (policy.d3d12 && policy.dxgi_nowait_test) {
     return PresentPath::kDxgiNowait;
   }
@@ -46,6 +48,8 @@ constexpr PresentPath ChoosePresentPath(PresentTopology topology, const PresentP
   // A tagged Vulkan capture needs a back buffer to run the capture pass.
   return policy.capture_frame ? PresentPath::kDefault : PresentPath::kVulkanTryAcquire;
 }
+
+constexpr unsigned XellPresentInterval(bool vsync) { return vsync ? 1 : 0; }
 
 // VkResult values are checked against the Vulkan headers in the backend.
 inline constexpr int32_t kVkNotReady = 1;
