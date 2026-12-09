@@ -446,6 +446,16 @@ static_assert(sizeof(GpuRtLight) == 64 && alignof(GpuRtLight) == 16 && std::is_t
 static_assert(offsetof(GpuRtLight, row0) == 0 && offsetof(GpuRtLight, row1) == 16 && offsetof(GpuRtLight, row2) == 32 && offsetof(GpuRtLight, stop_short) == 48 && offsetof(GpuRtLight, channel) == 52 &&
               offsetof(GpuRtLight, flags) == 56);
 
+// A headlight pair shares one mask channel but has two emitter origins.
+constexpr bool SigmaEligible(uint32_t flags) {
+  return (flags & (kGpuFlagPair | kGpuFlagSpot)) == kGpuFlagSpot;
+}
+
+constexpr bool SigmaRestart(bool history_ok, bool reassigned, const std::array<float, 4>& previous_emitter,
+                            const std::array<float, 4>& emitter) {
+  return !history_ok || reassigned || previous_emitter != emitter;
+}
+
 inline GpuRtLight MakeGpuRtLight(const Light& l, uint32_t channel, double radius_setting) {
   GpuRtLight g{};
   const Class cls = ClassOf(l);
