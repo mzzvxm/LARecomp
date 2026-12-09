@@ -161,7 +161,7 @@ Always `{ok, result|error}`; `query.ground` says `not streamed` where the world 
 | Command | Args -> result |
 |---|---|
 | `shot` | `{path, size?, t?}` -> `{path, width, height, t, bytes, frame}`. A clean engine frame (no overlay, no ImGui) as a PNG, at the engine's 1:1 size (`size` is a hint: the result says the real one). With `t` it seeks there first and waits for the world to settle. |
-| `shot.schedule` | `{times:[...], dir}` -> `{count, dir}`. Stills at exact scene times during one play-through (it plays the scene if it is paused; needs the fixed step, else `not_ready`); an event `shot.done` for each. `{times:[]}` cancels. |
+| `shot.schedule` | `{times:[...], dir}` -> `{count, dir}`. Stills during one play-through at the fixed step. Times must round to distinct milliseconds for PNG names and select distinct updates. A collision returns `bad_args` before any still is queued. The schedule plays the scene if paused and emits `shot.done` for each still. Without a fixed step it returns `not_ready`. `{times:[]}` cancels. |
 | `take.render` | `{fps, sink?, name?, from?, to?, presets?, reuse_start?}` -> `{name, fps, sink, from, to, presets?}`. Starts a take from `from` to `to` (default the whole scene). Emits `take.progress` and `take.done`. See [graphics presets](#graphics-presets) for per-preset outputs. |
 
 To reuse a staged scene's first play-through, send `scene.load` with `hold:true` and `wait:"settled"`, then send `take.render` with `reuse_start:true`. The take reuses a running scene held at zero with no freeze, seek or pending step. Other takes and preset passes restart the scene before the readiness checks.
