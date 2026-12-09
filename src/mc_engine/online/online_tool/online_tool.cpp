@@ -9,7 +9,11 @@
 #include <random>
 #include <set>
 
+#if __has_include("larecomp_build_id.h")
 #include "larecomp_build_id.h"
+#else
+#define LARECOMP_BUILD_ID "unknown build"
+#endif
 #include "../leaderboards/lb_protocol.h"
 #include "../protocol/identity_protocol.h"
 #include "../rate_my_ride/rmr_net.h"
