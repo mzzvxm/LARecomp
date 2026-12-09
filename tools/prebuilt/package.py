@@ -3,12 +3,11 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 import zipfile
-
+from pathlib import Path
 
 LICENSES = (
     'LICENSE', 'LICENSE-ADDITIONAL-TERMS.md', 'NOTICE',
@@ -45,11 +44,14 @@ def asset_name(key):
 
 
 def asset_entry(repo, asset, key):
-    tag = f'code-{key["commit"][:12]}'
     return {'os': key['os'], 'cpu_level': key['cpu_level'], 'asset': asset.name,
-            'url': f'https://github.com/{repo}/releases/download/{tag}/{asset.name}',
+            'url': asset_url(repo, key['commit'], asset.name),
             'size': asset.stat().st_size, 'sha256': sha256_file(asset),
             'key': key, 'key_sha256': identity(key)}
+
+
+def asset_url(repo, commit, name):
+    return f'https://github.com/{repo}/releases/download/code-{commit[:12]}/{name}'
 
 
 def write_package(source, build, output, image, image_version, *, brotli='brotli'):
