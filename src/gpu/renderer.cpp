@@ -2091,11 +2091,12 @@ void Renderer::ExecutePresent(PresentSource source) {
 #endif
   if (ActiveBackend() == Backend::kD3D12 && !device_.IsLost()) {
     swap_chain_.RefreshPresentTopology();
-    latency::PollXellPacing(device_, swap_chain_, frames_,
+    latency::PollXellPacing(device_, swap_chain_,
         fg_.active() || dlssg_.active() || frame_generation_waits_for_xell_,
         WantsSwapChainVsync(), [this] {
           FlushDeferredPresent(/*wait=*/false);
           schedule_ = {};
+          present_target_ = 0;
         });
   }
   const bool measure_deadline_wait = source == PresentSource::kGuest && present_target_ != 0 &&
@@ -2117,7 +2118,6 @@ void Renderer::ExecutePresent(PresentSource source) {
     }
     return;
   }
-  latency::PollXellReset(device_);
   if (source == PresentSource::kGuest) {
     guest_has_presented_ = true;
     last_guest_present_ = std::chrono::steady_clock::now();
@@ -3211,7 +3211,7 @@ bool SchedulesPresents() {
   // latency reducer paces: no frame is held to a target then.
   return g_capture_active.load(std::memory_order_acquire) != nullptr &&
          !larecomp::settings::mcla_gpu_vsync.Get() && !FrameGenerationRunning() &&
-         !DlssFrameGenerationRunning() && !latency::XellOwnsPacing();
+         !DlssFrameGenerationRunning() && !latency::XellBlocksSchedule();
 #else
   return false;
 #endif

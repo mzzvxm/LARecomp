@@ -101,8 +101,8 @@ class XellReducer {
   // The render thread calls this after marker calls and GPU work have drained.
   virtual bool SetMode(XellMode mode) = 0;
   virtual bool Emit(FrameId id, FramePhase phase) = 0;
-  virtual std::shared_ptr<XellReducer> PollReplacement(plume::RenderCommandQueue* queue) = 0;
-  virtual bool ResetFailed() const = 0;
+  virtual bool DrainGpu(plume::RenderCommandQueue* queue, XellPacing::Clock::time_point deadline) = 0;
+  virtual std::shared_ptr<XellReducer> CreateReplacement() = 0;
 };
 std::shared_ptr<XellReducer> RetainXell();
 

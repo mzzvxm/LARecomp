@@ -90,7 +90,6 @@ namespace mcla::gpu {
 class Device;
 class SwapChain;
 class CommandStream;
-class FrameRing;
 
 namespace latency {
 
@@ -182,9 +181,9 @@ void MarkXell(FrameId id, FramePhase phase);
 void DiscardXell(FrameId id);
 void StopXellFrames();
 void ReleaseXell();
-void PollXellReset(Device& device);
 bool XellOwnsPacing();
-void PollXellPacing(Device& device, SwapChain& chain, FrameRing& frames,
+bool XellBlocksSchedule();
+void PollXellPacing(Device& device, SwapChain& chain,
                     bool generated, bool vsync, const std::function<void()>& retire_deadline);
 
 // --- the renderer (renderer.cpp), render thread unless noted --------------------
