@@ -35,6 +35,7 @@
 #define LP_FLAG_SHADOW 4      // the shadow view table is in the buffer and its atlas is there
 #define LP_FLAG_LAMP_SHADOW 8 // the street lamps' table is in the buffer and its atlas is there
 #define LP_FLAG_RT_MASK 16    // the ray traced visibility's table is in the buffer and its images are this frame's
+#define LP_FLAG_FULL_HEADLIGHT_RESPONSE 32
 
 #define LP_DEBUG_NONE 0
 #define LP_DEBUG_VISIBILITY 1 // the lamp's shadow as a picture: red where it takes light, green where it is lit
