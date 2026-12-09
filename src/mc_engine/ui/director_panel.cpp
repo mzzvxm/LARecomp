@@ -424,9 +424,10 @@ class DirectorPanel final : public rex::ui::DialogBase {
 
     // The file's text (for `expect`), the timeline's lanes, the selection a client pointed at.
     void Sync(const dir::Snapshot& s) {
-        const bool path_changed = scene_path_ != s.scene_path;
+        const std::string_view path = dp::HasScene(s) ? std::string_view(s.scene_path) : std::string_view{};
+        const bool path_changed = scene_path_ != path;
         if (path_changed) {
-            scene_path_ = s.scene_path;
+            scene_path_ = path;
             scene_text_ = dp::SceneText();
             text_retry_at_ = 0.0;
             axis_fit_ = false;
@@ -434,7 +435,7 @@ class DirectorPanel final : public rex::ui::DialogBase {
             selected_line_ = 0;
             scrubbing_ = false;
             drop_mode_ = false;
-            if (!HasScene(s)) scene_form_ready_ = false;
+            if (path.empty()) scene_form_ready_ = false;
         }
         if (path_changed || layout_rev_ != s.rev || layout_events_ != s.events.size() || layout_end_ != s.transport.duration) {
             layout_ = dp::BuildLayout(s.events, s.transport.duration);
@@ -447,7 +448,7 @@ class DirectorPanel final : public rex::ui::DialogBase {
                 axis_fit_ = true;
             }
         }
-        if (HasScene(s) && scene_text_.rev() != s.rev && !text_inflight_ && now_ >= text_retry_at_) {
+        if (!path.empty() && scene_text_.rev() != s.rev && !text_inflight_ && now_ >= text_retry_at_) {
             text_inflight_ = true;
             dp::Cmd get;
             get.cmd = "scene.get";
@@ -785,12 +786,8 @@ class DirectorPanel final : public rex::ui::DialogBase {
     // picture. The transport bar's buttons flow and wrap at the dock's right edge, the bar measures its own height for the next frame, and the rest is the timeline and the inspector.
     // CHECK: drawn for the first time by the rerun of chain-dir-panel (pics): the numbers of PlanDock (font 0.78 to 2 times 17, a third of the window), whether the bar wraps to two rows at
     // 853 units wide, the lane strips' tiny titles and the tab strip's right arrow position (SameLine to the strip's end) are judged on the pictures, not proven.
-    static bool HasScene(const dir::Snapshot& s) {
-        return !s.scene_path.empty() && s.transport.fps > 0.0;
-    }
-
     bool ShowsNewScene(const dir::Snapshot& s) const {
-        return new_scene_form_ || !HasScene(s);
+        return new_scene_form_ || !dp::HasScene(s);
     }
 
     void DrawNewScene(const dir::Snapshot& s) {
@@ -906,7 +903,7 @@ class DirectorPanel final : public rex::ui::DialogBase {
         const float top = ImGui::GetCursorPosY();
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ToVec4(kYellow), "DIRECTOR");
-        const bool loaded = HasScene(s);
+        const bool loaded = dp::HasScene(s);
         if ((loaded || collapsed_) &&
             FlowBtn(loaded && new_scene_form_ ? "BACK TO SCENE" : "NEW SCENE", !s.take_active && !scene_create_inflight_, "NEW SCENE")) {
             new_scene_form_ = loaded && !new_scene_form_;
@@ -1728,7 +1725,7 @@ class DirectorPanel final : public rex::ui::DialogBase {
         }
         ImGui::Text("ACTIVE PRESET  %s", s.preset_warming ? "WARMING" : s.preset.c_str());
         ImGui::BeginDisabled(s.preset_warming || s.take_active);
-        const bool can_key = !s.scene_path.empty() && (s.transport.duration < 0.0 || s.transport.t < s.transport.duration);
+        const bool can_key = dp::HasScene(s) && (s.transport.duration < 0.0 || s.transport.t < s.transport.duration);
         ImGui::SetNextItemWidth(S(170.0f));
         if (ImGui::BeginCombo("PRESET", gfx::kLabels[preset_pick_])) {
             for (int i = 0; i < gfx::kPresetCount; ++i) {

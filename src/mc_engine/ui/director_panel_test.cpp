@@ -58,6 +58,20 @@ void CheckEq(const std::string& got, const std::string& want, const std::string&
     }
 }
 
+void TestSceneDock() {
+    dir::Snapshot snapshot;
+    Check(!HasScene(snapshot), "the empty panel shows the new scene form");
+    snapshot.scene_path = "scenes/garage.scene";
+    snapshot.transport.state = "running";
+    Check(HasScene(snapshot), "a loaded scene without fps shows the dock");
+    snapshot.transport.state = "pending";
+    Check(HasScene(snapshot), "switching scenes keeps the dock");
+    snapshot.transport.state = "failed";
+    Check(HasScene(snapshot), "a first load with errors shows the dock");
+    snapshot.transport.state = "off";
+    Check(!HasScene(snapshot), "an unloaded scene shows the form even with a retained document");
+}
+
 void TestNewSceneCamera() {
     const Cmd cmd = NewSceneCmd("scene-1", 12.125);
     Check(cmd.cmd == "scene.new" && cmd.args.StringOr("name", "") == "scene-1" && cmd.args.NumberOr("end", 0) == 12.125,
@@ -1603,6 +1617,7 @@ void TestCollapsedLanes() {
 }  // namespace
 
 int main() {
+    TestSceneDock();
     TestNewSceneCamera();
     TestPicture();
     TestProjector();
