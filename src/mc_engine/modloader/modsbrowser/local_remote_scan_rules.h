@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <functional>
@@ -78,6 +79,15 @@ private:
     std::shared_ptr<Run> active_;
     bool accept_active_ = false;
 };
+
+template <typename Local, typename Remote>
+void RequestModBrowserScans(LatestModScan<Local>& local, typename LatestModScan<Local>::Task task,
+                            LatestModScan<Remote>& remote,
+                            std::optional<std::chrono::steady_clock::time_point>& remote_wait) {
+    local.Request(std::move(task));
+    remote.Discard();
+    remote_wait = std::chrono::steady_clock::now();
+}
 
 struct StartModScanChild {
     std::jthread operator()(auto work) const { return std::jthread(std::move(work)); }
