@@ -6,7 +6,7 @@
 
 #include <xess_fg/xefg_swapchain_d3d12.h>
 
-#include "xess_fg_submission.h"
+#include "fg_xess_submission.h"
 
 namespace mcla::gpu {
 

@@ -30,6 +30,70 @@ void Check(bool condition, const char* what) {
   }
 }
 
+void CheckFrameGenerationHandover() {
+  mcla::gpu::latency::XellFgHandover handover;
+  int calls = 0;
+  const auto disable = [&](bool succeeds) { ++calls; return succeeds; };
+  Check(!handover.Requested() && !handover.Ready(), "no handover is requested initially");
+  handover.Request(true);
+  Check(handover.Requested() && !handover.Ready(), "the render thread waits for the update thread");
+  Check(!handover.Quiesce([&] { return disable(false); }) && !handover.Ready(),
+        "a refused disable cannot acknowledge the handover");
+  Check(handover.Quiesce([&] { return disable(true); }) && handover.Ready() && calls == 2,
+        "only a successful disable acknowledges the handover");
+  handover.Request(true);
+  Check(handover.Ready(), "steady render boundaries keep the acknowledged ticket");
+  Check(handover.Quiesce([&] { return disable(true); }) && calls == 2,
+        "steady update frames do not disable the reducer again");
+  handover.Request(false);
+  Check(!handover.Ready() && !handover.Requested(), "leaving the proxy restores the saved reducer");
+  handover.Request(true);
+  Check(!handover.Quiesce([&] {
+    handover.Request(false);
+    handover.Request(true);
+    return disable(true);
+  }) && !handover.Ready(), "an old disable cannot acknowledge a new request");
+  Check(handover.Quiesce([&] { return disable(true); }) && handover.Ready(),
+        "the new request is acknowledged by its own disable");
+  handover.Request(false);
+  const int before = calls;
+  Check(!handover.Quiesce([&] { return disable(true); }) && calls == before,
+        "no disable is called without a request");
+  handover.Request(true);
+  Check(handover.Quiesce([] { return true; }) && handover.Ready(),
+        "a device without another reducer can acknowledge immediately");
+  handover.Invalidate();
+  Check(handover.Requested() && !handover.Ready(), "a reducer change invalidates the acknowledgment");
+  Check(handover.Quiesce([&] { return disable(true); }) && handover.Ready(),
+        "the new reducer must acknowledge its own disable");
+  handover.Block();
+  Check(!handover.Ready() && !handover.Quiesce([&] { return disable(true); }),
+        "a previous reducer that refused to stop prevents the handover");
+  const int before_fallback = calls;
+  Check(handover.Marker([&] { ++calls; }) && calls == before_fallback + 1,
+        "a blocked handover leaves the old reducer's markers active");
+  handover.Reset();
+  Check(!handover.Requested() && !handover.Ready(), "a new session clears the old block");
+  bool active = true;
+  int driver_calls = 0;
+  const auto amd = [&](bool initialized, bool succeeds) {
+    return mcla::gpu::latency::DisableAntiLagForXell(initialized, active, [&] {
+      ++driver_calls;
+      return succeeds;
+    });
+  };
+  Check(!amd(true, false) && active && driver_calls == 1,
+        "a refused Anti-Lag disable keeps its previous mode");
+  Check(amd(true, true) && !active && driver_calls == 2,
+        "Anti-Lag is acknowledged only after the driver accepts off");
+  Check(amd(false, false) && driver_calls == 2, "an uninitialized Anti-Lag has no driver call");
+  mcla::gpu::latency::XellFgHandover refused;
+  refused.Request(true);
+  Check(!refused.Quiesce([&] { refused.Block(); return false; }) && !refused.Ready() &&
+        refused.Marker([&] { ++driver_calls; }),
+        "a refused disable restores the old marker path and never acknowledges XeLL");
+}
+
 struct Fixture {
   XellPacing pacing;
   XellPacing::Clock::time_point now{};
@@ -186,17 +250,30 @@ void CheckPacingWiring(const std::filesystem::path& src) {
     Check(body.find(statement) != std::string_view::npos, name);
   };
   const auto latency = ReadSource(src / "gpu/latency.cpp");
+  const auto raw_marker = latency.find("reducer->SetMarker(");
+  Check(raw_marker != std::string::npos && latency.find("reducer->SetMarker(", raw_marker + 1) == std::string::npos,
+        "every old-reducer marker goes through the in-flight gate");
+  const auto update = Between(latency, "void OnFrameStart()", "void OnGuestSwap()");
+  has(update, "m.xell_fg_handover.Quiesce(", "the update thread acknowledges the handover");
+  has(update, "!reducer->DisableForXell()", "the handover waits for the reducer to turn off");
+  has(update, "if (!busy) m.xell_fg_handover.Block();", "a refused disable restores the old marker path");
+  has(update, "m.ring_marked[id % kRing].store(false", "a quiesced frame carries no old markers");
   has(Between(latency, "bool XellBlocksSchedule()", "bool XellPacedUpdate()"),
       "return M().xell_state.BlocksSchedule();", "schedule queries use the published owner and drain");
   const auto emit = Between(latency, "bool SendXell(", "uint64_t Pair(");
   has(emit, "m.xell_state.Emit(id, phase, allow_pacing, xell_update_paced,",
       "the reducer publishes the actual sleep result to the update latch");
   has(emit, "return reducer->Emit(id, phase);", "the sleep latch gets the driver's result");
+  has(Between(latency, "bool UseStreamline(bool on)", "void RearmDriver()"),
+      "m.xell_fg_handover.Block();", "a refused previous-reducer disable blocks XeLL");
   const auto stop = Between(latency, "void StopXellFrames()", "void PollXellPacing(");
   has(stop, "m.xell_state.Stop();", "StopXellFrames clears published ownership");
   has(stop, "m.xell_pacing.Stop();", "StopXellFrames stops the controller");
 
   const auto renderer = ReadSource(src / "gpu/renderer.cpp");
+  has(Between(renderer, "bool Renderer::SwitchXessProxy(", "bool Renderer::SwitchDlssFrameGeneration("),
+      "latency::RequestXellFgHandover(swap_chain_.using_xess_proxy());",
+      "the installed proxy owns the latency handover request");
   has(Between(renderer, "bool SchedulesPresents()", "#else"), "!latency::XellBlocksSchedule()",
       "the renderer's scheduler refuses XeLL-owned frames and drains");
   const auto present = Between(renderer, "void Renderer::ExecutePresent(PresentSource",
@@ -215,6 +292,7 @@ void CheckPacingWiring(const std::filesystem::path& src) {
       "a handover paced by XeLL cannot queue a target after ownership changes");
 
   const auto adapter = ReadSource(src / "gpu/latency_d3d12.cpp");
+  has(adapter, "DisableAntiLagForXell(", "Anti-Lag reports a refused disable to the handover");
   has(Between(adapter, "static std::shared_ptr<XellReducer> Create(", "void* Context()"),
       "StartXellContext(api, device)", "the native adapter starts contexts in pass-through");
   has(Between(adapter, "std::shared_ptr<XellReducer> CreateReplacement()", "private:"),
@@ -340,6 +418,7 @@ void CheckDisplayChange() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  CheckFrameGenerationHandover();
   CheckModes();
   CheckHandover();
   CheckFrameOwners();
