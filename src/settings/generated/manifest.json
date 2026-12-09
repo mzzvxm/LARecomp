@@ -7558,6 +7558,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_test_player_model": {
+  "type": "std::string",
+  "default": "\"\"",
+  "category": "MCLA/Cinematic",
+  "help": "\"Use this stock vehicle once in free roam when playing without a scene. Empty disables the override.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "audio_mixer_priority": {
   "type": "i32",
   "default": "-1",
