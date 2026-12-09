@@ -27,6 +27,7 @@
 #include "mc_engine/menus/swf_visibility.h"
 #include "preset_command.h"
 #include "session_settle.h"
+#include "shot_schedule_rules.h"
 #include "still_name.h"
 #include "settings/larecomp_settings.h"
 #include "take_start.h"
@@ -305,6 +306,16 @@ void RegisterCapture() {
             if (step <= 0.0) return r.Fail(ErrorCode::kNotReady, "shot.schedule needs the fixed step: call transport.mode {fixed:true} first (the stills must fall on the take's frames)");
             const SceneTransport tr = GetSceneTransport();
             if (times.front() < tr.t - step) return r.Fail(ErrorCode::kBadArgs, "shot.schedule: the first time is behind the scene's clock: transport.restart first");
+            using shot_schedule::Error;
+            switch (shot_schedule::ValidateSortedTimes(times, tr.t, step)) {
+                case Error::kNone: break;
+                case Error::kRange:
+                    return r.Fail(ErrorCode::kBadArgs, "shot.schedule: a time is too large to schedule");
+                case Error::kFilenameCollision:
+                    return r.Fail(ErrorCode::kBadArgs, "shot.schedule: two times round to the same PNG millisecond");
+                case Error::kStepCollision:
+                    return r.Fail(ErrorCode::kBadArgs, "shot.schedule: two times select the same fixed step");
+            }
             std::filesystem::path dir;
             std::string err;
             if (!internal::ResolveWritePath(req.args.StringOr("dir", ""), false, &dir, &err)) return internal::FailRefused(r, err);
@@ -319,7 +330,7 @@ void RegisterCapture() {
             res.Set("dir", g_sched.dir_text);
             r.Done(std::move(res));
         },
-        MakeSchema("capture", "stills at exact scene times during one play-through (each is a one-frame take at the fixed step); shot.done for each; an empty list cancels",
+        MakeSchema("capture", "stills during one play-through at distinct PNG milliseconds and fixed steps; shot.done for each; an empty list cancels",
                    {Arg("times", ArgType::kArray, true, "scene seconds"), Arg("dir", ArgType::kString, true, "relative to mcla_director_root")}, "{count, dir}"));
 
     RegisterCommand(
