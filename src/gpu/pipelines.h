@@ -124,8 +124,8 @@
 // Command line prebuild (larecomp.exe --precache_pipelines, pipeline_prebuild.h): the launcher
 // runs the same precache before the first start, with no render thread and no guest
 // (PrecacheForSetup): the same files are read, the same workers make the same pipelines, only more
-// of them, at normal priority, each dropped as soon as it is made (the driver keeps its compiled
-// form in its own cache on disk, which is the point), and the records are written back at the end.
+// of them, at normal priority, each dropped as soon as it is made so the driver can cache it.
+// Setup prepares the guest list before making pipelines.
 // It also makes a copy of every multisampled record at the sample counts the start's MSAA level
 // asks for (SetupOptions::level_samples: the setting's level, 1 under an upscaler), which is what
 // PrebuildForLevel would hand the builders at runtime. The loaded base keys also supply the
@@ -518,8 +518,8 @@ class Pipelines {
     // of these counts that no record has is made too (what PrebuildForLevel makes at runtime when
     // the level changes); the cache file does not get the copies. Empty: no additional sample counts.
     std::vector<uint32_t> level_samples;
-    // Called once with the list, before any pipeline is made; false: nothing to do (the cache is
-    // complete for this driver and pack). May be empty (always build).
+    // Called once after the guest list is ready and before compilation. Return false to skip
+    // compilation. May be empty (always build).
     std::function<bool(const SetupList&)> wanted;
     // Called from the thread that called PrecacheForSetup, about every 100 ms while the workers
     // build: pipelines finished of the list's size. May be empty.
@@ -530,6 +530,7 @@ class Pipelines {
     kDisabled,   // mcla_gpu_pipeline_cache is off: the game reads and writes no cache
     kNotWanted,  // `wanted` said no
     kEmpty,      // nothing is listed (no starter list and no cache file)
+    kListSaveFailed,  // this API's pipeline list needed an update and could not be saved
     kBuilt,      // every pipeline of the list was tried and the records are in this API's file
     kStalled,    // no pipeline finished for kSetupStallSeconds: the workers are left running, the
                  // caller must end the process without joining them (and not destroy this object)
@@ -545,10 +546,10 @@ class Pipelines {
   static constexpr uint32_t kSetupMaxThreads = 16;
   static constexpr uint32_t kSetupStallSeconds = 180;
   // The second half of the start for a process that draws nothing: instead of StartPersistence.
-  // Reads the files, asks `wanted`, makes every pipeline of the list on the workers (waiting for
-  // them here), then writes the records to this API's file as the game would at its exit. The
-  // device, layout and a shader pack that is attached (and its HDR variants, if wanted) must be in
-  // place, as for StartPersistence. Once per object; persist_ stays off, so Shutdown writes nothing.
+  // Reads the files, saves any missing records to this API's file, asks `wanted`, then makes every
+  // pipeline of the list on the workers (waiting for them here). The device, layout and attached
+  // shader pack (and its HDR variants, if wanted) must be in place, as for StartPersistence.
+  // Runs once per object with periodic and shutdown guest-list saves disabled.
   SetupResult PrecacheForSetup(ShaderStore& shaders, const SetupOptions& options);
   // This API's cache file; set once the files were read.
   const std::filesystem::path& cache_path() const { return cache_path_; }
@@ -599,7 +600,8 @@ class Pipelines {
   // The file's bytes for the records as they are now.
   std::vector<uint8_t> SerializeRecords(bool prioritize_slow) const;
   bool WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records, size_t layouts) const;
-  void SaveRecords();
+  enum class CacheSaveResult { kUnchanged, kWritten, kFailed };
+  CacheSaveResult SaveRecords();
   // Consume the worker result after joining or acquiring its idle state.
   void ApplyAutosaveResult();
   void JoinAutosave();

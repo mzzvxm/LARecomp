@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -11,6 +12,7 @@
 #include <iterator>
 #include <latch>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -22,6 +24,8 @@
 
 #include "gpu/backend.h"
 #include "gpu/key_guard.h"
+#include "gpu/pipeline_prebuild_publish_rules.h"
+#include "gpu/pipeline_prebuild.h"
 #include "gpu/pipeline_warm_order.h"
 #include "gpu/shutdown_rules.h"
 #include "gpu/sync_build_log.h"
@@ -50,6 +54,7 @@ struct WriteGate {
 };
 
 bool fail_move = false;
+bool fail_temp_write = false;
 WriteGate* guest_gate = nullptr;
 std::vector<std::chrono::seconds> snapshots;
 std::vector<os::MoveResult> writes;
@@ -63,6 +68,11 @@ os::MoveResult Publish(const fs::path& path, const void* data, size_t size, std:
   if (guest_gate) guest_gate->Block();
   os::MoveHooks hooks;
   if (fail_move) hooks.try_move = [](const auto&, const auto&, auto*) { return os::MoveError::kOther; };
+  if (fail_temp_write) {
+    hooks.after_temp_file_step = [](os::TempFileStep step, std::ofstream& file, const fs::path&) {
+      if (step == os::TempFileStep::kWrite) file.setstate(std::ios::badbit);
+    };
+  }
   const auto result = os::WriteFileReplacing(path, data, size, why, {1, 0}, hooks);
   writes.push_back(result);
   return result;
@@ -73,7 +83,7 @@ namespace larecomp::settings {
 struct {
   bool enabled = true;
   bool Get() const { return enabled; }
-} mcla_gpu_pipeline_warm;
+} mcla_gpu_pipeline_warm, mcla_gpu_pipeline_cache;
 }  // namespace larecomp::settings
 
 namespace mcla::gpu {
@@ -100,33 +110,56 @@ struct WorkerScope { explicit WorkerScope(Work) {} };
 
 struct InputLayout;
 struct Memo { void Clear() {} };
+struct ShaderStore {};
+
+struct NativeCacheDevice {
+  Bytes snapshot;
+  Bytes merged;
+
+  bool getPipelineCacheData(Bytes& data) {
+    data = snapshot;
+    return true;
+  }
+
+  bool loadPipelineCacheData(const uint8_t* data, size_t size) {
+    merged.assign(data, data + size);
+    return true;
+  }
+};
 
 #define REXLOG_INFO(...) ((void)0)
 #define REXLOG_ERROR(...) (++fixture::errors)
+#define REXLOG_WARN(...) ((void)0)
 #include "cache_autosave_source.inc"
+#undef REXLOG_WARN
 #undef REXLOG_ERROR
 #undef REXLOG_INFO
 
 constexpr uint64_t kLayoutHash = 0x123456789abcdef0;
 
 size_t Pipelines::LoadFile(const fs::path& path, Backend, bool) {
-  if (path != cache_path_) return 0;
-  auto layout = std::make_unique<StoredLayout>();
-  layout->hash = kLayoutHash;
-  auto& element = layout->elements.emplace_back();
-  element.semanticName = "POSITION";
-  element.semanticIndex = 2;
-  element.location = 3;
-  element.format = plume::RenderFormat::R32G32_FLOAT;
-  element.slotIndex = 4;
-  element.alignedByteOffset = 8;
-  auto& slot = layout->slots.emplace_back();
-  slot.index = 4;
-  slot.stride = 32;
-  slot.classification = plume::RenderInputSlotClassification::PER_VERTEX_DATA;
-  stored_layouts_.push_back(std::move(layout));
-  for (size_t i = 1; i <= initial_records; ++i) RecordStored(PipelineKey{.vs = i}, 0);
-  return initial_records;
+  const auto before = records_.size();
+  if (path == cache_path_) {
+    auto layout = std::make_unique<StoredLayout>();
+    layout->hash = kLayoutHash;
+    auto& element = layout->elements.emplace_back();
+    element.semanticName = "POSITION";
+    element.semanticIndex = 2;
+    element.location = 3;
+    element.format = plume::RenderFormat::R32G32_FLOAT;
+    element.slotIndex = 4;
+    element.alignedByteOffset = 8;
+    auto& slot = layout->slots.emplace_back();
+    slot.index = 4;
+    slot.stride = 32;
+    slot.classification = plume::RenderInputSlotClassification::PER_VERTEX_DATA;
+    stored_layouts_.push_back(std::move(layout));
+  } else if (path.empty() || path != other_cache_path_) {
+    return 0;
+  }
+  const size_t count = path == cache_path_ ? initial_records : other_records;
+  for (size_t i = 1; i <= count; ++i) RecordStored(PipelineKey{.vs = i}, 0);
+  return records_.size() - before;
 }
 
 int checks = 0;
@@ -149,6 +182,12 @@ void WriteExpected(const fs::path& path, const Bytes& bytes) {
   file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
   file.close();
   Check(bool(file), "seed the scratch cache");
+}
+
+void CheckFileBytes(const fs::path& path, const Bytes& expected) {
+  std::ifstream file(path, std::ios::binary);
+  const Bytes actual((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  Check(file.is_open() && actual == expected, "cache file matches every expected byte in order");
 }
 
 Bytes Expected(size_t count, std::initializer_list<uint64_t> promoted = {}) {
@@ -186,6 +225,7 @@ Bytes Expected(size_t count, std::initializer_list<uint64_t> promoted = {}) {
 
 struct Run {
   Device device;
+  ShaderStore shaders;
   Pipelines p;
   WriteGate block;
   bool release_pending = false;
@@ -194,13 +234,14 @@ struct Run {
     detail::g_active_backend = backend;
     p.cache_path_ = root / name;
     p.device_ = &device;
-    p.shaders_ = &device;
+    p.shaders_ = &shaders;
     p.persist_ = true;
     p.initial_records = initial;
     Clock::tick = {};
     snapshots.clear();
     writes.clear();
     fail_move = false;
+    fail_temp_write = false;
     errors = 0;
     larecomp::settings::mcla_gpu_pipeline_warm.enabled = true;
     WriteExpected(p.cache_path_, Expected(initial));
@@ -245,9 +286,7 @@ struct Run {
   }
 
   void FileIs(size_t count, std::initializer_list<uint64_t> promoted = {}) const {
-    std::ifstream file(p.cache_path_, std::ios::binary);
-    const Bytes actual((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    Check(file.is_open() && actual == Expected(count, promoted), "cache file matches every expected byte in order");
+    CheckFileBytes(p.cache_path_, Expected(count, promoted));
   }
 };
 
@@ -393,13 +432,131 @@ void NativeOnly(const fs::path& root) {
 }
 
 void SetupSave(const fs::path& root) {
+  using Result = Pipelines::CacheSaveResult;
   Run run(root, "setup.bin", 3);
   run.p.persist_ = false;
   run.Add(4);
-  run.p.SaveRecords();  // setup writes directly, without enabling periodic autosaves
-  Check(snapshots == std::vector{0s} && writes == std::vector{os::MoveResult::kMoved},
-        "setup writes new records synchronously");
+  fail_move = true;
+  Check(run.p.SaveRecords() == Result::kFailed, "synchronous save reports refusal");
+  run.FileIs(3);
+  fail_move = false;
+  Check(run.p.SaveRecords() == Result::kWritten, "synchronous retry publishes the pending generation");
   run.FileIs(4);
+  Check(run.p.SaveRecords() == Result::kUnchanged, "synchronous save reports an unchanged generation");
+  Check(snapshots == std::vector{0s, 0s} && writes == std::vector{os::MoveResult::kFailed, os::MoveResult::kMoved},
+        "unchanged synchronous save skips serialization and publication");
+}
+
+void SetupPrecache(const fs::path& root) {
+  using Outcome = Pipelines::SetupOutcome;
+  using vulkan_pipeline_cache::PrebuildStamp;
+  Run run(root, "setup-precache.bin", 3, Backend::kVulkan);
+  size_t wanted_calls = 0;
+  size_t worker_starts = 0;
+  const auto precache = [&](size_t own_records, PrebuildStamp stamp) {
+    Pipelines p;
+    p.device_ = &run.device;
+    p.cache_path_ = run.p.cache_path_;
+    p.other_cache_path_ = root / "sibling.bin";
+    p.initial_records = own_records;
+    p.other_records = 4;
+    auto result = p.PrecacheForSetup(run.shaders, {.wanted = [&](const Pipelines::SetupList& list) {
+      ++wanted_calls;
+      Check(!writes.empty() && writes.back() == os::MoveResult::kMoved,
+            "setup publishes the changed guest list before consulting the stamp");
+      Check(list.records == 4, "stamp check sees the merged list");
+      run.FileIs(4);
+      return stamp == PrebuildStamp::kBuild;
+    }});
+    worker_starts += p.prebuild_starts;
+    return result;
+  };
+
+  fail_move = true;
+  const auto refused = precache(3, PrebuildStamp::kUpToDate);
+  Check(refused.outcome == Outcome::kListSaveFailed, "setup reports list refusal even with a matching stamp");
+  Check(wanted_calls == 0 && worker_starts == 0, "list refusal precedes stamp check and compilation");
+  Check(writes == std::vector{os::MoveResult::kFailed} && errors == 1, "setup attempts and logs only one list write");
+  run.FileIs(3);
+  const auto failed = DispatchSetupOutcome(refused, PrebuildStamp::kUpToDate);
+  Check(!PrebuildSucceeded(failed.status) && std::string_view(ExtractedPrebuildStatusName(failed.status)) == "failed",
+        "setup action maps list refusal to the failed status");
+
+  fail_move = false;
+  const auto recovered = precache(3, PrebuildStamp::kBuild);
+  Check(recovered.outcome == Outcome::kBuilt && recovered.ready == 4 && worker_starts == 1,
+        "setup builds after the list is available");
+  const auto repeat = precache(4, PrebuildStamp::kBuild);
+  Check(repeat.outcome == Outcome::kBuilt && repeat.list.hash == recovered.list.hash,
+        "forced setup repeat builds the identical list");
+  const auto current = precache(4, PrebuildStamp::kUpToDate);
+  Check(current.outcome == Outcome::kNotWanted &&
+            DispatchSetupOutcome(current, PrebuildStamp::kUpToDate).status == PrebuildStatus::kUpToDate,
+        "matching stamp and complete list stay up to date");
+  const auto header = precache(4, PrebuildStamp::kHeaderOnly);
+  Check(header.outcome == Outcome::kNotWanted &&
+            DispatchSetupOutcome(header, PrebuildStamp::kHeaderOnly).status == PrebuildStatus::kNotNeeded,
+        "matching header-only stamp still reports not needed");
+  Check(snapshots.size() == 2 && writes == std::vector{os::MoveResult::kFailed, os::MoveResult::kMoved} &&
+            worker_starts == 2,
+        "unchanged list is never serialized or rewritten on setup repeats");
+}
+
+void NativePayloadAndStamp(const fs::path& root) {
+  namespace cache = vulkan_pipeline_cache;
+  using cache::SaveResult;
+  Bytes header(cache::kHeaderSize);
+  header[0] = uint8_t(cache::kHeaderSize);
+  header[4] = 1;  // header version
+  Bytes payload = header;
+  payload.push_back(42);
+  NativeCacheDevice driver{header, {}};
+  const auto folder = root / "cache";
+  fs::create_directory(folder);
+  const auto file = folder / cache::FileName(cache::ReadIdentity(header).value());
+  WriteExpected(file, payload);
+  VulkanPipelineCache known_payload;
+  Check(known_payload.Initialize(driver) && driver.merged == payload, "load and merge the existing Vulkan payload");
+  known_payload.NotePipelineCreated();
+  Check(known_payload.Save(driver, false) == SaveResult::kFailed, "refuse a header-only replacement of a payload");
+  CheckFileBytes(file, payload);
+
+  fs::remove(file);
+  driver.merged.clear();
+  VulkanPipelineCache header_only;
+  Check(header_only.Initialize(driver), "start a cache with no previous snapshot");
+  header_only.NotePipelineCreated();
+  const auto saved = header_only.Save(driver, false);
+  Check(saved == SaveResult::kHeaderOnly && header_only.Save(driver, false) == SaveResult::kHeaderOnly,
+        "a successful header-only save is remembered for an unchanged snapshot");
+  CheckFileBytes(file, header);
+  const auto stamp = root / "header-only.stamp";
+  const std::string key = "mcla pipeline prebuild 1\nbackend=Vulkan\n";
+  Check(pipeline_prebuild_publish::PublishStamp(saved, stamp, key, header_only.filename(), "# ready=1\n").empty(),
+        "publish the header-only stamp");
+  VulkanPipelineCache reopened;
+  Check(reopened.Initialize(driver) && reopened.loaded_bytes() == cache::kHeaderSize && driver.merged.empty(),
+        "recognize the header on reopen without merging it");
+  std::ifstream file_stamp(stamp, std::ios::binary);
+  const std::string actual((std::istreambuf_iterator<char>(file_stamp)), std::istreambuf_iterator<char>());
+  Check(cache::CheckPrebuildStamp(actual, key, reopened.filename(), reopened.loaded_bytes()) ==
+            cache::PrebuildStamp::kHeaderOnly,
+        "the stamp just written is recognized on reopen");
+}
+
+void RetainedExitSavesPendingRecords(const fs::path& root) {
+  for (bool write_failed : {false, true}) {
+    Run run(root, write_failed ? "retained-retry.bin" : "retained-new.bin");
+    run.Add(2);
+    fail_temp_write = write_failed;
+    run.Tick(30s);
+    run.FileIs(write_failed ? 1 : 2);
+    if (!write_failed) run.Add(3);
+    fail_temp_write = false;
+    Check(run.p.StopForProcessExit() == 1 && writes.size() == 2 && writes.back() == os::MoveResult::kMoved,
+          "idle retained exit publishes new or previously refused records without joining");
+    run.FileIs(write_failed ? 2 : 3);
+  }
 }
 
 void RetainedExitDuringGuestWrite(const fs::path& root) {
@@ -433,22 +590,18 @@ void RetainedExitDuringNativeWrite(const fs::path& root) {
 int main(int argc, char** argv) {
   using namespace mcla::gpu;
   if (argc != 2) return 2;
-  try {
-    StableRetry(argv[1]);
-    NewRecordsDuringWrite(argv[1]);
-    WarmOnlyDuringWrite(argv[1]);
-    WarmToggleAndAlreadyThere(argv[1]);
-    ShutdownRetry(argv[1]);
-    ShutdownJoinsSuccess(argv[1]);
-    NativeOnly(argv[1]);
-    SetupSave(argv[1]);
-    RetainedExitAfterSuccess(argv[1]);
-    RetainedExitDuringGuestWrite(argv[1]);
-    RetainedExitDuringNativeWrite(argv[1]);
-    std::printf("guest cache autosave: %d checks passed\n", checks);
-    return 0;
-  } catch (const std::exception& error) {
-    std::fprintf(stderr, "guest cache autosave FAIL: %s\n", error.what());
-    return 1;
+  int failures = 0;
+  for (auto run : {StableRetry, NewRecordsDuringWrite, WarmOnlyDuringWrite, WarmToggleAndAlreadyThere,
+                  ShutdownRetry, ShutdownJoinsSuccess, NativeOnly, SetupSave, SetupPrecache,
+                  NativePayloadAndStamp, RetainedExitAfterSuccess, RetainedExitSavesPendingRecords,
+                  RetainedExitDuringGuestWrite, RetainedExitDuringNativeWrite}) {
+    try {
+      run(argv[1]);
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "pipeline cache fixture FAIL: %s\n", error.what());
+      ++failures;
+    }
   }
+  std::printf("Pipeline cache fixture: %d checks, %d cases failed\n", checks, failures);
+  return failures != 0;
 }
