@@ -22,24 +22,37 @@ function(larecomp_prebuilt_key)
     if(LARECOMP_PUBLIC_ARCHIVE_ONLY AND LARECOMP_PUBLIC_ARCHIVE)
         message(FATAL_ERROR "Choose either building or using the public archive.")
     endif()
-    if(REXSDK_DIR OR LARECOMP_DEV_TOOLS OR LARECOMP_ASAN OR
+    if(REXSDK_DIR OR LARECOMP_DEV_TOOLS OR LARECOMP_ASAN OR LARECOMP_NATIVE_GFX_LEGACY OR
        NOT CMAKE_BUILD_TYPE STREQUAL "Release" OR NOT CMAKE_GENERATOR STREQUAL "Ninja" OR
+       NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_C_COMPILER_VERSION STREQUAL "20.1.8" OR
        NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_CXX_COMPILER_VERSION STREQUAL "20.1.8" OR
        NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" OR
        (DEFINED LARECOMP_GPU AND NOT LARECOMP_GPU))
         message(FATAL_ERROR "Public archives require the pinned x86-64 Clang and SDK, GPU support, and the Ninja Release preset.")
     endif()
+    if(CMAKE_C_FLAGS OR CMAKE_CXX_FLAGS OR NOT CMAKE_C_FLAGS_RELEASE STREQUAL "-O3 -DNDEBUG" OR
+       NOT CMAKE_CXX_FLAGS_RELEASE STREQUAL "-O3 -DNDEBUG")
+        message(FATAL_ERROR "Public archives require the Release preset's C and C++ flags.")
+    endif()
     set(defines LARECOMP_HAS_DLSS LARECOMP_HAS_DLSS_RR LARECOMP_HAS_FFX LARECOMP_HAS_FFX_FG)
     if(MINGW)
         set(toolchain llvm-mingw-20250709)
-        set(preset win-amd64-release)
+        set(platform windows)
+        set(triple x86_64-w64-windows-gnu)
         list(APPEND defines LARECOMP_HAS_DLSS_G LARECOMP_HAS_RAY_REGEN LARECOMP_XESS_ENABLED)
     elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set(toolchain linux-kit-5)
-        set(preset linux-amd64-release)
+        set(platform linux)
+        set(triple x86_64-unknown-linux-gnu)
         list(APPEND defines LARECOMP_DLSS_NGX)
     else()
         message(FATAL_ERROR "Public archives support LLVM-MinGW on Windows and the native Linux kit.")
+    endif()
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -dumpmachine OUTPUT_VARIABLE compiler_triple
+        OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    if(NOT compiler_triple STREQUAL triple OR CMAKE_CROSSCOMPILING OR
+       CMAKE_C_COMPILER_TARGET OR CMAKE_CXX_COMPILER_TARGET)
+        message(FATAL_ERROR "Public archives require the native ${triple} toolchain.")
     endif()
     list(SORT defines)
     list(JOIN defines "\",\"" json_defines)
@@ -49,6 +62,7 @@ function(larecomp_prebuilt_key)
     endif()
     file(READ "${sdk}" sdk_info)
     file(READ "${CMAKE_SOURCE_DIR}/launcher-recipe.json" recipe)
+    string(JSON preset GET "${recipe}" presets ${platform})
     string(JSON sdk_commit GET "${recipe}" sdk commit)
     string(JSON installed_commit GET "${sdk_info}" sdkCommit)
     string(JSON installed_toolchain GET "${sdk_info}" toolchain)
