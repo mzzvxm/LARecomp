@@ -484,10 +484,11 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
         return false;
     }
     const auto final_dir = root / FromUtf8(mod.name);
+    download::SweepStaleModDownloads(root, mod.name);
     error = download::RestorePendingMod(final_dir);
     if (!error.empty()) return false;
 
-    const download::ModDownloadAttempt attempt(final_dir, ec);
+    download::ModDownloadAttempt attempt(final_dir, ec);
     if (ec) {
         error = "Cannot create download staging for " + mod.name + " (" + ec.message() + ").";
         return false;
@@ -497,6 +498,7 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
             error = "cancelled";
             return false;
         }
+        attempt.NoteActivity();
         const auto dst = LocalPath(attempt.StagedDir(), f.path);
         fs::create_directories(dst.parent_path(), ec);
         if (ec) {
@@ -528,6 +530,7 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
             host, port, std::string(kModFilePrefix) + UrlEncodePath(mod.name + "/" + f.path),
             [&](const char* d, size_t n) {
                 if (st.cancel.load() || got + n > f.bytes) return false;
+                attempt.NoteActivity();
                 out.write(d, std::streamsize(n));
                 h.Add(d, n);
                 got += n;
