@@ -814,6 +814,17 @@ void TestPlayerDress() {
     }
 }
 
+void TestCarWorkCompletion() {
+    std::atomic<bool> active{false};
+    int reports = 0;
+    for (int i = 0; i < 60; ++i) reports += FinishCarWork(active, false);
+    Check(reports == 0, "waiting for free roam without an active car request does not report completion");
+    active = true;
+    Check(!FinishCarWork(active, true) && active, "active car work retains the completion report");
+    for (int i = 0; i < 60; ++i) reports += FinishCarWork(active, false);
+    Check(reports == 1 && !active, "the car work completion is reported once on the transition to idle");
+}
+
 void TestPlayerStockModel() {
     const CarCommand coupe = P("player model vp_stock_1 paint 0").cmd;
     const CarCommand bike = P("player model vp_stock_2").cmd;
@@ -3071,6 +3082,7 @@ int main() {
     TestHeldCar();
     TestTakeCarReadiness();
     TestTakeCarWaitProgress();
+    TestCarWorkCompletion();
     TestPlayerStockModel();
     TestPathKinematic();
     TestPathStalePose();
