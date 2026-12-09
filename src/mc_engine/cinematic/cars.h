@@ -28,6 +28,10 @@ namespace mc::cinematic {
 
 struct CarCommand;
 struct PlayerModelResult;
+namespace statelog { struct WheelSample; }
+
+// Observe wheel physics and the tyre centres for a live entity with a valid matrix.
+statelog::WheelSample SampleCarWheels(uint32_t entity, const float matrix[16]);
 
 // Once per game update on the game thread (Patch_DeltaTimePre), after TickScene: handles due car operations when the game
 // is unpaused and the world is ready, and reads the poses of scene cars. Idle without scene cars or a player model request.

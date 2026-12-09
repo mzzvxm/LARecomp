@@ -107,6 +107,7 @@
 #endif
 #if __has_include("state_log.h")
 #include "state_log.h"  // RegisterCarSource supplies the state log with the scene's cars.
+#include "state_log_core.h"
 #define LARECOMP_CARS_HAS_STATE_LOG 1
 #endif
 
@@ -319,7 +320,7 @@ bool ReadCarMatrix(const uint8_t* base, uint32_t racer, float out[16], MatrixRea
     return true;
 }
 
-CarSuspension ReadCarSuspension(const uint8_t* base, uint32_t entity, const CarPose& pose) {
+CarSuspension ReadCarSuspension(const uint8_t* base, uint32_t entity, const CarPose& pose, statelog::WheelSample* sample = nullptr) {
     CarSuspension result;
     if (!Mapped(entity + 8, 8)) return result;
     const uint32_t model_part = R32(base, entity + 12);
@@ -342,17 +343,24 @@ CarSuspension ReadCarSuspension(const uint8_t* base, uint32_t entity, const CarP
     }
     // mcVehicle's wheel list, also used by its velocity setter. Each wheel records road contact.
     const uint32_t vehicle = R32(base, entity + 8);
-    if (!Mapped(vehicle + 400, 4)) return result;
-    const uint32_t wheels = R32(base, vehicle + 400);
-    if (!Mapped(wheels + 20, 4)) return result;
-    const uint32_t count = R32(base, wheels + 20);
-    if (!count || count > result.wheel_y.size() || !Mapped(wheels + 24, count * 4)) return result;
+    using namespace scene_wheels;
+    if (!Mapped(vehicle + kList, 4)) return result;
+    const uint32_t wheels = R32(base, vehicle + kList);
+    if (!Mapped(wheels + kCount, 4)) return result;
+    const uint32_t count = R32(base, wheels + kCount);
+    if (!count || count > result.wheel_y.size() || !Mapped(wheels + kEntries, count * 4)) return result;
     result.wheel_count = count;
     unsigned contacts = 0;
     for (uint32_t i = 0; i < count; ++i) {
-        const uint32_t wheel = R32(base, wheels + 24 + i * 4);
+        const uint32_t wheel = R32(base, wheels + kEntries + i * 4);
         if (!Mapped(wheel + 529, 1)) return result;
         if (base[wheel + 529]) contacts |= 1u << i;
+        if (sample && Mapped(wheel + kOwner, 4) && R32(base, wheel + kOwner) == vehicle) {
+            auto& observed = sample->wheel[i];
+            if (Mapped(wheel + kAngle, 4)) observed.angle = RF(base, wheel + kAngle);
+            if (Mapped(wheel + kAngularSpeed, 4)) observed.spin = RF(base, wheel + kAngularSpeed);
+            if (Mapped(wheel + kGroundSpeed, 4)) observed.ground_speed = RF(base, wheel + kGroundSpeed);
+        }
     }
     result.contacts = contacts;
     return result;
@@ -822,7 +830,7 @@ void LogPoses(int64_t now) {
 }
 
 // The matrix of `id` as the game stores it (the live one when it can be read, else the last good one), and its pose.
-bool PoseOf(std::string_view id, float matrix[16], CarPose* pose) {
+bool PoseOf(std::string_view id, float matrix[16], CarPose* pose, uint32_t* entity = nullptr) {
     uint8_t* base = Membase();
     if (!base) return false;
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
@@ -833,7 +841,9 @@ bool PoseOf(std::string_view id, float matrix[16], CarPose* pose) {
     else return false;
     float m[16];
     CarPose p;
-    if (racer && ReadCarMatrix(base, racer, m) && PoseFromMatrix(m, &p)) {
+    MatrixRead read;
+    if (racer && ReadCarMatrix(base, racer, m, entity ? &read : nullptr) && PoseFromMatrix(m, &p)) {
+        if (entity) *entity = read.entity;
         if (e) g.dir.registry().UpdatePose(id, m, g.frame);
         if (matrix) {
             std::memcpy(matrix, m, sizeof(m));
@@ -1397,7 +1407,7 @@ size_t StateLogCarCount() {
     return n;
 }
 
-bool StateLogCarGet(size_t index, char* id, size_t id_size, float matrix[16]) {
+bool StateLogCarGet(size_t index, char* id, size_t id_size, float matrix[16], statelog::WheelSample& wheels) {
     std::string name;
     {
         std::lock_guard<std::recursive_mutex> lock(g.mutex);
@@ -1416,7 +1426,10 @@ bool StateLogCarGet(size_t index, char* id, size_t id_size, float matrix[16]) {
         std::memcpy(id, name.data(), n);
         id[n] = '\0';
     }
-    return PoseOf(name, matrix, nullptr);
+    uint32_t entity = 0;
+    const bool ok = PoseOf(name, matrix, nullptr, &entity);
+    if (entity) wheels = SampleCarWheels(entity, matrix);
+    return ok;
 }
 
 const statelog::CarSource kStateLogCars = {&StateLogCarCount, &StateLogCarGet};
@@ -1646,6 +1659,20 @@ struct Registrar {
 } g_registrar;
 
 }  // namespace
+
+statelog::WheelSample SampleCarWheels(uint32_t entity, const float matrix[16]) {
+    statelog::WheelSample result;
+    CarPose pose;
+    if (const uint8_t* base = Membase(); base && PoseFromMatrix(matrix, &pose)) {
+        const CarSuspension suspension = ReadCarSuspension(base, entity, pose, &result);
+        result.count = suspension.wheel_count;
+        result.contacts = suspension.contacts;
+        for (size_t i = 0; i < result.wheel.size(); ++i) {
+            if (suspension.wheel_y[i]) result.wheel[i].height = static_cast<float>(*suspension.wheel_y[i]);
+        }
+    }
+    return result;
+}
 
 // ---------------------------------------------------------------- the public side
 

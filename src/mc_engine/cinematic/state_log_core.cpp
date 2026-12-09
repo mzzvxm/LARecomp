@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 namespace mc::cinematic::statelog {
@@ -94,6 +95,38 @@ struct Out {
         if (Name(name)) return;
         Raw(CleanField(v, 64));
     }
+    template <typename T>
+    void Maybe(const char* name, const std::optional<T>& value) {
+        if (Name(name)) return;
+        if (group) group->U64(value.has_value());
+        if (!value) Raw("");
+        else if constexpr (std::is_same_v<T, float>) F(name, *value);
+        else U(name, *value);
+    }
+    void Generator(const std::string& prefix, const GeneratorSample& s, bool low, bool cache) {
+        if (low) Maybe((prefix + "_lo").c_str(), s.lo);
+        Maybe((prefix + "_hi").c_str(), s.hi);
+        if (cache) {
+            Maybe((prefix + "_cached").c_str(), s.cached);
+            Maybe((prefix + "_cache_bits").c_str(), s.cache_bits);
+        }
+    }
+    void Wheels(const std::string& prefix, const WheelSample& s) {
+        U((prefix + "_wheels").c_str(), s.count);
+        Maybe((prefix + "_contacts").c_str(), s.contacts);
+        char name[48];
+        for (size_t i = 0; i < s.wheel.size(); ++i) {
+            const auto& w = s.wheel[i];
+            std::snprintf(name, sizeof name, "%s_w%zu_y", prefix.c_str(), i);
+            Maybe(name, w.height);
+            std::snprintf(name, sizeof name, "%s_w%zu_angle", prefix.c_str(), i);
+            Maybe(name, w.angle);
+            std::snprintf(name, sizeof name, "%s_w%zu_spin", prefix.c_str(), i);
+            Maybe(name, w.spin);
+            std::snprintf(name, sizeof name, "%s_w%zu_ground_speed", prefix.c_str(), i);
+            Maybe(name, w.ground_speed);
+        }
+    }
     // The twelve words of a matrix (the fourth word of each row is padding and is not logged).
     void Pose(const char* prefix, const float m[kMatrixWords]) {
         char nm[48];
@@ -124,11 +157,16 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
     o.F("dt_unscaled", s.dt_unscaled);
     o.F("time_scale", s.time_scale);
     o.U("frame_ctr", s.frame_ctr);
+    o.U("capture_update", s.capture_update);
     o.F("clock_total", s.clock_total);
     o.F("clock_game", s.clock_game);
     o.F("mode_timer", s.mode_timer);
 
     o.U("rng", s.rng);  // not hashed: the generator is the first thing that differs between two runs (clock-seeded)
+    o.Generator("rng_sim", s.sim, false, true);
+    o.Generator("rng_visual", s.visual, true, true);
+    o.Generator("rng_config", s.config, true, false);
+    o.Generator("rng_script", s.script, true, true);
     o.group = &h.world;
     o.F("hour", s.hour);
     o.I("weather", s.weather);
@@ -139,6 +177,7 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
     o.U("p_ok", s.p_ok ? 1 : 0);
     o.Pose("p_m", s.p_m);
     o.F("p_speed", s.p_speed);
+    o.Wheels("p", s.p_wheels);
 
     o.group = &h.cam;
     o.U("cam_ok", s.cam_ok ? 1 : 0);
@@ -157,6 +196,7 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
         o.U(nm, car.ok ? 1 : 0);
         std::snprintf(nm, sizeof nm, "c%d_m", c);
         o.Pose(nm, car.m);
+        o.Wheels("c" + std::to_string(c), car.wheels);
     }
     o.group = nullptr;
 
