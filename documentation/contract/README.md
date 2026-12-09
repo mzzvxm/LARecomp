@@ -43,13 +43,18 @@ for a verified reuse. Keep the component and its notices in this local subtree.
 The `larecomp-nrd-3` receipt binds the build and file hashes to the install path
 and the Windows or Linux machine identifier. Exclude the kit from install imports
 and portable backups. Rebuild locally after moving or restoring the game or
-updating from an older NRD receipt. A refresh interrupted during staging leaves
-the component unavailable until the target succeeds on retry. Normal game setup
-and launch work without NRD.
+updating from an older NRD receipt. A changed machine identifier needs one
+rebuild, for example after a Windows reset or a WSL distro re-import that replaces
+its identifier. A refresh interrupted during staging leaves the component
+unavailable until the target succeeds on retry. Normal game setup and launch
+work without NRD. The developer probe and successful build's toolchain key can be
+passed to `cmake/tests/nrd_receipt_test.py` to check the receipt's machine binding.
 
 For opt-out or withdrawal, clear both launch variables and remove `nrd/receipt.txt`
-before deleting the local kit. The launcher owns cleanup of the component,
-verified inputs, build scratch and any local rollback copies. Repair and rollback
+before deleting the local kit. The component owns the files listed in the receipt,
+the receipt itself, `shaders/`, `.build.lock` and the `.part` files used to stage
+the receipt and listed files. The launcher also cleans its dedicated verified
+inputs, build scratch and local rollback copies for this kit. Repair and rollback
 must respect opt-out and any withdrawn pins before building or enabling NRD again.
 
 ## Compatibility rules for launchers that are older than the game
