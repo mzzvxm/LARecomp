@@ -60,7 +60,8 @@ void Resolve(uint3 id : SV_DispatchThreadID)
 float LocalPenumbra(float4 hit)
 {
     if (hit.w == 0.0 || hit.x == 65504.0) return 65504.0;
-    return SIGMA_FrontEnd_PackPenumbra(hit.x, hit.y, hit.z);
+    // The carrier stores disc radius; the packer takes emitter diameter.
+    return SIGMA_FrontEnd_PackPenumbra(hit.x, hit.y, 2.0 * hit.z);
 }
 
 [numthreads(8, 8, 1)]

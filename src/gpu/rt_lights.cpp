@@ -46,6 +46,7 @@ namespace rt = larecomp::gpu::rt_lights;
 namespace lg = larecomp::gpu;
 namespace ll = larecomp::gpu::local_lights;
 namespace la = lamp_shadows;
+namespace rgd = rayregen::guides;
 namespace vis = mc::cinematic::capture::visual;
 
 constexpr const char* kPrefix = "[rt lights]";
