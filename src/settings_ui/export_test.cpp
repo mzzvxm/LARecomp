@@ -1,6 +1,8 @@
 ﻿#include "export.h"
+#include "catalog_identity.h"
 #include "sha256.h"
 #include "../gpu/volumetrics_strength.h"
+#include "../os/file_replace.h"
 
 #include "../../documentation/contract/cpp/mini_json.h"
 #include "../../documentation/contract/cpp/ui_expr_ref.h"
@@ -51,6 +53,66 @@ const Contract& Field(const Contract& node, std::string_view key) {
     static const Contract missing;
     const auto* field = node.Find(key);
     return field ? *field : missing;
+}
+
+void CheckCatalogIdentity(const auto& check, const table& doc, const Inputs& input) {
+    const CatalogIdentity pinned{input.game_version, input.commit, input.exe_id};
+    const CatalogIdentity unpinned{input.game_version, {}, input.exe_id};
+    const auto json = Json(doc);
+    check(CatalogMatchesBuild(json, pinned), "exact catalog is current");
+    check(!CatalogMatchesBuild(json, unpinned), "commit-less build rejects a pinned catalog");
+    check(!CatalogMatchesBuild(std::string_view(json).substr(0, json.find_last_of('}')), pinned),
+          "truncated catalog is stale");
+    const auto* generated_fields = doc["generated"].as_table();
+    check(generated_fields != nullptr, "exported generated metadata is an object");
+    if (!generated_fields) return;
+
+    for (const auto* key : {"game_version", "exe_id", "commit"}) {
+        auto changed = doc;
+        auto& generated = *changed["generated"].as_table();
+        generated.insert_or_assign(key, "different");
+        check(!CatalogMatchesBuild(Json(changed), pinned), std::string("different generated.") + key + " is stale");
+        generated.erase(key);
+        check(!CatalogMatchesBuild(Json(changed), pinned), std::string("missing generated.") + key + " is stale");
+        generated.insert(key, 42);
+        check(!CatalogMatchesBuild(Json(changed), pinned), std::string("non-string generated.") + key + " is stale");
+        if (std::string_view(key) == "commit") {
+            check(!CatalogMatchesBuild(Json(changed), unpinned), "commit-less build rejects a malformed commit");
+            generated.insert_or_assign(key, "");
+            check(!CatalogMatchesBuild(Json(changed), unpinned), "commit-less build requires the commit field to be absent");
+        }
+    }
+    for (const auto* key : {"generated", "schema", "schema_version", "min_reader", "expr_version", "settings", "tabs"}) {
+        auto changed = doc;
+        changed.erase(key);
+        check(!CatalogMatchesBuild(Json(changed), pinned), std::string("missing ") + key + " is stale");
+        changed.insert(key, "invalid");
+        check(!CatalogMatchesBuild(Json(changed), pinned), std::string("invalid ") + key + " is stale");
+    }
+    for (const auto* key : {"schema_version", "min_reader", "expr_version"}) {
+        auto changed = doc;
+        changed.insert_or_assign(key, 2);
+        check(!CatalogMatchesBuild(Json(changed), pinned), std::string("different ") + key + " is stale");
+    }
+
+    namespace fs = std::filesystem;
+    const auto path = larecomp::os::UniqueTempPath(fs::temp_directory_path() / "settings-ui-test.json");
+    auto previous = doc;
+    previous["generated"].as_table()->insert_or_assign("commit", "0000000000000000000000000000000000000002");
+    WriteDocument(path, Json(previous));
+    int writes = 0;
+    const auto publish = [&] {
+        WriteDocument(path, json);
+        ++writes;
+    };
+    check(RefreshCatalogIfStale(path, pinned, publish) && writes == 1,
+          "first start refreshes the catalog for a different full commit with the same executable ID and label");
+    const auto written = fs::last_write_time(path);
+    check(!RefreshCatalogIfStale(path, pinned, publish) && writes == 1 && fs::last_write_time(path) == written,
+          "second start of the same build preserves the catalog and its timestamp");
+    check(Field(Field(ReadContract(path), "generated"), "commit").s == input.commit,
+          "refreshed catalog records the exact full commit");
+    fs::remove(path);
 }
 
 using Choice = std::pair<std::string_view, std::string_view>;
@@ -601,6 +663,11 @@ fallback_values = [{id = "1", label = "100%"}]
     const auto json = Json(doc);
     const auto again = Json(BuildDocument(catalog, menus, input));
     check(json == again, "successive builds produce identical bytes");
+    CheckCatalogIdentity(check, doc, input);
+    auto commitless = input;
+    commitless.commit = {};
+    check(CatalogMatchesBuild(Json(BuildDocument(catalog, menus, commitless)), {input.game_version, {}, input.exe_id}),
+          "the commit-less exporter produces a current catalog");
     // min_launcher is launcher-recipe.json's value, written at the top level next to min_reader; left out when the build has none.
     check(doc["min_launcher"].value_or("") == std::string_view("1.336.600") && doc["min_reader"].value_or(0) == 1,
           "min_launcher carries the recipe's value beside min_reader");
