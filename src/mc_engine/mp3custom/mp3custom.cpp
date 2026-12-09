@@ -3,6 +3,7 @@
 #include "settings/immortal.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/music/custom_music.h"
+#include "mc_engine/music/id3_tags.h"
 #include "mp3_player.h"
 
 #include "mc_engine/core/logging.h"
@@ -439,7 +440,7 @@ void CollectNativeTitles() {
     // Tracks the native pipeline built this boot hand their titles over
     // directly; only hand-made mods need the file.
     for (const auto& [key, text] : ::mc::music::Titles()) {
-        g_native_titles.emplace_back(key, text.size() > 100 ? text.substr(0, 100) : text);
+        g_native_titles.emplace_back(key, ::mc::music::ClipUtf8(text));
     }
     if (!g_native_titles.empty()) {
         MC_INFO("[mp3custom] {} title(s) declared for metadata songs",
