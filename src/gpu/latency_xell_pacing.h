@@ -1,6 +1,9 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <utility>
 
 namespace mcla::gpu::latency {
 
@@ -20,33 +23,65 @@ constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_st
   return {true, cap ? (1'000'000u + cap - 1) / cap : 0};
 }
 
-// Render-thread state. Readers on other threads use the renderer's published owner.
+enum class XellFenceState { kPending, kReady, kRemoved };
+constexpr XellFenceState ReadXellFence(uint64_t completed) {
+  if (completed == UINT64_MAX) return XellFenceState::kRemoved;
+  return completed >= 1 ? XellFenceState::kReady : XellFenceState::kPending;
+}
+
+// Mode transitions run on the render thread. Stop can also be requested by shutdown.
 class XellPacing {
  public:
-  enum class Result { kUnchanged, kDraining, kSettled, kRefused };
+  using Clock = std::chrono::steady_clock;
+  // Use the same two-second budget as render-thread shutdown.
+  static constexpr auto kDrainLimit = std::chrono::seconds(2);
+  enum class Drain { kPending, kReady, kFailed };
+  enum class Result { kUnchanged, kDraining, kSettled, kRefused, kDrainFailed };
 
-  bool OwnsPacing() const { return applied_.enabled; }
+  void Stop() { stopped_.store(true, std::memory_order_release); }
+  bool Stopped() const { return stopped_.load(std::memory_order_acquire); }
+  void Restart() {
+    requested_ = applied_ = {};
+    draining_ = replacing_ = refused_ = false;
+    stopped_.store(false, std::memory_order_release);
+  }
+  bool OwnsPacing() const { return !Stopped() && applied_.enabled; }
+  bool Draining() const { return !Stopped() && draining_; }
 
-  // Begin retires the old deadline and closes admission to the current XeLL context.
-  // Drained must cover both in-flight SDK calls and outstanding GPU work. A failed
-  // SetSleepMode leaves the context's mode unknown, so discard it before restoring
-  // ordinary pacing. The caller can reopen marker admission once this settles.
-  template <typename Begin, typename Drained, typename Apply, typename Discard>
-  Result Update(XellMode want, Begin begin, Drained drained, Apply apply, Discard discard) {
+  // Begin closes admission. Retire also clears deadlines that raced with it.
+  // DrainWork covers both in-flight SDK calls and GPU work. On a failed drain
+  // retain the detached context until teardown can safely retire it.
+  template <typename Begin, typename Retire, typename DrainWork, typename Apply>
+  Result Update(XellMode want, bool replace, Clock::time_point now, Begin begin,
+                Retire retire, DrainWork drain, Apply apply) {
+    if (Stopped()) return Result::kUnchanged;
     if (want != requested_) {
       requested_ = want;
       refused_ = false;
     }
-    if (refused_ || (!draining_ && want == applied_)) return Result::kUnchanged;
+    if (refused_ || (!draining_ && !replace && want == applied_)) return Result::kUnchanged;
+    replacing_ |= replace;
     if (!draining_) {
-      begin();
       draining_ = true;
+      deadline_ = now + kDrainLimit;
+      begin();
     }
-    if (!drained()) return Result::kDraining;
+    if (Stopped()) return Result::kUnchanged;
+    retire();
+    const auto completion = now >= deadline_ ? Drain::kFailed : drain(deadline_);
+    if (Stopped()) return Result::kUnchanged;
+    if (completion == Drain::kPending) return Result::kDraining;
+    if (completion == Drain::kFailed) {
+      Stop();
+      return Result::kDrainFailed;
+    }
     draining_ = false;
-    if (want != applied_ && !apply(want)) {
-      discard();
+    if (const bool replace_now = std::exchange(replacing_, false);
+        (replace_now || want != applied_) && !apply(want, replace_now)) {
+      // The old mode is unknown. It cannot accept markers or enter service
+      // again, and any retry must install a fresh pass-through context.
       applied_ = {};
+      replacing_ = true;
       refused_ = true;
       return Result::kRefused;
     }
@@ -57,7 +92,10 @@ class XellPacing {
  private:
   XellMode requested_;
   XellMode applied_;
+  Clock::time_point deadline_{};
+  std::atomic<bool> stopped_{true};
   bool draining_ = false;
+  bool replacing_ = false;
   bool refused_ = false;
 };
 

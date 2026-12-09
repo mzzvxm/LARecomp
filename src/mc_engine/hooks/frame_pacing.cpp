@@ -214,12 +214,15 @@ int64_t PlanFrame(int64_t now) {
 namespace mc::pacing {
 
 bool TakePlannedTicks(uint64_t& ticks) {
-    if (!t_game_clock || !g_have_step) return false;
+    if (!t_game_clock || !g_have_step || !Active()) return false;
     ticks = g_step_ticks;
     return true;
 }
 
 bool Active() {
+#if defined(LARECOMP_HAS_GPU)
+    if (mcla::gpu::latency::XellBlocksSchedule()) return false;
+#endif
     return g_active.load(std::memory_order_relaxed);
 }
 

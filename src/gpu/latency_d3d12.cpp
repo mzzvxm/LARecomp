@@ -43,6 +43,7 @@
 #include "device.h"
 #include "swap_chain.h"
 #ifdef LARECOMP_XESS_ENABLED
+#include "latency_xell_context.h"
 #include "xess_api.h"
 #include "xess_loader.h"
 #endif
@@ -404,25 +405,19 @@ class D3D12Xell final : public XellReducer {
   }
 
   static std::shared_ptr<XellReducer> Create(ID3D12Device* device, const xess::LlApi& api,
-                                             std::string& why, XellMode initial = {}) {
+                                             std::string& why) {
     auto reducer = std::make_shared<D3D12Xell>(device, api);
-    xell_context_handle_t context = nullptr;
-    const auto result = api.xellD3D12CreateContext(device, &context);
-    if (result != XELL_RESULT_SUCCESS || !context) {
-      why = result == XELL_RESULT_SUCCESS ? "no context returned" : XellFailure(result);
-      return {};
-    }
-    reducer->context_ = context;
-    const auto result_mode = reducer->ApplyMode(initial);
-    if (result_mode == XELL_RESULT_SUCCESS) return reducer;
-    why = "mode refused: " + XellFailure(result_mode);
+    const auto start = StartXellContext(api, device);
+    reducer->context_ = start.context;
+    if (start.result == XELL_RESULT_SUCCESS && start.context) return reducer;
+    why = start.result == XELL_RESULT_SUCCESS ? "no context returned" : XellFailure(start.result);
+    if (start.mode_failed) why = "mode refused: " + why;
     return {};
   }
 
   void* Context() const override { return context_; }
-  bool ResetFailed() const override { return reset_failed_; }
   bool SetMode(XellMode mode) override {
-    const auto result = ApplyMode(mode);
+    const auto result = SetXellSleepMode(api_, context_, mode);
     if (result == XELL_RESULT_SUCCESS) return true;
     REXLOG_WARN("[gpu] XeLL sleep mode refused: {}", XellFailure(result));
     return false;
@@ -441,40 +436,35 @@ class D3D12Xell final : public XellReducer {
     return result == XELL_RESULT_SUCCESS;
   }
 
-  std::shared_ptr<XellReducer> PollReplacement(plume::RenderCommandQueue* queue) override {
-    if (reset_failed_) return {};
-    if (!drain_) {
-      auto* native = static_cast<plume::D3D12CommandQueue*>(queue);
-      reset_failed_ = !native || !native->d3d || FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE,
-                                                            IID_PPV_ARGS(&drain_))) ||
-                      FAILED(native->d3d->Signal(drain_.Get(), 1));
-      if (reset_failed_) REXLOG_WARN("[gpu] XeLL could not fence the old frame ID session");
-      return {};
+  bool DrainGpu(plume::RenderCommandQueue* queue, XellPacing::Clock::time_point deadline) override {
+    auto* native = static_cast<plume::D3D12CommandQueue*>(queue);
+    if (!native || !native->d3d || FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+                                                              IID_PPV_ARGS(&drain_))) ||
+        FAILED(native->d3d->Signal(drain_.Get(), 1))) return false;
+    // Keep submission on this thread paused until the fence covers all old work.
+    while (XellPacing::Clock::now() < deadline) {
+      const auto state = ReadXellFence(drain_->GetCompletedValue());
+      if (state != XellFenceState::kPending) {
+        if (state == XellFenceState::kReady) drain_.Reset();
+        return state == XellFenceState::kReady;
+      }
+      Sleep(1);
     }
-    if (drain_->GetCompletedValue() != 1) return {};
+    return false;
+  }
+
+  std::shared_ptr<XellReducer> CreateReplacement() override {
     std::string why;
-    auto next = Create(device_.Get(), api_, why, mode_);
-    reset_failed_ = !next;
+    auto next = Create(device_.Get(), api_, why);
     if (!next) REXLOG_WARN("[gpu] XeLL could not reset frame IDs: {}", why);
     return next;
   }
 
  private:
-  xell_result_t ApplyMode(XellMode mode) {
-    xell_sleep_params_t params{};
-    params.bLowLatencyMode = mode.enabled;
-    params.minimumIntervalUs = mode.interval_us;
-    const auto result = api_.xellSetSleepMode(context_, &params);
-    if (result == XELL_RESULT_SUCCESS) mode_ = mode;
-    return result;
-  }
-
   Microsoft::WRL::ComPtr<ID3D12Device> device_;
   const xess::LlApi& api_;
   xell_context_handle_t context_ = nullptr;
-  XellMode mode_;  // render thread or initial context creation
   Microsoft::WRL::ComPtr<ID3D12Fence> drain_;
-  bool reset_failed_ = false;  // render thread
   std::atomic<bool> reported_failure_{false};
 };
 #endif
