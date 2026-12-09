@@ -11,6 +11,9 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(cmake/FetchNrd.cmake)
+option(LARECOMP_PUBLIC_ARCHIVE_ONLY "Build the public archive without a game" OFF)
+set(LARECOMP_PUBLIC_ARCHIVE "" CACHE FILEPATH "Link a public archive from a package into larecomp")
+include(cmake/PrebuiltArchive.cmake)
 
 option(LARECOMP_ASAN "Instrument the Windows host and Plume with AddressSanitizer" OFF)
 if(LARECOMP_ASAN)
@@ -37,7 +40,9 @@ else()
     find_package(rexglue 0.13.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
-rexglue_project(larecomp OUTPUT_DIR generated)
+if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY AND NOT LARECOMP_PUBLIC_ARCHIVE)
+    rexglue_project(larecomp OUTPUT_DIR generated)
+endif()
 
 # CPU level of the generated code and of larecomp's own sources (applied at the end of this file).
 #   baseline   what the SDK builds for: x86-64 with SSE4.1, no -march flag from here. The default.
@@ -74,6 +79,12 @@ endif()
 option(LARECOMP_DEV_TOOLS "Developer tools: the compare keys (F1 flips an effect, F12 picks the effect) and the SDK's console key (grave accent). Not for a release build" OFF)
 if(LARECOMP_DEV_TOOLS)
     add_compile_definitions(LARECOMP_DEV_TOOLS=1)
+endif()
+if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)
+    larecomp_prebuilt_key()
+endif()
+if(LARECOMP_PUBLIC_ARCHIVE)
+    rexglue_project(larecomp OUTPUT_DIR generated)
 endif()
 
 if(MINGW)
@@ -1146,7 +1157,16 @@ if(REXGLUE_ENABLE_XEO3_TARGET)
     # larecomp_config_xeo3.toml stay for whoever picks it up again, with their own [rexcrt] table (a [shim] now).
     message(FATAL_ERROR "REXGLUE_ENABLE_XEO3_TARGET: the XEO3 DLL target is not part of rexglue 0.11")
 else()
-    if(WIN32)
+    if(LARECOMP_PUBLIC_ARCHIVE OR LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        larecomp_partition_sources(larecomp LARECOMP_SOURCES ${LARECOMP_SOURCES})
+    endif()
+    if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        add_library(larecomp STATIC ${LARECOMP_SOURCES})
+        rexglue_apply_target_settings(larecomp)
+        target_compile_definitions(larecomp PRIVATE REXGLUE_BUILD_CONFIG="$<CONFIG>")
+        target_include_directories(larecomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(larecomp PRIVATE rex::sdk)
+    elseif(WIN32)
         # Compile the .rc so the app icon is embedded in the exe (not just copied
         # into assets/). The lowest-ID ICON in larecomp.rc is used by Explorer.
         #
@@ -1192,7 +1212,7 @@ else()
         # The app icon (src/larecomp.ico, `1 ICON` in larecomp.rc): the resource compiler does not report ICON inputs as dependencies either,
         # so an edited icon would not rebuild the .rc without this. The same for MinGW (windres -> llvm-rc reads the same .rc).
         set_source_files_properties(src/larecomp.rc PROPERTIES
-                                    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.ico")
+                                    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp_version.h")
     else()
         add_executable(larecomp ${LARECOMP_SOURCES})
     endif()
@@ -1204,13 +1224,20 @@ else()
     # renderer); the default renderer is the driver compiled into the exe (native_gfx/nocp/nocp_driver.cpp).
     # EXCLUDE <name> drops a staged file (rexgpu-xenos-null is only a test driver); NO_COPY stages nothing.
     # The launcher's file lists and tools/prebuilt-local must follow the new set (R7 of the plan).
-    rexglue_setup_target(larecomp)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        rexglue_setup_target(larecomp)
+    endif()
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_sources(larecomp PRIVATE src/gpu/nrd_component.cpp)
+        if(NOT LARECOMP_PUBLIC_ARCHIVE)
+            target_sources(larecomp PRIVATE src/gpu/nrd_component.cpp)
+        else()
+            larecomp_require_archive_member(src/gpu/nrd_component.cpp)
+        endif()
         target_link_libraries(larecomp PRIVATE ${CMAKE_DL_LIBS})
     endif()
 
     find_package(Python3 3.10 QUIET COMPONENTS Interpreter)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     set(_race_line_twin_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/race_line")
     # The header is optional: without Python the command writes only the stamp. Declare the header as a
     # byproduct only when it can be generated, so Ninja regenerates a missing header with Python and
@@ -1237,6 +1264,7 @@ else()
     # The stamp also rebuilds this object when __has_include changes from false to true.
     set_property(SOURCE src/mc_engine/hooks/race_line.cpp APPEND PROPERTY
         OBJECT_DEPENDS "${_race_line_twin_dir}/race_line_twin.stamp")
+    endif()
 
     # XT: both actions exist on this branch (GX --dump_settings_ui, MF --probe_machine): the install manifest lists them.
     set_target_properties(larecomp PROPERTIES LARECOMP_EXPORTS_SETTINGS_UI TRUE LARECOMP_PROBES_MACHINE TRUE)
@@ -1251,7 +1279,12 @@ else()
     # (settings_ui_data.h below) and to machine.json (a compile definition of machine_facts.cpp below). Empty = none.
     larecomp_recipe_min_launcher(LARECOMP_MIN_LAUNCHER)
     larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>" program)
-    larecomp_stage_sdk_runtime(larecomp)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        larecomp_stage_sdk_runtime(larecomp)
+    endif()
+    if(LARECOMP_PUBLIC_ARCHIVE)
+        larecomp_stage_prebuilt_licences(larecomp)
+    endif()
 
     # Third-party code that rexglue 0.10 installed for every program and 0.11 keeps private. Each is a submodule of
     # LARecomp (.gitmodules), pinned to the commit the 0.11 SDK itself pins (o1heap: the one the 0.10 SDK pinned).
@@ -1265,7 +1298,9 @@ else()
     endif()
     add_library(larecomp_o1heap STATIC thirdparty/o1heap/o1heap/o1heap.c)
     target_include_directories(larecomp_o1heap PUBLIC thirdparty/o1heap/o1heap)
-    target_link_libraries(larecomp PRIVATE larecomp_o1heap)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE)
+        target_link_libraries(larecomp PRIVATE larecomp_o1heap)
+    endif()
 
     # toml++ (MIT, https://github.com/marzer/tomlplusplus, v3.4.0): header only, `#include <toml++/toml.hpp>` in
     # achievement_metadata.cpp, mc_engine/string_dumper.cpp and settings/larecomp_settings.cpp. Another copy than the SDK's
@@ -1369,6 +1404,7 @@ else()
     endif()
     target_link_libraries(larecomp PRIVATE larecomp_sdl3)
 
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # libmspack (LGPL-2.1, https://github.com/kyz/libmspack, v1.12): lzxd.c only, the LZX decoder of the modloader's
     # xcompress.cpp (the game's XCompress streams). It was reached as rex/system/lzx.h up to 0.10; in 0.11 the SDK's LZX
     # code (src/filesystem/lzx.cpp) is private to rexfilesystem, so LARecomp builds the decoder itself, as the SDK does
@@ -1406,6 +1442,7 @@ else()
     set_source_files_properties(src/mc_engine/modloader/xcompress.cpp PROPERTIES
         INCLUDE_DIRECTORIES "${LARECOMP_MSPACK_DIR}")
     target_link_libraries(larecomp PRIVATE larecomp_mspack)
+    endif()
 
     # No GTK: the ISO installer and the save importer ask the SDK's file dialog (SDL3's: the xdg desktop portal, then zenity) on Linux and show a
     # box to type the path in where neither answers (src/os/file_pick.h). The game links no GTK and needs no GTK development files to build.
@@ -1599,12 +1636,19 @@ else()
             include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDlssLinux.cmake")
         endif()
         add_subdirectory(src/gpu)
-        # MF machine facts use the renderer's backend headers and provider build flags.
-        target_sources(larecomp_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/machine_facts/gpu_facts.cpp")
+        # Machine facts use the renderer's backend headers and provider build flags.
+        if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY AND NOT LARECOMP_PUBLIC_ARCHIVE)
+            target_sources(larecomp_gpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/machine_facts/gpu_facts.cpp")
+        endif()
         # The renderer's objects, and plume's archive without plume's include
         # directories in larecomp's own translation units (CMP0131 is NEW with
         # cmake_minimum_required 3.25). The rest of larecomp sees only gpu.h.
-        target_link_libraries(larecomp PRIVATE larecomp_gpu $<LINK_ONLY:plume>)
+        if(LARECOMP_PUBLIC_ARCHIVE)
+            target_link_libraries(larecomp PRIVATE larecomp_gpu
+                "$<LINK_LIBRARY:WHOLE_ARCHIVE,${LARECOMP_PUBLIC_ARCHIVE}>")
+        else()
+            target_link_libraries(larecomp PRIVATE larecomp_gpu $<LINK_ONLY:plume>)
+        endif()
         target_compile_definitions(larecomp PRIVATE LARECOMP_HAS_GPU=1)
         # larecomp_app.cpp hands the renderer the SDK's window (gpu/native_window.h, which names plume's types): that one
         # file sees plume's headers.
@@ -1619,18 +1663,26 @@ else()
     # built on request:  cmake --build <dir> --target larecomp_shaderpack_tool
     add_subdirectory(src/shaderpack)
     add_subdirectory(tools/shaderpack_tool EXCLUDE_FROM_ALL)
-    target_link_libraries(larecomp PRIVATE larecomp_shaderpack)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE)
+        target_link_libraries(larecomp PRIVATE larecomp_shaderpack)
+    endif()
 
     # Writing a cache, pack or list file that parallel processes share (src/os/file_replace.h): the pipeline caches and their stamp (src/gpu, src/native_gfx), the mod
     # loader's template cache and, through larecomp_shaderpack and larecomp_citypack below, their files. cmake/LarecompFileReplace.cmake makes the target once.
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/LarecompFileReplace.cmake")
-    target_link_libraries(larecomp PRIVATE larecomp_file_replace)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE)
+        target_link_libraries(larecomp PRIVATE larecomp_file_replace)
+    endif()
 
     # The city pack (src/citypack): the city's geometry for ray tracing, built from the player's own game files and read by the
     # renderer's streamer. tools/citypack_tool is its command line, built on request:  cmake --build <dir> --target larecomp_citypack_tool
     add_subdirectory(src/citypack)
     add_subdirectory(tools/citypack_tool EXCLUDE_FROM_ALL)
-    target_link_libraries(larecomp PRIVATE larecomp_citypack)
+    if(NOT LARECOMP_PUBLIC_ARCHIVE)
+        target_link_libraries(larecomp PRIVATE larecomp_citypack)
+    elseif(Threads_FOUND)
+        target_link_libraries(larecomp PRIVATE Threads::Threads)
+    endif()
 
     # MF machine facts
     execute_process(COMMAND git rev-parse --verify HEAD
@@ -1720,7 +1772,7 @@ else()
             # Nothing reads them at run time; llvm-symbolizer does, with the exe's address.
             get_filename_component(_larecomp_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
             find_program(LARECOMP_OBJCOPY NAMES llvm-objcopy objcopy HINTS "${_larecomp_compiler_dir}")
-            if(LARECOMP_OBJCOPY)
+            if(LARECOMP_OBJCOPY AND NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
                 larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp>.debug" other OPTIONAL)
                 add_custom_command(TARGET larecomp POST_BUILD
                     COMMAND "${LARECOMP_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:larecomp>" "$<TARGET_FILE:larecomp>.debug"
@@ -1728,7 +1780,7 @@ else()
                     COMMAND "${LARECOMP_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:larecomp>.debug" "$<TARGET_FILE:larecomp>"
                     COMMENT "Splitting the debug information off larecomp.exe"
                     VERBATIM)
-            else()
+            elseif(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
                 message(WARNING "llvm-objcopy was not found: larecomp.exe keeps its debug information")
             endif()
         endif()
@@ -2032,6 +2084,7 @@ else()
     # BS-G game runtime staging. Each copy records its output in the manifest.
     # Enumerate source assets rather than staging the build's entire assets/
     # folder, which can also contain the player's codegen inputs.
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/assets")
         file(GLOB_RECURSE _larecomp_assets LIST_DIRECTORIES FALSE CONFIGURE_DEPENDS
             RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/src/assets" "${CMAKE_CURRENT_SOURCE_DIR}/src/assets/*")
@@ -2205,6 +2258,7 @@ else()
     larecomp_stage(larecomp "$<TARGET_FILE_NAME:larecomp_online_tool>" program)
     larecomp_stage(larecomp install-manifest.json data)
     larecomp_generate_install_manifest(larecomp)
+    endif()
 
     # Floating-point contraction and the CPU level, for the targets that hold the guest code and
     # the host code it calls: larecomp (the executable's own sources and the SDK's entry point
@@ -2247,7 +2301,14 @@ else()
     if(LARECOMP_CPU_LEVEL STREQUAL "x86-64-v3")
         target_compile_definitions(larecomp_cpuguard PRIVATE LARECOMP_CPU_LEVEL_V3=1)
     endif()
-    target_sources(larecomp PRIVATE $<TARGET_OBJECTS:larecomp_cpuguard>)
+    if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        larecomp_public_archive()
+    else()
+        if(LARECOMP_PUBLIC_ARCHIVE)
+            larecomp_use_archived_libraries()
+        endif()
+        target_sources(larecomp PRIVATE $<TARGET_OBJECTS:larecomp_cpuguard>)
+    endif()
     message(STATUS "larecomp: CPU level ${LARECOMP_CPU_LEVEL}")
 
     if(LARECOMP_ASAN)
