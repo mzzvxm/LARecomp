@@ -2738,6 +2738,7 @@ void Renderer::RecordPresentPass(plume::RenderCommandList* list, uint32_t slot, 
     else {
       xess_inputs_.Record(list, frames_, passes_, layers_, present_, temporal_,
                           {swap_chain_.width(), swap_chain_.height()}, swap_chain_.format(), swap_chain_.hdr());
+      xess_inputs_.DumpIfRequested(list, device_, frames_);
     }
   }
   markers_.PopAll(list);  // Frame
