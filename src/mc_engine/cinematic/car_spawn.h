@@ -82,6 +82,8 @@ enum class Native : uint8_t {
     kGetPosition,          // Racer_GetPosition(racer, vec) -> vector slot
     kDeleteOpponent,       // OpponentManager_DeleteOpponent(opp)
     kChangeCarByConfig,    // Racer_ChangeCarByConfig(racer, config*)
+    kChangePlayerModel,    // build a stock config, give it to Racer_ChangeCarByConfig, then destroy the temporary
+    kVerifyPlayerModel,    // read the active model and streaming state after a stock change
     // a path in brain mode
     kCreateBrain,          // BrainFactory_CreateBrainCruising(racer) -> brain*
     kBrainSetSpeed,        // BrainCruising_SetSpeed(brain, float m/s)
@@ -127,6 +129,14 @@ struct Outcome {
 struct CarEvent {
     bool warning = false;
     std::string text;
+};
+
+enum class PlayerModelChange : uint32_t { kSubmitted = 1, kUnknown, kConfigUnavailable };
+
+struct PlayerModelResult {
+    bool done = false;
+    std::string error;
+    int64_t deadline_ms = 0;  // live request: refuse to start after this time
 };
 
 struct CarTiming {
@@ -286,10 +296,11 @@ class Dresser {
     explicit Dresser(const CarTiming& timing = {}) : timing_(timing) {}
 
     void Dress(int slot);  // the player's car becomes garage slot `slot`
-    void Restore();        // back to the slot it wore before the first Dress; drops the dressings not started yet
+    std::shared_ptr<PlayerModelResult> DressModel(const CarCommand& cmd);
+    void Restore(std::shared_ptr<PlayerModelResult> result = {});  // drops queued requests and returns the original garage car
 
     // The player's racer is `player_racer` (0: not known, no call is made).
-    Call Poll(int64_t now_ms, uint32_t player_racer);
+    Call Poll(int64_t now_ms, uint32_t player_racer, bool free_roam = true);
     void Report(const Outcome& outcome);
 
     bool Busy() const { return stage_ != Stage::kIdle || !queue_.empty(); }
@@ -298,12 +309,18 @@ class Dresser {
     std::vector<CarEvent> TakeEvents();
 
   private:
-    enum class Stage : uint8_t { kIdle, kCurrent, kNum, kGetProfile, kChange, kSettle };
+    enum class Stage : uint8_t { kIdle, kCurrent, kNum, kGetProfile, kCheckOriginal, kChange, kChangeModel, kSettle, kVerifyModel };
     struct Request {
-        int slot = 0;
+        int slot = -1;
         bool restore = false;
+        std::string model;
+        int paint = -1;
+        std::shared_ptr<PlayerModelResult> result;
     };
+    void Prepare();
     void Next(int64_t now_ms);
+    void Finish(bool warning, std::string message);
+    static void Complete(const Request& req, std::string error = {});
 
     CarTiming timing_;
     std::deque<Request> queue_;
@@ -311,14 +328,15 @@ class Dresser {
     bool waiting_ = false;
     int64_t now_ = 0;
     int64_t not_before_ = 0;
+    int64_t verify_deadline_ = 0;
     Request current_;
+    uint32_t racer_ = 0;
     bool original_known_ = false;
     int original_ = -1;
     int worn_ = -1;
     bool changed_ = false;
     uint32_t config_ = 0;
     int target_ = -1;
-    bool broken_ = false;  // a call could not be made: nothing more is tried
     std::vector<CarEvent> events_;
 };
 
@@ -443,6 +461,7 @@ class Director {
     struct Applied {
         bool ok = true;
         std::string message;  // for the log: what was done, or why not
+        std::shared_ptr<PlayerModelResult> model_result;
     };
     // A scene's car statement due now. `clock` is the path clock (the scene's time as the game's time scale makes it, in seconds) and `route`
     // the parsed file of a `path` statement (null for the other verbs).
@@ -451,6 +470,8 @@ class Director {
     void BeginScene();
     // The scene ends (or is replaced): every car it spawned is to go, the player's car is to come back.
     void EndScene();
+
+    void RestorePlayer(std::shared_ptr<PlayerModelResult> result = {}) { dresser_.Restore(std::move(result)); }
 
     // Anything to do or to keep track of.
     bool Active() const {
@@ -463,7 +484,7 @@ class Director {
         Call call;
     };
     // `allow_calls` false (the world is not ready: no car on the road, paused, a loading screen): the books are kept, no call is handed out.
-    Next Poll(int64_t now_ms, uint32_t player_racer, bool allow_calls = true);
+    Next Poll(int64_t now_ms, uint32_t player_racer, bool allow_calls = true, bool free_roam = true);
     void Report(const Outcome& outcome);
     // The game side did not make the call after all (it found the car gone): nothing is reported, the next Poll goes on.
     void CancelPending();
