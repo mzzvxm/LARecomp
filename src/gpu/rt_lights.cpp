@@ -365,7 +365,7 @@ void RtLights::RecordDistance(plume::RenderCommandList& list, const CarRtView& v
     return;
   }
   if (!passes_->EnsureImage(distance_, image_width_, image_height_, plume::RenderFormat::R32G32B32A32_FLOAT,
-                            "local shadow distance", kImageFlags)) return;
+                            "local shadow distance carrier", kImageFlags)) return;
   auto set = device_->CreateDescriptorSet(distance_builder_, 2, 0, "local shadow distance set");
   if (!set) return;
   set->setBuffer(0, slot.rows.get(), rt::kRowsAlloc);
