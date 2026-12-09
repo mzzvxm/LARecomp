@@ -976,6 +976,7 @@ void LogPlacement(const uint8_t* base, const Director::Next& n, const NativeResu
                       asked_heading, da, dh);
 }
 
+// CHECK: Compare garage and vehicle records after an autosave during a stock swap with an unswapped control.
 PlayerModelChange ChangeStockModel(const uint8_t* base, const Call& c) {
     const uint32_t name = FindStockName(base, c.text);
     if (!name) return PlayerModelChange::kUnknown;
@@ -985,6 +986,7 @@ PlayerModelChange ChangeStockModel(const uint8_t* base, const Call& c) {
         return PlayerModelChange::kConfigUnavailable;
     }
     // Use the same game loader as a name-based car spawn. An unnamed allocation lets Create return null safely.
+    // CHECK: Verify that changing the seed changes the finish on stock models with multiple paint choices.
     const GeneratorHold hold(c.paint_seed);
     const NativeResult made = CallNative(kCreateConfig, {0});
     const uint32_t config = made.ret_written ? made.ret : 0;
