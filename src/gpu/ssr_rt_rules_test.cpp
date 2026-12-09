@@ -850,8 +850,11 @@ void TestShaderSources(const std::string& dir) {
   Check(Has(trace, "SsrRtHitCoverage(ground, res.screen)") && Has(trace, "coverage * SsrRtReachFade(hit.t, reach)") &&
             Has(trace, "if (!ground || fade >= 0.5f)") && Has(trace, "rt_distance && nearest < kSsrMissLength"),
         "fade replaces both ground radiance and the matching planar share; weak hits keep the old distance");
-  Check(Has(trace, "&& has_planar && (f.flags & RT_HIT_FRAME_ENV) != 0u") && Has(trace, "hit_coverage * rt_weight_scale > confidence"),
-        "replacing the planar view needs both sources, and environment misses do not replace the hit distance");
+  Check(Has(trace, "SSR_RT_FLAG_SKY_MISS) != 0u && has_planar") &&
+            Has(trace, "const float2 uv = SsrRtSkyUv(dir, lens.x, lens.y);") &&
+            Has(trace, "if (SsrHizAt(0u, pixel.x, pixel.y) < kSsrSky * 0.5f) return 0.0f;") &&
+            Has(trace, "hit_coverage * rt_weight_scale > confidence"),
+        "sky replacement needs a planar receiver and visible sky, and misses keep the hit distance");
   Check(Has(trace, "NgFinite3(current.xyz + sum * rt_weight_scale)") && Has(trace, "SsrPackHit(clamp(nearest, 0.02f, 60000.0f), false, 0u)"), "the result is the blend, and the hit distance goes into the trace's alpha packed as the trace's own");
   Check(Has(trace, "const bool shade_cars = SsrRtCarReceiver(flags, r.cls);") && Has(trace, "if (!CityHitIsCity(hit.inst.instanceId))") &&
             Has(trace, "SsrRtCount(stats, SSR_RT_CENSUS_CAR);") && Has(trace, "if (shade_cars)") && Has(trace, "SsrRtCount(stats, SSR_RT_CENSUS_CAR_SHADED);"),
