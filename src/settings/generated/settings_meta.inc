@@ -490,6 +490,7 @@
 {"mcla_gpu_headlight_night", "MCLA/GPU"},
 {"mcla_gpu_headlight_range", "MCLA/GPU"},
 {"mcla_gpu_headlight_strength", "MCLA/GPU"},
+{"mcla_gpu_headlight_vehicle_response", "MCLA/GPU"},
 {"mcla_gpu_headlights", "MCLA/GPU"},
 {"mcla_gpu_neon_light", "MCLA/GPU"},
 {"mcla_gpu_light_bounce", "MCLA/GPU"},
