@@ -62,8 +62,11 @@
 #endif
 
 #include "mc_engine/gameplay/time_of_day.h"
+#include "capture_mode.h"
+#include "cars.h"
 #include "larecomp_log.h"
 #include "scene_runtime.h"
+#include "scene_seed.h"
 #include "state_log_core.h"
 #include "larecomp_guest.h"
 
@@ -80,7 +83,6 @@ constexpr uint32_t kClockGame = kClock + 0x18;      // game time (float)
 constexpr uint32_t kClockFrame = kClock + 0x2C;     // the engine's own update counter (u32)
 constexpr uint32_t kClockScale = kClock + 0x54;     // time scale (float)
 constexpr uint32_t kClockDtUnscaled = kClock + 0x58;  // the step before the time scale (float)
-constexpr uint32_t kRngState = 0x82860890;          // the software generator behind RAND_*
 constexpr uint32_t kPauseStatePtr = 0x828CCEA0;     // +4 paused, +10 run one frame
 constexpr uint32_t kLeftTitle = 0x82836A28;
 constexpr uint32_t kGameState = 0x8288D000;
@@ -164,6 +166,26 @@ bool ReadFloats(uint32_t ea, float* out, int n) {
 
 bool ReadByte(uint32_t ea, uint8_t* b) {
     return SafeCopy(ea, b, 1);
+}
+
+uint32_t HeapPointer(uint32_t at) {
+    const uint32_t ptr = U32Or0(at);
+    return ptr >= 0x40000000u && ptr < 0xBFFF0000u && (ptr & 3u) == 0 ? ptr : 0;
+}
+
+GeneratorSample ReadGenerator(uint32_t at, bool has_cache) {
+    GeneratorSample result;
+    uint32_t words[2];
+    if (!SafeCopy(at, words, sizeof words)) return result;
+    result.lo = Swap32(words[0]);
+    result.hi = Swap32(words[1]);
+    uint8_t cached;
+    if (has_cache && ReadByte(at + 8, &cached)) {
+        result.cached = cached;
+        uint32_t bits;
+        if (cached && ReadU32(at + 12, &bits)) result.cache_bits = bits;
+    }
+    return result;
 }
 
 PPCFunc* GuestFn(uint32_t addr) {
@@ -305,7 +327,18 @@ void Gather(Sample& m) {
     m.clock_game = F32Or0(kClockGame);
     m.mode_timer = F32Or0(kClockModeTimer);
     m.frame_ctr = U32Or0(kClockFrame);
-    m.rng = U32Or0(kRngState);
+    m.capture_update = UpdateCount();
+    m.sim = ReadGenerator(seed::kSimGenerator, true);
+    m.rng = m.sim.lo.value_or(0);
+    m.visual = ReadGenerator(seed::kVisualGenerator, true);
+    if (const auto owner = HeapPointer(seed::kConfigOwnerPtr)) {
+        m.config = ReadGenerator(owner + seed::kConfigGeneratorAt, false);
+    }
+    if (const auto root = HeapPointer(seed::kScriptRootPtr)) {
+        if (const auto vm = HeapPointer(root + seed::kScriptVmAt)) {
+            m.script = ReadGenerator(HeapPointer(vm + seed::kScriptGeneratorPtrAt), true);
+        }
+    }
     m.hour = TimeOfDay_GetHour();
     m.weather = Weather_GetIndex();
     {
@@ -326,6 +359,7 @@ void Gather(Sample& m) {
             m.p_ok = true;
             const uint32_t phys = U32Or0(entity + kEntityPhysAt);
             m.p_speed = phys ? F32Or0(phys + kPhysSpeedAt) : 0.0f;
+            m.p_wheels = SampleCarWheels(entity, m.p_m);
         }
     }
     // the camera block the game publishes after its camera tick
@@ -339,7 +373,7 @@ void Gather(Sample& m) {
             CarSample& c = m.car[i];
             char id[kIdChars + 1] = {};
             float mat[kMatrixWords] = {};
-            c.ok = g.cars->get(i, id, sizeof id, mat);
+            c.ok = g.cars->get(i, id, sizeof id, mat, c.wheels);
             std::memcpy(c.id, id, sizeof c.id);
             c.id[kIdChars] = '\0';
             if (c.ok) std::memcpy(c.m, mat, sizeof c.m);

@@ -20,12 +20,11 @@
 //                             writer could not take since the last row (the queue was full)
 //   scene_state scene_t       the scene runner's state (0 off, 1 pending, 2 waiting, 3 running, 4 finished, 5 failed) and its
 //                             clock in seconds (-1 when there is no scene)
-//   dt dt_unscaled time_scale frame_ctr clock_total clock_game mode_timer
+//   dt dt_unscaled time_scale frame_ctr capture_update clock_total clock_game mode_timer
 //                             the engine timer: the step the game takes (after the time scale), before it, the scale, the
-//                             engine's own update counter, the two float clocks, the seconds since the mode loaded
-//   rng hour weather paused live
-//                             the generator behind RAND_* (0x82860890), the hour (-1: not up), the weather index, paused,
-//                             free roam live
+//                             engine and capture update counters, the two float clocks, the seconds since the mode loaded
+//   rng rng_* hour weather paused live
+//                             SIM low word and other generator words, then hour (-1: not up), weather index, paused and free roam live
 //   p_ok p_m0..p_m14 p_speed  the player's racer: the live world matrix, rows right, up, back, position (the fourth word of each
 //                             row is padding, uninitialised memory in the game, and is not logged: p_m3, p_m7, p_m11, p_m15 do
 //                             not exist), and its speed in m/s
@@ -33,6 +32,8 @@
 //   n_cars c0_id c0_ok c0_m0..c0_m14 ... c5_*
 //                             the scene's cars (not the player), in the order the car source lists them (the order the scene
 //                             spawned them), each with its scene id, whether it has a pose and the same twelve words of its matrix
+//   p_w0_* ... c5_w3_*        tyre centre heights relative to the body, wheel angle, spin and ground speed, with each car's
+//                             wheel count and contact mask. Blank samples mark unreadable state.
 //   h_player h_cars h_world h_cam hash chain
 //                             FNV-1a of the exact bits of each group's values, `hash` over the four of them (it leaves the
 //                             clocks, the generator and the wall time out, so two takes that start a few updates apart still
@@ -44,12 +45,14 @@
 //
 
 #include <atomic>
+#include <array>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -67,10 +70,24 @@ constexpr int PoseWordIndex(int k) {
     return k + k / 3;
 }
 
+struct WheelSample {
+    struct Wheel {
+        std::optional<float> height, angle, spin, ground_speed;
+    };
+    std::array<Wheel, 4> wheel;
+    std::optional<unsigned> contacts;
+    unsigned count = 0;
+};
+
+struct GeneratorSample {
+    std::optional<uint32_t> lo, hi, cached, cache_bits;
+};
+
 struct CarSample {
     bool ok = false;
     char id[kIdChars + 1] = {};
     float m[kMatrixWords] = {};  // right, up, back, position (4 floats each)
+    WheelSample wheels;
 };
 
 struct Sample {
@@ -84,8 +101,10 @@ struct Sample {
     // the clock
     float dt = 0, dt_unscaled = 0, time_scale = 0, clock_total = 0, clock_game = 0, mode_timer = 0;
     uint32_t frame_ctr = 0;
+    uint64_t capture_update = 0;
     // the world
     uint32_t rng = 0;
+    GeneratorSample sim, visual, config, script;
     float hour = 0;
     int32_t weather = 0;  // -1: not up
     uint32_t paused = 0, live = 0;
@@ -93,6 +112,7 @@ struct Sample {
     bool p_ok = false;
     float p_m[kMatrixWords] = {};
     float p_speed = 0;
+    WheelSample p_wheels;
     // the camera
     bool cam_ok = false;
     float cam[kMatrixWords] = {};
