@@ -1,13 +1,14 @@
 // A check that needs no game: the device watcher's table of present HID interfaces and its retry
 // schedule (device_watch_core.h) and the DualSense effect worker's mailbox and write pacing
 // (trigger_mailbox.h). Build: cmake --build <build dir> --target larecomp_device_watch_test, then run
-// it; exit 0 = passed. The OS side (CM_Register_Notification, SDL's event watch, the HID writes) is
-// requires a controller.
+// it; exit 0 = passed. The OS side (Windows HID and SDL) requires a controller.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <future>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -69,7 +70,7 @@ void TestTableBasics() {
     CHECK(table.generation() == 0);
 
     // The first list makes the table ready, even an empty one.
-    CHECK(table.ApplySnapshot({kKeyboard, kXbox}));
+    CHECK(table.FinishSnapshot(true, {kKeyboard, kXbox}));
     CHECK(table.ready());
     CHECK(table.count() == 2);
     CHECK(!table.summary().sony);
@@ -119,46 +120,133 @@ void TestTableOrderAroundTheFirstList() {
         CHECK(!table.ready());
         CHECK(!table.summary().sony);
         // The list was taken before the pad arrived: the arrival is replayed and wins.
-        CHECK(table.ApplySnapshot({kKeyboard}));
+        CHECK(table.FinishSnapshot(true, {kKeyboard}));
         CHECK(table.summary().sony && table.summary().dualsense.size() == 1);
     }
     {
         DeviceTable table;
         CHECK(!table.Removal(kDualSenseUsb));  // held
         // The list still had the pad (taken just before it went): the removal wins.
-        CHECK(table.ApplySnapshot({kDualSenseUsb, kKeyboard}));
+        CHECK(table.FinishSnapshot(true, {kDualSenseUsb, kKeyboard}));
         CHECK(!table.summary().sony && table.summary().dualsense.empty());
     }
     {
         DeviceTable table;
         table.Arrival(kDualSenseUsb);
         table.Removal(kDualSenseUsb);
-        CHECK(table.ApplySnapshot({}));  // arrived and left before the list: gone
+        CHECK(table.FinishSnapshot(true, {}));  // arrived and left before the list: gone
         CHECK(!table.summary().sony);
     }
     {
         DeviceTable table;
         table.Removal(kDualSenseUsb);
         table.Arrival(kDualSenseUsb);
-        CHECK(table.ApplySnapshot({}));  // left and came back (a re-plug) after the list: present
+        CHECK(table.FinishSnapshot(true, {}));  // left and came back (a re-plug) after the list: present
         CHECK(table.summary().sony);
     }
     {
         DeviceTable table;
         table.Arrival(kDualSenseUsb);
-        CHECK(table.ApplySnapshot({kDualSenseUsb}));  // already in the list: once, not twice
+        CHECK(table.FinishSnapshot(true, {kDualSenseUsb}));  // already in the list: once, not twice
         CHECK(table.summary().dualsense.size() == 1);
         CHECK(table.count() == 1);
     }
     {
         // A later list replaces what the table knew (the watcher's fallback re-list).
         DeviceTable table;
-        table.ApplySnapshot({kDualSenseUsb, kDualSenseBt});
+        table.FinishSnapshot(true, {kDualSenseUsb, kDualSenseBt});
         CHECK(table.summary().dualsense.size() == 2);
-        CHECK(table.ApplySnapshot({kDualSenseBt}));
+        table.BeginSnapshot();
+        CHECK(table.FinishSnapshot(true, {kDualSenseBt}));
         CHECK(table.summary().dualsense.size() == 1);
-        CHECK(!table.ApplySnapshot({kDualSenseBt}));  // unchanged: no change reported
+        table.BeginSnapshot();
+        CHECK(!table.FinishSnapshot(true, {kDualSenseBt}));  // unchanged: no change reported
     }
+}
+
+void TestFailedSnapshots() {
+    DeviceTable table;
+    CHECK(!table.Arrival(kDualSenseUsb));
+    CHECK(table.FinishSnapshot(false, {}));
+    CHECK(!table.ready());
+    CHECK(table.summary().dualsense == std::vector{LowerLink(kDualSenseUsb)});
+
+    // A retry can find a pad already connected at startup, without an arrival notification.
+    table.BeginSnapshot();
+    CHECK(table.Removal(kDualSenseUsb));
+    CHECK(table.FinishSnapshot(true, {kDualSenseUsb, kDualSenseBt}));
+    CHECK(table.ready());
+    const auto known = std::vector{LowerLink(kDualSenseBt)};
+    CHECK(table.summary().dualsense == known);
+    const uint32_t generation = table.generation();
+
+    table.BeginSnapshot();
+    table.FinishSnapshot(false, {kDualSenseEdge});  // discard even a partially filled failed list
+    CHECK(table.summary().dualsense == known);
+    CHECK(table.count() == 1);
+    CHECK(table.generation() == generation);
+
+    table.BeginSnapshot();
+    CHECK(table.FinishSnapshot(true, {}));  // a successful empty list is authoritative
+    CHECK(table.summary().dualsense.empty());
+}
+
+void TestSnapshotSchedule() {
+    using Seconds = std::chrono::seconds;
+    std::vector<Seconds> delays;
+    auto wait = [&](Seconds delay) {
+        delays.push_back(delay);
+        return true;
+    };
+
+    int scans = 0;
+    WatchSnapshots(true, [&](const char*) {
+        return ++scans == 6 ? SnapshotStatus::kListed : SnapshotStatus::kFailed;
+    }, wait);
+    CHECK(scans == 6);
+    CHECK(std::find(delays.begin(), delays.end(), 30s) - delays.begin() == 3);
+    const std::vector<Seconds> expected{1s, 1s, 1s, 30s, 30s};
+    CHECK(delays == expected);
+
+    scans = 0;
+    delays.clear();
+    WatchSnapshots(false, [&](const char*) {
+        ++scans;
+        if (scans == 5) return SnapshotStatus::kListed;
+        if (scans == 7) return SnapshotStatus::kStopped;
+        return SnapshotStatus::kFailed;
+    }, wait);
+    CHECK(scans == 7);
+    const std::vector<Seconds> polling{1s, 1s, 1s, 30s, 30s, 1s};
+    CHECK(delays == polling);
+}
+
+void TestSnapshotWaitCancelled() {
+    std::mutex mutex;
+    SnapshotWait wait;
+    std::promise<void> waiting;
+    auto waiting_started = waiting.get_future();
+
+    auto finished = std::async(std::launch::async, [&] {
+        int scans = 0;
+        WatchSnapshots(true, [&](const char*) {
+            return ++scans == 1 ? SnapshotStatus::kFailed : SnapshotStatus::kStopped;
+        }, [&](std::chrono::seconds) {
+            std::unique_lock<std::mutex> lock(mutex);
+            waiting.set_value();
+            return wait.WaitFor(lock, 3s);
+        });
+        return scans;
+    });
+
+    waiting_started.wait();
+    {
+        // The worker releases the mutex inside WaitFor, so the stop wakes an active wait.
+        std::lock_guard<std::mutex> lock(mutex);
+        wait.Stop();
+    }
+    CHECK(finished.wait_for(750ms) == std::future_status::ready);
+    CHECK(finished.get() == 1);
 }
 
 void TestRetry() {
@@ -325,6 +413,9 @@ int main() {
     TestClassify();
     TestTableBasics();
     TestTableOrderAroundTheFirstList();
+    TestFailedSnapshots();
+    TestSnapshotSchedule();
+    TestSnapshotWaitCancelled();
     TestRetry();
     TestMailboxBasics();
     TestMailboxThreads();
