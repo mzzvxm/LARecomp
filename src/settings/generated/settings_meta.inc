@@ -514,6 +514,7 @@
 {"mcla_gpu_noise_held", "MCLA/GPU"},
 {"mcla_gpu_noise_resolve_no_upscaler", "MCLA/GPU"},
 {"mcla_gpu_rt_lights", "MCLA/GPU"},
+{"mcla_gpu_rt_lights_history_free", "MCLA/GPU"},
 {"mcla_gpu_rt_lights_k", "MCLA/GPU"},
 {"mcla_gpu_rt_lights_radius", "MCLA/GPU"},
 {"mcla_gpu_rt_lights_rays", "MCLA/GPU"},

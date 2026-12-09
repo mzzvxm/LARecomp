@@ -194,6 +194,7 @@ class RtLights {
   uint32_t sigma_eligible_ = 0;
   uint32_t sigma_submitted_ = 0;
   bool sigma_requested_ = false;
+  bool sigma_history_free_mode_ = false;
   CarRtScene* car_scene_ = nullptr;
   RtWorldFrame* world_ = nullptr;
   RtSceneService* service_ = nullptr;

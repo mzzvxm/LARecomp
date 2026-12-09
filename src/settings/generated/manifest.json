@@ -616,6 +616,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_rt_lights_history_free": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Debug: Run local NRD shadows without per-light history for comparison. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_rt_lights_k": {
   "type": "i32",
   "default": "0",
