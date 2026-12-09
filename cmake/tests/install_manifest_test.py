@@ -1,6 +1,7 @@
 """Configure a synthetic runtime tree, without building the game or SDK."""
 
 import argparse
+from codecs import BOM_UTF8
 import hashlib
 import importlib.util
 import json
@@ -313,9 +314,14 @@ def check_min_launcher_outputs(out, manifest, describe, expected):
 def check_min_launcher(cmake, source, out):
     """The recipe's min_launcher in every writer: a given value is copied, none stays none, a malformed one stops the configure."""
     path = source / 'launcher-recipe.json'
-    original = path.read_text(encoding='utf-8')
+    original = path.read_bytes()
     recipe = json.loads(original)
     try:
+        crlf = original.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+        for name, contents in (('crlf', crlf), ('utf8-bom', BOM_UTF8 + original)):
+            path.write_bytes(contents)
+            manifest, describe = configure(cmake, source, out / name, windows=True, exports=True)
+            check_min_launcher_outputs(out / name, manifest, describe, recipe.get('min_launcher'))
         for name, value in (('copied', '2.5.0.7'), ('one-number', '12'), ('zero', '0'), ('absent', None)):
             changed = dict(recipe)
             changed.pop('min_launcher', None)
@@ -329,10 +335,14 @@ def check_min_launcher(cmake, source, out):
             configure(cmake, source, out / f'bad-{i}', windows=True, exports=True,
                       error='launcher-recipe.json: min_launcher must be ' + ('a text' if not isinstance(value, str) else '1 to 4 numbers'))
         # A recipe that is not JSON must not read as "no requirement".
-        write(path, original.replace('"min_launcher": ', '"min_launcher" ', 1))
+        path.write_bytes(original.replace(b'"min_launcher": ', b'"min_launcher" ', 1))
         configure(cmake, source, out / 'not-json', windows=True, exports=True, error='launcher-recipe.json is not valid JSON')
+        for root_type, value in (('ARRAY', []), ('NUMBER', 42), ('NULL', None)):
+            write(path, json.dumps(value))
+            configure(cmake, source, out / root_type, windows=True, exports=True,
+                      error=f'launcher-recipe.json: root must be a JSON object (got {root_type})')
     finally:
-        write(path, original)
+        path.write_bytes(original)
 
 
 def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=False, exports=False):
@@ -1030,6 +1040,7 @@ def main():
         check_min_launcher(args.cmake, source, temp / 'min-launcher')
         print(f'min_launcher: copied from launcher-recipe.json into the manifest, the describe text, settings_ui_data.h and machine_facts.cpp; '
               f'absent stays absent; {len(BAD_MIN_LAUNCHERS)} malformed values stop the configure')
+        print('Recipe roots: CRLF and UTF-8 BOM accepted, array, number and null rejected')
         if args.mutations:
             for i, (name, old, new) in enumerate(MUTATIONS):
                 path = source / name
