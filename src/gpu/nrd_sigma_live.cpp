@@ -20,6 +20,7 @@ constexpr auto kStorage = plume::RenderTextureFlag::STORAGE | plume::RenderTextu
 struct NrdSigmaPass::Api {
   NrdSigmaDispatchApi dispatch;
   NrdSigmaShaderExport shader;
+  NrdSigmaHistoryFreeRecord history_free = nullptr;
 };
 
 struct NrdSigmaPass::State {
@@ -47,6 +48,13 @@ NrdSigmaPass::NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes
     const auto* table = load ? load() : nullptr;
     api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve(
         mode == Mode::kSun ? "LarecompNrdSigmaShaderV2" : "LarecompNrdLocalSigmaShaderV1"));
+    if (mode == Mode::kLocalHistoryFree) {
+      api.history_free = reinterpret_cast<NrdSigmaHistoryFreeRecord>(module.Resolve("LarecompNrdSigmaRecordHistoryFreeV1"));
+      if (!api.history_free) {
+        reason = "SIGMA history-free dispatcher unavailable";
+        return false;
+      }
+    }
     if (!table || !table->plume_abi || std::string_view(table->plume_abi) != LARECOMP_NRD_PLUME_ABI ||
         !table->create || !table->destroy || !table->record || !table->submitted || !table->release || !api.shader) {
       reason = "SIGMA dispatcher or Plume ABI mismatch";
@@ -97,7 +105,7 @@ bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
   next->bindings.addTexture(0);
   next->bindings.addTexture(1);
   next->bindings.addReadWriteTexture(2);
-  if (mode_ == Mode::kLocal) {
+  if (mode_ != Mode::kSun) {
     next->bindings.addTexture(3);
     next->bindings.addTexture(4);
   }
@@ -113,7 +121,10 @@ bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
     uint32_t bytes = 0;
     const void* code = api_->shader(pass, spirv, &bytes);
     if (!code || !bytes) return false;
-    const auto shader = device_.CreateShader(code, bytes, pass ? "Resolve" : "Pack", "SIGMA conversion");
+    constexpr const char* sun_entries[]{"Pack", "Resolve"};
+    constexpr const char* local_entries[]{"PackLocal", "ResolveLocal"};
+    const char* entry = mode_ == Mode::kSun ? sun_entries[pass] : local_entries[pass];
+    const auto shader = device_.CreateShader(code, bytes, entry, "SIGMA conversion");
     if (!shader) return false;
     next->pipelines[pass] = device_.CreateComputePipeline({next->layout.get(), shader.get(), 8, 8, 1}, "SIGMA conversion");
     if (!next->pipelines[pass]) return false;
@@ -121,7 +132,8 @@ bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
   if (!passes_.EnsureImage(penumbra_, width, height, Format::R16_FLOAT, "city sun penumbra", kStorage) ||
       !passes_.EnsureImage(encoded_, width, height, Format::R8_UNORM, "city sun encoded shadow", kStorage) ||
       (mode_ == Mode::kSun && !passes_.EnsureImage(distance_, width, height, plume::RenderFormat::R16G16B16A16_FLOAT, "city sun blocker distance", kStorage)) ||
-      !passes_.EnsureImage(resolved_, width, height, Format::R8G8B8A8_UNORM, "city sun resolved visibility", kStorage)) return false;
+      (mode_ != Mode::kLocalHistoryFree &&
+       !passes_.EnsureImage(resolved_, width, height, Format::R8G8B8A8_UNORM, "SIGMA resolved visibility", kStorage))) return false;
   state_ = std::move(next);
   return true;
 }
@@ -157,12 +169,15 @@ void NrdSigmaPass::Convert(plume::RenderCommandList& list, plume::RenderDescript
 const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const HostImage& depth,
     const HostImage& legacy, const denoiser_capture::GuideView& camera, const float (&sun)[3],
     float tangent, uint64_t frame, bool reset, const LocalShadow* local) {
+  const bool history_free = mode_ == Mode::kLocalHistoryFree;
+  if (history_free && (!local || !local->output)) return nullptr;
+  HostImage& output = history_free ? *local->output : resolved_;
   auto work = frames_.TrackWork();
   const uint32_t count = local ? 5 : 3;
   auto pack = device_.CreateDescriptorSet(state_->bindings, count, 0, "SIGMA pack set");
   auto resolve = device_.CreateDescriptorSet(state_->bindings, count, 0, "SIGMA resolve set");
   if (!work || !pack || !resolve) return nullptr;
-  const bool continuing = submitted_ && previous_frame_ + 1 == frame && !reset &&
+  const bool continuing = !history_free && submitted_ && previous_frame_ + 1 == frame && !reset &&
       previous_tangent_ == tangent && sun[0] * previous_sun_[0] + sun[1] * previous_sun_[1] + sun[2] * previous_sun_[2] > 0.9999f;
   const auto& before = continuing ? previous_ : camera;
   if (!state_->guides.Record(list, frames_, {camera, before}, depth, local ? local->normal : distance_)) return nullptr;
@@ -176,7 +191,8 @@ const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const Host
       before.camera.view_to_clip.data(), before.camera.world_to_view.data(), camera.camera.jitter->data(),
       before.camera.jitter->data(), uint16_t(legacy.width), uint16_t(legacy.height), uint32_t(frame), 0.0f,
       continuing ? NrdBounceHistory::kContinue : NrdBounceHistory::kClearAndRestart};
-  void* recorded = api_->dispatch.record(state_->instance, list, settings, sun, planes);
+  const auto record = history_free ? api_->history_free : api_->dispatch.record;
+  void* recorded = record(state_->instance, list, settings, sun, planes);
   if (!recorded) {
     if (local) {
       // The light pass still reads the owned image when SIGMA declines this frame.
@@ -186,16 +202,20 @@ const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const Host
     submitted_ = false;
     return nullptr;
   }
-  recording_.reset(recorded, [api = api_](void* ptr) { api->dispatch.release(ptr); });
-  work_ = std::move(work);
-  frames_.RetireAction([keep = recording_] {});
-  Convert(list, *resolve, true, encoded_, legacy, resolved_, tangent, local, depth);
+  std::shared_ptr<void> keep(recorded, [api = api_](void* ptr) { api->dispatch.release(ptr); });
+  if (!history_free) {
+    recording_ = keep;
+    work_ = std::move(work);
+    previous_ = camera;
+    previous_sun_ = {sun[0], sun[1], sun[2]};
+    previous_tangent_ = tangent;
+    previous_frame_ = frame;
+  }
+  frames_.RetireAction([keep = std::move(keep)] {});
+  Convert(list, *resolve, true, encoded_, legacy, output, tangent, local, depth);
   frames_.Retire(std::move(resolve));
-  previous_ = camera;
-  previous_sun_ = {sun[0], sun[1], sun[2]};
-  previous_tangent_ = tangent;
-  previous_frame_ = frame;
-  return &resolved_;
+  if (local && local->restarted) *local->restarted = !continuing;
+  return &output;
 }
 
 }  // namespace mcla::gpu
