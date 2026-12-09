@@ -523,6 +523,43 @@ void TestSwitchMoveFailure(const fs::path& root) {
   CHECK(ReadBytes(to / "data.bin") == before.at("mod/data.bin"));
 }
 
+void TestModDirectoryMoveFallback(const fs::path& root) {
+  const auto from = root / "from";
+  const auto to = root / "to";
+  const ModFiles original{{"data.bin", "source bytes"}};
+  for (const auto lack : {std::errc::function_not_supported, std::errc::invalid_argument,
+                          std::errc::operation_not_supported}) {
+    CHECK(ClassifyLocalModMove(std::make_error_code(lack)) == LocalModMoveState::kUnsupported);
+    WriteModFiles(from, original);
+    const auto unsupported = [&](const auto&, const auto&) { return std::make_error_code(lack); };
+    const auto replace = [&](const fs::path& source, const fs::path& target) {
+      CHECK(fs::is_directory(target) && fs::is_empty(target));
+#if defined(_WIN32)
+      // Emulate POSIX rename onto an empty directory on this Windows test host.
+      CHECK(RemoveDirectoryW(target.c_str()) != 0);
+      return RenameLocalModNoReplace(source, target);
+#else
+      return ReplaceReservedModDirectory(source, target);
+#endif
+    };
+    CHECK(!MoveModDirectoryWithFallback(from, to, unsupported, replace));
+    CHECK(!fs::exists(from) && ReadModFiles(to) == original);
+    WriteModFiles(from, {{"other.bin", "competing bytes"}});
+    CHECK(MoveModDirectoryWithFallback(from, to, unsupported, replace) == std::errc::file_exists);
+    CHECK(ReadModFiles(to) == original && ReadBytes(from / "other.bin") == "competing bytes");
+    CHECK(fs::remove(to / "data.bin") && fs::remove(to));
+    CHECK(fs::remove(from / "other.bin"));
+  }
+  const auto unavailable = [](const auto&, const auto&) { return std::make_error_code(std::errc::function_not_supported); };
+  const auto fill = [](const auto&, const fs::path& target) {
+    WriteModFiles(target, {{"other.bin", "arrived during move"}});
+    return std::make_error_code(std::errc::directory_not_empty);
+  };
+  CHECK(MoveModDirectoryWithFallback(from, to, unavailable, fill) == std::errc::directory_not_empty);
+  CHECK(ReadBytes(to / "other.bin") == "arrived during move" && IsDir(from));
+  CHECK(ClassifyLocalModMove(std::make_error_code(std::errc::io_error)) == LocalModMoveState::kFailed);
+}
+
 const ModFiles kPreviousMod{{"mod.toml", "version = \"1\""}, {"nested/old.bin", std::string("old\0\xff", 5)}};
 const ModFiles kIncomingMod{{"mod.toml", "version = \"2\""}, {"nested/new.bin", std::string("new\0\xfe", 5)}};
 
@@ -665,6 +702,7 @@ int main() {
   TestLocalScanFixture(root / "local-scan");
   TestSwitchRefusesOccupiedDestination(root / "occupied-switch");
   TestSwitchMoveFailure(root / "failed-switch");
+  TestModDirectoryMoveFallback(root / "rename-fallback");
   TestUpdatePublicationFailureRestoresPrevious(root / "failed-update");
   TestBlockedRestoreCanBeRetried(root / "blocked-restore");
   TestDownloadAttemptIsolation(root / "separate-attempts");
