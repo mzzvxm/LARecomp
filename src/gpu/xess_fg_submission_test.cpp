@@ -1,0 +1,97 @@
+#include "xess_fg_submission.h"
+
+#include <cstdio>
+#include <vector>
+
+using namespace mcla::gpu;
+using latency::FrameId;
+
+struct Fake {
+  std::vector<int> calls;
+  std::vector<uint32_t> ids;
+  int fail = -1;
+  bool Call(int call) { calls.push_back(call); return call != fail; }
+  bool Constants(uint32_t id) { ids.push_back(id); return id && Call(1); }
+  bool Resource(uint32_t id, XessFgResource type) {
+    ids.push_back(id);
+    return id && Call(2 + static_cast<int>(type));
+  }
+  bool Enable(bool on) { return Call(on ? 10 : 11); }
+  bool PresentId(uint32_t id) { ids.push_back(id); return id && Call(12); }
+};
+
+int main() {
+  int failures = 0;
+  auto check = [&](bool ok, const char* name) {
+    if (!ok) { std::fprintf(stderr, "FAIL %s\n", name); ++failures; }
+  };
+  const FrameId first{1, 3, 40}, next{2, 3, 41}, stale{2, 4, 41};
+  XessFgSubmission submission;
+  Fake api;
+  check(!submission.Prepare({}, true, api), "zero ID is not tagged");
+  check(api.calls.empty(), "zero ID made no SDK call");
+  check(submission.Prepare(first, true, api), "complete frame is tagged");
+  check(api.calls == std::vector<int>({1, 2, 3, 4, 5, 6}), "constants and all five resources tagged in order");
+  check(submission.BeforePresent(first, true, api), "matching present enables generation");
+  check(api.calls == std::vector<int>({1, 2, 3, 4, 5, 6, 10, 12}), "enable precedes present ID");
+  check(api.ids == std::vector<uint32_t>({1, 1, 1, 1, 1, 1, 1}), "every call receives the XeLL ID");
+  api.calls.clear();
+  check(!submission.BeforePresent(first, true, api), "ID cannot be presented twice");
+  check(api.calls == std::vector<int>({11}), "duplicate disables generation");
+
+  api.calls.clear();
+  check(submission.Prepare(next, true, api), "next frame is tagged");
+  check(!submission.BeforePresent(stale, true, api), "old epoch cannot present a new frame");
+  check(api.calls.size() == 6, "old epoch is never sent to SDK");
+  api.calls.clear();
+  check(submission.Prepare(first, true, api), "another frame is tagged");
+  check(!submission.BeforePresent(first, false, api), "XeLL must be ready before enable");
+  check(api.calls.size() == 6, "not-ready XeLL never enables generation");
+  api.calls.clear();
+  check(!submission.Prepare(next, false, api), "missing inputs are not tagged");
+  check(api.calls.empty(), "missing inputs make no SDK call");
+
+  XessFgSubmission wrapped;
+  Fake wrap_api;
+  const FrameId wrap{uint64_t(latency::kXellLastFrameId) + 1, 5, 42};
+  check(wrapped.Prepare(wrap, true, wrap_api) && wrapped.BeforePresent(wrap, true, wrap_api),
+        "ID after context replacement can be submitted");
+  check(wrap_api.ids == std::vector<uint32_t>({1, 1, 1, 1, 1, 1, 1}),
+        "tag and present use the same wrapped XeLL ID");
+
+  XessFgSubmission failing;
+  Fake bad;
+  bad.fail = 4;
+  check(!failing.Prepare(first, true, bad), "resource failure refuses frame");
+  check(bad.calls == std::vector<int>({1, 2, 3, 4}), "tagging stops on failure");
+  bad.calls.clear();
+  check(!failing.Prepare(next, true, bad), "tagging failure is latched");
+  check(bad.calls.empty(), "latched failure makes no new tag calls");
+
+  XessFgSubmission present_failure;
+  Fake broken_present;
+  check(present_failure.Prepare(first, true, broken_present), "frame prepared for failed present ID");
+  broken_present.calls.clear();
+  broken_present.fail = 12;
+  check(!present_failure.BeforePresent(first, true, broken_present), "present ID failure refuses generation");
+  check(broken_present.calls == std::vector<int>({10, 12}), "present ID failure makes no further SDK call");
+  check(present_failure.failed() && present_failure.enabled(), "present ID failure requests proxy retirement");
+
+  XessFgSubmission disable_failure;
+  Fake broken_disable;
+  check(disable_failure.Prepare(first, true, broken_disable) &&
+        disable_failure.BeforePresent(first, true, broken_disable), "generation enabled before disable failure");
+  broken_disable.fail = 11;
+  check(!disable_failure.BeforePresent({}, false, broken_disable), "disable failure refuses the present");
+  check(disable_failure.failed() && disable_failure.enabled(), "failed disable requests proxy retirement");
+
+  XessFgSubmission lost;
+  Fake removed;
+  check(lost.Prepare(first, true, removed), "frame prepared before device loss");
+  removed.calls.clear();
+  lost.DeviceLost();
+  check(!lost.BeforePresent(first, true, removed), "device loss prevents present ID");
+  check(removed.calls.empty(), "device loss makes no SDK calls");
+  std::printf("XeSS FG submission: %d failure(s)\n", failures);
+  return failures != 0;
+}
