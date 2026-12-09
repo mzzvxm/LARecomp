@@ -73,10 +73,9 @@ struct ModCheck {
 ModCheck CheckServerMods(const std::string& host, uint16_t http_port, bool with_info = false,
                          bool with_images = false, const std::filesystem::path& models_dir = {});
 
-// A download of some of a check's mods. Each mod goes to models/.download_<mod>
-// first; only when all its files arrived and matched their hash does the old
-// folder move aside (models/.old_<mod>_<time>, which the mod loader skips) and
-// the new one take its name.
+// A download of some of a check's mods. Each attempt stages its files in a private
+// folder. After verification, the old version moves to a backup and the new one
+// takes its name. A refused update restores the backup or leaves it for retry.
 class ModDownload {
 public:
     struct Progress {

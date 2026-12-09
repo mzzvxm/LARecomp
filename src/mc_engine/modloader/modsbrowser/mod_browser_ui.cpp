@@ -31,6 +31,7 @@
 #include "larecomp_log.h"
 #include "../../online/server_browser/browser_client.h"
 #include "local_mod_scan_rules.h"
+#include "local_mod_switch_rules.h"
 #include "mod_download.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/modloader/modloader.h"
@@ -637,15 +638,23 @@ private:
     void SwitchMod(const LocalMod& m) {
         const fs::path from = models_dir_ / FromUtf8(m.folder);
         const fs::path to = models_dir_ / FromUtf8(m.enabled ? std::string(kDisabledPrefix) + m.name : m.name);
-        std::error_code ec;
-        if (fs::exists(to, ec)) {
+        const auto move = mc::modloader::SwitchLocalMod(from, to);
+        using enum mc::modloader::LocalModMoveState;
+        switch (move.state) {
+        case kOccupied:
             message_ = "Cannot: " + models_dir_name_ + "/" + Utf8(to.filename()) + " already exists.";
             return;
-        }
-        fs::rename(from, to, ec);
-        if (ec) {
-            message_ = "Cannot rename " + m.folder + " (" + ec.message() + ")";
+        case kInaccessible:
+            message_ = "Cannot access or change the mod folders (" + move.error.message() + ").";
             return;
+        case kUnsupported:
+            message_ = "Safe rename is unavailable for " + m.folder + " (" + move.error.message() + ").";
+            return;
+        case kFailed:
+            message_ = "Cannot rename " + m.folder + " (" + move.error.message() + ").";
+            return;
+        case kMoved:
+            break;
         }
         LARECOMP_APP_INFO("[mods] {} turned {}", m.name, m.enabled ? "off" : "on");
         message_ = m.name + (m.enabled ? " turned off." : " turned on.");
