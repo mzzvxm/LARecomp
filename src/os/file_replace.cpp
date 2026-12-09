@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <fstream>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -59,6 +60,20 @@ std::string TextOf(const fs::path& path) {
   return std::string(text.begin(), text.end());
 }
 
+// The caller has already checked the base and the .tmp suffix.
+bool HasProcessAndCounter(std::string_view name, size_t base_size) {
+  constexpr std::string_view suffix = ".tmp";
+  const auto tail = name.substr(base_size);
+  if (tail == suffix) return false;
+  const auto fields = tail.substr(1, tail.size() - 1 - suffix.size());
+  const auto dot = fields.find('.');
+  const auto is_decimal = [](std::string_view field) {
+    return !field.empty() && field.find_first_not_of("0123456789") == std::string_view::npos;
+  };
+  return dot != std::string_view::npos && is_decimal(fields.substr(0, dot)) &&
+         is_decimal(fields.substr(dot + 1));
+}
+
 }  // namespace
 
 bool IsTempNameOf(const std::string& name, const std::string& base) {
@@ -69,7 +84,7 @@ bool IsTempNameOf(const std::string& name, const std::string& base) {
   return name.size() == base.size() + kSuffix || name[base.size()] == '.';
 }
 
-int SweepStaleTemps(const fs::path& target, std::chrono::seconds older_than) {
+int SweepStaleTemps(const fs::path& target, std::chrono::seconds older_than, TempNamePattern pattern) {
   const fs::path folder = target.has_parent_path() ? target.parent_path() : fs::path(".");
   // Compare both names as UTF-8. The Windows ANSI code page may not represent them.
   const std::string base = TextOf(target.filename());
@@ -79,7 +94,9 @@ int SweepStaleTemps(const fs::path& target, std::chrono::seconds older_than) {
   for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
     std::error_code entry_ec;
     if (!it->is_regular_file(entry_ec) || entry_ec) continue;
-    if (!IsTempNameOf(TextOf(it->path().filename()), base)) continue;
+    const auto name = TextOf(it->path().filename());
+    if (!IsTempNameOf(name, base)) continue;
+    if (pattern == TempNamePattern::kProcessAndCounter && !HasProcessAndCounter(name, base.size())) continue;
     const auto written = fs::last_write_time(it->path(), entry_ec);
     if (entry_ec) continue;
     if (now - written < older_than) continue;
