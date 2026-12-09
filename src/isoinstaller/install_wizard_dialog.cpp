@@ -1,7 +1,4 @@
 #ifndef REXGLUE_HAS_XEO3_TARGET
-// See install_wizard_dialog.h. Same behaviour as the fork's
-// src/ui/overlay/install_wizard_overlay.cpp; only the namespace and the
-// UTF-8-safe path display differ.
 
 #include "install_wizard_dialog.h"
 
@@ -43,15 +40,12 @@ InstallWizardDialog::InstallWizardDialog(std::string title,
 }
 
 void InstallWizardDialog::OnClose() {
-  if (install_thread_.joinable()) {
-    install_thread_.join();
-  }
+  worker_.Join();
 }
 
 bool InstallWizardDialog::CheckInstallDirectory() {
   install_directory_ = install_directory_input_.data();
   if (install_directory_.empty()) {
-    state_ = State::kFailed;
     status_ = "Installation failed.";
     error_ = "Choose an install directory.";
     return false;
@@ -101,8 +95,8 @@ void InstallWizardDialog::InstallFromTypedPath() {
 }
 
 void InstallWizardDialog::StartInstall(std::filesystem::path source_path) {
-  if (install_thread_.joinable()) {
-    install_thread_.join();
+  if (!worker_.CanStart()) {
+    return;
   }
 
   source_path_ = std::move(source_path);
@@ -110,50 +104,35 @@ void InstallWizardDialog::StartInstall(std::filesystem::path source_path) {
     target_path_ = std::filesystem::path(
         std::u8string(install_directory_.begin(), install_directory_.end()));
   } catch (const std::filesystem::filesystem_error&) {
-    state_ = State::kFailed;
     status_ = "Installation failed.";
     error_ = "The install directory is not a valid path.";
     return;
   }
   copied_bytes_ = 0;
   total_bytes_ = 0;
-  install_done_ = false;
-  install_ok_ = false;
+  current_file_.clear();
   error_.clear();
-  state_ = State::kInstalling;
   status_ = "Installing game files...";
 
-  install_thread_ = std::thread([this]() {
-    std::string error;
+  worker_.Start([this](std::string& error) {
     auto update_status = [this](std::string status) {
       std::lock_guard<std::mutex> lock(current_file_mutex_);
       current_file_ = std::move(status);
     };
-    const bool ok =
-        install_ && install_(target_path_, source_path_, copied_bytes_, total_bytes_, update_status, error);
-    error_ = std::move(error);
-    install_ok_ = ok;
-    install_done_ = true;
+    return install_ &&
+           install_(target_path_, source_path_, copied_bytes_, total_bytes_, update_status, error);
   });
 }
 
 void InstallWizardDialog::FinishInstallIfNeeded() {
-  if (state_ != State::kInstalling || !install_done_.load(std::memory_order_acquire)) {
-    return;
-  }
-  if (install_thread_.joinable()) {
-    install_thread_.join();
-  }
-  if (install_ok_.load(std::memory_order_acquire)) {
-    state_ = State::kInstalled;
-    status_ = "Installation complete.";
-  } else {
-    state_ = State::kFailed;
-    status_ = "Installation failed.";
+  if (auto result = worker_.Finish()) {
+    status_ = result->ok ? "Installation complete." : "Installation failed.";
+    error_ = std::move(result->error);
   }
 }
 
 void InstallWizardDialog::OnDraw(ImGuiIO& io) {
+  using State = InstallWizardWorker::State;
   FinishInstallIfNeeded();
 
   const float width = std::min(760.0f, std::max(460.0f, io.DisplaySize.x - 64.0f));
@@ -171,7 +150,7 @@ void InstallWizardDialog::OnDraw(ImGuiIO& io) {
                        ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::TextWrapped("%s", status_.c_str());
     ImGui::Spacing();
-    if (state_ == State::kWaitingForSource || state_ == State::kFailed) {
+    if (worker_.CanStart()) {
       ImGui::InputText("Install directory", install_directory_input_.data(),
                        install_directory_input_.size());
     } else {
@@ -183,7 +162,7 @@ void InstallWizardDialog::OnDraw(ImGuiIO& io) {
     }
 
     // The file chooser could not be opened: the player types (or pastes) the ISO's path.
-    if (!picker_unavailable_.empty() && (state_ == State::kWaitingForSource || state_ == State::kFailed)) {
+    if (!picker_unavailable_.empty() && worker_.CanStart()) {
       ImGui::TextWrapped("%s", picker_unavailable_.c_str());
       ImGui::InputText("ISO path", source_input_.data(), source_input_.size());
       if (!source_error_.empty()) {
@@ -194,7 +173,7 @@ void InstallWizardDialog::OnDraw(ImGuiIO& io) {
       }
     }
 
-    if (state_ == State::kInstalling) {
+    if (worker_.state() == State::kInstalling) {
       const uint64_t total = total_bytes_.load(std::memory_order_relaxed);
       const uint64_t copied = copied_bytes_.load(std::memory_order_relaxed);
       const float progress =
@@ -210,22 +189,24 @@ void InstallWizardDialog::OnDraw(ImGuiIO& io) {
       if (!current_file_copy.empty()) {
         ImGui::TextWrapped("Extracting: %s", current_file_copy.c_str());
       }
-    } else if (state_ == State::kFailed) {
+    } else if (worker_.CanStart() && !error_.empty()) {
       ImGui::TextColored(ImVec4(0.95f, 0.28f, 0.24f, 1.0f), "%s", error_.c_str());
     }
 
     ImGui::Spacing();
-    if (state_ == State::kWaitingForSource || state_ == State::kFailed) {
+    if (worker_.CanStart()) {
       if (ImGui::Button("Select ISO", ImVec2(160.0f, 42.0f))) {
         PickSourceAndInstall();
       }
-    } else if (state_ == State::kInstalled) {
+    } else if (worker_.state() == State::kInstalled) {
       if (ImGui::Button("Start Game", ImVec2(160.0f, 42.0f))) {
-        auto complete = std::move(complete_);
-        Close();
-        if (complete) {
-          complete(std::move(target_path_));
-        }
+        worker_.CompleteInstall([this] {
+          auto complete = std::move(complete_);
+          Close();
+          if (complete) {
+            complete(std::move(target_path_));
+          }
+        });
       }
     }
   }
