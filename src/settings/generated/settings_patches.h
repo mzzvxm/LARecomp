@@ -152,6 +152,10 @@ class PatchesSettings final : public rex::SettingOwner {
   REX_SETTING(bool, owned_cars_keep_all_generations, false, "Keep every set-aside owned-car file, also those a later load proved the save on disk "
     "does not use.", rex::kDebugOnly, rex::kRequiresRestart);
 
+  REX_SETTING(i32, garage_vehicle_sort, 0, "Order of the garage's manage-vehicles list, changed there with Y: 0 the save's own, "
+    "1 recently bought, 2 name, 3 class, 4 group, 5 performance, 6 type. Only that screen: the "
+    "save keeps every car where it is.", rex::Range{0, 6});
+
   REX_SETTING(i32, owned_cars_limit, 255, "How many cars a save can own (30 to 255). 30 = the game's own limit and its own storage; "
     "above 30 the cars past the 30th are kept in mc4_owned_cars.bin beside the save, "
     "and a build without this option shows only the first 30. Saving while it is 30 (or with "
@@ -204,6 +208,7 @@ constinit inline auto& car_mesh_fixes = g_patches.car_mesh_fixes;
 constinit inline auto& garage_camber = g_patches.garage_camber;
 constinit inline auto& garage_menu_fixes = g_patches.garage_menu_fixes;
 constinit inline auto& garage_unlock_parts = g_patches.garage_unlock_parts;
+constinit inline auto& garage_vehicle_sort = g_patches.garage_vehicle_sort;
 constinit inline auto& owned_cars_keep_all_generations = g_patches.owned_cars_keep_all_generations;
 constinit inline auto& owned_cars_limit = g_patches.owned_cars_limit;
 constinit inline auto& owned_cars_poison_static = g_patches.owned_cars_poison_static;

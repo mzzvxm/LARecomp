@@ -170,6 +170,8 @@ set(LARECOMP_SOURCES
     src/mc_engine/hooks/player_limits.cpp
     src/mc_engine/hooks/owned_cars.cpp
     src/mc_engine/hooks/owned_cars_ui.cpp
+    src/mc_engine/hooks/vehicle_rename_ui.cpp
+    src/mc_engine/hooks/vehicle_sort.cpp
     src/mc_engine/hooks/rubberband.cpp
     src/mc_engine/hooks/vinyl.cpp
     src/mc_engine/hooks/vinyl_shapes.cpp
@@ -529,6 +531,12 @@ add_executable(larecomp_mod_rig_rules_test EXCLUDE_FROM_ALL
     src/mc_engine/modloader/features/mod_rig_rules_test.cpp)
 target_include_directories(larecomp_mod_rig_rules_test PRIVATE src/mc_engine/modloader/features)
 target_compile_features(larecomp_mod_rig_rules_test PRIVATE cxx_std_23)
+# The garage list's sort orders (src/mc_engine/hooks/vehicle_sort_rules.h) have a check that needs no game:
+#   cmake --build <build dir> --target larecomp_vehicle_sort_rules_test, then run <build dir>/larecomp_vehicle_sort_rules_test (exit 0 = passed).
+add_executable(larecomp_vehicle_sort_rules_test EXCLUDE_FROM_ALL
+    src/mc_engine/hooks/vehicle_sort_rules_test.cpp)
+target_compile_features(larecomp_vehicle_sort_rules_test PRIVATE cxx_std_20)
+
 # The rules of the string table bridge (src/mc_engine/menus/string_table_rules.h: the guest maps, which replacements are safe) have a check that needs no game:
 #   cmake --build <build dir> --target larecomp_string_table_rules_test, then run <build dir>/larecomp_string_table_rules_test (exit 0 = passed).
 add_executable(larecomp_string_table_rules_test EXCLUDE_FROM_ALL
@@ -2046,6 +2054,10 @@ else()
 
     # The signed FidelityFX runtime for the APIs built here, and its licence.
     if(TARGET larecomp_ffx_vk)
+        # The game loads this library at run time, so nothing links it. Its dependency through the
+        # static larecomp_gpu only orders compiles under Ninja and does not build the library, so
+        # building the larecomp target alone (as the launcher does) needs this to produce it.
+        add_dependencies(larecomp larecomp_ffx_vk)
         larecomp_stage(larecomp liblarecomp_ffx_vk.so dll)
         larecomp_stage(larecomp amd_fidelityfx_license.md licence LICENCE_FOR liblarecomp_ffx_vk.so)
     endif()

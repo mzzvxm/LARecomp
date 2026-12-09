@@ -16,6 +16,12 @@
 //
 // The voice code (sub_82750B60) calls XamUserCheckPrivilege directly and does
 // not come through here.
+//
+// The number plate follows the same kind of rule. Before a car is sent to the
+// other players, sub_822761D0 reads one "plate verified" byte of it and writes
+// MDNTCLB over the plate when the byte is 0. The byte is set only by the LIVE
+// text check (sub_82392A20, XStringVerify), and the SDK completes that task
+// without a result, which the game reads as a refused plate.
 #include <cstdint>
 
 #include <rex/ppc/recompiled_code.h>
@@ -51,4 +57,14 @@ extern "C" REX_FUNC(rex_sub_82457608) {
     }
 }
 
+// 0x82276224, before cmplwi r8,0 in sub_822761D0: r8 is the "plate verified"
+// byte of the car being sent.
+void Hook_NetPlateVerified(PPCRegister& r8) {
+    r8.u64 = 1;
+}
+
+#else
+// XEO3 stub so the linker resolves a codegen call.
+#include <rex/ppc/context.h>
+void Hook_NetPlateVerified(PPCRegister&) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET

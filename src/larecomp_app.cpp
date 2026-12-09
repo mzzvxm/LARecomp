@@ -82,6 +82,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "os/thread_qos.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/online/identity/identity_store.h"
+#include "mc_engine/hooks/vehicle_rename_ui.h"
 #include "mc_engine/online/identity/identity_ui.h"
 #include "mc_engine/online/online_platform.h"
 #include "mc_engine/online/online_toast.h"
@@ -1202,6 +1203,7 @@ bool LarecompApp::RunBootBuild(rex::kernel::TitleRuntime& title) {
   mcla::ui::StartModFileToasts(GetUI());  // after the boot build: the mod files it refused
   larecomp::StartServerBrowser(GetUI(), &GetInput());
   larecomp::StartIdentity(GetUI());
+  larecomp::StartVehicleRename(GetUI());
   InitMapMouse();
   InitStringTableTools();
   InitHooks();  // its own modloader::Init call is a no-op after the build
