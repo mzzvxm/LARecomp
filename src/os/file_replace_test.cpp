@@ -941,6 +941,30 @@ void TestIsoBusyMoveKeepsCompleteCopy(const fs::path& dir) {
 }
 
 #if defined(_WIN32)
+void TestReadOnlyCacheUsesShortBudget(const fs::path& dir) {
+  const auto folder = dir / "readonly-cache";
+  fs::create_directories(folder);
+  const auto cache = folder / "cache.bin";
+  Write(cache, "old cache");
+  const bool read_only = SetFileAttributesW(cache.c_str(), FILE_ATTRIBUTE_READONLY) != 0;
+  CHECK(read_only);
+  if (!read_only) return;
+  int waited_ms = 0;
+  const MoveHooks hooks{.wait = [&](int ms) {
+    waited_ms += ms;
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+  }};
+  std::string why;
+  const auto start = std::chrono::steady_clock::now();
+  const auto result = WriteFileReplacing(cache, "new cache", 9, &why, {}, hooks);
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+  CHECK(SetFileAttributesW(cache.c_str(), FILE_ATTRIBUTE_NORMAL) != 0);
+  CHECK(result == MoveResult::kFailed && why.find("(error 5)") != std::string::npos);
+  CHECK(waited_ms == 600);
+  CHECK(Read(cache) == "old cache" && CountTemps(folder) == 0);
+  std::printf("  Read-only cache: %d ms of retry waits, %lld ms elapsed\n", waited_ms, static_cast<long long>(elapsed.count()));
+}
+
 void TestIsoWaitsForClosedTemporary(const fs::path& dir) {
   using namespace larecomp::iso_install;
   const auto root = dir / "iso-scanner";
@@ -956,7 +980,7 @@ void TestIsoWaitsForClosedTemporary(const fs::path& dir) {
       .wait = [&](int ms) {
         std::this_thread::sleep_for(std::chrono::milliseconds(ms));
         waited += std::chrono::milliseconds(ms);
-        // Hold the real Windows handle through the review's two-second contention case.
+        // Hold the file for two seconds, as a background scanner might.
         if (scanner != INVALID_HANDLE_VALUE && waited >= std::chrono::seconds(2)) {
           CHECK(Read(temporary) == bytes);
           CHECK(!fs::exists(target));
@@ -1264,6 +1288,7 @@ int main(int argc, char** argv) {
   TestIsoRefusesUnsafePathsBeforeSweeping(dir);
   TestIsoBusyMoveKeepsCompleteCopy(dir);
 #if defined(_WIN32)
+  TestReadOnlyCacheUsesShortBudget(dir);
   TestIsoWaitsForClosedTemporary(dir);
 #endif
   TestSweep(dir);

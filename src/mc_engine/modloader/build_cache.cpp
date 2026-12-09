@@ -217,7 +217,7 @@ void SaveCachedBuild(const std::filesystem::path& file, uint64_t key, const Cach
     bytes.insert(bytes.end(), body.begin(), body.end());
 
     std::string why;
-    (void)larecomp::os::WriteFileReplacing(file, bytes.data(), bytes.size(), &why, larecomp::os::kLargeFileMoveOptions);
+    (void)larecomp::os::WriteFileReplacing(file, bytes.data(), bytes.size(), &why);
 }
 
 bool CachedStep::Take(CachedBuild& out) {

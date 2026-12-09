@@ -1660,8 +1660,7 @@ void Pipelines::WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records
   // end-of-session save of one game must not share a temporary file either. The other game's file in place is replaced by this one's (its records were loaded
   // into this session at the start, so nothing but what the other game found since is left out; the next start has it again).
   std::string why;
-  if (!larecomp::os::Succeeded(larecomp::os::WriteFileReplacing(cache_path_, bytes.data(), bytes.size(), &why,
-                                                             larecomp::os::kLargeFileMoveOptions))) {
+  if (!larecomp::os::Succeeded(larecomp::os::WriteFileReplacing(cache_path_, bytes.data(), bytes.size(), &why))) {
     REXLOG_ERROR("[gpu] pipelines: the cache {} could not be written: {}", cache_path_.string(), why);
     return;
   }
