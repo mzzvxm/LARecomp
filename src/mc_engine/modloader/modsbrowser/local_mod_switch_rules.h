@@ -14,7 +14,6 @@
 #elif defined(__linux__)
 #include <cerrno>
 #include <fcntl.h>
-#include <linux/fs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
@@ -69,8 +68,11 @@ inline std::error_code RenameLocalModNoReplace(const std::filesystem::path& from
     return {static_cast<int>(GetLastError()), std::system_category()};
 #elif defined(__linux__)
     return MoveModDirectoryWithFallback(from, to, [](const auto& source, const auto& target) -> std::error_code {
-#if defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
-        if (syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) == 0) return {};
+#if defined(SYS_renameat2)
+        // The kernel's RENAME_NOREPLACE flag. <linux/fs.h> is not included for it: its BLOCK_SIZE macro
+        // breaks headers included after this one.
+        constexpr unsigned kRenameNoReplace = 1u;
+        if (syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), kRenameNoReplace) == 0) return {};
         return {errno, std::generic_category()};
 #else
         return std::make_error_code(std::errc::function_not_supported);
