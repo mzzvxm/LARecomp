@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: prebuilt-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
   draft:
     if: github.ref == 'refs/heads/main'
