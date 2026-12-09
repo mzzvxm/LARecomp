@@ -139,8 +139,8 @@
 //
 // Threading: the render thread; the builder threads (the precache workers)
 // touch only the entries and requests they were handed, the ShaderStore
-// (GetShader locks) and the device; the autosave thread only the bytes it was
-// given and the file. The render thread owns requests_ and the `asked` fields
+// (GetShader locks) and the device; the autosave thread publishes its snapshot
+// and hands back the result. The render thread owns requests_ and the `asked` fields
 // of the entries; a request goes to the workers through urgent_ (work_mutex_)
 // and comes back through its state and pipeline under precache_mutex_. A hit
 // in pipelines_ takes no lock.
@@ -586,10 +586,22 @@ class Pipelines {
   // depth bias of its keys (another API's file read by one with a dynamic
   // bias). Returns the records added.
   size_t LoadFile(const std::filesystem::path& path, Backend backend, bool zero_bias);
-  // The file's bytes for the records as they are now. Empty: nothing to write.
+  // Records are append-only within a persistence session.
+  struct CacheGeneration {
+    size_t records = 0;
+    uint64_t warm_order = 0;
+
+    bool NeedsSave(const CacheGeneration& saved) const {
+      return records != saved.records || (warm_order != 0 && warm_order != saved.warm_order);
+    }
+  };
+  CacheGeneration CurrentCacheGeneration(bool prioritize_slow) const;
+  // The file's bytes for the records as they are now.
   std::vector<uint8_t> SerializeRecords(bool prioritize_slow) const;
-  void WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records, size_t layouts) const;
+  bool WriteCacheFile(const std::vector<uint8_t>& bytes, size_t records, size_t layouts) const;
   void SaveRecords();
+  // Consume the worker result after joining or acquiring its idle state.
+  void ApplyAutosaveResult();
   void JoinAutosave();
 
   // The description of `key`'s pipeline with the given shaders and layout;
@@ -713,11 +725,12 @@ class Pipelines {
   std::vector<Record> records_;
   std::unordered_set<PipelineKey, PipelineKeyHash> recorded_;
   std::unordered_map<PipelineKey, uint64_t, PipelineKeyHash> warm_costs_;
-  bool warm_order_dirty_ = false;
+  uint64_t warm_order_generation_ = 0;
   size_t loaded_records_ = 0;
   size_t own_file_records_ = 0;
-  size_t saved_records_ = 0;  // what the file holds, or what the running autosave will leave in it
-  std::chrono::steady_clock::time_point last_save_;
+  CacheGeneration saved_cache_;  // the last successfully published guest snapshot
+  std::chrono::steady_clock::time_point last_save_attempt_;
+  std::optional<CacheGeneration> autosave_written_;
   std::thread autosave_thread_;
   std::atomic<PipelineAutosave> autosave_{PipelineAutosave::kIdle};
   bool vulkan_cache_after_precache_ = false;  // startup snapshot scheduled by the render thread
