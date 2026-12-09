@@ -291,9 +291,18 @@ def session_suite(st, dc):
 
         def test_scheduled_still_names_match_game(self):
             self.mock.fixed = True
-            self.mock._cmd_shot_schedule({"dir": "shots", "times": [1.2344, 1.234, 1.234]}, {})
+            self.mock.fps = 32.0
+            for times, reason in (([0.03125, 0.03125], "same PNG millisecond"),
+                                  ([0.075, 0.060], "same fixed step")):
+                with self.subTest(times=times):
+                    reply = self.mock._cmd_shot_schedule({"dir": "shots", "times": times}, {})
+                    self.assertEqual(reply.get("error", {}).get("code"), "bad_args")
+                    self.assertIn(reason, reply["error"]["msg"])
+                    self.assertEqual(self.mock.schedule, [])
+            reply = self.mock._cmd_shot_schedule({"dir": "shots", "times": [0.125, 0.03125, 0.0625]}, {})
+            self.assertTrue(reply["ok"])
             self.assertEqual([path.name for _, path, _, _ in self.mock.schedule],
-                             ["t001234-0001.png", "t001234-0002.png", "t001234-0003.png"])
+                             ["t000031-0001.png", "t000063-0002.png", "t000125-0003.png"])
 
         def test_preview_duplicate_schedule_times(self):
             preview = st.load_preview()

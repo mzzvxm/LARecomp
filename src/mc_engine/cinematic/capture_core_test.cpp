@@ -20,12 +20,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <initializer_list>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "capture_core.h"
+#include "director/shot_schedule_rules.h"
 
 using namespace mc::cinematic::capture;
 
@@ -65,6 +68,22 @@ void CheckNum(double got, double want, const std::string& what, double tol = 1e-
         ++g_failed;
         std::printf("FAILED: %s: got %.9g, want %.9g\n", what.c_str(), got, want);
     }
+}
+
+void TestShotScheduleCollisions() {
+    using mc::cinematic::director::shot_schedule::Error;
+    using mc::cinematic::director::shot_schedule::ValidateSortedTimes;
+    const auto validate = [](std::initializer_list<double> times, double start = 0.0, double step = 0.03125) {
+        return ValidateSortedTimes({times.begin(), times.size()}, start, step);
+    };
+    Check(validate({0.03125, 0.03125}) == Error::kFilenameCollision, "equal still times are refused");
+    Check(validate({0.0016, 0.0018}, 0.0002, 0.001) == Error::kFilenameCollision, "one PNG millisecond can span two steps");
+    Check(validate({0.060, 0.075}) == Error::kStepCollision, "different PNG milliseconds can select the same step");
+    Check(validate({0.0, 0.020}) == Error::kStepCollision, "zero and a first-step request share the first capture gate");
+    Check(validate({0.0625, 0.078125}) == Error::kStepCollision, "the exact midpoint selects the earlier update");
+    Check(validate({0.074, 0.086}, 0.010) == Error::kStepCollision, "a seek offsets the update grid from zero");
+    Check(validate({0.0625, std::nextafter(0.078125, 1.0)}) == Error::kNone, "distinct PNG milliseconds on adjacent steps pass");
+    Check(validate({std::numeric_limits<double>::max()}) == Error::kRange, "an overflowing PNG millisecond is refused");
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the step
@@ -628,6 +647,7 @@ void TestSink() {
 }  // namespace
 
 int main() {
+    TestShotScheduleCollisions();
     TestStep();
     TestTakeSceneClock();
     TestAuthoredPause();
