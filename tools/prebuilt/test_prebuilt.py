@@ -1,16 +1,24 @@
 import hashlib
 import json
-from argparse import Namespace
-from pathlib import Path
+import os
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
 import zipfile
+from argparse import Namespace
+from pathlib import Path
+from unittest.mock import patch
 
-from checks import check_archive, check_closure, check_members, check_strings, compiled_dependencies, object_paths
+from checks import (
+    check_archive,
+    check_closure,
+    check_members,
+    check_strings,
+    compiled_dependencies,
+    object_paths,
+)
 from package import LICENSES, identity, write_package
 
 
@@ -48,6 +56,12 @@ class Fixture(unittest.TestCase):
             records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n{deps}'
             with patch('checks.output', side_effect=[relative, obj.name, records]), self.assertRaisesRegex(ValueError, reason):
                 check_archive(args)
+        relative = self.obj.relative_to(self.build).as_posix()
+        args.path_root = [self.root / 'toolchain']
+        self.archive.write_bytes(args.path_root[0].as_posix().encode('utf-8'))
+        with (patch('checks.output', side_effect=[relative, self.obj.name, f'{relative}: #deps 0, mtime 0 (VALID)']),
+              self.assertRaisesRegex(ValueError, 'embeds an absolute path')):
+            check_archive(args)
 
     @unittest.skipUnless(shutil.which('cmake'), 'CMake is required for the source partition test')
     def test_a_new_inactive_kit_source_must_be_classified_in_both_modes(self):
@@ -78,7 +92,7 @@ class Fixture(unittest.TestCase):
         public = [self.obj, self.source / 'src/gpu/hlsl/pass.hlsl', sdk / 'include/rex/app.h']
         check_closure(public, self.source, self.build, [sdk])
         for planted in ('source/generated/guest.h', 'build/_deps/ffx/include/sdk.h', 'sdk/include/sl.h',
-                        'sdk/include/NRD/unbranded.hpp',
+                        'sdk/include/NRD/unbranded.hpp', 'sdk/include/NRDDescs.h',
                         'source/src/gpu/xess_d3d12.h', 'source/src/gpu/default.xex', 'elsewhere/include/a.h'):
             with self.subTest(planted=planted), self.assertRaisesRegex(ValueError, 'archive'):
                 check_closure([*public, self.root / planted], self.source, self.build, [sdk])
@@ -136,6 +150,10 @@ class Fixture(unittest.TestCase):
             self.assert_manifest(zip.read('manifest.json'), key)
             self.assertEqual(zip.read('larecomp-public.a'), self.archive.read_bytes())
             self.assertIn('LICENSES/LICENSE', zip.namelist())
+            self.assertIn('LICENSES/LAR-RXSDK-LICENSE.txt', zip.namelist())
+        first_bytes = asset.read_bytes()
+        os.utime(self.archive, (1700000000, 1700000000))
+        self.assertEqual(write_package(self.source, self.build, output, 'runner', '42').read_bytes(), first_bytes)
         (self.source / 'LICENSE').unlink()
         with self.assertRaisesRegex(ValueError, 'licence file'):
             write_package(self.source, self.build, output, 'runner', '42')
@@ -149,8 +167,14 @@ class Fixture(unittest.TestCase):
         subprocess.run(['brotli', '-d', '-o', tar, asset], check=True)
         with tarfile.open(tar) as bundle:
             self.assertTrue(all(member.isfile() for member in bundle))
+            self.assertTrue(all(member.mtime == member.uid == member.gid == 0 for member in bundle))
             self.assertIn('LICENSES/ffx-fsr1/LICENSE.txt', bundle.getnames())
+            self.assertIn('LICENSES/LAR-RXSDK-LICENSE.txt', bundle.getnames())
             self.assert_manifest(bundle.extractfile('manifest.json').read(), key)
+        first_bytes = asset.read_bytes()
+        os.utime(self.archive, (1700000000, 1700000000))
+        repeated = write_package(self.source, self.build, asset.parent, 'runner', '42')
+        self.assertEqual(repeated.read_bytes(), first_bytes)
 
 if __name__ == '__main__':
     unittest.main()
