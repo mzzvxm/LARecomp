@@ -461,18 +461,18 @@ def check_routes(scene, scene_path):
 
 
 def car_words_error(w):
-    """car_verbs.cpp's ParseCarCommand: the message for a bad car statement, or None (fine, or another package's verb)."""
+    """car_verbs.h's ParseCarCommand: the message for a bad car statement, or None (fine, or another package's verb)."""
     if len(w) < 2:
         return "car <id> <what the car does>"
     verb = w[1].lower()
     player = w[0].lower() == "player"
     if verb == "spawn":
         if player:
-            return "'player' is the player's own car: pick another id (only `car player profile N` and `car player at ...` apply to it)"
+            return "'player' is the player's own car: pick another id (use `car player model`, `car player profile` or `car player at ...` for the player)"
         return car_spawn_error(w)
     if verb == "ambient":
         if player:
-            return "'player' is the player's own car: pick another id (only `car player profile N` and `car player at ...` apply to it)"
+            return "'player' is the player's own car: pick another id (use `car player model`, `car player profile` or `car player at ...` for the player)"
         return car_spawn_error(w, ambient=True)
     if verb == "at":
         if not player:
@@ -490,6 +490,16 @@ def car_words_error(w):
             return "only the player's car is dressed with `profile` (car player profile N); a spawned car takes its slot in `spawn profile N`"
         if len(w) != 3 or not car_slot_ok(w[2]):
             return "car player profile <N>: N is a garage slot, a whole number from 0"
+        return None
+    if verb == "model":
+        if not player:
+            return "`model` changes the player's car: use `car player model` or `car <id> spawn`"
+        if len(w) != 3 and (len(w) != 5 or w[3].lower() != "paint"):
+            return "car player model <name> [paint <n>]"
+        if len(w[2]) > 31 or not w[2].isascii() or not CAR_MODEL.fullmatch(w[2].lower()):
+            return "car player model needs a vehicle name (at most 31 letters, digits, _, - or .)"
+        if len(w) == 5 and not car_paint_ok(w[4]):
+            return "paint needs a whole number from 0 to 9999"
         return None
     if verb == "path":
         if player:
@@ -2498,6 +2508,9 @@ def selftest():
     check_(not any(x.line == 2 for x in sc.diags) and not any(x.line == 4 for x in sc.diags), "a listed car name and garage:N are fine")
     check_(has(sc, "error", 3, "unknown car 'vp_nsn_skylyne_99' (did you mean vp_nsn_skyline_99"), "an unknown car name, with a suggestion")
 
+    sc = lint("scene stock\nat 0 car player model VP_Stock_1 paint 0\nend 3\n")
+    check_(not any(d.severity == "error" for d in sc.diags), "player stock model with paint zero is valid")
+
     # the car verbs of the cars package (M4b; car_verbs.cpp has the same rules and cars_test.cpp the same cases)
     car_bad = [
         ("at 1 car p1 spawn", "spawn what?"), ("at 1 car p1 spawn vp_x", "spawn needs a place"), ("at 1 car p1 spawn vp_x at", "at needs x,y,z"),
@@ -2510,6 +2523,11 @@ def selftest():
         ("at 1 car p1 delete now", "takes nothing after it"), ("at 1 car player delete", "'player' is the player's own car"),
         ("at 1 car player profile", "car player profile <N>"), ("at 1 car player profile 1 2", "car player profile <N>"),
         ("at 1 car p1 profile 3", "only the player's car"),
+        ("at 1 car player model", "car player model <name>"),
+        ("at 1 car p1 model vp_stock_1", "changes the player's car"),
+        ("at 1 car player model garage:1", "needs a vehicle name"),
+        ("at 1 car player model vp_stock_1 paint 10000", "paint needs a whole number"),
+        ("at 1 car player model vp_stock_1 paint 0 paint 1", "car player model <name>"),
     ]
     car_bad += [
         ("at 1 car p1 path", "path needs a route file"), ("at 1 car p1 path ../x.route", "not a route file name"), ("at 1 car p1 path a/../../b.route", "not a route file name"),
