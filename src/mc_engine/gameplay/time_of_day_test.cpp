@@ -1,13 +1,20 @@
-// Standalone check of the hour sources and the two guest hooks that use them.
+// Standalone checks of hour sources, guest hooks and real-weather polling.
 
+#include "real_weather_wake.h"
 #include "time_of_day_rules.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
 #include <iterator>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -99,12 +106,151 @@ void CheckHooks(const std::filesystem::path& root) {
           "release restores auto-advance on the manager that was pinned");
 }
 
+struct UnexpectedWeatherWait {};
+
+struct WeatherWait {
+    int minutes;  // zero is an untimed wait while REAL is off
+    bool ready_before = false;
+    std::function<void()> signal = {};
+};
+
+struct WeatherSample {
+    int index;
+    std::string_view location;
+    bool operator==(const WeatherSample&) const = default;
+};
+
+constexpr WeatherSample kPrevious{1, "Previous City"};
+constexpr WeatherSample kObsolete{2, "Obsolete City"};
+constexpr WeatherSample kCurrent{3, "Current City"};
+
+class WeatherWorkerTest {
+public:
+    void Enable(bool enabled, bool changed = true) {
+        std::lock_guard lock(mutex_);
+        Check(wake_.SetEnabled(enabled) == changed, "only a change of mode alters the wake state");
+    }
+
+    void Stop() {
+        std::lock_guard lock(mutex_);
+        wake_.Stop();
+    }
+
+    void Run(std::initializer_list<WeatherWait> waits, const std::function<std::optional<WeatherSample>()>& fetch) {
+        FakeWait cv{waits.begin(), waits.end()};
+        std::unique_lock lock(mutex_);
+        try {
+            wake_.Run(lock, cv, [&] {
+                if (lock.owns_lock()) throw UnexpectedWeatherWait{};
+                ++fetches;
+                return fetch();
+            }, [&](const WeatherSample& sample) {
+                Check(lock.owns_lock(), "publication holds the same lock as mode changes");
+                applied.push_back(sample);
+            });
+        } catch (const UnexpectedWeatherWait&) {
+            Check(false, "weather worker follows the scripted waits and releases its lock to fetch");
+        }
+        Check(cv.next == cv.end, "weather worker reached every expected wait");
+    }
+
+    int fetches = 0;
+    std::vector<WeatherSample> applied;
+
+private:
+    struct FakeWait {
+        const WeatherWait* next;
+        const WeatherWait* end;
+
+        void wait(std::unique_lock<std::mutex>& lock, auto ready) {
+            wait_for(lock, std::chrono::minutes(0), ready);
+        }
+
+        void wait_for(std::unique_lock<std::mutex>& lock, std::chrono::minutes interval, auto ready) {
+            if (next == end || !lock.owns_lock()) throw UnexpectedWeatherWait{};
+            const auto& step = *next++;
+            Check(interval.count() == step.minutes, "worker uses the expected idle, retry or hourly wait");
+            Check(ready() == step.ready_before, "worker recognizes requests queued before its wait");
+            if (step.signal) {
+                lock.unlock();
+                step.signal();
+                lock.lock();
+                Check(ready(), "mode change interrupts the weather wait");
+            }
+        }
+    };
+
+    std::mutex mutex_;
+    larecomp::weather::PollWake wake_;
+};
+
+void CheckWeatherWake() {
+    for (const bool first_ok : {false, true}) {
+        WeatherWorkerTest worker;
+        worker.Run({
+            {0, false, [&] { worker.Enable(true); }},
+            {first_ok ? 60 : 5, false, [&] { worker.Enable(false); }},
+            {0, false, [&] { worker.Enable(true); worker.Enable(true, false); }},
+            {60},
+            {60, false, [&] { worker.Stop(); }},
+        }, [&]() -> std::optional<WeatherSample> {
+            if (worker.fetches == 1 && !first_ok) return std::nullopt;
+            return kCurrent;
+        });
+        Check(worker.fetches == 3, "one immediate fetch on re-enable, followed by the regular poll");
+    }
+
+    WeatherWorkerTest active;
+    active.Enable(true);
+    active.Run({{60, true}, {60, true}, {0, false, [&] { active.Stop(); }}}, [&] {
+        active.Enable(false);
+        if (active.fetches == 1) active.Enable(true);
+        return kCurrent;
+    });
+    Check(active.fetches == 2, "a re-enable during a fetch survives until the worker is free");
+
+    WeatherWorkerTest cancelled;
+    cancelled.Enable(true);
+    cancelled.Enable(false);
+    cancelled.Run({{0, false, [&] { cancelled.Stop(); }}}, [] { return kObsolete; });
+    Check(cancelled.fetches == 0, "disabling before the worker runs cancels the queued fetch");
+}
+
+void CheckWeatherRejections() {
+    for (const bool reenable : {false, true}) {
+        WeatherWorkerTest worker;
+        worker.Enable(true);
+        const auto fetch = [&] {
+            if (worker.fetches == 1) return kPrevious;
+            if (worker.fetches == 2) {
+                worker.Enable(false);
+                if (reenable) worker.Enable(true);
+                return kObsolete;
+            }
+            Check(worker.applied == std::vector{kPrevious}, "the old index and city stay unpublished during the new fetch");
+            return kCurrent;
+        };
+        if (reenable) worker.Run({{60, true}, {60}, {60, true}, {60, false, [&] { worker.Stop(); }}}, fetch);
+        else worker.Run({{60, true}, {60}, {0, false, [&] { worker.Stop(); }}}, fetch);
+        const auto expected = reenable ? std::vector{kPrevious, kCurrent} : std::vector{kPrevious};
+        Check(worker.fetches == (reenable ? 3 : 2), "only re-enable schedules another fetch after a stale result");
+        Check(worker.applied == expected, "only the current enable session publishes its index and city");
+    }
+
+    WeatherWorkerTest stopping;
+    stopping.Enable(true);
+    stopping.Run({{60, true}}, [&] { stopping.Stop(); return kObsolete; });
+    Check(stopping.applied.empty(), "stopping rejects the in-flight result");
+}
+
 }  // namespace
 
 int main() {
     const auto root = std::filesystem::path(__FILE__).parent_path() / "../../..";
     CheckSources();
     CheckHooks(root);
+    CheckWeatherWake();
+    CheckWeatherRejections();
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }
