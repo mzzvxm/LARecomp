@@ -439,8 +439,7 @@ void PipelineCache::SaveLibraryAtShutdown() {
   // moment is waited for, not removed under it.
   std::string why;
   const std::filesystem::path path(library_path_);
-  if (larecomp::os::Succeeded(larecomp::os::WriteFileReplacing(path, buffer.data(), buffer.size(), &why,
-                                                            larecomp::os::kLargeFileMoveOptions))) {
+  if (larecomp::os::Succeeded(larecomp::os::WriteFileReplacing(path, buffer.data(), buffer.size(), &why))) {
     library_dirty_ = false;
     REXLOG_INFO("[native_gfx] Saved ID3D12PipelineLibrary to {} ({} bytes, {} PSOs stored)",
                 path.string(), buffer.size(), stats_.library_stores);
