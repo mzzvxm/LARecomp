@@ -21,6 +21,7 @@
 //
 
 #include "real_weather.h"
+#include "real_weather_wake.h"
 #include "settings/immortal.h"
 
 #include <atomic>
@@ -46,13 +47,7 @@
 
 namespace {
 
-constexpr int kPollMinutes = 60;
-// Retry sooner than the next full poll when a fetch fails, so a transient
-// network hiccup at boot does not cost an hour of stock weather.
-constexpr int kRetryMinutes = 5;
-
 std::atomic<int> g_index{-1};
-std::atomic<bool> g_enabled{false};
 
 std::mutex g_loc_mutex;
 std::string& g_location = larecomp::Leak<std::string>();
@@ -251,46 +246,37 @@ bool FetchOnce() {
     return true;
 }
 
-// Owns the polling thread and shuts it down cleanly at process exit, so a fetch
-// in flight cannot outlive the runtime it logs into.
+// The production poller has process lifetime. A fetch already admitted can finish.
 class Poller {
 public:
-    void Start() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (thread_.joinable()) return;
-        thread_ = std::thread([this] { Run(); });
+    void SetEnabled(bool enabled) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (enabled && !thread_.joinable()) {
+                thread_ = std::thread([this] {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    wake_.Run(lock, cv_, FetchOnce);
+                });
+            }
+            if (!wake_.SetEnabled(enabled)) return;
+        }
+        cv_.notify_one();
     }
-
-    void Wake() { cv_.notify_all(); }
 
     ~Poller() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            stop_ = true;
+            wake_.Stop();
         }
-        cv_.notify_all();
+        cv_.notify_one();
         if (thread_.joinable()) thread_.join();
     }
 
 private:
-    void Run() {
-        for (;;) {
-            int wait_minutes = kPollMinutes;
-            if (g_enabled.load(std::memory_order_relaxed)) {
-                if (!FetchOnce()) wait_minutes = kRetryMinutes;
-            }
-
-            std::unique_lock<std::mutex> lock(mutex_);
-            cv_.wait_for(lock, std::chrono::minutes(wait_minutes),
-                         [this] { return stop_; });
-            if (stop_) return;
-        }
-    }
-
     std::mutex mutex_;
     std::condition_variable cv_;
+    larecomp::weather::PollWake wake_;
     std::thread thread_;
-    bool stop_ = false;
 };
 
 Poller& GetPoller() {
@@ -301,11 +287,7 @@ Poller& GetPoller() {
 }  // namespace
 
 void RealWeather_SetEnabled(bool enabled) {
-    bool was = g_enabled.exchange(enabled, std::memory_order_relaxed);
-    if (enabled && !was) {
-        GetPoller().Start();  // first enable creates the thread
-        GetPoller().Wake();   // and fetches straight away instead of waiting
-    }
+    GetPoller().SetEnabled(enabled);
 }
 
 int RealWeather_GetIndex() {
