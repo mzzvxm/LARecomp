@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <cctype>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <regex>
 #include <set>
@@ -702,6 +703,32 @@ ContactCalls ScanContactCalls(const std::string& ao) {
   return calls;
 }
 
+bool MirrorStampMarksPair(const std::string& source) {
+  const size_t body = At(source, "{", At(source, "bool MirrorView::RecordStamp("));
+  if (body == std::string::npos) return false;
+  const Row& row = fo::RowOf(Step::kMirrorStamp);
+  const std::regex tokens(R"cpp((//[^\n]*|/\*[\s\S]*?\*/)|pass_timing_->Mark\s*\(\s*list\s*,\s*"([^"]*)"\s*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|([{}])|\b(return|goto|throw)\b|\S)cpp");
+  int depth = 0;
+  bool opened = false;
+  char previous = '\0';
+  for (auto it = std::sregex_iterator(source.begin() + body, source.end(), tokens); it != std::sregex_iterator(); ++it) {
+    const auto& token = *it;
+    if (token[1].matched) continue;
+    if (token[3] == "{") ++depth;
+    if (token[3] == "}" && --depth == 0) break;
+    if (opened && token[4].matched) return false;
+    if (token[2] == row.label || token[2] == row.closing_label) {
+      // Both marks belong to the function's shared scope, outside the clear and draw arms.
+      if (depth != 1 || (previous != ';' && previous != '{' && previous != '}')) return false;
+      if (token[2] == row.closing_label) return opened;
+      if (opened) return false;
+      opened = true;
+    }
+    previous = *std::prev(token[0].second);
+  }
+  return false;
+}
+
 void CheckSources(const std::string& gpu) {
   std::map<std::string, std::string> files;
   auto text_of = [&](const std::string& name) -> const std::string& {
@@ -880,6 +907,7 @@ void CheckSources(const std::string& gpu) {
       Check(!also_own, std::string(r.name) + ": the closing mark is not one of the pass's own labels (its time is whatever is recorded next)");
     }
   }
+  Check(MirrorStampMarksPair(text_of("mirror_view.cpp")), "the HUD mirror stamp closes after both the clear and picture draw");
   {
     // the reflections' and the light pass's labels as the cost runs read them
     const Row& ssr_row = fo::RowOf(fo::cost::kReflectionsStep);
