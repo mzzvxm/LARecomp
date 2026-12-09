@@ -1047,8 +1047,19 @@ target_link_libraries(larecomp_background_build_test PRIVATE Threads::Threads)
 #   cmake --build <dir> --target larecomp_render_cpu_test, then run src/gpu/larecomp_render_cpu_test [--bench] (exit 0 = passed).
 add_executable(larecomp_render_cpu_test EXCLUDE_FROM_ALL render_cpu_test.cpp)
 target_include_directories(larecomp_render_cpu_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
-add_executable(larecomp_render_wait_rules_test EXCLUDE_FROM_ALL render_wait_rules_test.cpp)
-target_include_directories(larecomp_render_wait_rules_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+# The fixture drives the real decode pool, worker and decoder.
+add_executable(larecomp_render_wait_rules_test EXCLUDE_FROM_ALL
+    render_wait_rules_test.cpp texture_decode_pool.cpp texture_decode.cpp
+    ${CMAKE_SOURCE_DIR}/src/mc_engine/core/threading.cpp
+    ${CMAKE_SOURCE_DIR}/src/os/thread_priority.cpp
+    ${CMAKE_SOURCE_DIR}/src/os/thread_yield.cpp)
+target_include_directories(larecomp_render_wait_rules_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/thirdparty/plume)
+target_link_libraries(larecomp_render_wait_rules_test PRIVATE
+    rex::xenos rex::kernel Threads::Threads)
+if(WIN32)
+    target_link_libraries(larecomp_render_wait_rules_test PRIVATE winmm)
+endif()
 
 # The startup screen-size read against an SDK address space without a title.
 add_executable(larecomp_guest_screen_size_test EXCLUDE_FROM_ALL guest_screen_size_test.cpp)

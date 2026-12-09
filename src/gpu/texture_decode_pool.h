@@ -91,7 +91,8 @@ class DecodePool {
   // below 4.
   static uint32_t AutoThreads();
 
-  // `threads` workers (0: none, Submit does nothing).
+  // Starts `threads` workers. If any cannot start, joins the partial pool and uses no workers.
+  // With no workers, Submit does nothing.
   void Start(uint32_t threads);
   // Joins the workers (a running job finishes, queued ones are dropped).
   void Stop();
@@ -120,6 +121,10 @@ class DecodePool {
 
  private:
   friend class DecodeJob;
+  friend struct DecodePoolStartTest;
+  template <typename CreateWorker>
+  void StartWorkers(uint32_t threads, CreateWorker&& create_worker);
+  void PrepareStart();
   void WorkerMain(uint32_t index);
   void WaitUntilSettled(DecodeJob& job);
   void NotifyDone();
