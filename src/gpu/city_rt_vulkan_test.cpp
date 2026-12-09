@@ -185,6 +185,7 @@ const ImagePair kImages[] = {
     {"rt_lights_trace_cs.hlsl", "g_signal0", "rgba8", "rt_lights.cpp", "rt lights signal", false, "R8G8B8A8_UNORM"},
     {"rt_lights_trace_cs.hlsl", "g_depth", "r16f", "rt_lights.cpp", "rt lights depth 0", false, "R16_FLOAT"},
     {"rt_lights_trace_cs.hlsl", "g_normal", "rgba8snorm", "rt_lights.cpp", "rt lights normal and share", false, "R8G8B8A8_SNORM"},
+    {"rt_lights_trace_cs.hlsl", "g_carrier", "rgba32f", "rt_lights.cpp", "local shadow distance carrier", false, "R32G32B32A32_FLOAT"},
 };
 
 // The Vulkan format a [[vk::image_format]] name stands for, as the host format that has it: the table Plume's toVk(RenderFormat) and the SPIR-V image formats agree on.
