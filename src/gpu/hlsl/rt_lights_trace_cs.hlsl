@@ -141,8 +141,9 @@ float3 NormalFromDepth(int2 p, int2 size, float tc, float3 pc, float2 tanHalf)
 
 // ---- the rays -----------------------------------------------------------------------------------------------------------------------------------
 
-// What the top level holds between the ray's origin and its end: 0 nothing, 1 the city's shell, 2 a car. The first hit ends the search; a non opaque candidate blocks when its coin (the blue noise
-// number plus the primitive's offset) is under one half.
+// What the top level holds between the ray's origin and its end: 0 nothing, 1 the city's shell, 2 a car.
+// Visibility can stop at the first accepted hit. Distance needs the nearest accepted hit.
+// A non-opaque candidate blocks when its coin is under one half.
 uint TraceKind(RtvRay ray, float coinNoise, uint mask, out float hit)
 {
     hit = 0.0;
@@ -288,6 +289,7 @@ void main(uint3 id : SV_DispatchThreadID)
             float hit;
             const uint kind = TraceKind(ray, coinNoise, mask, hit);
             const float blocker = kind == 0u ? 65504.0 : length(ray.origin - P + ray.direction * hit);
+            // Receiver-relative blocker and emitter distances, emitter radius, and eligibility.
             carrier = float4(blocker, reach.distance, r2.w, 1.0);
 #else
             ++coveredLights;
