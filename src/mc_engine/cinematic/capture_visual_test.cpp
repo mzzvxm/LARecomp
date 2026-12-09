@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "../../gpu/gbuffer_types.h"
+#include "../../gpu/capture_final_rules.h"
 
 namespace capture = mc::cinematic::capture;
 namespace vis = capture::visual;
@@ -45,6 +46,23 @@ void Check(bool condition, const char* label) {
         ++failed;
         if (failed <= 12) std::cerr << "FAIL " << label << '\n';
     }
+}
+
+void FinalCapturePlan() {
+    enum class Format { kBgra8, kRgba8, kHdr10 };
+    using mcla::gpu::capture_final::MakePlan;
+    const auto hdr = MakePlan(true, false, true, Format::kBgra8, Format::kBgra8);
+    Check(!hdr.reject_legacy && !hdr.final && !hdr.bgra, "HDR omits SDR final output");
+    const auto rejected = MakePlan(true, true, true, Format::kBgra8, Format::kBgra8);
+    Check(rejected.reject_legacy && !rejected.final, "HDR rejects legacy final output");
+    const auto sdr = MakePlan(false, false, true, Format::kBgra8, Format::kBgra8);
+    Check(sdr.final && sdr.format == Format::kBgra8 && sdr.bgra,
+          "SDR after HDR uses the SDR target format and BGRA metadata");
+    const auto rgba = MakePlan(false, true, false, Format::kRgba8, Format::kBgra8);
+    Check(!rgba.reject_legacy && rgba.final && rgba.format == Format::kRgba8 && !rgba.bgra,
+          "legacy SDR uses the SDR target format and RGBA metadata");
+    const auto unused = MakePlan(false, false, false, Format::kBgra8, Format::kBgra8);
+    Check(!unused.final && !unused.reject_legacy, "unrequested SDR final is absent");
 }
 
 std::string Read(const fs::path& path) {
@@ -606,15 +624,51 @@ void Writers(const fs::path& take) {
           pause.absent[vis::kShadowRtSun] == vis::Absence::kNotUsed,
           "only missing requested auxiliary samples gain an unavailable record");
 }
+void FinalStreamAfterHdr(const fs::path& take) {
+    vis::Writer writer;
+    writer.Reset(take);
+    uint64_t end = 0;
+    const auto final = vis::Place({0, 0, 2, 1}, 2, 1, 4, 0, true, end);
+    const auto hdr = vis::Place({0, 0, 2, 1}, 2, 1, 8, 0, false, end);
+    std::vector<uint8_t> bytes(end);
+    const std::array<uint8_t, 8> bgra{3, 2, 1, 255, 6, 5, 4, 255};
+    std::copy(bgra.begin(), bgra.end(), bytes.begin() + final.offset);
+
+    vis::Frame frame{};
+    frame.planes[vis::kHdr] = hdr;
+    std::string why;
+    Check(writer.Write(frame, bytes, why), "native HDR frame with only the HDR plane");
+    frame.planes[vis::kHdr] = {};
+    frame.planes[vis::kFinal] = final;
+    frame.index = 1;
+    Check(writer.Write(frame, bytes, why), "first SDR final frame after HDR");
+    frame.index = 2;
+    Check(writer.Write(frame, bytes, why), "second SDR final frame after HDR");
+    frame.index = 3;
+    frame.planes[vis::kFinal] = {};
+    frame.planes[vis::kHdr] = hdr;
+    Check(writer.Write(frame, bytes, why) && writer.Finish(why), "return to HDR with only the HDR plane");
+
+    const auto buffers = take / "buffers";
+    Check(Read(buffers / "final/frame_1.bin") == std::string("\1\2\3\4\5\6", 6) &&
+          Read(buffers / "final/frame_2.bin") == std::string("\1\2\3\4\5\6", 6),
+          "both SDR frames export the same RGB byte order");
+    Check(!fs::exists(buffers / "final/frame_0.bin") && !fs::exists(buffers / "final/frame_3.bin") &&
+          Read(buffers / "final/meta.json").contains("\"frames\":[1,2]"), "HDR frames omit the final stream");
+    Check(Read(buffers / "hdr/frame_0.bin").size() == 12 && Read(buffers / "hdr/frame_3.bin").size() == 12 &&
+          Read(buffers / "hdr/meta.json").contains("\"frames\":[0,3]"), "HDR plane keeps its own layout");
+}
 }  // namespace
 
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto take = fs::temp_directory_path() / ("larecomp-visual-unit-" + std::to_string(stamp));
     Options();
+    FinalCapturePlan();
     Classes();
     ReflectionIds();
     Writers(take);
+    FinalStreamAfterHdr(take / "hdr-switch");
     std::error_code ec;
     fs::remove_all(take, ec);
     std::cout << "capture_visual_test: " << checks << " checks, " << failed << " failed\n";
