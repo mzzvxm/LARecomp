@@ -39,27 +39,40 @@ def extract():
         slice_source(header, "  bool Autosaving() const", "\n  // Stop taking new work"),
         """
         void Autosave();
+        void Shutdown();
         size_t StopForProcessExit();
         void FinishSession();
+        void StopPrecache() {}
         void RequestPrecacheStop() {}
         void LogAndClearDrawUses() {}
         PipelineKey PersistentKey(const PipelineKey& key, uint32_t stored) const;
+        void LearnCost(const PipelineKey& key, uint32_t stored, uint64_t elapsed) {
+        """,
+        slice_source(cpp, "        auto& cost = warm_costs_[PersistentKey", "\n      }"),
+        """
+        }
         size_t initial_records = 0;
         Device* device_ = nullptr;
         Device* shaders_ = nullptr;
+        const void* layout_ = nullptr;
         bool dynamic_depth_bias_ = false;
         std::atomic<bool> persist_{false};
+        bool persistence_started_ = false;
         fs::path cache_path_, other_cache_path_, starter_path_;
+        std::deque<std::string> names_;
         sync_build_log::Counters sync_log_;
+        Memo build_key_memo_, pipeline_lookup_memo_;
         int handovers_ = 0, made_here_too_ = 0;
-        std::vector<int> precached_;
+        uint64_t frame_ = 0;
+        std::vector<int> precached_, pipelines_, level_dependent_, level_dependent_index_,
+            prebuild_requests_, prebuild_precached_, setup_copies_, setup_copy_source_;
         std::vector<std::thread> workers_;
-        std::atomic<size_t> precache_finished_{0};
+        std::atomic<uint32_t> precache_finished_{0};
         """,
         slice_source(header, "  std::vector<std::unique_ptr<StoredLayout>> stored_layouts_;", "\n  // Precache:"),
         "};",
         slice_source(cpp, "size_t PipelineKeyHash::operator()", "\nPipelines::~Pipelines"),
-        slice_source(cpp, "size_t Pipelines::StopForProcessExit()", "\n// -----"),
+        slice_source(cpp, "void Pipelines::Shutdown()", "\n// -----"),
         slice_source(cpp, "void Pipelines::SerializeLayout(", "\nuint32_t Pipelines::StoreLayout("),
         slice_source(cpp, "PipelineKey Pipelines::PersistentKey(", "\nvoid Pipelines::RecordPipeline("),
         slice_source(cpp, "void Pipelines::RecordStored(", "\n// -----"),
