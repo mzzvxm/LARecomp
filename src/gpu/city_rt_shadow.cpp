@@ -160,8 +160,7 @@ bool CityRtShadow::MakeLayoutAndShader(bool sigma) {
 }
 
 std::unique_ptr<plume::RenderDescriptorSet> CityRtShadow::PrepareSigma(const Inputs& in) {
-  if (!in.camera || denoiser::ReadOverride().For(denoiser::Site::kCitySun) != denoiser::Choice::kNrd) return {};
-  if (!sigma_) sigma_ = std::make_unique<CitySunSigma>(*device_, *frames_, *passes_);
+  if (sigma_start_failed_) return {};
   if (!sigma_->Prepare(in.depth->width, in.depth->height)) return {};
   if (!sigma_pipeline_ && !MakeLayoutAndShader(true)) return {};
   auto set = device_->CreateDescriptorSet(sigma_builder_, 3, 0, "city sun blocker trace set");
@@ -174,7 +173,30 @@ std::unique_ptr<plume::RenderDescriptorSet> CityRtShadow::PrepareSigma(const Inp
   return set;
 }
 
+void CityRtShadow::FinishSigmaRoute() {
+  if (sigma_) sigma_->FinishRecording();
+  if (!sigma_route_work_ || *sigma_route_work_->work == FrameWorkStatus::kRecording) return;
+  using namespace denoiser;
+  auto& work = *sigma_route_work_;
+  work.outcome.submission = *work.work == FrameWorkStatus::kDiscarded ? Submission::kDropped : Submission::kSubmitted;
+  const auto result = Complete(work.plan, work.outcome);
+  const auto handoff = HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt, result);
+  if (handoff.restart_owned) denoise_.ResetHistory();
+  if (sigma_ && result.used != Route::kNrd && handoff.nrd != denoiser_history::Cause::kNone) sigma_->Release();
+  if (!sigma_last_route_ || result.wanted != sigma_last_route_->wanted || result.used != sigma_last_route_->used ||
+      result.reason != sigma_last_route_->reason) {
+    REXLOG_INFO("[denoiser] city-sun frame {} wanted {} used {} reason {} handoff {}", work.frame,
+                Name(result.wanted), result.used ? Name(*result.used) : "none", Name(result.reason), handoff.changed);
+  }
+  if (result.used) sigma_last_route_ = result;
+  sigma_route_work_.reset();
+}
+
 void CityRtShadow::Shutdown() {
+  FinishSigmaRoute();
+  sigma_route_work_.reset();
+  sigma_last_route_.reset();
+  sigma_start_failed_ = false;
   denoise_.Shutdown();
   sigma_.reset();
   sigma_pipeline_.reset();
@@ -250,7 +272,7 @@ bool CityRtShadow::PipelineReady() {
 // ---------------------------------------------------------------------------
 
 void CityRtShadow::BeginFrame(bool contact_on) {
-  if (sigma_) sigma_->FinishRecording();
+  FinishSigmaRoute();
   denoise_.OnPresent();
   wanted_ = false;
   level_ = city_rt::Level::kOff;
@@ -336,7 +358,17 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   // The exact alpha's picture and counters (the check has its own): the contact shadows' view 7 shows which way the pixel's rays went through the cut-outs.
   const bool alpha_view = !check && alpha == rules::AlphaMode::kExact && larecomp::settings::mcla_gpu_city_rt_alpha_view.Get();
   const bool distance_view = !check && !alpha_view && larecomp::settings::mcla_gpu_city_rt_distance_view.Get();
-  auto sigma_set = !check && !alpha_view && !distance_view ? PrepareSigma(in) : nullptr;
+  using denoiser::Choice;
+  using denoiser::NrdResult;
+  using denoiser::Route;
+  const bool live = !check && !alpha_view && !distance_view;
+  const bool wants_sigma = live && denoiser::ReadOverride().For(denoiser::Site::kCitySun) == Choice::kNrd;
+  if (wants_sigma && !sigma_) sigma_ = std::make_unique<CitySunSigma>(*device_, *frames_, *passes_);
+  const auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
+      .has_adapter = wants_sigma, .component_ready = wants_sigma && sigma_->available(), .guides_ready = bool(in.camera)});
+  auto sigma_set = route.try_nrd_after_vendor ? PrepareSigma(in) : nullptr;
+  if (route.try_nrd_after_vendor && !sigma_set) sigma_start_failed_ = true;
+  denoiser::Outcome outcome;
   const uint32_t rays = distance_view ? 1u : rules::RaysFor(level_ == city_rt::Level::kUltra, larecomp::settings::mcla_gpu_city_rt_rays.Get());
   const float sun_scale = rules::ClampSunScale(larecomp::settings::mcla_gpu_city_rt_sun.Get());
   // The selected shadow level fixes the maximum ray length. The bounds
@@ -417,6 +449,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   dispatch(bool(sigma_set));
   const HostImage* sigma_image = nullptr;
   if (sigma_set) {
+    outcome.nrd = NrdResult::kRecordFailed;
     frames_->Retire(std::move(sigma_set));
     pass_timing_->Mark(list, "city sun SIGMA");
     const auto& camera = *in.camera;
@@ -436,9 +469,17 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     guide.camera.view_to_clip[5] = 1.0f / in.tan_y;
     float world_sun[3];
     if (SigmaWorldDirection(guide.camera.world_to_view, push.light, world_sun)) {
-      sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, in.camera_cut);
+      const auto handoff = denoiser::HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt,
+          {route.wanted, Route::kNrd, denoiser::Reason::kNrdAccepted});
+      const bool reset = in.camera_cut || handoff.nrd != denoiser_history::Cause::kNone;
+      sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, reset);
     }
-    if (!sigma_image) dispatch(false);
+    if (sigma_image) outcome.nrd = NrdResult::kRecorded;
+    else dispatch(false);
+  }
+  outcome.owned = !sigma_image && live;
+  if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
+    if (auto work = frames_->TrackWork()) sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame};
   }
   if ((check || alpha_view) && !readback_busy_ && in.frame >= next_readback_) {
     list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
@@ -461,7 +502,6 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
   const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u) | (distance_view ? 1u << 30 : 0u);
-  if (sigma_image) denoise_.ResetHistory();
   if (!check && !alpha_view && !distance_view && !sigma_image && RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
