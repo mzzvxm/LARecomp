@@ -150,6 +150,8 @@ void TheRoadReflectionDensity() {
     return RoadReflectionScale(level, output).Edge(256);
   };
   Check(side(Scale{}, Scale::Whole(3)) == 256, "game road view keeps the original size");
+  Check(side(Scale::Whole(2), Scale{15}) == 512, "high keeps its 720p detail below native size");
+  Check(side(Scale::Whole(2), Scale{25}) == 640, "high follows a fractional 900p output");
   Check(side(Scale::Whole(2), Scale::Whole(1)) == 512, "high has the original 720p density");
   Check(side(Scale::Whole(2), Scale::Whole(2)) == 1024, "high keeps its density at 1440p");
   Check(side(Scale::Whole(2), Scale::Whole(3)) == 1536, "high keeps its density at 2160p");

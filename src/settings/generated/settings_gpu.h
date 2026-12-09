@@ -1389,11 +1389,10 @@ class GPUSettings final : public rex::SettingOwner {
     "'[gpu] readable cache:' line at shutdown; it must be 0. The heap is asked as often as without "
     "the cache.", rex::kDebugOnly, rex::kRequiresRestart);
 
-  REX_SETTING(std::string, mcla_gpu_reflection_resolution, "auto", "How sharp the road reflection is: the wet roads, the shop and building windows and the water "
-    "show a mirror image of the city that the game draws at 256x256 and stretches over the whole "
-    "screen, which is why it looks soft. game (the game's own 256x256), high (512x512), ultra "
-    "(768x768), or auto (game on an integrated graphics chip, high on any other card). Costs a "
-    "little graphics card time and video memory (about 4 MiB for high, 13 MiB for ultra). Live.", rex::Allowed("auto", "game", "high", "ultra"));
+  REX_SETTING(std::string, mcla_gpu_reflection_resolution, "auto", "Controls the detail of the planar reflection used by wet roads, windows and water. "
+    "Game keeps the original 256x256 view. High and Ultra use bilinear filtering and start at 512x512 and 768x768 at 720p. "
+    "Both grow with render output and reach 1536x1536 at 4K. At 720p the views use about 7 MiB and 16 MiB. "
+    "At the cap they use about 63 MiB each, including colour, depth and resolve. Auto follows the hardware class. Live.", rex::Allowed("auto", "game", "high", "ultra"));
 
   REX_SETTING(f64, mcla_gpu_reflection_scale, 0.0, "Diagnostic: the road reflection's size as a multiple of the game's 256x256 (any step of 0.05), "
     "instead of what mcla_gpu_reflection_resolution says. 0: the setting's. Live.", rex::kDebugOnly, rex::Range{0.0, 4.0});

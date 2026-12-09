@@ -93,7 +93,7 @@ float4 SsrRtScreenProxy(CityHitScreen s, CityHitRay ray, CityHitInstance inst, C
 // environment map can contribute isolated bright texels there. Use the sky's
 // raster colour when the current picture confirms it, and keep the planar
 // reflection where that direction is off screen or occupied.
-float4 SsrRtSkyTerm(bool enabled, float3 dir, float up, float hit_fade, float2 lens,
+float4 SsrRtSkyTerm(bool enabled, float3 dir, float up, float hit_fade, float alpha, float2 lens,
                     int2 hiz_size, float visibility, float3 fallback, float cap) {
   const float weight = enabled ? SsrRtSkyWeight(up, hit_fade) : 0.0f;
   if (weight <= 0.0f) return 0.0f;
@@ -102,7 +102,12 @@ float4 SsrRtSkyTerm(bool enabled, float3 dir, float up, float hit_fade, float2 l
   if (fade <= 0.0f) return 0.0f;
   const int2 pixel = int2(uv * float2(hiz_size));
   if (SsrHizAt(0u, pixel.x, pixel.y) < kSsrSky * 0.5f) return 0.0f;
-  const float3 colour = clamp(NgFinite3(SsrColour(uv, 0.0f)), 0.0f, cap);
+  // At infinity, the ratio of travel distance to view depth is 1 / dir.z.
+  const int2 render = SsrRender();
+  const float colour_width = SsrFlag(SSR_FLAG_COL_HALF) ? float((render.x + 1) / 2) : float(render.x);
+  const float colour_levels = float(max(SsrColourLevels(), 1u) - 1u);
+  const float lod = SsrConeLod(alpha, 1.0f, dir.z, lens.x, colour_width, colour_levels);
+  const float3 colour = clamp(NgFinite3(SsrColour(uv, lod)), 0.0f, cap);
   return float4((colour * visibility - fallback) * (weight * fade), weight * fade);
 }
 
@@ -354,7 +359,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         SsrRtCount(distant.hit != 0u, SSR_RT_CENSUS_MISS_BEYOND);
         SsrRtCount(distant.hit == 0u && up > 0.1f, SSR_RT_CENSUS_MISS_OPEN_UP);
       }
-      const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, 0.0f, lens, h0, lower.visibility, fallback, cap);
+      const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, 0.0f, r.alpha, lens, h0, lower.visibility, fallback, cap);
       if (sky.w > 0.0f) {
         sum += sky.rgb * ray_share;
         filled = true;
@@ -380,7 +385,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 colour;
         if (fade > 0.0f && SsrRtShadeCar(p, w, f, hit, origin + dir * hit.t, dir, footprint, cone_tan, colour)) {
           sum += (min(colour, float3(cap, cap, cap)) - fallback) * (fade * ray_share);
-          const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, fade, lens, h0, lower.visibility, fallback, cap);
+          const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, fade, r.alpha, lens, h0, lower.visibility, fallback, cap);
           sum += sky.rgb * ray_share;
           nearest = min(nearest, hit.t);
           hit_coverage += fade * ray_share;
@@ -449,7 +454,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     SsrRtCount(stats, res.screen >= 0.5f ? SSR_RT_CENSUS_SCREEN : SSR_RT_CENSUS_SHADED);
     const float fade = coverage * SsrRtReachFade(hit.t, reach);
     sum += (min(res.colour, float3(cap, cap, cap)) - fallback) * (fade * ray_share);
-    const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, fade, lens, h0, lower.visibility, fallback, cap);
+    const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, fade, r.alpha, lens, h0, lower.visibility, fallback, cap);
     sum += sky.rgb * ray_share;
     if (!ground || fade >= 0.5f) {
       nearest = min(nearest, hit.t);

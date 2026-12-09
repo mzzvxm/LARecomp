@@ -855,6 +855,10 @@ void TestShaderSources(const std::string& dir) {
             Has(trace, "if (SsrHizAt(0u, pixel.x, pixel.y) < kSsrSky * 0.5f) return 0.0f;") &&
             Has(trace, "hit_coverage * rt_weight_scale > confidence"),
         "sky replacement needs a planar receiver and visible sky, and misses keep the hit distance");
+  Check(Has(trace, "SsrConeLod(alpha, 1.0f, dir.z, lens.x, colour_width, colour_levels)") &&
+            Has(trace, "NgFinite3(SsrColour(uv, lod))") &&
+            Has(trace, "dir, up, 0.0f, r.alpha, lens, h0") && Count(trace, "dir, up, fade, r.alpha, lens, h0") == 2,
+        "sky colour shares the screen-hit cone filter for all three contributions");
   Check(Has(trace, "NgFinite3(current.xyz + sum * rt_weight_scale)") && Has(trace, "SsrPackHit(clamp(nearest, 0.02f, 60000.0f), false, 0u)"), "the result is the blend, and the hit distance goes into the trace's alpha packed as the trace's own");
   Check(Has(trace, "const bool shade_cars = SsrRtCarReceiver(flags, r.cls);") && Has(trace, "if (!CityHitIsCity(hit.inst.instanceId))") &&
             Has(trace, "SsrRtCount(stats, SSR_RT_CENSUS_CAR);") && Has(trace, "if (shade_cars)") && Has(trace, "SsrRtCount(stats, SSR_RT_CENSUS_CAR_SHADED);"),
