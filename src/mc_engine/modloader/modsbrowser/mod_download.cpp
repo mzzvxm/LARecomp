@@ -6,15 +6,14 @@
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -42,6 +41,8 @@ constexpr SocketHandle kNoSocket = -1;
 static void CloseSocket(SocketHandle s) { close(s); }
 #endif
 
+#include "mod_download_publish_rules.h"
+
 namespace fs = std::filesystem;
 
 namespace larecomp::browser {
@@ -54,10 +55,7 @@ constexpr int kMaxMods = 64;
 constexpr int kTimeoutMs = 15000;
 constexpr uint64_t kMaxImageBytes = 1u << 20;
 
-std::string Utf8(const fs::path& p) {
-    const auto u = p.u8string();
-    return std::string(u.begin(), u.end());
-}
+using download::Utf8;
 
 // A path from UTF-8 text (fs::u8path is deprecated in C++20).
 fs::path FromUtf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
@@ -74,6 +72,19 @@ fs::path LocalPath(const fs::path& root, const std::string& rel) {
         start = slash + 1;
     }
     return out;
+}
+
+std::optional<uint64_t> ReadFileHash(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    Fnv1a64 hash;
+    std::vector<char> buffer(1 << 20);
+    while (file) {
+        file.read(buffer.data(), std::streamsize(buffer.size()));
+        hash.Add(buffer.data(), size_t(file.gcount()));
+    }
+    if (file.bad() || !file.eof()) return std::nullopt;
+    return hash.h;
 }
 
 // Hash of a local file, remembered by (path, size, mtime): tokyo alone is
@@ -94,17 +105,11 @@ bool LocalHash(const fs::path& p, uint64_t size, uint64_t* out) {
             return true;
         }
     }
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return false;
-    Fnv1a64 h;
-    std::vector<char> buf(1 << 20);
-    while (f) {
-        f.read(buf.data(), std::streamsize(buf.size()));
-        h.Add(buf.data(), size_t(f.gcount()));
-    }
+    const auto hash = ReadFileHash(p);
+    if (!hash) return false;
     std::lock_guard<std::mutex> lk(m);
-    cache[key] = {{size, t}, h.h};
-    *out = h.h;
+    cache[key] = {{size, t}, *hash};
+    *out = *hash;
     return true;
 }
 
@@ -471,35 +476,50 @@ void SetProgress(ModDownload::State& st, const std::function<void(ModDownload::P
 }
 
 bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, ModDownload::State& st,
-                 const fs::path& models, std::string* error) {
-    const fs::path final_dir = models / FromUtf8(mod.name);
-    const fs::path tmp = models / FromUtf8(".download_" + mod.name);
+                 const fs::path& models, std::string& error) {
     std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    const auto root = fs::absolute(models, ec);
     if (ec) {
-        *error = "cannot create " + Utf8(tmp);
+        error = "Cannot resolve the mod folder (" + ec.message() + ").";
+        return false;
+    }
+    const auto final_dir = root / FromUtf8(mod.name);
+    error = download::RestorePendingMod(final_dir);
+    if (!error.empty()) return false;
+
+    const download::ModDownloadAttempt attempt(final_dir, ec);
+    if (ec) {
+        error = "Cannot create download staging for " + mod.name + " (" + ec.message() + ").";
         return false;
     }
     for (const auto& f : mod.files) {
         if (st.cancel.load()) {
-            *error = "cancelled";
+            error = "cancelled";
             return false;
         }
-        const fs::path dst = LocalPath(tmp, f.path);
+        const auto dst = LocalPath(attempt.StagedDir(), f.path);
         fs::create_directories(dst.parent_path(), ec);
+        if (ec) {
+            error = "Cannot create " + Utf8(dst.parent_path()) + " (" + ec.message() + ").";
+            return false;
+        }
         SetProgress(st, [&](ModDownload::Progress& p) { p.current = mod.name + "/" + f.path; });
         if (f.have) {
-            // Same file here already: copy it instead of downloading it again.
-            fs::copy_file(LocalPath(final_dir, f.path), dst, fs::copy_options::overwrite_existing, ec);
-            if (!ec) {
+            // Verify the copy because the active file may have changed since the manifest check.
+            if (fs::copy_file(LocalPath(final_dir, f.path), dst, fs::copy_options::none, ec) &&
+                fs::file_size(dst, ec) == f.bytes && !ec && ReadFileHash(dst) == f.hash) {
                 SetProgress(st, [&](ModDownload::Progress& p) { p.done += f.bytes; });
                 continue;
+            }
+            fs::remove(dst, ec);
+            if (ec) {
+                error = "Cannot discard the incomplete copy at " + Utf8(dst) + " (" + ec.message() + ").";
+                return false;
             }
         }
         std::ofstream out(dst, std::ios::binary | std::ios::trunc);
         if (!out) {
-            *error = "cannot write " + Utf8(dst);
+            error = "Cannot write " + Utf8(dst) + ".";
             return false;
         }
         Fnv1a64 h;
@@ -514,29 +534,24 @@ bool DownloadMod(const std::string& host, uint16_t port, const ServerMod& mod, M
                 SetProgress(st, [&](ModDownload::Progress& p) { p.done += n; });
                 return bool(out);
             },
-            nullptr, error);
+            nullptr, &error);
         out.close();
+        if (!out) {
+            error = "Cannot finish writing " + Utf8(dst) + ".";
+            return false;
+        }
         if (!ok) return false;
         if (got != f.bytes || h.h != f.hash) {
-            *error = mod.name + "/" + f.path + " arrived damaged (size or hash differ)";
+            error = mod.name + "/" + f.path + " arrived damaged (size or hash differ)";
             return false;
         }
     }
-    // All there: the old folder steps aside (kept, the loader skips dot names).
-    if (fs::exists(final_dir, ec)) {
-        char stamp[32];
-        std::snprintf(stamp, sizeof(stamp), "%lld", static_cast<long long>(std::time(nullptr)));
-        fs::rename(final_dir, models / FromUtf8(".old_" + mod.name + "_" + stamp), ec);
-        if (ec) {
-            *error = "cannot move the old " + mod.name + " aside (is a file of it open?)";
-            return false;
-        }
-    }
-    fs::rename(tmp, final_dir, ec);
-    if (ec) {
-        *error = "cannot put " + mod.name + " in place";
+    if (st.cancel.load()) {
+        error = "cancelled";
         return false;
     }
+    error = download::PublishDownloadedMod(attempt, final_dir);
+    if (!error.empty()) return false;
     LARECOMP_APP_INFO("[browser] mod {} installed ({} files, {})", mod.name, mod.files.size(), FormatBytes(mod.bytes));
     return true;
 }
@@ -554,7 +569,7 @@ ModDownload::ModDownload(std::string host, uint16_t http_port, std::vector<Serve
         bool ok = true;
         for (const auto& m : mods) {
             const fs::path models = models_dir.empty() ? ModelsDir() : models_dir;
-            if (!DownloadMod(host, http_port, m, *st, models, &error)) {
+            if (!DownloadMod(host, http_port, m, *st, models, error)) {
                 ok = false;
                 break;
             }
