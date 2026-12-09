@@ -373,7 +373,7 @@ void TestDecision(const fs::path& dir) {
     CHECK(attempts == options.max_attempts);
     CHECK(!fs::exists(temp));
     CHECK(Read(target) == theirs);
-    CHECK(why.find("access denied") != std::string::npos && why.find("other bytes") != std::string::npos);
+    CHECK(why == "access denied");
   }
   // busy for ever and nothing in place: a failure
   {
@@ -849,36 +849,147 @@ void TestIsoExtractPublication(const fs::path& dir) {
 
 void TestIsoExtractSweepsInterruptedCopy(const fs::path& dir) {
   using namespace larecomp::iso_install;
-  const auto folder = dir / "iso-sweep" / "archives";
-  fs::create_directories(folder);
-  const auto stale = folder / ".larecomp-iso.123.1.tmp";
-  const auto stale_dotfile = folder / "_larecomp-iso.123.2.tmp";
-  const auto fresh = folder / ".larecomp-iso.123.3.tmp";
-  const auto unrelated = folder / ".larecomp-iso.notes.tmp";
-  for (const auto& path : {stale, stale_dotfile, fresh, unrelated}) {
-    Write(path, "partial file");
-  }
+  const auto root = dir / "iso-sweep";
+  const auto archives = root / "archives";
+  const auto untouched = archives / "other";
+  fs::create_directories(untouched);
+  const auto stale_name = ".larecomp-iso.123.1.tmp";
+  const auto stale_dotfile_name = "_larecomp-iso.123.2.tmp";
+  const auto fresh_name = ".larecomp-iso.123.3.tmp";
+  const auto unrelated_name = ".larecomp-iso.notes.tmp";
   const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
-  for (const auto& path : {stale, stale_dotfile, unrelated}) {
-    fs::last_write_time(path, old);
+  for (const auto& folder : {root, archives, untouched}) {
+    for (const auto* name : {stale_name, stale_dotfile_name, fresh_name, unrelated_name}) {
+      Write(folder / name, "partial file");
+      if (name != fresh_name) fs::last_write_time(folder / name, old);
+    }
   }
 
-  SweepStaleIsoTemps(folder);
-  const auto target = folder / "archive.bin";
-  std::array<uint8_t, 1> buffer{};
+  const std::array<IsoEntry, 2> entries{{{"root.bin", 0, 1}, {"archives/archive.bin", 1, 1}}};
+  const auto read = [&](uint64_t offset, std::span<uint8_t> chunk) {
+    CHECK(!fs::exists(root / stale_name));
+    CHECK(!fs::exists(archives / stale_name));
+    if (offset >= entries.size() || chunk.size() != 1) return false;
+    chunk.front() = static_cast<uint8_t>('a' + offset);
+    return true;
+  };
   std::atomic<uint64_t> copied{0};
   std::string error;
-  CHECK(ExtractAndPublishFile(target, 1, buffer, [](uint64_t, std::span<uint8_t> chunk) {
-    chunk.front() = 'a';
-    return true;
-  }, copied, error));
-  CHECK(Read(target) == "a");
-  CHECK(!fs::exists(stale));
-  CHECK(!fs::exists(stale_dotfile));
-  CHECK(Read(fresh) == "partial file");
-  CHECK(Read(unrelated) == "partial file");
-  CHECK(CountTemps(folder) == 2);
+  CHECK(ExtractIsoEntries(root, entries, read, copied, {}, error));
+  CHECK(Read(root / "root.bin") == "a");
+  CHECK(Read(archives / "archive.bin") == "b");
+  CHECK(copied == 2);
+  for (const auto& folder : {root, archives}) {
+    CHECK(!fs::exists(folder / stale_name));
+    CHECK(!fs::exists(folder / stale_dotfile_name));
+    CHECK(Read(folder / fresh_name) == "partial file");
+    CHECK(Read(folder / unrelated_name) == "partial file");
+    CHECK(CountTemps(folder) == 2);
+  }
+  for (const auto* name : {stale_name, stale_dotfile_name, fresh_name, unrelated_name}) {
+    CHECK(Read(untouched / name) == "partial file");
+  }
 }
+
+void TestIsoRefusesUnsafePathsBeforeSweeping(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto root = dir / "iso-unsafe";
+  fs::create_directories(root);
+  const auto stale = root / ".larecomp-iso.123.1.tmp";
+  Write(stale, "partial file");
+  fs::last_write_time(stale, fs::file_time_type::clock::now() - std::chrono::hours(3));
+  const auto no_read = [](uint64_t, std::span<uint8_t>) { CHECK(false); return false; };
+  for (const auto* unsafe : {"archives\\archive.bin", "drive:archive.bin"}) {
+    const std::array<IsoEntry, 2> entries{{{"safe.bin", 0, 1}, {unsafe, 1, 1}}};
+    std::atomic<uint64_t> copied{0};
+    std::string error;
+    CHECK(!ExtractIsoEntries(root, entries, no_read, copied, {}, error));
+    CHECK(error == "The ISO contains an unsafe file path.");
+    CHECK(Read(stale) == "partial file");
+    CHECK(!fs::exists(root / "safe.bin"));
+  }
+}
+
+void TestIsoBusyMoveKeepsCompleteCopy(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto root = dir / "iso-still-busy";
+  const auto target = root / "archive.bin";
+  fs::path complete;
+  const std::array<IsoEntry, 1> entries{{{"archive.bin", 0, 1}}};
+  const MoveHooks held{
+      .try_move = [&](const fs::path& temp, const fs::path&, std::string* why) {
+        complete = temp;
+        *why = "sharing violation";
+        return MoveError::kBusy;
+      },
+      .wait = [](int) {},
+  };
+  std::atomic<uint64_t> copied{0};
+  std::string error;
+  CHECK(!ExtractIsoEntries(root, entries, [](uint64_t, std::span<uint8_t> chunk) {
+    chunk.front() = 'x';
+    return true;
+  }, copied, {}, error, held));
+  CHECK(error.find("sharing violation") != std::string::npos);
+  CHECK(error.find("complete copy was kept") != std::string::npos);
+  CHECK(!fs::exists(target));
+  CHECK(Read(complete) == "x");
+  CHECK(copied == 1);
+  CHECK(MoveIntoPlace(complete, target, &error) == MoveResult::kMoved);
+  CHECK(Read(target) == "x");
+  CHECK(CountTemps(root) == 0);
+}
+
+#if defined(_WIN32)
+void TestIsoWaitsForClosedTemporary(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto root = dir / "iso-scanner";
+  const auto target = root / "archive.bin";
+  const std::string bytes = "complete archive";
+  const std::array<IsoEntry, 1> entries{{{"archive.bin", 0, bytes.size()}}};
+  HANDLE scanner = INVALID_HANDLE_VALUE;
+  fs::path temporary;
+  using Clock = std::chrono::steady_clock;
+  Clock::time_point opened;
+  std::chrono::milliseconds waited{0};
+  const MoveHooks hooks{
+      .wait = [&](int ms) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        waited += std::chrono::milliseconds(ms);
+        // Hold the real Windows handle through the review's two-second contention case.
+        if (scanner != INVALID_HANDLE_VALUE && waited >= std::chrono::seconds(2)) {
+          CHECK(Read(temporary) == bytes);
+          CHECK(!fs::exists(target));
+          CHECK(CloseHandle(scanner) != 0);
+          scanner = INVALID_HANDLE_VALUE;
+        }
+      },
+      .after_temp_file_step = [&](TempFileStep step, std::ofstream&, const fs::path& temp) {
+        if (step != TempFileStep::kClose) return;
+        temporary = temp;
+        scanner = HoldOpen(temp);
+        CHECK(scanner != INVALID_HANDLE_VALUE);
+        opened = Clock::now();
+      },
+  };
+  std::atomic<uint64_t> copied{0};
+  std::string error;
+  int reads = 0;
+  CHECK(ExtractIsoEntries(root, entries, [&](uint64_t offset, std::span<uint8_t> chunk) {
+    ++reads;
+    if (offset != 0 || chunk.size() != bytes.size()) return false;
+    std::memcpy(chunk.data(), bytes.data(), chunk.size());
+    return true;
+  }, copied, {}, error, hooks));
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - opened);
+  if (scanner != INVALID_HANDLE_VALUE) CloseHandle(scanner);
+  CHECK(waited >= std::chrono::seconds(2) && elapsed >= std::chrono::seconds(2));
+  CHECK(reads == 1 && copied == bytes.size());
+  CHECK(Read(target) == bytes);
+  CHECK(CountTemps(root) == 0);
+  std::printf("  ISO publication with a held temporary: %lld ms\n", static_cast<long long>(elapsed.count()));
+}
+#endif
 
 void TestInstallerUsesMarkerWriter() {
   // The installer needs an ISO, so pin its publication call inside the extraction callback.
@@ -1150,6 +1261,11 @@ int main(int argc, char** argv) {
   TestNames(dir);
   TestIsoExtractPublication(dir);
   TestIsoExtractSweepsInterruptedCopy(dir);
+  TestIsoRefusesUnsafePathsBeforeSweeping(dir);
+  TestIsoBusyMoveKeepsCompleteCopy(dir);
+#if defined(_WIN32)
+  TestIsoWaitsForClosedTemporary(dir);
+#endif
   TestSweep(dir);
   TestSame(dir);
   TestRetryRule();

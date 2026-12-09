@@ -195,7 +195,7 @@ bool CommitFile(const std::filesystem::path& temporary, const std::filesystem::p
   // One step over the old file, tried again while another process has it open; the same bytes already there (another process built the same pack first) count as done
   // (os/file_replace.h). The temporary file is gone afterwards either way.
   std::string why;
-  if (larecomp::os::Succeeded(larecomp::os::MoveIntoPlace(temporary, final_path, &why))) return true;
+  if (larecomp::os::Succeeded(larecomp::os::MoveIntoPlace(temporary, final_path, &why, larecomp::os::kLargeFileMoveOptions))) return true;
   *error = std::format("cannot move {} to {}: {}", PathText(temporary), PathText(final_path), why);
   return false;
 }

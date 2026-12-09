@@ -16,7 +16,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_set>
 #include <vector>
 
 #include <rex/logging/log_category.h>
@@ -77,28 +76,6 @@ std::string ToLower(std::string value) {
   return value;
 }
 
-bool IsUnsafeIsoPath(std::string_view path) {
-  if (path.empty() || path.starts_with('/') || path.find_first_of("\\:") != std::string_view::npos) {
-    return true;
-  }
-  size_t start = 0;
-  while (start <= path.size()) {
-    size_t end = path.find('/', start);
-    if (end == std::string_view::npos) {
-      end = path.size();
-    }
-    auto component = path.substr(start, end - start);
-    if (component.empty() || component == "." || component == "..") {
-      return true;
-    }
-    if (end == path.size()) {
-      break;
-    }
-    start = end + 1;
-  }
-  return false;
-}
-
 #if defined(_WIN32)
 std::filesystem::path PickIsoFile() {
   wchar_t filename[MAX_PATH] = {};
@@ -147,11 +124,7 @@ os::FilePick PickIsoSource(rex::ui::IUISystem& ui) {
 }
 #endif
 
-struct IsoEntry {
-  std::string path;
-  uint64_t offset = 0;
-  uint64_t size = 0;
-};
+using iso_install::IsoEntry;
 
 class XboxIsoReader {
  public:
@@ -281,48 +254,10 @@ class XboxIsoReader {
 
   bool ExtractAll(const std::filesystem::path& target_root, std::atomic<uint64_t>& copied_bytes,
                   std::function<void(std::string)> update_status, std::string& error) {
-    std::error_code ec;
-    std::filesystem::create_directories(target_root, ec);
-    if (ec) {
-      error = "Unable to create the game directory: " + ec.message() +
-              ". Enter another install directory and retry.";
-      return false;
-    }
-
-    std::unordered_set<std::filesystem::path> install_folders{target_root};
-    for (const auto& entry : entries_) {
-      if (IsUnsafeIsoPath(entry.path)) {
-        error = "The ISO contains an unsafe file path.";
-        return false;
-      }
-      install_folders.insert((target_root / std::filesystem::path(entry.path)).parent_path());
-    }
-    for (const auto& folder : install_folders) {
-      iso_install::SweepStaleIsoTemps(folder);
-    }
-
-    std::vector<uint8_t> buffer(iso_install::kIsoCopyChunkSize);
-    for (const auto& entry : entries_) {
-      if (update_status) {
-        update_status(entry.path);
-      }
-      const auto target = target_root / std::filesystem::path(entry.path);
-      std::filesystem::create_directories(target.parent_path(), ec);
-      if (ec) {
-        error = "Unable to create an install subdirectory: " + ec.message();
-        return false;
-      }
-
-      const auto read_chunk = [this, offset = entry.offset](uint64_t position, std::span<uint8_t> chunk) {
-        return ReadAt(offset + position, chunk.data(), chunk.size());
-      };
-      if (!iso_install::ExtractAndPublishFile(target, entry.size, buffer, read_chunk, copied_bytes, error)) {
-        error = "Could not extract " + entry.path + ": " + error;
-        return false;
-      }
-    }
-
-    return true;
+    const auto read_at = [this](uint64_t offset, std::span<uint8_t> chunk) {
+      return ReadAt(offset, chunk.data(), chunk.size());
+    };
+    return iso_install::ExtractIsoEntries(target_root, entries_, read_at, copied_bytes, update_status, error);
   }
 
  private:
