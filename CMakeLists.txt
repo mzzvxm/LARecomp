@@ -627,6 +627,9 @@ add_executable(larecomp_performance_card_test EXCLUDE_FROM_ALL
     src/gpu/performance_card_test.cpp src/gpu/performance_card.cpp)
 target_compile_features(larecomp_performance_card_test PRIVATE cxx_std_20)
 
+add_executable(larecomp_game_frame_rate_test EXCLUDE_FROM_ALL src/mc_engine/ui/game_frame_rate_test.cpp)
+target_compile_features(larecomp_game_frame_rate_test PRIVATE cxx_std_20)
+
 add_executable(larecomp_rear_view_cheap_test EXCLUDE_FROM_ALL
     src/mc_engine/hooks/rear_view_cheap_test.cpp)
 target_include_directories(larecomp_rear_view_cheap_test PRIVATE src/mc_engine/hooks)
