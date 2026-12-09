@@ -177,6 +177,23 @@ void TestVerbs() {
     CheckError("player profile x", "car player profile <N>");
     CheckError("player profile 1 2", "car player profile <N>");
     CheckError("p1 profile 3", "only the player's car");
+    const Parsed stock = P("PLAYER model VP_Stock_1 PAINT 0");
+    Check(stock.status == CarParse::kOk && stock.cmd.verb == CarVerb::kPlayerModel && stock.cmd.id == "player" &&
+              stock.cmd.model == "vp_stock_1" && stock.cmd.has_paint && stock.cmd.paint == 0,
+          "player model normalizes the name and retains paint zero");
+    Check(P("player model vp_stock_2").status == CarParse::kOk && !P("player model vp_stock_2").cmd.has_paint,
+          "player model without paint preserves the model's stock look");
+    Check(P("player model " + std::string(31, 'a') + " paint 9999").status == CarParse::kOk, "longest model and largest paint are valid");
+    CheckError("player model " + std::string(32, 'a'), "at most 31");
+    CheckError("player model", "car player model <name>");
+    CheckError("player model vp_stock_1 paint", "car player model <name>");
+    CheckError("player model vp_stock_1 heading 0", "car player model <name>");
+    CheckError("player model vp_stock_1 paint 0 paint 1", "car player model <name>");
+    CheckError("player model vp_stock_1 paint 10000", "paint needs a whole number");
+    CheckError("player model vp_stock_1 paint -1", "paint needs a whole number");
+    CheckError("player model vp_stock_1 paint 2.5", "paint needs a whole number");
+    CheckError("player model garage:1", "needs a vehicle name");
+    CheckError("p1 model vp_stock_1", "changes the player's car");
 }
 
 void TestPathVerbs() {
@@ -363,6 +380,8 @@ struct FakeGame {
     std::vector<uint32_t> added_nodes;
     std::vector<uint32_t> deleted_nodes;
     uint32_t last_config = 0;
+    PlayerModelChange stock_change = PlayerModelChange::kSubmitted;
+    bool stock_ready = true;
     uint32_t next_brain = 0xBF5A2D40;
     bool no_brain = false;       // CreateBrain gives 0
     int reached_after = 1 << 30;  // HasReachedGoal says yes from this many reads
@@ -406,6 +425,8 @@ struct FakeGame {
                 o.ret_written = false;
                 break;
             case Native::kChangeCarByConfig: last_config = c.ptr; o.ret_written = false; break;
+            case Native::kChangePlayerModel: o.ret = static_cast<uint32_t>(stock_change); break;
+            case Native::kVerifyPlayerModel: o.ret = stock_ready ? 1u : 0u; break;
             case Native::kCreateBrain:
                 if (no_brain) {
                     o.ret = 0;
@@ -790,6 +811,99 @@ void TestPlayerDress() {
         dir.EndScene();
         Drive(dir, game, 116, 15000);
         Check(game.N("Racer_ChangeCarByConfig") == 2 && game.last_config == 0xBF000000u + 27u * 8176u, "a dressing in flight completes, then the original comes back");
+    }
+}
+
+void TestPlayerStockModel() {
+    const CarCommand coupe = P("player model vp_stock_1 paint 0").cmd;
+    const CarCommand bike = P("player model vp_stock_2").cmd;
+    {
+        Director dir;
+        FakeGame game;
+        dir.BeginScene();
+        const auto first = dir.Apply(coupe).model_result;
+        const auto second = dir.Apply(bike).model_result;
+        Drive(dir, game, 0, 100);
+        Check(first && second && !first->done && !second->done, "requests wait for live verification after the swap");
+        Check(game.detail.back().native == Native::kChangePlayerModel && game.detail.back().text == coupe.model &&
+                  game.detail.back().paint == 0 && game.detail.back().paint_seed == seed::PaintSeed(0), "stock native gets parsed model and paint seed");
+        Drive(dir, game, 116, 9000);
+        Check(first->done && first->error.empty() && second->done && second->error.empty(), "two swaps complete in order");
+        Check(game.N("LocalOptions_GetCurrentVehicleProfileIndex") == 1 && game.N("stock player config") == 2 &&
+                  game.N("verify stock player model") == 2, "two swaps, two readbacks and one original captured");
+        dir.EndScene();
+        Drive(dir, game, 9016, 14000);
+        Check(game.N("Racer_ChangeCarByConfig") == 1 && game.last_config == 0xBF000000u + 27u * 8176u &&
+                  !dir.Active() && !dir.dresser().Changed(), "scene restores the first garage slot exactly once");
+        game.current_profile = 6;
+        const auto next = dir.Apply(coupe).model_result;
+        Drive(dir, game, 14016, 18000);
+        const auto restored = std::make_shared<PlayerModelResult>();
+        dir.RestorePlayer(restored);
+        Drive(dir, game, 18016, 22000);
+        Check(next->done && restored->done && restored->error.empty() && game.last_config == 0xBF000000u + 6u * 8176u,
+              "live restore after scene end captures the new original slot");
+    }
+    for (const auto refusal : {PlayerModelChange::kUnknown, PlayerModelChange::kConfigUnavailable}) {
+        Director dir;
+        FakeGame game;
+        game.stock_change = refusal;
+        const auto bad = dir.Apply(coupe).model_result;
+        Drive(dir, game, 0, 500);
+        const std::string why = refusal == PlayerModelChange::kUnknown ? "unknown stock vehicle" : "could not build a stock config";
+        Check(bad->done && bad->error.find(why) != std::string::npos && !dir.dresser().Changed(), "stock refusal gives a useful error and leaves car alone");
+        Check(game.N("verify stock player model") == 0, "refused changes never go to streaming verification");
+    }
+    {
+        Director dir;
+        FakeGame game;
+        game.profiles = game.current_profile;
+        const auto bad = dir.Apply(coupe).model_result;
+        Drive(dir, game, 0, 500);
+        Check(bad->done && bad->error.find("unavailable for restore") != std::string::npos && game.N("stock player config") == 0,
+              "refuse a swap when the original cannot be restored");
+    }
+    {
+        Director dir;
+        FakeGame game;
+        const auto dropped = dir.Apply(coupe).model_result;
+        Check(dir.Poll(0, 0xBF33C450u, true, false).call.native == Native::kNone, "a model swap waits outside free roam");
+        dir.EndScene();
+        Drive(dir, game, 16, 5000);
+        Check(dropped->done && !dropped->error.empty() && game.calls.empty(), "ending the scene cancels a model request before it mutates the car");
+    }
+    {
+        Director dir;
+        FakeGame game;
+        const auto stale = dir.Apply(coupe).model_result;
+        stale->deadline_ms = 60;
+        Drive(dir, game, 80, 300);
+        Check(stale->done && stale->error.find("expired") != std::string::npos && game.calls.empty(),
+              "a timed-out live request does not mutate the car when the world comes back");
+    }
+    {
+        Director dir;
+        FakeGame game;
+        game.stock_ready = false;
+        const auto late = dir.Apply(coupe).model_result;
+        Drive(dir, game, 0, 4500);
+        Check(!late->done && game.N("verify stock player model") > 1, "verification retries while the model is still streaming");
+        Drive(dir, game, 4516, 21000);
+        Check(late->done && late->error.find("did not finish") != std::string::npos && dir.dresser().Changed(), "verification gives up but retains put-back");
+        dir.EndScene();
+        Drive(dir, game, 21016, 26000);
+        Check(game.N("Racer_ChangeCarByConfig") == 1, "a submitted swap is restored even after failed verification");
+    }
+    {
+        Director dir;
+        FakeGame game;
+        dir.Apply(coupe);
+        Drive(dir, game, 0, 5000);
+        const auto restored = std::make_shared<PlayerModelResult>();
+        dir.RestorePlayer(restored);
+        Drive(dir, game, 5016, 6000, 0xBF33C460u);
+        Check(restored->done && !restored->error.empty() && game.N("Racer_ChangeCarByConfig") == 0,
+              "a new racer never receives the prior racer's original garage config");
     }
 }
 
@@ -2957,6 +3071,7 @@ int main() {
     TestHeldCar();
     TestTakeCarReadiness();
     TestTakeCarWaitProgress();
+    TestPlayerStockModel();
     TestPathKinematic();
     TestPathStalePose();
     TestPathBrain();

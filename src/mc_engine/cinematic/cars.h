@@ -17,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,9 +26,11 @@
 
 namespace mc::cinematic {
 
-// Once per game update on the game thread (Patch_DeltaTimePre), after TickScene: makes the one native call the scene's cars are due
-// (a spawn step, a delete, the player's garage dressing), at a point where a car is on the road, the game is not paused and the
-// opponent manager exists; reads the pose of every car that exists. One flag test when no scene uses cars.
+struct CarCommand;
+struct PlayerModelResult;
+
+// Once per game update on the game thread (Patch_DeltaTimePre), after TickScene: handles due car operations when the game
+// is unpaused and the world is ready, and reads the poses of scene cars. Idle without scene cars or a player model request.
 void TickCars();
 
 // The pose of the car a scene calls `id` ("player" for the player's own car). False when there is no such car, or no pose yet
@@ -55,13 +58,24 @@ struct SceneCarInfo {
     bool brain = false;    // its path is driven by the game's own AI (cannot be scrubbed)
     std::string route;     // the route file of its path
 };
-std::vector<SceneCarInfo> ListSceneCars();
+std::vector<SceneCarInfo> ListSceneCars(bool read_player_model = false);
 
 // Puts a car there at the next update that may call natives (Racer_Teleport; speed 0). 0: asked for; 1: no such car; 2: the car is not made yet.
 int PlaceCar(std::string_view id, const double position[3], double heading, bool has_heading);
 
 // The game's vehicle names (its car table), in table order.
 std::vector<std::string> ListCarModels();
+
+struct StockCarModel {
+    std::string name;
+    std::string class_name;
+    uint32_t class_id;
+};
+std::vector<StockCarModel> ListStockCarModels();
+bool PlayerModelReadyToChange();
+bool IsStockCarModel(const std::string& model);
+std::shared_ptr<PlayerModelResult> QueuePlayerModel(const CarCommand& cmd, int64_t timeout_ms);
+std::shared_ptr<PlayerModelResult> RestorePlayerModel();
 
 // Every car key due by now was handed to the cars and every scene car has a readable pose: what the ready gate waits for. `waiting_for` says what is missing.
 bool SceneCarsSettled(std::string* waiting_for = nullptr);

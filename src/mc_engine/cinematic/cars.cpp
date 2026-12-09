@@ -97,6 +97,8 @@
 #include "native_call.h"
 #include "scene_runtime.h"
 #include "scene_seed_runtime.h"
+#include "scene_want.h"
+#include "settings/larecomp_settings.h"
 #include "larecomp_guest.h"
 
 #if __has_include("camera_runtime.h")
@@ -125,6 +127,17 @@ constexpr uint32_t kMgrActiveArrayAt = 8;
 constexpr uint32_t kMgrActiveCountAt = 12;
 constexpr uint32_t kCarTable = 0x828CD0A8;          // LookupCar's table: +0 records, +4 u16 count; 104-byte records, +0 the name pointer
 constexpr uint32_t kCarRecordBytes = 104;
+constexpr uint32_t kCarClassAt = 24;                // the vehicle record's class, as read by the game showroom
+constexpr uint32_t kCarClassNames = 0x827E9ABC;      // the nine names the game's class parser compares
+constexpr uint32_t kCarClassCount = 9;
+constexpr uint32_t kBikeClass = 3;                  // the game's motorcycle predicate (0x823964A8)
+constexpr uint32_t kConfigBytes = 8176;
+constexpr uint32_t kConfigTypeName = 8109;
+constexpr uint32_t kRacerConfigAt = 52;             // Racer_GetCarConfig's active config
+constexpr uint32_t kRacerPendingConfigAt = 60;      // Racer_ChangeCarByConfig copies its input here
+constexpr uint32_t kCreateConfig = 0x82390900;
+constexpr uint32_t kLoadConfig = 0x82390BA0;
+constexpr uint32_t kDestroyConfig = 0x823905B0;
 constexpr uint32_t kRacerEntityAt = 48;
 constexpr uint32_t kEntityMatrixAt = 28;
 constexpr uint32_t kBrainDestAt = 1656;   // BrainCruising: the index of the destination it heads for (-1: none); sub_82746340
@@ -365,13 +378,19 @@ bool ReadBrain(const uint8_t* base, uint32_t brain, int* state, int* dest) {
     return true;
 }
 
-// The name string of record `index` of the game's car table (a game-owned string: it stays), or 0.
-uint32_t CarTableName(const uint8_t* base, int32_t index) {
-    if (index < 0 || !Mapped(kCarTable, 8)) return 0;
+uint32_t CarTableRecord(const uint8_t* base, uint32_t index) {
+    if (!base || !Mapped(kCarTable, 8)) return 0;
     const uint32_t recs = R32(base, kCarTable);
     const uint32_t count = R16(base, kCarTable + 4);
-    if (static_cast<uint32_t>(index) >= count || !Mapped(recs + kCarRecordBytes * static_cast<uint32_t>(index), 4)) return 0;
-    return R32(base, recs + kCarRecordBytes * static_cast<uint32_t>(index));
+    const uint64_t record = uint64_t(recs) + uint64_t(index) * kCarRecordBytes;
+    if (!recs || index >= count || record + kCarRecordBytes > (1ull << 32)) return 0;
+    return Mapped(static_cast<uint32_t>(record), kCarRecordBytes) ? static_cast<uint32_t>(record) : 0;
+}
+
+// The name string of record `index` (owned by the game), or 0.
+uint32_t CarTableName(const uint8_t* base, int32_t index) {
+    const uint32_t record = index < 0 ? 0 : CarTableRecord(base, static_cast<uint32_t>(index));
+    return record ? R32(base, record) : 0;
 }
 
 int64_t NowMs() {
@@ -385,6 +404,7 @@ struct CarKey {
     int line = 0;
     CarCommand cmd;
     bool applied = false;  // its time has come and the Director was handed it
+    std::shared_ptr<PlayerModelResult> model_result;
 };
 
 // A car the Director's `car.place` asked to be put somewhere, for the next update that may call natives.
@@ -454,6 +474,14 @@ struct State {
 State& g = larecomp::Leak<State>();
 std::atomic<bool> g_active{false};  // anything to do: the one flag TickCars tests
 
+SceneWant& g_plain_model = larecomp::Leak<SceneWant>(SceneWant::Source{
+    [](SceneWant::Notify notify) {
+        return larecomp::cvar::RegisterChangeCallback(
+            "mcla_test_player_model", [notify = std::move(notify)](std::string_view, std::string_view value) { notify(value); });
+    },
+    [] { return larecomp::cvar::GetFlagByName("mcla_test_player_model"); }});
+bool g_plain_model_attempted = false;  // game thread, one request per run
+
 void FlushEvents() {
     for (const CarEvent& e : g.dir.TakeEvents()) {
         if (e.warning) LARECOMP_APP_WARN("[cars] {}", e.text);
@@ -515,10 +543,10 @@ AmbientGate ReadAmbientGate(const uint8_t* base, uint32_t player, bool paused, i
     return gate;
 }
 
-// A name the game keeps at `ptr`: printable ASCII up to a NUL, 47 characters at the most; "" when it is not a name.
-std::string GuestName(const uint8_t* base, uint32_t ptr) {
-    if (!PlausiblePtr(ptr)) return std::string();
-    for (uint32_t span : {48u, 24u, 12u}) {  // a name at the end of a mapped region: a shorter span
+// A NUL-terminated printable ASCII name, read within the name field or the mapped region.
+std::string GuestName(const uint8_t* base, uint32_t ptr, uint32_t limit = 48) {
+    if (!base || !PlausiblePtr(ptr)) return {};
+    for (uint32_t span : {limit, limit / 2, limit / 4}) {
         if (!Mapped(ptr, span)) continue;
         std::string s;
         for (uint32_t i = 0; i < span; ++i) {
@@ -542,6 +570,26 @@ bool EqualNoCase(const std::string& a, const std::string& b) {
         if (LowerAscii(a[i]) != LowerAscii(b[i])) return false;
     }
     return true;
+}
+
+uint32_t FindStockName(const uint8_t* base, const std::string& model) {
+    if (!base || model.empty() || !Mapped(kCarTable, 8)) return 0;
+    const uint32_t count = R16(base, kCarTable + 4);
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t name = CarTableName(base, static_cast<int32_t>(i));
+        if (EqualNoCase(GuestName(base, name, 32), model)) return name;
+    }
+    return 0;
+}
+
+std::string ConfigModel(const uint8_t* base, uint32_t config) {
+    if (!base || !PlausiblePtr(config) || !Mapped(config, kConfigBytes)) return {};
+    return GuestName(base, config + kConfigTypeName, 32);
+}
+
+std::string PlayerModel(const uint8_t* base, uint32_t racer) {
+    if (!base || !PlausiblePtr(racer) || !Mapped(racer, kRacerConfigAt + 4)) return {};
+    return ConfigModel(base, R32(base, racer + kRacerConfigAt));
 }
 
 // The game's own spelling of an ambient type's name (the manager's full type list: [mgr+4] -> [+0] the first type, a type's name pointer at +172, its next link at +20 -> [+0]),
@@ -928,9 +976,34 @@ void LogPlacement(const uint8_t* base, const Director::Next& n, const NativeResu
                       asked_heading, da, dh);
 }
 
-// Makes the call the Director handed out and reports to it. Returns after one native at most.
+PlayerModelChange ChangeStockModel(const uint8_t* base, const Call& c) {
+    const uint32_t name = FindStockName(base, c.text);
+    if (!name) return PlayerModelChange::kUnknown;
+    const uint32_t change = WrapperFor(Native::kChangeCarByConfig);
+    if (!PlausiblePtr(c.racer) || !Mapped(c.racer, kRacerPendingConfigAt + 4) ||
+        !GuestFn(kCreateConfig) || !GuestFn(kLoadConfig) || !GuestFn(kDestroyConfig) || !GuestFn(change)) {
+        return PlayerModelChange::kConfigUnavailable;
+    }
+    // Use the same game loader as a name-based car spawn. An unnamed allocation lets Create return null safely.
+    const GeneratorHold hold(c.paint_seed);
+    const NativeResult made = CallNative(kCreateConfig, {0});
+    const uint32_t config = made.ret_written ? made.ret : 0;
+    if (!PlausiblePtr(config) || !Mapped(config, kConfigBytes)) return PlayerModelChange::kConfigUnavailable;
+
+    const NativeResult loaded = CallNative(kLoadConfig, {config, name});
+    bool submitted = false;
+    if (loaded.ret_written && loaded.ret != 0 && EqualNoCase(ConfigModel(base, config), c.text)) {
+        LARECOMP_APP_INFO("[cars] player submitting stock vehicle {} (paint option {})", c.text, c.paint);
+        // The game's ChangeCarByConfig copies synchronously to racer+60. Streaming reads that copy.
+        submitted = CallNative(change, {c.racer, config}).called;
+    }
+    CallNative(kDestroyConfig, {config});
+    return submitted ? PlayerModelChange::kSubmitted : PlayerModelChange::kConfigUnavailable;
+}
+
 bool PlaceHeldCar(uint32_t racer, const CarHoldPose& pose);
 
+// Makes the operation the Director handed out and reports to it.
 void Execute(const uint8_t* base, const Director::Next& n, uint32_t mgr) {
     const Call& c = n.call;
     Outcome out;
@@ -941,6 +1014,20 @@ void Execute(const uint8_t* base, const Director::Next& n, uint32_t mgr) {
         out.ret = CarTableName(base, c.index);
         LARECOMP_APP_INFO("[cars] {} car table record {} -> name at {}", n.car, c.index, Hex(out.ret));
         g.dir.Report(out);
+        return;
+    }
+    if (c.native == Native::kChangePlayerModel) {
+        g.dir.Report({true, true, static_cast<uint32_t>(ChangeStockModel(base, c))});
+        return;
+    }
+    if (c.native == Native::kVerifyPlayerModel) {
+        float matrix[16];
+        bool ready = EqualNoCase(PlayerModel(base, c.racer), c.text) && ReadCarMatrix(base, c.racer, matrix);
+        if (ready) {
+            const NativeResult streamed = CallNative(WrapperFor(Native::kIsCarStreamed), {c.racer}, false);
+            ready = streamed.ret_written && streamed.ret != 0;
+        }
+        g.dir.Report({true, true, ready ? 1u : 0u});
         return;
     }
     const uint32_t wrapper = WrapperFor(c.native);
@@ -1033,6 +1120,11 @@ void Execute(const uint8_t* base, const Director::Next& n, uint32_t mgr) {
             args = {c.racer, GuestPutVec(0.0f, 0.0f, 0.0f, 0.0f)};
             break;
         case Native::kChangeCarByConfig:
+            if (!PlausiblePtr(c.ptr) || !Mapped(c.ptr, kConfigBytes)) {
+                LARECOMP_APP_ERROR("[cars] {}: the garage config is unreadable", NativeName(c.native));
+                g.dir.Report(out);
+                return;
+            }
             args = {c.racer, c.ptr};
             break;
         case Native::kBrainSetSpeed:
@@ -1096,6 +1188,11 @@ void Execute(const uint8_t* base, const Director::Next& n, uint32_t mgr) {
         std::string value = r.ret_written ? Hex(r.ret) + " (int " + std::to_string(static_cast<int32_t>(r.ret)) + ")" : std::string("(no value)");
         if (r.vec_count > 0) value += "; vec0=" + Triple(r.vec[0][0], r.vec[0][1], r.vec[0][2]);
         LARECOMP_APP_INFO("[cars] {} {} -> {} ({:.3f} ms)", n.car, NativeName(c.native), value, r.ms);
+        if (c.native == Native::kGetProfile && r.ret_written) {
+            const std::string model = ConfigModel(base, r.ret);
+            if (!model.empty()) LARECOMP_APP_INFO("[cars] {} garage slot {} model {}", n.car, c.index, model);
+            if (!PlausiblePtr(r.ret) || !Mapped(r.ret, kConfigBytes)) out.ret = 0;
+        }
         if (c.native == Native::kGetPosition) LogPlacement(base, n, r);
         if (c.native == Native::kAddAmbient && r.ret_written) NoteAmbientPaint(base, n.car, c, static_cast<int32_t>(r.ret));
         if (c.native == Native::kRemoveAmbient) ClearForcedSeed(c.index);
@@ -1332,10 +1429,10 @@ std::vector<CarKey> ReadCarKeys(const Scene& scene) {
         std::string why;
         switch (ParseCarCommand(e.words, &cmd, &why)) {
             case CarParse::kOk:
-                keys.push_back({e.t, e.line, cmd, false});
+                keys.push_back({e.t, e.line, std::move(cmd), false, {}});
                 break;
             case CarParse::kOtherVerb:
-                LARECOMP_APP_WARN("[cars] line {}: 'car {} {}' is not applied: the cars package knows spawn, ambient, delete, profile, at (the player), path and stop", e.line,
+                LARECOMP_APP_WARN("[cars] line {}: 'car {} {}' is not applied: the cars package knows spawn, ambient, delete, profile, model, at, path, stop, hold and release", e.line,
                                   e.words.empty() ? std::string() : e.words[0], e.words.size() > 1 ? e.words[1] : std::string());
                 break;
             case CarParse::kError:
@@ -1414,6 +1511,7 @@ void ApplierApply(const Scene& scene, double t) {
         const bool kinematic_key = (k.cmd.verb == CarVerb::kPath && k.cmd.mode == PathMode::kKinematic) || k.cmd.verb == CarVerb::kStop;
         const double key_clock = (kinematic_key || t - k.t > 0.3) ? director::WorldTimeAt(scene, k.t) : g.path_clock;
         const Director::Applied a = g.dir.Apply(k.cmd, key_clock, route);
+        k.model_result = a.model_result;
         if (a.ok) LARECOMP_APP_INFO("[cars] t={:.2f} (line {}) {}", t, k.line, a.message);
         else LARECOMP_APP_WARN("[cars] t={:.2f} (line {}) {}", t, k.line, a.message);
     }
@@ -1475,8 +1573,11 @@ void ApplierReload(const Scene& scene, double t) {
         bool same = old_due.size() == new_due.size();
         for (size_t i = 0; same && i < old_due.size(); ++i) same = SameKey(*old_due[i], *new_due[i]);
         if (same) {
+            size_t i = 0;
             for (CarKey& k : next) {
-                if (k.cmd.id == id && k.t <= t + 1e-9) k.applied = true;  // in force already
+                if (k.cmd.id != id || k.t > t + 1e-9) continue;
+                k.applied = true;  // in force already
+                k.model_result = old_due[i++]->model_result;
             }
             continue;
         }
@@ -1499,6 +1600,15 @@ void ApplierReload(const Scene& scene, double t) {
                 if (IsPathVerb(k.cmd.verb) && k.cmd.id == id && k.cmd.verb == CarVerb::kPath) g.routes.erase(k.cmd.route);  // the route file may have been written since
             }
             LARECOMP_APP_INFO("[cars] reload: car {} keeps its place, only its path statements changed: they are given to it again", id);
+        } else if (had_car && id == "player") {
+            const auto stock_model = [](const CarKey* key) { return key->cmd.verb == CarVerb::kPlayerModel; };
+            if (std::any_of(old_due.begin(), old_due.end(), stock_model) &&
+                std::none_of(new_due.begin(), new_due.end(), [&](const CarKey* key) {
+                    return stock_model(key) || key->cmd.verb == CarVerb::kProfile;
+                })) {
+                g.dir.RestorePlayer();
+                g_active.store(true, std::memory_order_relaxed);
+            }
         } else if (had_car) {
             CarCommand del;
             del.id = id;
@@ -1538,7 +1648,8 @@ struct Registrar {
 // ---------------------------------------------------------------- the public side
 
 void TickCars() {
-    if (!g_active.load(std::memory_order_relaxed)) return;
+    const bool plain_requested = !g_plain_model_attempted && g_plain_model.IsSet() && CurrentSceneState() == SceneState::kOff;
+    if (!g_active.load(std::memory_order_relaxed) && !plain_requested) return;
     uint8_t* base = Membase();
     if (!base) return;
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
@@ -1574,7 +1685,19 @@ void TickCars() {
     const bool calls_ok = world && g.ready_ticks >= kSettleTicks;
     if (calls_ok && !g.was_ready) LARECOMP_APP_INFO("[cars] the world is ready for native calls (a car on the road, not paused, the opponent manager at {})", Hex(mgr));
     g.was_ready = calls_ok;
-    const Director::Next next = g.dir.Poll(now, player, calls_ok);
+    const bool free_roam = calls_ok && RpcInFreeRoam();
+    if (plain_requested && free_roam && !g.dir.dresser().Busy()) {
+        g_plain_model_attempted = true;
+        CarCommand cmd;
+        std::string why;
+        if (ParseCarCommand({"player", "model", g_plain_model.Wanted()}, &cmd, &why) == CarParse::kOk) {
+            g.dir.Apply(cmd);
+            g_active.store(true, std::memory_order_relaxed);
+        } else {
+            LARECOMP_APP_WARN("[cars] mcla_test_player_model: {}", why);
+        }
+    }
+    const Director::Next next = g.dir.Poll(now, player, calls_ok, free_roam);
     if (next.call.native != Native::kNone) Execute(base, next, mgr);
     if (calls_ok) TickPaths(base, mgr);
     else g.held_racers.clear();
@@ -1660,14 +1783,16 @@ std::string RouteOfCar(const std::string& id) {
 }
 }  // namespace
 
-std::vector<SceneCarInfo> ListSceneCars() {
+std::vector<SceneCarInfo> ListSceneCars(bool read_player_model) {
     std::vector<SceneCarInfo> out;
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    const uint8_t* base = read_player_model ? Membase() : nullptr;
+    const std::string player_model = base ? PlayerModel(base, PlayerRacer(base)) : std::string();
     bool have_player = false;
     for (const CarEntry& e : g.dir.registry().entries()) {
         SceneCarInfo i;
         i.id = e.id;
-        i.model = ModelOfCar(e.id);
+        i.model = e.is_player && !player_model.empty() ? player_model : ModelOfCar(e.id);
         i.ready = e.have_pose;
         if (e.have_pose) {
             i.position[0] = e.pose.position[0], i.position[1] = e.pose.position[1], i.position[2] = e.pose.position[2];
@@ -1685,7 +1810,7 @@ std::vector<SceneCarInfo> ListSceneCars() {
         if (PoseOf("player", nullptr, &p)) {
             SceneCarInfo i;
             i.id = "player";
-            i.model = "player";
+            i.model = player_model.empty() ? "player" : player_model;
             i.ready = true;
             i.position[0] = p.position[0], i.position[1] = p.position[1], i.position[2] = p.position[2];
             i.heading = p.heading;
@@ -1723,6 +1848,53 @@ std::vector<std::string> ListCarModels() {
     return names;
 }
 
+std::vector<StockCarModel> ListStockCarModels() {
+    std::vector<StockCarModel> models;
+    const uint8_t* base = Membase();
+    if (!base || !Mapped(kCarTable, 8)) return models;
+    const uint32_t count = R16(base, kCarTable + 4);
+    const bool have_classes = Mapped(kCarClassNames, 4 * kCarClassCount);
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t record = CarTableRecord(base, i);
+        if (!record) continue;
+        std::string name = GuestName(base, R32(base, record), 32);
+        if (!car_verbs_detail::IsStockModelName(car_verbs_detail::Lower(name))) continue;
+        const uint32_t cls = R32(base, record + kCarClassAt);
+        std::string class_name;
+        if (cls == kBikeClass) class_name = "bike";
+        else if (have_classes && cls < kCarClassCount) class_name = GuestName(base, R32(base, kCarClassNames + 4 * cls));
+        models.push_back({std::move(name), car_verbs_detail::Lower(class_name), cls});
+    }
+    return models;
+}
+
+bool PlayerModelReadyToChange() {
+    const uint8_t* base = Membase();
+    return base && RpcInFreeRoam() && PlayerRacer(base) != 0 && !GamePaused(base);
+}
+
+bool IsStockCarModel(const std::string& model) {
+    return FindStockName(Membase(), model) != 0;
+}
+
+std::shared_ptr<PlayerModelResult> QueuePlayerModel(const CarCommand& cmd, int64_t timeout_ms) {
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    if (g.dir.dresser().Busy()) return {};
+    auto result = g.dir.Apply(cmd).model_result;
+    if (!result) return {};
+    result->deadline_ms = NowMs() + timeout_ms;
+    g_active.store(true, std::memory_order_relaxed);
+    return result;
+}
+
+std::shared_ptr<PlayerModelResult> RestorePlayerModel() {
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    auto result = std::make_shared<PlayerModelResult>();
+    g.dir.RestorePlayer(result);
+    if (!result->done) g_active.store(true, std::memory_order_relaxed);
+    return result;
+}
+
 namespace {
 
 bool CarsSettled(bool for_take, std::string* waiting_for) {
@@ -1736,6 +1908,14 @@ bool CarsSettled(bool for_take, std::string* waiting_for) {
     if (for_take && g.take_seek_t) return wait("the car keys for the take's start time have not run");
     for (const CarKey& k : g.keys) {
         if (!k.applied && k.t <= g.last_scene_t + 1e-9) return wait("the key for car " + k.cmd.id + " on line " + std::to_string(k.line) + " has not run");
+    }
+    for (auto it = g.keys.rbegin(); it != g.keys.rend(); ++it) {
+        if (!it->applied) continue;
+        if (it->cmd.verb == CarVerb::kProfile) break;
+        if (it->cmd.verb != CarVerb::kPlayerModel || !it->model_result) continue;
+        if (!it->model_result->done) return wait("the stock model is not ready");
+        if (!it->model_result->error.empty()) return wait(it->model_result->error);
+        break;
     }
     return g.dir.CarsSettled(for_take ? std::optional<double>(g.path_clock) : std::nullopt, waiting_for);
 }
@@ -1873,9 +2053,14 @@ void TickCars() {}
 bool GetCarPose(std::string_view, CarPose*) { return false; }
 bool CarMatrixById(const char*, float[16]) { return false; }
 size_t SceneCarCount() { return 0; }
-std::vector<SceneCarInfo> ListSceneCars() { return {}; }
+std::vector<SceneCarInfo> ListSceneCars(bool) { return {}; }
 int PlaceCar(std::string_view, const double[3], double, bool) { return 1; }
 std::vector<std::string> ListCarModels() { return {}; }
+std::vector<StockCarModel> ListStockCarModels() { return {}; }
+bool PlayerModelReadyToChange() { return false; }
+bool IsStockCarModel(const std::string&) { return false; }
+std::shared_ptr<PlayerModelResult> QueuePlayerModel(const CarCommand&, int64_t) { return {}; }
+std::shared_ptr<PlayerModelResult> RestorePlayerModel() { return {}; }
 bool SceneCarsSettled(std::string*) { return true; }
 void PrepareSceneCarsForTake(double) {}
 bool SceneCarsReadyForTake(std::string*) { return true; }
