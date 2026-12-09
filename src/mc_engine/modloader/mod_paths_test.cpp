@@ -574,6 +574,13 @@ void TestModDirectoryMoveFallback(const fs::path& root) {
     CHECK(fs::remove(from / "other.bin"));
   }
   const auto unavailable = [](const auto&, const auto&) { return std::make_error_code(std::errc::function_not_supported); };
+  WriteModFiles(from, original);
+  const auto fail = [](const auto&, const auto& target) {
+    CHECK(fs::is_directory(target) && fs::is_empty(target));
+    return std::make_error_code(std::errc::io_error);
+  };
+  CHECK(MoveModDirectoryWithFallback(from, to, unavailable, fail) == std::errc::io_error);
+  CHECK(!fs::exists(to) && ReadModFiles(from) == original);
   const auto fill = [](const auto&, const fs::path& target) {
     WriteModFiles(target, {{"other.bin", "arrived during move"}});
     return std::make_error_code(std::errc::directory_not_empty);
@@ -591,10 +598,11 @@ void TestSweepStaleDownloads(const fs::path& root) {
   const auto stale = root / ".download_Mod_1_2";
   const auto fresh = root / ".download_Mod_3_4";
   const auto other = root / ".download_Mod_1_5_6";
-  const auto unrelated = root / ".download_Mod_7_extra";
+  const auto legacy = root / ".download_Mod";
+  const auto unrelated = root / ".download_Mod_7 extra";
   const auto numbered_file = root / ".download_Mod_8_9";
   const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
-  for (const auto& folder : {stale, fresh, other, unrelated}) {
+  for (const auto& folder : {stale, fresh, other, legacy, unrelated}) {
     WriteModFiles(folder, {{"files/payload.bin", "incomplete download"}});
     if (folder != fresh) fs::last_write_time(folder, old);
   }
@@ -602,6 +610,7 @@ void TestSweepStaleDownloads(const fs::path& root) {
   fs::last_write_time(numbered_file, old);
   SweepStaleModDownloads(root, "Mod");
   CHECK(!fs::exists(stale));
+  CHECK(!fs::exists(legacy));
   CHECK(IsDir(other));
   SweepStaleModDownloads(root);
   CHECK(!fs::exists(other));
@@ -730,6 +739,7 @@ void TestDownloadAttemptIsolation(const fs::path& root) {
     CHECK(second.BackupDir() != first.BackupDir());
     CHECK(fs::is_empty(second.StagedDir()));
   }
+  SweepStaleModDownloads(root);
   CHECK(ReadModFiles(first.StagedDir()) == kIncomingMod);
   CHECK(PublishDownloadedMod(first, final).empty());
   CHECK(ReadModFiles(final) == kIncomingMod);
@@ -765,6 +775,27 @@ void TestRestoreRecordSelection(const fs::path& root) {
   CHECK(IsDir(pending / ".old_Unrelated_3_3"));
 }
 
+void TestDeleteBlockedBackup(const fs::path& root) {
+  using namespace larecomp::browser::download;
+  const auto final = root / "Test.Mod";
+  const auto pending = ModSibling(final, ".restore_");
+  const auto blocked = root / ".old_Test.Mod_1_1";
+  const auto other = root / ".old_Test.Mod_2_2";
+  WriteModFiles(final, kIncomingMod);
+  WriteModFiles(blocked, kPreviousMod);
+  WriteModFiles(other, kPreviousMod);
+  CHECK(!RecordPendingRestore(final, blocked));
+  CHECK(!RestoreSelectedMod(final, blocked).empty());
+  CHECK(!RecordPendingRestore(final, other));
+
+  CHECK(!DeleteModBackup(blocked));
+  CHECK(!fs::exists(blocked) && !fs::exists(pending / blocked.filename()));
+  CHECK(ReadModFiles(final) == kIncomingMod);
+  CHECK(ReadModFiles(other) == kPreviousMod && IsDir(pending / other.filename()));
+  CHECK(!DeleteModBackup(other));
+  CHECK(!fs::exists(pending));
+}
+
 }  // namespace
 
 int main() {
@@ -794,6 +825,7 @@ int main() {
   TestBlockedRestoreCanBeRetried(root / "blocked-restore");
   TestDownloadAttemptIsolation(root / "separate-attempts");
   TestRestoreRecordSelection(root / "restore-selection");
+  TestDeleteBlockedBackup(root / "delete-blocked-backup");
   fs::remove_all(root, ec);
   CHECK(!ec);
 
