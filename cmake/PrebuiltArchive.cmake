@@ -6,6 +6,21 @@ endif()
 
 set(LARECOMP_PREBUILT_ROOTS "" CACHE STRING "Additional toolchain roots to remove from archive paths")
 
+set(LARECOMP_PREBUILT_LOCAL_larecomp
+    src/mc_engine/hooks/race_line.cpp
+    src/mc_engine/modloader/xcompress.cpp)
+set(LARECOMP_PREBUILT_LOCAL_larecomp_gpu
+    src/gpu/latency_d3d12.cpp src/gpu/xess_sr.cpp src/gpu/xess_sr_vulkan.cpp
+    src/gpu/temporal_ffx.cpp src/gpu/temporal_ffx_dx12.cpp src/gpu/temporal_ffx_vk.cpp
+    src/gpu/frame_generation_ffx.cpp src/gpu/ray_regen.cpp
+    src/gpu/temporal_dlss.cpp src/gpu/temporal_dlss_ngx.cpp
+    # These units use the locally compiled features for availability and startup waits.
+    src/gpu/temporal_backend.cpp src/gpu/ray_regen_plan.cpp src/gpu/gi_apply.cpp
+    src/machine_facts/gpu_facts.cpp src/gpu/prebuilt_adapters.cpp)
+set(LARECOMP_PREBUILT_LOCAL_larecomp_xess_loader src/gpu/xess_loader.cpp)
+set(LARECOMP_PREBUILT_LIBRARIES larecomp larecomp_o1heap larecomp_shaderpack larecomp_file_replace
+    larecomp_citypack larecomp_zstd XenosRecompLib fmt plume)
+
 if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
     # Use normal variables so another configure can return to the player's cache settings.
     foreach(kit FFX FFX_LINUX DLSS XESS DXC_HOST DXC_LINUX)
@@ -14,6 +29,10 @@ if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
     foreach(input FFX_SDK_DIR FFX_LINUX_DIR STREAMLINE_DIR STREAMLINE_ZIP XESS_ZIP NRD_TEST_ROOT)
         set(LARECOMP_${input} "")
     endforeach()
+    set(local_sources ${LARECOMP_PREBUILT_LOCAL_larecomp} ${LARECOMP_PREBUILT_LOCAL_larecomp_gpu}
+        ${LARECOMP_PREBUILT_LOCAL_larecomp_xess_loader})
+    list(JOIN local_sources "\n" local_sources)
+    file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/prebuilt-local-sources.txt" CONTENT "${local_sources}\n")
 endif()
 
 function(larecomp_prebuilt_key)
@@ -131,6 +150,12 @@ function(larecomp_prebuilt_key)
     if(NOT EXISTS "${package}/LICENSES/LICENSE")
         message(FATAL_ERROR "The public archive package is missing its LICENSES folder or main licence.")
     endif()
+    execute_process(COMMAND "${CMAKE_AR}" t "${LARECOMP_PUBLIC_ARCHIVE}"
+        OUTPUT_VARIABLE members COMMAND_ERROR_IS_FATAL ANY)
+    string(STRIP "${members}" members)
+    string(REPLACE "\r" "" members "${members}")
+    string(REPLACE "\n" ";" members "${members}")
+    set_property(GLOBAL PROPERTY LARECOMP_PREBUILT_MEMBERS "${members}")
 endfunction()
 
 function(larecomp_stage_prebuilt_licences target)
@@ -140,8 +165,7 @@ function(larecomp_stage_prebuilt_licences target)
 endfunction()
 
 function(larecomp_public_archive)
-    set(libraries larecomp larecomp_o1heap larecomp_shaderpack larecomp_file_replace
-        larecomp_citypack larecomp_zstd XenosRecompLib fmt plume)
+    set(libraries ${LARECOMP_PREBUILT_LIBRARIES})
     set(roots "${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}" "${LARECOMP_PREBUILT_SDK_ROOT}")
     cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH compiler_bin)
     cmake_path(GET compiler_bin PARENT_PATH compiler_root)
@@ -177,23 +201,77 @@ function(larecomp_public_archive)
     add_custom_target(larecomp_public_archive DEPENDS "${archive}")
 endfunction()
 
-function(larecomp_partition_renderer target)
-    set(adapters latency_d3d12.cpp xess_sr.cpp xess_sr_vulkan.cpp temporal_ffx.cpp
-        temporal_ffx_dx12.cpp temporal_ffx_vk.cpp frame_generation_ffx.cpp ray_regen.cpp
-        temporal_dlss.cpp temporal_dlss_ngx.cpp)
-    # These consumers report the locally compiled kits or gate a startup wait.
-    list(APPEND adapters temporal_backend.cpp ray_regen_plan.cpp gi_apply.cpp)
-    get_target_property(sources ${target} SOURCES)
-    if(LARECOMP_PUBLIC_ARCHIVE_ONLY)
-        list(REMOVE_ITEM sources ${adapters})
-        target_compile_definitions(${target} PRIVATE ${LARECOMP_PREBUILT_DEFINES})
-    else()
-        foreach(source IN LISTS sources)
-            if(NOT source IN_LIST adapters)
-                list(REMOVE_ITEM sources "${source}")
+function(larecomp_require_archive_member source)
+    if(source MATCHES "\\.(c|cc|cpp|cxx|S|s|asm)$")
+        get_property(members GLOBAL PROPERTY LARECOMP_PREBUILT_MEMBERS)
+        cmake_path(GET source FILENAME name)
+        set(choices "${name}.o" "${name}.obj")
+        foreach(member IN LISTS choices)
+            if(member IN_LIST members)
+                return()
             endif()
         endforeach()
-        list(APPEND sources prebuilt_adapters.cpp)
+        message(FATAL_ERROR "Prebuilt source ${source} is neither an archive member nor listed as local.")
     endif()
-    set_property(TARGET ${target} PROPERTY SOURCES "${sources}")
+endfunction()
+
+function(larecomp_partition_sources target out)
+    set(kept "")
+    foreach(source IN LISTS ARGN)
+        cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE absolute)
+        cmake_path(RELATIVE_PATH absolute BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE relative)
+        if(relative IN_LIST LARECOMP_PREBUILT_LOCAL_${target})
+            if(LARECOMP_PUBLIC_ARCHIVE)
+                list(APPEND kept "${source}")
+            endif()
+        elseif(LARECOMP_PUBLIC_ARCHIVE_ONLY)
+            list(APPEND kept "${source}")
+        else()
+            larecomp_require_archive_member("${source}")
+        endif()
+    endforeach()
+    set(${out} "${kept}" PARENT_SCOPE)
+endfunction()
+
+function(larecomp_check_local_sources target)
+    foreach(source IN LISTS ARGN)
+        if(NOT "src/gpu/${source}" IN_LIST LARECOMP_PREBUILT_LOCAL_${target})
+            message(FATAL_ERROR "Renderer kit source src/gpu/${source} must be listed as local.")
+        endif()
+    endforeach()
+endfunction()
+
+function(larecomp_use_archived_libraries)
+    set(libraries ${LARECOMP_PREBUILT_LIBRARIES})
+    list(REMOVE_ITEM libraries larecomp)
+    foreach(library IN LISTS libraries)
+        get_target_property(sources ${library} SOURCES)
+        foreach(source IN LISTS sources)
+            larecomp_require_archive_member("${source}")
+        endforeach()
+    endforeach()
+endfunction()
+
+# Inspect the renderer's kit declarations even when no kit is available.
+# Calls in this section use literal source paths, so a new kit source must
+# be explicitly classified before either archive mode can configure.
+function(larecomp_check_kit_sources file)
+    file(READ "${file}" cmake_text)
+    string(FIND "${cmake_text}" "# BEGIN KIT SOURCES" begin)
+    string(FIND "${cmake_text}" "# END KIT SOURCES" end)
+    if(begin EQUAL -1 OR end LESS_EQUAL begin)
+        message(FATAL_ERROR "The renderer kit source declarations are missing their boundary.")
+    endif()
+    math(EXPR length "${end} - ${begin}")
+    string(SUBSTRING "${cmake_text}" ${begin} ${length} kit_section)
+    string(REGEX REPLACE "#[^\n]*" "" kit_section "${kit_section}")
+    string(TOLOWER "${kit_section}" kit_section)
+    string(REGEX MATCHALL "target_sources[ \t\r\n]*\\([^)]*\\)" declarations "${kit_section}")
+    foreach(declaration IN LISTS declarations)
+        if(NOT declaration MATCHES "^target_sources[ \t\r\n]*\\([ \t\r\n]*larecomp_gpu[ \t\r\n]+private[ \t\r\n]+([^)]*)\\)$")
+            message(FATAL_ERROR "Invalid renderer kit source declaration: ${declaration}")
+        endif()
+        separate_arguments(sources UNIX_COMMAND "${CMAKE_MATCH_1}")
+        larecomp_check_local_sources(larecomp_gpu ${sources})
+    endforeach()
 endfunction()

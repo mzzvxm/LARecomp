@@ -1,14 +1,16 @@
 import hashlib
 import json
+from argparse import Namespace
 from pathlib import Path
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
-from checks import check_closure, check_members, check_strings, compiled_dependencies, object_paths
+from checks import check_archive, check_closure, check_members, check_strings, compiled_dependencies, object_paths
 from package import LICENSES, identity, write_package
 
 
@@ -30,7 +32,47 @@ class Fixture(unittest.TestCase):
             check_members(public, [self.obj.name, 'private.obj'])
         for planted in (self.obj.with_name('temporal_dlss.cpp.obj'), self.build / 'generated/guest.cpp.obj'):
             with self.subTest(planted=planted), self.assertRaisesRegex(ValueError, 'public target set'):
-                object_paths({self.obj, planted}, self.build)
+                object_paths({self.obj, planted}, self.build, {'temporal_dlss.cpp'})
+
+    def test_archive_check_reads_the_cmake_registry_and_compiler_inputs(self):
+        registry = self.build / 'prebuilt-local-sources.txt'
+        registry.write_text('src/gpu/private_adapter.cpp\n', encoding='utf-8')
+        self.archive.write_bytes(b'public code')
+        args = Namespace(source=self.source, build=self.build, ninja='ninja', ar='ar',
+                         input_root=[], path_root=[])
+        for obj, deps, reason in (
+            (self.obj.with_name('private_adapter.cpp.obj'), '', 'outside the public target set'),
+            (self.obj, '    ../source/src/gpu/nvapi.h\n', 'local-only input'),
+        ):
+            relative = obj.relative_to(self.build).as_posix()
+            records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n{deps}'
+            with patch('checks.output', side_effect=[relative, obj.name, records]):
+                with self.assertRaisesRegex(ValueError, reason):
+                    check_archive(args)
+
+    @unittest.skipUnless(shutil.which('cmake'), 'CMake is required for the source partition test')
+    def test_a_new_inactive_kit_source_must_be_classified_in_both_modes(self):
+        repo = Path(__file__).resolve().parents[2]
+        gpu = (repo / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
+        needle = 'target_sources(larecomp_gpu PRIVATE temporal_ffx.cpp)'
+        self.assertIn(needle, gpu)
+        fixture = self.source / 'renderer.cmake'
+        (self.source / 'CMakeLists.txt').write_text(
+            'cmake_minimum_required(VERSION 3.25)\nproject(Partition NONE)\n'
+            f'include("{(repo / "cmake/PrebuiltArchive.cmake").as_posix()}")\n'
+            'if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)\n'
+            '  larecomp_check_kit_sources("${CMAKE_CURRENT_SOURCE_DIR}/renderer.cmake")\nendif()\n',
+            encoding='utf-8')
+        for mode in ('-DLARECOMP_PUBLIC_ARCHIVE_ONLY=ON', '-DLARECOMP_PUBLIC_ARCHIVE=archive.a'):
+            with self.subTest(mode=mode):
+                command = ['cmake', '-S', self.source, '-B', self.build / mode[2:].split('=')[0], mode]
+                fixture.write_text(gpu, encoding='utf-8')
+                subprocess.run(command, check=True, capture_output=True, text=True)
+                fixture.write_text(gpu.replace(needle, needle + '\n    target_sources(larecomp_gpu PRIVATE temporal_xyz.cpp)'),
+                                   encoding='utf-8')
+                planted = subprocess.run(command, capture_output=True, text=True)
+                self.assertNotEqual(planted.returncode, 0)
+                self.assertIn('Renderer kit source src/gpu/temporal_xyz.cpp must be listed as local', planted.stderr)
 
     def test_closure_refuses_game_vendor_and_unlisted_roots(self):
         sdk = self.root / 'sdk'
