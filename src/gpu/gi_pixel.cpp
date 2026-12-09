@@ -878,8 +878,8 @@ void GiPixel::ReplayResolveEnd(plume::RenderCommandList& list) {
 }
 
 void GiPixel::ReferenceApplyBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
-                                  Layout layout, uint32_t samples) {
-  if (reference_ && denoiser_reference::Active()) reference_->BeginApply(list, texture, format, layout, samples, frame_);
+                                  Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples) {
+  if (reference_ && denoiser_reference::Active()) reference_->BeginApply(list, texture, format, layout, width, height, scale, samples, frame_);
 }
 
 void GiPixel::ReferenceApplyEnd(plume::RenderCommandList& list) {

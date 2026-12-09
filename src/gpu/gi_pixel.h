@@ -108,7 +108,7 @@ class GiPixel {
                           plume::RenderTextureLayout layout, uint32_t width, uint32_t height, uint32_t samples);
   void ReplayResolveEnd(plume::RenderCommandList& list);
   void ReferenceApplyBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
-                           plume::RenderTextureLayout layout, uint32_t samples);
+                           plume::RenderTextureLayout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples);
   void ReferenceApplyEnd(plume::RenderCommandList& list);
   // Puts the denoised image, its guides and the flag in the apply's copy of the field's frame; false (the frame untouched) when there is no image this frame.
   bool Publish(gi::GiFrame* frame) const;
