@@ -1083,6 +1083,7 @@ endif()
 add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
     latency_xell_reducer_test.cpp latency_frame_ids.cpp)
 target_link_libraries(larecomp_latency_xell_reducer_test PRIVATE Threads::Threads)
+add_executable(larecomp_latency_xell_pacing_test EXCLUDE_FROM_ALL latency_xell_pacing_test.cpp)
 
 # The latency reducers' vendor halves (latency.h), beside the backend files they sit with.
 if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
