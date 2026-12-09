@@ -1,4 +1,5 @@
 #include "latency_frame_ids.h"
+#include "latency_xell_pacing.h"
 
 #include <array>
 #include <cstdio>
@@ -168,7 +169,8 @@ void SupersedeUpdateWhileSleeping() {
 
 void ResetOnlyAfterWrap() {
   FrameIds ids(UINT32_MAX - 2);
-  RecordingReducer reducer;
+  auto reducer = std::make_shared<RecordingReducer>();
+  auto proxy = reducer;
   Check(ids.Attach(), "attach near wrap");
   Check(!ids.ReadyToReset(), "an empty attached tracker needs a pending wrap to reset");
   const auto before = ids.Start(kEpoch);
@@ -177,8 +179,8 @@ void ResetOnlyAfterWrap() {
   Check(XellFrameId(last) == UINT32_MAX && ids.NeedsReset(), "last sdk id requires reset");
   Check(!ids.ReadyToReset(), "wrap cannot start while the last frame is live");
   Check(!ids.Start(kEpoch) && !ids.Attach(), "no new token or reset while attached at wrap");
-  reducer.Submit(ids, last);
-  Check(reducer.Send(ids, last, Phase::kPresentStart) && reducer.Send(ids, last, Phase::kPresentEnd),
+  reducer->Submit(ids, last);
+  Check(reducer->Send(ids, last, Phase::kPresentStart) && reducer->Send(ids, last, Phase::kPresentEnd),
         "last id still completes before reset");
   Check(ids.ReadyToReset(), "wrap can fence the queue after the last present");
   ids.Detach();
@@ -186,11 +188,22 @@ void ResetOnlyAfterWrap() {
   Check(ids.Attach(false) && ids.ReadyToReset() && !ids.Start(kEpoch),
         "resuming markers for the same context cannot reuse an SDK ID");
   ids.Detach();
-  Check(ids.Quiesced() && ids.Attach(), "quiesce before replacing the session");
+  Check(ids.Quiesced(), "quiesce before replacing the session");
+  std::weak_ptr<RecordingReducer> retired = reducer;
+  const auto create = [&] {
+    Check(retired.expired(), "destroy the old context before creating its successor");
+    return std::make_shared<RecordingReducer>();
+  };
+  Check(!ReplaceUnsharedXell(reducer, create) && reducer == proxy,
+        "a live proxy and the game still share the old context");
+  proxy.reset();
+  Check(ReplaceUnsharedXell(reducer, create), "replace the drained context after proxy teardown");
+  proxy = reducer;
+  Check(ids.Attach(), "attach the rebuilt proxy and marker stream to the replacement");
   const auto first = ids.Start(kEpoch);
   Check(first.value == uint64_t{UINT32_MAX} + 1 && XellFrameId(first) == 1 && !ids.NeedsReset(),
         "sdk id wraps after reset while the wide id advances");
-  Check(!reducer.Send(ids, last, Phase::kSleep) && reducer.Send(ids, first, Phase::kSleep),
+  Check(proxy == reducer && !proxy->Send(ids, last, Phase::kSleep) && reducer->Send(ids, first, Phase::kSleep),
         "old token remains invalid across reattachment with the same epoch");
   Check(XellFrameId({}) == 0, "zero means unmarked");
   FrameIds exhausted(UINT64_MAX);

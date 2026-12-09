@@ -523,6 +523,19 @@ static void PauseXellFrames(Module& m) {
   m.handover = {};
 }
 
+#if defined(LARECOMP_GPU_HAS_D3D12)
+std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain) {
+  auto& m = M();
+  std::lock_guard lock(m.xell_mutex);
+  if (m.xell_pacing.Stopped()) return {};
+  if (!m.xell) {
+    m.xell = CreateXellReducer(device, chain, /*pass_through=*/true);
+    if (m.xell) m.xell_active.store(m.xell_ids.Attach(), std::memory_order_release);
+  }
+  return m.xell_active.load(std::memory_order_relaxed) ? m.xell : nullptr;
+}
+#endif
+
 void StopXellFrames() {
   auto& m = M();
   std::lock_guard lock(m.xell_mutex);
@@ -561,7 +574,20 @@ void PollXellPacing(Device& device, SwapChain& chain,
     return idle && !lost ? Drain::kReady : Drain::kFailed;
   }, [&](XellMode mode, bool replace) {
     if (m.xell_pacing.Stopped()) return false;
-    if (replace) {
+    if (replace && chain.using_xess_proxy()) {
+      chain.RecreateXessProxy([&]() -> std::shared_ptr<XellReducer> {
+        std::lock_guard lock(m.xell_mutex);
+        if (m.xell_pacing.Stopped()) return {};
+        installed = ReplaceUnsharedXell(m.xell, [&] {
+          return CreateXellReducer(device, chain, /*pass_through=*/true);
+        });
+        return installed ? m.xell : nullptr;
+      });
+      if (!installed) return false;
+      REXLOG_INFO("[gpu] XeLL: context replaced after draining the XeSS proxy");
+    } else if (replace) {
+      // A proxy whose SDK teardown failed can still retain the old context.
+      if (m.xell.use_count() != 1) return false;
       auto replacement = m.xell->CreateReplacement();
       if (!replacement) return false;
       std::lock_guard lock(m.xell_mutex);
