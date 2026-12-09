@@ -15,6 +15,7 @@
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/modloader/rpf3.h"
 #include "mc_engine/music/audio_dat.h"
+#include "mc_engine/music/id3_tags.h"
 #include "mc_engine/music/wave_bank.h"
 #include "os/environment.h"
 
@@ -530,14 +531,16 @@ void WriteManifestTemplate(const fs::path& folder) {
 #
 # NAMING
 #
-# The file name is read as "Artist - Title.mp3", which is the convention the
+# If the file's tags (ID3) have a title, the radio shows "Artist - Title" from
+# them, or the title alone when there is no artist. Otherwise it shows the file
+# name, so name untagged files "Artist - Title.mp3", which is the convention the
 # shipped songs follow:
 #
 #     Some Band - A Song.mp3   ->  radio shows "Some Band - A Song"
 #     A Song.mp3               ->  radio shows "A Song"
 #
-# Everything below is optional. It only exists to override what the file name
-# already says.
+# Everything below is optional. It only exists to override what the tags and the
+# file name already say.
 #
 #
 # DEFAULTS
@@ -572,8 +575,8 @@ void WriteManifestTemplate(const fs::path& folder) {
 #     bank      the audio file name inside the archive
 #     title     the string-table key behind `display`
 #
-# Use `display` when the file name is ugly but you do not want to rename the
-# file. Everything except `display` is a single word: anything after the first
+# Use `display` when both the tags and the file name are ugly. It wins over
+# both. Everything except `display` is a single word: anything after the first
 # space is ignored, so a stray explanation left on the line does no harm.
 #
 #
@@ -658,7 +661,9 @@ int GenreFromName(const std::string& text, int fallback) {
 }
 
 // Fills in everything a song needs from its file name, read as
-// "Artist - Title" -- the convention the shipped names follow.
+// "Artist - Title" -- the convention the shipped names follow. The ID3 tags only
+// change what the radio shows: the internal names are what a saved playlist
+// refers to, so they stay tied to the file name.
 Song SongFromFile(const fs::path& path, const Override& defaults, const Override& own) {
     const std::string stem = PathUtf8(path.stem());
     std::string artist, title = stem;
@@ -680,7 +685,8 @@ Song SongFromFile(const fs::path& path, const Override& defaults, const Override
                  (artist.empty() ? "_" + Camel(stem)
                                  : "_" + Camel(artist) + "_" + Camel(title));
     song.bank = Lower(tail);
-    song.display = stem;
+    song.display = TagDisplay(ReadId3Tags(path));
+    if (song.display.empty()) song.display = stem;
 
     if (!own.name.empty()) song.name = own.name;
     if (!own.title.empty()) song.title = own.title;
