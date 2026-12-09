@@ -13,6 +13,7 @@
 #include "backend.h"
 #include "latency.h"
 #include "latency_frame_ids.h"
+#include "latency_xell_pacing.h"
 
 namespace plume {
 struct RenderDevice;
@@ -97,8 +98,8 @@ class XellReducer {
   static constexpr Kind kind = Kind::kXeLL;
   virtual ~XellReducer() = default;
   virtual void* Context() const = 0;
-  virtual bool SetMode(bool on) = 0;
-  bool Mode() const { return false; }
+  // The render thread calls this after marker calls and GPU work have drained.
+  virtual bool SetMode(XellMode mode) = 0;
   virtual bool Emit(FrameId id, FramePhase phase) = 0;
   virtual std::shared_ptr<XellReducer> PollReplacement(plume::RenderCommandQueue* queue) = 0;
 };

@@ -404,7 +404,7 @@ class D3D12Xell final : public XellReducer {
   }
 
   static std::shared_ptr<XellReducer> Create(ID3D12Device* device, const xess::LlApi& api,
-                                             std::string& why) {
+                                             std::string& why, XellMode initial = {}) {
     auto reducer = std::make_shared<D3D12Xell>(device, api);
     xell_context_handle_t context = nullptr;
     const auto result = api.xellD3D12CreateContext(device, &context);
@@ -413,14 +413,19 @@ class D3D12Xell final : public XellReducer {
       return {};
     }
     reducer->context_ = context;
-    const auto mode = reducer->ApplyPassThrough();
-    if (mode == XELL_RESULT_SUCCESS) return reducer;
-    why = "pass-through mode refused: " + XellFailure(mode);
+    const auto result_mode = reducer->ApplyMode(initial);
+    if (result_mode == XELL_RESULT_SUCCESS) return reducer;
+    why = "mode refused: " + XellFailure(result_mode);
     return {};
   }
 
   void* Context() const override { return context_; }
-  bool SetMode(bool on) override { return !on; }
+  bool SetMode(XellMode mode) override {
+    const auto result = ApplyMode(mode);
+    if (result == XELL_RESULT_SUCCESS) return true;
+    REXLOG_WARN("[gpu] XeLL sleep mode refused: {}", XellFailure(result));
+    return false;
+  }
 
   bool Emit(FrameId id, FramePhase phase) override {
     constexpr std::array markers{XELL_SIMULATION_START, XELL_INPUT_SAMPLE, XELL_SIMULATION_END,
@@ -447,21 +452,26 @@ class D3D12Xell final : public XellReducer {
     }
     if (drain_->GetCompletedValue() != 1) return {};
     std::string why;
-    auto next = Create(device_.Get(), api_, why);
+    auto next = Create(device_.Get(), api_, why, mode_);
     reset_failed_ = !next;
     if (!next) REXLOG_WARN("[gpu] XeLL could not reset frame IDs: {}", why);
     return next;
   }
 
  private:
-  xell_result_t ApplyPassThrough() {
-    const xell_sleep_params_t params{};
-    return api_.xellSetSleepMode(context_, &params);
+  xell_result_t ApplyMode(XellMode mode) {
+    xell_sleep_params_t params{};
+    params.bLowLatencyMode = mode.enabled;
+    params.minimumIntervalUs = mode.interval_us;
+    const auto result = api_.xellSetSleepMode(context_, &params);
+    if (result == XELL_RESULT_SUCCESS) mode_ = mode;
+    return result;
   }
 
   Microsoft::WRL::ComPtr<ID3D12Device> device_;
   const xess::LlApi& api_;
   xell_context_handle_t context_ = nullptr;
+  XellMode mode_;  // render thread or initial context creation
   Microsoft::WRL::ComPtr<ID3D12Fence> drain_;
   bool reset_failed_ = false;  // render thread
   std::atomic<bool> reported_failure_{false};
