@@ -45,6 +45,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -173,8 +174,7 @@ uint32_t HeapPointer(uint32_t at) {
     return ptr >= 0x40000000u && ptr < 0xBFFF0000u && (ptr & 3u) == 0 ? ptr : 0;
 }
 
-uint32_t ScriptPointer(uint32_t at, uint32_t span) {
-    const uint32_t ptr = U32Or0(at);
+uint32_t ScriptPointer(uint32_t ptr, uint32_t span) {
     // Script objects can use other guest allocations than the config manager's heap.
     // SafeCopy checks readability at each hop. Check alignment and overflow before adding offsets.
     return ptr >= 0x10000u && (ptr & 3u) == 0 && uint64_t(ptr) + span <= 0x100000000ull ? ptr : 0;
@@ -193,6 +193,26 @@ GeneratorSample ReadGenerator(uint32_t at, bool has_cache) {
         if (cached && ReadU32(at + 12, &bits)) result.cache_bits = bits;
     }
     return result;
+}
+
+void ReadScriptGenerators(ScriptGenerators& out) {
+    // The current scrThread pointer is set only during dispatch. The slot table
+    // retains the active threads and their generator state between updates.
+    uint8_t count[2];
+    if (!SafeCopy(seed::kScriptTable + 4, count, sizeof count)) return;
+    const unsigned slots = unsigned(count[0]) * 256 + count[1];
+    const uint32_t table = U32Or0(seed::kScriptTable);
+    if (!slots || !table) return;
+    thread_local std::vector<uint32_t> threads;
+    threads.resize(slots);
+    if (!SafeCopy(table, threads.data(), slots * uint32_t(sizeof(uint32_t)))) return;
+    for (unsigned slot = 0; slot < slots; ++slot) {
+        const uint32_t thread = ScriptPointer(Swap32(threads[slot]), seed::kScriptVmAt + 4);
+        if (!thread || !U32Or0(thread + seed::kScriptThreadIdAt)) continue;
+        const uint32_t vm = ScriptPointer(U32Or0(thread + seed::kScriptVmAt), seed::kScriptGeneratorPtrAt + 4);
+        if (!vm) continue;
+        out.Add(slot, ReadGenerator(ScriptPointer(U32Or0(vm + seed::kScriptGeneratorPtrAt), 16), true));
+    }
 }
 
 PPCFunc* GuestFn(uint32_t addr) {
@@ -341,11 +361,7 @@ void Gather(Sample& m) {
     if (const auto owner = HeapPointer(seed::kConfigOwnerPtr)) {
         m.config = ReadGenerator(owner + seed::kConfigGeneratorAt, false);
     }
-    if (const auto root = ScriptPointer(seed::kScriptRootPtr, seed::kScriptVmAt + 4)) {
-        if (const auto vm = ScriptPointer(root + seed::kScriptVmAt, seed::kScriptGeneratorPtrAt + 4)) {
-            m.script = ReadGenerator(ScriptPointer(vm + seed::kScriptGeneratorPtrAt, 16), true);
-        }
-    }
+    ReadScriptGenerators(m.script);
     m.hour = TimeOfDay_GetHour();
     m.weather = Weather_GetIndex();
     {

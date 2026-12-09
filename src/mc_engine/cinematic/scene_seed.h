@@ -14,7 +14,7 @@
 //     VISUAL  0x82860880   the cosmetic one: particles, the effects' phases, 51 functions in the 0x8231 .. 0x827A ranges, the ambient car's three "personality" floats. [V]
 //     CONFIG  [[0x8286D8DC] + 0x16C78]   car configuration and opponents' random car picks (mcCarConfigData_GetRandomConfigData, sub_8239CAA0 and sub_8239CB10).
 //
-//     SCRIPT  [[[0x828DA3BC] + 48] + 20]   the script's RAND_INT_RANGE and the like. RAND_RESET and RAND_SET_SEED re-seed it from SIM (sub_822C8618), so a pinned SIM
+//     SCRIPT  [[thread + 48] + 20]   the script's RAND_INT_RANGE and the like. RAND_RESET and RAND_SET_SEED re-seed it from SIM (sub_822C8618), so a pinned SIM
 //             holds it too after a script's RAND_RESET. Not pinned here by itself.
 //     CAR     car + 384    one for every ambient car, for its own driving personality. Seeded (sub_826EAD00) from the car's spawn request, word +288.
 //   All of them are seeded from the clock once at start (sub_822D4878: SIM, VISUAL). The dev option `randomseed` (0x828608A4) makes the seeding functions take its
@@ -55,7 +55,8 @@ inline constexpr uint32_t kSimGenerator = 0x82860890u;     // two words: lo, hi 
 inline constexpr uint32_t kVisualGenerator = 0x82860880u;  // the same shape
 inline constexpr uint32_t kConfigOwnerPtr = 0x8286D8DCu;   // a pointer to the object that holds the config generator ...
 inline constexpr uint32_t kConfigGeneratorAt = 0x16C78u;   // ... at this offset (lis 0x8287 -10020; + 65536 + 27768 in sub_8239CAA0)
-inline constexpr uint32_t kScriptRootPtr = 0x828DA3BCu;    // sub_82553A18, the root used by RAND_RESET
+inline constexpr uint32_t kScriptTable = 0x828DA3C8u;      // scrThread slot array pointer, followed by a u16 slot count
+inline constexpr uint32_t kScriptThreadIdAt = 4u;           // zero for an inactive slot
 inline constexpr uint32_t kScriptVmAt = 48u;
 inline constexpr uint32_t kScriptGeneratorPtrAt = 20u;    // sub_8268D518
 inline constexpr uint32_t kQueueSeedStoreAddr = 0x826DF2DCu;  // `stw r3,832(r31)` in sub_826DF260: the hook is before it (larecomp_config.toml)
