@@ -46,7 +46,7 @@ class Fixture(unittest.TestCase):
                           tracked={public[1]})
 
     def test_compiler_dep_log_checks_new_headers(self):
-        vendor = self.root / 'kits/extra/include/adapter.h'
+        vendor = self.root / 'external/include/adapter.h'
         objects = {self.obj}
         heading = f'{self.obj.relative_to(self.build).as_posix()}: #deps 1, deps mtime 0 '
         log = f'{heading}(VALID)\n    {vendor.as_posix()}\n'
