@@ -112,7 +112,7 @@ def check_closure(inputs, source, build, trusted_roots, tracked=None):
             allowed = relative == '.' or matches(relative, (*BUILD_INPUTS, *OBJECT_TARGETS))
         elif path.is_relative_to(source):
             relative = path.relative_to(source)
-            allowed = ((relative.parts[0] in {'src', 'thirdparty', 'cmake'}
+            allowed = ((relative.parts[:1] in {('src',), ('thirdparty',), ('cmake',)}
                         or relative.is_relative_to(Path('documentation/contract/cpp')))
                        and not any(part.casefold() in {'_deps', 'generated_game'}
                                    for part in relative.parts))
