@@ -38,10 +38,14 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
+#include <span>
 #include <regex>
 #include <sstream>
 #include <string>
+
+#include "hdr_display_query_rules.h"
 
 // The HLSL intrinsics the scalar half of hdr_compose.hlsli uses.
 using uint = std::uint32_t;
@@ -72,6 +76,110 @@ void Check(bool ok, const std::string& what) {
     ++g_failed;
     std::printf("FAILED: %s\n", what.c_str());
   }
+}
+
+enum class DisplayStatus : long { kSuccess = 0, kAccessDenied = 5, kInsufficientBuffer = 122 };
+
+struct TestDisplayPath {
+  int monitor = 0;
+  float nits = 0.0f;
+};
+
+struct DisplayQueryStep {
+  std::uint32_t path_capacity;
+  std::uint32_t mode_capacity;
+  DisplayStatus query_status;
+  std::span<const TestDisplayPath> returned_paths = {};
+  DisplayStatus size_status = DisplayStatus::kSuccess;
+};
+
+constexpr int kTestMonitor = 9;
+
+void CheckDisplayQuery(const std::string& label, std::initializer_list<DisplayQueryStep> steps,
+                       std::size_t expected_queries, std::size_t expected_paths,
+                       float expected_nits) {
+  using enum DisplayStatus;
+  const std::span script(steps.begin(), steps.size());
+  std::size_t size_calls = 0;
+  std::size_t query_calls = 0;
+  const auto paths = mcla::gpu::hdr::QueryActiveDisplayPaths<TestDisplayPath, int>(
+      [&](std::uint32_t& path_count, std::uint32_t& mode_count) {
+        Check(path_count == 0 && mode_count == 0, label + ": fresh size outputs");
+        const auto attempt = size_calls++;
+        Check(attempt < script.size(), label + ": expected size call");
+        if (attempt >= script.size()) {
+          return kAccessDenied;
+        }
+        const auto& step = script[attempt];
+        path_count = step.path_capacity;
+        mode_count = step.mode_capacity;
+        return step.size_status;
+      },
+      [&](std::uint32_t& path_count, TestDisplayPath* path_buffer, std::uint32_t& mode_count,
+          int* mode_buffer) {
+        const auto attempt = query_calls++;
+        Check(attempt < expected_queries && attempt < script.size(), label + ": expected query");
+        if (attempt >= expected_queries || attempt >= script.size()) {
+          return kAccessDenied;
+        }
+        const auto& step = script[attempt];
+        Check(size_calls == query_calls, label + ": each query follows a fresh size call");
+        const bool buffers_fit = path_count == step.path_capacity && mode_count == step.mode_capacity &&
+                                 path_buffer && mode_buffer;
+        Check(buffers_fit, label + ": both buffers use the latest capacities");
+        if (!buffers_fit) {
+          return kAccessDenied;
+        }
+        std::printf("display query %s: monitor %d, query %zu, capacities %u/%u, status %ld\n",
+                    label.c_str(), kTestMonitor, query_calls, path_count, mode_count,
+                    static_cast<long>(step.query_status));
+        if (step.query_status == kSuccess) {
+          mode_buffer[mode_count - 1] = 1;
+          std::copy(step.returned_paths.begin(), step.returned_paths.end(), path_buffer);
+          path_count = static_cast<std::uint32_t>(step.returned_paths.size());
+        } else {
+          // A failed query can leave both the in/out counts and the data unusable.
+          path_buffer[0] = {kTestMonitor, 999.0f};
+          path_count = 1;
+          mode_count = 1;
+        }
+        return step.query_status;
+      },
+      kSuccess, kInsufficientBuffer);
+  Check(size_calls == script.size(), label + ": expected size-call count");
+  Check(query_calls == expected_queries, label + ": expected query count");
+  Check(paths.size() == expected_paths, label + ": only returned paths are visible");
+  const auto match = std::find_if(paths.begin(), paths.end(), [](const TestDisplayPath& path) {
+    return path.monitor == kTestMonitor;
+  });
+  const float nits = match != paths.end() ? match->nits : 0.0f;
+  Check(nits == expected_nits, label + ": requested monitor's SDR white");
+  std::printf("display query %s: monitor %d, result %.0f nits\n", label.c_str(), kTestMonitor, nits);
+}
+
+void CheckDisplayQueries() {
+  using enum DisplayStatus;
+  constexpr TestDisplayPath displays[] = {{6, 320.0f}, {kTestMonitor, 200.0f}};
+  CheckDisplayQuery("first-call success", {{3, 4, kSuccess, displays}}, 1, 2, 200.0f);
+  CheckDisplayQuery("no matching display", {{3, 4, kSuccess, std::span(displays).first(1)}},
+                    1, 1, 0.0f);
+  CheckDisplayQuery("no active paths returned", {{3, 4, kSuccess}}, 1, 0, 0.0f);
+  CheckDisplayQuery("same-size retry", {{2, 4, kInsufficientBuffer}, {2, 4, kSuccess, displays}},
+                    2, 2, 200.0f);
+  const auto resized = {DisplayQueryStep{1, 2, kInsufficientBuffer},
+                        DisplayQueryStep{4, 7, kSuccess, displays}};
+  CheckDisplayQuery("resized lists A", resized, 2, 2, 200.0f);
+  CheckDisplayQuery("resized lists B", resized, 2, 2, 200.0f);
+  CheckDisplayQuery("persistent resize", {{1, 2, kInsufficientBuffer}, {3, 5, kInsufficientBuffer}},
+                    2, 0, 0.0f);
+  CheckDisplayQuery("other query error", {{3, 4, kAccessDenied}}, 1, 0, 0.0f);
+  CheckDisplayQuery("other query error on retry", {{1, 2, kInsufficientBuffer}, {3, 4, kAccessDenied}},
+                    2, 0, 0.0f);
+  CheckDisplayQuery("size call fails", {{3, 4, kSuccess, {}, kAccessDenied}}, 0, 0, 0.0f);
+  CheckDisplayQuery("size call reports insufficient buffer",
+                    {{3, 4, kSuccess, {}, kInsufficientBuffer}}, 0, 0, 0.0f);
+  CheckDisplayQuery("size call fails on retry",
+                    {{1, 2, kInsufficientBuffer}, {3, 4, kSuccess, {}, kAccessDenied}}, 1, 0, 0.0f);
 }
 
 // ---- the float16 image the compose pass writes -------------------------------------------------
@@ -463,6 +571,7 @@ void CheckShaderText(const std::string& dir) {
 
 int main(int argc, char** argv) {
   std::printf("hdr compose in the present\n");
+  CheckDisplayQueries();
   CheckSum();
   CheckColour();
   CheckGap();

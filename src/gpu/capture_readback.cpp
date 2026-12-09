@@ -4,6 +4,7 @@
 // target copied into a readback buffer through Plume.
 
 #include "capture_readback.h"
+#include "capture_final_rules.h"
 
 #include <algorithm>
 #include <cstring>
@@ -19,10 +20,14 @@
 #include "mc_engine/cinematic/capture_mode.h"
 #include "pass_timing.h"
 #include "present.h"
+#include "swap_chain.h"
 
 namespace mcla::gpu {
 
 namespace {
+static_assert(SwapChain::FormatFor(false) == plume::RenderFormat::B8G8R8A8_UNORM ||
+              SwapChain::FormatFor(false) == plume::RenderFormat::R8G8B8A8_UNORM);
+
 double MillisSince(std::chrono::steady_clock::time_point from) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
@@ -71,12 +76,10 @@ bool SnapshotVisualSource(plume::RenderCommandList* list, HostPasses& passes,
   return true;
 }
 
-void CaptureReadback::Initialize(Device& device, FrameRing& frames, PassTiming& pass_timing,
-                             plume::RenderFormat format) {
+void CaptureReadback::Initialize(Device& device, FrameRing& frames, PassTiming& pass_timing) {
   device_ = &device;
   frames_ = &frames;
   pass_timing_ = &pass_timing;
-  format_ = format;
   shut_down_ = false;
 }
 
@@ -115,18 +118,11 @@ void CaptureReadback::ReleaseTarget() {
 }
 
 bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t buffers, bool legacy,
-                                   uint64_t visual_capacity, bool final) {
+                                   uint64_t visual_capacity, bool final, plume::RenderFormat final_format) {
   buffers = std::clamp<uint32_t>(buffers, 2, kReadbacks);
   if (width == width_ && height == height_ && buffers == active_readbacks_ &&
       legacy == legacy_ && visual_capacity == visual_capacity_ && final == bool(target_)) {
     return true;
-  }
-  if (final && format_ != plume::RenderFormat::B8G8R8A8_UNORM &&
-      format_ != plume::RenderFormat::R8G8B8A8_UNORM) {
-    REXLOG_ERROR("[cap] the present target format {} is not 8 bits per channel; no readback "
-                 "(TODO: R10G10B10A2 / float16 for the HDR output)",
-                 static_cast<uint32_t>(format_));
-    return false;
   }
   // A new size, or another number of buffers: the old objects go.
   ReleaseTarget();
@@ -140,7 +136,7 @@ bool CaptureReadback::EnsureTarget(uint32_t width, uint32_t height, uint32_t buf
 
   if (final) {
     const auto desc = plume::RenderTextureDesc::Texture2D(
-        width, height, 1, format_, plume::RenderTextureFlag::RENDER_TARGET);
+        width, height, 1, final_format, plume::RenderTextureFlag::RENDER_TARGET);
     target_ = device_->CreateTexture(desc, "capture target");
     if (target_) {
       const plume::RenderTexture* attachments[1] = {target_.get()};
@@ -205,7 +201,10 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   }
   const uint64_t update = tag_ & mc::cinematic::capture::kTagUpdateMask;
   const auto config = mc::cinematic::CaptureVisualConfig();
-  if (present.hdr_output() && config.legacy) {
+  const auto final_plan = capture_final::MakePlan(
+      present.hdr_output(), config.legacy, bool(config.mask & vis::Bit(vis::kFinal)),
+      SwapChain::FormatFor(false), plume::RenderFormat::B8G8R8A8_UNORM);
+  if (final_plan.reject_legacy) {
     Lost("the output is HDR10; the readback is of the 8-bit SDR picture (turn mcla_gpu_hdr off)");
     return;
   }
@@ -216,7 +215,7 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
   const auto t0 = std::chrono::steady_clock::now();
   const uint32_t width = present.source_width(), height = present.source_height();
   const bool sample = config.Samples(update);
-  const bool final = config.legacy || (!present.hdr_output() && (config.mask & vis::Bit(vis::kFinal)));
+  const bool final = final_plan.final;
   if (config.crop.width && !config.crop.Fits(width, height)) {
     Lost("the visual capture rectangle is outside the display-sized readback");
     mc::cinematic::CaptureVisualFail("visual capture rectangle outside the display-sized readback");
@@ -279,14 +278,14 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
     Lost("the take's memory plan does not fit, or the picture size changed (the [cap] TAKE FAILED line says which)");
     return;
   }
-  if (!EnsureTarget(width, height, grant.gpu_buffers, config.legacy, capacity, final)) {
+  if (!EnsureTarget(width, height, grant.gpu_buffers, config.legacy, capacity, final, final_plan.format)) {
     Lost("the readback target could not be made");
     return;
   }
   mc::cinematic::FrameFormat format;
   format.width = width_;
   format.height = height_;
-  format.bgra = format_ == plume::RenderFormat::B8G8R8A8_UNORM;
+  format.bgra = final_plan.bgra;
   if (!mc::cinematic::CaptureSinkOpen(format)) {
     Lost("the take's sink is not open (the take ended, or the size changed)");
     return;
@@ -310,11 +309,11 @@ void CaptureReadback::Record(plume::RenderCommandList* list, PresentPass& presen
                    plume::RenderTextureBarrier(target_.get(), plume::RenderTextureLayout::COPY_SOURCE));
     if (config.legacy) {
       list->copyTextureRegion(
-          plume::RenderTextureCopyLocation::PlacedFootprint(r.buffer.get(), format_, width_, height_,
+          plume::RenderTextureCopyLocation::PlacedFootprint(r.buffer.get(), final_plan.format, width_, height_,
                                                             1, row_pitch_ / 4, 0),
           plume::RenderTextureCopyLocation::Subresource(target_.get()));
     }
-    visual_sources_.images[vis::kFinal] = {target_.get(), format_, plume::RenderTextureLayout::COPY_SOURCE,
+    visual_sources_.images[vis::kFinal] = {target_.get(), final_plan.format, plume::RenderTextureLayout::COPY_SOURCE,
                                          width, height, 0, format.bgra};
   }
   vis::Frame visual_frame;

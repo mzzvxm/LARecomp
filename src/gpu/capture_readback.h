@@ -92,9 +92,8 @@ class CaptureReadback {
   CaptureReadback(const CaptureReadback&) = delete;
   CaptureReadback& operator=(const CaptureReadback&) = delete;
 
-  // `format`: the present pass's target format (the swap chain's). Nothing is made until a take's frame arrives.
-  void Initialize(Device& device, FrameRing& frames, PassTiming& pass_timing,
-                  plume::RenderFormat format);
+  // Nothing is made until a take's frame arrives.
+  void Initialize(Device& device, FrameRing& frames, PassTiming& pass_timing);
   // GPU idle (every retire action run), before the device shuts down.
   void Shutdown();
 
@@ -120,7 +119,7 @@ class CaptureReadback {
 
   // `buffers`: the readback buffers to have (2 to kReadbacks), the take's plan.
   bool EnsureTarget(uint32_t width, uint32_t height, uint32_t buffers, bool legacy,
-                    uint64_t visual_capacity, bool final);
+                    uint64_t visual_capacity, bool final, plume::RenderFormat final_format);
   // Everything made goes after the frames that use it; a copy still in flight is dropped when it lands.
   void ReleaseTarget();
   void Lost(const char* why);
@@ -132,7 +131,6 @@ class CaptureReadback {
   Device* device_ = nullptr;
   FrameRing* frames_ = nullptr;
   PassTiming* pass_timing_ = nullptr;
-  plume::RenderFormat format_ = plume::RenderFormat::UNKNOWN;
   bool shut_down_ = false;
 
   // The target and its readbacks, at the front buffer's size. A new size makes them again; `generation_` tells a retire
