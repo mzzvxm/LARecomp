@@ -76,6 +76,22 @@ bool ReplaceUnsharedXell(std::shared_ptr<Context>& context, Create create) {
   return bool(context);
 }
 
+template <typename Chain, typename Rebind, typename Replace, typename Ready>
+bool ReplaceXellForChain(Chain& chain, Rebind rebind, Replace replace, Ready ready) {
+  if (chain.using_xess_proxy()) {
+    if (!ready()) return false;
+    return rebind();
+  }
+  return replace();
+}
+
+template <typename Create>
+bool RecoverXellAfterProxy(bool& pending, bool proxy_active, Create create) {
+  if (!pending || proxy_active) return false;
+  pending = false;
+  return create();
+}
+
 // Mode transitions run on the render thread. Stop can also be requested by shutdown.
 class XellPacing {
  public:

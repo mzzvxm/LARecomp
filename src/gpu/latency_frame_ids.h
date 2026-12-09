@@ -49,6 +49,7 @@ class FrameIds {
   std::size_t HeldCount() const;
   bool NeedsReset() const;
   bool ReadyToReset() const;
+  void TestNearWrap();
 
   FrameId Start(uint32_t epoch, uint64_t game_frame = 0);
   void Discard(FrameId id);
@@ -87,6 +88,7 @@ class FrameIds {
   std::size_t in_flight_ = 0;
   bool attached_ = false;
   bool needs_reset_ = false;
+  bool test_near_wrap_ = false;
 };
 
 }  // namespace mcla::gpu::latency

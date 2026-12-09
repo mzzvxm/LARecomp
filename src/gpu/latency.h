@@ -184,7 +184,8 @@ void ReleaseXell();
 bool XellOwnsPacing();
 bool XellBlocksSchedule();
 void PollXellPacing(Device& device, SwapChain& chain,
-                    bool generated, bool vsync, const std::function<void()>& retire_deadline);
+                    bool generated, bool vsync, const std::function<void()>& retire_deadline,
+                    const std::function<bool()>& prepare_proxy_rebuild);
 
 // --- the renderer (renderer.cpp), render thread unless noted --------------------
 

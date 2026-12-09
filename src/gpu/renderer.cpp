@@ -2121,6 +2121,10 @@ void Renderer::ExecutePresent(PresentSource source) {
           FlushDeferredPresent(/*wait=*/false);
           schedule_ = {};
           present_target_ = 0;
+        }, [this] {
+          if (fg_.active() || dlssg_.active()) return false;
+          frames_.WaitIdle();
+          return !device_.CheckLost("before rebuilding the XeSS proxy");
         });
     if (had_xess && !swap_chain_.using_xess_proxy()) {
       xess_proxy_failed_ = true;
