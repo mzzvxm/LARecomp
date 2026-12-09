@@ -38,7 +38,7 @@ else()
     find_package(rexglue 0.13.0 REQUIRED CONFIG)
 endif()
 # The codegen output folder stays `generated` (larecomp_manifest.toml out_directory_path), not generated/default.
-if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
+if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY AND NOT LARECOMP_PUBLIC_ARCHIVE)
     rexglue_project(larecomp OUTPUT_DIR generated)
 endif()
 
@@ -80,6 +80,9 @@ if(LARECOMP_DEV_TOOLS)
 endif()
 if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)
     larecomp_prebuilt_key()
+endif()
+if(LARECOMP_PUBLIC_ARCHIVE)
+    rexglue_project(larecomp OUTPUT_DIR generated)
 endif()
 
 if(MINGW)
