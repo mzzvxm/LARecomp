@@ -2110,8 +2110,11 @@ void Renderer::ExecutePresent(PresentSource source) {
 #if defined(_WIN32)
   UpdateComposedPresentCeiling();
 #endif
+  bool xell_changed_chain = false;
   if (ActiveBackend() == Backend::kD3D12 && !device_.IsLost()) {
     swap_chain_.RefreshPresentTopology();
+    const bool had_xess = swap_chain_.using_xess_proxy();
+    const auto revision = swap_chain_.display_revision();
     latency::PollXellPacing(device_, swap_chain_,
         fg_.active() || dlssg_.active() || swap_chain_.using_xess_proxy() || frame_generation_waits_for_xell_,
         WantsSwapChainVsync(), [this] {
@@ -2119,6 +2122,11 @@ void Renderer::ExecutePresent(PresentSource source) {
           schedule_ = {};
           present_target_ = 0;
         });
+    if (had_xess && !swap_chain_.using_xess_proxy()) {
+      xess_proxy_failed_ = true;
+      if (!device_.IsLost()) dlss::SwapChainRecreated();
+    }
+    xell_changed_chain = had_xess && revision != swap_chain_.display_revision();
   }
   const bool measure_deadline_wait = source == PresentSource::kGuest && present_target_ != 0 &&
                                      larecomp::settings::frame_pacing_recovery.Get();
@@ -2147,6 +2155,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     // OnIdle already applied the settings before asking for its present.
     ApplySwapChainSettings();
   }
+  if (xell_changed_chain && !device_.IsLost() && !swap_chain_.empty()) AdoptSwapChain();
   if (fg_.PresentationBlocked() || (swap_chain_.using_xess_proxy() && FrameGenerationWindowHidden())) {
     SubmitFrameWithoutPresent();
     ++skipped_;

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <utility>
 
 namespace mcla::gpu::latency {
@@ -64,6 +65,16 @@ class XellPacingState {
   std::atomic<bool> draining_{false};
   std::atomic<bool> failed_{false};
 };
+
+// After the marker gate and GPU have drained, retire the old SDK handle before
+// creating the next one. A proxy retained after failed teardown keeps its lease.
+template <typename Context, typename Create>
+bool ReplaceUnsharedXell(std::shared_ptr<Context>& context, Create create) {
+  if (context.use_count() != 1) return false;
+  context.reset();
+  context = create();
+  return bool(context);
+}
 
 // Mode transitions run on the render thread. Stop can also be requested by shutdown.
 class XellPacing {

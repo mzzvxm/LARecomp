@@ -115,6 +115,7 @@ std::shared_ptr<Reducer> CreateStreamlineReducer(std::string& why);
 std::shared_ptr<Reducer> CreateD3D12Reducer(plume::RenderDevice* device, std::string& why);
 const char* XellAdapterRefusal(const Device& device);
 std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through);
+std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain);
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 // `swap_chain` is the renderer's own (it may still be empty: a window with no area yet).
