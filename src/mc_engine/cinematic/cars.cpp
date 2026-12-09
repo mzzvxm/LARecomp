@@ -1649,14 +1649,20 @@ struct Registrar {
 
 void TickCars() {
     const bool plain_requested = !g_plain_model_attempted && g_plain_model.IsSet() && CurrentSceneState() == SceneState::kOff;
-    if (!g_active.load(std::memory_order_relaxed) && !plain_requested) return;
+    const bool was_active = g_active.load(std::memory_order_relaxed);
+    if (!was_active && !plain_requested) return;
     uint8_t* base = Membase();
     if (!base) return;
     std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    const uint32_t player = PlayerRacer(base);
+    if (!was_active && !player) {
+        g.ready_ticks = 0;
+        g.was_ready = false;
+        return;
+    }
     ++g.frame;
     const int64_t now = NowMs();
 
-    const uint32_t player = PlayerRacer(base);
     const uint32_t mgr = R32(base, kOpponentMgrPtr);
     const bool world = player != 0 && mgr != 0 && R32(base, kAmbientMgrPtr) != 0 && !GamePaused(base);
     if (world) ++g.ready_ticks;
@@ -1705,10 +1711,7 @@ void TickCars() {
 
     FlushEvents();
     LogPoses(now);
-    if (!g.dir.Active() && g.placements.empty()) {
-        g_active.store(false, std::memory_order_relaxed);
-        LogNothingLeft();
-    }
+    if (FinishCarWork(g_active, g.dir.Active() || !g.placements.empty())) LogNothingLeft();
 }
 
 bool SkipHeldCarPhysics(uint32_t racer) {

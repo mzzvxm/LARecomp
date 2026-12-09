@@ -47,6 +47,7 @@
 //               The brain is deleted (BrainFactory_DeleteBrain) before the car's opponent is.
 //
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -62,6 +63,11 @@
 #include "scene_seed.h"
 
 namespace mc::cinematic {
+
+// Claim the active-to-idle transition before reporting that the work finished.
+inline bool FinishCarWork(std::atomic<bool>& active, bool still_working) {
+    return !still_working && active.exchange(false, std::memory_order_relaxed);
+}
 
 enum class Native : uint8_t {
     kNone,
