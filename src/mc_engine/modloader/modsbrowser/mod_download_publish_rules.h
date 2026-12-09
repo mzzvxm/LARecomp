@@ -10,6 +10,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace larecomp::browser::download {
 
@@ -24,6 +25,48 @@ inline fs::path ModSibling(const fs::path& final_dir, const char* prefix) {
     fs::path name(prefix);
     name += final_dir.filename();
     return final_dir.parent_path() / name;
+}
+
+inline std::string_view NumberedModName(std::string_view folder, std::string_view prefix) {
+    if (!folder.starts_with(prefix)) return {};
+    folder.remove_prefix(prefix.size());
+    for (int field = 0; field < 2; ++field) {
+        const auto separator = folder.rfind('_');
+        if (separator == std::string_view::npos) return {};
+        const auto number = folder.substr(separator + 1);
+        if (number.empty() || number.find_first_not_of("0123456789") != std::string_view::npos) return {};
+        folder = folder.substr(0, separator);
+    }
+    return ValidModName(folder) ? folder : std::string_view{};
+}
+
+inline bool SameModName(std::string_view a, std::string_view b) {
+#if defined(_WIN32)
+    return FoldAscii(a) == FoldAscii(b);
+#else
+    return a == b;
+#endif
+}
+
+inline void SweepStaleModDownloads(const fs::path& root, std::string_view mod = {}) {
+    std::error_code walk_error;
+    std::vector<fs::path> candidates;
+    for (fs::directory_iterator it(root, walk_error), end; !walk_error && it != end; it.increment(walk_error)) {
+        try {
+            const auto leaf = Utf8(it->path().filename());
+            const auto name = NumberedModName(leaf, ".download_");
+            if (!name.empty() && (mod.empty() || SameModName(name, mod))) candidates.push_back(it->path());
+        } catch (const std::system_error&) {
+            // An unrepresentable name cannot be a download staging folder.
+        }
+    }
+    const auto now = fs::file_time_type::clock::now();
+    for (const auto& path : candidates) {
+        std::error_code error;
+        if (!fs::is_directory(fs::symlink_status(path, error))) continue;
+        const auto written = fs::last_write_time(path, error);
+        if (!error && now - written >= std::chrono::hours(2)) fs::remove_all(path, error);
+    }
 }
 
 class ModDownloadAttempt {
@@ -67,10 +110,19 @@ public:
     const fs::path& StagedDir() const { return staged_dir_; }
     const fs::path& BackupDir() const { return backup_dir_; }
 
+    void NoteActivity() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_activity_ < std::chrono::minutes(1)) return;
+        last_activity_ = now;
+        std::error_code ignored;
+        fs::last_write_time(scratch_dir_, fs::file_time_type::clock::now(), ignored);
+    }
+
 private:
     fs::path scratch_dir_;
     fs::path staged_dir_;
     fs::path backup_dir_;
+    std::chrono::steady_clock::time_point last_activity_ = std::chrono::steady_clock::now();
 };
 
 // Record only the backup from this failed restore so a later download leaves older backups alone.
@@ -85,58 +137,109 @@ inline std::error_code RecordPendingRestore(const fs::path& final_dir, const fs:
     return error;
 }
 
-inline bool IsRestoreMarker(const fs::directory_entry& entry, const fs::path& final_dir, std::error_code& error) {
-    if (!fs::is_directory(entry.symlink_status(error))) return false;
-    auto name = Utf8(entry.path().filename());
-    auto prefix = ".old_" + Utf8(final_dir.filename()) + "_";
-#if defined(_WIN32)
-    name = FoldAscii(name);
-    prefix = FoldAscii(prefix);
-#endif
-    if (!name.starts_with(prefix)) return false;
-    const auto suffix = std::string_view(name).substr(prefix.size());
-    const auto separator = suffix.find('_');
-    const auto number = [](std::string_view text) {
-        return !text.empty() && text.find_first_not_of("0123456789") == std::string_view::npos;
-    };
-    return separator != std::string_view::npos && number(suffix.substr(0, separator)) &&
-           number(suffix.substr(separator + 1));
+inline std::vector<fs::path> ReadRestoreMarkers(const fs::path& final_dir, std::error_code& error) {
+    const auto pending = ModSibling(final_dir, ".restore_");
+    const auto type = fs::symlink_status(pending, error).type();
+    if (type == fs::file_type::not_found) {
+        error.clear();
+        return {};
+    }
+    if (error) return {};
+    if (type != fs::file_type::directory) {
+        error = std::make_error_code(std::errc::not_a_directory);
+        return {};
+    }
+    std::vector<fs::path> markers;
+    const auto mod = Utf8(final_dir.filename());
+    for (fs::directory_iterator it(pending, error), end; !error && it != end; it.increment(error)) {
+        try {
+            const auto leaf = Utf8(it->path().filename());
+            if (fs::is_directory(it->symlink_status(error)) && SameModName(NumberedModName(leaf, ".old_"), mod)) {
+                markers.push_back(it->path());
+            }
+        } catch (const std::system_error& failure) {
+            error = failure.code();
+            break;
+        }
+    }
+    return markers;
 }
 
-// A retry puts a pending backup back before preparing or publishing an update.
-// A directory that appeared in the meantime keeps its place until the player moves it.
-template <class Rename = decltype(&mc::modloader::RenameLocalModNoReplace)>
-std::string RestorePendingMod(const fs::path& final_dir, const Rename& rename = mc::modloader::RenameLocalModNoReplace) {
-    const auto pending = ModSibling(final_dir, ".restore_");
+template <class Rename>
+std::string RestoreMarkedMod(const fs::path& final_dir, const fs::path& marker, const Rename& rename,
+                             bool* restored = nullptr) {
     std::error_code error;
-    const auto pending_type = fs::symlink_status(pending, error).type();
-    if (pending_type == fs::file_type::not_found) return {};
-    const auto check_error = "Cannot check the pending restore for " + Utf8(final_dir.filename());
-    if (error || pending_type != fs::file_type::directory) return check_error + ".";
-
-    fs::directory_iterator it(pending, error), end;
-    if (error) return check_error + " (" + error.message() + ").";
-    if (it == end) return {};
-    if (!IsRestoreMarker(*it, final_dir, error)) return check_error + ".";
-    const auto marker = it->path();
-    it.increment(error);
-    if (error || it != end) return check_error + ". Resolve the backups before retrying.";
-
     const auto backup = final_dir.parent_path() / marker.filename();
     const auto backup_status = fs::symlink_status(backup, error);
     if (backup_status.type() != fs::file_type::not_found) {
-        if (error || (!fs::is_directory(backup_status) && !fs::is_symlink(backup_status))) return check_error + ".";
+        if (error || (!fs::is_directory(backup_status) && !fs::is_symlink(backup_status))) {
+            return "Cannot read the previous installation at '" + Utf8(backup) + "'.";
+        }
         const auto restore_error = rename(backup, final_dir);
         if (restore_error) {
-            return "Cannot restore the previous installation from '" + Utf8(backup) + "' (" +
-                   restore_error.message() + "). Make '" + Utf8(final_dir) + "' available and retry.";
+            return "Cannot restore the previous installation from '" + Utf8(backup) + "' to '" +
+                   Utf8(final_dir) + "' (" + restore_error.message() + ").";
+        }
+        if (restored) *restored = true;
+    }
+    fs::remove(marker, error);
+    if (error) return "Cannot remove restore record '" + Utf8(marker) + "' (" + error.message() + ").";
+    fs::remove(marker.parent_path(), error);
+    return {};
+}
+
+template <class Rename = decltype(&mc::modloader::RenameLocalModNoReplace)>
+std::string RestorePendingMod(const fs::path& final_dir, const Rename& rename = mc::modloader::RenameLocalModNoReplace,
+                              bool* restored = nullptr) {
+    std::error_code error;
+    const auto markers = ReadRestoreMarkers(final_dir, error);
+    if (error) return "Cannot check pending restores for " + Utf8(final_dir.filename()) + " (" + error.message() + ").";
+    if (markers.empty()) return {};
+    if (markers.size() == 1) return RestoreMarkedMod(final_dir, markers.front(), rename, restored);
+
+    std::string message = "Choose a backup in Installed Mods for " + Utf8(final_dir.filename()) + ":";
+    for (const auto& marker : markers) message += " " + Utf8(marker.filename());
+    return message;
+}
+
+inline bool RestorePendingMods(const fs::path& root) {
+    std::vector<fs::path> mods;
+    std::error_code error;
+    constexpr std::string_view prefix = ".restore_";
+    for (fs::directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+        try {
+            const auto leaf = Utf8(it->path().filename());
+            const auto name = std::string_view(leaf);
+            if (name.starts_with(prefix) && ValidModName(name.substr(prefix.size()))) {
+                mods.push_back(root / name.substr(prefix.size()));
+            }
+        } catch (const std::system_error&) {
+            // An unrepresentable name cannot be a restore directory.
         }
     }
+    bool restored = false;
+    for (const auto& mod : mods) RestorePendingMod(mod, mc::modloader::RenameLocalModNoReplace, &restored);
+    return restored;
+}
 
-    fs::remove(marker, error);
-    if (error) return check_error + " (" + error.message() + ").";
-    fs::remove(pending, error);  // A concurrent restore record keeps the folder nonempty.
-    return {};
+inline std::string RestoreSelectedMod(const fs::path& final_dir, const fs::path& backup) {
+    std::error_code error;
+    const auto markers = ReadRestoreMarkers(final_dir, error);
+    if (error) return "Cannot check the restore record (" + error.message() + ").";
+    const auto selected = ModSibling(final_dir, ".restore_") / backup.filename();
+    for (const auto& marker : markers) {
+        if (marker != selected) continue;
+        bool restored = false;
+        auto message = RestoreMarkedMod(final_dir, marker, mc::modloader::RenameLocalModNoReplace, &restored);
+        if (message.empty() && !restored) return "The selected backup is missing.";
+        if (message.empty()) {
+            // Resolve this choice while keeping every other backup available.
+            for (const auto& other : markers) if (other != selected) fs::remove(other, error);
+            fs::remove(selected.parent_path(), error);
+        }
+        return message;
+    }
+    return "This backup has no pending restore.";
 }
 
 template <class Rename = decltype(&mc::modloader::RenameLocalModNoReplace)>
@@ -169,7 +272,7 @@ std::string PublishDownloadedMod(const ModDownloadAttempt& attempt, const fs::pa
     message += " Could not restore the previous installation (" + restore_error.message() +
                "). Its files are kept at '" + Utf8(backup) + "'.";
     if (record_error) return message + " Move the backup to '" + Utf8(final_dir) + "' when that folder is available.";
-    return message + " Make '" + Utf8(final_dir) + "' available and retry.";
+    return message + " Retry the restore from Installed Mods.";
 }
 
 }  // namespace larecomp::browser::download

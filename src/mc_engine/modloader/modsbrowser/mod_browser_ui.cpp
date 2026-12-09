@@ -34,6 +34,7 @@
 #include "local_mod_switch_rules.h"
 #include "local_remote_scan_rules.h"
 #include "mod_download.h"
+#include "mod_download_publish_rules.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/modloader/modloader.h"
 #include "mc_engine/ui/imgui_theme.h"
@@ -78,6 +79,7 @@ struct LocalMod {
     std::string folder;  // its folder name in models/
     bool enabled = true;
     bool backup = false;  // a .old_ copy the browsers kept
+    std::string restore_name;
     mc::modloader::LocalModTotals totals;
     br::ModInfo info;
     std::vector<uint8_t> image;
@@ -86,6 +88,7 @@ struct LocalMod {
 struct LocalScan {
     std::vector<LocalMod> mods;
     LocalScanState state = LocalScanState::kComplete;
+    bool restored = false;
 };
 
 LocalScan ScanLocal(const fs::path& models_dir) {
@@ -105,6 +108,14 @@ LocalScan ScanLocal(const fs::path& models_dir) {
             m.name = folder.substr(std::strlen(kOldPrefix));
             m.backup = true;
             m.enabled = false;
+            const auto name = br::download::NumberedModName(folder, kOldPrefix);
+            if (!name.empty()) {
+                const auto final = models_dir / FromUtf8(std::string(name));
+                std::error_code ec;
+                if (fs::is_directory(fs::symlink_status(br::download::ModSibling(final, ".restore_") / dir.filename(), ec))) {
+                    m.restore_name = name;
+                }
+            }
         } else if (mc::modloader::IsReservedModFolder(folder)) {
             return true;  // .cache, a download in progress, the texture dumps, ...
         } else {
@@ -124,7 +135,7 @@ LocalScan ScanLocal(const fs::path& models_dir) {
         return complete;
     };
     try {
-        out.state = mc::modloader::VisitLocalModDirectories(models_dir, add_mod);
+        out.state = mc::modloader::VisitInstalledModDirectories(models_dir, add_mod, out.restored);
     } catch (const fs::filesystem_error&) {
         out.state = out.mods.empty() ? LocalScanState::kInaccessible : LocalScanState::kPartial;
     }
@@ -306,7 +317,11 @@ private:
 
     // Local changes also invalidate any in-flight comparison against the old files.
     void Rescan(bool servers_too = true) {
-        local_scan_.Request([models_dir = models_dir_] { return ScanLocal(models_dir); });
+        local_scan_.Request([models_dir = models_dir_, notice = restored_during_scan_] {
+            auto result = ScanLocal(models_dir);
+            if (result.restored) notice->store(true);
+            return result;
+        });
         remote_scan_.Discard();
         remote_wait_since_.reset();
         if (servers_too) {
@@ -318,6 +333,8 @@ private:
     bool ScanningRemote() const { return remote_wait_since_.has_value() || remote_scan_.Scanning(); }
 
     void TakeResults() {
+        // A superseded scan can still have restored files the loader needs to pick up on restart.
+        needs_restart_ |= restored_during_scan_->exchange(false);
         if (auto done = local_scan_.Poll()) {
             auto result = std::move(done->result).value_or(LocalScan{{}, LocalScanState::kInaccessible});
             local_ = std::move(result.mods);
@@ -530,7 +547,16 @@ private:
                 ImGui::TableNextColumn();
                 if (m.backup) {
                     ImGui::TextDisabled("old copy");
-                    if (ImGui::SmallButton("Delete")) Delete(m);
+                    if (m.restore_name.empty()) {
+                        if (ImGui::SmallButton("Delete")) Delete(m);
+                    } else if (ImGui::SmallButton("Restore")) {
+                        message_ = br::download::RestoreSelectedMod(models_dir_ / FromUtf8(m.restore_name), FromUtf8(m.folder));
+                        if (message_.empty()) {
+                            message_ = m.restore_name + " restored.";
+                            needs_restart_ = true;
+                        }
+                        Rescan(false);
+                    }
                 } else {
                     if (m.enabled)
                         ImGui::TextColored(kGreen, "on");
@@ -681,6 +707,7 @@ private:
     fs::path models_dir_;
     std::string models_dir_name_;
     LatestModScan<LocalScan> local_scan_;
+    std::shared_ptr<std::atomic<bool>> restored_during_scan_ = std::make_shared<std::atomic<bool>>(false);
     LatestModScan<std::vector<Available>> remote_scan_;
     std::optional<std::chrono::steady_clock::time_point> remote_wait_since_;
     bool remote_failed_ = false;

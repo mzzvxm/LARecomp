@@ -28,14 +28,54 @@ struct LocalModMoveResult {
     std::error_code error;
 };
 
+inline std::error_code ReplaceReservedModDirectory(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::error_code error;
+    std::filesystem::rename(from, to, error);
+    return error;
+}
+
+template <class Native, class Replace = decltype(&ReplaceReservedModDirectory)>
+std::error_code MoveModDirectoryWithFallback(const std::filesystem::path& from, const std::filesystem::path& to,
+                                            const Native& native, const Replace& replace = ReplaceReservedModDirectory) {
+    namespace fs = std::filesystem;
+    const auto native_error = native(from, to);
+    if (native_error != std::errc::function_not_supported && native_error != std::errc::operation_not_supported &&
+        native_error != std::errc::invalid_argument) return native_error;
+
+#if defined(_WIN32) || defined(__linux__)
+    std::error_code error;
+    if (!fs::is_directory(fs::symlink_status(from, error))) return error ? error : native_error;
+    // Claim a free name exclusively. POSIX rename can replace this empty reservation
+    // and will refuse if another process has put anything in it.
+    if (!fs::create_directory(to, error)) return error ? error : std::make_error_code(std::errc::file_exists);
+    error = replace(from, to);
+    if (error) {
+#if defined(_WIN32)
+        RemoveDirectoryW(to.c_str());
+#else
+        rmdir(to.c_str());
+#endif
+    }
+    return error;
+#else
+    return native_error;
+#endif
+}
+
 // The filesystem checks for an occupied destination as part of the move.
 inline std::error_code RenameLocalModNoReplace(const std::filesystem::path& from, const std::filesystem::path& to) {
 #if defined(_WIN32)
     if (MoveFileExW(from.c_str(), to.c_str(), 0)) return {};
     return {static_cast<int>(GetLastError()), std::system_category()};
-#elif defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
-    if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) return {};
-    return {errno, std::generic_category()};
+#elif defined(__linux__)
+    return MoveModDirectoryWithFallback(from, to, [](const auto& source, const auto& target) -> std::error_code {
+#if defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
+        if (syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) == 0) return {};
+        return {errno, std::generic_category()};
+#else
+        return std::make_error_code(std::errc::function_not_supported);
+#endif
+    });
 #else
     return std::make_error_code(std::errc::function_not_supported);
 #endif
