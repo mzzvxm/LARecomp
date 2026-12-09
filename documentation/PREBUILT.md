@@ -10,6 +10,8 @@ The player still builds translated game code, the CPU guard, the Windows resourc
 
 The prebuilt workflow runs on `main`, `ci-test/**` and manual dispatch. Each build runs the package scripts' tests, checks every archive member and its inputs, scans for embedded machine paths, and packages the archive with its licences. The `ci-test/**` runs keep their results in the job log.
 
-On `main`, the four packages go into a draft pre-release in `mzzvxm/LAR-RXSDK`, named `Prebuilt code <commit12>` and tagged `code-<commit12>`. Its tag targets the pinned SDK commit and its release notes identify the LARecomp commit. The workflow uses the `PREBUILT_RELEASE_TOKEN` repository secret, or `PREBUILT_RELEASE_TOKEN_TEMP` if the first is unset. `PREBUILT_RELEASE_REPO` overrides the destination. Without a release token or destination, the build still verifies the packages and skips publication.
+On `main`, the four packages go into a draft pre-release in `mzzvxm/LAR-RXSDK`, named `Prebuilt code <commit12>` and tagged `code-<commit12>`. Its tag targets the pinned SDK commit and its release notes identify the LARecomp commit. The workflow uses the `PREBUILT_RELEASE_TOKEN` repository secret, and a temporary token may stand in. `PREBUILT_RELEASE_REPO` overrides the CI destination. The launcher reads packages only from `mzzvxm/LAR-RXSDK`. Without a release token or destination, the build still verifies the packages and skips publication.
+
+The build jobs transfer the packages as workflow artifacts with one-day retention. A separate job downloads the files and uploads them to the draft from a fresh checkout.
 
 After all four uploads pass, the index job verifies the release asset digests and uploads `code-prebuilt-<commit12>.json` last. By default, releases stay in draft. Set the repository variable `PUBLISH_PREBUILT_CODE` to `true` to publish after the index upload. Published packages are pre-releases and leave the Latest release unchanged.

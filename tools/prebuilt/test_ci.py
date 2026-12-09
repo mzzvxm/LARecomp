@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -83,6 +84,56 @@ class Metadata(unittest.TestCase):
                 else:
                     url = expected if repo is None else expected.replace('mzzvxm/LAR-RXSDK', repo)
                     self.assertEqual(json.loads(values['entry'])['url'], url)
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        root = Path(__file__).resolve().parents[2] / '.github/workflows'
+        caller = (root / 'prebuilt.yml').read_text(encoding='utf-8')
+        self.header, _, jobs = caller.partition('\njobs:\n')
+        sections = re.split(r'^  ([\w-]+):\n', jobs, flags=re.MULTILINE)
+        self.jobs = dict(zip(sections[1::2], sections[2::2], strict=True))
+        self.builder = (root / 'prebuilt-build.yml').read_text(encoding='utf-8')
+
+    def test_release_token_is_available_only_to_jobs_with_fresh_checkouts(self):
+        token = r'\b(?:GH_TOKEN|PREBUILT_RELEASE_TOKEN(?:_TEMP)?|secrets)\b'
+        self.assertNotRegex(self.header, token)
+        self.assertNotRegex(self.builder, token)
+        commands = {'draft': 'prepare', 'upload': 'upload', 'index': 'finalize'}
+        self.assertEqual({name for name, job in self.jobs.items() if re.search(token, job)}, set(commands))
+        for name, command in commands.items():
+            with self.subTest(job=name):
+                job = self.jobs[name]
+                self.assertIn("if: github.ref == 'refs/heads/main'", job)
+                self.assertIn('runs-on: ubuntu-24.04', job)
+                self.assertIn('uses: actions/checkout@', job)
+                self.assertNotIn('tools/prebuilt/build.py', job)
+                self.assertEqual(len(re.findall(r'^ +run:', job, flags=re.MULTILINE)), 1)
+                self.assertIn(f'python3 -B tools/prebuilt/release.py {command}', job)
+        for workflow in (self.header, self.builder, *self.jobs.values()):
+            self.assertNotIn('github.token', workflow)
+            self.assertNotIn('contents: write', workflow)
+
+    def test_all_release_builds_transfer_packages_before_the_index(self):
+        builds = ('release-linux-baseline', 'release-linux-v3', 'release-windows-baseline', 'release-windows-v3')
+        upload_job = self.jobs['upload']
+        self.assertNotIn('transfer-package:', self.jobs['test-build'])
+        for name in builds:
+            self.assertIn('uses: ./.github/workflows/prebuilt-build.yml', self.jobs[name])
+            self.assertIn("transfer-package: ${{ needs.draft.outputs.release-id != '' }}", self.jobs[name])
+            self.assertIn(f'needs.{name}.outputs.artifact-id', upload_job)
+        self.assertIn('if: inputs.transfer-package', self.builder)
+        self.assertIn('uses: actions/upload-artifact@', self.builder)
+        self.assertIn('path: ${{ steps.archive.outputs.asset }}', self.builder)
+        self.assertIn('archive: false', self.builder)
+        self.assertIn('if-no-files-found: error', self.builder)
+        self.assertIn('retention-days: 1', self.builder)
+        self.assertIn('uses: actions/download-artifact@', upload_job)
+        self.assertIn('path: ${{ runner.temp }}/prebuilt-packages', upload_job)
+        self.assertIn('skip-decompress: true', upload_job)
+        self.assertIn('digest-mismatch: error', upload_job)
+        self.assertIn('python3 -B tools/prebuilt/release.py upload --release-id "$RELEASE_ID" --asset "$asset"', upload_job)
+        self.assertRegex(self.jobs['index'], r'(?m)^    needs: \[[^\n]*\bupload\b')
 
 
 if __name__ == '__main__':
