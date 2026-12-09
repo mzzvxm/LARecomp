@@ -23,6 +23,11 @@
 
 namespace mc::cinematic::director {
 
+void internal::SelectFreeCamera() {
+    FreecamSetOverride(CameraOverride::kNone);
+    larecomp::cvar::SetFlagByName("mcla_freecam", "true");
+}
+
 namespace {
 
 using internal::Arg;
@@ -227,8 +232,7 @@ void RegisterCamera() {
                 FreecamSetOverride(CameraOverride::kNone);
                 larecomp::cvar::SetFlagByName("mcla_freecam", "false");
             } else if (mode == "freecam") {
-                FreecamSetOverride(CameraOverride::kNone);
-                larecomp::cvar::SetFlagByName("mcla_freecam", "true");
+                internal::SelectFreeCamera();
             } else if (mode == "game") {
                 FreecamSetOverride(CameraOverride::kGame);
                 larecomp::cvar::SetFlagByName("mcla_freecam", "false");

@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
-#include <memory>
+#include <filesystem>
 #include <string>
 
 #include "../scene_runtime.h"
@@ -17,6 +17,7 @@
 #include "../spots.h"
 #include "director_internal.h"
 #include "director_math.h"
+#include "scene_new.h"
 #include "scene_publication.h"
 #include "larecomp_log.h"
 #include "mc_engine/gameplay/time_of_day.h"
@@ -83,6 +84,28 @@ Json OverrideJson(const WorldState& o) {
     return j;
 }
 
+void ReplyToSceneLoad(const std::string& path, bool wait_settled, bool new_scene, const Responder& r) {
+    Json result = Json::Object();
+    result.Set("path", path);
+    result.Set("state", "pending");
+    if (!wait_settled) return r.Done(std::move(result));
+    const uint64_t since = internal::TickCount();
+    r.Defer([since, new_scene, path](const Responder& d) {
+        if (new_scene && larecomp::cvar::GetFlagByName("mcla_scene") != path) {
+            return d.Fail(ErrorCode::kStale, "another scene was armed before the new scene started");
+        }
+        if (new_scene && internal::TickCount() < since + 5) return;
+        const SceneState st = CurrentSceneState();
+        if (st == SceneState::kFailed) return d.Fail(ErrorCode::kFailed, "the scene did not load: scene.get shows its diagnostics, log.tail the [scene] lines");
+        if (internal::TickCount() < since + 5 || (new_scene && SceneFilePath() != path)) return;
+        if (!internal::WorldSettled(since, 20, nullptr) || GetSceneTransport().holding_for_ready) return;
+        Json result = Json::Object();
+        result.Set("state", SceneStateName(st));
+        result.Set("path", internal::Doc().path);
+        d.Done(std::move(result));
+    });
+}
+
 void RegisterScene() {
     RegisterPresets();
     RegisterCommand(
@@ -127,28 +150,27 @@ void RegisterScene() {
             const std::string path = req.args.StringOr("path", "");
             if (path.empty()) return r.Fail(ErrorCode::kBadArgs, "scene.load: 'path' is empty");
             SceneRequestFile(path, req.args.BoolOr("hold", false), req.args.BoolOr("capture_warmup", false));
-            Json res = Json::Object();
-            res.Set("path", path);
-            res.Set("state", "pending");
-            if (!req.wait_settled) return r.Done(std::move(res));
-            const uint64_t since = internal::TickCount();
-            auto result = std::make_shared<Json>(std::move(res));
-            r.Defer([since, result](const Responder& d) {
-                const SceneState st = CurrentSceneState();
-                if (st == SceneState::kFailed) return d.Fail(ErrorCode::kFailed, "the scene did not load: scene.get shows its diagnostics, log.tail the [scene] lines");
-                if (internal::TickCount() < since + 5) return;
-                std::string why;
-                if (!internal::WorldSettled(since, 20, &why) || GetSceneTransport().holding_for_ready) return;
-                result->Set("state", SceneStateName(st));
-                result->Set("path", internal::Doc().path);
-                d.Done(*result);
-            });
+            ReplyToSceneLoad(path, req.wait_settled, false, r);
         },
         MakeSchema("scene", "arm a scene file (a path, or a name looked up next to the game and in scenes); with wait:settled, answers when it runs",
                    {Arg("path", ArgType::kString, true, "the scene file"),
                     Arg("hold", ArgType::kBool, false, "hold the scene at zero while the world updates"),
                     Arg("capture_warmup", ArgType::kBool, false, "prepare the authored capture with its fixed warm-up and scene resets")},
                    "{path, state}"));
+
+    RegisterCommand(
+        "scene.new",
+        [](const Request& req, const Responder& r) {
+            std::error_code ec;
+            const auto working_folder = std::filesystem::current_path(ec);
+            HandleSceneNew(req, r, working_folder, internal::WriteRoot(), [&](const auto& file, const Responder& reply) {
+                const std::string path = internal::Utf8(file);
+                internal::SelectFreeCameraOnLoad(path);
+                SceneRequestFile(path, false, false);
+                ReplyToSceneLoad(path, req.wait_settled, true, reply);
+            });
+        },
+        SceneNewSchema());
 
     RegisterCommand(
         "scene.get",

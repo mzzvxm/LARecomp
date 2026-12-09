@@ -22,7 +22,6 @@ namespace mc::cinematic {
 namespace {
 
 constexpr const char* kWeatherNames[] = {"nice", "cloudy", "stormy", "foggy"};
-constexpr double kMaxSeconds = 86400.0;
 constexpr double kMaxHour = 48.0;
 constexpr double kMaxTimeScale = 10.0;
 constexpr double kMaxDensityScale = 2.0;  // ped_density_scale and parked_car_scale go from 0 to 2
@@ -64,7 +63,7 @@ bool ParseTime(std::string_view s, double* out) {
         if (minutes < 0.0 || minutes != std::floor(minutes) || seconds < 0.0 || seconds >= 60.0) return false;
         v = minutes * 60.0 + seconds;
     }
-    if (v < 0.0 || v > kMaxSeconds) return false;
+    if (v < 0.0 || v > kMaxSceneSeconds) return false;
     *out = v;
     return true;
 }
@@ -72,7 +71,7 @@ bool ParseTime(std::string_view s, double* out) {
 // A length: more than zero.
 bool ParseDuration(std::string_view s, double* out) {
     double v = 0.0;
-    if (!ParseNumber(s, &v) || v <= 0.0 || v > kMaxSeconds) return false;
+    if (!ParseNumber(s, &v) || v <= 0.0 || v > kMaxSceneSeconds) return false;
     *out = v;
     return true;
 }
