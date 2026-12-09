@@ -923,7 +923,7 @@ void TestPlayerStockModel() {
         const auto restored = std::make_shared<PlayerModelResult>();
         dir.RestorePlayer(restored);
         Drive(dir, game, 5016, 6000, 0xBF33C460u);
-        Check(restored->done && !restored->error.empty() && game.N("Racer_ChangeCarByConfig") == 0,
+        Check(restored->done && restored->error.find("another world") != std::string::npos && game.N("Racer_ChangeCarByConfig") == 0,
               "a new racer never receives the prior racer's original garage config");
     }
 }

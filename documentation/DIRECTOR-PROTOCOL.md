@@ -143,7 +143,7 @@ The player car uses its cockpit parts when a scene or free camera is inside its 
 ### cars
 | Command | Args -> result |
 |---|---|
-| `cars.list` | `{search?}` -> `{cars:[{id, model, pos, heading, speed, ready, on_path}], models:[{name, class, class_id}]}`. `cars` contains the live scene cars and `player`. `models` is the stock catalogue read from the game, optionally filtered by a case-insensitive substring. |
+| `cars.list` | `{catalogue?, search?}` -> `{cars:[{id, model, pos, heading, speed, ready, on_path}], models?:[{name, class, class_id}]}`. `cars` contains the live scene cars and `player`. Use `catalogue:true` to include the stock catalogue, or `search` to include the names matching a case-insensitive substring. |
 | `cars.models` | `{search?}` -> `{models:[{name, class}]}`: the game's vehicle names for the picker |
 | `car.player_model` | `{model, paint?}` -> `{model}` after the player has the stock vehicle in free roam. `paint` is an optional seed from 0 to 9999. Send `{restore:true}` -> `{restored:true}` to put back the original garage car. Ending an active scene also restores the original. |
 | `car.place` | `{id, pos, heading?}` -> `{id, placed}`. Live and transient (nothing is written): the car is put there now. A car on a kinematic path goes back to its route. |
