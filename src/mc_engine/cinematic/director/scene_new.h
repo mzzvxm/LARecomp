@@ -73,8 +73,11 @@ inline void HandleSceneNew(const Request& req, const Responder& r, const std::fi
     if (working_folder.empty()) return r.Fail(ErrorCode::kFailed, "scene.new: cannot find the working folder");
     std::error_code ec;
     const auto folder = std::filesystem::weakly_canonical(working_folder / "scenes", ec);
-    if (ec || !SceneFolderWithin(folder, working_folder) || !SceneFolderWithin(folder, write_root)) {
-        return r.Fail(ErrorCode::kRefused, "scene.new: the scenes folder must stay inside the working folder and the Director write root");
+    if (ec || !SceneFolderWithin(folder, working_folder)) {
+        return r.Fail(ErrorCode::kRefused, "scene.new: the scenes folder must resolve inside the working folder");
+    }
+    if (!SceneFolderWithin(folder, write_root)) {
+        return r.Fail(ErrorCode::kRefused, "scene.new: set mcla_director_root to include the working folder's scenes directory");
     }
     std::filesystem::create_directories(folder, ec);
     if (ec) return r.Fail(ErrorCode::kFailed, "scene.new: cannot create the scenes folder: " + ec.message());
