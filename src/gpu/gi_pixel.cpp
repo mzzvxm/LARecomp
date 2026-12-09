@@ -877,6 +877,15 @@ void GiPixel::ReplayResolveEnd(plume::RenderCommandList& list) {
   }
 }
 
+void GiPixel::ReferenceApplyBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                                  Layout layout, uint32_t samples) {
+  if (reference_ && denoiser_reference::Active()) reference_->BeginApply(list, texture, format, layout, samples, frame_);
+}
+
+void GiPixel::ReferenceApplyEnd(plume::RenderCommandList& list) {
+  if (reference_ && denoiser_reference::Active()) reference_->EndApply(list, route_plan_, route_outcome_);
+}
+
 const HostImage* GiPixel::RecordRegen(plume::RenderCommandList* list) {
   constexpr auto site = rayregen::Site::kBounce;
   constexpr auto signal = rayregen::Signal::kIndirectDiffuse;
