@@ -834,14 +834,19 @@ void TestPlayerStockModel() {
         dir.BeginScene();
         const auto first = dir.Apply(coupe).model_result;
         const auto second = dir.Apply(bike).model_result;
+        game.stock_ready = false;
         Drive(dir, game, 0, 100);
-        Check(first && second && !first->done && !second->done, "requests wait for live verification after the swap");
         Check(game.detail.back().native == Native::kChangePlayerModel && game.detail.back().text == coupe.model &&
                   game.detail.back().paint == 0 && game.detail.back().paint_seed == seed::PaintSeed(0), "stock native gets parsed model and paint seed");
-        Drive(dir, game, 116, 9000);
+        Drive(dir, game, 116, 4000);
+        Check(first && second && !first->done && !second->done && game.N("verify stock player model") > 0,
+              "requests wait for live verification after the settle period");
+        const int unready_reads = game.N("verify stock player model");
+        game.stock_ready = true;
+        Drive(dir, game, 4016, 9000);
         Check(first->done && first->error.empty() && second->done && second->error.empty(), "two swaps complete in order");
         Check(game.N("LocalOptions_GetCurrentVehicleProfileIndex") == 1 && game.N("stock player config") == 2 &&
-                  game.N("verify stock player model") == 2, "two swaps, two readbacks and one original captured");
+                  game.N("verify stock player model") == unready_reads + 2, "both swaps require a ready readback and capture the original once");
         dir.EndScene();
         Drive(dir, game, 9016, 14000);
         Check(game.N("Racer_ChangeCarByConfig") == 1 && game.last_config == 0xBF000000u + 27u * 8176u &&
@@ -862,7 +867,7 @@ void TestPlayerStockModel() {
         const auto bad = dir.Apply(coupe).model_result;
         Drive(dir, game, 0, 500);
         const std::string why = refusal == PlayerModelChange::kUnknown ? "unknown stock vehicle" : "could not build a stock config";
-        Check(bad->done && bad->error.find(why) != std::string::npos && !dir.dresser().Changed(), "stock refusal gives a useful error and leaves car alone");
+        Check(bad->done && bad->error.find(why) != std::string::npos && !dir.dresser().Changed(), why + " leaves the original car in place");
         Check(game.N("verify stock player model") == 0, "refused changes never go to streaming verification");
     }
     {
@@ -876,9 +881,14 @@ void TestPlayerStockModel() {
     }
     {
         Director dir;
-        FakeGame game;
-        const auto dropped = dir.Apply(coupe).model_result;
+        dir.Apply(coupe);
         Check(dir.Poll(0, 0xBF33C450u, true, false).call.native == Native::kNone, "a model swap waits outside free roam");
+    }
+    {
+        Director dir;
+        FakeGame game;
+        dir.BeginScene();
+        const auto dropped = dir.Apply(coupe).model_result;
         dir.EndScene();
         Drive(dir, game, 16, 5000);
         Check(dropped->done && !dropped->error.empty() && game.calls.empty(), "ending the scene cancels a model request before it mutates the car");
