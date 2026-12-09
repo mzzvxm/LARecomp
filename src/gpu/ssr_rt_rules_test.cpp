@@ -250,6 +250,9 @@ void TestFallbackCoverage() {
   Check(hs::SsrRtSkyWeight(-0.5f, 0.0f) == 0.0f && hs::SsrRtSkyWeight(0.1f, 0.0f) == 0.0f, "downward and horizon misses keep the planar view");
   Check(Near(hs::SsrRtSkyWeight(0.25f, 0.0f), 0.5, 1e-6) && Near(hs::SsrRtSkyWeight(0.7f, 0.25f), 0.75, 1e-6), "sky contribution fades at the horizon and at a distant hit");
   Check(hs::SsrRtSkyWeight(1.0f, 1.0f) == 0.0f && hs::SsrRtSkyWeight(1.0f, 0.0f) == 1.0f, "a full city hit has no sky contribution and a clear skyward miss has full coverage");
+  const auto sky_uv = hs::SsrRtSkyUv({0.25f, 0.25f, 1.0f}, 1.0f, 0.5f);
+  Check(sky_uv.x == 0.625f && sky_uv.y == 0.25f, "sky direction projects through the current lens");
+  Check(hs::SsrRtSkyUv({0.0f, 1.0f, -1.0f}, 1.0f, 0.5f).x < 0.0f, "sky behind the camera cannot use the raster");
   Check(hs::SsrRtProxyWeight(0.5f) == 0.0f && hs::SsrRtProxyWeight(0.75f) == 0.5f && hs::SsrRtProxyWeight(1.0f) == 1.0f, "proxy recovery fades in above half raster confidence");
   Check(hs::SsrRtNoDataReason(true, true, true, true) == rt::buf::kNoDataLod && hs::SsrRtNoDataReason(true, true, false, true) == rt::buf::kNoDataDefault &&
             hs::SsrRtNoDataReason(false, true, false, true) == rt::buf::kNoDataMissing && hs::SsrRtNoDataReason(false, false, true, true) == rt::buf::kNoDataMissing,
@@ -847,8 +850,11 @@ void TestShaderSources(const std::string& dir) {
   Check(Has(trace, "SsrRtHitCoverage(ground, res.screen)") && Has(trace, "coverage * SsrRtReachFade(hit.t, reach)") &&
             Has(trace, "if (!ground || fade >= 0.5f)") && Has(trace, "rt_distance && nearest < kSsrMissLength"),
         "fade replaces both ground radiance and the matching planar share; weak hits keep the old distance");
-  Check(Has(trace, "&& has_planar && (f.flags & RT_HIT_FRAME_ENV) != 0u") && Has(trace, "hit_coverage * rt_weight_scale > confidence"),
-        "replacing the planar view needs both sources, and environment misses do not replace the hit distance");
+  Check(Has(trace, "SSR_RT_FLAG_SKY_MISS) != 0u && has_planar") &&
+            Has(trace, "const float2 uv = SsrRtSkyUv(dir, lens.x, lens.y);") &&
+            Has(trace, "if (SsrHizAt(0u, pixel.x, pixel.y) < kSsrSky * 0.5f) return 0.0f;") &&
+            Has(trace, "hit_coverage * rt_weight_scale > confidence"),
+        "sky replacement needs a planar receiver and visible sky, and misses keep the hit distance");
   Check(Has(trace, "NgFinite3(current.xyz + sum * rt_weight_scale)") && Has(trace, "SsrPackHit(clamp(nearest, 0.02f, 60000.0f), false, 0u)"), "the result is the blend, and the hit distance goes into the trace's alpha packed as the trace's own");
   Check(Has(trace, "const bool shade_cars = SsrRtCarReceiver(flags, r.cls);") && Has(trace, "if (!CityHitIsCity(hit.inst.instanceId))") &&
             Has(trace, "SsrRtCount(stats, SSR_RT_CENSUS_CAR);") && Has(trace, "if (shade_cars)") && Has(trace, "SsrRtCount(stats, SSR_RT_CENSUS_CAR_SHADED);"),

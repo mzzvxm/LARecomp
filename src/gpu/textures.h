@@ -255,6 +255,7 @@ class TextureCache {
     // the reader gets a reduced copy) and whether a depth source made it.
     Scale product_scale = Scale::None();
     bool depth_source = false;
+    bool linear_filter = false;          // enhanced planar road reflection
     // The binding recorded a pass of its own (a decode from the resolve
     // memory): the list has no framebuffer and another pipeline state, and the
     // caller binds its own again.
