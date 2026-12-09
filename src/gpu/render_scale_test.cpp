@@ -90,8 +90,8 @@ void TheScreensScale() {
       {2560, 1440, 40, false, 2560, 1440},   // 2x
       {3840, 2160, 60, false, 3840, 2160},   // 3x, the top of the grid, not limited
       {5120, 2880, 60, true, 5120, 2880},    // 4x is brought down to 3x
-      {640, 360, 10, false, 640, 360},       // 0.5x, the bottom, not limited
-      {320, 180, 10, true, 320, 180},        // 0.25x is brought up to 0.5x
+      {128, 72, 2, false, 128, 72},          // 0.1x, the bottom, not limited
+      {64, 36, 2, true, 64, 36},             // 0.05x is brought up to 0.1x
       {1366, 768, 21, false, 1365, 768},     // min(1.0672, 1.0667) = 1.0667: 21.33 twentieths, the nearest step
       {2560, 1080, 30, false, 1920, 1080},   // an ultrawide window: the height limits it (the 16:9 area inside)
       {1920, 1200, 30, false, 1920, 1080},   // a 16:10 window: the width limits it
@@ -136,8 +136,8 @@ void TheAskedScale() {
   const RenderScaleChoice big = Pick(5.0, 1920, 1080);
   CheckN(big.scale.n, 60, "5x is brought down to 3x");
   Check(big.limited, "... and says it was limited");
-  const RenderScaleChoice small = Pick(0.1, 1920, 1080);
-  CheckN(small.scale.n, 10, "0.1x is brought up to 0.5x");
+  const RenderScaleChoice small = Pick(0.05, 1920, 1080);
+  CheckN(small.scale.n, 2, "0.05x is brought up to 0.1x");
   Check(small.limited, "... and says it was limited");
   // Not a scale at all: 1x, flagged, whatever the window.
   const double bad[] = {-1.0, -0.001, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
@@ -165,7 +165,7 @@ void ThePresets() {
       {FsrPreset::kQuality, 3840, 2160, 40},        // 3 / 1.5 = 2x
       {FsrPreset::kPerformance, 3840, 2160, 30},    // 1.5x
       {FsrPreset::kUltraPerformance, 3840, 2160, 20},  // 1x
-      {FsrPreset::kUltraPerformance, 1280, 720, 10},   // 1 / 3 = 0.333: below the bottom, brought up to 0.5x
+      {FsrPreset::kUltraPerformance, 1280, 720, 7},    // 1 / 3 = 0.333: 6.67 twentieths
   };
   for (const Case& c : cases) {
     const RenderScaleChoice r = ChooseRenderScale(0.0, true, c.preset, c.w, c.h);
@@ -173,7 +173,7 @@ void ThePresets() {
     Check(r.source == kPreset && r.from_window(), "FSR1 " + at + " comes from the preset");
     CheckN(r.scale.n, c.n, "FSR1 " + at);
   }
-  Check(ChooseRenderScale(0.0, true, FsrPreset::kUltraPerformance, 1280, 720).limited, "a preset below the bottom is limited");
+  Check(ChooseRenderScale(0.0, true, FsrPreset::kUltraPerformance, 128, 72).limited, "a preset below the bottom is limited");
   // The preset wins over an asked scale, but only while FSR1 is on and it names a ratio.
   const RenderScaleChoice wins = ChooseRenderScale(2.0, true, FsrPreset::kQuality, 1920, 1080);
   Check(wins.source == kPreset, "the preset wins over the asked scale");
@@ -242,7 +242,7 @@ void TheSceneScale() {
   Check(std::abs(q.actual_ratio(Scale{60}) - 60.0 / 35.0) < 1e-12, "the ratio the grid made: 60 / 35");
   Check(RoundSceneRatio(Scale{30}, 1.0).actual_ratio(Scale{30}) == 1.0, "no division: ratio 1");
   CheckN(SceneScaleChoice{}.scale.n, 20, "a default choice has the unit scale");
-  CheckN(kMinSceneScale.n, kMinRenderScale.n, "the scene's floor is the render scale's");
+  CheckN(kMinSceneScale.n, 10, "the scene's floor under an upscaler stays 0.5x");
 }
 
 void ALiveChangeIsAnotherCall() {

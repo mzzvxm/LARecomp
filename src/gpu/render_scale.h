@@ -38,7 +38,7 @@
 
 namespace mcla::gpu {
 
-inline constexpr Scale kMinRenderScale{10};  // 0.5x
+inline constexpr Scale kMinRenderScale{2};  // 0.1x, 128x72
 inline constexpr Scale kMaxRenderScale{60};  // 3x
 
 // The game's screen (grcDevice's size) in every session logged so far. The
@@ -209,7 +209,7 @@ inline RenderScaleChoice ChooseUpscalerOutputScale(double asked, bool fsr, FsrPr
 // main view's 1280x720 comes out at multiples of 64x36 (1728x972 for Quality at 2x, where exactly
 // 1/1.5 would be 1707x960). A ratio of 1 or less leaves it at `output`. Never below
 // kMinSceneScale: nothing below 0.5x has been run through the fractional resolve paths.
-inline constexpr Scale kMinSceneScale = kMinRenderScale;
+inline constexpr Scale kMinSceneScale{10};
 
 struct SceneScaleChoice {
   Scale scale;           // what the main view's colour and depth are made at
@@ -256,7 +256,7 @@ RenderScaleChoice ChooseWantedRenderScale(uint32_t window_width, uint32_t window
 // What a choice came from and where it landed, for the log of a live change: "mcla_gpu_resolution_scale
 // = 2", "the screen's (mcla_gpu_resolution_scale = 0), the window 2560x1440 (2x)", "FSR1 quality, the
 // window 1920x1080 (1.5x) / 1.5 = 1x", "the output of the upscaler: the screen's, the window 1920x1080
-// (1.5x)". Ends with ", nearest step 1.35x" or ", limited to 0.5x" when the grid or the limits moved it.
+// (1.5x)". Ends with ", nearest step 1.35x" or ", limited to 0.1x" when the grid or the limits moved it.
 std::string DescribeRenderScale(const RenderScaleChoice& choice);
 // Where a temporal upscaler's output goes, for the log: "the window's 1920x1080" when the output is
 // the window's size, else the output's size and how it comes from the window ("2560x1440, the 16:9
