@@ -29,7 +29,9 @@
 #include "live_text.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/cinematic/capture_visual.h"
+#include "nrd_sigma_live.h"
 #include "pass_timing.h"
+#include "ray_regen_guides_rules.h"
 #include "rt_denoise_v2_rules.h"
 #include "rt_scene_service.h"
 #include "rt_world_frame.h"
@@ -44,6 +46,7 @@ namespace rt = larecomp::gpu::rt_lights;
 namespace lg = larecomp::gpu;
 namespace ll = larecomp::gpu::local_lights;
 namespace la = lamp_shadows;
+namespace rgd = rayregen::guides;
 namespace vis = mc::cinematic::capture::visual;
 
 constexpr const char* kPrefix = "[rt lights]";
@@ -68,6 +71,7 @@ uint64_t PipelineKey() { return HostPrecache::Key(HostPrecache::kRtLights, 0); }
 
 }  // namespace
 
+RtLights::RtLights() = default;
 RtLights::~RtLights() = default;
 
 // ---------------------------------------------------------------------------
@@ -156,6 +160,11 @@ bool RtLights::MakeLayoutAndShader(CarRtScene& scene) {
 }
 
 void RtLights::Shutdown() {
+  FinishSigma();
+  sigma_.reset();
+  sigma_work_.reset();
+  sigma_route_.reset();
+  sigma_light_ = 0;
   if (passes_) {
     passes_->precache().Stop();  // the host builder's functions name this object's layout and shader: stop it first
   }
@@ -252,6 +261,7 @@ void RtLights::RetireSets() {
 }
 
 void RtLights::ReleaseImages() {
+  if (sigma_) sigma_->Release();
   RetireSets();
   if (passes_) {
     for (HostImage& s : signal_) {
@@ -417,6 +427,7 @@ bool RtLights::SampleEnabled() {
 }
 
 void RtLights::BeginFrame(bool pass_runs, bool ultra, bool garage) {
+  FinishSigma();
   namespace st = larecomp::settings;
   ultra_ = ultra;
   k_setting_ = int(st::mcla_gpu_rt_lights_k.Get());
@@ -693,12 +704,88 @@ void RtLights::RecordTrace(plume::RenderCommandList* list) {
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch(rt::Groups(image_width_), rt::Groups(image_height_), 1);   // one thread a mask texel
   ran_frame_ = frame_;
-  if (mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kLocalShadowHit)) {
+  sigma_requested_ = !raw_frame_ && check_ == rt::kCheckOff &&
+      denoiser::ReadOverride().For(denoiser::Site::kLocalShadows) == denoiser::Choice::kNrd;
+  if (sigma_requested_ && !sigma_) sigma_ = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, NrdSigmaPass::Mode::kLocal);
+  const auto& row = rows_[0];
+  const bool single_spot = (row.flags & (rt::kGpuFlagPair | rt::kGpuFlagSpot)) == rt::kGpuFlagSpot;
+  if ((sigma_requested_ && single_spot && sigma_->available()) || (mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kLocalShadowHit))) {
     RecordDistance(*list, view, slot);
   } else if (distance_.texture) {
     passes_->ReleaseImage(distance_);
     distance_light_ = 0;
   }
+}
+
+void RtLights::FinishSigma() {
+  if (sigma_) sigma_->FinishRecording();
+  if (!sigma_work_ || *sigma_work_->work == FrameWorkStatus::kRecording) return;
+  auto& work = *sigma_work_;
+  work.outcome.submission = *work.work == FrameWorkStatus::kDiscarded ? denoiser::Submission::kDropped
+                                                                    : denoiser::Submission::kSubmitted;
+  const auto result = denoiser::Complete(work.plan, work.outcome);
+  const auto handoff = denoiser::HistoryChange(sigma_route_ ? sigma_route_->used : std::nullopt, result);
+  if (sigma_ && result.used != denoiser::Route::kNrd && handoff.nrd != denoiser_history::Cause::kNone) sigma_->Release();
+  if (!sigma_route_ || sigma_route_->reason != result.reason) {
+    REXLOG_INFO("[denoiser] local-shadows frame {} wanted {} used {} reason {} handoff {}", work.frame, denoiser::Name(result.wanted),
+                result.used ? denoiser::Name(*result.used) : "none", denoiser::Name(result.reason), handoff.changed);
+  }
+  if (result.used) sigma_route_ = result;
+  sigma_work_.reset();
+}
+
+void RtLights::RecordSigma(plume::RenderCommandList& list) {
+  using namespace denoiser;
+  if (!sigma_requested_) {
+    if (sigma_ && sigma_route_) sigma_->Release();
+    sigma_route_.reset();
+    return;
+  }
+  if (sigma_work_) return;
+  const auto& row = rows_[0];
+  const bool single_spot = (row.flags & (rt::kGpuFlagPair | rt::kGpuFlagSpot)) == rt::kGpuFlagSpot;
+  const uint32_t group = rt::ImageOf(row.channel);
+  const auto plan = Select({.choice = Choice::kNrd, .usable = true, .has_adapter = single_spot,
+      .component_ready = sigma_ && sigma_->available(), .guides_ready = CaptureDistance(frame_) && result_[group]});
+  const auto work = frames_->TrackWork();
+  if (!work) return;
+  Outcome outcome{.owned = true};
+  if (plan.try_nrd_after_vendor && sigma_->Prepare(image_width_, image_height_)) {
+    rgd::CameraInputs camera;
+    std::ranges::copy(in_.right, camera.right);
+    std::ranges::copy(in_.up, camera.up);
+    std::ranges::copy(in_.forward, camera.forward);
+    std::ranges::copy(in_.position, camera.position);
+    std::ranges::copy(in_.lin, camera.lin);
+    camera.tan_half_fov[0] = tan_[0];
+    camera.tan_half_fov[1] = tan_[1];
+    const auto matrices = rgd::BuildCamera(camera, true);
+    denoiser_capture::Camera view;
+    std::ranges::copy(matrices.view, view.world_to_view.begin());
+    std::ranges::copy(matrices.projection, view.view_to_clip.begin());
+    for (size_t i = 0; i < 16; i += 4) view.view_to_clip[i + 2] = view.view_to_clip[i + 3] - view.view_to_clip[i + 2];
+    const auto guide = denoiser_capture::MakeBounceGuideView(view, in_.position, {0, 0, in_.traced[0], in_.traced[1]},
+        {0, 0, image_width_, image_height_}, step_);
+    const float length = std::hypot(row.row1[0], row.row1[1], row.row1[2]);
+    outcome.nrd = NrdResult::kRecordFailed;
+    if (length > 0.0f && std::isfinite(length)) {
+      // SIGMA's directional weighting follows the spot's principal direction.
+      const float to_light[]{-row.row1[0] / length, -row.row1[1] / length, -row.row1[2] / length};
+      const NrdSigmaPass::LocalShadow local{distance_, normal_, rt::ComponentOf(row.channel)};
+      const std::array emitter{row.row0[0], row.row0[1], row.row0[2], row.row2[3]};
+      const uint64_t light = channels_.id[row.channel];
+      const bool reset = !history_ok_ || light != sigma_light_ || emitter != sigma_emitter_;
+      const float pixels_at_one_metre = float(in_.traced[1]) / (2.0f * float(step_) * tan_[1]);
+      if (const auto* image = sigma_->Record(list, depth_[parity_], *result_[group], guide,
+              to_light, pixels_at_one_metre, frame_, reset, &local)) {
+        result_[group] = image;
+        sigma_light_ = light;
+        sigma_emitter_ = emitter;
+        outcome.nrd = NrdResult::kRecorded;
+      }
+    }
+  }
+  sigma_work_ = SigmaWork{work, plan, outcome, frame_};
 }
 
 // In a Ray Reconstruction frame, RtDenoise is skipped. The light pass reads the one-sample-per-pixel signal directly (the table's slots are the signal
@@ -821,6 +908,7 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
     all = all && result_[g] != nullptr;
   }
   history_frames_ = read_history ? std::min(history_frames_ + 1, 64u) : 0u;
+  if (all) RecordSigma(*list);
   // The light pass's pixel stage reads the results (the denoiser's last pass made them readable by both stages), and the next frame's temporal stage the guides: the guides go to the read state of both stages
   // now, after the denoisers' own passes (a later compute-only barrier would take the pixel stage's state away on D3D12).
   const plume::RenderTextureBarrier reads[2] = {{depth_[parity_].texture.get(), Layout::SHADER_READ}, {normal_.texture.get(), Layout::SHADER_READ}};
@@ -873,6 +961,7 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
 }
 
 void RtLights::OnPresent() {
+  FinishSigma();
   for (RtDenoise& d : denoise_) {
     d.OnPresent();   // the denoisers' frame boundary: a frame without a stage breaks the history, and the images go back after a spell
   }

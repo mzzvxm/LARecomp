@@ -17,14 +17,15 @@ using Layout = plume::RenderTextureLayout;
 namespace Stage = plume::RenderBarrierStage;
 constexpr auto kStorage = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
 
-struct CitySunSigma::Api {
+struct NrdSigmaPass::Api {
   NrdSigmaDispatchApi dispatch;
   NrdSigmaShaderExport shader;
 };
 
-struct CitySunSigma::State {
-  State(Device& device, std::shared_ptr<const Api> component)
-      : guides(device, denoiser_capture::BounceGuidePass::Mode::kCitySun), api(std::move(component)) {}
+struct NrdSigmaPass::State {
+  State(Device& device, std::shared_ptr<const Api> component, Mode mode)
+      : guides(device, mode == Mode::kSun ? denoiser_capture::BounceGuidePass::Mode::kCitySun
+                                         : denoiser_capture::BounceGuidePass::Mode::kBounce), api(std::move(component)) {}
   ~State() { if (instance) api->dispatch.destroy(instance); }
   denoiser_capture::BounceGuidePass guides;
   std::shared_ptr<const Api> api;
@@ -34,17 +35,18 @@ struct CitySunSigma::State {
   std::array<std::unique_ptr<plume::RenderPipeline>, 2> pipelines;
 };
 
-CitySunSigma::CitySunSigma(Device& device, FrameRing& frames, HostPasses& passes)
-    : device_(device), frames_(frames), passes_(passes) {
+NrdSigmaPass::NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes, Mode mode)
+    : device_(device), frames_(frames), passes_(passes), mode_(mode) {
 #ifdef LARECOMP_NRD_PLUME_ABI
   const char* directory = std::getenv("LARECOMP_NRD_DIRECTORY");
   const char* key = std::getenv("LARECOMP_NRD_TOOLCHAIN_KEY");
   if (!directory || !key || !SupportsNrdPackedGuide(*device.device())) return;
   std::string error;
-  api_ = NrdModule::Open<Api>(directory, key, [](const NrdModule& module, Api& api, std::string& reason) {
+  api_ = NrdModule::Open<Api>(directory, key, [mode](const NrdModule& module, Api& api, std::string& reason) {
     const auto load = reinterpret_cast<NrdSigmaDispatchExport>(module.Resolve("LarecompNrdSigmaDispatchV1"));
     const auto* table = load ? load() : nullptr;
-    api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV2"));
+    api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve(
+        mode == Mode::kSun ? "LarecompNrdSigmaShaderV2" : "LarecompNrdLocalSigmaShaderV1"));
     if (!table || !table->plume_abi || std::string_view(table->plume_abi) != LARECOMP_NRD_PLUME_ABI ||
         !table->create || !table->destroy || !table->record || !table->submitted || !table->release || !api.shader) {
       reason = "SIGMA dispatcher or Plume ABI mismatch";
@@ -53,13 +55,13 @@ CitySunSigma::CitySunSigma(Device& device, FrameRing& frames, HostPasses& passes
     api.dispatch = *table;
     return true;
   }, error);
-  if (!api_) REXLOG_WARN("[denoiser] city sun NRD unavailable ({})", error);
+  if (!api_) REXLOG_WARN("[denoiser] {} NRD unavailable ({})", mode == Mode::kSun ? "city sun" : "local shadows", error);
 #endif
 }
 
-CitySunSigma::~CitySunSigma() { Release(); }
+NrdSigmaPass::~NrdSigmaPass() { Release(); }
 
-void CitySunSigma::Release() {
+void NrdSigmaPass::Release() {
   frames_.Retire(std::move(state_));
   passes_.ReleaseImage(distance_);
   passes_.ReleaseImage(resolved_);
@@ -68,9 +70,10 @@ void CitySunSigma::Release() {
   submitted_ = false;
 }
 
-void CitySunSigma::FinishRecording() {
-  if (!recording_ || *work_ == FrameWorkStatus::kRecording) return;
-  if (*work_ == FrameWorkStatus::kDiscarded) {
+std::optional<FrameWorkStatus> NrdSigmaPass::FinishRecording() {
+  if (!recording_ || *work_ == FrameWorkStatus::kRecording) return std::nullopt;
+  const auto status = *work_;
+  if (status == FrameWorkStatus::kDiscarded) {
     submitted_ = false;
   } else {
     api_->dispatch.submitted(recording_.get());
@@ -78,26 +81,31 @@ void CitySunSigma::FinishRecording() {
   }
   recording_.reset();
   work_.reset();
+  return status;
 }
 
-bool CitySunSigma::Prepare(uint32_t width, uint32_t height) {
+bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
   FinishRecording();
   if (!api_ || recording_ || width > UINT16_MAX || height > UINT16_MAX) return false;
-  if (state_ && distance_.width == width && distance_.height == height) return true;
+  if (state_ && penumbra_.width == width && penumbra_.height == height) return true;
   Release();
   const bool spirv = ActiveBackend() == Backend::kVulkan;
-  auto next = std::make_unique<State>(device_, api_);
+  auto next = std::make_unique<State>(device_, api_, mode_);
   next->instance = api_->dispatch.create(*device_.device(), uint16_t(width), uint16_t(height), spirv);
   if (!next->instance) return false;
   next->bindings.begin();
   next->bindings.addTexture(0);
   next->bindings.addTexture(1);
   next->bindings.addReadWriteTexture(2);
+  if (mode_ == Mode::kLocal) {
+    next->bindings.addTexture(3);
+    next->bindings.addTexture(4);
+  }
   next->bindings.end();
   plume::RenderPipelineLayoutBuilder layout;
   layout.begin(false, false);
   layout.addDescriptorSet(next->bindings);
-  layout.addPushConstant(0, 1, sizeof(float), plume::RenderShaderStageFlag::COMPUTE);
+  layout.addPushConstant(0, 1, mode_ == Mode::kSun ? 4 : 8, plume::RenderShaderStageFlag::COMPUTE);
   layout.end();
   next->layout = device_.CreatePipelineLayout(layout, "SIGMA conversion layout");
   if (!next->layout) return false;
@@ -112,41 +120,53 @@ bool CitySunSigma::Prepare(uint32_t width, uint32_t height) {
   }
   if (!passes_.EnsureImage(penumbra_, width, height, Format::R16_FLOAT, "city sun penumbra", kStorage) ||
       !passes_.EnsureImage(encoded_, width, height, Format::R8_UNORM, "city sun encoded shadow", kStorage) ||
-      !passes_.EnsureImage(distance_, width, height, plume::RenderFormat::R16G16B16A16_FLOAT, "city sun blocker distance", kStorage) ||
+      (mode_ == Mode::kSun && !passes_.EnsureImage(distance_, width, height, plume::RenderFormat::R16G16B16A16_FLOAT, "city sun blocker distance", kStorage)) ||
       !passes_.EnsureImage(resolved_, width, height, Format::R8G8B8A8_UNORM, "city sun resolved visibility", kStorage)) return false;
   state_ = std::move(next);
   return true;
 }
 
-void CitySunSigma::Convert(plume::RenderCommandList& list, plume::RenderDescriptorSet& set, bool resolve,
-                           const HostImage& signal, const HostImage& legacy, HostImage& output, float tangent) {
+void NrdSigmaPass::Convert(plume::RenderCommandList& list, plume::RenderDescriptorSet& set, bool resolve,
+                           const HostImage& signal, const HostImage& legacy, HostImage& output, float tangent,
+                           const LocalShadow* local, const HostImage& depth) {
   const plume::RenderTextureBarrier barriers[] = {{signal.texture.get(), Layout::SHADER_READ},
       {legacy.texture.get(), Layout::SHADER_READ}, {output.texture.get(), Layout::GENERAL}};
   list.barriers(Stage::COMPUTE, barriers, 3);
   set.setTexture(0, signal.texture.get(), Layout::SHADER_READ, signal.view.get());
   set.setTexture(1, legacy.texture.get(), Layout::SHADER_READ, legacy.view.get());
   set.setTexture(2, output.texture.get(), Layout::GENERAL, output.view.get());
+  struct { float tangent; uint32_t channel; } push{tangent, local ? local->channel : 0u};
+  if (local) {
+    if (resolve) {
+      const plume::RenderTextureBarrier inputs[] = {{local->hit.texture.get(), Layout::SHADER_READ},
+          {depth.texture.get(), Layout::SHADER_READ}};
+      list.barriers(Stage::COMPUTE, inputs, 2);
+    }
+    set.setTexture(3, local->hit.texture.get(), Layout::SHADER_READ, local->hit.view.get());
+    set.setTexture(4, depth.texture.get(), Layout::SHADER_READ, depth.view.get());
+  }
   list.setComputePipelineLayout(state_->layout.get());
   list.setComputeDescriptorSet(&set, 0);
-  list.setComputePushConstants(0, &tangent, 0, sizeof(tangent));
+  list.setComputePushConstants(0, &push, 0, local ? sizeof(push) : sizeof(tangent));
   list.setPipeline(state_->pipelines[resolve].get());
   list.dispatch((output.width + 7) / 8, (output.height + 7) / 8, 1);
   list.barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(output.texture.get(), Layout::SHADER_READ));
   output.layout = Layout::SHADER_READ;
 }
 
-const HostImage* CitySunSigma::Record(plume::RenderCommandList& list, const HostImage& depth,
+const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const HostImage& depth,
     const HostImage& legacy, const denoiser_capture::GuideView& camera, const float (&sun)[3],
-    float tangent, uint64_t frame, bool reset) {
+    float tangent, uint64_t frame, bool reset, const LocalShadow* local) {
   auto work = frames_.TrackWork();
-  auto pack = device_.CreateDescriptorSet(state_->bindings, 3, 0, "SIGMA pack set");
-  auto resolve = device_.CreateDescriptorSet(state_->bindings, 3, 0, "SIGMA resolve set");
+  const uint32_t count = local ? 5 : 3;
+  auto pack = device_.CreateDescriptorSet(state_->bindings, count, 0, "SIGMA pack set");
+  auto resolve = device_.CreateDescriptorSet(state_->bindings, count, 0, "SIGMA resolve set");
   if (!work || !pack || !resolve) return nullptr;
   const bool continuing = submitted_ && previous_frame_ + 1 == frame && !reset &&
       previous_tangent_ == tangent && sun[0] * previous_sun_[0] + sun[1] * previous_sun_[1] + sun[2] * previous_sun_[2] > 0.9999f;
   const auto& before = continuing ? previous_ : camera;
-  if (!state_->guides.Record(list, frames_, {camera, before}, depth, distance_)) return nullptr;
-  Convert(list, *pack, false, distance_, legacy, penumbra_, tangent);
+  if (!state_->guides.Record(list, frames_, {camera, before}, depth, local ? local->normal : distance_)) return nullptr;
+  Convert(list, *pack, false, local ? local->hit : distance_, legacy, penumbra_, tangent, local, depth);
   frames_.Retire(std::move(pack));
   const auto& guides = state_->guides.images();
   const auto plane = [](const HostImage& image) { return NrdBounceImage{image.texture.get(), image.view.get()}; };
@@ -158,13 +178,18 @@ const HostImage* CitySunSigma::Record(plume::RenderCommandList& list, const Host
       continuing ? NrdBounceHistory::kContinue : NrdBounceHistory::kClearAndRestart};
   void* recorded = api_->dispatch.record(state_->instance, list, settings, sun, planes);
   if (!recorded) {
+    if (local) {
+      // The light pass still reads the owned image when SIGMA declines this frame.
+      list.barriers(Stage::GRAPHICS_AND_COMPUTE,
+                    plume::RenderTextureBarrier(legacy.texture.get(), Layout::SHADER_READ));
+    }
     submitted_ = false;
     return nullptr;
   }
   recording_.reset(recorded, [api = api_](void* ptr) { api->dispatch.release(ptr); });
   work_ = std::move(work);
   frames_.RetireAction([keep = recording_] {});
-  Convert(list, *resolve, true, encoded_, legacy, resolved_, tangent);
+  Convert(list, *resolve, true, encoded_, legacy, resolved_, tangent, local, depth);
   frames_.Retire(std::move(resolve));
   previous_ = camera;
   previous_sun_ = {sun[0], sun[1], sun[2]};
