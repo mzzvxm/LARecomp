@@ -113,7 +113,10 @@ bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
     uint32_t bytes = 0;
     const void* code = api_->shader(pass, spirv, &bytes);
     if (!code || !bytes) return false;
-    const auto shader = device_.CreateShader(code, bytes, pass ? "Resolve" : "Pack", "SIGMA conversion");
+    constexpr const char* sun_entries[]{"Pack", "Resolve"};
+    constexpr const char* local_entries[]{"PackLocal", "ResolveLocal"};
+    const char* entry = mode_ == Mode::kSun ? sun_entries[pass] : local_entries[pass];
+    const auto shader = device_.CreateShader(code, bytes, entry, "SIGMA conversion");
     if (!shader) return false;
     next->pipelines[pass] = device_.CreateComputePipeline({next->layout.get(), shader.get(), 8, 8, 1}, "SIGMA conversion");
     if (!next->pipelines[pass]) return false;
