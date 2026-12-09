@@ -459,7 +459,7 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
     constexpr float kGap = 4.0f;
     const char* const kLinesBottomUp[] = {
         larecomp::kBuildId,
-        "LARecomp team: mzzvxm (author and maintainer), BadassBaboon, RenanQueiroz - contributor: Graine25",
+        "LARecomp team: mzzvxm (author and maintainer), BadassBaboon, RenanQueiroz - past contributor: Graine25",
         "LARecomp is free software under GPL-3.0 with additional terms - see LICENSE",
     };
     const float wrap_width = std::max(kPx, io.DisplaySize.x - 2.0f * kMargin);
