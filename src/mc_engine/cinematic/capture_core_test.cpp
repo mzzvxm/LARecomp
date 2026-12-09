@@ -119,6 +119,9 @@ void TestStep() {
 }
 
 void TestTakeSceneClock() {
+    Check(!RefuseUnsettledPlayer(false, false), "authored capture waits for a pending player before the timeout");
+    Check(RefuseUnsettledPlayer(true, false), "authored capture refuses a pending player at the timeout");
+    Check(!RefuseUnsettledPlayer(true, true), "the existing timeout fallback can proceed when the player is settled");
     const auto on_key = PlanTakeSceneClock(12.0, 60.0);
     const auto earlier = PlanTakeSceneClock(12.0001, 60.0);
     const auto later = PlanTakeSceneClock(12.000604, 60.0);

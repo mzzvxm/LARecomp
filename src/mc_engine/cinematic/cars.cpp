@@ -1958,6 +1958,11 @@ bool SceneCarsSettled(std::string* waiting_for) {
     return CarsSettled(false, waiting_for);
 }
 
+bool ScenePlayerPlacementSettled(std::string* waiting_for) {
+    std::lock_guard<std::recursive_mutex> lock(g.mutex);
+    return g.dir.PlayerPlacementSettled(waiting_for);
+}
+
 bool SceneCarsReadyForTake(std::string* waiting_for) {
     return CarsSettled(true, waiting_for);
 }
@@ -2094,6 +2099,7 @@ bool IsStockCarModel(const std::string&) { return false; }
 std::shared_ptr<PlayerModelResult> QueuePlayerModel(const CarCommand&, int64_t) { return {}; }
 std::shared_ptr<PlayerModelResult> RestorePlayerModel() { return {}; }
 bool SceneCarsSettled(std::string*) { return true; }
+bool ScenePlayerPlacementSettled(std::string*) { return true; }
 void PrepareSceneCarsForTake(double) {}
 bool SceneCarsReadyForTake(std::string*) { return true; }
 SceneWheelReset ResetSceneWheels() { return {}; }
