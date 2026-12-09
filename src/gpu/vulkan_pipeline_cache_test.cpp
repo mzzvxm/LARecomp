@@ -75,12 +75,56 @@ void CheckLifecycle(Checks& checks) {
   checks.Run(!rules::Warm(0), "no loaded bytes means cold");
   checks.Run(!rules::Warm(32), "a header-only load has no compiled data");
   checks.Run(rules::Warm(33), "a loaded payload counts as warm");
+}
 
-  checks.Run(rules::CanUsePrebuildStamp(true, true, true), "reuse a stamp with a loaded cache");
-  checks.Run(!rules::CanUsePrebuildStamp(true, true, false), "rebuild a missing or rejected cache");
-  checks.Run(rules::CanUsePrebuildStamp(true, false, false), "reuse a stamp when persistence is off");
-  checks.Run(!rules::CanUsePrebuildStamp(false, false, false), "rebuild an outdated ordinary stamp");
-  checks.Run(!rules::CanUsePrebuildStamp(false, true, true), "loaded data cannot validate a stale stamp");
+void CheckStamp(Checks& checks) {
+  using rules::PrebuildStamp;
+  const std::string expected = "mcla pipeline prebuild 1\nbackend=Vulkan\nlist=1+0:1234\n";
+  const std::string receipt = "# ready=1 failed=0 seconds=1.0\n";
+  const std::string ordinary = expected + receipt;
+  const auto cache_name = rules::FileName(kIdentity);
+  const std::string comment = std::string(rules::kHeaderOnlyStamp) + cache_name + "\n";
+  const std::string fallback = expected + comment + receipt;
+  const auto decision = [&](std::string_view stamp, uint64_t loaded_bytes) {
+    return rules::CheckPrebuildStamp(stamp, expected, cache_name, loaded_bytes);
+  };
+
+  checks.Run(decision(ordinary, 32) == PrebuildStamp::kBuild,
+             "rebuild a matching old stamp with only a valid header");
+  checks.Run(decision(ordinary, 0) == PrebuildStamp::kBuild, "rebuild a missing or rejected cache");
+  checks.Run(decision(ordinary, 33) == PrebuildStamp::kUpToDate,
+             "reuse an old stamp with the smallest loaded payload");
+  checks.Run(decision(expected, kBlob.size()) == PrebuildStamp::kUpToDate,
+             "reuse a matching stamp without comments");
+  checks.Run(decision({}, 33) == PrebuildStamp::kBuild, "rebuild when the stamp is missing");
+  const std::string stale = "mcla pipeline prebuild 1\nbackend=Vulkan\nlist=1+0:5678\n";
+  checks.Run(decision(stale + receipt, 33) == PrebuildStamp::kBuild,
+             "loaded data cannot validate a stale stamp");
+  checks.Run(decision(stale + comment, 32) == PrebuildStamp::kBuild,
+             "a fallback comment cannot validate a stale stamp");
+  checks.Run(rules::CheckPrebuildStamp(ordinary, expected, {}, 0) == PrebuildStamp::kUpToDate,
+             "reuse an ordinary stamp without Vulkan persistence");
+  checks.Run(rules::CheckPrebuildStamp(stale, expected, {}, 0) == PrebuildStamp::kBuild,
+             "rebuild an outdated stamp without Vulkan persistence");
+
+  checks.Run(decision(fallback, 32) == PrebuildStamp::kHeaderOnly,
+             "use the documented fallback for the matching driver and header");
+  checks.Run(decision(fallback, 33) == PrebuildStamp::kUpToDate,
+             "use a matching stamp when a payload is now available");
+  checks.Run(decision(fallback, 0) == PrebuildStamp::kBuild,
+             "the fallback requires a loaded header");
+  checks.Run(decision(fallback, 31) == PrebuildStamp::kBuild,
+             "the fallback cannot use a truncated header");
+  auto other = kIdentity;
+  other.uuid.back() ^= 1;
+  checks.Run(rules::CheckPrebuildStamp(fallback, expected, rules::FileName(other), 32) ==
+                 PrebuildStamp::kBuild,
+             "a fallback from another cache UUID cannot skip prebuild");
+  checks.Run(decision(expected + std::string(rules::kHeaderOnlyStamp) + cache_name, 32) ==
+                 PrebuildStamp::kBuild,
+             "a partial fallback line cannot skip prebuild");
+  checks.Run(decision(expected + receipt + comment, 32) == PrebuildStamp::kBuild,
+             "a later comment cannot be mistaken for a fallback receipt");
 }
 
 }  // namespace
@@ -89,6 +133,7 @@ int main() {
   Checks checks;
   CheckBlob(checks);
   CheckLifecycle(checks);
+  CheckStamp(checks);
   std::printf("Vulkan pipeline cache: %d checks, %d failed\n", checks.total, checks.failed);
   return checks.failed == 0 ? 0 : 1;
 }

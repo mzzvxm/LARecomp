@@ -14,7 +14,7 @@ namespace mcla::gpu {
 
 namespace {
 
-// The current Plume pin predates the cache API. The pick adds virtual methods on RenderDevice.
+// Keep builds against Plume revisions without the cache API working.
 template <typename RenderDevice>
 bool GetCacheData(RenderDevice& device, std::vector<uint8_t>& data) {
   if constexpr (requires { device.getPipelineCacheData(data); }) {
@@ -70,10 +70,12 @@ bool VulkanPipelineCache::Initialize(plume::RenderDevice& device) {
     file.seekg(0);
     const bool read = bool(file.read(reinterpret_cast<char*>(data.data()), size));
     file.close();
-    // Plume merges the validated blob into its device cache. This is before any pipeline
-    // creation, so the destination of vkMergePipelineCaches is externally synchronized.
-    if (read && rules::ValidBlob(data, identity_) && LoadCacheData(device, data)) {
+    // An identity-only snapshot has nothing to merge. For a payload, Plume merges before any
+    // pipeline creation, so the destination of vkMergePipelineCaches is externally synchronized.
+    const bool has_payload = rules::Warm(data.size());
+    if (read && rules::ValidBlob(data, identity_) && (!has_payload || LoadCacheData(device, data))) {
       loaded_bytes_ = data.size();
+      last_snapshot_ = has_payload ? rules::SaveResult::kPayload : rules::SaveResult::kHeaderOnly;
     } else {
       REXLOG_WARN("[gpu] Vulkan pipeline cache: ignoring unreadable or incompatible data");
     }
@@ -83,14 +85,15 @@ bool VulkanPipelineCache::Initialize(plume::RenderDevice& device) {
   return !path_.empty();
 }
 
-bool VulkanPipelineCache::Save(plume::RenderDevice& device, bool lost) {
+vulkan_pipeline_cache::SaveResult VulkanPipelineCache::Save(plume::RenderDevice& device, bool lost) {
   namespace rules = vulkan_pipeline_cache;
   namespace files = larecomp::os;
+  using rules::SaveResult;
   // Take the count before the snapshot. A creation concurrent with the snapshot remains
   // eligible for the exit save even if it finishes before vkGetPipelineCacheData returns.
   const uint64_t created = created_.load(std::memory_order_relaxed);
   if (!rules::ShouldSave(lost, created, last_saved_)) {
-    return !lost && (loaded() || last_saved_ != 0);
+    return lost ? SaveResult::kFailed : last_snapshot_;
   }
 
   std::filesystem::path temp;
@@ -101,13 +104,18 @@ bool VulkanPipelineCache::Save(plume::RenderDevice& device, bool lost) {
     // CHECK: time the parallel precache and the first frames on real Vulkan drivers.
     if (!GetCacheData(device, data) || !rules::ValidBlob(data, identity_)) {
       REXLOG_WARN("[gpu] Vulkan pipeline cache: could not get a valid snapshot");
-      return false;
+      return SaveResult::kFailed;
+    }
+    const auto snapshot = rules::Warm(data.size()) ? SaveResult::kPayload : SaveResult::kHeaderOnly;
+    if (snapshot == SaveResult::kHeaderOnly && last_snapshot_ == SaveResult::kPayload) {
+      REXLOG_WARN("[gpu] Vulkan pipeline cache: keeping the existing payload after an empty snapshot");
+      return SaveResult::kFailed;
     }
     std::error_code ec;
     std::filesystem::create_directories(path_.parent_path(), ec);
     if (ec) {
       REXLOG_WARN("[gpu] Vulkan pipeline cache: could not create the cache folder ({})", ec.message());
-      return false;
+      return SaveResult::kFailed;
     }
     temp = files::TempPathFor(path_);
     std::ofstream file(temp, std::ios::binary | std::ios::trunc);
@@ -116,27 +124,28 @@ bool VulkanPipelineCache::Save(plume::RenderDevice& device, bool lost) {
     if (!file) {
       std::filesystem::remove(temp, ec);
       REXLOG_WARN("[gpu] Vulkan pipeline cache: could not write the snapshot");
-      return false;
+      return SaveResult::kFailed;
     }
 
     std::string why;
     const auto moved = files::MoveIntoPlace(temp, path_, &why);
     if (moved == files::MoveResult::kFailed) {
       REXLOG_WARN("[gpu] Vulkan pipeline cache: could not publish the snapshot ({})", why);
-      return false;
+      return SaveResult::kFailed;
     }
     if (moved == files::MoveResult::kMoved) {
       saved_bytes_ += data.size();
     }
     last_saved_ = created;
-    return true;
+    last_snapshot_ = snapshot;
+    return snapshot;
   } catch (const std::exception& error) {
     if (!temp.empty()) {
       std::error_code ec;
       std::filesystem::remove(temp, ec);
     }
     REXLOG_WARN("[gpu] Vulkan pipeline cache: could not save data ({})", error.what());
-    return false;
+    return SaveResult::kFailed;
   }
 }
 
@@ -148,7 +157,7 @@ void VulkanPipelineCache::LogSummary() const {
                                       : 0;
   REXLOG_INFO("[gpu] Vulkan pipeline cache {}: {} bytes loaded, {} pipelines created with a warm "
               "cache, {} bytes saved",
-              path_.filename().string(), loaded_bytes_, warm_creations, saved_bytes_);
+              filename(), loaded_bytes_, warm_creations, saved_bytes_);
 }
 
 }  // namespace mcla::gpu

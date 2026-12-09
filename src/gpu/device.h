@@ -47,6 +47,9 @@
 namespace mcla::gpu {
 
 class VulkanPipelineCache;
+namespace vulkan_pipeline_cache {
+enum class SaveResult : uint8_t;
+}
 
 class Device {
  public:
@@ -83,10 +86,11 @@ class Device {
   void Shutdown(const std::function<void(const char*)>& part = {});
 
   bool HasPersistentVulkanPipelineCache() const { return vulkan_pipeline_cache_ != nullptr; }
-  bool LoadedVulkanPipelineCache() const;
-  // From the autosave worker, or after all builders have joined. True if persistence is
-  // unavailable or the current snapshot is already on disk or was published successfully.
-  bool SaveVulkanPipelineCache();
+  std::string PersistentVulkanPipelineCacheName() const;
+  uint64_t LoadedVulkanPipelineCacheBytes() const;
+  // From the autosave worker, or after all builders have joined. Reports what was already
+  // on disk or was published, or whether persistence was unavailable or failed.
+  vulkan_pipeline_cache::SaveResult SaveVulkanPipelineCache();
 
   plume::RenderDevice* device() const { return device_.get(); }
   plume::RenderCommandQueue* queue() const { return queue_.get(); }
