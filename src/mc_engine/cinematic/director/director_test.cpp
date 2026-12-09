@@ -50,6 +50,7 @@
 #include "scene.h"
 #include "scene_edit.h"
 #include "scene_new.h"
+#include "player_model_command.h"
 #include "scene_publication.h"
 #include "still_name.h"
 #include "session_settle.h"
@@ -813,6 +814,74 @@ void TestPng() {
     std::filesystem::remove_all(dir);
 }
 
+void TestPlayerModelCommand() {
+    FakeClock clock;
+    Engine engine([&] { return clock(); });
+    engine.SetEnabled(true);
+    bool ready = false;
+    bool busy = false;
+    std::shared_ptr<mc::cinematic::PlayerModelResult> pending;
+    mc::cinematic::CarCommand applied;
+    int64_t swap_timeout = 0;
+    const PlayerModelOps ops{
+        [&] { return ready; },
+        [](const std::string& model) { return model == "vp_stock_1"; },
+        [&](const mc::cinematic::CarCommand& cmd, int64_t timeout) {
+            if (busy) return std::shared_ptr<mc::cinematic::PlayerModelResult>{};
+            applied = cmd;
+            swap_timeout = timeout;
+            return pending = std::make_shared<mc::cinematic::PlayerModelResult>();
+        },
+        [&] { return pending = std::make_shared<mc::cinematic::PlayerModelResult>(); },
+    };
+    engine.Register("car.player_model", [&](const Request& req, const Responder& r) { HandlePlayerModel(req, r, ops); }, PlayerModelSchema());
+    std::vector<Reply> replies;
+    const auto send = [&](const char* args) {
+        replies.clear();
+        auto request = Cmd("car.player_model", args, &replies);
+        request.timeout_s = 8.0;
+        engine.Post(std::move(request));
+        engine.RunQueued();
+        engine.PollDeferred();
+    };
+    const auto refuses = [&](ErrorCode code, std::string_view why) {
+        return replies.size() == 1 && !replies.front().ok && replies.front().code == code && replies.front().message.find(why) != std::string::npos;
+    };
+    send(R"({"model":"vp_stock_1","restore":true})");
+    Check(refuses(ErrorCode::kBadArgs, "restore:true") && !pending, "player_model accepts either a swap or a restore");
+    send(R"({"restore":true,"paint":0})");
+    Check(refuses(ErrorCode::kBadArgs, "restore:true") && !pending, "player_model refuses paint on restore");
+    send(R"({"model":"vp_stock_1","paint":10000})");
+    Check(refuses(ErrorCode::kBadArgs, "0 to 9999") && !pending, "player_model refuses paint outside its range");
+    send(R"({"model":"vp_stock_1"})");
+    Check(refuses(ErrorCode::kNotReady, "free roam") && !pending, "player_model requires free roam");
+    ready = true;
+    send(R"({"model":"vp_unknown"})");
+    Check(refuses(ErrorCode::kBadArgs, "unknown stock vehicle") && !pending, "player_model refuses unknown stock names");
+    busy = true;
+    send(R"({"model":"vp_stock_1"})");
+    Check(refuses(ErrorCode::kNotReady, "already being dressed") && !pending, "player_model reports a swap already in flight");
+    busy = false;
+    send(R"({"model":"VP_Stock_1","paint":0})");
+    Check(replies.empty() && pending && applied.model == "vp_stock_1" && applied.has_paint && applied.paint == 0 && swap_timeout == 8000,
+          "player_model defers the normalized swap with paint zero and the request deadline");
+    if (!pending) return;
+    pending->done = true;
+    engine.PollDeferred();
+    Check(replies.size() == 1 && replies.front().ok && replies.front().result.StringOr("model", "") == applied.model,
+          "player_model reports the verified model");
+    send(R"({"restore":true})");
+    Check(replies.empty() && pending && !pending->done, "player_model waits for restore");
+    pending->error = "garage slot unavailable";
+    pending->done = true;
+    engine.PollDeferred();
+    Check(refuses(ErrorCode::kFailed, "garage slot unavailable"), "player_model reports a deferred restore failure");
+    send(R"({"restore":true})");
+    pending->done = true;
+    engine.PollDeferred();
+    Check(replies.size() == 1 && replies.front().ok && replies.front().result.BoolOr("restored", false), "player_model confirms restore");
+}
+
 void TestNewScenePublication() {
     namespace fs = std::filesystem;
     const auto working = larecomp::os::UniqueTempPath(fs::temp_directory_path() / "larecomp_director_new");
@@ -1494,6 +1563,7 @@ int main() {
     TestMath();
     TestPng();
     TestScenePublication();
+    TestPlayerModelCommand();
     TestNewScenePublication();
     TestStillNames();
     TestServer();
