@@ -605,7 +605,7 @@ constexpr RoadViewWhy DecideRoadView(const RoadViewFacts& f) {
   if (f.side == 0 || f.side > roadview::kMaxSide || f.host_samples < 1 || f.host_samples > roadview::kMaxSamples) return RoadViewWhy::kBadSize;
   return RoadViewWhy::kUsed;
 }
-// The road view's word (hlsl/ssr_common.hlsli SsrRoadViewSlot / Samples / Side): slot in 16 bits (0xFFFF none), host samples - 1 in three, the side in ten.
+// The road view's word (hlsl/ssr_common.hlsli SsrRoadViewSlot / Samples / Side): slot in 16 bits (0xFFFF none), host samples - 1 in three, the side in twelve.
 constexpr uint32_t PackRoadView(uint32_t slot, uint32_t host_samples, uint32_t side) {
   return Slot16(slot) | (((host_samples < 1 ? 1u : host_samples) - 1u) & 7u) << 16 | (side & roadview::kMaxSide) << 19;
 }
