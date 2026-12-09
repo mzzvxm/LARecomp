@@ -360,7 +360,8 @@ void Writers(const fs::path& take) {
             frame.planes[i].frame_height = 8;
         }
     }
-    Check(frame.planes[vis::kHdr].offset == 512 && end == 8704, "D3D12 placement alignment");
+    Check(frame.planes[vis::kHdr].offset == 512 && frame.planes[vis::kLocalShadowHit].offset == 8704 &&
+          end == 9216, "D3D12 placement alignment");
     uint64_t odd_end = 1;
     const auto odd = vis::Place({0, 0, 257, 1}, 257, 1, 1, 0, false, odd_end);
     Check(odd.offset == 512 && odd.row_pitch == 512 && odd_end == 1024, "unaligned footprint");
@@ -428,6 +429,9 @@ void Writers(const fs::path& take) {
           Read(root / "shadow_contact/frame_0.bin").size() == 8 && Read(root / "mirror/frame_0.bin").size() == 24,
           "car, RT sun, contact and mirror formats extract their channels");
     Check(Read(root / "class/frame_0.bin") == std::string("\1\11\41\51", 4), "packed class bytes");
+    const auto local_shadow = Read(root / "local_shadow_hit/frame_0.bin");
+    Check(local_shadow.size() == 64 && local_shadow[15] == 16 && local_shadow[32] == 33 && local_shadow[63] == 56,
+          "local shadow preserves four full float32 channels without row padding");
     Check(Read(root / "motion/frame_0.bin").substr(0, 8) == std::string("\1\2\3\4\11\12\13\14", 8), "packed two-channel motion");
     Check(Read(root / "roadrefl/frame_0.bin").size() == 16 &&
           Read(root / "roadrefl/meta.json").contains("\"domain\":\"road-reflection-lobe-v1\",\"channel_names\":[\"combined_luma\",\"screen_confidence\"],\"source_w\":8,\"source_h\":4,\"x\":2,\"y\":1"),
