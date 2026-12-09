@@ -456,39 +456,34 @@ bool MirrorView::RecordStamp(plume::RenderCommandList* list, EdramTargets::Targe
   bool pending = false;
   plume::RenderPipeline* pipeline = whole_ && slot != kInvalidBindlessSlot && MakeShaders()
                                        ? StampPipeline(colour.format, colour.host_samples, &pending) : nullptr;
-  if (!pipeline) {
-    if (use_picture) ++stats_.stamp_failed;
-    const plume::RenderRect clear(clipped.left, clipped.top, clipped.right, clipped.bottom);
-    pass_timing_->Mark(list, "mirror stamp");
-    list->setFramebuffer(framebuffer);
-    list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f), &clear, 1);
-    list->setFramebuffer(nullptr);
-    pass_timing_->Mark(list, "after mirror stamp");
-    return true;
-  }
-  // CHECK: with HDR output and the float scene (hdr_tonemap.h) the game's draws are drawn again into the float scene image and this quad is not: the stamp may not show there.
-  // The whole picture over the whole rectangle where the view is the HUD's own (the rectangle's aspect at the game's own field: PlanForRect); where the side mirrors made it wider (a plan with a field of
-  // its own) the centred part that has the HUD's retail field across and the rectangle's aspect (mirror_view::HudCrop): the HUD mirror shows what it always did.
-  const double stamp_aspect = rect_.valid() ? double(rect_.w) / double(rect_.h) : 0.0;
-  const mirror_view::Crop crop = mirror_view::HudCrop(picture_plan_, double(mirror_view::CurrentCamera().retail_hfov_deg), stamp_aspect);
-  const StampPush push = {{slot, 0, 0, 0},
-                          {float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)},
-                          {float(crop.u0), float(crop.v0), float(crop.u1), float(crop.v1)}};
-  CaptureBeforeRead(list);
+  if (pipeline) CaptureBeforeRead(list);
   pass_timing_->Mark(list, "mirror stamp");
   list->setFramebuffer(framebuffer);
-  const plume::RenderViewport viewport{float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)};
-  list->setViewports(&viewport, 1);
   const plume::RenderRect scissor(clipped.left, clipped.top, clipped.right, clipped.bottom);
-  list->setScissors(&scissor, 1);
-  passes_->Bind(list);
-  list->setPipeline(pipeline);
-  list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
-  list->drawInstanced(3, 1, 0, 0);
+  if (pipeline) {
+    // CHECK: with HDR output and the float scene (hdr_tonemap.h) the game's draws are drawn again into the float scene image and this quad is not: the stamp may not show there.
+    // The whole picture over the whole rectangle where the view is the HUD's own (the rectangle's aspect at the game's own field: PlanForRect); where the side mirrors made it wider (a plan with a field of
+    // its own) the centred part that has the HUD's retail field across and the rectangle's aspect (mirror_view::HudCrop): the HUD mirror shows what it always did.
+    const double stamp_aspect = rect_.valid() ? double(rect_.w) / double(rect_.h) : 0.0;
+    const mirror_view::Crop crop = mirror_view::HudCrop(picture_plan_, double(mirror_view::CurrentCamera().retail_hfov_deg), stamp_aspect);
+    const StampPush push = {{slot, 0, 0, 0},
+                            {float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)},
+                            {float(crop.u0), float(crop.v0), float(crop.u1), float(crop.v1)}};
+    const plume::RenderViewport viewport{float(host.left), float(host.top), float(host.right - host.left), float(host.bottom - host.top)};
+    list->setViewports(&viewport, 1);
+    list->setScissors(&scissor, 1);
+    passes_->Bind(list);
+    list->setPipeline(pipeline);
+    list->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+    list->drawInstanced(3, 1, 0, 0);
+    ++stats_.stamps;
+    capture_stamp_ = true;
+  } else {
+    if (use_picture) ++stats_.stamp_failed;
+    list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f), &scissor, 1);
+  }
   list->setFramebuffer(nullptr);
   pass_timing_->Mark(list, "after mirror stamp");
-  ++stats_.stamps;
-  capture_stamp_ = true;
   return true;
 }
 
