@@ -58,7 +58,7 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
       [](const NrdModule& module, Exports& exports, std::string& reason) {
         const auto load = reinterpret_cast<NrdSigmaDispatchExport>(module.Resolve("LarecompNrdSigmaDispatchV1"));
         exports.dispatch = load ? load() : nullptr;
-        exports.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV1"));
+        exports.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV2"));
         const auto* api = exports.dispatch;
         if (api && api->plume_abi && std::string_view(api->plume_abi) == LARECOMP_NRD_PLUME_ABI && api->create &&
             api->destroy && api->record && api->submitted && api->release && exports.shader) return true;
@@ -93,7 +93,10 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
       const float metres = y < 8 ? 0.0f : (x < width / 2 ? 4.0f : 65504.0f);
       std::memcpy(initial + y * pitch + 4 * x, &metres, sizeof(metres));
       const bool car_shadow = y < 8 ? x < 64 : y < 32 && x >= 64;
-      const uint8_t pixel[] = {255, uint8_t(car_shadow ? 48 : 255), uint8_t(y < 8 ? 0 : 255), 255};
+      uint8_t weight = 255;
+      if (y == 40 && x == 17) weight = 128;
+      if (y == 40 && x == 18) weight = 64;
+      const uint8_t pixel[] = {255, uint8_t(car_shadow ? 48 : 255), uint8_t(y < 8 ? 0 : 255), weight};
       std::memcpy(initial + slice + y * pitch + 4 * x, pixel, sizeof(pixel));
       initial[2 * slice + y * pitch + x] = 128;
     }
@@ -223,6 +226,8 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
     return result[offset + y * pitch + 4 * x + channel];
   };
   const auto hit = half_at(16, 40);
+  const auto weighted_hit = half_at(17, 40);
+  const auto clamped_hit = half_at(18, 40);
   const auto miss = half_at(112, 40);
   const auto excluded = half_at(16, 2);
   const auto dark = at(slice, 16, 40, 1);
@@ -256,6 +261,10 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
   // A typed R16F store may differ by one half code from rounding the ideal value to nearest.
   if (std::abs(int(hit) - 0x33ae) > 1 || miss != 0x7bff || excluded != 0)
     return Fail("directional penumbra units, miss or exclusion");
+  if (std::abs(int(weighted_hit) - 0x2fb6) > 1)
+    return Fail("the packed radius must follow the per-pixel weight");
+  if (std::abs(int(clamped_hit) - 0x2fae) > 1)
+    return Fail("the packed radius must retain its small-disc floor");
   if (dark > 2 || open < 253 || fallback != 48) return Fail("SIGMA shadow, open, or excluded receiver");
   if (both != 48 || neither != 255) return Fail("SIGMA changed the car shadow or untraced openness");
   return mid == 64 || Fail("half-encoded shadow must decode to quarter openness");
