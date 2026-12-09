@@ -1,3 +1,4 @@
+#include "frame_generation_ffx_rules.h"
 #include "frame_generation_switch.h"
 #include "swap_chain_rules.h"
 
@@ -129,6 +130,11 @@ int main(int argc, char** argv) {
         "a setting change between polls selects only the current request");
   check(ChooseFrameGenerationTransition(kDlss, false, {{kDlss, false, Change::kOn}}) ==
             FrameGenerationTransition{}, "a missing chain must recover before activation");
+  for (const auto owner : {kFsr, kDlss, kXeSS}) {
+    check(ChooseFrameGenerationTransition(kOff, false, {{owner, true, Change::kOff}}) ==
+              FrameGenerationTransition{owner, Change::kOff},
+          "an active owner can switch off with an empty chain");
+  }
   check(!FrameGenerationChainReady(true, true, false) &&
         !FrameGenerationChainReady(false, true, true) &&
         FrameGenerationChainReady(true, true, true) && FrameGenerationChainReady(true, false, false),
@@ -143,6 +149,9 @@ int main(int argc, char** argv) {
   const auto present = FunctionBody(source, "void Renderer::ExecutePresent(PresentSource");
   const auto recover = FunctionBody(source, "bool Renderer::RecoverSwapChain()");
   const auto force_loss = FunctionBody(source, "bool Renderer::MaybeForceSwapChainLoss()");
+  const auto rebuild = FunctionBody(source, "bool Renderer::RebuildSwapChain()");
+  const auto hdr = FunctionBody(source, "bool Renderer::SwitchHdr(");
+  const auto apply = FunctionBody(source, "bool Renderer::ApplyFrameGenerationSetting()");
   const auto switch_fsr = FunctionBody(source, "bool Renderer::SwitchFrameGeneration(");
   const auto switch_dlss = FunctionBody(source, "bool Renderer::SwitchDlssFrameGeneration(");
   check(Before(open, "ApplySwapChainSettings();", "frames_.Begin()"), "frame open applies settings");
@@ -161,17 +170,67 @@ int main(int argc, char** argv) {
             recreate_end < replaced &&
             recover.find_first_not_of(" \t\r\n", recreate_end + 1) == replaced,
         "recovery reports every recreation result to latency, including a missing chain");
-  constexpr std::string_view park = "FrameGeneration::PauseScope pause(fg_, /*require_parked=*/true);";
-  check(Before(recover, park, "if (!pause)") && Before(recover, "if (!pause)", "swap_chain_.Recreate("),
-        "recovery requires the pacer to park before recreating the chain");
-  check(Before(force_loss, park, "if (!pause)") &&
-            Before(force_loss, "if (!pause)", "swap_chain_.ReleaseNativeChain()"),
-        "forced loss requires the pacer to park before releasing the chain");
   check(Before(force_loss, "if (dlssg_.active())", "swap_chain_.ReleaseNativeChain()"),
         "forced loss skips the DLSS frame-generation proxy chain");
-  check(Before(switch_fsr, park, "if (!pause)") &&
-        Before(switch_fsr, "if (!pause)", "swap_chain_.RecreateOn("),
-        "FSR defers the ownership switch when the pacer did not park");
+  constexpr std::string_view park = "FrameGeneration::PauseScope pause(fg_);";
+  const auto requires_park = [&](std::string_view body, std::string_view operation) {
+    return Before(body, park, "if (!pause)") && Before(body, "if (!pause)", operation);
+  };
+  check(requires_park(switch_fsr, "swap_chain_.RecreateOn("), "FSR switch requires a parked pacer");
+  check(requires_park(rebuild, "swap_chain_.Rebuild()"), "rebuild requires a parked pacer");
+  check(requires_park(recover, "swap_chain_.Recreate("), "recovery requires a parked pacer");
+  check(requires_park(force_loss, "swap_chain_.ReleaseNativeChain()"), "forced loss requires a parked pacer");
+  check(Before(hdr, "const bool parked = bool(fg_pause);", "BeginParkedSwitch(parked,") &&
+            Before(hdr, "BeginParkedSwitch(parked,", "swap_chain_.Recreate(") &&
+            Before(hdr, "FrameGeneration::PauseScope fg_pause(fg_);\n  if (!fg_pause) return false;",
+                   "swap_chain_.Recreate("),
+        "HDR requires a parked pacer on both platforms");
+
+  // Every chain mutation above enters the same mandatory park. Model its
+  // wait with a fake clock so two blocked boundaries don't take ten seconds.
+  for (const char* boundary : {"switch", "rebuild", "recovery", "forced loss", "HDR"}) {
+    bool parked = false;
+    bool timed_out = false;
+    int changes = 0;
+    int waits = 0;
+    auto elapsed = std::chrono::seconds::zero();
+    const auto advance = [&] {
+      if (ffx_fg::WaitForPacerPark(parked, false, timed_out, [&](auto limit) {
+            ++waits;
+            elapsed += limit;
+            return false;
+          }, [&] { timed_out = true; })) ++changes;
+    };
+    advance();
+    advance();
+    const bool deferred = changes == 0 && waits == 1 && elapsed == std::chrono::seconds(5);
+    parked = true;
+    advance();
+    if (!deferred || changes != 1 || waits != 1) std::printf("Park scenario: %s\n", boundary);
+    check(deferred, "two blocked boundaries spend exactly one park wait");
+    check(changes == 1 && waits == 1, "a late park permits the chain change without another wait");
+  }
+  const std::ifstream pacer_input(dir / "frame_generation.cpp");
+  const std::string pacer_source(std::istreambuf_iterator<char>{pacer_input.rdbuf()}, {});
+  const auto pause_pacer = FunctionBody(pacer_source, "bool FrameGeneration::PausePacer()");
+  check(Before(pause_pacer, "pause_ = true;", "ffx_fg::WaitForPacerPark(") &&
+            Before(pause_pacer, "ffx_fg::WaitForPacerPark(", "#ifdef _WIN32") &&
+            Before(pause_pacer, "PacerTimedOut(\"pause\", /*even_if_hidden=*/true)", "#ifdef _WIN32") &&
+            pause_pacer.find("pause_ = false;") == std::string_view::npos,
+        "both platforms park with the shared wait policy and keep a timed-out request armed");
+
+  check(Before(apply, "ChooseFrameGenerationTransition(requested, !swap_chain_.empty(),",
+               "SwitchFrameGeneration(transition.change)") &&
+            Before(apply, "ChooseFrameGenerationTransition(requested, !swap_chain_.empty(),",
+                   "SwitchDlssFrameGeneration(transition.change,"),
+        "renderer executes the common owner decision for both providers");
+  const auto wrapper_start = switch_dlss.find("if (on && !FrameGenerationChainReady(");
+  const auto wrapper_check = wrapper_start == std::string_view::npos ? std::string_view{}
+                                                                    : switch_dlss.substr(wrapper_start);
+  check(Before(wrapper_check, "ActiveBackend() == Backend::kD3D12,", "swap_chain_.SetFactoryWrapper(nullptr)"),
+        "the DLSS switch requires a DXGI wrapper on D3D12");
+  check(Before(wrapper_check, "swap_chain_.through_wrapper()))", "swap_chain_.SetFactoryWrapper(nullptr)"),
+        "the DLSS switch checks whether its new chain was actually wrapped");
   check(Before(switch_dlss, "if (on && !FrameGenerationChainReady(", "swap_chain_.SetFactoryWrapper(nullptr)") &&
         Before(switch_dlss, "swap_chain_.SetFactoryWrapper(nullptr)", "dlssg_.CompleteSwitch("),
         "a refused DLSS wrapper tries the plain chain before publishing the result");
