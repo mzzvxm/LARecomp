@@ -1,6 +1,6 @@
 // MCLA GPU renderer -- texture decodes on worker threads. See texture_decode_pool.h.
 
-#include "texture_decode_pool.h"
+#include "texture_decode_pool_start.h"
 
 #include <algorithm>
 #include <chrono>
@@ -70,9 +70,10 @@ uint32_t DecodePool::AutoThreads() {
 }
 
 void DecodePool::Start(uint32_t threads) {
-  if (!workers_.empty() || threads == 0) {
-    return;
-  }
+  StartWorkers(threads, [](uint32_t, auto run) { return std::thread(run); });
+}
+
+void DecodePool::PrepareStart() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     stop_ = false;
@@ -82,9 +83,6 @@ void DecodePool::Start(uint32_t threads) {
     usable = std::thread::hardware_concurrency();
   }
   spin_ = usable >= kWorkerSpinMinProcessors ? kWorkerSpin : std::chrono::microseconds{0};
-  for (uint32_t i = 0; i < threads; ++i) {
-    workers_.emplace_back([this, i] { WorkerMain(i); });
-  }
 }
 
 void DecodePool::Stop() {
