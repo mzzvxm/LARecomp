@@ -15,9 +15,9 @@ class OnlineSettings final : public rex::SettingOwner {
  public:
   OnlineSettings() : SettingOwner("larecomp") {}
 
-  REX_SETTING(bool, net_lift_big_session_limits, false, "Sessions of more than 8 players keep damage, debris, world props and the "
+  REX_SETTING(bool, net_lift_big_session_limits, false, "Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the "
     "default session settings that MCLA turns off above 8. Applies to the next "
-    "session you host.");
+    "session you host or join.");
 
   REX_SETTING(i32, net_max_players, 31, "Largest MaxPlayers the host menu offers (2..31). 16 is the game's own limit; above 16 "
     "the menu lists 2, 4, ... and the odd value itself as the last entry.", rex::kRequiresRestart);

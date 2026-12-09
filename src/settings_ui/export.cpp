@@ -50,7 +50,7 @@ std::string Number(double number) {
 // Menu suffixes describe when the player sees a change, which can differ from the setting's mode.
 std::string_view Apply(std::string_view life, std::string_view suffix) {
     if (suffix == " (NEXT START)") return "next_start";
-    if (suffix == " (NEXT HOST)") return "next_host";
+    if (suffix == " (NEXT LOBBY)") return "next_host";
     if (suffix == " (RESTART)") return "restart";
     if (life == "restart") return "restart";
     if (life == "startup") return "next_start";
