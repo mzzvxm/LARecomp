@@ -16,7 +16,7 @@
 namespace mc::cinematic::capture::visual {
 
 enum Buffer : uint8_t { kFinal, kHdr, kAo, kRefl, kGi, kClass, kMotion, kReflHit, kRoadRefl, kVol, kShafts,
-                        kShadowMask, kShadowCar, kShadowRtSun, kShadowContact, kDepth, kMirror, kCount };
+                        kShadowMask, kShadowCar, kShadowRtSun, kShadowContact, kDepth, kMirror, kLocalShadowHit, kCount };
 constexpr uint32_t Bit(Buffer buffer) { return 1u << buffer; }
 inline constexpr uint32_t kMaskPage = 0x06ACD000u >> 12;
 inline constexpr uint32_t kMaskFormat = 6;
@@ -52,6 +52,7 @@ inline constexpr std::array<Stream, kCount> kStreams = {{
     {"shadow_contact", "f16le", "visibility", 1, 2, 4},
     {"depth", "f32le", "view-depth-metres", 1, 4, 4},
     {"mirror", "f16le", "linear-scene", 3, 2, 8},
+    {"local_shadow_hit", "f32le", "local-shadow-metres", 4, 4, 16},
 }};
 
 bool ParseBuffers(std::string_view text, uint32_t& mask);
@@ -137,6 +138,7 @@ constexpr bool CaptureFormatMatches(uint32_t stream, Format format) {
     case kShadowContact: return format == F::R16_FLOAT || format == F::R16G16_FLOAT;
     case kDepth: return format == F::R32_FLOAT;
     case kMirror: return format == F::R16G16B16A16_FLOAT;
+    case kLocalShadowHit: return format == F::R32G32B32A32_FLOAT;
     default: return true;
     }
 }
