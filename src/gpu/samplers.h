@@ -61,7 +61,7 @@ class Samplers {
   // scene's draws while an upscaler has it drawn smaller than the output
   // (Scene::SceneBias); 0 for every other draw.
   uint32_t Get(const uint32_t fetch[6], uint32_t mip_min, uint32_t mip_max,
-               int32_t extra_bias = 0);
+               int32_t extra_bias = 0, bool force_linear = false);
 
   size_t size() const { return slots_.size(); }
 
