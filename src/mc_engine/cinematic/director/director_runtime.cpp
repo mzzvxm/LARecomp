@@ -861,7 +861,9 @@ std::shared_ptr<const Snapshot> BuildSnapshot(State& s, const std::vector<SceneC
     sn->transport.scrubbable = si.scrubbable;
     sn->transport.scrub_hint = si.hint;
     sn->transport.holding_for_ready = t.holding_for_ready;
-    sn->transport.camera_start_notice = s.new_scene_camera.Notice();
+    if (t.state != SceneState::kRunning && t.state != SceneState::kFinished) {
+        sn->transport.camera_start_notice = s.new_scene_camera.Notice();
+    }
     const Json preset = internal::PresetJson();
     sn->preset = preset.StringOr("name", "");
     sn->preset_rt = preset.BoolOr("rt_available", false);
@@ -1022,8 +1024,9 @@ void Tick() {
     e.RunQueued();
     if (s.new_scene_camera.HasRequest()) {
         s.new_scene_camera.KeepFor(larecomp::cvar::GetFlagByName("mcla_scene"));
-        if (s.new_scene_camera.Expire(NewSceneCamera::Clock::now())) {
+        if (s.new_scene_camera.Tick(NewSceneCamera::Clock::now(), [] {
             larecomp::cvar::SetFlagByName("mcla_freecam", "false");
+        })) {
             LARECOMP_APP_WARN("[dir] {}", s.new_scene_camera.Notice());
         }
     }

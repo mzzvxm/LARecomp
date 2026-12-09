@@ -129,15 +129,20 @@ void TestNewSceneCameraFallback() {
     camera.OnLoaded(starter, true, now);
     Check(!camera.CanStart(starter) && camera.Notice().find("Waiting") != std::string_view::npos,
           "the panel says why the scene is waiting");
-    Check(!camera.Expire(now + 9s) && !camera.CanStart(starter), "the wait admits FREE for the full timeout");
-    Check(camera.Expire(now + 10s) && camera.CanStart(starter) && !camera.Expire(now + 11s) &&
-              camera.Notice().find("timed out") != std::string_view::npos,
-          "the timeout releases the gate once and leaves a message");
+    int disable_calls = 0;
+    const auto disable_free_camera = [&] { ++disable_calls; };
+    Check(!camera.Tick(now + 9999ms, disable_free_camera) && !camera.CanStart(starter) && disable_calls == 0,
+          "the wait admits FREE for the full timeout");
+    Check(camera.Tick(now + 10s, disable_free_camera) && camera.CanStart(starter) &&
+              camera.Notice().find("timed out") != std::string_view::npos && disable_calls == 1,
+          "the timeout disables FREE and releases the gate with a message");
+    Check(!camera.Tick(now + 11s, disable_free_camera) && disable_calls == 1, "the timeout disables FREE only once");
 
     camera.Arm(starter);
     camera.OnLoaded(starter, true, now);
     camera.NoteCamera(true);
-    Check(!camera.Expire(now + 10s) && camera.CanStart(starter) && camera.Notice().empty(), "a visible FREE camera does not time out");
+    Check(!camera.Tick(now + 10s, disable_free_camera) && camera.CanStart(starter) && camera.Notice().empty() && disable_calls == 1,
+          "a visible FREE camera does not time out");
 }
 
 // ---------------------------------------------------------------------------------------------------------------- a real scene
