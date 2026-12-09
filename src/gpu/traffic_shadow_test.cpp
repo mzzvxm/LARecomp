@@ -252,6 +252,9 @@ AmbientFlags GoodItem() {
 }
 
 void AmbientItems() {
+  Check(MirrorBodyLod(-1) == -1, "traffic rejected by the rear camera is still rejected");
+  Check(MirrorBodyLod(0) == 1 && MirrorBodyLod(1) == 1 && MirrorBodyLod(2) == 1,
+        "rear-visible traffic uses the same bounded lit model level at every distance");
   AmbientFlags f = GoodItem();
   Check(AmbientRejectBits(f) == 0 && AmbientEligible(f), "a traffic car the body phase would draw is eligible");
   f = GoodItem();
