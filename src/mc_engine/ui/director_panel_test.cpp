@@ -27,6 +27,7 @@
 #include "mc_engine/cinematic/director/scene_edit.h"
 #include "mc_engine/cinematic/director/scene_new.h"
 #include "mc_engine/cinematic/scene.h"
+#include "mc_engine/cinematic/scene_runtime.h"
 #include "mc_engine/display/frame_fit.h"
 
 using namespace mcla::ui::director;
@@ -77,18 +78,20 @@ void TestNewSceneCamera() {
     Check(cmd.cmd == "scene.new" && cmd.args.StringOr("name", "") == "scene-1" && cmd.args.NumberOr("end", 0) == 12.125,
           "the panel sends the starter name and end to scene.new");
 
-    constexpr std::string_view starter = "scenes/scene-1.scene";
-    constexpr std::string_view other = "scenes/other.scene";
-    dir::NewSceneCamera camera;
-    mc::cinematic::SceneClock clock({.settle_ticks = 2});
+    using namespace mc::cinematic;
+    const std::string starter = "scenes/scene-1.scene";
+    const std::string other = "scenes/other.scene";
+    static dir::NewSceneCamera camera;
+    const SceneObserver observer{.can_start = [](const std::string& path) { return camera.CanStart(path); }};
+    SceneClock clock({.settle_ticks = 2});
     clock.Arm();
-    const auto tick = [&] { return clock.Advance(true, !camera.CanStart(starter), 1.0 / 60, 12.0); };
-    camera.Arm(std::string(starter));
+    const auto tick = [&] { return AdvanceSceneClock(clock, &observer, starter, true, false, 1.0 / 60, 12.0); };
+    camera.Arm(starter);
     camera.NoteCamera(true);
-    Check(!camera.OnLoaded(other, true) && camera.CanStart(other), "another scene neither selects nor waits for FREE");
+    Check(!camera.OnLoaded(other, true) && SceneCanStart(&observer, other), "another scene neither selects nor waits for FREE");
     Check(camera.OnLoaded(starter, true), "select FREE after the new scene loads");
     const auto waiting = tick();
-    Check(waiting.state == mc::cinematic::SceneClock::State::kWaiting && !tick().started,
+    Check(waiting.state == SceneClock::State::kWaiting && !tick().started && clock.time() == 0.0 && !SceneCanStart(&observer, starter),
           "a FREE frame from before load does not start the new scene");
     camera.NoteCamera(true);
     Check(!tick().started, "one FREE update is not yet settled");
@@ -100,10 +103,10 @@ void TestNewSceneCamera() {
     Check(!first.started && started.started && started.t == 0.0, "fresh FREE frames let the starter begin at zero");
     camera.OnStarted(starter);
     camera.NoteCamera(false);
-    Check(!camera.Pending() && camera.CanStart(starter), "a subsequent restart has no FREE gate");
-    camera.Arm(std::string(starter));
+    Check(tick().t > 0.0 && !camera.Pending() && SceneCanStart(&observer, starter), "the runtime clock advances after handover and restart is available");
+    camera.Arm(starter);
     Check(!camera.OnLoaded(starter, false) && !camera.Pending(), "a failed load cancels the handover");
-    camera.Arm(std::string(starter));
+    camera.Arm(starter);
     camera.KeepFor(other);
     Check(!camera.Pending() && camera.CanStart(starter), "arming a different scene cancels the handover");
 }
