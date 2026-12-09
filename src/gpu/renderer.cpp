@@ -525,7 +525,9 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
     }
   }
   if (ok) {
-    flicker_probe_.Initialize(device_, frames_, swap_chain_.format());
+    flicker_probe_.Initialize(device_, frames_, swap_chain_.sdr_transport()
+                                                   ? SwapChain::FormatFor(false)
+                                                   : swap_chain_.format());
     capture_readback_.Initialize(device_, frames_, pass_timing_);  // capture mode: made on a take's first frame
     // The temporal groundwork's passes: made on first use, never fail the renderer.
     // The upscaler backend (FidelityFX, when the build has it) is probed on a worker thread.
@@ -2095,7 +2097,10 @@ bool Renderer::SwitchHdr(PresentOutput desired, const std::string& why) {
   //    generation the pacer is paused for it (the new chain stays on the present queue).
 #ifdef _WIN32
   const FrameGeneration::PauseScope fg_pause(fg_);
-  if (!fg_pause) return false;
+  if (!fg_pause) {
+    hdr::SwitchDone(desired, previous);
+    return false;
+  }
 #endif
   frames_.WaitIdle();
   if (device_.CheckLost("before HDR swap chain recreation")) return false;
@@ -2193,12 +2198,15 @@ void Renderer::UpdateDisplayAspect() {
 }
 
 bool Renderer::PrepareSdrTransportImage() {
-  if (!swap_chain_.sdr_transport() ||
-      passes_.EnsureImage(sdr_transport_image_, swap_chain_.width(), swap_chain_.height(),
-                          SwapChain::FormatFor(false), "SDR transport picture")) {
+  if (!swap_chain_.sdr_transport()) {
     return true;
   }
-  // CHECK: after allocation failure the next boundary must restore BGRA8 and keep presenting.
+  if (larecomp::settings::mcla_test_vk_sdr_transport_image_failure.Get()) {
+    REXLOG_WARN("[gpu] testing SDR transport image allocation failure; falling back to BGRA8");
+  } else if (passes_.EnsureImage(sdr_transport_image_, swap_chain_.width(), swap_chain_.height(),
+                                 SwapChain::FormatFor(false), "SDR transport picture")) {
+    return true;
+  }
   sdr_transport_image_failed_ = true;
   return false;
 }
