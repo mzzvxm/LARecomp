@@ -132,6 +132,7 @@ struct Module {
   bool xell_standalone = false;
   bool xell_debug = false;
   bool xell_test_wrap_started = false;
+  bool xell_test_wrap_pending = false;
   bool xell_recovery_pending = false;
   XellPacing xell_pacing;
   std::shared_ptr<XellReducer> xell;
@@ -536,7 +537,7 @@ std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain) {
   }
   if (!m.xell_active.load(std::memory_order_relaxed)) return {};
   if (m.xell_debug && larecomp::settings::mcla_test_xell_wrap.Get() && !m.xell_test_wrap_started) {
-    m.xell_ids.TestNearWrap();
+    m.xell_test_wrap_pending = true;
     m.xell_test_wrap_started = true;
   }
   return m.xell;
@@ -577,7 +578,8 @@ void PollXellPacing(Device& device, SwapChain& chain,
       ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), true, false, false).on,
       mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit());
   if (want.enabled) want.output_revision = (chain.display_revision() << 1) | uint64_t(vsync);
-  const bool wrap = m.xell_active.load(std::memory_order_acquire) && m.xell_ids.ReadyToReset();
+  const bool wrap = m.xell_active.load(std::memory_order_acquire) &&
+                    (m.xell_ids.ReadyToReset() || (m.xell_test_wrap_pending && chain.using_xess_proxy()));
   bool installed = false;
   using Drain = XellPacing::Drain;
   const auto result = m.xell_pacing.Update(want, wrap, XellPacing::Clock::now(), [&] {
@@ -628,6 +630,11 @@ void PollXellPacing(Device& device, SwapChain& chain,
   if (m.xell_pacing.Stopped() && result != Result::kDrainFailed) return;
   const bool owned = m.xell_pacing.OwnsPacing();
   m.xell_state.SetOwner(owned);
+  if (result == Result::kSettled && installed && m.xell_test_wrap_pending && chain.using_xess_proxy() &&
+      m.xell_ids.TestNearWrap()) {
+    m.xell_test_wrap_pending = false;
+    REXLOG_INFO("[gpu] XeLL: starting frame IDs near the limit on a fresh context");
+  }
   m.xell_active.store(result == Result::kSettled && m.xell_ids.Attach(installed), std::memory_order_release);
   m.xell_state.SetDraining(false);
   if (owned) {
@@ -663,6 +670,7 @@ void Initialize(Device& device, SwapChain& swap_chain) {
     reducer = CreateD3D12Reducer(device.device(), why);
     m.xell_debug = larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xell_passthrough.Get();
     m.xell_test_wrap_started = false;
+    m.xell_test_wrap_pending = false;
     m.xell_recovery_pending = false;
     auto xell = CreateXellReducer(device, swap_chain, m.xell_debug);
     m.xell_standalone = xell && !XellAdapterRefusal(device);

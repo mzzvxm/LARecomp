@@ -38,16 +38,18 @@ bool FrameIds::ReadyToReset() const {
   return attached_ && needs_reset_ && frames_.empty() && in_flight_ == 0;
 }
 
-void FrameIds::TestNearWrap() {
+bool FrameIds::TestNearWrap() {
   std::lock_guard lock(mutex_);
+  if (attached_ || in_flight_) return false;
   test_near_wrap_ = true;
+  return true;
 }
 
 FrameId FrameIds::Start(uint32_t epoch, uint64_t game_frame) {
   std::lock_guard lock(mutex_);
   if (!attached_ || needs_reset_ || last_ == UINT64_MAX) return {};
   if (test_near_wrap_) {
-    if (last_ < uint64_t{UINT32_MAX} - 120) last_ = uint64_t{UINT32_MAX} - 120;
+    if (last_ < uint64_t{kXellLastFrameId} - 120) last_ = uint64_t{kXellLastFrameId} - 120;
     test_near_wrap_ = false;
   }
   if (epoch != epoch_) {
@@ -59,7 +61,7 @@ FrameId FrameIds::Start(uint32_t epoch, uint64_t game_frame) {
   frames_.try_emplace(id.value);
   last_ = id.value;
   awaiting_handover_ = id.value;
-  needs_reset_ = XellFrameId(id) == UINT32_MAX;
+  needs_reset_ = XellFrameId(id) == kXellLastFrameId;
   return id;
 }
 
