@@ -16,8 +16,8 @@ class NrdModule {
   // The returned table keeps the module loaded for the lifetime of the shared pointer.
   // The restricted search covers the module. On Linux, its imports follow the game's
   // usual library resolution and are expected to be mapped already.
-  // The receipt detects incomplete, corrupt, moved or half-built components. It assumes
-  // the install directory is trusted.
+  // The receipt binds the verified files to the build configuration, install path and
+  // machine. It assumes the install directory is trusted.
   template <typename Api, typename Validate>
   static std::shared_ptr<const Api> Open(const std::filesystem::path& directory,
                                          std::string_view toolchain_key,

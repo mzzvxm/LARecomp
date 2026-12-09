@@ -37,10 +37,41 @@ constexpr const char* kFiles[] = {
 #endif
 };
 
-bool IsKey(std::string_view key) {
-  return key.size() == 64 && std::ranges::all_of(key, [](char c) {
+bool IsLowerHex(std::string_view text) {
+  return std::ranges::all_of(text, [](char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
   });
+}
+
+bool IsKey(std::string_view key) { return key.size() == 64 && IsLowerHex(key); }
+
+std::string LocalMachineId() {
+  char bytes[65]{};
+#ifdef _WIN32
+  HKEY key = nullptr;
+  if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0,
+                    KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return {};
+  DWORD size = sizeof(bytes);
+  const auto result = RegGetValueA(key, nullptr, "MachineGuid", RRF_RT_REG_SZ, nullptr, bytes, &size);
+  RegCloseKey(key);
+  if (result != ERROR_SUCCESS || size < 2) return {};
+  std::string id(bytes, size - 1);
+#else
+  std::ifstream file("/etc/machine-id", std::ios::binary);
+  file.read(bytes, sizeof(bytes));
+  if (!file.eof() || file.bad()) return {};
+  std::string id(bytes, static_cast<size_t>(file.gcount()));
+#endif
+  constexpr std::string_view whitespace = " \t\r\n\f\v";
+  const auto first = id.find_first_not_of(whitespace);
+  if (first == std::string::npos) return {};
+  id = id.substr(first, id.find_last_not_of(whitespace) - first + 1);
+  std::erase(id, '-');
+  for (char& c : id) {
+    if (c >= 'A' && c <= 'F') c += 'a' - 'A';
+  }
+  if (id.size() != 32 || !IsLowerHex(id) || id.find_first_not_of('0') == std::string::npos) return {};
+  return id;
 }
 
 bool ReadLocalFile(const fs::path& path, std::streamoff limit, std::string& bytes) {
@@ -62,14 +93,19 @@ bool CheckReceipt(const fs::path& directory, std::string_view toolchain_key, std
   }
   std::istringstream lines(receipt);
   std::string line;
-  if (!std::getline(lines, line) || line != "larecomp-nrd-2") {
+  if (!std::getline(lines, line) || line != "larecomp-nrd-3") {
     error = "unsupported local component receipt";
+    return false;
+  }
+  const auto machine = LocalMachineId();
+  if (machine.empty()) {
+    error = "could not read the local machine identifier";
     return false;
   }
   std::string path;
   if (!std::getline(lines, line) || !std::getline(lines, path) ||
-      line != Sha256(std::string(toolchain_key) + '\n' + path)) {
-    error = "local component key mismatch";
+      line != Sha256(std::string(toolchain_key) + '\n' + path + '\n' + machine)) {
+    error = "local component key mismatch (build or machine)";
     return false;
   }
   const fs::path recorded(std::u8string(path.begin(), path.end()));
