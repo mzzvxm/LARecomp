@@ -73,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
         with patch('release.gh', side_effect=[[releases], row(4, tag=TAG), error]), patch('release.sys.stderr'):
             self.assertEqual(prepare(REPO, COMMIT, SDK), 4)
 
-    def test_rehearsal_prepare_skips_pruning(self):
+    def test_prepare_with_skip_prune_preserves_other_drafts(self):
         releases = [row(i) for i in range(1, 4)]
         with patch('release.gh', side_effect=[[releases], row(4, tag=TAG)]) as gh:
             self.assertEqual(prepare(REPO, COMMIT, SDK, skip_prune=True), 4)
