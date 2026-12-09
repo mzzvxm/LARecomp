@@ -10190,7 +10190,7 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/Online",
-  "help": "\"Sessions of more than 8 players keep damage, debris, world props and the \"\n    \"default session settings that MCLA turns off above 8. Applies to the next \"\n    \"session you host.\"",
+  "help": "\"Sessions of more than 8 players keep damage, debris, world props, the Traffic option and the \"\n    \"default session settings that MCLA turns off above 8. Applies to the next \"\n    \"session you host or join.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0

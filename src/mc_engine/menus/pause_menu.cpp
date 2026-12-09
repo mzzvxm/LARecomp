@@ -2105,7 +2105,7 @@ const ItemDef kExtrasHubItems[] = {
 #endif
     Bool("PM_RxVinylLayers", "extra_vinyl_layers",       "EXTRA VINYL LAYERS: ", false, " (RESTART)"),
     Bool("PM_RxBigSession",  "net_lift_big_session_limits", "NO 8P LIMITS: ", false,
-         " (NEXT HOST)"),
+         " (NEXT LOBBY)"),
     // The car is moved once per session, when it first appears at Hollywood's door (map_warp.cpp
     // TickStartGarage), so a change shows the next time the game is started. NEXT START and not
     // RESTART, as ORIGINAL INTRO SPEED: nothing needs the game started again now, so the "restart
