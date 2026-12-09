@@ -21,6 +21,20 @@ inline constexpr float kCameraDegrees = .002f;
 inline constexpr float kActorMetres = .001f;
 inline constexpr float kActorDegrees = .02f;
 
+// A guest colour surface can be padded to 32 pixels before it is scaled.
+// Its unpadded extent must map to the bounce grid at the same pixel scale.
+inline bool ApplyTargetMatches(uint32_t grid_width, uint32_t grid_height,
+                               uint32_t colour_width, uint32_t colour_height, uint32_t scale_twentieths) {
+  if (!scale_twentieths) return false;
+  const auto matches = [scale_twentieths](uint32_t grid, uint32_t colour) {
+    if (!grid) return false;
+    const uint64_t guest = (uint64_t(grid) * 20 + scale_twentieths / 2) / scale_twentieths;
+    return (guest * scale_twentieths + 10) / 20 == grid &&
+           (colour == guest || colour == (guest + 31) / 32 * 32);
+  };
+  return matches(grid_width, colour_width) && matches(grid_height, colour_height);
+}
+
 inline float Distance(const float* a, const float* b) {
   return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
