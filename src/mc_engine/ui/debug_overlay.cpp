@@ -1,9 +1,13 @@
 #include "debug_overlay.h"
+#include "game_frame_rate.h"
 
 #include "gpu/performance_card.h"
 #include "imgui_theme.h"
 #include "mc_engine/hooks/hooks_internal.h"
 #include "mc_engine/menus/menu_items.h"
+#ifndef REXGLUE_HAS_XEO3_TARGET
+#include "native_gfx/nocp/nocp_app.h"
+#endif
 
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
@@ -113,6 +117,8 @@ struct MclaDebugOverlayDialog::Stats {
   std::vector<float> graph;
   float graph_peak = 0;
   const char* graph_title = "PRESENT INTERVAL";
+  game_frame_rate::Window game;
+  game_frame_rate::Rate game_rate;
 
   performance::Mode figures_mode = performance::Mode::kNative;
   performance::Rate rendered_rate;
@@ -173,6 +179,13 @@ void MclaDebugOverlayDialog::Stats::Refresh(bool log) {
   }
 
   const int64_t now = performance::NowNs();
+#ifndef REXGLUE_HAS_XEO3_TARGET
+  if (mcla::native_gfx::nocp::WantNoCommandProcessor()) {
+    const uint64_t swaps = mcla::native_gfx::nocp::SwapCount();
+    const auto frame = mcla::native_gfx::nocp::GuestFrameStats();
+    game_rate = game.Observe(double(now) / 1e6, swaps, frame.frame_time_ms);
+  }
+#endif
   if (mode == performance::Mode::kFsr) {
     fsr.Graph(now, graph);
     graph_title = "PACER PRESENT INTERVAL";
@@ -302,6 +315,13 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
                      ImGuiWindowFlags_NoFocusOnAppearing,
                  prompts, 28.0f)) {
     char line[96];
+    const bool native = mcla_menu::NativeRendererRuns();
+    if (native) {
+      if (stats.game_rate.available) {
+        std::snprintf(line, sizeof(line), "%.1f FPS / %.2f MS", stats.game_rate.fps, stats.game_rate.frame_ms);
+      }
+      StatRow("GAME (1 S)", stats.game_rate.available ? line : "--");
+    }
     const auto& rendered = stats.rendered_rate;
     if (stats.figures_mode == performance::Mode::kNative) {
       if (rendered.count) {
@@ -368,7 +388,6 @@ void MclaDebugOverlayDialog::OnDraw(ImGuiIO& io) {
       StatRow("PACING LATENCY / STEP", line);
     }
 
-    const bool native = mcla_menu::NativeRendererRuns();
     StatRow("RENDERER", native ? "NATIVE" : "XENIA");
     const bool vsync_on =
         larecomp::cvar::GetFlagByName(native ? "mcla_gpu_vsync" : "vsync") == "true";
