@@ -1,17 +1,22 @@
-// A check that needs no game: the folder lookups of the modloader that ignore the case of a name (mod_paths.h) and the two
-// functions of modloader.h that use them (ModRootDir, IsReservedModFolder). Build:
+// A check of case-insensitive mod folder lookups and the Installed Mods scan. Build:
 //   cmake --build <build dir> --target larecomp_mod_paths_test, then run it; exit 0 = passed.
 // On a case-insensitive file system (Windows, macOS) the folder scans cannot tell the spellings apart, so the checks that need a Linux file system
 // are made only where a probe finds one; PickNoCase and the other pure rules are checked everywhere.
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <map>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "modloader.h"
+#include "modsbrowser/local_mod_scan_rules.h"
 
 namespace fs = std::filesystem;
 using namespace mc::modloader;
@@ -149,11 +154,175 @@ void TestReserved() {
   CHECK(!IsReservedModFolder("textures"));
 }
 
+void TestLocalScanFixture(const fs::path& root) {
+  CHECK(VisitLocalModDirectories(root, [](const fs::path&) { CHECK(false); return true; }) ==
+        LocalScanState::kComplete);
+  CHECK(ReadLocalModTotals(root).missing);
+
+  const auto keep = root / "keep";
+  MakeFile(keep / "one.txt");
+  MakeFile(keep / "nested" / "two.txt");
+  MakeFile(root / "remove" / "one.txt");
+  MakeFile(root / "loose.txt");
+  int kept = 0;
+  const auto add = [&](const fs::path& dir) {
+    if (dir.filename() == "remove") {
+      std::error_code ec;
+      fs::remove_all(dir, ec);
+      CHECK(!ec);
+      CHECK(ReadLocalModTotals(dir).missing);
+      return false;
+    }
+    CHECK(dir == keep);
+    const auto totals = ReadLocalModTotals(dir);
+    CHECK(totals.bytes == 2 && totals.files == 2);
+    CHECK(!totals.partial && !totals.missing);
+    ++kept;
+    return true;
+  };
+  CHECK(VisitLocalModDirectories(root, add) == LocalScanState::kPartial);
+  CHECK(VisitLocalModDirectories(root, add) == LocalScanState::kComplete);
+  CHECK(kept == 2);
+
+  MakeFile(keep / "gone.txt");
+  const auto remove_before_size = [](const fs::directory_entry& entry, std::error_code& ec) {
+    if (entry.path().filename() == "gone.txt") {
+      CHECK(fs::remove(entry.path(), ec) && !ec);
+    }
+    return LocalFileSize{}(entry, ec);
+  };
+  const auto totals = ReadLocalModTotals(keep, remove_before_size);
+  CHECK(totals.bytes == 2 && totals.files == 2);
+  CHECK(totals.partial && !totals.missing);
+}
+
+struct ScanEntry {
+  fs::path name;
+  fs::file_type type;
+  std::uintmax_t bytes = 0;
+  std::errc status_error{};
+  std::errc size_error{};
+  fs::file_type target_type = fs::file_type::not_found;
+
+  const fs::path& path() const { return name; }
+  fs::file_status symlink_status(std::error_code& ec) const {
+    ec = std::make_error_code(status_error);
+    return fs::file_status(type);
+  }
+  fs::file_status status(std::error_code& ec) const {
+    ec = std::make_error_code(status_error);
+    return fs::file_status(type == fs::file_type::symlink ? target_type : type);
+  }
+  std::uintmax_t file_size(std::error_code& ec) const {
+    ec = std::make_error_code(size_error);
+    return ec ? (std::numeric_limits<std::uintmax_t>::max)() : bytes;
+  }
+};
+
+struct ScanDirectory {
+  std::vector<ScanEntry> entries;
+  std::errc open_error{};
+  std::size_t fail_advance_at = 0;
+};
+
+// Supply permission and iterator errors without depending on the test user's privileges.
+class ScanIterator {
+ public:
+  static inline std::map<fs::path, ScanDirectory> directories;
+
+  ScanIterator() = default;
+  ScanIterator(const fs::path& dir, std::error_code& ec) {
+    const auto found = directories.find(dir);
+    if (found == directories.end()) {
+      ec = std::make_error_code(std::errc::no_such_file_or_directory);
+      return;
+    }
+    directory_ = &found->second;
+    ec = std::make_error_code(directory_->open_error);
+  }
+
+  bool operator!=(const ScanIterator& other) const {
+    if (AtEnd() || other.AtEnd()) return AtEnd() != other.AtEnd();
+    return directory_ != other.directory_ || index_ != other.index_;
+  }
+  const ScanEntry& operator*() const { return directory_->entries[index_]; }
+  void increment(std::error_code& ec) {
+    ++index_;
+    if (index_ == directory_->fail_advance_at) ec = std::make_error_code(std::errc::io_error);
+  }
+
+ private:
+  bool AtEnd() const { return !directory_ || index_ == directory_->entries.size(); }
+  const ScanDirectory* directory_ = nullptr;
+  std::size_t index_ = 0;
+};
+
+void TestLocalScanErrors() {
+  using enum fs::file_type;
+  using enum std::errc;
+  constexpr auto max_bytes = (std::numeric_limits<std::uint64_t>::max)();
+  ScanIterator::directories = {
+      {"blocked-root", {{{"unreachable", directory}}, permission_denied}},
+      {"interrupted-root", {{{"keep", directory}, {"unreachable", directory}}, {}, 1}},
+      {"status-root", {{{"denied", directory, 0, permission_denied}, {"gone", not_found}, {"keep", directory}}}},
+      {"mixed-root", {{{"denied", directory}, {"replaced", directory}, {"keep", directory}, {"nested", directory}}}},
+      {"denied", {{{"unreachable", regular, 99}}, permission_denied}},
+      {"replaced", {{}, not_a_directory}},
+      {"keep", {{{"readable", regular, 13}}}},
+      {"nested", {{{"branch-a", directory}, {"denied", directory}, {"branch-b", directory},
+                   {"gone-dir", directory}, {"interrupted", directory}, {"readable", regular, 37},
+                   {"gone-file", regular, 0, {}, no_such_file_or_directory},
+                   {"denied-file", regular, 0, permission_denied}}}},
+      {"branch-a", {{{"inside-a", regular, 41}}}},
+      {"branch-b", {{{"inside-b", regular, 43}}}},
+      {"interrupted", {{{"first", regular, 47}, {"unreachable", regular, 99}}, {}, 1}},
+      {"links", {{{"directory-link", symlink, 0, {}, {}, directory}, {"file-link", symlink, 53, {}, {}, regular},
+                   {"broken-link", symlink}, {"pipe", fifo}}}},
+      {"overflow", {{{"huge", regular, max_bytes - 2}, {"more", regular, 3}}}},
+  };
+
+  std::vector<fs::path> seen;
+  const auto add = [&](const fs::path& dir) { seen.push_back(dir); return true; };
+  CHECK(VisitLocalModDirectories<ScanIterator>("blocked-root", add) == LocalScanState::kInaccessible);
+  CHECK(seen.empty());
+  for (const char* root : {"interrupted-root", "status-root"}) {
+    seen.clear();
+    CHECK(VisitLocalModDirectories<ScanIterator>(root, add) == LocalScanState::kPartial);
+    CHECK(seen == std::vector<fs::path>{"keep"});
+  }
+
+  const auto file_size = [](const ScanEntry& entry, std::error_code& ec) { return entry.file_size(ec); };
+  const auto check_totals = [&](const fs::path& dir, std::uint64_t bytes, std::uint64_t files, bool partial) {
+    const auto totals = ReadLocalModTotals<ScanIterator>(dir, file_size);
+    CHECK(totals.bytes == bytes && totals.files == files);
+    CHECK(totals.partial == partial && !totals.missing);
+  };
+  check_totals("keep", 13, 1, false);
+  check_totals("denied", 0, 0, true);
+  check_totals("nested", 168, 4, true);
+  check_totals("links", 53, 1, true);
+  check_totals("overflow", max_bytes - 2, 1, true);
+  CHECK(ReadLocalModTotals<ScanIterator>("replaced", file_size).missing);
+
+  seen.clear();
+  const auto collect = [&](const fs::path& dir) {
+    const auto totals = ReadLocalModTotals<ScanIterator>(dir, file_size);
+    if (totals.missing) return false;
+    seen.push_back(dir);
+    return !totals.partial;
+  };
+  CHECK(VisitLocalModDirectories<ScanIterator>("mixed-root", collect) == LocalScanState::kPartial);
+  const std::vector<fs::path> expected{"denied", "keep", "nested"};
+  CHECK(seen == expected);
+  ScanIterator::directories.clear();
+}
+
 }  // namespace
 
 int main() {
   TestPureRules();
   TestReserved();
+  TestLocalScanErrors();
 
   const fs::path root = fs::temp_directory_path() /
                         ("larecomp_mod_paths_test_" +
@@ -162,6 +331,7 @@ int main() {
   fs::remove_all(root, ec);
   MakeDir(root);
   TestFolders(root);
+  TestLocalScanFixture(root / "local-scan");
   fs::remove_all(root, ec);
 
   std::printf("%d checks, %d failed\n", g_checks, g_failed);

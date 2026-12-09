@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -29,6 +30,7 @@
 
 #include "larecomp_log.h"
 #include "../../online/server_browser/browser_client.h"
+#include "local_mod_scan_rules.h"
 #include "mod_download.h"
 #include "mc_engine/core/restart.h"
 #include "mc_engine/modloader/modloader.h"
@@ -66,25 +68,33 @@ std::string Utf8(const fs::path& p) {
 
 // ------------------------------------------------------------- installed ---
 
+using mc::modloader::LocalScanState;
+
 struct LocalMod {
     std::string name;    // without the prefix
     std::string folder;  // its folder name in models/
     bool enabled = true;
     bool backup = false;  // a .old_ copy the browsers kept
-    uint64_t bytes = 0;
-    int files = 0;
+    mc::modloader::LocalModTotals totals;
     br::ModInfo info;
     std::vector<uint8_t> image;
 };
 
-std::vector<LocalMod> ScanLocal(const fs::path& models_dir) {
-    std::vector<LocalMod> out;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(models_dir, ec)) {
-        if (!e.is_directory()) continue;
-        const std::string folder = Utf8(e.path().filename());
+struct LocalScan {
+    std::vector<LocalMod> mods;
+    LocalScanState state = LocalScanState::kComplete;
+};
+
+LocalScan ScanLocal(const fs::path& models_dir) {
+    LocalScan out;
+    const auto add_mod = [&](const fs::path& dir) {
         LocalMod m;
-        m.folder = folder;
+        try {
+            m.folder = Utf8(dir.filename());
+        } catch (const std::system_error&) {
+            return false;
+        }
+        const auto& folder = m.folder;
         if (folder.rfind(kDisabledPrefix, 0) == 0) {
             m.name = folder.substr(std::strlen(kDisabledPrefix));
             m.enabled = false;
@@ -93,22 +103,29 @@ std::vector<LocalMod> ScanLocal(const fs::path& models_dir) {
             m.backup = true;
             m.enabled = false;
         } else if (mc::modloader::IsReservedModFolder(folder)) {
-            continue;  // .cache, a download in progress, the texture dumps, ...
+            return true;  // .cache, a download in progress, the texture dumps, ...
         } else {
             m.name = folder;
         }
-        std::error_code sub;
-        for (const auto& f : fs::recursive_directory_iterator(e.path(), sub)) {
-            if (sub) break;
-            if (!f.is_regular_file(sub)) continue;
-            m.bytes += f.file_size(sub);
-            ++m.files;
+        try {
+            m.totals = mc::modloader::ReadLocalModTotals(dir);
+            if (m.totals.missing) return false;
+            m.info = br::ReadLocalModInfo(dir);
+            m.image = br::ReadLocalModImage(dir, m.info);
+        } catch (const std::system_error&) {
+            // Keep the card when a metadata read or path conversion fails.
+            m.totals.partial = true;
         }
-        m.info = br::ReadLocalModInfo(e.path());
-        m.image = br::ReadLocalModImage(e.path(), m.info);
-        out.push_back(std::move(m));
+        const bool complete = !m.totals.partial;
+        out.mods.push_back(std::move(m));
+        return complete;
+    };
+    try {
+        out.state = mc::modloader::VisitLocalModDirectories(models_dir, add_mod);
+    } catch (const fs::filesystem_error&) {
+        out.state = out.mods.empty() ? LocalScanState::kInaccessible : LocalScanState::kPartial;
     }
-    std::sort(out.begin(), out.end(), [](const LocalMod& a, const LocalMod& b) {
+    std::sort(out.mods.begin(), out.mods.end(), [](const LocalMod& a, const LocalMod& b) {
         if (a.backup != b.backup) return !a.backup;
         return a.name < b.name;
     });
@@ -264,7 +281,7 @@ private:
     struct Results {
         std::atomic<bool> local_ready{false};
         std::atomic<bool> remote_ready{false};
-        std::vector<LocalMod> local;
+        LocalScan local;
         std::vector<Available> remote;
     };
 
@@ -307,8 +324,13 @@ private:
     void TakeResults() {
         if (!results_) return;
         if (scanning_local_ && results_->local_ready.load()) {
-            local_ = std::move(results_->local);
+            local_ = std::move(results_->local.mods);
+            local_state_ = results_->local.state;
             scanning_local_ = false;
+            const char* status = "complete";
+            if (local_state_ == LocalScanState::kPartial) status = "partial";
+            if (local_state_ == LocalScanState::kInaccessible) status = "inaccessible";
+            LARECOMP_APP_INFO("[mods] local scan {} in {}/ ({} mods)", status, models_dir_name_, local_.size());
             for (const auto& m : local_) MakeTexture("local:" + m.folder, m.image);
         }
         // The servers' manifests once their list is in (or after 4 s anyway).
@@ -487,12 +509,16 @@ private:
     }
 
     void DrawInstalled() {
-        if (scanning_local_ && local_.empty()) {
+        if (scanning_local_) {
             ImGui::TextDisabled("Reading %s/...", models_dir_name_.c_str());
-            return;
-        }
-        if (local_.empty())
+            if (local_.empty()) return;
+        } else if (local_state_ == LocalScanState::kInaccessible) {
+            ImGui::TextColored(kAmber, "Could not read %s/.", models_dir_name_.c_str());
+        } else if (local_state_ == LocalScanState::kPartial) {
+            ImGui::TextColored(kAmber, "Some mod folders or files could not be read.");
+        } else if (local_.empty()) {
             ImGui::TextDisabled("No mods in %s/.", models_dir_name_.c_str());
+        }
         if (BeginCards("##local")) {
             SetupCards();
             for (const auto& m : local_) {
@@ -502,7 +528,8 @@ private:
                 ImGui::TableNextColumn();
                 Thumb("local:" + m.folder, m.info.title.empty() ? m.name : m.info.title);
                 ImGui::TableNextColumn();
-                const std::string size = br::FormatBytes(m.bytes) + ", " + std::to_string(m.files) + " files";
+                std::string size = br::FormatBytes(m.totals.bytes) + ", " + std::to_string(m.totals.files) + " files";
+                if (m.totals.partial) size += " (partial scan)";
                 Describe(m.name, m.info, size.c_str());
 
                 ImGui::TableNextColumn();
@@ -651,6 +678,7 @@ private:
     bool scanning_remote_ = false;
     bool remote_started_ = false;
     std::chrono::steady_clock::time_point remote_wait_since_{};
+    LocalScanState local_state_ = LocalScanState::kComplete;
     std::vector<LocalMod> local_;
     std::vector<Available> remote_;
     std::map<std::string, std::unique_ptr<mcla::ui::IconTexture>> textures_;
