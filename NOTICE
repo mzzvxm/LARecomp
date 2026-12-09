@@ -8,6 +8,11 @@ LICENSE-ADDITIONAL-TERMS.md.
 Third-party materials in thirdparty/ and LICENSES/ are under their own licenses.
 LAR-RXSDK is BSD-3-Clause. Plume and LAR-XenosRecomp are MIT.
 
+The optional NVIDIA Real-Time Denoisers (NRD) build installs NRD-LICENSE.txt,
+ShaderMake-LICENSE.txt, ShaderMake-ThirdPartyLicenses.txt, MathLib-LICENSE.txt
+and DXC-LICENSE-LLVM.txt beside the local library in nrd/. On Windows that
+directory also contains DXC-LICENCE-MIT.txt and DXC-LICENSE-MS.txt.
+
 LARecomp includes no game code or assets. The build generates the recompiled
 game code on the user's machine from their own copy of the game.
 
