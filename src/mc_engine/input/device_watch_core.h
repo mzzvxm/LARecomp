@@ -2,13 +2,15 @@
 //
 // The pure half of the device watcher (device_watch.h): what a HID interface's symbolic link says
 // about the device, the table of present links that arrival and removal notifications keep
-// current, and the retry schedule for something that failed. No OS calls and no threads in here, so
-// device_watch_test.cpp compiles it alone and runs it without a game.
+// current, and the retry schedule and cancellable wait. This code runs without any HID or SDL calls.
 //
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <utility>
@@ -42,11 +44,9 @@ inline LinkInfo ClassifyLink(const std::wstring& link) {
     return info;
 }
 
-// The HID interfaces that are present, kept current by notifications. A notification can arrive
-// before the first full list has been taken (the watcher registers first, then lists, so that
-// nothing falls between the two); such events are held and replayed over the list in the order they
-// came, which gives the right answer whichever side of the list each one happened on: the last
-// event for a link is the truth after it, and a link with no event is the list's.
+// During a scan, the last notification for each link overrides the snapshot. The first window
+// starts before registration, and its events become visible when the scan finishes, even if the
+// scan fails. After that, notifications also update the known devices immediately.
 // Not thread-safe: the caller holds its own lock.
 class DeviceTable {
  public:
@@ -57,23 +57,25 @@ class DeviceTable {
         bool operator!=(const Summary& o) const { return !(*this == o); }
     };
 
-    // True if the summary changed (a list that makes the table ready counts as a change).
+    // True if the summary changed or the first successful list landed.
     bool Arrival(const std::wstring& link) { return Event(true, link); }
     bool Removal(const std::wstring& link) { return Event(false, link); }
 
-    bool ApplySnapshot(const std::vector<std::wstring>& links) {
-        present_.clear();
-        for (const std::wstring& link : links) present_.insert(LowerLink(link));
-        const bool first = !ready_;
-        ready_ = true;
-        for (const auto& event : pending_) {
-            if (event.first) {
-                present_.insert(event.second);
-            } else {
-                present_.erase(event.second);
-            }
+    void BeginSnapshot() { scanning_ = true; }
+
+    bool FinishSnapshot(bool listed, const std::vector<std::wstring>& links) {
+        const bool first = listed && !ready_;
+        if (listed) {
+            present_.clear();
+            for (const std::wstring& link : links) present_.insert(LowerLink(link));
+            ready_ = true;
         }
-        pending_.clear();
+        if (listed || !initial_scan_finished_) {
+            for (const auto& [link, arrival] : scan_events_) UpdatePresent(arrival, link);
+        }
+        scan_events_.clear();
+        scanning_ = false;
+        initial_scan_finished_ = true;
         const bool changed = Recompute();
         if (first || changed) ++generation_;
         return first || changed;
@@ -88,19 +90,21 @@ class DeviceTable {
 
  private:
     bool Event(bool arrival, const std::wstring& link) {
-        std::wstring lowered = LowerLink(link);
-        if (!ready_) {
-            pending_.emplace_back(arrival, std::move(lowered));
-            return false;
-        }
-        if (arrival) {
-            present_.insert(std::move(lowered));
-        } else {
-            present_.erase(lowered);
-        }
+        const std::wstring lowered = LowerLink(link);
+        if (scanning_) scan_events_.insert_or_assign(lowered, arrival);
+        if (!initial_scan_finished_) return false;
+        UpdatePresent(arrival, lowered);
         const bool changed = Recompute();
         if (changed) ++generation_;
         return changed;
+    }
+
+    void UpdatePresent(bool arrival, const std::wstring& link) {
+        if (arrival) {
+            present_.insert(link);
+        } else {
+            present_.erase(link);
+        }
     }
 
     bool Recompute() {
@@ -116,10 +120,59 @@ class DeviceTable {
     }
 
     std::set<std::wstring> present_;
-    std::vector<std::pair<bool, std::wstring>> pending_;  // (arrival, link) before the first list
+    std::map<std::wstring, bool> scan_events_;  // last arrival or removal for each link
     Summary summary_;
+    bool scanning_ = true;
+    bool initial_scan_finished_ = false;
     bool ready_ = false;
     uint32_t generation_ = 0;
+};
+
+inline constexpr std::chrono::seconds kFallbackRescan{30};
+
+enum class SnapshotStatus { kListed, kFailed, kStopped };
+
+// After three quick retries, keep polling at the normal interval. A good list ends polling when
+// notifications are available. Polling without notifications keeps a fresh retry budget after success.
+template <typename Scan, typename Wait>
+void WatchSnapshots(bool registered, Scan scan, Wait wait) {
+    unsigned quick_retries = 0;
+    const char* what = "initial list";
+    for (;;) {
+        const SnapshotStatus status = scan(what);
+        if (status == SnapshotStatus::kStopped) return;
+        const bool listed = status == SnapshotStatus::kListed;
+        if (listed && registered) return;
+
+        auto delay = kFallbackRescan;
+        if (listed) {
+            quick_retries = 0;
+        } else if (quick_retries < 3) {
+            ++quick_retries;
+            delay = std::chrono::seconds(1);
+        }
+        if (!wait(delay)) return;
+        what = listed ? "rescan" : "list retry";
+    }
+}
+
+// All calls use the watcher's mutex so shutdown cannot race the start of a wait.
+class SnapshotWait {
+ public:
+    bool stopped() const { return stopped_; }
+
+    bool WaitFor(std::unique_lock<std::mutex>& lock, std::chrono::seconds delay) {
+        return !wake_.wait_for(lock, delay, [this] { return stopped_; });
+    }
+
+    void Stop() {
+        stopped_ = true;
+        wake_.notify_one();
+    }
+
+ private:
+    std::condition_variable wake_;
+    bool stopped_ = false;
 };
 
 // When to try again after something failed (opening a pad). A key may fail `max_tries` times, each
