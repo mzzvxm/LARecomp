@@ -531,7 +531,7 @@ bool RtLights::Plan(const Inputs& in, ll::Selection* selection) {
   // THE CHANNELS: a light keeps its channel while it is picked; a group whose owners changed starts its history again (RecordDenoise).
   const rt::Assigned assigned = rt::AssignChannels(channels_, pick.id.data(), pick.count, groups_ * rt::kChannelsPerImage);
   channels_ = assigned.now;
-  pending_reset_ |= assigned.changed_groups;
+  pending_reset_ |= assigned.ChangedGroups();
   light_count_ = pick.count;
   for (uint32_t i = 0; i < pick.count; ++i) {
     const lg::Light& l = selection->lights[pick.index[i]];

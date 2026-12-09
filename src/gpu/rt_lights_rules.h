@@ -337,7 +337,16 @@ struct Assignment {
 struct Assigned {
   Assignment now;
   std::array<uint8_t, kMaxLights> channel_of_wanted{};   // for wanted[i]: its channel (kNoChannel when no room: never with n <= limit)
-  uint32_t changed_groups = 0;                           // bit g: a channel of image g has another owner than last frame (or none): that group's history starts again
+  uint32_t changed_channels = 0;                         // bit c: channel c gained, lost or changed its light
+
+  // The owned denoiser stores one history per image of three lights.
+  uint32_t ChangedGroups() const {
+    uint32_t groups = 0;
+    for (uint32_t channel = 0; channel < kMaxLights; ++channel) {
+      if ((changed_channels & (1u << channel)) != 0) groups |= GroupBit(channel);
+    }
+    return groups;
+  }
 };
 
 // A light that held a channel keeps it while it is wanted; the others take the lowest free channel below `limit` (= ImagesFor(K) x 3: the group count follows K). A channel at or above
@@ -375,7 +384,7 @@ inline Assigned AssignChannels(const Assignment& previous, const uint64_t* wante
   }
   for (uint32_t c = 0; c < kMaxLights; ++c) {
     if (out.now.id[c] != previous.id[c]) {
-      out.changed_groups |= GroupBit(c);
+      out.changed_channels |= 1u << c;
     }
   }
   return out;

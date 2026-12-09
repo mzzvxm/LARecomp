@@ -1,4 +1,5 @@
 #include "NRD.hlsli"
+#include "nrd_sigma_limits.hlsli"
 
 Texture2D<float> g_signal : register(t0);
 Texture2D<float4> g_legacy : register(t1);
@@ -28,7 +29,9 @@ void Pack(uint3 id : SV_DispatchThreadID)
     // The packer halves its input product. Expand the physical disc radius by 1.5
     // to match the disc's 10–90% edge with SIGMA's weighted spatial samples.
     const float diameter = 2.0 * g_light.tangent;
-    g_penumbra[id.xy] = SIGMA_FrontEnd_PackPenumbra(g_signal.Load(int3(id.xy, 0)), 1.5 * diameter);
+    // Below half the fitted radius, the fixed taps collapse the narrow ramp.
+    const float radiusWeight = max(g_legacy.Load(int3(id.xy, 0)).a, 0.5);
+    g_penumbra[id.xy] = SIGMA_FrontEnd_PackPenumbra(g_signal.Load(int3(id.xy, 0)), kSigmaDiscFit * diameter * radiusWeight);
 }
 
 [numthreads(8, 8, 1)]
@@ -42,5 +45,5 @@ void Resolve(uint3 id : SV_DispatchThreadID)
     {
         legacy.g = min(legacy.g, SIGMA_BackEnd_UnpackShadow(g_signal.Load(int3(id.xy, 0))));
     }
-    g_resolved[id.xy] = legacy;
+    g_resolved[id.xy] = float4(legacy.rgb, 1.0);
 }
