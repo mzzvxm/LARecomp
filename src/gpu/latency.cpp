@@ -131,6 +131,8 @@ struct Module {
   std::mutex xell_mutex;
   bool xell_standalone = false;
   bool xell_debug = false;
+  bool xell_test_wrap_started = false;
+  bool xell_recovery_pending = false;
   XellPacing xell_pacing;
   std::shared_ptr<XellReducer> xell;
   FrameIds xell_ids;
@@ -532,7 +534,12 @@ std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain) {
     m.xell = CreateXellReducer(device, chain, /*pass_through=*/true);
     if (m.xell) m.xell_active.store(m.xell_ids.Attach(), std::memory_order_release);
   }
-  return m.xell_active.load(std::memory_order_relaxed) ? m.xell : nullptr;
+  if (!m.xell_active.load(std::memory_order_relaxed)) return {};
+  if (m.xell_debug && larecomp::settings::mcla_test_xell_wrap.Get() && !m.xell_test_wrap_started) {
+    m.xell_ids.TestNearWrap();
+    m.xell_test_wrap_started = true;
+  }
+  return m.xell;
 }
 #endif
 
@@ -545,10 +552,24 @@ void StopXellFrames() {
 }
 
 void PollXellPacing(Device& device, SwapChain& chain,
-                    bool generated, bool vsync, const std::function<void()>& retire_deadline) {
+                    bool generated, bool vsync, const std::function<void()>& retire_deadline,
+                    const std::function<bool()>& prepare_proxy_rebuild) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   auto& m = M();
-  if (m.xell_pacing.Stopped() || !m.xell) return;
+  if (m.xell_pacing.Stopped()) return;
+  if (!m.xell) RecoverXellAfterProxy(m.xell_recovery_pending, chain.using_xess_proxy(), [&] {
+    auto next = CreateXellReducer(device, chain, m.xell_debug);
+    std::lock_guard lock(m.xell_mutex);
+    if (next && !m.xell_pacing.Stopped() && m.xell_ids.Attach()) {
+      m.xell = std::move(next);
+      m.xell_pacing.Restart();
+      m.xell_state.ResetFailure();
+      m.xell_active.store(true, std::memory_order_release);
+      return true;
+    }
+    return false;
+  });
+  if (!m.xell) return;
   const bool eligible = m.xell_standalone && !chain.empty() &&
                         chain.present_topology() == PresentTopology::kSameAdapter &&
                         !chain.through_wrapper() && !m.xell_state.Failed();
@@ -574,25 +595,30 @@ void PollXellPacing(Device& device, SwapChain& chain,
     return idle && !lost ? Drain::kReady : Drain::kFailed;
   }, [&](XellMode mode, bool replace) {
     if (m.xell_pacing.Stopped()) return false;
-    if (replace && chain.using_xess_proxy()) {
-      chain.RecreateXessProxy([&]() -> std::shared_ptr<XellReducer> {
-        std::lock_guard lock(m.xell_mutex);
-        if (m.xell_pacing.Stopped()) return {};
-        installed = ReplaceUnsharedXell(m.xell, [&] {
-          return CreateXellReducer(device, chain, /*pass_through=*/true);
+    if (replace) {
+      installed = ReplaceXellForChain(chain, [&] {
+        bool rebound = false;
+        chain.RecreateXessProxy([&]() -> std::shared_ptr<XellReducer> {
+          std::lock_guard lock(m.xell_mutex);
+          if (m.xell_pacing.Stopped()) return {};
+          rebound = ReplaceUnsharedXell(m.xell, [&] {
+            REXLOG_INFO("[gpu] XeLL: retired the drained context before replacement");
+            return CreateXellReducer(device, chain, /*pass_through=*/true);
+          });
+          if (!rebound && !m.xell) m.xell_recovery_pending = true;
+          return rebound ? m.xell : nullptr;
         });
-        return installed ? m.xell : nullptr;
-      });
+        if (rebound) REXLOG_INFO("[gpu] XeLL: context replaced after draining the XeSS proxy");
+        return rebound;
+      }, [&] {
+        if (m.xell.use_count() != 1) return false;
+        auto replacement = m.xell->CreateReplacement();
+        if (!replacement) return false;
+        std::lock_guard lock(m.xell_mutex);
+        m.xell.swap(replacement);
+        return true;
+      }, prepare_proxy_rebuild);
       if (!installed) return false;
-      REXLOG_INFO("[gpu] XeLL: context replaced after draining the XeSS proxy");
-    } else if (replace) {
-      // A proxy whose SDK teardown failed can still retain the old context.
-      if (m.xell.use_count() != 1) return false;
-      auto replacement = m.xell->CreateReplacement();
-      if (!replacement) return false;
-      std::lock_guard lock(m.xell_mutex);
-      m.xell.swap(replacement);
-      installed = true;
     }
     return !m.xell_pacing.Stopped() && ((installed && !mode.enabled) || m.xell->SetMode(mode));
   });
@@ -612,7 +638,7 @@ void PollXellPacing(Device& device, SwapChain& chain,
                 : result == Result::kRefused ? "refused sleep mode" : "went inactive");
   }
 #else
-  (void)device; (void)chain; (void)generated; (void)vsync; (void)retire_deadline;
+  (void)device; (void)chain; (void)generated; (void)vsync; (void)retire_deadline; (void)prepare_proxy_rebuild;
 #endif
 }
 
@@ -636,6 +662,8 @@ void Initialize(Device& device, SwapChain& swap_chain) {
   if (ActiveBackend() == ::mcla::gpu::Backend::kD3D12) {
     reducer = CreateD3D12Reducer(device.device(), why);
     m.xell_debug = larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xell_passthrough.Get();
+    m.xell_test_wrap_started = false;
+    m.xell_recovery_pending = false;
     auto xell = CreateXellReducer(device, swap_chain, m.xell_debug);
     m.xell_standalone = xell && !XellAdapterRefusal(device);
     m.xell_pacing.Restart();

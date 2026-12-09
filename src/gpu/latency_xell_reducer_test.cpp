@@ -210,6 +210,79 @@ void ResetOnlyAfterWrap() {
   Check(exhausted.Attach() && !exhausted.Start(kEpoch), "wide counter never rolls over");
 }
 
+void ResetWithProxy() {
+  FrameIds ids(UINT32_MAX - 1);
+  auto game = std::make_shared<RecordingReducer>();
+  auto proxy = game;
+  XellPacing pacing;
+  pacing.Restart();
+  Check(ids.Attach(), "attach the proxy's frame stream");
+  const auto last = ids.Start(kEpoch);
+  game->Submit(ids, last);
+  Check(game->Send(ids, last, Phase::kPresentStart) && game->Send(ids, last, Phase::kPresentEnd),
+        "the final proxy frame completes before reset");
+  Check(ids.ReadyToReset(), "the final proxy frame requests a reset");
+
+  struct Chain {
+    bool using_xess_proxy() const { return true; }
+  } chain;
+  std::weak_ptr<RecordingReducer> old = game;
+  std::vector<int> events;
+  const auto result = pacing.Update({}, ids.ReadyToReset(), XellPacing::Clock::now(), [&] {
+    events.push_back(1);
+    ids.Detach();
+  }, [&] { events.push_back(2); }, [&](auto) {
+    events.push_back(3);
+    return ids.Quiesced() ? XellPacing::Drain::kReady : XellPacing::Drain::kPending;
+  }, [&](XellMode, bool replace) {
+    return replace && ReplaceXellForChain(chain, [&] {
+      events.push_back(5);
+      proxy.reset();
+      const bool installed = ReplaceUnsharedXell(game, [&] {
+        Check(old.expired(), "destroy the old proxy context before creating the next");
+        return std::make_shared<RecordingReducer>();
+      });
+      proxy = game;
+      return installed;
+    }, [&] {
+      events.push_back(6);
+      return false;
+    }, [&] { events.push_back(4); return true; });
+  });
+  Check(result == XellPacing::Result::kSettled && events == std::vector<int>({1, 2, 3, 4, 5}),
+        "drain and idle before rebuilding the proxy around a new context");
+  Check(proxy == game && ids.Attach(), "game and rebuilt proxy retain one context");
+  const auto next = ids.Start(kEpoch);
+  Check(XellFrameId(next) == 1 && game->Send(ids, next, Phase::kSleep),
+        "markers continue with the first ID of the new context");
+  const auto rearmed = pacing.Update({true, 16667}, false, XellPacing::Clock::now(),
+                                     [] {}, [] {}, [](auto) { return XellPacing::Drain::kReady; },
+                                     [](XellMode mode, bool replace) { return mode.enabled && !replace; });
+  Check(rearmed == XellPacing::Result::kSettled && pacing.OwnsPacing(),
+        "standalone pacing can resume after the rebuilt proxy leaves");
+
+  bool replacement_called = false;
+  Check(!ReplaceXellForChain(chain, [&] { replacement_called = true; return true; },
+                             [] { return true; }, [] { return false; }) && !replacement_called,
+        "a failed idle wait leaves the proxy intact");
+
+  proxy.reset();
+  Check(!ReplaceUnsharedXell(game, [] { return std::shared_ptr<RecordingReducer>{}; }) && !game,
+        "a refused context creation leaves no stale context");
+  bool pending = true;
+  Check(!RecoverXellAfterProxy(pending, true, [&] { game = std::make_shared<RecordingReducer>(); return true; }) &&
+            pending && !game, "recovery waits for the proxy to leave");
+  Check(RecoverXellAfterProxy(pending, false, [&] { game = std::make_shared<RecordingReducer>(); return true; }) &&
+            game && !pending, "standalone can create a fresh context after the proxy leaves");
+  Check(!RecoverXellAfterProxy(pending, false, [] { return true; }), "recovery creates only once");
+
+  FrameIds debug_ids;
+  debug_ids.TestNearWrap();
+  Check(debug_ids.Attach(), "attach the test frame stream");
+  Check(debug_ids.Start(kEpoch).value == uint64_t{UINT32_MAX} - 119,
+        "the debug request starts close to the wrap");
+}
+
 void DetachWhileSleeping() {
   FrameIds ids;
   RecordingReducer reducer;
@@ -252,6 +325,7 @@ int main() {
   RetireCompletedAndDiscardedFrames();
   SupersedeUpdateWhileSleeping();
   ResetOnlyAfterWrap();
+  ResetWithProxy();
   DetachWhileSleeping();
   std::printf("XeLL frame IDs: %d failure(s)\n", failures);
   return failures != 0;
