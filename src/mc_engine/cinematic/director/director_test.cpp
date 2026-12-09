@@ -861,8 +861,9 @@ void TestNewScenePublication() {
     }
     write_root = working / "other";
     const auto refused = create("scene-1", 12.0);
-    Check(!refused.ok && refused.code == ErrorCode::kRefused && !fs::exists(scenes) && loads == 0,
-          "a new scene must stay within the Director write root");
+    Check(!refused.ok && refused.code == ErrorCode::kRefused && !fs::exists(scenes) && loads == 0 &&
+              refused.message.find("set mcla_director_root to include the working folder's scenes directory") != std::string::npos,
+          "a write root outside the scenes directory is explained before any scene is created");
     write_root = working;
 
     CheckEq(SuggestSceneName(working), "scene-1", "suggest the first free name");
