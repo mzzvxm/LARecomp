@@ -102,6 +102,7 @@ class XellReducer {
   virtual bool SetMode(XellMode mode) = 0;
   virtual bool Emit(FrameId id, FramePhase phase) = 0;
   virtual std::shared_ptr<XellReducer> PollReplacement(plume::RenderCommandQueue* queue) = 0;
+  virtual bool ResetFailed() const = 0;
 };
 std::shared_ptr<XellReducer> RetainXell();
 
@@ -112,7 +113,8 @@ std::shared_ptr<Reducer> CreateStreamlineReducer(std::string& why);
 #if defined(LARECOMP_GPU_HAS_D3D12)
 // Null where the device has no reducer, with why in plain words.
 std::shared_ptr<Reducer> CreateD3D12Reducer(plume::RenderDevice* device, std::string& why);
-std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain);
+const char* XellAdapterRefusal(const Device& device);
+std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through);
 #endif
 #if defined(LARECOMP_GPU_HAS_VULKAN)
 // `swap_chain` is the renderer's own (it may still be empty: a window with no area yet).

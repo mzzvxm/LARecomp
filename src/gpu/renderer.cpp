@@ -1239,11 +1239,13 @@ void Renderer::ExecuteRecord(const RecordHeader& header, const uint8_t* payload,
       // The guest waits for this record (kRecordSync); ReleaseGuest may let it go sooner.
       release_sequence_ = (header.flags & kRecordSync) != 0 ? header.sequence : 0;
       present_target_ = record.target_qpc;
+      present_xell_paced_ = (record.flags & kPresentXeLLPaced) != 0;
       ExecutePresent(PresentSource::kGuest);
       static_assert(Scene::kReportInterval == cpu_timing::kWindowFrames);
       cpu_timing::FinishFrame(guest_frames_);
       present_tag_ = 0;
       present_target_ = 0;
+      present_xell_paced_ = false;
       release_sequence_ = 0;
       if (check_release_) {
         GuestMemory::MarkReleased(false);
@@ -2087,6 +2089,15 @@ void Renderer::ExecutePresent(PresentSource source) {
 #if defined(_WIN32)
   UpdateComposedPresentCeiling();
 #endif
+  if (ActiveBackend() == Backend::kD3D12 && !device_.IsLost()) {
+    swap_chain_.RefreshPresentTopology();
+    latency::PollXellPacing(device_, swap_chain_, frames_,
+        fg_.active() || dlssg_.active() || frame_generation_waits_for_xell_,
+        WantsSwapChainVsync(), [this] {
+          FlushDeferredPresent(/*wait=*/false);
+          schedule_ = {};
+        });
+  }
   const bool measure_deadline_wait = source == PresentSource::kGuest && present_target_ != 0 &&
                                      larecomp::settings::frame_pacing_recovery.Get();
   const int64_t prior_deadline_wait = FlushDeferredPresent(/*wait=*/true, measure_deadline_wait);
@@ -2128,7 +2139,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   // Frame generation presents FIFO (or immediate by its own setting), whatever mcla_gpu_vsync says.
   const bool vsync = WantsSwapChainVsync();
   swap_chain_.SetVsync(vsync);
-  swap_chain_.RefreshPresentTopology();
+  if (ActiveBackend() != Backend::kD3D12) swap_chain_.RefreshPresentTopology();
   UpdateHdr();
   UpdateDisplayAspect();
 
@@ -2168,19 +2179,21 @@ void Renderer::ExecutePresent(PresentSource source) {
       .frame_generation = fg_.active() || dlssg_.active(),
       .capture_frame = source == PresentSource::kGuest && present_tag_ != 0,
       .dxgi_nowait_test = present_nowait_,
+      .xell_paced = present_xell_paced_ || latency::XellOwnsPacing(),
   });
   if (path != last_present_path_) {
     const char* name = path == PresentPath::kDxgiNowait ? "DXGI nowait"
                        : path == PresentPath::kVulkanTryAcquire ? "Vulkan zero-timeout acquire"
-                                                               : "standard";
+                       : path == PresentPath::kD3D12Xell ? "XeLL flip model" : "standard";
     REXLOG_INFO("[gpu] present path: {}", name);
     last_present_path_ = path;
   }
+  if (path == PresentPath::kD3D12Xell) present_target_ = 0;
   if (fg_.active()) {
     ExecutePresentGenerated(source);
     return;
   }
-  if (!dlssg_.active() && !FrameGenerationWindowHidden()) {
+  if (!dlssg_.active() && !FrameGenerationWindowHidden() && path != PresentPath::kD3D12Xell) {
     // Streamline's pacer owns the chain's frame latency while DLSS frame generation runs (the
     // game's Reflex sleep paces the frames instead); the waitable object is not waited on.
     swap_chain_.WaitForPresentSlot();
@@ -2292,16 +2305,26 @@ void Renderer::ExecutePresent(PresentSource source) {
 }
 
 bool Renderer::ApplyFrameGenerationSetting() {
+  frame_generation_waits_for_xell_ = false;
+  const auto xell_holds_frame = [this] { return latency::XellOwnsPacing() || present_xell_paced_; };
   const FrameGeneration::Change change = fg_.Poll();
 #ifndef _WIN32
   if (change == FrameGeneration::Change::kOn && swap_chain_.empty()) return false;
 #endif
   if (change != FrameGeneration::Change::kNone) {
+    if (change == FrameGeneration::Change::kOn && xell_holds_frame()) {
+      frame_generation_waits_for_xell_ = true;
+      return false;
+    }
     return SwitchFrameGeneration(change);
   }
   // The two never run together: the setting names one of them (FSR's Poll ignores "dlss").
   const DlssFrameGeneration::Change dlss_change = dlssg_.Poll();
   if (dlss_change != DlssFrameGeneration::Change::kNone) {
+    if (dlss_change == DlssFrameGeneration::Change::kOn && xell_holds_frame()) {
+      frame_generation_waits_for_xell_ = true;
+      return false;
+    }
     return SwitchDlssFrameGeneration(dlss_change, /*resize=*/false);
   }
   return false;
@@ -3188,7 +3211,7 @@ bool SchedulesPresents() {
   // latency reducer paces: no frame is held to a target then.
   return g_capture_active.load(std::memory_order_acquire) != nullptr &&
          !larecomp::settings::mcla_gpu_vsync.Get() && !FrameGenerationRunning() &&
-         !DlssFrameGenerationRunning();
+         !DlssFrameGenerationRunning() && !latency::XellOwnsPacing();
 #else
   return false;
 #endif

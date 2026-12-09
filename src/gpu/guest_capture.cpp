@@ -1386,7 +1386,8 @@ void GuestCapture::AfterEndTiling(const GuestCallToken& token, const uint8_t* ba
 
 void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_buffer,
                            int64_t target_qpc, uint64_t tag) {
-  const auto xell_frame = latency::TakeXellHandOver();
+  bool xell_paced;
+  const auto xell_frame = latency::TakeXellHandOver(xell_paced);
   if (!enabled()) {
     latency::DiscardXell(xell_frame);
     return;
@@ -1407,9 +1408,10 @@ void GuestCapture::Present(const uint8_t* base, uint32_t device, uint32_t front_
       auto* r = new (payload) PresentRecord();
       r->device = device;
       r->front_buffer = front_buffer;
-      r->target_qpc = target_qpc;
+      r->target_qpc = xell_paced ? 0 : target_qpc;
       r->tag = tag;
       r->xell_frame = xell_frame;
+      if (xell_paced) r->flags |= kPresentXeLLPaced;
       r->hitch = {last_swap && swap >= last_swap ? swap - last_swap : 0, previous_present_wait,
                   step.fence_wait_ns, step.stream_wait_cycles, step.step_ms, step.capped_ms};
       if (front_buffer != 0 &&
