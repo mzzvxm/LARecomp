@@ -1,6 +1,7 @@
 // MCLA GPU renderer -- the pipeline prebuild. See pipeline_prebuild.h.
 
 #include "pipeline_prebuild.h"
+#include "pipeline_prebuild_publish_rules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -14,10 +15,8 @@
 #include <utility>
 #include <vector>
 
-#include "os/file_replace.h"
 #include "settings/larecomp_settings.h"
 #include <rex/platform/file.h>
-#include <rex/logging/log_category.h>
 
 #include "backend.h"
 #include "descriptors.h"
@@ -48,11 +47,6 @@ struct Parts {
   ShaderStore shaders;
   Pipelines pipelines;
 };
-
-std::string Utf8(const std::filesystem::path& path) {
-  const std::u8string u8 = path.u8string();
-  return std::string(u8.begin(), u8.end());
-}
 
 // A file as the stamp knows it: its size and its time of last write (a pack that is built again
 // or an exe that is replaced changes it), or "none".
@@ -86,8 +80,7 @@ std::string JoinCounts(const std::vector<uint32_t>& counts) {
   return text;
 }
 
-// What a prebuild is made for. Every line is part of the key; the stamp file is this text plus
-// comment lines (starting with '#') that nobody compares.
+// What a prebuild is made for. The stamp starts with this key, followed by the save receipt.
 std::string StampText(Parts& parts, const Pipelines::SetupList& list,
                       const std::vector<uint32_t>& samples) {
   const plume::RenderDeviceDescription& d = parts.device.description();
@@ -145,15 +138,6 @@ std::string WhatChanged(const std::string& have, const std::string& expected) {
     have_at = have_end + 1;
   }
   return "the stamp differs";
-}
-
-// A temporary name of its own and one step over the old stamp (os/file_replace.h): the prebuild of one start and the game of another may write the same stamp at once. A
-// stamp that is read half way or replaced meanwhile only makes the next start build again (ReadAll below compares text), it is never believed wrongly.
-void WriteStamp(const std::filesystem::path& path, const std::string& text) {
-  std::string why;
-  if (!larecomp::os::Succeeded(larecomp::os::WriteFileReplacing(path, text.data(), text.size(), &why))) {
-    REXLOG_ERROR("[gpu] pipelines: the stamp {} could not be written: {}", Utf8(path), why);
-  }
 }
 
 PrebuildResult Fail(PrebuildResult result, PrebuildStatus status, std::string text) {
@@ -351,14 +335,11 @@ PrebuildResult PrebuildPipelines(const PrebuildOptions& options, const PrebuildE
   }
   // The prebuild has joined its workers. Publish the compiled cache before stamping the list.
   const auto saved = parts.device.SaveVulkanPipelineCache();
-  if (saved == SaveResult::kFailed) {
-    log(1, "the Vulkan pipeline cache could not be saved; the preparation stamp was not updated");
-  } else {
-    if (saved == SaveResult::kHeaderOnly) {
-      expected += std::format("{}{}\n", vulkan_pipeline_cache::kHeaderOnlyStamp, native_cache_name);
-    }
-    WriteStamp(stamp_path, expected + std::format("# ready={} failed={} seconds={:.1f}\n", run.ready,
-                                                   run.failed, run.seconds));
+  std::string publication_error = pipeline_prebuild_publish::PublishStamp(
+      saved, stamp_path, std::move(expected), native_cache_name,
+      std::format("# ready={} failed={} seconds={:.1f}\n", run.ready, run.failed, run.seconds));
+  if (!publication_error.empty()) {
+    return Fail(result, PrebuildStatus::kFailed, std::move(publication_error));
   }
   std::string text = std::format("Prepared {} pipelines for {} ({}) in {:.0f} s.", run.ready,
                                  result.adapter, result.backend, run.seconds);
