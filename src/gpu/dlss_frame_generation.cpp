@@ -71,24 +71,6 @@ uint32_t ReadRefresh(plume::RenderWindow window) {
   return ReadDisplayRefreshHz(window);  // display_refresh.h: Windows' monitor, or SDL's display
 }
 
-struct UiPush {  // hlsl/dlssg_ui_ps.hlsl
-  uint32_t ui;
-  uint32_t ramp;
-  uint32_t src_width;
-  uint32_t src_height;
-  float origin_x;
-  float origin_y;
-  float scale_x;
-  float scale_y;
-  float hdr_white;
-  float hdr_peak;
-  float hdr_knee;
-  uint32_t hdr_flags;
-  uint32_t gap;  // FrameLayers::Frame::gap: the layer's first columns and rows are read from the next
-  float ui_alpha;  // the HUD fade (FrameLayers::UiAlphaFor, ui_fade.h)
-};
-static_assert(sizeof(UiPush) <= HostPasses::kPushConstantBytes);
-
 constexpr plume::RenderFormat kUiFormat = plume::RenderFormat::R8G8B8A8_UNORM;
 
 }  // namespace
@@ -776,53 +758,14 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
   }
   idle_guest_frames_ = 0;
 
-  // 1. The picture without the UI, as the back buffer would have it: the present pass again, over the
-  // frame layers' hudless image (or the float scene), into the image of the swap chain's format.
   namespace Stage = plume::RenderBarrierStage;
   pass_timing_->Mark(list, "dlss frame generation");
-  // The scene's first `gap` columns and rows hold no picture at a render scale (frame_layers.h): the
-  // present's table pass reads them from the next ones, as the compose and the generation do.
-  //
-  //
-  //
-  present_->PrepareImage(list, window_w, window_h, *scene, float_scene != nullptr, layer.gap);
-  if (!present_->source_ready()) {
+  if (!layers_->DrawFrameGenerationImages(list, *present_, layer, float_scene, hudless_, ui_,
+                                          *ui_pipeline_, args.hdr)) {
     return NotGenerated(stats_.not_failed, args);
   }
-  list->barriers(Stage::GRAPHICS,
-                 plume::RenderTextureBarrier(hudless_.texture.get(),
-                                             plume::RenderTextureLayout::COLOR_WRITE));
-  list->setFramebuffer(hudless_.framebuffer.get());
-  list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 1.0f));
-  present_->Draw(list, window_w, window_h);
-  list->setFramebuffer(nullptr);
 
-  // 2. The UI layer laid into the window as the picture is, in the back buffer's colour terms.
-  {
-    uint32_t fit_x = 0, fit_y = 0, fit_w = 0, fit_h = 0;
-    present_->LastFit(&fit_x, &fit_y, &fit_w, &fit_h);
-    UiPush push{};
-    push.ui = layer.ui->slot;
-    push.ramp = present_->ramp_slot();
-    push.src_width = src_w;
-    push.src_height = src_h;
-    push.gap = layer.gap;  // the UI layer's, as the scene's above
-    push.ui_alpha = layers_->UiAlphaFor(layer);
-    push.origin_x = float(fit_x);
-    push.origin_y = float(fit_y);
-    push.scale_x = fit_w ? float(src_w) / float(fit_w) : 1.0f;
-    push.scale_y = fit_h ? float(src_h) / float(fit_h) : 1.0f;
-    if (args.hdr) {
-      const HdrLevels& levels = present_->hdr_levels();
-      push.hdr_white = levels.white;
-      push.hdr_peak = levels.peak;
-      push.hdr_knee = levels.knee;
-      push.hdr_flags = levels.flags & 1u;  // the transfer; the rest is for the present's own passes
-    }
-    passes_->DrawInto(list, ui_, ui_pipeline_.get(), &push, sizeof(push), /*clear=*/true);
-  }
-
-  // 3. The four tagged images in the compute read state, which is the state their tags give, and
+  // The four tagged images in the compute read state, which is the state their tags give, and
   // where they stay until the present.
   plume::RenderTextureBarrier to_read[4] = {
       plume::RenderTextureBarrier(hudless_.texture.get(), plume::RenderTextureLayout::SHADER_READ),
@@ -834,7 +777,7 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
   hudless_.layout = plume::RenderTextureLayout::SHADER_READ;
   ui_.layout = plume::RenderTextureLayout::SHADER_READ;
 
-  // 4. The frame's constants and tags (Streamline's frame index is the latency id).
+  // The frame's constants and tags (Streamline's frame index is the latency id).
   dlss::FrameGenerationInputs in;
   in.frame_index = uint32_t(id);
   in.render_size[0] = kept.depth->width;
@@ -876,7 +819,7 @@ bool DlssFrameGeneration::Record(plume::RenderCommandList* list, const FrameArgs
     Fail(why);
     return NotGenerated(stats_.not_failed, args);
   }
-  // 5. Generate: the options, when they changed (and the first time).
+  // Generate: the options, when they changed (and the first time).
   if (!ApplyOptions(true, args, kept.depth->width, kept.depth->height)) {
     return NotGenerated(stats_.not_busy, args);
   }
