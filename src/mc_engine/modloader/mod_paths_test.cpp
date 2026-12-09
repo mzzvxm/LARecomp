@@ -1,4 +1,4 @@
-// A check of case-insensitive mod folder lookups and the Installed Mods scan. Build:
+// A check of mod folder lookups, Installed Mods scans, switches and update publication. Build:
 //   cmake --build <build dir> --target larecomp_mod_paths_test, then run it; exit 0 = passed.
 // On a case-insensitive file system (Windows, macOS) the folder scans cannot tell the spellings apart, so the checks that need a Linux file system
 // are made only where a probe finds one; PickNoCase and the other pure rules are checked everywhere.
@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -17,6 +18,8 @@
 
 #include "modloader.h"
 #include "modsbrowser/local_mod_scan_rules.h"
+#include "modsbrowser/local_mod_switch_rules.h"
+#include "modsbrowser/mod_download_publish_rules.h"
 
 namespace fs = std::filesystem;
 using namespace mc::modloader;
@@ -317,6 +320,213 @@ void TestLocalScanErrors() {
   ScanIterator::directories.clear();
 }
 
+using ModFiles = std::map<fs::path, std::string>;
+
+void WriteModFiles(const fs::path& dir, const ModFiles& files) {
+  fs::create_directories(dir);
+  for (const auto& [relative, bytes] : files) {
+    const auto path = dir / relative;
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out.write(bytes.data(), std::streamsize(bytes.size()));
+    out.close();
+    CHECK(out.good());
+  }
+}
+
+std::string ReadBytes(const fs::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  CHECK(file.good());
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+ModFiles ReadModFiles(const fs::path& dir) {
+  ModFiles files;
+  CHECK(IsDir(dir));
+  if (!IsDir(dir)) return files;
+  for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+    if (entry.is_regular_file()) files.emplace(entry.path().lexically_relative(dir), ReadBytes(entry.path()));
+  }
+  return files;
+}
+
+void TestSwitchRefusesOccupiedDestination(const fs::path& root) {
+  using enum LocalModMoveState;
+  const ModFiles source{{"nested/payload.bin", std::string("mod\0\xff", 5)}};
+  const auto enabled = root / u8"m\u00f3d";
+  const auto disabled = root / u8".disabled_m\u00f3d";
+  WriteModFiles(enabled, source);
+  CHECK(SwitchLocalMod(enabled, disabled).state == kMoved);
+  CHECK(!fs::exists(enabled));
+  CHECK(ReadModFiles(disabled) == source);
+
+  WriteModFiles(enabled, {{"other.txt", "another mod"}});
+  const auto before = ReadModFiles(root);
+  CHECK(SwitchLocalMod(disabled, enabled).state == kOccupied);
+  CHECK(ReadModFiles(root) == before);
+
+  const auto new_target = root / "raced";
+  const auto race = [&](const fs::path& from, const fs::path& to) {
+    CHECK(fs::create_directory(to));
+    return RenameLocalModNoReplace(from, to);
+  };
+  CHECK(SwitchLocalMod(disabled, new_target, race).state == kOccupied);
+  CHECK(fs::is_empty(new_target));
+  CHECK(ReadModFiles(root) == before);
+
+  // The source may have changed type since the browser listed it.
+  WriteModFiles(root, {{"from.bin", "source"}, {"to.bin", "destination"}});
+  const auto before_file_move = ReadModFiles(root);
+  CHECK(SwitchLocalMod(root / "from.bin", root / "to.bin").state == kOccupied);
+  CHECK(ReadModFiles(root) == before_file_move);
+}
+
+void TestSwitchMoveFailure(const fs::path& root) {
+  using enum LocalModMoveState;
+  const auto from = root / "mod";
+  const auto to = root / ".disabled_mod";
+  WriteModFiles(from, {{"data.bin", std::string("original\0\xfe", 10)}});
+  const auto before = ReadModFiles(root);
+#if defined(_WIN32)
+  const HANDLE held = CreateFileW(from.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  CHECK(held != INVALID_HANDLE_VALUE);
+  if (held == INVALID_HANDLE_VALUE) return;
+  const auto move = SwitchLocalMod(from, to);
+  CHECK(CloseHandle(held) != 0);
+#else
+  const auto move = SwitchLocalMod(from, to, [](const fs::path&, const fs::path&) {
+    return std::make_error_code(std::errc::permission_denied);
+  });
+#endif
+  CHECK(move.state == kInaccessible);
+  CHECK(!fs::exists(to));
+  CHECK(ReadModFiles(root) == before);
+  CHECK(SwitchLocalMod(from, to).state == kMoved);
+  CHECK(!fs::exists(from));
+  CHECK(ReadBytes(to / "data.bin") == before.at("mod/data.bin"));
+}
+
+const ModFiles kPreviousMod{{"mod.toml", "version = \"1\""}, {"nested/old.bin", std::string("old\0\xff", 5)}};
+const ModFiles kIncomingMod{{"mod.toml", "version = \"2\""}, {"nested/new.bin", std::string("new\0\xfe", 5)}};
+
+void TestUpdatePublicationFailureRestoresPrevious(const fs::path& root) {
+  using namespace larecomp::browser::download;
+  const auto final = root / "Test.Mod";
+  WriteModFiles(final, kPreviousMod);
+  WriteModFiles(root / ".old_Test.Mod_1_1", {{"historical.bin", "an older version"}});
+  const auto before = ReadModFiles(root);
+  fs::path scratch, backup;
+  {
+    std::error_code ec;
+    const ModDownloadAttempt attempt(final, ec);
+    CHECK(!ec);
+    if (ec) return;
+    scratch = attempt.StagedDir().parent_path();
+    backup = attempt.BackupDir();
+    WriteModFiles(attempt.StagedDir(), kIncomingMod);
+    const auto refuse = [&](const fs::path& from, const fs::path& to) {
+      if (from == attempt.StagedDir() && to == final) {
+        CHECK(!fs::exists(final));
+        CHECK(ReadModFiles(backup) == kPreviousMod);
+        return std::make_error_code(std::errc::io_error);
+      }
+      return RenameLocalModNoReplace(from, to);
+    };
+    const auto error = PublishDownloadedMod(attempt, final, refuse);
+    CHECK(error.starts_with("Cannot put Test.Mod in place"));
+    CHECK(error.ends_with("Previous installation restored."));
+  }
+  CHECK(ReadModFiles(root) == before);
+  CHECK(!fs::exists(scratch) && !fs::exists(backup));
+  CHECK(!fs::exists(ModSibling(final, ".restore_")));
+}
+
+void TestBlockedRestoreCanBeRetried(const fs::path& area) {
+  using namespace larecomp::browser::download;
+  const auto root = area / "mods";
+  const auto final = root / "Test.Mod";
+  const auto pending = ModSibling(final, ".restore_");
+  const ModFiles competing{{"unrelated.bin", "independent mod"}};
+  WriteModFiles(final, kPreviousMod);
+  WriteModFiles(root / ".old_Test.Mod_1_1", {{"historical.bin", "an older version"}});
+  const auto before = ReadModFiles(root);
+  fs::path backup;
+  {
+    std::error_code ec;
+    const ModDownloadAttempt attempt(final, ec);
+    CHECK(!ec);
+    if (ec) return;
+    backup = attempt.BackupDir();
+    WriteModFiles(attempt.StagedDir(), kIncomingMod);
+    const auto race = [&](const fs::path& from, const fs::path& to) {
+      if (from == attempt.StagedDir() && to == final) {
+        CHECK(!fs::exists(final));
+        CHECK(ReadModFiles(backup) == kPreviousMod);
+        WriteModFiles(final, competing);
+      }
+      return RenameLocalModNoReplace(from, to);
+    };
+    const auto error = PublishDownloadedMod(attempt, final, race);
+    CHECK(error.starts_with("Cannot put Test.Mod in place"));
+    CHECK(error.find("Could not restore the previous installation") != std::string::npos);
+    CHECK(error.find(Utf8(backup)) != std::string::npos);
+  }
+
+  CHECK(ReadModFiles(final) == competing);
+  CHECK(ReadModFiles(backup) == kPreviousMod);
+  CHECK(fs::is_directory(pending / backup.filename()));
+  const auto blocked = ReadModFiles(root);
+  CHECK(!RestorePendingMod(final).empty());
+  CHECK(ReadModFiles(root) == blocked);
+  const auto moved_competitor = area / "competing";
+  CHECK(!RenameLocalModNoReplace(final, moved_competitor));
+
+  // A retry recovers the original before it attempts another publication.
+  {
+    std::error_code ec;
+    const ModDownloadAttempt retry(final, ec);
+    CHECK(!ec);
+    if (ec) return;
+    CHECK(retry.BackupDir() != backup);
+    WriteModFiles(retry.StagedDir(), kIncomingMod);
+    const auto refuse_again = [&](const fs::path& from, const fs::path& to) {
+      if (from == retry.StagedDir() && to == final) {
+        CHECK(ReadModFiles(retry.BackupDir()) == kPreviousMod);
+        return std::make_error_code(std::errc::io_error);
+      }
+      return RenameLocalModNoReplace(from, to);
+    };
+    CHECK(PublishDownloadedMod(retry, final, refuse_again).ends_with("Previous installation restored."));
+  }
+  CHECK(ReadModFiles(root) == before);
+  CHECK(ReadModFiles(moved_competitor) == competing);
+  CHECK(!fs::exists(backup) && !fs::exists(pending));
+}
+
+void TestDownloadAttemptIsolation(const fs::path& root) {
+  using namespace larecomp::browser::download;
+  const auto final = root / "Test.Mod";
+  WriteModFiles(final, kPreviousMod);
+  std::error_code ec;
+  const ModDownloadAttempt first(final, ec);
+  CHECK(!ec);
+  if (ec) return;
+  WriteModFiles(first.StagedDir(), kIncomingMod);
+  {
+    const ModDownloadAttempt second(final, ec);
+    CHECK(!ec);
+    if (ec) return;
+    CHECK(second.StagedDir() != first.StagedDir());
+    CHECK(second.BackupDir() != first.BackupDir());
+    CHECK(fs::is_empty(second.StagedDir()));
+  }
+  CHECK(ReadModFiles(first.StagedDir()) == kIncomingMod);
+  CHECK(PublishDownloadedMod(first, final).empty());
+  CHECK(ReadModFiles(final) == kIncomingMod);
+  CHECK(ReadModFiles(first.BackupDir()) == kPreviousMod);
+}
+
 }  // namespace
 
 int main() {
@@ -328,11 +538,19 @@ int main() {
                         ("larecomp_mod_paths_test_" +
                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   std::error_code ec;
-  fs::remove_all(root, ec);
-  MakeDir(root);
+  if (!fs::create_directory(root, ec)) {
+    std::printf("Could not create the mod fixture folder: %s\n", ec.message().c_str());
+    return 1;
+  }
   TestFolders(root);
   TestLocalScanFixture(root / "local-scan");
+  TestSwitchRefusesOccupiedDestination(root / "occupied-switch");
+  TestSwitchMoveFailure(root / "failed-switch");
+  TestUpdatePublicationFailureRestoresPrevious(root / "failed-update");
+  TestBlockedRestoreCanBeRetried(root / "blocked-restore");
+  TestDownloadAttemptIsolation(root / "separate-attempts");
   fs::remove_all(root, ec);
+  CHECK(!ec);
 
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
