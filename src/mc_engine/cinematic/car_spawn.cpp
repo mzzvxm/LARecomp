@@ -28,6 +28,8 @@ const char* NativeName(Native native) {
         case Native::kGetPosition: return "Racer_GetPosition";
         case Native::kDeleteOpponent: return "OpponentManager_DeleteOpponent";
         case Native::kChangeCarByConfig: return "Racer_ChangeCarByConfig";
+        case Native::kChangePlayerModel: return "stock player config";
+        case Native::kVerifyPlayerModel: return "verify stock player model";
         case Native::kCreateBrain: return "BrainFactory_CreateBrainCruising";
         case Native::kBrainSetSpeed: return "BrainCruising_SetSpeed";
         case Native::kBrainSetDestSpeed: return "BrainCruising_SetDestSpeed";
@@ -281,14 +283,43 @@ void Spawner::Report(const Outcome& o) {
 // ================================================================================================================ Dresser
 
 void Dresser::Dress(int slot) {
-    if (broken_) return;
-    queue_.push_back({slot, false});
+    Request req;
+    req.slot = slot;
+    queue_.push_back(std::move(req));
 }
 
-void Dresser::Restore() {
-    if (broken_) return;
+std::shared_ptr<PlayerModelResult> Dresser::DressModel(const CarCommand& cmd) {
+    Request req;
+    req.model = cmd.model;
+    req.paint = cmd.has_paint ? cmd.paint : -1;
+    auto result = std::make_shared<PlayerModelResult>();
+    req.result = result;
+    queue_.push_back(std::move(req));
+    return result;
+}
+
+void Dresser::Complete(const Request& req, std::string error) {
+    if (req.result && !req.result->done) {
+        req.result->error = std::move(error);
+        req.result->done = true;
+    }
+}
+
+void Dresser::Restore(std::shared_ptr<PlayerModelResult> result) {
+    for (const Request& req : queue_) Complete(req, "the player car request was cancelled by restore");
     queue_.clear();
-    if (changed_ || stage_ != Stage::kIdle) queue_.push_back({-1, true});
+    if (!waiting_ && !current_.model.empty() && stage_ != Stage::kSettle && stage_ != Stage::kVerifyModel) {
+        Finish(true, "the player car request was cancelled by restore");
+    }
+    if (!changed_ && stage_ == Stage::kIdle) {
+        original_known_ = false;
+        if (result) result->done = true;
+        return;
+    }
+    Request req;
+    req.restore = true;
+    req.result = std::move(result);
+    queue_.push_back(std::move(req));
 }
 
 std::vector<CarEvent> Dresser::TakeEvents() {
@@ -297,54 +328,106 @@ std::vector<CarEvent> Dresser::TakeEvents() {
     return out;
 }
 
-void Dresser::Next(int64_t now_ms) {
-    stage_ = Stage::kIdle;
-    while (!queue_.empty()) {
-        const Request r = queue_.front();
-        queue_.pop_front();
-        if (r.restore) {
-            if (!changed_ || worn_ == original_) continue;  // nothing to give back
-            current_ = r;
-            target_ = original_;
-            stage_ = Stage::kGetProfile;
-            break;
-        }
-        current_ = r;
-        target_ = r.slot;
-        if (!original_known_) {
-            stage_ = Stage::kCurrent;
-        } else if (r.slot == worn_) {
-            events_.push_back({false, "the player's car already is garage slot " + std::to_string(r.slot)});
-            continue;
-        } else {
-            stage_ = Stage::kNum;
-        }
-        break;
+void Dresser::Prepare() {
+    if (!current_.model.empty()) {
+        // Check that the original profile still exists before issuing a stock change.
+        stage_ = Stage::kCheckOriginal;
+    } else if (target_ == worn_) {
+        Finish(false, "the player's car already is garage slot " + std::to_string(target_));
+    } else {
+        stage_ = Stage::kNum;
     }
-    not_before_ = now_ms;
 }
 
-Call Dresser::Poll(int64_t now_ms, uint32_t player_racer) {
+void Dresser::Next(int64_t now_ms) {
+    stage_ = Stage::kIdle;
+    current_ = {};
+    not_before_ = now_ms;
+    while (!queue_.empty()) {
+        current_ = std::move(queue_.front());
+        queue_.pop_front();
+        if (current_.restore) {
+            if (changed_ && worn_ != original_) {
+                target_ = original_;
+                stage_ = Stage::kGetProfile;
+                return;
+            }
+            changed_ = false;
+            original_known_ = false;
+            Complete(current_);
+            current_ = {};
+            continue;
+        }
+        target_ = current_.slot;
+        if (original_known_) Prepare();
+        else stage_ = Stage::kCurrent;
+        return;
+    }
+}
+
+void Dresser::Finish(bool warning, std::string message) {
+    Complete(current_, warning ? message : std::string{});
+    if (warning && !changed_) original_known_ = false;
+    events_.push_back({warning, std::move(message)});
+    stage_ = Stage::kIdle;
+    current_ = {};
+}
+
+Call Dresser::Poll(int64_t now_ms, uint32_t player_racer, bool free_roam) {
     now_ = now_ms;
     Call c;
-    if (broken_ || waiting_ || !player_racer) return c;
-    if (stage_ == Stage::kIdle) {
-        if (queue_.empty()) return c;
-        Next(now_ms);
+    if (waiting_ || !player_racer) return c;
+    if (racer_ != 0 && racer_ != player_racer) {
+        // A new world owns a new player racer. Never dress it with a slot captured from the old world.
+        if (stage_ != Stage::kIdle || changed_) {
+            if (stage_ != Stage::kIdle) Finish(true, "the player racer changed during dressing");
+            for (const Request& req : queue_) Complete(req, "the player racer changed during dressing");
+            queue_.clear();
+        }
+        original_known_ = false;
+        changed_ = false;
     }
-    if (stage_ == Stage::kSettle && now_ms >= not_before_) Next(now_ms);
-    if (now_ms < not_before_ || stage_ == Stage::kIdle || stage_ == Stage::kSettle) return c;
+    racer_ = player_racer;
+    if (stage_ == Stage::kIdle) Next(now_ms);
+    if (!current_.model.empty() && current_.result && current_.result->deadline_ms > 0 &&
+        now_ms >= current_.result->deadline_ms && stage_ != Stage::kSettle && stage_ != Stage::kVerifyModel) {
+        Finish(true, "the live player model request expired before the swap");
+        return c;
+    }
+    if (!free_roam && (!current_.model.empty() || (current_.restore && worn_ == -1))) return c;
+    if (now_ms < not_before_) return c;
+    if (stage_ == Stage::kSettle) {
+        if (!current_.model.empty()) {
+            stage_ = Stage::kVerifyModel;
+        } else {
+            if (current_.restore) original_known_ = false;
+            Complete(current_);
+            Next(now_ms);
+            if (!free_roam && !current_.model.empty()) return c;
+        }
+    }
     c.racer = player_racer;
     switch (stage_) {
         case Stage::kCurrent: c.native = Native::kCurrentProfile; break;
         case Stage::kNum: c.native = Native::kNumProfiles; break;
         case Stage::kGetProfile:
+        case Stage::kCheckOriginal:
             c.native = Native::kGetProfile;
-            c.index = target_;
+            c.index = stage_ == Stage::kGetProfile ? target_ : original_;
             break;
         case Stage::kChange:
             c.native = Native::kChangeCarByConfig;
             c.ptr = config_;
+            break;
+        case Stage::kChangeModel:
+            c.native = Native::kChangePlayerModel;
+            c.text = current_.model;
+            c.paint = current_.paint;
+            if (c.paint >= 0) c.paint_seed = seed::PaintSeed(c.paint);
+            break;
+        case Stage::kVerifyModel:
+            c.native = Native::kVerifyPlayerModel;
+            c.text = current_.model;
             break;
         default: break;
     }
@@ -355,41 +438,39 @@ Call Dresser::Poll(int64_t now_ms, uint32_t player_racer) {
 void Dresser::Report(const Outcome& o) {
     waiting_ = false;
     if (!o.called) {
-        broken_ = true;
-        queue_.clear();
-        stage_ = Stage::kIdle;
-        events_.push_back({true, "a native of the garage dressing could not be called: the player's car is left as it is"});
+        Finish(true, "a native of the player car dressing could not be called");
         return;
     }
     const uint32_t ret = o.ret_written ? o.ret : 0;
     switch (stage_) {
         case Stage::kCurrent:
+            if (!o.ret_written || static_cast<int32_t>(ret) < 0) {
+                Finish(true, "the player's original garage slot is unavailable");
+                break;
+            }
             original_ = static_cast<int32_t>(ret);
             worn_ = original_;
             original_known_ = true;
             events_.push_back({false, "the player's car is garage slot " + std::to_string(original_) + " now (it comes back at the end)"});
-            if (target_ == worn_) {
-                events_.push_back({false, "the player's car already is garage slot " + std::to_string(target_)});
-                Next(now_);
-            } else {
-                stage_ = Stage::kNum;
-            }
+            Prepare();
             break;
         case Stage::kNum: {
             const int n = static_cast<int32_t>(ret);
             if (target_ < 0 || target_ >= n) {
-                events_.push_back({true, "garage slot " + std::to_string(target_) + " does not exist (the save has " + std::to_string(n) + "): the player's car stays"});
-                Next(now_);
+                Finish(true, "garage slot " + std::to_string(target_) + " does not exist (the save has " + std::to_string(n) + "): the player's car stays");
             } else {
                 stage_ = Stage::kGetProfile;
             }
             break;
         }
+        case Stage::kCheckOriginal:
+            if (ret == 0) Finish(true, "the original garage car is unavailable for restore");
+            else stage_ = Stage::kChangeModel;
+            break;
         case Stage::kGetProfile:
             config_ = ret;
             if (!config_) {
-                events_.push_back({true, "the garage gave no car for slot " + std::to_string(target_) + ": the player's car stays"});
-                Next(now_);
+                Finish(true, "the garage gave no car for slot " + std::to_string(target_) + ": the player's car stays");
             } else {
                 stage_ = Stage::kChange;
             }
@@ -402,6 +483,28 @@ void Dresser::Report(const Outcome& o) {
                                           "; its parts finish streaming in a few seconds"});
             stage_ = Stage::kSettle;
             not_before_ = now_ + timing_.dress_settle_ms;
+            break;
+        case Stage::kChangeModel:
+            if (ret != static_cast<uint32_t>(PlayerModelChange::kSubmitted)) {
+                Finish(true, ret == static_cast<uint32_t>(PlayerModelChange::kUnknown)
+                                 ? "unknown stock vehicle '" + current_.model + "'; use cars.list"
+                                 : "the game could not build a stock config for '" + current_.model + "'");
+                break;
+            }
+            worn_ = -1;
+            changed_ = true;
+            stage_ = Stage::kSettle;
+            not_before_ = now_ + timing_.dress_settle_ms;
+            verify_deadline_ = now_ + timing_.stream_timeout_ms;
+            break;
+        case Stage::kVerifyModel:
+            if (ret != 0) {
+                Finish(false, "the player's stock vehicle is ready: " + current_.model);
+            } else if (now_ >= verify_deadline_) {
+                Finish(true, "the player's stock vehicle did not finish dressing: " + current_.model);
+            } else {
+                not_before_ = now_ + timing_.stream_poll_ms;
+            }
             break;
         default:
             break;
@@ -957,6 +1060,10 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
             dresser_.Dress(cmd.slot);
             a.message = "the player's car to garage slot " + std::to_string(cmd.slot);
             return a;
+        case CarVerb::kPlayerModel:
+            a.model_result = dresser_.DressModel(cmd);
+            a.message = "the player's car to stock " + cmd.model;
+            return a;
         case CarVerb::kHold:
         case CarVerb::kRelease: {
             SceneCar* car = FindLive(cmd.id);
@@ -1081,7 +1188,7 @@ void Director::Collect(SceneCar& car) {
     }
 }
 
-Director::Next Director::Poll(int64_t now_ms, uint32_t player_racer, bool allow_calls) {
+Director::Next Director::Poll(int64_t now_ms, uint32_t player_racer, bool allow_calls, bool free_roam) {
     Next out;
     if (pending_car_ || pending_dresser_ || pending_path_car_ || pending_ambient_ || place_pending_ != PlaceKind::kNone) return out;  // a call is in flight: its Report comes first
 
@@ -1172,7 +1279,7 @@ Director::Next Director::Poll(int64_t now_ms, uint32_t player_racer, bool allow_
         if (a->car.delete_requested() && take_ambient(*a)) return out;
     }
     {
-        Call c = dresser_.Poll(now_ms, player_racer);
+        Call c = dresser_.Poll(now_ms, player_racer, free_roam);
         if (c.native != Native::kNone) {
             out.car = "player";
             out.call = std::move(c);

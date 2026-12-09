@@ -55,6 +55,7 @@ One statement a line; `#` starts a comment; times are seconds or `m:ss`; a key's
 | `car <id> spawn <model>\|profile <N> at <place> [heading <deg>] [paint <n>] [hold [pitch <deg>] [roll <deg>]]` | a car; `profile N` = garage slot N, dressed as the owner left it; `ambient <model>` = a real traffic car that stands still; `near <car> <right,up,forward>` instead of `at` for cars without a hold |
 | `car <id> hold`, `car <id> release` | return a spawned car to its authored spawn pose and hold it there, or let physics take over |
 | `car <id> path <route> [speed 12\|x1.5] [mode kinematic\|brain]`, `stop`, `delete`, `car player profile N`, `car player at <place>` | a route (kinematic = put on the route every update: exact; brain = the game's AI drives: not exact); the id is what `car:<id>` names |
+| `car player model <name> [paint <n>]` | drive a stock vehicle by its game name in free roam. `cars.list` in Director returns the stock names. The optional paint seed ranges from 0 to 9999. The original garage car comes back at scene end. |
 | `cam <T> <keys>`, `cut <T>` | the camera (next section); `cut` = no interpolation across T, the renderer's histories restart |
 | `capture fps <n> [name x] [sink none\|ffmpeg\|png\|raw] [statelog on]`, `capture off` | a take |
 | `at <T> input pause <updates>` | During a pinned take, press Start to open the pause menu and B to close it after the requested number of updates. Scene time holds while the take keeps recording. The Director ignores this key outside a pinned take. |

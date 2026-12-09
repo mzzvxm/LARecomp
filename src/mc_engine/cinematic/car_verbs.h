@@ -11,6 +11,7 @@
 //   car <id> spawn|ambient ... near <car> <right>,<up>,<forward> [heading <deg>]   the same, at a place in another car's frame (below)
 //   car <id> delete                                        the car goes (every car a scene spawned or placed goes when it ends)
 //   car player profile <N>                                 the player's own car becomes garage slot N (the old one comes back at the end)
+//   car player model <name> [paint <n>]                     the player drives a stock vehicle until the scene ends
 //   car player at <x,y,z> [heading <deg>]                  the player's own car is put at that place (below); he is put back at the scene's end when that is safe
 //   car <id> path <route file> [speed <x>] [mode brain|kinematic]   the car drives a route (path_follow.h has the file)
 //   car <id> stop                                          the car stops where it is (a path ends; the car stays)
@@ -19,7 +20,7 @@
 // word (`at spot:hw-street@-1.5,0,0 heading spot:hw-street`, spots.h): the scene parser turns it into numbers before these rules read the statement. `heading` is where the
 // nose points, in degrees, as the camera's yaw: 0 along +Z, 90 along +X (the game's own Racer_Teleport angle is this plus 180:
 // NativeHeadingDeg). Garage slots count from 0. `garage:N` and `slot:N` mean `profile N`; `despawn` means `delete`. The id is
-// what the camera's `car:<id>` names; `player` is the player's own car and takes only `profile` and `at`.
+// what the camera's `car:<id>` names; `player` is the player's own car and takes `profile`, `model` and `at`.
 //
 // `path` names a route file by a relative path (beside the scene file, or in a `routes` folder beside it; no `..`, no drive, no leading
 // slash). `speed` is metres a second (`speed 12`) or a factor of the route's own speeds (`speed x1.5`); without it the route's own
@@ -65,7 +66,7 @@
 
 namespace mc::cinematic {
 
-enum class CarVerb : uint8_t { kSpawn, kDelete, kProfile, kPath, kStop, kAmbient, kPlace, kHold, kRelease };
+enum class CarVerb : uint8_t { kSpawn, kDelete, kProfile, kPath, kStop, kAmbient, kPlace, kHold, kRelease, kPlayerModel };
 enum class PathMode : uint8_t { kKinematic, kBrain };
 enum class CarSource : uint8_t { kModel, kGarage };  // spawn: a vehicle name, or a garage slot
 
@@ -136,6 +137,7 @@ constexpr double kMaxCoordinate = 100000.0;
 constexpr int kMaxSlot = 999;
 constexpr int kMaxPaint = 9999;
 constexpr size_t kMaxModelChars = 47;  // the game keeps a vehicle name in a 64-byte buffer
+constexpr size_t kMaxStockModelChars = 31;  // the stock config has a 32-byte name buffer
 constexpr size_t kMaxAmbientModelChars = 31;  // the layout item's name buffer is 32 bytes (sub_826E1418: snprintf(item + 40, 32, "%s", name))
 
 inline std::string Lower(const std::string& s) {
@@ -197,6 +199,10 @@ inline bool IsModelName(const std::string& s) {
         if (!ok) return false;
     }
     return true;
+}
+
+inline bool IsStockModelName(const std::string& s) {
+    return s.size() <= kMaxStockModelChars && IsModelName(s);
 }
 
 // "a,b,c" into three numbers.
@@ -483,11 +489,11 @@ inline CarParse ParseCarCommand(const std::vector<std::string>& w, CarCommand* o
     const std::string verb = Lower(w[1]);
     const bool player = Lower(w[0]) == "player";
     if (verb == "spawn") {
-        if (player) return Fail(error, "'player' is the player's own car: pick another id (only `car player profile N` and `car player at ...` apply to it)");
+        if (player) return Fail(error, "'player' is the player's own car: pick another id (use `car player model`, `car player profile` or `car player at ...` for the player)");
         return ParseSpawn(w, out, error);
     }
     if (verb == "ambient") {
-        if (player) return Fail(error, "'player' is the player's own car: pick another id (only `car player profile N` and `car player at ...` apply to it)");
+        if (player) return Fail(error, "'player' is the player's own car: pick another id (use `car player model`, `car player profile` or `car player at ...` for the player)");
         return ParseSpawn(w, out, error, true);
     }
     if (verb == "delete" || verb == "despawn") {
@@ -510,6 +516,19 @@ inline CarParse ParseCarCommand(const std::vector<std::string>& w, CarCommand* o
             return Fail(error, "car player profile <N>: N is a garage slot, a whole number from 0");
         }
         out->verb = CarVerb::kProfile;
+        return CarParse::kOk;
+    }
+    if (verb == "model") {
+        if (!player) return Fail(error, "`model` changes the player's car: use `car player model` or `car <id> spawn`");
+        if (w.size() != 3 && (w.size() != 5 || Lower(w[3]) != "paint")) {
+            return Fail(error, "car player model <name> [paint <n>]");
+        }
+        out->model = Lower(w[2]);
+        if (!IsStockModelName(out->model)) return Fail(error, "car player model needs a vehicle name (at most 31 letters, digits, _, - or .)");
+        out->has_paint = w.size() == 5;
+        if (out->has_paint && !ParsePaint(w[4], &out->paint)) return Fail(error, "paint needs a whole number from 0 to 9999");
+        out->id = "player";
+        out->verb = CarVerb::kPlayerModel;
         return CarParse::kOk;
     }
     if (verb == "path") {
@@ -539,6 +558,8 @@ inline std::string DescribeCarCommand(const CarCommand& c) {
             return c.id + " delete";
         case CarVerb::kProfile:
             return c.id + " profile " + std::to_string(c.slot);
+        case CarVerb::kPlayerModel:
+            return c.id + " model " + c.model + (c.has_paint ? " paint " + std::to_string(c.paint) : "");
         case CarVerb::kStop:
             return c.id + " stop";
         case CarVerb::kHold:

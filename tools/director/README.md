@@ -61,6 +61,18 @@ picture diffs when it is visible to Python. The `ffmpeg` and `png` render sinks
 use the game's FFmpeg, normally from PATH. Choose it with
 `launch --ffmpeg FILE` or the game's `mcla_capture_ffmpeg` setting.
 
+## Drive a stock vehicle
+
+In free roam, use `cars.list` and copy a name from `models`. Send
+`car.player_model model=NAME` to drive it. The command replies after the game
+reports the model ready. Send `car.player_model restore=true` to put back the
+original garage car, or unload the active scene and let it restore the car.
+
+Use `at 0 car player model NAME` in a scene. The optional `paint N` sets the
+paint seed, using the same range of 0 to 9999 as a named spawn. For a run without
+a scene, start the game with `--mcla_test_player_model=NAME`. This applies the
+model once when free roam is ready. These changes use a session-only car config.
+
 Build an optional atlas with `scene_tool.py atlas build --game GAME_DATA_DIR`.
 Use the directory containing your own `xarchive_cache.rpf`. The result stays
 under `~/.larecomp/director/atlas`. For another location outside the checkout,

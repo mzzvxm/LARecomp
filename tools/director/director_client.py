@@ -290,8 +290,10 @@ COMMANDS = {
     "camera.key.add": _c("camera", "a cam key from the camera as it is", [("t", "number", False, "default now"), ("ease", "string", False, ""), ("cut", "bool", False, ""),
                                                                          ("rig", "string", False, "")], "{line,lines,text}", file=True),
     "camera.key.list": _c("camera", "the camera keys", [], "{keys}"),
-    "cars.list": _c("cars", "the scene's cars", [], "{cars}"),
+    "cars.list": _c("cars", "live and stock vehicles", [("search", "string", False, "filter stock models")], "{cars,models}"),
     "cars.models": _c("cars", "vehicle names", [("search", "string", False, "")], "{models}"),
+    "car.player_model": _c("cars", "drive a stock vehicle or restore the original", [("model", "string", False, ""), ("paint", "int", False, ""),
+                                                                                  ("restore", "bool", False, "")], "{model} or {restored}"),
     "car.place": _c("cars", "put a car there now (transient)", [("id", "string", True, ""), ("pos", "vec3", True, ""), ("heading", "number", False, "")], "{id,placed}"),
     "car.spawn": _c("cars", "a car statement + live spawn", [("id", "string", True, ""), ("model", "string", False, ""), ("profile", "int", False, ""), ("at", "any", True, ""),
                                                            ("heading", "any", False, ""), ("paint", "int", False, ""), ("t", "number", False, "")], "{line,lines,text}", file=True),
@@ -627,6 +629,7 @@ class MockServer:
         self.state = "running"
         self.cam_mode, self.cam = "scene", {"pos": [800.0, 20.0, -820.0], "yaw": 62.0, "pitch": 0.0, "roll": 0.0, "fov": 40.0}
         self.cars = {}  # id -> dict
+        self.original_player_model = None
         self.override = {}
         self.proposal = None
         self.recording, self.waypoints = None, {}
@@ -1279,11 +1282,37 @@ class MockServer:
         return self._ok({"keys": [{"line": e["line"], "t": e["t"], "kind": e["track"], "text": e["text"]} for e in self._events() if e["track"] in ("cam", "cut")]})
 
     def _cmd_cars_list(self, a, ctx):
-        return self._ok({"cars": [{k: v[k] for k in ("id", "model", "pos", "heading", "speed", "ready", "on_path")} for v in self.cars.values()]})
+        search = a.get("search", "").lower()
+        return self._ok({"cars": [{k: v[k] for k in ("id", "model", "pos", "heading", "speed", "ready", "on_path")} for v in self.cars.values()],
+                         "models": [{"name": n, "class": c, "class_id": i} for i, (n, c) in enumerate(MODELS) if search in n]})
 
     def _cmd_cars_models(self, a, ctx):
         s = a.get("search", "").lower()
         return self._ok({"models": [{"name": n, "class": c} for n, c in MODELS if s in n]})
+
+    def _cmd_car_player_model(self, a, ctx):
+        restore = a.get("restore", False)
+        if not isinstance(restore, bool):
+            return self._err("bad_args", "restore must be true or false")
+        if restore == ("model" in a) or (restore and "paint" in a):
+            return self._err("bad_args", "give a stock model with optional paint, or restore:true")
+        player = self.cars.get("player")
+        if not player or not player["ready"]:
+            return self._err("not_ready", "the player must be driving in unpaused free roam")
+        if restore:
+            if self.original_player_model is not None:
+                player["model"] = self.original_player_model
+                self.original_player_model = None
+            return self._ok({"restored": True})
+        model = a["model"].lower()
+        if not any(model == name for name, _ in MODELS):
+            return self._err("bad_args", f"unknown stock vehicle '{model}'; use cars.list")
+        if "paint" in a and not 0 <= a["paint"] <= 9999:
+            return self._err("bad_args", "paint needs a whole number from 0 to 9999")
+        if self.original_player_model is None:
+            self.original_player_model = player["model"]
+        player["model"] = model
+        return self._ok({"model": model})
 
     def _cmd_car_place(self, a, ctx):
         car = self.cars.get(a["id"])
@@ -1521,6 +1550,12 @@ def _selftest():
         check(sp["line"] > 0 and "car p2 spawn" in (Path(td) / "mock.scene").read_text(), "car.spawn inserts and (settled) replies late")
         cars = d.call("cars.list")["cars"]
         check({c["id"] for c in cars} >= {"p1", "p2", "player"}, "cars.list")
+        original = next(c["model"] for c in cars if c["id"] == "player")
+        model = d.call("cars.list")["models"][0]["name"]
+        check([entry["name"] for entry in d.call("cars.list", search=model.upper())["models"]] == [model], "cars.list filters by model name")
+        check(d.call("car.player_model", model=model, paint=0)["model"] == model, "car.player_model selects a stock model")
+        check(d.call("car.player_model", restore=True)["restored"] and
+              next(c["model"] for c in d.call("cars.list")["cars"] if c["id"] == "player") == original, "car.player_model restores the original")
         # shots
         sh = d.call("shot", path="shots/a.png", t=2.0, wait="settled")
         png = (Path(td) / "shots" / "a.png").read_bytes()
