@@ -12,9 +12,15 @@ on:
       release-id:
         type: string
         default: ''
+    secrets:
+      release-token:
+        required: false
     outputs:
       entry:
         value: ${{ jobs.build.outputs.entry }}
+
+env:
+  PREBUILT_RELEASE_REPO: ${{ vars.PREBUILT_RELEASE_REPO || 'mzzvxm/LAR-RXSDK' }}
 
 jobs:
   build:
@@ -48,7 +54,7 @@ jobs:
       - if: inputs.release-id != '' && github.ref == 'refs/heads/main'
         name: Upload to the commit draft
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.release-token }}
           RELEASE_ID: ${{ inputs.release-id }}
           ASSET: ${{ steps.archive.outputs.asset }}
         shell: bash

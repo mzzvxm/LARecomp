@@ -10,19 +10,25 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-from package import asset_name, asset_url, identity, sha256_file
+from package import asset_name, asset_url, identity, release_repository, sha256_file
 
 TOOLCHAINS = {'linux': 'linux-kit-5', 'windows': 'llvm-mingw-20250709'}
 CPU_LEVELS = ('baseline', 'x86-64-v3')
+SDK_PIN = Path(__file__).resolve().parents[2] / 'tools/release/lar-rxsdk.pin'
+COMMIT_MARKER = 'Built from LARecomp game commit '
 
 
-def code_draft(release):
+def draft_game_commit(release):
     tag = release['tag_name']
-    return release['draft'] and release.get('name') == tag and re.fullmatch(r'code-[0-9a-f]{12}', tag) is not None
+    if (release.get('draft') is not True or release.get('prerelease') is not True or not re.fullmatch(r'code-[0-9a-f]{12}', tag)
+            or release.get('name') != f'Prebuilt code {tag[5:]}'):
+        return None
+    commits = re.findall(rf'^{COMMIT_MARKER}([0-9a-f]{{40}})\.\r?$', release.get('body') or '', re.MULTILINE)
+    return commits[0] if len(commits) == 1 and commits[0].startswith(tag[5:]) else None
 
 
 def expired_drafts(releases):
-    ordered = sorted(filter(code_draft, releases), key=lambda row: row['id'], reverse=True)
+    ordered = sorted(filter(draft_game_commit, releases), key=lambda row: row['id'], reverse=True)
     return ordered[3:]
 
 
@@ -38,7 +44,8 @@ def prune(api, releases, keep_id):
         endpoint = f'{api}/{release["id"]}'
         try:
             current = gh('api', endpoint)
-            if current['id'] == release['id'] and code_draft(current):
+            if (current['id'] == release['id']
+                    and draft_game_commit(current) == draft_game_commit(release)):
                 gh('api', '--method', 'DELETE', endpoint)
         except subprocess.CalledProcessError as error:
             if 'HTTP 404' not in (error.stderr or ''):
@@ -47,7 +54,7 @@ def prune(api, releases, keep_id):
             print(f'Could not prune draft {release["id"]}: {error}', file=sys.stderr)
 
 
-def prepare(repo, commit):
+def prepare(repo, commit, sdk_commit, *, skip_prune=False):
     tag = f'code-{commit[:12]}'
     api = f'repos/{repo}/releases'
     pages = gh('api', '--paginate', '--slurp', f'{api}?per_page=100')
@@ -56,28 +63,31 @@ def prepare(repo, commit):
     if draft is None:
         try:
             draft = gh('api', '--method', 'POST', api, '--input', '-', body=json.dumps({
-                'tag_name': tag, 'name': tag, 'target_commitish': commit, 'draft': True,
-                'make_latest': 'false',
+                'tag_name': tag, 'name': f'Prebuilt code {commit[:12]}', 'target_commitish': sdk_commit,
+                'draft': True, 'prerelease': True, 'make_latest': 'false',
+                'body': ("The LARecomp launcher downloads these packages of the project's own code.\n\n"
+                         f'{COMMIT_MARKER}{commit}.'),
             }))
         except subprocess.CalledProcessError as error:
             raise ValueError(f'Could not create draft {tag}: {error.stderr}') from error
         releases.append(draft)
-    if not code_draft(draft) or draft['target_commitish'] != commit or draft['tag_name'] != tag:
+    if draft_game_commit(draft) != commit or draft['target_commitish'] != sdk_commit:
         raise ValueError(f'{tag} exists and is not this commit’s draft')
-    prune(api, releases, draft['id'])
+    if not skip_prune:
+        prune(api, releases, draft['id'])
     return draft['id']
 
 
-def live_draft(repo, commit, release_id):
+def live_draft(repo, commit, sdk_commit, release_id):
     release = gh('api', f'repos/{repo}/releases/{release_id}')
-    if (release.get('id') != release_id or not code_draft(release) or release['target_commitish'] != commit
-            or release['tag_name'] != f'code-{commit[:12]}'):
+    if (release.get('id') != release_id or draft_game_commit(release) != commit
+            or release['target_commitish'] != sdk_commit):
         raise ValueError(f'Release {release_id} is not this commit’s draft')
     return release
 
 
-def upload(repo, commit, release_id, asset):
-    release = live_draft(repo, commit, release_id)
+def upload(repo, commit, sdk_commit, release_id, asset):
+    release = live_draft(repo, commit, sdk_commit, release_id)
     existing = next((entry for entry in release['assets'] if entry['name'] == asset.name), None)
     if existing:
         if existing['state'] == 'uploaded':
@@ -114,17 +124,24 @@ def make_index(repo, commit, entries, assets, *, platforms=TOOLCHAINS):
     return {'schema': 1, 'commit': commit, 'packages': sorted(entries, key=lambda row: (row['os'], row['cpu_level']))}
 
 
-def finalize(repo, commit, release_id, entries, publish):
-    draft = live_draft(repo, commit, release_id)
+def finalize(repo, commit, sdk_commit, release_id, entries, publish):
+    draft = live_draft(repo, commit, sdk_commit, release_id)
     index = make_index(repo, commit, entries, draft['assets'])
+    if any(entry['key']['sdk_commit'] != sdk_commit for entry in entries):
+        raise ValueError('Package SDK commits do not match the release target.')
     with tempfile.TemporaryDirectory() as folder:
         asset = Path(folder) / f'code-prebuilt-{commit[:12]}.json'
         asset.write_text(json.dumps(index, ensure_ascii=False, sort_keys=True) + '\n', encoding='utf-8', newline='\n')
-        upload(repo, commit, release_id, asset)
+        upload(repo, commit, sdk_commit, release_id, asset)
     if publish:
-        live_draft(repo, commit, release_id)
+        live_draft(repo, commit, sdk_commit, release_id)
         gh('api', '--method', 'PATCH', f'repos/{repo}/releases/{release_id}',
-           '--field', 'draft=false', '--raw-field', 'make_latest=false')
+           '--field', 'draft=false', '--field', 'prerelease=true', '--raw-field', 'make_latest=false')
+
+
+def write_release_id(release_id):
+    with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
+        output.write(f'release-id={release_id}\n')
 
 
 def main():
@@ -132,22 +149,37 @@ def main():
     parser.add_argument('command', choices=('prepare', 'upload', 'finalize'))
     parser.add_argument('--release-id', type=int)
     parser.add_argument('--asset', type=Path)
+    parser.add_argument('--skip-prune', action='store_true', help='Prepare a draft without pruning other drafts')
     args = parser.parse_args()
-    repo, commit = os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_SHA']
+    repo = release_repository()
+    if repo:
+        if not re.fullmatch(r'[A-Za-z0-9-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+', repo):
+            parser.error('The prebuilt release repository must be an owner/repository name.')
+        if repo.casefold().removesuffix('.git') == os.environ['GITHUB_REPOSITORY'].casefold():
+            parser.error('The prebuilt release repository must differ from the game repository.')
+    token = os.environ.get('GH_TOKEN', '').strip()
+    if not repo or not token:
+        missing = 'release repository' if not repo else 'release token'
+        print(f'Skipping prebuilt publication because the {missing} is missing.')
+        if args.command == 'prepare':
+            write_release_id('')
+        return
+    commit = os.environ['GITHUB_SHA']
+    sdk_commit = SDK_PIN.read_text(encoding='utf-8').strip()
+    if not all(re.fullmatch(r'[0-9a-f]{40}', value) for value in (commit, sdk_commit)):
+        parser.error('The game and SDK commits must be full lowercase Git commit IDs.')
     if args.command == 'prepare':
-        release_id = prepare(repo, commit)
-        with Path(os.environ['GITHUB_OUTPUT']).open('a', encoding='utf-8') as output:
-            output.write(f'release-id={release_id}\n')
+        write_release_id(prepare(repo, commit, sdk_commit, skip_prune=args.skip_prune))
     elif args.command == 'upload':
         if args.release_id is None or args.asset is None:
             parser.error('upload requires --release-id and --asset')
-        upload(repo, commit, args.release_id, args.asset)
+        upload(repo, commit, sdk_commit, args.release_id, args.asset)
     else:
         if args.release_id is None:
             parser.error('finalize requires --release-id')
         entries = [json.loads(os.environ[f'ENTRY_{platform.upper()}_{cpu.upper().replace("-", "_")}'])
                    for platform in TOOLCHAINS for cpu in CPU_LEVELS]
-        finalize(repo, commit, args.release_id, entries, os.environ.get('PUBLISH_PREBUILT_CODE') == 'true')
+        finalize(repo, commit, sdk_commit, args.release_id, entries, os.environ.get('PUBLISH_PREBUILT_CODE') == 'true')
 
 
 if __name__ == '__main__':

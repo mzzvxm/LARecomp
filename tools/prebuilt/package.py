@@ -3,12 +3,15 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
+
+SDK_REPOSITORY = 'mzzvxm/LAR-RXSDK'
 
 LICENSES = (
     'LICENSE', 'LICENSE-ADDITIONAL-TERMS.md', 'NOTICE',
@@ -54,6 +57,10 @@ def asset_entry(repo, asset, key):
 
 def asset_url(repo, commit, name):
     return f'https://github.com/{repo}/releases/download/code-{commit[:12]}/{name}'
+
+
+def release_repository():
+    return os.environ.get('PREBUILT_RELEASE_REPO', SDK_REPOSITORY).strip()
 
 
 def normalize_tar_member(member):
