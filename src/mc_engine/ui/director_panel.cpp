@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -26,6 +27,7 @@
 #include "imgui_theme.h"
 #include "larecomp_log.h"
 #include "mc_engine/cinematic/director/director.h"
+#include "mc_engine/cinematic/director/scene_new.h"
 #include "mc_engine/cinematic/freecam_runtime.h"
 #include "mc_engine/cinematic/scene_runtime.h"
 #if defined(LARECOMP_HAS_GPU)
@@ -235,6 +237,8 @@ class DirectorPanel final : public rex::ui::DialogBase {
         layout_rev_ = -1;
         scene_text_ = dp::SceneText();
         text_inflight_ = false;
+        new_scene_form_ = false;
+        scene_form_ready_ = false;
         LARECOMP_APP_INFO("[dirpanel] the Director panel is open (Ctrl+F12 or the setting mcla_director_panel closes it)");
     }
 
@@ -274,10 +278,12 @@ class DirectorPanel final : public rex::ui::DialogBase {
         BuildGizmos(s);
         geom_.clear();
         if (!hidden_) {
-            DrawGizmos(io);
-            DrawCrosshair();
+            if (!ShowsNewScene(s)) {
+                DrawGizmos(io);
+                DrawCrosshair();
+            }
             DrawDock(io, s);
-            WorldMouse(io, s);
+            if (!ShowsNewScene(s)) WorldMouse(io, s);
         }
         PublishGeometry(io);
     }
@@ -418,7 +424,19 @@ class DirectorPanel final : public rex::ui::DialogBase {
 
     // The file's text (for `expect`), the timeline's lanes, the selection a client pointed at.
     void Sync(const dir::Snapshot& s) {
-        if (layout_rev_ != s.rev || layout_events_ != s.events.size() || layout_end_ != s.transport.duration) {
+        const bool path_changed = scene_path_ != s.scene_path;
+        if (path_changed) {
+            scene_path_ = s.scene_path;
+            scene_text_ = dp::SceneText();
+            text_retry_at_ = 0.0;
+            axis_fit_ = false;
+            queue_.clear();
+            selected_line_ = 0;
+            scrubbing_ = false;
+            drop_mode_ = false;
+            if (!HasScene(s)) scene_form_ready_ = false;
+        }
+        if (path_changed || layout_rev_ != s.rev || layout_events_ != s.events.size() || layout_end_ != s.transport.duration) {
             layout_ = dp::BuildLayout(s.events, s.transport.duration);
             layout_rev_ = s.rev;
             layout_events_ = s.events.size();
@@ -429,14 +447,17 @@ class DirectorPanel final : public rex::ui::DialogBase {
                 axis_fit_ = true;
             }
         }
-        if (scene_text_.rev() != s.rev && !text_inflight_ && now_ >= text_retry_at_) {
+        if (HasScene(s) && scene_text_.rev() != s.rev && !text_inflight_ && now_ >= text_retry_at_) {
             text_inflight_ = true;
             dp::Cmd get;
             get.cmd = "scene.get";
             get.args.Set("text", true);
-            if (!disp_.Send(get, [this](const dir::Reply& r) {
+            if (!disp_.Send(get, [this, path = scene_path_](const dir::Reply& r) {
                     text_inflight_ = false;
-                    if (r.ok) scene_text_.Set(static_cast<int64_t>(r.result.NumberOr("rev", -1)), r.result.StringOr("text", ""));
+                    if (path != scene_path_) return;
+                    if (r.ok && r.result.StringOr("path", "") == path) {
+                        scene_text_.Set(static_cast<int64_t>(r.result.NumberOr("rev", -1)), r.result.StringOr("text", ""));
+                    }
                     else text_retry_at_ = now_ + 1.0;  // no scene yet, or the Director is busy: not again every frame
                 })) {
                 text_inflight_ = false;
@@ -483,6 +504,9 @@ class DirectorPanel final : public rex::ui::DialogBase {
         const bool ctrl = io.KeyCtrl;
         if (Pressed(ImGuiKey_Tab)) hidden_ = !hidden_;
         if (Pressed(ImGuiKey_Escape) && drop_mode_) drop_mode_ = false;
+        if (Pressed(ImGuiKey_F)) Send(dp::CameraModeCmd(s.camera.mode == "freecam" ? "scene" : "freecam"));
+        if (Pressed(ImGuiKey_G)) gizmos_on_ = !gizmos_on_;
+        if (ShowsNewScene(s)) return;
         if (Pressed(ImGuiKey_Space)) Send(dp::TogglePlayCmd(s.transport));
         if (Pressed(ImGuiKey_Home)) Send(dp::RestartCmd(0.0));
         if (Pressed(ImGuiKey_Comma)) Send(dp::SeekCmd(s.transport.t - dp::FrameStep(s.transport)));
@@ -490,8 +514,6 @@ class DirectorPanel final : public rex::ui::DialogBase {
         if (Pressed(ImGuiKey_K)) Send(dp::AddKeyHere(0.0, false, "", false));
         if (Pressed(ImGuiKey_LeftBracket)) GoToKey(s, -1);
         if (Pressed(ImGuiKey_RightBracket)) GoToKey(s, +1);
-        if (Pressed(ImGuiKey_F)) Send(dp::CameraModeCmd(s.camera.mode == "freecam" ? "scene" : "freecam"));
-        if (Pressed(ImGuiKey_G)) gizmos_on_ = !gizmos_on_;
         if (Pressed(ImGuiKey_Delete)) DeleteSelected();
         if (ctrl && Pressed(ImGuiKey_Z)) Send(UndoCmd("scene.undo"));
         if (ctrl && Pressed(ImGuiKey_Y)) Send(UndoCmd("scene.redo"));
@@ -763,6 +785,56 @@ class DirectorPanel final : public rex::ui::DialogBase {
     // picture. The transport bar's buttons flow and wrap at the dock's right edge, the bar measures its own height for the next frame, and the rest is the timeline and the inspector.
     // CHECK: drawn for the first time by the rerun of chain-dir-panel (pics): the numbers of PlanDock (font 0.78 to 2 times 17, a third of the window), whether the bar wraps to two rows at
     // 853 units wide, the lane strips' tiny titles and the tab strip's right arrow position (SameLine to the strip's end) are judged on the pictures, not proven.
+    static bool HasScene(const dir::Snapshot& s) {
+        return !s.scene_path.empty() && s.transport.fps > 0.0;
+    }
+
+    bool ShowsNewScene(const dir::Snapshot& s) const {
+        return new_scene_form_ || !HasScene(s);
+    }
+
+    void DrawNewScene(const dir::Snapshot& s) {
+        if (!scene_form_ready_) {
+            std::error_code ec;
+            const auto working_folder = std::filesystem::current_path(ec);
+            const std::string suggestion = dir::SuggestSceneName(working_folder);
+            std::snprintf(scene_name_, sizeof(scene_name_), "%s", suggestion.c_str());
+            scene_end_ = dir::kNewSceneEnd;
+            scene_name_check_at_ = now_;
+            scene_form_ready_ = true;
+        }
+        ImGui::TextUnformatted("NEW SCENE");
+        ImGui::BeginDisabled(scene_create_inflight_);
+        ImGui::SetNextItemWidth(S(180));
+        const bool changed = ImGui::InputText("NAME##new_scene", scene_name_, sizeof(scene_name_));
+        Geo("NEW SCENE NAME");
+        Gap(S(115) + TextWidth("END (SECONDS)"));
+        ImGui::SetNextItemWidth(S(105));
+        ImGui::InputDouble("END (SECONDS)##new_scene", &scene_end_, 0.0, 0.0, "%.8g");
+        Geo("NEW SCENE END");
+        ImGui::EndDisabled();
+        if (changed || now_ >= scene_name_check_at_) {
+            std::error_code ec;
+            const auto working_folder = std::filesystem::current_path(ec);
+            scene_name_taken_ = dir::SceneNameTaken(working_folder, scene_name_);
+            scene_name_check_at_ = now_ + 1.0;
+        }
+        const char* label = scene_create_inflight_ ? "CREATING" : scene_name_taken_ ? "NAME TAKEN" : "CREATE";
+        if (FlowBtn(label, !scene_create_inflight_ && !scene_name_taken_ && !s.take_active, "NEW SCENE CREATE")) {
+            scene_create_inflight_ = Send(dp::NewSceneCmd(scene_name_, scene_end_), [this](const dir::Reply& r) {
+                scene_create_inflight_ = false;
+                if (r.ok) {
+                    queue_.clear();
+                    drop_mode_ = false;
+                    new_scene_form_ = false;
+                    want_tab_ = kTabCamera;
+                    tab_ensure_ = true;
+                }
+                if (r.ok || r.details.BoolOr("name_taken", false)) scene_name_taken_ = true;
+            });
+        }
+    }
+
     void DrawDock(ImGuiIO& io, const dir::Snapshot& s) {
         const dp::DockPlan& pl = plan_;
         ImGui::SetNextWindowPos(ImVec2(0.0f, io.DisplaySize.y - pl.height));
@@ -780,7 +852,10 @@ class DirectorPanel final : public rex::ui::DialogBase {
             geom_["DOCK"] = {wpos.x, wpos.y, wsize.x, wsize.y};
             ImGui::PushFont(nullptr, pl.font);
             DrawTransportBar(s);
-            if (!collapsed_) {
+            if (!collapsed_ && ShowsNewScene(s)) {
+                DrawNewScene(s);
+                DrawFooter(s);
+            } else if (!collapsed_) {
                 const float footer = ImGui::GetFontSize() + ImGui::GetStyle().ItemSpacing.y;
                 const float body = std::max(40.0f, ImGui::GetContentRegionAvail().y - footer);
                 const float width = ImGui::GetContentRegionAvail().x;
@@ -831,6 +906,22 @@ class DirectorPanel final : public rex::ui::DialogBase {
         const float top = ImGui::GetCursorPosY();
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ToVec4(kYellow), "DIRECTOR");
+        const bool loaded = HasScene(s);
+        if ((loaded || collapsed_) &&
+            FlowBtn(loaded && new_scene_form_ ? "BACK TO SCENE" : "NEW SCENE", !s.take_active && !scene_create_inflight_, "NEW SCENE")) {
+            new_scene_form_ = loaded && !new_scene_form_;
+            scene_form_ready_ = false;
+            collapsed_ = false;
+        }
+        if (!ShowsNewScene(s)) DrawSceneTransport(s);
+        const std::string size_label = std::string("SIZE: ") + dp::Upper(dp::DockSizeName(dock_size_));
+        if (FlowBtn(size_label.c_str(), true, "SIZE")) dock_size_ = dp::NextDockSize(dock_size_);
+        if (FlowBtn(collapsed_ ? "SHOW" : "COLLAPSE")) collapsed_ = !collapsed_;
+        if (FlowBtn("CLOSE")) larecomp::cvar::SetFlagByName("mcla_director_panel", "false");
+        bar_h_ = ImGui::GetCursorPosY() - top;
+    }
+
+    void DrawSceneTransport(const dir::Snapshot& s) {
         if (FlowBtn("RESTART")) Send(dp::RestartCmd(0.0));
         if (FlowBtn(s.transport.paused ? "PLAY" : "PAUSE")) Send(dp::TogglePlayCmd(s.transport));
         if (FlowBtn("< FRAME")) Send(dp::SeekCmd(s.transport.t - dp::FrameStep(s.transport)));
@@ -875,11 +966,6 @@ class DirectorPanel final : public rex::ui::DialogBase {
             take_.name = take_name_;
             Send(dp::TakeRenderCmd(take_));
         }
-        const std::string size_label = std::string("SIZE: ") + dp::Upper(dp::DockSizeName(dock_size_));
-        if (FlowBtn(size_label.c_str(), true, "SIZE")) dock_size_ = dp::NextDockSize(dock_size_);
-        if (FlowBtn(collapsed_ ? "SHOW" : "COLLAPSE")) collapsed_ = !collapsed_;
-        if (FlowBtn("CLOSE")) larecomp::cvar::SetFlagByName("mcla_director_panel", "false");
-        bar_h_ = ImGui::GetCursorPosY() - top;
     }
 
     void DrawFooter(const dir::Snapshot&) {
@@ -1800,6 +1886,14 @@ class DirectorPanel final : public rex::ui::DialogBase {
 
     // the scene as the panel holds it
     dp::SceneText scene_text_;
+    std::string scene_path_;
+    char scene_name_[dir::kSceneNameMax + 1] = {};
+    double scene_end_ = dir::kNewSceneEnd;
+    double scene_name_check_at_ = 0.0;
+    bool new_scene_form_ = false;
+    bool scene_form_ready_ = false;
+    bool scene_create_inflight_ = false;
+    bool scene_name_taken_ = false;
     bool text_inflight_ = false;
     double text_retry_at_ = 0.0;
     int edits_inflight_ = 0;
