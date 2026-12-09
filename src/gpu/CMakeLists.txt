@@ -1233,10 +1233,21 @@ if(NOT _larecomp_gpu_xxhash_include)
 endif()
 target_include_directories(larecomp_gpu SYSTEM PRIVATE "${_larecomp_gpu_xxhash_include}")
 # plume first: see the note at the top.
-target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+if(LARECOMP_PUBLIC_ARCHIVE)
+    target_include_directories(larecomp_gpu PRIVATE "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_definitions(larecomp_gpu PRIVATE "$<TARGET_PROPERTY:plume,INTERFACE_COMPILE_DEFINITIONS>")
+    if(PLUME_SDL_VULKAN_ENABLED)
+        target_link_libraries(larecomp_gpu PRIVATE SDL3::SDL3-shared)
+    endif()
+    target_link_libraries(larecomp_gpu PRIVATE rex::sdk)
+else()
+    target_link_libraries(larecomp_gpu PRIVATE plume rex::sdk)
+endif()
 add_library(larecomp_xess_loader STATIC xess_loader.cpp)
 target_compile_features(larecomp_xess_loader PRIVATE cxx_std_23)
-target_link_libraries(larecomp_gpu PRIVATE larecomp_xess_loader)
+if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
+    target_link_libraries(larecomp_gpu PRIVATE larecomp_xess_loader)
+endif()
 # Build larecomp_xess_loader_test and run the resulting executable. With the
 # Windows kit enabled, pass the staged game directory and a new scratch directory.
 # The archive and pin cases are run with:
@@ -1778,3 +1789,7 @@ larecomp_gpu_host_shader(resolve_memory_depth_ms_cs cs_6_0 SOURCE resolve_memory
 larecomp_gpu_host_shader(resolve_memory_ps ps_6_0)
 # a vertex stream over memory a resolve wrote (the rain's particle state).
 larecomp_gpu_host_shader(resolve_memory_vertex_cs cs_6_0)
+
+if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)
+    larecomp_partition_renderer(larecomp_gpu)
+endif()
