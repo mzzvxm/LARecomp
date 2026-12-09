@@ -121,6 +121,11 @@ uint SsrRtPickRay(float packed_group, float noise) {
 float SsrRtSkyWeight(float up, float hit_fade) {
   return saturate((up - 0.1f) / 0.3f) * (1.0f - hit_fade);
 }
+float2 SsrRtSkyUv(float3 direction, float tan_x, float tan_y) {
+  if (direction.z <= 0.0f) return float2(-1.0f, -1.0f);
+  return float2(0.5f + 0.5f * direction.x / (direction.z * tan_x),
+                0.5f - 0.5f * direction.y / (direction.z * tan_y));
+}
 float SsrRtProxyWeight(float screen) {
   return saturate(2.0f * screen - 1.0f);
 }
