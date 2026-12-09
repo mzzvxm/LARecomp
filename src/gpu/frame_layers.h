@@ -141,6 +141,7 @@
 namespace mcla::gpu {
 
 class PassTiming;
+class PresentPass;
 
 // The float image of the scene (HDR stage 3, hdr_tonemap.h) a frame's capture may carry.
 class SceneImageSource {
@@ -166,6 +167,7 @@ class FrameLayers {
     // The HUD fade (ui_fade.h): the UI layer shown at an alpha below 1, or armed for a fade to come.
     kRequesterUiFade = 1u << 3,
     kRequesterVisualCapture = 1u << 4,
+    kRequesterXessFrameGeneration = 1u << 5,
   };
 
   // What the Scene does for a draw it asked about.
@@ -320,6 +322,11 @@ class FrameLayers {
   // pause menu, the DEBUG menu, the race pause, the full map: the player's own menus) shows its UI
   // whole. What HdrScene::Compose and both frame generations read.
   float UiAlphaFor(const Frame& frame) const { return ShownUiAlpha(frame.pause_view, ui_alpha_); }
+
+  bool DrawFrameGenerationImages(plume::RenderCommandList* list, PresentPass& present,
+                                 const Frame& layer, const HostImage* float_scene,
+                                 HostImage& hudless, HostImage& ui, plume::RenderPipeline& pipeline,
+                                 bool hdr);
 
   std::string TakeSummary();
 
