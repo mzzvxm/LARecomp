@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string>
@@ -17,6 +18,7 @@
 
 #include "modloader.h"
 #include "modsbrowser/local_mod_scan_rules.h"
+#include "modsbrowser/local_mod_switch_rules.h"
 
 namespace fs = std::filesystem;
 using namespace mc::modloader;
@@ -317,6 +319,91 @@ void TestLocalScanErrors() {
   ScanIterator::directories.clear();
 }
 
+using ModFiles = std::map<fs::path, std::string>;
+
+void WriteModFiles(const fs::path& dir, const ModFiles& files) {
+  fs::create_directories(dir);
+  for (const auto& [relative, bytes] : files) {
+    const auto path = dir / relative;
+    fs::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary);
+    out.write(bytes.data(), std::streamsize(bytes.size()));
+    out.close();
+    CHECK(out.good());
+  }
+}
+
+std::string ReadBytes(const fs::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  CHECK(file.good());
+  return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+ModFiles ReadModFiles(const fs::path& dir) {
+  ModFiles files;
+  for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+    if (entry.is_regular_file()) files.emplace(entry.path().lexically_relative(dir), ReadBytes(entry.path()));
+  }
+  return files;
+}
+
+void TestSwitchRefusesOccupiedDestination(const fs::path& root) {
+  using enum LocalModMoveState;
+  const ModFiles source{{"nested/payload.bin", std::string("mod\0\xff", 5)}};
+  const auto enabled = root / u8"m\u00f3d";
+  const auto disabled = root / u8".disabled_m\u00f3d";
+  WriteModFiles(enabled, source);
+  CHECK(SwitchLocalMod(enabled, disabled).state == kMoved);
+  CHECK(!fs::exists(enabled));
+  CHECK(ReadModFiles(disabled) == source);
+
+  WriteModFiles(enabled, {{"other.txt", "another mod"}});
+  const auto before = ReadModFiles(root);
+  CHECK(SwitchLocalMod(disabled, enabled).state == kOccupied);
+  CHECK(ReadModFiles(root) == before);
+
+  const auto new_target = root / "raced";
+  const auto race = [&](const fs::path& from, const fs::path& to) {
+    CHECK(fs::create_directory(to));
+    return RenameLocalModNoReplace(from, to);
+  };
+  CHECK(SwitchLocalMod(disabled, new_target, race).state == kOccupied);
+  CHECK(fs::is_empty(new_target));
+  CHECK(ReadModFiles(root) == before);
+
+  // The source may have changed type since the browser listed it.
+  WriteModFiles(root, {{"from.bin", "source"}, {"to.bin", "destination"}});
+  const auto before_file_move = ReadModFiles(root);
+  CHECK(SwitchLocalMod(root / "from.bin", root / "to.bin").state == kOccupied);
+  CHECK(ReadModFiles(root) == before_file_move);
+}
+
+void TestSwitchMoveFailure(const fs::path& root) {
+  using enum LocalModMoveState;
+  const auto from = root / "mod";
+  const auto to = root / ".disabled_mod";
+  WriteModFiles(from, {{"data.bin", std::string("original\0\xfe", 10)}});
+  const auto before = ReadModFiles(root);
+#if defined(_WIN32)
+  const HANDLE held = CreateFileW(from.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  CHECK(held != INVALID_HANDLE_VALUE);
+  if (held == INVALID_HANDLE_VALUE) return;
+  const auto move = SwitchLocalMod(from, to);
+  CHECK(CloseHandle(held) != 0);
+#else
+  const auto move = SwitchLocalMod(from, to, [](const fs::path&, const fs::path&) {
+    return std::make_error_code(std::errc::permission_denied);
+  });
+#endif
+  CHECK(move.state == kInaccessible);
+  CHECK(!fs::exists(to));
+  CHECK(ReadModFiles(root) == before);
+  CHECK(SwitchLocalMod(from, to).state == kMoved);
+  CHECK(!fs::exists(from));
+  CHECK(ReadBytes(to / "data.bin") == before.at("mod/data.bin"));
+}
+
 }  // namespace
 
 int main() {
@@ -328,11 +415,16 @@ int main() {
                         ("larecomp_mod_paths_test_" +
                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   std::error_code ec;
-  fs::remove_all(root, ec);
-  MakeDir(root);
+  if (!fs::create_directory(root, ec)) {
+    std::printf("Could not create the mod fixture folder: %s\n", ec.message().c_str());
+    return 1;
+  }
   TestFolders(root);
   TestLocalScanFixture(root / "local-scan");
+  TestSwitchRefusesOccupiedDestination(root / "occupied-switch");
+  TestSwitchMoveFailure(root / "failed-switch");
   fs::remove_all(root, ec);
+  CHECK(!ec);
 
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed == 0 ? 0 : 1;
