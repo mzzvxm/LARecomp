@@ -6,9 +6,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <unordered_set>
+#include <vector>
 
 #include "os/file_replace.h"
 
@@ -18,6 +22,12 @@ inline constexpr size_t kIsoCopyChunkSize = 4 * 1024 * 1024;
 inline constexpr char kIsoTempBase[] = ".larecomp-iso";
 inline constexpr char kIsoDotfileTempBase[] = "_larecomp-iso";
 
+struct IsoEntry {
+  std::string path;
+  uint64_t offset = 0;
+  uint64_t size = 0;
+};
+
 inline void SweepStaleIsoTemps(const std::filesystem::path& folder) {
   constexpr auto age = std::chrono::hours(2);
   os::SweepStaleTemps(folder / kIsoTempBase, age, os::TempNamePattern::kProcessAndCounter);
@@ -25,6 +35,22 @@ inline void SweepStaleIsoTemps(const std::filesystem::path& folder) {
 }
 
 namespace detail {
+
+inline bool IsUnsafeIsoPath(std::string_view path) {
+  // The ISO uses slash separators. Backslashes and colons also have special meaning on Windows.
+  if (path.empty() || path.starts_with('/') || path.find_first_of("\\:") != std::string_view::npos) {
+    return true;
+  }
+  size_t start = 0;
+  while (start <= path.size()) {
+    const size_t end = path.find('/', start);
+    const auto component = path.substr(start, end == std::string_view::npos ? end : end - start);
+    if (component.empty() || component == "." || component == "..") return true;
+    if (end == std::string_view::npos) break;
+    start = end + 1;
+  }
+  return false;
+}
 
 struct ExtractTempCleanup {
   const std::filesystem::path& path;
@@ -96,6 +122,52 @@ bool ExtractAndPublishFile(const std::filesystem::path& target, uint64_t size,
   const auto result = os::MoveIntoPlace(temp, target, &error, {}, hooks);
   cleanup.owned = false;  // MoveIntoPlace has handled the temporary path.
   return os::Succeeded(result);
+}
+
+// Extract a parsed ISO directory through its reader. Validate every destination before sweeping or copying.
+template <typename ReadAt>
+bool ExtractIsoEntries(const std::filesystem::path& target_root, std::span<const IsoEntry> entries,
+                       ReadAt&& read_at, std::atomic<uint64_t>& copied_bytes,
+                       const std::function<void(std::string)>& update_status, std::string& error,
+                       const os::MoveHooks& hooks = {}) {
+  namespace fs = std::filesystem;
+  std::unordered_set<fs::path> install_folders;
+  for (const auto& entry : entries) {
+    if (detail::IsUnsafeIsoPath(entry.path)) {
+      error = "The ISO contains an unsafe file path.";
+      return false;
+    }
+    install_folders.insert((target_root / fs::path(entry.path)).parent_path());
+  }
+  std::error_code ec;
+  fs::create_directories(target_root, ec);
+  if (ec) {
+    error = "Unable to create the game directory: " + ec.message() +
+            ". Enter another install directory and retry.";
+    return false;
+  }
+  for (const auto& folder : install_folders) {
+    SweepStaleIsoTemps(folder);
+  }
+
+  std::vector<uint8_t> buffer(kIsoCopyChunkSize);
+  for (const auto& entry : entries) {
+    if (update_status) update_status(entry.path);
+    const auto target = target_root / fs::path(entry.path);
+    fs::create_directories(target.parent_path(), ec);
+    if (ec) {
+      error = "Unable to create an install subdirectory: " + ec.message();
+      return false;
+    }
+    const auto read_chunk = [&](uint64_t position, std::span<uint8_t> chunk) {
+      return read_at(entry.offset + position, chunk);
+    };
+    if (!ExtractAndPublishFile(target, entry.size, buffer, read_chunk, copied_bytes, error, hooks)) {
+      error = "Could not extract " + entry.path + ": " + error;
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace larecomp::iso_install
