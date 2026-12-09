@@ -162,6 +162,8 @@ inline bool AcceptCandidate(AlphaMode mode, bool known, float exact_alpha, float
 // ---------------------------------------------------------------------------
 inline constexpr uint32_t kFlagRaysShift = 0;        // bits 0-3: the rays a pixel (1 to 8)
 inline constexpr uint32_t kFlagAlphaShift = 4;       // bits 4-5: AlphaMode
+inline constexpr uint32_t kFlagSigmaClear = 1u << 6;
+inline constexpr uint32_t kFlagSigmaFallback = 1u << 7;
 inline constexpr uint32_t kFlagVehicleReceivers = 1u << 9;
 inline constexpr uint32_t kFlagSelective = 1u << 11;
 inline constexpr uint32_t kFlagBounds = 1u << 10;
@@ -194,6 +196,7 @@ inline constexpr uint32_t kStatAlphaExact = 25;       // ... whose alpha was rea
 inline constexpr uint32_t kStatAlphaBlocked = 26;     // ... of those, at or above the reference: the ray was blocked
 inline constexpr uint32_t kStatAlphaPassed = 27;      // ... below it: the ray went through a hole
 inline constexpr uint32_t kStatAlphaFallback = 28;    // candidates the stochastic rule decided (no hit data, no texture, the texture not resident)
+inline constexpr uint32_t kStatSigmaCap = 29;          // reset by the SIGMA survey before each frame
 inline constexpr uint32_t kStatAlphaLevels = 32;      // 8 bins: the level read (counted from the first resident one), the last bin 7 and more
 inline constexpr uint32_t kAlphaLevelBins = 8;
 inline constexpr uint32_t kStatWords = 40;

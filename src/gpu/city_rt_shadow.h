@@ -134,14 +134,14 @@ class CityRtShadow {
   static constexpr uint64_t kCounterBytes = uint64_t(city_rt_shadow::kStatWords) * 4;
 
   bool MakeLayoutAndShader(bool sigma = false);
-  std::unique_ptr<plume::RenderDescriptorSet> PrepareSigma(const Inputs& in);
+  std::unique_ptr<plume::RenderDescriptorSet> MakeSigmaSet(const HostImage& output);
   void FinishSigmaRoute();
   std::unique_ptr<plume::RenderPipeline> MakePipeline();
   plume::RenderPipeline* Pipeline();
   bool PipelineReady();
   bool EnsureOutput(uint32_t width, uint32_t height);
   void RetireSet();
-  void ProcessReadback(uint64_t frame, uint64_t generation, uint32_t width, uint32_t height, uint32_t instances, bool check, bool alpha_view);
+  void ProcessReadback(uint64_t frame, uint64_t generation, uint32_t width, uint32_t height, uint32_t instances, bool check, bool alpha_view, bool sigma_survey);
 
   Device* device_ = nullptr;
   RtDenoise denoise_;
@@ -169,7 +169,8 @@ class CityRtShadow {
   };
   std::optional<SigmaRouteWork> sigma_route_work_;
   std::optional<denoiser::Result> sigma_last_route_;
-  bool sigma_start_failed_ = false;
+  unsigned sigma_start_failures_ = 0;
+  bool sigma_over_cap_ = false;
   plume::RenderDescriptorSetBuilder sigma_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> sigma_layout_;
   std::unique_ptr<plume::RenderPipeline> sigma_pipeline_;
