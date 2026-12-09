@@ -164,7 +164,7 @@ class NrdDispatch {
                                       const NrdDiffusePlanes& planes, const NrdRecordOptions& options = {});
   std::unique_ptr<Frame> RecordSigma(plume::RenderCommandList& list, const nrd::CommonSettings& common,
                                     const nrd::SigmaSettings& settings, const NrdSigmaPlanes& planes,
-                                    const NrdRecordOptions& options = {});
+                                    const NrdRecordOptions& options = {}, bool history_free = false);
 
  private:
   struct ExternalPlanes;
@@ -175,7 +175,7 @@ class NrdDispatch {
       std::ostream* log, InspectShader inspect_shader);
   std::unique_ptr<Frame> RecordPasses(plume::RenderCommandList& list, const nrd::CommonSettings& common,
                                     const ExternalPlanes& planes, const NrdRecordOptions& options,
-                                    const void* denoiser_settings = nullptr);
+                                    const void* denoiser_settings = nullptr, bool history_free = false);
   explicit NrdDispatch(std::shared_ptr<State> state);
   std::shared_ptr<State> state_;
 };

@@ -40,6 +40,9 @@ struct NrdSigmaDispatchApi {
   void (*release)(void*) noexcept;
 };
 using NrdSigmaDispatchExport = const NrdSigmaDispatchApi* (*)() noexcept;
+// The history-free entry accepts only CLEAR_AND_RESTART frames. Several lights
+// may reuse one instance in command order. Each returned recording lives until its fence.
+using NrdSigmaHistoryFreeRecord = decltype(NrdSigmaDispatchApi::record);
 // Pack and Resolve bind t0 (signal), t1 (legacy visibility), and u2 (output) in set 0.
 // While packing, t1 alpha scales the disc radius, with a minimum of one half.
 // Resolve restores alpha to one.
