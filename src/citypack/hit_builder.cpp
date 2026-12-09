@@ -759,7 +759,7 @@ HitBuildResult BuildCityHitPack(const HitBuildRequest& request, ProgressSink* si
   }
   {
     std::string why;
-    if (os::MoveIntoPlace(temp_path, result.hit_path, &why) == os::MoveResult::kFailed) return fail("the hit file could not be moved into place: " + why);
+    if (os::MoveIntoPlace(temp_path, result.hit_path, &why, os::kLargeFileMoveOptions) == os::MoveResult::kFailed) return fail("the hit file could not be moved into place: " + why);
   }
 
   // The texture file (the set's), with the hit table's hash in its header.
