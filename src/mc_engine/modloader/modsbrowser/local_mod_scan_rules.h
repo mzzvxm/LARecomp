@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mod_download_publish_rules.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -45,6 +47,12 @@ LocalScanState VisitLocalModDirectories(const std::filesystem::path& root, const
     if (errors.open == std::errc::no_such_file_or_directory) return LocalScanState::kComplete;
     if (errors.open) return LocalScanState::kInaccessible;
     return partial || errors.advance ? LocalScanState::kPartial : LocalScanState::kComplete;
+}
+
+template <class Visit>
+LocalScanState VisitInstalledModDirectories(const std::filesystem::path& root, const Visit& visit, bool& restored) {
+    restored = larecomp::browser::download::RestorePendingMods(root);
+    return VisitLocalModDirectories(root, visit);
 }
 
 struct LocalModTotals {

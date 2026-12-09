@@ -523,8 +523,69 @@ void TestSwitchMoveFailure(const fs::path& root) {
   CHECK(ReadBytes(to / "data.bin") == before.at("mod/data.bin"));
 }
 
+void TestModDirectoryMoveFallback(const fs::path& root) {
+  const auto from = root / "from";
+  const auto to = root / "to";
+  const ModFiles original{{"data.bin", "source bytes"}};
+  for (const auto lack : {std::errc::function_not_supported, std::errc::invalid_argument,
+                          std::errc::operation_not_supported}) {
+    CHECK(ClassifyLocalModMove(std::make_error_code(lack)) == LocalModMoveState::kUnsupported);
+    WriteModFiles(from, original);
+    const auto unsupported = [&](const auto&, const auto&) { return std::make_error_code(lack); };
+    const auto replace = [&](const fs::path& source, const fs::path& target) {
+      CHECK(fs::is_directory(target) && fs::is_empty(target));
+#if defined(_WIN32)
+      // Emulate POSIX rename onto an empty directory on this Windows test host.
+      CHECK(RemoveDirectoryW(target.c_str()) != 0);
+      return RenameLocalModNoReplace(source, target);
+#else
+      return ReplaceReservedModDirectory(source, target);
+#endif
+    };
+    CHECK(!MoveModDirectoryWithFallback(from, to, unsupported, replace));
+    CHECK(!fs::exists(from) && ReadModFiles(to) == original);
+    WriteModFiles(from, {{"other.bin", "competing bytes"}});
+    CHECK(MoveModDirectoryWithFallback(from, to, unsupported, replace) == std::errc::file_exists);
+    CHECK(ReadModFiles(to) == original && ReadBytes(from / "other.bin") == "competing bytes");
+    CHECK(fs::remove(to / "data.bin") && fs::remove(to));
+    CHECK(fs::remove(from / "other.bin"));
+  }
+  const auto unavailable = [](const auto&, const auto&) { return std::make_error_code(std::errc::function_not_supported); };
+  const auto fill = [](const auto&, const fs::path& target) {
+    WriteModFiles(target, {{"other.bin", "arrived during move"}});
+    return std::make_error_code(std::errc::directory_not_empty);
+  };
+  CHECK(MoveModDirectoryWithFallback(from, to, unavailable, fill) == std::errc::directory_not_empty);
+  CHECK(ReadBytes(to / "other.bin") == "arrived during move" && IsDir(from));
+  CHECK(ClassifyLocalModMove(std::make_error_code(std::errc::io_error)) == LocalModMoveState::kFailed);
+}
+
 const ModFiles kPreviousMod{{"mod.toml", "version = \"1\""}, {"nested/old.bin", std::string("old\0\xff", 5)}};
 const ModFiles kIncomingMod{{"mod.toml", "version = \"2\""}, {"nested/new.bin", std::string("new\0\xfe", 5)}};
+
+void TestSweepStaleDownloads(const fs::path& root) {
+  using larecomp::browser::download::SweepStaleModDownloads;
+  const auto stale = root / ".download_Mod_1_2";
+  const auto fresh = root / ".download_Mod_3_4";
+  const auto other = root / ".download_Mod_1_5_6";
+  const auto unrelated = root / ".download_Mod_7_extra";
+  const auto numbered_file = root / ".download_Mod_8_9";
+  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
+  for (const auto& folder : {stale, fresh, other, unrelated}) {
+    WriteModFiles(folder, {{"files/payload.bin", "incomplete download"}});
+    if (folder != fresh) fs::last_write_time(folder, old);
+  }
+  MakeFile(numbered_file);
+  fs::last_write_time(numbered_file, old);
+  SweepStaleModDownloads(root, "Mod");
+  CHECK(!fs::exists(stale));
+  CHECK(IsDir(other));
+  SweepStaleModDownloads(root);
+  CHECK(!fs::exists(other));
+  CHECK(ReadBytes(fresh / "files/payload.bin") == "incomplete download");
+  CHECK(ReadBytes(unrelated / "files/payload.bin") == "incomplete download");
+  CHECK(ReadBytes(numbered_file) == "x");
+}
 
 void TestUpdatePublicationFailureRestoresPrevious(const fs::path& root) {
   using namespace larecomp::browser::download;
@@ -598,7 +659,16 @@ void TestBlockedRestoreCanBeRetried(const fs::path& area) {
   const auto moved_competitor = area / "competing";
   CHECK(!RenameLocalModNoReplace(final, moved_competitor));
 
-  // A retry recovers the original before it attempts another publication.
+  bool restored = false;
+  bool saw_original = false;
+  CHECK(VisitInstalledModDirectories(root, [&](const fs::path& dir) {
+    if (dir == final) saw_original = ReadModFiles(dir) == kPreviousMod;
+    return true;
+  }, restored) == LocalScanState::kComplete);
+  CHECK(restored && saw_original);
+  CHECK(ReadModFiles(root) == before);
+
+  // A later failed update still leaves the recovered copy in place.
   {
     std::error_code ec;
     const ModDownloadAttempt retry(final, ec);
@@ -643,6 +713,35 @@ void TestDownloadAttemptIsolation(const fs::path& root) {
   CHECK(ReadModFiles(first.BackupDir()) == kPreviousMod);
 }
 
+void TestRestoreRecordSelection(const fs::path& root) {
+  using namespace larecomp::browser::download;
+  const auto final = root / "Test.Mod";
+  const auto pending = ModSibling(final, ".restore_");
+  const auto first = root / ".old_Test.Mod_1_1";
+  const auto second = root / ".old_Test.Mod_2_2";
+  MakeDir(root);
+  CHECK(!RecordPendingRestore(final, first));
+  CHECK(!RestorePendingMods(root));
+  CHECK(!fs::exists(pending));
+
+  MakeFile(pending);
+  CHECK(RecordPendingRestore(final, first));
+  CHECK(ReadBytes(pending) == "x");
+  CHECK(fs::remove(pending));
+
+  WriteModFiles(first, kPreviousMod);
+  WriteModFiles(second, kIncomingMod);
+  CHECK(!RecordPendingRestore(final, first) && !RecordPendingRestore(final, second));
+  MakeDir(pending / ".old_Unrelated_3_3");
+  const auto ambiguous = RestorePendingMod(final);
+  CHECK(ambiguous.find(Leaf(first)) != std::string::npos && ambiguous.find(Leaf(second)) != std::string::npos);
+  CHECK(!fs::exists(final));
+  CHECK(RestoreSelectedMod(final, first).empty());
+  CHECK(ReadModFiles(final) == kPreviousMod && ReadModFiles(second) == kIncomingMod);
+  CHECK(RestorePendingMod(final).empty());
+  CHECK(IsDir(pending / ".old_Unrelated_3_3"));
+}
+
 }  // namespace
 
 int main() {
@@ -665,9 +764,12 @@ int main() {
   TestLocalScanFixture(root / "local-scan");
   TestSwitchRefusesOccupiedDestination(root / "occupied-switch");
   TestSwitchMoveFailure(root / "failed-switch");
+  TestModDirectoryMoveFallback(root / "rename-fallback");
+  TestSweepStaleDownloads(root / "stale-downloads");
   TestUpdatePublicationFailureRestoresPrevious(root / "failed-update");
   TestBlockedRestoreCanBeRetried(root / "blocked-restore");
   TestDownloadAttemptIsolation(root / "separate-attempts");
+  TestRestoreRecordSelection(root / "restore-selection");
   fs::remove_all(root, ec);
   CHECK(!ec);
 
