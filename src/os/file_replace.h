@@ -70,7 +70,7 @@ bool SameFileContent(const std::filesystem::path& a, const std::filesystem::path
 enum class MoveResult {
   kMoved,         // the temporary file is the target now
   kAlreadyThere,  // the move failed, but the target holds exactly the bytes of the temporary file (another process wrote it first); the temporary file is removed
-  kFailed,        // the target is not (or not exactly) what was written; the temporary file is removed, the target untouched
+  kFailed,        // the target is untouched; the temporary file is cleaned up according to MoveOptions
 };
 
 // The file is in place: moved there by this call, or there already with the same bytes.
@@ -79,7 +79,12 @@ inline bool Succeeded(MoveResult result) { return result != MoveResult::kFailed;
 struct MoveOptions {
   int max_attempts = 6;  // tries in all; the waits between them grow (retry_ms, 2 x, 3 x ...): 0.6 s at most with the default
   int retry_ms = 40;
+  bool keep_temp_if_busy = false;  // keep a complete file if a busy move exhausts the budget
 };
+
+// A scanner can hold a newly closed archive for several seconds. Allow 10.5 s
+// of sleeps for large publications, with at most a second between tries.
+inline constexpr MoveOptions kLargeFileMoveOptions{.max_attempts = 21, .retry_ms = 50};
 
 enum class TempFileStep { kWrite, kFlush, kClose };
 
@@ -95,7 +100,7 @@ MoveResult MoveIntoPlace(const std::filesystem::path& temp, const std::filesyste
                          const MoveHooks& hooks = {}, int* attempts = nullptr);
 
 // Writes `size` bytes at `data` to a temporary file of its own beside `target` (the folder is made when missing).
-// Publishes only after the write, flush and close succeed. Cleans up the temporary file on failure if the filesystem allows it.
+// Publishes only after the write, flush and close succeed. The filesystem and MoveOptions govern cleanup.
 // `why` may be null. `data` may be null for an empty file.
 MoveResult WriteFileReplacing(const std::filesystem::path& target, const void* data, size_t size, std::string* why, const MoveOptions& options = {},
                               const MoveHooks& hooks = {});
