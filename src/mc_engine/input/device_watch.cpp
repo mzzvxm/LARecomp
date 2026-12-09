@@ -78,21 +78,17 @@ namespace {
 
 // GUID_DEVINTERFACE_HID: the class every HID interface is registered under (pads, keyboards, mice).
 constexpr GUID kHidClass = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
-// If the registration is refused (a Windows that lacks it, an environment that stubs it): the list
-// is taken again this often, on the startup thread, never on the game's.
-constexpr std::chrono::seconds kFallbackRescan{30};
-
 struct State {
-    std::mutex mutex;  // guards table
+    std::mutex mutex;  // guards the table, startup and cancellation
     DeviceTable table;
+    SnapshotWait scan_wait;
     std::atomic<bool> started{false};
-    std::atomic<bool> stopped{false};
     std::atomic<bool> ready{false};
     std::atomic<bool> sony{false};
     std::atomic<uint32_t> dualsense{0};
     std::atomic<uint32_t> generation{0};
-    std::atomic<HCMNOTIFICATION> notify{nullptr};
-    std::atomic<uint32_t> events{0};  // notifications handled, for the log
+    HCMNOTIFICATION notify = nullptr;  // guarded by mutex
+    uint32_t events = 0;  // notifications handled, for the log
 };
 
 State& S() {
@@ -162,10 +158,11 @@ DWORD CALLBACK OnNotification(HCMNOTIFICATION, PVOID, CM_NOTIFY_ACTION action, P
     const bool arrival = action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
 
     State& state = S();
-    state.events.fetch_add(1, std::memory_order_relaxed);
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.scan_wait.stopped()) return ERROR_SUCCESS;
+        ++state.events;
         changed = arrival ? state.table.Arrival(link) : state.table.Removal(link);
         if (changed) {
             Publish(state.table);
@@ -176,35 +173,41 @@ DWORD CALLBACK OnNotification(HCMNOTIFICATION, PVOID, CM_NOTIFY_ACTION action, P
     return ERROR_SUCCESS;
 }
 
-// Takes a full list and makes it the table's truth (the first one, or a re-list of the fallback).
-void TakeList(const char* what) {
+// Callbacks can record changes while the worker asks Windows for the full list.
+SnapshotStatus TakeList(const char* what) {
     State& state = S();
+    {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.scan_wait.stopped()) return SnapshotStatus::kStopped;
+        state.table.BeginSnapshot();
+    }
     std::vector<std::wstring> links;
     const auto t0 = std::chrono::steady_clock::now();
     const bool listed = ListHidInterfaces(links);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (!listed) {
-        LARECOMP_APP_WARN("[devwatch] {}: Windows would not list the HID interfaces; pads that are already plugged in are not seen",
-                          what);
-        // Let the table become ready anyway (an empty list), so the answers do not wait for ever.
-        links.clear();
-    }
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(state.mutex);
-        changed = state.table.ApplySnapshot(links);
-        Publish(state.table);
-        LARECOMP_APP_INFO("[devwatch] {}: {} HID interfaces listed in {:.2f} ms; Sony pad {}, DualSense interfaces {}", what,
-                          links.size(), ms, state.table.summary().sony ? "yes" : "no", state.table.summary().dualsense.size());
-        for (const std::wstring& link : state.table.summary().dualsense) {
-            LARECOMP_APP_INFO("[devwatch] DualSense interface {}", Narrow(link));
+        if (state.scan_wait.stopped()) return SnapshotStatus::kStopped;
+        changed = state.table.FinishSnapshot(listed, links);
+        if (changed) Publish(state.table);
+        if (listed) {
+            LARECOMP_APP_INFO("[devwatch] {}: {} HID interfaces listed in {:.2f} ms; Sony pad {}, DualSense interfaces {}",
+                              what, links.size(), ms, state.table.summary().sony ? "yes" : "no",
+                              state.table.summary().dualsense.size());
+            for (const std::wstring& link : state.table.summary().dualsense) {
+                LARECOMP_APP_INFO("[devwatch] DualSense interface {}", Narrow(link));
+            }
+        } else {
+            LARECOMP_APP_WARN("[devwatch] {}: Windows could not list HID interfaces; keeping known devices and retrying",
+                              what);
         }
     }
     if (changed) NotifyListeners();
+    return listed ? SnapshotStatus::kListed : SnapshotStatus::kFailed;
 }
 
-// The startup thread: register first, then list, so that no arrival falls between the two (events
-// that come before the list lands are held by the table and replayed over it).
+// Register first so that the table can record changes that overlap the initial list.
 void StartupMain() {
     State& state = S();
     CM_NOTIFY_FILTER filter = {};
@@ -214,25 +217,22 @@ void StartupMain() {
     HCMNOTIFICATION handle = nullptr;
     const CONFIGRET registered = CM_Register_Notification(&filter, nullptr, &OnNotification, &handle);
     if (registered == CR_SUCCESS) {
-        state.notify.store(handle, std::memory_order_release);
-        // Stop() may have run while this was registering: it found no handle to release.
-        if (state.stopped.load(std::memory_order_acquire)) {
-            if (HCMNOTIFICATION again = state.notify.exchange(nullptr)) CM_Unregister_Notification(again);
+        {
+            std::lock_guard<std::mutex> lock(state.mutex);
+            if (!state.scan_wait.stopped()) state.notify = std::exchange(handle, nullptr);
+        }
+        if (handle) {
+            CM_Unregister_Notification(handle);  // shutdown won the race with registration
             return;
         }
     } else {
-        LARECOMP_APP_WARN("[devwatch] CM_Register_Notification failed ({:#x}): pads are looked for again every {} s on a "
-                          "thread of the watcher's own", unsigned(registered), kFallbackRescan.count());
+        LARECOMP_APP_WARN("[devwatch] CM_Register_Notification failed ({:#x}): polling for pads on the watcher thread",
+                          unsigned(registered));
     }
-    TakeList("initial list");
-    if (registered == CR_SUCCESS) return;
-    while (!state.stopped.load(std::memory_order_acquire)) {
-        // Stepping in short sleeps keeps Stop() from waiting for the full interval.
-        for (int i = 0; i < int(kFallbackRescan.count()) && !state.stopped.load(std::memory_order_acquire); ++i) {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-        if (!state.stopped.load(std::memory_order_acquire)) TakeList("rescan");
-    }
+    WatchSnapshots(registered == CR_SUCCESS, TakeList, [&state](std::chrono::seconds delay) {
+        std::unique_lock<std::mutex> lock(state.mutex);
+        return state.scan_wait.WaitFor(lock, delay);
+    });
 }
 
 }  // namespace
@@ -240,17 +240,28 @@ void StartupMain() {
 void Start() {
     State& state = S();
     if (state.started.load(std::memory_order_acquire)) return;
-    if (state.started.exchange(true, std::memory_order_acq_rel)) return;
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.scan_wait.stopped() || state.started.load(std::memory_order_relaxed)) return;
+    // Shutdown can cancel the wait even if a Windows enumeration itself is still in flight.
     std::thread(StartupMain).detach();
+    state.started.store(true, std::memory_order_release);
 }
 
 void Stop() {
     State& state = S();
-    if (state.stopped.exchange(true, std::memory_order_acq_rel)) return;
-    if (HCMNOTIFICATION handle = state.notify.exchange(nullptr, std::memory_order_acq_rel)) {
+    HCMNOTIFICATION handle;
+    uint32_t events;
+    {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.scan_wait.stopped()) return;
+        state.scan_wait.Stop();
+        handle = std::exchange(state.notify, nullptr);
+        events = state.events;
+    }
+    if (handle) {
         // Waits for a callback that is running, so nothing is inside one afterwards.
         CM_Unregister_Notification(handle);
-        LARECOMP_APP_INFO("[devwatch] stopped after {} device notifications", state.events.load(std::memory_order_relaxed));
+        LARECOMP_APP_INFO("[devwatch] stopped after {} device notifications", events);
     }
 }
 
