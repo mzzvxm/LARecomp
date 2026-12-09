@@ -445,7 +445,7 @@ bool WriteTextureFile(const std::filesystem::path& path, const TextureSet& set, 
   }
   // One step over the old file, tried again while another process has it open; the same bytes already there (another process built it first) count as done.
   std::string why;
-  if (os::MoveIntoPlace(temp, path, &why) == os::MoveResult::kFailed) return fail("the texture file could not be moved into place: " + why);
+  if (os::MoveIntoPlace(temp, path, &why, os::kLargeFileMoveOptions) == os::MoveResult::kFailed) return fail("the texture file could not be moved into place: " + why);
   return true;
 }
 
