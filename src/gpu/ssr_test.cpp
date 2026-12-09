@@ -2790,8 +2790,8 @@ void TestSources(const std::string& dir) {
         "specular occlusion leaves the guest estimate intact and attenuates both fallback rungs");
   const std::string rt_trace = Read(dir, "hlsl/ssr_rt_trace_cs.hlsl");
   Check(Has(rt_trace, "const float3 fallback = lower.planar + lower.env;") &&
-            Has(rt_trace, "return colour * visibility - fallback;") &&
-            Has(rt_trace, "w.units, lower.visibility, fallback, cap)"),
+            Has(rt_trace, "return float4((colour * visibility - fallback) * (weight * fade), weight * fade);") &&
+            Has(rt_trace, "lens, h0, lower.visibility, fallback, cap)"),
         "RT replaces the attenuated fallback and applies the same visibility on a sky miss");
   Check(Has(trigger, "ao_->FrameOcclusionNow(&ao_view) && ao_view.has_visibility") &&
             Has(trigger, "last_specular_ao_ == specular_ao") && Has(trigger, "last_specular_ao_ = specular_ao;"),
