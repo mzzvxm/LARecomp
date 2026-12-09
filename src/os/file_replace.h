@@ -21,6 +21,8 @@
 // The readers' side: a file that is replaced in one step is never seen half written (a reader that has it open keeps the old one, a reader that opens it after gets the
 // new one), so a reader's own checks (magic, version, sizes inside the file, a hash where the format has one) only fail for a file that is really damaged, and they
 // have to fail cleanly: a file that is not what it should be is left out (and written again later), it is not a crash.
+// On Windows a concurrent reader needs FILE_SHARE_DELETE to open the new file while MoveFileExW still holds its rename handle. An open without this share can get
+// ERROR_SHARING_VIOLATION while the new file is already at the target path.
 // Nothing here needs the game, the SDK or a renderer.
 // ===========================================================================
 
@@ -40,9 +42,13 @@ std::filesystem::path UniqueTempPath(const std::filesystem::path& target);
 // is written to all the time).
 std::filesystem::path TempPathFor(const std::filesystem::path& target);
 
-// Removes the files "<target name>.tmp" and "<target name>.<anything>.tmp" next to `target` whose last write is older than `older_than`.
+enum class TempNamePattern { kAny, kProcessAndCounter };
+
+// Removes stale "<target name>.tmp" and "<target name>.<anything>.tmp" files next to `target`.
+// kProcessAndCounter limits removal to names produced by UniqueTempPath.
 // Returns how many it removed.
-int SweepStaleTemps(const std::filesystem::path& target, std::chrono::seconds older_than);
+int SweepStaleTemps(const std::filesystem::path& target, std::chrono::seconds older_than,
+                    TempNamePattern pattern = TempNamePattern::kAny);
 
 // Whether `name` (a file name, no folder) is a temporary file of the file called `base` ("<base>.tmp" or "<base>.<anything>.tmp").
 bool IsTempNameOf(const std::string& name, const std::string& base);

@@ -26,6 +26,7 @@
 //     (header, size and hash match), LEGACY (no header) or DAMAGED (cut short, a flipped byte in the library or in the header, a header of another file, a byte too many).
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -36,6 +37,7 @@
 #include <fstream>
 #include <iterator>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -54,6 +56,7 @@
 #endif
 
 #include "gpu/cache_file_check.h"
+#include "isoinstaller/iso_extract_publish.h"
 #include "isoinstaller/remembered_install_path.h"
 #include "native_gfx/d3d12/library_file.h"
 #include "os/file_replace.h"
@@ -750,6 +753,133 @@ void TestRememberedInstallPath(const fs::path& dir) {
 #endif
 }
 
+void TestIsoExtractPublication(const fs::path& dir) {
+  using larecomp::iso_install::ExtractAndPublishFile;
+  enum class Fault { kRead, kWrite, kClose, kMove };
+  const struct {
+    Fault fault;
+    const char* name;
+    const char* error_prefix;
+  } cases[] = {
+      {Fault::kRead, "read", "Failed to read"},
+      {Fault::kWrite, "write", "Failed to write"},
+      {Fault::kClose, "close", "Failed to close"},
+      {Fault::kMove, "move", "fixture refused replacement"},
+  };
+  const std::string old_bytes = "previous complete archive";
+  const std::string replacement = "new archive";
+  std::array<uint8_t, 6> buffer{};
+
+  for (const bool replace : {false, true}) {
+    for (const auto& test : cases) {
+      const auto folder = dir / u8"iso-extract-\u8ECA" / (replace ? "replace" : "fresh") / test.name;
+      fs::create_directories(folder);
+      const auto target = folder / "archive.bin";
+      const auto neighbor = folder / "neighbor.bin";
+      Write(neighbor, old_bytes);
+      if (replace) Write(target, old_bytes);
+      const auto destination_unchanged = [&] {
+        return replace ? Read(target) == old_bytes : !fs::exists(target);
+      };
+      std::atomic<uint64_t> copied{0};
+      const auto read_bytes = [&](uint64_t offset, std::span<uint8_t> chunk) {
+        CHECK(destination_unchanged());
+        CHECK(copied == offset);
+        if (offset >= replacement.size() || chunk.size() > replacement.size() - offset) return false;
+        std::memcpy(chunk.data(), replacement.data() + offset, chunk.size());
+        return true;
+      };
+      const auto read_with_fault = [&](uint64_t offset, std::span<uint8_t> chunk) {
+        return read_bytes(offset, chunk) && !(test.fault == Fault::kRead && offset != 0);
+      };
+      int moves = 0;
+      const MoveHooks hooks{
+          .try_move = [&](const fs::path& temp, const fs::path& dest, std::string* why) {
+            ++moves;
+            CHECK(dest == target);
+            CHECK(temp != target && temp.parent_path() == folder);
+            CHECK(destination_unchanged());
+            CHECK(Read(temp) == replacement);
+            *why = "fixture refused replacement";
+            return MoveError::kOther;
+          },
+          .after_temp_file_step = [&](TempFileStep step, std::ofstream& out, const fs::path& temp) {
+            if (step == TempFileStep::kWrite && test.fault == Fault::kWrite && copied != 0) {
+              out.setstate(std::ios::badbit);
+            }
+            if (step == TempFileStep::kClose) {
+              CHECK(!out.is_open());
+              CHECK(Read(temp) == replacement);
+              if (test.fault == Fault::kClose) out.setstate(std::ios::failbit);
+            }
+          },
+      };
+      std::string error;
+      CHECK(!ExtractAndPublishFile(target, replacement.size(), buffer, read_with_fault, copied, error, hooks));
+      CHECK(error.starts_with(test.error_prefix));
+      CHECK(destination_unchanged());
+      CHECK(Read(neighbor) == old_bytes);
+      CHECK(CountTemps(folder) == 0);
+      CHECK(moves == (test.fault == Fault::kMove ? 1 : 0));
+      CHECK(copied == (test.fault == Fault::kRead || test.fault == Fault::kWrite ? buffer.size() : replacement.size()));
+
+      copied = 0;
+      CHECK(ExtractAndPublishFile(target, replacement.size(), buffer, read_bytes, copied, error));
+      CHECK(Read(target) == replacement);
+      CHECK(copied == replacement.size());
+      CHECK(CountTemps(folder) == 0);
+    }
+  }
+
+  const auto folder = dir / "iso-empty";
+  fs::create_directories(folder);
+  const auto target = folder / ".empty";
+  Write(target, old_bytes);
+  std::atomic<uint64_t> copied{0};
+  std::string error;
+  const auto read_empty = [](uint64_t, std::span<uint8_t>) {
+    CHECK(false);
+    return false;
+  };
+  CHECK(ExtractAndPublishFile(target, 0, buffer, read_empty, copied, error));
+  CHECK(fs::is_regular_file(target) && fs::file_size(target) == 0);
+  CHECK(copied == 0);
+  CHECK(CountTemps(folder) == 0);
+}
+
+void TestIsoExtractSweepsInterruptedCopy(const fs::path& dir) {
+  using namespace larecomp::iso_install;
+  const auto folder = dir / "iso-sweep" / "archives";
+  fs::create_directories(folder);
+  const auto stale = folder / ".larecomp-iso.123.1.tmp";
+  const auto stale_dotfile = folder / "_larecomp-iso.123.2.tmp";
+  const auto fresh = folder / ".larecomp-iso.123.3.tmp";
+  const auto unrelated = folder / ".larecomp-iso.notes.tmp";
+  for (const auto& path : {stale, stale_dotfile, fresh, unrelated}) {
+    Write(path, "partial file");
+  }
+  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
+  for (const auto& path : {stale, stale_dotfile, unrelated}) {
+    fs::last_write_time(path, old);
+  }
+
+  SweepStaleIsoTemps(folder);
+  const auto target = folder / "archive.bin";
+  std::array<uint8_t, 1> buffer{};
+  std::atomic<uint64_t> copied{0};
+  std::string error;
+  CHECK(ExtractAndPublishFile(target, 1, buffer, [](uint64_t, std::span<uint8_t> chunk) {
+    chunk.front() = 'a';
+    return true;
+  }, copied, error));
+  CHECK(Read(target) == "a");
+  CHECK(!fs::exists(stale));
+  CHECK(!fs::exists(stale_dotfile));
+  CHECK(Read(fresh) == "partial file");
+  CHECK(Read(unrelated) == "partial file");
+  CHECK(CountTemps(folder) == 2);
+}
+
 void TestInstallerUsesMarkerWriter() {
   // The installer needs an ISO, so pin its publication call inside the extraction callback.
   const auto source = Read(fs::path(__FILE__).parent_path() / "../isoinstaller/larecomp_iso_installer.cpp");
@@ -1018,6 +1148,8 @@ int main(int argc, char** argv) {
   fs::remove_all(dir, ec);
   fs::create_directories(dir, ec);
   TestNames(dir);
+  TestIsoExtractPublication(dir);
+  TestIsoExtractSweepsInterruptedCopy(dir);
   TestSweep(dir);
   TestSame(dir);
   TestRetryRule();
