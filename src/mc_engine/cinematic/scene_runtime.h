@@ -160,6 +160,17 @@ struct SceneObserver {
     bool (*can_start)(const std::string& path) = nullptr;
     void (*started)(const std::string& path) = nullptr;
 };
+
+inline bool SceneCanStart(const SceneObserver* observer, const std::string& path) {
+    return !observer || !observer->can_start || observer->can_start(path);
+}
+
+inline SceneClock::Step AdvanceSceneClock(SceneClock& clock, const SceneObserver* observer, const std::string& path,
+                                          bool ready, bool paused, double dt, double duration) {
+    const bool waiting_to_start = clock.state() == SceneClock::State::kWaiting && !SceneCanStart(observer, path);
+    return clock.Advance(ready, paused || waiting_to_start, dt, duration);
+}
+
 void SetSceneObserver(const SceneObserver* observer);
 // Before t = 0 the clock holds until this says true (the cars are made, the streaming is done), for at most 30 s. Null: no gate.
 void SetSceneReadyGate(bool (*gate)());
