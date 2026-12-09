@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,11 +17,12 @@ CPU_LEVELS = ('baseline', 'x86-64-v3')
 
 
 def code_draft(release):
-    return release['draft'] and release['tag_name'].startswith('code-')
+    tag = release['tag_name']
+    return release['draft'] and release.get('name') == tag and re.fullmatch(r'code-[0-9a-f]{12}', tag) is not None
 
 
 def expired_drafts(releases):
-    ordered = sorted(filter(code_draft, releases), key=lambda row: (row['created_at'], row['id']), reverse=True)
+    ordered = sorted(filter(code_draft, releases), key=lambda row: row['id'], reverse=True)
     return ordered[3:]
 
 
@@ -55,6 +57,7 @@ def prepare(repo, commit):
         try:
             draft = gh('api', '--method', 'POST', api, '--input', '-', body=json.dumps({
                 'tag_name': tag, 'name': tag, 'target_commitish': commit, 'draft': True,
+                'make_latest': 'false',
             }))
         except subprocess.CalledProcessError as error:
             raise ValueError(f'Could not create draft {tag}: {error.stderr}') from error
@@ -77,15 +80,21 @@ def upload(repo, commit, release_id, asset):
     release = live_draft(repo, commit, release_id)
     existing = next((entry for entry in release['assets'] if entry['name'] == asset.name), None)
     if existing:
-        if existing.get('digest') != f'sha256:{sha256_file(asset)}':
-            raise ValueError(f'{asset.name} already exists with different bytes in the draft')
-        return
+        if existing['state'] == 'uploaded':
+            if existing.get('digest') != f'sha256:{sha256_file(asset)}':
+                raise ValueError(f'{asset.name} already exists with different bytes in the draft')
+            return
+        try:
+            gh('api', '--method', 'DELETE', f'repos/{repo}/releases/assets/{existing["id"]}')
+        except subprocess.CalledProcessError as error:
+            if 'HTTP 404' not in (error.stderr or ''):
+                raise
     endpoint = f'https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={quote(asset.name, safe="")}'
     gh('api', '--method', 'POST', endpoint, '--header', 'Content-Type: application/octet-stream', '--input', str(asset))
 
 
-def make_index(repo, commit, entries, assets):
-    targets = {(platform, cpu) for platform in TOOLCHAINS for cpu in CPU_LEVELS}
+def make_index(repo, commit, entries, assets, *, platforms=TOOLCHAINS):
+    targets = {(platform, cpu) for platform in platforms for cpu in CPU_LEVELS}
     if len(entries) != len(targets) or {(entry['os'], entry['cpu_level']) for entry in entries} != targets:
         raise ValueError('The release index requires one entry for each OS and CPU level.')
     uploaded = {asset['name']: asset for asset in assets if asset['state'] == 'uploaded'}
@@ -114,7 +123,8 @@ def finalize(repo, commit, release_id, entries, publish):
         upload(repo, commit, release_id, asset)
     if publish:
         live_draft(repo, commit, release_id)
-        gh('api', '--method', 'PATCH', f'repos/{repo}/releases/{release_id}', '--field', 'draft=false')
+        gh('api', '--method', 'PATCH', f'repos/{repo}/releases/{release_id}',
+           '--field', 'draft=false', '--raw-field', 'make_latest=false')
 
 
 def main():
