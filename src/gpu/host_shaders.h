@@ -544,8 +544,8 @@ inline HostShaderBlob CarRtAoShader() {
 }
 
 // The city's ray traced sun shadows (city_rt_shadow.h): inline ray queries against the car scene's top level, which holds the city's sectors beside the cars.
-inline HostShaderBlob CityRtShadowShader() {
-  return MCLA_GPU_HOST_SHADER_BLOB(city_rt_shadow_cs);
+inline HostShaderBlob CityRtShadowShader(bool sigma = false) {
+  return sigma ? MCLA_GPU_HOST_SHADER_BLOB(city_rt_sigma_trace_cs) : MCLA_GPU_HOST_SHADER_BLOB(city_rt_shadow_cs);
 }
 
 inline HostShaderBlob RtAoTraceShader(bool ms) {
