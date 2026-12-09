@@ -111,6 +111,35 @@ void TestNewSceneCamera() {
     Check(!camera.Pending() && camera.CanStart(starter), "arming a different scene cancels the handover");
 }
 
+void TestNewSceneCameraFallback() {
+    using namespace std::chrono_literals;
+    const std::string starter = "scenes/scene-1.scene";
+    const auto now = dir::NewSceneCamera::Clock::time_point{};
+    dir::NewSceneCamera camera;
+    camera.Arm(starter);
+    Check(camera.UseSelectedCamera() && !camera.OnLoaded(starter, true, now) && camera.CanStart(starter),
+          "selecting another camera before the file loads skips the automatic FREE choice");
+    Check(camera.Notice().find("cancelled") != std::string_view::npos, "the panel can explain why the camera handover was cancelled");
+    camera.OnStarted(starter);
+    Check(!camera.Notice().empty() && !camera.UseSelectedCamera(), "the fallback message survives the start and is only issued once");
+    camera.KeepFor("scenes/other.scene");
+    Check(camera.Notice().empty(), "changing the scene clears the camera notice");
+
+    camera.Arm(starter);
+    camera.OnLoaded(starter, true, now);
+    Check(!camera.CanStart(starter) && camera.Notice().find("Waiting") != std::string_view::npos,
+          "the panel says why the scene is waiting");
+    Check(!camera.Expire(now + 9s) && !camera.CanStart(starter), "the wait admits FREE for the full timeout");
+    Check(camera.Expire(now + 10s) && camera.CanStart(starter) && !camera.Expire(now + 11s) &&
+              camera.Notice().find("timed out") != std::string_view::npos,
+          "the timeout releases the gate once and leaves a message");
+
+    camera.Arm(starter);
+    camera.OnLoaded(starter, true, now);
+    camera.NoteCamera(true);
+    Check(!camera.Expire(now + 10s) && camera.CanStart(starter) && camera.Notice().empty(), "a visible FREE camera does not time out");
+}
+
 // ---------------------------------------------------------------------------------------------------------------- a real scene
 
 const char* kScene =
@@ -1622,6 +1651,7 @@ void TestCollapsedLanes() {
 int main() {
     TestSceneDock();
     TestNewSceneCamera();
+    TestNewSceneCameraFallback();
     TestPicture();
     TestProjector();
     TestSegments();

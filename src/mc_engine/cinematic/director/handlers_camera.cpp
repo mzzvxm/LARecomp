@@ -239,6 +239,7 @@ void RegisterCamera() {
             } else {
                 return r.Fail(ErrorCode::kBadArgs, "camera.mode: 'mode' must be scene, freecam or game");
             }
+            if (mode != "freecam") internal::CancelNewSceneCameraWait();
             Json res = Json::Object();
             res.Set("mode", mode);
             r.Done(std::move(res));
