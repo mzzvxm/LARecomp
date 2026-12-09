@@ -13,6 +13,7 @@ class CitySunSigma {
   bool available() const { return bool(api_); }
   bool Prepare(uint32_t width, uint32_t height);
   HostImage& distance() { return distance_; }
+  HostImage& resolved() { return resolved_; }
   const HostImage* Record(plume::RenderCommandList& list, const HostImage& depth, const HostImage& legacy,
                           const denoiser_capture::GuideView& camera, const float (&sun)[3], float tangent,
                           uint64_t frame, bool reset);
