@@ -21,6 +21,8 @@ from checks import (
 )
 from package import LICENSES, identity, write_package
 
+PREBUILT_MODULE = Path(__file__).resolve().parents[2] / 'cmake/PrebuiltArchive.cmake'
+
 
 class Fixture(unittest.TestCase):
     def setUp(self):
@@ -65,14 +67,16 @@ class Fixture(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('cmake'), 'CMake is required for the source partition test')
     def test_a_new_inactive_kit_source_must_be_classified_in_both_modes(self):
-        repo = Path(__file__).resolve().parents[2]
-        gpu = (repo / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
-        needle = 'target_sources(larecomp_gpu PRIVATE temporal_ffx.cpp)'
-        self.assertIn(needle, gpu)
+        gpu = (PREBUILT_MODULE.parents[1] / 'src/gpu/CMakeLists.txt').read_text(encoding='utf-8')
+        marker = '# END KIT SOURCES'
+        self.assertIn(marker, gpu)
+        changed = gpu.replace(marker, 'if(LARECOMP_FFX_KIT)\n'
+                              '  Target_Sources(\n    larecomp_gpu PRIVATE temporal_XYZ.cpp\n  )\n'
+                              f'endif()\n{marker}', 1)
         fixture = self.source / 'renderer.cmake'
         (self.source / 'CMakeLists.txt').write_text(
             'cmake_minimum_required(VERSION 3.25)\nproject(Partition NONE)\n'
-            f'include("{(repo / "cmake/PrebuiltArchive.cmake").as_posix()}")\n'
+            f'include("{PREBUILT_MODULE.as_posix()}")\n'
             'if(LARECOMP_PUBLIC_ARCHIVE_ONLY OR LARECOMP_PUBLIC_ARCHIVE)\n'
             '  larecomp_check_kit_sources("${CMAKE_CURRENT_SOURCE_DIR}/renderer.cmake")\nendif()\n',
             encoding='utf-8')
@@ -81,11 +85,26 @@ class Fixture(unittest.TestCase):
                 command = ['cmake', '-S', self.source, '-B', self.build / mode[2:].split('=')[0], mode]
                 fixture.write_text(gpu, encoding='utf-8')
                 subprocess.run(command, check=True, capture_output=True, text=True)
-                fixture.write_text(gpu.replace(needle, needle + '\n    target_sources(larecomp_gpu PRIVATE temporal_xyz.cpp)'),
-                                   encoding='utf-8')
+                fixture.write_text(changed, encoding='utf-8')
                 planted = subprocess.run(command, check=False, capture_output=True, text=True)
                 self.assertNotEqual(planted.returncode, 0)
-                self.assertIn('Renderer kit source src/gpu/temporal_xyz.cpp must be listed as local', planted.stderr)
+                self.assertIn('Renderer kit source src/gpu/temporal_XYZ.cpp must be listed as local', planted.stderr)
+
+    @unittest.skipUnless(shutil.which('cmake'), 'CMake is required for the archive member test')
+    def test_consumer_requires_a_member_for_each_public_translation_unit(self):
+        (self.source / 'CMakeLists.txt').write_text(
+            'cmake_minimum_required(VERSION 3.25)\nproject(Partition NONE)\n'
+            f'include("{PREBUILT_MODULE.as_posix()}")\n'
+            'set_property(GLOBAL PROPERTY LARECOMP_PREBUILT_MEMBERS existing.cpp.obj)\n'
+            'larecomp_partition_sources(larecomp kept src/mc_engine/hooks/race_line.cpp existing.cpp ${planted})\n'
+            'if(NOT kept STREQUAL "src/mc_engine/hooks/race_line.cpp")\n'
+            '  message(FATAL_ERROR "Incorrect local source set: ${kept}")\nendif()\n',
+            encoding='utf-8')
+        command = ['cmake', '-S', self.source, '-B', self.build, '-DLARECOMP_PUBLIC_ARCHIVE=archive.a']
+        subprocess.run(command, check=True, capture_output=True, text=True)
+        rejected = subprocess.run([*command, '-Dplanted=missing.cpp'], check=False, capture_output=True, text=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('Prebuilt source missing.cpp is neither an archive member nor listed as', rejected.stderr)
 
     def test_closure_refuses_game_vendor_and_unlisted_roots(self):
         sdk = self.root / 'sdk'
