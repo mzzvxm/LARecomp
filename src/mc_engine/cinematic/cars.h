@@ -83,6 +83,7 @@ std::shared_ptr<PlayerModelResult> RestorePlayerModel();
 
 // Every car key due by now was handed to the cars and every scene car has a readable pose: what the ready gate waits for. `waiting_for` says what is missing.
 bool SceneCarsSettled(std::string* waiting_for = nullptr);
+bool ScenePlayerPlacementSettled(std::string* waiting_for = nullptr);
 
 // The routes the scene's `path` keys name, as read (x, y, z, speed per point; y is 0 for a route with no heights).
 struct SceneRouteInfo {

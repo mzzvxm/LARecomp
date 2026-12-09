@@ -514,6 +514,7 @@ class Director {
     bool ReportHoldPlacement(const std::string& car, double clock, uint64_t update, bool called,
                              const CarSuspension& suspension = {});
     void RequirePlacements();
+    bool PlayerPlacementSettled(std::string* waiting_for = nullptr) const;
     bool CarsSettled(std::optional<double> take_clock, std::string* waiting_for = nullptr) const;
     struct Placement {
         bool spawn_complete = false;
