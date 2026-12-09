@@ -752,7 +752,7 @@ void WriteInfoFile(State& s) {
     std::error_code abs_ec;
     j.Set("slot", internal::Utf8(std::filesystem::absolute(p, abs_ec).parent_path().filename()));
     j.Set("exe", "larecomp");
-    j.Set("version", LARECOMP_VERSION_LABEL);
+    j.Set("version", larecomp::kBuildId);
     j.Set("scene", SceneFilePath());
     j.Set("started", IsoUtc(s.started_unix));
     std::string err;
@@ -774,7 +774,7 @@ void Start(State& s) {
     s.server->SetHello([] {
         State& st = S();
         Json h = Json::Object();
-        h.Set("version", LARECOMP_VERSION_LABEL);
+        h.Set("version", larecomp::kBuildId);
 #if defined(_WIN32)
         h.Set("pid", static_cast<int>(_getpid()));
 #else

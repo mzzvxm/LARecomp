@@ -153,28 +153,19 @@ void LoadMclaFonts(ImFontAtlas* atlas) {
                              fonts::kFontLarecompLogo, fonts::kFontLarecompLogoSize, 18.0f,
                              font_cfg);
 
-  // The banner faces (see MclaFonts::banner), rasterized near the size the
-  // picker draws them at and limited to the banner's characters so the large
-  // glyphs cost little atlas space. The ranges must outlive the atlas build.
+  // Rasterize the banner near its draw size and keep only the wordmark glyphs
+  // to save atlas space. The ranges must outlive the atlas build.
   static ImVector<ImWchar>& word_ranges = larecomp::Leak<ImVector<ImWchar>>();
-  static ImVector<ImWchar>& credit_ranges = larecomp::Leak<ImVector<ImWchar>>();
   if (word_ranges.empty()) {
     ImFontGlyphRangesBuilder word;
     word.AddText(kBannerWord);
     word.BuildRanges(&word_ranges);
-    ImFontGlyphRangesBuilder credit;
-    credit.AddText(kBannerCredit);
-    credit.BuildRanges(&credit_ranges);
   }
-  // Rasterized a little above the size they are drawn at on common screens,
-  // so they are scaled down (sharp) rather than up. The bytes are kept: the
-  // banner also reads the faces' kerning from them (RegisterKerning).
+  // The banner scales down from 160 px on common screens. Its font data
+  // also supplies the kerning pairs.
   static std::vector<unsigned char>& word_ttf = larecomp::Leak<std::vector<unsigned char>>(
       FaceBytes(dir, "LARecomp Logo Font Alt.ttf", fonts::kFontLarecompLogoAlt,
                 fonts::kFontLarecompLogoAltSize));
-  static std::vector<unsigned char>& credit_ttf = larecomp::Leak<std::vector<unsigned char>>(
-      FaceBytes(dir, "LARecomp Wide Font.ttf", fonts::kFontLarecompWide,
-                fonts::kFontLarecompWideSize));
   ImFontConfig banner_cfg = font_cfg;
   banner_cfg.FontDataOwnedByAtlas = false;
   banner_cfg.OversampleH = 1;
@@ -182,12 +173,7 @@ void LoadMclaFonts(ImFontAtlas* atlas) {
   banner_cfg.GlyphRanges = word_ranges.Data;
   g_fonts.banner = atlas->AddFontFromMemoryTTF(word_ttf.data(), static_cast<int>(word_ttf.size()),
                                                160.0f, &banner_cfg);
-  banner_cfg.OversampleH = 2;
-  banner_cfg.GlyphRanges = credit_ranges.Data;
-  g_fonts.banner_credit = atlas->AddFontFromMemoryTTF(
-      credit_ttf.data(), static_cast<int>(credit_ttf.size()), 40.0f, &banner_cfg);
   RegisterKerning(g_fonts.banner, word_ttf);
-  RegisterKerning(g_fonts.banner_credit, credit_ttf);
 
   if (g_fonts.body) {
     ImGui::GetIO().FontDefault = g_fonts.body;

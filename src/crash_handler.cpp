@@ -7,6 +7,7 @@
 #include "crash_options.h"
 #include "exit_fast.h"
 #include "larecomp_log.h"
+#include "larecomp_version.h"
 #include "process_exit.h"
 #include "title_memory.h"
 
@@ -127,6 +128,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* ep) {
 
     const auto* er = ep->ExceptionRecord;
     LARECOMP_CRASH_ERROR("!!! CRASH DETECTED !!!");
+    LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogTitleMemory();
     LARECOMP_CRASH_ERROR("Codigo: 0x{:08X} no endereco 0x{:016X}",
                          static_cast<unsigned>(er->ExceptionCode),
@@ -199,6 +201,7 @@ namespace {
 void LogCurrentStack(const char* reason, const char* detail = nullptr) {
     std::lock_guard<std::mutex> lock(g_sym_mtx);
     LARECOMP_CRASH_ERROR("!!! ABORT DETECTED !!! ({})", reason);
+    LARECOMP_CRASH_ERROR("Build: {}", larecomp::kBuildId);
     LogTitleMemory();
     if (detail && *detail) {
         LARECOMP_CRASH_ERROR("Detalhe: {}", detail);
@@ -541,7 +544,7 @@ void InstallCrashLogger() {
     if (const std::filesystem::path named(rex::GetLogger().file_name.Get()); named.is_absolute()) {
         log_path = named.string();
     }
-    lx::InstallEarly(log_path.c_str(), lx::LocalUtcOffsetSeconds(), &FlushLogsOnHelperThread);
+    lx::InstallEarly(log_path.c_str(), lx::LocalUtcOffsetSeconds(), &FlushLogsOnHelperThread, larecomp::kBuildId);
     lx::S().skip_signal = &SehRegionActive;
 
     // The paths that kill the process without a signal of their own reaching the handlers above.
