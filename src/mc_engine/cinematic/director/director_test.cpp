@@ -49,6 +49,7 @@
 #include "settings_ui/sha256.h"
 #include "scene.h"
 #include "scene_edit.h"
+#include "scene_new.h"
 #include "scene_publication.h"
 #include "still_name.h"
 #include "session_settle.h"
@@ -812,6 +813,79 @@ void TestPng() {
     std::filesystem::remove_all(dir);
 }
 
+void TestNewScenePublication() {
+    namespace fs = std::filesystem;
+    const auto working = larecomp::os::UniqueTempPath(fs::temp_directory_path() / "larecomp_director_new");
+    fs::create_directory(working);
+    const auto scenes = working / "scenes";
+    const auto read = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    fs::path write_root = working;
+    Engine engine;
+    int loads = 0;
+    std::string scene_text;
+    engine.Register("scene.new", [&](const Request& req, const Responder& r) {
+        HandleSceneNew(req, r, working, write_root, [&](const fs::path& path, const Responder& reply) {
+            ++loads;
+            scene_text = read(path);
+            Json result = Json::Object();
+            result.Set("path", scene_publication::PathUtf8(path));
+            result.Set("state", "pending");
+            reply.Done(std::move(result));
+        });
+    }, SceneNewSchema());
+    const auto create = [&](const std::string& name, double end) {
+        Request req;
+        req.cmd = "scene.new";
+        req.args.Set("name", name);
+        req.args.Set("end", end);
+        Reply reply;
+        engine.RunNow(std::move(req), [&](const Reply& result) { reply = result; });
+        return reply;
+    };
+    const auto name_taken = [](const Reply& r) {
+        return !r.ok && r.code == ErrorCode::kRefused && r.details.BoolOr("name_taken", false);
+    };
+
+    for (const auto& name : {"", "../outside", "dir/name", "bad name", "scene.scene", "cOm1", "NUL"}) {
+        const auto reply = create(name, 12.0);
+        Check(!reply.ok && reply.code == ErrorCode::kBadArgs && !fs::exists(scenes) && loads == 0,
+              "bad scene name writes and loads nothing");
+    }
+    for (const double end : {0.0, -1.0, 86401.0, std::numeric_limits<double>::infinity()}) {
+        const auto reply = create("scene-1", end);
+        Check(!reply.ok && reply.code == ErrorCode::kBadArgs && !fs::exists(scenes) && loads == 0,
+              "bad scene end writes and loads nothing");
+    }
+    write_root = working / "other";
+    const auto refused = create("scene-1", 12.0);
+    Check(!refused.ok && refused.code == ErrorCode::kRefused && !fs::exists(scenes) && loads == 0,
+          "a new scene must stay within the Director write root");
+    write_root = working;
+
+    CheckEq(SuggestSceneName(working), "scene-1", "suggest the first free name");
+    Check(create("scene-1", 12.125).ok && loads == 1, "new scene publishes before requesting a load");
+    const std::string original = "scene scene-1 fps 60 step 1/60\nend 12.125\n";
+    CheckEq(scene_text, original, "load reads the complete starter file");
+    const auto parsed = ParseScene(scene_text);
+    Check(parsed.Ok() && parsed.scene.Duration() == 12.125, "starter parses with its fractional end");
+    const auto existing = scenes / "scene-1.scene";
+    Check(name_taken(create("scene-1", 4.0)) && read(existing) == original && loads == 1,
+          "an existing file returns name_taken and stays byte for byte unchanged");
+
+    const auto raced = scenes / "scene-2.scene";
+    Check(SuggestSceneName(working) == "scene-2" && !SceneNameTaken(working, "scene-2"), "name check sees an available scene");
+    std::string other_bytes = "someone else's scene";
+    other_bytes.append("\0\r\n", 3);
+    std::string error;
+    Check(scene_publication::WriteExclusive(raced, other_bytes, &error), "another writer claims the name before create");
+    Check(name_taken(create("scene-2", 8.0)) && read(raced) == other_bytes && loads == 1,
+          "a file created after the name check returns name_taken and preserves all bytes");
+    fs::remove_all(working);
+}
+
 void TestScenePublication() {
     const auto dir = larecomp::os::UniqueTempPath(std::filesystem::temp_directory_path() / "larecomp_director_scene");
     const auto scene = dir / "scene.scene";
@@ -1419,6 +1493,7 @@ int main() {
     TestMath();
     TestPng();
     TestScenePublication();
+    TestNewScenePublication();
     TestStillNames();
     TestServer();
     mc::cinematic::director::SessionSettle settle;

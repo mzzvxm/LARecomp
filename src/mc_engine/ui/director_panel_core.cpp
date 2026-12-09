@@ -916,6 +916,12 @@ std::vector<Cmd> CommandsForFlyEvents(const fc::Events& ev, const dir::Snapshot*
 Cmd PlayCmd() {
     return Make("transport.play");
 }
+Cmd NewSceneCmd(const std::string& name, double end) {
+    Cmd cmd = Make("scene.new");
+    cmd.args.Set("name", name);
+    cmd.args.Set("end", end);
+    return cmd;
+}
 Cmd PauseCmd() {
     return Make("transport.pause");
 }

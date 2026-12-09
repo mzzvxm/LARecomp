@@ -55,6 +55,7 @@
 #include "larecomp_log.h"
 #include "larecomp_version.h"
 #include "line_server.h"
+#include "scene_new.h"
 #include "mc_engine/display/ultrawide.h"
 #include "settings/larecomp_settings.h"
 
@@ -126,6 +127,7 @@ struct State {
     uint64_t tick = 0;
     uint64_t serial = 0;
     uint64_t scene_epoch = 0;
+    NewSceneCamera new_scene_camera;
     std::unique_ptr<LineServer> server;
     std::string info_path;
     std::string token;
@@ -288,6 +290,7 @@ void NoteCameraHook(uint8_t* base, uint32_t sp, uint32_t mode, CameraSource who)
     v.near_plane = near_plane;
     v.far_plane = far_plane;
     cs.view = v;
+    s.new_scene_camera.NoteCamera(who == CameraSource::kFreecam);
 }
 
 void NoteSceneCameraWritten(uint8_t* base, uint32_t sp, uint32_t mode) {
@@ -414,6 +417,7 @@ void EnsureDoc() {
 // A scene text was loaded by the runner (from the file, or the Director's own text).
 static void OnLoaded(const std::string& path, const std::string& text, bool ok, int errors, bool soft, const char* by) {
     State& s = S();
+    if (s.new_scene_camera.OnLoaded(path, ok)) SelectFreeCamera();
     SceneDoc& d = Doc();
     ++s.scene_epoch;
     Json f = Json::Object();
@@ -463,7 +467,19 @@ static void OnKey(const Event& e, double t) {
     PublishEvent("key.reached", std::move(f));
 }
 
-static const SceneObserver kObserver = {&OnLoaded, &OnKey};
+void SelectFreeCameraOnLoad(const std::string& path) {
+    S().new_scene_camera.Arm(path);
+}
+
+static bool CanStartScene(const std::string& path) {
+    return S().new_scene_camera.CanStart(path);
+}
+
+static void OnStarted(const std::string& path) {
+    S().new_scene_camera.OnStarted(path);
+}
+
+static const SceneObserver kObserver = {&OnLoaded, &OnKey, &CanStartScene, &OnStarted};
 
 static void KeepRevisionFile(const SceneDoc& d, int64_t rev, const std::string& text) {
     // scenes\.director\<name>\rev-N.scene next to the scene (local; git-ignored): the text as it was at that revision. Best effort.
@@ -789,6 +805,7 @@ void Stop(State& s) {
     s.server.reset();
     GlobalEngine().SetEnabled(false);
     SetSceneObserver(nullptr);
+    s.new_scene_camera = {};
     SetSceneReadyGate(nullptr);
     SetSceneSoftReload(false);
     SceneClearWorldOverride();
@@ -991,6 +1008,7 @@ void Tick() {
     internal::EnsureDoc();
     Engine& e = GlobalEngine();
     e.RunQueued();
+    if (s.new_scene_camera.Pending()) s.new_scene_camera.KeepFor(larecomp::cvar::GetFlagByName("mcla_scene"));
     e.PollDeferred();
     internal::TickCaptureHandlers();
     internal::TickCarHandlers();

@@ -96,6 +96,8 @@ std::filesystem::path SceneFolder();
 // The lexical rule (director_math.h CheckRelativePath) and a check that the result stays under its base even through links. `under_scene`: relative to the scene's
 // folder, else to the write root. False with `error` (a `refused` message).
 bool ResolveWritePath(std::string_view user, bool under_scene, std::filesystem::path* out, std::string* error);
+void SelectFreeCamera();
+void SelectFreeCameraOnLoad(const std::string& path);
 std::string Utf8(const std::filesystem::path& p);
 std::filesystem::path FromUtf8(const std::string& s);
 
