@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <regex>
 #include <sstream>
@@ -175,8 +176,8 @@ void TestExactAlpha() {
   // the flag bits do not overlap each other
   const uint32_t fields[] = {0xFu << kFlagRaysShift, 3u << kFlagAlphaShift, kFlagCarImage, kFlagVehicleReceivers, kFlagSelective, kFlagBounds,
                              mcla::gpu::cabin_shadow::kCabinCityRtFlag, 0xFFu << kFlagAlphaRefShift, kFlagAlphaStats, kFlagView, kFlagCheck, kFlagDistanceView};
-  for (size_t i = 0; i < 7; ++i)
-    for (size_t j = i + 1; j < 7; ++j) CHECK((fields[i] & fields[j]) == 0);
+  for (size_t i = 0; i < std::size(fields); ++i)
+    for (size_t j = i + 1; j < std::size(fields); ++j) CHECK((fields[i] & fields[j]) == 0);
   // the picture: which way a pixel's rays went
   CHECK(AlphaViewValue(0) == kViewNoCandidate && AlphaViewValue(kPathCandidate | kPathExact) == kViewExact && AlphaViewValue(kPathCandidate | kPathFallback) == kViewFallback &&
         AlphaViewValue(kPathCandidate | kPathFallback | kPathExact) == kViewFallback);
