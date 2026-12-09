@@ -17,6 +17,8 @@ int main() {
   check(!XessMotionMatches(9, 9, render, smaller, render), "reject smaller depth");
   check(!XessMotionMatches(9, 9, render, render, smaller), "reject smaller motion");
   check(!XessMotionMatches(9, 9, {}, {}, {}), "reject zero areas");
+  check(!XessMotionMatches(9, 9, {0, 720}, {0, 720}, {0, 720}), "reject zero width");
+  check(!XessMotionMatches(9, 9, {1280, 0}, {1280, 0}, {1280, 0}), "reject zero height");
 
   constexpr XessGeometry fitted{render, {1920, 1080}, {320, 180, 1280, 720}};
   constexpr XessInputHistory previous{9, fitted};
@@ -24,6 +26,7 @@ int main() {
   check(previous.ResetFor(10, fitted, true), "reset on camera cut");
   check(previous.ResetFor(11, fitted, false), "reset after a missed frame");
   check(XessInputHistory{}.ResetFor(10, fitted, false), "reset after a skipped present");
+  check(XessInputHistory{0, fitted}.ResetFor(1, fitted, false), "a missing previous frame always resets");
   check(previous.ResetFor(10, {render, {1920, 1080}, {321, 180, 1280, 720}}, false), "reset after region moves");
   check(previous.ResetFor(10, {smaller, fitted.output, fitted.region}, false), "reset after render size changes");
   check(previous.ResetFor(10, {render, {1600, 900}, fitted.region}, false), "reset after output size changes");
