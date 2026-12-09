@@ -174,6 +174,14 @@ void SelectionAndBudget() {
 }  // namespace
 
 int main() {
+  Check(ApplyTargetMatches(1920, 1080, 1280, 736, 30), "a 1.5x guest-padded colour target must pass");
+  Check(ApplyTargetMatches(1920, 1080, 1920, 1088, 20), "a 1x guest-padded colour target must pass");
+  Check(ApplyTargetMatches(1280, 720, 1280, 720, 20), "an unpadded colour target must pass");
+  Check(!ApplyTargetMatches(960, 540, 1280, 736, 30), "a larger colour target must not use grid coordinates");
+  Check(!ApplyTargetMatches(1920, 1080, 1919, 1088, 20), "a smaller colour target must be refused");
+  Check(!ApplyTargetMatches(1920, 1080, 1921, 1088, 20), "non-padding size changes must be refused");
+  Check(!ApplyTargetMatches(0, 1080, 0, 1088, 20), "an empty grid must be refused");
+  Check(!ApplyTargetMatches(1920, 1080, 1920, 1088, 0), "a missing scale must be refused");
   ActorParts();
   LightingAndCamera();
   SelectionAndBudget();
