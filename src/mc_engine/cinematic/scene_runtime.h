@@ -157,6 +157,8 @@ WorldState SceneWorldOverride(bool* on);
 struct SceneObserver {
     void (*loaded)(const std::string& path, const std::string& text, bool ok, int errors, bool soft, const char* by);
     void (*key)(const Event& event, double t);
+    bool (*can_start)(const std::string& path) = nullptr;
+    void (*started)(const std::string& path) = nullptr;
 };
 void SetSceneObserver(const SceneObserver* observer);
 // Before t = 0 the clock holds until this says true (the cars are made, the streaming is done), for at most 30 s. Null: no gate.
