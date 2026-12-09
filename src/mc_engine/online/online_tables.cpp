@@ -20,7 +20,6 @@
 
 #include "online_common.h"
 #include "larecomp_guest.h"
-#include "larecomp_version.h"
 #include "settings/immortal.h"
 #include "spdlog_console.h"  // LarecompLogFolder()
 
@@ -67,7 +66,7 @@ std::string Utf8(const std::filesystem::path& p) {
 
 Tables Collect() {
   Tables t;
-  t.game_version = larecomp::kVersionLabel;
+  t.game_version = kCompatibilityLabel;
   const StatsStatus st = ReadStatsSchema(LiveGuestReader(), kSpaAddress, &t.stats);
   t.stats_available = st == StatsStatus::kOk;
   if (!t.stats_available) t.stats_error = StatsStatusText(st);
