@@ -15,9 +15,18 @@
 | Tunnel road PS, day | `xCityTunnelRoad::PSCityTunnelRoad` | `8EC549775CE702DF` |
 | Tunnel road PS, night | `xCityTunnelRoad::PSMultiLight` | `922697AD3493F601` |
 
-The road pixel shader divides the projected UV by W, adds the ripple, samples `ReflectionSampler`, and blends the texel over the lit road using the game's wetness and puddle terms. Windows and water sample the same resolve. `side_view_reflection.cpp` identifies the pass and implements ROAD REFLECTIONS. GAME keeps the 256² view and two samples. HIGH and ULTRA draw it one sample per pixel at 512² and 768² respectively. The resolve is read directly at that size.
+The road pixel shader divides the projected UV by W, adds the ripple, samples `ReflectionSampler`, and blends the texel over the lit road using the game's wetness and puddle terms. Windows and water sample the same resolve. `side_view_reflection.cpp` identifies the pass and implements PLANAR REFLECTION DETAIL. GAME keeps the 256² view and two samples. HIGH and ULTRA start at 512² and 768² at 720p. Both use one sample per pixel and bilinear filtering for the resolve. The view grows with render output up to 1536².
 
-## Filter
+| 16:9 render output | High | Ultra |
+| --- | --- | --- |
+| 1280×720 and below | 512² · 7 MiB | 768² · 16 MiB |
+| 1920×1080 | 768² · 16 MiB | 1152² · 35 MiB |
+| 2560×1440 | 1024² · 28 MiB | 1536² · 63 MiB |
+| 3840×2160 | 1536² · 63 MiB | 1536² · 63 MiB |
+
+These are approximate costs for colour, depth and resolve before allocation padding. Ultra gives more detail below the cap. Both settings reach the cap at 4K.
+
+## Optional road blur
 
 `mcla_gpu_road_mirror_blur` is a live switch under **DEBUG → PICTURE FIXES → ROAD MIRROR BLUR**, off by default. When enabled, a pixel shader variant softens the four road shaders above. It runs a separable 3×3 Gaussian at the existing lookup, using mip 0 of the already resolved side view. This keeps the change local to asphalt, and works independently of SSR.
 

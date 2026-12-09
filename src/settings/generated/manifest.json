@@ -4085,7 +4085,7 @@
   "type": "std::string",
   "default": "\"auto\"",
   "category": "MCLA/GPU",
-  "help": "\"How sharp the road reflection is: the wet roads, the shop and building windows and the water \"\n    \"show a mirror image of the city that the game draws at 256x256 and stretches over the whole \"\n    \"screen, which is why it looks soft. game (the game's own 256x256), high (512x512), ultra \"\n    \"(768x768), or auto (game on an integrated graphics chip, high on any other card). Costs a \"\n    \"little graphics card time and video memory (about 4 MiB for high, 13 MiB for ultra). Live.\"",
+  "help": "\"Controls the detail of the planar reflection used by wet roads, windows and water. \"\n    \"Game keeps the original 256x256 view. High and Ultra use bilinear filtering and start at 512x512 and 768x768 at 720p. \"\n    \"Both grow with render output and reach 1536x1536 at 4K. At 720p the views use about 7 MiB and 16 MiB. \"\n    \"At the cap they use about 63 MiB each, including colour, depth and resolve. Auto follows the hardware class. Live.\"",
   "traits": [
    "rex::Allowed(\"auto\", \"game\", \"high\", \"ultra\")"
   ],
