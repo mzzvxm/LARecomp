@@ -916,6 +916,11 @@ std::vector<Cmd> CommandsForFlyEvents(const fc::Events& ev, const dir::Snapshot*
 Cmd PlayCmd() {
     return Make("transport.play");
 }
+bool HasScene(const dir::Snapshot& snapshot) {
+    // The Director keeps its document after unload. Failed and pending loads still have a dock.
+    return !snapshot.scene_path.empty() && snapshot.transport.state != "off";
+}
+
 Cmd NewSceneCmd(const std::string& name, double end) {
     Cmd cmd = Make("scene.new");
     cmd.args.Set("name", name);
