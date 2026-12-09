@@ -96,8 +96,8 @@ class GPUSettings final : public rex::SettingOwner {
                       "emulated GPU (RENDERER: XENIA) runs on the same one unless d3d12_adapter or "
                       "vulkan_device is set.", rex::kRequiresRestart);
 
-  REX_SETTING(std::string, mcla_gpu_anisotropy, "game", "Anisotropic texture filtering: game (the game's own fetch constants), off, 2, 4, 8 or 16. "
-    "Applies to mipmapped textures whose min, mag and mip filters are all linear. Live.");
+  REX_SETTING(std::string, mcla_gpu_anisotropy, "game", "Sharpens surface textures viewed at an angle. "
+    "Choose game (original filtering), off, 2, 4, 8 or 16. Changes apply immediately.");
 
   REX_SETTING(std::string, mcla_gpu_ao, "auto", "Ambient occlusion: darkens creases, kerbs and where objects meet. On uses screen-space occlusion. "
     "Ray Traced uses geometry and falls back to screen space where rays are unavailable. "
