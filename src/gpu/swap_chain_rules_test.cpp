@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
   check(requires_park(force_loss, "swap_chain_.ReleaseNativeChain()"), "forced loss requires a parked pacer");
   check(Before(hdr, "const bool parked = bool(fg_pause);", "BeginParkedSwitch(parked,") &&
             Before(hdr, "BeginParkedSwitch(parked,", "swap_chain_.Recreate(") &&
-            Before(hdr, "FrameGeneration::PauseScope fg_pause(fg_);\n  if (!fg_pause) return false;",
+            Before(hdr, "FrameGeneration::PauseScope fg_pause(fg_);\n  if (!fg_pause) {",
                    "swap_chain_.Recreate("),
         "HDR requires a parked pacer on both platforms");
 
@@ -299,7 +299,7 @@ int main(int argc, char** argv) {
   check(chain_init.find("g_xess_fg_status.Set(XessFgReason::kUnknown)") != std::string_view::npos &&
         chain_shutdown.find("g_xess_fg_status.Set(XessFgReason::kUnknown)") == std::string_view::npos,
         "the XeSS probe resets for a new device, not at shutdown");
-  const auto make_chain = FunctionBody(chain_source, "bool SwapChain::MakeChain(bool hdr10)");
+  const auto make_chain = FunctionBody(chain_source, "bool SwapChain::MakeChain(PresentOutput output)");
   check(Before(make_chain, "return CreateSwapChainWithFallback(", "XessProxy::Create") &&
             Before(make_chain, "XessProxy::Release(xess_proxy_)", "return Queue()->createSwapChain(desc)"),
         "the native XeSS create hook restores plain presentation after proxy refusal");
@@ -315,7 +315,7 @@ int main(int argc, char** argv) {
             Before(rebind, "auto next = replace_xell();", "XessProxy::Prepare(*device_, std::move(next))"),
         "XeLL replacement runs between proxy retirement and rebinding");
   const auto retired = recreate_on.find("const bool released = ReleaseNativeChain();");
-  const auto rebuild_plain = recreate_on.find("if (!MakeChain(hdr10)");
+  const auto rebuild_plain = recreate_on.find("if (!MakeChain(output)");
   check(retired < rebuild_plain && rebuild_plain < recreate_on.find("return Recreated::kLost;", retired),
         "a healthy device can rebuild its plain chain after failed XeSS teardown");
   const auto install = FunctionBody(chain_source, "bool SwapChain::InstallXessProxy(");
