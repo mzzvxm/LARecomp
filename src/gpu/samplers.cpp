@@ -138,7 +138,7 @@ void Samplers::Shutdown() {
 }
 
 uint32_t Samplers::Get(const uint32_t fetch_dwords[6], uint32_t mip_min, uint32_t mip_max,
-                       int32_t extra_bias) {
+                       int32_t extra_bias, bool force_linear) {
   xe::TextureFetch fetch;
   std::memcpy(&fetch, fetch_dwords, sizeof(fetch));
 
@@ -159,8 +159,8 @@ uint32_t Samplers::Get(const uint32_t fetch_dwords[6], uint32_t mip_min, uint32_
   if (aniso != xe::AnisoFilter::kDisabled) {
     d.mag_linear = d.min_linear = d.mip_linear = 1;
   } else {
-    d.mag_linear = fetch.mag_filter == xe::TextureFilter::kLinear;
-    d.min_linear = fetch.min_filter == xe::TextureFilter::kLinear;
+    d.mag_linear = force_linear || fetch.mag_filter == xe::TextureFilter::kLinear;
+    d.min_linear = force_linear || fetch.min_filter == xe::TextureFilter::kLinear;
     d.mip_linear = mip_filter == xe::TextureFilter::kLinear;
   }
   d.border = uint8_t(fetch.border_color);

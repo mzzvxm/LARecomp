@@ -111,14 +111,9 @@ SideScales Wanted(Scale output) {
       out[view] = OutputScale(output, rule.enabled && rule.enabled());
       continue;
     }
-    Scale scale = ScaleOfLevel(LevelOf(view));
-    if (rule.test_scale) {
-      const Scale test = rule.test_scale();
-      if (!test.none()) {
-        scale = test;
-      }
-    }
-    out[view] = scale;
+    const Scale test = rule.test_scale ? rule.test_scale() : Scale::None();
+    const Scale level = ScaleOfLevel(LevelOf(view));
+    out[view] = !test.none() ? test : rule.scale_for_output ? rule.scale_for_output(level, output) : level;
   }
   return out;
 }
@@ -129,6 +124,9 @@ SideScales FollowOutput(const SideScales& side, Scale output) {
     const SideViewRule& rule = Rule(view);
     if (rule.follows_output) {
       out[view] = OutputScale(output, rule.enabled && rule.enabled());
+    } else if (rule.scale_for_output) {
+      const Scale test = rule.test_scale ? rule.test_scale() : Scale::None();
+      out[view] = test.none() ? rule.scale_for_output(ScaleOfLevel(LevelOf(view)), output) : test;
     }
   }
   return out;
