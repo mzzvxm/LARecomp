@@ -432,6 +432,9 @@ void Writers(const fs::path& take) {
     const auto local_shadow = Read(root / "local_shadow_hit/frame_0.bin");
     Check(local_shadow.size() == 64 && local_shadow[15] == 16 && local_shadow[32] == 33 && local_shadow[63] == 56,
           "local shadow preserves four full float32 channels without row padding");
+    Check(Read(root / "local_shadow_hit/meta.json").contains(
+              "\"channel_names\":[\"blocker_metres\",\"emitter_metres\",\"radius_metres\",\"eligible\"]"),
+          "local shadow names its distance and eligibility lanes");
     Check(Read(root / "motion/frame_0.bin").substr(0, 8) == std::string("\1\2\3\4\11\12\13\14", 8), "packed two-channel motion");
     Check(Read(root / "roadrefl/frame_0.bin").size() == 16 &&
           Read(root / "roadrefl/meta.json").contains("\"domain\":\"road-reflection-lobe-v1\",\"channel_names\":[\"combined_luma\",\"screen_confidence\"],\"source_w\":8,\"source_h\":4,\"x\":2,\"y\":1"),

@@ -64,20 +64,22 @@ void* CreateSigma(plume::RenderDevice& device, uint16_t width, uint16_t height, 
   return nullptr;
 }
 
+template <bool HistoryFree>
 void* RecordSigma(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
                   const float (&to_light)[3], const NrdBounceImage (&images)[5]) noexcept try {
   if (!IsSigmaUnitDirection(to_light)) return nullptr;
   nrd::SigmaSettings settings;
+  if constexpr (HistoryFree) settings.maxStabilizedFrameNum = 0;
   std::copy_n(to_light, 3, settings.lightDirection);
   const auto plane = [&](size_t i) { return NrdPlane{images[i].texture, images[i].view}; };
   return static_cast<NrdDispatch*>(instance)->RecordSigma(list, CommonSettings(frame), settings,
-      {plane(0), plane(1), plane(2), plane(3), plane(4)}).release();
+      {plane(0), plane(1), plane(2), plane(3), plane(4)}, {}, HistoryFree).release();
 } catch (...) {
   return nullptr;
 }
 
 constexpr NrdSigmaDispatchApi kSigmaDispatch{NRD_PLUME_ABI, CreateSigma, kDispatch.destroy,
-    RecordSigma, kDispatch.submitted, kDispatch.release};
+    RecordSigma<false>, kDispatch.submitted, kDispatch.release};
 }  // namespace
 }  // namespace mcla::gpu
 
@@ -87,4 +89,10 @@ NRD_LOCAL_EXPORT const mcla::gpu::NrdBounceDispatchApi* LarecompNrdBounceDispatc
 
 NRD_LOCAL_EXPORT const mcla::gpu::NrdSigmaDispatchApi* LarecompNrdSigmaDispatchV1() noexcept {
   return &mcla::gpu::kSigmaDispatch;
+}
+
+NRD_LOCAL_EXPORT void* LarecompNrdSigmaRecordHistoryFreeV1(void* instance, plume::RenderCommandList& list,
+    const mcla::gpu::NrdBounceFrame& frame, const float (&to_light)[3],
+    const mcla::gpu::NrdBounceImage (&images)[5]) noexcept {
+  return mcla::gpu::RecordSigma<true>(instance, list, frame, to_light, images);
 }
