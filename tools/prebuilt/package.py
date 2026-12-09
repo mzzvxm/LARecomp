@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 LICENSES = (
     'LICENSE', 'LICENSE-ADDITIONAL-TERMS.md', 'NOTICE',
+    'tools/prebuilt/LAR-RXSDK-LICENSE.txt',
     'thirdparty/o1heap/LICENSE', 'thirdparty/tomlplusplus/LICENSE',
     'thirdparty/plume/LICENSE', 'thirdparty/plume/contrib/D3D12MemoryAllocator/LICENSE.txt',
     'thirdparty/plume/contrib/D3D12MemoryAllocator/NOTICES.txt',
@@ -54,6 +56,13 @@ def asset_url(repo, commit, name):
     return f'https://github.com/{repo}/releases/download/code-{commit[:12]}/{name}'
 
 
+def normalize_tar_member(member):
+    member.uid = member.gid = member.mtime = 0
+    member.uname = member.gname = ''
+    member.mode = 0o644
+    return member
+
+
 def write_package(source, build, output, image, image_version, *, brotli='brotli'):
     key = json.loads((build / 'prebuilt-key.json').read_text(encoding='utf-8'))
     archive = build / 'larecomp-public.a'
@@ -73,18 +82,24 @@ def write_package(source, build, output, image, image_version, *, brotli='brotli
             path = source / name
             if not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
                 raise ValueError(f'Package licence file is missing or outside the source: {name}')
-            label = f'LICENSES/{name.removeprefix("thirdparty/")}'
+            label = f'LICENSES/{name.removeprefix("thirdparty/").removeprefix("tools/prebuilt/")}'
             files.append((path, label))
         package = scratch / basename
         if platform == 'windows':
-            with zipfile.ZipFile(package, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as bundle:
+            with zipfile.ZipFile(package, 'w') as bundle:
                 for path, name in files:
-                    bundle.write(path, name)
+                    member = zipfile.ZipInfo(name)
+                    member.create_system = 3
+                    member.external_attr = 0o100644 << 16
+                    member.compress_type = zipfile.ZIP_DEFLATED
+                    member.file_size = path.stat().st_size
+                    with path.open('rb') as original, bundle.open(member, 'w') as packed:
+                        shutil.copyfileobj(original, packed)
         else:
             tar = scratch / 'package.tar'
             with tarfile.open(tar, 'w') as bundle:
                 for path, name in files:
-                    bundle.add(path.resolve(), arcname=name, recursive=False)
+                    bundle.add(path.resolve(), arcname=name, recursive=False, filter=normalize_tar_member)
             subprocess.run([brotli, '-q', '5', '-o', str(package), str(tar)], check=True, timeout=300)
         final = output / basename
         package.replace(final)
