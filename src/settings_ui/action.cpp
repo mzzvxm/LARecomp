@@ -1,10 +1,10 @@
 ﻿#include "action.h"
+#include "catalog_identity.h"
 #include "export.h"
 #include "settings_ui_data.h"
 
 #include "larecomp_version.h"
 #include "settings/larecomp_settings.h"
-#include "../../documentation/contract/cpp/mini_json.h"
 
 #include <rex/app_info.h>
 #include <rex/driver_context.h>
@@ -16,7 +16,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
 #include <stdexcept>
 
 namespace larecomp::settings_ui {
@@ -187,22 +186,10 @@ std::string ExecutableId(const fs::path& executable) {
            std::to_string(static_cast<int64_t>(fs::last_write_time(executable).time_since_epoch().count()));
 }
 
-void Export(const fs::path& output, std::string_view exe_id) {
-    const Inputs inputs{kBuildId, kBuildCommit, exe_id, kUiText, kLauncherRows, kUiRules, kPhaseA,
-                         kSettingsUiMinLauncher};
+void Export(const fs::path& output, const CatalogIdentity& identity) {
+    const Inputs inputs{identity.game_version, identity.commit, identity.exe_id, kUiText, kLauncherRows, kUiRules,
+                         kPhaseA, kSettingsUiMinLauncher};
     WriteDocument(output, Json(BuildDocument(ReadRegistry(), AllSettingsMenus(), inputs)));
-}
-
-bool IsCurrent(const fs::path& path, std::string_view id) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return false;
-    const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    // The writer puts generated fields near the front, but a valid reader accepts any property order.
-    minijson::Json doc;
-    std::string error;
-    if (!minijson::Parse(bytes, &doc, &error)) return false;
-    const auto* exe_id = doc.Path("generated.exe_id");
-    return exe_id && exe_id->IsString() && exe_id->s == id;
 }
 
 void PrintResult(const char* status, std::string detail) {
@@ -220,7 +207,8 @@ int DumpSettingsUi(std::optional<std::string_view> output) {
         const auto exe = rex::platform::GetExecutablePath();
         const auto path = output ? fs::absolute(fs::path(std::u8string(output->begin(), output->end())))
                                  : exe.parent_path() / "settings-ui.json";
-        Export(path, ExecutableId(exe));
+        const auto id = ExecutableId(exe);
+        Export(path, {kBuildId, kBuildCommit, id});
         const auto utf8 = path.u8string();
         PrintResult("ok", std::string(utf8.begin(), utf8.end()));
         return 0;
@@ -235,7 +223,12 @@ void RefreshSettingsUi() {
         const auto exe = rex::platform::GetExecutablePath();
         const auto output = exe.parent_path() / "settings-ui.json";
         const auto id = ExecutableId(exe);
-        if (!IsCurrent(output, id)) Export(output, id);
+        const CatalogIdentity identity{kBuildId, kBuildCommit, id};
+        if (RefreshCatalogIfStale(output, identity, [&] { Export(output, identity); })) {
+            // This runs before the game's log is open.
+            std::printf("[settings] refreshed settings-ui.json for %s\n", kBuildId);
+            std::fflush(stdout);
+        }
     } catch (const std::exception& err) {
         // A catalog failure is reported on stdout and normal game startup continues.
         PrintResult("fail", err.what());
