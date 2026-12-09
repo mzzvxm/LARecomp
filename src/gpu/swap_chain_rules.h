@@ -36,4 +36,11 @@ constexpr bool StartsSwapChainBoundaryAtPresent(bool frame_open, bool guest_pres
   return !frame_open && guest_present;
 }
 
+template <class CreateProxy, class RetireProxy, class CreatePlain>
+auto CreateSwapChainWithFallback(CreateProxy create_proxy, RetireProxy retire_proxy, CreatePlain create_plain) {
+  auto chain = create_proxy();
+  if (chain || !retire_proxy()) return chain;
+  return create_plain();
+}
+
 }  // namespace mcla::gpu
