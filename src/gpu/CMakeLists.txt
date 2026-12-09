@@ -58,6 +58,7 @@ add_library(larecomp_gpu OBJECT
     draw_census.cpp
     draw_state.cpp
     dlss_frame_generation.cpp
+    xess_frame_inputs.cpp
     edram.cpp
     flicker_probe.cpp
     format.cpp
@@ -572,6 +573,8 @@ add_executable(larecomp_frame_order_test EXCLUDE_FROM_ALL frame_order_test.cpp)
 add_executable(larecomp_present_rules_test EXCLUDE_FROM_ALL present_rules_test.cpp)
 add_executable(larecomp_swap_chain_rules_test EXCLUDE_FROM_ALL swap_chain_rules_test.cpp)
 target_compile_features(larecomp_swap_chain_rules_test PRIVATE cxx_std_20)
+add_executable(larecomp_xess_frame_rules_test EXCLUDE_FROM_ALL xess_frame_rules_test.cpp)
+target_compile_features(larecomp_xess_frame_rules_test PRIVATE cxx_std_20)
 
 # Ray-traced ambient occlusion integration test
 # Compile the test, then run src/gpu/larecomp_rtao_integration_test [<src/gpu dir>] against the merged renderer sources.

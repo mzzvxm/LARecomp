@@ -198,7 +198,8 @@ void TemporalSystem::SetEnabled(bool enabled) {
     REXLOG_INFO("{} ON for {}: the camera is read from the game's motion blur draw "
                 "and each frame's depth and motion vectors are kept; nothing is moved or replaced. "
                 "A summary is logged when the game exits",
-                kPrefix, vectors_wanted_ || vectors_wanted_dlssg_ ? "frame generation" : "visual capture");
+                kPrefix, vectors_wanted_ || vectors_wanted_dlssg_ || vectors_wanted_xessg_
+                             ? "frame generation" : "visual capture");
   } else if (enabled) {
     REXLOG_INFO("{} ON for {}: the camera is read from the game's motion blur draw and the 3D "
                 "scene is moved by a sub-pixel amount every frame once the upscaler is ready. A "
@@ -212,7 +213,7 @@ void TemporalSystem::SetEnabled(bool enabled) {
 }
 
 void TemporalSystem::SyncVectors() {
-  const bool wanted = vectors_wanted_ || vectors_wanted_dlssg_ || vectors_wanted_capture_;
+  const bool wanted = vectors_wanted_ || vectors_wanted_dlssg_ || vectors_wanted_xessg_ || vectors_wanted_capture_;
   if (wanted == vectors_on_) {
     return;
   }

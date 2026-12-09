@@ -133,6 +133,7 @@
 #include "upload.h"
 #include "validation.h"
 #include "vram_budget.h"
+#include "xess_frame_inputs.h"
 
 namespace rex {
 struct NativeWindow;
@@ -422,6 +423,7 @@ class Renderer final : public RenderThread::Executor {
   HdrToneMap hdr_tone_;     // HDR10: the tone map drawn again, the scene above paper white
   FrameGeneration fg_;      // FSR 3.1 frame generation and its pacer (frame_generation.h)
   DlssFrameGeneration dlssg_;  // DLSS frame generation through Streamline (dlss_frame_generation.h)
+  XessFrameInputs xess_inputs_;
   FlickerProbe flicker_probe_;  // diagnostic, mcla_gpu_flicker_probe
   OverlayRenderer overlay_;
   GpuTiming timing_;
