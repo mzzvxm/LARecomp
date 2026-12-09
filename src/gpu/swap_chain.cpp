@@ -223,6 +223,10 @@ struct SwapChain::XessProxy {
       void* data, HWND window, const DXGI_SWAP_CHAIN_DESC1& desc,
       const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen, IDXGIFactory4* factory,
       ID3D12CommandQueue* queue) {
+    if (larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xess_proxy_refusal.Get()) {
+      REXLOG_INFO("[gpu] XeSS FG: the test declined the proxy after releasing the old swap chain");
+      return {};
+    }
     auto& proxy = *static_cast<XessProxy*>(data);
     auto& api = proxy.api;
     xefg_swapchain_d3d12_init_params_t params{};
