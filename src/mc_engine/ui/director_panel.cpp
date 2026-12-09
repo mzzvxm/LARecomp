@@ -931,6 +931,10 @@ class DirectorPanel final : public rex::ui::DialogBase {
         Gap(TextWidth(state.c_str()));
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ToVec4(s.transport.paused ? kYellow : kGreen), "%s", state.c_str());
+        if (!s.transport.camera_start_notice.empty()) {
+            Gap(TextWidth(s.transport.camera_start_notice.c_str()));
+            ImGui::TextColored(ToVec4(kYellow), "%s", s.transport.camera_start_notice.c_str());
+        }
         if (!s.transport.scrubbable) {
             const std::string warn = "SCRUB NOT EXACT: " + s.transport.scrub_hint;
             Gap(TextWidth(warn.c_str()));

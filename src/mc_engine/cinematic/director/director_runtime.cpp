@@ -417,7 +417,10 @@ void EnsureDoc() {
 // A scene text was loaded by the runner (from the file, or the Director's own text).
 static void OnLoaded(const std::string& path, const std::string& text, bool ok, int errors, bool soft, const char* by) {
     State& s = S();
-    if (s.new_scene_camera.OnLoaded(path, ok)) SelectFreeCamera();
+    if (s.new_scene_camera.OnLoaded(path, ok)) {
+        SelectFreeCamera();
+        LARECOMP_APP_INFO("[dir] {}", s.new_scene_camera.Notice());
+    }
     SceneDoc& d = Doc();
     ++s.scene_epoch;
     Json f = Json::Object();
@@ -469,6 +472,12 @@ static void OnKey(const Event& e, double t) {
 
 void SelectFreeCameraOnLoad(const std::string& path) {
     S().new_scene_camera.Arm(path);
+}
+
+void CancelNewSceneCameraWait() {
+    auto& camera = S().new_scene_camera;
+    if (camera.HasRequest()) camera.KeepFor(larecomp::cvar::GetFlagByName("mcla_scene"));
+    if (camera.UseSelectedCamera()) LARECOMP_APP_INFO("[dir] {}", camera.Notice());
 }
 
 static bool CanStartScene(const std::string& path) {
@@ -684,6 +693,8 @@ Json TransportJson() {
     j.Set("scrubbable", si.scrubbable);
     j.Set("scrub_hint", si.hint);
     j.Set("holding_for_ready", t.holding_for_ready);
+    const auto camera_notice = S().new_scene_camera.Notice();
+    if (!camera_notice.empty()) j.Set("camera_start_notice", std::string(camera_notice));
     // A city is loaded (a car on the road and the ambient manager built): false in the title screen, a menu and while the city loads. transport.get answers in all of those,
     // so a tool that waits for the world reads this (cars.list names the player's car only then too).
     GameStateSample gs;
@@ -850,6 +861,7 @@ std::shared_ptr<const Snapshot> BuildSnapshot(State& s, const std::vector<SceneC
     sn->transport.scrubbable = si.scrubbable;
     sn->transport.scrub_hint = si.hint;
     sn->transport.holding_for_ready = t.holding_for_ready;
+    sn->transport.camera_start_notice = s.new_scene_camera.Notice();
     const Json preset = internal::PresetJson();
     sn->preset = preset.StringOr("name", "");
     sn->preset_rt = preset.BoolOr("rt_available", false);
@@ -1008,7 +1020,13 @@ void Tick() {
     internal::EnsureDoc();
     Engine& e = GlobalEngine();
     e.RunQueued();
-    if (s.new_scene_camera.Pending()) s.new_scene_camera.KeepFor(larecomp::cvar::GetFlagByName("mcla_scene"));
+    if (s.new_scene_camera.HasRequest()) {
+        s.new_scene_camera.KeepFor(larecomp::cvar::GetFlagByName("mcla_scene"));
+        if (s.new_scene_camera.Expire(NewSceneCamera::Clock::now())) {
+            larecomp::cvar::SetFlagByName("mcla_freecam", "false");
+            LARECOMP_APP_WARN("[dir] {}", s.new_scene_camera.Notice());
+        }
+    }
     e.PollDeferred();
     internal::TickCaptureHandlers();
     internal::TickCarHandlers();
