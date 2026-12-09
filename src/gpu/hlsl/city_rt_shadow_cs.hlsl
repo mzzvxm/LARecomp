@@ -41,6 +41,12 @@
 #include "car_rt_common.hlsli"
 #include "cabin_shadow_rules.hlsli"
 #include "rt_ray_bounds.hlsli"
+#if CITY_RT_SIGMA
+#include "nrd_sigma_limits.hlsli"
+static const uint kFlagSigmaClear = 1u << 6;
+static const uint kFlagSigmaFallback = 1u << 7;
+static const uint kStatSigmaCap = 29u;
+#endif
 
 #define CITY_RT_MASK_CITY 0x80  // city_rt_rules.h kMaskCity: the one bit of the instance mask the car scene does not use
 
@@ -319,7 +325,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     if (dot(n, to_sun) <= kSunFacingLow)
     {
 #if CITY_RT_SIGMA
-        g_distance[pixel] = 0.0;
+        if ((g_push.slots.w & kFlagSigmaFallback) == 0u) g_distance[pixel] = 0.0;
 #endif
         return float4(1.0, distance_view ? 0.0 : 1.0, 0.0, 1.0);
     }
@@ -329,14 +335,33 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     // The width of the pixel the rays start from, in metres: what the exact alpha's level starts at.
     const float cone = footprint_unit * t;
 #if CITY_RT_SIGMA
-    g_distance[pixel] = float4(NearestSunHit(origin, n, lift, pixel, ray_mask, cone), n);
-    return float4(1.0, 1.0, 1.0, 1.0);
+    if ((g_push.slots.w & kFlagSigmaFallback) == 0u)
+    {
+        const float distance = NearestSunHit(origin, n, lift, pixel, ray_mask, cone);
+        g_distance[pixel] = float4(distance, n);
+        // SIGMA divides the packed radius by the world size of a native pixel
+        // at this view Z, then clamps it to SIGMA_MAX_PIXEL_RADIUS.
+        if (WaveActiveAnyTrue(distance < kSunRayMiss && kSigmaDiscFit * distance * g_push.light.w > kSigmaKernelPixels * cone) &&
+            WaveIsFirstLane())
+        {
+            uint ignored;
+            g_stats.InterlockedOr(kStatSigmaCap * 4u, 1u, ignored);
+        }
+        return float4(1.0, 1.0, 1.0, 1.0);
+    }
 #else
     if (distance_view)
     {
         return float4(1.0, DistanceViewValue(NearestSunHit(origin, n, lift, pixel, ray_mask, cone)), 1.0, 1.0);
     }
+#endif
+#if CITY_RT_SIGMA
+    // The immediate fallback runs before the host receives the survey. More
+    // disc samples keep that frame usable before owned temporal history exists.
+    const uint rays = 8u;
+#else
     const uint rays = clamp(g_push.slots.w & 0xFu, 1u, 8u);
+#endif
     const float2 noise = CityRtShadowNoise(int(pixel.x), int(pixel.y), g_push.noise.x);
     float3 sx;
     float3 sy;
@@ -366,7 +391,6 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
         return float4(1.0, path == 0u ? kViewNoCandidate : ((path & kPathFallback) != 0u ? kViewFallback : kViewExact), 1.0, 1.0);
     }
     return float4(1.0, 1.0 - blocked / float(rays), 1.0, 1.0);
-#endif
 }
 
 // The check's pixel: the primary ray against the city's instances alone. x the error class (0 not looked at, 1 hit, 2 within 1 percent, 3 within 5 percent, 4 no hit),
@@ -429,6 +453,14 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
     const uint flags = g_push.slots.w;
+#if CITY_RT_SIGMA
+    if ((flags & kFlagSigmaClear) != 0u)
+    {
+        if (all(id.xy == 0u)) g_stats.Store(kStatSigmaCap * 4u, 0u);
+        return;
+    }
+    if ((flags & kFlagSigmaFallback) != 0u && g_stats.Load(kStatSigmaCap * 4u) == 0u) return;
+#endif
     const float raw = LoadDepth(int2(id.xy));
     const bool vehicle = (asuint(raw) & 1u) != 0u;
     const float t = asfloat(asuint(raw) & ~1u);
@@ -483,7 +515,7 @@ void main(uint3 id : SV_DispatchThreadID)
         result = float4(1.0, distance_view ? traced.y : min(traced.y, car_g), traced.z, 1.0);
     }
 #if CITY_RT_SIGMA
-    else g_distance[id.xy] = 0.0;
+    else if ((flags & kFlagSigmaFallback) == 0u) g_distance[id.xy] = 0.0;
 #endif
     g_output[id.xy] = result;
 }
