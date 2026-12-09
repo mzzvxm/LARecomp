@@ -10,11 +10,13 @@ namespace mcla::gpu {
 
 class NrdSigmaPass {
  public:
-  enum class Mode { kSun, kLocal };
+  enum class Mode { kSun, kLocal, kLocalHistoryFree };
   struct LocalShadow {
     const HostImage& hit;
     const HostImage& normal;
     uint32_t channel;
+    HostImage* output = nullptr;
+    bool* restarted = nullptr;
   };
   NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes, Mode mode = Mode::kSun);
   ~NrdSigmaPass();
