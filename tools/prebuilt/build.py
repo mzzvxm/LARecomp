@@ -12,9 +12,15 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from checks import check_archive
-from package import asset_entry, sha256_file, write_package
+from package import (
+    SDK_REPOSITORY,
+    asset_entry,
+    release_repository,
+    sha256_file,
+    write_package,
+)
 
-SDK_RELEASES = 'https://github.com/mzzvxm/LAR-RXSDK/releases/download'
+SDK_RELEASES = f'https://github.com/{SDK_REPOSITORY}/releases/download'
 CMAKE_RELEASES = 'https://github.com/Kitware/CMake/releases/download/v4.4.4'
 NINJA_RELEASES = 'https://github.com/ninja-build/ninja/releases/download/v1.13.2'
 PINS = {
@@ -185,11 +191,12 @@ def main():
     asset = write_package(source, build, root / 'packages', os.environ['ImageOS'], os.environ['ImageVersion'])
     print(asset, flush=True)
     if out := os.environ.get('GITHUB_OUTPUT'):
-        key = json.loads((build / 'prebuilt-key.json').read_text(encoding='utf-8'))
-        entry = asset_entry(os.environ['GITHUB_REPOSITORY'], asset, key)
         with Path(out).open('a', encoding='utf-8') as stream:
             stream.write(f'asset={asset}\n')
-            stream.write(f'entry={json.dumps(entry, separators=(",", ":"))}\n')
+            if repo := release_repository():
+                key = read_json(build / 'prebuilt-key.json')
+                entry = asset_entry(repo, asset, key)
+                stream.write(f'entry={json.dumps(entry, separators=(",", ":"))}\n')
 
 
 if __name__ == '__main__':
