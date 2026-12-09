@@ -739,6 +739,7 @@ TextureCache::Binding TextureCache::Bind2D(const TextureFetch& fetch, Scale read
     binding.scale = product->scale;
     binding.product_scale = product->scale;
     binding.depth_source = product->depth_source;
+    binding.linear_filter = product->source_view == SideView::kReflection && product->scale > Scale{};
     return binding;
   }
   // Memory a resolve wrote that guest memory does not hold, read with another

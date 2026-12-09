@@ -2711,7 +2711,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, Scale s
         mip_min = uint32_t(std::clamp(int32_t(mip_min) + bound.lod_shift, 0, top));
         mip_max = uint32_t(std::clamp(int32_t(mip_max) + bound.lod_shift, 0, top));
       }
-      fresh.sampler = samplers_->Get(dwords, mip_min, mip_max, bias);
+      fresh.sampler = samplers_->Get(dwords, mip_min, mip_max, bias, bound.linear_filter);
       if (watch::Active() && watch::TouchesKey(fetch.key)) {
         watch::Log(std::format("fetch s{} ps {:016x} {} -> texture slot {}{}{}", slot,
                                watch::CurrentPs(), fetch.key.Describe(), bound.slot,
