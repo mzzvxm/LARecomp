@@ -175,7 +175,8 @@ void TestExactAlpha() {
   CHECK(PackAlphaReference(0.5f) == 128 && PackAlphaReference(-1.0f) == 0 && PackAlphaReference(7.0f) == 255);
   // the flag bits do not overlap each other
   const uint32_t fields[] = {0xFu << kFlagRaysShift, 3u << kFlagAlphaShift, kFlagCarImage, kFlagVehicleReceivers, kFlagSelective, kFlagBounds,
-                             mcla::gpu::cabin_shadow::kCabinCityRtFlag, 0xFFu << kFlagAlphaRefShift, kFlagAlphaStats, kFlagView, kFlagCheck, kFlagDistanceView};
+                             mcla::gpu::cabin_shadow::kCabinCityRtFlag, 0xFFu << kFlagAlphaRefShift, kFlagAlphaStats, kFlagView, kFlagCheck, kFlagDistanceView,
+                             kFlagSigmaClear, kFlagSigmaFallback};
   for (size_t i = 0; i < std::size(fields); ++i)
     for (size_t j = i + 1; j < std::size(fields); ++j) CHECK((fields[i] & fields[j]) == 0);
   // the picture: which way a pixel's rays went
