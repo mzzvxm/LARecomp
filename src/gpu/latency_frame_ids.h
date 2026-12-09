@@ -16,9 +16,10 @@ struct FrameId {
   bool operator==(const FrameId&) const = default;
 };
 
-// Zero is reserved. A new SDK context is required before this sequence wraps.
+// Keep SDK IDs within the positive signed 32-bit range, and replace the context before reuse.
+constexpr uint32_t kXellLastFrameId = 0x7fffffffu;
 constexpr uint32_t XellFrameId(FrameId id) {
-  return id.value ? uint32_t((id.value - 1) % UINT32_MAX + 1) : 0;
+  return id.value ? uint32_t((id.value - 1) % kXellLastFrameId + 1) : 0;
 }
 
 enum class FramePhase : uint8_t {
@@ -49,7 +50,7 @@ class FrameIds {
   std::size_t HeldCount() const;
   bool NeedsReset() const;
   bool ReadyToReset() const;
-  void TestNearWrap();
+  bool TestNearWrap();
 
   FrameId Start(uint32_t epoch, uint64_t game_frame = 0);
   void Discard(FrameId id);

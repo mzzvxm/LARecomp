@@ -424,12 +424,14 @@ class D3D12Xell final : public XellReducer {
   }
 
   bool Emit(FrameId id, FramePhase phase) override {
+    const auto frame_id = XellFrameId(id);
+    if (!frame_id || frame_id > kXellLastFrameId) return false;
     constexpr std::array markers{XELL_SIMULATION_START, XELL_INPUT_SAMPLE, XELL_SIMULATION_END,
                                  XELL_RENDERSUBMIT_START, XELL_RENDERSUBMIT_END,
                                  XELL_PRESENT_START, XELL_PRESENT_END};
     const auto result = phase == FramePhase::kSleep
-        ? api_.xellSleep(context_, XellFrameId(id))
-        : api_.xellAddMarkerData(context_, XellFrameId(id), markers[static_cast<size_t>(phase) - 1]);
+        ? api_.xellSleep(context_, frame_id)
+        : api_.xellAddMarkerData(context_, frame_id, markers[static_cast<size_t>(phase) - 1]);
     if (result != XELL_RESULT_SUCCESS && !reported_failure_.exchange(true)) {
       REXLOG_WARN("[gpu] XeLL driver call failed: {}", XellFailure(result));
     }
