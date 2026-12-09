@@ -542,16 +542,19 @@ private:
                 ImGui::TableNextColumn();
                 if (m.backup) {
                     ImGui::TextDisabled("old copy");
-                    if (m.restore_name.empty()) {
-                        if (ImGui::SmallButton("Delete")) Delete(m);
-                    } else if (ImGui::SmallButton("Restore")) {
-                        message_ = br::download::RestoreSelectedMod(models_dir_ / FromUtf8(m.restore_name), FromUtf8(m.folder));
-                        if (message_.empty()) {
-                            message_ = m.restore_name + " restored.";
-                            needs_restart_ = true;
+                    if (!m.restore_name.empty()) {
+                        if (ImGui::SmallButton("Restore")) {
+                            message_ = br::download::RestoreSelectedMod(models_dir_ / FromUtf8(m.restore_name),
+                                                                        FromUtf8(m.folder));
+                            if (message_.empty()) {
+                                message_ = m.restore_name + " restored.";
+                                needs_restart_ = true;
+                            }
+                            Rescan();
                         }
-                        Rescan();
+                        ImGui::SameLine();
                     }
+                    if (ImGui::SmallButton("Delete")) Delete(m);
                 } else {
                     if (m.enabled)
                         ImGui::TextColored(kGreen, "on");
@@ -683,8 +686,7 @@ private:
     }
 
     void Delete(const LocalMod& m) {
-        std::error_code ec;
-        fs::remove_all(models_dir_ / FromUtf8(m.folder), ec);
+        const auto ec = br::download::DeleteModBackup(models_dir_ / FromUtf8(m.folder));
         message_ = ec ? "Cannot delete " + m.folder + " (" + ec.message() + ")" : "Deleted " + m.folder + ".";
         textures_.erase("local:" + m.folder);
         Rescan();
