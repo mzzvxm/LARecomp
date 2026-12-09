@@ -459,37 +459,39 @@ void TestAssignment() {
   rl::Assigned a = rl::AssignChannels(none, first, 3, 3);
   CHECK(a.channel_of_wanted[0] == 0 && a.channel_of_wanted[1] == 1 && a.channel_of_wanted[2] == 2);
   CHECK(a.now.id[0] == 10 && a.now.id[1] == 20 && a.now.id[2] == 30 && rl::Used(a.now) == 3);
-  CHECK(a.changed_groups == 1u);   // group 0's owners changed (from nobody)
+  CHECK(a.changed_channels == 0b111u && a.ChangedGroups() == 1u);
   // the same lights again: nothing changes, a different order keeps every channel
   rl::Assigned b = rl::AssignChannels(a.now, first, 3, 3);
-  CHECK(b.now == a.now && b.changed_groups == 0u);
+  CHECK(b.now == a.now && b.changed_channels == 0u && b.ChangedGroups() == 0u);
   const uint64_t reordered[3] = {30, 10, 20};
   b = rl::AssignChannels(a.now, reordered, 3, 3);
-  CHECK(b.channel_of_wanted[0] == 2 && b.channel_of_wanted[1] == 0 && b.channel_of_wanted[2] == 1 && b.now == a.now && b.changed_groups == 0u);
+  CHECK(b.channel_of_wanted[0] == 2 && b.channel_of_wanted[1] == 0 && b.channel_of_wanted[2] == 1 && b.now == a.now && b.changed_channels == 0u);
   // one leaves, a newcomer takes its channel (the lowest free): that group starts again
   const uint64_t swapped[3] = {10, 40, 30};
   b = rl::AssignChannels(a.now, swapped, 3, 3);
-  CHECK(b.channel_of_wanted[0] == 0 && b.channel_of_wanted[1] == 1 && b.channel_of_wanted[2] == 2 && b.now.id[1] == 40 && b.changed_groups == 1u);
+  CHECK(b.channel_of_wanted[0] == 0 && b.channel_of_wanted[1] == 1 && b.channel_of_wanted[2] == 2 && b.now.id[1] == 40);
+  CHECK(b.changed_channels == (1u << 1) && b.ChangedGroups() == 1u);
   CHECK(rl::ChannelFor(b.now, 40) == 1 && rl::ChannelFor(b.now, 20) == rl::kNoChannel && rl::ChannelFor(b.now, 0) == rl::kNoChannel);
   // fewer lights than channels: the freed channel is empty and its group is named changed
   const uint64_t two[2] = {10, 30};
   b = rl::AssignChannels(a.now, two, 2, 3);
-  CHECK(b.now.id[1] == 0 && rl::Used(b.now) == 2 && b.changed_groups == 1u);
+  CHECK(b.now.id[1] == 0 && rl::Used(b.now) == 2 && b.changed_channels == (1u << 1) && b.ChangedGroups() == 1u);
   // a newcomer in the second image changes only that group
   rl::Assignment full;
   full.id = {1, 2, 3, 0, 0, 0, 0, 0, 0};
   const uint64_t four[4] = {1, 2, 3, 9};
   b = rl::AssignChannels(full, four, 4, 6);
-  CHECK(b.channel_of_wanted[3] == 3 && b.changed_groups == 2u);
+  CHECK(b.channel_of_wanted[3] == 3 && b.changed_channels == (1u << 3) && b.ChangedGroups() == 2u);
   // K goes down: a holder past the limit lets go and a wanted light that held it takes a channel below
   rl::Assignment high;
   high.id = {0, 0, 0, 0, 0, 0, 7, 0, 0};
   const uint64_t seven[1] = {7};
   b = rl::AssignChannels(high, seven, 1, 3);
-  CHECK(b.channel_of_wanted[0] == 0 && b.now.id[6] == 0 && b.now.id[0] == 7 && (b.changed_groups & 1u) != 0 && (b.changed_groups & 4u) != 0);
+  CHECK(b.channel_of_wanted[0] == 0 && b.now.id[6] == 0 && b.now.id[0] == 7);
+  CHECK(b.changed_channels == ((1u << 6) | 1u) && b.ChangedGroups() == 5u);
   // a light that holds a channel above the old count keeps it while the limit allows
   b = rl::AssignChannels(high, seven, 1, 9);
-  CHECK(b.channel_of_wanted[0] == 6 && b.changed_groups == 0u);
+  CHECK(b.channel_of_wanted[0] == 6 && b.changed_channels == 0u);
   // more wanted than the limit holds: the extra get no channel (the caller never asks: n <= limit)
   const uint64_t many[5] = {1, 2, 3, 4, 5};
   b = rl::AssignChannels(none, many, 5, 3);
@@ -519,7 +521,7 @@ void TestAssignment() {
         CHECK(owners.insert(r.now.id[c]).second && c < limit);
       }
     }
-    uint32_t expect_changed = 0;
+    uint32_t expect_changed_groups = 0;
     for (uint32_t i = 0; i < wanted.size(); ++i) {
       CHECK(r.channel_of_wanted[i] < limit && r.now.id[r.channel_of_wanted[i]] == wanted[i]);
       const uint32_t before = rl::ChannelFor(held, wanted[i]);
@@ -529,11 +531,11 @@ void TestAssignment() {
     }
     CHECK(rl::Used(r.now) == wanted.size());
     for (uint32_t c = 0; c < rl::kMaxLights; ++c) {
-      if (r.now.id[c] != held.id[c]) {
-        expect_changed |= rl::GroupBit(c);
-      }
+      const bool changed = r.now.id[c] != held.id[c];
+      CHECK(bool(r.changed_channels & (1u << c)) == changed);
+      if (changed) expect_changed_groups |= rl::GroupBit(c);
     }
-    CHECK(r.changed_groups == expect_changed);
+    CHECK(r.ChangedGroups() == expect_changed_groups);
     held = r.now;
   }
 }
