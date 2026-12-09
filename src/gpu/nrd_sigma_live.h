@@ -10,6 +10,7 @@ class CitySunSigma {
  public:
   CitySunSigma(Device& device, FrameRing& frames, HostPasses& passes);
   ~CitySunSigma();
+  bool available() const { return bool(api_); }
   bool Prepare(uint32_t width, uint32_t height);
   HostImage& distance() { return distance_; }
   const HostImage* Record(plume::RenderCommandList& list, const HostImage& depth, const HostImage& legacy,
@@ -37,7 +38,6 @@ class CitySunSigma {
   float previous_tangent_ = 0.0f;
   uint64_t previous_frame_ = 0;
   bool submitted_ = false;
-  bool logged_ = false;
 };
 
 }  // namespace mcla::gpu

@@ -44,6 +44,8 @@
 
 #include "city_rt_rules.h"
 #include "city_rt_shadow_rules.h"
+#include "denoiser_router.h"
+#include "frame.h"
 #include "host_passes.h"
 #include "rt_denoise.h"
 
@@ -133,6 +135,7 @@ class CityRtShadow {
 
   bool MakeLayoutAndShader(bool sigma = false);
   std::unique_ptr<plume::RenderDescriptorSet> PrepareSigma(const Inputs& in);
+  void FinishSigmaRoute();
   std::unique_ptr<plume::RenderPipeline> MakePipeline();
   plume::RenderPipeline* Pipeline();
   bool PipelineReady();
@@ -158,6 +161,15 @@ class CityRtShadow {
   std::unique_ptr<plume::RenderShader> shader_;
   std::unique_ptr<plume::RenderPipeline> pipeline_;
   std::unique_ptr<CitySunSigma> sigma_;
+  struct SigmaRouteWork {
+    FrameWork work;
+    denoiser::Plan plan;
+    denoiser::Outcome outcome;
+    uint64_t frame;
+  };
+  std::optional<SigmaRouteWork> sigma_route_work_;
+  std::optional<denoiser::Result> sigma_last_route_;
+  bool sigma_start_failed_ = false;
   plume::RenderDescriptorSetBuilder sigma_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> sigma_layout_;
   std::unique_ptr<plume::RenderPipeline> sigma_pipeline_;

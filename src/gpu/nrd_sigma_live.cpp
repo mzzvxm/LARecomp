@@ -71,12 +71,10 @@ void CitySunSigma::Release() {
 void CitySunSigma::FinishRecording() {
   if (!recording_ || *work_ == FrameWorkStatus::kRecording) return;
   if (*work_ == FrameWorkStatus::kDiscarded) {
-    Release();
+    submitted_ = false;
   } else {
     api_->dispatch.submitted(recording_.get());
     submitted_ = true;
-    if (!logged_) REXLOG_INFO("[denoiser] city-sun used nrd (nrd-submitted)");
-    logged_ = true;
   }
   recording_.reset();
   work_.reset();
