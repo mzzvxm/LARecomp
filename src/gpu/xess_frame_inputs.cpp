@@ -1,15 +1,19 @@
 #include "xess_frame_inputs.h"
 
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <string>
 #include <utility>
 
 #include <rex/logging/log_category.h>
 
+#include "device.h"
 #include "frame.h"
 #include "frame_layers.h"
 #include "host_shaders.h"
 #include "present.h"
+#include "settings/larecomp_settings.h"
 #include "temporal.h"
 
 namespace mcla::gpu {
@@ -94,6 +98,57 @@ void XessFrameInputs::Skip(SkipReason reason) {
   history_ = {};
   ++attempts_;
   ++skipped_[static_cast<size_t>(reason)];
+}
+
+void XessFrameInputs::DumpIfRequested(plume::RenderCommandList* list, Device& device, FrameRing& frames) {
+  if (!larecomp::settings::debug_menu.Get() || !larecomp::settings::mcla_test_xess_dump_inputs.Get()) {
+    dumped_ = false;
+    return;
+  }
+  if (dumped_ || !current_.hudless) return;
+  dumped_ = true;
+  const auto folder = std::filesystem::u8path(larecomp::settings::mcla_director_root.Get());
+  if (folder.empty()) {
+    REXLOG_WARN("[gpu] XeSS FG: input dump needs a Director root");
+    return;
+  }
+  const bool hdr = hudless_.format == plume::RenderFormat::R10G10B10A2_UNORM;
+  const auto dump = [&](const HostImage& image, const char* role) {
+    const uint32_t row_bytes = image.width * 4;
+    const uint32_t pitch = (row_bytes + 255) & ~255u;
+    const uint32_t height = image.height;
+    std::shared_ptr<plume::RenderBuffer> readback = device.CreateBuffer(
+        plume::RenderBufferDesc::ReadbackBuffer(uint64_t(pitch) * height), "XeSS FG input dump");
+    if (!readback) {
+      REXLOG_WARN("[gpu] XeSS FG: could not allocate the {} input dump", role);
+      return;
+    }
+    list->barriers(plume::RenderBarrierStage::COPY,
+                   plume::RenderTextureBarrier(image.texture.get(), plume::RenderTextureLayout::COPY_SOURCE));
+    list->copyTextureRegion(plume::RenderTextureCopyLocation::PlacedFootprint(
+        readback.get(), image.format, image.width, height, 1, pitch / 4, 0),
+        plume::RenderTextureCopyLocation::Subresource(image.texture.get()));
+    list->barriers(plume::RenderBarrierStage::COMPUTE,
+                   plume::RenderTextureBarrier(image.texture.get(), plume::RenderTextureLayout::SHADER_READ));
+    const auto name = std::format("xess-fg-{}x{}-{}.{}", image.width, height, role, hdr ? "rgb10a2" : "bgra8");
+    frames.RetireAction([readback = std::move(readback), &device, file = folder / name,
+                         name, row_bytes, pitch, height] {
+      if (device.IsLost()) return;
+      const auto* bytes = static_cast<const char*>(readback->map());
+      if (!bytes) {
+        REXLOG_WARN("[gpu] XeSS FG: could not map {}", name);
+        return;
+      }
+      std::ofstream out(file, std::ios::binary);
+      for (uint32_t y = 0; y < height && out; ++y) out.write(bytes + size_t(y) * pitch, row_bytes);
+      readback->unmap();
+      out.close();
+      if (out) REXLOG_INFO("[gpu] XeSS FG: wrote {}", name);
+      else REXLOG_WARN("[gpu] XeSS FG: could not write {}", name);
+    });
+  };
+  dump(hudless_, "hudless");
+  dump(ui_, "ui");
 }
 
 void XessFrameInputs::LogSummary() {

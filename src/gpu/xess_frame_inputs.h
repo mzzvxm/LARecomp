@@ -5,6 +5,7 @@
 
 namespace mcla::gpu {
 
+class Device;
 class FrameLayers;
 class FrameRing;
 class PresentPass;
@@ -31,6 +32,7 @@ class XessFrameInputs {
               XessExtent output, plume::RenderFormat format, bool hdr);
   const Frame& current() const { return current_; }
   void Skip(SkipReason reason);
+  void DumpIfRequested(plume::RenderCommandList* list, Device& device, FrameRing& frames);
   void LogSummary();
   void Release(HostPasses& passes, FrameRing& frames);
 
@@ -43,6 +45,7 @@ class XessFrameInputs {
   XessGeometry logged_;
   uint64_t attempts_ = 0;
   uint64_t prepared_ = 0;
+  bool dumped_ = false;
   std::array<uint64_t, static_cast<size_t>(SkipReason::kCount)> skipped_{};
 };
 
