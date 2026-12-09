@@ -74,7 +74,8 @@ foreach(adapter bounce sigma)
                 COMMAND ${adapter_dxc} -T cs_6_0 -E "${entry}" -O3 -WX ${arguments}
                         -I "${NRD_WORK}/nrd/Shaders" -Vn "${variable}" -Fh "${header}" "${shader}"
                 DEPENDS "${shader}" "${adapter_shader_dir}/bindless_slots.hlsli"
-                        "${adapter_shader_dir}/gbuffer_common.hlsli" "${NRD_WORK}/nrd/Shaders/NRD.hlsli"
+                        "${adapter_shader_dir}/gbuffer_common.hlsli" "${adapter_shader_dir}/nrd_sigma_limits.hlsli"
+                        "${NRD_WORK}/nrd/Shaders/NRD.hlsli"
                         "${NRD_WORK}/nrd/Shaders/NRDConfig.hlsli" "${NRD_DXC}"
                 VERBATIM)
             list(APPEND adapter_headers "${header}")
