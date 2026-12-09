@@ -8,7 +8,7 @@
 //      or shades a car's material on road receivers when car hits are enabled,
 //   4. adds what the picture could not give to the trace image: trace + (1 - confidence) * weight * mean over the rays of (the hit's radiance x its distance fade - the road view the trace takes out of a
 //      road, x that fade), the trace's alpha (the hit distance the accumulation reprojects the virtual image by, and Ray Reconstruction takes as its hit distance guide) becoming the ray traced hit's
-//      where the picture's share is under a half. Optional routes replace the planar road view on upward misses or recover a rejected proxy from raster colour.
+//      where the picture's share is under a half. Optional routes use raster sky on upward misses or recover a rejected proxy from raster colour.
 //
 // The trace image is a storage image here (RGBA16F, typed loads and stores: a D3D12 device with TypedUAVLoadAdditionalFormats, which every ray tracing card has; Vulkan: the image's format is given to SPIR-V).
 // The temporal and the apply passes read it afterwards unchanged. The units are the trace's own (the colour target's: the library's shaded colours times the frame's units), capped at the trace's cap.
@@ -89,12 +89,21 @@ float4 SsrRtScreenProxy(CityHitScreen s, CityHitRay ray, CityHitInstance inst, C
   return float4(CITY_HIT_SCREEN_COLOUR(at.uv, mip), coverage);
 }
 
-// The environment term subtracts the planar reflection already present in the colour.
-// A miss on the environment route leaves the SSR hit-distance guide alone.
-float3 SsrRtEnvironmentTerm(RtHitFrame f, float3 dir, float alpha, float units, float visibility, float3 fallback, float cap) {
-  const float lod = clamp(0.5f + 3.0f * alpha, 0.5f, 3.0f);
-  const float3 colour = min(NgFinite3(RtHitEnvAt(f, dir, lod) * units), float3(cap, cap, cap));
-  return colour * visibility - fallback;
+// An upward miss can leave the streamed city without seeing open sky. The city
+// environment map can contribute isolated bright texels there. Use the sky's
+// raster colour when the current picture confirms it, and keep the planar
+// reflection where that direction is off screen or occupied.
+float4 SsrRtSkyTerm(bool enabled, float3 dir, float up, float hit_fade, float2 lens,
+                    int2 hiz_size, float visibility, float3 fallback, float cap) {
+  const float weight = enabled ? SsrRtSkyWeight(up, hit_fade) : 0.0f;
+  if (weight <= 0.0f) return 0.0f;
+  const float2 uv = SsrRtSkyUv(dir, lens.x, lens.y);
+  const float fade = SsrEdgeFade(uv.x, uv.y) * SsrFacingFade(dir.z);
+  if (fade <= 0.0f) return 0.0f;
+  const int2 pixel = int2(uv * float2(hiz_size));
+  if (SsrHizAt(0u, pixel.x, pixel.y) < kSsrSky * 0.5f) return 0.0f;
+  const float3 colour = clamp(NgFinite3(SsrColour(uv, 0.0f)), 0.0f, cap);
+  return float4((colour * visibility - fallback) * (weight * fade), weight * fade);
 }
 
 float3 SsrRtCarLamps(CityHitParams p, RtWorld w, float3 position, float3 normal) {
@@ -300,7 +309,8 @@ void main(uint3 id : SV_DispatchThreadID) {
   s.tolerance = kSsrRtScreenTolerance;
   s.cap = 0.0f;
   const RtHitFrame f = RtHitLoadFrame();
-  const bool sky_miss = (flags & SSR_RT_FLAG_SKY_MISS) != 0u && has_planar && (f.flags & RT_HIT_FRAME_ENV) != 0u;
+  const bool sky_miss = (flags & SSR_RT_FLAG_SKY_MISS) != 0u && has_planar;
+  const float2 lens = float2(tan_x, tan_y);
   const bool shade_cars = SsrRtCarReceiver(flags, r.cls);
 
   float3 sum = float3(0.0f, 0.0f, 0.0f);
@@ -344,15 +354,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         SsrRtCount(distant.hit != 0u, SSR_RT_CENSUS_MISS_BEYOND);
         SsrRtCount(distant.hit == 0u && up > 0.1f, SSR_RT_CENSUS_MISS_OPEN_UP);
       }
-      const float sky_weight = sky_miss ? SsrRtSkyWeight(up, 0.0f) : 0.0f;
-      if (sky_weight > 0.0f) {
-        sum += SsrRtEnvironmentTerm(f, dir, r.alpha, w.units, lower.visibility, fallback, cap) * (sky_weight * ray_share);
+      const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, 0.0f, lens, h0, lower.visibility, fallback, cap);
+      if (sky.w > 0.0f) {
+        sum += sky.rgb * ray_share;
         filled = true;
 #if SSR_REFLHIT
-        rt_fades += sky_weight * ray_share;
-        if (sky_weight > best_rt_fade) {
-          rt_id = kReflHitEnvironment;
-          best_rt_fade = sky_weight;
+        rt_fades += sky.w * ray_share;
+        if (sky.w > best_rt_fade) {
+          rt_id = kReflHitSsrSky;
+          best_rt_fade = sky.w;
         }
 #endif
         SsrRtCount(stats, SSR_RT_CENSUS_ENV_MISS);
@@ -370,15 +380,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         float3 colour;
         if (fade > 0.0f && SsrRtShadeCar(p, w, f, hit, origin + dir * hit.t, dir, footprint, cone_tan, colour)) {
           sum += (min(colour, float3(cap, cap, cap)) - fallback) * (fade * ray_share);
-          const float sky_weight = sky_miss ? SsrRtSkyWeight(up, fade) : 0.0f;
-          if (sky_weight > 0.0f) {
-            sum += SsrRtEnvironmentTerm(f, dir, r.alpha, w.units, lower.visibility, fallback, cap) * (sky_weight * ray_share);
-          }
+          const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, fade, lens, h0, lower.visibility, fallback, cap);
+          sum += sky.rgb * ray_share;
           nearest = min(nearest, hit.t);
           hit_coverage += fade * ray_share;
           filled = true;
 #if SSR_REFLHIT
-          rt_fades += (fade + sky_weight) * ray_share;
+          rt_fades += (fade + sky.w) * ray_share;
           if (fade > best_rt_fade) {
             rt_id = kReflHitRtCarShaded;
             best_rt_fade = fade;
@@ -441,10 +449,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     SsrRtCount(stats, res.screen >= 0.5f ? SSR_RT_CENSUS_SCREEN : SSR_RT_CENSUS_SHADED);
     const float fade = coverage * SsrRtReachFade(hit.t, reach);
     sum += (min(res.colour, float3(cap, cap, cap)) - fallback) * (fade * ray_share);
-    const float sky_weight = sky_miss ? SsrRtSkyWeight(up, fade) : 0.0f;
-    if (sky_weight > 0.0f) {
-      sum += SsrRtEnvironmentTerm(f, dir, r.alpha, w.units, lower.visibility, fallback, cap) * (sky_weight * ray_share);
-    }
+    const float4 sky = SsrRtSkyTerm(sky_miss, dir, up, fade, lens, h0, lower.visibility, fallback, cap);
+    sum += sky.rgb * ray_share;
     if (!ground || fade >= 0.5f) {
       nearest = min(nearest, hit.t);
       hit_coverage += fade * ray_share;
@@ -455,7 +461,7 @@ void main(uint3 id : SV_DispatchThreadID) {
       rt_id = ReflHitCity(res.cls);
       best_rt_fade = fade;
     }
-    rt_fades += (fade + sky_weight) * ray_share;
+    rt_fades += (fade + sky.w) * ray_share;
 #endif
   }
 #if SSR_REFLHIT

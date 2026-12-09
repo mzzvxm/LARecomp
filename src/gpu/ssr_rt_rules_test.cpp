@@ -250,6 +250,9 @@ void TestFallbackCoverage() {
   Check(hs::SsrRtSkyWeight(-0.5f, 0.0f) == 0.0f && hs::SsrRtSkyWeight(0.1f, 0.0f) == 0.0f, "downward and horizon misses keep the planar view");
   Check(Near(hs::SsrRtSkyWeight(0.25f, 0.0f), 0.5, 1e-6) && Near(hs::SsrRtSkyWeight(0.7f, 0.25f), 0.75, 1e-6), "sky contribution fades at the horizon and at a distant hit");
   Check(hs::SsrRtSkyWeight(1.0f, 1.0f) == 0.0f && hs::SsrRtSkyWeight(1.0f, 0.0f) == 1.0f, "a full city hit has no sky contribution and a clear skyward miss has full coverage");
+  const auto sky_uv = hs::SsrRtSkyUv({0.25f, 0.25f, 1.0f}, 1.0f, 0.5f);
+  Check(sky_uv.x == 0.625f && sky_uv.y == 0.25f, "sky direction projects through the current lens");
+  Check(hs::SsrRtSkyUv({0.0f, 1.0f, -1.0f}, 1.0f, 0.5f).x < 0.0f, "sky behind the camera cannot use the raster");
   Check(hs::SsrRtProxyWeight(0.5f) == 0.0f && hs::SsrRtProxyWeight(0.75f) == 0.5f && hs::SsrRtProxyWeight(1.0f) == 1.0f, "proxy recovery fades in above half raster confidence");
   Check(hs::SsrRtNoDataReason(true, true, true, true) == rt::buf::kNoDataLod && hs::SsrRtNoDataReason(true, true, false, true) == rt::buf::kNoDataDefault &&
             hs::SsrRtNoDataReason(false, true, false, true) == rt::buf::kNoDataMissing && hs::SsrRtNoDataReason(false, false, true, true) == rt::buf::kNoDataMissing,

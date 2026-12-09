@@ -2553,7 +2553,7 @@
   "type": "bool",
   "default": "true",
   "category": "MCLA/GPU",
-  "help": "\"Use the environment map for upward RT reflection misses on roads with a planar reflection. Live.\"",
+  "help": "\"Use visible sky for upward RT reflection misses on roads with a planar reflection. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
