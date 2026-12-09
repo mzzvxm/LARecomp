@@ -1026,6 +1026,7 @@ Director::Applied Director::Apply(const CarCommand& in_cmd, double clock, const 
             return StartCar(cmd);
         }
         case CarVerb::kPlace: {
+            spawn_failures_.erase("player");
             place_.push_back(cmd);
             a.message = "the player's car is to be put at " + DescribeCarCommand(cmd).substr(cmd.id.size() + 4);
             return a;
@@ -1345,6 +1346,9 @@ void Director::Report(const Outcome& outcome) {
 }
 
 void Director::CancelPending() {
+    if (place_pending_ == PlaceKind::kPlace) {
+        spawn_failures_["player"] = "the player's placement was cancelled";
+    }
     place_pending_ = PlaceKind::kNone;
     pending_car_ = nullptr;
     pending_ambient_ = nullptr;
@@ -1462,6 +1466,7 @@ Call Director::PollPlayer(int64_t now_ms, uint32_t player_racer) {
         place_.pop_front();
         if (!cmd.has_heading && !have_pose) {
             events_.push_back({true, "the player's car is not put at " + DescribeCarCommand(cmd).substr(cmd.id.size() + 4) + ": the line gave no heading and his pose cannot be read to keep it"});
+            spawn_failures_["player"] = events_.back().text;
             return none;
         }
         if (!have_origin_ && !placed_) {
@@ -1549,6 +1554,7 @@ void Director::ReportPlayer(const Outcome& o) {
             if (!scene_on_) registry_.Remove("player");
         } else {
             events_.push_back({true, "the player's car could not be put at its place (Racer_Teleport was not called): he stays where he is"});
+            spawn_failures_["player"] = events_.back().text;
             if (!placed_) have_origin_ = false;
         }
         return;
@@ -1557,6 +1563,7 @@ void Director::ReportPlayer(const Outcome& o) {
     place_check_polls_ = 0;
     place_reads_ = pe ? pe->pose_updates : 0;
     if (kind == PlaceKind::kPlace) {
+        spawn_failures_.erase("player");
         placed_ = true;
         for (int k = 0; k < 3; ++k) placed_position_[k] = place_asked_.position[k];
     } else {
@@ -1691,6 +1698,16 @@ void Director::RequirePlacements() {
     }
 }
 
+bool Director::PlayerPlacementSettled(std::string* waiting_for) const {
+    std::string why;
+    if (const auto failed = spawn_failures_.find("player"); failed != spawn_failures_.end()) why = failed->second;
+    else if (dresser_.Busy()) why = "the player's car is still being dressed";
+    else if (!place_.empty() || place_pending_ != PlaceKind::kNone) why = "the player's car is still being placed";
+    if (why.empty()) return true;
+    if (waiting_for) *waiting_for = why;
+    return false;
+}
+
 bool Director::CarsSettled(std::optional<double> take_clock, std::string* waiting_for) const {
     const auto wait = [&](const std::string& why) {
         if (waiting_for) *waiting_for = why;
@@ -1701,6 +1718,7 @@ bool Director::CarsSettled(std::optional<double> take_clock, std::string* waitin
         return entry && entry->have_pose;
     };
     if (!spawn_failures_.empty()) return wait(spawn_failures_.begin()->second);
+    if (!PlayerPlacementSettled(waiting_for)) return false;
     for (const auto& c : cars_) {
         if (c->ended) continue;
         if (!c->spawner.ok()) return wait("car " + c->id + " failed to spawn: " + c->spawner.failure());

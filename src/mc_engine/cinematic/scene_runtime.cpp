@@ -380,6 +380,7 @@ struct Runner {
     bool capture_ready = false;
     SceneCaptureResets capture_resets;
     int64_t capture_wait_since = 0;
+    std::string capture_error;
 #if defined(LARECOMP_HAS_GPU)
     uint64_t settled_env = 0;
     uint64_t capture_env = 0;
@@ -874,6 +875,7 @@ void BeginScene(const char* why) {
     g.capture_resets = {};
     ApplyScenePreviewStep();
     g.capture_wait_since = 0;
+    g.capture_error.clear();
     g.cursor.Reset();
 #if defined(LARECOMP_HAS_GPU)
     PlanPresetWarmup();
@@ -1233,6 +1235,13 @@ void Step(uint8_t* base, bool staged_load) {
     g.paused = paused;
     if (ready) RunAt(g.clock.time(), base);
     else StandDownTimeScale();
+    if (!g.capture_error.empty()) {
+        LARECOMP_APP_ERROR("[scene] capture could not start: {}", g.capture_error);
+        ReleaseAll("the capture could not start");
+        g.state = SceneState::kFailed;
+        g.clock.Disarm();
+        return;
+    }
     if (g.dir_steps > 0 && ready && !warming) --g.dir_steps;  // one update of a step is done
 #if defined(LARECOMP_HAS_GPU)
     if (g.preset.failed) {
@@ -1300,6 +1309,11 @@ bool PrepareDirectorSceneCapture(std::optional<bool> streamed) {
     }
     if (!why.empty()) {
         if (NowMs() - g.capture_wait_since <= kReadyGateMaxMs) return false;
+        std::string player_why;
+        if (capture::RefuseUnsettledPlayer(true, ScenePlayerPlacementSettled(&player_why))) {
+            g.capture_error = player_why;
+            return false;
+        }
         refresh.Abandon(g.capture_env);
         LARECOMP_APP_WARN("[scene] proceeding with capture after {} s: {}", kReadyGateMaxMs / 1000, why);
     }

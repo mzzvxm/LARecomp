@@ -2699,6 +2699,43 @@ CarCommand NearCmd(const std::string& id, const std::string& model, const std::s
 }
 
 void TestPlayerPlace() {
+    {  // A take must wait for the player's requested placement and its native call.
+        PoseWorld w;
+        std::string why;
+        w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0));
+        Check(!w.dir.CarsSettled(0.0, &why) && why.find("player") != std::string::npos,
+              "a queued player placement holds take readiness with a reason");
+        FeedPose(w.dir, "player", w.pos[0], w.pos[1], w.pos[2], w.heading, 1);
+        const Director::Next next = w.dir.Poll(16, w.racer);
+        Check(next.call.native == Native::kTeleport, "the fake game receives the requested placement");
+        Check(!w.dir.CarsSettled(0.0, &why), "a player teleport in flight holds take readiness");
+        w.dir.Report({.called = true});
+        Check(w.dir.CarsSettled(0.0, &why), "the completed player placement releases take readiness");
+    }
+    {
+        PoseWorld w;
+        std::string why;
+        w.dir.Apply(Profile(3));
+        w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0));
+        w.Run(100);
+        Check(w.puts.empty() && !w.dir.CarsSettled(0.0, &why) && !why.empty(),
+              "dressing holds take readiness while the player's place is queued");
+        w.Run(260);
+        Check(w.puts.size() == 1 && w.dir.CarsSettled(0.0), "readiness opens after dressing and placement");
+    }
+    {
+        PoseWorld w;
+        std::string why;
+        w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0));
+        FeedPose(w.dir, "player", w.pos[0], w.pos[1], w.pos[2], w.heading, 1);
+        Check(w.dir.Poll(16, w.racer).call.native == Native::kTeleport, "the player teleport is in flight");
+        w.dir.CancelPending();
+        Check(!w.dir.CarsSettled(0.0, &why) && why.find("cancelled") != std::string::npos,
+              "a cancelled player placement holds take readiness with a reason");
+        w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0));
+        w.Run(30);
+        Check(w.dir.CarsSettled(0.0), "a successful retry releases take readiness");
+    }
     {  // one Racer_Teleport on the player's racer, at the asked place, with no speed
         PoseWorld w;
         Check(w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0)).ok, "the place applies");
@@ -2734,6 +2771,13 @@ void TestPlayerPlace() {
         w.Run(30);
         Check(w.puts.empty() && w.game.calls.empty(), "without a pose to keep the heading nothing is called");
         Check(w.Event("gave no heading and his pose cannot be read", true), "...and the log says why");
+        std::string why;
+        Check(!w.dir.CarsSettled(0.0, &why) && why.find("no heading") != std::string::npos,
+              "an unplaceable player keeps the take unready with the cause");
+        w.feed_player = true;
+        w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0));
+        w.Run(30);
+        Check(w.dir.CarsSettled(0.0), "a later successful player place clears the failure");
         Check(!w.dir.PlayerPutBackPending(), "nothing to put back");
     }
     {  // no player racer (a menu, the garage): no call; it goes on when he is there
@@ -2761,6 +2805,9 @@ void TestPlayerPlace() {
         w.dir.Apply(PlaceCmd(832.19, 16.9, -787.53, 62.0));
         w.Run(30);
         Check(w.Event("could not be put at its place", true), "a call that could not be made is a warning");
+        std::string why;
+        Check(!w.dir.CarsSettled(0.0, &why) && why.find("could not be put") != std::string::npos,
+              "a refused player teleport keeps the take unready with the cause");
         w.dir.EndScene();
         w.Run(30);
         Check(w.game.calls.size() == 1 && !w.dir.Active(), "no put-back for a put that never happened; nothing is left to do");
