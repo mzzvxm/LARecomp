@@ -315,19 +315,14 @@ private:
         ReleaseBrowserGamepad();
     }
 
-    // Local changes also invalidate any in-flight comparison against the old files.
-    void Rescan(bool servers_too = true) {
-        local_scan_.Request([models_dir = models_dir_, notice = restored_during_scan_] {
+    // Every refresh replaces the server comparison against the previous local files.
+    void Rescan() {
+        mc::modloader::RequestModBrowserScans(local_scan_, [models_dir = models_dir_, notice = restored_during_scan_] {
             auto result = ScanLocal(models_dir);
             if (result.restored) notice->store(true);
             return result;
-        });
-        remote_scan_.Discard();
-        remote_wait_since_.reset();
-        if (servers_too) {
-            remote_failed_ = false;
-            remote_wait_since_ = std::chrono::steady_clock::now();
-        }
+        }, remote_scan_, remote_wait_since_);
+        remote_failed_ = false;
     }
 
     bool ScanningRemote() const { return remote_wait_since_.has_value() || remote_scan_.Scanning(); }
@@ -555,7 +550,7 @@ private:
                             message_ = m.restore_name + " restored.";
                             needs_restart_ = true;
                         }
-                        Rescan(false);
+                        Rescan();
                     }
                 } else {
                     if (m.enabled)
@@ -684,7 +679,7 @@ private:
         message_ = m.name + (m.enabled ? " turned off." : " turned on.");
         needs_restart_ = true;
         textures_.erase("local:" + m.folder);
-        Rescan(false);
+        Rescan();
     }
 
     void Delete(const LocalMod& m) {
@@ -692,7 +687,7 @@ private:
         fs::remove_all(models_dir_ / FromUtf8(m.folder), ec);
         message_ = ec ? "Cannot delete " + m.folder + " (" + ec.message() + ")" : "Deleted " + m.folder + ".";
         textures_.erase("local:" + m.folder);
-        Rescan(false);
+        Rescan();
     }
 
     void OpenFolder() {
