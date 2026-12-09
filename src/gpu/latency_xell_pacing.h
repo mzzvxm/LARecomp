@@ -20,6 +20,68 @@ struct XellMode {
   bool operator==(const XellMode&) const = default;
 };
 
+// The render thread requests exclusive use of XeLL; the update thread confirms
+// that its existing reducer really accepted the off mode. Tickets prevent a
+// delayed driver call from confirming a later request.
+class XellFgHandover {
+ public:
+  void Request(bool want) {
+    auto current = request_.load();
+    while (bool(current & 1) != want) {
+      const auto next = ((current & ~uint64_t{1}) + 2) | uint64_t(want);
+      if (request_.compare_exchange_weak(current, next)) return;
+    }
+  }
+  bool Requested() const { return (request_.load() & 1) != 0; }
+  void Invalidate() {
+    auto current = request_.load();
+    while (current & 1) {
+      if (request_.compare_exchange_weak(current, current + 2)) return;
+    }
+  }
+  void Block() { blocked_.store(true); Invalidate(); }
+  void Stop() { stopped_.store(true); Invalidate(); }
+  bool Stopped() const { return stopped_.load(); }
+  void Reset() { Request(false); blocked_.store(false); stopped_.store(false); }
+  bool Ready() const {
+    const auto ticket = request_.load();
+    return (ticket & 1) && !stopped_.load() && !blocked_.load() && acknowledged_.load() == ticket &&
+           request_.load() == ticket;
+  }
+  template <typename Emit>
+  bool Marker(Emit emit) {
+    if (Stopped() || (Requested() && !blocked_.load())) return false;
+    active_.fetch_add(1);
+    struct Claim { std::atomic<uint32_t>& active; ~Claim() { active.fetch_sub(1); } } claim{active_};
+    if (Stopped() || (Requested() && !blocked_.load())) return false;
+    emit();
+    return true;
+  }
+  template <typename Disable>
+  bool Quiesce(Disable disable) {
+    const auto ticket = request_.load();
+    if (!(ticket & 1) || Stopped() || blocked_.load() || active_.load()) return false;
+    if (acknowledged_.load() == ticket) return true;
+    if (!disable() || request_.load() != ticket || Stopped() || blocked_.load()) return false;
+    acknowledged_.store(ticket);
+    return request_.load() == ticket && !Stopped() && !blocked_.load();
+  }
+
+ private:
+  std::atomic<uint64_t> request_{0};
+  std::atomic<uint64_t> acknowledged_{0};
+  std::atomic<uint32_t> active_{0};
+  std::atomic<bool> blocked_{false};
+  std::atomic<bool> stopped_{false};
+};
+
+template <typename Disable>
+bool DisableAntiLagForXell(bool initialized, bool& enabled, Disable disable) {
+  if (initialized && !disable()) return false;
+  enabled = false;
+  return true;
+}
+
 constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_step,
                                      bool generated, int32_t fps_limit) {
   if (!eligible || !enabled || fixed_step || generated) return {};

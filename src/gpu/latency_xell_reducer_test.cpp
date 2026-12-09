@@ -43,6 +43,32 @@ struct RecordingReducer {
   }
 };
 
+void CheckFrameGenerationMarkerDrain() {
+  XellFgHandover handover;
+  std::latch entered(1), finish(1);
+  std::thread marker([&] { handover.Marker([&] { entered.count_down(); finish.wait(); }); });
+  entered.wait();
+  handover.Request(true);
+  int calls = 0;
+  Check(!handover.Marker([&] { ++calls; }) && calls == 0, "new old-reducer markers stop at request");
+  Check(!handover.Quiesce([&] { ++calls; return true; }) && calls == 0 && !handover.Ready(),
+        "an in-flight old marker prevents disable and acknowledgement");
+  finish.count_down();
+  marker.join();
+  Check(handover.Quiesce([&] { ++calls; return true; }) && handover.Ready() && calls == 1,
+        "the disabled reducer is acknowledged after the old marker leaves");
+  handover.Request(false);
+  Check(handover.Marker([&] { ++calls; }) && calls == 2, "markers resume when the request ends");
+  handover.Request(true);
+  handover.Stop();
+  Check(handover.Stopped() && !handover.Ready() && !handover.Marker([&] { ++calls; }) &&
+        !handover.Quiesce([&] { ++calls; return true; }) && calls == 2,
+        "device loss stops markers and disable calls");
+  handover.Reset();
+  Check(!handover.Stopped() && handover.Marker([&] { ++calls; }) && calls == 3,
+        "a new session accepts reducer calls again");
+}
+
 void RecoverAnIsolatedMarkerFailure() {
   FrameIds ids;
   XellPacingState state;
@@ -462,6 +488,7 @@ void DetachWhileSleeping() {
 }  // namespace
 
 int main() {
+  CheckFrameGenerationMarkerDrain();
   RecoverAnIsolatedMarkerFailure();
   RecoverEveryMarkerPhase();
   LimitEveryMarker();

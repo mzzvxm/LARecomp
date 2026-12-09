@@ -182,6 +182,8 @@ void DiscardXell(FrameId id);
 void StopXellFrames();
 void ReleaseXell();
 bool XellOwnsPacing();
+void RequestXellFgHandover(bool wanted);
+bool XellFgHandoverReady();
 bool XellBlocksSchedule();
 void PollXellPacing(Device& device, SwapChain& chain,
                     bool generated, bool vsync, const std::function<void()>& retire_deadline,

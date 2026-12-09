@@ -319,12 +319,7 @@ class AmdAntiLag2 final : public Reducer {
   bool IsReflex() const override { return false; }
   bool SetMode(bool on, bool) override {
     if (!on) {
-      if (initialized_.load(std::memory_order_acquire)) {
-        // Told off once (a disabled Update has no wait).
-        enabled_ = false;
-        AMD::AntiLag2DX12::Update(&context_, false, 0);
-      }
-      return true;
+      return DisableForXell();
     }
     if (!EnsureInitialized()) {
       return false;
@@ -332,6 +327,12 @@ class AmdAntiLag2 final : public Reducer {
     // The state goes to the driver with the frame's Update (Sleep, just after this).
     enabled_ = true;
     return true;
+  }
+
+  bool DisableForXell() override {
+    return DisableAntiLagForXell(initialized_.load(std::memory_order_acquire), enabled_, [&] {
+      return SUCCEEDED(AMD::AntiLag2DX12::Update(&context_, false, 0));
+    });
   }
 
   // The per-frame call goes just before the input is polled: it waits where the driver wants.
