@@ -83,6 +83,14 @@ struct GeneratorSample {
     std::optional<uint32_t> lo, hi, cached, cache_bits;
 };
 
+struct ScriptGenerators {
+    GeneratorSample first;
+    unsigned count = 0;
+    uint64_t hash = 0;
+
+    void Add(unsigned slot, const GeneratorSample& sample);
+};
+
 struct CarSample {
     bool ok = false;
     char id[kIdChars + 1] = {};
@@ -104,7 +112,8 @@ struct Sample {
     uint64_t capture_update = 0;
     // the world
     uint32_t rng = 0;
-    GeneratorSample sim, visual, config, script;
+    GeneratorSample sim, visual, config;
+    ScriptGenerators script;
     float hour = 0;
     int32_t weather = 0;  // -1: not up
     uint32_t paused = 0, live = 0;

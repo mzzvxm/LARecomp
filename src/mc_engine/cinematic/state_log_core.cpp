@@ -18,7 +18,7 @@ namespace mc::cinematic::statelog {
 namespace {
 
 // ---------------------------------------------------------------------------------------------------------------------
-// FNV-1a, 64 bits, over the bits of what is logged (never over a wall clock, a label or the generator)
+// FNV-1a, 64 bits, over the bits of what is logged.
 // ---------------------------------------------------------------------------------------------------------------------
 struct Fnv {
     uint64_t h = 1469598103934665603ull;
@@ -166,7 +166,10 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
     o.Generator("rng_sim", s.sim, false, true);
     o.Generator("rng_visual", s.visual, true, true);
     o.Generator("rng_config", s.config, true, false);
-    o.Generator("rng_script", s.script, true, true);
+    o.Generator("rng_script", s.script.first, true, true);
+    o.U("rng_script_count", s.script.count);
+    o.U("rng_script_hash_lo", uint32_t(s.script.hash));
+    o.U("rng_script_hash_hi", s.script.hash >> 32);
     o.group = &h.world;
     o.F("hour", s.hour);
     o.I("weather", s.weather);
@@ -219,6 +222,19 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
 }
 
 }  // namespace
+
+void ScriptGenerators::Add(unsigned slot, const GeneratorSample& sample) {
+    if (!sample.lo) return;
+    Fnv next;
+    if (count == 0) first = sample;
+    else next.h = hash;
+    ++count;
+    next.U64(slot);
+    for (const auto& field : {sample.lo, sample.hi, sample.cached, sample.cache_bits}) {
+        next.U64(field ? uint64_t(*field) + 1 : 0);
+    }
+    hash = next.h;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // the public format
