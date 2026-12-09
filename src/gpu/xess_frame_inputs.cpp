@@ -1,5 +1,7 @@
 #include "xess_frame_inputs.h"
 
+#include <format>
+#include <string>
 #include <utility>
 
 #include <rex/logging/log_category.h>
@@ -16,30 +18,37 @@ void XessFrameInputs::Record(plume::RenderCommandList* list, FrameRing& frames, 
                              FrameLayers& layers, PresentPass& present, const TemporalSystem& temporal,
                              XessExtent output, plume::RenderFormat format, bool hdr) {
   const auto previous = history_;
-  Skip();  // Missing inputs break the history, even when the back buffer can still be presented.
+  current_ = {};
+  history_ = {};  // Missing inputs break history even when the back buffer is usable.
   const auto& frame = temporal.frame();
   const auto kept = temporal.motion().kept();
   const XessExtent render{frame.render_size[0], frame.render_size[1]};
-  if (!frame.anchor_ok || frame.view != temporal::View::kPlay || !kept.valid ||
-      !kept.depth || !kept.motion || !kept.depth->texture || !kept.motion->texture ||
-      !XessMotionMatches(frame.frame, kept.frame, render, {kept.depth->width, kept.depth->height},
-                         {kept.motion->width, kept.motion->height})) return;
+  if (!frame.anchor_ok) return Skip(SkipReason::kAnchor);
+  if (frame.view != temporal::View::kPlay) return Skip(SkipReason::kView);
+  if (!kept.valid || !kept.depth || !kept.motion || !kept.depth->texture || !kept.motion->texture) {
+    return Skip(SkipReason::kMotionMissing);
+  }
+  if (!XessMotionMatches(frame.frame, kept.frame, render, {kept.depth->width, kept.depth->height},
+                         {kept.motion->width, kept.motion->height})) {
+    return Skip(frame.frame != kept.frame ? SkipReason::kMotionStale : SkipReason::kMotionSize);
+  }
 
   const auto layer = layers.presentable();
   TextureKey front;
-  if (!present.source_ready() || !present.ramp_ready() || !present.front_key(&front) ||
-      !layer.IsPictureOf(front) || layer.pause_view || !layer.hudless || !layer.ui ||
+  if (!present.ramp_ready()) return Skip(SkipReason::kRamp);
+  if (!layer.valid || layer.pause_view || !layer.hudless || !layer.ui) return Skip(SkipReason::kLayers);
+  if (!present.source_ready() || !present.front_key(&front) || !layer.IsPictureOf(front) ||
       layer.width != present.source_width() || layer.height != present.source_height() ||
-      layer.gap >= layer.width || layer.gap >= layer.height) return;
+      layer.gap >= layer.width || layer.gap >= layer.height) return Skip(SkipReason::kPicture);
   const HostImage* float_scene = layers.FloatSceneOf(layer, layer.width, layer.height);
   const auto& source = float_scene ? *float_scene : *layer.hudless;
   if (!source.texture || source.slot == kInvalidBindlessSlot || !layer.ui->texture ||
-      layer.ui->slot == kInvalidBindlessSlot) return;
+      layer.ui->slot == kInvalidBindlessSlot) return Skip(SkipReason::kLayers);
 
   XessGeometry geometry{render, output};
   auto& [x, y, w, h] = geometry.region;
   present.LastFit(&x, &y, &w, &h);
-  if (!w || !h) return;
+  if (!w || !h) return Skip(SkipReason::kEmptyFit);
   const bool format_changed = ui_.format != format;
   if (!ui_pipeline_ || format_changed) {
     frames.Retire(std::move(ui_pipeline_));
@@ -49,12 +58,16 @@ void XessFrameInputs::Record(plume::RenderCommandList* list, FrameRing& frames, 
     if (ui_shader_) ui_pipeline_ = passes.CreatePipeline(*ui_shader_, format, "XeSS FG UI");
   }
   if (!ui_pipeline_ || !passes.EnsureImage(hudless_, output.width, output.height, format, "XeSS FG scene") ||
-      !passes.EnsureImage(ui_, output.width, output.height, format, "XeSS FG UI") ||
-      !layers.DrawFrameGenerationImages(list, present, layer, float_scene, hudless_, ui_, *ui_pipeline_, hdr)) return;
+      !passes.EnsureImage(ui_, output.width, output.height, format, "XeSS FG UI")) {
+    return Skip(SkipReason::kAllocation);
+  }
+  if (!layers.DrawFrameGenerationImages(list, present, layer, float_scene, hudless_, ui_, *ui_pipeline_, hdr)) {
+    return Skip(SkipReason::kPicture);
+  }
 
   std::array<uint32_t, 4> layer_fit{};
   present.LastFit(&layer_fit[0], &layer_fit[1], &layer_fit[2], &layer_fit[3]);
-  if (layer_fit != geometry.region) return;
+  if (layer_fit != geometry.region) return Skip(SkipReason::kFitMismatch);
   const plume::RenderTextureBarrier readable[] = {
       {hudless_.texture.get(), plume::RenderTextureLayout::SHADER_READ},
       {ui_.texture.get(), plume::RenderTextureLayout::SHADER_READ},
@@ -67,6 +80,8 @@ void XessFrameInputs::Record(plume::RenderCommandList* list, FrameRing& frames, 
               XessRowMajor(frame.camera.projection), {frame.jitter[0], frame.jitter[1]},
               previous.ResetFor(frame.frame, geometry, format_changed || frame.reset || kept.motion_is_zero)};
   history_ = {frame.frame, geometry};
+  ++attempts_;
+  ++prepared_;
   if (logged_ != geometry || format_changed) {
     REXLOG_INFO("[gpu] XeSS FG: frame inputs {}x{}, scene and UI {}x{}, fit {}x{} at {},{} ({})",
                 render.width, render.height, output.width, output.height, w, h, x, y, hdr ? "HDR10" : "SDR");
@@ -74,9 +89,32 @@ void XessFrameInputs::Record(plume::RenderCommandList* list, FrameRing& frames, 
   }
 }
 
+void XessFrameInputs::Skip(SkipReason reason) {
+  current_ = {};
+  history_ = {};
+  ++attempts_;
+  ++skipped_[static_cast<size_t>(reason)];
+}
+
+void XessFrameInputs::LogSummary() {
+  if (!attempts_) return;
+  constexpr std::array names{"anchor", "view", "motion-missing", "motion-stale", "motion-size", "layers", "ramp",
+                             "picture", "empty-fit", "allocation", "fit-mismatch", "idle", "capture", "overlay", "debug-view"};
+  static_assert(names.size() == static_cast<size_t>(SkipReason::kCount));
+  std::string counts;
+  for (size_t i = 0; i < names.size(); ++i) {
+    counts += std::format(" {}={}", names[i], skipped_[i]);
+  }
+  REXLOG_INFO("[gpu] XeSS FG: frame inputs prepared {}/{}, skips{}", prepared_, attempts_, counts);
+  attempts_ = prepared_ = 0;
+  skipped_ = {};
+}
+
 void XessFrameInputs::Release(HostPasses& passes, FrameRing& frames) {
+  LogSummary();
   if (!hudless_.texture && !ui_.texture && !ui_pipeline_ && !ui_shader_) return;
-  Skip();
+  current_ = {};
+  history_ = {};
   logged_ = {};
   passes.ReleaseImage(hudless_);
   passes.ReleaseImage(ui_);

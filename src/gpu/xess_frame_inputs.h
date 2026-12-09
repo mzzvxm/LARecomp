@@ -12,6 +12,9 @@ class TemporalSystem;
 
 class XessFrameInputs {
  public:
+  enum class SkipReason { kAnchor, kView, kMotionMissing, kMotionStale, kMotionSize, kLayers,
+                          kRamp, kPicture, kEmptyFit, kAllocation, kFitMismatch, kIdle,
+                          kCapture, kOverlay, kDebugView, kCount };
   struct Frame {
     XessGeometry geometry;
     const HostImage* depth = nullptr;
@@ -27,7 +30,8 @@ class XessFrameInputs {
               FrameLayers& layers, PresentPass& present, const TemporalSystem& temporal,
               XessExtent output, plume::RenderFormat format, bool hdr);
   const Frame& current() const { return current_; }
-  void Skip() { current_ = {}; history_ = {}; }
+  void Skip(SkipReason reason);
+  void LogSummary();
   void Release(HostPasses& passes, FrameRing& frames);
 
  private:
@@ -37,6 +41,9 @@ class XessFrameInputs {
   Frame current_;
   XessInputHistory history_;
   XessGeometry logged_;
+  uint64_t attempts_ = 0;
+  uint64_t prepared_ = 0;
+  std::array<uint64_t, static_cast<size_t>(SkipReason::kCount)> skipped_{};
 };
 
 }  // namespace mcla::gpu
