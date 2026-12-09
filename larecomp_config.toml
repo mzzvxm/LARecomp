@@ -25523,6 +25523,13 @@ name = "Patch_RearViewCullBits"
 registers = ["r3"]
 after_instruction = false
 
+# Ambient LOD also consults the forward view's culling after testing the rear frustum.
+[[midasm_hook]]
+address = 0x827903A4
+name = "Patch_MirrorTrafficCullBits"
+registers = ["r3"]
+after_instruction = false
+
 # The rear-view mirror's cheaper options use hooks/rear_view.cpp and hooks/rear_view_cheap.h. Four hooks; every one is a
 # few compares while its debug setting is off.
 #
