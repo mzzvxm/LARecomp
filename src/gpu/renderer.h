@@ -133,7 +133,7 @@
 #include "upload.h"
 #include "validation.h"
 #include "vram_budget.h"
-#include "xess_frame_inputs.h"
+#include "fg_xess_frame_inputs.h"
 
 namespace rex {
 struct NativeWindow;
