@@ -549,6 +549,9 @@ namespace {
 constexpr uint32_t kMirrorPhase = 0x1000000u;
 constexpr uint32_t kAmbientMirrorLodPrep = 0x827932D8u;
 constexpr uint32_t kAmbientItemVtable = 0x820D9254u;
+constexpr uint32_t kGetRenderState = 0x8217FED0u;
+constexpr uint32_t kSetRenderState = 0x8217F768u;
+constexpr uint32_t kAlphaBlendState = 8u;
 constexpr uint32_t kItemModel = 20u;
 constexpr uint32_t kItemLodFlags = 556u;
 constexpr uint8_t kMirrorLodFlag = 0x20u;
@@ -700,6 +703,27 @@ void DrawMirrorTraffic(PPCContext& ctx, uint8_t* base, const MirrorTraffic::Car&
     main.Write(base, item);
 }
 
+void DrawTransparentMirrorTraffic(PPCContext& ctx, uint8_t* base) {
+    if (mirror_traffic.count == 0) return;
+    auto* runtime = REX_RUNTIME();
+    if (!runtime) return;
+    auto* get = runtime->FindFunction(kGetRenderState).value_or(nullptr);
+    auto* set = runtime->FindFunction(kSetRenderState).value_or(nullptr);
+    if (!get || !set) return;
+
+    // The rear pass deliberately disables blending at 0x82308264. Enable it only
+    // for the transparent materials, keeping their own blend factors. Draw the
+    // transparent parts far to near over the opaque cars.
+    const uint32_t saved = larecomp::guest::Call<uint32_t>(get, kAlphaBlendState);
+    larecomp::guest::Call<void>(set, kAlphaBlendState, 1u);
+    mirror_traffic.transparent = true;
+    for (size_t i = mirror_traffic.count; i > 0; --i) {
+        DrawMirrorTraffic(ctx, base, mirror_traffic.cars[i - 1]);
+    }
+    mirror_traffic.transparent = false;
+    larecomp::guest::Call<void>(set, kAlphaBlendState, saved);
+}
+
 }  // namespace
 
 extern "C" REX_FUNC(rex_sub_82793360) {
@@ -710,12 +734,7 @@ extern "C" REX_FUNC(rex_sub_82793360) {
         for (size_t i = 0; i < mirror_traffic.count; ++i) {
             DrawMirrorTraffic(ctx, base, mirror_traffic.cars[i]);
         }
-        // Blend the windows and other transparent parts far to near over the opaque cars.
-        mirror_traffic.transparent = true;
-        for (size_t i = mirror_traffic.count; i > 0; --i) {
-            DrawMirrorTraffic(ctx, base, mirror_traffic.cars[i - 1]);
-        }
-        mirror_traffic.transparent = false;
+        DrawTransparentMirrorTraffic(ctx, base);
         return;
     }
     const mc::guest_timing::Scope timing(mc::guest_timing::Section::kCascadeCarDraws,
