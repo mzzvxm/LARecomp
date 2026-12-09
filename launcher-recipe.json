@@ -9,6 +9,7 @@
   },
   "toolchain": { "cmake": ">=3.25", "clang": ">=20", "ninja": ">=1.11", "cxx": 23, "sdk": "0.13" },
   "presets": { "windows": "win-amd64-release", "linux": "linux-amd64-release" },
+  "code_prebuilt": { "format": 1, "option": "LARECOMP_PUBLIC_ARCHIVE" },
   "codegen": {
     "tool": "rexglue",
     "args": ["codegen", "larecomp_manifest.toml"],
