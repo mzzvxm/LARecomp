@@ -87,6 +87,9 @@ class AppSettings final : public rex::SettingOwner {
   REX_SETTING(bool, mcla_test_xess_proxy_refusal, false,
               "D3D12 test: decline the XeSS frame generation proxy after releasing the old swap chain. "
               "Requires debug_menu. Read at startup.", rex::kInitOnly, rex::kDebugOnly);
+  REX_SETTING(bool, mcla_test_xess_dump_inputs, false,
+              "Dump the next XeSS HUD-less and UI inputs to the Director root. Turn off and on for a new dump. "
+              "Requires debug_menu. Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_skip_gpu_teardown, true,
               "Leave the final GPU objects for the OS to reclaim at process exit. Requires mcla_fast_exit. "
@@ -173,6 +176,7 @@ constinit inline auto& mcla_gpu_force_device_removal_frame = g_app.mcla_gpu_forc
 constinit inline auto& mcla_gpu_force_swap_chain_loss = g_app.mcla_gpu_force_swap_chain_loss;
 constinit inline auto& mcla_test_dlss_wrapper_refusal = g_app.mcla_test_dlss_wrapper_refusal;
 constinit inline auto& mcla_test_xess_proxy_refusal = g_app.mcla_test_xess_proxy_refusal;
+constinit inline auto& mcla_test_xess_dump_inputs = g_app.mcla_test_xess_dump_inputs;
 constinit inline auto& mcla_skip_gpu_teardown = g_app.mcla_skip_gpu_teardown;
 constinit inline auto& mcla_gpu_skip_car_body_decal = g_app.mcla_gpu_skip_car_body_decal;
 constinit inline auto& mcla_gpu_use_game_car_body_decal = g_app.mcla_gpu_use_game_car_body_decal;
