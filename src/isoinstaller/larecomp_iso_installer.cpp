@@ -12,15 +12,18 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include <rex/logging/log_category.h>
 #include <rex/ui/ui_system.h>
 
 #include "install_wizard_dialog.h"
+#include "iso_extract_publish.h"
 #include "os/file_pick.h"
 #include "remembered_install_path.h"
 
@@ -75,7 +78,7 @@ std::string ToLower(std::string value) {
 }
 
 bool IsUnsafeIsoPath(std::string_view path) {
-  if (path.empty() || path.starts_with('/') || path.starts_with('\\')) {
+  if (path.empty() || path.starts_with('/') || path.find_first_of("\\:") != std::string_view::npos) {
     return true;
   }
   size_t start = 0;
@@ -286,13 +289,20 @@ class XboxIsoReader {
       return false;
     }
 
-    std::vector<uint8_t> buffer(4 * 1024 * 1024);
+    std::unordered_set<std::filesystem::path> install_folders{target_root};
     for (const auto& entry : entries_) {
       if (IsUnsafeIsoPath(entry.path)) {
         error = "The ISO contains an unsafe file path.";
         return false;
       }
+      install_folders.insert((target_root / std::filesystem::path(entry.path)).parent_path());
+    }
+    for (const auto& folder : install_folders) {
+      iso_install::SweepStaleIsoTemps(folder);
+    }
 
+    std::vector<uint8_t> buffer(iso_install::kIsoCopyChunkSize);
+    for (const auto& entry : entries_) {
       if (update_status) {
         update_status(entry.path);
       }
@@ -303,28 +313,12 @@ class XboxIsoReader {
         return false;
       }
 
-      std::ofstream out(target, std::ios::binary | std::ios::trunc);
-      if (!out) {
-        error = "Unable to create " + entry.path + ".";
+      const auto read_chunk = [this, offset = entry.offset](uint64_t position, std::span<uint8_t> chunk) {
+        return ReadAt(offset + position, chunk.data(), chunk.size());
+      };
+      if (!iso_install::ExtractAndPublishFile(target, entry.size, buffer, read_chunk, copied_bytes, error)) {
+        error = "Could not extract " + entry.path + ": " + error;
         return false;
-      }
-
-      uint64_t remaining = entry.size;
-      uint64_t read_offset = entry.offset;
-      while (remaining > 0) {
-        const size_t chunk = static_cast<size_t>(std::min<uint64_t>(remaining, buffer.size()));
-        if (!ReadAt(read_offset, buffer.data(), chunk)) {
-          error = "Failed to read " + entry.path + " from the ISO.";
-          return false;
-        }
-        out.write(reinterpret_cast<const char*>(buffer.data()), static_cast<std::streamsize>(chunk));
-        if (!out) {
-          error = "Failed to write " + entry.path + ".";
-          return false;
-        }
-        remaining -= chunk;
-        read_offset += chunk;
-        copied_bytes.fetch_add(chunk, std::memory_order_relaxed);
       }
     }
 
