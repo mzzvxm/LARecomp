@@ -1209,7 +1209,7 @@ else()
         # The app icon (src/larecomp.ico, `1 ICON` in larecomp.rc): the resource compiler does not report ICON inputs as dependencies either,
         # so an edited icon would not rebuild the .rc without this. The same for MinGW (windres -> llvm-rc reads the same .rc).
         set_source_files_properties(src/larecomp.rc PROPERTIES
-                                    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.ico")
+                                    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp.ico;${CMAKE_CURRENT_SOURCE_DIR}/src/larecomp_version.h")
     else()
         add_executable(larecomp ${LARECOMP_SOURCES})
     endif()
