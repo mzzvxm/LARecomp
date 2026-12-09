@@ -2,10 +2,10 @@
 
 namespace mcla::gpu::latency {
 
-bool FrameIds::Attach() {
+bool FrameIds::Attach(bool new_context) {
   std::lock_guard lock(mutex_);
   if (attached_ || in_flight_ != 0) return false;
-  needs_reset_ = false;
+  if (new_context) needs_reset_ = false;
   attached_ = true;
   return true;
 }

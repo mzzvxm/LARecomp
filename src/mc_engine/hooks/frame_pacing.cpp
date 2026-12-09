@@ -73,7 +73,7 @@
 #endif
 
 #include "hooks.h"
-#include "os/environment.h"
+#include "frame_limit.h"
 #include "hooks_internal.h"
 #include "mc_engine/cinematic/scenery_phase.h"
 #include "guest_timing.h"
@@ -120,15 +120,6 @@ double QpcPerMs() {
 #else
     return 1.0;
 #endif
-}
-
-int32_t FpsLimit() {
-    // The same override EnforceFrameLimit honours.
-    static const int32_t env_limit = [] {
-        if (const auto e = larecomp::os::ReadEnvironment("MCLA_FPS_CAP")) return std::atoi(e->c_str());
-        return -1;
-    }();
-    return env_limit >= 0 ? env_limit : larecomp::settings::fps_limit.Get();
 }
 
 bool Wanted() {
@@ -195,7 +186,7 @@ int64_t PlanFrame(int64_t now) {
     const double ms = QpcPerMs();
     const int64_t step = rules::Update(g_plan, now, ms, [&] { FeedReports(ms); }, [&] {
         LogPlan(now);
-        int32_t limit = FpsLimit();
+        int32_t limit = mc::pacing::FpsLimit();
 #if defined(LARECOMP_HAS_GPU)
         limit = mcla::gpu::LimitFrameRateForComposedPresents(limit);
 #endif
@@ -234,7 +225,7 @@ bool Active() {
 
 void OnGuestSwap(bool timed) {
 #if defined(LARECOMP_HAS_GPU)
-    if (!timed || !Active()) return;
+    if (!timed || !Active() || mcla::gpu::latency::XellPacedHandOver()) return;
     mcla::gpu::SetNextPresentTarget(g_render_target.load(std::memory_order_acquire));
 #else
     (void)timed;

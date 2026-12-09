@@ -183,6 +183,9 @@ void ResetOnlyAfterWrap() {
   Check(ids.ReadyToReset(), "wrap can fence the queue after the last present");
   ids.Detach();
   Check(ids.NeedsReset() && !ids.ReadyToReset(), "a drained tracker at wrap must stay attached to reset");
+  Check(ids.Attach(false) && ids.ReadyToReset() && !ids.Start(kEpoch),
+        "resuming markers for the same context cannot reuse an SDK ID");
+  ids.Detach();
   Check(ids.Quiesced() && ids.Attach(), "quiesce before replacing the session");
   const auto first = ids.Start(kEpoch);
   Check(first.value == uint64_t{UINT32_MAX} + 1 && XellFrameId(first) == 1 && !ids.NeedsReset(),

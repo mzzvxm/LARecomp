@@ -80,6 +80,7 @@
 // ===========================================================================
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -89,6 +90,7 @@ namespace mcla::gpu {
 class Device;
 class SwapChain;
 class CommandStream;
+class FrameRing;
 
 namespace latency {
 
@@ -170,15 +172,20 @@ void OnGuestSwap();
 
 struct FrameId;
 enum class FramePhase : uint8_t;
-void XellFrameStart();
+void XellFrameStart(bool allow_pacing);
+bool XellPacedUpdate();
+bool XellPacedHandOver();
 void XellHandOver();
-FrameId TakeXellHandOver();
+FrameId TakeXellHandOver(bool& paced);
 FrameId XellPresentRecord(const CommandStream& stream);
 void MarkXell(FrameId id, FramePhase phase);
 void DiscardXell(FrameId id);
 void StopXellFrames();
 void ReleaseXell();
 void PollXellReset(Device& device);
+bool XellOwnsPacing();
+void PollXellPacing(Device& device, SwapChain& chain, FrameRing& frames,
+                    bool generated, bool vsync, const std::function<void()>& retire_deadline);
 
 // --- the renderer (renderer.cpp), render thread unless noted --------------------
 

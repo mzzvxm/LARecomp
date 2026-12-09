@@ -1,4 +1,5 @@
 #include "latency_xell_pacing.h"
+#include "present_rules.h"
 
 #include <cstdio>
 #include <vector>
@@ -107,12 +108,33 @@ void CheckRefusal() {
         "a refused disable cannot leave both XeLL and ordinary pacing active");
 }
 
+void CheckDisplayChange() {
+  using namespace mcla::gpu;
+  Fixture f;
+  f.Step({true, 16667, 1});
+  f.gpu_busy = true;
+  Check(f.Step({true, 16667, 2}) == Result::kDraining && f.mode_calls.size() == 1,
+        "a display change drains even when the cap is unchanged");
+  f.gpu_busy = false;
+  Check(f.Step({true, 16667, 2}) == Result::kSettled && f.mode_calls.size() == 2,
+        "apply the mode for the new display");
+  PresentPolicy policy{.d3d12 = true, .vsync = true, .present_wait = true,
+                       .dxgi_nowait_test = true, .xell_paced = true};
+  Check(ChoosePresentPath(PresentTopology::kSameAdapter, policy) == PresentPath::kD3D12Xell &&
+            XellPresentInterval(true) == 1 && XellPresentInterval(false) == 0,
+        "XeLL uses blocking flip-model presents and honors VSync with saved present wait");
+  policy.frame_generation = true;
+  Check(ChoosePresentPath(PresentTopology::kSameAdapter, policy) == PresentPath::kDefault,
+        "an active frame generator keeps its present path");
+}
+
 }  // namespace
 
 int main() {
   CheckModes();
   CheckHandover();
   CheckRefusal();
+  CheckDisplayChange();
   std::printf("XeLL pacing: %d failure(s)\n", failures);
   return failures != 0;
 }

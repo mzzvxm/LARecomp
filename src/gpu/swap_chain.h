@@ -142,6 +142,7 @@ class SwapChain {
   void SetVsync(bool vsync);
   void RefreshPresentTopology();
   PresentTopology present_topology() const { return present_topology_; }
+  uint64_t display_revision() const { return display_revision_; }
   bool present_wait_enabled() const { return present_wait_; }
   void WaitForPresentSlot();  // no-op unless present wait is active
   // HDR10 chains: what the display is told about the content (the peak). False otherwise, or when
@@ -198,6 +199,7 @@ class SwapChain {
   bool present_wait_ = false;
   bool test_d3d12_latency_one_ = false;
   PresentTopology present_topology_ = PresentTopology::kUnknown;
+  uint64_t display_revision_ = 0;
 #if defined(_WIN32)
   struct DisplayProbe;
   std::unique_ptr<DisplayProbe> display_probe_;

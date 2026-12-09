@@ -39,9 +39,10 @@ class FrameIds {
  public:
   explicit FrameIds(uint64_t last = 0) : last_(last) {}
 
-  // Attach a fresh context. Detach stops new calls immediately. Keep the context
+  // Attach a context. Resuming the same one keeps any pending ID wrap.
+  // Detach stops new calls immediately. Keep the context
   // and this tracker alive until Quiesced, then finish GPU work before destroying it.
-  bool Attach();
+  bool Attach(bool new_context = true);
   void Detach();
   // An attached tracker can still accept calls even when it holds no frames.
   bool Quiesced() const;
