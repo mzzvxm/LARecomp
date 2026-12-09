@@ -2,9 +2,10 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from build import SDK_RELEASES, fetch, sdk_pin
-from release import expired_drafts
+from release import expired_drafts, upload
 
 
 class Metadata(unittest.TestCase):
@@ -37,6 +38,14 @@ class Metadata(unittest.TestCase):
         releases[0]['draft'] = False
         releases.append(dict(tag_name='sdk-123', id=0, draft=True, created_at='2026-01-01'))
         self.assertEqual([row['id'] for row in expired_drafts(releases)], [2])
+
+    def test_upload_refuses_published_release(self):
+        commit = 'a' * 40
+        release = dict(tag_name=f'code-{commit[:12]}', target_commitish=commit, draft=False)
+        with patch('release.gh', return_value=release), patch('release.subprocess.run') as send:
+            with self.assertRaisesRegex(ValueError, 'draft'):
+                upload('game/repo', commit, 7, Path('code.zip'))
+            send.assert_not_called()
 
 
 if __name__ == '__main__':
