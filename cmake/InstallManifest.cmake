@@ -120,31 +120,6 @@ function(larecomp_manifest_pipeline_key_settings out)
     set(${out} "${json}" PARENT_SCOPE)
 endfunction()
 
-function(larecomp_manifest_commit out)
-    find_package(Git QUIET)
-    if(Git_FOUND)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-            OUTPUT_VARIABLE commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" symbolic-ref -q HEAD
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-            OUTPUT_VARIABLE ref OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-        foreach(git_path HEAD ${ref})
-            execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --path-format=absolute --git-path "${git_path}"
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-                OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-            if(EXISTS "${path}")
-                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
-            endif()
-        endforeach()
-    endif()
-    string(LENGTH "${commit}" commit_length)
-    if(NOT commit_length EQUAL 40 OR NOT commit MATCHES "^[0-9a-f]+$")
-        string(REPEAT "0" 40 commit)
-    endif()
-    set(${out} "${commit}" PARENT_SCOPE)
-endfunction()
-
 # The oldest launcher program that can set up this game version: min_launcher of launcher-recipe.json, the one place it is
 # edited. The manifest, the --describe text, settings-ui.json and machine.json all take it from here. An empty result means
 # the recipe has none (no requirement): every file then leaves the field out. A value that is not 1 to 4 dot-separated
@@ -209,9 +184,8 @@ function(larecomp_add_manifest_probe name test)
 endfunction()
 
 function(larecomp_generate_install_manifest target)
-    larecomp_manifest_literal(version src/larecomp_version.h [=[^#define LARECOMP_VERSION_LABEL "([^"]+)"]=])
-    larecomp_json_string(version "${version}")
-    larecomp_manifest_commit(commit)
+    larecomp_json_string(version "${LARECOMP_BUILD_ID}")
+    set(commit "${LARECOMP_BUILD_COMMIT_FULL}")
     larecomp_manifest_literal(sdk_generation larecomp_manifest.toml [=[^sdk_version = "([0-9]+\.[0-9]+)\.]=])
     larecomp_manifest_literal(title_id src/saveporter/larecomp_save_porter.cpp [=[^constexpr uint32_t kTitleId = 0x([0-9A-F]+)u]=])
     larecomp_manifest_literal(cpu_refused src/cpu_level.cpp [=[^constexpr unsigned kExitCode = (0x[0-9A-Fa-f]+)]=])
@@ -421,11 +395,13 @@ function(larecomp_generate_install_manifest target)
     file(GENERATE OUTPUT "$<TARGET_FILE_DIR:${target}>/install-manifest.json" CONTENT "${manifest}")
 
     # The exe and the staged manifest share the build's identity and actions.
-    #
-    #
     set(describe_source "${CMAKE_CURRENT_BINARY_DIR}/lfg/describe_json.cpp")
     file(CONFIGURE OUTPUT "${describe_source}" CONTENT [=[
+#include "larecomp_build_id.h"
+
 namespace larecomp {
+extern const char* const kBuildId = LARECOMP_BUILD_ID;
+extern const char* const kBuildCommit = LARECOMP_BUILD_COMMIT_FULL;
 extern const char kDescribeJson[] = R"lfg({
   "schema": "larecomp.describe",
   "schema_version": 1,

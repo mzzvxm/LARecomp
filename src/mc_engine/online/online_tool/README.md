@@ -69,7 +69,7 @@ Every document starts with `ok` (boolean), `command` (string) and `schema` (inte
 `--version`:
 
 ```json
-{"ok":true,"command":"version","schema":1,"tool":"larecomp_online_tool","version":"0.3.0","game_label":"PATCH 10 - PREVIEW 2"}
+{"ok":true,"command":"version","schema":1,"tool":"larecomp_online_tool","version":"0.3.0","game_label":"DEV - f5677afe - 2026-11-27"}
 ```
 
 `--protocol`: `tool`, `version`, `commands` (array of command names the tool has: `["servers","rmr","lb","tournament","identity"]`), `subcommands` ({group: [words]}), `identity_actions` (the identity commands: `["show","check","backup",...]`), `writes` (the commands that change a player's data on a server and need `--confirm`: `["rmr rate"]`), `relay` (`magic` `"MC02"`, `version` 5, `messages` {name: type number}, `bytes` {name: size}: the sizes of the messages on the wire), `limits` (the game's timeouts and caps for the server list, the icon limits, the default ports), `remote` (the Rate My Ride + leaderboards server: `default_port` 31002, the game's `connect_timeout_ms` 3000 and `io_timeout_ms` 15000, `max_requests_per_call`, `token_sources` (`["profile","stdin"]`: where a `<player>` token can come from; a tool without `"profile"` takes it on stdin only), and per group `rmr`, `lb`, `tournament` its magic, path, page sizes, photo cap, week constants, slot ranges and the prize names).

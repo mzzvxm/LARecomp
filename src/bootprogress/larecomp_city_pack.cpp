@@ -73,7 +73,7 @@ cp::BuildRequest MakeRequest(const std::filesystem::path& game_root, const std::
   request.mods_rpf = game_root / kModsName;  // the mod loader's overlay: only its city files count (cp::CityOverlayHash)
   request.out_dir = folder;
   request.lzx = [](const uint8_t* src, size_t src_len, std::vector<uint8_t>& dst, size_t dst_len) { return mc::modloader::LzxDecompress(src, src_len, dst, dst_len); };
-  request.app_version = LARECOMP_VERSION_LABEL;
+  request.app_version = larecomp::kBuildId;
   return request;
 }
 

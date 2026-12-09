@@ -249,10 +249,8 @@ Facts ReadFacts(const Paths& paths, bool probe) {
   out.os_build = OsBuild();
   out.cpu_threads = std::max(1u, std::thread::hardware_concurrency());
   out.cpu_level = cpu::BuiltLevel();
-  out.game_version = LARECOMP_VERSION_LABEL;
-#if defined(LARECOMP_MACHINE_COMMIT)
-  out.commit = LARECOMP_MACHINE_COMMIT;
-#endif
+  out.game_version = kBuildId;
+  out.commit = kBuildCommit;
 #if defined(LARECOMP_MIN_LAUNCHER)
   out.min_launcher = LARECOMP_MIN_LAUNCHER;  // CMake: min_launcher of launcher-recipe.json (the one place it is edited)
 #endif

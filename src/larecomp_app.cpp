@@ -56,6 +56,7 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "game_marker.h"
 #include "isoinstaller/larecomp_iso_installer.h"
 #include "larecomp_log.h"
+#include "larecomp_version.h"
 #include "mc_engine/cinematic/capture_audio.h"
 #include "mc_engine/cinematic/capture_mode.h"
 #include "mc_engine/cinematic/freecam_runtime.h"
@@ -305,7 +306,7 @@ LarecompApp::LarecompApp() : TitleApp("larecomp", kPPCImageConfig) {
   if (restarted) {
     MC_INFO("[restart] waited for the previous game to exit");
   }
-  LARECOMP_APP_INFO("LA Recompiled - LARecomp Team");
+  LARECOMP_APP_INFO("LA Recompiled - LARecomp Team | {}", larecomp::kBuildId);
   LARECOMP_APP_INFO("[cpu] built for {}; CPU: {}", larecomp::cpu::BuiltLevel(), larecomp::cpu::DescribeFeatures());
   LARECOMP_APP_INFO("[marker] {}", larecomp::marker::Describe());
   if (!dropped_appimage_variables.empty()) {
@@ -1524,6 +1525,7 @@ rex::platform::CrashReporterOptions LarecompApp::GetCrashOptions() {
   // CHECK (L3/L4): LARecomp's own crash handler (crash_handler.cpp: minidump, log of the last hook, Linux signal handlers)
   // and the SDK's reporter both want the process-wide filter; the SDK's is installed first, then InstallCrashLoggerAfterRuntime.
   rex::platform::CrashReporterOptions options = TitleApp::GetCrashOptions();
+  options.app_name = std::string(LARECOMP_PRODUCT_NAME " (") + larecomp::kBuildId + ")";
   if (CrashDialogSuppressed()) {
     options.show_dialog = false;
     // Words for the start line: no "crash", "fail" or "error" (in any case), not even in a tag. The test checkers scan the log for those

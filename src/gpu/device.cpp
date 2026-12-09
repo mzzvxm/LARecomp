@@ -21,6 +21,7 @@
 #include <fstream>
 #include <mutex>
 
+#include "larecomp_version.h"
 #include "settings/larecomp_settings.h"
 #include "spdlog_console.h"
 #include <rex/logging/log_category.h>
@@ -715,10 +716,10 @@ bool Device::CheckLost(const char* context) {
       REXLOG_WARN("[gpu] could not write device-loss marker");
     }
     const std::string summary = std::format(
-        "device lost, noticed at {}: reason {} (frame {}, {} on {})",
+        "device lost, noticed at {}: reason {} (frame {}, {} on {}) | build {}",
         context ? context : "?",
         device_fault::RemovedReasonText(ActiveBackend() == Backend::kVulkan, reason),
-        frame(), BackendName(), device_->getDescription().name);
+        frame(), BackendName(), device_->getDescription().name, larecomp::kBuildId);
     WriteLossReport(std::span(&summary, 1), false);
     rex::log::Flush();
     if (crash_diagnostics_ || (loss_report_path_.empty() && ActiveBackend() == Backend::kVulkan)) {

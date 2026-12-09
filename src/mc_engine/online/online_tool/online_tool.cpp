@@ -9,7 +9,7 @@
 #include <random>
 #include <set>
 
-#include "../../../larecomp_version.h"  // LARECOMP_VERSION_LABEL (plain macros, no other includes)
+#include "larecomp_build_id.h"
 #include "../leaderboards/lb_protocol.h"
 #include "../protocol/identity_protocol.h"
 #include "../rate_my_ride/rmr_net.h"
@@ -254,7 +254,7 @@ std::string RenderVersion(bool pretty) {
     BeginDocument(j, "version", true);
     j.Field("tool", kToolName);
     j.Field("version", kToolVersion);
-    j.Field("game_label", LARECOMP_VERSION_LABEL);
+    j.Field("game_label", LARECOMP_BUILD_ID);
     j.EndObject();
     return j.str();
 }

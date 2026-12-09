@@ -14,6 +14,7 @@ ACHIEVEMENTS_TOML RCDATA "achievements.toml"
 // captures under Videos\NVIDIA\<name> from it, and without one they fell back
 // to a folder name ("build").
 #include "larecomp_version.h"
+#include "larecomp_build_id.h"
 
 1 VERSIONINFO
 FILEVERSION 0,10,0,2
@@ -30,11 +31,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "LARecomp Team"
             VALUE "FileDescription", LARECOMP_PRODUCT_NAME
-            VALUE "FileVersion", LARECOMP_VERSION_LABEL
+            VALUE "FileVersion", LARECOMP_BUILD_ID
             VALUE "InternalName", "larecomp"
             VALUE "OriginalFilename", "larecomp.exe"
             VALUE "ProductName", LARECOMP_PRODUCT_NAME
-            VALUE "ProductVersion", LARECOMP_VERSION_LABEL
+            VALUE "ProductVersion", LARECOMP_BUILD_ID
         END
     END
     BLOCK "VarFileInfo"

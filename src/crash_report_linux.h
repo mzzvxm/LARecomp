@@ -89,6 +89,7 @@ struct Fault {
 struct State {
   char log_path[1024];
   char exe_path[512];
+  const char* build_id;
   int utc_offset;
   void (*flush_logs)();
   bool (*skip_signal)(int sig);  // true: the runtime owns this fault right now, never report it
@@ -497,6 +498,12 @@ inline bool Report(const Fault& f) {
   }
   EmitBody(fd_log, fd_err, b);
 
+  if (s.build_id) {
+    b.Clear();
+    b.Str("Build: ");
+    b.Str(s.build_id);
+    EmitBody(fd_log, fd_err, b);
+  }
   b.Clear();
   title_memory::AppendSample(b, title_memory::latest.Load());
   EmitBody(fd_log, fd_err, b);
@@ -835,10 +842,12 @@ inline int LocalUtcOffsetSeconds() {
 
 // `log_path`: the file the log sink appends to (absolute; empty or null: stderr only).
 // `flush`: flushes the log sink; runs on a helper thread, never in a signal handler.
-inline void InstallEarly(const char* log_path, int utc_offset_seconds, void (*flush)()) {
+// `build_id`: optional identifier with static storage.
+inline void InstallEarly(const char* log_path, int utc_offset_seconds, void (*flush)(), const char* build_id = nullptr) {
   State& s = S();
   s.utc_offset = utc_offset_seconds;
   s.flush_logs = flush;
+  s.build_id = build_id;
   if (log_path) CopyZ(s.log_path, sizeof(s.log_path), log_path, CStrLen(log_path));
   {
     ssize_t n = readlink("/proc/self/exe", s.exe_path, sizeof(s.exe_path) - 1);

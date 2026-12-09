@@ -1270,6 +1270,14 @@ else()
     set_target_properties(larecomp PROPERTIES LARECOMP_EXPORTS_SETTINGS_UI TRUE LARECOMP_PROBES_MACHINE TRUE)
 
     # BS-G: Record the SDK's own runtime list and the files produced below.
+    if(NOT LARECOMP_PUBLIC_ARCHIVE_ONLY)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildIdentity.cmake")
+        larecomp_generate_build_identity("${CMAKE_CURRENT_BINARY_DIR}/larecomp_build_id.h")
+        if(WIN32)
+            set_property(SOURCE src/larecomp.rc APPEND PROPERTY
+                OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/larecomp_build_id.h")
+        endif()
+    endif()
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/InstallManifest.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ReadDeps.cmake")
     larecomp_read_kit(fidelityfx larecomp_fidelityfx_pins)
@@ -1341,25 +1349,6 @@ else()
     file(READ src/settings/ui_text.toml GX_UI_TEXT)
     file(READ src/settings/launcher_rows.toml GX_LAUNCHER_ROWS)
     file(READ src/settings_ui/phase_a.toml GX_PHASE_A)
-    execute_process(COMMAND git rev-parse --verify HEAD
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        OUTPUT_VARIABLE GX_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    execute_process(COMMAND git rev-parse --path-format=absolute --git-path HEAD
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        OUTPUT_VARIABLE _gx_git_head OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    execute_process(COMMAND git symbolic-ref --quiet HEAD
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        OUTPUT_VARIABLE _gx_git_ref OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    if(_gx_git_ref)
-        execute_process(COMMAND git rev-parse --path-format=absolute --git-path "${_gx_git_ref}"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-            OUTPUT_VARIABLE _gx_git_ref_file OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    endif()
-    foreach(_gx_git_file IN ITEMS "${_gx_git_head}" "${_gx_git_ref_file}")
-        if(EXISTS "${_gx_git_file}")
-            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_gx_git_file}")
-        endif()
-    endforeach()
     set(GX_MIN_LAUNCHER "${LARECOMP_MIN_LAUNCHER}")
     configure_file(src/settings_ui/ui_data.h.in settings_ui_data.h @ONLY)
     target_include_directories(larecomp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -1685,15 +1674,6 @@ else()
     endif()
 
     # MF machine facts
-    execute_process(COMMAND git rev-parse --verify HEAD
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        RESULT_VARIABLE _machine_git_result OUTPUT_VARIABLE _machine_commit
-        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    string(LENGTH "${_machine_commit}" _machine_commit_length)
-    if(_machine_git_result EQUAL 0 AND _machine_commit_length EQUAL 40 AND _machine_commit MATCHES "^[0-9a-f]+$")
-        set_property(SOURCE src/machine_facts/machine_facts.cpp APPEND PROPERTY
-            COMPILE_DEFINITIONS "LARECOMP_MACHINE_COMMIT=\"${_machine_commit}\"")
-    endif()
     if(NOT "${LARECOMP_MIN_LAUNCHER}" STREQUAL "")
         set_property(SOURCE src/machine_facts/machine_facts.cpp APPEND PROPERTY
             COMPILE_DEFINITIONS "LARECOMP_MIN_LAUNCHER=\"${LARECOMP_MIN_LAUNCHER}\"")
@@ -1893,6 +1873,7 @@ else()
         src/mc_engine/online/online_tool/online_tool_main.cpp
         ${LARECOMP_ONLINE_TOOL_SOURCES}
     )
+    target_include_directories(larecomp_online_tool PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32)
         # shell32: CommandLineToArgvW, so a folder with an accent in its name reaches the tool as UTF-8. crypt32: the DPAPI
         # seal of the key file (a pragma does the same for MSVC and clang-cl, not for MinGW).
@@ -1910,6 +1891,7 @@ else()
         src/mc_engine/online/online_tool/online_tool_test.cpp
         ${LARECOMP_ONLINE_TOOL_SOURCES}
     )
+    target_include_directories(larecomp_online_tool_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32)
         target_link_libraries(larecomp_online_tool_test PRIVATE ws2_32 crypt32)
         target_compile_definitions(larecomp_online_tool_test PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -1926,6 +1908,7 @@ else()
         src/mc_engine/online/master_server/identity_registry.cpp
         ${LARECOMP_ONLINE_TOOL_SOURCES}
     )
+    target_include_directories(larecomp_online_tool_identity_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32)
         target_link_libraries(larecomp_online_tool_identity_test PRIVATE ws2_32 crypt32)
         target_compile_definitions(larecomp_online_tool_identity_test PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -1973,6 +1956,7 @@ else()
         src/mc_engine/online/tournament_awards.cpp
         src/mc_engine/online/online_tables_core.cpp
     )
+    target_include_directories(larecomp_online_tool_remote_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     if(WIN32)
         target_link_libraries(larecomp_online_tool_remote_test PRIVATE ws2_32 crypt32)
         target_compile_definitions(larecomp_online_tool_remote_test PRIVATE _CRT_SECURE_NO_WARNINGS)
