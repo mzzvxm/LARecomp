@@ -30,6 +30,11 @@
 
 namespace mc::cinematic::capture {
 
+// A capture may time out its other warm-up waits, but not an unfinished player placement.
+inline constexpr bool RefuseUnsettledPlayer(bool timed_out, bool player_settled) {
+    return timed_out && !player_settled;
+}
+
 // ---------------------------------------------------------------------------------------------------------------- the step
 
 // The game's tick: dt = ticks * this (a 49.875 MHz timebase, not the SDK's 50 MHz).
