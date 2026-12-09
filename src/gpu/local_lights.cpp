@@ -626,6 +626,9 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   in.units.gain = gain_;
   in.units.exposure = (std::isfinite(sf.camera.exposure_bias) && sf.camera.exposure_bias > 0.0f) ? sf.camera.exposure_bias : 1.0f;
   in.flags = gb.Has(gbuffer::kPlaneMaterial) ? ll::kFlagMaterial : 0u;
+  if (!larecomp::settings::mcla_gpu_headlight_vehicle_response.Get()) {
+    in.flags |= ll::kFlagFullHeadlightResponse;
+  }
   in.shadow = &frame.shadow;  // Local light replay: the replay's maps of this frame (recorded just before: scene.cpp OnResolve) and their views, which the frame's lights name
   if (lamp_shadows_ != nullptr) {
     in.lamp_shadow = &lamp_shadows_->Frame();  // Street lamp shadows: the street lamps' views of this trigger, which the lamps' lights name (the combined entry space)
