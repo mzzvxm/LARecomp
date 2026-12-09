@@ -727,6 +727,8 @@ What it cannot do: a take whose frames are more than 0.5 s apart can wait up to 
 
 A take is only as good as the proof that the next one matches. The state log writes one CSV row per game update: the player's car (the entity's world matrix and the speed), the scene's cars, the camera block the game publishes, the hour and weather, the engine's clocks, the scene's own clock and the state of the random number generator. `take_diff.py` reads two of them and says *identical*, *identical within tolerance*, or the first row, column and values where they part. Nothing is read or written while no log is open.
 
+The log records the SIM, VISUAL, CONFIG and script generators. `rng` is the SIM low word. The player (`p_`) and scene cars (`c0_` and following) also record wheel angle, angular and ground speed, ground contacts, and tyre centre height relative to the body. Blank fields mean the reading was unavailable. `capture_update` is the capture gate's counter used to tag take frames. `frame_ctr` is the engine timer's separate counter. The per-update row samples the state at the start of its update, before scene keys or physics run.
+
 Two ways to ask for it, both debug-only and live:
 
 ```powershell
