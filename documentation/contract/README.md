@@ -31,8 +31,26 @@ To build the local NRD component, configure with an absolute
 It requires CMake 3.30 or newer and native x64 Clang from the platform's kit.
 `LARECOMP_NRD_OFFLINE=ON` uses the verified input cache. For a fresh component build,
 `LARECOMP_NRD_KEEP_SCRATCH=ON` retains the build tree and builds the developer probe.
-Close the game before a refresh because it replaces the component in place. If a
-refresh fails during staging, the component stays unavailable until a refresh succeeds.
+
+Use separate launcher-owned `LARECOMP_NRD_INPUT_CACHE` and `LARECOMP_NRD_SCRATCH`
+directories for the optional kit. Close the game before updating or removing it.
+After the target exits successfully, read the `NRD: toolchain key <64 lowercase hex>`
+status line and require `<install>/nrd/receipt.txt`. Pass that key as
+`LARECOMP_NRD_TOOLCHAIN_KEY` and the absolute `<install>/nrd` directory as
+`LARECOMP_NRD_DIRECTORY` when launching with NRD. The same status line is emitted
+for a verified reuse. Keep the component and its notices in this local subtree.
+
+The `larecomp-nrd-3` receipt binds the build and file hashes to the install path
+and the Windows or Linux machine identifier. Exclude the kit from install imports
+and portable backups. Rebuild locally after moving or restoring the game or
+updating from an older NRD receipt. A refresh interrupted during staging leaves
+the component unavailable until the target succeeds on retry. Normal game setup
+and launch work without NRD.
+
+For opt-out or withdrawal, clear both launch variables and remove `nrd/receipt.txt`
+before deleting the local kit. The launcher owns cleanup of the component,
+verified inputs, build scratch and any local rollback copies. Repair and rollback
+must respect opt-out and any withdrawn pins before building or enabling NRD again.
 
 ## Compatibility rules for launchers that are older than the game
 
