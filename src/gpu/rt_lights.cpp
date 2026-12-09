@@ -758,19 +758,30 @@ void RtLights::FinishSigma() {
     REXLOG_INFO("[denoiser] local-shadows frame {} wanted {} used {} reason {} handoff {}", work.frame, denoiser::Name(result.wanted),
                 result.used ? denoiser::Name(*result.used) : "none", denoiser::Name(result.reason), handoff.changed);
   }
-  const uint32_t submitted = result.used == denoiser::Route::kNrd ? std::popcount(work.recorded) : 0;
+  const uint32_t submitted = result.used == denoiser::Route::kNrd ? std::popcount(work.used) : 0;
   if (submitted != sigma_submitted_ || work.eligible != sigma_eligible_) {
     REXLOG_INFO("{} SIGMA frame {} submitted {} of {} eligible lights ({})", kPrefix, work.frame, submitted,
                 work.eligible, SigmaHistoryFree() ? "history-free" : "stable");
     sigma_submitted_ = submitted;
     sigma_eligible_ = work.eligible;
   }
-  if (submitted && (work.reassigned || (work.restarted && !SigmaHistoryFree()))) {
+  const uint32_t reassigned = work.reassigned & work.used;
+  const uint32_t restarted = work.restarted & work.used;
+  if (submitted && (reassigned || (restarted && !SigmaHistoryFree()))) {
     REXLOG_INFO("{} SIGMA frame {} restarted slots {:#x}, reassigned slots {:#x}", kPrefix,
-                work.frame, work.restarted, work.reassigned);
+                work.frame, restarted, reassigned);
   }
   if (result.used) sigma_route_ = result;
   sigma_work_.reset();
+}
+
+void RtLights::ConfirmSigmaMasks(const rt::MaskFrame& masks, uint32_t drawn_channels) {
+  if (!sigma_work_ || !masks.valid || masks.rr_raw) return;
+  auto& work = *sigma_work_;
+  for (uint32_t group = 0; group < masks.images; ++group) {
+    if (masks.slot[group] == work.slots[group]) work.used |= work.channels[group] & drawn_channels;
+  }
+  if (work.used) work.outcome.nrd = denoiser::NrdResult::kRecorded;
 }
 
 void RtLights::RecordSigma(plume::RenderCommandList& list) {
@@ -782,13 +793,9 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
     return;
   }
   if (sigma_work_) return;
-  // Headlight pairs share a channel but have two origins. Their owned visibility remains intact.
-  const auto single_spot = [](const rt::GpuRtLight& row) {
-    return (row.flags & (rt::kGpuFlagPair | rt::kGpuFlagSpot)) == rt::kGpuFlagSpot;
-  };
   uint32_t active = 0;
   for (uint32_t i = 0; i < light_count_; ++i) {
-    if (single_spot(rows_[i])) active |= 1u << rows_[i].channel;
+    if (rt::SigmaEligible(rows_[i].flags)) active |= 1u << rows_[i].channel;
   }
   for (uint32_t channel = 0; channel < sigma_.size(); ++channel) {
     auto& slot = sigma_[channel];
@@ -807,7 +814,7 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
       .component_ready = adapter && adapter->available(), .guides_ready = true});
   const auto work = frames_->TrackWork();
   if (!work) return;
-  SigmaWork pending{work, plan, {.owned = true}, frame_, uint32_t(std::popcount(active)), 0, 0, 0};
+  SigmaWork pending{work, plan, {.owned = true}, frame_, uint32_t(std::popcount(active))};
   if (plan.try_nrd_after_vendor) {
     rgd::CameraInputs camera;
     std::ranges::copy(in_.right, camera.right);
@@ -828,14 +835,14 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
     // Reuse the distance image in command order. Leave the first row in the capture stream.
     for (uint32_t i = light_count_; i-- > 0;) {
       const auto& row = rows_[i];
-      if (!single_spot(row)) continue;
+      if (!rt::SigmaEligible(row.flags)) continue;
       auto& slot = sigma_[row.channel];
       auto& pass = history_free ? adapter : slot.pass;
       if (!pass) {
         pass = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, NrdSigmaPass::Mode::kLocal);
       }
       if (!pass->Prepare(image_width_, image_height_)) continue;
-      if (!pending.recorded) pending.outcome.nrd = NrdResult::kRecordFailed;
+      pending.outcome.nrd = NrdResult::kRecordFailed;
       const float length = std::hypot(row.row1[0], row.row1[1], row.row1[2]);
       if (!(length > 0.0f) || !std::isfinite(length) || !RecordDistance(list, i)) continue;
       // SIGMA's directional weighting follows the spot's principal direction.
@@ -843,7 +850,7 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
       const std::array emitter{row.row0[0], row.row0[1], row.row0[2], row.row2[3]};
       const uint64_t light = channels_.id[row.channel];
       const bool reassigned = light != slot.light;
-      const bool reset = !history_ok_ || reassigned || emitter != slot.emitter;
+      const bool reset = rt::SigmaRestart(history_ok_, reassigned, slot.emitter, emitter);
       const uint32_t group = rt::ImageOf(row.channel);
       HostImage* output = nullptr;
       if (history_free) {
@@ -856,14 +863,16 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
       const NrdSigmaPass::LocalShadow local{distance_, normal_, rt::ComponentOf(row.channel), output, &restarted};
       if (const auto* image = pass->Record(list, depth_[parity_], *result_[group], guide,
               to_light, pixels_at_one_metre, frame_, reset, &local)) {
-        result_[group] = image;
         const uint32_t bit = 1u << row.channel;
-        pending.recorded |= bit;
+        // A resolve keeps earlier channels only when it reads their image.
+        if (result_[group]->slot != pending.slots[group]) pending.channels[group] = 0;
+        pending.channels[group] |= bit;
+        pending.slots[group] = image->slot;
+        result_[group] = image;
         if (restarted) pending.restarted |= bit;
         if (reassigned && slot.light) pending.reassigned |= bit;
         slot.light = light;
         slot.emitter = emitter;
-        pending.outcome.nrd = NrdResult::kRecorded;
       } else if (!history_free) {
         pass->Release();
         slot.light = 0;
