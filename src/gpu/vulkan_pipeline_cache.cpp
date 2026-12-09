@@ -120,7 +120,7 @@ bool VulkanPipelineCache::Save(plume::RenderDevice& device, bool lost) {
     }
 
     std::string why;
-    const auto moved = files::MoveIntoPlace(temp, path_, &why, files::kLargeFileMoveOptions);
+    const auto moved = files::MoveIntoPlace(temp, path_, &why);
     if (moved == files::MoveResult::kFailed) {
       REXLOG_WARN("[gpu] Vulkan pipeline cache: could not publish the snapshot ({})", why);
       return false;
