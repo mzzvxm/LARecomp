@@ -46,7 +46,7 @@ void Deliver(const Request& request, const Responder& responder, reference::Payl
     }
     const auto deadline = Clock::now() + std::chrono::duration<double>(std::min(295.0, request.timeout_s - 1.0));
     responder.Defer([file, path = SceneFilePath(), payload, time, deadline](const Responder& reply) {
-        const bool source = payload == reference::Payload::kSource;
+        const bool source = payload == reference::Payload::kSource || payload == reference::Payload::kApplied;
         if ((!source && !Held(time, path)) || Clock::now() >= deadline) {
             reference::Cancel();
             return reply.Fail(ErrorCode::kStale, "the held pose changed or the reference request timed out");
@@ -74,18 +74,21 @@ void RegisterDenoiserReference() {
         [](const Request& request, const Responder& reply) {
             reference::Crop crop{};
             const int64_t offset = request.args.IntOr("offset", -1);
-            if (!ReadWords(request.args.Get("crop"), crop) || offset < 1 || offset > 600) {
+            if (!ReadWords(request.args.Get("crop"), crop) || offset < 1 || offset > 600 ||
+                (request.args.Has("capture_apply") && !request.args.Get("capture_apply").is_bool())) {
                 return reply.Fail(ErrorCode::kBadArgs, "reference.watch needs a crop and a running capture offset");
             }
             if (CaptureTakeActive()) return reply.Fail(ErrorCode::kRefused, "arm the crop before the running take begins");
-            if (const auto error = reference::Watch(crop, static_cast<uint32_t>(offset)); !error.empty()) {
+            if (const auto error = reference::Watch(crop, static_cast<uint32_t>(offset),
+                                                   request.args.BoolOr("capture_apply", false)); !error.empty()) {
                 return reply.Fail(ErrorCode::kRefused, error);
             }
             reply.Done();
         },
         MakeSchema("capture", "watch one bounce crop in the next running take",
                    {Arg("crop", ArgType::kArray, true, "[x,y,width,height] in effect pixels"),
-                    Arg("offset", ArgType::kInt, true, "offset 1 through 600 in the next take")}, "{}"));
+                    Arg("offset", ArgType::kInt, true, "offset 1 through 600 in the next take"),
+                    Arg("capture_apply", ArgType::kBool, false, "copy the scene-linear colour around diffuse apply")}, "{}"));
     RegisterCommand(
         "reference.ready",
         [](const Request& request, const Responder& reply) {
@@ -134,6 +137,11 @@ void RegisterDenoiserReference() {
         [](const Request& request, const Responder& reply) { Deliver(request, reply, reference::Payload::kSource); },
         MakeSchema("capture", "retrieve the captured bounce crop and its render facts",
                    {Arg("file", ArgType::kString, true, "new file under the Director write root")}, "source receipt", true));
+    RegisterCommand(
+        "reference.applied",
+        [](const Request& request, const Responder& reply) { Deliver(request, reply, reference::Payload::kApplied); },
+        MakeSchema("capture", "retrieve the FP16 crops before and after the bounce apply draw",
+                   {Arg("file", ArgType::kString, true, "new file under the Director write root")}, "apply receipt", true));
     RegisterCommand(
         "reference.stage",
         [](const Request& request, const Responder& reply) {

@@ -61,9 +61,10 @@ struct Session {
   uint32_t complete = 0, wanted = 0, live_wanted = 0;
   bool wait_for_city = false;
   bool hold_probes = true;
+  bool capture_apply = false;
   CityReadiness city;
   Seeds seeds{};
-  std::shared_ptr<Result> source, stage, live;
+  std::shared_ptr<Result> source, stage, live, applied;
   std::string error;
   Json error_details;
   Clock::time_point deadline, started;
@@ -272,7 +273,7 @@ struct ProbeReadback {
 
 bool Active() { return g_active.load(std::memory_order_acquire); }
 
-std::string Watch(const Crop& crop, uint32_t capture_offset) {
+std::string Watch(const Crop& crop, uint32_t capture_offset, bool capture_apply) {
   const std::lock_guard lock(g_mutex);
   if (Active()) return "a bounce reference session already exists";
   if (ReplayFeeding()) return "bounce reference sampling is unavailable while replay feeds bounce";
@@ -280,6 +281,7 @@ std::string Watch(const Crop& crop, uint32_t capture_offset) {
     return "the crop or source frame offset exceeds the reference budget";
   }
   g_session = Session{.crop = crop, .offset = capture_offset, .serial = g_session.serial + 1,
+                      .capture_apply = capture_apply,
                       .deadline = Clock::now() + std::chrono::minutes(5)};
   g_active.store(true, std::memory_order_release);
   return {};
@@ -370,6 +372,7 @@ void Cancel() {
   g_session.source.reset();
   g_session.stage.reset();
   g_session.live.reset();
+  g_session.applied.reset();
 }
 
 std::shared_ptr<const Result> Poll(Payload payload, std::string& error, Json& details) {
@@ -378,8 +381,13 @@ std::shared_ptr<const Result> Poll(Payload payload, std::string& error, Json& de
     error = "no bounce reference session is active";
     return {};
   }
+  if (payload == Payload::kApplied && !g_session.capture_apply) {
+    error = "this bounce reference did not request an apply crop";
+    return {};
+  }
   const auto& result = payload == Payload::kSource ? g_session.source :
-                       payload == Payload::kLive ? g_session.live : g_session.stage;
+                       payload == Payload::kLive ? g_session.live :
+                       payload == Payload::kApplied ? g_session.applied : g_session.stage;
   if (g_session.error.empty() && Clock::now() >= g_session.deadline && !result) Fail("the bounce reference deadline expired");
   error = g_session.error;
   details = g_session.error_details;
@@ -396,6 +404,9 @@ class Pass::Impl {
   void Record(plume::RenderCommandList& list, const GiPixel::Inputs& in, const rules::Push& live,
               uint32_t width, uint32_t height, const HostImage& signal, const GiField& field,
               const RtWorldFrame& world, const CityHitScene& hit, plume::RenderBuffer& rows);
+  void BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                  Layout layout, uint32_t samples, uint64_t frame);
+  void EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, denoiser::Outcome outcome);
   void Present(uint64_t tag);
 
  private:
@@ -405,6 +416,8 @@ class Pass::Impl {
   void Release();
   void ReleaseBuffers();
   void Readback(plume::RenderCommandList& list, size_t bytes);
+  void CopyApply(plume::RenderCommandList& list, size_t offset);
+  bool PublishApply();
   void Drain();
 
   Device& device_;
@@ -422,6 +435,12 @@ class Pass::Impl {
   std::string source_probe_hash_;
   uint64_t frozen_binding_frame_ = 0;
   std::unique_ptr<plume::RenderBuffer> output_, source_pixels_, sums_, frozen_rows_, readback_, zero_, world_, lamps_;
+  std::unique_ptr<plume::RenderBuffer> apply_readback_;
+  plume::RenderTexture* apply_target_ = nullptr;
+  Layout apply_layout_ = Layout::UNKNOWN;
+  size_t apply_plane_bytes_ = 0;
+  uint32_t apply_pitch_ = 0;
+  std::optional<denoiser::Result> apply_route_;
   uint64_t serial_ = 0;
   SourceSelection selection_;
   uint64_t candidate_frame_ = 0;
@@ -547,6 +566,9 @@ void Pass::Impl::ReleaseBuffers() {
   frames_.Retire(std::move(sums_));
   frames_.Retire(std::move(source_pixels_));
   frames_.Retire(std::move(readback_));
+  frames_.Retire(std::move(apply_readback_));
+  apply_target_ = nullptr;
+  apply_route_.reset();
   frames_.Retire(std::move(frozen_rows_));
   frames_.Retire(std::move(zero_));
   frames_.Retire(std::move(world_));
@@ -577,6 +599,76 @@ void Pass::Impl::Readback(plume::RenderCommandList& list, size_t bytes) {
   if (!work_) Fail("could not track the bounce reference's frame fence");
 }
 
+void Pass::Impl::BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture,
+                            plume::RenderFormat format, Layout layout, uint32_t samples, uint64_t frame) {
+  const std::lock_guard lock(g_mutex);
+  if (!Active() || serial_ != g_session.serial || !g_session.capture_apply || g_session.source ||
+      !recorded_ || !work_ || frame != candidate_frame_) return;
+  if (samples != 1 || format != plume::RenderFormat::R16G16B16A16_FLOAT) {
+    candidate_error_ = "the apply crop needs a single-sample FP16 scene colour target";
+    return;
+  }
+  apply_pitch_ = (g_session.crop[2] * 8 + 255) / 256 * 256;
+  apply_plane_bytes_ = (size_t(apply_pitch_) * g_session.crop[3] + 511) / 512 * 512;
+  apply_readback_ = device_.CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(2 * apply_plane_bytes_),
+                                         "bounce apply colour readback");
+  if (!apply_readback_) {
+    candidate_error_ = "could not allocate the bounce apply readback";
+    return;
+  }
+  apply_target_ = &texture;
+  apply_layout_ = layout;
+  CopyApply(list, 0);
+}
+
+void Pass::Impl::CopyApply(plume::RenderCommandList& list, size_t offset) {
+  const auto [x, y, width, height] = g_session.crop;
+  const plume::RenderBox box(x, y, x + width, y + height);
+  list.barriers(Barrier::COPY, plume::RenderTextureBarrier(apply_target_, Layout::COPY_SOURCE));
+  list.copyTextureRegion(plume::RenderTextureCopyLocation::PlacedFootprint(apply_readback_.get(),
+                            plume::RenderFormat::R16G16B16A16_FLOAT, width, height, 1, apply_pitch_ / 8, offset),
+                         plume::RenderTextureCopyLocation::Subresource(apply_target_), 0, 0, 0, &box);
+  list.barriers(Barrier::GRAPHICS, plume::RenderTextureBarrier(apply_target_, apply_layout_));
+}
+
+void Pass::Impl::EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, denoiser::Outcome outcome) {
+  const std::lock_guard lock(g_mutex);
+  if (!Active() || serial_ != g_session.serial || !apply_target_) return;
+  CopyApply(list, apply_plane_bytes_);
+  apply_target_ = nullptr;
+  // PublishApply runs only once the shared source fence has completed.
+  outcome.submission = denoiser::Submission::kSubmitted;
+  apply_route_ = denoiser::Complete(plan, outcome);
+}
+
+bool Pass::Impl::PublishApply() {
+  if (!apply_readback_ || !apply_route_ || !apply_route_->used) return false;
+  const plume::RenderRange range{0, 2 * apply_plane_bytes_}, no_write{0, 0};
+  const auto* data = static_cast<const uint8_t*>(apply_readback_->map(0, &range));
+  if (!data) return false;
+  auto applied = std::make_shared<Result>();
+  const uint32_t row_bytes = 8 * g_session.crop[2];
+  const uint32_t height = g_session.crop[3];
+  applied->bytes.resize(size_t(row_bytes) * height * 2);
+  for (uint32_t plane = 0; plane < 2; ++plane) {
+    for (uint32_t y = 0; y < height; ++y) {
+      std::memcpy(applied->bytes.data() + (size_t(plane) * height + y) * row_bytes,
+                  data + plane * apply_plane_bytes_ + size_t(y) * apply_pitch_, row_bytes);
+    }
+  }
+  apply_readback_->unmap(0, &no_write);
+  apply_readback_.reset();
+  applied->facts = Json::Object();
+  applied->facts.Set("frame", candidate_frame_);
+  applied->facts.Set("update", g_session.source_update);
+  applied->facts.Set("crop", Array(g_session.crop));
+  applied->facts.Set("format", "rgba16_float");
+  applied->facts.Set("denoiser_used", denoiser::Name(*apply_route_->used));
+  applied->facts.Set("denoiser_reason", denoiser::Name(apply_route_->reason));
+  g_session.applied = std::move(applied);
+  return true;
+}
+
 void Pass::Impl::Drain() {
   if (!work_ || !FrameWorkSettled(work_)) return;
   const bool source = !g_session.source;
@@ -599,6 +691,7 @@ void Pass::Impl::Drain() {
   readback_->unmap(0, &no_write);
   work_.reset();
   if (source) {
+    if (g_session.capture_apply && !PublishApply()) return Fail("could not read colour around the same bounce apply draw");
     source_probe_hash_ = source_probes_.Hash();
     source_probes_.buffer.reset();  // The source readback fence covers these copies too.
     if (source_probe_hash_.empty()) return Fail("could not hash the source probe textures");
@@ -888,6 +981,13 @@ void Pass::Record(plume::RenderCommandList& list, const GiPixel::Inputs& in, con
                   uint32_t width, uint32_t height, const HostImage& signal, const GiField& field,
                   const RtWorldFrame& world, const CityHitScene& hit, plume::RenderBuffer& rows) {
   impl_->Record(list, in, push, width, height, signal, field, world, hit, rows);
+}
+void Pass::BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                      Layout layout, uint32_t samples, uint64_t frame) {
+  impl_->BeginApply(list, texture, format, layout, samples, frame);
+}
+void Pass::EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, const denoiser::Outcome& outcome) {
+  impl_->EndApply(list, plan, outcome);
 }
 void Pass::Present(uint64_t tag) { impl_->Present(tag); }
 
