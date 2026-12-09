@@ -44,6 +44,8 @@
 
 #include "city_rt_rules.h"
 #include "city_rt_shadow_rules.h"
+#include "denoiser_router.h"
+#include "frame.h"
 #include "host_passes.h"
 #include "rt_denoise.h"
 
@@ -53,16 +55,18 @@ class BindlessHeap;
 class CarFrame;
 class CarRtScene;
 class CityRtScene;
+class CitySunSigma;
 class Device;
 class FrameRing;
 class PassTiming;
 class RtSceneService;
+namespace temporal { struct Camera; }
 
 class CityRtShadow {
  public:
   static constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
 
-  CityRtShadow() = default;
+  CityRtShadow();
   ~CityRtShadow();
   CityRtShadow(const CityRtShadow&) = delete;
   CityRtShadow& operator=(const CityRtShadow&) = delete;
@@ -96,6 +100,8 @@ class CityRtShadow {
     bool cabin_sun = false;            // exclude the player car from sun rays for its tagged cabin receivers
     uint64_t frame = 0;
     RtDenoise::VisibilityFrame denoise;
+    const temporal::Camera* camera = nullptr;
+    bool camera_cut = false;
   };
   struct Result {
     bool recorded = false;
@@ -127,7 +133,9 @@ class CityRtShadow {
   static constexpr uint32_t kPushSpace = 3;
   static constexpr uint64_t kCounterBytes = uint64_t(city_rt_shadow::kStatWords) * 4;
 
-  bool MakeLayoutAndShader(Device& device, HostPasses& passes, CarRtScene& scene);
+  bool MakeLayoutAndShader(bool sigma = false);
+  std::unique_ptr<plume::RenderDescriptorSet> PrepareSigma(const Inputs& in);
+  void FinishSigmaRoute();
   std::unique_ptr<plume::RenderPipeline> MakePipeline();
   plume::RenderPipeline* Pipeline();
   bool PipelineReady();
@@ -152,6 +160,19 @@ class CityRtShadow {
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::unique_ptr<plume::RenderShader> shader_;
   std::unique_ptr<plume::RenderPipeline> pipeline_;
+  std::unique_ptr<CitySunSigma> sigma_;
+  struct SigmaRouteWork {
+    FrameWork work;
+    denoiser::Plan plan;
+    denoiser::Outcome outcome;
+    uint64_t frame;
+  };
+  std::optional<SigmaRouteWork> sigma_route_work_;
+  std::optional<denoiser::Result> sigma_last_route_;
+  bool sigma_start_failed_ = false;
+  plume::RenderDescriptorSetBuilder sigma_builder_;
+  std::unique_ptr<plume::RenderPipelineLayout> sigma_layout_;
+  std::unique_ptr<plume::RenderPipeline> sigma_pipeline_;
   HostImage image_;  // R8G8B8A8_UNORM, the occlusion's traced size
   std::unique_ptr<plume::RenderDescriptorSet> set_;
   const plume::RenderTexture* set_texture_ = nullptr;

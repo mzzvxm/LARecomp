@@ -9,6 +9,8 @@
 
 namespace mcla::gpu {
 
+bool SupportsNrdPackedGuide(plume::RenderDevice& device);
+
 class BounceNrdPass {
  public:
   BounceNrdPass(Device& device, FrameRing& frames, BindlessHeap& heap, HostPasses& passes);

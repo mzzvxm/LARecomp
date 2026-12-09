@@ -1,3 +1,4 @@
+#include "local_export.h"
 #include "nrd_bounce_api.h"
 #include "nrd_dispatch.h"
 #include "nrd_sigma_api.h"
@@ -65,6 +66,7 @@ void* CreateSigma(plume::RenderDevice& device, uint16_t width, uint16_t height, 
 
 void* RecordSigma(void* instance, plume::RenderCommandList& list, const NrdBounceFrame& frame,
                   const float (&to_light)[3], const NrdBounceImage (&images)[5]) noexcept try {
+  if (!IsSigmaUnitDirection(to_light)) return nullptr;
   nrd::SigmaSettings settings;
   std::copy_n(to_light, 3, settings.lightDirection);
   const auto plane = [&](size_t i) { return NrdPlane{images[i].texture, images[i].view}; };
@@ -79,11 +81,6 @@ constexpr NrdSigmaDispatchApi kSigmaDispatch{NRD_PLUME_ABI, CreateSigma, kDispat
 }  // namespace
 }  // namespace mcla::gpu
 
-#ifdef _WIN32
-#define NRD_LOCAL_EXPORT extern "C" __declspec(dllexport)
-#else
-#define NRD_LOCAL_EXPORT extern "C" __attribute__((visibility("default")))
-#endif
 NRD_LOCAL_EXPORT const mcla::gpu::NrdBounceDispatchApi* LarecompNrdBounceDispatchV1() noexcept {
   return &mcla::gpu::kDispatch;
 }
