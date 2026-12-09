@@ -59,6 +59,12 @@ bool WaitOrFallBack(PacerWait kind, Wait wait, FallBack fall_back) {
   return false;
 }
 
+template <class Wait, class Timeout>
+bool WaitForPacerPark(bool parked, bool hidden, bool timed_out, Wait wait, Timeout timeout) {
+  // A late park still lets the operation finish, even after its wait expired.
+  return parked || (!hidden && !timed_out && WaitOrFallBack(PacerWait::kPause, wait, timeout));
+}
+
 template <class Begin>
 bool BeginParkedSwitch(bool parked, Begin begin) {
   if (!parked) return false;
