@@ -11,7 +11,8 @@
 // a ripple): wet roads, windows and water, so one image serves all of them. It stretches 256x256 over
 // the whole screen, which is why it is soft.
 //
-// The class: both identities, at a scale of its own (the setting: 2x = 512x512, 3x = 768x768) with ONE
+// The class: both identities, at 512 or 768 texels per side at 720p, scaling with the output up
+// to 1536 texels. The enhanced targets use one
 // host sample whenever the scale is above the guest's (the resolve averages the samples of a colour
 // source; at 2x or more a pixel is a quarter of the guest's, one sample there is denser than the guest's
 // two at 1x). At 1x it keeps the guest's 2: `game` is the game's own picture.
@@ -86,6 +87,7 @@ const SideViewRule kReflectionRule = {
     .effect = gpu_class::Effect::kReflectionResolution,
     .test_scale = TestScale,
     .host_samples = HostSamples,
+    .scale_for_output = RoadReflectionScale,
 };
 
 }  // namespace mcla::gpu

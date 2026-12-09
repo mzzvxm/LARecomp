@@ -559,7 +559,7 @@ inline constexpr uint32_t kColorBase = 128;
 inline constexpr uint32_t kPitch = 320;
 inline constexpr uint32_t kGuestSamples = 2;
 inline constexpr uint32_t kDeclared = 256;
-inline constexpr uint32_t kMaxSide = 1023;    // the push word's ten bits (3x of the guest's size is 768)
+inline constexpr uint32_t kMaxSide = 4095;    // the push word's twelve bits
 inline constexpr uint32_t kMaxSamples = 8;    // three bits, samples - 1
 }  // namespace roadview
 

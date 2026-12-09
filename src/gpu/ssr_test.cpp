@@ -1813,7 +1813,7 @@ void TestRoadViewRules() {
   g = f;
   g.slot_ok = false;
   Check(sr::DecideRoadView(g) == sr::RoadViewWhy::kNoSlot, "no shader view");
-  for (const uint32_t side : {0u, 1024u, 5000u}) {
+  for (const uint32_t side : {0u, 4096u, 5000u}) {
     g = f;
     g.side = side;
     Check(sr::DecideRoadView(g) == sr::RoadViewWhy::kBadSize, Num("a side of %.0f does not fit the word", side));
@@ -1832,9 +1832,10 @@ void TestRoadViewRules() {
   bool word_ok = true;
   for (const uint32_t slot : {0u, 5u, 1234u, 32767u}) {
     for (const uint32_t samples : {1u, 2u, 4u, 8u}) {
-      for (const uint32_t side : {256u, 512u, 768u, 1023u}) {
+      for (const uint32_t side : {256u, 512u, 768u, 1024u, 1536u, 4095u}) {
         const uint32_t w = sr::PackRoadView(slot, samples, side);
         word_ok = word_ok && hs::SsrRoadViewSlot(w) == slot && hs::SsrRoadViewSamples(w) == samples && hs::SsrRoadViewSide(w) == side && hs::SsrHasSlot(hs::SsrRoadViewSlot(w));
+        word_ok = word_ok && hs::SsrRoadViewSide(w | SSR_REFLHIT_PLANAR_BIT) == side;
       }
     }
   }

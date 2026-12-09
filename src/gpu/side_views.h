@@ -108,6 +108,11 @@ inline constexpr Scale ScaleOfLevel(SideLevel level) {
          : level == SideLevel::kHigh ? Scale::Whole(2)
                                      : Scale{};
 }
+// Keep the 720p density of enhanced road views up to 1536 texels per side.
+inline constexpr Scale RoadReflectionScale(Scale level, Scale output) {
+  if (level.unit()) return level;
+  return Scale{std::min(Scale::Whole(6).n, level.n * std::max(Scale{}.n, output.n) / Scale::kDenominator)};
+}
 inline constexpr const char* LevelText(SideLevel level) {
   return level == SideLevel::kUltra ? "ultra" : level == SideLevel::kHigh ? "high" : "game";
 }
@@ -166,6 +171,8 @@ struct SideViewRule {
   // size) while `enabled` says so, and at the guest's size otherwise. `setting` and `test_scale` are not asked for it, and it has no `auto` row.
   bool follows_output = false;
   bool (*enabled)() = nullptr;
+  // Optionally scale the selected level with the output. The test scale still takes precedence.
+  Scale (*scale_for_output)(Scale level, Scale output) = nullptr;
 };
 
 extern const SideViewRule kShadowRule;
