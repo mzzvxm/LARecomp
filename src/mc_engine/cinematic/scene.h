@@ -78,6 +78,8 @@
 
 namespace mc::cinematic {
 
+inline constexpr double kMaxSceneSeconds = 86400.0;
+
 // ---------------------------------------------------------------------------------------------------------------- diagnostics
 
 enum class Severity : uint8_t { kWarning, kError };

@@ -98,6 +98,7 @@ clock and the cars are kept, only a car whose statement changed is made again). 
 | Command | Args -> result |
 |---|---|
 | `scene.load` | `{path, hold?}` -> `{path, state}`. Arms that scene file (a path, or a name looked up next to the game and in `scenes`). With `hold:true`, the scene starts held at zero while the world updates. With `wait:"settled"` the reply comes when it runs. |
+| `scene.new` | `{name, end}` -> `{path, state}`. Creates `scenes/<name>.scene` in the working folder. The starter runs after the free camera takes over. |
 | `scene.unload` | `{}` -> `{}`. Unloads the scene and restores the settings it held before replying. |
 | `scene.freeze` | `{t}` -> transport fields. Pins an authored scene with traffic and pedestrians off, a held hour and weather, and repeatable seeds. Uses the transport's held-world time floor. |
 | `scene.setting` | `{name, value?}` -> `{value}`. Reads a live setting, or applies and reads it back. Uses the scene's setting restrictions and restores the original value and its save provenance on unload. |
@@ -109,6 +110,8 @@ clock and the cars are kept, only a car whose statement changed is made again). 
 | `scene.undo`, `scene.redo` | `{}` -> `{rev, hash}`. The file as it was before the last change (by anyone). |
 | `world.get` | `{}` -> `{hour, weather, traffic, peds, parked, police, timescale, scene:{...the timeline's state at now}, override}` |
 | `world.set` [file] | `{hour?, weather?:"nice"\|"cloudy"\|"stormy"\|"foggy", traffic?, peds?, parked?, police?, timescale?, commit?:false, t?}` -> `{committed, override}`. Without `commit` a live preview only (the file is untouched); `{clear:true}` drops it. With `commit:true` it inserts `at <t> hour ...` lines (`t` defaults to now). |
+
+**scene.new.** Use 1–64 ASCII letters, digits, hyphens or underscores for `name`. Reserved device names are refused. Set `end` to more than 0 and at most 86400 seconds. The starter uses the current world and a 60 FPS, 1/60 step header. The `scenes` folder must resolve inside both the working folder and the Director write root. An existing entry returns `refused` with `error.name_taken:true`. Without `wait:"settled"`, success returns `state:"pending"` after the file is written and armed.
 
 **scene.edit.** `base_rev` is the revision you read (`scene.get.rev`, or the one in the last `scene.reloaded` / `edit` event); if the file changed since, the reply
 is `stale` and you re-read. The ops apply together or not at all, and their line numbers are those of the text of `base_rev` whatever earlier ops did:
