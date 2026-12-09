@@ -70,6 +70,7 @@ add_library(larecomp_gpu OBJECT
     vpl.cpp
     gi_pixel.cpp
     nrd_bounce_live.cpp
+    nrd_sigma_live.cpp
     denoiser_readback.cpp
     denoiser_bounce_guides.cpp
     denoiser_take.cpp
@@ -710,10 +711,14 @@ if(LARECOMP_NRD_TEST_ROOT)
   if(NOT EXISTS "${LARECOMP_NRD_TEST_ROOT}/Include/NRD.h" OR NOT EXISTS "${_nrd_test_library}")
     message(FATAL_ERROR "LARECOMP_NRD_TEST_ROOT needs the local NRD headers and platform link library")
   endif()
-  add_executable(larecomp_nrd_dispatch_test EXCLUDE_FROM_ALL nrd_dispatch.cpp nrd_dispatch_test.cpp denoiser_history.cpp)
+  add_executable(larecomp_nrd_dispatch_test EXCLUDE_FROM_ALL
+      nrd_dispatch.cpp nrd_dispatch_test.cpp denoiser_history.cpp nrd_component.cpp)
+  include("${PROJECT_SOURCE_DIR}/cmake/nrd/plume_abi.cmake")
+  larecomp_nrd_plume_abi(_nrd_test_plume_abi "${PROJECT_SOURCE_DIR}/thirdparty/plume")
+  target_compile_definitions(larecomp_nrd_dispatch_test PRIVATE LARECOMP_NRD_PLUME_ABI="${_nrd_test_plume_abi}")
   target_compile_features(larecomp_nrd_dispatch_test PRIVATE cxx_std_23)
   target_include_directories(larecomp_nrd_dispatch_test SYSTEM PRIVATE "${LARECOMP_NRD_TEST_ROOT}/Include")
-  target_include_directories(larecomp_nrd_dispatch_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_include_directories(larecomp_nrd_dispatch_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/src")
   target_link_libraries(larecomp_nrd_dispatch_test PRIVATE plume "${_nrd_test_library}" ${CMAKE_DL_LIBS})
   foreach(_nrd_backend IN LISTS LARECOMP_GPU_BACKENDS)
     target_compile_definitions(larecomp_nrd_dispatch_test PRIVATE LARECOMP_NRD_TEST_HAS_${_nrd_backend}=1)
@@ -1314,7 +1319,7 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 # These passes include their own generated arrays.
 set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
-    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs local_shadow_view_ps mirror_overlay_vs
+    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs denoiser_city_sun_guides_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
     mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
@@ -1711,6 +1716,7 @@ larecomp_gpu_host_shader_rt(car_rt_ao_cs cs_6_5)
 # The city's ray traced sun shadows (city_rt_shadow.h): the same shape, one compute pass with inline ray queries against the same top level, which holds the
 # city's sectors beside the cars (city_rt_scene.h). Shader Model 6.5, and SPIR-V 1.5 on Vulkan.
 larecomp_gpu_host_shader_rt(city_rt_shadow_cs cs_6_5)
+larecomp_gpu_host_shader_rt(city_rt_sigma_trace_cs cs_6_5 SOURCE city_rt_shadow_cs DEFINES CITY_RT_SIGMA=1)
 # The ray traced visibility of the top K lights (rt_lights.h): one compute pass over the occlusion's linear depth, a ray a pixel to each light that reaches it, into the visibility images the
 # light pass reads. Shader Model 6.5 (wave intrinsics for the counters), SPIR-V 1.5 on Vulkan like the city shadows'.
 larecomp_gpu_host_shader_rt(rt_lights_trace_cs cs_6_5)
@@ -1745,6 +1751,8 @@ larecomp_gpu_host_shader_rt(denoiser_reference_ms_cs cs_6_5 SOURCE denoiser_refe
 larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
 larecomp_gpu_host_shader(denoiser_bounce_live_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
     DEFINES BOUNCE_LIVE_GUIDES=1)
+larecomp_gpu_host_shader(denoiser_city_sun_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
+                         DEFINES BOUNCE_LIVE_GUIDES=1 CITY_SUN_GUIDES=1)
 # The probe field's apply (gi_apply.h): the lookup at the occlusion's traced size and the additive apply at the picture's size, each for plain and multisampled planes (the apply also
 # without and with the upsample from the lookup's image); one source, hlsl/gi_apply_ps.hlsl.
 foreach(ms 0 1)

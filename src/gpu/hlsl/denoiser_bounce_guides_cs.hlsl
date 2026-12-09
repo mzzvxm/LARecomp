@@ -62,7 +62,14 @@ void main(uint3 id : SV_DispatchThreadID)
     const uint2 p = id.xy;
     if (any(p >= size)) return;
 
+    const float4 receiver = g_view_normal.Load(int3(p, 0));
+#if CITY_SUN_GUIDES
+    const float depth = receiver.r > 0.0 ? asfloat(asuint(g_depth.Load(int3(p, 0))) & ~7u) : 0.0;
+    const float4 guide = float4(receiver.gba, 1.0);
+#else
     const float depth = g_depth.Load(int3(p, 0));
+    const float4 guide = receiver;
+#endif
     if (!(depth > 0.0) || !isfinite(depth))
     {
         g_motion[p] = 0.0;
@@ -89,7 +96,6 @@ void main(uint3 id : SV_DispatchThreadID)
     g_motion[p] = float4(clamp(motion, -65504.0, 65504.0), 0.0);
     g_view_z[p] = depth;
 
-    const float4 guide = g_view_normal.Load(int3(p, 0));
     const float3 world_normal = guide.x * g_push.world_axes[0].xyz + guide.y * g_push.world_axes[1].xyz +
                                 guide.z * g_push.world_axes[2].xyz;
     StoreNormalGuide(p, world_normal, saturate(guide.w));

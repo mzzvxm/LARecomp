@@ -85,7 +85,7 @@ add_custom_target(larecomp_nrd_adapter_shaders DEPENDS ${adapter_headers})
 add_dependencies(NRD larecomp_nrd_adapter_shaders)
 include(plume_abi.cmake)
 larecomp_nrd_plume_abi(plume_abi "${game}/thirdparty/plume")
-target_sources(NRD PRIVATE bounce_shaders.cpp bounce_dispatch.cpp
+target_sources(NRD PRIVATE denoiser_shaders.cpp denoiser_dispatch.cpp
     "${game}/src/gpu/nrd_dispatch.cpp")
 target_compile_features(NRD PRIVATE cxx_std_23)
 target_compile_definitions(NRD PRIVATE NRD_PLUME_ABI="${plume_abi}" NOMINMAX)

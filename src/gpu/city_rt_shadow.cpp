@@ -19,6 +19,7 @@
 #include "car_rt_scene.h"
 #include "city_rt_scene.h"
 #include "descriptors.h"
+#include "denoiser_setting.h"
 #include "device.h"
 #include "frame.h"
 #include "gpu_class.h"
@@ -26,8 +27,10 @@
 #include "host_shaders.h"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "live_text.h"
+#include "nrd_sigma_live.h"
 #include "pass_timing.h"
 #include "rt_scene_service.h"
+#include "temporal_camera.h"
 #include "texture_bytes.h"
 
 namespace mcla::gpu {
@@ -68,6 +71,7 @@ std::atomic<bool> g_available{false};
 
 bool CityRtShadowsAvailable() { return g_available.load(std::memory_order_relaxed); }
 
+CityRtShadow::CityRtShadow() = default;
 CityRtShadow::~CityRtShadow() = default;
 
 // ---------------------------------------------------------------------------
@@ -94,7 +98,7 @@ void CityRtShadow::Initialize(Device& device, FrameRing& frames, BindlessHeap& h
     passes.precache().Note("ray traced city shadows: not on this graphics card or backend (the game's shadows stand)", 0);
     return;
   }
-  if (!MakeLayoutAndShader(device, passes, *car_scene)) {
+  if (!MakeLayoutAndShader()) {
     passes.precache().Note("ray traced city shadows: the layout or the shader could not be made (the game's shadows stand)", 0);
     return;
   }
@@ -113,37 +117,90 @@ void CityRtShadow::Initialize(Device& device, FrameRing& frames, BindlessHeap& h
   }
 }
 
-bool CityRtShadow::MakeLayoutAndShader(Device& device, HostPasses& passes, CarRtScene& scene) {
-  output_builder_.begin();
-  output_builder_.addReadWriteTexture(0);              // u0: the image the pass writes
-  output_builder_.addReadWriteByteAddressBuffer(1);    // u1: the check's counters
-  output_builder_.end();
+bool CityRtShadow::MakeLayoutAndShader(bool sigma) {
+  if (sigma) {
+    sigma_builder_.begin();
+    sigma_builder_.addReadWriteTexture(0);
+    sigma_builder_.addReadWriteByteAddressBuffer(1);
+    sigma_builder_.addReadWriteTexture(2);
+    sigma_builder_.end();
+  } else {
+    output_builder_.begin();
+    output_builder_.addReadWriteTexture(0);              // u0: the image the pass writes
+    output_builder_.addReadWriteByteAddressBuffer(1);    // u1: the check's counters
+    output_builder_.end();
+  }
 
   plume::RenderPipelineLayoutBuilder builder;
   builder.begin(/*isLocal=*/false, /*allowInputLayout=*/false);
   const uint32_t texture_set = builder.addDescriptorSet(heap_->texture_set_builder());  // space 0: Texture2D<float4>[] (the depth image and the car image)
-  const uint32_t output_set = builder.addDescriptorSet(output_builder_);                // space 1: the output
-  const uint32_t scene_set = builder.addDescriptorSet(scene.SetDesc());                 // space 2: the structures (CAR_RT_SPACE)
+  const uint32_t output_set = builder.addDescriptorSet(sigma ? sigma_builder_ : output_builder_);  // space 1: the output
+  const uint32_t scene_set = builder.addDescriptorSet(car_scene_->SetDesc());           // space 2: the structures (CAR_RT_SPACE)
   builder.addPushConstant(0, kPushSpace, sizeof(Push), plume::RenderShaderStageFlag::COMPUTE);
   builder.end();
   if (texture_set != kTextureSet || output_set != kOutputSet || scene_set != kSceneSet) {
     REXLOG_ERROR("{} the layout's sets are not in the order the shader declares them", kPrefix);
     return false;
   }
-  layout_ = device.CreatePipelineLayout(builder, "city rt shadow layout");
-  if (!layout_) {
-    return false;
+  auto& layout = sigma ? sigma_layout_ : layout_;
+  layout = device_->CreatePipelineLayout(builder, "city rt shadow layout");
+  if (!layout) return false;
+  const HostShaderBlob blob = CityRtShadowShader(sigma);
+  auto shader = passes_->CreateShader(blob.data, blob.size, blob.name);
+  if (!shader) return false;
+  if (sigma) {
+    sigma_pipeline_ = device_->CreateComputePipeline({layout.get(), shader.get(), kGroup, kGroup, 1}, "city sun blocker trace");
+    return bool(sigma_pipeline_);
   }
-  const HostShaderBlob blob = CityRtShadowShader();
-  shader_ = passes.CreateShader(blob.data, blob.size, blob.name);
-  counters_ = device.CreateBuffer(plume::RenderBufferDesc::DefaultBuffer(kCounterBytes, plume::RenderBufferFlag::STORAGE | plume::RenderBufferFlag::UNORDERED_ACCESS),
+  shader_ = std::move(shader);
+  counters_ = device_->CreateBuffer(plume::RenderBufferDesc::DefaultBuffer(kCounterBytes, plume::RenderBufferFlag::STORAGE | plume::RenderBufferFlag::UNORDERED_ACCESS),
                                   "city rt shadow check counters");
-  readback_ = device.CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(kCounterBytes), "city rt shadow check readback");
-  return shader_ != nullptr && counters_ && readback_;
+  readback_ = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(kCounterBytes), "city rt shadow check readback");
+  return counters_ && readback_;
+}
+
+std::unique_ptr<plume::RenderDescriptorSet> CityRtShadow::PrepareSigma(const Inputs& in) {
+  if (sigma_start_failed_) return {};
+  if (!sigma_->Prepare(in.depth->width, in.depth->height)) return {};
+  if (!sigma_pipeline_ && !MakeLayoutAndShader(true)) return {};
+  auto set = device_->CreateDescriptorSet(sigma_builder_, 3, 0, "city sun blocker trace set");
+  if (set) {
+    const auto& distance = sigma_->distance();
+    set->setTexture(0, image_.texture.get(), plume::RenderTextureLayout::GENERAL, image_.view.get());
+    set->setBuffer(1, counters_.get(), kCounterBytes);
+    set->setTexture(2, distance.texture.get(), plume::RenderTextureLayout::GENERAL, distance.view.get());
+  }
+  return set;
+}
+
+void CityRtShadow::FinishSigmaRoute() {
+  if (sigma_) sigma_->FinishRecording();
+  if (!sigma_route_work_ || *sigma_route_work_->work == FrameWorkStatus::kRecording) return;
+  using namespace denoiser;
+  auto& work = *sigma_route_work_;
+  work.outcome.submission = *work.work == FrameWorkStatus::kDiscarded ? Submission::kDropped : Submission::kSubmitted;
+  const auto result = Complete(work.plan, work.outcome);
+  const auto handoff = HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt, result);
+  if (handoff.restart_owned) denoise_.ResetHistory();
+  if (sigma_ && result.used != Route::kNrd && handoff.nrd != denoiser_history::Cause::kNone) sigma_->Release();
+  if (!sigma_last_route_ || result.wanted != sigma_last_route_->wanted || result.used != sigma_last_route_->used ||
+      result.reason != sigma_last_route_->reason) {
+    REXLOG_INFO("[denoiser] city-sun frame {} wanted {} used {} reason {} handoff {}", work.frame,
+                Name(result.wanted), result.used ? Name(*result.used) : "none", Name(result.reason), handoff.changed);
+  }
+  if (result.used) sigma_last_route_ = result;
+  sigma_route_work_.reset();
 }
 
 void CityRtShadow::Shutdown() {
+  FinishSigmaRoute();
+  sigma_route_work_.reset();
+  sigma_last_route_.reset();
+  sigma_start_failed_ = false;
   denoise_.Shutdown();
+  sigma_.reset();
+  sigma_pipeline_.reset();
+  sigma_layout_.reset();
   if (passes_) {
     passes_->precache().Stop();  // the host builder's function names this object's layout and shader: stop it first
   }
@@ -215,6 +272,7 @@ bool CityRtShadow::PipelineReady() {
 // ---------------------------------------------------------------------------
 
 void CityRtShadow::BeginFrame(bool contact_on) {
+  FinishSigmaRoute();
   denoise_.OnPresent();
   wanted_ = false;
   level_ = city_rt::Level::kOff;
@@ -300,6 +358,17 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   // The exact alpha's picture and counters (the check has its own): the contact shadows' view 7 shows which way the pixel's rays went through the cut-outs.
   const bool alpha_view = !check && alpha == rules::AlphaMode::kExact && larecomp::settings::mcla_gpu_city_rt_alpha_view.Get();
   const bool distance_view = !check && !alpha_view && larecomp::settings::mcla_gpu_city_rt_distance_view.Get();
+  using denoiser::Choice;
+  using denoiser::NrdResult;
+  using denoiser::Route;
+  const bool live = !check && !alpha_view && !distance_view;
+  const bool wants_sigma = live && denoiser::ReadOverride().For(denoiser::Site::kCitySun) == Choice::kNrd;
+  if (wants_sigma && !sigma_) sigma_ = std::make_unique<CitySunSigma>(*device_, *frames_, *passes_);
+  const auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
+      .has_adapter = wants_sigma, .component_ready = wants_sigma && sigma_->available(), .guides_ready = bool(in.camera)});
+  auto sigma_set = route.try_nrd_after_vendor ? PrepareSigma(in) : nullptr;
+  if (route.try_nrd_after_vendor && !sigma_set) sigma_start_failed_ = true;
+  denoiser::Outcome outcome;
   const uint32_t rays = distance_view ? 1u : rules::RaysFor(level_ == city_rt::Level::kUltra, larecomp::settings::mcla_gpu_city_rt_rays.Get());
   const float sun_scale = rules::ClampSunScale(larecomp::settings::mcla_gpu_city_rt_sun.Get());
   // The selected shadow level fixes the maximum ray length. The bounds
@@ -349,30 +418,68 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
 
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
-  pass_timing_->Mark(list, check ? "city rt check" : "city rt shadow");
-  // The depth image was left readable by the pixel pass that made it, and the car's image by its compute pass; this compute shader reads them (a layout both can read) and
-  // writes the output as a storage image that the pixel passes after it read.
-  {
-    const plume::RenderTextureBarrier read(in.depth->texture.get(), Layout::SHADER_READ);
-    list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, &read, 1);
-    const plume::RenderTextureBarrier write(image_.texture.get(), Layout::GENERAL);
-    list->barriers(Stage::COMPUTE, nullptr, 0, &write, 1);
-    image_.layout = Layout::GENERAL;
-    list->barriers(Stage::COMPUTE, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE));
+  const auto dispatch = [&](bool sigma) {
+    pass_timing_->Mark(list, check ? "city rt check" : sigma ? "city sun blocker trace" : "city rt shadow");
+    // The depth image was left readable by the pixel pass that made it, and the car's image by its compute pass; this compute shader reads them (a layout both can read) and
+    // writes the output as a storage image that the pixel passes after it read.
+    {
+      const plume::RenderTextureBarrier read(in.depth->texture.get(), Layout::SHADER_READ);
+      list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, &read, 1);
+      const plume::RenderTextureBarrier write(image_.texture.get(), Layout::GENERAL);
+      list->barriers(Stage::COMPUTE, nullptr, 0, &write, 1);
+      if (sigma) list->barriers(Stage::COMPUTE, plume::RenderTextureBarrier(sigma_->distance().texture.get(), Layout::GENERAL));
+      image_.layout = Layout::GENERAL;
+      list->barriers(Stage::COMPUTE, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE));
+    }
+    // CHECK: CarRtScene leaves the top level built, and readable by a compute shader, when View().valid (a barrier after its build): the city's structures are built in the same list
+    // before it (CityRtScene::Prepare ends with a barrier that makes them readable by the build).
+    list->setComputePipelineLayout(sigma ? sigma_layout_.get() : layout_.get());
+    list->setComputeDescriptorSet(heap_->texture_set(), kTextureSet);
+    list->setComputeDescriptorSet(sigma ? sigma_set.get() : set_.get(), kOutputSet);
+    list->setComputeDescriptorSet(view.set, kSceneSet);
+    list->setPipeline(sigma ? sigma_pipeline_.get() : pipeline);
+    list->setComputePushConstants(0, &push, 0, sizeof(push));
+    list->dispatch((image_.width + kGroup - 1) / kGroup, (image_.height + kGroup - 1) / kGroup, 1);
+    {
+      const plume::RenderTextureBarrier read(image_.texture.get(), Layout::SHADER_READ);
+      list->barriers(sigma ? Stage::GRAPHICS_AND_COMPUTE : Stage::GRAPHICS, nullptr, 0, &read, 1);
+      image_.layout = Layout::SHADER_READ;
+    }
+  };
+  dispatch(bool(sigma_set));
+  const HostImage* sigma_image = nullptr;
+  if (sigma_set) {
+    outcome.nrd = NrdResult::kRecordFailed;
+    frames_->Retire(std::move(sigma_set));
+    pass_timing_->Mark(list, "city sun SIGMA");
+    const auto& camera = *in.camera;
+    const denoiser_capture::Rect rect{0, 0, in.depth->width, in.depth->height};
+    denoiser_capture::GuideView guide{{}, {}, rect, rect};
+    guide.camera.jitter = std::array{0.0f, 0.0f};
+    for (size_t i = 0; i < 3; ++i) guide.position[i] = float(camera.position[i]);
+    // The trace uses positive view Z. Give NRD the matching non-reversed projection.
+    for (size_t row = 0; row < 4; ++row) {
+      for (size_t column = 0; column < 4; ++column) {
+        guide.camera.world_to_view[row * 4 + column] = float((column == 2 ? -1 : 1) * camera.view.m[row][column]);
+        const auto& p = camera.projection.m[row];
+        guide.camera.view_to_clip[row * 4 + column] = float((row == 2 ? -1 : 1) * (column == 2 ? p[3] - p[2] : p[column]));
+      }
+    }
+    guide.camera.view_to_clip[0] = 1.0f / in.tan_x;
+    guide.camera.view_to_clip[5] = 1.0f / in.tan_y;
+    float world_sun[3];
+    if (SigmaWorldDirection(guide.camera.world_to_view, push.light, world_sun)) {
+      const auto handoff = denoiser::HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt,
+          {route.wanted, Route::kNrd, denoiser::Reason::kNrdAccepted});
+      const bool reset = in.camera_cut || handoff.nrd != denoiser_history::Cause::kNone;
+      sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, reset);
+    }
+    if (sigma_image) outcome.nrd = NrdResult::kRecorded;
+    else dispatch(false);
   }
-  // CHECK: CarRtScene leaves the top level built, and readable by a compute shader, when View().valid (a barrier after its build): the city's structures are built in the same list
-  // before it (CityRtScene::Prepare ends with a barrier that makes them readable by the build).
-  list->setComputePipelineLayout(layout_.get());
-  list->setComputeDescriptorSet(heap_->texture_set(), kTextureSet);
-  list->setComputeDescriptorSet(set_.get(), kOutputSet);
-  list->setComputeDescriptorSet(view.set, kSceneSet);
-  list->setPipeline(pipeline);
-  list->setComputePushConstants(0, &push, 0, sizeof(push));
-  list->dispatch((image_.width + kGroup - 1) / kGroup, (image_.height + kGroup - 1) / kGroup, 1);
-  {
-    const plume::RenderTextureBarrier read(image_.texture.get(), Layout::SHADER_READ);
-    list->barriers(Stage::GRAPHICS, nullptr, 0, &read, 1);
-    image_.layout = Layout::SHADER_READ;
+  outcome.owned = !sigma_image && live;
+  if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
+    if (auto work = frames_->TrackWork()) sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame};
   }
   if ((check || alpha_view) && !readback_busy_ && in.frame >= next_readback_) {
     list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
@@ -390,12 +497,12 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   // The check's picture stands in for the shadow only with the view on (the contact shadow view 7 shows it); else the check records no result for the march.
   if (!check || check_view) {
     result.recorded = true;
-    result.slot = image_.slot;
-    result.image = &image_;
+    result.image = sigma_image ? sigma_image : &image_;
+    result.slot = result.image->slot;
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
   const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u) | (distance_view ? 1u << 30 : 0u);
-  if (!check && !alpha_view && !distance_view && RtDenoise::V2Enabled()) {
+  if (!check && !alpha_view && !distance_view && !sigma_image && RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
       result.slot = filtered->slot;
@@ -467,6 +574,7 @@ void CityRtShadow::ReleaseImage() {
     return;
   }
   passes_->ReleaseImage(image_);
+  if (sigma_) sigma_->Release();
   RetireSet();
   image_for_[0] = image_for_[1] = 0;
 }
