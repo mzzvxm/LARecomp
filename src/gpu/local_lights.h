@@ -171,6 +171,7 @@ class LocalLights {
   // Set the raw mode before OnResolve based on the pass's demand and the frame's denoiser mode.
   bool SampleRtLights();
   bool rt_lights_wanted() const;
+  const HostImage* CaptureShadowDistance() const;
   void SetRtRawMode(bool raw);
 
   // The Scene opened a frame's first list, BEFORE the G-buffer's and the shared products' own BeginFrame (they read the wants it makes): reads the settings, makes the wants and forgets

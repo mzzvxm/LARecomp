@@ -27,6 +27,8 @@
 #include "host_shaders.h"
 #include "lamp_shadows_rules.h"
 #include "live_text.h"
+#include "mc_engine/cinematic/capture_mode.h"
+#include "mc_engine/cinematic/capture_visual.h"
 #include "pass_timing.h"
 #include "rt_denoise_v2_rules.h"
 #include "rt_scene_service.h"
@@ -42,6 +44,7 @@ namespace rt = larecomp::gpu::rt_lights;
 namespace lg = larecomp::gpu;
 namespace ll = larecomp::gpu::local_lights;
 namespace la = lamp_shadows;
+namespace vis = mc::cinematic::capture::visual;
 
 constexpr const char* kPrefix = "[rt lights]";
 constexpr plume::RenderBufferFlags kStorageFlags = plume::RenderBufferFlag::STORAGE | plume::RenderBufferFlag::UNORDERED_ACCESS;
@@ -171,6 +174,11 @@ void RtLights::Shutdown() {
     d = HostImage{};
   }
   normal_ = HostImage{};
+  distance_ = HostImage{};
+  distance_pipeline_.reset();
+  distance_layout_.reset();
+  distance_pipeline_failed_ = false;
+  distance_frame_ = distance_light_ = 0;
   stats_.reset();
   readback_.reset();
   readback_busy_ = false;
@@ -253,6 +261,7 @@ void RtLights::ReleaseImages() {
       if (d.texture) passes_->ReleaseImage(d);
     }
     if (normal_.texture) passes_->ReleaseImage(normal_);
+    if (distance_.texture) passes_->ReleaseImage(distance_);
   }
   ++image_serial_;
   image_width_ = image_height_ = image_groups_ = 0;
@@ -327,8 +336,65 @@ bool RtLights::EnsureSlot(uint32_t frame_slot) {
   return true;
 }
 
+bool RtLights::MakeDistancePipeline() {
+  distance_builder_.begin();
+  distance_builder_.addByteAddressBuffer(rt::kBindRows);
+  distance_builder_.addReadWriteTexture(rt::kBindSignal0);
+  distance_builder_.end();
+  plume::RenderPipelineLayoutBuilder builder;
+  builder.begin(false, false);
+  builder.addDescriptorSet(heap_->texture_set_builder());
+  builder.addDescriptorSet(distance_builder_);
+  builder.addDescriptorSet(car_scene_->SetDesc());
+  builder.addPushConstant(0, rt::kPushSpace, sizeof(rt::Push), plume::RenderShaderStageFlag::COMPUTE);
+  builder.end();
+  distance_layout_ = device_->CreatePipelineLayout(builder, "local shadow distance layout");
+  const auto blob = RtLightsDistanceShader();
+  auto shader = passes_->CreateShader(blob.data, blob.size, blob.name);
+  if (!distance_layout_ || !shader) return false;
+  distance_pipeline_ = device_->CreateComputePipeline({distance_layout_.get(), shader.get(), rt::kGroup, rt::kGroup, 1},
+                                                      "local shadow distance");
+  return bool(distance_pipeline_);
+}
+
+void RtLights::RecordDistance(plume::RenderCommandList& list, const CarRtView& view, Slot& slot) {
+  if (distance_pipeline_failed_) return;
+  if (!distance_pipeline_ && !MakeDistancePipeline()) {
+    distance_pipeline_failed_ = true;
+    REXLOG_WARN("{} the local shadow distance pipeline could not be made", kPrefix);
+    return;
+  }
+  if (!passes_->EnsureImage(distance_, image_width_, image_height_, plume::RenderFormat::R32G32B32A32_FLOAT,
+                            "local shadow distance", kImageFlags)) return;
+  auto set = device_->CreateDescriptorSet(distance_builder_, 2, 0, "local shadow distance set");
+  if (!set) return;
+  set->setBuffer(0, slot.rows.get(), rt::kRowsAlloc);
+  set->setTexture(1, distance_.texture.get(), Layout::GENERAL, distance_.view.get());
+  list.barriers(Stage::COMPUTE, plume::RenderTextureBarrier(distance_.texture.get(), Layout::GENERAL));
+  rt::Push push{};
+  push.slots[0] = in_.lin_slot;
+  list.setComputePipelineLayout(distance_layout_.get());
+  list.setComputeDescriptorSet(heap_->texture_set(), rt::kTextureSet);
+  list.setComputeDescriptorSet(set.get(), rt::kPassSet);
+  list.setComputeDescriptorSet(view.set, rt::kSceneSet);
+  list.setPipeline(distance_pipeline_.get());
+  list.setComputePushConstants(0, &push, 0, sizeof(push));
+  list.dispatch(rt::Groups(image_width_), rt::Groups(image_height_), 1);
+  list.barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(distance_.texture.get(), Layout::SHADER_READ));
+  distance_.layout = Layout::SHADER_READ;
+  frames_->Retire(std::move(set));
+  distance_frame_ = frame_;
+  const auto& row = rows_[0];
+  const uint64_t light = channels_.id[row.channel];
+  if (light != distance_light_) {
+    REXLOG_INFO("{} distance frame {} light {} slot {} emitter ({:.4f}, {:.4f}, {:.4f}) radius {:.4f} m",
+                kPrefix, frame_, light, row.channel, row.row0[0], row.row0[1], row.row0[2], row.row2[3]);
+    distance_light_ = light;
+  }
+}
+
 uint64_t RtLights::HeldBytes() const {
-  uint64_t bytes = 0;
+  uint64_t bytes = uint64_t(distance_.width) * distance_.height * 16;
   if (signal_[0].texture) {
     bytes += uint64_t(image_width_) * image_height_ * (uint64_t(image_groups_) * rt::kSignalBytes + rt::kGuideBytes);   // the signals 4 a group, the two depth guides and the normal and share image 8 (RtDenoise's own below)
   }
@@ -627,6 +693,12 @@ void RtLights::RecordTrace(plume::RenderCommandList* list) {
   list->setComputePushConstants(0, &push, 0, sizeof(push));
   list->dispatch(rt::Groups(image_width_), rt::Groups(image_height_), 1);   // one thread a mask texel
   ran_frame_ = frame_;
+  if (mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kLocalShadowHit)) {
+    RecordDistance(*list, view, slot);
+  } else if (distance_.texture) {
+    passes_->ReleaseImage(distance_);
+    distance_light_ = 0;
+  }
 }
 
 // In a Ray Reconstruction frame, RtDenoise is skipped. The light pass reads the one-sample-per-pixel signal directly (the table's slots are the signal
