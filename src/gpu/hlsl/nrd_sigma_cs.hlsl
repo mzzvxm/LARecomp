@@ -12,7 +12,15 @@ RWTexture2D<float> g_penumbra : register(u2);
 #endif
 RWTexture2D<float4> g_resolved : register(u2);
 
-struct SigmaLight { float tangent; };
+Texture2D<float4> g_local_hit : register(t3);
+Texture2D<float> g_local_depth : register(t4);
+
+struct SigmaLight {
+    float tangent;
+#if LOCAL_SIGMA
+    uint channel;
+#endif
+};
 #ifdef __spirv__
 [[vk::push_constant]] ConstantBuffer<SigmaLight> g_light;
 #else
@@ -47,3 +55,37 @@ void Resolve(uint3 id : SV_DispatchThreadID)
     }
     g_resolved[id.xy] = float4(legacy.rgb, 1.0);
 }
+
+#if LOCAL_SIGMA
+float LocalPenumbra(float4 hit)
+{
+    if (hit.w == 0.0 || hit.x == 65504.0) return 65504.0;
+    return SIGMA_FrontEnd_PackPenumbra(hit.x, hit.y, hit.z);
+}
+
+[numthreads(8, 8, 1)]
+void PackLocal(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size;
+    g_penumbra.GetDimensions(size.x, size.y);
+    if (any(id.xy >= size)) return;
+    g_penumbra[id.xy] = LocalPenumbra(g_local_hit.Load(int3(id.xy, 0)));
+}
+
+[numthreads(8, 8, 1)]
+void ResolveLocal(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size;
+    g_resolved.GetDimensions(size.x, size.y);
+    if (any(id.xy >= size)) return;
+    const int3 p = int3(id.xy, 0);
+    float4 visibility = g_legacy.Load(p);
+    const float4 hit = g_local_hit.Load(p);
+    const float viewZ = g_local_depth.Load(p);
+    // A clear ray can receive the filtered ramp. For an overwide blocker the owned
+    // filter supplies this receiver's visibility.
+    if (hit.w > 0.0 && (hit.x == 65504.0 || LocalPenumbra(hit) * g_light.tangent <= kSigmaKernelPixels * viewZ))
+        visibility[g_light.channel] = SIGMA_BackEnd_UnpackShadow(g_signal.Load(p));
+    g_resolved[id.xy] = visibility;
+}
+#endif
