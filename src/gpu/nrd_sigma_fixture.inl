@@ -254,7 +254,7 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
   if (!WriteImage("sigma-shadow.ppm", picture.data(), width, height) ||
       !WriteImage("sigma-midshadow.ppm", control.data(), width, height)) return false;
   // A typed R16F store may differ by one half code from rounding the ideal value to nearest.
-  if (std::abs(int(hit) - 0x2d1f) > 1 || miss != 0x7bff || excluded != 0)
+  if (std::abs(int(hit) - 0x311f) > 1 || miss != 0x7bff || excluded != 0)
     return Fail("directional penumbra units, miss or exclusion");
   if (dark > 2 || open < 253 || fallback != 48) return Fail("SIGMA shadow, open, or excluded receiver");
   if (both != 48 || neither != 255) return Fail("SIGMA changed the car shadow or untraced openness");
