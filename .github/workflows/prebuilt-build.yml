@@ -1,0 +1,50 @@
+name: Build and check prebuilt host code
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      cpu:
+        type: string
+        required: true
+      release-id:
+        type: string
+        default: ''
+
+jobs:
+  build:
+    runs-on: ${{ inputs.platform == 'linux' && 'ubuntu-24.04' || 'windows-2025' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: inputs.platform == 'linux'
+        name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y brotli libxml2
+      - name: Test the package scripts
+        run: python -B -m unittest discover -s tools/prebuilt -p 'test_*.py'
+      - name: Build, verify and package
+        id: archive
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          CPU_LEVEL: ${{ inputs.cpu }}
+        shell: bash
+        run: python -B tools/prebuilt/build.py --platform "$PLATFORM" --cpu "$CPU_LEVEL" --work "$RUNNER_TEMP/prebuilt" --jobs 4
+      - if: inputs.release-id != '' && github.ref == 'refs/heads/main'
+        name: Upload to the commit draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release-id }}
+          ASSET: ${{ steps.archive.outputs.asset }}
+        shell: bash
+        run: python -B tools/prebuilt/release.py upload --release-id "$RELEASE_ID" --asset "$ASSET"

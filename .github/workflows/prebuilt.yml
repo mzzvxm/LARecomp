@@ -1,0 +1,54 @@
+name: Prebuilt host code
+
+on:
+  push:
+    branches: [main, 'ci-test/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      release-id: ${{ steps.prepare.outputs.release-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tools/prebuilt/release.py prepare
+
+  test-build:
+    if: github.ref != 'refs/heads/main'
+    uses: ./.github/workflows/prebuilt-build.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, windows]
+        cpu: [baseline, x86-64-v3]
+    with:
+      platform: ${{ matrix.platform }}
+      cpu: ${{ matrix.cpu }}
+
+  release-build:
+    if: github.ref == 'refs/heads/main'
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/prebuilt-build.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, windows]
+        cpu: [baseline, x86-64-v3]
+    with:
+      platform: ${{ matrix.platform }}
+      cpu: ${{ matrix.cpu }}
+      release-id: ${{ needs.draft.outputs.release-id }}
