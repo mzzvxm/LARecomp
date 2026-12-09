@@ -563,6 +563,30 @@ void TestModDirectoryMoveFallback(const fs::path& root) {
 const ModFiles kPreviousMod{{"mod.toml", "version = \"1\""}, {"nested/old.bin", std::string("old\0\xff", 5)}};
 const ModFiles kIncomingMod{{"mod.toml", "version = \"2\""}, {"nested/new.bin", std::string("new\0\xfe", 5)}};
 
+void TestSweepStaleDownloads(const fs::path& root) {
+  using larecomp::browser::download::SweepStaleModDownloads;
+  const auto stale = root / ".download_Mod_1_2";
+  const auto fresh = root / ".download_Mod_3_4";
+  const auto other = root / ".download_Mod_1_5_6";
+  const auto unrelated = root / ".download_Mod_7_extra";
+  const auto numbered_file = root / ".download_Mod_8_9";
+  const auto old = fs::file_time_type::clock::now() - std::chrono::hours(3);
+  for (const auto& folder : {stale, fresh, other, unrelated}) {
+    WriteModFiles(folder, {{"files/payload.bin", "incomplete download"}});
+    if (folder != fresh) fs::last_write_time(folder, old);
+  }
+  MakeFile(numbered_file);
+  fs::last_write_time(numbered_file, old);
+  SweepStaleModDownloads(root, "Mod");
+  CHECK(!fs::exists(stale));
+  CHECK(IsDir(other));
+  SweepStaleModDownloads(root);
+  CHECK(!fs::exists(other));
+  CHECK(ReadBytes(fresh / "files/payload.bin") == "incomplete download");
+  CHECK(ReadBytes(unrelated / "files/payload.bin") == "incomplete download");
+  CHECK(ReadBytes(numbered_file) == "x");
+}
+
 void TestUpdatePublicationFailureRestoresPrevious(const fs::path& root) {
   using namespace larecomp::browser::download;
   const auto final = root / "Test.Mod";
@@ -703,6 +727,7 @@ int main() {
   TestSwitchRefusesOccupiedDestination(root / "occupied-switch");
   TestSwitchMoveFailure(root / "failed-switch");
   TestModDirectoryMoveFallback(root / "rename-fallback");
+  TestSweepStaleDownloads(root / "stale-downloads");
   TestUpdatePublicationFailureRestoresPrevious(root / "failed-update");
   TestBlockedRestoreCanBeRetried(root / "blocked-restore");
   TestDownloadAttemptIsolation(root / "separate-attempts");

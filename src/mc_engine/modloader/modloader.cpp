@@ -45,6 +45,7 @@
 #include "content_merge.h"
 #include "dlc_content.h"
 #include "gltf.h"
+#include "modsbrowser/mod_download_publish_rules.h"
 #include "objmesh.h"
 #include "picture_dict.h"
 #include "read_failures.h"
@@ -5873,6 +5874,7 @@ void Init() {
 
     std::error_code ec;
     const bool have_models = std::filesystem::is_directory(models_dir, ec);
+    if (have_models) larecomp::browser::download::SweepStaleModDownloads(models_dir);
     // Only one of the three names is read; a mod left in another one would
     // otherwise just stop loading.
     for (const char* other : {"modloader", "mods", "models"}) {
