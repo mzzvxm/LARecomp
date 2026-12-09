@@ -380,8 +380,11 @@ Call Dresser::Poll(int64_t now_ms, uint32_t player_racer, bool free_roam) {
     if (racer_ != 0 && racer_ != player_racer) {
         // A new world owns a new player racer. Never dress it with a slot captured from the old world.
         if (stage_ != Stage::kIdle || changed_) {
-            if (stage_ != Stage::kIdle) Finish(true, "the player racer changed during dressing");
-            for (const Request& req : queue_) Complete(req, "the player racer changed during dressing");
+            const auto reason = [](const Request& req) {
+                return req.restore ? "the previous player car belongs to another world" : "the player racer changed during dressing";
+            };
+            if (stage_ != Stage::kIdle) Finish(true, reason(current_));
+            for (const Request& req : queue_) Complete(req, reason(req));
             queue_.clear();
         }
         original_known_ = false;
@@ -487,7 +490,7 @@ void Dresser::Report(const Outcome& o) {
         case Stage::kChangeModel:
             if (ret != static_cast<uint32_t>(PlayerModelChange::kSubmitted)) {
                 Finish(true, ret == static_cast<uint32_t>(PlayerModelChange::kUnknown)
-                                 ? "unknown stock vehicle '" + current_.model + "'; use cars.list"
+                                 ? "unknown stock vehicle '" + current_.model + "'; use cars.list catalogue=true"
                                  : "the game could not build a stock config for '" + current_.model + "'");
                 break;
             }

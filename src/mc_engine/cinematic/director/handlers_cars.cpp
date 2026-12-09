@@ -189,22 +189,25 @@ void RegisterCars() {
             }
             Json res = Json::Object();
             res.Set("cars", std::move(cars));
-            const std::string search = car_verbs_detail::Lower(req.args.StringOr("search", ""));
-            Json models = Json::Array();
-            for (const auto& vehicle : ListStockCarModels()) {
-                if (car_verbs_detail::Lower(vehicle.name).find(search) == std::string::npos) continue;
-                Json model = Json::Object();
-                model.Set("name", vehicle.name);
-                model.Set("class", vehicle.class_name);
-                model.Set("class_id", static_cast<int64_t>(vehicle.class_id));
-                models.Push(std::move(model));
+            if (req.args.BoolOr("catalogue", false) || req.args.Has("search")) {
+                const std::string search = car_verbs_detail::Lower(req.args.StringOr("search", ""));
+                Json models = Json::Array();
+                for (const auto& vehicle : ListStockCarModels()) {
+                    if (car_verbs_detail::Lower(vehicle.name).find(search) == std::string::npos) continue;
+                    Json model = Json::Object();
+                    model.Set("name", vehicle.name);
+                    model.Set("class", vehicle.class_name);
+                    model.Set("class_id", static_cast<int64_t>(vehicle.class_id));
+                    models.Push(std::move(model));
+                }
+                res.Set("models", std::move(models));
             }
-            res.Set("models", std::move(models));
             r.Done(std::move(res));
         },
         MakeSchema("cars", "live scene cars and the game's stock vehicle catalogue",
-                   {Arg("search", ArgType::kString, false, "filter the stock catalogue by name")},
-                   "{cars:[{id, model, pos, heading, speed, ready, on_path}], models:[{name, class, class_id}]}"));
+                   {Arg("catalogue", ArgType::kBool, false, "include the stock catalogue"),
+                    Arg("search", ArgType::kString, false, "include the stock catalogue filtered by name")},
+                   "{cars:[{id, model, pos, heading, speed, ready, on_path}], models?:[{name, class, class_id}]}"));
 
     RegisterCommand(
         "cars.models",

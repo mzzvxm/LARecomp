@@ -39,7 +39,7 @@ inline void HandlePlayerModel(const Request& req, const Responder& r, const Play
         if (ParseCarCommand(words, &cmd, &error) != CarParse::kOk) return r.Fail(ErrorCode::kBadArgs, error);
     }
     if (!ops.ready()) return r.Fail(ErrorCode::kNotReady, "the player must be driving in unpaused free roam");
-    if (!restore && !ops.is_stock(cmd.model)) return r.Fail(ErrorCode::kBadArgs, "unknown stock vehicle '" + cmd.model + "'; use cars.list");
+    if (!restore && !ops.is_stock(cmd.model)) return r.Fail(ErrorCode::kBadArgs, "unknown stock vehicle '" + cmd.model + "'; use cars.list catalogue=true");
     const auto timeout_ms = static_cast<int64_t>(std::ceil(1000.0 * req.timeout_s));
     const auto result = restore ? ops.restore() : ops.swap(cmd, timeout_ms);
     if (!result) return r.Fail(ErrorCode::kNotReady, "the player's car is already being dressed");

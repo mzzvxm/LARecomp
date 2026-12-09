@@ -63,7 +63,7 @@ use the game's FFmpeg, normally from PATH. Choose it with
 
 ## Drive a stock vehicle
 
-In free roam, use `cars.list` and copy a name from `models`. Send
+In free roam, use `cars.list catalogue=true` and copy a name from `models`. Send
 `car.player_model model=NAME` to drive it. The command replies after the game
 reports the model ready. Send `car.player_model restore=true` to put back the
 original garage car, or unload the active scene and let it restore the car.
