@@ -2290,6 +2290,18 @@ void TestSources(const std::string& src) {
   CHECK(Has(host, "header.city_safe_range = service_->SafeCityReceiverRange();"));
 }
 
+void TestSigmaRules() {
+  CHECK(rl::SigmaEligible(rl::kGpuFlagSpot));
+  CHECK(!rl::SigmaEligible(0));
+  CHECK(!rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));
+  constexpr std::array emitter{1.0f, 2.0f, 3.0f, 0.15f};
+  CHECK(!rl::SigmaRestart(true, false, emitter, emitter));
+  CHECK(rl::SigmaRestart(false, false, emitter, emitter));
+  CHECK(rl::SigmaRestart(true, true, emitter, emitter));
+  CHECK(rl::SigmaRestart(true, false, emitter, {2.0f, 2.0f, 3.0f, 0.15f}));
+  CHECK(rl::SigmaRestart(true, false, emitter, {1.0f, 2.0f, 3.0f, 0.2f}));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2305,6 +2317,7 @@ int main(int argc, char** argv) {
   section("settings", TestSettings);
   section("selection", TestSelection);
   section("assignment", TestAssignment);
+  section("SIGMA rules", TestSigmaRules);
   section("rows", TestRows);
   section("composition", TestComposition);
   section("geometry", TestGeometry);
