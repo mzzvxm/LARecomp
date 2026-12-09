@@ -33,7 +33,7 @@ BUILD_INPUTS = (
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
 LOCAL_SOURCES = {
-    'race_line.cpp', 'race_line_twin_gen.h', 'latency_d3d12.cpp', 'xess_loader.cpp',
+    'race_line.cpp', 'race_line_twin_gen.h', 'xcompress.cpp', 'latency_d3d12.cpp', 'xess_loader.cpp',
     'xess_sr.cpp', 'xess_sr_vulkan.cpp', 'temporal_ffx.cpp', 'temporal_ffx_dx12.cpp',
     'temporal_ffx_vk.cpp', 'frame_generation_ffx.cpp', 'ray_regen.cpp',
     'temporal_dlss.cpp', 'temporal_dlss_ngx.cpp', 'prebuilt_adapters.cpp',
