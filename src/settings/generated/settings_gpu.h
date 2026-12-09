@@ -1025,7 +1025,7 @@ class GPUSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, mcla_gpu_ssr_rt, "off", "Ray traces surface reflections where the screen and its history have gaps. High traces one ray per selected pixel, including wet roads and sidewalks. Ultra raises the ray budget and reach. Needs surface reflections and ray queries. Live.", rex::Allowed("auto", "off", "high", "ultra"));
 
   REX_SETTING(bool, mcla_gpu_ssr_rt_single_ray, true, "Trace one ray per pixel for the RT reflection fallback. Prefer the ray with less screen coverage. Live.", rex::kDebugOnly);
-  REX_SETTING(bool, mcla_gpu_ssr_rt_sky_miss, true, "Use the environment map for upward RT reflection misses on roads with a planar reflection. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_ssr_rt_sky_miss, true, "Use visible sky for upward RT reflection misses on roads with a planar reflection. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_ssr_rt_screen_proxy, true, "Recover RT reflection hits on city proxies when their geometry agrees with the rasterized picture. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_ssr_rt_probe_misses, false, "Sample RT reflection misses at twice the reach on statistics frames. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_ssr_rt_cars, true, "Shade cars hit by the RT fallback in road reflections when the fallback covers roads. Live.", rex::kDebugOnly);
