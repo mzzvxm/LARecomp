@@ -405,7 +405,7 @@ class Pass::Impl {
               uint32_t width, uint32_t height, const HostImage& signal, const GiField& field,
               const RtWorldFrame& world, const CityHitScene& hit, plume::RenderBuffer& rows);
   void BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
-                  Layout layout, uint32_t samples, uint64_t frame);
+                  Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples, uint64_t frame);
   void EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, denoiser::Outcome outcome);
   void Present(uint64_t tag);
 
@@ -600,12 +600,17 @@ void Pass::Impl::Readback(plume::RenderCommandList& list, size_t bytes) {
 }
 
 void Pass::Impl::BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture,
-                            plume::RenderFormat format, Layout layout, uint32_t samples, uint64_t frame) {
+                            plume::RenderFormat format, Layout layout, uint32_t width, uint32_t height,
+                            uint32_t scale, uint32_t samples, uint64_t frame) {
   const std::lock_guard lock(g_mutex);
   if (!Active() || serial_ != g_session.serial || !g_session.capture_apply || g_session.source ||
       !recorded_ || !work_ || frame != candidate_frame_) return;
   if (samples != 1 || format != plume::RenderFormat::R16G16B16A16_FLOAT) {
     candidate_error_ = "the apply crop needs a single-sample FP16 scene colour target";
+    return;
+  }
+  if (!ApplyTargetMatches(source_.layout[4], source_.layout[5], width, height, scale)) {
+    candidate_error_ = "the apply target does not match the bounce reference grid";
     return;
   }
   apply_pitch_ = (g_session.crop[2] * 8 + 255) / 256 * 256;
@@ -642,7 +647,7 @@ void Pass::Impl::EndApply(plume::RenderCommandList& list, const denoiser::Plan& 
 }
 
 bool Pass::Impl::PublishApply() {
-  if (!apply_readback_ || !apply_route_ || !apply_route_->used) return false;
+  if (!apply_readback_ || !apply_route_) return false;
   const plume::RenderRange range{0, 2 * apply_plane_bytes_}, no_write{0, 0};
   const auto* data = static_cast<const uint8_t*>(apply_readback_->map(0, &range));
   if (!data) return false;
@@ -983,8 +988,8 @@ void Pass::Record(plume::RenderCommandList& list, const GiPixel::Inputs& in, con
   impl_->Record(list, in, push, width, height, signal, field, world, hit, rows);
 }
 void Pass::BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
-                      Layout layout, uint32_t samples, uint64_t frame) {
-  impl_->BeginApply(list, texture, format, layout, samples, frame);
+                      Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples, uint64_t frame) {
+  impl_->BeginApply(list, texture, format, layout, width, height, scale, samples, frame);
 }
 void Pass::EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, const denoiser::Outcome& outcome) {
   impl_->EndApply(list, plan, outcome);
