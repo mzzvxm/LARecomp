@@ -14,12 +14,12 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "settings/larecomp_settings.h"
 #include <rex/logging/log_category.h>
 
 #include "gpu.h"
+#include "hdr_display_query_rules.h"
 #include "settings/immortal.h"
 
 #if defined(_WIN32)
@@ -111,27 +111,22 @@ using Microsoft::WRL::ComPtr;
 
 // The SDR content brightness of the display whose GDI name is `device_name`, in nits; 0 when
 // Windows does not report it. DisplayConfig gives it in thousandths of 80 nits.
-// CHECK: DISPLAYCONFIG_SDR_WHITE_LEVEL is in the Windows 10 SDK headers only (wingdi.h, guarded by
-// the target version); the fork's build had it, this one is not compiled here.
 float ReadSdrWhiteNits(const wchar_t* device_name) {
-  UINT32 path_count = 0;
-  UINT32 mode_count = 0;
-  if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count) !=
-      ERROR_SUCCESS) {
-    return 0.0f;
-  }
-  std::vector<DISPLAYCONFIG_PATH_INFO> paths(path_count);
-  std::vector<DISPLAYCONFIG_MODE_INFO> modes(mode_count);
-  if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths.data(), &mode_count,
-                         modes.data(), nullptr) != ERROR_SUCCESS) {
-    return 0.0f;
-  }
-  for (UINT32 i = 0; i < path_count; ++i) {
+  const auto paths = hdr::QueryActiveDisplayPaths<DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_MODE_INFO>(
+      [](UINT32& path_count, UINT32& mode_count) {
+        return GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &path_count, &mode_count);
+      },
+      [](UINT32& path_count, DISPLAYCONFIG_PATH_INFO* paths, UINT32& mode_count,
+         DISPLAYCONFIG_MODE_INFO* modes) {
+        return QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &path_count, paths, &mode_count, modes, nullptr);
+      },
+      LONG(ERROR_SUCCESS), LONG(ERROR_INSUFFICIENT_BUFFER));
+  for (const auto& path : paths) {
     DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {};
     source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
     source.header.size = sizeof(source);
-    source.header.adapterId = paths[i].sourceInfo.adapterId;
-    source.header.id = paths[i].sourceInfo.id;
+    source.header.adapterId = path.sourceInfo.adapterId;
+    source.header.id = path.sourceInfo.id;
     if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
         std::wcscmp(source.viewGdiDeviceName, device_name) != 0) {
       continue;
@@ -139,8 +134,8 @@ float ReadSdrWhiteNits(const wchar_t* device_name) {
     DISPLAYCONFIG_SDR_WHITE_LEVEL white = {};
     white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
     white.header.size = sizeof(white);
-    white.header.adapterId = paths[i].targetInfo.adapterId;
-    white.header.id = paths[i].targetInfo.id;
+    white.header.adapterId = path.targetInfo.adapterId;
+    white.header.id = path.targetInfo.id;
     if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS) {
       return float(white.SDRWhiteLevel) * (80.0f / 1000.0f);
     }

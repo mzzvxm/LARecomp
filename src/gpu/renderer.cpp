@@ -499,7 +499,7 @@ bool Renderer::Initialize(const rex::NativeWindow& window, const Options& option
   }
   if (ok) {
     flicker_probe_.Initialize(device_, frames_, swap_chain_.format());
-    capture_readback_.Initialize(device_, frames_, pass_timing_, swap_chain_.format());  // capture mode: made on a take's first frame
+    capture_readback_.Initialize(device_, frames_, pass_timing_);  // capture mode: made on a take's first frame
     // The temporal groundwork's passes: made on first use, never fail the renderer.
     // The upscaler backend (FidelityFX, when the build has it) is probed on a worker thread.
     temporal_.Initialize(device_, frames_, passes_, pass_timing_, textures_, resolve_,
