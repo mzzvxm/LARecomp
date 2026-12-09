@@ -290,7 +290,8 @@ COMMANDS = {
     "camera.key.add": _c("camera", "a cam key from the camera as it is", [("t", "number", False, "default now"), ("ease", "string", False, ""), ("cut", "bool", False, ""),
                                                                          ("rig", "string", False, "")], "{line,lines,text}", file=True),
     "camera.key.list": _c("camera", "the camera keys", [], "{keys}"),
-    "cars.list": _c("cars", "live and stock vehicles", [("search", "string", False, "filter stock models")], "{cars,models}"),
+    "cars.list": _c("cars", "live and stock vehicles", [("catalogue", "bool", False, "include stock models"),
+                        ("search", "string", False, "include matching stock models")], "{cars,models?}"),
     "cars.models": _c("cars", "vehicle names", [("search", "string", False, "")], "{models}"),
     "car.player_model": _c("cars", "drive a stock vehicle or restore the original", [("model", "string", False, ""), ("paint", "int", False, ""),
                                                                                   ("restore", "bool", False, "")], "{model} or {restored}"),
@@ -1282,9 +1283,11 @@ class MockServer:
         return self._ok({"keys": [{"line": e["line"], "t": e["t"], "kind": e["track"], "text": e["text"]} for e in self._events() if e["track"] in ("cam", "cut")]})
 
     def _cmd_cars_list(self, a, ctx):
-        search = a.get("search", "").lower()
-        return self._ok({"cars": [{k: v[k] for k in ("id", "model", "pos", "heading", "speed", "ready", "on_path")} for v in self.cars.values()],
-                         "models": [{"name": n, "class": c, "class_id": i} for i, (n, c) in enumerate(MODELS) if search in n]})
+        result = {"cars": [{k: v[k] for k in ("id", "model", "pos", "heading", "speed", "ready", "on_path")} for v in self.cars.values()]}
+        if a.get("catalogue") or "search" in a:
+            search = a.get("search", "").lower()
+            result["models"] = [{"name": n, "class": c, "class_id": i} for i, (n, c) in enumerate(MODELS) if search in n]
+        return self._ok(result)
 
     def _cmd_cars_models(self, a, ctx):
         s = a.get("search", "").lower()
@@ -1306,7 +1309,7 @@ class MockServer:
             return self._ok({"restored": True})
         model = a["model"].lower()
         if not any(model == name for name, _ in MODELS):
-            return self._err("bad_args", f"unknown stock vehicle '{model}'; use cars.list")
+            return self._err("bad_args", f"unknown stock vehicle '{model}'; use cars.list catalogue=true")
         if "paint" in a and not 0 <= a["paint"] <= 9999:
             return self._err("bad_args", "paint needs a whole number from 0 to 9999")
         if self.original_player_model is None:
@@ -1548,10 +1551,12 @@ def _selftest():
         check("cam 7 pos" in (Path(td) / "mock.scene").read_text() and k["line"] > 0, "camera.key.add inserts a line")
         sp = d.call("car.spawn", wait="settled", id="p2", model="vp_ford_mustang_08", at=[10, 17.6, 20], heading=90)
         check(sp["line"] > 0 and "car p2 spawn" in (Path(td) / "mock.scene").read_text(), "car.spawn inserts and (settled) replies late")
-        cars = d.call("cars.list")["cars"]
+        live_cars = d.call("cars.list")
+        cars = live_cars["cars"]
         check({c["id"] for c in cars} >= {"p1", "p2", "player"}, "cars.list")
         original = next(c["model"] for c in cars if c["id"] == "player")
-        model = d.call("cars.list")["models"][0]["name"]
+        check("models" not in live_cars, "cars.list omits the catalogue from a live poll")
+        model = d.call("cars.list", catalogue=True)["models"][0]["name"]
         check([entry["name"] for entry in d.call("cars.list", search=model.upper())["models"]] == [model], "cars.list filters by model name")
         check(d.call("car.player_model", model=model, paint=0)["model"] == model, "car.player_model selects a stock model")
         check(d.call("car.player_model", restore=True)["restored"] and
