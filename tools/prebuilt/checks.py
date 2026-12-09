@@ -1,0 +1,177 @@
+"""Verify the provenance of every member of the public archive."""
+
+import argparse
+import subprocess
+import sys
+from collections import Counter
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+TARGET = 'larecomp_public_archive'
+OBJECT_TARGETS = (
+    'CMakeFiles/larecomp.dir/src/*',
+    'CMakeFiles/larecomp.dir/thirdparty/monocypher/*',
+    'CMakeFiles/larecomp_o1heap.dir/thirdparty/o1heap/*',
+    'src/gpu/CMakeFiles/larecomp_gpu.dir/*',
+    'src/shaderpack/CMakeFiles/larecomp_shaderpack.dir/*',
+    'src/shaderpack/CMakeFiles/larecomp_file_replace.dir/*',
+    'src/shaderpack/lar-xenosrecomp/XenosRecomp/CMakeFiles/XenosRecompLib.dir/*',
+    'src/shaderpack/lar-xenosrecomp/thirdparty/fmt/CMakeFiles/fmt.dir/*',
+    'src/citypack/CMakeFiles/larecomp_citypack.dir/*',
+    'src/citypack/CMakeFiles/larecomp_zstd.dir/*',
+    'thirdparty/plume/CMakeFiles/plume.dir/*',
+)
+BUILD_INPUTS = (
+    'larecomp-public.a', 'larecomp-public.mri', 'settings_ui_data.h', 'ui_expr_data.h', 'liblarecomp.a',
+    'liblarecomp_o1heap.a', 'src/citypack/liblarecomp_citypack.a', 'src/citypack/liblarecomp_zstd.a',
+    'src/shaderpack/liblarecomp_shaderpack.a', 'src/shaderpack/liblarecomp_file_replace.a',
+    'src/shaderpack/lar-xenosrecomp/XenosRecomp/libXenosRecompLib.a',
+    'src/shaderpack/lar-xenosrecomp/thirdparty/fmt/libfmt.a', 'thirdparty/plume/libplume.a',
+    'src/shaderpack/lar-xenosrecomp/XenosRecomp/shader_common_text.cpp',
+    'src/shaderpack/generated/*_bytes.inc', 'src/gpu/shaders/*.hlsl.dxil.h',
+    'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
+)
+LOCAL_HEADERS = ('ffx_', 'xess_', 'sl_', 'nvsdk_ngx', 'nrddescs')
+VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess', 'nvapi'}
+
+
+def forbidden(path, local_sources):
+    name = path.name.casefold()
+    return (name.removesuffix('.obj').removesuffix('.o') in local_sources
+            or path.suffix.lower() in {'.xex', '.rpf', '.iso', '.pack', '.pch', '.gch'}
+            or name in {'sl.h', 'nrd.h', 'nrd.hlsli', 'nvapi.h', 'race_line_twin_gen.h'}
+            or (path.suffix in {'.h', '.hpp', '.hlsli'} and name.startswith(LOCAL_HEADERS)
+                and name not in {'ffx_a.h', 'ffx_fsr1.h', 'xess_loader.h', 'xess_sr.h',
+                                 'xess_sr_vulkan.h', 'xess_rules.h', 'xess_fg_rules.h',
+                                 'xess_lane_rules.h', 'xess_api.h', 'xess_quirks.h'}))
+
+
+def output(*command):
+    return subprocess.check_output(command, encoding='utf-8', errors='strict', timeout=180)
+
+
+def matches(path, patterns):
+    return any(fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def object_paths(inputs, build, local_sources=()):
+    objects = set()
+    for path in inputs:
+        if path.suffix not in {'.obj', '.o'}:
+            continue
+        if (not path.is_relative_to(build) or forbidden(path, local_sources)
+                or not matches(path.relative_to(build).as_posix(), OBJECT_TARGETS)):
+            raise ValueError(f'archive object is outside the public target set: {path}')
+        objects.add(path)
+    if not objects:
+        raise ValueError('archive input graph has no compiled objects')
+    return objects
+
+
+def check_members(objects, members):
+    expected = Counter(path.name for path in objects)
+    actual = Counter(members)
+    if actual != expected:
+        raise ValueError(f'archive members differ from public objects: extra {dict(actual - expected)}, '
+                         f'missing {dict(expected - actual)}')
+
+
+def compiled_dependencies(log, build, objects):
+    current = None
+    covered = set()
+    for line in log.splitlines():
+        if line and not line[0].isspace():
+            name, _, status = line.rpartition(': #deps ')
+            current = (build / name).resolve() if status.endswith('(VALID)') else None
+            if current in objects:
+                covered.add(current)
+        elif line.strip() and current in objects:
+            yield build / line.strip()
+    if objects - covered:
+        missing = ', '.join(str(path) for path in sorted(objects - covered)[:5])
+        raise ValueError(f'archive objects lack current compiler dependency records: {missing}')
+
+
+def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sources=()):
+    roots = [source, build, *trusted_roots]
+    for path in sorted(set(inputs)):
+        relative = next((path.relative_to(root) for root in roots if path.is_relative_to(root)), path)
+        if forbidden(path, local_sources) or any(part.casefold() in VENDOR_DIRS for part in relative.parts):
+            raise ValueError(f'archive depends on a local-only input: {path}')
+        if path.is_relative_to(build):
+            relative = path.relative_to(build).as_posix()
+            allowed = relative == '.' or matches(relative, (*BUILD_INPUTS, *OBJECT_TARGETS))
+        elif path.is_relative_to(source):
+            relative = path.relative_to(source)
+            allowed = ((relative.parts[:1] in {('src',), ('thirdparty',), ('cmake',)}
+                        or relative.is_relative_to(Path('documentation/contract/cpp')))
+                       and not any(part.casefold() in {'_deps', 'generated_game'}
+                                   for part in relative.parts))
+        else:
+            allowed = any(path.is_relative_to(root) for root in trusted_roots)
+        if not allowed:
+            raise ValueError(f'archive input is outside the public closure: {path}')
+        if (tracked is not None and path.is_relative_to(source) and not path.is_relative_to(build)
+                and path not in tracked):
+            raise ValueError(f'archive input is not tracked in the recursive source checkout: {path}')
+
+
+def check_strings(archive, roots):
+    needles = {}
+    for root in roots:
+        normalized = root.resolve().as_posix().rstrip('/')
+        for spelling in {normalized, normalized.replace('/', '\\')}:
+            for encoding in ('utf-8', 'utf-16le', 'utf-16be'):
+                needles[spelling.encode(encoding).lower()] = normalized
+    overlap = max(map(len, needles)) - 1
+    tail = b''
+    with archive.open('rb') as stream:
+        while chunk := stream.read(1024 * 1024):
+            block = tail + chunk.lower()
+            for needle, root in needles.items():
+                if needle in block:
+                    raise ValueError(f'archive embeds an absolute path under {root}')
+            tail = block[-overlap:]
+
+
+def check_archive(args):
+    source, build = args.source.resolve(), args.build.resolve()
+    archive = build / 'larecomp-public.a'
+    registry = (build / 'prebuilt-local-sources.txt').read_text(encoding='utf-8')
+    local_sources = {Path(source).name.casefold() for source in registry.splitlines()}
+    if not local_sources:
+        raise ValueError('The local source registry is empty.')
+    ninja = [str(args.ninja), '-C', str(build), '-t']
+    inputs = {(build / line).resolve() for line in output(*ninja, 'inputs', TARGET).splitlines() if line}
+    objects = object_paths(inputs, build, local_sources)
+    check_members(objects, output(str(args.ar), 't', str(archive)).splitlines())
+    headers = set(compiled_dependencies(output(*ninja, 'deps'), build, objects))
+    inputs.update(path.resolve() for path in headers)
+    tracked = None
+    if getattr(args, 'tracked', False):
+        entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
+        tracked = {source / entry for entry in entries if entry}
+    check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources)
+    check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
+    print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--build', type=Path, required=True)
+    parser.add_argument('--ninja', type=Path, required=True)
+    parser.add_argument('--ar', type=Path, required=True)
+    parser.add_argument('--input-root', type=Path, action='append', default=[])
+    parser.add_argument('--path-root', type=Path, action='append', default=[])
+    parser.add_argument('--tracked', action='store_true', help='Require tracked inputs in a recursive Git checkout')
+    try:
+        check_archive(parser.parse_args())
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
