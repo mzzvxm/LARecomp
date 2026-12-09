@@ -149,10 +149,11 @@ MoveResult MoveIntoPlace(const fs::path& temp, const fs::path& target, std::stri
   const int max_attempts = std::max(1, options.max_attempts);
   std::string last;
   int made = 0;
+  MoveError error;
   for (;;) {
     ++made;
     last.clear();
-    const MoveError error = hooks.try_move ? hooks.try_move(temp, target, &last) : RealTryMove(temp, target, &last);
+    error = hooks.try_move ? hooks.try_move(temp, target, &last) : RealTryMove(temp, target, &last);
     if (error == MoveError::kNone) {
       if (attempts) *attempts = made;
       return MoveResult::kMoved;
@@ -168,10 +169,16 @@ MoveResult MoveIntoPlace(const fs::path& temp, const fs::path& target, std::stri
   if (attempts) *attempts = made;
   // The target stayed out of reach. When it already holds these exact bytes, another process wrote it first and nothing is left to do.
   const bool identical = SameFileContent(temp, target);
-  std::error_code ec;
-  fs::remove(temp, ec);
+  const bool keep_temp = !identical && error == MoveError::kBusy && options.keep_temp_if_busy;
+  if (!keep_temp) {
+    std::error_code ec;
+    fs::remove(temp, ec);
+  }
   if (identical) return MoveResult::kAlreadyThere;
-  if (why) *why = last.empty() ? std::string("the file in place is open elsewhere and holds other bytes") : last + "; the file in place holds other bytes";
+  if (why) {
+    *why = last.empty() ? "could not move the temporary file into place" : last;
+    if (keep_temp) *why += ". The complete copy was kept at " + TextOf(temp);
+  }
   return MoveResult::kFailed;
 }
 

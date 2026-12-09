@@ -119,7 +119,9 @@ bool ExtractAndPublishFile(const std::filesystem::path& target, uint64_t size,
     return false;
   }
 
-  const auto result = os::MoveIntoPlace(temp, target, &error, {}, hooks);
+  auto move_options = os::kLargeFileMoveOptions;
+  move_options.keep_temp_if_busy = true;
+  const auto result = os::MoveIntoPlace(temp, target, &error, move_options, hooks);
   cleanup.owned = false;  // MoveIntoPlace has handled the temporary path.
   return os::Succeeded(result);
 }
