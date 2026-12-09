@@ -207,7 +207,8 @@ float3 LpPixelLight(LlLight l, LpGlobals g, float3 world, float3 normal, float3 
 // with no RT3 (no material plane) uses LP_DEFAULT_SMOOTHNESS (gbuffer_material.h DefaultSmoothness(kWorld)) and the class 1 (a world surface: no metal, F0 0.04).
 #define LP_DEFAULT_SMOOTHNESS 0.15f
 #define LP_CLASS_DEFAULT 1
-#define LP_BODY_HEADLIGHT_RESPONSE 0.0625f
+// Sunset's white and dark R8 rear paint stayed within 0.90 to 1.20 at half the prior beam strength, from 5.5 to 65 m and 4.5 m off axis.
+#define LP_BODY_HEADLIGHT_RESPONSE 0.03125f
 struct LpMaterial {
   float roughness;
   float metalness;

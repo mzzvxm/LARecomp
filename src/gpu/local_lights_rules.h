@@ -383,7 +383,8 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
   m.f0 = pbr::F0OfClass(surface_class);
   m.on = pbr_on;
   if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
-    m.headlight_response = 0.0625f;
+    // The Sunset white and dark rear-paint sweep from 5.5 to 65 m set the response. Keep this in step with LP_BODY_HEADLIGHT_RESPONSE.
+    m.headlight_response = 0.03125f;
   }
   return m;
 }
