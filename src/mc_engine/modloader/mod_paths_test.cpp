@@ -115,6 +115,29 @@ void TestModScanCoalescing() {
   CHECK(remote.starts == 2 && !available.Scanning());
 }
 
+void TestInstalledActionRequestsBothScans() {
+  LatestModScan<int> installed, available;
+  HeldModScan local, remote;
+  std::optional<std::chrono::steady_clock::time_point> waiting_for_servers;
+  available.Request([] { return 0; });
+  CHECK(!available.Poll(remote));
+
+  RequestModBrowserScans(installed, [] { return 1; }, available, waiting_for_servers);
+  CHECK(installed.Scanning() && waiting_for_servers.has_value());
+  CHECK(!installed.Poll(local));
+  local.Finish();
+  const auto local_after = installed.Poll(local);
+  CHECK(local_after && local_after->result == 1);
+
+  // A server snapshot becomes available while the old comparison is still running.
+  available.Request([] { return 1; });
+  remote.Finish();
+  CHECK(!available.Poll(remote));
+  remote.Finish();
+  const auto remote_after = available.Poll(remote);
+  CHECK(remote_after && remote_after->result == 1);
+}
+
 void TestModScanFailuresAndLifetime() {
   const auto unavailable = std::make_error_code(std::errc::resource_unavailable_try_again);
   LatestModScan<int> scan;
@@ -749,6 +772,7 @@ int main() {
   TestReserved();
   TestLocalScanErrors();
   TestModScanCoalescing();
+  TestInstalledActionRequestsBothScans();
   TestModScanFailuresAndLifetime();
   TestModScanChildrenJoinOnFailure();
 
