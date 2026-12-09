@@ -1,3 +1,4 @@
+#include "frame_generation_switch.h"
 #include "swap_chain_rules.h"
 
 #include <cstdio>
@@ -98,6 +99,41 @@ int main(int argc, char** argv) {
   check(!StartsSwapChainBoundaryAtPresent(true, true), "guest frame with an open list applied settings");
   check(!StartsSwapChainBoundaryAtPresent(false, false), "idle present reuses the idle boundary");
 
+  using namespace mcla::gpu;
+  using enum FrameGenerationProvider;
+  using Change = FrameGenerationChange;
+  check(ReadFrameGenerationProvider("fsr31") == kFsr &&
+        ReadFrameGenerationProvider("dlss") == kDlss &&
+        ReadFrameGenerationProvider("xess") == kXeSS &&
+        ReadFrameGenerationProvider("off") == kOff,
+        "the renderer routes each saved provider choice");
+  for (const auto from : {kFsr, kDlss, kXeSS}) {
+    for (const auto to : {kOff, kFsr, kDlss, kXeSS}) {
+      if (from == to) continue;
+      check(ChooseFrameGenerationTransition(to, true,
+                {{to, false, Change::kOn}, {from, true, Change::kNone}}) == FrameGenerationTransition{},
+            "a provider waiting to wind down or park keeps the chain");
+      check(ChooseFrameGenerationTransition(to, true,
+                {{to, false, Change::kOn}, {from, true, Change::kOff}}) ==
+                FrameGenerationTransition{from, Change::kOff},
+            "the old owner releases the chain before any new owner can start");
+      check(ChooseFrameGenerationTransition(to, true, {{to, false, Change::kOn}}) ==
+                (to == kOff ? FrameGenerationTransition{}
+                            : FrameGenerationTransition{to, Change::kOn}),
+            "the new provider can start at a later boundary with the chain free");
+    }
+  }
+  check(ChooseFrameGenerationTransition(kDlss, true,
+            {{kFsr, false, Change::kOn}, {kDlss, false, Change::kOn}}) ==
+            FrameGenerationTransition{kDlss, Change::kOn},
+        "a setting change between polls selects only the current request");
+  check(ChooseFrameGenerationTransition(kDlss, false, {{kDlss, false, Change::kOn}}) ==
+            FrameGenerationTransition{}, "a missing chain must recover before activation");
+  check(!FrameGenerationChainReady(true, true, false) &&
+        !FrameGenerationChainReady(false, true, true) &&
+        FrameGenerationChainReady(true, true, true) && FrameGenerationChainReady(true, false, false),
+        "DLSS needs a working wrapped chain on D3D12 and a working chain on Vulkan");
+
   const auto dir = argc > 1 ? std::filesystem::path(argv[1])
                             : std::filesystem::path(__FILE__).parent_path();
   const std::ifstream input(dir / "renderer.cpp");
@@ -107,6 +143,8 @@ int main(int argc, char** argv) {
   const auto present = FunctionBody(source, "void Renderer::ExecutePresent(PresentSource");
   const auto recover = FunctionBody(source, "bool Renderer::RecoverSwapChain()");
   const auto force_loss = FunctionBody(source, "bool Renderer::MaybeForceSwapChainLoss()");
+  const auto switch_fsr = FunctionBody(source, "bool Renderer::SwitchFrameGeneration(");
+  const auto switch_dlss = FunctionBody(source, "bool Renderer::SwitchDlssFrameGeneration(");
   check(Before(open, "ApplySwapChainSettings();", "frames_.Begin()"), "frame open applies settings");
   check(Before(idle, "ApplySwapChainSettings();", "ExecutePresent(PresentSource::kIdle)"),
         "idle applies settings before its present");
@@ -131,6 +169,12 @@ int main(int argc, char** argv) {
         "forced loss requires the pacer to park before releasing the chain");
   check(Before(force_loss, "if (dlssg_.active())", "swap_chain_.ReleaseNativeChain()"),
         "forced loss skips the DLSS frame-generation proxy chain");
+  check(Before(switch_fsr, park, "if (!pause)") &&
+        Before(switch_fsr, "if (!pause)", "swap_chain_.RecreateOn("),
+        "FSR defers the ownership switch when the pacer did not park");
+  check(Before(switch_dlss, "if (on && !FrameGenerationChainReady(", "swap_chain_.SetFactoryWrapper(nullptr)") &&
+        Before(switch_dlss, "swap_chain_.SetFactoryWrapper(nullptr)", "dlssg_.CompleteSwitch("),
+        "a refused DLSS wrapper tries the plain chain before publishing the result");
 
   std::printf("swap chain rules: %d checks, %d failed\n", checks, failed);
   return failed != 0;

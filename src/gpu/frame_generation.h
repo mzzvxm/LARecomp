@@ -184,6 +184,7 @@
 
 #include "frame_generation_ffx.h"
 #include "frame_generation_ffx_rules.h"
+#include "frame_generation_switch.h"
 #include "host_passes.h"
 #include "textures.h"
 
@@ -253,7 +254,7 @@ class FrameGeneration {
   bool WaitForAbandonedPacer(std::chrono::milliseconds limit);
 
   // ---- the setting, at a frame boundary (no list open) --------------------------------------
-  enum class Change : uint8_t { kNone, kOn, kOff };
+  using Change = FrameGenerationChange;
   // Reads the setting and what the runtime says, publishes both (the menu reads them), asks the
   // temporal system for the vectors and the frame layers for their layers while the setting is on,
   // and says which way the renderer should switch the swap chain.
