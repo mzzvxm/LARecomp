@@ -2054,6 +2054,10 @@ else()
 
     # The signed FidelityFX runtime for the APIs built here, and its licence.
     if(TARGET larecomp_ffx_vk)
+        # The game loads this library at run time, so nothing links it. Its dependency through the
+        # static larecomp_gpu only orders compiles under Ninja and does not build the library, so
+        # building the larecomp target alone (as the launcher does) needs this to produce it.
+        add_dependencies(larecomp larecomp_ffx_vk)
         larecomp_stage(larecomp liblarecomp_ffx_vk.so dll)
         larecomp_stage(larecomp amd_fidelityfx_license.md licence LICENCE_FOR liblarecomp_ffx_vk.so)
     endif()
