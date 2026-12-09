@@ -470,18 +470,22 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordDiffuse(
 
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordSigma(
     RenderCommandList& list, const nrd::CommonSettings& common, const nrd::SigmaSettings& settings,
-    const NrdSigmaPlanes& planes, const NrdRecordOptions& options) {
+    const NrdSigmaPlanes& planes, const NrdRecordOptions& options, bool history_free) {
   if (state_->denoiser != nrd::Denoiser::SIGMA_SHADOW) return Fail(state_->log, "expected shadow SIGMA instance");
+  if (history_free && (settings.maxStabilizedFrameNum != 0 ||
+      common.accumulationMode != nrd::AccumulationMode::CLEAR_AND_RESTART)) {
+    return Fail(state_->log, "reused SIGMA requires clear history and zero stabilization");
+  }
   using enum nrd::ResourceType;
   const ExternalResource resources[] = {
       {IN_MV, planes.motion}, {IN_NORMAL_ROUGHNESS, planes.normal_roughness}, {IN_VIEWZ, planes.view_z},
       {IN_PENUMBRA, planes.penumbra}, {OUT_SHADOW_TRANSLUCENCY, planes.output, true}};
-  return RecordPasses(list, common, {resources, planes.output}, options, &settings);
+  return RecordPasses(list, common, {resources, planes.output}, options, &settings, history_free);
 }
 
 std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     RenderCommandList& list, const nrd::CommonSettings& common, const ExternalPlanes& planes,
-    const NrdRecordOptions& options, const void* denoiser_settings) {
+    const NrdRecordOptions& options, const void* denoiser_settings, bool history_free) {
   auto& state = *state_;
   if (state.history == State::History::Discarded) return Fail(state.log, "recording discarded. Recreate dispatcher and clear history");
   if (state.history == State::History::AwaitingSubmission) return Fail(state.log, "previous recording awaits submission");
@@ -570,8 +574,10 @@ std::unique_ptr<NrdDispatch::Frame> NrdDispatch::RecordPasses(
     list.dispatch(dispatches[i].grid_width, dispatches[i].grid_height, 1);
   }
   if (frame->timestamps_) list.writeTimestamp(frame->timestamps_.get(), count);
-  state.history = State::History::AwaitingSubmission;
-  frame->awaiting_submission_ = true;
+  if (!history_free) {
+    state.history = State::History::AwaitingSubmission;
+    frame->awaiting_submission_ = true;
+  }
   frame->output_ = planes.output;
   return frame;
 }

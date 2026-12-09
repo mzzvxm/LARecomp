@@ -149,9 +149,10 @@ class RtLights {
   bool EnsureImages(uint32_t width, uint32_t height, uint32_t groups);
   bool EnsureSlot(uint32_t frame_slot);
   bool MakeDistancePipeline();
-  void RecordDistance(plume::RenderCommandList& list, const CarRtView& view, Slot& slot);
+  bool RecordDistance(plume::RenderCommandList& list, uint32_t row_index);
   void RecordSigma(plume::RenderCommandList& list);
   void FinishSigma();
+  void ReleaseSigma();
   void ReleaseImages();
   void RecordRaw(plume::RenderCommandList* list);
   larecomp::gpu::rt_lights::MaskInputs MakeMaskInputs() const;
@@ -166,18 +167,29 @@ class RtLights {
   BindlessHeap* heap_ = nullptr;
   HostPasses* passes_ = nullptr;
   PassTiming* pass_timing_ = nullptr;
-  std::unique_ptr<NrdSigmaPass> sigma_;
+  struct SigmaSlot {
+    std::unique_ptr<NrdSigmaPass> pass;
+    uint64_t light = 0;
+    std::array<float, 4> emitter{};
+  };
+  std::array<SigmaSlot, larecomp::gpu::rt_lights::kMaxLights> sigma_;
+  std::unique_ptr<NrdSigmaPass> sigma_history_free_;
+  std::array<std::array<HostImage, 2>, larecomp::gpu::rt_lights::kMaxImages> sigma_resolve_;
   struct SigmaWork {
     FrameWork work;
     denoiser::Plan plan;
     denoiser::Outcome outcome;
     uint64_t frame;
+    uint32_t eligible;
+    uint32_t recorded;
+    uint32_t restarted;
+    uint32_t reassigned;
   };
   std::optional<SigmaWork> sigma_work_;
   std::optional<denoiser::Result> sigma_route_;
+  uint32_t sigma_eligible_ = 0;
+  uint32_t sigma_submitted_ = 0;
   bool sigma_requested_ = false;
-  uint64_t sigma_light_ = 0;
-  std::array<float, 4> sigma_emitter_{};
   CarRtScene* car_scene_ = nullptr;
   RtWorldFrame* world_ = nullptr;
   RtSceneService* service_ = nullptr;

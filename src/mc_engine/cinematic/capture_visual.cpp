@@ -340,6 +340,9 @@ bool Writer::Finish(std::string& why) {
         if (i == kRefl) {
             file << ",\"source\":\"" << (written.plane.alternate ? "car-rt-history" : "ssr-resolve-input") << '"';
         }
+        if (i == kLocalShadowHit) {
+            file << ",\"channel_names\":[\"blocker_metres\",\"emitter_metres\",\"radius_metres\",\"eligible\"]";
+        }
         if (i == kRoadRefl) {
             const auto& plane = written.plane;
             file << ",\"domain\":\"road-reflection-lobe-v1\",\"channel_names\":[\"combined_luma\",\"screen_confidence\"]"
