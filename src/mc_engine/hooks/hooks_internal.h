@@ -101,6 +101,11 @@ bool PhotoUiTracing(const uint8_t* base);
 struct PPCContext;
 bool PhotoAlbumExportCommand(PPCContext& ctx, uint8_t* base, uint32_t cmd);
 
+// vehicle_sort.cpp: Y in the garage's manage-ride list. Every statechart event of
+// channel 0, before the game's dispatch. May call guest code through ctx.
+void VehicleSortOnEvent(PPCContext& ctx, uint8_t* base);
+void VehicleSortTick(PPCContext& ctx, uint8_t* base);
+
 // ui_smooth.cpp (ui_interpolate): what ui.cpp's movie pacing tells the interpolation.
 // A paced movie came up for a step in this update, stepped or held back.
 void UiSmoothTouch(uint32_t context, int64_t now_ns);

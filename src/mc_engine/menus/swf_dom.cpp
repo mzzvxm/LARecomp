@@ -294,6 +294,7 @@ extern "C" REX_FUNC(rex_sub_821FC588) {
     PauseMenuFormsTick();
     larecomp::UiPaletteTick(base);
     PartMenu_ScrollTick(base);  // the garage part list's scrollbar (hooks/part_menu.cpp)
+    VehicleSortTick(ctx, base);     // a name typed for an owned car (hooks/vehicle_sort.cpp)
     larecomp::MenuMouseTick(base);  // the mouse in the menus: the pointer's hover / clicks / wheel (input/menu_mouse.cpp)
     ctx.r3.u64 = r3;
 }

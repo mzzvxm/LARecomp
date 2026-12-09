@@ -156,7 +156,9 @@ extern "C" REX_FUNC(rex_sub_826A7170) {
         EnsureNames(base, rows);
         GrowElements(ctx, base, "GARAGEMOVIE", rows, g_logged_elements);
     }
+    VehicleSortBeginList(ctx, base);
     __imp__rex_sub_826A7170(ctx, base);
+    VehicleSortEndList();
 }
 
 extern "C" REX_FUNC(rex_sub_8228B018) {

@@ -37,7 +37,7 @@ std::string Window(const RenderScaleChoice& c) {
                                   c.screen);
 }
 
-// The step the wanted scale was brought to, if any: ", limited to 0.5x".
+// The step the wanted scale was brought to, if any: ", limited to 0.1x".
 std::string Adjusted(const RenderScaleChoice& c) {
   if (c.limited) {
     return std::format(", limited to {}x", c.scale);
@@ -160,7 +160,7 @@ RenderScaleChoice ChooseStartRenderScale(uint32_t window_width, uint32_t window_
     case RenderScaleChoice::Source::kAsked:
       if (c.invalid) {
         REXLOG_ERROR("[gpu] mcla_gpu_resolution_scale = {} is not a scale (0 = the screen's, or "
-                     "0.5 to 3); the render scale is {}",
+                     "0.1 to 3); the render scale is {}",
                      asked, Rendered(c.scale));
       } else {
         REXLOG_INFO("[gpu] render scale {}: mcla_gpu_resolution_scale = {}{}", Rendered(c.scale),

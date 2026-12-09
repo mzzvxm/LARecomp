@@ -17,6 +17,9 @@
 
 namespace mcla_menu {
 
+// Puts `text` under `key` in the game's string table (pause_menu.cpp). Game thread.
+void SetGameText(const char* key, const char* text);
+
 enum class ItemKind { kBool, kStrCycle, kDblCycle, kCarbonBit, kAction, kColor, kSubmenu };
 
 // Action ids for ItemKind::kAction, carried in ItemDef::nvals.
