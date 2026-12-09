@@ -8356,16 +8356,16 @@
   "type": "bool",
   "default": "false",
   "category": "MCLA/HUD",
-  "help": "\"Show the racers' cars in the mirror. Retail's mirror phase leaves them out, and the game only \"\n    \"treats a car as visible when the main camera sees it, so this runs the car's visibility test \"\n    \"again with the mirror's camera and draws it with the colour pass. Don't combine it with \"\n    \"rearview_traffic: traffic draws the same cars as black silhouettes. Needs rearview on.\"",
+  "help": "\"Show the racers' cars in the mirror. Retail's mirror phase leaves them out, and the game only \"\n    \"treats a car as visible when the main camera sees it, so this runs the car's visibility test \"\n    \"again with the mirror's camera and draws it with the colour pass. Needs rearview on.\"",
   "traits": [],
   "comments": [],
   "pp_depth": 0
  },
  "rearview_traffic": {
   "type": "bool",
-  "default": "false",
+  "default": "true",
   "category": "MCLA/HUD",
-  "help": "\"Put ambient traffic back in the mirror's phase, where retail has it. It draws nothing useful \"\n    \"there (cars show up as black silhouettes, or not at all) and a car close to the mirror's \"\n    \"camera blacks the view out, so it is taken out of the phase unless this is on. Needs rearview on.\"",
+  "help": "\"Debug: draw the nearest visible ambient cars in the shared rear view. Live.\"",
   "traits": [
    "rex::kDebugOnly"
   ],
