@@ -322,6 +322,9 @@ inline constexpr uint32_t kAmbientBodyPhase = 0x100000u;
 inline constexpr uint32_t kAmbientCoarsestLod = 2;               // [guest] the body phase returns for this LOD
 inline constexpr uint32_t kAmbientBufferGlobal = 0x827E5640u;    // [guest] u32: the render buffer: which copy of the item's state the render thread reads
 
+// The lit body route draws medium detail. A rear-camera rejection stays a rejection.
+constexpr int MirrorBodyLod(int lod) { return lod < 0 ? lod : 1; }
+
 // The phase loop's mask test for the traffic client: its own mask, plus the phase when it is a cascade and the
 // setting is on.
 constexpr uint32_t WidenedClientMask(uint32_t mask, uint32_t phase, bool on) {
