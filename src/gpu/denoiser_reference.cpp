@@ -93,6 +93,7 @@ std::string Digest(std::span<const uint32_t> words) {
 struct Snapshot : PoseSnapshot {
   WorldRows world_rows{};
   std::array<uint64_t, 4> city{};
+  std::array<float, 3> ground_baseline_down{};
 
   Json Facts() const {
     Json result = Json::Object();
@@ -108,6 +109,11 @@ struct Snapshot : PoseSnapshot {
     result.Set("ambient_luma", camera.ambient);
     result.Set("sun_luma", camera.sun);
     result.Set("exposure_bias", exposure);
+    Json diffuse_apply = Json::Object();
+    diffuse_apply.Set("ground_baseline_down_rgb", Array(ground_baseline_down));
+    diffuse_apply.Set("dead_band", camera.dead_band);
+    diffuse_apply.Set("daylight_recovery", camera.daylight_recovery);
+    result.Set("diffuse_apply", std::move(diffuse_apply));
     result.Set("light_sha256", Digest(lighting));
     result.Set("sky_and_reflection_gain", Array(std::bit_cast<std::array<float, 4>>(std::array{
         world_rows[16], world_rows[17], world_rows[18], world_rows[19]})));
@@ -142,6 +148,8 @@ Snapshot Inspect(const GiPixel::Inputs& in, uint32_t width, uint32_t height,
                  in.multisampled ? 1u : 0u, in.sample0, std::bit_cast<uint32_t>(in.field->bounce_weight)};
   snap.camera = *in.camera;
   snap.exposure = in.capture_exposure_bias;
+  const gi::Vec3 ground = gi::GroundBaseline(*in.field, {0.f, -1.f, 0.f});
+  snap.ground_baseline_down = {ground.x, ground.y, ground.z};
   if (!in.capture_jitter || (*in.capture_jitter)[0] != 0.f || (*in.capture_jitter)[1] != 0.f) {
     snap.error = "reference sampling requires recorded zero render jitter";
     return snap;
