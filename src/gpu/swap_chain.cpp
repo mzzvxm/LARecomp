@@ -450,8 +450,7 @@ bool SwapChain::InstallXessProxy(bool vsync) {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   if (ActiveBackend() == Backend::kD3D12) {
     if (device_->CheckLost("before XeSS proxy preparation")) return false;
-    auto xell = latency::RetainXell();
-    if (!xell) xell = latency::CreateXellReducer(*device_, *this, /*pass_through=*/true);
+    auto xell = latency::XellForProxy(*device_, *this);
     if (device_->CheckLost("after preparing XeLL for the proxy")) return false;
     auto next = XessProxy::Prepare(*device_, std::move(xell));
     if (!next) return false;
@@ -465,6 +464,21 @@ bool SwapChain::InstallXessProxy(bool vsync) {
   return false;
 }
 
+void SwapChain::RecreateXessProxy(
+    const std::function<std::shared_ptr<latency::XellReducer>()>& replace_xell) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  RecreateOn(nullptr, hdr_, vsync_, [&] {
+    if (device_->CheckLost("before replacing XeLL for the proxy")) return;
+    auto next = replace_xell();
+    if (next && !device_->CheckLost("after replacing XeLL for the proxy")) {
+      xess_proxy_ = XessProxy::Prepare(*device_, std::move(next));
+    }
+  });
+#else
+  (void)replace_xell;
+#endif
+}
+
 SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, bool hdr10,
                                            bool vsync, const std::function<void()>& between) {
   if (!device_) {
@@ -473,8 +487,8 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
   const bool was_hdr = hdr_;
   queue_ = queue;
   vsync_ = vsync;
-  ReleaseNativeChain();
-  if (between) {
+  const bool released = ReleaseNativeChain();
+  if (released && between) {
     between();  // the old chain is gone, the new one not made yet
   }
   // The format asked for, else the one it had: a refused HDR10 chain falls back to SDR inside
@@ -486,13 +500,15 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
   return hdr_ == hdr10 ? Recreated::kChanged : Recreated::kKept;
 }
 
-void SwapChain::ReleaseNativeChain() {
+bool SwapChain::ReleaseNativeChain() {
   // Framebuffers name the back buffers, so they go before the chain.
   framebuffers_.clear();
   render_semaphores_.clear();
   swap_chain_.reset();
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
-  XessProxy::Release(xess_proxy_);
+  return XessProxy::Release(xess_proxy_);
+#else
+  return true;
 #endif
 }
 

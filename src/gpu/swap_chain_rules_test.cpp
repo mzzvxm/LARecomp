@@ -255,10 +255,25 @@ int main(int argc, char** argv) {
   check(Before(make_chain, "return CreateSwapChainWithFallback(", "XessProxy::Create") &&
             Before(make_chain, "XessProxy::Release(xess_proxy_)", "return Queue()->createSwapChain(desc)"),
         "the native XeSS create hook restores plain presentation after proxy refusal");
-  const auto release_chain = FunctionBody(chain_source, "void SwapChain::ReleaseNativeChain()");
+  const auto release_chain = FunctionBody(chain_source, "bool SwapChain::ReleaseNativeChain()");
   check(Before(release_chain, "framebuffers_.clear();", "swap_chain_.reset();") &&
             Before(release_chain, "swap_chain_.reset();", "XessProxy::Release(xess_proxy_);"),
         "the back buffers and Plume proxy reference are gone before SDK destruction");
+  const auto recreate_on = FunctionBody(chain_source, "SwapChain::Recreated SwapChain::RecreateOn(");
+  const auto rebind = FunctionBody(chain_source, "void SwapChain::RecreateXessProxy(");
+  check(Before(recreate_on, "const bool released = ReleaseNativeChain();", "if (released && between)") &&
+            Before(recreate_on, "if (released && between)", "between();") &&
+            Before(rebind, "RecreateOn(", "auto next = replace_xell();") &&
+            Before(rebind, "auto next = replace_xell();", "XessProxy::Prepare(*device_, std::move(next))"),
+        "XeLL replacement runs between proxy retirement and rebinding");
+  const auto retired = recreate_on.find("const bool released = ReleaseNativeChain();");
+  const auto rebuild_plain = recreate_on.find("if (!MakeChain(hdr10)");
+  check(retired < rebuild_plain && rebuild_plain < recreate_on.find("return Recreated::kLost;", retired),
+        "a healthy device can rebuild its plain chain after failed XeSS teardown");
+  const auto install = FunctionBody(chain_source, "bool SwapChain::InstallXessProxy(");
+  check(Before(install, "latency::XellForProxy(", "XessProxy::Prepare(") &&
+            install.find("CreateXellReducer(") == std::string_view::npos,
+        "initial proxy creation uses the module's XeLL owner");
   const auto wrapper_start = switch_dlss.find("if (on && !FrameGenerationChainReady(");
   const auto wrapper_check = wrapper_start == std::string_view::npos ? std::string_view{}
                                                                     : switch_dlss.substr(wrapper_start);
