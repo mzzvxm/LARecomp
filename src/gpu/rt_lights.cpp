@@ -793,13 +793,9 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
     return;
   }
   if (sigma_work_) return;
-  // Headlight pairs share a channel but have two origins. Their owned visibility remains intact.
-  const auto single_spot = [](const rt::GpuRtLight& row) {
-    return (row.flags & (rt::kGpuFlagPair | rt::kGpuFlagSpot)) == rt::kGpuFlagSpot;
-  };
   uint32_t active = 0;
   for (uint32_t i = 0; i < light_count_; ++i) {
-    if (single_spot(rows_[i])) active |= 1u << rows_[i].channel;
+    if (rt::SigmaEligible(rows_[i].flags)) active |= 1u << rows_[i].channel;
   }
   for (uint32_t channel = 0; channel < sigma_.size(); ++channel) {
     auto& slot = sigma_[channel];
@@ -839,7 +835,7 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
     // Reuse the distance image in command order. Leave the first row in the capture stream.
     for (uint32_t i = light_count_; i-- > 0;) {
       const auto& row = rows_[i];
-      if (!single_spot(row)) continue;
+      if (!rt::SigmaEligible(row.flags)) continue;
       auto& slot = sigma_[row.channel];
       auto& pass = history_free ? adapter : slot.pass;
       if (!pass) {
@@ -854,7 +850,7 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
       const std::array emitter{row.row0[0], row.row0[1], row.row0[2], row.row2[3]};
       const uint64_t light = channels_.id[row.channel];
       const bool reassigned = light != slot.light;
-      const bool reset = !history_ok_ || reassigned || emitter != slot.emitter;
+      const bool reset = rt::SigmaRestart(history_ok_, reassigned, slot.emitter, emitter);
       const uint32_t group = rt::ImageOf(row.channel);
       HostImage* output = nullptr;
       if (history_free) {
