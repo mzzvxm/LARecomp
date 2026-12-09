@@ -137,7 +137,7 @@ void CheckFrameOwners() {
     bool paced = false;
     int xell_waits = 0;
     if (state.OwnsPacing()) {
-      state.Emit(/*sleep=*/true, /*allow_pacing=*/true, paced, [&] {
+      state.Emit({1, 0, 0}, mcla::gpu::latency::FramePhase::kSleep, /*allow_pacing=*/true, paced, [&] {
         xell_waits += sleep_result;
         return sleep_result;
       });
@@ -189,7 +189,7 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(Between(latency, "bool XellBlocksSchedule()", "bool XellPacedUpdate()"),
       "return M().xell_state.BlocksSchedule();", "schedule queries use the published owner and drain");
   const auto emit = Between(latency, "bool SendXell(", "uint64_t Pair(");
-  has(emit, "m.xell_state.Emit(phase == FramePhase::kSleep, allow_pacing, xell_update_paced,",
+  has(emit, "m.xell_state.Emit(id, phase, allow_pacing, xell_update_paced,",
       "the reducer publishes the actual sleep result to the update latch");
   has(emit, "return reducer->Emit(id, phase);", "the sleep latch gets the driver's result");
   const auto stop = Between(latency, "void StopXellFrames()", "void PollXellPacing(");

@@ -196,7 +196,7 @@ bool SendXell(FrameId id, FramePhase phase, bool allow_pacing = true) {
   return id && m.xell_ids.Advance(id, m.epoch.load(std::memory_order_acquire), phase, [&] {
     const auto reducer = RetainXell();
     if (!reducer) return false;
-    if (!m.xell_state.Emit(phase == FramePhase::kSleep, allow_pacing, xell_update_paced,
+    if (!m.xell_state.Emit(id, phase, allow_pacing, xell_update_paced,
                            [&] { return reducer->Emit(id, phase); })) return false;
     if (!m.xell_debug) return true;
     constexpr std::array names{"sleep", "simulation-start", "input-sample", "simulation-end",
@@ -550,6 +550,9 @@ void StopXellFrames() {
   m.xell_pacing.Stop();
   m.xell_state.Stop();
   PauseXellFrames(m);
+  if (const auto failures = m.xell_state.TakeMarkerFailures()) {
+    REXLOG_WARN("[gpu] XeLL: {} marker call(s) failed", failures);
+  }
 }
 
 void PollXellPacing(Device& device, SwapChain& chain,
@@ -629,6 +632,7 @@ void PollXellPacing(Device& device, SwapChain& chain,
   std::lock_guard lock(m.xell_mutex);
   if (m.xell_pacing.Stopped() && result != Result::kDrainFailed) return;
   const bool owned = m.xell_pacing.OwnsPacing();
+  if (result == Result::kSettled && installed) m.xell_state.ResetFailure();
   m.xell_state.SetOwner(owned);
   if (result == Result::kSettled && installed && m.xell_test_wrap_pending && chain.using_xess_proxy() &&
       m.xell_ids.TestNearWrap()) {
