@@ -1,12 +1,11 @@
 """Verify the provenance of every member of the public archive."""
 
 import argparse
+import subprocess
+import sys
 from collections import Counter
 from fnmatch import fnmatchcase
 from pathlib import Path
-import subprocess
-import sys
-
 
 TARGET = 'larecomp_public_archive'
 OBJECT_TARGETS = (
@@ -32,8 +31,8 @@ BUILD_INPUTS = (
     'src/shaderpack/generated/*_bytes.inc', 'src/gpu/shaders/*.hlsl.dxil.h',
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
-LOCAL_HEADERS = ('ffx_', 'xess_', 'sl_', 'nvsdk_ngx')
-VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess'}
+LOCAL_HEADERS = ('ffx_', 'xess_', 'sl_', 'nvsdk_ngx', 'nrddescs')
+VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess', 'nvapi'}
 
 
 def forbidden(path, local_sources):
