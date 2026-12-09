@@ -10,6 +10,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace larecomp::browser::download {
 
@@ -24,6 +25,48 @@ inline fs::path ModSibling(const fs::path& final_dir, const char* prefix) {
     fs::path name(prefix);
     name += final_dir.filename();
     return final_dir.parent_path() / name;
+}
+
+inline std::string_view NumberedModName(std::string_view folder, std::string_view prefix) {
+    if (!folder.starts_with(prefix)) return {};
+    folder.remove_prefix(prefix.size());
+    for (int field = 0; field < 2; ++field) {
+        const auto separator = folder.rfind('_');
+        if (separator == std::string_view::npos) return {};
+        const auto number = folder.substr(separator + 1);
+        if (number.empty() || number.find_first_not_of("0123456789") != std::string_view::npos) return {};
+        folder = folder.substr(0, separator);
+    }
+    return ValidModName(folder) ? folder : std::string_view{};
+}
+
+inline bool SameModName(std::string_view a, std::string_view b) {
+#if defined(_WIN32)
+    return FoldAscii(a) == FoldAscii(b);
+#else
+    return a == b;
+#endif
+}
+
+inline void SweepStaleModDownloads(const fs::path& root, std::string_view mod = {}) {
+    std::error_code walk_error;
+    std::vector<fs::path> candidates;
+    for (fs::directory_iterator it(root, walk_error), end; !walk_error && it != end; it.increment(walk_error)) {
+        try {
+            const auto leaf = Utf8(it->path().filename());
+            const auto name = NumberedModName(leaf, ".download_");
+            if (!name.empty() && (mod.empty() || SameModName(name, mod))) candidates.push_back(it->path());
+        } catch (const std::system_error&) {
+            // An unrepresentable name cannot be a download staging folder.
+        }
+    }
+    const auto now = fs::file_time_type::clock::now();
+    for (const auto& path : candidates) {
+        std::error_code error;
+        if (!fs::is_directory(fs::symlink_status(path, error))) continue;
+        const auto written = fs::last_write_time(path, error);
+        if (!error && now - written >= std::chrono::hours(2)) fs::remove_all(path, error);
+    }
 }
 
 class ModDownloadAttempt {
@@ -67,10 +110,19 @@ public:
     const fs::path& StagedDir() const { return staged_dir_; }
     const fs::path& BackupDir() const { return backup_dir_; }
 
+    void NoteActivity() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_activity_ < std::chrono::minutes(1)) return;
+        last_activity_ = now;
+        std::error_code ignored;
+        fs::last_write_time(scratch_dir_, fs::file_time_type::clock::now(), ignored);
+    }
+
 private:
     fs::path scratch_dir_;
     fs::path staged_dir_;
     fs::path backup_dir_;
+    std::chrono::steady_clock::time_point last_activity_ = std::chrono::steady_clock::now();
 };
 
 // Record only the backup from this failed restore so a later download leaves older backups alone.
