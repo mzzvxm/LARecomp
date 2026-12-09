@@ -96,6 +96,7 @@ larecomp_nrd_plume_abi(plume_abi "${game}/thirdparty/plume")
 target_sources(NRD PRIVATE denoiser_shaders.cpp denoiser_dispatch.cpp
     "${game}/src/gpu/nrd_dispatch.cpp")
 target_compile_features(NRD PRIVATE cxx_std_23)
+set_property(TARGET NRD PROPERTY CXX_SCAN_FOR_MODULES OFF)
 target_compile_definitions(NRD PRIVATE NRD_PLUME_ABI="${plume_abi}" NOMINMAX)
 target_include_directories(NRD PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${game}/src/gpu")
 target_include_directories(NRD SYSTEM PRIVATE "${game}/thirdparty/plume")
