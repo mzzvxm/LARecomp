@@ -1401,8 +1401,8 @@ class GPUSettings final : public rex::SettingOwner {
 
   REX_SETTING(f64, mcla_gpu_resolution_scale, 0.0, "Render scale: every render target that is an image of the screen (the scene, the UI, the "
     "post-processing sized from the screen) is this many times the guest's in each direction, from "
-    "0.5 to 3 in steps of 0.05 (0.75 = 960x540, 1.5 = 1920x1080, 2 = 2560x1440, 3 = 3840x2160 from "
-    "720p; other values go to the nearest step, and outside 0.5 to 3 to the nearer end). 0, the "
+    "0.1 to 3 in steps of 0.05 (0.1 = 128x72, 0.75 = 960x540, 1.5 = 1920x1080, 2 = 2560x1440, 3 = 3840x2160 from "
+    "720p; other values go to the nearest step, and outside 0.1 to 3 to the nearer end). 0, the "
     "default: the screen's -- the window's 16:9 area over the game's 1280x720, followed while the "
     "game runs (fullscreen, a resized window): the picture is drawn at the size of the window "
     "(\"Render Scale 100%\" in the pause menu); above it is supersampling. Not used while a "
