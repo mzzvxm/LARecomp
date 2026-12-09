@@ -55,7 +55,7 @@ class BindlessHeap;
 class CarFrame;
 class CarRtScene;
 class CityRtScene;
-class CitySunSigma;
+class NrdSigmaPass;
 class Device;
 class FrameRing;
 class PassTiming;
@@ -160,7 +160,7 @@ class CityRtShadow {
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::unique_ptr<plume::RenderShader> shader_;
   std::unique_ptr<plume::RenderPipeline> pipeline_;
-  std::unique_ptr<CitySunSigma> sigma_;
+  std::unique_ptr<NrdSigmaPass> sigma_;
   struct SigmaRouteWork {
     FrameWork work;
     denoiser::Plan plan;
