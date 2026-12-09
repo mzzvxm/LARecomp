@@ -311,4 +311,6 @@ With a build directory, `cmake --build <dir> --target larecomp_online_tool` (and
 clang++ -O2 -std=c++23 -D_CRT_SECURE_NO_WARNINGS online_tool_main.cpp online_tool.cpp online_tool_remote.cpp identity_commands.cpp game_guard.cpp profile_ref.cpp ../server_browser/browser_query.cpp ../relay_info.cpp ../rate_my_ride/rmr_net.cpp ../rate_my_ride/rmr_protocol.cpp ../leaderboards/lb_protocol.cpp ../tournament_schedule.cpp ../identity/identity_core.cpp ../identity/identity_net.cpp ../identity/identity_rename.cpp ../../../profile/larecomp_profile_store.cpp -x c++ ../../../../thirdparty/monocypher/monocypher.c -lws2_32 -lshell32 -lcrypt32 -o larecomp_online_tool.exe
 ```
 
+The standalone command reports `unknown build` in `--version`. The CMake target reports the generated game build ID.
+
 (On Linux: the same without `-lws2_32 -lshell32 -lcrypt32` and `-D_CRT_SECURE_NO_WARNINGS`, with `-pthread`. The sockets are plain POSIX there, but the game's online play itself is Windows only.) The remote check adds `online_tool_remote_test.cpp`, `../rate_my_ride/rmr_store.cpp`, `../leaderboards/lb_store.cpp` and `../tournament_awards.cpp` and drops `online_tool_main.cpp` (its header comment has the line); it prints every document it makes when `LARECOMP_ONLINE_TOOL_TEST_DUMP` is set.
