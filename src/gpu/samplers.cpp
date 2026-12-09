@@ -20,6 +20,7 @@
 #include <rex/logging/log_category.h>
 
 #include "aniso_rules.h"
+#include "backend.h"
 #include "descriptors.h"
 #include "device.h"
 #include "sampler_modes.h"
@@ -94,8 +95,7 @@ uint64_t Samplers::Description::Key() const {
   k |= uint64_t(border) << 16;
   k |= uint64_t(mip_min) << 18;
   k |= uint64_t(mip_max) << 22;
-  k |= uint64_t(uint16_t(lod_bias) & 0x3FFu) << 26;
-  k |= uint64_t(uint8_t(extra_bias)) << 36;
+  k |= uint64_t(ar::LodBiasKey(lod_bias)) << 26;
   return k;
 }
 
@@ -106,6 +106,10 @@ Samplers::~Samplers() {
 void Samplers::Initialize(Device& device, BindlessHeap& heap) {
   device_ = &device;
   heap_ = &heap;
+  lod_bias_limit_ = backend::SamplerLodBiasLimit(device.device());
+  if (ActiveBackend() == Backend::kVulkan) {
+    REXLOG_INFO("[gpu] sampler: Vulkan maxSamplerLodBias {} mip levels", lod_bias_limit_);
+  }
   override_ = ReadOverride();
   REXLOG_INFO("[gpu] sampler: anisotropic filtering {} (mcla_gpu_anisotropy, live)",
               OverrideName(override_));
@@ -138,7 +142,7 @@ void Samplers::Shutdown() {
 }
 
 uint32_t Samplers::Get(const uint32_t fetch_dwords[6], uint32_t mip_min, uint32_t mip_max,
-                       int32_t extra_bias, bool force_linear) {
+                       bool surface_sample, int32_t extra_bias, bool force_linear) {
   xe::TextureFetch fetch;
   std::memcpy(&fetch, fetch_dwords, sizeof(fetch));
 
@@ -150,7 +154,7 @@ uint32_t Samplers::Get(const uint32_t fetch_dwords[6], uint32_t mip_min, uint32_
   d.mip_base_map = mip_filter == xe::TextureFilter::kBaseMap;
   xe::AnisoFilter aniso = std::min(fetch.aniso_filter, xe::AnisoFilter::kMax161);
   const bool game_aniso = aniso != xe::AnisoFilter::kDisabled;
-  const bool eligible = ar::Eligible(mip_min, mip_max, d.mip_base_map,
+  const bool eligible = ar::Eligible(surface_sample, mip_min, mip_max, d.mip_base_map,
                                      fetch.mag_filter == xe::TextureFilter::kLinear,
                                      fetch.min_filter == xe::TextureFilter::kLinear,
                                      mip_filter == xe::TextureFilter::kLinear);
@@ -166,8 +170,7 @@ uint32_t Samplers::Get(const uint32_t fetch_dwords[6], uint32_t mip_min, uint32_
   d.border = uint8_t(fetch.border_color);
   d.mip_min = uint8_t(mip_min);
   d.mip_max = uint8_t(mip_max);
-  d.lod_bias = int16_t(fetch.lod_bias);
-  d.extra_bias = int8_t(std::clamp(extra_bias, -128, 127));
+  d.lod_bias = ar::EffectiveLodBias(ar::LodBiasUnits(fetch.lod_bias, extra_bias), lod_bias_limit_);
 
   const uint64_t key = d.Key();
   const auto it = slots_.find(key);
@@ -188,10 +191,7 @@ uint32_t Samplers::Get(const uint32_t fetch_dwords[6], uint32_t mip_min, uint32_
   desc.addressW = AddressMode(d.clamp[2], mirror_once_);
   desc.anisotropyEnabled = aniso != xe::AnisoFilter::kDisabled;
   desc.maxAnisotropy = desc.anisotropyEnabled ? ar::MaxAnisotropy(uint32_t(aniso)) : 1u;
-  // CHECK: Vulkan's maxSamplerLodBias is at least 2 and 16 or so on desktop drivers; Plume does not
-  // clamp, so a total beyond what the device takes (the scene's bias reaches about -2.6 at 33%) is
-  // for the driver to limit.
-  desc.mipLODBias = float(int32_t(d.lod_bias) + int32_t(d.extra_bias)) * (1.0f / 32.0f);
+  desc.mipLODBias = d.lod_bias;
   switch (xe::BorderColor(d.border)) {
     case xe::BorderColor::k_ABGR_White:
       desc.borderColor = plume::RenderBorderColor::OPAQUE_WHITE;

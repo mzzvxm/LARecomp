@@ -19,6 +19,7 @@
 // ===========================================================================
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -107,6 +108,24 @@ inline bool SwapChainNeedsInitialResize() {
 
 // Everything below acts on the active backend.
 namespace backend {
+
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+namespace vulkan {
+float SamplerLodBiasLimit(const plume::RenderDevice* device);
+}
+#endif
+
+// The selected Vulkan device's absolute sampler bias limit in mip levels.
+inline float SamplerLodBiasLimit(const plume::RenderDevice* device) {
+#if defined(LARECOMP_GPU_HAS_VULKAN)
+  if (ActiveBackend() == Backend::kVulkan) {
+    return vulkan::SamplerLodBiasLimit(device);
+  }
+#else
+  (void)device;
+#endif
+  return std::numeric_limits<float>::infinity();
+}
 
 // Enables the D3D12 debug layer before the interface exists. Plume only does
 // it itself when its own translation unit is built without NDEBUG, which no

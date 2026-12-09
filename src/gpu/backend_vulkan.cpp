@@ -234,6 +234,13 @@ bool TimestampsSupported(plume::RenderDevice* device) {
   return dev && dev->physicalDeviceProperties.limits.timestampComputeAndGraphics == VK_TRUE;
 }
 
+float SamplerLodBiasLimit(const plume::RenderDevice* device) {
+  const auto* dev = static_cast<const plume::VulkanDevice*>(device);
+  return dev && dev->physicalDevice != VK_NULL_HANDLE
+             ? dev->physicalDeviceProperties.limits.maxSamplerLodBias
+             : 2.0f;  // Vulkan's guaranteed minimum.
+}
+
 std::string RequirementProblem(plume::RenderDevice* device) {
   auto* dev = static_cast<plume::VulkanDevice*>(device);
   if (!dev || dev->physicalDevice == VK_NULL_HANDLE || !vkGetPhysicalDeviceFeatures2) {

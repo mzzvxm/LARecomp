@@ -22,7 +22,6 @@
 #include <rex/logging/log_category.h>
 
 #include "ao_fast.h"
-#include "aniso_rules.h"
 #include "ao_halo.h"
 #include "ao_paint.h"
 #include "ao_rate_rules.h"
@@ -4305,13 +4304,9 @@ void AmbientOcclusion::CaptureGameMask(plume::RenderCommandList* list, const uin
   std::memcpy(&raw, dwords, sizeof(raw));
   const bool mag = raw.mag_filter == xe::TextureFilter::kLinear;
   const bool min = raw.min_filter == xe::TextureFilter::kLinear;
-  const bool mip = raw.mip_filter == xe::TextureFilter::kLinear;
-  const bool eligible = aniso::Eligible(fetch.mip_min, fetch.mip_max,
-                                        raw.mip_filter == xe::TextureFilter::kBaseMap, mag, min, mip);
+  // A resolved mask keeps the guest's sampler filtering.
   const uint32_t game_aniso = uint32_t(std::min(raw.aniso_filter, xe::AnisoFilter::kMax161));
-  const auto aniso_level = aniso::Effective(aniso::ParseText(larecomp::settings::mcla_gpu_anisotropy.Get()),
-                                            eligible, game_aniso);
-  const auto sampling = vis::MaskSampling(aniso_level, mag, min);
+  const auto sampling = vis::MaskSampling(game_aniso, mag, min);
   const auto capture = [&](plume::RenderTexture* texture, plume::RenderFormat format,
                            plume::RenderTextureLayout layout, uint32_t width, uint32_t height) {
     if (CaptureTermNow(list, vis::kShadowMask, {texture, format, layout, width, height, channel})) {

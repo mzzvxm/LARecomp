@@ -9,9 +9,12 @@
 // The expected values are written out here again on purpose: the fetch constant's AnisoFilter values (0 off, 1 the game's 1:1, 2 to
 // 5 for 2x to 16x) are the other side of the check, so a change in the header alone fails it.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
+#include <unordered_map>
 
 #include "aniso_rules.h"
 
@@ -67,17 +70,69 @@ void TheWords() {
 }
 
 void TheEligibleSamplers() {
-  //                       mip_min mip_max base_map mag   min   mip
-  Check(Eligible(0, 10, false, true, true, true), "a trilinear sampler with a mip chain takes the setting");
-  Check(Eligible(2, 3, false, true, true, true), "a chain of two levels is enough");
-  Check(!Eligible(0, 0, false, true, true, true), "one level: nothing to filter between");
-  Check(!Eligible(5, 5, false, true, true, true), "a range of one level in the middle of the chain too");
-  Check(!Eligible(5, 3, false, true, true, true), "an inverted range");
-  Check(!Eligible(0, 10, true, true, true, true), "base map only (the HUD's lookups, a lookup of the base level)");
-  Check(!Eligible(0, 10, false, false, true, true), "a point-sampled magnification (a deliberate nearest) stays as the game made it");
-  Check(!Eligible(0, 10, false, true, false, true), "a point-sampled minification stays");
-  Check(!Eligible(0, 10, false, true, true, false), "a nearest mip filter (bilinear, not trilinear) stays");
-  Check(!Eligible(0, 10, false, false, false, false), "a fully nearest sampler stays");
+  //           surface min max base  mag   min   mip
+  Check(Eligible(true, 0, 10, false, true, true, true), "a trilinear surface sampler with a mip chain takes the setting");
+  Check(Eligible(true, 2, 3, false, true, true, true), "a chain of two levels is enough");
+  Check(!Eligible(true, 0, 0, false, true, true, true), "one level: nothing to filter between");
+  Check(!Eligible(true, 5, 5, false, true, true, true), "a range of one level in the middle of the chain too");
+  Check(!Eligible(true, 5, 3, false, true, true, true), "an inverted range");
+  Check(!Eligible(true, 0, 10, true, true, true, true), "base map only");
+  Check(!Eligible(true, 0, 10, false, false, true, true), "point magnification stays");
+  Check(!Eligible(true, 0, 10, false, true, false, true), "point minification stays");
+  Check(!Eligible(true, 0, 10, false, true, true, false), "nearest mip filtering stays");
+  Check(!Eligible(true, 0, 10, false, false, false, false), "a fully nearest sampler stays");
+  Check(!Eligible(false, 0, 10, false, true, true, true), "trilinear state alone cannot enable the override");
+}
+
+void TextureUsage() {
+  constexpr uint32_t pixels = 0x80000001u;
+  CheckN(SurfaceFetchMask(pixels, true, false, false), pixels, "carry both surface pixel fetch slots");
+  CheckN(SurfaceFetchMask(0, true, false, false), 0, "a vertex-only draw carries no pixel fetches");
+  CheckN(SurfaceFetchMask(pixels, false, false, false), 0, "outside a material phase");
+  CheckN(SurfaceFetchMask(pixels, true, true, false), 0, "UI and HUD keep the guest filter even in a material phase");
+  CheckN(SurfaceFetchMask(pixels, true, false, IsPostPixelShader(0xF43F1D5258D0F6EFull)),
+         0, "the half-size downsample keeps guest filtering even in a material phase");
+  Check(!IsPostPixelShader(0), "an unknown shader carries no post-processing identity");
+  Check(SurfaceSample(true, true, false, false), "a bound 2D material texture can use the override");
+  Check(!SurfaceSample(false, true, false, false), "a vertex-only or nonmaterial lookup keeps its filter");
+  Check(!SurfaceSample(true, false, false, false), "a null, cube or unsupported fetch keeps its filter");
+  Check(!SurfaceSample(true, true, true, false), "a resolved environment chain or screen image keeps its filter");
+  Check(!SurfaceSample(true, true, false, true), "a depth-format texture keeps its filter even without a known resolve");
+}
+
+void LodBias() {
+  CheckN(LodBiasUnits(-64, 0), -64, "guest bias only");
+  CheckN(LodBiasUnits(-48, -16), -64, "same host bias from a different guest and scene split");
+  CheckN(LodBiasUnits(-512, -200), -640, "minimum guest and clamped scene bias");
+  CheckN(LodBiasUnits(511, 200), 638, "maximum guest and clamped scene bias");
+  const struct {
+    const char* name;
+    float limit;
+    int32_t descriptions;
+  } cases[] = {
+      {"Vulkan min limit", 2.0f, 129},
+      {"Vulkan limit of 16", 16.0f, 1025},
+      {"Vulkan limit halfway between bias steps", 2.015625f, 131},
+      {"D3D12", std::numeric_limits<float>::infinity(), 1279},
+  };
+  for (const auto& c : cases) {
+    std::unordered_map<uint32_t, float> descriptions_by_key;
+    std::unordered_map<float, uint32_t> keys_by_description;
+    for (int32_t bias = -640; bias <= 638; ++bias) {
+      const std::string label = std::string(c.name) + ", bias units " + std::to_string(bias);
+      const float requested = float(bias) / 32.0f;
+      const float expected = std::abs(requested) > c.limit ? std::copysign(c.limit, requested) : requested;
+      const float effective = EffectiveLodBias(bias, c.limit);
+      const uint32_t key = LodBiasKey(effective);
+      Check(effective == expected, label + ": exact in-range or saturated description");
+      Check(std::abs(effective) <= c.limit, label + ": description is in range");
+      Check(descriptions_by_key.emplace(key, effective).first->second == effective,
+            label + ": distinct descriptions have distinct keys");
+      Check(keys_by_description.emplace(effective, key).first->second == key,
+            label + ": identical descriptions reuse one key");
+    }
+    CheckN(descriptions_by_key.size(), c.descriptions, std::string(c.name) + ": number of description keys");
+  }
 }
 
 void TheEffectiveLevel() {
@@ -111,6 +166,7 @@ void ALiveChange() {
   for (size_t i = 0; i < 5; ++i) {
     const int32_t o = ParseText(steps[i]);
     CheckN(Effective(o, true, 2), expect[i], std::string("a game 2x sampler under '") + steps[i] + "'");
+    CheckN(Effective(o, false, 2), 2, std::string("the same game 2x state on a non-surface read under '") + steps[i] + "'");
   }
   // A change is seen as a change of the parsed level, not of the word: "4" and "4x" are one setting.
   Check(ParseText("4") == ParseText("4x"), "4 and 4x are the same level: no change is reported");
@@ -122,8 +178,10 @@ void ALiveChange() {
 int main() {
   TheWords();
   TheEligibleSamplers();
+  TextureUsage();
   TheEffectiveLevel();
   TheHostsMaximum();
+  LodBias();
   ALiveChange();
   if (g_failed != 0) {
     std::printf("aniso_rules_test: %d of %d checks FAILED\n", g_failed, g_checks);
