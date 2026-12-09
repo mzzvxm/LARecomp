@@ -830,6 +830,17 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     begin_run();
   }
   run(draws_outside, draws_outside + draws_pair);
+  if (in.rt_mask && rt_lights_->HasSigmaWork() && ll::RtTableNeeded(selection, in.rt_mask)) {
+    uint32_t channels = 0;
+    for (uint32_t i = 0; i < selection.count; ++i) {
+      const auto& light = selection.lights[i];
+      if (!rects[i].Empty() && (light.flags & larecomp::gpu::kLightFlagRtVisibility) != 0 &&
+          light.shadow.mask_channel < larecomp::gpu::rt_lights::kMaxLights) {
+        channels |= 1u << light.shadow.mask_channel;
+      }
+    }
+    rt_lights_->ConfirmSigmaMasks(*in.rt_mask, channels);
+  }
   if (legacy) {
     list->setFramebuffer(nullptr);
     pass_timing_->Mark(list, "after local lights");
