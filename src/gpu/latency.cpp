@@ -126,9 +126,7 @@ struct Module {
   std::shared_ptr<Reducer> retained_base;
 
   std::atomic<bool> xell_active{false};
-  std::atomic<bool> xell_owner{false};
-  std::atomic<bool> xell_draining{false};
-  std::atomic<bool> xell_failed{false};
+  XellPacingState xell_state;
   std::atomic<bool> xell_handover_paced{false};
   std::mutex xell_mutex;
   bool xell_standalone = false;
@@ -195,17 +193,8 @@ bool SendXell(FrameId id, FramePhase phase, bool allow_pacing = true) {
   return id && m.xell_ids.Advance(id, m.epoch.load(std::memory_order_acquire), phase, [&] {
     const auto reducer = RetainXell();
     if (!reducer) return false;
-    const bool pacing = XellOwnsPacing();
-    if (phase == FramePhase::kSleep) {
-      if (pacing && (!allow_pacing || m.xell_failed.load(std::memory_order_acquire))) return false;
-      // Keep this frame's owner even if mode changes before the timer or swap.
-      xell_update_paced = pacing;
-    }
-    if (!reducer->Emit(id, phase)) {
-      if (phase == FramePhase::kSleep) xell_update_paced = false;
-      if (pacing) m.xell_failed.store(true, std::memory_order_release);
-      return false;
-    }
+    if (!m.xell_state.Emit(phase == FramePhase::kSleep, allow_pacing, xell_update_paced,
+                           [&] { return reducer->Emit(id, phase); })) return false;
     if (!m.xell_debug) return true;
     constexpr std::array names{"sleep", "simulation-start", "input-sample", "simulation-end",
                                "render-submit-start", "render-submit-end", "present-start", "present-end"};
@@ -475,10 +464,8 @@ std::shared_ptr<XellReducer> RetainXell() {
   return m.xell_active.load(std::memory_order_relaxed) ? m.xell : nullptr;
 }
 
-bool XellOwnsPacing() { return M().xell_owner.load(std::memory_order_acquire); }
-bool XellBlocksSchedule() {
-  return M().xell_draining.load(std::memory_order_acquire) || XellOwnsPacing();
-}
+bool XellOwnsPacing() { return M().xell_state.OwnsPacing(); }
+bool XellBlocksSchedule() { return M().xell_state.BlocksSchedule(); }
 bool XellPacedUpdate() { return xell_update_paced; }
 bool XellPacedHandOver() { return M().xell_handover_paced.load(std::memory_order_acquire); }
 
@@ -540,8 +527,7 @@ void StopXellFrames() {
   auto& m = M();
   std::lock_guard lock(m.xell_mutex);
   m.xell_pacing.Stop();
-  m.xell_owner.store(false, std::memory_order_release);
-  m.xell_draining.store(false, std::memory_order_release);
+  m.xell_state.Stop();
   PauseXellFrames(m);
 }
 
@@ -552,7 +538,7 @@ void PollXellPacing(Device& device, SwapChain& chain,
   if (m.xell_pacing.Stopped() || !m.xell) return;
   const bool eligible = m.xell_standalone && !chain.empty() &&
                         chain.present_topology() == PresentTopology::kSameAdapter &&
-                        !chain.through_wrapper() && !m.xell_failed.load(std::memory_order_acquire);
+                        !chain.through_wrapper() && !m.xell_state.Failed();
   auto want = StandaloneXellMode(eligible,
       ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), true, false, false).on,
       mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit());
@@ -564,7 +550,7 @@ void PollXellPacing(Device& device, SwapChain& chain,
     {
       std::lock_guard lock(m.xell_mutex);
       if (m.xell_pacing.Stopped()) return;
-      m.xell_draining.store(true, std::memory_order_release);
+      m.xell_state.SetDraining(true);
       PauseXellFrames(m);
     }
   }, retire_deadline, [&](XellPacing::Clock::time_point deadline) {
@@ -589,9 +575,9 @@ void PollXellPacing(Device& device, SwapChain& chain,
   std::lock_guard lock(m.xell_mutex);
   if (m.xell_pacing.Stopped() && result != Result::kDrainFailed) return;
   const bool owned = m.xell_pacing.OwnsPacing();
-  m.xell_owner.store(owned, std::memory_order_release);
+  m.xell_state.SetOwner(owned);
   m.xell_active.store(result == Result::kSettled && m.xell_ids.Attach(installed), std::memory_order_release);
-  m.xell_draining.store(false, std::memory_order_release);
+  m.xell_state.SetDraining(false);
   if (owned) {
     REXLOG_INFO("[gpu] XeLL pacing active, minimum interval {} us", want.interval_us);
   } else {
@@ -627,7 +613,7 @@ void Initialize(Device& device, SwapChain& swap_chain) {
     auto xell = CreateXellReducer(device, swap_chain, m.xell_debug);
     m.xell_standalone = xell && !XellAdapterRefusal(device);
     m.xell_pacing.Restart();
-    m.xell_failed.store(false, std::memory_order_relaxed);
+    m.xell_state.ResetFailure();
     m.xell_handover_paced.store(false, std::memory_order_relaxed);
     if (xell) {
       std::lock_guard lock(m.xell_mutex);

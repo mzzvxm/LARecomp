@@ -6,6 +6,11 @@
 #endif
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -108,6 +113,114 @@ void CheckHandover() {
         "a live cap removal reaches the SDK with a zero interval");
   Check(f.Step({}) == Result::kSettled && !f.pacing.OwnsPacing() && f.mode_calls.back() == XellMode{},
         "disabling XeLL restores ordinary pacing");
+}
+
+void CheckFrameOwners() {
+  using mcla::gpu::latency::XellPacingState;
+  XellPacingState state;
+  XellPacing controller;
+  controller.Restart();
+  constexpr XellMode capped{true, 16667};
+  constexpr XellPacing::Clock::time_point now{};
+  const auto poll = [&](Drain completion) {
+    const auto result = controller.Update(capped, false, now, [&] {
+      state.SetDraining(true);
+    }, [] {}, [&](auto) { return completion; }, [](XellMode, bool) { return true; });
+    if (result == Result::kSettled) {
+      state.SetOwner(controller.OwnsPacing());
+      state.SetDraining(false);
+    }
+    return result;
+  };
+
+  const auto frame = [&](bool sleep_result, bool expect_planner, bool expect_xell, const char* name) {
+    bool paced = false;
+    int xell_waits = 0;
+    if (state.OwnsPacing()) {
+      state.Emit(/*sleep=*/true, /*allow_pacing=*/true, paced, [&] {
+        xell_waits += sleep_result;
+        return sleep_result;
+      });
+    }
+    const bool planner = !state.BlocksSchedule();
+    const int ordinary_waits = planner || !paced;
+    Check(planner == expect_planner && paced == expect_xell &&
+          xell_waits + ordinary_waits == 1 && (!planner || ordinary_waits), name);
+  };
+
+  frame(true, true, false, "ordinary frame arms the planner");
+  Check(poll(Drain::kPending) == Result::kDraining, "request begins draining");
+  frame(true, false, false, "drain blocks scheduling and keeps the ordinary limiter");
+  Check(poll(Drain::kReady) == Result::kSettled, "the drain settles before taking ownership");
+  frame(true, false, true, "XeLL owns the frame and the planner stays off");
+  frame(false, false, false, "failed XeLL sleep restores the limiter for that frame");
+  Check(state.Failed(), "sleep failure is published to the renderer");
+  controller.Stop();
+  state.Stop();
+  Check(!state.OwnsPacing(), "device-loss stop clears the published owner");
+  frame(true, true, false, "ordinary pacing and scheduling resume after stop");
+}
+
+// The frame fixture drives the controller without starting the game. Pin the
+// call sites where the renderer, guest and native adapter consume its decisions.
+std::string ReadSource(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  if (!file) {
+    ++failures;
+    std::printf("FAIL: cannot open %s\n", path.string().c_str());
+    return {};
+  }
+  return {std::istreambuf_iterator<char>(file), {}};
+}
+
+std::string_view Between(std::string_view source, std::string_view first, std::string_view last) {
+  const auto begin = source.find(first);
+  if (begin == std::string_view::npos) return {};
+  const auto end = source.find(last, begin + first.size());
+  if (end == std::string_view::npos) return {};
+  return source.substr(begin, end - begin);
+}
+
+void CheckPacingWiring(const std::filesystem::path& src) {
+  const auto has = [](std::string_view body, std::string_view statement, const char* name) {
+    Check(body.find(statement) != std::string_view::npos, name);
+  };
+  const auto latency = ReadSource(src / "gpu/latency.cpp");
+  has(Between(latency, "bool XellBlocksSchedule()", "bool XellPacedUpdate()"),
+      "return M().xell_state.BlocksSchedule();", "schedule queries use the published owner and drain");
+  const auto emit = Between(latency, "bool SendXell(", "uint64_t Pair(");
+  has(emit, "m.xell_state.Emit(phase == FramePhase::kSleep, allow_pacing, xell_update_paced,",
+      "the reducer publishes the actual sleep result to the update latch");
+  has(emit, "return reducer->Emit(id, phase);", "the sleep latch gets the driver's result");
+  const auto stop = Between(latency, "void StopXellFrames()", "void PollXellPacing(");
+  has(stop, "m.xell_state.Stop();", "StopXellFrames clears published ownership");
+  has(stop, "m.xell_pacing.Stop();", "StopXellFrames stops the controller");
+
+  const auto renderer = ReadSource(src / "gpu/renderer.cpp");
+  has(Between(renderer, "bool SchedulesPresents()", "#else"), "!latency::XellBlocksSchedule()",
+      "the renderer's scheduler refuses XeLL-owned frames and drains");
+  const auto present = Between(renderer, "void Renderer::ExecutePresent(PresentSource",
+                               "void Renderer::ExecutePresentGenerated(");
+  has(Between(present, "latency::PollXellPacing(", "const bool measure_deadline_wait"),
+      "present_target_ = 0;", "retire a queued present target during the drain");
+  has(Between(present, "ChoosePresentPath(", "ExecutePresentGenerated(source);"),
+      "if (path == PresentPath::kD3D12Xell) present_target_ = 0;",
+      "discard a queued target when handing the present to XeLL");
+
+  const auto guest = ReadSource(src / "mc_engine/hooks/frame_pacing.cpp");
+  has(Between(guest, "bool Active()", "void OnGuestSwap("), "latency::XellBlocksSchedule()",
+      "the guest planner stops while XeLL drains or owns");
+  has(Between(guest, "void OnGuestSwap(bool timed)", "SetNextPresentTarget("),
+      "|| mcla::gpu::latency::XellPacedHandOver()) return;",
+      "a handover paced by XeLL cannot queue a target after ownership changes");
+
+  const auto adapter = ReadSource(src / "gpu/latency_d3d12.cpp");
+  has(Between(adapter, "static std::shared_ptr<XellReducer> Create(", "void* Context()"),
+      "StartXellContext(api, device)", "the native adapter starts contexts in pass-through");
+  has(Between(adapter, "std::shared_ptr<XellReducer> CreateReplacement()", "private:"),
+      "Create(device_.Get(), api_, why)", "replacement uses the same context creation path");
+  has(Between(adapter, "bool DrainGpu(", "CreateReplacement()"),
+      "ReadXellFence(drain_->GetCompletedValue())", "the native drain checks device removal");
 }
 
 void CheckRefusal() {
@@ -226,9 +339,12 @@ void CheckDisplayChange() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   CheckModes();
   CheckHandover();
+  CheckFrameOwners();
+  CheckPacingWiring(argc > 1 ? std::filesystem::path(argv[1])
+                            : std::filesystem::path(__FILE__).parent_path().parent_path());
   CheckRefusal();
   CheckReplacementAndStop();
   CheckDrainFailure();

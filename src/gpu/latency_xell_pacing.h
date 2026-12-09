@@ -29,6 +29,42 @@ constexpr XellFenceState ReadXellFence(uint64_t completed) {
   return completed >= 1 ? XellFenceState::kReady : XellFenceState::kPending;
 }
 
+// The render thread publishes the drain and owner to the update and swap threads.
+class XellPacingState {
+ public:
+  bool OwnsPacing() const { return owner_.load(std::memory_order_acquire); }
+  bool BlocksSchedule() const {
+    return draining_.load(std::memory_order_acquire) || OwnsPacing();
+  }
+  bool Failed() const { return failed_.load(std::memory_order_acquire); }
+  void ResetFailure() { failed_.store(false, std::memory_order_relaxed); }
+
+  void SetDraining(bool draining) { draining_.store(draining, std::memory_order_release); }
+  void SetOwner(bool owner) { owner_.store(owner, std::memory_order_release); }
+  void Stop() {
+    SetOwner(false);
+    SetDraining(false);
+  }
+
+  bool Emit(bool sleep, bool allow_pacing, bool& update_paced, const auto& emit) {
+    const bool pacing = OwnsPacing();
+    if (sleep) {
+      if (pacing && (!allow_pacing || Failed())) return false;
+      // Keep this frame's owner even if mode changes before the timer or swap.
+      update_paced = pacing;
+    }
+    if (emit()) return true;
+    if (sleep) update_paced = false;
+    if (pacing) failed_.store(true, std::memory_order_release);
+    return false;
+  }
+
+ private:
+  std::atomic<bool> owner_{false};
+  std::atomic<bool> draining_{false};
+  std::atomic<bool> failed_{false};
+};
+
 // Mode transitions run on the render thread. Stop can also be requested by shutdown.
 class XellPacing {
  public:
