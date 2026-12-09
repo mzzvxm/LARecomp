@@ -44,7 +44,7 @@ CitySunSigma::CitySunSigma(Device& device, FrameRing& frames, HostPasses& passes
   api_ = NrdModule::Open<Api>(directory, key, [](const NrdModule& module, Api& api, std::string& reason) {
     const auto load = reinterpret_cast<NrdSigmaDispatchExport>(module.Resolve("LarecompNrdSigmaDispatchV1"));
     const auto* table = load ? load() : nullptr;
-    api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV1"));
+    api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV2"));
     if (!table || !table->plume_abi || std::string_view(table->plume_abi) != LARECOMP_NRD_PLUME_ABI ||
         !table->create || !table->destroy || !table->record || !table->submitted || !table->release || !api.shader) {
       reason = "SIGMA dispatcher or Plume ABI mismatch";

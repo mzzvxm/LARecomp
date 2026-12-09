@@ -339,15 +339,15 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     {
         const float distance = NearestSunHit(origin, n, lift, pixel, ray_mask, cone);
         g_distance[pixel] = float4(distance, n);
+        const float radiusPixels = kSigmaDiscFit * distance * g_push.light.w / cone;
         // SIGMA divides the packed radius by the world size of a native pixel
         // at this view Z, then clamps it to SIGMA_MAX_PIXEL_RADIUS.
-        if (WaveActiveAnyTrue(distance < kSunRayMiss && kSigmaDiscFit * distance * g_push.light.w > kSigmaKernelPixels * cone) &&
-            WaveIsFirstLane())
+        if (WaveActiveAnyTrue(distance < kSunRayMiss && radiusPixels > kSigmaKernelPixels) && WaveIsFirstLane())
         {
             uint ignored;
             g_stats.InterlockedOr(kStatSigmaCap * 4u, 1u, ignored);
         }
-        return float4(1.0, 1.0, 1.0, 1.0);
+        return float4(1.0, 1.0, 1.0, SigmaRadiusWeight(radiusPixels));
     }
 #else
     if (distance_view)
@@ -512,7 +512,7 @@ void main(uint3 id : SV_DispatchThreadID)
         const float3 p = ViewPos(float2(id.xy) + 0.5, float2(size), t);
         const uint ray_mask = CabinCitySunMask(flags, asuint(raw), g_push.noise.y, CAR_RT_MASK_BODY | CAR_RT_MASK_TYRES);
         const float4 traced = TraceSun(id.xy, size, t, p, car_g, ray_mask);
-        result = float4(1.0, distance_view ? traced.y : min(traced.y, car_g), traced.z, 1.0);
+        result = float4(1.0, distance_view ? traced.y : min(traced.y, car_g), traced.z, traced.w);
     }
 #if CITY_RT_SIGMA
     else if ((flags & kFlagSigmaFallback) == 0u) g_distance[id.xy] = 0.0;
