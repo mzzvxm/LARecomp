@@ -2,23 +2,28 @@ import json
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from package import asset_entry, asset_name, sha256_file
-from release import CPU_LEVELS, TOOLCHAINS, finalize, make_index, prepare, upload
+from package import asset_entry, asset_name, identity, sha256_file
+from release import CPU_LEVELS, TOOLCHAINS, finalize, main, make_index, prepare, upload
 
-REPO = 'example/game'
+REPO = 'mzzvxm/LAR-RXSDK'
 COMMIT = '1' * 40
+SDK = '2' * 40
 API = f'repos/{REPO}/releases'
 TAG = f'code-{COMMIT[:12]}'
 
 
-def row(number, *, draft=True, tag=None, name=None, commit=COMMIT, assets=()):
+def row(number, *, draft=True, prerelease=True, tag=None, name=None, commit=None, target=SDK, body=None, assets=()):
     tag = tag or f'code-{number:012x}'
-    return {'id': number, 'draft': draft, 'tag_name': tag, 'name': tag if name is None else name,
-            'target_commitish': commit, 'assets': list(assets),
-            'created_at': f'2026-01-{number:02d}T00:00:00Z'}
+    commit = commit or tag[5:].ljust(40, '1')
+    return {'id': number, 'draft': draft, 'prerelease': prerelease, 'tag_name': tag,
+            'name': f'Prebuilt code {tag[5:]}' if name is None else name, 'target_commitish': target,
+            'body': f'Built from LARecomp game commit {commit}.' if body is None else body,
+            'assets': list(assets)}
 
 
 def missing():
@@ -27,30 +32,37 @@ def missing():
 
 class ReleaseTests(unittest.TestCase):
     def test_prune_spares_published_and_other_drafts_and_refetches_before_delete(self):
-        releases = [row(1, draft=False), row(2, tag='other-draft'), row(3, tag='code-notes'),
-                    row(4, name='Contributor build'), row(5), row(6), row(7), row(8), row(9)]
+        releases = [
+            row(1, draft=False), row(2, tag='sdk-111111111111'), row(3, tag='linux-kit-5'),
+            row(4, tag='code-notes'), row(5, name='Contributor build'), row(6, body=''),
+            row(7, prerelease=False), row(8, commit='3' * 40), *(row(i) for i in range(9, 14)),
+        ]
         with patch('release.gh', side_effect=[
-            [releases], row(10, tag=TAG), row(7), None, row(6, name='Renamed'), row(5, draft=False),
+            [releases], row(14, tag=TAG), row(11), None, row(10, body=''), row(9, draft=False),
         ]) as gh:
-            self.assertEqual(prepare(REPO, COMMIT), 10)
-        self.assertEqual(json.loads(gh.call_args_list[1].kwargs['body'])['make_latest'], 'false')
+            self.assertEqual(prepare(REPO, COMMIT, SDK), 14)
+        created = json.loads(gh.call_args_list[1].kwargs['body'])
+        self.assertEqual((created['tag_name'], created['name'], created['target_commitish']),
+                         (TAG, 'Prebuilt code 111111111111', SDK))
+        self.assertIn(f'\n\nBuilt from LARecomp game commit {COMMIT}.', created['body'])
+        self.assertEqual((created['draft'], created['prerelease'], created['make_latest']), (True, True, 'false'))
         self.assertEqual([call.args for call in gh.call_args_list[2:]], [
-            ('api', f'{API}/7'), ('api', '--method', 'DELETE', f'{API}/7'),
-            ('api', f'{API}/6'), ('api', f'{API}/5'),
+            ('api', f'{API}/11'), ('api', '--method', 'DELETE', f'{API}/11'),
+            ('api', f'{API}/10'), ('api', f'{API}/9'),
         ])
 
     def test_existing_conflicting_tag_refuses_without_mutating_releases(self):
-        for tagged in (row(7, tag=TAG, draft=False), row(7, tag=TAG, commit='2' * 40),
-                       row(7, tag=TAG, name='Renamed')):
+        for tagged in (row(7, tag=TAG, draft=False), row(7, tag=TAG, commit=COMMIT[:12] + '2' * 28),
+                       row(7, tag=TAG, name='Renamed'), row(7, tag=TAG, target=COMMIT)):
             with (self.subTest(tagged=tagged), patch('release.gh', return_value=[[tagged]]) as gh,
                   self.assertRaisesRegex(ValueError, 'exists')):
-                prepare(REPO, COMMIT)
+                prepare(REPO, COMMIT, SDK)
             gh.assert_called_once_with('api', '--paginate', '--slurp', f'{API}?per_page=100')
 
     def test_concurrent_prune_404_on_get_and_delete_is_benign(self):
         releases = [row(i) for i in range(1, 5)]
         with patch('release.gh', side_effect=[[releases], row(5, tag=TAG), missing(), row(1), missing()]) as gh:
-            self.assertEqual(prepare(REPO, COMMIT), 5)
+            self.assertEqual(prepare(REPO, COMMIT, SDK), 5)
         self.assertEqual([call.args for call in gh.call_args_list[2:]], [
             ('api', f'{API}/2'), ('api', f'{API}/1'), ('api', '--method', 'DELETE', f'{API}/1'),
         ])
@@ -59,7 +71,52 @@ class ReleaseTests(unittest.TestCase):
         error = subprocess.CalledProcessError(1, ['gh'], stderr='gh: Service unavailable (HTTP 503)')
         releases = [row(i) for i in range(1, 4)]
         with patch('release.gh', side_effect=[[releases], row(4, tag=TAG), error]), patch('release.sys.stderr'):
-            self.assertEqual(prepare(REPO, COMMIT), 4)
+            self.assertEqual(prepare(REPO, COMMIT, SDK), 4)
+
+    def test_rehearsal_prepare_skips_pruning(self):
+        releases = [row(i) for i in range(1, 4)]
+        with patch('release.gh', side_effect=[[releases], row(4, tag=TAG)]) as gh:
+            self.assertEqual(prepare(REPO, COMMIT, SDK, skip_prune=True), 4)
+        self.assertEqual(gh.call_count, 2)
+
+    def test_missing_token_or_repository_disables_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'output'
+            for setting, reason in [('GH_TOKEN', 'release token'), ('PREBUILT_RELEASE_REPO', 'release repository')]:
+                env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GH_TOKEN': 'fixture', 'GITHUB_OUTPUT': str(output),
+                       'PREBUILT_RELEASE_REPO': REPO}
+                env[setting] = ''
+                output.write_text('', encoding='utf-8')
+                with (self.subTest(setting=setting), patch.dict('os.environ', env, clear=True),
+                      patch('sys.argv', ['release.py', 'prepare']), patch('release.gh') as gh,
+                      redirect_stdout(StringIO()) as message):
+                    main()
+                gh.assert_not_called()
+                self.assertEqual(message.getvalue(), f'Skipping prebuilt publication because the {reason} is missing.\n')
+                self.assertEqual(output.read_text(encoding='utf-8'), 'release-id=\n')
+
+    def test_cli_refuses_the_game_repository_without_calling_github(self):
+        env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GH_TOKEN': 'fixture',
+               'PREBUILT_RELEASE_REPO': ' MZZVXM/larecomp '}
+        with (patch.dict('os.environ', env, clear=True), patch('sys.argv', ['release.py', 'prepare']),
+              patch('release.gh') as gh, redirect_stderr(StringIO()) as message,
+              self.assertRaises(SystemExit) as exit_code):
+            main()
+        gh.assert_not_called()
+        self.assertEqual(exit_code.exception.code, 2)
+        self.assertIn('must differ from the game repository', message.getvalue())
+
+    def test_cli_reads_the_sdk_pin_for_the_default_repository(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / 'output'
+            env = {'GITHUB_REPOSITORY': 'mzzvxm/LARecomp', 'GITHUB_SHA': COMMIT, 'GH_TOKEN': 'fixture',
+                   'GITHUB_OUTPUT': str(output)}
+            pin = Path(__file__).resolve().parents[2] / 'tools/release/lar-rxsdk.pin'
+            with (patch.dict('os.environ', env, clear=True), patch('sys.argv', ['release.py', 'prepare']),
+                  patch('release.prepare', return_value=7) as prepare_draft):
+                main()
+            prepare_draft.assert_called_once_with(REPO, COMMIT, pin.read_text(encoding='utf-8').strip(), skip_prune=False)
+            self.assertEqual(output.read_text(encoding='utf-8'), 'release-id=7\n')
 
     def test_upload_returns_only_if_the_existing_digest_matches(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -68,18 +125,18 @@ class ReleaseTests(unittest.TestCase):
             digest = f'sha256:{sha256_file(asset)}'
             existing = {'name': asset.name, 'state': 'uploaded', 'digest': digest}
             with patch('release.gh', return_value=row(7, tag=TAG, assets=[existing])) as gh:
-                upload(REPO, COMMIT, 7, asset)
+                upload(REPO, COMMIT, SDK, 7, asset)
                 gh.assert_called_once_with('api', f'{API}/7')
             for entry in ({'name': asset.name, 'state': 'uploaded'}, {**existing, 'digest': 'sha256:different'}):
                 with self.subTest(entry=entry), patch('release.gh', return_value=row(7, tag=TAG, assets=[entry])) as gh:
                     with self.assertRaisesRegex(ValueError, 'different bytes'):
-                        upload(REPO, COMMIT, 7, asset)
+                        upload(REPO, COMMIT, SDK, 7, asset)
                     gh.assert_called_once_with('api', f'{API}/7')
 
     def test_new_asset_upload_addresses_the_verified_draft_by_id(self):
         asset = Path('package.zip')
         with patch('release.gh', side_effect=[row(7, tag=TAG), {}]) as gh:
-            upload(REPO, COMMIT, 7, asset)
+            upload(REPO, COMMIT, SDK, 7, asset)
         gh.assert_called_with('api', '--method', 'POST',
                               f'https://uploads.github.com/{API}/7/assets?name=package.zip',
                               '--header', 'Content-Type: application/octet-stream', '--input', str(asset))
@@ -90,20 +147,21 @@ class ReleaseTests(unittest.TestCase):
         endpoint = f'{API}/7'
         for deleted in (None, missing()):
             with patch('release.gh', side_effect=[row(7, tag=TAG, assets=[partial]), deleted, {}]) as gh:
-                upload(REPO, COMMIT, 7, asset)
+                upload(REPO, COMMIT, SDK, 7, asset)
             self.assertEqual(gh.call_args_list[1].args, ('api', '--method', 'DELETE', f'{API}/assets/13'))
             self.assertEqual(gh.call_args_list[2].args[:3], ('api', '--method', 'POST'))
-        draft = row(7, tag=TAG, name='Renamed', assets=[partial])
-        with patch('release.gh', return_value=draft) as gh, self.assertRaisesRegex(ValueError, 'draft'):
-            upload(REPO, COMMIT, 7, asset)
-        gh.assert_called_once_with('api', endpoint)
+        for draft in (row(7, tag=TAG, name='Renamed', assets=[partial]),
+                      row(7, tag=TAG, target=COMMIT, assets=[partial])):
+            with patch('release.gh', return_value=draft) as gh, self.assertRaisesRegex(ValueError, 'draft'):
+                upload(REPO, COMMIT, SDK, 7, asset)
+            gh.assert_called_once_with('api', endpoint)
 
     def packages(self, folder):
         entries = []
         for platform, toolchain in TOOLCHAINS.items():
             for cpu in CPU_LEVELS:
                 key = {'os': platform, 'toolchain': toolchain, 'cpu_level': cpu, 'format': 1,
-                       'commit': COMMIT, 'sdk_commit': '2' * 40, 'defines': ['FEATURE']}
+                       'commit': COMMIT, 'sdk_commit': SDK, 'defines': ['FEATURE']}
                 asset = folder / asset_name(key)
                 asset.write_bytes(asset.name.encode())
                 entries.append(asset_entry(REPO, asset, key))
@@ -143,10 +201,20 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(json.loads(asset.read_text(encoding='utf-8'))['packages'], entries)
                 else:
                     self.assertEqual(args[2:], ('PATCH', endpoint, '--field', 'draft=false',
-                                                '--raw-field', 'make_latest=false'))
+                                                '--field', 'prerelease=true', '--raw-field', 'make_latest=false'))
                 return None
 
             with self.subTest(publish=publish), patch('release.gh', side_effect=fake_gh):
-                finalize(REPO, COMMIT, 7, entries, publish)
+                finalize(REPO, COMMIT, SDK, 7, entries, publish)
                 wanted = [(endpoint,), (endpoint,), ('--method', 'POST')]
                 self.assertEqual(operations, wanted + ([(endpoint,), ('--method', 'PATCH')] if publish else []))
+
+    def test_finalize_refuses_packages_for_another_sdk_commit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entries, assets = self.packages(Path(folder))
+        key = {**entries[0]['key'], 'sdk_commit': COMMIT}
+        entries[0] = {**entries[0], 'key': key, 'key_sha256': identity(key)}
+        with (patch('release.gh', return_value=row(7, tag=TAG, assets=assets)) as gh,
+              self.assertRaisesRegex(ValueError, 'SDK commits')):
+            finalize(REPO, COMMIT, SDK, 7, entries, publish=True)
+        gh.assert_called_once_with('api', f'{API}/7')
