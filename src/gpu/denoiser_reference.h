@@ -20,6 +20,9 @@ class Pass {
   void Record(plume::RenderCommandList& list, const GiPixel::Inputs& in, const gi_pixel::Push& push,
               uint32_t width, uint32_t height, const HostImage& signal, const GiField& field,
               const RtWorldFrame& world, const CityHitScene& hit, plume::RenderBuffer& rows);
+  void BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                  plume::RenderTextureLayout layout, uint32_t samples, uint64_t frame);
+  void EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, const denoiser::Outcome& outcome);
   void Present(uint64_t tag);
 
  private:

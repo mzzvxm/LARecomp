@@ -28,12 +28,12 @@ void RefuseReplay();
 void WaitForCity();
 void EndCityWait();
 mc::cinematic::director::Json CityStatus();
-std::string Watch(const Crop& crop, uint32_t capture_offset);
+std::string Watch(const Crop& crop, uint32_t capture_offset, bool capture_apply);
 std::string Stage(const Seeds& seeds, uint32_t rays_per_group, uint64_t source_frame, uint64_t source_update);
 std::string Live(uint32_t frames, bool hold_probes);
 std::string Restart();
 void Cancel();
-enum class Payload { kSource, kStage, kLive };
+enum class Payload { kSource, kStage, kLive, kApplied };
 std::shared_ptr<const Result> Poll(Payload payload, std::string& error, mc::cinematic::director::Json& details);
 
 }  // namespace mcla::gpu::denoiser_reference
