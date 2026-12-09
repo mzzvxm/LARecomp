@@ -114,6 +114,10 @@ class SwapChain {
   void SetFactoryWrapper(bool (*wrap)(void** factory)) { factory_wrapper_ = wrap; }
   // The chain was made through the wrapper (D3D12): it is Streamline's own proxy chain.
   bool through_wrapper() const { return through_wrapper_; }
+  bool using_xess_proxy() const { return xess_proxy_ != nullptr; }
+  // Prepare the SDK and XeLL before replacing the current chain. True means
+  // a replacement was attempted, including fallback to a plain chain.
+  bool InstallXessProxy(bool vsync);
   // Recreate found no chain to make: the renderer calls it again until one exists. Nothing is
   // presented meanwhile (empty() is true).
   bool lost() const { return device_ != nullptr && !swap_chain_; }
@@ -193,6 +197,8 @@ class SwapChain {
   bool vsync_ = false;  // what the next chain starts with
   plume::RenderFormat format_ = kSdrFormat;
   bool hdr_ = false;
+  struct XessProxy;
+  std::unique_ptr<XessProxy> xess_proxy_;
   std::unique_ptr<plume::RenderSwapChain> swap_chain_;
   std::vector<std::unique_ptr<plume::RenderFramebuffer>> framebuffers_;
   std::vector<std::unique_ptr<plume::RenderCommandSemaphore>> render_semaphores_;

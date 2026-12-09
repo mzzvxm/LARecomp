@@ -896,6 +896,10 @@ bool Renderer::Shutdown(bool fast_exit) {
   clock.Stage("the first idle wait");
   frames_.WaitIdle();
   if (retain_if_lost("after the first idle wait")) return true;
+  if (swap_chain_.using_xess_proxy()) {
+    swap_chain_.ReleaseNativeChain();
+    if (retain_if_lost("after XeSS proxy shutdown")) return true;
+  }
   latency::ReleaseXell();
   for (uint32_t slot = 0; slot < kFramesInFlight; ++slot) ReadCityTiming(slot);
   // 3. Reverse creation order; the GPU is idle, so components destroy their
@@ -1658,7 +1662,13 @@ bool Renderer::RebuildSwapChain() {
   if (device_.CheckLost("before swap chain rebuild")) return false;
   // Vulkan's swap chain handle changes inside: the latency reducer's calls wait for it.
   latency::SwapChainChange latency_change;
-  if (!swap_chain_.Rebuild()) {
+  const bool had_xess = swap_chain_.using_xess_proxy();
+  const bool rebuilt = swap_chain_.Rebuild();
+  if (had_xess && !swap_chain_.using_xess_proxy()) {
+    xess_proxy_failed_ = true;
+    dlss::SwapChainRecreated();
+  }
+  if (!rebuilt) {
     return false;
   }
   // The new size is what the render scale is measured against from the next frame boundary on
@@ -1993,12 +2003,15 @@ bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
   if (!fg_pause) return false;
 #endif
   frames_.WaitIdle();
+  if (device_.CheckLost("before HDR swap chain recreation")) return false;
   SwapChain::Recreated result;
+  const bool had_xess = swap_chain_.using_xess_proxy();
   {
     latency::SwapChainChange latency_change;
     result = swap_chain_.Recreate(to_hdr, WantsSwapChainVsync());
     latency_change.Replaced(swap_chain_);
   }
+  if (had_xess && !swap_chain_.using_xess_proxy()) xess_proxy_failed_ = true;
   dlss::SwapChainRecreated();  // D3D12 with Streamline: the plain new chain is offered again
   if (result != SwapChain::Recreated::kLost) {
     fg_.OnSwapChainChanged();  // the pacer's copy pass is for the chain's format
@@ -2095,7 +2108,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   if (ActiveBackend() == Backend::kD3D12 && !device_.IsLost()) {
     swap_chain_.RefreshPresentTopology();
     latency::PollXellPacing(device_, swap_chain_,
-        fg_.active() || dlssg_.active() || frame_generation_waits_for_xell_,
+        fg_.active() || dlssg_.active() || swap_chain_.using_xess_proxy() || frame_generation_waits_for_xell_,
         WantsSwapChainVsync(), [this] {
           FlushDeferredPresent(/*wait=*/false);
           schedule_ = {};
@@ -2129,7 +2142,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     // OnIdle already applied the settings before asking for its present.
     ApplySwapChainSettings();
   }
-  if (fg_.PresentationBlocked()) {
+  if (fg_.PresentationBlocked() || (swap_chain_.using_xess_proxy() && FrameGenerationWindowHidden())) {
     SubmitFrameWithoutPresent();
     ++skipped_;
     return;
@@ -2179,7 +2192,7 @@ void Renderer::ExecutePresent(PresentSource source) {
       .enabled = enabled,
       .vsync = vsync,
       .present_wait = swap_chain_.present_wait_enabled(),
-      .frame_generation = fg_.active() || dlssg_.active(),
+      .frame_generation = fg_.active() || dlssg_.active() || swap_chain_.using_xess_proxy(),
       .capture_frame = source == PresentSource::kGuest && present_tag_ != 0,
       .dxgi_nowait_test = present_nowait_,
       .xell_paced = present_xell_paced_ || latency::XellOwnsPacing(),
@@ -2196,7 +2209,8 @@ void Renderer::ExecutePresent(PresentSource source) {
     ExecutePresentGenerated(source);
     return;
   }
-  if (!dlssg_.active() && !FrameGenerationWindowHidden() && path != PresentPath::kD3D12Xell) {
+  if (!dlssg_.active() && !swap_chain_.using_xess_proxy() &&
+      !FrameGenerationWindowHidden() && path != PresentPath::kD3D12Xell) {
     // Streamline's pacer owns the chain's frame latency while DLSS frame generation runs (the
     // game's Reflex sleep paces the frames instead); the waitable object is not waited on.
     swap_chain_.WaitForPresentSlot();
@@ -2311,12 +2325,21 @@ bool Renderer::ApplyFrameGenerationSetting() {
   frame_generation_waits_for_xell_ = false;
   if (ShuttingDown() || device_.IsLost()) return false;
   using Provider = FrameGenerationProvider;
-  const auto fsr = fg_.Poll(!dlssg_.active());
+  const bool xess_active = swap_chain_.using_xess_proxy();
+  const auto fsr = fg_.Poll(!dlssg_.active() && !xess_active);
   const auto dlss = dlssg_.Poll();
   const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
+  const bool xess_selected = requested == Provider::kXeSS && larecomp::settings::debug_menu.Get();
+  if (!xess_selected) xess_proxy_failed_ = false;
+  const bool xess_wanted = xess_selected && !xess_proxy_failed_ &&
+                           mcla::display::WantedMode() != mcla::display::Mode::kExclusive;
+  const auto xess = xess_active && !xess_wanted ? FrameGenerationChange::kOff
+      : (!xess_active && xess_wanted && !FrameGenerationWindowHidden()) ? FrameGenerationChange::kOn
+      : FrameGenerationChange::kNone;
   const auto transition = ChooseFrameGenerationTransition(requested, !swap_chain_.empty(), {
       {Provider::kFsr, fg_.active(), fsr},
       {Provider::kDlss, dlssg_.active(), dlss},
+      {Provider::kXeSS, xess_active, xess},
   });
   if (transition.change == FrameGenerationChange::kOn &&
       (latency::XellOwnsPacing() || present_xell_paced_)) {
@@ -2327,7 +2350,31 @@ bool Renderer::ApplyFrameGenerationSetting() {
   if (transition.provider == Provider::kDlss) {
     return SwitchDlssFrameGeneration(transition.change, /*resize=*/false);
   }
+  if (transition.provider == Provider::kXeSS) {
+    return SwitchXessProxy(transition.change == FrameGenerationChange::kOn);
+  }
   return false;
+}
+
+bool Renderer::SwitchXessProxy(bool on) {
+  FlushDeferredPresent(/*wait=*/false);
+  frames_.WaitIdle();
+  if (device_.CheckLost("before changing the XeSS proxy")) return false;
+  const bool vsync = larecomp::settings::mcla_gpu_vsync.Get();
+  latency::SwapChainChange latency_change;
+  if (on && !swap_chain_.InstallXessProxy(vsync)) {
+    xess_proxy_failed_ = true;
+    return false;
+  }
+  if (!on) swap_chain_.RecreateOn(nullptr, swap_chain_.hdr(), vsync);
+  latency_change.Replaced(swap_chain_);
+  if (device_.CheckLost("after changing the XeSS proxy")) return false;
+  if (!swap_chain_.using_xess_proxy()) {
+    xess_proxy_failed_ = on;
+    dlss::SwapChainRecreated();
+  }
+  if (!swap_chain_.empty()) AdoptSwapChain();
+  return true;
 }
 
 //
