@@ -113,7 +113,7 @@ Sample Parked(uint64_t tick) {
 void TestColumns() {
     const std::vector<std::string> names = ColumnNames();
     constexpr size_t wheels = 2 + 4 * 4;
-    const size_t want = 4 + 2 + 8 + 18 + 14 + wheels + 13 + 1 + 6 * (14 + wheels) + 6;
+    const size_t want = 4 + 2 + 8 + 21 + 14 + wheels + 13 + 1 + 6 * (14 + wheels) + 6;
     Check(names.size() == want, "the column count is " + std::to_string(want) + " (got " + std::to_string(names.size()) + ")");
     std::set<std::string> unique(names.begin(), names.end());
     Check(unique.size() == names.size(), "every column name is unique");
@@ -177,7 +177,15 @@ void TestRow() {
     withCars.capture_update = 812;
     withCars.visual.lo = 0x12345678u;
     withCars.config.hi = 36;
-    withCars.script.lo = 0xFFFFFFFFu;
+    GeneratorSample script;
+    script.lo = 0xFFFFFFFFu;
+    withCars.script.Add(2, script);
+    const uint64_t firstScriptHash = withCars.script.hash;
+    withCars.script.Add(4, GeneratorSample{});
+    Check(withCars.script.count == 1 && withCars.script.hash == firstScriptHash, "unreadable script state is omitted");
+    script.lo = 17;
+    withCars.script.Add(5, script);
+    Check(withCars.script.hash != firstScriptHash, "another script slot contributes to the generator hash");
     withCars.p_wheels.contacts = 0;
     withCars.p_wheels.wheel[0].height = -0.5f;
     withCars.car[0].wheels.count = 4;
@@ -195,6 +203,8 @@ void TestRow() {
     CheckEq(Field(r2, "rng_visual_lo"), "305419896", "visual generator");
     CheckEq(Field(r2, "rng_config_hi"), "36", "configuration generator");
     CheckEq(Field(r2, "rng_script_lo"), "4294967295", "script generator preserves all bits");
+    CheckEq(Field(r2, "rng_script_count"), "2", "observed script generator count");
+    CheckEq(Field(r2, "rng_script_hash_lo"), std::to_string(uint32_t(withCars.script.hash)), "script hash low word");
     CheckEq(Field(r2, "p_w0_y"), "-0.5", "player tyre height");
     CheckEq(Field(r2, "p_contacts"), "0", "observed zero contacts");
     CheckEq(Field(r2, "c0_w3_spin"), "1.25", "scene car wheel spin");
