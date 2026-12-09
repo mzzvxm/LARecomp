@@ -19,7 +19,7 @@
 //
 //   {
 //     "schema": 1,
-//     "game_version": "PATCH 10 - PREVIEW 2",           LARecomp's version label when it was written
+//     "game_version": "...",                           the tables' compatibility label
 //     "stats": {
 //       "available": true,                                false when the game's XVC2 section could not be read
 //       "error": "...",                                   only when not available
@@ -52,6 +52,7 @@
 namespace larecomp::online_tables {
 
 inline constexpr int kSchemaVersion = 1;
+inline constexpr char kCompatibilityLabel[] = "PATCH 10 - PREVIEW 2";
 inline constexpr char kFileName[] = "online_tables.json";
 
 // Where the tables sit in guest memory.

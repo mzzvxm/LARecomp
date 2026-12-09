@@ -184,7 +184,7 @@ sp::BuildRequest MakeRequest(const std::filesystem::path& game_root, const std::
   request.force = force;
   request.sink = sink;
   request.variant_step = VariantStepForBuild();
-  request.app_version = LARECOMP_VERSION_LABEL;
+  request.app_version = larecomp::kBuildId;
   return request;
 }
 

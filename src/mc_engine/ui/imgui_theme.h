@@ -21,24 +21,18 @@ struct MclaFonts {
   ImFont* body = nullptr;     // LARecomp Font
   ImFont* title = nullptr;    // LARecomp Font, at title size
   ImFont* version = nullptr;  // LARecomp Logo Font: the save picker's version label
-  // The save picker banner (LARecomp Logo Font Alt, LARecomp Wide Font), holding only its characters.
+  // The save picker wordmark (LARecomp Logo Font Alt), holding only its characters.
   ImFont* banner = nullptr;
-  ImFont* banner_credit = nullptr;
 };
 
 inline constexpr char kBannerWord[] = "LARecomp";
-inline constexpr char kBannerCredit[] = "By mzzvxm & BadassBaboon";
 
 // Kerned text (kerning.cpp). ImGui lays text out by advance widths alone,
-// but the logo faces carry real kerning (A-R opens, B-y and m-m close
-// up a lot), which is what makes the banner read like the artwork. A font
+// but the logo face uses kerning to open the A-R gap in the wordmark. A font
 // gets kerning once its TTF bytes are registered; any other lays out as ImGui
 // would. Single-byte (ASCII) text only.
 // `stretch` is the face's horizontal stretch, if any (see kBodyStretch).
 void RegisterKerning(const ImFont* font, std::vector<unsigned char> ttf, float stretch = 1.0f);
-// The face's declared slant (post.italicAngle) as run over rise, 0 when upright
-// or unregistered.
-float ItalicSlant(const ImFont* font);
 // Each character's x origin at `px`, and the total advance in `width`;
 // `tracking` adds that many pixels between characters.
 std::vector<float> KernedOrigins(ImFont* font, float px, const char* text, float* width,

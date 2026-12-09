@@ -785,7 +785,7 @@ struct ExeInfo {
 const ExeInfo& GetExeInfo() {
     static const ExeInfo& info = larecomp::Leak<const ExeInfo>([] {
         ExeInfo i;
-        i.version = larecomp::kVersionLabel;
+        i.version = larecomp::kBuildId;
         std::filesystem::path exe;
 #if defined(_WIN32)
         wchar_t buf[1024];

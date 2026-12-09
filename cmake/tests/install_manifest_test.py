@@ -20,7 +20,7 @@ VALIDATOR = CONTRACT / 'validate_contract.py'
 PIPELINE_PREBUILD = 'src/gpu/pipeline_prebuild.cpp'
 MSPACK_SIDECARS = ('larecomp_mspack_license.txt', 'larecomp_mspack_notice.txt')
 CONSTANT_SOURCES = (
-    'larecomp_manifest.toml', 'src/cpu_level.cpp', 'src/larecomp_version.h',
+    'larecomp_manifest.toml', 'src/cpu_level.cpp',
     'src/settings/larecomp_app_settings.h',
     'src/isoinstaller/larecomp_iso_installer.cpp', 'src/saveporter/larecomp_save_porter.cpp',
     'src/mc_engine/online/online_tables_core.h', 'src/mc_engine/online/server_browser/join_server.cpp',
@@ -346,7 +346,13 @@ def check_min_launcher(cmake, source, out):
 
 
 def check_runtime(cmake, source, out, *, windows, mingw=False, gpu=True, full=False, exports=False):
-    manifest, describe = configure(cmake, source, out, windows=windows, mingw=mingw, gpu=gpu, full=full, exports=exports)
+    commit = 'abcdef01' * 5
+    manifest, describe = configure(cmake, source, out, windows=windows, mingw=mingw, gpu=gpu, full=full, exports=exports,
+                                   options=('-DLARECOMP_BUILD_CHANNEL=PREVIEW', f'-DLARECOMP_BUILD_COMMIT={commit}'))
+    header = (out / 'larecomp_build_id.h').read_text(encoding='utf-8')
+    assert re.fullmatch(r'PREVIEW - abcdef01 - \d{4}-\d{2}-\d{2}', manifest['game_version'])
+    assert f'#define LARECOMP_BUILD_ID "{manifest["game_version"]}"' in header
+    assert manifest['commit'] == commit and f'#define LARECOMP_BUILD_COMMIT_FULL "{commit}"' in header
     # The recipe at the repo root is the one place min_launcher is edited: every file of the build carries its value.
     check_min_launcher_outputs(out, manifest, describe, read(ROOT / 'launcher-recipe.json').get('min_launcher'))
     stage = {entry['from']: entry for entry in manifest['stage']}

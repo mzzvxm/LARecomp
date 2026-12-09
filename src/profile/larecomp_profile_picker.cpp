@@ -398,24 +398,14 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
     return can_play_ && (accept || submitted || enter || pad_accept);
   }
 
-  // The LARecomp banner above the panel, as in the artwork: "LA" in the logo
-  // red and "Recomp" in the menu white, set in LARecomp Logo Font Alt with the face's own
-  // kerning (which opens the gap between A and R), and the credit under it
-  // in LARecomp Wide Font, kerned too. The credit runs from the foot of the
-  // R to the foot of the m: its B's bottom-left under the R's, its n's
-  // bottom-right under the m's. Its descenders bottom out with the p's. Every
-  // measure comes from the faces, so replacement fonts keep the fit. As wide
-  // as the panel, or smaller when the screen is short.
+  // Fit the kerned wordmark above the profile panel and centre its visible ink.
   void DrawBanner() {
     const mcla::ui::MclaFonts& fonts = mcla::ui::GetFonts();
     // Its own faces only: the UI's is LARecomp Font, which the banner is not.
     ImFont* logo = fonts.banner;
-    ImFont* script = fonts.banner_credit;
-    if (!logo || !script || panel_size_.x <= 0.0f) return;
+    if (!logo || panel_size_.x <= 0.0f) return;
     const char* word = mcla::ui::kBannerWord;      // "LARecomp"
-    const char* credit = mcla::ui::kBannerCredit;  // "By mzzvxm & BadassBaboon"
     const size_t word_len = std::strlen(word);
-    const size_t credit_len = std::strlen(credit);
     constexpr float kRef = 100.0f;  // laid out at this size, then scaled
     constexpr float kGap = 14.0f;   // between the banner and the panel
     constexpr float kTop = 16.0f;   // kept free above the banner
@@ -430,41 +420,18 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
       return v[edge] * px / baked->Size;
     };
     enum { kLeft, kRight, kTopEdge, kBottom };
-    // A slanted glyph's right edge where it stands on the baseline: its ink
-    // box's right edge is the top corner, one slant-run further right. (The
-    // left edge needs nothing: a right lean puts the box's left at the foot.)
-    auto foot_right = [&](ImFont* font, float px, char c) {
-      ImFontBaked* baked = font->GetFontBaked(px);
-      const float baseline = baked->Ascent * px / baked->Size;
-      return ink(font, px, c, kRight) -
-             mcla::ui::ItalicSlant(font) * (baseline - ink(font, px, c, kTopEdge));
-    };
-
-    // The word at a size, relative to its origin: where the R's and the m's
-    // feet are, and the ink box.
     struct Word {
-      std::vector<float> at;
-      float r_left, m_foot, left, right, top, bottom;
+      float left, right, top, bottom;
     };
     auto lay_word = [&](float px) {
       Word w;
-      w.at = mcla::ui::KernedOrigins(logo, px, word, nullptr);
-      w.r_left = w.at[2] + ink(logo, px, word[2], kLeft);
-      w.m_foot = w.at[word_len - 2] + foot_right(logo, px, word[word_len - 2]);
-      w.left = w.at[0] + ink(logo, px, word[0], kLeft);
-      w.right = w.at[word_len - 1] + ink(logo, px, word[word_len - 1], kRight);
+      const auto at = mcla::ui::KernedOrigins(logo, px, word, nullptr);
+      w.left = at.front() + ink(logo, px, word[0], kLeft);
+      w.right = at.back() + ink(logo, px, word[word_len - 1], kRight);
       w.top = ink(logo, px, word[0], kTopEdge);
       w.bottom = ink(logo, px, word[word_len - 1], kBottom);
       return w;
     };
-    // The credit's width from its first foot to its last at a size (it
-    // scales linearly).
-    auto credit_ink = [&](float px) {
-      const std::vector<float> at = mcla::ui::KernedOrigins(script, px, credit, nullptr);
-      return at[credit_len - 1] + foot_right(script, px, credit[credit_len - 1]) -
-             ink(script, px, credit[0], kLeft);
-    };
-
     // Fit: the word's ink as wide as the panel, or as tall as the room above.
     const Word ref = lay_word(kRef);
     const float fit_width = panel_size_.x * 0.97f * kRef / (ref.right - ref.left);
@@ -473,26 +440,16 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
     if (px < 12.0f) return;
 
     const Word w = lay_word(px);
-    const float credit_px = (w.m_foot - w.r_left) * kRef / credit_ink(kRef);
     const float x = panel_pos_.x + (panel_size_.x - (w.right - w.left)) * 0.5f - w.left;
-    const float y = panel_pos_.y - kGap - w.bottom;
-    // The credit's descender ('y') bottoms out where the p's does.
-    const float credit_bottom = ink(script, credit_px, 'y', kBottom);
-    // Nudged left by eye (2px at a 150px logo) so the B reads as starting
-    // under the R rather than just after it.
-    const float nudge = px * 0.013f;
-    const ImVec2 credit_pos(x + w.r_left - ink(script, credit_px, credit[0], kLeft) - nudge,
-                            y + w.bottom - credit_bottom);
+    const float y = (kTop + panel_pos_.y - kGap - w.top - w.bottom) * 0.5f;
 
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     mcla::ui::DrawKerned(draw, logo, px, ImVec2(x, y), word, [](size_t i) -> ImU32 {
       return i < 2 ? IM_COL32(0xEC, 0x04, 0x0B, 0xFF) : IM_COL32(0xE8, 0xE8, 0xE0, 0xFF);
     });
-    mcla::ui::DrawKerned(draw, script, credit_px, credit_pos, credit,
-                         [](size_t) -> ImU32 { return IM_COL32(0xE8, 0xE8, 0xE0, 0xFF); });
   }
 
-  // The license and credits sit above the existing release label.
+  // The license and credits sit above the build identifier.
   // CHECK: footer clearance below the profile list at the smallest window size.
   static void DrawFooter(ImGuiIO& io) {
     ImFont* font = mcla::ui::GetFonts().version;
@@ -500,9 +457,9 @@ class ProfilePickerDialog final : public ui::ImGuiDialog {
     constexpr float kPx = 18.0f;
     constexpr float kMargin = 24.0f;
     constexpr float kGap = 4.0f;
-    constexpr const char* kLinesBottomUp[] = {
-        larecomp::kVersionLabel,
-        "LARecomp team: mzzvxm (author and maintainer), BadassBaboon, RenanQueiroz - contributor: Grien25",
+    const char* const kLinesBottomUp[] = {
+        larecomp::kBuildId,
+        "LARecomp team: mzzvxm (author and maintainer), BadassBaboon, RenanQueiroz - contributor: Graine25",
         "LARecomp is free software under GPL-3.0 with additional terms - see LICENSE",
     };
     const float wrap_width = std::max(kPx, io.DisplaySize.x - 2.0f * kMargin);

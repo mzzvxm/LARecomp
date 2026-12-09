@@ -769,7 +769,7 @@ TakeReport SampleReport() {
     r.scene_step_s = 1.0 / 60.0;
     r.exe_path = "C:\\Games\\LARecomp\\game\\larecomp.exe";
     r.exe_commit = "3f1755e339dfd8f9b9259c2d0d18514b41e4d4b7";
-    r.version = "PATCH 10 - PREVIEW 2";
+    r.version = "DEV - 3f1755e3 - 2026-11-27";
     r.width = 3840;
     r.height = 2160;
     r.fps = 60.0;

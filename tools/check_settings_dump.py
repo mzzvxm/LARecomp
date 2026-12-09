@@ -65,12 +65,11 @@ def recipe_min_launcher():
     return value
 
 
-def write_data_header(out, commit):
+def write_data_header(out):
     data = read(os.path.join(ROOT, "src/settings_ui/ui_data.h.in"))
     for key, rel in (("UI_TEXT", "src/settings/ui_text.toml"), ("LAUNCHER_ROWS", "src/settings/launcher_rows.toml"),
                      ("PHASE_A", "src/settings_ui/phase_a.toml"), ("UI_RULES", "src/settings/ui_rules.toml")):
         data = data.replace("@GX_" + key + "@", read(os.path.join(ROOT, rel)))
-    data = data.replace("@GX_COMMIT@", commit)
     data = data.replace("@GX_MIN_LAUNCHER@", recipe_min_launcher())
     left = re.findall(r"@GX_\w+@", data)
     if left:
@@ -130,6 +129,9 @@ def write_fixture(out):
         names += ([a[4]] if a[4] != "nullptr" else []) + alts.get(extra, [])
 
     lines = ['#include "settings_ui/action.h"', '#include "settings_ui/menu_catalog.h"', "#include <iterator>", "#include <optional>", '#include "mc_engine/menus/pause_parity_rows.h"',
+             '#include "larecomp_version.h"', '#include "larecomp_build_id.h"',
+             'const char* const larecomp::kBuildId = LARECOMP_BUILD_ID;',
+             'const char* const larecomp::kBuildCommit = LARECOMP_BUILD_COMMIT_FULL;',
              "using namespace mcla_menu;", "using larecomp::settings_ui::Menu;",
              "template<class T, size_t N> constexpr int Len(const T (&)[N]) { return int(N); }"]
     normalized = {}
@@ -228,10 +230,11 @@ def main():
     out = os.path.abspath(args.out)
     os.makedirs(out, exist_ok=True)
 
-    commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or ("0" * 40)
     failures = []
     if not args.no_build:
-        write_data_header(out, commit)
+        subprocess.run(["cmake", "-DLARECOMP_BUILD_ID_OUTPUT=" + os.path.join(out, "larecomp_build_id.h"),
+                        "-P", os.path.join(ROOT, "cmake", "BuildIdentity.cmake")], cwd=ROOT, check=True)
+        write_data_header(out)
         tables = write_fixture(out)
         build(out, args)
     first, second = os.path.join(out, "settings-ui.json"), os.path.join(out, "settings-ui.2.json")
