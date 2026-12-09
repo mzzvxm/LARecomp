@@ -9,15 +9,14 @@ on:
       cpu:
         type: string
         required: true
-      release-id:
-        type: string
-        default: ''
-    secrets:
-      release-token:
-        required: false
+      transfer-package:
+        type: boolean
+        default: false
     outputs:
       entry:
         value: ${{ jobs.build.outputs.entry }}
+      artifact-id:
+        value: ${{ jobs.build.outputs.artifact-id }}
 
 env:
   PREBUILT_RELEASE_REPO: ${{ vars.PREBUILT_RELEASE_REPO || 'mzzvxm/LAR-RXSDK' }}
@@ -28,6 +27,7 @@ jobs:
     timeout-minutes: 45
     outputs:
       entry: ${{ steps.archive.outputs.entry }}
+      artifact-id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,11 +51,14 @@ jobs:
           CPU_LEVEL: ${{ inputs.cpu }}
         shell: bash
         run: python -B tools/prebuilt/build.py --platform "$PLATFORM" --cpu "$CPU_LEVEL" --work "$RUNNER_TEMP/prebuilt" --jobs 4
-      - if: inputs.release-id != '' && github.ref == 'refs/heads/main'
-        name: Upload to the commit draft
-        env:
-          GH_TOKEN: ${{ secrets.release-token }}
-          RELEASE_ID: ${{ inputs.release-id }}
-          ASSET: ${{ steps.archive.outputs.asset }}
-        shell: bash
-        run: python -B tools/prebuilt/release.py upload --release-id "$RELEASE_ID" --asset "$ASSET"
+      - if: inputs.transfer-package && github.ref == 'refs/heads/main'
+        name: Transfer the verified package
+        id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(steps.archive.outputs.entry).asset }}
+          path: ${{ steps.archive.outputs.asset }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
