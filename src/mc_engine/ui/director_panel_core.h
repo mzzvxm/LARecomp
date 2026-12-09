@@ -310,6 +310,7 @@ std::vector<Cmd> CommandsForFlyEvents(const fc::Events& events, const dir::Snaps
 
 // ---------------------------------------------------------------------------------------------------------------- the transport
 
+bool HasScene(const dir::Snapshot& snapshot);
 Cmd PlayCmd();
 Cmd NewSceneCmd(const std::string& name, double end);
 Cmd PauseCmd();
