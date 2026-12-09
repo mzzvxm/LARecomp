@@ -26,6 +26,12 @@
 
 Texture2D<float4> g_textures[] : register(t0, space0);
 ByteAddressBuffer g_rows : register(t0, space1);
+#if RTV_DISTANCE
+#ifdef __spirv__
+[[vk::image_format("rgba32f")]]
+#endif
+RWTexture2D<float4> g_carrier : register(u1, space1);
+#else
 #ifdef __spirv__
 // Vulkan takes the format of a storage image from the shader (rt_lights.cpp EnsureImages makes them these).
 [[vk::image_format("rgba8")]] RWTexture2D<float4> g_signal0 : register(u1, space1);
@@ -41,6 +47,7 @@ RWTexture2D<float> g_depth : register(u4, space1);
 RWTexture2D<float4> g_normal : register(u5, space1);
 #endif
 RWByteAddressBuffer g_stats : register(u6, space1);
+#endif
 
 #include "rt_world_frame.hlsli"
 #include "blue_noise_frame.hlsli"
@@ -48,7 +55,7 @@ RWByteAddressBuffer g_stats : register(u6, space1);
 
 struct RtvPush
 {
-    // x the occlusion's linear depth image's bindless slot, y the number of signal images (groups of three lights) this frame writes
+    // x linear depth slot, y signal group count, z selected row for the distance carrier
     uint4 slots;
 };
 
@@ -136,8 +143,9 @@ float3 NormalFromDepth(int2 p, int2 size, float tc, float3 pc, float2 tanHalf)
 
 // What the top level holds between the ray's origin and its end: 0 nothing, 1 the city's shell, 2 a car. The first hit ends the search; a non opaque candidate blocks when its coin (the blue noise
 // number plus the primitive's offset) is under one half.
-uint TraceKind(RtvRay ray, float coinNoise, uint mask)
+uint TraceKind(RtvRay ray, float coinNoise, uint mask, out float hit)
 {
+    hit = 0.0;
     if (ray.tMax <= 0.0)
     {
         return 0u;
@@ -147,7 +155,11 @@ uint TraceKind(RtvRay ray, float coinNoise, uint mask)
     desc.Direction = ray.direction;
     desc.TMin = 0.0;
     desc.TMax = ray.tMax;
+#if RTV_DISTANCE
+    RayQuery<RAY_FLAG_NONE> query;
+#else
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+#endif
     query.TraceRayInline(gCarRtTlas, RAY_FLAG_NONE, mask, desc);
     while (query.Proceed())
     {
@@ -163,12 +175,14 @@ uint TraceKind(RtvRay ray, float coinNoise, uint mask)
     {
         return 0u;
     }
+    hit = query.CommittedRayT();
     return (query.CommittedInstanceID() & RTV_INSTANCE_CITY) != 0u ? 1u : 2u;
 }
 
 // ---- the counters ---------------------------------------------------------------------------------------------------------------------------------
 
 // A wave's sum of a value, added once by its first lane (the words are never cleared: the host reads the difference of two reads).
+#if !RTV_DISTANCE
 void AddWaveSum(uint word, uint value)
 {
     const uint sum = WaveActiveSum(value);
@@ -178,6 +192,7 @@ void AddWaveSum(uint word, uint value)
         g_stats.InterlockedAdd(word * 4u, sum, ignored);
     }
 }
+#endif
 
 // ---- the pixel ----------------------------------------------------------------------------------------------------------------------------------
 
@@ -210,6 +225,9 @@ void main(uint3 id : SV_DispatchThreadID)
     const bool worldOk = (w.flags & RT_WORLD_VALID) != 0u && (w.flags & RT_WORLD_CAMERA_KNOWN) != 0u;
     const bool world = !sky && !vehicle && t < h2.z && worldOk;
 
+#if RTV_DISTANCE
+    float4 carrier = 0.0;  // an excluded receiver has no signal
+#else
     float vis[9] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
     float3 normal = float3(0.0, 0.0, -1.0);
     uint coveredLights = 0u;
@@ -217,6 +235,7 @@ void main(uint3 id : SV_DispatchThreadID)
     uint blockedCity = 0u;
     uint blockedCar = 0u;
     uint blockedPairs = 0u;
+#endif
 
     if (world)
     {
@@ -227,11 +246,18 @@ void main(uint3 id : SV_DispatchThreadID)
         {
             N = -N;   // facing the camera
         }
-        normal = N;
         const float footprintUnit = 2.0 * tanHalf.y / float(size.y);
         const float lift = RtvLift(footprintUnit, t);
+#if RTV_DISTANCE
+        const uint begin = min(g_push.slots.z, lightCount);
+        const uint end = min(begin + 1u, lightCount);
+#else
+        normal = N;
+        const uint begin = 0u;
+        const uint end = lightCount;
+#endif
         [loop]
-        for (uint i = 0u; i < lightCount; ++i)
+        for (uint i = begin; i < end; ++i)
         {
             const uint at = 64u + i * 64u;
             const float4 r0 = asfloat(g_rows.Load4(at));
@@ -253,6 +279,17 @@ void main(uint3 id : SV_DispatchThreadID)
             {
                 continue;
             }
+            const float coinNoise = PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotCoin), flags).x;
+#if RTV_DISTANCE
+            // A single disc cannot represent a channel shared by two emitters.
+            if (pair) continue;
+            const RtvRay ray = RtvMakeRay(P, N, lift, lampPos, 0.0, float2(0.0, 0.0), stopShort);
+            if (ray.tMax <= 0.0) continue;
+            float hit;
+            const uint kind = TraceKind(ray, coinNoise, mask, hit);
+            const float blocker = kind == 0u ? 65504.0 : length(ray.origin - P + ray.direction * hit);
+            carrier = float4(blocker, reach.distance, r2.w, 1.0);
+#else
             ++coveredLights;
             float3 pairOffset = float3(0.0, 0.0, 0.0);
             if (pair)
@@ -261,7 +298,6 @@ void main(uint3 id : SV_DispatchThreadID)
             }
             const float pick = pair ? PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotPair), flags).x : 0.0;
             const float3 lampPoint = RtvLampPoint(lampPos, pairOffset, pair, pick);
-            const float coinNoise = PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotCoin), flags).x;
             uint blocked = 0u;
             [loop]
             for (uint k = 0u; k < rays; ++k)
@@ -269,7 +305,8 @@ void main(uint3 id : SV_DispatchThreadID)
                 const float2 noise = PixelNoise(id.xy, RtvSampleIndex(frame, i, k), flags);
                 const float2 disc = RtvDiscSample(k, rays, noise.x, noise.y);
                 const RtvRay ray = RtvMakeRay(P, N, lift, lampPoint, r2.w, disc, stopShort);
-                const uint kind = TraceKind(ray, coinNoise, mask);
+                float unused_hit;
+                const uint kind = TraceKind(ray, coinNoise, mask, unused_hit);
                 blocked += kind != 0u ? 1u : 0u;
                 blockedCity += kind == 1u ? 1u : 0u;
                 blockedCar += kind == 2u ? 1u : 0u;
@@ -286,9 +323,13 @@ void main(uint3 id : SV_DispatchThreadID)
             }
             vis[channel] = v;
             blockedPairs += v < 0.5 ? 1u : 0u;
+#endif
         }
     }
 
+#if RTV_DISTANCE
+    g_carrier[id.xy] = carrier;
+#else
     const bool signal = world && coveredLights != 0u;
     const uint groups = min(g_push.slots.y, 3u);
     g_signal0[id.xy] = float4(vis[0], vis[1], vis[2], 1.0);
@@ -314,4 +355,5 @@ void main(uint3 id : SV_DispatchThreadID)
         AddWaveSum(kStatBlockedCar, blockedCar);
         AddWaveSum(kStatBlockedPairs, blockedPairs);
     }
+#endif
 }
