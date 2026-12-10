@@ -469,6 +469,19 @@ void XessDisplay(const RuleBook& rules) {
     f.State("PM_RxGpuFrameGen", true, " (N/A)", "FRAME GEN");
     f.B("features.frame_generation.xess", true);
     f.B("features.latency.xell_fg", true);
+    f.settings["fullscreen"] = Value::Bool(true);
+    f.settings["fullscreen_exclusive"] = Value::Bool(true);
+    f.B("os.exclusive_fullscreen", true);
+    f.B("live.frame_generation_applying", true);
+    f.State("PM_RxGpuFrameGen", true, " (BORDERLESS)", "FRAME GEN");
+    f.S("mcla_gpu_frame_generation", "off");
+    auto exclusive_ids = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(exclusive_ids.begin(), exclusive_ids.end(), "xess") == exclusive_ids.end(), "XeSS FG", "exclusive hides choice");
+    f.settings["fullscreen_exclusive"] = Value::Bool(false);
+    auto borderless_ids = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(borderless_ids.begin(), borderless_ids.end(), "xess") != borderless_ids.end(), "XeSS FG", "borderless restores choice");
+    f.S("mcla_gpu_frame_generation", "xess");
+    f.B("live.frame_generation_applying", false);
     f.B("features.frame_generation.xess_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4);
     f.N("features.frame_generation.xess_multiplier", 3);
@@ -594,6 +607,21 @@ void XessNativeFacts(const RuleBook& rules) {
     f.native_xell = XellAvailability{};
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
+    f.native_xell = XellAvailability{XellReason::kNeedsFg, false, false, true};
+    f.B("live.frame_generation_applying", true);
+    for (const auto failure : {XessProxyFailure::kRebuild, XessProxyFailure::kPresent, XessProxyFailure::kHdr,
+                               XessProxyFailure::kSuspend, XessProxyFailure::kPacing, XessProxyFailure::kMultiplier,
+                               XessProxyFailure::kProxyLost, XessProxyFailure::kDrain, XessProxyFailure::kInstall,
+                               XessProxyFailure::kRecreate}) {
+        XessFgStatus status;
+        status.Set(XessFgReason::kReady, 4, 4, 2, true);
+        status.Refuse(XessProxyFailureReason(failure, false));
+        f.native_fg = status.Read();
+        f.State("PM_RxGpuFrameGen", true, failure == XessProxyFailure::kPacing ? " (XeLL N/A)" : " (FAILED)", "FRAME GEN");
+        Check(!f.native_fg->running, "native XeSS", "refusal stops running");
+    }
+    f.native_fg->reason = XessFgReason::kDeviceLost;
+    f.State("PM_RxGpuFrameGen", true, " (DEVICE LOST)", "FRAME GEN");
 }
 
 // Vulkan exposes the same enabled features to the renderer on both platforms.

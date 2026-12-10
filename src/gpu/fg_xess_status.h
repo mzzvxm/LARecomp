@@ -10,6 +10,15 @@ enum class XessFgReason : uint8_t {
   kDevice, kDriver, kMemory, kFailed, kDeviceLost,
 };
 
+enum class XessProxyFailure : uint8_t {
+  kRebuild, kPresent, kHdr, kSuspend, kPacing, kMultiplier, kProxyLost, kDrain, kInstall, kRecreate,
+};
+
+constexpr XessFgReason XessProxyFailureReason(XessProxyFailure failure, bool device_lost) {
+  if (device_lost) return XessFgReason::kDeviceLost;
+  return failure == XessProxyFailure::kPacing ? XessFgReason::kLatency : XessFgReason::kFailed;
+}
+
 struct XessFgAvailability {
   XessFgReason reason = XessFgReason::kUnknown;
   uint8_t device_max = 0;
@@ -57,6 +66,19 @@ class XessFgStatus {
       if (next == value) return;
       if (value_.compare_exchange_weak(value, next, std::memory_order_release,
                                       std::memory_order_relaxed)) return;
+    } while (true);
+  }
+
+  void Refuse(XessFgReason reason) {
+    uint64_t value = value_.load(std::memory_order_relaxed);
+    constexpr uint64_t kRunning = uint64_t{1} << 32;
+    do {
+      const auto current = XessFgReason(value & 0xff);
+      const bool retain = reason != XessFgReason::kDeviceLost && current != XessFgReason::kUnknown &&
+                          current != XessFgReason::kProbing && current != XessFgReason::kReady;
+      const uint64_t next = (value & ~(kRunning | uint64_t{0xff})) | uint64_t(retain ? current : reason);
+      if (value_.compare_exchange_weak(value, next, std::memory_order_release,
+                                       std::memory_order_relaxed)) return;
     } while (true);
   }
 

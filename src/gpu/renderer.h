@@ -140,6 +140,7 @@ struct NativeWindow;
 }
 
 namespace mcla::gpu {
+enum class XessProxyFailure : uint8_t;
 
 enum class ResizeSource : uint8_t;
 
@@ -314,6 +315,7 @@ class Renderer final : public RenderThread::Executor {
   bool SwitchHdr(bool to_hdr, const std::string& why);
   bool SwitchXessProxy(bool on);
   bool DrainXellForChainChange();
+  void FailXessProxy(XessProxyFailure failure);
   // After the swap chain was made again (a switch, or recovering a lost chain): the passes use the
   // set for its format, the HDR scene (layers, float scene, tone map) comes up or goes down with it,
   // the sizes are published, the metadata is sent again.
