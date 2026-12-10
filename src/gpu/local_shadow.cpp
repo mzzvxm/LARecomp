@@ -757,9 +757,9 @@ void LocalShadow::OnMainDraw(const MainDraw& d) {
 void LocalShadow::Collect(const MainDraw& d) {
   const DrawGeometry& g = *d.geometry;
   rules::DrawFacts f;
-  const bool pause = d.match.samples == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(d.match.samples);
   f.color_pass = d.match && d.match.color && d.match.depth &&
-                 (temporal::IsPlaySamples(d.match.samples) || (pause && pause_ready_));
+                 (temporal::IsPlayView(d.match.samples) || (pause && pause_ready_));
   if (f.color_pass) {
     (pause ? pause_casters_ : play_casters_) = true;
   }
@@ -901,7 +901,7 @@ bool LocalShadow::IsTrigger(const ResolveRecord& record, const ResolveCache::Sum
     return false;
   }
   const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
-  const bool pause = samples == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(samples);
   if (!temporal::IsMainSamples(samples) || !rules::ReplayViewMatches(pause, pause_ready_, play_casters_, pause_casters_)) {
     return false;
   }

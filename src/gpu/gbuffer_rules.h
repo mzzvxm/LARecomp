@@ -33,6 +33,7 @@
 
 #include "gbuffer_types.h"
 #include "pause_world_fx.h"
+#include "view_context.h"
 
 namespace mcla::gpu::gbuffer {
 
@@ -537,19 +538,20 @@ class CutsceneGate {
 inline constexpr uint32_t kTriggerDestination = 0x078B0000;
 
 inline constexpr uint32_t kPauseGuestSamples = 4;
-constexpr bool IsPauseWorld(uint32_t guest_samples) { return guest_samples == kPauseGuestSamples; }
+constexpr bool IsPauseWorld(uint32_t guest_samples, view_context::Context context = {}) { return view_context::IsPause(guest_samples, context); }
 
 // One sidecar backs the window. A pause clear or draw must never reuse a play
 // window, or vice versa, even when the host sizes and samples agree.
-constexpr bool MainSamplesAllowed(uint32_t samples, uint32_t window_samples, bool pause_allowed) {
+constexpr bool MainSamplesAllowed(uint32_t samples, uint32_t window_samples, bool pause_allowed, view_context::Context context = {}) {
   if (samples == 0) return false;
-  if (IsPauseWorld(samples)) {
-    return pause_allowed && (window_samples == 0 || IsPauseWorld(window_samples));
+  if (IsPauseWorld(samples, context)) {
+    return pause_allowed && (window_samples == 0 || IsPauseWorld(window_samples, context));
   }
-  return !IsPauseWorld(window_samples);
+  return !IsPauseWorld(window_samples, context);
 }
 
 struct TriggerFacts {
+  view_context::Context context{};
   bool depth_copy = false;          // the resolve copied an EDRAM depth target
   uint32_t main_depth_samples = 0;  // temporal::MainDepthSamples of its source (1, 2 or 4; 0 not the main depth)
   uint32_t dest_address = 0;
@@ -561,7 +563,8 @@ struct TriggerFacts {
 // The play view uses its original copy rule. The eligible pause/photo view
 // must also pass the shared trigger's rectangle, phase and tiling checks.
 inline bool IsTrigger(const TriggerFacts& f) {
-  const bool main = f.main_depth_samples == 1 || f.main_depth_samples == 2 || (IsPauseWorld(f.main_depth_samples) && f.pause_trigger);
+  const bool main = f.main_depth_samples == 1 || f.main_depth_samples == 2 ||
+                    (f.main_depth_samples == 4 && (!IsPauseWorld(f.main_depth_samples, f.context) || f.pause_trigger));
   return f.depth_copy && main && f.dest_address == kTriggerDestination && !f.clears_depth &&
          !f.inside_end_tiling && f.first_this_frame;
 }
@@ -600,9 +603,8 @@ constexpr PlaneBlend BlendFor(PlaneMode mode, Plane plane) {
   return blend;
 }
 
-// The GUEST's sample count of the pause menu's, the race pause's, the garage's and the map's world (temporal::kPauseSamples). It is the guest's, not the host's: the play view has 1 or 2
-// guest samples whatever the host's MSAA level is (mcla_gpu_msaa 4 or 8 gives the same play view that many HOST samples, and the sidecar the same), so a run at host MSAA 4 is the
-// play view with a 4-sample sidecar. The pause world is the view with four guest samples.
+// The guest's physical samples are distinct from host MSAA. Offline play uses 1 or 2;
+// menu worlds and online play can use 4. IsPauseWorld also considers the frame context.
 // Why a main view draw did what it did (the counts of the log).
 enum class Why : uint8_t {
   kWrites,              // carried, and the pixel shader's variant writes the planes
@@ -626,6 +628,7 @@ enum class Why : uint8_t {
 constexpr bool IsMasked(Why why) { return why >= Why::kMaskedBlended && why <= Why::kMaskedNarrowMask; }
 
 struct DrawFacts {
+  view_context::Context context{};
   bool active = false;               // the G-buffer is on this frame
   bool suppressed = false;           // a view that never writes (a cutscene's frame)
   bool window_open = false;          // Window::Gate() said kOpen (or the clear was just made)
@@ -672,7 +675,7 @@ inline DrawDecision Decide(const DrawFacts& f, SelectVariant select_variant) {
   if (!f.active) return not_carried(Why::kOff);
   if (f.suppressed) return not_carried(Why::kSuppressed);
   if (f.main_samples == 0) return not_carried(Why::kNotMainView);
-  if (IsPauseWorld(f.main_samples) && !f.pause_fx) return not_carried(Why::kPauseView);
+  if (IsPauseWorld(f.main_samples, f.context) && !f.pause_fx) return not_carried(Why::kPauseView);
   if (f.guest_color_count != 1) return not_carried(Why::kNotOneColor);
   if (!f.window_open) return not_carried(Why::kWindowClosed);
   if (!f.rt0_writes) return masked(Why::kMaskedNoColor, PlaneMode::kMask);
@@ -749,9 +752,9 @@ constexpr bool IsMainViewOutcome(Why why) {
 struct ViewTally {
   uint32_t play = 0;
   uint32_t pause = 0;
-  void Note(Why why, uint32_t samples) {
+  void Note(Why why, uint32_t samples, view_context::Context context = {}) {
     if (IsMainViewOutcome(why)) {
-      ++(IsPauseWorld(samples) ? pause : play);
+      ++(IsPauseWorld(samples, context) ? pause : play);
     }
   }
   bool play_world() const { return play != 0 && pause == 0; }

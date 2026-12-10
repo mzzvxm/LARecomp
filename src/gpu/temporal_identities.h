@@ -19,6 +19,7 @@
 
 #include "draw_state.h"
 #include "edram.h"
+#include "view_context.h"
 
 namespace mcla::gpu::temporal {
 
@@ -38,7 +39,8 @@ inline constexpr uint64_t kToneMapPs = 0xBC5F0EED0A746DEAull;
 // (census round 2, cen2-drive-msaaoff: the same shaders, fetches, target and viewport; the native
 // renderer does not start a game that way any more, msaa_level.h). The pause
 // menu, the race pause and the map draw the world into the same keys at 4x samples, also without
-// MSAA (round 2: "scene 4x: 18"): the samples tell the play view from the pause view (View, below).
+// MSAA (round 2: "scene 4x: 18"). Online play may use the same 4x keys; the stamped view context
+// distinguishes it from the menu worlds (View, below).
 // Both are the main view for the temporal system and the scene's scale (EdramTargets::IsSceneKey), but
 // each has a run of its own: the camera, the cut state and the history of one never meet the other's.
 // The pause view's UI pass draws into a 4x k_8_8_8_8 colour target, which is no float colour, so none
@@ -64,10 +66,12 @@ inline constexpr uint32_t kPlaySamples = 2;
 inline constexpr uint32_t kPlaySamplesNoMsaa = 1;
 inline constexpr uint32_t kPauseSamples = 4;
 
-// Samples the play view has (the game's MSAA mode), as against the pause view's.
+// The physical sample counts used by offline play. Online play can also use 4x.
 inline bool IsPlaySamples(uint32_t samples) {
   return samples == kPlaySamples || samples == kPlaySamplesNoMsaa;
 }
+inline bool IsPauseView(uint32_t samples) { return view_context::IsPause(samples, view_context::Current()); }
+inline bool IsPlayView(uint32_t samples) { return (IsPlaySamples(samples) || samples == kPauseSamples) && !IsPauseView(samples); }
 inline bool IsMainSamples(uint32_t samples) {
   return IsPlaySamples(samples) || samples == kPauseSamples;
 }
@@ -79,7 +83,7 @@ enum class View : uint8_t { kPlay, kPause, kCount };
 inline constexpr size_t kViewCount = size_t(View::kCount);
 // The view a main view draw of `samples` guest samples (1, 2 or 4) belongs to.
 inline View ViewOfSamples(uint32_t samples) {
-  return samples == kPauseSamples ? View::kPause : View::kPlay;
+  return IsPauseView(samples) ? View::kPause : View::kPlay;
 }
 inline const char* ViewName(View view) {
   return view == View::kPause ? "pause/map view" : "game view";

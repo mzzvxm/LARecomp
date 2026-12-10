@@ -668,7 +668,7 @@ void Volumetrics::OnMainDraw(const temporal::MainMatch& match, const ConstantBan
   if (!match) {
     return;
   }
-  if (match.samples == temporal::kPauseSamples) {
+  if (temporal::IsPauseView(match.samples)) {
     pause_view_ = true;  // the pause menu's, the race pause's, the garage's and the map's world (menu_world.h)
   } else {
     play_view_ = true;
@@ -724,7 +724,7 @@ bool Volumetrics::IsPauseTransition(bool pause) const {
 }
 
 void Volumetrics::NoteDrawCamera(const temporal::MainMatch& match, const ConstantBanks::Banks& banks) {
-  const bool pause = match.samples == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(match.samples);
   if (!match.depth || draw_camera_confirmed_ || draw_camera_reads_ >= kDrawCameraReads ||
       HasPreviousCamera(pause) || !IsPauseTransition(pause) ||
       (draw_camera_reads_ && draw_camera_bank_ == banks.vs_version)) {
@@ -1070,8 +1070,8 @@ bool Volumetrics::IsFirstPoint(const ResolveRecord& record, const ResolveCache::
     return false;
   }
   const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
-  const bool pause = samples == temporal::kPauseSamples;
-  if (!temporal::IsPlaySamples(samples) && !pause) {
+  const bool pause = temporal::IsPauseView(samples);
+  if (!temporal::IsPlayView(samples) && !pause) {
     return false;
   }
   if ((record.flags & kEventInsideEndTiling) || summary.clears_depth || summary.dest_address != kTriggerDestination || anchor_seen_ || composite_seen_) {
@@ -1109,7 +1109,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   first_point_seen_ = true;
   ++triggers_;
   outcome_ = Outcome::kNoCamera;
-  const bool pause = temporal::MainDepthSamples(summary.source_key) == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
   if (pause && (!pause_view_ || play_view_ || !gbuffer::IsPauseFx(menu_view_))) {
     outcome_ = Outcome::kWorld;
     return false;
@@ -1135,7 +1135,7 @@ bool Volumetrics::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
   }
   const menu_world::Lens lens = used_draw_camera_ ? menu_world::Lens{true, draw_camera_->near_plane, draw_camera_->volume.forward[1]}
                                                 : menu_world::LensOf(&previous_);
-  const auto world = pause ? menu_world::Classify(true, lens, menu_world::GarageLighting())
+  const auto world = pause ? menu_world::Classify(true, lens, (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()))
                            : menu_world::World::kPlay;
   const bool garage = menu_world::GarageFxRuns(world, menu_view_);
   if (pause && !garage && !menu_world::PauseFxRuns(world, menu_view_)) {
@@ -1616,7 +1616,7 @@ std::string Volumetrics::LevelName() const { return std::string(vol::Name(level_
 void Volumetrics::EndFrame() {
   if (recorded_this_frame_) {
     const bool was_fallen_back = policy_.fallen_back();
-    if (pending_.colour.samples != temporal::kPauseSamples) policy_.EndOfFrame(anchor_, copy_seen_);
+    if (!temporal::IsPauseView(pending_.colour.samples)) policy_.EndOfFrame(anchor_, copy_seen_);
     if (!composited_) {
       ++lost_;
     }

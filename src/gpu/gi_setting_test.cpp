@@ -313,7 +313,7 @@ void IntegrationChecks(const std::string& dir) {
   Check(maint != std::string::npos && update != std::string::npos && finish != std::string::npos && maint < update && update < finish, "ORDER: RecordMaintenance, the probe update, RecordFinish");
   // Every view needs a main-depth trigger and a current camera before the field records work.
   Check(Has(cpp, "temporal::MainDepthSamples(summary.source_key)") && Has(cpp, "trigger_frame_ == frame_") &&
-            Has(cpp, "gbuffer::SupportsCityEffects(samples == temporal::kPauseSamples, view)") &&
+            Has(cpp, "gbuffer::SupportsCityEffects(temporal::IsPauseView(samples), view)") &&
             Before(cpp, "LatchPoseAndLight(samples);", camera_guard) && Before(cpp, camera_guard, "field_->RecordMaintenance(list, frame_slot)"),
         "the main depth trigger requires the current view camera and apply planes before updating the field");
   // BeginFrame: the published frame is read for the hint BEFORE the field's own BeginFrame empties it; the watchdog; the Inputs
