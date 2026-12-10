@@ -1,0 +1,249 @@
+#pragma once
+
+// Debug-only DXGI forwarding objects. The callback observes the native chain
+// immediately before it presents; the application's proxy buffers are separate.
+#if defined(_WIN32)
+#include <atomic>
+#include <functional>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <string>
+#include <d3d12.h>
+#include <utility>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+
+namespace mcla::gpu::fg_capture {
+using Microsoft::WRL::ComPtr;
+using BeforePresent = std::function<void(IDXGISwapChain4*)>;
+#define FG_FORWARD(type, name, params, args) type STDMETHODCALLTYPE name params override { return inner_->name args; }
+
+class Chain final : public IDXGISwapChain4 {
+ public:
+  Chain(IDXGISwapChain4* inner, BeforePresent before) : inner_(inner), before_(std::move(before)) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (id == __uuidof(IUnknown) || id == __uuidof(IDXGIObject) || id == __uuidof(IDXGIDeviceSubObject) ||
+        id == __uuidof(IDXGISwapChain) || id == __uuidof(IDXGISwapChain1) || id == __uuidof(IDXGISwapChain2) ||
+        id == __uuidof(IDXGISwapChain3) || id == __uuidof(IDXGISwapChain4)) {
+      *out = static_cast<IDXGISwapChain4*>(this); AddRef(); return S_OK;
+    }
+    return inner_->QueryInterface(id, out);
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE Release() override { auto n = --refs_; if (!n) delete this; return n; }
+  FG_FORWARD(HRESULT, SetPrivateData, (REFGUID a, UINT b, const void* c), (a,b,c))
+  FG_FORWARD(HRESULT, SetPrivateDataInterface, (REFGUID a, const IUnknown* b), (a,b))
+  FG_FORWARD(HRESULT, GetPrivateData, (REFGUID a, UINT* b, void* c), (a,b,c))
+  FG_FORWARD(HRESULT, GetParent, (REFIID a, void** b), (a,b))
+  FG_FORWARD(HRESULT, GetDevice, (REFIID a, void** b), (a,b))
+  HRESULT STDMETHODCALLTYPE Present(UINT sync, UINT flags) override {
+    if (!(flags & DXGI_PRESENT_TEST) && before_) { try { before_(inner_.Get()); } catch (...) {} }
+    return inner_->Present(sync, flags);
+  }
+  FG_FORWARD(HRESULT, GetBuffer, (UINT a, REFIID b, void** c), (a,b,c))
+  FG_FORWARD(HRESULT, SetFullscreenState, (BOOL a, IDXGIOutput* b), (a,b))
+  FG_FORWARD(HRESULT, GetFullscreenState, (BOOL* a, IDXGIOutput** b), (a,b))
+  FG_FORWARD(HRESULT, GetDesc, (DXGI_SWAP_CHAIN_DESC* a), (a))
+  FG_FORWARD(HRESULT, ResizeBuffers, (UINT a, UINT b, UINT c, DXGI_FORMAT d, UINT e), (a,b,c,d,e))
+  FG_FORWARD(HRESULT, ResizeTarget, (const DXGI_MODE_DESC* a), (a))
+  FG_FORWARD(HRESULT, GetContainingOutput, (IDXGIOutput** a), (a))
+  FG_FORWARD(HRESULT, GetFrameStatistics, (DXGI_FRAME_STATISTICS* a), (a))
+  FG_FORWARD(HRESULT, GetLastPresentCount, (UINT* a), (a))
+  FG_FORWARD(HRESULT, GetDesc1, (DXGI_SWAP_CHAIN_DESC1* a), (a))
+  FG_FORWARD(HRESULT, GetFullscreenDesc, (DXGI_SWAP_CHAIN_FULLSCREEN_DESC* a), (a))
+  FG_FORWARD(HRESULT, GetHwnd, (HWND* a), (a))
+  FG_FORWARD(HRESULT, GetCoreWindow, (REFIID a, void** b), (a,b))
+  HRESULT STDMETHODCALLTYPE Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* params) override {
+    if (!(flags & DXGI_PRESENT_TEST) && before_) { try { before_(inner_.Get()); } catch (...) {} }
+    return inner_->Present1(sync, flags, params);
+  }
+  FG_FORWARD(BOOL, IsTemporaryMonoSupported, (), ())
+  FG_FORWARD(HRESULT, GetRestrictToOutput, (IDXGIOutput** a), (a))
+  FG_FORWARD(HRESULT, SetBackgroundColor, (const DXGI_RGBA* a), (a))
+  FG_FORWARD(HRESULT, GetBackgroundColor, (DXGI_RGBA* a), (a))
+  FG_FORWARD(HRESULT, SetRotation, (DXGI_MODE_ROTATION a), (a))
+  FG_FORWARD(HRESULT, GetRotation, (DXGI_MODE_ROTATION* a), (a))
+  FG_FORWARD(HRESULT, SetSourceSize, (UINT a, UINT b), (a,b))
+  FG_FORWARD(HRESULT, GetSourceSize, (UINT* a, UINT* b), (a,b))
+  FG_FORWARD(HRESULT, SetMaximumFrameLatency, (UINT a), (a))
+  FG_FORWARD(HRESULT, GetMaximumFrameLatency, (UINT* a), (a))
+  FG_FORWARD(HANDLE, GetFrameLatencyWaitableObject, (), ())
+  FG_FORWARD(HRESULT, SetMatrixTransform, (const DXGI_MATRIX_3X2_F* a), (a))
+  FG_FORWARD(HRESULT, GetMatrixTransform, (DXGI_MATRIX_3X2_F* a), (a))
+  FG_FORWARD(UINT, GetCurrentBackBufferIndex, (), ())
+  FG_FORWARD(HRESULT, CheckColorSpaceSupport, (DXGI_COLOR_SPACE_TYPE a, UINT* b), (a,b))
+  FG_FORWARD(HRESULT, SetColorSpace1, (DXGI_COLOR_SPACE_TYPE a), (a))
+  FG_FORWARD(HRESULT, ResizeBuffers1, (UINT a, UINT b, UINT c, DXGI_FORMAT d, UINT e, const UINT* f, IUnknown* const* g), (a,b,c,d,e,f,g))
+  FG_FORWARD(HRESULT, SetHDRMetaData, (DXGI_HDR_METADATA_TYPE a, UINT b, void* c), (a,b,c))
+ private:
+  std::atomic<ULONG> refs_{1};
+  ComPtr<IDXGISwapChain4> inner_;
+  BeforePresent before_;
+};
+
+// Captures the native back buffer before DXGI presents it. All GPU work is
+// queued after the producer's work and completed before mapping the readback.
+class Readback {
+ public:
+  Readback(ID3D12CommandQueue* queue, std::filesystem::path folder) : queue_(queue), folder_(std::move(folder)) {
+    if (queue_) queue_->GetDevice(IID_PPV_ARGS(&device_));
+  }
+  void Record(IDXGISwapChain4* chain) {
+    std::lock_guard lock(mutex_);
+    std::error_code ec;
+    if (count_ >= 8 || folder_.empty() || !std::filesystem::exists(folder_ / "xess-present-capture.arm", ec) ||
+        !device_ || FAILED(device_->GetDeviceRemovedReason())) return;
+    auto work = std::make_unique<Work>();
+    if (FAILED(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&work->image)))) return;
+    const auto desc = work->image->GetDesc();
+    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    UINT64 bytes = 0;
+    device_->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nullptr, nullptr, &bytes);
+    D3D12_HEAP_PROPERTIES heap{}; heap.Type = D3D12_HEAP_TYPE_READBACK;
+    heap.CreationNodeMask = heap.VisibleNodeMask = 1;
+    D3D12_RESOURCE_DESC buffer{}; buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = bytes; buffer.Height = 1; buffer.DepthOrArraySize = 1; buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1; buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    if (FAILED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                nullptr, IID_PPV_ARGS(&work->readback))) ||
+        FAILED(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&work->allocator))) ||
+        FAILED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, work->allocator.Get(), nullptr,
+                                          IID_PPV_ARGS(&work->list))) ||
+        FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&work->fence)))) return;
+    D3D12_RESOURCE_BARRIER barrier{}; barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = work->image.Get(); barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT; barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    work->list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION source{}; source.pResource = work->image.Get(); source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION target{}; target.pResource = work->readback.Get(); target.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    target.PlacedFootprint = footprint;
+    work->list->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
+    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+    work->list->ResourceBarrier(1, &barrier);
+    if (FAILED(work->list->Close())) return;
+    ID3D12CommandList* lists[] = {work->list.Get()};
+    queue_->ExecuteCommandLists(1, lists);
+    if (FAILED(queue_->Signal(work->fence.Get(), 1))) { (void)work.release(); return; }
+    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!event || FAILED(work->fence->SetEventOnCompletion(1, event))) {
+      if (event) CloseHandle(event);
+      (void)work.release(); return;
+    }
+    const DWORD waited = WaitForSingleObject(event, 2000);
+    if (waited != WAIT_OBJECT_0) { (void)work.release(); return; }
+    CloseHandle(event);
+    if (FAILED(device_->GetDeviceRemovedReason())) { (void)work.release(); return; }
+    void* mapped = nullptr;
+    if (FAILED(work->readback->Map(0, nullptr, &mapped)) || !mapped) return;
+    const auto width = static_cast<uint32_t>(desc.Width), height = desc.Height;
+    BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
+    file.bfType = 0x4d42; file.bfOffBits = sizeof(file) + sizeof(info); file.bfSize = file.bfOffBits + width * height * 4;
+    info.biSize = sizeof(info); info.biWidth = static_cast<LONG>(width); info.biHeight = -static_cast<LONG>(height);
+    info.biPlanes = 1; info.biBitCount = 32; info.biCompression = BI_RGB; info.biSizeImage = width * height * 4;
+    std::ofstream out(folder_ / ("xess-present-" + std::to_string(count_) + ".bmp"), std::ios::binary);
+    out.write(reinterpret_cast<const char*>(&file), sizeof(file)); out.write(reinterpret_cast<const char*>(&info), sizeof(info));
+    const auto* row = static_cast<const char*>(mapped) + footprint.Offset;
+    for (uint32_t y = 0; y < height; ++y) out.write(row + size_t(y) * footprint.Footprint.RowPitch, size_t(width) * 4);
+    work->readback->Unmap(0, nullptr);
+    if (out) ++count_;
+  }
+ private:
+  struct Work {
+    ComPtr<ID3D12Resource> image, readback;
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ComPtr<ID3D12Fence> fence;
+  };
+  ComPtr<ID3D12CommandQueue> queue_;
+  ComPtr<ID3D12Device> device_;
+  std::filesystem::path folder_;
+  std::mutex mutex_;
+  uint32_t count_ = 0;
+};
+
+class Factory final : public IDXGIFactory6 {
+ public:
+  Factory(IDXGIFactory4* inner, BeforePresent before) : inner_(inner), before_(std::move(before)) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (id == __uuidof(IUnknown) || id == __uuidof(IDXGIObject) || id == __uuidof(IDXGIFactory) ||
+        id == __uuidof(IDXGIFactory1) || id == __uuidof(IDXGIFactory2) || id == __uuidof(IDXGIFactory3) ||
+        id == __uuidof(IDXGIFactory4)) { *out = static_cast<IDXGIFactory6*>(this); AddRef(); return S_OK; }
+    if (id == __uuidof(IDXGIFactory5) || id == __uuidof(IDXGIFactory6)) {
+      ComPtr<IDXGIFactory6> six; ComPtr<IDXGIFactory5> five;
+      if ((id == __uuidof(IDXGIFactory6) && SUCCEEDED(inner_.As(&six))) ||
+          (id == __uuidof(IDXGIFactory5) && SUCCEEDED(inner_.As(&five)))) {
+        *out = static_cast<IDXGIFactory6*>(this); AddRef(); return S_OK;
+      }
+    }
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE Release() override { auto n = --refs_; if (!n) delete this; return n; }
+  FG_FORWARD(HRESULT, SetPrivateData, (REFGUID a, UINT b, const void* c), (a,b,c))
+  FG_FORWARD(HRESULT, SetPrivateDataInterface, (REFGUID a, const IUnknown* b), (a,b))
+  FG_FORWARD(HRESULT, GetPrivateData, (REFGUID a, UINT* b, void* c), (a,b,c))
+  FG_FORWARD(HRESULT, GetParent, (REFIID a, void** b), (a,b))
+  FG_FORWARD(HRESULT, EnumAdapters, (UINT a, IDXGIAdapter** b), (a,b))
+  FG_FORWARD(HRESULT, MakeWindowAssociation, (HWND a, UINT b), (a,b))
+  FG_FORWARD(HRESULT, GetWindowAssociation, (HWND* a), (a))
+  HRESULT STDMETHODCALLTYPE CreateSwapChain(IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** chain) override {
+    if (!chain) return E_POINTER;
+    *chain = nullptr;
+    ComPtr<IDXGISwapChain> native; ComPtr<IDXGISwapChain4> native4;
+    HRESULT hr = inner_->CreateSwapChain(device, desc, &native);
+    if (FAILED(hr) || FAILED(hr = native.As(&native4))) return hr;
+    *chain = new (std::nothrow) Chain(native4.Get(), before_);
+    return *chain ? S_OK : E_OUTOFMEMORY;
+  }
+  FG_FORWARD(HRESULT, CreateSoftwareAdapter, (HMODULE a, IDXGIAdapter** b), (a,b))
+  FG_FORWARD(HRESULT, EnumAdapters1, (UINT a, IDXGIAdapter1** b), (a,b))
+  FG_FORWARD(BOOL, IsCurrent, (), ())
+  FG_FORWARD(BOOL, IsWindowedStereoEnabled, (), ())
+  HRESULT STDMETHODCALLTYPE CreateSwapChainForHwnd(IUnknown* device, HWND window, const DXGI_SWAP_CHAIN_DESC1* desc,
+      const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreen, IDXGIOutput* output, IDXGISwapChain1** chain) override {
+    if (!chain) return E_POINTER;
+    *chain = nullptr;
+    ComPtr<IDXGISwapChain1> native;
+    HRESULT hr = inner_->CreateSwapChainForHwnd(device, window, desc, fullscreen, output, &native);
+    if (FAILED(hr)) return hr;
+    ComPtr<IDXGISwapChain4> native4;
+    if (FAILED(hr = native.As(&native4))) return hr;
+    *chain = new (std::nothrow) Chain(native4.Get(), before_);
+    return *chain ? S_OK : E_OUTOFMEMORY;
+  }
+  FG_FORWARD(HRESULT, CreateSwapChainForCoreWindow, (IUnknown* a, IUnknown* b, const DXGI_SWAP_CHAIN_DESC1* c, IDXGIOutput* d, IDXGISwapChain1** e), (a,b,c,d,e))
+  FG_FORWARD(HRESULT, GetSharedResourceAdapterLuid, (HANDLE a, LUID* b), (a,b))
+  FG_FORWARD(HRESULT, RegisterStereoStatusWindow, (HWND a, UINT b, DWORD* c), (a,b,c))
+  FG_FORWARD(HRESULT, RegisterStereoStatusEvent, (HANDLE a, DWORD* b), (a,b))
+  FG_FORWARD(void, UnregisterStereoStatus, (DWORD a), (a))
+  FG_FORWARD(HRESULT, RegisterOcclusionStatusWindow, (HWND a, UINT b, DWORD* c), (a,b,c))
+  FG_FORWARD(HRESULT, RegisterOcclusionStatusEvent, (HANDLE a, DWORD* b), (a,b))
+  FG_FORWARD(void, UnregisterOcclusionStatus, (DWORD a), (a))
+  FG_FORWARD(HRESULT, CreateSwapChainForComposition, (IUnknown* a, const DXGI_SWAP_CHAIN_DESC1* b, IDXGIOutput* c, IDXGISwapChain1** d), (a,b,c,d))
+  FG_FORWARD(UINT, GetCreationFlags, (), ())
+  FG_FORWARD(HRESULT, EnumAdapterByLuid, (LUID a, REFIID b, void** c), (a,b,c))
+  FG_FORWARD(HRESULT, EnumWarpAdapter, (REFIID a, void** b), (a,b))
+  HRESULT STDMETHODCALLTYPE CheckFeatureSupport(DXGI_FEATURE a, void* b, UINT c) override {
+    ComPtr<IDXGIFactory5> f; const HRESULT hr = inner_.As(&f);
+    return FAILED(hr) ? hr : f->CheckFeatureSupport(a, b, c);
+  }
+  HRESULT STDMETHODCALLTYPE EnumAdapterByGpuPreference(UINT a, DXGI_GPU_PREFERENCE b, REFIID c, void** d) override {
+    ComPtr<IDXGIFactory6> f; const HRESULT hr = inner_.As(&f);
+    return FAILED(hr) ? hr : f->EnumAdapterByGpuPreference(a, b, c, d);
+  }
+ private:
+  std::atomic<ULONG> refs_{1};
+  ComPtr<IDXGIFactory4> inner_;
+  BeforePresent before_;
+};
+#undef FG_FORWARD
+}  // namespace mcla::gpu::fg_capture
+#endif
