@@ -717,6 +717,7 @@ class Scene {
   // the set search; the entry is checked as the search checks a way.
   std::array<FetchMemo*, guest::kFetchGroupCount> last_fetch_{};
   uint64_t frame_serial_ = 0;
+  view_context::Tracker view_context_tracker_;
   bool sample_env_light_ = false;
   // The scene camera's cut (NoteAnchorCut): this frame's anchor is the frame of a cut the game asked for / that anchor draw has not
   // had its blur constants made neutral yet.

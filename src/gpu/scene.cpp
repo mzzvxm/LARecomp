@@ -799,7 +799,14 @@ void Scene::ResetListState() {
 
 void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kFrameBegin);
-  view_context::BeginFrame();
+  view_context::BeginFrame(larecomp::settings::mcla_gpu_online_view_legacy.Get());
+  const auto context = view_context::Current();
+  if (view_context_tracker_.Observe(scene_noise::Get().presents.load(std::memory_order_relaxed),
+                                    view_context::HasStamp(), context)) {
+    REXLOG_INFO("[gpu] view context: 4 guest samples classify as {}; stamp {}, session {}, menu {}, garage {}, legacy {}",
+                view_context::IsPause(4, context) ? "pause world" : "game view",
+                view_context::HasStamp(), context.session, view_context::MenuName(context.menu), context.garage, context.legacy);
+  }
   list_ = list;
   slot_ = slot;
   const bool target_sig = larecomp::settings::mcla_gpu_target_sig.Get();
@@ -5267,6 +5274,9 @@ void Scene::Report(const char* why) {
   if (w.frames == 0 && w.draws == 0) {
     return;
   }
+  const auto views = view_context_tracker_.Take();
+  REXLOG_INFO("[gpu] scene ({}): view context: {} stamped frames, {} missing; {} online stamps, {} missing after an online stamp",
+              why, views.found, views.missing, views.online, views.missing_after_online);
   const double frames = w.frames ? double(w.frames) : 1.0;
   const uint64_t busy = load.total_cycles - std::min(load.total_cycles,
                                                     load.idle_cycles + load.gpu_wait_cycles);
