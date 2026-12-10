@@ -408,9 +408,10 @@ class D3D12Xell final : public XellReducer {
   }
 
   static std::shared_ptr<XellReducer> Create(ID3D12Device* device, const xess::LlApi& api,
-                                             std::string& why) {
+                                             std::string& why, xell_result_t& result) {
     auto reducer = std::make_shared<D3D12Xell>(device, api);
     const auto start = StartXellContext(api, device);
+    result = start.result;
     reducer->context_ = start.context;
     if (start.result == XELL_RESULT_SUCCESS && start.context) return reducer;
     why = start.result == XELL_RESULT_SUCCESS ? "no context returned" : XellFailure(start.result);
@@ -460,7 +461,8 @@ class D3D12Xell final : public XellReducer {
 
   std::shared_ptr<XellReducer> CreateReplacement() override {
     std::string why;
-    auto next = Create(device_.Get(), api_, why);
+    xell_result_t result = XELL_RESULT_ERROR_UNKNOWN;
+    auto next = Create(device_.Get(), api_, why, result);
     if (!next) REXLOG_WARN("[gpu] XeLL could not reset frame IDs: {}", why);
     return next;
   }
@@ -507,9 +509,9 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
   }
   auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
   std::string why = "no D3D12 device";
-  auto reducer = native ? D3D12Xell::Create(native, *api, why) : nullptr;
-  const auto failure = why == "unsupported driver" ? XellReason::kDriver
-                       : why == "unsupported device" ? XellReason::kDevice : XellReason::kFailed;
+  xell_result_t result = XELL_RESULT_ERROR_UNKNOWN;
+  auto reducer = native ? D3D12Xell::Create(native, *api, why, result) : nullptr;
+  const auto failure = XellStartFailureReason(result);
   PublishXellFgProbe(XellFgProbeAccepted(bool(reducer), failure));
   PublishXellProbe(XellProbeResult(adapter_reason, bool(adapter_refusal), bool(reducer), failure));
   std::string_view verdict = "eligible";
