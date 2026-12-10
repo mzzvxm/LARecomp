@@ -1650,6 +1650,7 @@ bool Renderer::WantsSwapChainVsync() const {
 
 bool Renderer::RebuildSwapChain() {
   if (ShuttingDown() || device_.IsLost()) return false;
+  if (!DrainXellForChainChange()) return false;
   if (dlssg_.active()) {
     // DLSS frame generation must be off before any change of the window, and the proxy chain is not
     // resized: it is switched off, which makes the chain again, plain, at the window's size; frame
@@ -1734,7 +1735,13 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   const auto card_session = performance::ActiveSession();
   int64_t present_at = 0;
   latency::MarkXell(xell_frame, latency::FramePhase::kPresentStart);
-  const PresentResult result = swap_chain_.Present(image, path, card_session ? &present_at : nullptr);
+  const bool xess_ready = latency::XellOwnsPacing() && latency::XellFgHandoverReady();
+  const bool can_present = swap_chain_.BeforeXessPresent(xell_frame, xess_ready);
+  if (!can_present && !device_.IsLost()) xess_proxy_failed_ = true;
+  const PresentResult result = can_present
+      ? swap_chain_.Present(image, path, card_session ? &present_at : nullptr)
+      : PresentResult::kDropped;
+  if (result == PresentResult::kPresented) swap_chain_.AfterXessPresent();
   latency::MarkXell(xell_frame, latency::FramePhase::kPresentEnd);
   latency::DiscardXell(xell_frame);
   fg_.NoteRealPresent(result == PresentResult::kPresented);
@@ -1838,6 +1845,7 @@ bool Renderer::MaybeForceSwapChainLoss() {
       swap_chain_.empty() || FrameGenerationWindowHidden() || fg_.PresentationBlocked()) {
     return false;
   }
+  if (!DrainXellForChainChange()) return false;
   forced_swap_chain_loss_ = true;
   if (dlssg_.active()) {
     REXLOG_WARN("[gpu] forced swap chain loss skipped: DLSS frame generation owns the swap chain");
@@ -1873,6 +1881,7 @@ bool Renderer::MaybeForceSwapChainLoss() {
 
 bool Renderer::RecoverSwapChain() {
   if (FrameGenerationWindowHidden() || fg_.PacerStopPending()) return false;
+  if (!DrainXellForChainChange()) return false;
   const auto now = std::chrono::steady_clock::now();
   if (now - swap_chain_retry_ < std::chrono::seconds(1)) return false;
   swap_chain_retry_ = now;
@@ -1963,6 +1972,7 @@ void Renderer::AdoptSwapChain() {
 //
 //
 bool Renderer::SwitchHdr(bool to_hdr, const std::string& why) {
+  if (!DrainXellForChainChange()) return false;
   using Clock = std::chrono::steady_clock;
   const auto millis = [](Clock::time_point from, Clock::time_point to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
@@ -2115,9 +2125,18 @@ void Renderer::ExecutePresent(PresentSource source) {
     swap_chain_.RefreshPresentTopology();
     const bool had_xess = swap_chain_.using_xess_proxy();
     const auto revision = swap_chain_.display_revision();
+    const bool xess_requested = had_xess && !xess_chain_drain_ && !frame_generation_waits_for_xell_ &&
+        !xess_proxy_failed_ && larecomp::settings::debug_menu.Get() &&
+        ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get()) ==
+            FrameGenerationProvider::kXeSS &&
+        mcla::display::WantedMode() != mcla::display::Mode::kExclusive;
     latency::PollXellPacing(device_, swap_chain_,
         fg_.active() || dlssg_.active() || swap_chain_.using_xess_proxy() || frame_generation_waits_for_xell_,
-        WantsSwapChainVsync(), [this] {
+        xess_requested, WantsSwapChainVsync(), [this] {
+          const bool ok = swap_chain_.BeforeXessPresent({}, false);
+          if (!ok && !device_.IsLost()) xess_proxy_failed_ = true;
+          return ok;
+        }, [this] {
           FlushDeferredPresent(/*wait=*/false);
           schedule_ = {};
           present_target_ = 0;
@@ -2280,6 +2299,7 @@ void Renderer::ExecutePresent(PresentSource source) {
   markers_.Pop(list, PerfMarkers::kPhase);
   overlay_.Prepare(list, slot);
   RecordPresentPass(list, slot, image, source);
+  swap_chain_.TagXessFrame(list, xess_inputs_, xell.id);
 
   plume::RenderCommandSemaphore* waits[] = {frames_.acquire_semaphore()};
   plume::RenderCommandSemaphore* signals[] = {swap_chain_.render_semaphore(image)};
@@ -2370,9 +2390,24 @@ bool Renderer::ApplyFrameGenerationSetting() {
     return SwitchDlssFrameGeneration(transition.change, /*resize=*/false);
   }
   if (transition.provider == Provider::kXeSS) {
+    if (transition.change == FrameGenerationChange::kOff && !DrainXellForChainChange()) return false;
     return SwitchXessProxy(transition.change == FrameGenerationChange::kOn);
   }
   return false;
+}
+
+bool Renderer::DrainXellForChainChange() {
+  if (!swap_chain_.using_xess_proxy()) { xess_chain_drain_ = false; return true; }
+  xess_chain_drain_ = true;
+  if (latency::XellBlocksSchedule() || present_xell_paced_) return false;
+  if (!swap_chain_.BeforeXessPresent({}, false)) {
+    if (!device_.IsLost()) xess_proxy_failed_ = true;
+    // No further present uses the failed proxy; the idle chain replacement
+    // can retire it even when the SDK refused to disable generation.
+    if (device_.IsLost()) return false;
+  }
+  xess_chain_drain_ = false;
+  return true;
 }
 
 bool Renderer::SwitchXessProxy(bool on) {

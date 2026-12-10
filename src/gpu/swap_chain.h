@@ -56,7 +56,8 @@ namespace mcla::gpu {
 
 class Device;
 class FrameRing;
-namespace latency { class XellReducer; }
+class XessFrameInputs;
+namespace latency { class XellReducer; struct FrameId; }
 namespace backend {
 struct PresentStatistics;
 }
@@ -120,6 +121,12 @@ class SwapChain {
   // a replacement was attempted, including fallback to a plain chain.
   bool InstallXessProxy(bool vsync);
   void RecreateXessProxy(const std::function<std::shared_ptr<latency::XellReducer>()>& replace_xell);
+  // The tag list is submitted before the corresponding present. An incomplete
+  // frame invalidates the pending token and is presented without generation.
+  void TagXessFrame(plume::RenderCommandList* list, const XessFrameInputs& inputs,
+                    const latency::FrameId& id);
+  bool BeforeXessPresent(const latency::FrameId& id, bool latency_ready);
+  void AfterXessPresent();
   // Recreate found no chain to make: the renderer calls it again until one exists. Nothing is
   // presented meanwhile (empty() is true).
   bool lost() const { return device_ != nullptr && !swap_chain_; }
