@@ -771,9 +771,9 @@ void SourceChecks() {
     const size_t at_barrier = At(host_cpp, "const plume::RenderTextureBarrier raw_reads[2] = {{signal_.texture.get(), Layout::SHADER_READ}, {hit_.texture.get(), Layout::SHADER_READ}};");
     const size_t at_graphics = At(host_cpp, "list->barriers(Stage::GRAPHICS_AND_COMPUTE, nullptr, 0, raw_reads, 2);");
     const size_t at_guides = At(host_cpp, "const plume::RenderTextureBarrier reads[2]");
-    Check(at_else != std::string::npos && at_signal > at_else && at_barrier > at_signal && at_graphics > at_barrier && at_guides > at_graphics && At(host_cpp, "if (plan_.denoise) {") < at_else,
+    Check(at_else != std::string::npos && at_signal > at_else && at_barrier > at_signal && at_graphics > at_barrier && at_guides > at_graphics && At(host_cpp, "if (plan_.denoise && !retry_nrd) {") < at_else,
           "RAW: a raw frame (the branch after the denoiser's own) publishes the 1 spp signal and puts it and the hit image in the read state of both stages, before the guides' barrier");
-    Check(Has(host_cpp, "signal_.layout = hit_.layout = Layout::SHADER_READ;") && Has(host_cpp, "params_.raw = plan.raw;") && Has(host_cpp, "have_prev_ = rules::KeepsHistory(plan_.raw) && !regen_ok;") && Has(host_cpp, "out.frame = frame_;") &&
+    Check(Has(host_cpp, "signal_.layout = hit_.layout = Layout::SHADER_READ;") && Has(host_cpp, "params_.raw = plan.raw;") && Has(host_cpp, "have_prev_ = rules::KeepsHistory(plan_.raw) && !regen_ok && !retry_nrd;") && Has(host_cpp, "out.frame = frame_;") &&
               Has(host_cpp, "if (plan_.raw != raw_logged_) {") && Has(host_cpp, "rules::RawLine(plan_.raw)") && Has(host_h, "uint64_t frame = 0;") && Has(host_h, "bool raw_logged_ = false;"),
           "RAW: the images' layouts are tracked, the apply's row carries the flag, the denoiser starts again after a raw frame, the output names its frame, and a change of state is one log line");
     Check(CountOf(host_cpp, "denoise_.RecordTemporal(") == 1 && CountOf(host_cpp, "denoise_.RecordSpatial(") == 1 && At(host_cpp, "denoise_.RecordTemporal(") < at_else && At(host_cpp, "denoise_.RecordSpatial(") < at_else,
@@ -886,6 +886,11 @@ void SourceChecks() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  Check(gp::RetryNrdBounce(true, true, false, false), "an available NRD failure retries without the owned filter");
+  Check(!gp::RetryNrdBounce(true, false, false, false), "an unavailable component permits the owned filter");
+  Check(!gp::RetryNrdBounce(true, true, true, false), "a recorded NRD frame needs no retry");
+  Check(!gp::RetryNrdBounce(false, true, false, false), "an explicit owned route keeps the owned filter");
+  Check(!gp::RetryNrdBounce(true, true, false, true), "replay recording retains its own route");
   g_dir = "";
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
