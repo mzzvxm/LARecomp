@@ -198,7 +198,6 @@ void CityRtShadow::Shutdown() {
   FinishSigmaRoute();
   sigma_route_work_.reset();
   sigma_last_route_.reset();
-  sigma_start_failures_ = 0;
   sigma_over_cap_ = false;
   denoise_.Shutdown();
   sigma_.reset();
@@ -373,16 +372,13 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   const bool sample_cap = !readback_busy_ && in.frame >= next_readback_;
   std::unique_ptr<plume::RenderDescriptorSet> sigma_set, sigma_guard_set;
   const bool survey = route.try_nrd_after_vendor && (!sigma_over_cap_ || sample_cap);
-  if (survey && sigma_start_failures_ < 3) {
+  if (survey) {
     if (sigma_->Prepare(in.depth->width, in.depth->height) && (sigma_pipeline_ || MakeLayoutAndShader(true))) {
       sigma_set = MakeSigmaSet(image_);
       if (!sigma_over_cap_) sigma_guard_set = MakeSigmaSet(sigma_->resolved());
     }
-    if (sigma_set && (sigma_over_cap_ || sigma_guard_set)) {
-      sigma_start_failures_ = 0;
-    } else {
+    if (!sigma_set || (!sigma_over_cap_ && !sigma_guard_set)) {
       sigma_set.reset();
-      ++sigma_start_failures_;
     }
   }
   if (route.try_nrd_after_vendor && sigma_over_cap_) {
@@ -515,8 +511,9 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
       dispatch(true, true);
     }
   }
-  if (!sigma_image) dispatch(false);
-  outcome.owned = !sigma_image && live;
+  const bool retry_nrd = rules::RetryNrdSun(wants_sigma, sigma_ && sigma_->available(), sigma_over_cap_, bool(sigma_image));
+  if (!sigma_image && !retry_nrd) dispatch(false);
+  outcome.owned = !sigma_image && !retry_nrd && live;
   if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
     namespace vis = mc::cinematic::capture::visual;
     const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kShadowRtSun));
@@ -565,14 +562,14 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   ++passes_run_;
   rays_estimated_ += uint64_t(in.depth->width) * in.depth->height * (check ? 1u : rays);
   // The check's picture stands in for the shadow only with the view on (the contact shadow view 7 shows it); else the check records no result for the march.
-  if (!check || check_view) {
+  if ((!check || check_view) && !retry_nrd) {
     result.recorded = true;
     result.image = sigma_image ? sigma_image : &image_;
     result.slot = result.image->slot;
     if (!check && vehicle_receivers) result.receiver_range = range;
   }
   const uint32_t state = (rays << 0) | (uint32_t(alpha) << 8) | (uint32_t(level_) << 12) | (check ? 1u << 16 : 0u) | (have_car ? 1u << 17 : 0u) | (alpha_view ? 1u << 18 : 0u) | (selective ? 1u << 19 : 0u) | (rules::PackAlphaReference(alpha_reference) << 20) | (vehicle_receivers ? 1u << 28 : 0u) | (in.cabin_sun ? 1u << 29 : 0u) | (distance_view ? 1u << 30 : 0u);
-  if (!check && !alpha_view && !distance_view && !sigma_image && RtDenoise::V2Enabled()) {
+  if (!check && !alpha_view && !distance_view && !sigma_image && !retry_nrd && RtDenoise::V2Enabled()) {
     pass_timing_->Mark(list, "city sun denoise");
     if (const HostImage* filtered = denoise_.RecordVisibility(list, image_, *in.depth, in.denoise, in.frame, in.tan_x, in.tan_y, range, state)) {
       result.slot = filtered->slot;

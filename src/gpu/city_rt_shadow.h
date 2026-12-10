@@ -175,7 +175,6 @@ class CityRtShadow {
   };
   std::optional<SigmaRouteWork> sigma_route_work_;
   std::optional<denoiser::Result> sigma_last_route_;
-  unsigned sigma_start_failures_ = 0;
   bool sigma_over_cap_ = false;
   plume::RenderDescriptorSetBuilder sigma_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> sigma_layout_;

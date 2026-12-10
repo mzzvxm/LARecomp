@@ -752,6 +752,11 @@ void TestDescriptorSetCounts(const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  CHECK(RetryNrdSun(true, true, false, false));
+  CHECK(!RetryNrdSun(true, false, false, false));
+  CHECK(!RetryNrdSun(false, true, false, false));
+  CHECK(!RetryNrdSun(true, true, false, true));
+  CHECK(!RetryNrdSun(true, true, true, false));
   // A fixed world-space penumbra occupies fewer SIGMA pixels on the FSR
   // grid, but the same number of output pixels after the image is scaled.
   const float distance = 6.0f, tangent = 0.013959f, view_z = 12.0f, tan_y = 0.6f;
