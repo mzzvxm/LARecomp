@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "latency_frame_ids.h"
+#include "present_rules.h"
 
 namespace mcla::gpu::latency {
 
@@ -124,6 +125,11 @@ bool DisableAntiLag(bool initialized, bool& enabled, Disable disable) {
     (void)disable();
   }
   return true;
+}
+
+constexpr bool StandaloneXellEligible(bool standalone, bool chain_present, PresentTopology topology,
+                                      bool wrapped, bool failed) {
+  return standalone && chain_present && topology != PresentTopology::kCrossAdapter && !wrapped && !failed;
 }
 
 constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_step,
