@@ -56,6 +56,8 @@ const char* BackendName(Backend backend) {
   return backend == Backend::kD3D12 ? "D3D12" : "Vulkan";
 }
 
+const char* ActiveBackendFact() { return ActiveBackend() == Backend::kD3D12 ? "d3d12" : "vulkan"; }
+
 bool ParseBackend(std::string_view text, Backend& out) {
   out = kDefaultBackend;
   if (text == "auto") {

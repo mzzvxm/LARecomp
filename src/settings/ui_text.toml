@@ -297,6 +297,10 @@ help = "The GPU vendor's latency reducer: NVIDIA Reflex on an NVIDIA GPU, AMD An
 native = "kLowLatencyDynamics"
 help = "The GPU vendor's latency reducer: NVIDIA Reflex on an NVIDIA GPU, AMD Anti-Lag 2 on an AMD one."
 
+[rows.PM_RxGpuXeLL]
+native = "kLowLatencyDynamics"
+help = "Intel XeLL low latency. XeSS frame generation requires XeLL while it runs; the saved standalone setting is kept."
+
 [rows.PM_RxSubCamChase]
 help = "Open the chase camera settings."
 
@@ -539,11 +543,11 @@ help = "Defaults on when supported. DLSS Ray Reconstruction requires DLSS upscal
 
 [rows.PM_RxGpuFrameGen]
 native = "kFrameGenerationDynamics"
-help = "Frame generation: off, fsr31 (AMD FSR 3.1 frame generation, on any graphics card, with or without an upscaler) or dlss (NVIDIA DLSS frame generation through Streamline, on an RTX 40 or 50 series card: 2x, and 3x or 4x on an RTX 50 with mcla_gpu_frame_generation_multiplier; Streamline presents the frames, and on Vulkan it applies from the next start)."
+help = "Frame generation: off, AMD FSR 3.1, NVIDIA DLSS or Intel XeSS where supported. XeSS requires Direct3D 12 and XeLL. DLSS on Vulkan applies from the next start."
 
 [rows.PM_RxGpuFrameGenMult]
 native = "kMultiplierDynamics"
-help = "How many frames DLSS frame generation shows for each one the game renders (mcla_gpu_frame_generation = dlss): 2 makes one in between, 3 two, 4 three."
+help = "How many frames DLSS or XeSS frame generation shows for each one the game renders: 2 makes one in between, 3 two, 4 three, up to the supported limit."
 
 [rows.PM_RxGpuFrameGenFps]
 native = "kFpsLimitValueDynamics"
