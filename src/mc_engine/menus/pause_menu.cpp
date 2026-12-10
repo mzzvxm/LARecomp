@@ -2355,13 +2355,32 @@ class PauseRuleEnv final : public expr::Env {
                                gpu::GetXessFrameGenerationAvailability().running);
         if (path == "live.frame_generation_multiplier") return Value::Number(gpu::DlssFrameGenerationMultiplier());
         if (path.starts_with("features.upscalers.") || path == "live.dlss_waits_for_restart" ||
-            path == "live.kept_upscaler" || path == "live.upscaler_state") {
+            path == "live.kept_upscaler" || path == "live.upscaler_state" || path == "live.xess_sr_running" ||
+            path == "live.active_upscaler") {
             const auto a = gpu::GetUpscalerAvailability();
             if (path == "features.upscalers.fsr31") return Value::Bool(a.fsr31);
             if (path == "features.upscalers.fsr4") return Value::Bool(a.fsr4);
             if (path == "features.upscalers.dlss")
                 return text(a.dlss ? "ready" : a.dlss_needs_setup ? "needs_setup" :
                             a.dlss_after_restart ? "after_restart" : "no");
+            if (path == "features.upscalers.xess")
+                return a.xess_probe_enabled && a.xess_probed ? Value::Bool(a.CanRun(gpu::Upscaler::kXeSS)) : Value{};
+            if (path == "features.upscalers.xess_reason") {
+                const char* reason = gpu::XeSSSrReasonText(a.xess_reason);
+                return *reason ? text(reason) : Value{};
+            }
+            if (path == "features.upscalers.xess_modes_refused" || path == "features.upscalers.xess_modes_pending") {
+                if (!a.xess_modes_known) return Value{};
+                const uint32_t mask = path.ends_with("refused") ? a.xess_modes_refused : a.xess_modes_pending;
+                std::vector<Value> modes;
+                for (int i = 0; i < int(gpu::UpscaleMode::kCount); ++i)
+                    if (mask & (1u << i)) modes.push_back(text(gpu::ModeInfoOf(gpu::Upscaler::kXeSS, gpu::UpscaleMode(i)).cvar));
+                return Value::List(std::move(modes));
+            }
+            if (path == "live.xess_sr_running") return Value::Bool(a.running == gpu::Upscaler::kXeSS);
+            if (path == "live.active_upscaler")
+                return text(a.running == gpu::Upscaler::kFsr31 ? "fsr31" : a.running == gpu::Upscaler::kFsr4 ? "fsr4" :
+                            a.running == gpu::Upscaler::kDlss ? "dlss" : a.running == gpu::Upscaler::kXeSS ? "xess" : "off");
             if (path == "features.upscalers.dlss_modes_refused") {
                 std::vector<Value> refused;
                 for (int i = 0; i < int(gpu::UpscaleMode::kCount); ++i) {
@@ -2373,7 +2392,7 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.dlss_waits_for_restart") return Value::Bool(a.dlss_after_restart && !a.dlss);
             if (path == "live.kept_upscaler")
                 return text(a.kept == gpu::Upscaler::kFsr31 ? "fsr31" : a.kept == gpu::Upscaler::kFsr4 ? "fsr4" :
-                            a.kept == gpu::Upscaler::kDlss ? "dlss" : "off");
+                            a.kept == gpu::Upscaler::kDlss ? "dlss" : a.kept == gpu::Upscaler::kXeSS ? "xess" : "off");
             if (path == "live.upscaler_state") return text(a.no_room ? "no_room" : a.switching ? "switching" : "ok");
         }
         if (path.starts_with("features.frame_generation.") || path.starts_with("live.frame_generation_") ||

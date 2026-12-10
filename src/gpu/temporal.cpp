@@ -289,6 +289,7 @@ void TemporalSystem::Shutdown() {
   xess_.reset();  // A failed renderer startup can still own the size-query worker.
   xess_probe_enabled_ = false;
   PublishXeSSProbe(false, false);
+  PublishXeSSModeVerdicts(false);
   PublishRunningUpscaler(Upscaler::kOff);
   PublishKeptUpscaler(Upscaler::kOff);
   PublishUpscalerSwitching(false);
@@ -496,6 +497,14 @@ void TemporalSystem::UpdateXeSSProbe() {
 void TemporalSystem::ReadUpscalerChoice() {
   settings_ = ReadUpscalerSettings();
   UpdateXeSSProbe();
+  uint32_t guest[2] = {};
+  if (settings_.upscaler == Upscaler::kXeSS && xess_ && GuestFrameSize(guest, /*quiet=*/true)) {
+    const auto verdicts = SolveXeSSModeVerdicts(UpscalerOutputScale(edram_->resolution_scale()),
+        {guest[0], guest[1]}, [](UpscaleExtent size, UpscaleMode mode) { return ReadXeSSInputLimits(size, mode); });
+    PublishXeSSModeVerdicts(true, verdicts.refused, verdicts.pending);
+  } else {
+    PublishXeSSModeVerdicts(false);
+  }
   const UpscalerAvailability available = GetUpscalerAvailability();
   Upscaler effective = Upscaler::kOff;
   const TemporalBackend* chosen_backend = BackendFor(settings_.upscaler);

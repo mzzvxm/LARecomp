@@ -130,6 +130,17 @@ int main(int argc, char** argv) {
     Check(reason && reason->IsString() && reason->s == *gpu.xess_reason, "XeSS-SR refusal reason is exported");
   }
   gpu.xess_reason.reset();
+  gpu.xess_refused_modes = std::vector<std::string>{"performance"};
+  gpu.xess_pending_modes = std::vector<std::string>{"quality"};
+  {
+    const auto doc = Parse(machine::Serialize(facts, true, kUtc));
+    const auto* refused = doc.Path("features.upscalers.xess_modes_refused");
+    const auto* pending = doc.Path("features.upscalers.xess_modes_pending");
+    Check(refused && refused->IsArray() && refused->a.size() == 1 && refused->a[0].s == "performance" &&
+          pending && pending->IsArray() && pending->a.size() == 1 && pending->a[0].s == "quality",
+          "XeSS-SR refused and pending modes are exported separately");
+  }
+  gpu.xess_refused_modes.reset(); gpu.xess_pending_modes.reset();
   {
     auto doc = Parse(machine::Serialize(facts, true, kUtc));
     const auto* xess = doc.Path("features.frame_generation.xess");
@@ -340,6 +351,8 @@ int main(int argc, char** argv) {
           "write final game fixture");
     auto xess_facts = facts;
     xess_facts.gpu.xess = true;
+    xess_facts.gpu.xess_refused_modes = std::vector<std::string>{"performance"};
+    xess_facts.gpu.xess_pending_modes = std::vector<std::string>{"quality"};
     xess_facts.gpu.xess_fg = xess_facts.gpu.xess_fg_running = true;
     xess_facts.gpu.xess_fg_maximum = xess_facts.gpu.xess_fg_device_maximum = xess_facts.gpu.xess_fg_multiplier = 2;
     xess_facts.gpu.xess_fg_reason = "";
