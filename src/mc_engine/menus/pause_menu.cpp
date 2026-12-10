@@ -21,6 +21,7 @@
 #include "settings/ui_expr_rules.h"
 #include "ui_expr_data.h"
 #include "upscaling_menu.h"
+#include "xess_menu_facts.h"
 #include "settings_ui/menu_catalog.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/modloader/modloader.h"
@@ -83,7 +84,6 @@
 #include "gpu/shadow_filter.h"
 #include "gpu/side_views.h"
 #include "gpu/vram_warning.h"
-#include "xess_menu_facts.h"
 #endif
 
 // hooks/ui.cpp: the glyph set in use (button_prompts, auto resolved).
@@ -1819,7 +1819,7 @@ const ItemDef kAntiLagXellRows[] = {kAntiLagRows[0], kXellRows[0]};
 #endif
 
 // The rows DISPLAY takes from the renderer (MenuDef::extra), after its own: the vendor's latency reducer, or none.
-const ItemDef* LowLatencyMenuRows(int& count) {
+const ItemDef* LiveLowLatencyMenuRows(int& count) {
 #if defined(LARECOMP_HAS_GPU)
     const bool xell = mcla_menu::PauseRowListed(kXellRows[0]);
     if (mcla_menu::PauseRowListed(kReflexRows[0])) {
@@ -1836,9 +1836,22 @@ const ItemDef* LowLatencyMenuRows(int& count) {
     return nullptr;
 }
 
+mcla_menu::MenuRowsLatch<ItemDef> g_latency_menu_rows;
+
+const ItemDef* LowLatencyMenuRows(int& count) {
+    return g_latency_menu_rows.Captured() ? g_latency_menu_rows.Rows(count) : LiveLowLatencyMenuRows(count);
+}
+
+bool DisplayPageRelayout(bool apply) {
+    int count = 0;
+    const ItemDef* live = LiveLowLatencyMenuRows(count);
+    const bool changed = UpscalingMenuRelayout(apply);
+    return g_latency_menu_rows.Relayout(live, count, changed, apply);
+}
+
 // DISPLAY's rows from the renderer (MenuDef::extra), after its own output rows (kVideoItems), in this order: the vendor's latency reducer (above; none where the GPU has none), then the upscaler's
 // rows and frame generation's (frame_generation_menu.h UpscalingPageRows: UPSCALING, its mode row, SHARPNESS, the denoiser row where this PC has one, FRAME GENERATION, its multiplier and its FPS
-// LIMIT), 8 at most. UpscalingMenuRelayout is the relayout hook for the DISPLAY page and determines which rows a PC lists. The combined table is
+// LIMIT). DisplayPageRelayout tracks both the latency and upscaling rows. The combined table is
 // made once per combination of the two and kept: the menu holds pointers into it.
 const ItemDef* DisplayPageRows(int& count) {
     int latency_count = 0;
@@ -2622,11 +2635,11 @@ const MenuDef kMenus[] = {
      kExtrasHubItems, int(sizeof(kExtrasHubItems) / sizeof(kExtrasHubItems[0]))},
     // Reached through a hub.
     // The output rows (kVideoItems), then (MenuDef::extra: they follow the PC and the settings) the vendor's latency reducer, the upscaler's rows with the denoiser row where this PC has one, and
-    // frame generation's; on XENIA RENDER SCALE is the only upscaling row. The page whose rows can change while the game runs (UpscalingMenuRelayout).
+    // frame generation's; on XENIA RENDER SCALE is the only upscaling row. The page's rows can change while the game runs.
     {"PM_RxTabVideo", "DISPLAY", "Window, upscaling, frame rate, latency.",
      "RxVideoMenu",
      kVideoItems, int(sizeof(kVideoItems) / sizeof(kVideoItems[0])),
-     DisplayPageRows, false, UpscalingMenuRelayout},
+     DisplayPageRows, false, DisplayPageRelayout},
     {"PM_RxTabImageQuality", "IMAGE QUALITY", "Anti-aliasing, filtering, sharp UI.",
      "RxImageQualityMenu",
      kImageQualityItems, int(sizeof(kImageQualityItems) / sizeof(kImageQualityItems[0]))},

@@ -490,11 +490,29 @@ void XessDisplay(const RuleBook& rules) {
     f.State("PM_RxGpuXeLL", true, " (CHECKING)", "XeLL");
     f.B("features.latency.xell", false);
     f.State("PM_RxGpuXeLL", false, " (N/A)", "XeLL");
+    f.B("features.latency.xell", true);
+    f.S("mcla_gpu_low_latency", "auto");
+    f.B("features.latency.auto_on", false);
+    f.B("features.latency.xell_running", true);
+    f.Decodes("PM_RxGpuXeLL", "on");
+    f.B("features.latency.xell_running", false);
+    f.Decodes("PM_RxGpuXeLL", "off");
 }
 
 void XessNativeFacts(const RuleBook& rules) {
     using namespace mcla::gpu;
     using namespace mcla::gpu::latency;
+    int old_rows[] = {1}, new_rows[] = {1, 2};
+    mcla_menu::MenuRowsLatch<int> latch;
+    Check(!latch.Changed(old_rows, 1), "native XeLL", "unbuilt layout");
+    Check(!latch.Relayout(old_rows, 1, false, true), "native XeLL", "capture initial layout");
+    int count = 0;
+    Check(latch.Relayout(new_rows, 2, false, false) && latch.Rows(count) == old_rows && count == 1,
+          "native XeLL", "open layout stays stable until rebuild");
+    latch.Relayout(new_rows, 2, false, true);
+    Check(!latch.Relayout(new_rows, 2, false, false) && latch.Rows(count) == new_rows && count == 2,
+          "native XeLL", "rebuilt layout receives XeLL");
+    Check(latch.Relayout(new_rows, 2, true, false), "native XeLL", "upscaler layout change retained");
     auto facts = mcla_menu::ReadXessMenuFacts({}, {});
     Check(!facts.fg && !facts.xell_fg && !facts.xell, "native XeSS", "pending is unknown");
     facts = mcla_menu::ReadXessMenuFacts({XessFgReason::kReady, 0, 4, 3, true},

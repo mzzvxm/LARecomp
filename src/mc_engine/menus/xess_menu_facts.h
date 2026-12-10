@@ -7,6 +7,22 @@
 
 namespace mcla_menu {
 
+template <typename Row> class MenuRowsLatch {
+ public:
+    void Capture(const Row* rows, int count) { rows_ = rows; count_ = count; captured_ = true; }
+    bool Changed(const Row* rows, int count) const { return captured_ && (rows_ != rows || count_ != count); }
+    bool Relayout(const Row* rows, int count, bool upscaling_changed, bool apply) {
+        if (apply) { Capture(rows, count); return false; }
+        return upscaling_changed || Changed(rows, count);
+    }
+    bool Captured() const { return captured_; }
+    const Row* Rows(int& count) const { count = count_; return rows_; }
+ private:
+    const Row* rows_ = nullptr;
+    int count_ = 0;
+    bool captured_ = false;
+};
+
 struct XessMenuFacts {
     std::optional<bool> fg, fg_running, xell, xell_fg, xell_listed;
     bool xell_required = false;
