@@ -505,12 +505,12 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
     REXLOG_INFO("[gpu] XeLL standalone: {}; pass-through unavailable", xess::StartupStatus()[1].detail);
     return {};
   }
-  PublishXellFgProbe(true);
   auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
   std::string why = "no D3D12 device";
   auto reducer = native ? D3D12Xell::Create(native, *api, why) : nullptr;
   const auto failure = why == "unsupported driver" ? XellReason::kDriver
                        : why == "unsupported device" ? XellReason::kDevice : XellReason::kFailed;
+  PublishXellFgProbe(XellFgProbeAccepted(bool(reducer), failure));
   PublishXellProbe(XellProbeResult(adapter_reason, bool(adapter_refusal), bool(reducer), failure));
   std::string_view verdict = "eligible";
   if (chain.present_topology() != PresentTopology::kSameAdapter) {
