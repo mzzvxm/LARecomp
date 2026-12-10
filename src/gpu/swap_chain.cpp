@@ -35,6 +35,7 @@
 #include "fg_xess_present_capture.h"
 #include "fg_xess_frame_inputs.h"
 #include "fg_xess_multiplier.h"
+#include "fg_xess_present_status.h"
 #include "fg_xess_probe.h"
 #include "fg_xess_sdk_tags.h"
 #include "latency_backend.h"
@@ -193,8 +194,7 @@ struct SwapChain::XessProxy {
   XessFgSubmission submission;
   XessFgMultiplier multiplier;
   uint32_t device_limit = 0;
-  uint64_t generated = 0, real = 0, status_failures = 0, skipped = 0;
-  int last_skip = 0;
+  XessFgPresentStats present_stats;
   int last_warning = 0;
   bool failed = false;
   ComPtr<IDXGIFactory4> capture_factory;
@@ -284,7 +284,8 @@ struct SwapChain::XessProxy {
     if (proxy && proxy->context) {
       g_xess_fg_status.SetRunning(false);
       REXLOG_INFO("[gpu] XeSS FG: presented {} real and {} generated frames, {} skipped (last {}), {} status failures",
-                  proxy->real, proxy->generated, proxy->skipped, proxy->last_skip, proxy->status_failures);
+                  proxy->present_stats.real, proxy->present_stats.generated, proxy->present_stats.skipped,
+                  proxy->present_stats.last_skip, proxy->present_stats.status_failures);
       if (!latency::XellProxyCallsRetired()) {
         REXLOG_WARN("[gpu] XeSS FG: retaining the proxy while a XeLL call is in flight");
         (void)proxy.release();
@@ -467,7 +468,7 @@ void SwapChain::TagXessFrame(plume::RenderCommandList* list, const XessFrameInpu
                      [this] { return !device_->CheckLost("XeSS frame tag"); });
   const bool complete = !proxy.failed && frame.depth && frame.motion && frame.hudless && frame.ui &&
                         latency::XellOwnsPacing() && latency::XellFgHandoverReady();
-  proxy.submission.Prepare(id, complete, tags);
+  proxy.submission.Prepare(id, complete, tags, proxy.multiplier.reset_token());
   proxy.Warn(tags.warning_result());
   if (id && complete) backend::InvalidateAfterExternalWork(list);
   if (proxy.submission.failed() && !device_->IsLost()) XessProxy::Check("tag frame", tags.last_result());
@@ -512,23 +513,13 @@ void SwapChain::AfterXessPresent() {
   if (!xess_proxy_ || !xess_proxy_->submission.enabled() || device_->CheckLost("after XeSS present")) return;
   auto& proxy = *xess_proxy_;
   xefg_swapchain_present_status_t status{};
-  if (proxy.api.xefgSwapChainGetLastPresentStatus(proxy.context, &status) != XEFG_SWAPCHAIN_RESULT_SUCCESS) {
-    ++proxy.status_failures;
-    return;
-  }
-  if (status.framesPresented) {
-    ++proxy.real;
-    proxy.generated += status.framesPresented - 1;
-    if (status.frameGenResult == XEFG_SWAPCHAIN_RESULT_SUCCESS) proxy.multiplier.PresentSucceeded();
-  }
-  if (status.frameGenResult != XEFG_SWAPCHAIN_RESULT_SUCCESS) {
-    ++proxy.skipped;
-    proxy.last_skip = int(status.frameGenResult);
-    if (proxy.last_skip < 0 && !proxy.failed) {
-      proxy.failed = true;
-      g_xess_fg_status.Set(XessFgReason::kFailed);
-      REXLOG_WARN("[gpu] XeSS FG: interpolation failed ({})", proxy.last_skip);
-    }
+  const bool queried = proxy.api.xefgSwapChainGetLastPresentStatus(proxy.context, &status) == XEFG_SWAPCHAIN_RESULT_SUCCESS;
+  const bool failed = proxy.present_stats.Observe(proxy.multiplier, proxy.submission.TakePresentReset(), queried,
+                                                  status.framesPresented, int(status.frameGenResult));
+  if (failed && !proxy.failed) {
+    proxy.failed = true;
+    g_xess_fg_status.Set(XessFgReason::kFailed);
+    REXLOG_WARN("[gpu] XeSS FG: interpolation failed ({})", proxy.present_stats.last_skip);
   }
 #endif
 }
