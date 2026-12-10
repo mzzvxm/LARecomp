@@ -90,6 +90,12 @@ void CheckFrameGenerationHandover() {
   Check(amd(true, true) && !active && driver_calls == 2,
         "Anti-Lag is acknowledged only after the driver accepts off");
   Check(amd(false, false) && driver_calls == 2, "an uninitialized Anti-Lag has no driver call");
+  active = true;
+  Check(mcla::gpu::latency::DisableAntiLag(true, active, [&] { ++driver_calls; return false; }) &&
+        !active && driver_calls == 3, "ordinary Anti-Lag off preserves its previous result on update failure");
+  active = true;
+  Check(!amd(true, false) && active && driver_calls == 4,
+        "the XeLL handover still reports a refused Anti-Lag update");
   mcla::gpu::latency::XellFgHandover refused;
   refused.Request(true);
   Check(!refused.Quiesce([&] { refused.Block(); return false; }) && !refused.Ready() &&
