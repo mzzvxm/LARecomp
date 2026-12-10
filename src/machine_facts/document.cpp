@@ -165,11 +165,9 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   Field(out, "fsr31", gpu.fsr31_fg);
   Field(out, "dlss", gpu.dlss_fg);
   Field(out, "xess", gpu.xess_fg);
-  Field(out, "xess_running", gpu.xess_fg_running);
   Field(out, "xess_reason", gpu.xess_fg_reason);
   Field(out, "xess_multiplier_max", gpu.xess_fg_maximum);
   Field(out, "xess_device_multiplier_max", gpu.xess_fg_device_maximum);
-  Field(out, "xess_multiplier", gpu.xess_fg_multiplier);
   if (selected && selected->vendor_id && !selected->name.empty()) {
     out.Field("dlss_card", selected->vendor_id == mcla::gpu::gpu_class::kVendorNvidia &&
                           mcla::gpu::dlss::NameLooksLikeFrameGeneration(selected->name));
@@ -183,8 +181,6 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   Field(out, "auto_on", gpu.latency_auto);
   Field(out, "xell", gpu.xell);
   Field(out, "xell_reason", gpu.xell_reason);
-  Field(out, "xell_required", gpu.xell_required);
-  Field(out, "xell_running", gpu.xell_running);
   Field(out, "xell_fg", gpu.xell_fg);
   Field(out, "xell_listed", gpu.xell_listed);
   out.EndObject().Key("denoiser").BeginObject();

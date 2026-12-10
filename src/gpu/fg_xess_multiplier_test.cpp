@@ -81,6 +81,9 @@ int main() {
         snapshot.multiplier == 2 && snapshot.running, "ready status keeps the driver limit and actual count");
   facts.SetRunning(false);
   check(!facts.Read().running && facts.Read().maximum == 2, "stopping keeps the known cap");
+  facts.ClearEffective();
+  check(!facts.Read().running && !facts.Read().multiplier && facts.Read().maximum == 2,
+        "retiring the proxy clears its effective count but keeps its known cap");
   for (const auto reason : {XessFgReason::kWindows, XessFgReason::kD3d12, XessFgReason::kFiles,
                             XessFgReason::kLatency, XessFgReason::kDevice, XessFgReason::kDriver,
                             XessFgReason::kMemory, XessFgReason::kFailed, XessFgReason::kDeviceLost}) {
@@ -120,6 +123,9 @@ int main() {
   facts.ClearAttempt();
   check(facts.Read().capability == XessFgReason::kDeviceLost && facts.Read().reason == XessFgReason::kDeviceLost,
         "device loss invalidates the capability and cannot be cleared by deselection");
+  check(!mcla::gpu::MayClearXessAttempt(true, false) && !mcla::gpu::MayClearXessAttempt(true, true) &&
+        !mcla::gpu::MayClearXessAttempt(false, true) && mcla::gpu::MayClearXessAttempt(false, false),
+        "a failed attempt remains refused until deselection and proxy retirement");
   {
     int context = 1, creates = 0, queries = 0, destroys = 0;
     uint32_t maximum = 1;

@@ -55,7 +55,8 @@ struct Fixture final : Env {
     Value Setting(std::string_view key) const override { return Get(settings, key); }
     Value Fact(std::string_view key) const override {
         if (native_fg && native_xell && (key.starts_with("features.frame_generation.xess") ||
-                                        key.starts_with("features.latency.xell")))
+                                        key.starts_with("features.latency.xell") ||
+                                        key.starts_with("live.xell_") || key == "live.xess_multiplier"))
             return mcla_menu::XessMenuFact(key, *native_fg, *native_xell);
         return Get(facts, key);
     }
@@ -482,9 +483,9 @@ void XessDisplay(const RuleBook& rules) {
     Check(std::find(borderless_ids.begin(), borderless_ids.end(), "xess") != borderless_ids.end(), "XeSS FG", "borderless restores choice");
     f.S("mcla_gpu_frame_generation", "xess");
     f.B("live.frame_generation_applying", false);
-    f.B("features.frame_generation.xess_running", true);
+    f.B("live.frame_generation_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4);
-    f.N("features.frame_generation.xess_multiplier", 3);
+    f.N("live.xess_multiplier", 3);
     f.Decodes("PM_RxGpuFrameGenMult", "3");
     Check(f.Row("PM_RxGpuFrameGenMult").Choices().size() == 3, "XeSS FG", "multiplier cap");
     f.Label("PM_RxGpuFrameGenFps", "30", "", "30 (90 SHOWN)", 30);
@@ -492,12 +493,12 @@ void XessDisplay(const RuleBook& rules) {
         Check(false, "XeLL", "row exists");
         return;
     }
-    f.B("features.latency.xell_required", true);
+    f.B("live.xell_required", true);
     Check(f.Row("PM_RxGpuXeLL").IsListed(), "XeLL", "required row listed");
     f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
     f.Decodes("PM_RxGpuXeLL", "on");
     Check(ValueText(f.Setting("mcla_gpu_low_latency")) == "off", "XeLL", "saved choice kept");
-    f.B("features.latency.xell_required", false);
+    f.B("live.xell_required", false);
     f.B("features.latency.xell_listed", true);
     f.facts.erase("features.latency.xell");
     f.State("PM_RxGpuXeLL", true, " (CHECKING)", "XeLL");
@@ -506,9 +507,9 @@ void XessDisplay(const RuleBook& rules) {
     f.B("features.latency.xell", true);
     f.S("mcla_gpu_low_latency", "auto");
     f.B("features.latency.auto_on", false);
-    f.B("features.latency.xell_running", true);
+    f.B("live.xell_running", true);
     f.Decodes("PM_RxGpuXeLL", "on");
-    f.B("features.latency.xell_running", false);
+    f.B("live.xell_running", false);
     f.Decodes("PM_RxGpuXeLL", "off");
 }
 
@@ -551,6 +552,29 @@ void XessSrDisplay(const RuleBook& rules) {
     f.Label("PM_RxGpuUpscMode", "ultra_quality_plus", "", "ULTRA QUAL+ (N/A)");
     f.B("live.hdr_active", true);
     f.State("PM_RxGpuUpsc", true, " (HDR)");
+}
+
+void XessStaleMachineFacts(const RuleBook& rules) {
+    Fixture f(rules);
+    f.F("os.name", "windows"); f.F("api.name", "d3d12");
+    f.S("mcla_gpu_frame_generation", "xess"); f.S("mcla_gpu_low_latency", "off");
+    f.settings["mcla_gpu_frame_generation_multiplier"] = Value::Number(3);
+    f.B("features.frame_generation.xess", true); f.B("features.latency.xell_fg", true);
+    f.B("features.latency.xell_listed", false); f.B("features.frame_generation.xess_running", true);
+    f.B("features.latency.xell_required", true); f.B("features.latency.xell_running", true);
+    f.N("features.frame_generation.xess_multiplier_max", 4); f.N("features.frame_generation.xess_multiplier", 4);
+    f.F("features.latency.xell_reason", "XeLL requires XeSS frame generation on this GPU");
+    f.State("PM_RxFpsCap", true);
+    f.Decodes("PM_RxGpuFrameGenMult", "3");
+    f.Decodes("PM_RxGpuXeLL", "off");
+    f.State("PM_RxGpuXeLL", false, " (FG ONLY)", "XeLL");
+    f.B("live.frame_generation_running", true);
+    f.B("live.xell_required", true); f.B("live.xell_running", true);
+    f.N("live.xess_multiplier", 2);
+    f.State("PM_RxFpsCap", false, " (FRAME GEN)");
+    f.Decodes("PM_RxGpuFrameGenMult", "2");
+    f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
+    f.Decodes("PM_RxGpuXeLL", "on");
 }
 
 void XessNativeFacts(const RuleBook& rules) {
@@ -780,6 +804,7 @@ int main(int argc, char** argv) {
     FrameGenerationAndLatency(fixture);
     XessDisplay(rules);
     XessSrDisplay(rules);
+    XessStaleMachineFacts(rules);
     XessNativeFacts(rules);
     VulkanLatency(rules);
     Denoiser(fixture);

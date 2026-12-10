@@ -147,25 +147,24 @@ int main(int argc, char** argv) {
     const auto* max = doc.Path("features.frame_generation.xess_multiplier_max");
     Check(xess && xess->IsNull() && max && max->IsNull(), "unprobed XeSS FG stays unknown");
     gpu.xess_fg = true;
-    gpu.xess_fg_running = true;
     gpu.xess_fg_device_maximum = 4;
     gpu.xess_fg_maximum = 2;
-    gpu.xess_fg_multiplier = 2;
     doc = Parse(machine::Serialize(facts, false, kUtc));
     xess = doc.Path("features.frame_generation.xess");
     const auto* device_max = doc.Path("features.frame_generation.xess_device_multiplier_max");
     max = doc.Path("features.frame_generation.xess_multiplier_max");
-    const auto* running = doc.Path("features.frame_generation.xess_running");
-    Check(xess && xess->IsBool() && xess->b && running && running->IsBool() && running->b &&
+    Check(xess && xess->IsBool() && xess->b &&
           device_max && device_max->IsNumber() && device_max->n == 4 &&
           max && max->IsNumber() && max->n == 2, "XeSS FG reports the device and driver caps");
+    Check(!doc.Path("features.frame_generation.xess_running") &&
+          !doc.Path("features.frame_generation.xess_multiplier"), "machine facts omit live XeSS state");
     gpu.xess_fg = false;
     gpu.xess_fg_reason = "Update the graphics driver";
     doc = Parse(machine::Serialize(facts, false, kUtc));
     const auto* reason = doc.Path("features.frame_generation.xess_reason");
     Check(reason && reason->IsString() && reason->s == *gpu.xess_fg_reason, "XeSS FG refusal reason");
-    gpu.xess_fg.reset(); gpu.xess_fg_running.reset(); gpu.xess_fg_device_maximum.reset();
-    gpu.xess_fg_maximum.reset(); gpu.xess_fg_multiplier.reset(); gpu.xess_fg_reason.reset();
+    gpu.xess_fg.reset(); gpu.xess_fg_device_maximum.reset();
+    gpu.xess_fg_maximum.reset(); gpu.xess_fg_reason.reset();
   }
   {
     auto doc = Parse(machine::Serialize(facts, false, kUtc));
@@ -173,17 +172,14 @@ int main(int argc, char** argv) {
     Check(xell && xell->IsNull(), "unprobed XeLL stays unknown");
     gpu.xell = false;
     gpu.xell_reason = "XeLL requires XeSS frame generation on this GPU";
-    gpu.xell_required = true;
-    gpu.xell_running = true;
     doc = Parse(machine::Serialize(facts, false, kUtc));
     xell = doc.Path("features.latency.xell");
     const auto* reason = doc.Path("features.latency.xell_reason");
-    const auto* required = doc.Path("features.latency.xell_required");
-    const auto* running = doc.Path("features.latency.xell_running");
     Check(xell && xell->IsBool() && !xell->b && reason && reason->IsString() &&
-          reason->s == *gpu.xell_reason && required && required->IsBool() && required->b &&
-          running && running->IsBool() && running->b, "XeSS FG can require XeLL where standalone is refused");
-    gpu.xell.reset(); gpu.xell_reason.reset(); gpu.xell_required.reset(); gpu.xell_running.reset();
+          reason->s == *gpu.xell_reason, "XeLL standalone refusal is persisted");
+    Check(!doc.Path("features.latency.xell_required") && !doc.Path("features.latency.xell_running"),
+          "machine facts omit live XeLL state");
+    gpu.xell.reset(); gpu.xell_reason.reset();
   }
   for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
     gpu.dlss_files = value;
@@ -353,12 +349,12 @@ int main(int argc, char** argv) {
     xess_facts.gpu.xess = true;
     xess_facts.gpu.xess_refused_modes = std::vector<std::string>{"performance"};
     xess_facts.gpu.xess_pending_modes = std::vector<std::string>{"quality"};
-    xess_facts.gpu.xess_fg = xess_facts.gpu.xess_fg_running = true;
-    xess_facts.gpu.xess_fg_maximum = xess_facts.gpu.xess_fg_device_maximum = xess_facts.gpu.xess_fg_multiplier = 2;
+    xess_facts.gpu.xess_fg = true;
+    xess_facts.gpu.xess_fg_maximum = xess_facts.gpu.xess_fg_device_maximum = 2;
     xess_facts.gpu.xess_fg_reason = "";
     xess_facts.gpu.xell = false;
     xess_facts.gpu.xell_reason = "XeLL requires XeSS frame generation on this GPU";
-    xess_facts.gpu.xell_required = xess_facts.gpu.xell_running = xess_facts.gpu.xell_fg = true;
+    xess_facts.gpu.xell_fg = true;
     Check(machine::WriteDocument(output / "machine.xess.json", machine::Serialize(xess_facts, false, kUtc), error),
           "write XeSS capability fixture");
     Check(machine::WriteDocument(output / "machine.unresolved.json", missing, error),

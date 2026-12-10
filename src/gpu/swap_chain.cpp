@@ -288,7 +288,7 @@ struct SwapChain::XessProxy {
 
   static bool Release(std::unique_ptr<XessProxy>& proxy) {
     if (proxy && proxy->context) {
-      g_xess_fg_status.SetRunning(false);
+      g_xess_fg_status.ClearEffective();
       REXLOG_INFO("[gpu] XeSS FG: presented {} real and {} generated frames, {} skipped (last {}), {} status failures",
                   proxy->present_stats.real, proxy->present_stats.generated, proxy->present_stats.skipped,
                   proxy->present_stats.last_skip, proxy->present_stats.status_failures);
