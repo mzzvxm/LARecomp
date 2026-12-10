@@ -24,6 +24,7 @@
 #include "hlsl/interior_camera_rules.hlsli"
 #include "light_manager.h"
 #include "light_composite_rules.h"
+#include "denoiser_reference_rules.h"
 #include "live_text.h"
 #include "mc_engine/camera/menu_camera.h"
 #include "menu_world.h"
@@ -680,8 +681,12 @@ bool VirtualBounce::Record(const ResolveCache::Summary& summary, plume::RenderCo
   if (combined) timing_->Mark(list, "light composite");
   else timing_->Mark(list, "vpl composite");
   auto* composite = combined ? program.combined_composite.get() : program.composite.get();
+  const bool capture_gi = denoiser_reference::CanCaptureComposite(gi_buffer != nullptr, has_beams, has_direct);
+  if (capture_gi) gi->ReferenceCompositeBegin(*list, *colour->texture, colour->format, colour->layout,
+                                               colour->width, colour->height, colour->scale.n, colour->host_samples);
   Draw(list, slot, *composite, *target, combined ? target_width : sf.render[0],
        combined ? target_height : sf.render[1], false);
+  if (capture_gi) gi->ReferenceCompositeEnd(*list);
   if (combined) timing_->Mark(list, "after light composite");
   else timing_->Mark(list, "after vpl");
   recorded_ = has_beams;
