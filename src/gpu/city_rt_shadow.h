@@ -168,6 +168,8 @@ class CityRtShadow {
     denoiser::Plan plan;
     denoiser::Outcome outcome;
     uint64_t frame;
+    std::optional<uint64_t> capture_update;
+    bool gpu_guard;
   };
   std::optional<SigmaRouteWork> sigma_route_work_;
   std::optional<denoiser::Result> sigma_last_route_;
