@@ -1,7 +1,14 @@
 #pragma once
 #include <xell/xell_d3d12.h>
 #include "latency_xell_pacing.h"
+#include "latency_xell_status.h"
 namespace mcla::gpu::latency {
+
+constexpr XellReason XellStartFailureReason(xell_result_t result) {
+  if (result == XELL_RESULT_ERROR_UNSUPPORTED_DEVICE) return XellReason::kDevice;
+  if (result == XELL_RESULT_ERROR_UNSUPPORTED_DRIVER) return XellReason::kDriver;
+  return XellReason::kFailed;
+}
 
 inline xell_result_t SetXellSleepMode(const auto& api, xell_context_handle_t context, XellMode mode) {
   xell_sleep_params_t params{};

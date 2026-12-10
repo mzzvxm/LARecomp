@@ -600,7 +600,7 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(Between(adapter, "static std::shared_ptr<XellReducer> Create(", "void* Context()"),
       "StartXellContext(api, device)", "the native adapter starts contexts in pass-through");
   has(Between(adapter, "std::shared_ptr<XellReducer> CreateReplacement()", "private:"),
-      "Create(device_.Get(), api_, why)", "replacement uses the same context creation path");
+      "Create(device_.Get(), api_, why, result)", "replacement uses the same context creation path");
   has(Between(adapter, "bool DrainGpu(", "CreateReplacement()"),
       "ReadXellFence(drain_->GetCompletedValue())", "the native drain checks device removal");
 }
@@ -678,13 +678,15 @@ void CheckSdkContext() {
     mutable std::vector<xell_sleep_params_t> requests;
     mutable int contexts[2]{};
     bool refuse = false;
+    xell_result_t create_result = XELL_RESULT_SUCCESS;
+    xell_result_t mode_result = XELL_RESULT_SUCCESS;
     xell_result_t xellD3D12CreateContext(ID3D12Device*, xell_context_handle_t* handle) const {
       *handle = reinterpret_cast<xell_context_handle_t>(&contexts[!requests.empty()]);
-      return XELL_RESULT_SUCCESS;
+      return create_result;
     }
     xell_result_t xellSetSleepMode(xell_context_handle_t, const xell_sleep_params_t* params) const {
       requests.push_back(*params);
-      return refuse ? XELL_RESULT_ERROR_UNSUPPORTED_DRIVER : XELL_RESULT_SUCCESS;
+      return refuse ? XELL_RESULT_ERROR_UNSUPPORTED_DRIVER : mode_result;
     }
   } api;
   auto initial = StartXellContext(api, nullptr);
@@ -698,6 +700,25 @@ void CheckSdkContext() {
         api.requests[1].bLowLatencyMode &&
         api.requests[1].minimumIntervalUs == 16667 && !api.requests.back().bLowLatencyMode &&
         api.requests.back().minimumIntervalUs == 0, "a replacement starts off after an SDK refusal");
+  constexpr xell_result_t failures[] = {
+      XELL_RESULT_ERROR_UNSUPPORTED_DEVICE, XELL_RESULT_ERROR_UNSUPPORTED_DRIVER,
+      XELL_RESULT_ERROR_UNINITIALIZED, XELL_RESULT_ERROR_INVALID_ARGUMENT, XELL_RESULT_ERROR_DEVICE,
+      XELL_RESULT_ERROR_NOT_IMPLEMENTED, XELL_RESULT_ERROR_INVALID_CONTEXT,
+      XELL_RESULT_ERROR_UNSUPPORTED, XELL_RESULT_ERROR_UNKNOWN};
+  for (const auto result : failures) for (const bool mode_failure : {false, true}) {
+    Api fake;
+    if (mode_failure) fake.mode_result = result; else fake.create_result = result;
+    const auto start = StartXellContext(fake, nullptr);
+    const auto reason = XellStartFailureReason(start.result);
+    const auto expected = result == XELL_RESULT_ERROR_UNSUPPORTED_DEVICE ? XellReason::kDevice :
+                          result == XELL_RESULT_ERROR_UNSUPPORTED_DRIVER ? XellReason::kDriver : XellReason::kFailed;
+    Check(start.result == result && start.mode_failed == mode_failure && reason == expected &&
+          XellFgProbeAccepted(false, reason) == (expected == XellReason::kFailed) &&
+          XellProbeResult(XellReason::kUnknown, false, false, reason) == expected,
+          "create and mode failures classify the SDK result consistently");
+  }
+  Check(XellStartFailureReason(XELL_RESULT_SUCCESS) == XellReason::kFailed,
+        "a success with no context remains a retryable failure");
 }
 #endif
 
