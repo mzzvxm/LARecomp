@@ -71,6 +71,27 @@ void CheckFrameGenerationMarkerDrain() {
         "a new session accepts reducer calls again");
 }
 
+void CheckFailedProxySuspension() {
+  FrameIds ids;
+  XellPacingState state;
+  state.SetOwner(true);
+  Check(ids.Attach(), "attach the proxy failure fixture");
+  const auto id = ids.Start(kEpoch);
+  std::latch entered(1), finish(1);
+  std::thread marker([&] {
+    ids.Advance(id, kEpoch, Phase::kSleep, [&] { entered.count_down(); finish.wait(); return true; });
+  });
+  entered.wait();
+  state.Stop();
+  ids.Detach();
+  const auto safe = [&] { return XellProxyTeardownReady(true, state.BlocksSchedule(), ids.Quiesced()); };
+  Check(!safe(), "a failed suspension cannot destroy the proxy during an in-flight XeLL call");
+  Check(!XellProxyTeardownReady(false, true, false), "an ordinary drain also prevents proxy teardown");
+  finish.count_down();
+  marker.join();
+  Check(safe(), "the proxy can retire after the in-flight call finishes");
+}
+
 void RecoverAnIsolatedMarkerFailure() {
   FrameIds ids;
   XellPacingState state;
@@ -491,6 +512,7 @@ void DetachWhileSleeping() {
 
 int main() {
   CheckFrameGenerationMarkerDrain();
+  CheckFailedProxySuspension();
   RecoverAnIsolatedMarkerFailure();
   RecoverEveryMarkerPhase();
   LimitEveryMarker();
