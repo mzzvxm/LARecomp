@@ -85,6 +85,7 @@ struct CityRtShadowPush
     float4 bounds_min;
     float4 bounds_max;
     float4 light;
+    float4 sigma;  // x: render height / output height
 };
 
 #ifdef __spirv__
@@ -347,7 +348,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
             uint ignored;
             g_stats.InterlockedOr(kStatSigmaCap * 4u, 1u, ignored);
         }
-        return float4(1.0, 1.0, 1.0, SigmaRadiusWeight(radiusPixels));
+        return float4(1.0, 1.0, 1.0, SigmaRadiusWeight(radiusPixels, g_push.sigma.x));
     }
 #else
     if (distance_view)

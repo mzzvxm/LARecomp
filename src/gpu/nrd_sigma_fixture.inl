@@ -58,7 +58,7 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
       [](const NrdModule& module, Exports& exports, std::string& reason) {
         const auto load = reinterpret_cast<NrdSigmaDispatchExport>(module.Resolve("LarecompNrdSigmaDispatchV1"));
         exports.dispatch = load ? load() : nullptr;
-        exports.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV2"));
+        exports.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve("LarecompNrdSigmaShaderV3"));
         const auto* api = exports.dispatch;
         if (api && api->plume_abi && std::string_view(api->plume_abi) == LARECOMP_NRD_PLUME_ABI && api->create &&
             api->destroy && api->record && api->submitted && api->release && exports.shader) return true;
@@ -263,8 +263,8 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
     return Fail("directional penumbra units, miss or exclusion");
   if (std::abs(int(weighted_hit) - 0x2fb6) > 1)
     return Fail("the packed radius must follow the per-pixel weight");
-  if (std::abs(int(clamped_hit) - 0x2fae) > 1)
-    return Fail("the packed radius must retain its small-disc floor");
+  if (std::abs(int(clamped_hit) - 0x2bb6) > 1)
+    return Fail("the packed radius must preserve a small per-pixel weight");
   if (dark > 2 || open < 253 || fallback != 48) return Fail("SIGMA shadow, open, or excluded receiver");
   if (both != 48 || neither != 255) return Fail("SIGMA changed the car shadow or untraced openness");
   return mid == 64 || Fail("half-encoded shadow must decode to quarter openness");

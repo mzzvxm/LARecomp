@@ -104,6 +104,7 @@ class CityRtShadow {
     bool camera_cut = false;
     float raster_jitter[2] = {};
     uint32_t render_size[2] = {};
+    float render_to_output = 1.0f;
   };
   struct Result {
     bool recorded = false;
@@ -119,7 +120,7 @@ class CityRtShadow {
   std::string CensusText() const;
 
  private:
-  // The push block (hlsl/city_rt_shadow_cs.hlsl CityRtShadowPush), 96 bytes.
+  // The push block (hlsl/city_rt_shadow_cs.hlsl CityRtShadowPush), 112 bytes.
   struct Push {
     uint32_t slots[4];  // the depth image's slot, its width and height, the flags (city_rt_shadow_rules.h kFlag*)
     uint32_t noise[4];  // the noise's shift, the ray mask, the frame serial, the car image's slot
@@ -127,8 +128,9 @@ class CityRtShadow {
     float bounds_min[4];
     float bounds_max[4];
     float light[4];     // the direction to the sun in view space, the tangent of the sun disc's radius
+    float sigma[4];     // render-to-output scale
   };
-  static_assert(sizeof(Push) == 96);
+  static_assert(sizeof(Push) == 112);
   static constexpr uint32_t kTextureSet = 0;
   static constexpr uint32_t kOutputSet = 1;
   static constexpr uint32_t kSceneSet = 2;

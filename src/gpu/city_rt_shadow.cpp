@@ -440,6 +440,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     push.light[c] = in.to_sun[c] / std::sqrt(sun_length);
   }
   push.light[3] = rules::kSunRadiusTan * sun_scale;
+  push.sigma[0] = in.render_to_output;
 
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
