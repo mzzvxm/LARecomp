@@ -1,4 +1,5 @@
 #include "citypack/hit_reader.h"
+#include "citypack/hit_corner_codec.h"
 
 #include <fstream>
 
@@ -107,7 +108,7 @@ bool HitReader::ReadBlob(uint32_t sector, MeshKind kind, HitBlob* out, std::stri
     if (error) *error = "a blob of the city hit file could not be read";
     return false;
   }
-  if (!DecodeHitBlob(bytes.data(), bytes.size(), out, error)) return false;
+  if (!DecodeHitBlobAny(bytes.data(), bytes.size(), out, error)) return false;
   if (out->triangle_count != (hi ? s.hi_triangles : s.lod_triangles)) {
     if (error) *error = "a hit blob's triangle count is not its record's";
     return false;

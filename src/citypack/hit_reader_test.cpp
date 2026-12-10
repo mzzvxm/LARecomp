@@ -2,8 +2,8 @@
 // folder, opens it beside a made-up base pack identity, and checks what it reads back and what it refuses. No game files, no renderer, no GPU; exit 0 = passed.
 //
 //   build: cmake --build <dir> --target larecomp_hit_reader_test, then run src/citypack/larecomp_hit_reader_test [<scratch folder>]
-//   or by hand: clang++ -std=c++23 -O1 -I src src/citypack/hit_reader_test.cpp src/citypack/hit_reader.cpp src/citypack/city_hit_format.cpp src/citypack/pack_format.cpp src/citypack/pack_reader.cpp
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "citypack/hit_reader.h"
+#include "citypack/hit_corner_codec.h"
 
 using namespace larecomp::citypack;
 
@@ -108,8 +109,18 @@ Built BuildFile(const BaseIdentity& base) {
   std::vector<HitSectorRecord> records(kSectors);
   out.hi.resize(kSectors);
   out.lod.resize(kSectors);
+  uint32_t blob_number = 0;
   const auto put_blob = [&](const HitBlob& blob, uint64_t* offset, uint32_t* size) {
-    const std::vector<uint8_t> bytes = EncodeHitBlob(blob);
+    std::vector<uint8_t> bytes;
+    const uint32_t variant = blob_number++ % 3;
+    if (variant != 2) {
+      uint32_t encoding = 0;
+      const auto stream = EncodeIndexedCornersZ(blob.corners.data(), blob.corners.size() / 2, variant == 0 ? 3 : 0, &encoding);
+      if (blob_number == 1) Check(encoding == kIndexedCornersZstd, "the first blob uses compressed indexed corners");
+      bytes = AssembleIndexedHitBlob(blob, stream, encoding);
+    } else {
+      bytes = EncodeHitBlob(blob);
+    }
     while (blob_at % kHitSectionAlignment != 0) {
       blobs.push_back(0);
       ++blob_at;
@@ -126,6 +137,7 @@ Built BuildFile(const BaseIdentity& base) {
     r.lod_triangles = base.sectors[i].lod_triangles;
     if (r.hi_triangles != 0) {
       out.hi[i] = MakeBlob(rng, r.hi_triangles);
+      if (i == 0) std::fill(out.hi[i].corners.begin(), out.hi[i].corners.end(), 0x12345678u);
       r.hi_runs = uint32_t(out.hi[i].runs.size());
       put_blob(out.hi[i], &r.hi_offset, &r.hi_size);
     }
