@@ -767,6 +767,19 @@ int main(int argc, char** argv) {
   const float native_wide = sigma_pixels::SigmaProjectedRadius(60.0f, tangent, 8.0f, tan_y, 360.0f);
   CHECK(fsr_wide < sigma_pixels::kSigmaKernelPixels);
   CHECK(native_wide > sigma_pixels::kSigmaKernelPixels);
+  // At a 43-degree vertical field of view, this far blocker still exceeds
+  // the kernel after halving the native 4K trace grid. Quarter size fits.
+  const float tan_43 = std::tan(43.0f * 3.14159265358979323846f / 360.0f);
+  const float far_tangent = 3.0f * kSunRadiusTan;
+  CHECK(sigma_pixels::SigmaProjectedRadius(58.0f, far_tangent, 15.0f, tan_43, 1080.0f) >
+        sigma_pixels::kSigmaKernelPixels);
+  CHECK(sigma_pixels::SigmaProjectedRadius(58.0f, far_tangent, 15.0f, tan_43, 540.0f) >
+        sigma_pixels::kSigmaKernelPixels);
+  CHECK(sigma_pixels::SigmaProjectedRadius(58.0f, far_tangent, 15.0f, tan_43, 270.0f) <
+        sigma_pixels::kSigmaKernelPixels);
+  // A finite grid can also run out of levels: do not assume one row fits.
+  CHECK(sigma_pixels::SigmaProjectedRadius(700.0f, 16.0f * kSunRadiusTan, 0.2f, tan_43, 1.0f) >
+        sigma_pixels::kSigmaKernelPixels);
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 1.0f) - 0.5f) < 1e-6f);
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 0.65f) - 0.325f) < 1e-6f);
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(16.0f, 0.65f) - 1.0f) < 1e-6f);
