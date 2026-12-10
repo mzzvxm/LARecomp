@@ -46,6 +46,7 @@
 static const uint kFlagSigmaClear = 1u << 6;
 static const uint kFlagSigmaFallback = 1u << 7;
 static const uint kStatSigmaCap = 29u;
+static const uint kStatSigmaOverBound = 30u;
 #endif
 
 #define CITY_RT_MASK_CITY 0x80  // city_rt_rules.h kMaskCity: the one bit of the instance mask the car scene does not use
@@ -297,11 +298,10 @@ float3 RayAboveReceiver(float3 direction, float3 normal)
     return above < kMinAbove ? normalize(direction + (kMinAbove - above) * normal) : direction;
 }
 
-float NearestSunHit(float3 origin, float3 normal, float lift, uint2 pixel, uint ray_mask, float cone)
+float NearestSunHit(float3 origin, float3 direction, float3 normal, float lift, uint2 pixel, uint ray_mask, float cone)
 {
     uint path = 0u;
     float distance;
-    const float3 direction = RayAboveReceiver(g_push.light.xyz, normal);
     if (!TraceSunRay(origin, direction, g_push.lens.z, ray_mask, pixel, 0u, cone,
                      RAY_FLAG_NONE, path, distance)) return kSunRayMiss;
     // Penumbra width uses the distance from the shaded surface to the hit.
@@ -337,9 +337,24 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     const float cone = footprint_unit * t;
 #if CITY_RT_SIGMA
     {
-        const float distance = NearestSunHit(origin, n, lift, pixel, ray_mask, cone);
+        // SIGMA accumulates a fresh disc sample even when the contact path has no history.
+        const uint noiseCode = (g_push.noise.z & 1023u) | (g_push.noise.x & kCityNoiseBlueFlag);
+        const float2 noise = CityRtShadowNoise(int(pixel.x), int(pixel.y), noiseCode);
+        float3 sx, sy;
+        Frame(to_sun, sx, sy);
+        const float2 d = DiscSample(0u, 1u, noise.x, noise.y);
+        const float3 direction = RayAboveReceiver(normalize(to_sun + sx * (d.x * g_push.light.w) + sy * (d.y * g_push.light.w)), n);
+        const float distance = NearestSunHit(origin, direction, n, lift, pixel, ray_mask, cone);
         g_distance[pixel] = float4(distance, n);
         const float radiusPixels = SigmaProjectedRadius(distance, g_push.light.w, t, g_push.lens.y, float(size.y));
+        const float excess = distance < kSunRayMiss && isfinite(radiusPixels) && SunGridOverBound(radiusPixels)
+            ? radiusPixels : 0.0;
+        const float waveExcess = WaveActiveMax(excess);
+        if (WaveIsFirstLane() && waveExcess > 0.0)
+        {
+            uint ignored;
+            g_stats.InterlockedMax(kStatSigmaOverBound * 4u, asuint(waveExcess), ignored);
+        }
         // SIGMA divides the packed radius by the world size of a native pixel
         // at this view Z, then clamps it to SIGMA_MAX_PIXEL_RADIUS.
         if (WaveActiveAnyTrue(distance < kSunRayMiss && radiusPixels > kSigmaKernelPixels) && WaveIsFirstLane())
@@ -347,12 +362,12 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
             uint ignored;
             g_stats.InterlockedOr(kStatSigmaCap * 4u, 1u, ignored);
         }
-        return float4(1.0, 1.0, 1.0, SigmaRadiusWeight(radiusPixels, g_push.sigma.x));
+        return float4(1.0, 1.0, 1.0, kSigmaSampledDiscWeight);
     }
 #else
     if (distance_view)
     {
-        return float4(1.0, DistanceViewValue(NearestSunHit(origin, n, lift, pixel, ray_mask, cone)), 1.0, 1.0);
+        return float4(1.0, DistanceViewValue(NearestSunHit(origin, RayAboveReceiver(to_sun, n), n, lift, pixel, ray_mask, cone)), 1.0, 1.0);
     }
     const uint rays = clamp(g_push.slots.w & 0xFu, 1u, 8u);
 #endif
@@ -452,7 +467,11 @@ void main(uint3 id : SV_DispatchThreadID)
 #if CITY_RT_SIGMA
     if ((flags & kFlagSigmaClear) != 0u)
     {
-        if (all(id.xy == 0u)) g_stats.Store(kStatSigmaCap * 4u, 0u);
+        if (all(id.xy == 0u))
+        {
+            g_stats.Store(kStatSigmaCap * 4u, 0u);
+            g_stats.Store(kStatSigmaOverBound * 4u, 0u);
+        }
         return;
     }
     if (all(id.xy == 0u)) { uint ignored; g_stats.InterlockedOr(kStatSigmaCap * 4u, 2u, ignored); }

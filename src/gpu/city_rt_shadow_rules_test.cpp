@@ -21,7 +21,7 @@
 
 #include "city_rt_shadow_rules.h"
 #include "denoiser_router.h"
-#include "nrd_sun_grid.h"
+#include "nrd_sun_counter.h"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "rt_scene_bounds.h"
 #include "hlsl/rt_ray_bounds.hlsli"
@@ -801,33 +801,14 @@ int main(int argc, char** argv) {
   CHECK(sigma_pixels::SigmaProjectedRadius(58.0f, far_tangent, 15.0f, tan_43, 270.0f) <
         sigma_pixels::kSigmaKernelPixels);
   {
-    namespace grid = mcla::gpu::nrd_sun;
-    const auto measured = grid::ChooseGrid(1920, 1080, grid::kDriveRadiusPixels,
-                                            grid::kDriveRadiusHeadroom, sigma_pixels::kSigmaKernelPixels);
-    CHECK(measured.width == 580 && measured.height == 326 && measured.fits);
-    CHECK(grid::kDriveRadiusPixels * grid::kDriveRadiusHeadroom * measured.height / 1080.0 <=
-          sigma_pixels::kSigmaKernelPixels);
-    CHECK(grid::kDriveRadiusPixels * grid::kDriveRadiusHeadroom * (measured.height + 1) / 1080.0 >
-          sigma_pixels::kSigmaKernelPixels);
-    const double footprint = sigma_pixels::SigmaProjectedRadius(58.0f, far_tangent, 15.0f, tan_43, 1080.0f);
-    const auto coarse = grid::ChooseGrid(1920, 1080, footprint, 1.25, sigma_pixels::kSigmaKernelPixels);
-    CHECK(coarse.width == 442 && coarse.height == 249 && coarse.fits);
-    CHECK(footprint * 1.25 * coarse.height / 1080.0 <= sigma_pixels::kSigmaKernelPixels);
-    CHECK(footprint * 1.25 * (coarse.height + 1) / 1080.0 > sigma_pixels::kSigmaKernelPixels);
-    const auto odd = grid::ChooseGrid(1919, 1079, footprint, 1.25, sigma_pixels::kSigmaKernelPixels);
-    CHECK(odd.width && odd.height && odd.fits && odd.width < 1919 && odd.height < 1079);
-    CHECK(footprint * 1.25 * odd.height / 1079.0 <= sigma_pixels::kSigmaKernelPixels);
-    const auto clear = grid::ChooseGrid(1919, 1079, 0.0, 1.25, sigma_pixels::kSigmaKernelPixels);
-    CHECK(clear.width == 1919 && clear.height == 1079 && clear.fits);
-    const auto huge = grid::ChooseGrid(1920, 1080, 1000000.0, 1.25, sigma_pixels::kSigmaKernelPixels);
-    CHECK(huge.width == 1 && huge.height == 1 && !huge.fits);
-    CHECK(grid::ChooseGrid(0, 1080, footprint, 1.25, sigma_pixels::kSigmaKernelPixels).width == 0);
-    CHECK(grid::ChooseGrid(1920, 1080, footprint, 0.9, sigma_pixels::kSigmaKernelPixels).width == 0);
-    CHECK(grid::ChooseGrid(1920, 1080, std::numeric_limits<double>::quiet_NaN(), 1.0, 32.0).width == 0);
+    std::atomic<uint64_t> count{0};
+    CHECK(!sigma_pixels::SunGridOverBound(32.0f));
+    CHECK(sigma_pixels::SunGridOverBound(32.01f));
+    CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 0.0f) == 0);
+    CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 32.01f) == 1);
+    CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 0.0f) == 1);
+    CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 200.0f) == 2);
   }
-  // A finite grid can also run out of levels: do not assume one row fits.
-  CHECK(sigma_pixels::SigmaProjectedRadius(700.0f, 16.0f * kSunRadiusTan, 0.2f, tan_43, 1.0f) >
-        sigma_pixels::kSigmaKernelPixels);
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 1.0f) - 0.5f) < 1e-6f);
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 0.65f) - 0.325f) < 1e-6f);
   // The radius correction is calibrated in native-equivalent pixels. A
