@@ -756,6 +756,10 @@ int main(int argc, char** argv) {
   CHECK(!RetryNrdSun(true, false, false));
   CHECK(!RetryNrdSun(false, true, false));
   CHECK(!RetryNrdSun(true, true, true));
+  CHECK(!UseOwnedSun(true, true, false));
+  CHECK(!UseOwnedSun(true, true, true));
+  CHECK(UseOwnedSun(true, false, false));
+  CHECK(UseOwnedSun(false, true, false));
   // A fixed world-space penumbra occupies fewer SIGMA pixels on the FSR
   // grid, but the same number of output pixels after the image is scaled.
   const float distance = 6.0f, tangent = 0.013959f, view_z = 12.0f, tan_y = 0.6f;

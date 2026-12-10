@@ -499,8 +499,9 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     }
   }
   const bool retry_nrd = rules::RetryNrdSun(wants_sigma, sigma_ && sigma_->available(), bool(sigma_image));
-  if (!sigma_image && !retry_nrd) dispatch(false);
-  outcome.owned = !sigma_image && !retry_nrd && live;
+  const bool use_owned = rules::UseOwnedSun(wants_sigma, sigma_ && sigma_->available(), bool(sigma_image));
+  if (use_owned) dispatch(false);
+  outcome.owned = use_owned && live;
   if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
     namespace vis = mc::cinematic::capture::visual;
     const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kShadowRtSun));
