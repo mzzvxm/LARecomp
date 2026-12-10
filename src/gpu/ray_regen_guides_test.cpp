@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "gbuffer_rules.h"
+#include "denoiser_take.h"
 #include "ray_regen_guides_rules.h"
 
 // ---------------------------------------------------------------------------
@@ -450,6 +451,14 @@ void CheckCamera() {
   Check(Near(spun.position_delta[0], 0, 1e-3) && Near(spun.position_delta[1], 0, 1e-3) && Near(spun.position_delta[2], 0, 1e-3), "a camera that only turned has a position delta of 0");
   // the jitter at the trace's size
   Check(Near(gd::JitterAtSize(0.4f, 1280, 640), 0.2) && Near(gd::JitterAtSize(-0.5f, 1281, 641), -0.25, 5e-3) && gd::JitterAtSize(0.4f, 0, 0) == 0.0f, "the jitter is scaled to the trace's size (half), and 0 with no size");
+  const auto bounce = mcla::gpu::denoiser_capture::GuideJitter({0.4f, -0.5f}, 2);
+  Check(Near(bounce[0], -0.2) && Near(bounce[1], 0.25), "bounce guides receive the inverse raster shift on their grid");
+  const auto local = mcla::gpu::denoiser_capture::GuideJitter({gd::JitterAtSize(0.4f, 1281, 641),
+      gd::JitterAtSize(-0.5f, 721, 361)}, 2);
+  Check(Near(local[0], -0.4 * 641 / 1281 / 2) && Near(local[1], 0.5 * 361 / 721 / 2),
+        "local SIGMA jitter follows the traced and light grids at odd sizes");
+  Check(mcla::gpu::denoiser_capture::GuideJitter({0.4f, -0.5f}, 0) == std::array{0.0f, 0.0f},
+        "an empty guide stride has no jitter");
 }
 
 // --- THE FRAME ----------------------------------------------------------------------------------------------------------------------------------------

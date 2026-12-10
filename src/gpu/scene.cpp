@@ -4713,8 +4713,8 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // The renderer requests raw mode only when the per-pixel pass is wanted and RawModes().RtGi() is true.
     const bool raw_gi = gi_apply_->pixel_pass_wanted() && temporal_ && temporal_->RawModes().RtGi();
     const bool capture_inputs = mc::cinematic::DenoiserInputCaptureActive() || denoiser_reference::Active();
-    const bool needs_bounce_jitter = capture_inputs || (gi_apply_->pixel_pass_wanted() &&
-        denoiser::ReadOverride().For(denoiser::Site::kBounce) == denoiser::Choice::kNrd);
+    const bool needs_bounce_jitter = denoiser::NeedsBounceJitter(capture_inputs, gi_apply_->pixel_pass_wanted(),
+        denoiser::ReadOverride().For(denoiser::Site::kBounce));
     float capture_jitter[2];
     if (needs_bounce_jitter && temporal_) temporal_->FrameJitter(capture_jitter);
     const bool gi_apply_ran = gi_apply_->OnTrigger(summary, list, gbuffer_published, slot_, raw_gi,
@@ -4747,6 +4747,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // When DLSS Ray Reconstruction takes the frame, the light pass can read raw one-sample-per-pixel visibility (TemporalSystem::RawModes). When Ray Reconstruction is
     // inactive, use the built-in filter.
     local_lights_->SetRtRawMode(local_lights_->rt_lights_wanted() && temporal_ && temporal_->RawModes().RtLights());
+    float local_jitter[2] = {};
+    if (temporal_) temporal_->FrameJitter(local_jitter);
+    local_lights_->SetFrameJitter(local_jitter);
     // screen-space bounce light (ssgi_lights.h): the bounce light takes the light this pass adds in the NEXT frame's colour chain: the main colour is captured before the lights it carries and right after them (only in a
     // frame whose AO wanted the lights' pair; screen_shared.h CaptureLightsBefore / After), and the chain adds their difference, reprojected, to its radiance. Nothing here writes the main colour.
     // The light pass takes the first capture after drawing the car lights. The pair measures the world-light contribution.

@@ -82,6 +82,7 @@ class RtLights {
     float lin[4] = {};
     uint32_t traced[2] = {0, 0};         // the occlusion's traced size
     uint32_t render[2] = {0, 0};         // the picture's size
+    float jitter[2] = {};                // the main view's render-pixel raster shift
     uint32_t lin_slot = larecomp::gpu::kNoLightSlot;   // the occlusion's linear depth image's bindless slot (the screen products' lin_depth_slot[0])
   };
 

@@ -149,6 +149,10 @@ constexpr bool RequestsNrd(Choice choice, bool replay = false) {
   return choice != Choice::kOwned && !replay;
 }
 
+constexpr bool NeedsBounceJitter(bool capture, bool pixel_wanted, Choice choice) {
+  return capture || (pixel_wanted && RequestsNrd(choice));
+}
+
 struct Inputs {
   Choice choice = Choice::kRow;
   bool usable = false;
