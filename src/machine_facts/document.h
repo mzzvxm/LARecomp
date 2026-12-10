@@ -35,6 +35,7 @@ struct GpuFacts {
   std::optional<bool> fsr1, fsr31, fsr4, xess, fsr31_fg, dlss_fg, dlss_after_restart, xess_fg, xess_fg_running;
   std::optional<std::string> dlss;
   std::optional<std::vector<std::string>> refused_modes;
+  std::optional<std::vector<std::string>> xess_refused_modes, xess_pending_modes;
   std::optional<uint32_t> dlss_multiplier, xess_fg_maximum, xess_fg_device_maximum, xess_fg_multiplier;
   std::optional<std::string> xess_reason, xess_fg_reason, xell_reason;
   std::optional<std::string> latency, denoiser, dlss_rr, ray_regen;
