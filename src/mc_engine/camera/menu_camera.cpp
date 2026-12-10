@@ -690,7 +690,7 @@ static void LogExposureSample() {
     }
 }
 
-void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {
+void Hook_MenuCameraFinal(const PPCRegister& r1, PPCRegister& r24) {
     // The manager and final hooks run in the same camera tick on the same guest thread.
     const bool manager_view = std::exchange(g_camera_manager_view, false);
     LogExposureSample();
@@ -889,6 +889,6 @@ void MenuCam_NoteFreecam(float x, float y, float z, float yaw, float pitch) {}
 void MenuCam_NoteManagerView() {}
 int32_t CurrentRenderedCameraRig() { return -1; }
 bool Hook_MenuCameraPick(PPCRegister& r3) { return false; }
-void Hook_MenuCameraFinal(PPCRegister& r1, PPCRegister& r24) {}
+void Hook_MenuCameraFinal(const PPCRegister& r1, PPCRegister& r24) {}
 
 #endif  // REXGLUE_HAS_XEO3_TARGET

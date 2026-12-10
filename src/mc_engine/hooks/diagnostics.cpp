@@ -189,7 +189,7 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
 // resolved path is the stack buffer at r1+0x60 that the call was handed, and r3
 // is the handle it came back with: -1 means pgStreamer::Open could not find the
 // file. Pure observer.
-void MCLA_StreamOpenResult(PPCRegister& r1, PPCRegister& r3) {
+void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3) {
     TraceOpen("rsc ", static_cast<uint32_t>(r1.u64), 0x60u,
               static_cast<int32_t>(static_cast<uint32_t>(r3.u64)) != -1);
 }
@@ -200,7 +200,7 @@ void MCLA_StreamOpenResult(PPCRegister& r1, PPCRegister& r3) {
 // half of the file system a car that loads forever could be stuck in. The path
 // the call was handed is the stack buffer at r1+0x50 and r3 is the stream, zero
 // when nothing opened. Pure observer.
-void MCLA_FileOpenResult(PPCRegister& r1, PPCRegister& r3) {
+void MCLA_FileOpenResult(const PPCRegister& r1, PPCRegister& r3) {
     TraceOpen("file", static_cast<uint32_t>(r1.u64), 0x50u, r3.u32 != 0);
 }
 
@@ -578,7 +578,7 @@ void LzxDump(int64_t now_ns, int64_t prev_dump_ns) {
 
 }  // namespace
 
-void Hook_LzxDecompressPre(PPCRegister& r1) {
+void Hook_LzxDecompressPre(const PPCRegister& r1) {
     (void)r1;
     if (!larecomp::settings::lzx_stats.Get()) {
         tl_lzx_start_ns = 0;
@@ -587,7 +587,7 @@ void Hook_LzxDecompressPre(PPCRegister& r1) {
     tl_lzx_start_ns = LzxNowNs();
 }
 
-void Hook_LzxDecompressPost(PPCRegister& r1, PPCRegister& r3) {
+void Hook_LzxDecompressPost(const PPCRegister& r1, PPCRegister& r3) {
     if (!tl_lzx_start_ns) return;
     int64_t now = LzxNowNs();
     uint64_t dur = uint64_t(now - tl_lzx_start_ns);
@@ -716,11 +716,11 @@ void MCLA_StartInputProbe() {
 
 #include <rex/ppc/context.h>
 
-void Hook_LzxDecompressPre(PPCRegister& r1) {}
-void Hook_LzxDecompressPost(PPCRegister& r1, PPCRegister& r3) {}
-void MCLA_StreamOpenResult(PPCRegister& r1, PPCRegister& r3) {}
+void Hook_LzxDecompressPre(const PPCRegister& r1) {}
+void Hook_LzxDecompressPost(const PPCRegister& r1, PPCRegister& r3) {}
+void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3) {}
 void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegister& r6) {}
-void MCLA_FileOpenResult(PPCRegister& r1, PPCRegister& r3) {}
+void MCLA_FileOpenResult(const PPCRegister& r1, PPCRegister& r3) {}
 void MCLA_InflateStep(PPCRegister& r3, PPCRegister& r4) {}
 void MCLA_StreamBufferProbe(PPCRegister& r3) {}
 void MCLA_StartInputProbe() {}

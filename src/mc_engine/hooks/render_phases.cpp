@@ -255,7 +255,7 @@ void BeginHudMapPass(PPCRegister& movie) {
 #endif
 }
 
-void SampleHudMapTransform(PPCRegister& stack, PPCRegister& zoom) {
+void SampleHudMapTransform(const PPCRegister& stack, PPCRegister& zoom) {
 #if defined(LARECOMP_HAS_GPU)
     if (!g_map_scope || g_map_sample.has_transform) return;
     const auto* base = larecomp::guest::Membase();

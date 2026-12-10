@@ -15,7 +15,7 @@ void ApplyEnvViewHold(PPCRegister& effective, const PPCRegister& renderer);
 void FinishEnvViewPhase(const PPCRegister& phase);
 bool Patch_SkipHeldEnvironmentPhase(PPCRegister& phase);
 void BeginHudMapPass(PPCRegister& movie);
-void SampleHudMapTransform(PPCRegister& stack, PPCRegister& zoom);
+void SampleHudMapTransform(const PPCRegister& stack, PPCRegister& zoom);
 void ResolveHudMapPass();
 void EndHudMapPass();
 
@@ -109,8 +109,8 @@ void Hook_SwfContextEnter(PPCRegister& r3);
 
 // LZX streaming decompression probe (lzx_stats cvar): brackets the
 // XMemDecompressStream call inside zlibInflater::InflateBegin (sub_821D5E10).
-void Hook_LzxDecompressPre(PPCRegister& r1);
-void Hook_LzxDecompressPost(PPCRegister& r1, PPCRegister& r3);
+void Hook_LzxDecompressPre(const PPCRegister& r1);
+void Hook_LzxDecompressPost(const PPCRegister& r1, PPCRegister& r3);
 
 // Vinyl importer/exporter: cache the current car's vinyl regen args at the
 // sub_8236D850 entry (r3=work-area, r4=paint, r5=tex, r6=player index) so the
@@ -122,8 +122,8 @@ void Hook_PhotoModeCapture(PPCRegister& r3);
 void MCLACameraPosSmoothing(PPCRegister& f13);
 void MCLACameraLookAtSmoothing(PPCRegister& f0);
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1);
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, PPCRegister& r1);
-void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, PPCRegister& r1);
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1);
+void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1);
 void MCLACameraTransitionComplete(PPCRegister& r3);
 void MCLAChassisDepthSmoothing(PPCRegister& f0);
 void MCLAChassisGroundPushbackDamper(PPCRegister& f0, PPCRegister& f3);
@@ -147,7 +147,7 @@ void MCLA_TuneFieldProbe(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCR
 
 // One instruction after pgStreamer::Open returns inside sub_821E2940: r1+0x60
 // is the resolved path and r3 the handle, -1 when the file was not found.
-void MCLA_StreamOpenResult(PPCRegister& r1, PPCRegister& r3);
+void MCLA_StreamOpenResult(const PPCRegister& r1, PPCRegister& r3);
 
 // RAGE's fatal error (sub_821BD618), which spins forever and prints nothing.
 // r3 is the format, r4 the first argument.
@@ -156,7 +156,7 @@ void MCLA_RageFatal(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRegist
 // One instruction after fiDevice's plain-file open returns inside
 // sub_821CA6A8: r1+0x50 is the path and r3 the stream, zero when nothing
 // opened. Covers the tunes, cameras and garage files the streamer never sees.
-void MCLA_FileOpenResult(PPCRegister& r1, PPCRegister& r3);
+void MCLA_FileOpenResult(const PPCRegister& r1, PPCRegister& r3);
 
 // First instruction of sub_82130678, the disc error handler: with `return` in the manifest hook the
 // function body is skipped (there is no disc to be removed).
@@ -169,9 +169,9 @@ void MCLA_DiscErrorBypass();
 //   sub_823D2AB0 pack path    "$/resources/animation/Drv/%s/%s/%s", r1+0x80, 128
 //   sub_823B7BD0 dictionary   "$/anim/Drv/%s/%s", r29, r28 bytes
 //   sub_823B7E20 anim name    "%s_%s" / "%s_f%s", r1+0x50, 128
-void MCLA_DriverAnimPack(PPCRegister& r1);
+void MCLA_DriverAnimPack(const PPCRegister& r1);
 void MCLA_DriverAnimDict(PPCRegister& r28, PPCRegister& r29);
-void MCLA_DriverAnimName(PPCRegister& r1);
+void MCLA_DriverAnimName(const PPCRegister& r1);
 
 // Entry of zlibInflater's decode step; r4 is its context. Says how much the
 // decoder ate and produced, which is the only evidence a repacked resource that

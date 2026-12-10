@@ -132,7 +132,7 @@ void Patch_CascadeConeBegin(PPCRegister& r3, PPCRegister& r4, PPCRegister& r7) {
   state.slice_written = true;
 }
 
-void Patch_CascadeConeReady(PPCRegister& r1, PPCRegister& r29, PPCRegister& r31) {
+void Patch_CascadeConeReady(const PPCRegister& r1, PPCRegister& r29, PPCRegister& r31) {
   if (!state.fitting || r31.u32 != state.tile || r29.u32 != state.basis) return;
   auto* base = larecomp::guest::Membase();
   if (!base || !cs::GuestPointer(r1.u32)) return;
@@ -204,7 +204,7 @@ void Patch_CascadeCullMargin(PPCRegister& r20) {
 }
 #else
 void Patch_CascadeConeBegin(PPCRegister&, PPCRegister&, PPCRegister&) {}
-void Patch_CascadeConeReady(PPCRegister&, PPCRegister&, PPCRegister&) {}
+void Patch_CascadeConeReady(const PPCRegister&, PPCRegister&, PPCRegister&) {}
 void Patch_CascadeBox(PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&, PPCRegister&) {}
 void Patch_CascadeDensity(PPCRegister&, PPCRegister&) {}
 void Patch_CascadeCullMargin(PPCRegister&) {}

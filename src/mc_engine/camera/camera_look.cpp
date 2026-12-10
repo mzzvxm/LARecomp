@@ -1308,7 +1308,7 @@ bool Close(const Vec3& a, const Vec3& b) { return std::fabs(a.x - b.x) + std::fa
 
 }  // namespace
 
-void Hook_CameraBoomLook(PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
+void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62) {
     const uint32_t cs = r31.u32;
     const uint32_t sp = r1.u32;
     if (!cs || !sp) return;
@@ -1534,7 +1534,7 @@ void Hook_CameraPostUpdate(PPCRegister&) {}
 void Hook_CameraPrePublish(PPCRegister&) {}
 void Hook_CameraMatrixPublish(PPCRegister&) {}
 void Hook_CameraStateUpdate(PPCRegister&) {}
-void Hook_CameraBoomLook(PPCRegister&, PPCRegister&, PPCVRegister&, PPCVRegister&) {}
+void Hook_CameraBoomLook(const PPCRegister&, PPCRegister&, PPCVRegister&, PPCVRegister&) {}
 void CameraProbeMark() {}
 void CameraProbeDump() {}
 void CameraProbeRun() {}
