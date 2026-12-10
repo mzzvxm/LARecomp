@@ -39,7 +39,8 @@ class Fixture(unittest.TestCase):
         self.source.mkdir()
         self.build.mkdir()
         (self.source / 'cmake').mkdir()
-        (self.source / 'cmake/deps.json').write_text('{"kits": {}, "local_kits": {}}', encoding='utf-8')
+        manifest = {'kits': {'kit': {'files': [{'path': 'kit.h', 'sha256': '1' * 64}]}}, 'local_kits': {}}
+        (self.source / 'cmake/deps.json').write_text(json.dumps(manifest), encoding='utf-8')
         self.archive = self.build / 'larecomp-public.a'
         self.obj = self.build / 'src/gpu/CMakeFiles/larecomp_gpu.dir/new_effect.cpp.obj'
 
@@ -64,13 +65,35 @@ class Fixture(unittest.TestCase):
         ):
             relative = obj.relative_to(self.build).as_posix()
             records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n{deps}'
-            with patch('checks.output', side_effect=[relative, obj.name, records]), self.assertRaisesRegex(ValueError, reason):
+            with patch('checks.output', side_effect=[relative, obj.name, records, '']), self.assertRaisesRegex(ValueError, reason):
                 check_archive(args)
         relative = self.obj.relative_to(self.build).as_posix()
         args.path_root = [self.root / 'toolchain']
         self.archive.write_bytes(args.path_root[0].as_posix().encode('utf-8'))
-        with (patch('checks.output', side_effect=[relative, self.obj.name, f'{relative}: #deps 0, mtime 0 (VALID)']),
+        with (patch('checks.output', side_effect=[relative, self.obj.name, f'{relative}: #deps 0, mtime 0 (VALID)', '']),
               self.assertRaisesRegex(ValueError, 'embeds an absolute path')):
+            check_archive(args)
+
+    def test_archive_check_passes_vendor_hashes_roots_and_compiler_dependencies(self):
+        (self.build / 'prebuilt-local-sources.txt').write_text('private.cpp\n', encoding='utf-8')
+        self.archive.write_bytes(b'archive')
+        relative = self.obj.relative_to(self.build).as_posix()
+        sdk = self.root / 'sdk'
+        sdk.mkdir()
+        header = sdk / 'header.data'
+        header.write_bytes(b'vendor bytes')
+        args = Namespace(source=self.source, build=self.build, ninja='ninja', ar='ar',
+                         input_root=[sdk], path_root=[], vendor_root=[sdk])
+        records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n    {header.as_posix()}\n'
+        with patch('checks.output', side_effect=[relative, self.obj.name, records, '']), \
+                self.assertRaisesRegex(ValueError, 'vendor input'):
+            check_archive(args)
+        (self.source / 'src').mkdir()
+        copy = self.source / 'src/copied.data'
+        copy.write_bytes(header.read_bytes())
+        records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n    {copy.as_posix()}\n'
+        with patch('checks.output', side_effect=[relative, self.obj.name, records, '']), \
+                self.assertRaisesRegex(ValueError, 'vendor header'):
             check_archive(args)
 
     @unittest.skipUnless(shutil.which('cmake'), 'CMake is required for the source partition test')
@@ -132,7 +155,55 @@ class Fixture(unittest.TestCase):
         for name in ('xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h',
                      'xess_new_project_header.h', 'xess_sr_policy.h', 'xess_menu_facts.h', 'sl.h', 'nrd.h'):
             with self.subTest(name=name):
-                check_closure([self.obj, self.source / 'src/gpu' / name], self.source, self.build, [sdk])
+                header = self.source / 'src/gpu' / name
+                check_closure([self.obj, header], self.source, self.build, [sdk], tracked={header})
+
+    def test_vendor_name_policy_in_every_input_location(self):
+        names = ('ffx_api.h', 'xess_other.hpp', 'sl_dlss.h', 'nvsdk_ngx.h', 'nrddescs.h',
+                 'sl.h', 'nrd.h', 'nrd.hlsli', 'nvapi.h')
+        for name in names:
+            project = self.source / 'src/gpu' / name
+            with self.subTest(name=name, location='tracked project'):
+                check_closure([project], self.source, self.build, [], tracked={project})
+            for location, path, tracked in (
+                ('thirdparty', self.source / 'thirdparty/library' / name, None),
+                ('vendor subfolder', self.source / 'src/gpu/vendor' / name, None),
+                ('kit', self.root / 'sdk/include' / name, None),
+                ('untracked project', project, set()),
+            ):
+                with self.subTest(name=name, location=location), self.assertRaisesRegex(ValueError, 'local-only'):
+                    check_closure([path], self.source, self.build, [self.root / 'sdk'], tracked=tracked)
+
+    def test_preflight_names_and_local_only_vendor_headers(self):
+        names = ('ffx_api.h', 'xess_other.hpp', 'sl_dlss.h', 'nvsdk_ngx.h', 'nrddescs.h',
+                 'sl.h', 'nrd.h', 'nrd.hlsli', 'nvapi.h')
+        for name in names:
+            with self.subTest(name=name, location='project'):
+                scan = checks.NameScan(set())
+                scan.add(f'src/gpu/{name}', b'project')
+                scan.check()
+            for location in ('thirdparty/library', 'src/gpu/vendor'):
+                with self.subTest(name=name, location=location):
+                    scan = checks.NameScan(set())
+                    scan.add(f'{location}/{name}', b'vendor')
+                    with self.assertRaisesRegex(ValueError, 'local-only'):
+                        scan.check()
+        local = 'src/gpu/local.cpp'
+        scan = checks.NameScan({local})
+        scan.add('thirdparty/library/ffx_api.h', b'vendor')
+        scan.add(local, b'#include "ffx_api.h"\n')
+        scan.check()
+        scan.add('src/public.cpp', b'#include "ffx_api.h"\n')
+        with self.assertRaisesRegex(ValueError, 'local-only'):
+            scan.check()
+
+    def test_pinned_vendor_bytes_are_refused_inside_tracked_project_source(self):
+        path = self.source / 'src/gpu/project.h'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'vendor content')
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, 'vendor header'):
+            check_closure([path], self.source, self.build, [], tracked={path}, hashes={digest})
 
     def test_vendor_paths_and_identical_headers_are_refused_without_name_rules(self):
         kit = self.root / 'kit'
@@ -145,7 +216,7 @@ class Fixture(unittest.TestCase):
         project = self.source / 'src/xess_d3d12.h'
         project.write_bytes(b'our own unrelated header')
         hashes = vendor_hashes(self.source, [kit])
-        check_closure([project], self.source, self.build, [], hashes=hashes, vendor_roots=[kit])
+        check_closure([project], self.source, self.build, [], tracked={project}, hashes=hashes, vendor_roots=[kit])
         for path in (header, copy):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'vendor'):
                 check_closure([path], self.source, self.build, [kit], hashes=hashes, vendor_roots=[kit])
@@ -187,7 +258,7 @@ class Fixture(unittest.TestCase):
         kit.mkdir()
         (kit / 'header.unusual').write_bytes(b'vendor')
         argv = ['checks.py', '--source', str(self.source), '--scan-commit', '123', '--vendor-root', str(kit)]
-        manifest = json.dumps({'kits': {}, 'local_kits': {}})
+        manifest = (self.source / 'cmake/deps.json').read_text(encoding='utf-8')
         with (patch.object(sys, 'argv', argv), patch('checks.output', return_value=manifest),
               patch('checks.check_commit_headers') as scan):
             self.assertEqual(checks.main(), 0)
@@ -198,6 +269,14 @@ class Fixture(unittest.TestCase):
         (self.source / 'cmake/deps.json').write_text(json.dumps(bad), encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'invalid vendor header digest'):
             vendor_hashes(self.source)
+
+    def test_empty_vendor_manifest_fails_closed(self):
+        for files in ([], [{'path': 'LICENSE', 'sha256': '1' * 64}]):
+            with self.subTest(files=files):
+                manifest = {'kits': {'kit': {'files': files}}, 'local_kits': {}}
+                (self.source / 'cmake/deps.json').write_text(json.dumps(manifest), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'no digests'):
+                    vendor_hashes(self.source)
 
     def test_commit_scan_uses_frozen_bytes_and_accepts_project_names(self):
         header = self.source / 'xess_project.data'
@@ -243,6 +322,29 @@ class Fixture(unittest.TestCase):
         (submodule / 'sdk.hpp').write_bytes(b'changed checkout')
         with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, 'submodule/sdk.hpp'):
             check_commit_headers(self.source, commit, {hashlib.sha256(b'kit bytes').hexdigest()})
+
+    def test_commit_scan_checks_vendor_names_but_allows_project_names(self):
+        config = self.root / 'empty-gitconfig'
+        config.touch()
+        env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': str(config),
+               'GIT_CONFIG_COUNT': '0'}
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(self.source), *args], env=env, timeout=15)
+        git('init', '--initial-branch=main')
+        for name in ('src/gpu/ffx_api.h', 'thirdparty/lib/ffx_api.h'):
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'different project and vendor bytes')
+        git('add', 'src', 'thirdparty')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'both')
+        first = git('rev-parse', 'HEAD').decode().strip()
+        git('rm', 'thirdparty/lib/ffx_api.h')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'project')
+        second = git('rev-parse', 'HEAD').decode().strip()
+        with patch.dict(os.environ, env):
+            with self.assertRaisesRegex(ValueError, 'thirdparty/lib/ffx_api.h'):
+                check_commit_headers(self.source, first, {'1' * 64})
+            check_commit_headers(self.source, second, {'1' * 64})
 
     def test_compiler_dep_log_checks_new_headers(self):
         vendor = self.root / 'external/include/adapter.h'
