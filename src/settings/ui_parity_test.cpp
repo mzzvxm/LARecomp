@@ -538,6 +538,9 @@ void XessNativeFacts(const RuleBook& rules) {
     Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(), "native XeSS", "choice offered");
     f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
     f.Decodes("PM_RxGpuXeLL", "on");
+    f.native_xell->required = false;
+    f.State("PM_RxGpuXeLL", false, " (FG ONLY)", "XeLL");
+    Check(f.Row("PM_RxGpuXeLL").IsListed(), "native XeSS", "latency row stays visible without FG");
     f.native_xell->fg_usable = false;
     const auto refused = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(refused.begin(), refused.end(), "xess") == refused.end(), "native XeSS", "missing XeLL hides choice");
