@@ -1,5 +1,6 @@
 #include "frame_generation_ffx_rules.h"
 #include "frame_generation_switch.h"
+#include "fg_xess_status.h"
 #include "swap_chain_rules.h"
 
 #include <cstdio>
@@ -37,6 +38,40 @@ int main(int argc, char** argv) {
       std::printf("FAILED: %s\n", what);
     }
   };
+
+  using mcla::gpu::PresentTopology;
+  check(mcla::gpu::XessDisplayAllowed(PresentTopology::kSameAdapter), "XeSS allows same-adapter display");
+  check(!mcla::gpu::XessDisplayAllowed(PresentTopology::kCrossAdapter), "XeSS refuses cross-adapter display");
+  check(!mcla::gpu::XessDisplayAllowed(PresentTopology::kUnknown), "XeSS waits for display topology");
+  using mcla::gpu::FrameGenerationChange;
+  using mcla::gpu::ChooseXessChange;
+  check(ChooseXessChange(false, true, false, false, false, PresentTopology::kSameAdapter) == FrameGenerationChange::kOn,
+        "same-adapter display starts XeSS");
+  check(ChooseXessChange(true, true, false, false, false, PresentTopology::kCrossAdapter) == FrameGenerationChange::kOff,
+        "moving to another adapter retires XeSS");
+  check(ChooseXessChange(false, true, false, false, false, PresentTopology::kUnknown) == FrameGenerationChange::kNone &&
+        ChooseXessChange(false, true, false, false, true, PresentTopology::kSameAdapter) == FrameGenerationChange::kNone,
+        "unknown topology or a hidden window delays XeSS");
+  using mcla::gpu::XessFgReason;
+  using mcla::gpu::XessProxyFailure;
+  for (auto failure : {XessProxyFailure::kRebuild, XessProxyFailure::kPresent, XessProxyFailure::kHdr,
+                       XessProxyFailure::kSuspend, XessProxyFailure::kPacing, XessProxyFailure::kMultiplier,
+                       XessProxyFailure::kProxyLost, XessProxyFailure::kDrain, XessProxyFailure::kInstall,
+                       XessProxyFailure::kRecreate}) {
+    mcla::gpu::XessFgStatus status;
+    status.SetProbe(XessFgReason::kReady, 4, 4);
+    status.RefuseFailure(failure, false);
+    check(status.Read().capability == XessFgReason::kReady &&
+          status.Read().reason == mcla::gpu::XessProxyFailureReason(failure, false),
+          "renderer refusal seam keeps capability and reports its reason");
+    status.ClearAttempt();
+    check(status.Read().reason == XessFgReason::kReady && status.Read().maximum == 4,
+          "renderer refusal seam allows retry after deselection");
+    status.RefuseFailure(failure, true);
+    status.ClearAttempt();
+    check(status.Read().reason == XessFgReason::kDeviceLost, "device loss cannot be cleared into readiness");
+  }
+
 
   const SwapChainState current{1280, 720, 1, 1, 3, 1, 1};
   check(!ShouldRebuildSwapChain(current, current, false), "same-size window notification skips");
@@ -174,6 +209,10 @@ int main(int argc, char** argv) {
   const auto shutdown = FunctionBody(source, "bool Renderer::Shutdown(");
   const auto switch_fsr = FunctionBody(source, "bool Renderer::SwitchFrameGeneration(");
   const auto switch_dlss = FunctionBody(source, "bool Renderer::SwitchDlssFrameGeneration(");
+  check(present.find("XessDisplayAllowed(swap_chain_.present_topology())") != std::string_view::npos &&
+            apply.find("ChooseXessChange(") != std::string_view::npos &&
+            apply.find("swap_chain_.present_topology()") != std::string_view::npos,
+        "XeSS start and active handover check display topology");
   check(Before(open, "ApplySwapChainSettings();", "frames_.Begin()"), "frame open applies settings");
   check(Before(idle, "ApplySwapChainSettings();", "ExecutePresent(PresentSource::kIdle)"),
         "idle applies settings before its present");

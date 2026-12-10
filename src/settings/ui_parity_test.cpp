@@ -592,7 +592,18 @@ void XessStaleMachineFacts(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess"); f.S("mcla_gpu_low_latency", "off");
     f.settings["mcla_gpu_frame_generation_multiplier"] = Value::Number(3);
     f.B("features.frame_generation.xess", true); f.B("features.latency.xell_fg", true);
+    f.S("mcla_gpu_frame_generation", "off");
+    f.B("live.xell_fg", true);
+    f.N("features.frame_generation.xess_multiplier_max", 4);
+    const bool fg_row = f.Row("PM_RxGpuFrameGen").IsListed();
+    const bool mult_row = f.Row("PM_RxGpuFrameGenMult").IsListed();
+    const bool xell_row = f.Row("PM_RxGpuXeLL").IsListed();
     f.B("live.xell_fg", false);
+    Check(f.Row("PM_RxGpuFrameGen").IsListed() == fg_row &&
+          f.Row("PM_RxGpuFrameGenMult").IsListed() == mult_row &&
+          f.Row("PM_RxGpuXeLL").IsListed() == xell_row,
+          "XeSS FG", "live context failure keeps row set stable");
+    f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (XeLL N/A)", "FRAME GEN");
     f.B("live.xell_fg", true);
     f.B("features.latency.xell_listed", false); f.B("features.frame_generation.xess_running", true);

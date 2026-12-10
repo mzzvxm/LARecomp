@@ -187,7 +187,7 @@ XessFgAvailability GetXessFrameGenerationAvailability() {
 }
 
 void ReportXessProxyFailure(XessProxyFailure failure, bool device_lost) {
-  g_xess_fg_status.Refuse(XessProxyFailureReason(failure, device_lost));
+  g_xess_fg_status.RefuseFailure(failure, device_lost);
 }
 void ClearXessProxyFailure() { g_xess_fg_status.ClearAttempt(); }
 
