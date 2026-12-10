@@ -32,14 +32,14 @@ struct GpuFacts {
   std::string rt_tier_why;
   std::string api, api_version, shader_model;
   std::optional<bool> dxr_1_1, ray_query, car_rt, city_rt_shadows;
-  std::optional<bool> fsr1, fsr31, fsr4, xess, fsr31_fg, dlss_fg, dlss_after_restart, xess_fg, xess_fg_running;
+  std::optional<bool> fsr1, fsr31, fsr4, xess, fsr31_fg, dlss_fg, dlss_after_restart, xess_fg;
   std::optional<std::string> dlss;
   std::optional<std::vector<std::string>> refused_modes;
   std::optional<std::vector<std::string>> xess_refused_modes, xess_pending_modes;
-  std::optional<uint32_t> dlss_multiplier, xess_fg_maximum, xess_fg_device_maximum, xess_fg_multiplier;
+  std::optional<uint32_t> dlss_multiplier, xess_fg_maximum, xess_fg_device_maximum;
   std::optional<std::string> xess_reason, xess_fg_reason, xell_reason;
   std::optional<std::string> latency, denoiser, dlss_rr, ray_regen;
-  std::optional<bool> latency_auto, pcss, xell, xell_required, xell_running, xell_fg, xell_listed;
+  std::optional<bool> latency_auto, pcss, xell, xell_fg, xell_listed;
   std::optional<uint32_t> paper_white, peak_nits;
   std::optional<bool> gi_update, fidelityfx_files, dlss_files;
   bool d3d12_compiled = false, vulkan_compiled = false, ray_regen_built = false;

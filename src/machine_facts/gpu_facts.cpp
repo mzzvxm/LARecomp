@@ -414,12 +414,10 @@ void RefreshGpuFacts(GpuFacts& out) {
   const bool xess_fg_known = xess_capability != XessFgReason::kUnknown &&
                              xess_capability != XessFgReason::kProbing;
   out.xess_fg = xess_fg_known ? std::optional{xess_capability == XessFgReason::kReady} : std::nullopt;
-  out.xess_fg_running = xess_fg_known ? std::optional{xess_fg.running} : std::nullopt;
   const char* xess_reason = XessFgReasonText(xess_capability);
   out.xess_fg_reason = *xess_reason ? std::optional{std::string(xess_reason)} : std::nullopt;
   out.xess_fg_maximum = xess_fg.maximum ? std::optional{uint32_t(xess_fg.maximum)} : std::nullopt;
   out.xess_fg_device_maximum = xess_fg.device_max ? std::optional{uint32_t(xess_fg.device_max)} : std::nullopt;
-  out.xess_fg_multiplier = xess_fg.multiplier ? std::optional{uint32_t(xess_fg.multiplier)} : std::nullopt;
   const auto dlss_fg = GetDlssFrameGenerationAvailability();
   if (dlss_fg.probed) {
     out.dlss_fg = (dlss_fg.supported || dlss_fg.after_restart) && !dlss_fg.failed;
@@ -436,8 +434,6 @@ void RefreshGpuFacts(GpuFacts& out) {
   out.xell = xell_known ? std::optional{xell.reason == latency::XellReason::kReady} : std::nullopt;
   const char* xell_reason = latency::XellReasonText(xell.reason);
   out.xell_reason = *xell_reason ? std::optional{std::string(xell_reason)} : std::nullopt;
-  out.xell_required = (xell_known || xell.required) ? std::optional{xell.required} : std::nullopt;
-  out.xell_running = (xell_known || xell.running) ? std::optional{xell.running} : std::nullopt;
   out.xell_fg = (xell_known || xell.fg_usable) ? std::optional{xell.fg_usable} : std::nullopt;
   out.xell_listed = xell.reason == latency::XellReason::kUnknown ? std::nullopt :
                     std::optional{latency::XellStandaloneListed(xell.reason)};

@@ -2290,7 +2290,8 @@ class PauseRuleEnv final : public expr::Env {
         namespace gpu = mcla::gpu;
         namespace gc = gpu::gpu_class;
         if (path == "api.name") return text(gpu::ActiveBackendFact());
-        if (path.starts_with("features.latency.xell")) {
+        if (path.starts_with("features.latency.xell") || path.starts_with("live.xell_") ||
+            path == "live.xess_multiplier") {
             return mcla_menu::XessMenuFact(path, gpu::GetXessFrameGenerationAvailability(),
                                           gpu::latency::GetXellAvailability());
         }

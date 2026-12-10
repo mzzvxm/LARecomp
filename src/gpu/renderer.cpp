@@ -2406,7 +2406,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
   const auto dlss = dlssg_.Poll();
   const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
   const bool xess_selected = requested == Provider::kXeSS;
-  if (!xess_selected && !xess_active) {
+  if (MayClearXessAttempt(xess_selected, xess_active)) {
     if (xess_proxy_failed_) ClearXessProxyFailure();
     xess_proxy_failed_ = false;
   }
@@ -2465,7 +2465,6 @@ bool Renderer::SwitchXessProxy(bool on) {
   if (device_.CheckLost("after changing the XeSS proxy")) return false;
   if (!swap_chain_.using_xess_proxy()) {
     if (on) FailXessProxy(XessProxyFailure::kRecreate);
-    else xess_proxy_failed_ = false;
     dlss::SwapChainRecreated();
   }
   if (!swap_chain_.empty()) AdoptSwapChain();

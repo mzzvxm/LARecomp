@@ -19,6 +19,10 @@ constexpr XessFgReason XessProxyFailureReason(XessProxyFailure failure, bool dev
   return failure == XessProxyFailure::kPacing ? XessFgReason::kLatency : XessFgReason::kFailed;
 }
 
+constexpr bool MayClearXessAttempt(bool selected, bool proxy_active) {
+  return !selected && !proxy_active;
+}
+
 struct XessFgAvailability {
   XessFgReason reason = XessFgReason::kUnknown;
   uint8_t device_max = 0;
@@ -96,6 +100,10 @@ class XessFgStatus {
       if (value_.compare_exchange_weak(value, next, std::memory_order_release,
                                       std::memory_order_relaxed)) return;
     } while (true);
+  }
+
+  void ClearEffective() {
+    value_.fetch_and(~((uint64_t{0xff} << 24) | (uint64_t{1} << 32)), std::memory_order_release);
   }
 
   void Refuse(XessFgReason reason) {
