@@ -134,6 +134,7 @@ set(LARECOMP_SOURCES
     # Thread priorities for every OS (os/thread_priority.h). The shader pack library and its tool
     # expect this file from whoever links them.
     src/os/thread_priority.cpp
+    src/os/process_uptime.cpp
     # Thread QoS: the process and the critical threads are marked as the foreground work on Windows (os/thread_qos.h).
     src/os/thread_qos.cpp
     # The launcher's AppImage variables are removed from the game's environment at start (os/appimage_env.h).
@@ -2341,3 +2342,8 @@ endforeach()
 string(SHA256 LARECOMP_MODLOADER_HASH "${larecomp_modloader_listing}")
 set_property(SOURCE src/mc_engine/modloader/modloader.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS "LARECOMP_MODLOADER_HASH=\"${LARECOMP_MODLOADER_HASH}\"")
+
+# The process start clock has a portable unavailable result.
+add_executable(larecomp_process_uptime_test EXCLUDE_FROM_ALL
+    src/os/process_uptime_test.cpp src/os/process_uptime.cpp)
+target_compile_features(larecomp_process_uptime_test PRIVATE cxx_std_20)
