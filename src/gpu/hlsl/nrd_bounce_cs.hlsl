@@ -4,6 +4,9 @@
 #include "gbuffer_common.hlsli"
 
 Texture2D<float4> g_textures[] : register(t0, space0);
+#if BOUNCE_MS
+Texture2DMS<float4> g_textures_ms[] : register(t0, space2);
+#endif
 Texture2D<float4> g_signal : register(t0, space1);
 Texture2D<float4> g_direction : register(t1, space1);
 Texture2D<float2> g_hit : register(t2, space1);
@@ -22,7 +25,7 @@ struct BouncePush
 {
     uint4 sizes;  // bounce width/height, render width/height
     uint4 slots;  // raw depth, RT1, RT2, AO depth with vehicle tag
-    uint4 steps;  // bounce stride, AO stride, SH enabled, reserved
+    uint4 steps;  // bounce stride, AO stride, SH enabled, source sample
     float4 hit;   // REBLUR A/B/C and trace reach
     float4 lin;
     float4 right;
@@ -33,7 +36,7 @@ struct BouncePush
 #ifdef __spirv__
 [[vk::push_constant]] ConstantBuffer<BouncePush> g;
 #else
-ConstantBuffer<BouncePush> g : register(b0, space2);
+ConstantBuffer<BouncePush> g : register(b0, space3);
 #endif
 
 [numthreads(8, 8, 1)]
@@ -60,8 +63,11 @@ void Pack(uint3 id : SV_DispatchThreadID)
     if (g.steps.z != 0u) g_output_direction[p] = sh1;
 }
 
-float4 Surface(uint slot, int2 p)
+float4 Surface(uint slot, int2 p, bool multisampled)
 {
+#if BOUNCE_MS
+    if (multisampled) return g_textures_ms[BindlessTextureMSIndex(slot)].Load(p, g.steps.w);
+#endif
     return g_textures[BindlessTexture2DIndex(slot)].Load(int3(p, 0));
 }
 
@@ -70,13 +76,13 @@ void Resolve(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= g.sizes.zw)) return;
     int2 p = id.xy;
-    float2 rt1 = Surface(g.slots.y, p).xy;
-    float depth = Surface(g.slots.x, p).x;
+    float2 rt1 = Surface(g.slots.y, p, true).xy;
+    float depth = Surface(g.slots.x, p, true).x;
     int2 ao = min(p / int(g.steps.y), int2(g.sizes.xy) - 1);
-    uint tag = asuint(Surface(g.slots.w, ao).x);
+    uint tag = asuint(Surface(g.slots.w, ao, false).x);
     float ndc = 1.0f - saturate(depth);
     float z = (g.lin.z - ndc * g.lin.w) / (g.lin.x - ndc * g.lin.y);
-    if (!GbRt1Valid(rt1) || !(Surface(g.slots.z, p).a > 0.0f) ||
+    if (!GbRt1Valid(rt1) || !(Surface(g.slots.z, p, true).a > 0.0f) ||
         (tag & 1u) != 0u || !(depth > 0.0f && z > 0.0f && z < 60000.0f))
     {
         g_output[p] = 0.0f;

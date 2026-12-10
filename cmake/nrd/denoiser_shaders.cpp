@@ -4,6 +4,7 @@
 
 #include "nrd_bounce_Pack_spirv.h"
 #include "nrd_bounce_Resolve_spirv.h"
+#include "nrd_bounce_ResolveMs_spirv.h"
 #include "nrd_sigma_Pack_spirv.h"
 #include "nrd_sigma_Resolve_spirv.h"
 #include "nrd_sigma_PackLocal_spirv.h"
@@ -11,6 +12,7 @@
 #if defined(_WIN32)
 #include "nrd_bounce_Pack_dxil.h"
 #include "nrd_bounce_Resolve_dxil.h"
+#include "nrd_bounce_ResolveMs_dxil.h"
 #include "nrd_sigma_Pack_dxil.h"
 #include "nrd_sigma_Resolve_dxil.h"
 #include "nrd_sigma_PackLocal_dxil.h"
@@ -30,6 +32,22 @@ NRD_LOCAL_EXPORT const void* LarecompNrdBounceShaderV1(
   if (!spirv) return nullptr;
   *bytes = resolve ? sizeof(nrd_bounce_Resolve_spirv) : sizeof(nrd_bounce_Pack_spirv);
   return resolve ? nrd_bounce_Resolve_spirv : nrd_bounce_Pack_spirv;
+}
+
+NRD_LOCAL_EXPORT const void* LarecompNrdBounceShaderV2(
+    uint32_t resolve, uint32_t spirv, uint32_t* bytes) noexcept {
+  if (!bytes || resolve > 2 || spirv > 1) return nullptr;
+  if (resolve < 2) return LarecompNrdBounceShaderV1(resolve, spirv, bytes);
+  *bytes = 0;
+#if defined(_WIN32)
+  if (!spirv) {
+    *bytes = sizeof(nrd_bounce_ResolveMs_dxil);
+    return nrd_bounce_ResolveMs_dxil;
+  }
+#endif
+  if (!spirv) return nullptr;
+  *bytes = sizeof(nrd_bounce_ResolveMs_spirv);
+  return nrd_bounce_ResolveMs_spirv;
 }
 
 NRD_LOCAL_EXPORT const void* LarecompNrdSigmaShaderV3(
