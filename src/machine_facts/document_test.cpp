@@ -116,6 +116,14 @@ int main(int argc, char** argv) {
   constexpr std::string_view kUtc = "2026-11-24T18:02:00Z";
   const std::string probe = machine::Serialize(facts, true, kUtc);
   for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
+    gpu.xess = value;
+    const auto doc = Parse(machine::Serialize(facts, true, kUtc));
+    const auto* field = doc.Path("features.upscalers.xess");
+    Check(field && (value ? field->IsBool() && field->b == *value : field->IsNull()),
+          "XeSS support is unknown until probed, then retains the result");
+  }
+  gpu.xess.reset();
+  for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
     gpu.dlss_files = value;
     const auto doc = Parse(machine::Serialize(facts, true, kUtc));
     for (const auto name : {"install.dlss_files", "install.streamline_files"}) {
