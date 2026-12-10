@@ -318,6 +318,9 @@ void CheckPacingWiring(const std::filesystem::path& src) {
         "a deferred present completes before generation is suspended");
 
   const auto renderer = ReadSource(src / "gpu/renderer.cpp");
+  const auto chain = ReadSource(src / "gpu/swap_chain.cpp");
+  has(Between(chain, "static bool Release(std::unique_ptr<XessProxy>&", "static std::unique_ptr<XessProxy> Prepare("),
+      "!latency::XellProxyCallsRetired()", "shutdown retains the proxy if a XeLL call has not returned");
   has(Between(renderer, "bool Renderer::SwitchXessProxy(", "bool Renderer::SwitchDlssFrameGeneration("),
       "latency::RequestXellFgHandover(swap_chain_.using_xess_proxy());",
       "the installed proxy owns the latency handover request");

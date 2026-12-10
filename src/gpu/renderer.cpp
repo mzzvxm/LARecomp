@@ -2399,7 +2399,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
 bool Renderer::DrainXellForChainChange() {
   if (!swap_chain_.using_xess_proxy()) { xess_chain_drain_ = false; return true; }
   xess_chain_drain_ = true;
-  if (latency::XellBlocksSchedule() || present_xell_paced_) return false;
+  if (!latency::XellProxyTeardownReady() || present_xell_paced_) return false;
   if (!swap_chain_.BeforeXessPresent({}, false)) {
     if (!device_.IsLost()) xess_proxy_failed_ = true;
     // No further present uses the failed proxy; the idle chain replacement

@@ -184,6 +184,11 @@ struct SwapChain::XessProxy {
     if (proxy && proxy->context) {
       REXLOG_INFO("[gpu] XeSS FG: presented {} real and {} generated frames, {} skipped (last {}), {} status failures",
                   proxy->real, proxy->generated, proxy->skipped, proxy->last_skip, proxy->status_failures);
+      if (!latency::XellProxyCallsRetired()) {
+        REXLOG_WARN("[gpu] XeSS FG: retaining the proxy while a XeLL call is in flight");
+        (void)proxy.release();
+        return false;
+      }
       if (proxy->device.CheckLost("before XeSS proxy teardown") ||
           !Check("destroy", proxy->api.xefgSwapChainDestroy(proxy->context))) {
         // The SDK can still need XeLL and the device after a lost device or failed destroy.
