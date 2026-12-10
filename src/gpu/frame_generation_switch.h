@@ -55,8 +55,13 @@ constexpr bool FrameGenerationChainReady(bool created, bool needs_wrapper, bool 
   return created && (!needs_wrapper || wrapped);
 }
 
-constexpr bool XellHandoverRequested(bool proxy, bool guest_started) {
-  return proxy && guest_started;
+constexpr bool XellHandoverRequested(bool proxy, bool guest_started, bool requested = true,
+                                     bool fixed_step = false, bool failed = false) {
+  return proxy && guest_started && requested && !fixed_step && !failed;
+}
+
+constexpr bool KeepXellChainDrain(bool draining, bool pending) {
+  return draining && pending;
 }
 
 }  // namespace mcla::gpu

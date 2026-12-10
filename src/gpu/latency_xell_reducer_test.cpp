@@ -82,9 +82,14 @@ void CheckFailedProxySuspension() {
     ids.Advance(id, kEpoch, Phase::kSleep, [&] { entered.count_down(); finish.wait(); return true; });
   });
   entered.wait();
-  state.Stop();
-  ids.Detach();
-  const auto safe = [&] { return XellProxyTeardownReady(true, state.BlocksSchedule(), ids.Quiesced()); };
+  XellPacing pacing;
+  pacing.Restart();
+  const auto result = pacing.Update(XellMode{true, 16667}, false, XellPacing::Clock::now(), [&] {
+    BeginXellDrain(pacing, state, false, [&] { ids.Detach(); });
+  }, [] {}, [](auto) { return XellPacing::Drain::kReady; }, [](auto, bool) { return true; });
+  const auto safe = [&] { return XellProxyTeardownReady(pacing.Stopped(), state.BlocksSchedule(), ids.Quiesced()); };
+  Check(result == XellPacing::Result::kUnchanged && pacing.Stopped(),
+        "failed proxy suspension stops the controller through the drain callback");
   Check(!safe(), "a failed suspension cannot destroy the proxy during an in-flight XeLL call");
   Check(!XellProxyTeardownReady(false, true, false), "an ordinary drain also prevents proxy teardown");
   finish.count_down();
