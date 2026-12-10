@@ -5,7 +5,7 @@
 // HOW THE GAME DRAWS ITS 3D VIEWS (read from the code and from the run logs, 2026-11-13):
 //
 //   game view     the city in play and in a race: the main view's colour k_2_10_10_10_FLOAT@1024 and depth
-//                 kD24FS8@0 at pitch 1280 with 2 guest samples (temporal_identities.h kPlaySamples).
+//                 kD24FS8@0 at pitch 1280, with 2 guest samples offline; online play can use 4.
 //   pause menu    the pause menu, the race pause, the replay confirmation, the photo mode and the first 18
 //                 frames after the start press: the same two keys at 4 guest samples (kPauseSamples), the
 //                 city drawn again every frame (about 3,000 draws), the camera the game's pause camera (25 to

@@ -507,7 +507,7 @@ void ScreenShared::OnMainDraw(const temporal::MainMatch& match, int32_t exp_bias
   if (!match) {
     return;
   }
-  if (match.samples == temporal::kPauseSamples) {
+  if (temporal::IsPauseView(match.samples)) {
     pause_view_ = true;  // the pause menu's, the race pause's, the garage's and the map's world (menu_world.h)
   } else {
     play_view_ = true;
@@ -598,8 +598,8 @@ bool ScreenShared::IsTrigger(const ResolveRecord& record, const ResolveCache::Su
     return false;
   }
   const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
-  const bool pause = samples == temporal::kPauseSamples;
-  if (!temporal::IsPlaySamples(samples) && !pause) {
+  const bool pause = temporal::IsPauseView(samples);
+  if (!temporal::IsPlayView(samples) && !pause) {
     return false;
   }
   if ((record.flags & kEventInsideEndTiling) || summary.clears_depth || summary.dest_address != kTriggerDestination || anchor_seen || composite_seen) {
@@ -866,7 +866,7 @@ bool ScreenShared::CapturePost(const ResolveRecord& record, const ResolveCache::
   }
   post_done_ = true;
   ++post_captures_;
-  const bool pause = temporal::MainDepthSamples(summary.source_key) == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
   this_capture_.valid = true;
   this_capture_.frame = frame_count_;
   this_capture_.pause = pause;

@@ -87,6 +87,10 @@
 #include "gpu/gpu.h"
 #include "gpu/scene_noise.h"
 #include "gpu/latency.h"
+#include "gpu/menu_world.h"
+#include "gpu/view_context.h"
+#include "mc_engine/keyboard_native.h"
+#include "mc_engine/online/system_link.h"
 #endif
 
 
@@ -281,6 +285,7 @@ extern "C" REX_FUNC(rex_sub_82305B38) {
     // idle: the swap that follows takes the stamp, so a frame's identity cannot be late or early whatever the threads do.
     mc::cinematic::CaptureOnHandOver();
 #if defined(LARECOMP_HAS_GPU)
+    mcla::gpu::view_context::OnHandOver({SystemLinkSessionUp(), larecomp::keyboard::CurrentMenuState(), mcla::gpu::menu_world::GarageLighting()});
     // A running scene's repeatable noise (gpu/scene_noise.h): the frame is tagged with the scene update that just ran, here, for the same reason: the swap that
     // follows is too late (the renderer opens the frame's list at its first draw) and counting the renderer's lists drifts (idle presents, flushes).
     mcla::gpu::scene_noise::OnHandOver();

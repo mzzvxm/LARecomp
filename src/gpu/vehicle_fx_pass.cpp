@@ -150,7 +150,7 @@ bool VehicleFxPass::BeginFrame() {
 void VehicleFxPass::OnResolve(const ResolveCache::Summary& summary) {
   if (!wanted_ || !summary.depth_copy) return;
   const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
-  if (samples == temporal::kPauseSamples) {
+  if (temporal::IsPauseView(samples)) {
     // Photo mode and the pause menu draw the world at 4 samples. Its mid-scene depth copy is not known to
     // land at the play view's destination: any copy of the main depth arms, and the first one is logged.
     pause_seen_ = true;
@@ -159,7 +159,7 @@ void VehicleFxPass::OnResolve(const ResolveCache::Summary& summary) {
       pause_logged_ = true;
       REXLOG_INFO("{} pause view: main depth copy to {:#x}", kPrefix, summary.dest_address);
     }
-  } else if (summary.dest_address == kTriggerDestination && temporal::IsPlaySamples(samples)) {
+  } else if (summary.dest_address == kTriggerDestination && temporal::IsPlayView(samples)) {
     armed_ = true;
   }
 }

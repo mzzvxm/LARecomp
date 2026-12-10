@@ -1423,7 +1423,7 @@ void AmbientOcclusion::ReleaseImages() {
 
 void AmbientOcclusion::OnMainDraw(const MainDraw& draw, const ConstantBanks::Banks& banks) {
   frame_had_main_view_ = true;
-  if (draw.match.samples == temporal::kPauseSamples) {
+  if (temporal::IsPauseView(draw.match.samples)) {
     ++view4x_draws_;  // the pause menu's, the race pause's and the map's world
     pause_view_ = true;
   } else {
@@ -1709,7 +1709,7 @@ uint32_t AmbientOcclusion::Judge(const ResolveRecord& record,
   if (samples == 0) {
     refused |= kRefusedNotMainDepth;
   }
-  const bool pause = samples == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(samples);
   if (record.flags & kEventInsideEndTiling) {
     refused |= kRefusedEndTiling;
   }
@@ -1788,7 +1788,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
   }
   const uint32_t refused = Judge(record, summary);
   const bool qualifies = (refused & ~uint32_t(kRefusedNotFirst)) == 0;
-  const bool pause = temporal::MainDepthSamples(summary.source_key) == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
   if (census_every_ != 0 && depth_resolves_.size() < 16) {
     DepthResolveNote note;
     note.caller = record.caller;
@@ -1859,7 +1859,7 @@ bool AmbientOcclusion::OnResolve(const ResolveRecord& record, const ResolveCache
   }
   trigger_world_ =
       pause ? menu_world::Classify(true, menu_world::LensOf(camera),
-                                   menu_world::GarageLighting())
+                                   (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()))
             : menu_world::World::kPlay;
   outcome_ = Outcome::kIdle;
   Plan plan;
@@ -2344,7 +2344,7 @@ const char* AmbientOcclusion::PoseName(Pose pose) {
 
 bool AmbientOcclusion::FrameMotion(temporal::Mat4* motion, Pose* source, bool* cut, uint32_t samples) const {
   *cut = false;
-  const bool pause = samples ? samples == temporal::kPauseSamples : trigger_pause_;
+  const bool pause = samples ? temporal::IsPauseView(samples) : trigger_pause_;
   const auto* draw = samples ? trigger_cameras_.Find(frame_, samples) :
                     (trigger_camera_valid_ ? &trigger_camera_ : nullptr);
   if (draw) {
@@ -2408,7 +2408,7 @@ bool AmbientOcclusion::FrameCameraNow(FrameCameraOut* out, uint32_t samples) con
       out->forward[i] = rows.z[i];
     }
   }
-  if (have_previous_ && previous_pause_ == (samples == temporal::kPauseSamples)) {
+  if (have_previous_ && previous_pause_ == (temporal::IsPauseView(samples))) {
     temporal::Mat4 motion;
     Pose pose = Pose::kStill;
     bool cut = false;
@@ -2652,7 +2652,7 @@ ao_gbuffer::Camera AmbientOcclusion::FrameCameraRows(ao_gbuffer::Rows* rows, uin
                ? ao_gbuffer::Camera::kVertexBank : ao_gbuffer::Camera::kNone;
   }
   ao_gbuffer::CameraFacts facts;
-  const bool pause = samples ? samples == temporal::kPauseSamples : trigger_pause_;
+  const bool pause = samples ? temporal::IsPauseView(samples) : trigger_pause_;
   facts.have_previous = have_previous_ && previous_pause_ == pause;
   temporal::Mat4 bank;
   if (vs_view_inverse_draws_ != 0 && (!samples || vs_view_samples_ == samples)) {
@@ -5799,7 +5799,7 @@ menu_world::World AmbientOcclusion::FrameWorld() const {
   // This frame's own camera (the anchor has come by the end of the frame), else the last one of the kind.
   const temporal::Camera* camera =
       have_camera_ ? &camera_ : (have_previous_ && previous_pause_ ? &previous_ : nullptr);
-  return menu_world::Classify(true, menu_world::LensOf(camera), menu_world::GarageLighting());
+  return menu_world::Classify(true, menu_world::LensOf(camera), (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()));
 }
 
 void AmbientOcclusion::Levels(std::string* occlusion, std::string* contact, std::string* bounce) const {

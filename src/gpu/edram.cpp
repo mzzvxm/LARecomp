@@ -236,9 +236,8 @@ void EdramTargets::NoteMainViews(const Target& target) {
   if (guest == 0) {
     return;
   }
-  // The game view is drawn by the game with 2 samples (1 only where a game was made without
-  // MSAA, which the native renderer no longer does), the pause menu's and the map's world with 4.
-  const bool pause = guest == temporal::kPauseSamples;
+  // Offline play normally uses 2 guest samples; online play and menu worlds can use 4.
+  const bool pause = temporal::IsPauseView(guest);
   uint32_t& logged = pause ? pause_view_samples_ : game_view_samples_;
   if (target.host_samples == logged) {
     return;

@@ -170,7 +170,7 @@ bool GiIntegration::OnResolve(const ResolveCache::Summary& summary, plume::Rende
   }
   trigger_frame_ = frame_;
   world_frame_ = frame_;
-  city_view_ = gbuffer::SupportsCityEffects(samples == temporal::kPauseSamples, view);
+  city_view_ = gbuffer::SupportsCityEffects(temporal::IsPauseView(samples), view);
   if (!city_view_) {
     have_camera_ = false;
     have_light_ = false;

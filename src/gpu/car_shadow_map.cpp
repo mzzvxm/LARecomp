@@ -519,8 +519,8 @@ bool CarShadowMap::IsTrigger(const ResolveRecord& record, const ResolveCache::Su
     return false;
   }
   const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
-  const bool pause = samples == temporal::kPauseSamples;
-  if (!temporal::IsPlaySamples(samples) && !pause) {
+  const bool pause = temporal::IsPauseView(samples);
+  if (!temporal::IsPlayView(samples) && !pause) {
     return false;
   }
   if ((record.flags & kEventInsideEndTiling) || summary.clears_depth || summary.dest_address != kTriggerDestination || anchor_seen_ ||
