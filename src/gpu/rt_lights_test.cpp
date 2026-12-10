@@ -2305,6 +2305,8 @@ void TestSigmaRules() {
   CHECK(SigmaPairVisibility(0.0f, 1.0f) == 0.5f);
   CHECK(SigmaPairVisibility(1.0f, 0.0f) == 0.5f);
   CHECK(SigmaPairVisibility(1.0f, 1.0f) == 1.0f);
+  CHECK(SigmaUseFiltered(1.0f));  // A wide, eligible blocker still takes the SIGMA result.
+  CHECK(!SigmaUseFiltered(0.0f)); // Excluded receivers keep their previous channel.
   constexpr std::array emitter{1.0f, 2.0f, 3.0f, 0.15f};
   CHECK(!rl::SigmaRestart(true, false, emitter, emitter));
   CHECK(rl::SigmaRestart(false, false, emitter, emitter));

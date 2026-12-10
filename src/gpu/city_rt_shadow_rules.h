@@ -49,9 +49,8 @@ constexpr float SigmaSampleShift(float raster_shift, uint32_t render_size, uint3
 inline constexpr float kSunFacingLow = 0.03f;
 
 // A transient failure leaves this frame without a city-sun term and retries.
-// The kernel-limit route is handled separately.
-constexpr bool RetryNrdSun(bool requested, bool available, bool over_cap, bool recorded) {
-  return requested && available && !over_cap && !recorded;
+constexpr bool RetryNrdSun(bool requested, bool available, bool recorded) {
+  return requested && available && !recorded;
 }
 // The sine of the lowest sun elevation the pass runs at (3 degrees: the contact shadows' own gate, where the sun's share of the light goes to nothing).
 inline constexpr float kMinSunSin = 0.0523f;
