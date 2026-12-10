@@ -118,6 +118,12 @@ constexpr bool RequestsVendor(Choice choice) {
   return choice != Choice::kOwned && choice != Choice::kNrd;
 }
 
+// An available NRD adapter is the normal non-vendor route. Replay recording
+// keeps its own explicitly selected input and filter.
+constexpr bool RequestsNrd(Choice choice, bool replay = false) {
+  return choice != Choice::kOwned && !replay;
+}
+
 struct Inputs {
   Choice choice = Choice::kRow;
   bool usable = false;
