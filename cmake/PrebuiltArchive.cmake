@@ -16,7 +16,9 @@ set(LARECOMP_PREBUILT_LOCAL_larecomp_gpu
     src/gpu/temporal_dlss.cpp src/gpu/temporal_dlss_ngx.cpp
     # These units use the locally compiled features for availability and startup waits.
     src/gpu/temporal_backend.cpp src/gpu/ray_regen_plan.cpp src/gpu/gi_apply.cpp
-    src/machine_facts/gpu_facts.cpp src/gpu/prebuilt_adapters.cpp)
+    src/machine_facts/gpu_facts.cpp src/gpu/prebuilt_adapters.cpp
+    # The swap chain installs the XeSS frame generation proxy and XeLL, so it needs the XeSS headers.
+    src/gpu/swap_chain.cpp)
 set(LARECOMP_PREBUILT_LOCAL_larecomp_xess_loader src/gpu/xess_loader.cpp)
 set(LARECOMP_PREBUILT_LIBRARIES larecomp larecomp_o1heap larecomp_shaderpack larecomp_file_replace
     larecomp_citypack larecomp_zstd XenosRecompLib fmt plume)

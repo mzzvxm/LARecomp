@@ -119,6 +119,12 @@ class Fixture(unittest.TestCase):
             check_closure([*public, self.source / 'src/copy_of_adapter.h'], self.source, self.build, [sdk],
                           tracked={public[1]})
 
+    def test_closure_accepts_the_projects_own_xess_headers(self):
+        sdk = self.root / 'sdk'
+        for name in ('xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h'):
+            with self.subTest(name=name):
+                check_closure([self.obj, self.source / 'src/gpu' / name], self.source, self.build, [sdk])
+
     def test_compiler_dep_log_checks_new_headers(self):
         vendor = self.root / 'external/include/adapter.h'
         objects = {self.obj}
