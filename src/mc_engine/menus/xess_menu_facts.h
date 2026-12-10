@@ -58,6 +58,7 @@ inline larecomp::uiexpr::Value XessMenuFact(std::string_view path, mcla::gpu::Xe
     if (path == "features.latency.xell_listed") return boolean(facts.xell_listed);
     if (path == "live.xell_required") return Value::Bool(facts.xell_required);
     if (path == "live.xell_running") return Value::Bool(xell.running);
+    if (path == "live.xell_display_same") return boolean(xell.display_same);
     if (path == "features.latency.xell_reason") return Value::String(mcla::gpu::latency::XellReasonText(xell.reason));
     return {};
 }
