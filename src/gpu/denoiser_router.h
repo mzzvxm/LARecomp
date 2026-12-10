@@ -149,6 +149,12 @@ constexpr bool RequestsNrd(Choice choice, bool replay = false) {
   return choice != Choice::kOwned && !replay;
 }
 
+// Once Ray Reconstruction has requested the raw bounce, that frame cannot
+// also record NRD; a late vendor refusal leaves the already composed raw input.
+constexpr bool RequestsBounceNrd(Choice choice, bool replay, bool rr_raw) {
+  return RequestsNrd(choice, replay) && !(rr_raw && RequestsVendor(choice));
+}
+
 constexpr bool NeedsBounceJitter(bool capture, bool pixel_wanted, Choice choice) {
   return capture || (pixel_wanted && RequestsNrd(choice));
 }

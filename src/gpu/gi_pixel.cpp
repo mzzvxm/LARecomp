@@ -580,7 +580,8 @@ void GiPixel::SelectRoute(bool replay_raw) {
     // An owned replay excludes vendor work but allows the live NRD comparison.
     route.choice = Choice::kOwned;
   }
-  if (RequestsNrd(route.choice, replay_recording_)) {
+  const bool rr_raw = route.vendor == Route::kRayReconstruction && route.vendor_eligible;
+  if (RequestsBounceNrd(route.choice, replay_recording_, rr_raw)) {
     if (!bounce_nrd_) bounce_nrd_ = std::make_unique<BounceNrdPass>(*device_, *frames_, *heap_, *passes_);
     route.has_adapter = true;
     route.component_ready = bounce_nrd_->available() && !nrd_start_.unavailable();
@@ -736,7 +737,7 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     result_ = RecordRegen(list);
   }
   const bool regen_ok = result_ != nullptr;
-  if (!regen_ok && route_plan_.try_nrd_after_vendor) {
+  if (!regen_ok && !plan_.raw && route_plan_.try_nrd_after_vendor) {
     namespace dc = denoiser_capture;
     using denoiser_history::Cause;
     const auto& view = *in_.camera;
