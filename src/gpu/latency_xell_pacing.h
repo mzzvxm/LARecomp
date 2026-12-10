@@ -251,6 +251,16 @@ bool ReplaceXellForChain(Chain& chain, Rebind rebind, Replace replace, Ready rea
   return replace();
 }
 
+template <typename Context, typename Create, typename Attach, typename Activate>
+bool EnsureProxyXell(std::shared_ptr<Context>& context, bool active, Create create, Attach attach, Activate activate) {
+  if (context) return active;
+  auto next = create();
+  if (!next || !attach()) return false;
+  context = std::move(next);
+  activate();
+  return true;
+}
+
 template <typename Create>
 bool RecoverXellAfterProxy(bool& pending, bool proxy_active, Create create) {
   if (!pending || proxy_active) return false;
