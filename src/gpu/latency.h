@@ -84,6 +84,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include "latency_xell_status.h"
 
 namespace mcla::gpu {
 
@@ -182,6 +183,7 @@ void DiscardXell(FrameId id);
 void StopXellFrames();
 void ReleaseXell();
 bool XellOwnsPacing();
+XellAvailability GetXellAvailability();
 void RequestXellFgHandover(bool wanted);
 bool XellFgHandoverReady();
 bool XellPacingUnavailable();

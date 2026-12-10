@@ -116,6 +116,7 @@ std::shared_ptr<Reducer> CreateStreamlineReducer(std::string& why);
 // Null where the device has no reducer, with why in plain words.
 std::shared_ptr<Reducer> CreateD3D12Reducer(plume::RenderDevice* device, std::string& why);
 const char* XellAdapterRefusal(const Device& device);
+void PublishXellProbe(XellReason reason);
 std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through);
 std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain);
 #endif
