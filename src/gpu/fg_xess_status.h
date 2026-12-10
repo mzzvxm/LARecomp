@@ -1,0 +1,67 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+
+namespace mcla::gpu {
+
+enum class XessFgReason : uint8_t {
+  kUnknown, kProbing, kReady, kWindows, kD3d12, kFiles, kLatency,
+  kDevice, kDriver, kMemory, kFailed, kDeviceLost,
+};
+
+struct XessFgAvailability {
+  XessFgReason reason = XessFgReason::kUnknown;
+  uint8_t device_max = 0;
+  uint8_t maximum = 0;
+  uint8_t multiplier = 0;
+  bool running = false;
+};
+
+constexpr const char* XessFgReasonText(XessFgReason reason) {
+  switch (reason) {
+    case XessFgReason::kProbing: return "Starting XeSS frame generation";
+    case XessFgReason::kWindows: return "XeSS requires Windows";
+    case XessFgReason::kD3d12: return "Requires Direct3D 12";
+    case XessFgReason::kFiles: return "Run Setup to install the Intel XeSS files";
+    case XessFgReason::kLatency: return "XeLL is unavailable";
+    case XessFgReason::kDevice: return "This graphics card does not support XeSS frame generation";
+    case XessFgReason::kDriver: return "Update the graphics driver";
+    case XessFgReason::kMemory: return "Not enough video memory";
+    case XessFgReason::kFailed: return "Could not start XeSS";
+    case XessFgReason::kDeviceLost: return "Graphics device lost";
+    default: return "";
+  }
+}
+
+// Publish one coherent snapshot to the menu and machine-facts readers.
+class XessFgStatus {
+ public:
+  XessFgAvailability Read() const {
+    const uint64_t v = value_.load(std::memory_order_acquire);
+    return {XessFgReason(v & 0xff), uint8_t(v >> 8), uint8_t(v >> 16),
+            uint8_t(v >> 24), (v & (uint64_t{1} << 32)) != 0};
+  }
+  void Set(XessFgReason reason, uint8_t device_max = 0, uint8_t maximum = 0,
+           uint8_t multiplier = 0, bool running = false) {
+    value_.store(uint64_t(reason) | uint64_t(device_max) << 8 | uint64_t(maximum) << 16 |
+                     uint64_t(multiplier) << 24 | uint64_t(running) << 32,
+                 std::memory_order_release);
+  }
+  void SetRunning(bool running) {
+    uint64_t value = value_.load(std::memory_order_relaxed);
+    constexpr uint64_t kRunning = uint64_t{1} << 32;
+    do {
+      const bool ready = XessFgReason(value & 0xff) == XessFgReason::kReady;
+      const uint64_t next = (value & ~kRunning) | (ready && running ? kRunning : 0);
+      if (next == value) return;
+      if (value_.compare_exchange_weak(value, next, std::memory_order_release,
+                                      std::memory_order_relaxed)) return;
+    } while (true);
+  }
+
+ private:
+  std::atomic<uint64_t> value_{0};
+};
+
+}  // namespace mcla::gpu

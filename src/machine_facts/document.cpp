@@ -154,6 +154,12 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   out.EndObject().Key("frame_generation").BeginObject();
   Field(out, "fsr31", gpu.fsr31_fg);
   Field(out, "dlss", gpu.dlss_fg);
+  Field(out, "xess", gpu.xess_fg);
+  Field(out, "xess_running", gpu.xess_fg_running);
+  Field(out, "xess_reason", gpu.xess_fg_reason);
+  Field(out, "xess_multiplier_max", gpu.xess_fg_maximum);
+  Field(out, "xess_device_multiplier_max", gpu.xess_fg_device_maximum);
+  Field(out, "xess_multiplier", gpu.xess_fg_multiplier);
   if (selected && selected->vendor_id && !selected->name.empty()) {
     out.Field("dlss_card", selected->vendor_id == mcla::gpu::gpu_class::kVendorNvidia &&
                           mcla::gpu::dlss::NameLooksLikeFrameGeneration(selected->name));

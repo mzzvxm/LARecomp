@@ -37,11 +37,14 @@
 #include "fg_xess_sdk_tags.h"
 #include "latency_backend.h"
 #include "xess_api.h"
+#include "xess_loader.h"
 #endif
 
 namespace mcla::gpu {
 
 namespace {
+
+XessFgStatus g_xess_fg_status;
 
 bool CanResizeInPlace(const plume::RenderSwapChain& chain) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
@@ -166,6 +169,19 @@ struct SwapChain::DisplayProbe {
 };
 #endif
 
+XessFgAvailability GetXessFrameGenerationAvailability() {
+#if !defined(_WIN32)
+  return {XessFgReason::kWindows};
+#else
+  if (ActiveBackend() != Backend::kD3D12) return {XessFgReason::kD3d12};
+#if !defined(LARECOMP_XESS_ENABLED) || !defined(LARECOMP_GPU_HAS_D3D12)
+  return {XessFgReason::kFiles};
+#else
+  return g_xess_fg_status.Read();
+#endif
+#endif
+}
+
 struct SwapChain::XessProxy {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   const xess::FgApi& api;
@@ -181,8 +197,15 @@ struct SwapChain::XessProxy {
   bool failed = false;
   ComPtr<IDXGIFactory4> capture_factory;
 
-  static bool Check(const char* step, xefg_swapchain_result_t result) {
+  static bool Check(const char* step, xefg_swapchain_result_t result, bool required = true) {
     if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS) return true;
+    if (required) {
+      const auto reason = result == XEFG_SWAPCHAIN_RESULT_ERROR_UNSUPPORTED_DEVICE ? XessFgReason::kDevice
+          : result == XEFG_SWAPCHAIN_RESULT_ERROR_UNSUPPORTED_DRIVER ? XessFgReason::kDriver
+          : result == XEFG_SWAPCHAIN_RESULT_ERROR_DEVICE_OUT_OF_MEMORY ? XessFgReason::kMemory
+          : XessFgReason::kFailed;
+      g_xess_fg_status.Set(reason);
+    }
     REXLOG_WARN("[gpu] XeSS FG: {} failed ({})", step, int(result));
     return false;
   }
@@ -202,6 +225,10 @@ struct SwapChain::XessProxy {
     });
     if (result == XessFgMultiplier::Result::kFailed || result == XessFgMultiplier::Result::kUnavailable) {
       failed = true;
+      if (g_xess_fg_status.Read().reason == XessFgReason::kProbing ||
+          g_xess_fg_status.Read().reason == XessFgReason::kReady) {
+        g_xess_fg_status.Set(device.IsLost() ? XessFgReason::kDeviceLost : XessFgReason::kFailed);
+      }
       REXLOG_WARN("[gpu] XeSS FG: multiplier unavailable; presenting without generation");
       return false;
     }
@@ -214,6 +241,7 @@ struct SwapChain::XessProxy {
 
   static bool Release(std::unique_ptr<XessProxy>& proxy) {
     if (proxy && proxy->context) {
+      g_xess_fg_status.SetRunning(false);
       REXLOG_INFO("[gpu] XeSS FG: presented {} real and {} generated frames, {} skipped (last {}), {} status failures",
                   proxy->real, proxy->generated, proxy->skipped, proxy->last_skip, proxy->status_failures);
       if (!latency::XellProxyCallsRetired()) {
@@ -236,8 +264,14 @@ struct SwapChain::XessProxy {
 
   static std::unique_ptr<XessProxy> Prepare(Device& device,
                                            std::shared_ptr<latency::XellReducer> xell) {
+    g_xess_fg_status.Set(XessFgReason::kProbing);
     const auto* api = xess::GetFgApi();
     if (!api || !xell || !xell->Context()) {
+      const auto verdict = xess::StartupStatus()[2].verdict;
+      const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
+                         verdict == xess::Verdict::kWrongVersion;
+      g_xess_fg_status.Set(!api ? (files ? XessFgReason::kFiles : XessFgReason::kFailed)
+                                : XessFgReason::kLatency);
       REXLOG_WARN("[gpu] XeSS FG: the frame generation or XeLL runtime is unavailable");
       return {};
     }
@@ -260,6 +294,9 @@ struct SwapChain::XessProxy {
       proxy->device_limit = properties.maxSupportedInterpolations;
       REXLOG_INFO("[gpu] XeSS FG: supports up to {} interpolations", properties.maxSupportedInterpolations);
       return proxy;
+    }
+    if (g_xess_fg_status.Read().reason == XessFgReason::kProbing) {
+      g_xess_fg_status.Set(device.IsLost() ? XessFgReason::kDeviceLost : XessFgReason::kDevice);
     }
     Release(proxy);
     return {};
@@ -288,6 +325,7 @@ struct SwapChain::XessProxy {
     const auto required = properties.tempBufferHeapSize + properties.tempTextureHeapSize +
                           properties.constantBufferSize;
     if (memory.budget && required > memory.budget - std::min(memory.used, memory.budget)) {
+      g_xess_fg_status.Set(XessFgReason::kMemory);
       REXLOG_WARN("[gpu] XeSS FG: insufficient local video memory for the proxy");
       return {};
     }
@@ -322,10 +360,12 @@ struct SwapChain::XessProxy {
     if (!proxy.ApplyMultiplier(larecomp::settings::mcla_gpu_frame_generation_multiplier.Get())) return {};
     if (capture || (larecomp::settings::debug_menu.Get() && std::getenv("LARECOMP_XESS_FG_MARK_GENERATED"))) {
       if (Check("mark generated frames", api.xefgSwapChainEnableDebugFeature(
-              proxy.context, XEFG_SWAPCHAIN_DEBUG_FEATURE_TAG_INTERPOLATED_FRAMES, 1, nullptr))) {
+              proxy.context, XEFG_SWAPCHAIN_DEBUG_FEATURE_TAG_INTERPOLATED_FRAMES, 1, nullptr), false)) {
         REXLOG_INFO("[gpu] XeSS FG: generated-frame marks enabled");
       }
     }
+    g_xess_fg_status.Set(XessFgReason::kReady, uint8_t(std::min(proxy.device_limit, 3u) + 1u),
+                         uint8_t(proxy.multiplier.maximum()), uint8_t(proxy.multiplier.effective()));
     return {S_OK, chain.Detach(), false, false};
   }
 #endif
@@ -351,7 +391,13 @@ bool SwapChain::UpdateXessMultiplier(int requested) {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   if (!xess_proxy_) return false;
   if (xess_proxy_->multiplier.NeedsChange(requested) && !BeforeXessPresent({}, false)) return false;
-  return xess_proxy_->ApplyMultiplier(requested);
+  const auto previous = xess_proxy_->multiplier.effective();
+  if (!xess_proxy_->ApplyMultiplier(requested)) return false;
+  if (previous != xess_proxy_->multiplier.effective()) {
+    g_xess_fg_status.Set(XessFgReason::kReady, uint8_t(std::min(xess_proxy_->device_limit, 3u) + 1u),
+                         uint8_t(xess_proxy_->multiplier.maximum()), uint8_t(xess_proxy_->multiplier.effective()));
+  }
+  return true;
 #else
   (void)requested; return false;
 #endif
@@ -394,6 +440,7 @@ bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready
   if (!xess_proxy_) return true;
   auto& proxy = *xess_proxy_;
   if (device_->CheckLost("before XeSS present")) {
+    g_xess_fg_status.Set(XessFgReason::kDeviceLost);
     xess_present_multiplier_.store(1, std::memory_order_release);
     proxy.submission.DeviceLost(); return false;
   }
@@ -401,12 +448,16 @@ bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready
   XessFgSdkTags tags(proxy.api, proxy.context, nullptr, empty,
                      [this] { return !device_->CheckLost("XeSS present"); });
   proxy.submission.BeforePresent(id, latency_ready && !proxy.failed, tags);
+  g_xess_fg_status.SetRunning(proxy.submission.enabled() && !proxy.failed);
   xess_present_multiplier_.store(proxy.submission.enabled() ? proxy.multiplier.effective() : 1,
                                  std::memory_order_release);
   proxy.Warn(tags.warning_result());
   if (proxy.submission.failed() || proxy.failed) {
     xess_present_multiplier_.store(1, std::memory_order_release);
     if (!device_->IsLost()) XessProxy::Check("prepare present", tags.last_result());
+    if (g_xess_fg_status.Read().reason == XessFgReason::kReady) {
+      g_xess_fg_status.Set(device_->IsLost() ? XessFgReason::kDeviceLost : XessFgReason::kFailed);
+    }
     return false;
   }
 #else
@@ -434,6 +485,7 @@ void SwapChain::AfterXessPresent() {
     proxy.last_skip = int(status.frameGenResult);
     if (proxy.last_skip < 0 && !proxy.failed) {
       proxy.failed = true;
+      g_xess_fg_status.Set(XessFgReason::kFailed);
       REXLOG_WARN("[gpu] XeSS FG: interpolation failed ({})", proxy.last_skip);
     }
   }
@@ -537,6 +589,10 @@ bool SwapChain::MakeChain(bool hdr10) {
         return static_cast<plume::D3D12CommandQueue*>(Queue())->createSwapChain(
             desc, {xess_proxy_.get(), XessProxy::Create});
       }, [&] {
+        const auto reason = g_xess_fg_status.Read().reason;
+        if (reason == XessFgReason::kProbing || reason == XessFgReason::kReady) {
+          g_xess_fg_status.Set(XessFgReason::kFailed);
+        }
         if (!XessProxy::Release(xess_proxy_) || device_->IsLost()) return false;
         REXLOG_WARN("[gpu] XeSS FG: proxy refused; trying an ordinary swap chain");
         return true;
@@ -698,6 +754,7 @@ bool SwapChain::ReleaseNativeChain() {
 
 void SwapChain::Shutdown() {
   ReleaseNativeChain();
+  g_xess_fg_status.Set(XessFgReason::kUnknown);
 #if defined(_WIN32)
   display_probe_.reset();
 #endif
