@@ -139,6 +139,9 @@ class AppSettings final : public rex::SettingOwner {
               "Test DXGI maximum frame latency of one on the D3D12 swap chain. "
               "Requires debug_menu. Read at startup. Applies with frame generation off.",
               rex::kInitOnly, rex::kDebugOnly);
+  REX_SETTING(bool, mcla_test_skip_xess_defaults, false,
+              "Skip automatic XeSS probing and XeLL passthrough for timing comparisons. "
+              "Requires debug_menu. Read at startup.", rex::kInitOnly, rex::kDebugOnly);
   REX_SETTING(bool, mcla_test_xell_passthrough, false,
               "Send frame markers to XeLL without enabling its pacing. "
               "Requires debug_menu. Read at startup. D3D12 only.",
@@ -196,6 +199,7 @@ constinit inline auto& mcla_test_present_nowait = g_app.mcla_test_present_nowait
 constinit inline auto& mcla_performance_card_log = g_app.mcla_performance_card_log;
 constinit inline auto& mcla_gpu_cross_adapter_present = g_app.mcla_gpu_cross_adapter_present;
 constinit inline auto& mcla_test_d3d12_latency_one = g_app.mcla_test_d3d12_latency_one;
+constinit inline auto& mcla_test_skip_xess_defaults = g_app.mcla_test_skip_xess_defaults;
 constinit inline auto& mcla_test_xell_passthrough = g_app.mcla_test_xell_passthrough;
 constinit inline auto& mcla_test_xell_wrap = g_app.mcla_test_xell_wrap;
 constinit inline auto& mcla_test_xess_sr = g_app.mcla_test_xess_sr;
