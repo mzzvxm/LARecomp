@@ -3389,10 +3389,9 @@ int32_t LimitFrameRateForComposedPresents(int32_t limit) {
   const Renderer* renderer = g_active.load(std::memory_order_acquire);
   const uint32_t ceiling = renderer ? renderer->composed_present_ceiling() : 0;
   if (ceiling != 0) {
-    // The generation pacers issue extra presents outside PresentNow. Budget them in the
-    // rendered-frame limiter, using the active multiplier (FSR always generates one frame).
+    // Account for presents made by the active generation pacer on the composed path.
     const uint32_t multiplier = DlssFrameGenerationRunning() ? DlssFrameGenerationMultiplier()
-                                : FrameGenerationRunning() ? 2u : renderer ? renderer->xess_present_multiplier() : 1u;
+                                : FrameGenerationRunning() ? 2u : 1u;
     return render_wait::LimitRenderRateForPresents(limit, ceiling, multiplier);
   }
 #endif
