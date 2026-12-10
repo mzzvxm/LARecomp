@@ -14,6 +14,7 @@
 #include "gpu/volumetrics_level.h"
 #include "gpu/volumetrics_strength.h"
 #include "mc_engine/menus/pause_parity_rows.h"
+#include "mc_engine/menus/xess_menu_facts.h"
 
 #include <filesystem>
 #include <fstream>
@@ -47,10 +48,17 @@ struct Fixture final : Env {
     const AutoCatalog autos = MenuAutoDescriptors();
     std::map<std::string, Value, std::less<>> settings, facts;
     bool native = true;
+    std::optional<mcla::gpu::XessFgAvailability> native_fg;
+    std::optional<mcla::gpu::latency::XellAvailability> native_xell;
 
     explicit Fixture(const RuleBook& rules) : rules(rules) {}
     Value Setting(std::string_view key) const override { return Get(settings, key); }
-    Value Fact(std::string_view key) const override { return Get(facts, key); }
+    Value Fact(std::string_view key) const override {
+        if (native_fg && native_xell && (key.starts_with("features.frame_generation.xess") ||
+                                        key.starts_with("features.latency.xell")))
+            return mcla_menu::XessMenuFact(key, *native_fg, *native_xell);
+        return Get(facts, key);
+    }
     Value Renderer() const override { return Value::String(native ? "native" : "xenia"); }
     const AutoDescriptor* Auto(std::string_view key) const override {
         auto it = autos.find(key);
@@ -484,6 +492,48 @@ void XessDisplay(const RuleBook& rules) {
     f.State("PM_RxGpuXeLL", false, " (N/A)", "XeLL");
 }
 
+void XessNativeFacts(const RuleBook& rules) {
+    using namespace mcla::gpu;
+    using namespace mcla::gpu::latency;
+    auto facts = mcla_menu::ReadXessMenuFacts({}, {});
+    Check(!facts.fg && !facts.xell_fg && !facts.xell, "native XeSS", "pending is unknown");
+    facts = mcla_menu::ReadXessMenuFacts({XessFgReason::kReady, 0, 4, 3, true},
+                                        {XellReason::kNeedsFg, true, true, true});
+    Check(facts.fg == true && facts.fg_running == true && facts.xell == false && facts.xell_fg == true &&
+          facts.xell_required && facts.xell_listed == false, "native XeSS", "effective FG on non-Intel");
+    facts = mcla_menu::ReadXessMenuFacts({XessFgReason::kDriver}, {XellReason::kPending, false, false, true});
+    Check(facts.fg == false && facts.xell_fg == true && !facts.xell && facts.xell_listed == true,
+          "native XeSS", "driver refusal and pending standalone");
+    facts = mcla_menu::ReadXessMenuFacts({XessFgReason::kReady}, {XellReason::kFiles});
+    Check(facts.fg == true && facts.xell_fg == false && facts.xell == false,
+          "native XeSS", "FG probe cannot hide missing XeLL");
+    if (!rules.Row("PM_RxGpuXeLL")) {
+        Check(false, "native XeSS", "row exists");
+        return;
+    }
+    Fixture f(rules);
+    f.F("os.name", "windows"); f.F("api.name", "d3d12");
+    f.S("mcla_gpu_frame_generation", "off"); f.S("mcla_gpu_low_latency", "off");
+    f.native_fg = XessFgAvailability{XessFgReason::kReady, 0, 4, 3, true};
+    f.native_xell = XellAvailability{XellReason::kNeedsFg, true, true, true};
+    const auto choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(), "native XeSS", "choice offered");
+    f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
+    f.Decodes("PM_RxGpuXeLL", "on");
+    f.native_xell->fg_usable = false;
+    const auto refused = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(refused.begin(), refused.end(), "xess") == refused.end(), "native XeSS", "missing XeLL hides choice");
+    f.native_xell = XellAvailability{XellReason::kDisplay};
+    f.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
+    f.native_fg->reason = XessFgReason::kDriver;
+    f.S("mcla_gpu_frame_generation", "xess");
+    f.State("PM_RxGpuFrameGen", true, " (DRIVER)", "FRAME GEN");
+    f.native_fg->reason = XessFgReason::kProbing;
+    f.native_xell = XellAvailability{};
+    f.S("mcla_gpu_frame_generation", "xess");
+    f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
+}
+
 // Vulkan exposes the same enabled features to the renderer on both platforms.
 void VulkanLatency(const RuleBook& rules) {
     namespace latency = mcla::gpu::latency;
@@ -624,6 +674,7 @@ int main(int argc, char** argv) {
     Upscaling(fixture);
     FrameGenerationAndLatency(fixture);
     XessDisplay(rules);
+    XessNativeFacts(rules);
     VulkanLatency(rules);
     Denoiser(fixture);
     CityCoverageWarning(fixture);
