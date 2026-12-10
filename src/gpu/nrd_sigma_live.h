@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "denoiser_bounce_guides.h"
+#include "denoiser_router.h"
 #include "frame.h"
 #include "nrd_sigma_api.h"
 
@@ -21,12 +22,13 @@ class NrdSigmaPass {
   NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes, Mode mode = Mode::kSun);
   ~NrdSigmaPass();
   bool available() const { return bool(api_); }
-  bool Prepare(uint32_t width, uint32_t height);
+  bool Prepare(uint32_t width, uint32_t height, bool* start_failed = nullptr);
   HostImage& distance() { return distance_; }
   HostImage& resolved() { return resolved_; }
   const HostImage* Record(plume::RenderCommandList& list, const HostImage& depth, const HostImage& legacy,
                           const denoiser_capture::GuideView& camera, const float (&sun)[3], float tangent,
-                          uint64_t frame, bool reset, const LocalShadow* local = nullptr);
+                          uint64_t frame, bool reset, const LocalShadow* local = nullptr,
+                          denoiser::StartAttempt* start = nullptr);
   std::optional<FrameWorkStatus> FinishRecording();
   void Release();
 

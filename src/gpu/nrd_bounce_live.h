@@ -4,6 +4,7 @@
 
 #include "denoiser_bounce_guides.h"
 #include "denoiser_history.h"
+#include "denoiser_router.h"
 #include "gi_apply_rules.h"
 #include "nrd_bounce_api.h"
 
@@ -32,7 +33,8 @@ class BounceNrdPass {
     uint64_t id;
     denoiser_history::Cause reset;
   };
-  const HostImage* Record(plume::RenderCommandList& list, const Frame& frame);
+  const HostImage* Record(plume::RenderCommandList& list, const Frame& frame,
+                          denoiser::StartAttempt* start = nullptr);
   void Release();
   void FinishRecording();
 

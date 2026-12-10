@@ -210,9 +210,15 @@ void BounceNrdPass::Dispatch(plume::RenderCommandList& list, const Frame& frame,
   frames_.Retire(std::move(set));
 }
 
-const HostImage* BounceNrdPass::Record(plume::RenderCommandList& list, const Frame& frame) {
+const HostImage* BounceNrdPass::Record(plume::RenderCommandList& list, const Frame& frame,
+                                       denoiser::StartAttempt* start) {
+  if (start) *start = denoiser::StartAttempt::kNone;
   FinishRecording();
-  if (!api_ || recording_ || !frame.direction.texture) return nullptr;
+  if (!api_ || recording_) return nullptr;
+  if (!frame.direction.texture) {
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    return nullptr;
+  }
   const auto& view = frame.view;
   const auto w = view.resource.width, h = view.resource.height;
   const history::Configuration dimensions{uint64_t(ActiveBackend()), 1, uint32_t(frame.multisampled), frame.stride,
@@ -227,14 +233,25 @@ const HostImage* BounceNrdPass::Record(plume::RenderCommandList& list, const Fra
   };
   if (decision.new_instance) Release();
   if (!Prepare(w, h) || !passes_.EnsureImage(resolved_, frame.render_width, frame.render_height,
-                                             kFormat, "bounce SH resolve", kStorage)) return failed();
+                                             kFormat, "bounce SH resolve", kStorage)) {
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    return failed();
+  }
   auto pack = device_.CreateDescriptorSet(state_->bindings, 7, 0, "bounce NRD pack");
   auto resolve = device_.CreateDescriptorSet(state_->bindings, 7, 0, "bounce NRD resolve");
   auto work = frames_.TrackWork();
-  if (!pack || !resolve || !work) return failed();
+  if (!pack || !resolve) {
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    return failed();
+  }
+  if (!work) return failed();
   const bool continuous = decision.mode == history::Mode::kContinue;
   const auto& previous = continuous ? previous_ : view;
-  if (!state_->guides.Record(list, frames_, {view, previous}, frame.depth, frame.normal)) return failed();
+  if (!state_->guides.Record(list, frames_, {view, previous}, frame.depth, frame.normal)) {
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    return failed();
+  }
+  if (start) *start = denoiser::StartAttempt::kReady;
   Dispatch(list, frame, false, std::move(pack));
   const auto& guides = state_->guides.images();
   const auto& c = state_->coefficients;

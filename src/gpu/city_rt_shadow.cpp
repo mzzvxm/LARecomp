@@ -198,6 +198,7 @@ void CityRtShadow::Shutdown() {
   FinishSigmaRoute();
   sigma_route_work_.reset();
   sigma_last_route_.reset();
+  sigma_start_.Reset();
   sigma_over_cap_ = false;
   denoise_.Shutdown();
   sigma_.reset();
@@ -366,14 +367,22 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   const bool live = !check && !alpha_view && !distance_view;
   const bool wants_sigma = live && denoiser::RequestsNrd(denoiser::ReadOverride().For(denoiser::Site::kCitySun));
   if (wants_sigma && !sigma_) sigma_ = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_);
+  bool component_ready = wants_sigma && sigma_->available() && !sigma_start_.unavailable();
   auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
-      .has_adapter = wants_sigma, .component_ready = wants_sigma && sigma_->available(), .guides_ready = bool(in.camera)});
+      .has_adapter = wants_sigma, .component_ready = component_ready, .guides_ready = bool(in.camera)});
   const bool sample_cap = !readback_busy_ && in.frame >= next_readback_;
   std::unique_ptr<plume::RenderDescriptorSet> sigma_set;
+  auto start_attempt = denoiser::StartAttempt::kNone;
   if (route.try_nrd_after_vendor) {
-    if (sigma_->Prepare(in.depth->width, in.depth->height) && (sigma_pipeline_ || MakeLayoutAndShader(true))) {
+    bool start_failed = false;
+    const bool prepared = sigma_->Prepare(in.depth->width, in.depth->height, &start_failed);
+    const bool trace_ready = prepared && (sigma_pipeline_ || MakeLayoutAndShader(true));
+    if (prepared && !trace_ready) start_failed = true;
+    if (trace_ready) {
       sigma_set = MakeSigmaSet(image_);
+      if (!sigma_set) start_failed = true;
     }
+    if (start_failed) start_attempt = denoiser::StartAttempt::kFailed;
   }
   denoiser::Outcome outcome;
   const uint32_t rays = distance_view ? 1u : rules::RaysFor(level_ == city_rt::Level::kUltra, larecomp::settings::mcla_gpu_city_rt_rays.Get());
@@ -492,14 +501,21 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
       const auto handoff = denoiser::HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt,
           {route.wanted, Route::kNrd, denoiser::Reason::kNrdAccepted});
       const bool reset = in.camera_cut || handoff.nrd != denoiser_history::Cause::kNone;
-      sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, reset);
+      sigma_image = sigma_->Record(*list, *in.depth, image_, guide, world_sun, push.light[3], in.frame, reset,
+                                   nullptr, &start_attempt);
     }
     if (sigma_image) {
       outcome.nrd = NrdResult::kRecorded;
     }
   }
-  const bool retry_nrd = rules::RetryNrdSun(wants_sigma, sigma_ && sigma_->available(), bool(sigma_image));
-  const bool use_owned = rules::UseOwnedSun(wants_sigma, sigma_ && sigma_->available(), bool(sigma_image));
+  if (sigma_start_.Observe(start_attempt, in.depth->width, in.depth->height)) {
+    REXLOG_WARN("[denoiser] city sun NRD unavailable for this session: three consecutive failures preparing SIGMA or its trace");
+    component_ready = false;
+    route = denoiser::Select({.choice = Choice::kNrd, .usable = live, .has_adapter = true,
+        .component_ready = false, .guides_ready = bool(in.camera)});
+  }
+  const bool retry_nrd = rules::RetryNrdSun(wants_sigma, component_ready, bool(sigma_image));
+  const bool use_owned = rules::UseOwnedSun(wants_sigma, component_ready, bool(sigma_image));
   if (use_owned) dispatch(false);
   outcome.owned = use_owned && live;
   if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {

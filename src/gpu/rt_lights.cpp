@@ -166,6 +166,7 @@ void RtLights::Shutdown() {
   for (auto& group : sigma_resolve_) group = {};
   sigma_work_.reset();
   sigma_route_.reset();
+  sigma_start_.Reset();
   sigma_eligible_ = sigma_submitted_ = 0;
   sigma_history_free_mode_ = false;
   if (passes_) {
@@ -189,7 +190,6 @@ void RtLights::Shutdown() {
   distance_ = HostImage{};
   distance_pipeline_.reset();
   distance_layout_.reset();
-  distance_pipeline_failed_ = false;
   distance_frame_ = distance_light_ = 0;
   stats_.reset();
   readback_.reset();
@@ -371,12 +371,7 @@ bool RtLights::MakeDistancePipeline() {
 }
 
 bool RtLights::RecordDistance(plume::RenderCommandList& list, uint32_t row_index, uint32_t side) {
-  if (distance_pipeline_failed_) return false;
-  if (!distance_pipeline_ && !MakeDistancePipeline()) {
-    distance_pipeline_failed_ = true;
-    REXLOG_WARN("{} the local shadow distance pipeline could not be made", kPrefix);
-    return false;
-  }
+  if (!distance_pipeline_ && !MakeDistancePipeline()) return false;
   if (!passes_->EnsureImage(distance_, image_width_, image_height_, plume::RenderFormat::R32G32B32A32_FLOAT,
                             "local shadow distance carrier", kImageFlags)) return false;
   auto set = device_->CreateDescriptorSet(distance_builder_, 2, 0, "local shadow distance set");
@@ -792,8 +787,10 @@ void RtLights::ConfirmSigmaMasks(const rt::MaskFrame& masks, uint32_t drawn_chan
   if (work.used) work.outcome.nrd = denoiser::NrdResult::kRecorded;
 }
 
-bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
+bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, bool* start_failed, bool* start_ready) {
   using namespace denoiser;
+  if (start_failed) *start_failed = false;
+  if (start_ready) *start_ready = false;
   if (!sigma_requested_) {
     if (sigma_route_) ReleaseSigma();
     sigma_route_.reset();
@@ -826,7 +823,7 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
     adapter = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, mode);
   }
   const auto plan = Select({.choice = Choice::kNrd, .usable = true, .has_adapter = active != 0,
-      .component_ready = adapter && adapter->available(), .guides_ready = true});
+      .component_ready = adapter && adapter->available() && !sigma_start_.unavailable(), .guides_ready = true});
   const auto work = frames_->TrackWork();
   if (!work) return false;
   SigmaWork pending{work, plan, {.owned = owned_input}, frame_, uint32_t(std::popcount(active))};
@@ -863,7 +860,14 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
       for (uint32_t side = 0; side < emitters; ++side) {
         auto& pass = history_free ? adapter : (side ? slot.second_pass : slot.pass);
         if (!pass) pass = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, NrdSigmaPass::Mode::kLocal);
-        if (!pass->Prepare(image_width_, image_height_) || !RecordDistance(list, i, side)) {
+        bool failed = false;
+        if (!pass->Prepare(image_width_, image_height_, &failed)) {
+          if (start_failed && failed) *start_failed = true;
+          complete_light = false;
+          break;
+        }
+        if (!RecordDistance(list, i, side)) {
+          if (start_failed) *start_failed = true;
           complete_light = false;
           break;
         }
@@ -884,11 +888,14 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
           }
         }
         bool restarted = false;
+        denoiser::StartAttempt start = denoiser::StartAttempt::kNone;
         const NrdSigmaPass::LocalShadow local{distance_, normal_, rt::ComponentOf(row.channel) |
                                                (side ? 4u : 0u) | (emitters == 2 ? 8u : 0u),
                                                output, &restarted};
         const auto* image = pass->Record(list, depth_[parity_], *result_[group], guide,
-                                         to_light, pixels_at_one_metre, frame_, reset, &local);
+                                         to_light, pixels_at_one_metre, frame_, reset, &local, &start);
+        if (start_failed && start == denoiser::StartAttempt::kFailed) *start_failed = true;
+        if (start_ready && start == denoiser::StartAttempt::kReady) *start_ready = true;
         if (!image) {
           complete_light = false;
           break;
@@ -1019,14 +1026,23 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
     const auto mode = history_free ? NrdSigmaPass::Mode::kLocalHistoryFree : NrdSigmaPass::Mode::kLocal;
     adapter = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, mode);
   }
-  const bool nrd_available = sigma_requested_ && adapter && adapter->available();
+  bool nrd_available = sigma_requested_ && adapter && adapter->available() && !sigma_start_.unavailable();
   if (nrd_available) {
     for (uint32_t g = 0; g < groups_; ++g) {
       list->barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(signal_[g].texture.get(), Layout::SHADER_READ));
       signal_[g].layout = Layout::SHADER_READ;
       result_[g] = &signal_[g];
     }
-    all = RecordSigma(*list, false);
+    bool start_failed = false, start_ready = false;
+    all = RecordSigma(*list, false, &start_failed, &start_ready);
+    const auto attempt = start_failed ? denoiser::StartAttempt::kFailed : start_ready
+        ? denoiser::StartAttempt::kReady : denoiser::StartAttempt::kNone;
+    if (sigma_start_.Observe(attempt, image_width_, image_height_)) {
+      REXLOG_WARN("{} local-shadow NRD unavailable for this session: three consecutive failures preparing SIGMA or its distance pass", kPrefix);
+      ReleaseSigma();
+      nrd_available = false;
+      all = true;
+    }
   }
   if (nrd_available && !all && !sigma_retry_logged_) {
     REXLOG_WARN("{} NRD did not complete all local shadows; this frame omits the ray-traced mask and retries", kPrefix);
@@ -1035,7 +1051,8 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
     REXLOG_INFO("{} local-shadow NRD retry ended", kPrefix);
     sigma_retry_logged_ = false;
   }
-  for (uint32_t g = 0; !nrd_available && g < groups_; ++g) {
+  const bool use_owned = rt::UseOwnedLocal(sigma_requested_, nrd_available);
+  for (uint32_t g = 0; use_owned && g < groups_; ++g) {
     v.signal_slot = signal_[g].slot;
     v.length = gi_pixel::AssumedLength(history_frames_);
     RtDenoise::Frame stage;
@@ -1069,7 +1086,15 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
     all = all && result_[g] != nullptr;
   }
   history_frames_ = read_history ? std::min(history_frames_ + 1, 64u) : 0u;
-  if (all && !nrd_available) RecordSigma(*list, true);
+  if (all && use_owned) {
+    if (sigma_start_.unavailable() && sigma_work_) {
+      sigma_work_->plan.try_nrd_after_vendor = false;
+      sigma_work_->plan.otherwise = denoiser::Reason::kNrdUnavailable;
+      sigma_work_->outcome.owned = true;
+    } else {
+      RecordSigma(*list, true);
+    }
+  }
   if (sigma_requested_ && !CaptureDistance(frame_) && (mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kLocalShadowHit))) {
     RecordDistance(*list, 0);
   }

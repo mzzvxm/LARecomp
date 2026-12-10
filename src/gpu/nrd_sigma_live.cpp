@@ -92,10 +92,13 @@ std::optional<FrameWorkStatus> NrdSigmaPass::FinishRecording() {
   return status;
 }
 
-bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
+bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height, bool* start_failed) {
+  if (start_failed) *start_failed = false;
   FinishRecording();
-  if (!api_ || recording_ || width > UINT16_MAX || height > UINT16_MAX) return false;
+  if (!api_ || recording_) return false;
   if (state_ && penumbra_.width == width && penumbra_.height == height) return true;
+  if (start_failed) *start_failed = true;
+  if (width > UINT16_MAX || height > UINT16_MAX) return false;
   Release();
   const bool spirv = ActiveBackend() == Backend::kVulkan;
   auto next = std::make_unique<State>(device_, api_, mode_);
@@ -135,6 +138,7 @@ bool NrdSigmaPass::Prepare(uint32_t width, uint32_t height) {
       (mode_ != Mode::kLocalHistoryFree &&
        !passes_.EnsureImage(resolved_, width, height, Format::R8G8B8A8_UNORM, "SIGMA resolved visibility", kStorage))) return false;
   state_ = std::move(next);
+  if (start_failed) *start_failed = false;
   return true;
 }
 
@@ -168,7 +172,8 @@ void NrdSigmaPass::Convert(plume::RenderCommandList& list, plume::RenderDescript
 
 const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const HostImage& depth,
     const HostImage& legacy, const denoiser_capture::GuideView& camera, const float (&sun)[3],
-    float tangent, uint64_t frame, bool reset, const LocalShadow* local) {
+    float tangent, uint64_t frame, bool reset, const LocalShadow* local, denoiser::StartAttempt* start) {
+  if (start) *start = denoiser::StartAttempt::kNone;
   const bool history_free = mode_ == Mode::kLocalHistoryFree;
   if (history_free && (!local || !local->output)) return nullptr;
   HostImage& output = history_free ? *local->output : resolved_;
@@ -176,11 +181,19 @@ const HostImage* NrdSigmaPass::Record(plume::RenderCommandList& list, const Host
   const uint32_t count = local ? 5 : 3;
   auto pack = device_.CreateDescriptorSet(state_->bindings, count, 0, "SIGMA pack set");
   auto resolve = device_.CreateDescriptorSet(state_->bindings, count, 0, "SIGMA resolve set");
-  if (!work || !pack || !resolve) return nullptr;
+  if (!pack || !resolve) {
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    return nullptr;
+  }
+  if (!work) return nullptr;
   const bool continuing = !history_free && submitted_ && previous_frame_ + 1 == frame && !reset &&
       previous_tangent_ == tangent && sun[0] * previous_sun_[0] + sun[1] * previous_sun_[1] + sun[2] * previous_sun_[2] > 0.9999f;
   const auto& before = continuing ? previous_ : camera;
-  if (!state_->guides.Record(list, frames_, {camera, before}, depth, local ? local->normal : distance_)) return nullptr;
+  if (!state_->guides.Record(list, frames_, {camera, before}, depth, local ? local->normal : distance_)) {
+    if (start) *start = denoiser::StartAttempt::kFailed;
+    return nullptr;
+  }
+  if (start) *start = denoiser::StartAttempt::kReady;
   Convert(list, *pack, false, local ? local->hit : distance_, legacy, penumbra_, tangent, local, depth);
   frames_.Retire(std::move(pack));
   const auto& guides = state_->guides.images();

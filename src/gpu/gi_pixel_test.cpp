@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "gi_apply_rules.h"
+#include "denoiser_router.h"
 #include "gi_frame.h"
 #include "gi_pixel_rules.h"
 #include "dlss_rr_rules.h"
@@ -889,6 +890,17 @@ int main(int argc, char** argv) {
   Check(gp::NrdResolveShader(false) == 1, "single-sample NRD resolve uses Texture2D");
   Check(gp::NrdResolveShader(true) == 2, "MSAA NRD resolve uses Texture2DMS");
   Check(gp::RetryNrdBounce(true, true, false, false), "an available NRD failure retries without the owned filter");
+  {
+    mcla::gpu::denoiser::StartLatch start;
+    using mcla::gpu::denoiser::StartAttempt;
+    start.Observe(StartAttempt::kFailed, 640, 360);
+    Check(gp::RetryNrdBounce(true, !start.unavailable(), false, false), "one bounce start failure retries");
+    start.Observe(StartAttempt::kFailed, 640, 360);
+    Check(gp::RetryNrdBounce(true, !start.unavailable(), false, false), "two bounce start failures retry");
+    start.Observe(StartAttempt::kReady, 640, 360);
+    for (int i = 0; i < 3; ++i) start.Observe(StartAttempt::kFailed, 640, 360);
+    Check(!gp::RetryNrdBounce(true, !start.unavailable(), false, false), "three bounce start failures permit owned");
+  }
   Check(!gp::RetryNrdBounce(true, false, false, false), "an unavailable component permits the owned filter");
   Check(!gp::RetryNrdBounce(true, true, true, false), "a recorded NRD frame needs no retry");
   Check(!gp::RetryNrdBounce(false, true, false, false), "an explicit owned route keeps the owned filter");
