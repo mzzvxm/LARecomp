@@ -203,6 +203,22 @@ int main(int argc, char** argv) {
             generation && generation->IsBool() && generation->b,
             "stopped or failed context preserves serialized XeLL capability");
     }
+    for (const auto topology : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
+      mcla::gpu::latency::XellAvailability observed;
+      observed.probe_reason = mcla::gpu::latency::XellReason::kReady;
+      observed.reason = mcla::gpu::latency::ResolveXellReason(observed.probe_reason, topology.has_value(),
+                                                             topology.value_or(false), false);
+      observed.display_same = topology;
+      machine::SetXellCapabilityFacts(gpu, observed);
+      const auto snapshot = Parse(machine::Serialize(facts, false, kUtc));
+      const auto* standalone = snapshot.Path("features.latency.xell");
+      Check(standalone && standalone->IsBool() && standalone->b,
+            "display topology does not erase serialized XeLL capability");
+    }
+    mcla::gpu::latency::XellAvailability legacy;
+    legacy.probe_reason = mcla::gpu::latency::XellReason::kDisplayUnknown;
+    machine::SetXellCapabilityFacts(gpu, legacy);
+    Check(gpu.xell == true, "legacy unknown display is persisted as capable");
     gpu.xell.reset(); gpu.xell_reason.reset(); gpu.xell_fg.reset(); gpu.xell_listed.reset();
   }
   for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {

@@ -61,11 +61,15 @@ constexpr XellReason XellProbeResult(XellReason adapter, bool refused, bool crea
   return refused ? XellReason::kDevice : XellReason::kReady;
 }
 
+constexpr XellReason XellCapabilityReason(XellReason reason) {
+  return reason == XellReason::kDisplayUnknown ? XellReason::kReady : reason;
+}
+
 constexpr XellReason ResolveXellReason(XellReason probe, bool known, bool same, bool failed) {
+  probe = XellCapabilityReason(probe);
   if (probe != XellReason::kReady) return probe;
   if (failed) return XellReason::kFailed;
-  if (!known) return XellReason::kDisplayUnknown;
-  if (!same) return XellReason::kDisplay;
+  if (known && !same) return XellReason::kDisplay;
   return XellReason::kReady;
 }
 
