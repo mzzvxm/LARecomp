@@ -1,6 +1,6 @@
 # LARecomp Technical Notes
 
-Findings from running Midnight Club: Los Angeles (Xbox 360, Title ID `545407F8`) as a static recompilation on Windows x86-64 via **ReXGlue 0.10.0**.
+Findings from running Midnight Club: Los Angeles (Xbox 360, Title ID `545407F8`) as a static recompilation on Windows x86-64 via **ReXGlue 0.10.0**. These notes date from that version; to build LARecomp today, use the SDK the README lists.
 
 Everything here was verified by measurement or by reading the disassembly. Where something is inferred rather than proven, it says so.
 
