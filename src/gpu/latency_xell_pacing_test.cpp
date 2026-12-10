@@ -44,39 +44,28 @@ void CheckXellFacts() {
         "standalone XeLL row includes pending and refused Intel devices");
   Check(XellProbeResult(XellReason::kUnknown, true, false, XellReason::kDriver) == XellReason::kDriver,
         "a runtime refusal is retained when an Intel adapter name is inconclusive");
-  Check(XellProbeResult(XellReason::kUnknown, true, true, XellReason::kFailed) == XellReason::kUnknown &&
+  Check(XellProbeResult(XellReason::kUnknown, true, true, XellReason::kFailed) == XellReason::kDevice &&
         XellProbeResult(XellReason::kUnknown, false, true, XellReason::kFailed) == XellReason::kReady,
-        "an inconclusive name cannot turn a context into standalone support");
+        "an unsupported Intel name reports a stable device refusal with a pass-through context");
+  Check(XellProbeResult(XellReason::kDevice, true, false, XellReason::kFiles) == XellReason::kDevice,
+        "an unsupported Intel device remains refused when pass-through is unavailable");
   Check(XellProbeResult(XellReason::kNeedsFg, true, false, XellReason::kDriver) == XellReason::kNeedsFg,
         "a non-Intel adapter requires frame generation for XeLL");
-  XellConfirmation confirmation;
-  confirmation.Observe(true, true, false);
-  Check(!confirmation.Confirmed(), "frame generation does not confirm standalone XeLL");
-  confirmation.Observe(true, false, false);
-  confirmation.Observe(false, false, false);
-  Check(confirmation.Confirmed(), "accepted standalone pacing stays confirmed while off");
-  confirmation.Observe(false, false, true);
-  Check(!confirmation.Confirmed(), "failure clears standalone confirmation");
-  confirmation.Observe(true, false, false);
-  confirmation.Reset();
-  Check(!confirmation.Confirmed(), "stopping clears standalone confirmation");
-  Check(ResolveXellReason(XellReason::kUnknown, false, false, false, false) == XellReason::kUnknown,
+  Check(ResolveXellReason(XellReason::kUnknown, false, false, false) == XellReason::kUnknown,
         "an unprobed reducer stays unknown");
-  Check(ResolveXellReason(XellReason::kReady, false, false, false, false) == XellReason::kDisplayUnknown,
+  Check(ResolveXellReason(XellReason::kReady, false, false, false) == XellReason::kDisplayUnknown,
         "an unknown output remains pending");
-  Check(ResolveXellReason(XellReason::kReady, true, false, false, false) == XellReason::kDisplay,
+  Check(ResolveXellReason(XellReason::kReady, true, false, false) == XellReason::kDisplay,
         "a cross-adapter output is refused");
-  Check(ResolveXellReason(XellReason::kReady, true, true, false, false) == XellReason::kPending,
-        "a neutral context does not confirm standalone pacing");
-  Check(ResolveXellReason(XellReason::kReady, true, true, false, true) == XellReason::kReady,
-        "accepted standalone pacing confirms support");
-  Check(ResolveXellReason(XellReason::kReady, true, true, true, true) == XellReason::kFailed,
+  Check(ResolveXellReason(XellReason::kReady, true, true, false) == XellReason::kReady,
+        "a neutral supported context is ready even before pacing is enabled");
+  Check(ResolveXellReason(XellReason::kReady, true, true, true) == XellReason::kFailed,
         "a failed reducer is unavailable");
   for (const auto reason : {XellReason::kWindows, XellReason::kD3d12, XellReason::kNeedsFg,
                             XellReason::kDevice, XellReason::kDriver, XellReason::kFiles,
                             XellReason::kDisplay, XellReason::kDisplayUnknown, XellReason::kFailed,
                             XellReason::kPending}) {
-    Check(ResolveXellReason(reason, true, true, false, false) == reason && *XellReasonText(reason),
+    Check(ResolveXellReason(reason, true, true, false) == reason && *XellReasonText(reason),
           "a refusal keeps a player-readable reason");
   }
 }

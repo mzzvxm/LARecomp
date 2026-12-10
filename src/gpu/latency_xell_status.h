@@ -29,30 +29,17 @@ constexpr bool XellStandaloneListed(XellReason reason) {
 }
 
 constexpr XellReason XellProbeResult(XellReason adapter, bool refused, bool created, XellReason failure) {
-  if (adapter == XellReason::kNeedsFg) return adapter;
+  if (adapter == XellReason::kNeedsFg || adapter == XellReason::kDevice) return adapter;
   if (!created) return failure;
-  return refused ? XellReason::kUnknown : XellReason::kReady;
+  return refused ? XellReason::kDevice : XellReason::kReady;
 }
 
-class XellConfirmation {
- public:
-  void Observe(bool owned, bool proxy, bool failed) {
-    if (failed) Reset();
-    else if (owned && !proxy) confirmed_.store(true, std::memory_order_release);
-  }
-  void Reset() { confirmed_.store(false, std::memory_order_release); }
-  bool Confirmed() const { return confirmed_.load(std::memory_order_acquire); }
-
- private:
-  std::atomic<bool> confirmed_{false};
-};
-
-constexpr XellReason ResolveXellReason(XellReason probe, bool known, bool same, bool failed, bool confirmed) {
+constexpr XellReason ResolveXellReason(XellReason probe, bool known, bool same, bool failed) {
   if (probe != XellReason::kReady) return probe;
   if (failed) return XellReason::kFailed;
   if (!known) return XellReason::kDisplayUnknown;
   if (!same) return XellReason::kDisplay;
-  return confirmed ? XellReason::kReady : XellReason::kPending;
+  return XellReason::kReady;
 }
 
 constexpr const char* XellReasonText(XellReason reason) {

@@ -130,7 +130,6 @@ struct Module {
   std::atomic<XellReason> xell_reason{XellReason::kUnknown};
   std::atomic<PresentTopology> xell_topology{PresentTopology::kUnknown};
   std::atomic<bool> xell_proxy{false};
-  XellConfirmation xell_standalone_confirmed;
   XellPacingState xell_state;
   XellFgHandover xell_fg_handover;
   std::atomic<bool> xell_handover_paced{false};
@@ -508,14 +507,14 @@ XellAvailability GetXellAvailability() {
   if (ActiveBackend() != Backend::kD3D12) return {XellReason::kD3d12};
   auto& m = M();
   const auto topology = m.xell_topology.load(std::memory_order_acquire);
-  const auto reason = ResolveXellReason(m.xell_reason.load(std::memory_order_acquire),
-      topology != PresentTopology::kUnknown, topology == PresentTopology::kSameAdapter, m.xell_state.Failed(),
-      m.xell_standalone_confirmed.Confirmed());
   bool context_present;
   {
     std::lock_guard lock(m.xell_mutex);
     context_present = bool(m.xell);
   }
+  const auto reason = ResolveXellReason(m.xell_reason.load(std::memory_order_acquire),
+      topology != PresentTopology::kUnknown, topology == PresentTopology::kSameAdapter,
+      m.xell_state.Failed() || !context_present || m.xell_pacing.Stopped());
   return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing(),
           XellFgUsable(context_present, m.xell_pacing.Stopped(), m.xell_state.Failed())};
 #endif
@@ -622,7 +621,6 @@ std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain) {
 void StopXellFrames() {
   auto& m = M();
   std::lock_guard lock(m.xell_mutex);
-  m.xell_standalone_confirmed.Reset();
   m.xell_pacing.Stop();
   m.xell_fg_handover.Stop();
   m.xell_state.Stop();
@@ -653,7 +651,6 @@ bool PollXellPacing(Device& device, SwapChain& chain,
                                       m.xell, false, true, retiring);
       if (retired) {
         m.xell_standalone = false;
-        m.xell_standalone_confirmed.Reset();
         m.xell_recovery_pending = false;
       }
     }
@@ -753,7 +750,6 @@ bool PollXellPacing(Device& device, SwapChain& chain,
   std::lock_guard lock(m.xell_mutex);
   if (m.xell_pacing.Stopped() && result != Result::kDrainFailed) return chain.using_xess_proxy();
   const bool owned = m.xell_pacing.OwnsPacing();
-  m.xell_standalone_confirmed.Observe(owned, chain.using_xess_proxy(), m.xell_pacing.NeedsRecovery());
   if (result == Result::kSettled && installed) m.xell_state.ResetFailure();
   m.xell_state.SetOwner(owned);
   if (result == Result::kSettled && installed && m.xell_test_wrap_pending && chain.using_xess_proxy() &&
@@ -863,7 +859,6 @@ bool Shutdown(ShutdownMode mode) {
   m.xell_reason.store(XellReason::kUnknown, std::memory_order_release);
   m.xell_topology.store(PresentTopology::kUnknown, std::memory_order_release);
   m.xell_proxy.store(false, std::memory_order_release);
-  m.xell_standalone_confirmed.Reset();
   m.counting.store(false, std::memory_order_release);
   m.xell_fg_handover.Request(false);
   std::shared_ptr<Reducer> reducer;

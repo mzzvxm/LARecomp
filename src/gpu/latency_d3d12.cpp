@@ -487,7 +487,7 @@ const char* XellAdapterRefusal(const Device& device) {
 std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through) {
   const char* adapter_refusal = XellAdapterRefusal(device);
   const auto adapter_reason = device.description().vendor != plume::RenderDeviceVendor::INTEL
-                                  ? XellReason::kNeedsFg : XellReason::kUnknown;
+                                  ? XellReason::kNeedsFg : adapter_refusal ? XellReason::kDevice : XellReason::kUnknown;
   if (adapter_refusal && !pass_through) {
     PublishXellProbe(adapter_reason);
     REXLOG_INFO("[gpu] XeLL standalone: {}", adapter_refusal);
