@@ -10,8 +10,10 @@ float SigmaProjectedRadius(float distance, float tangent, float viewZ, float tan
 
 // The fixed spatial taps dominate very small discs. Reduce the packed
 // radius there, and retain the calibrated wide-disc response above 12 px.
-float SigmaRadiusWeight(float packedRadiusPixels)
+float SigmaRadiusWeight(float packedRadiusPixels, float renderToOutput)
 {
     const float bias = 2.9 * saturate((12.0 - packedRadiusPixels) / 8.0);
-    return max(1.0 - bias / max(packedRadiusPixels, 1e-6), 1.0 / 255.0);
+    // The fixed-tap minimum was calibrated at native resolution. Scale it to
+    // render pixels before the upscaler expands the result to output pixels.
+    return max(1.0 - bias / max(packedRadiusPixels, 1e-6), 0.5 * saturate(renderToOutput));
 }

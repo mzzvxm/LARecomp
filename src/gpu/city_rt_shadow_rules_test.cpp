@@ -767,6 +767,9 @@ int main(int argc, char** argv) {
   const float native_wide = sigma_pixels::SigmaProjectedRadius(60.0f, tangent, 8.0f, tan_y, 360.0f);
   CHECK(fsr_wide < sigma_pixels::kSigmaKernelPixels);
   CHECK(native_wide > sigma_pixels::kSigmaKernelPixels);
+  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 1.0f) - 0.5f) < 1e-6f);
+  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 0.65f) - 0.325f) < 1e-6f);
+  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(16.0f, 0.65f) - 1.0f) < 1e-6f);
   CHECK(SigmaSampleShift(0.5f, 1920, 960) == -0.25f);
   CHECK(SigmaSampleShift(-0.5f, 1080, 1080) == 0.5f);
   CHECK(SigmaSampleShift(0.5f, 0, 960) == 0.0f);

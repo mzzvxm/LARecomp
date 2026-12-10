@@ -44,7 +44,7 @@ using NrdSigmaDispatchExport = const NrdSigmaDispatchApi* (*)() noexcept;
 // may reuse one instance in command order. Each returned recording lives until its fence.
 using NrdSigmaHistoryFreeRecord = decltype(NrdSigmaDispatchApi::record);
 // Pack and Resolve bind t0 (signal), t1 (legacy visibility), and u2 (output) in set 0.
-// While packing, t1 alpha scales the disc radius, with a minimum of one half.
+// While packing, t1 alpha scales the disc radius; the producer sets its minimum.
 // Resolve restores alpha to one.
 // Set 1 has a four-byte push constant at binding 0. It is the tangent of the light's angular radius.
 using NrdSigmaShaderExport = const void* (*)(uint32_t resolve, uint32_t spirv, uint32_t* bytes) noexcept;

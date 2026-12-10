@@ -478,6 +478,7 @@ class TemporalSystem {
     out[0] = frame_.jitter[0];
     out[1] = frame_.jitter[1];
   }
+  float RenderToOutput() const { return float(1.0 / frame_.ratio); }
   const rayregen::Planner& RegenPlanner() const { return regen_; }
   // The effects' hit distance images of this frame (R16_FLOAT at the render size; null where an effect did not write one), handed over by Scene after the trigger's passes and read by the guide
   // pass at the anchor (rr_guides.h Inputs::hit): [0] the screen-space reflections', [1] the cars' ray traced reflections'. Forgotten at the next frame boundary.
