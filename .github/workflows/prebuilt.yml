@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - id: prepare
         env:
-          GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN || secrets.PREBUILT_RELEASE_TOKEN_TEMP }}
+          GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN }}
         run: python3 -B tools/prebuilt/release.py prepare
 
   test-build:
@@ -99,7 +99,7 @@ jobs:
           digest-mismatch: error
       - name: Upload the four packages to the commit draft
         env:
-          GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN || secrets.PREBUILT_RELEASE_TOKEN_TEMP }}
+          GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN }}
           RELEASE_ID: ${{ needs.draft.outputs.release-id }}
         shell: bash
         run: |
@@ -124,7 +124,7 @@ jobs:
           persist-credentials: false
       - name: Verify uploaded packages and write the release index
         env:
-          GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN || secrets.PREBUILT_RELEASE_TOKEN_TEMP }}
+          GH_TOKEN: ${{ secrets.PREBUILT_RELEASE_TOKEN }}
           RELEASE_ID: ${{ needs.draft.outputs.release-id }}
           ENTRY_LINUX_BASELINE: ${{ needs.release-linux-baseline.outputs.entry }}
           ENTRY_LINUX_X86_64_V3: ${{ needs.release-linux-v3.outputs.entry }}
