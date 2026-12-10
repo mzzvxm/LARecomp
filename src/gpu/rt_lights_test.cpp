@@ -2294,6 +2294,9 @@ void TestSources(const std::string& src) {
 
 void TestSigmaRules() {
   CHECK(rl::SigmaComplete(0x7u, 0x7u));
+  CHECK(!rl::UseOwnedLocal(true, true));
+  CHECK(rl::UseOwnedLocal(true, false));
+  CHECK(rl::UseOwnedLocal(false, true));
   {
     mcla::gpu::denoiser::StartLatch start;
     using mcla::gpu::denoiser::StartAttempt;
@@ -2309,9 +2312,6 @@ void TestSigmaRules() {
   CHECK(!rl::SigmaComplete(0x7u, 0x3u));
   CHECK(!rl::SigmaComplete(0x1u, 0x0u));
   CHECK(!rl::SigmaComplete(0x0u, 0x0u));
-  CHECK(rl::SigmaEligible(rl::kGpuFlagSpot));
-  CHECK(rl::SigmaEligible(0));
-  CHECK(rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));
   CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot) == 1);
   CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot | rl::kGpuFlagPair) == 2);
   CHECK(rl::SigmaHeadlightPair(rl::kGpuFlagSpot | rl::kGpuFlagPair, rl::Class::kHeadlight));
@@ -2339,7 +2339,7 @@ void TestSigmaRules() {
         if (pair) light.offset[2] = 1.0f;
         CHECK(rl::Eligible(light));
         const auto row = rl::MakeGpuRtLight(light, 0, 0.15);
-        CHECK(rl::SigmaEligible(row.flags));
+        CHECK(rl::SigmaChannels(&row, 1) == 1u);
         CHECK(rl::SigmaEmitters(row.flags) == (pair ? 2u : 1u));
         for (uint32_t side = 0; side < rl::SigmaEmitters(row.flags); ++side) {
           const auto d = rl::SigmaDirection(row, camera, side);
@@ -2361,12 +2361,11 @@ void TestSigmaRules() {
   lights[2].kind = lg::LightKind::kSpot; lights[2].source = lg::LightSource::kHeadlight; lights[2].offset[0] = 1.0f;
   const auto pick = rl::SelectTopK(lights.data(), uint32_t(lights.size()), camera, nullptr, 0, 3);
   CHECK(pick.count == 3);
-  uint32_t selected = 0;
+  std::array<rl::GpuRtLight, 3> selected{};
   for (uint32_t i = 0; i < pick.count; ++i) {
-    const auto row = rl::MakeGpuRtLight(lights[pick.index[i]], i, 0.15);
-    if (rl::SigmaEligible(row.flags)) selected |= 1u << i;
+    selected[i] = rl::MakeGpuRtLight(lights[pick.index[i]], i, 0.15);
   }
-  CHECK(rl::SigmaComplete(7u, selected));
+  CHECK(rl::SigmaComplete(7u, rl::SigmaChannels(selected.data(), uint32_t(selected.size()))));
   lg::Light point; point.kind = lg::LightKind::kPoint;
   const auto coincident = rl::SigmaDirection(rl::MakeGpuRtLight(point, 0, 0.15), camera, 0);
   CHECK(coincident[0] == 0.0f && coincident[1] == 1.0f && coincident[2] == 0.0f);

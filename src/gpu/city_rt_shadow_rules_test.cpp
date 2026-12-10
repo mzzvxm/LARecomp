@@ -758,6 +758,7 @@ int main(int argc, char** argv) {
   CHECK(!RetryNrdSun(false, true, false));
   CHECK(!RetryNrdSun(true, true, true));
   CHECK(!UseOwnedSun(true, true, false));
+  for (bool recorded : {false, true}) CHECK(!UseOwnedSun(true, true, recorded));
   {
     mcla::gpu::denoiser::StartLatch start;
     using mcla::gpu::denoiser::StartAttempt;

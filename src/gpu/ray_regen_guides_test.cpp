@@ -673,9 +673,8 @@ void CheckBounce(const std::string& dir) {
   Check(Has(gi, "frame.diffuse_albedo = regen_pass_.Tagged(rgd::Image::kAlbedo);") &&
             Has(gi, "rayregen::Instance().Dispatch(list, frame, site);") && Has(gi, "if (!dispatched) return nullptr;"),
         "GI dispatch sends the diffuse guide and only returns the vendor image on success");
-  Check(Has(gi, "if (regen_ok) {\n    params_.raw = true;") && Has(gi, "} else if (plan_.denoise && !retry_nrd) {") &&
-            Has(gi, "have_prev_ = rules::KeepsHistory(plan_.raw) && !regen_ok && !retry_nrd;"),
-        "the depth-mask compose reads AMD frames and the owned filter respects NRD retry");
+  Check(Has(gi, "if (regen_ok) {\n    params_.raw = true;"),
+        "the depth-mask compose reads AMD frames");
   Check(Has(runtime, "ContextSlot& slot = i.sites[size_t(site)];") && Has(runtime, "context->clock.Next(frame.game_frame, frame.force_reset)") &&
             Has(runtime, "!stop && next->generation == generation"), "contexts, clocks and worker completions are site-local");
   Check(Has(ssr, "regen && rayregen::ReflectionSignalWanted(ask.asked, ask.city, rt_recorded)") &&
