@@ -428,6 +428,62 @@ void FrameGenerationAndLatency(Fixture& f) {
             }
 }
 
+void XessDisplay(const RuleBook& rules) {
+    Fixture f(rules);
+    f.S("mcla_gpu_frame_generation", "off");
+    f.S("mcla_gpu_low_latency", "off");
+    f.settings["mcla_gpu_frame_generation_multiplier"] = Value::Number(4);
+    f.B("features.frame_generation.fsr31", false);
+    f.B("features.frame_generation.dlss", false);
+    f.B("features.latency.xell_listed", false);
+    for (bool windows : flags) for (bool d3d12 : flags) for (bool native : flags)
+        for (bool fg : flags) for (bool xell : flags) {
+            f.F("os.name", windows ? "windows" : "linux");
+            f.F("api.name", d3d12 ? "d3d12" : "vulkan");
+            f.native = native;
+            f.B("features.frame_generation.xess", fg);
+            f.B("features.latency.xell_fg", xell);
+            const auto ids = Ids(f.Row("PM_RxGpuFrameGen"));
+            const bool listed = std::find(ids.begin(), ids.end(), "xess") != ids.end();
+            Check(listed == (windows && d3d12 && native && fg && xell), "XeSS FG", "all prerequisites");
+        }
+    f.native = true;
+    f.F("os.name", "windows");
+    f.F("api.name", "d3d12");
+    f.S("mcla_gpu_frame_generation", "xess");
+    f.B("features.frame_generation.xess", true);
+    f.facts.erase("features.latency.xell_fg");
+    f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
+    f.B("features.latency.xell_fg", false);
+    f.State("PM_RxGpuFrameGen", true, " (XeLL N/A)", "FRAME GEN");
+    f.B("features.frame_generation.xess", false);
+    f.facts.erase("features.latency.xell_fg");
+    f.State("PM_RxGpuFrameGen", true, " (N/A)", "FRAME GEN");
+    f.B("features.frame_generation.xess", true);
+    f.B("features.latency.xell_fg", true);
+    f.B("features.frame_generation.xess_running", true);
+    f.N("features.frame_generation.xess_multiplier_max", 4);
+    f.N("features.frame_generation.xess_multiplier", 3);
+    f.Decodes("PM_RxGpuFrameGenMult", "3");
+    Check(f.Row("PM_RxGpuFrameGenMult").Choices().size() == 3, "XeSS FG", "multiplier cap");
+    f.Label("PM_RxGpuFrameGenFps", "30", "", "30 (90 SHOWN)", 30);
+    if (!rules.Row("PM_RxGpuXeLL")) {
+        Check(false, "XeLL", "row exists");
+        return;
+    }
+    f.B("features.latency.xell_required", true);
+    Check(f.Row("PM_RxGpuXeLL").IsListed(), "XeLL", "required row listed");
+    f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
+    f.Decodes("PM_RxGpuXeLL", "on");
+    Check(ValueText(f.Setting("mcla_gpu_low_latency")) == "off", "XeLL", "saved choice kept");
+    f.B("features.latency.xell_required", false);
+    f.B("features.latency.xell_listed", true);
+    f.facts.erase("features.latency.xell");
+    f.State("PM_RxGpuXeLL", true, " (CHECKING)", "XeLL");
+    f.B("features.latency.xell", false);
+    f.State("PM_RxGpuXeLL", false, " (N/A)", "XeLL");
+}
+
 // Vulkan exposes the same enabled features to the renderer on both platforms.
 void VulkanLatency(const RuleBook& rules) {
     namespace latency = mcla::gpu::latency;
@@ -567,6 +623,7 @@ int main(int argc, char** argv) {
     Display(fixture);
     Upscaling(fixture);
     FrameGenerationAndLatency(fixture);
+    XessDisplay(rules);
     VulkanLatency(rules);
     Denoiser(fixture);
     CityCoverageWarning(fixture);

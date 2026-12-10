@@ -34,6 +34,12 @@ void Check(bool condition, const char* what) {
 
 void CheckXellFacts() {
   using namespace mcla::gpu::latency;
+  Check(XellFgUsable(true, false), "active XeLL context can serve frame generation");
+  Check(!XellFgUsable(false, false) && !XellFgUsable(true, true),
+        "missing or failed XeLL context cannot serve frame generation");
+  Check(XellStandaloneListed(XellReason::kPending) && XellStandaloneListed(XellReason::kDisplay) &&
+        XellStandaloneListed(XellReason::kReady) && !XellStandaloneListed(XellReason::kNeedsFg),
+        "standalone XeLL row includes pending and refused Intel devices");
   Check(XellProbeResult(XellReason::kUnknown, true, false, XellReason::kDriver) == XellReason::kDriver,
         "a runtime refusal is retained when an Intel adapter name is inconclusive");
   Check(XellProbeResult(XellReason::kUnknown, true, true, XellReason::kFailed) == XellReason::kUnknown &&
