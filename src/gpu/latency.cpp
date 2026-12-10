@@ -338,7 +338,7 @@ Health CurrentHealth() {
 
 void OnFrameStart() {
   Module& m = M();
-  if (!m.counting.load(std::memory_order_acquire) || m.xell_fg_handover.Stopped()) {
+  if (!m.xell_fg_handover.CanUpdate(m.counting.load(std::memory_order_acquire))) {
     return;
   }
   const std::shared_ptr<Reducer> reducer = m.Get();
@@ -367,32 +367,25 @@ void OnFrameStart() {
     m.mode_applied.store(false, std::memory_order_relaxed);
     m.sleeps.store(0, std::memory_order_relaxed);
   }
-  if ((m.xell_fg_handover.Requested() && m.xell_fg_handover.Quiesce([&] {
-        const uint64_t now = NowUs();
-        if (now < u.retry_at_us) return false;
-        if (!reducer->DisableForXell()) {
-          const bool busy = reducer->Busy();
-          if (!busy) m.xell_fg_handover.Block();
-          u.retry_at_us = now + kBusyRetryUs;
+  m.xell_fg_handover.Frame(NowUs(), u.retry_at_us, kBusyRetryUs,
+      [&] { return reducer->DisableForXell(); }, [&] { return reducer->Busy(); },
+      [&](bool busy) {
           if (!m.xell_fg_disable_reported) {
             REXLOG_WARN("[gpu] XeLL: {} could not leave its latency mode{}", reducer->Name(),
                         busy ? "; trying again" : "; frame generation is unavailable");
             m.xell_fg_disable_reported = true;
           }
-          return false;
-        }
+      }, [&] {
         u.applied_on = u.applied_boost = false;
         m.mode_applied.store(false, std::memory_order_release);
         m.xell_fg_disable_reported = false;
         REXLOG_INFO("[gpu] XeLL: {} is off for frame generation", reducer->Name());
-        return true;
-      })) || m.xell_fg_handover.MustKeepOff()) {
+      }, [&] {
     const uint64_t id = ++u.started;
     m.ring_start_us[id % kRing].store(NowUs(), std::memory_order_relaxed);
     m.ring_marked[id % kRing].store(false, std::memory_order_relaxed);
     m.published.store(id, std::memory_order_release);
-    return;
-  }
+  }, [&] {
   // RearmDriver: the device's own reducer (not Streamline's) goes through the neutral mode first.
   if (m.rearm_request.load(std::memory_order_relaxed) &&
       !g_streamline_on.load(std::memory_order_relaxed) &&
@@ -477,6 +470,7 @@ void OnFrameStart() {
     MarkOtherReducer(reducer, Marker::kSimulationStart, id);
     MarkOtherReducer(reducer, Marker::kInputSample, id);
   }
+  });
 }
 
 void OnGuestSwap() {
@@ -504,13 +498,11 @@ std::shared_ptr<XellReducer> RetainXell() {
 bool XellOwnsPacing() { return M().xell_state.OwnsPacing(); }
 void RequestXellFgHandover(bool wanted) {
   auto& m = M();
-  m.xell_fg_handover.Request(wanted);
+  const bool counting = m.counting.load(std::memory_order_acquire);
+  m.xell_fg_handover.RequestWithCounting(wanted, counting);
   if ((!wanted || !m.xell_fg_handover.Ready()) && !m.xell_state.BlocksSchedule() &&
       (!m.xell || m.xell_pacing.SafeToRestore())) {
     m.xell_fg_handover.ReleaseAfterXellDrain();
-  }
-  if (wanted && !m.counting.load(std::memory_order_acquire)) {
-    m.xell_fg_handover.Quiesce([] { return true; });
   }
 }
 bool XellFgHandoverReady() { return M().xell_fg_handover.Ready(); }
