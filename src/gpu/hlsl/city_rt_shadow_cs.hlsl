@@ -85,7 +85,7 @@ struct CityRtShadowPush
     float4 bounds_min;
     float4 bounds_max;
     float4 light;
-    float4 sigma;  // x: render height / output height
+    float4 sigma;  // x: render width / output width
 };
 
 #ifdef __spirv__
