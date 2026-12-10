@@ -650,6 +650,15 @@ void XessNativeFacts(const RuleBook& rules) {
     f.State("PM_RxGpuXeLL", false, " (FRAME GEN)", "XeLL");
     f.Decodes("PM_RxGpuXeLL", "on");
     f.native_xell->required = false;
+    f.native_xell->running = false;
+    for (const auto setting : {"off", "on", "boost", "auto"}) {
+        f.S("mcla_gpu_low_latency", setting);
+        f.Decodes("PM_RxGpuXeLL", "off");
+    }
+    f.native_xell->running = true;
+    f.Decodes("PM_RxGpuXeLL", "on");
+    f.native_xell->running = false;
+    f.S("mcla_gpu_low_latency", "off");
     f.State("PM_RxGpuXeLL", false, " (FG ONLY)", "XeLL");
     Check(f.Row("PM_RxGpuXeLL").IsListed(), "native XeSS", "latency row stays visible without FG");
     f.native_xell->fg_usable = false;
