@@ -665,7 +665,7 @@ bool PollXellPacing(Device& device, SwapChain& chain,
       refresh_at = now + std::chrono::seconds(1);
     }
     const int32_t cap = XellFgCap(larecomp::settings::mcla_gpu_frame_generation_fps_limit.Get(),
-                                  mc::pacing::FpsLimit(), refresh_hz);
+                                  mc::pacing::FpsLimit(), refresh_hz, chain.XessConfiguredMultiplier());
     want = XellFgMode(xess_requested, m.xell_fg_handover.HoldForXell(),
                       mc::cinematic::FixedStepActive(), m.xell_state.Failed(), cap);
   }

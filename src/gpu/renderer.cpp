@@ -36,6 +36,7 @@
 #include "draw_decode.h"
 #include "draw_state.h"
 #include "frame_generation_switch.h"
+#include "fg_xess_multiplier.h"
 #include "gpu.h"
 #include "gi_setting.h"
 #include "citypack/pack_format.h"
@@ -2126,7 +2127,9 @@ void Renderer::ExecutePresent(PresentSource source) {
     swap_chain_.RefreshPresentTopology();
     const bool had_xess = swap_chain_.using_xess_proxy();
     const auto revision = swap_chain_.display_revision();
-    const bool xess_requested = had_xess && !xess_chain_drain_ && !frame_generation_waits_for_xell_ &&
+    const int multiplier = larecomp::settings::mcla_gpu_frame_generation_multiplier.Get();
+    const bool multiplier_change = had_xess && swap_chain_.XessMultiplierNeedsChange(multiplier);
+    const bool xess_requested = had_xess && !multiplier_change && !xess_chain_drain_ && !frame_generation_waits_for_xell_ &&
         !xess_proxy_failed_ && larecomp::settings::debug_menu.Get() &&
         ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get()) ==
             FrameGenerationProvider::kXeSS &&
@@ -2149,6 +2152,12 @@ void Renderer::ExecutePresent(PresentSource source) {
           frames_.WaitIdle();
           return !device_.CheckLost("before rebuilding the XeSS proxy");
         })) xess_proxy_failed_ = true;
+    if (had_xess && swap_chain_.using_xess_proxy() && !xess_proxy_failed_) {
+      if (!ApplyXessMultiplierAfterDrain(multiplier_change, latency::XellBlocksSchedule(), [&] {
+            FlushDeferredPresent(false); frames_.WaitIdle();
+            return !device_.CheckLost("before XeSS multiplier change");
+          }, [&] { return swap_chain_.UpdateXessMultiplier(multiplier); })) xess_proxy_failed_ = true;
+    }
     if (had_xess && !swap_chain_.using_xess_proxy()) {
       xess_proxy_failed_ = true;
       if (!device_.IsLost()) dlss::SwapChainRecreated();
@@ -3352,7 +3361,7 @@ int32_t LimitFrameRateForComposedPresents(int32_t limit) {
     // The generation pacers issue extra presents outside PresentNow. Budget them in the
     // rendered-frame limiter, using the active multiplier (FSR always generates one frame).
     const uint32_t multiplier = DlssFrameGenerationRunning() ? DlssFrameGenerationMultiplier()
-                                : FrameGenerationRunning() ? 2u : 1u;
+                                : FrameGenerationRunning() ? 2u : renderer ? renderer->xess_present_multiplier() : 1u;
     return render_wait::LimitRenderRateForPresents(limit, ceiling, multiplier);
   }
 #endif
