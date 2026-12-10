@@ -746,6 +746,10 @@ void TestDescriptorSetCounts(const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  CHECK(SigmaSampleShift(0.5f, 1920, 960) == -0.25f);
+  CHECK(SigmaSampleShift(-0.5f, 1080, 1080) == 0.5f);
+  CHECK(SigmaSampleShift(0.5f, 0, 960) == 0.0f);
+  CHECK(SigmaSampleShift(0.0f, 1920, 960) == 0.0f);
   TestNumbers();
   CHECK(CoverageFadeStart(200.0f) == 150.0f && CoverageFadeStart(170.0f) == 150.0f &&
         CoverageFadeStart(160.0f) == 140.0f && CoverageFadeStart(20.0f) == 10.0f);
