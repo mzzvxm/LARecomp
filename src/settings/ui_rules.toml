@@ -55,6 +55,7 @@ shown_upscaler.cases = [
   { value = "off" },
 ]
 active_upscaler.cases = [
+  { when = "(live.active_upscaler ?? 'off') == 'xess'", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'xess' && known(live.active_upscaler)", value = { expr = "live.active_upscaler ?? 'off'" } },
   { when = "d.shown_upscaler == 'xess' && d.xess_sr_supported", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'dlss' && (live.dlss_waits_for_restart ?? (features.upscalers.dlss == 'after_restart'))", value = { expr = "live.kept_upscaler ?? 'off'" } },
@@ -615,6 +616,8 @@ when = "d.shown_upscaler == 'xess'"
 label = "XeSS MODE"
 setting = "mcla_gpu_xess_mode"
 states = [
+  { when = "os.name != 'windows'", enabled = false, suffix = " (WINDOWS)", reason = "XeSS requires Windows." },
+  { when = "d.hdr_on", enabled = false, suffix = " (HDR)", reason = "XeSS-SR requires SDR output." },
   { when = "!known(features.upscalers.xess)", enabled = false, suffix = " (CHECKING)" },
   { when = "!d.xess_sr_supported", enabled = false, suffix = " (N/A)", reason = "XeSS-SR is unavailable." },
   { when = "!known(features.upscalers.xess_modes_pending) || contains(features.upscalers.xess_modes_pending, s.mcla_gpu_xess_mode)", suffix = " (CHECKING)" },
