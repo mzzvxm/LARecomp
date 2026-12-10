@@ -4,8 +4,10 @@
 // immediately before it presents; the application's proxy buffers are separate.
 #if defined(_WIN32)
 #include <atomic>
+#include <array>
 #include <functional>
 #include <filesystem>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -91,26 +93,42 @@ class Chain final : public IDXGISwapChain4 {
 // queued after the producer's work and completed before mapping the readback.
 class Readback {
  public:
-  Readback(ID3D12CommandQueue* queue, std::filesystem::path folder) : queue_(queue), folder_(std::move(folder)) {
+  using Reporter = std::function<void(const std::string&)>;
+  using Writer = std::function<bool(const std::string&, const uint8_t*, uint32_t, uint32_t, size_t, bool, std::string*)>;
+  using Mapper = std::function<HRESULT(ID3D12Resource*, void**)>;
+  Readback(ID3D12CommandQueue* queue, std::filesystem::path folder, Reporter report = {},
+           Writer write = mc::cinematic::director::WritePngFile, Mapper map = {})
+      : queue_(queue), folder_(std::move(folder)), report_(std::move(report)), write_(std::move(write)), map_(std::move(map)) {
     if (queue_) queue_->GetDevice(IID_PPV_ARGS(&device_));
     pending_.reserve(8);
   }
   ~Readback() { Finish(); }
   void Finish() {
     std::lock_guard lock(mutex_); closed_ = true;
+    // A permanently stuck GPU cannot retire these references safely.
     Reap(true);
   }
+  uint32_t Written() { std::lock_guard lock(mutex_); return count_; }
+  void Poll() { std::lock_guard lock(mutex_); Reap(false); }
   void Record(IDXGISwapChain4* chain) {
     std::lock_guard lock(mutex_);
+    try {
     Reap(false);
     std::error_code ec;
-    if (closed_ || count_ >= 8 || folder_.empty() || !std::filesystem::exists(folder_ / "xess-present-capture.arm", ec) ||
-        !device_ || FAILED(device_->GetDeviceRemovedReason())) return;
+    if (closed_ || count_ >= 8 || folder_.empty() || !std::filesystem::exists(folder_ / "xess-present-capture.arm", ec)) return;
+    if (!device_ || FAILED(device_->GetDeviceRemovedReason())) { Warn(1, "GPU readback unavailable or device removed"); return; }
+    size_t index = 0;
+    while (index < used_.size() && used_[index]) ++index;
+    if (index == used_.size()) { Warn(2, "all capture slots are in flight"); return; }
     auto work = std::make_unique<Work>();
-    work->index = count_++;
-    if (FAILED(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&work->image)))) return;
+    work->index = static_cast<uint32_t>(index);
+    if (!chain || FAILED(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&work->image)))) {
+      Warn(3, "could not obtain the present buffer"); return;
+    }
     const auto desc = work->image->GetDesc();
-    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return;
+    if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
+      Warn(4, "unsupported present buffer format " + std::to_string(desc.Format)); return;
+    }
     UINT64 bytes = 0;
     work->width = static_cast<uint32_t>(desc.Width); work->height = desc.Height;
     device_->GetCopyableFootprints(&desc, 0, 1, 0, &work->footprint, nullptr, nullptr, &bytes);
@@ -124,7 +142,9 @@ class Readback {
         FAILED(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&work->allocator))) ||
         FAILED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, work->allocator.Get(), nullptr,
                                           IID_PPV_ARGS(&work->list))) ||
-        FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&work->fence)))) return;
+        FAILED(device_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&work->fence)))) {
+      Warn(5, "could not create GPU readback resources"); return;
+    }
     D3D12_RESOURCE_BARRIER barrier{}; barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = work->image.Get(); barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT; barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
@@ -135,13 +155,21 @@ class Readback {
     work->list->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
     work->list->ResourceBarrier(1, &barrier);
-    if (FAILED(work->list->Close())) return;
+    if (FAILED(work->list->Close())) { Warn(6, "could not close the GPU readback list"); return; }
     ID3D12CommandList* lists[] = {work->list.Get()};
     queue_->ExecuteCommandLists(1, lists);
     work->signaled = SUCCEEDED(queue_->Signal(work->fence.Get(), 1));
+    if (!work->signaled) Warn(7, "could not signal the GPU readback; retrying");
+    used_[index] = true;
     pending_.push_back(std::move(work));
+    } catch (const std::exception& error) { Warn(12, std::string("capture failed: ") + error.what()); }
+      catch (...) { Warn(12, "capture failed with an exception"); }
   }
  private:
+  void Warn(unsigned reason, const std::string& message) {
+    const auto bit = uint32_t{1} << reason;
+    if (!(warned_ & bit)) { warned_ |= bit; if (report_) report_(message); }
+  }
   struct Work {
     ComPtr<ID3D12Resource> image, readback;
     ComPtr<ID3D12CommandAllocator> allocator;
@@ -164,17 +192,23 @@ class Readback {
       const auto completed = work.signaled ? work.fence->GetCompletedValue() : 0;
       if (SUCCEEDED(device_->GetDeviceRemovedReason()) && completed < 1) { ++it; continue; }
       void* mapped = nullptr;
-      if (completed != UINT64_MAX && completed >= 1 && SUCCEEDED(device_->GetDeviceRemovedReason()) &&
-          SUCCEEDED(work.readback->Map(0, nullptr, &mapped)) && mapped) {
+      bool written = false;
+      if (completed == UINT64_MAX || FAILED(device_->GetDeviceRemovedReason())) {
+        Warn(8, "GPU readback dropped after device removal");
+      } else if (FAILED(map_ ? map_(work.readback.Get(), &mapped) : work.readback->Map(0, nullptr, &mapped)) || !mapped) {
+        Warn(9, "could not map GPU readback");
+      } else {
         try {
           const auto path = (folder_ / ("xess-present-" + std::to_string(work.index) + ".png")).u8string();
           std::string error;
-          mc::cinematic::director::WritePngFile(std::string(path.begin(), path.end()),
+          written = write_(std::string(path.begin(), path.end()),
               static_cast<const uint8_t*>(mapped) + work.footprint.Offset, work.width, work.height,
               work.footprint.Footprint.RowPitch, true, &error);
-        } catch (...) {}
+          if (!written) Warn(10, "PNG write failed: " + error);
+        } catch (...) { Warn(11, "PNG write raised an exception"); }
         work.readback->Unmap(0, nullptr);
       }
+      if (written) ++count_; else used_[work.index] = false;
       it = pending_.erase(it);
     }
   }
@@ -182,6 +216,8 @@ class Readback {
   ComPtr<ID3D12Device> device_;
   std::filesystem::path folder_;
   std::mutex mutex_;
+  Reporter report_; Writer write_; Mapper map_;
+  std::array<bool, 8> used_{}; uint32_t warned_ = 0;
   uint32_t count_ = 0; bool closed_ = false;
   std::vector<std::unique_ptr<Work>> pending_;
 };

@@ -274,7 +274,8 @@ struct SwapChain::XessProxy {
                          larecomp::settings::mcla_test_xess_present_capture.Get();
     if (capture) {
       auto readback = std::make_shared<fg_capture::Readback>(
-          queue, std::filesystem::u8path(larecomp::settings::mcla_director_root.Get()));
+          queue, std::filesystem::u8path(larecomp::settings::mcla_director_root.Get()),
+          [](const std::string& reason) { REXLOG_WARN("[gpu] XeSS FG: present capture: {}", reason); });
       proxy.capture_factory.Attach(new fg_capture::Factory(factory, [readback](IDXGISwapChain4* native) {
         readback->Record(native);
       }));
