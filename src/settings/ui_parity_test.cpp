@@ -470,9 +470,23 @@ void XessDisplay(const RuleBook& rules) {
     f.State("PM_RxGpuFrameGen", true, " (N/A)", "FRAME GEN");
     f.B("features.frame_generation.xess", true);
     f.B("features.latency.xell_fg", true);
+    // The layout is built only a limited number of times: mode changes may
+    // change the choice and its status, but not the rows that hold them.
+    f.S("mcla_gpu_frame_generation", "off");
+    f.N("features.frame_generation.xess_multiplier_max", 4);
+    f.B("features.latency.xell_listed", false);
     f.settings["fullscreen"] = Value::Bool(true);
-    f.settings["fullscreen_exclusive"] = Value::Bool(true);
+    f.settings["fullscreen_exclusive"] = Value::Bool(false);
     f.B("os.exclusive_fullscreen", true);
+    const bool fg_row = f.Row("PM_RxGpuFrameGen").IsListed();
+    const bool mult_row = f.Row("PM_RxGpuFrameGenMult").IsListed();
+    const bool xell_row = f.Row("PM_RxGpuXeLL").IsListed();
+    f.settings["fullscreen_exclusive"] = Value::Bool(true);
+    Check(f.Row("PM_RxGpuFrameGen").IsListed() == fg_row &&
+          f.Row("PM_RxGpuFrameGenMult").IsListed() == mult_row &&
+          f.Row("PM_RxGpuXeLL").IsListed() == xell_row,
+          "XeSS FG", "display mode keeps row set stable");
+    f.S("mcla_gpu_frame_generation", "xess");
     f.B("live.frame_generation_applying", true);
     f.State("PM_RxGpuFrameGen", true, " (BORDERLESS)", "FRAME GEN");
     f.S("mcla_gpu_frame_generation", "off");
