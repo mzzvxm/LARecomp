@@ -1,4 +1,5 @@
 #include "document.h"
+#include "xell_capability_facts.h"
 #include "../../documentation/contract/cpp/mini_json.h"
 
 #include <fstream>
@@ -163,6 +164,14 @@ int main(int argc, char** argv) {
     doc = Parse(machine::Serialize(facts, false, kUtc));
     const auto* reason = doc.Path("features.frame_generation.xess_reason");
     Check(reason && reason->IsString() && reason->s == *gpu.xess_fg_reason, "XeSS FG refusal reason");
+    mcla::gpu::XessFgStatus lost;
+    lost.SetProbe(mcla::gpu::XessFgReason::kReady, 4, 2);
+    lost.Refuse(mcla::gpu::XessFgReason::kDeviceLost);
+    machine::SetXessFgCapabilityFacts(gpu, lost.Read());
+    const auto after_loss = Parse(machine::Serialize(facts, false, kUtc));
+    const auto* retained_fg = after_loss.Path("features.frame_generation.xess");
+    Check(retained_fg && retained_fg->IsBool() && retained_fg->b,
+          "device loss preserves the probed XeSS capability in machine facts");
     gpu.xess_fg.reset(); gpu.xess_fg_device_maximum.reset();
     gpu.xess_fg_maximum.reset(); gpu.xess_fg_reason.reset();
   }
@@ -179,7 +188,22 @@ int main(int argc, char** argv) {
           reason->s == *gpu.xell_reason, "XeLL standalone refusal is persisted");
     Check(!doc.Path("features.latency.xell_required") && !doc.Path("features.latency.xell_running"),
           "machine facts omit live XeLL state");
-    gpu.xell.reset(); gpu.xell_reason.reset();
+    for (const auto [stopped, failed] : {std::pair{true, false}, std::pair{false, true}}) {
+      mcla::gpu::latency::XellAvailability observed;
+      observed.reason = mcla::gpu::latency::ResolveXellReason(
+          mcla::gpu::latency::XellReason::kReady, true, true, stopped || failed);
+      observed.probe_reason = mcla::gpu::latency::XellReason::kReady;
+      observed.fg_capability = true;
+      observed.display_same = true;
+      machine::SetXellCapabilityFacts(gpu, observed);
+      const auto snapshot = Parse(machine::Serialize(facts, false, kUtc));
+      const auto* standalone = snapshot.Path("features.latency.xell");
+      const auto* generation = snapshot.Path("features.latency.xell_fg");
+      Check(standalone && standalone->IsBool() && standalone->b &&
+            generation && generation->IsBool() && generation->b,
+            "stopped or failed context preserves serialized XeLL capability");
+    }
+    gpu.xell.reset(); gpu.xell_reason.reset(); gpu.xell_fg.reset(); gpu.xell_listed.reset();
   }
   for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
     gpu.dlss_files = value;
@@ -354,8 +378,11 @@ int main(int argc, char** argv) {
     xess_facts.gpu.xess_fg_reason = "";
     xess_facts.gpu.xell = false;
     xess_facts.gpu.xell_reason = "XeLL requires XeSS frame generation on this GPU";
-    Check(machine::Serialize(xess_facts, false, kUtc).find("\"xell_fg\"") == std::string::npos,
-          "machine facts omit live XeLL FG context state");
+    xess_facts.gpu.xell_fg = true;
+    const auto xell_probe_doc = Parse(machine::Serialize(xess_facts, false, kUtc));
+    const auto* fg_capability = xell_probe_doc.Path("features.latency.xell_fg");
+    Check(fg_capability && fg_capability->IsBool() && fg_capability->b,
+          "machine facts include the verified XeLL FG capability");
     Check(machine::WriteDocument(output / "machine.xess.json", machine::Serialize(xess_facts, false, kUtc), error),
           "write XeSS capability fixture");
     Check(machine::WriteDocument(output / "machine.unresolved.json", missing, error),

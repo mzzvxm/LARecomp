@@ -290,6 +290,11 @@ int main(int argc, char** argv) {
         "healthy shutdown releases the XeSS chain before XeLL and lost shutdown retains both");
   const std::ifstream chain_input(dir / "swap_chain.cpp");
   const std::string chain_source(std::istreambuf_iterator<char>{chain_input.rdbuf()}, {});
+  const auto chain_init = FunctionBody(chain_source, "bool SwapChain::Initialize(");
+  const auto chain_shutdown = FunctionBody(chain_source, "void SwapChain::Shutdown()");
+  check(chain_init.find("g_xess_fg_status.Set(XessFgReason::kUnknown)") != std::string_view::npos &&
+        chain_shutdown.find("g_xess_fg_status.Set(XessFgReason::kUnknown)") == std::string_view::npos,
+        "the XeSS probe resets for a new device, not at shutdown");
   const auto make_chain = FunctionBody(chain_source, "bool SwapChain::MakeChain(bool hdr10)");
   check(Before(make_chain, "return CreateSwapChainWithFallback(", "XessProxy::Create") &&
             Before(make_chain, "XessProxy::Release(xess_proxy_)", "return Queue()->createSwapChain(desc)"),

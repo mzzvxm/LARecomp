@@ -181,6 +181,8 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   Field(out, "auto_on", gpu.latency_auto);
   Field(out, "xell", gpu.xell);
   Field(out, "xell_reason", gpu.xell_reason);
+  Field(out, "xell_fg", gpu.xell_fg);
+  Field(out, "xell_display_same", gpu.xell_display_same);
   Field(out, "xell_listed", gpu.xell_listed);
   out.EndObject().Key("denoiser").BeginObject();
   Field(out, "vendor", gpu.denoiser);
