@@ -121,7 +121,8 @@ class Fixture(unittest.TestCase):
 
     def test_closure_accepts_the_projects_own_xess_headers(self):
         sdk = self.root / 'sdk'
-        for name in ('xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h'):
+        for name in ('xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h',
+                     'xess_sr_policy.h', 'xess_menu_facts.h'):
             with self.subTest(name=name):
                 check_closure([self.obj, self.source / 'src/gpu' / name], self.source, self.build, [sdk])
 
