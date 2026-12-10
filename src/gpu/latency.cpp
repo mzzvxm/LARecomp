@@ -28,6 +28,7 @@
 
 #include "backend.h"
 #include "device.h"
+#include "display_refresh.h"
 #include "gpu.h"
 #include "latency_backend.h"
 #include "mc_engine/cinematic/capture_mode.h"
@@ -366,7 +367,7 @@ void OnFrameStart() {
     m.mode_applied.store(false, std::memory_order_relaxed);
     m.sleeps.store(0, std::memory_order_relaxed);
   }
-  if (m.xell_fg_handover.Requested() && m.xell_fg_handover.Quiesce([&] {
+  if ((m.xell_fg_handover.Requested() && m.xell_fg_handover.Quiesce([&] {
         const uint64_t now = NowUs();
         if (now < u.retry_at_us) return false;
         if (!reducer->DisableForXell()) {
@@ -385,7 +386,7 @@ void OnFrameStart() {
         m.xell_fg_disable_reported = false;
         REXLOG_INFO("[gpu] XeLL: {} is off for frame generation", reducer->Name());
         return true;
-      })) {
+      })) || m.xell_fg_handover.MustKeepOff()) {
     const uint64_t id = ++u.started;
     m.ring_start_us[id % kRing].store(NowUs(), std::memory_order_relaxed);
     m.ring_marked[id % kRing].store(false, std::memory_order_relaxed);
@@ -504,6 +505,10 @@ bool XellOwnsPacing() { return M().xell_state.OwnsPacing(); }
 void RequestXellFgHandover(bool wanted) {
   auto& m = M();
   m.xell_fg_handover.Request(wanted);
+  if ((!wanted || !m.xell_fg_handover.Ready()) && !m.xell_state.BlocksSchedule() &&
+      (!m.xell || m.xell_pacing.SafeToRestore())) {
+    m.xell_fg_handover.ReleaseAfterXellDrain();
+  }
   if (wanted && !m.counting.load(std::memory_order_acquire)) {
     m.xell_fg_handover.Quiesce([] { return true; });
   }
@@ -598,7 +603,9 @@ void StopXellFrames() {
 }
 
 void PollXellPacing(Device& device, SwapChain& chain,
-                    bool generated, bool vsync, const std::function<void()>& retire_deadline,
+                    bool generated, bool xess_requested, bool vsync,
+                    const std::function<bool()>& suspend_xess,
+                    const std::function<void()>& retire_deadline,
                     const std::function<bool()>& prepare_proxy_rebuild) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   auto& m = M();
@@ -622,12 +629,35 @@ void PollXellPacing(Device& device, SwapChain& chain,
   auto want = StandaloneXellMode(eligible,
       ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), true, false, false).on,
       mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit());
+  if (chain.using_xess_proxy()) {
+    static Clock::time_point refresh_at{};
+    static uint32_t refresh_hz = 0;
+    const auto now = Clock::now();
+    if (now >= refresh_at) {
+      refresh_hz = ReadDisplayRefreshHz(chain.window());
+      refresh_at = now + std::chrono::seconds(1);
+    }
+    const int32_t cap = XellFgCap(larecomp::settings::mcla_gpu_frame_generation_fps_limit.Get(),
+                                  mc::pacing::FpsLimit(), refresh_hz);
+    want = XellFgMode(xess_requested, m.xell_fg_handover.HoldForXell(),
+                      mc::cinematic::FixedStepActive(), m.xell_state.Failed(), cap);
+  }
   if (want.enabled) want.output_revision = (chain.display_revision() << 1) | uint64_t(vsync);
   const bool wrap = m.xell_active.load(std::memory_order_acquire) &&
                     (m.xell_ids.ReadyToReset() || (m.xell_test_wrap_pending && chain.using_xess_proxy()));
   bool installed = false;
   using Drain = XellPacing::Drain;
   const auto result = m.xell_pacing.Update(want, wrap, XellPacing::Clock::now(), [&] {
+    // A deferred present may still carry a tagged frame. Consume it before
+    // disabling generation so it cannot turn generation back on mid-drain.
+    if (chain.using_xess_proxy()) retire_deadline();
+    if (chain.using_xess_proxy() && !suspend_xess()) {
+      std::lock_guard lock(m.xell_mutex);
+      m.xell_pacing.Stop();
+      m.xell_state.Stop();
+      PauseXellFrames(m);
+      return;
+    }
     {
       std::lock_guard lock(m.xell_mutex);
       if (m.xell_pacing.Stopped()) return;
@@ -691,7 +721,8 @@ void PollXellPacing(Device& device, SwapChain& chain,
                 : result == Result::kRefused ? "refused sleep mode" : "went inactive");
   }
 #else
-  (void)device; (void)chain; (void)generated; (void)vsync; (void)retire_deadline; (void)prepare_proxy_rebuild;
+  (void)device; (void)chain; (void)generated; (void)xess_requested; (void)vsync;
+  (void)suspend_xess; (void)retire_deadline; (void)prepare_proxy_rebuild;
 #endif
 }
 

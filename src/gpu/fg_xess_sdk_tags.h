@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <utility>
 
 #include <xess_fg/xefg_swapchain_d3d12.h>
 
@@ -28,11 +30,11 @@ template <typename Api>
 class XessFgSdkTags {
  public:
   XessFgSdkTags(Api& api, xefg_swapchain_handle_t context, ID3D12CommandList* list,
-                const XessFgSdkFrame& frame)
-      : api_(api), context_(context), list_(list), frame_(frame) {}
+                const XessFgSdkFrame& frame, std::function<bool()> alive = {})
+      : api_(api), context_(context), list_(list), frame_(frame), alive_(std::move(alive)) {}
 
   bool Constants(uint32_t id) {
-    if (!context_ || !list_ || !id || !frame_.depth || !frame_.motion || !frame_.hudless || !frame_.ui ||
+    if (!Live() || !context_ || !list_ || !id || !frame_.depth || !frame_.motion || !frame_.hudless || !frame_.ui ||
         !frame_.render[0] || !frame_.render[1] || !frame_.region[2] || !frame_.region[3]) return false;
     xefg_swapchain_frame_constant_data_t constants{};
     std::copy(frame_.view.begin(), frame_.view.end(), constants.viewMatrix);
@@ -45,6 +47,7 @@ class XessFgSdkTags {
   }
 
   bool Resource(uint32_t id, XessFgResource resource) {
+    if (!Live()) return false;
     xefg_swapchain_d3d12_resource_data_t data{};
     data.validity = XEFG_SWAPCHAIN_RV_ONLY_NOW;
     data.incomingState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -69,11 +72,12 @@ class XessFgSdkTags {
     return Check(api_.xefgSwapChainD3D12TagFrameResource(context_, list_, id, &data));
   }
 
-  bool Enable(bool enabled) { return Check(api_.xefgSwapChainSetEnabled(context_, enabled)); }
-  bool PresentId(uint32_t id) { return Check(api_.xefgSwapChainSetPresentId(context_, id)); }
+  bool Enable(bool enabled) { return Live() && Check(api_.xefgSwapChainSetEnabled(context_, enabled)); }
+  bool PresentId(uint32_t id) { return Live() && Check(api_.xefgSwapChainSetPresentId(context_, id)); }
   xefg_swapchain_result_t last_result() const { return last_result_; }
 
  private:
+  bool Live() const { return !alive_ || alive_(); }
   bool Check(xefg_swapchain_result_t result) {
     last_result_ = result;
     return result == XEFG_SWAPCHAIN_RESULT_SUCCESS;
@@ -82,6 +86,7 @@ class XessFgSdkTags {
   xefg_swapchain_handle_t context_;
   ID3D12CommandList* list_;
   const XessFgSdkFrame& frame_;
+  std::function<bool()> alive_;
   xefg_swapchain_result_t last_result_ = XEFG_SWAPCHAIN_RESULT_SUCCESS;
 };
 

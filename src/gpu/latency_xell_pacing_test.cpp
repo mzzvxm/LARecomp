@@ -46,6 +46,7 @@ void CheckFrameGenerationHandover() {
   Check(handover.Quiesce([&] { return disable(true); }) && calls == 2,
         "steady update frames do not disable the reducer again");
   handover.Request(false);
+  handover.ReleaseAfterXellDrain();
   Check(!handover.Ready() && !handover.Requested(), "leaving the proxy restores the saved reducer");
   handover.Request(true);
   Check(!handover.Quiesce([&] {
@@ -56,6 +57,7 @@ void CheckFrameGenerationHandover() {
   Check(handover.Quiesce([&] { return disable(true); }) && handover.Ready(),
         "the new request is acknowledged by its own disable");
   handover.Request(false);
+  handover.ReleaseAfterXellDrain();
   const int before = calls;
   Check(!handover.Quiesce([&] { return disable(true); }) && calls == before,
         "no disable is called without a request");
@@ -67,6 +69,7 @@ void CheckFrameGenerationHandover() {
   Check(handover.Quiesce([&] { return disable(true); }) && handover.Ready(),
         "the new reducer must acknowledge its own disable");
   handover.Block();
+  handover.ReleaseAfterXellDrain();
   Check(!handover.Ready() && !handover.Quiesce([&] { return disable(true); }),
         "a previous reducer that refused to stop prevents the handover");
   const int before_fallback = calls;
@@ -92,6 +95,37 @@ void CheckFrameGenerationHandover() {
   Check(!refused.Quiesce([&] { refused.Block(); return false; }) && !refused.Ready() &&
         refused.Marker([&] { ++driver_calls; }),
         "a refused disable restores the old marker path and never acknowledges XeLL");
+}
+
+void CheckFrameGenerationPacing() {
+  using namespace mcla::gpu::latency;
+  XellFgHandover handover;
+  handover.Request(true);
+  Check(XellFgMode(true, handover.Ready(), false, false, 60) == XellMode{},
+        "frame generation cannot enable XeLL before the old reducer acknowledges");
+  Check(handover.Quiesce([] { return true; }), "the old reducer can acknowledge");
+  Check(XellFgMode(true, handover.Ready(), false, false, 60) == XellMode{true, 16667},
+        "the acknowledged proxy requests XeLL pacing with the game cap");
+  Check(XellFgMode(false, true, false, false, 60) == XellMode{} &&
+        XellFgMode(true, true, true, false, 60) == XellMode{} &&
+        XellFgMode(true, true, false, true, 60) == XellMode{},
+        "a stop, fixed-step capture or failure asks for XeLL off");
+  Check(XellFgCap(75, 30, 144) == 75 && XellFgCap(0, 30, 144) == 0 &&
+        XellFgCap(-1, 30, 144) == 69 && XellFgCap(-1, 30, 60) == 30 &&
+        XellFgCap(-1, 30, 0) == 30, "frame generation honors its cap and half-display default");
+
+  Check(handover.HoldForXell(), "the acknowledged handover holds the old reducer off");
+  handover.Request(false);
+  int markers = 0;
+  Check(handover.MustKeepOff() && !handover.Marker([&] { ++markers; }),
+        "a stop request cannot restore the old reducer before XeLL drains");
+  handover.Block();
+  Check(handover.MustKeepOff() && !handover.Marker([&] { ++markers; }),
+        "a failed handover cannot restore markers while XeLL may still run");
+  handover.ReleaseAfterXellDrain();
+  Check(!handover.MustKeepOff() && handover.Marker([&] { ++markers; }) && markers == 1,
+        "the old reducer is restored only after the XeLL drain");
+  Check(!handover.HoldForXell(), "a blocked handover cannot take XeLL ownership again");
 }
 
 struct Fixture {
@@ -149,9 +183,11 @@ void CheckModes() {
 void CheckHandover() {
   Fixture f;
   constexpr XellMode capped{true, 16667};
+  Check(f.pacing.SafeToRestore(), "an idle XeLL context permits restoring the old reducer");
   f.driver_busy = f.gpu_busy = true;
   Check(f.Step(capped) == Result::kDraining && !f.pacing.OwnsPacing(),
         "the ordinary owner remains while a driver call is in flight");
+  Check(!f.pacing.SafeToRestore(), "a drain in progress cannot restore the old reducer");
   f.driver_busy = false;
   Check(f.Step(capped) == Result::kDraining && f.mode_calls.empty() &&
             f.retired_deadlines == 1 && f.drain_starts == 1,
@@ -161,6 +197,7 @@ void CheckHandover() {
   Check(f.Step(capped) == Result::kSettled && f.pacing.OwnsPacing() &&
             f.mode_calls == std::vector{capped} && !f.pending_deadline && f.retired_deadlines == 2,
         "a deadline staged during the drain cannot survive takeover");
+  Check(!f.pacing.SafeToRestore(), "XeLL ownership keeps the old reducer off");
   Check(f.Step(capped) == Result::kUnchanged && f.mode_calls.size() == 1,
         "steady-state frames do not call the driver again");
 
@@ -177,6 +214,7 @@ void CheckHandover() {
         "a live cap removal reaches the SDK with a zero interval");
   Check(f.Step({}) == Result::kSettled && !f.pacing.OwnsPacing() && f.mode_calls.back() == XellMode{},
         "disabling XeLL restores ordinary pacing");
+  Check(f.pacing.SafeToRestore(), "a completed disable permits restoring the old reducer");
 }
 
 void CheckFrameOwners() {
@@ -269,11 +307,28 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   const auto stop = Between(latency, "void StopXellFrames()", "void PollXellPacing(");
   has(stop, "m.xell_state.Stop();", "StopXellFrames clears published ownership");
   has(stop, "m.xell_pacing.Stop();", "StopXellFrames stops the controller");
+  const auto poll = Between(latency, "void PollXellPacing(", "void ReleaseXell()");
+  has(poll, "XellFgMode(xess_requested, m.xell_fg_handover.HoldForXell()",
+      "the proxy requests XeLL only after acknowledgement");
+  has(poll, "chain.using_xess_proxy() && !suspend_xess()",
+      "generation is suspended before a XeLL drain");
+  const auto retire = poll.find("if (chain.using_xess_proxy()) retire_deadline();");
+  const auto suspend = poll.find("chain.using_xess_proxy() && !suspend_xess()");
+  Check(retire != std::string::npos && suspend != std::string::npos && retire < suspend,
+        "a deferred present completes before generation is suspended");
 
   const auto renderer = ReadSource(src / "gpu/renderer.cpp");
   has(Between(renderer, "bool Renderer::SwitchXessProxy(", "bool Renderer::SwitchDlssFrameGeneration("),
       "latency::RequestXellFgHandover(swap_chain_.using_xess_proxy());",
       "the installed proxy owns the latency handover request");
+  for (const auto& [begin, end] : {std::pair{"bool Renderer::RebuildSwapChain()", "#if defined(_WIN32)"},
+       std::pair{"bool Renderer::MaybeForceSwapChainLoss()", "bool Renderer::RecoverSwapChain()"},
+       std::pair{"bool Renderer::RecoverSwapChain()", "bool Renderer::ApplyHdrSetting()"},
+       std::pair{"bool Renderer::SwitchHdr(", "void Renderer::ExecutePresent("},
+       std::pair{"bool Renderer::ApplyFrameGenerationSetting()", "bool Renderer::DrainXellForChainChange()"}}) {
+    has(Between(renderer, begin, end), "DrainXellForChainChange()",
+        "chain replacement requests a XeLL drain first");
+  }
   has(Between(renderer, "bool SchedulesPresents()", "#else"), "!latency::XellBlocksSchedule()",
       "the renderer's scheduler refuses XeLL-owned frames and drains");
   const auto present = Between(renderer, "void Renderer::ExecutePresent(PresentSource",
@@ -283,6 +338,15 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(Between(present, "ChoosePresentPath(", "ExecutePresentGenerated(source);"),
       "if (path == PresentPath::kD3D12Xell) present_target_ = 0;",
       "discard a queued target when handing the present to XeLL");
+  const auto tag = present.find("swap_chain_.TagXessFrame(list, xess_inputs_, xell.id);");
+  const auto submit = present.find("frames_.Submit(", tag);
+  Check(tag != std::string::npos && submit != std::string::npos && tag < submit,
+        "the matched frame is tagged before its command list is submitted");
+  const auto actual_present = Between(renderer, "void Renderer::PresentNow(", "void Renderer::ReportDroppedPresents(");
+  const auto id = actual_present.find("swap_chain_.BeforeXessPresent(xell_frame, xess_ready)");
+  const auto call = actual_present.find("swap_chain_.Present(", id);
+  Check(id != std::string::npos && call != std::string::npos && id < call,
+        "the matching frame ID is submitted before the actual present");
 
   const auto guest = ReadSource(src / "mc_engine/hooks/frame_pacing.cpp");
   has(Between(guest, "bool Active()", "void OnGuestSwap("), "latency::XellBlocksSchedule()",
@@ -318,6 +382,7 @@ void CheckRefusal() {
   f.accept_mode = false;
   Check(f.Step({}) == Result::kRefused && !f.pacing.OwnsPacing(),
         "a refused disable cannot leave both XeLL and ordinary pacing active");
+  Check(!f.pacing.SafeToRestore(), "a refused disable cannot prove the old reducer is safe to restore");
 }
 
 void CheckReplacementAndStop() {
@@ -362,6 +427,7 @@ void CheckDrainFailure() {
           !f.pacing.Draining() && f.mode_calls.size() == 1,
           removed ? "device removal releases ownership immediately" :
                     "a stalled driver call releases ownership at the deadline");
+    Check(!f.pacing.SafeToRestore(), "a failed drain cannot prove XeLL has stopped");
   }
 }
 
@@ -419,6 +485,7 @@ void CheckDisplayChange() {
 
 int main(int argc, char** argv) {
   CheckFrameGenerationHandover();
+  CheckFrameGenerationPacing();
   CheckModes();
   CheckHandover();
   CheckFrameOwners();

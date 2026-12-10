@@ -312,6 +312,7 @@ class Renderer final : public RenderThread::Executor {
   bool ApplyHdrSetting();
   bool SwitchHdr(bool to_hdr, const std::string& why);
   bool SwitchXessProxy(bool on);
+  bool DrainXellForChainChange();
   // After the swap chain was made again (a switch, or recovering a lost chain): the passes use the
   // set for its format, the HDR scene (layers, float scene, tone map) comes up or goes down with it,
   // the sizes are published, the metadata is sent again.
@@ -485,6 +486,7 @@ class Renderer final : public RenderThread::Executor {
   int64_t present_target_ = 0;
   bool present_xell_paced_ = false;
   bool frame_generation_waits_for_xell_ = false;
+  bool xess_chain_drain_ = false;
   // Capture mode: the tag of the guest present being executed (gpu.h SetNextPresentTag), 0 = none, and the take's readback
   // (capture_readback.h).
   uint64_t present_tag_ = 0;

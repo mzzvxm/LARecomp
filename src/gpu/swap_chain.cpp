@@ -30,6 +30,8 @@
 #include <plume_vulkan.h>
 #endif
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#include "fg_xess_frame_inputs.h"
+#include "fg_xess_sdk_tags.h"
 #include "latency_backend.h"
 #include "xess_api.h"
 #endif
@@ -167,6 +169,10 @@ struct SwapChain::XessProxy {
   Device& device;
   std::shared_ptr<latency::XellReducer> xell;
   xefg_swapchain_handle_t context = nullptr;
+  XessFgSubmission submission;
+  uint64_t generated = 0, real = 0, status_failures = 0, skipped = 0;
+  int last_skip = 0;
+  bool failed = false;
 
   static bool Check(const char* step, xefg_swapchain_result_t result) {
     if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS) return true;
@@ -176,6 +182,8 @@ struct SwapChain::XessProxy {
 
   static bool Release(std::unique_ptr<XessProxy>& proxy) {
     if (proxy && proxy->context) {
+      REXLOG_INFO("[gpu] XeSS FG: presented {} real and {} generated frames, {} skipped (last {}), {} status failures",
+                  proxy->real, proxy->generated, proxy->skipped, proxy->last_skip, proxy->status_failures);
       if (proxy->device.CheckLost("before XeSS proxy teardown") ||
           !Check("destroy", proxy->api.xefgSwapChainDestroy(proxy->context))) {
         // The SDK can still need XeLL and the device after a lost device or failed destroy.
@@ -250,12 +258,89 @@ struct SwapChain::XessProxy {
     if (!Check("initialize proxy", api.xefgSwapChainD3D12InitFromSwapChainDesc(
               proxy.context, window, &desc, fullscreen, queue, factory, &params)) ||
         proxy.device.CheckLost("XeSS swap chain initialization") ||
+        !Check("enable UI composition", api.xefgSwapChainSetUiCompositionState(
+              proxy.context, XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED)) ||
+        proxy.device.CheckLost("XeSS UI composition") ||
         !Check("get proxy", api.xefgSwapChainD3D12GetSwapChainPtr(proxy.context, IID_PPV_ARGS(&chain))) ||
         !chain || proxy.device.CheckLost("XeSS proxy acquisition")) return {};
     return {S_OK, chain.Detach(), false, false};
   }
 #endif
 };
+
+void SwapChain::TagXessFrame(plume::RenderCommandList* list, const XessFrameInputs& inputs,
+                             const latency::FrameId& id) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  if (!xess_proxy_ || device_->CheckLost("before XeSS frame tags")) return;
+  const auto& source = inputs.current();
+  XessFgSdkFrame frame;
+  frame.view = source.view;
+  frame.projection = source.projection;
+  frame.jitter = {source.jitter[0], source.jitter[1]};
+  frame.render = {source.geometry.render.width, source.geometry.render.height};
+  frame.region = source.geometry.region;
+  frame.reset = source.reset;
+  const auto resource = [](const HostImage* image) -> ID3D12Resource* {
+    return image ? static_cast<ID3D12Resource*>(backend::NativeTextureHandle(image->texture.get())) : nullptr;
+  };
+  frame.depth = resource(source.depth); frame.motion = resource(source.motion);
+  frame.hudless = resource(source.hudless); frame.ui = resource(source.ui);
+  auto& proxy = *xess_proxy_;
+  XessFgSdkTags tags(proxy.api, proxy.context,
+                     static_cast<ID3D12CommandList*>(backend::NativeListHandle(list)), frame,
+                     [this] { return !device_->CheckLost("XeSS frame tag"); });
+  const bool complete = !proxy.failed && frame.depth && frame.motion && frame.hudless && frame.ui &&
+                        latency::XellOwnsPacing() && latency::XellFgHandoverReady();
+  const bool tagged = proxy.submission.Prepare(id, complete, tags);
+  if (tagged || proxy.submission.failed()) backend::InvalidateAfterExternalWork(list);
+  if (proxy.submission.failed() && !device_->IsLost()) XessProxy::Check("tag frame", tags.last_result());
+#else
+  (void)list; (void)inputs; (void)id;
+#endif
+}
+
+bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  if (!xess_proxy_) return true;
+  auto& proxy = *xess_proxy_;
+  if (device_->CheckLost("before XeSS present")) { proxy.submission.DeviceLost(); return false; }
+  XessFgSdkFrame empty;
+  XessFgSdkTags tags(proxy.api, proxy.context, nullptr, empty,
+                     [this] { return !device_->CheckLost("XeSS present"); });
+  proxy.submission.BeforePresent(id, latency_ready && !proxy.failed, tags);
+  if (proxy.submission.failed() || proxy.failed) {
+    if (!device_->IsLost()) XessProxy::Check("prepare present", tags.last_result());
+    return false;
+  }
+#else
+  (void)id; (void)latency_ready;
+#endif
+  return true;
+}
+
+void SwapChain::AfterXessPresent() {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  if (!xess_proxy_ || !xess_proxy_->submission.enabled() || device_->CheckLost("after XeSS present")) return;
+  auto& proxy = *xess_proxy_;
+  xefg_swapchain_present_status_t status{};
+  if (proxy.api.xefgSwapChainGetLastPresentStatus(proxy.context, &status) != XEFG_SWAPCHAIN_RESULT_SUCCESS) {
+    ++proxy.status_failures;
+    return;
+  }
+  if (status.framesPresented) {
+    ++proxy.real;
+    proxy.generated += status.framesPresented - 1;
+  }
+  if (status.frameGenResult != XEFG_SWAPCHAIN_RESULT_SUCCESS) {
+    ++proxy.skipped;
+    proxy.last_skip = int(status.frameGenResult);
+    if (proxy.last_skip < 0 && !proxy.failed) {
+      proxy.failed = true;
+      REXLOG_WARN("[gpu] XeSS FG: interpolation failed ({})", proxy.last_skip);
+    }
+  }
+#endif
+}
 
 SwapChain::SwapChain() = default;
 

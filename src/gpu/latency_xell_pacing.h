@@ -42,18 +42,23 @@ class XellFgHandover {
   void Block() { blocked_.store(true); Invalidate(); }
   void Stop() { stopped_.store(true); Invalidate(); }
   bool Stopped() const { return stopped_.load(); }
-  void Reset() { Request(false); blocked_.store(false); stopped_.store(false); }
+  void Reset() { Request(false); held_.store(false); blocked_.store(false); stopped_.store(false); }
   bool Ready() const {
     const auto ticket = request_.load();
     return (ticket & 1) && !stopped_.load() && !blocked_.load() && acknowledged_.load() == ticket &&
            request_.load() == ticket;
   }
+  // The update thread holds the previous reducer off from acknowledgement
+  // until the render thread has drained XeLL and explicitly releases it.
+  bool HoldForXell() const { return held_.load() && Ready(); }
+  bool MustKeepOff() const { return held_.load(); }
+  void ReleaseAfterXellDrain() { held_.store(false); }
   template <typename Emit>
   bool Marker(Emit emit) {
-    if (Stopped() || (Requested() && !blocked_.load())) return false;
+    if (Stopped() || MustKeepOff() || (Requested() && !blocked_.load())) return false;
     active_.fetch_add(1);
     struct Claim { std::atomic<uint32_t>& active; ~Claim() { active.fetch_sub(1); } } claim{active_};
-    if (Stopped() || (Requested() && !blocked_.load())) return false;
+    if (Stopped() || MustKeepOff() || (Requested() && !blocked_.load())) return false;
     emit();
     return true;
   }
@@ -61,8 +66,12 @@ class XellFgHandover {
   bool Quiesce(Disable disable) {
     const auto ticket = request_.load();
     if (!(ticket & 1) || Stopped() || blocked_.load() || active_.load()) return false;
-    if (acknowledged_.load() == ticket) return true;
+    if (acknowledged_.load() == ticket) {
+      held_.store(true);
+      return Ready();
+    }
     if (!disable() || request_.load() != ticket || Stopped() || blocked_.load()) return false;
+    held_.store(true);
     acknowledged_.store(ticket);
     return request_.load() == ticket && !Stopped() && !blocked_.load();
   }
@@ -73,6 +82,7 @@ class XellFgHandover {
   std::atomic<uint32_t> active_{0};
   std::atomic<bool> blocked_{false};
   std::atomic<bool> stopped_{false};
+  std::atomic<bool> held_{false};
 };
 
 template <typename Disable>
@@ -88,6 +98,17 @@ constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_st
   // Round up so that the resulting frame rate does not exceed the requested cap.
   const auto cap = fps_limit > 0 ? static_cast<uint32_t>(fps_limit) : 0;
   return {true, cap ? (1'000'000u + cap - 1) / cap : 0};
+}
+
+constexpr XellMode XellFgMode(bool requested, bool acknowledged, bool fixed_step,
+                             bool failed, int32_t fps_limit) {
+  return StandaloneXellMode(requested && acknowledged && !failed, true, fixed_step, false, fps_limit);
+}
+
+constexpr int32_t XellFgCap(int32_t override_cap, int32_t player_cap, uint32_t refresh_hz) {
+  if (override_cap >= 0) return override_cap;
+  const uint32_t half = refresh_hz >= 100 ? uint32_t(uint64_t(refresh_hz) * 97 / 200) : 0;
+  return half ? int32_t(half) : player_cap;
 }
 
 enum class XellFenceState { kPending, kReady, kRemoved };
@@ -216,6 +237,10 @@ class XellPacing {
   }
   bool OwnsPacing() const { return !Stopped() && applied_.enabled; }
   bool Draining() const { return !Stopped() && draining_; }
+  // A refusal or timed-out drain leaves the SDK's actual mode unknown.
+  bool SafeToRestore() const {
+    return !Stopped() && !draining_ && !applied_.enabled && !replacing_ && !refused_;
+  }
 
   // Begin closes admission. Retire also clears deadlines that raced with it.
   // DrainWork covers both in-flight SDK calls and GPU work. On a failed drain

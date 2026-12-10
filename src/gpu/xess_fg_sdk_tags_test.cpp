@@ -102,6 +102,14 @@ int main() {
   check(!failed_submission.Prepare(id, true, failed_tags) &&
         failed_tags.last_result() == XEFG_SWAPCHAIN_RESULT_ERROR_INVALID_ARGUMENT,
         "SDK refusal preserves its result");
+  FakeSdk removed_sdk;
+  int alive_checks = 0;
+  XessFgSdkTags removed_tags(removed_sdk, reinterpret_cast<xefg_swapchain_handle_t>(1),
+                             reinterpret_cast<ID3D12CommandList*>(2), frame,
+                             [&] { return ++alive_checks < 3; });
+  XessFgSubmission removed_submission;
+  check(!removed_submission.Prepare(id, true, removed_tags) && removed_sdk.ids.size() == 2,
+        "device loss between tags prevents every later SDK call");
   std::printf("XeSS FG SDK tags: %d failure(s)\n", failures);
   return failures != 0;
 }
