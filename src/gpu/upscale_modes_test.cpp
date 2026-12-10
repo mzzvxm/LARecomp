@@ -538,10 +538,17 @@ void XeSSStubStartup() {
     const auto available = GetUpscalerAvailability();
     Check(um::HasStartupPath(Upscaler::kXeSS, available.xess_probe_enabled) &&
               available.ProbeEnded(Upscaler::kXeSS) == ended && !available.CanRun(Upscaler::kXeSS),
-          "the stub publishes probe completion without enabling drawing");
+          "an unfinished or refused XeSS probe does not enable drawing");
   }
+  PublishXeSSProbe(true, false, true);
+  Check(!GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "an unfinished probe is not available");
+  PublishXeSSProbe(true, true, true);
+  Check(GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "a successful XeSS probe is available");
+  PublishXeSSProbe(true, true, false);
+  Check(!GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "a failed XeSS probe clears availability");
   PublishXeSSProbe(false, false);
-  Check(!GetUpscalerAvailability().xess_probe_enabled, "shutdown clears the startup probe");
+  Check(!GetUpscalerAvailability().xess_probe_enabled &&
+            !GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "shutdown clears the startup probe");
 }
 
 }  // namespace

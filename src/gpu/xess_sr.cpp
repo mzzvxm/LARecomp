@@ -167,6 +167,7 @@ class XeSSSrBackend final : public TemporalBackend {
     std::lock_guard lock(mutex_);
     status_.failed = true;
     status_.reason = reason;
+    PublishXeSSProbe(true, true, false);
   }
   bool Upscale(plume::RenderCommandList* list, const TemporalInputs& in) override {
     if (!Ready(request_) || in.render_size[0] != request_.render_size[0] ||
@@ -430,9 +431,11 @@ class XeSSSrBackend final : public TemporalBackend {
     if (stop.stop_requested() || device.IsLost()) return;
     {
       std::lock_guard lock(mutex_);
-      status_.state = BackendState::kAvailable;
+      if (!status_.failed) {
+        status_.state = BackendState::kAvailable;
+        PublishXeSSProbe(true, true, true);
+      }
     }
-    PublishXeSSProbe(true, true);
     while (!stop.stop_requested() && !device.IsLost()) {
       std::unique_lock lock(mutex_);
       if (!wake_.wait(lock, stop, [this] { return pending_.has_value(); })) break;
