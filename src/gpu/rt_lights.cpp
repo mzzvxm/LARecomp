@@ -804,11 +804,8 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, boo
     sigma_history_free_mode_ = history_free;
     sigma_eligible_ = sigma_submitted_ = 0;
   }
-  uint32_t active = 0, expected = 0;
-  for (uint32_t i = 0; i < light_count_; ++i) {
-    expected |= 1u << rows_[i].channel;
-    if (rt::SigmaEligible(rows_[i].flags)) active |= 1u << rows_[i].channel;
-  }
+  const uint32_t active = rt::SigmaChannels(rows_.data(), light_count_);
+  const uint32_t expected = active;
   for (uint32_t channel = 0; channel < sigma_.size(); ++channel) {
     auto& slot = sigma_[channel];
     if ((active & (1u << channel)) == 0 && slot.light) {
@@ -851,7 +848,6 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, boo
     // Reuse the distance image in command order. Leave the first row in the capture stream.
     for (uint32_t i = light_count_; i-- > 0;) {
       const auto& row = rows_[i];
-      if (!rt::SigmaEligible(row.flags)) continue;
       auto& slot = sigma_[row.channel];
       pending.outcome.nrd = NrdResult::kRecordFailed;
       const uint64_t light = channels_.id[row.channel];
