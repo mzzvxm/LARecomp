@@ -75,12 +75,15 @@ class XessFgSdkTags {
   bool Enable(bool enabled) { return Live() && Check(api_.xefgSwapChainSetEnabled(context_, enabled)); }
   bool PresentId(uint32_t id) { return Live() && Check(api_.xefgSwapChainSetPresentId(context_, id)); }
   xefg_swapchain_result_t last_result() const { return last_result_; }
+  bool Warning() const { return warning_ != XEFG_SWAPCHAIN_RESULT_SUCCESS; }
+  xefg_swapchain_result_t warning_result() const { return warning_; }
 
  private:
   bool Live() const { return !alive_ || alive_(); }
   bool Check(xefg_swapchain_result_t result) {
     last_result_ = result;
-    return result == XEFG_SWAPCHAIN_RESULT_SUCCESS;
+    if (int(result) > 0) warning_ = result;
+    return int(result) >= 0;
   }
   Api& api_;
   xefg_swapchain_handle_t context_;
@@ -88,6 +91,7 @@ class XessFgSdkTags {
   const XessFgSdkFrame& frame_;
   std::function<bool()> alive_;
   xefg_swapchain_result_t last_result_ = XEFG_SWAPCHAIN_RESULT_SUCCESS;
+  xefg_swapchain_result_t warning_ = XEFG_SWAPCHAIN_RESULT_SUCCESS;
 };
 
 }  // namespace mcla::gpu

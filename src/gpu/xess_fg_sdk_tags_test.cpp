@@ -10,25 +10,30 @@ struct FakeSdk {
   std::vector<xefg_swapchain_d3d12_resource_data_t> resources;
   xefg_swapchain_frame_constant_data_t constants{};
   xefg_swapchain_result_t result = XEFG_SWAPCHAIN_RESULT_SUCCESS;
+  xefg_swapchain_result_t injected = XEFG_SWAPCHAIN_RESULT_SUCCESS;
+  int call = 0, inject_at = -1;
+  std::vector<uint32_t> modes;
+  xefg_swapchain_result_t Next() { return ++call == inject_at ? injected : result; }
   xefg_swapchain_result_t xefgSwapChainTagFrameConstants(
       xefg_swapchain_handle_t, uint32_t id, const xefg_swapchain_frame_constant_data_t* value) {
     ids.push_back(id);
     constants = *value;
-    return result;
+    return Next();
   }
   xefg_swapchain_result_t xefgSwapChainD3D12TagFrameResource(
       xefg_swapchain_handle_t, ID3D12CommandList*, uint32_t id,
       const xefg_swapchain_d3d12_resource_data_t* value) {
     ids.push_back(id);
     resources.push_back(*value);
-    return XEFG_SWAPCHAIN_RESULT_SUCCESS;
+    return Next();
   }
-  xefg_swapchain_result_t xefgSwapChainSetEnabled(xefg_swapchain_handle_t, uint32_t) {
-    return XEFG_SWAPCHAIN_RESULT_SUCCESS;
+  xefg_swapchain_result_t xefgSwapChainSetEnabled(xefg_swapchain_handle_t, uint32_t on) {
+    modes.push_back(on);
+    return Next();
   }
   xefg_swapchain_result_t xefgSwapChainSetPresentId(xefg_swapchain_handle_t, uint32_t id) {
     ids.push_back(id);
-    return XEFG_SWAPCHAIN_RESULT_SUCCESS;
+    return Next();
   }
 };
 
@@ -110,6 +115,29 @@ int main() {
   XessFgSubmission removed_submission;
   check(!removed_submission.Prepare(id, true, removed_tags) && removed_sdk.ids.size() == 2,
         "device loss between tags prevents every later SDK call");
+  for (auto warning : {XEFG_SWAPCHAIN_RESULT_WARNING_OLD_DRIVER,
+                       XEFG_SWAPCHAIN_RESULT_WARNING_TOO_FEW_FRAMES,
+                       XEFG_SWAPCHAIN_RESULT_WARNING_FRAMES_ID_MISMATCH,
+                       XEFG_SWAPCHAIN_RESULT_WARNING_MISSING_PRESENT_STATUS,
+                       XEFG_SWAPCHAIN_RESULT_WARNING_RESOURCE_SIZES_MISMATCH}) {
+    for (int where : {1, 2, 7, 8}) {
+      FakeSdk warned;
+      warned.inject_at = where;
+      warned.injected = warning;
+      XessFgSubmission s;
+      XessFgSdkTags t(warned, reinterpret_cast<xefg_swapchain_handle_t>(1),
+                      reinterpret_cast<ID3D12CommandList*>(2), frame);
+      const bool prepared = s.Prepare(id, true, t);
+      const bool generated = prepared && s.BeforePresent(id, true, t);
+      check(!generated && !s.failed() && !s.enabled() && t.warning_result() == warning,
+            "an SDK warning renders plainly without latching a failure");
+      warned.inject_at = -1;
+      XessFgSdkTags retry(warned, reinterpret_cast<xefg_swapchain_handle_t>(1),
+                          reinterpret_cast<ID3D12CommandList*>(2), frame);
+      check(s.Prepare(id, true, retry) && s.BeforePresent(id, true, retry),
+            "generation resumes on the next healthy frame");
+    }
+  }
   std::printf("XeSS FG SDK tags: %d failure(s)\n", failures);
   return failures != 0;
 }
