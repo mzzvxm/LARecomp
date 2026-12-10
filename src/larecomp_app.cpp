@@ -1359,6 +1359,9 @@ static std::atomic<bool> g_watchdog_renderer_finished{false};
 static std::atomic<const char*> g_watchdog_renderer_stage{nullptr};
 static std::atomic<bool> g_watchdog_renderer_driver_call{false};
 static std::atomic<long long> g_watchdog_renderer_quiet_ms{0};
+// The close phase after the renderer has stopped, named in the watchdog's report so a hung close says where it
+// stopped. Static strings: the watchdog reads it without waiting for the closing thread.
+static std::atomic<const char*> g_post_render_close_phase{"before app shutdown"};
 static void WatchdogSaysSo() {
   larecomp::closewatch::RendererState renderer;
   renderer.started = g_watchdog_renderer_started.load(std::memory_order_acquire);
@@ -1368,6 +1371,8 @@ static void WatchdogSaysSo() {
   renderer.quiet_ms = g_watchdog_renderer_quiet_ms.load(std::memory_order_relaxed);
   const std::string text = larecomp::closewatch::EndText(g_watchdog_elapsed_ms.load(std::memory_order_relaxed), renderer);
   LARECOMP_APP_ERROR("[quit] {}", text);
+  LARECOMP_APP_ERROR("[quit] post-render close phase: {}",
+                     g_post_render_close_phase.load(std::memory_order_acquire));
 }
 static void WatchdogDone(const larecomp::exitfast::Report& report) {
   LARECOMP_APP_ERROR("[quit] close watchdog: {} flush hook(s) ran in {} ms{}; the process ends with code {} (a hung shutdown, not a normal exit)", report.ran,
@@ -1484,19 +1489,25 @@ void LarecompApp::OnRun() {
 
 // After the title stopped, before the drivers shut down (logging and settings still work).
 void LarecompApp::OnShutdown() {
+  g_post_render_close_phase.store("OnShutdown: listener and SDK references", std::memory_order_release);
   g_termination_log_closed.store(true, std::memory_order_release);  // the signal helper thread (InstallTerminationSignals) stops logging
   // The UI system's event guard and the cached interface pointers go before rex::Stop takes the systems away.
   ui_listener_ = {};
   larecomp::sdk::Reset();
   StopBeforeTitleEnds();  // the latched work of OnRun's end, for a path that never ran (restart, setup failure, batch actions)
+  g_post_render_close_phase.store("OnShutdown: boot and city builds", std::memory_order_release);
   larecomp::RequestBootBuildCancel();
   larecomp::WaitForBootBuild();
   larecomp::citypackbuild::StopBackgroundBuild();  // a background city pack build still running is cancelled between sectors and joined (before the log stops)
+  g_post_render_close_phase.store("OnShutdown: Discord and profiler", std::memory_order_release);
   LARECOMP_Discord_Shutdown();
   mc::profiler::Shutdown();
   mc::DisableHighResTimer();
+  g_post_render_close_phase.store("OnShutdown: unregister settings", std::memory_order_release);
   ls::UnregisterAll();
+  g_post_render_close_phase.store("OnShutdown: flush log", std::memory_order_release);
   ShutdownLarecompLogging();
+  g_post_render_close_phase.store("after OnShutdown, before FinishProcess", std::memory_order_release);
 }
 
 // After Shutdown() returned: the saves are finished, the settings and the log are written, the renderer, the audio and the guest are stopped.
@@ -1507,7 +1518,9 @@ void LarecompApp::OnShutdown() {
 // a developer setting) and the log session: a notice that came after the last Init is not logged on this path, the profiler's trace is not finished
 // (use mcla_fast_exit=false for a profile); the log itself is flushed (rex::log::Flush in OnShutdown and again in the note hook).
 int LarecompApp::FinishProcess(int code) {
+  g_post_render_close_phase.store("FinishProcess: flush hooks", std::memory_order_release);
   const larecomp::exitfast::Report report = larecomp::exitfast::RunFlushes();
+  g_post_render_close_phase.store("FinishProcess: finish exit", std::memory_order_release);
   if (!larecomp::exitfast::Armed()) {
     // The exe's global objects are immortal (settings/immortal.h) whatever the switch says, so the C runtime's exit no longer destroys the
     // writers that finished a file in their destructor (the state log, the free camera's recording): their hooks run in this mode too.
