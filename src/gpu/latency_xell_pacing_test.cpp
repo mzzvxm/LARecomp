@@ -34,9 +34,11 @@ void Check(bool condition, const char* what) {
 
 void CheckXellFacts() {
   using namespace mcla::gpu::latency;
-  Check(XellFgUsable(true, false), "active XeLL context can serve frame generation");
-  Check(!XellFgUsable(false, false) && !XellFgUsable(true, true),
-        "missing or failed XeLL context cannot serve frame generation");
+  Check(XellFgUsable(true, false, false), "retained XeLL context can serve frame generation during a drain");
+  Check(!XellFgUsable(false, false, false) && !XellFgUsable(true, true, false) &&
+        !XellFgUsable(true, false, true), "missing, stopped or failed XeLL cannot serve frame generation");
+  Check(!XellNeedsPassThrough(false, false) && XellNeedsPassThrough(false, true) &&
+        XellNeedsPassThrough(true, false), "FG context is available without the debug switch");
   Check(XellStandaloneListed(XellReason::kPending) && XellStandaloneListed(XellReason::kDisplay) &&
         XellStandaloneListed(XellReason::kReady) && !XellStandaloneListed(XellReason::kNeedsFg),
         "standalone XeLL row includes pending and refused Intel devices");

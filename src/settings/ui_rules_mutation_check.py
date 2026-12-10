@@ -51,8 +51,8 @@ MUTATIONS = {
         '  { when = "true", label = "{value} ({value*d.shown_per_rendered} SHOWN)" },',
         '[rows.PM_RxGpuFrameGenFps.value."30"]\nlabel_rules = [\n'
         '  { when = "true", label = "{value} ({value} SHOWN)" },'),
-    "frame-generation multiplier bounds": ("features.frame_generation.dlss_multiplier_max >= 4",
-                                         "features.frame_generation.dlss_multiplier_max >= 3"),
+    "frame-generation multiplier bounds": ("d.fg_multiplier_max >= 4",
+                                         "d.fg_multiplier_max >= 3"),
     "latency reason while frame generation runs": ('suffix = " (FRAME GEN)", label = "REFLEX"',
                                                   'suffix = " (PAUSED)", label = "REFLEX"'),
     "Radeon denoiser label": ('label = "AMD FSR RAY REGENERATION"', 'label = "AMD RAY REGENERATION"'),
