@@ -3032,7 +3032,7 @@ void ItemSetValueIndex(const ItemDef& it, int i) {
 // "2560X1440"). A label or a value that is longer than its page's widest needs counting against that
 // before it goes in, in each state a suffix can be in; each page counts its own, here and where it is
 // built:
-// Display has up to 17 rows. Short status labels keep the page within its 41-column limit.
+// Display has up to 18 rows. Short status labels keep the page within its 41-column limit.
 // Image Quality, Lighting and Shadows, Reflections and World Detail use the same limit.
 // The CONTROLLER page (kControllerItems, 8 rows, no suffixes): labels at most 21 ("XBOX TRIGGER
 // STRENGTH", "RIGHT STICK DEAD ZONE"), values at most 11 ("PLAYSTATION"): 32. RECOMP SETTINGS has two
