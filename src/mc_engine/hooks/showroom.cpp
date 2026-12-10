@@ -370,7 +370,7 @@ int32_t ShowroomGrowMenuElements(PPCContext& ctx, uint8_t* b, const char* movie_
 // Right after the loader parsed an <include>'s count (sub_82692440, both paths
 // meet here): the showroom's template gets a row per roster vehicle, and the
 // owned vehicles' lists a row per owned car the save can hold (owned_cars_ui.cpp).
-void ShowroomRows_8269381C(PPCRegister& r1) {
+void ShowroomRows_8269381C(const PPCRegister& r1) {
     auto* rt = REX_RUNTIME();
     uint8_t* b = rt ? rt->GetMembase().GetBase() : nullptr;
     if (b && OwnedCarsUi_RaiseIncludeCount(b, kIncludeSrc, r1.u32 + kCountLocal)) return;

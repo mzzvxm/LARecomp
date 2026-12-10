@@ -311,7 +311,7 @@ void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {
 // Scaling rotational shake displacements (f29 pitch, f30 roll, f31 yaw) eliminates excessive
 // high-frequency chatter at high framerates (60, 120, 240 FPS) while maintaining 100% natural
 // camera orientation and responsive feel.
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, PPCRegister& r1) {
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1) {
     if (!larecomp::settings::scale_camera_shake.Get()) return;
 
     const double user_scale = larecomp::settings::camera_shake_scale.Get();
@@ -353,7 +353,7 @@ static float s_cam_trans_last_t = 0.0f;
 static float s_unwrapped_delta = 0.0f;
 static float s_prev_raw_delta = 0.0f;
 
-void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, PPCRegister& r1) {
+void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1) {
     if (!larecomp::settings::smooth_camera_transitions.Get()) return;
 
     auto* base = larecomp::guest::Membase();
@@ -453,8 +453,8 @@ void Patch_FOVScale(PPCRegister& f1, PPCRegister& r24) {}
 void MCLACameraPosSmoothing(PPCRegister& f13) {}
 void MCLACameraLookAtSmoothing(PPCRegister& f0) {}
 void MCLACameraBoomFilters(PPCRegister& f13, PPCRegister& f9, PPCRegister& f1) {}
-void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, PPCRegister& r1) {}
-void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, PPCRegister& r1) {}
+void MCLACameraShakeFilter(PPCRegister& f31, PPCRegister& f30, PPCRegister& f29, PPCRegister& f0, const PPCRegister& r1) {}
+void MCLACameraTransitionSmoothing(PPCRegister& r27, PPCRegister& r26, PPCRegister& r4, const PPCRegister& r1) {}
 void MCLACameraTransitionComplete(PPCRegister& r3) {}
 #endif // REXGLUE_HAS_XEO3_TARGET
 
