@@ -62,7 +62,7 @@ struct SharedConstants {
   float pos_scale[4];                      // 560
   float pos_offset[4];                     // 576
   float inv_resolution_scale[2];           // 592, since v7: 1 / the host target's scale
-  float reserved_v7[2];                    // 600
+  float reserved_v7[2];                    // 600: first word selects the puddle mask correction
 };
 static_assert(sizeof(SharedConstants) == 608, "SharedConstants is shader contract v7 and v8 (same layout)");
 static_assert(offsetof(SharedConstants, sampler) == 384);

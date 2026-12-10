@@ -1429,36 +1429,40 @@ bool TextureCache::PuddleMask(const TextureFetch& fetch) {
     return fallback(puddle_mask::Fallback::kUnsupported);
   const uint32_t signature = channel | (uint32_t(fetch.gamma) << 3) | (fetch.mip_min << 4) | (fetch.mip_max << 10);
   const uint64_t version = watched ? entry.version : entry.uploaded_hash;
-  if (entry.puddle_cached && entry.puddle_watched == watched && entry.puddle_version == version &&
-      entry.puddle_signature == signature) return entry.puddle_selected;
-  std::array<float, 256> values{};
-  for (size_t i = 0; i < values.size(); ++i) {
-    const float v = float(i) / 255.0f;
-    values[i] = fetch.gamma && channel < 3 ? larecomp::citypack::PwlGammaToLinear(v) : v;
-  }
-  puddle_mask::Census census;
-  for (uint32_t level = fetch.mip_min; level <= fetch.mip_max; ++level) {
-    TextureLevelStorage storage{};
-    if (!GetTextureLevelStorage(key, level, &storage) || storage.extent > UINT32_MAX) return fallback(puddle_mask::Fallback::kUnavailable);
-    auto& request = storage.request;
-    request.source.data = memory_->Read(storage.address, uint32_t(storage.extent));
-    request.source.readable = storage.extent;
-    if (!request.source.data) return fallback(puddle_mask::Fallback::kUnavailable);
-    request.decompress = host.decompress;
-    const uint32_t pitch = texture_decode::HostRowBytes(request);
-    const uint32_t rows = texture_decode::HostRows(request);
-    const uint32_t pixel_bytes = key.format == 2 ? 1 : 4;
-    if (pitch != uint64_t(request.width) * pixel_bytes || rows != request.height) return fallback(puddle_mask::Fallback::kUnsupported);
-    std::vector<uint8_t> rgba(size_t(pitch) * rows);
-    if (!texture_decode::Decode(request, rgba.data(), pitch) ||
-        !puddle_mask::AddMip(census, rgba, request.width, request.height, pitch, channel, values, pixel_bytes)) return fallback(puddle_mask::Fallback::kUnavailable);
-  }
-  entry.puddle_signature = signature;
-  entry.puddle_version = version;
-  entry.puddle_watched = watched;
-  entry.puddle_cached = true;
-  entry.puddle_selected = census.Selected();
-  return entry.puddle_selected;
+  const auto verdict = entry.puddle.Get(version, signature, watched, [&]() -> puddle_mask::Verdict {
+    const auto started = Clock::now();
+    ++stats_.puddle_decodes;
+    const auto finish = [&](puddle_mask::Verdict result) {
+      stats_.puddle_decode_ns += NsSince(started);
+      stats_.puddle_selected += result.selected;
+      return result;
+    };
+    std::array<float, 256> values{};
+    for (size_t i = 0; i < values.size(); ++i) {
+      const float v = float(i) / 255.0f;
+      values[i] = fetch.gamma && channel < 3 ? larecomp::citypack::PwlGammaToLinear(v) : v;
+    }
+    puddle_mask::Census census;
+    for (uint32_t level = fetch.mip_min; level <= fetch.mip_max; ++level) {
+      TextureLevelStorage storage{};
+      if (!GetTextureLevelStorage(key, level, &storage) || storage.extent > UINT32_MAX) return finish({false, puddle_mask::Fallback::kUnavailable});
+      auto& request = storage.request;
+      request.source.data = memory_->Read(storage.address, uint32_t(storage.extent));
+      request.source.readable = storage.extent;
+      if (!request.source.data) return finish({false, puddle_mask::Fallback::kUnavailable});
+      request.decompress = host.decompress;
+      const uint32_t pitch = texture_decode::HostRowBytes(request);
+      const uint32_t rows = texture_decode::HostRows(request);
+      const uint32_t pixel_bytes = key.format == 2 ? 1 : 4;
+      if (pitch != uint64_t(request.width) * pixel_bytes || rows != request.height) return finish({false, puddle_mask::Fallback::kUnsupported});
+      std::vector<uint8_t> rgba(size_t(pitch) * rows);
+      if (!texture_decode::Decode(request, rgba.data(), pitch) ||
+          !puddle_mask::AddMip(census, rgba, request.width, request.height, pitch, channel, values, pixel_bytes)) return finish({false, puddle_mask::Fallback::kUnavailable});
+    }
+    return finish({census.Selected(), puddle_mask::Fallback::kCount});
+  });
+  if (verdict.fallback != puddle_mask::Fallback::kCount) return fallback(verdict.fallback);
+  return verdict.selected;
 }
 
 void TextureCache::ReloadMods() {
@@ -1732,6 +1736,11 @@ std::string TextureCache::TakeSummary(uint64_t frames) {
   text += std::format(" | puddle masks kept on draws: replacement {}, resolve {}, unsupported {}, unavailable {}",
                       puddle[size_t(puddle_mask::Fallback::kReplacement)], puddle[size_t(puddle_mask::Fallback::kResolve)],
                       puddle[size_t(puddle_mask::Fallback::kUnsupported)], puddle[size_t(puddle_mask::Fallback::kUnavailable)]);
+  if (stats_.puddle_draws) {
+    text += std::format(" | puddle census: {} decodes, {} selected, {:.3f} ms total; {} draws, {:.3f} ms total",
+                        stats_.puddle_decodes, stats_.puddle_selected, double(stats_.puddle_decode_ns) / 1e6,
+                        stats_.puddle_draws, double(stats_.puddle_draw_ns) / 1e6);
+  }
   stats_ = Stats{};
   return text;
 }
