@@ -171,8 +171,7 @@ hidden_unless = "(live.xell_required ?? false) || (features.latency.xell_listed 
 states = [
   { when = "live.xell_required ?? false", enabled = false, suffix = " (FRAME GEN)", label = "XeLL" },
   { when = "features.latency.xell_reason == 'XeLL requires XeSS frame generation on this GPU'", enabled = false, suffix = " (FG ONLY)", label = "XeLL", reason = "XeLL requires XeSS frame generation on this GPU." },
-  { when = "features.latency.xell_reason == 'Connect the display to the graphics card running the game'", enabled = false, suffix = " (DISPLAY)", label = "XeLL", reason = "Connect the display to the graphics card running the game." },
-  { when = "features.latency.xell_reason == 'Checking the display connection'", enabled = false, suffix = " (DISPLAY UNKNOWN)", label = "XeLL", reason = "The display connection could not be verified." },
+  { when = "features.latency.xell_reason == 'Connect the display to the graphics card running the game' || !(live.xell_display_same ?? (features.latency.xell_display_same ?? true))", enabled = false, suffix = " (DISPLAY)", label = "XeLL", reason = "Connect the display to the graphics card running the game." },
   { when = "features.latency.xell_reason == 'Update the graphics driver'", enabled = false, suffix = " (DRIVER)", label = "XeLL", reason = "Update the graphics driver." },
   { when = "features.latency.xell_reason == 'Run Setup to install the Intel XeSS files'", enabled = false, suffix = " (SETUP)", label = "XeLL", reason = "Run Setup to install the Intel XeSS files." },
   { when = "!known(features.latency.xell)", enabled = true, suffix = " (CHECKING)", label = "XeLL" },

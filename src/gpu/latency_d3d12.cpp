@@ -515,9 +515,8 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
   PublishXellFgProbe(XellFgProbeAccepted(bool(reducer), failure));
   PublishXellProbe(XellProbeResult(adapter_reason, bool(adapter_refusal), bool(reducer), failure));
   std::string_view verdict = "eligible";
-  if (chain.present_topology() != PresentTopology::kSameAdapter) {
-    verdict = chain.present_topology() == PresentTopology::kCrossAdapter
-                  ? "wrong display (cross-adapter)" : "wrong display (topology unknown)";
+  if (chain.present_topology() == PresentTopology::kCrossAdapter) {
+    verdict = "wrong display (cross-adapter)";
   } else if (adapter_refusal) {
     verdict = adapter_refusal;
   } else if (!reducer) {

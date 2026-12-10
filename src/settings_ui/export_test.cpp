@@ -551,13 +551,16 @@ struct XessLauncherEnv final : expr::Env {
         definitions["display_mode"].expr = std::make_shared<expr::Program>(expr::Parse("'borderless'"));
     }
     expr::Value Setting(std::string_view key) const override {
-        return key == "mcla_gpu_frame_generation" ? expr::Value::String("off") : expr::Value{};
+        if (key == "mcla_gpu_frame_generation") return expr::Value::String("off");
+        if (key == "mcla_gpu_low_latency") return expr::Value::String("on");
+        return {};
     }
     expr::Value Fact(std::string_view key) const override {
         if (key == "os.name") return expr::Value::String("windows");
         if (key == "api.name") return expr::Value::String("d3d12");
         if (key == "features.frame_generation.xess") return expr::Value::Bool(fg);
         if (key == "features.latency.xell_fg") return expr::Value::Bool(xell);
+        if (key == "features.latency.xell" || key == "features.latency.xell_listed") return expr::Value::Bool(xell);
         if (key == "features.latency.xell_display_same" && same) return expr::Value::Bool(*same);
         return {};
     }
@@ -592,6 +595,22 @@ int CheckXessLauncherParity(const std::filesystem::path& path) {
     env.same.reset(); check(true, "unknown display does not erase capability");
     env.xell = false; check(false, "missing XeLL runtime is not offered");
     env.xell = true; env.fg = false; check(false, "unsupported FG device is not offered");
+    const auto* states = rules["rows"]["PM_RxGpuXeLL"]["states"].as_array();
+    if (!states) return 1;
+    const auto standalone_state = [&]() -> std::string {
+        for (const auto& item : *states) {
+            const auto* state = item.as_table();
+            if (!state) continue;
+            const auto program = expr::Parse((*state)["when"].value_or(std::string{}));
+            if (program.ok && expr::Matches(expr::Evaluate(program, env)))
+                return (*state)["suffix"].value_or(std::string{});
+        }
+        return {};
+    };
+    env.fg = true; env.same.reset();
+    if (standalone_state() != "") { std::cerr << "FAIL launcher allows XeLL with unknown display\n"; ++failed; }
+    env.same = false;
+    if (standalone_state() != " (DISPLAY)") { std::cerr << "FAIL launcher refuses cross-adapter XeLL\n"; ++failed; }
     std::cout << "XeSS launcher parity: " << failed << " failure(s)\n";
     return failed != 0;
 }

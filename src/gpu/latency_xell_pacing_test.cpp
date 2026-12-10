@@ -76,17 +76,19 @@ void CheckXellFacts() {
         "a non-Intel adapter requires frame generation for XeLL");
   Check(ResolveXellReason(XellReason::kUnknown, false, false, false) == XellReason::kUnknown,
         "an unprobed reducer stays unknown");
-  Check(ResolveXellReason(XellReason::kReady, false, false, false) == XellReason::kDisplayUnknown,
-        "an unknown output remains pending");
+  Check(ResolveXellReason(XellReason::kReady, false, false, false) == XellReason::kReady,
+        "an unknown output keeps a supported context ready");
   Check(ResolveXellReason(XellReason::kReady, true, false, false) == XellReason::kDisplay,
         "a cross-adapter output is refused");
   Check(ResolveXellReason(XellReason::kReady, true, true, false) == XellReason::kReady,
         "a neutral supported context is ready even before pacing is enabled");
   Check(ResolveXellReason(XellReason::kReady, true, true, true) == XellReason::kFailed,
         "a failed reducer is unavailable");
+  Check(ResolveXellReason(XellReason::kDisplayUnknown, false, false, false) == XellReason::kReady,
+        "a legacy unknown-display reason cannot disable a supported reducer");
   for (const auto reason : {XellReason::kWindows, XellReason::kD3d12, XellReason::kNeedsFg,
                             XellReason::kDevice, XellReason::kDriver, XellReason::kFiles,
-                            XellReason::kDisplay, XellReason::kDisplayUnknown, XellReason::kFailed,
+                            XellReason::kDisplay, XellReason::kFailed,
                             XellReason::kPending}) {
     Check(ResolveXellReason(reason, true, true, false) == reason && *XellReasonText(reason),
           "a refusal keeps a player-readable reason");
@@ -396,6 +398,25 @@ void CheckModes() {
         "an ineligible output cannot use standalone XeLL");
   Check(StandaloneXellMode(true, false, false, false, 60) == XellMode{},
         "the player can keep ordinary pacing");
+  using mcla::gpu::PresentTopology;
+  using mcla::gpu::latency::StandaloneXellEligible;
+  Fixture f;
+  const auto mode = [](PresentTopology topology) {
+    return StandaloneXellMode(StandaloneXellEligible(true, true, topology, false, false), true, false, false, 60);
+  };
+  Check(f.Step(mode(PresentTopology::kUnknown)) == Result::kSettled && f.pacing.OwnsPacing(),
+        "an unknown output starts standalone XeLL");
+  Check(f.Step(mode(PresentTopology::kSameAdapter)) == Result::kUnchanged && f.pacing.OwnsPacing(),
+        "a confirmed output preserves pacing");
+  Check(f.Step(mode(PresentTopology::kUnknown)) == Result::kUnchanged && f.pacing.OwnsPacing(),
+        "an output becoming unknown does not stop pacing");
+  Check(f.Step(mode(PresentTopology::kCrossAdapter)) == Result::kSettled && !f.pacing.OwnsPacing(),
+        "a confirmed cross-adapter output stops pacing");
+  Check(!StandaloneXellEligible(false, true, PresentTopology::kUnknown, false, false) &&
+        !StandaloneXellEligible(true, false, PresentTopology::kUnknown, false, false) &&
+        !StandaloneXellEligible(true, true, PresentTopology::kUnknown, true, false) &&
+        !StandaloneXellEligible(true, true, PresentTopology::kUnknown, false, true),
+        "unknown output cannot bypass adapter, chain, wrapper or failure checks");
 }
 
 void CheckHandover() {
@@ -541,6 +562,8 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(stop, "m.xell_state.Stop();", "StopXellFrames clears published ownership");
   has(stop, "m.xell_pacing.Stop();", "StopXellFrames stops the controller");
   const auto poll = Between(latency, "bool PollXellPacing(", "void ReleaseXell()");
+  has(poll, "StandaloneXellEligible(m.xell_standalone, !chain.empty(), chain.present_topology()",
+      "standalone pacing uses the tested display eligibility rule");
   has(poll, "XellFgMode(xess_requested, m.xell_fg_handover.HoldForXell()",
       "the proxy requests XeLL only after acknowledgement");
   has(poll, "!chain.using_xess_proxy() || suspend_xess()",
