@@ -52,6 +52,9 @@ inline constexpr float kSunFacingLow = 0.03f;
 constexpr bool RetryNrdSun(bool requested, bool available, bool recorded) {
   return requested && available && !recorded;
 }
+constexpr bool UseOwnedSun(bool requested, bool available, bool recorded) {
+  return !recorded && !RetryNrdSun(requested, available, recorded);
+}
 // The sine of the lowest sun elevation the pass runs at (3 degrees: the contact shadows' own gate, where the sun's share of the light goes to nothing).
 inline constexpr float kMinSunSin = 0.0523f;
 // The tallest thing the city can cast a shadow from, metres: a ray that rises above it has left every caster.
