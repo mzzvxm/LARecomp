@@ -27,7 +27,7 @@ int main() {
   state.SetLimits(3, 3);
   check(state.Apply(2, false, set) == Result::kApplied && calls.back() == 1, "initial count is explicit");
   check(state.reset_required(), "initial count requests history reset");
-  state.PresentSucceeded();
+  state.PresentAcknowledged(state.reset_token());
   check(!state.reset_required(), "successful present clears history reset");
   check(state.NeedsChange(3) && !state.NeedsChange(2), "a new effective count requests a transition");
   check(state.Apply(3, false, set) == Result::kApplied && calls.back() == 2, "switch to 3x");
