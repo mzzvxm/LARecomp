@@ -19,6 +19,24 @@ struct XellAvailability {
   bool running = false;
   bool fg_usable = false;
   std::optional<bool> display_same;
+  std::optional<bool> fg_capability;
+  XellReason probe_reason = XellReason::kUnknown;
+};
+
+class XellFgProbeState {
+ public:
+  void Publish(bool available) {
+    if (available) { value_.store(1, std::memory_order_release); return; }
+    int8_t unknown = -1;
+    value_.compare_exchange_strong(unknown, int8_t{0}, std::memory_order_release, std::memory_order_relaxed);
+  }
+  std::optional<bool> Read() const {
+    const auto value = value_.load(std::memory_order_acquire);
+    return value < 0 ? std::nullopt : std::optional{value != 0};
+  }
+  void Reset() { value_.store(-1, std::memory_order_release); }
+ private:
+  std::atomic<int8_t> value_{-1};
 };
 
 constexpr bool XellFgUsable(bool context_present, bool stopped, bool failed) {

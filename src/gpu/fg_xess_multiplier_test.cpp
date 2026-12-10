@@ -121,6 +121,8 @@ int main() {
   facts.SetProbe(XessFgReason::kReady, 4, 4);
   facts.Refuse(XessFgReason::kDeviceLost);
   facts.ClearAttempt();
+  check(mcla::gpu::XessProbedCapability(facts.Read()) == XessFgReason::kReady,
+        "device loss keeps the verified capability for the next process");
   check(facts.Read().capability == XessFgReason::kDeviceLost && facts.Read().reason == XessFgReason::kDeviceLost,
         "device loss invalidates the capability and cannot be cleared by deselection");
   check(!mcla::gpu::MayClearXessAttempt(true, false) && !mcla::gpu::MayClearXessAttempt(true, true) &&
