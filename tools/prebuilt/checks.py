@@ -5,6 +5,8 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
+import threading
 from collections import Counter
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -34,7 +36,7 @@ BUILD_INPUTS = (
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
 VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess', 'nvapi'}
-HEADER_SUFFIXES = {'.h', '.hpp', '.hxx', '.hlsli', '.inc', '.inl'}
+HEADER_SUFFIXES = {'', '.h', '.hpp', '.hxx', '.hlsli', '.inc', '.inl'}
 
 
 def forbidden(path, local_sources):
@@ -48,13 +50,17 @@ def vendor_hashes(source, vendor_roots=()):
     """Identify pinned kit headers and any additional supplied vendor trees by content."""
     manifest = json.loads((source / 'cmake/deps.json').read_text(encoding='utf-8'))
     hashes = manifest_hashes(manifest)
+    add_vendor_roots(hashes, vendor_roots)
+    return hashes
+
+
+def add_vendor_roots(hashes, vendor_roots):
     for root in vendor_roots:
         if not root.is_dir():
             raise ValueError(f'vendor root is not a directory: {root}')
         for path in root.rglob('*'):
-            if path.is_file() and path.suffix.casefold() in HEADER_SUFFIXES:
-                hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
-    return hashes
+            if path.is_file():
+                hashes.add(file_hash(path))
 
 
 def manifest_hashes(manifest):
@@ -63,14 +69,24 @@ def manifest_hashes(manifest):
         for kit in manifest[section].values():
             for entry in kit.get('files', ()):
                 if Path(entry['path']).suffix.casefold() in HEADER_SUFFIXES:
-                    hashes.add(entry['sha256'].casefold())
+                    digest = entry['sha256'].casefold()
+                    if len(digest) != 64 or any(char not in '0123456789abcdef' for char in digest):
+                        raise ValueError(f'invalid vendor header digest: {entry["path"]}')
+                    hashes.add(digest)
     return hashes
 
 
 def check_vendor_header(path, hashes):
-    if (path.suffix.casefold() in HEADER_SUFFIXES and path.is_file()
-            and hashlib.sha256(path.read_bytes()).hexdigest() in hashes):
+    if hashes and path.is_file() and file_hash(path) in hashes:
         raise ValueError(f'archive depends on a vendor header: {path}')
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def check_tracked_headers(source, hashes):
@@ -92,25 +108,42 @@ def check_commit_headers(source, commit, hashes, prefix=''):
         path = raw_path.decode('utf-8')
         if kind == b'commit':
             check_commit_headers(source / path, digest.decode('ascii'), hashes, prefix + path + '/')
-        elif kind == b'blob' and Path(path).suffix.casefold() in HEADER_SUFFIXES:
+        elif kind == b'blob':
             blobs.append((digest, prefix + path))
     if not blobs:
         return
-    data = subprocess.check_output(['git', '-C', str(source), 'cat-file', '--batch'],
-                                   input=b''.join(digest + b'\n' for digest, _ in blobs), timeout=180)
-    position = 0
-    for digest, path in blobs:
-        end = data.index(b'\n', position)
-        header = data[position:end].split(b' ')
-        if len(header) != 3 or header[0] != digest or header[1] != b'blob':
-            raise ValueError(f'cannot read tracked header from Git: {path}')
-        size = int(header[2])
-        content = data[end + 1:end + 1 + size]
-        if len(content) != size or data[end + 1 + size:end + 2 + size] != b'\n':
-            raise ValueError(f'incomplete tracked header from Git: {path}')
-        if hashlib.sha256(content).hexdigest() in hashes:
-            raise ValueError(f'archive depends on a vendor header: {path}')
-        position = end + 2 + size
+    with tempfile.TemporaryFile() as requests:
+        requests.write(b''.join(digest + b'\n' for digest, _ in blobs))
+        requests.seek(0)
+        process = subprocess.Popen(['git', '-C', str(source), 'cat-file', '--batch'],
+                                   stdin=requests, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        timer = threading.Timer(180, process.kill)
+        timer.start()
+        try:
+            for digest, path in blobs:
+                header = process.stdout.readline().split(b' ')
+                if len(header) != 3 or header[0] != digest or header[1] != b'blob':
+                    raise ValueError(f'cannot read tracked input from Git: {path}')
+                remaining = int(header[2])
+                content_hash = hashlib.sha256()
+                while remaining:
+                    block = process.stdout.read(min(remaining, 1024 * 1024))
+                    if not block:
+                        raise ValueError(f'incomplete tracked input from Git: {path}')
+                    remaining -= len(block)
+                    content_hash.update(block)
+                if process.stdout.read(1) != b'\n':
+                    raise ValueError(f'incomplete tracked input from Git: {path}')
+                if content_hash.hexdigest() in hashes:
+                    raise ValueError(f'archive depends on a vendor header: {path}')
+            if process.wait() != 0:
+                raise ValueError('cannot read tracked inputs from Git')
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
 
 
 def output(*command):
@@ -160,12 +193,13 @@ def compiled_dependencies(log, build, objects):
 
 
 def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sources=(),
-                  hashes=(), vendor_roots=()):
+                  hashes=(), vendor_roots=(), dependencies=()):
     roots = [source, build, *trusted_roots]
     for path in sorted(set(inputs)):
         if any(path.is_relative_to(root) for root in vendor_roots):
             raise ValueError(f'archive depends on a vendor input: {path}')
-        check_vendor_header(path, hashes)
+        if path in dependencies or path.suffix.casefold() in HEADER_SUFFIXES:
+            check_vendor_header(path, hashes)
         relative = next((path.relative_to(root) for root in roots if path.is_relative_to(root)), path)
         if forbidden(path, local_sources) or any(part.casefold() in VENDOR_DIRS for part in relative.parts):
             raise ValueError(f'archive depends on a local-only input: {path}')
@@ -217,7 +251,8 @@ def check_archive(args):
     objects = object_paths(inputs, build, local_sources)
     check_members(objects, output(str(args.ar), 't', str(archive)).splitlines())
     headers = set(compiled_dependencies(output(*ninja, 'deps'), build, objects))
-    inputs.update(path.resolve() for path in headers)
+    headers = {path.resolve() for path in headers}
+    inputs.update(headers)
     tracked = None
     if getattr(args, 'tracked', False):
         entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
@@ -225,7 +260,7 @@ def check_archive(args):
     vendor_roots = [path.resolve() for path in getattr(args, 'vendor_root', [])]
     hashes = vendor_hashes(source, vendor_roots)
     check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources,
-                  hashes, vendor_roots)
+                  hashes, vendor_roots, headers)
     check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
     print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
 
@@ -246,7 +281,9 @@ def main():
         if args.scan_commit:
             manifest = json.loads(output('git', '-C', str(args.source), 'show',
                                          f'{args.scan_commit}:cmake/deps.json'))
-            check_commit_headers(args.source, args.scan_commit, manifest_hashes(manifest))
+            hashes = manifest_hashes(manifest)
+            add_vendor_roots(hashes, args.vendor_root)
+            check_commit_headers(args.source, args.scan_commit, hashes)
             print('Checked tracked headers at the requested commit.')
         else:
             if not all((args.build, args.ninja, args.ar)):

@@ -158,7 +158,7 @@ def configure_options(root, platform):
     return cmake, ninja, llvm / f'llvm-ar{exe}', env, [f'-D{key}={value.as_posix()}' for key, value in options.items()]
 
 
-def archive_build(source, root, build, platform, cpu, jobs):
+def archive_build(source, root, build, platform, cpu, jobs, vendor_roots=()):
     if (source / 'generated').exists() or any(source.rglob('*.xex')):
         raise ValueError('The archive source tree must be free of game files and translated code.')
     cmake, ninja, ar, env, options = configure_options(root, platform)
@@ -172,7 +172,7 @@ def archive_build(source, root, build, platform, cpu, jobs):
         raise ValueError('The archive build generated game code.')
     roots = [root / name for name in ('llvm', 'sdk', 'sysroot') if (root / name).is_dir()]
     check_archive(argparse.Namespace(source=source, build=build, ninja=ninja, ar=ar,
-                                     input_root=roots, path_root=[root], tracked=True))
+                                     input_root=roots, path_root=[root], vendor_root=vendor_roots, tracked=True))
 
 
 def main():
@@ -181,14 +181,15 @@ def main():
     parser.add_argument('--cpu', choices=('baseline', 'x86-64-v3'), required=True)
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--vendor-root', type=Path, action='append', default=[])
     args = parser.parse_args()
     root = args.work.resolve()
     source = Path(__file__).resolve().parents[2]
     kit = root / 'kit'
     build = root / 'build' / args.cpu
-    check_tracked_headers(source, vendor_hashes(source))
+    check_tracked_headers(source, vendor_hashes(source, args.vendor_root))
     provision(source, kit, args.platform)
-    archive_build(source, kit, build, args.platform, args.cpu, args.jobs)
+    archive_build(source, kit, build, args.platform, args.cpu, args.jobs, args.vendor_root)
     asset = write_package(source, build, root / 'packages', os.environ['ImageOS'], os.environ['ImageVersion'])
     print(asset, flush=True)
     if out := os.environ.get('GITHUB_OUTPUT'):
