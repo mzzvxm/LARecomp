@@ -83,9 +83,8 @@ void ResolveLocal(uint3 id : SV_DispatchThreadID)
     float4 visibility = g_legacy.Load(p);
     const float4 hit = g_local_hit.Load(p);
     const float viewZ = g_local_depth.Load(p);
-    // A clear ray can receive the filtered ramp. For an overwide blocker the owned
-    // filter supplies this receiver's visibility.
-    if (hit.w > 0.0 && (hit.x == 65504.0 || LocalPenumbra(hit) * g_light.tangent <= kSigmaKernelPixels * viewZ))
+    // SIGMA clamps wide penumbras to its own spatial kernel.
+    if (SigmaUseFiltered(hit.w))
     {
         const uint channel = g_light.channel & 3u;
         const float filtered = SIGMA_BackEnd_UnpackShadow(g_signal.Load(p));

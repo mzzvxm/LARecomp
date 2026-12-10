@@ -65,7 +65,7 @@ NRD_LOCAL_EXPORT const void* LarecompNrdSigmaShaderV3(
   return resolve ? nrd_sigma_Resolve_spirv : nrd_sigma_Pack_spirv;
 }
 
-NRD_LOCAL_EXPORT const void* LarecompNrdLocalSigmaShaderV2(
+NRD_LOCAL_EXPORT const void* LarecompNrdLocalSigmaShaderV3(
     uint32_t resolve, uint32_t spirv, uint32_t* bytes) noexcept {
   if (!bytes || resolve > 1 || spirv > 1) return nullptr;
   *bytes = 0;
