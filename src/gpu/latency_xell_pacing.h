@@ -112,6 +112,9 @@ constexpr int32_t XellFgCap(int32_t override_cap, int32_t player_cap, uint32_t r
 }
 
 enum class XellFenceState { kPending, kReady, kRemoved };
+constexpr bool XellProxyTeardownReady(bool stopped, bool blocks_schedule, bool quiesced) {
+  return !blocks_schedule && (!stopped || quiesced);
+}
 constexpr XellFenceState ReadXellFence(uint64_t completed) {
   if (completed == UINT64_MAX) return XellFenceState::kRemoved;
   return completed >= 1 ? XellFenceState::kReady : XellFenceState::kPending;

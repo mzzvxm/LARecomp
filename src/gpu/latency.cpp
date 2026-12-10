@@ -515,6 +515,15 @@ void RequestXellFgHandover(bool wanted) {
 }
 bool XellFgHandoverReady() { return M().xell_fg_handover.Ready(); }
 bool XellBlocksSchedule() { return M().xell_state.BlocksSchedule(); }
+bool XellProxyTeardownReady() {
+  auto& m = M();
+  return XellProxyTeardownReady(m.xell_pacing.Stopped(), m.xell_state.BlocksSchedule(),
+                               m.xell_ids.Quiesced());
+}
+bool XellProxyCallsRetired() {
+  auto& m = M();
+  return XellProxyTeardownReady(m.xell_pacing.Stopped(), false, m.xell_ids.Quiesced());
+}
 bool XellPacedUpdate() { return xell_update_paced; }
 bool XellPacedHandOver() { return M().xell_handover_paced.load(std::memory_order_acquire); }
 
