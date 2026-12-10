@@ -1080,6 +1080,8 @@ endif()
 # The startup screen-size read against an SDK address space without a title.
 add_executable(larecomp_guest_screen_size_test EXCLUDE_FROM_ALL guest_screen_size_test.cpp)
 target_link_libraries(larecomp_guest_screen_size_test PRIVATE rex::kernel)
+add_executable(larecomp_xess_fg_multiplier_test EXCLUDE_FROM_ALL fg_xess_multiplier_test.cpp)
+target_compile_features(larecomp_xess_fg_multiplier_test PRIVATE cxx_std_20)
 
 # Render-thread target, layout and pipeline memo checks. No device or shader pack.
 add_executable(larecomp_render_draw_memo_test EXCLUDE_FROM_ALL render_draw_memo_test.cpp)
