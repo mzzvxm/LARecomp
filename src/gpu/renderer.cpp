@@ -2141,7 +2141,7 @@ void Renderer::ExecutePresent(PresentSource source) {
     const int multiplier = larecomp::settings::mcla_gpu_frame_generation_multiplier.Get();
     const bool multiplier_change = had_xess && swap_chain_.XessMultiplierNeedsChange(multiplier);
     const bool xess_requested = had_xess && !multiplier_change && !xess_chain_drain_ && !frame_generation_waits_for_xell_ &&
-        !xess_proxy_failed_ &&
+        !xess_proxy_failed_ && XessDisplayAllowed(swap_chain_.present_topology()) &&
         ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get()) ==
             FrameGenerationProvider::kXeSS &&
         mcla::display::WantedMode() != mcla::display::Mode::kExclusive;
@@ -2396,11 +2396,9 @@ bool Renderer::ApplyFrameGenerationSetting() {
     if (xess_proxy_failed_) ClearXessProxyFailure();
     xess_proxy_failed_ = false;
   }
-  const bool xess_wanted = xess_selected && !xess_proxy_failed_ &&
-                           mcla::display::WantedMode() != mcla::display::Mode::kExclusive;
-  const auto xess = xess_active && !xess_wanted ? FrameGenerationChange::kOff
-      : (!xess_active && xess_wanted && !FrameGenerationWindowHidden()) ? FrameGenerationChange::kOn
-      : FrameGenerationChange::kNone;
+  const auto xess = ChooseXessChange(xess_active, xess_selected, xess_proxy_failed_,
+      mcla::display::WantedMode() == mcla::display::Mode::kExclusive,
+      FrameGenerationWindowHidden(), swap_chain_.present_topology());
   const auto transition = ChooseFrameGenerationTransition(requested, !swap_chain_.empty(), {
       {Provider::kFsr, fg_.active(), fsr},
       {Provider::kDlss, dlssg_.active(), dlss},

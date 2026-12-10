@@ -106,6 +106,10 @@ class XessFgStatus {
     value_.fetch_and(~((uint64_t{0xff} << 24) | (uint64_t{1} << 32)), std::memory_order_release);
   }
 
+  void RefuseFailure(XessProxyFailure failure, bool device_lost) {
+    Refuse(XessProxyFailureReason(failure, device_lost));
+  }
+
   void Refuse(XessFgReason reason) {
     uint64_t value = value_.load(std::memory_order_relaxed);
     constexpr uint64_t kRunning = uint64_t{1} << 32;
