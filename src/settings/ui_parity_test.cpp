@@ -51,7 +51,7 @@ struct Fixture final : Env {
     std::optional<mcla::gpu::XessFgAvailability> native_fg;
     std::optional<mcla::gpu::latency::XellAvailability> native_xell;
 
-    explicit Fixture(const RuleBook& rules) : rules(rules) {}
+    explicit Fixture(const RuleBook& rules) : rules(rules) { B("live.xell_display_same", true); }
     Value Setting(std::string_view key) const override { return Get(settings, key); }
     Value Fact(std::string_view key) const override {
         if (native_fg && native_xell && (key.starts_with("features.frame_generation.xess") ||
@@ -459,6 +459,20 @@ void XessDisplay(const RuleBook& rules) {
     f.native = true;
     f.F("os.name", "windows");
     f.F("api.name", "d3d12");
+    f.B("features.frame_generation.xess", true);
+    f.B("features.latency.xell_fg", true);
+    f.S("mcla_gpu_frame_generation", "off");
+    f.B("live.xell_display_same", false);
+    auto cross = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(cross.begin(), cross.end(), "xess") == cross.end(), "XeSS FG", "cross-adapter hides choice");
+    f.S("mcla_gpu_frame_generation", "xess");
+    f.State("PM_RxGpuFrameGen", true, " (DISPLAY)", "FRAME GEN");
+    f.facts.erase("live.xell_display_same");
+    f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
+    f.B("live.xell_display_same", true);
+    f.S("mcla_gpu_frame_generation", "off");
+    auto same = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(same.begin(), same.end(), "xess") != same.end(), "XeSS FG", "same-adapter restores choice");
     f.S("mcla_gpu_frame_generation", "xess");
     f.B("features.frame_generation.xess", true);
     f.facts.erase("features.latency.xell_fg");
@@ -629,9 +643,17 @@ void XessNativeFacts(const RuleBook& rules) {
     f.F("os.name", "windows"); f.F("api.name", "d3d12");
     f.S("mcla_gpu_frame_generation", "off"); f.S("mcla_gpu_low_latency", "off");
     f.native_fg = XessFgAvailability{XessFgReason::kReady, 0, 4, 3, true};
-    f.native_xell = XellAvailability{XellReason::kNeedsFg, true, true, true};
+    f.native_xell = XellAvailability{XellReason::kNeedsFg, true, true, true, true};
     const auto choices = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(), "native XeSS", "choice offered");
+    f.native_xell->display_same = false;
+    const auto wrong_display = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(wrong_display.begin(), wrong_display.end(), "xess") == wrong_display.end(),
+          "native XeSS", "cross-adapter topology hides choice");
+    f.S("mcla_gpu_frame_generation", "xess");
+    f.State("PM_RxGpuFrameGen", true, " (DISPLAY)", "FRAME GEN");
+    f.S("mcla_gpu_frame_generation", "off");
+    f.native_xell->display_same = true;
     XessFgStatus capability;
     capability.Set(XessFgReason::kReady, 4, 4);
     capability.Set(XessFgReason::kProbing);
@@ -673,7 +695,7 @@ void XessNativeFacts(const RuleBook& rules) {
     f.native_xell = XellAvailability{};
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
-    f.native_xell = XellAvailability{XellReason::kNeedsFg, false, false, true};
+    f.native_xell = XellAvailability{XellReason::kNeedsFg, false, false, true, true};
     f.B("live.frame_generation_applying", true);
     for (const auto failure : {XessProxyFailure::kRebuild, XessProxyFailure::kPresent, XessProxyFailure::kHdr,
                                XessProxyFailure::kSuspend, XessProxyFailure::kPacing, XessProxyFailure::kMultiplier,

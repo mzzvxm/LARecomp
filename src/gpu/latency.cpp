@@ -516,7 +516,9 @@ XellAvailability GetXellAvailability() {
       topology != PresentTopology::kUnknown, topology == PresentTopology::kSameAdapter,
       m.xell_state.Failed() || !context_present || m.xell_pacing.Stopped());
   return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing(),
-          XellFgUsable(context_present, m.xell_pacing.Stopped(), m.xell_state.Failed())};
+          XellFgUsable(context_present, m.xell_pacing.Stopped(), m.xell_state.Failed()),
+          topology == PresentTopology::kUnknown ? std::nullopt :
+              std::optional{topology == PresentTopology::kSameAdapter}};
 #endif
 }
 void RequestXellFgHandover(bool wanted) {

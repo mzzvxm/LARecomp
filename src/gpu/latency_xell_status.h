@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 namespace mcla::gpu::latency {
 
@@ -15,6 +16,7 @@ struct XellAvailability {
   bool required = false;
   bool running = false;
   bool fg_usable = false;
+  std::optional<bool> display_same;
 };
 
 constexpr bool XellFgUsable(bool context_present, bool stopped, bool failed) {

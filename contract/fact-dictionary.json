@@ -109,6 +109,7 @@
     "live.xess_multiplier": { "type": "int", "l0": false, "source": "GetXessFrameGenerationAvailability" },
     "live.xell_required": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "live.xell_running": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
+    "live.xell_display_same": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "live.frame_generation_state": { "type": "string", "enum": ["ok", "failed"], "l0": false, "source": "frame generation health", "used_by": "Frame Generation label" },
     "live.latency_health": { "type": "string", "enum": ["ok", "paused", "failed"], "l0": false, "source": "latency::CurrentHealth()", "used_by": "Reflex row" },
     "live.upscaler_state": { "type": "string", "enum": ["ok", "switching", "no_room"], "l0": false, "source": "GetUpscalerAvailability().switching / .no_room", "used_by": "Upscaling row" },
