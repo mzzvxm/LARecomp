@@ -185,6 +185,10 @@ XessFgAvailability GetXessFrameGenerationAvailability() {
 #endif
 }
 
+void ReportXessProxyFailure(XessProxyFailure failure, bool device_lost) {
+  g_xess_fg_status.Refuse(XessProxyFailureReason(failure, device_lost));
+}
+
 struct SwapChain::XessProxy {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   const xess::FgApi& api;

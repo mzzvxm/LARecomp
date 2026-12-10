@@ -81,6 +81,11 @@ int main() {
   }
   facts.Set(XessFgReason::kUnknown);
   check(facts.Read().reason == XessFgReason::kUnknown && !facts.Read().maximum, "reset removes stale facts");
+  facts.Set(XessFgReason::kMemory, 4, 2, 0, false);
+  facts.Refuse(XessFgReason::kFailed);
+  check(facts.Read().reason == XessFgReason::kMemory && facts.Read().maximum == 2, "retain specific refusal and cap");
+  facts.Refuse(XessFgReason::kDeviceLost);
+  check(facts.Read().reason == XessFgReason::kDeviceLost, "device loss replaces a previous refusal");
   {
     int context = 1, creates = 0, queries = 0, destroys = 0;
     uint32_t maximum = 1;

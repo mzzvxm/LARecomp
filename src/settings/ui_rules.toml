@@ -28,8 +28,8 @@ display_mode.cases = [
   { value = "borderless" },
 ]
 dlss_frame_gen_multiplier = "live.frame_generation_multiplier ?? min(max(s.mcla_gpu_frame_generation_multiplier, 2), features.frame_generation.dlss_multiplier_max)"
-xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? false) && (features.latency.xell_fg ?? false)"
-xess_fg_pending = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? true) && (features.latency.xell_fg ?? true) && (!known(features.frame_generation.xess) || !known(features.latency.xell_fg))"
+xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && d.display_mode != 'fullscreen' && (features.frame_generation.xess ?? false) && (features.latency.xell_fg ?? false)"
+xess_fg_pending = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && d.display_mode != 'fullscreen' && (features.frame_generation.xess ?? true) && (features.latency.xell_fg ?? true) && (!known(features.frame_generation.xess) || !known(features.latency.xell_fg))"
 frame_gen_on = "live.frame_generation_running ?? ((s.mcla_gpu_frame_generation == 'fsr31' && features.frame_generation.fsr31) || (s.mcla_gpu_frame_generation == 'dlss' && features.frame_generation.dlss) || (s.mcla_gpu_frame_generation == 'xess' && (features.frame_generation.xess_running ?? false)))"
 fg_multiplier_max.cases = [
   { when = "s.mcla_gpu_frame_generation == 'xess'", value = { expr = "features.frame_generation.xess_multiplier_max ?? 2" } },
@@ -707,10 +707,15 @@ hidden_unless = "(live.fsr_frame_generation_listed ?? features.frame_generation.
 states = [
   { when = "s.mcla_gpu_frame_generation == 'xess' && os.name != 'windows'", suffix = " (WINDOWS)", label = "FRAME GEN", reason = "XeSS requires Windows." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && api.name != 'd3d12'", suffix = " (D3D12 ONLY)", label = "FRAME GEN", reason = "Requires Direct3D 12." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && d.display_mode == 'fullscreen'", suffix = " (BORDERLESS)", label = "FRAME GEN", reason = "XeSS frame generation requires windowed or borderless display." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_pending", suffix = " (CHECKING)", label = "FRAME GEN" },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Update the graphics driver'", suffix = " (DRIVER)", label = "FRAME GEN", reason = "Update the graphics driver." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Run Setup to install the Intel XeSS files'", suffix = " (SETUP)", label = "FRAME GEN", reason = "Run Setup to install the Intel XeSS files." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Not enough video memory'", suffix = " (NO ROOM)", label = "FRAME GEN", reason = "Not enough video memory." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'XeLL is unavailable'", suffix = " (XeLL N/A)", label = "FRAME GEN", reason = "XeLL is unavailable." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'This graphics card does not support XeSS frame generation'", suffix = " (DEVICE)", label = "FRAME GEN", reason = "This graphics card does not support XeSS frame generation." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Could not start XeSS'", suffix = " (FAILED)", label = "FRAME GEN", reason = "Could not start XeSS." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Graphics device lost'", suffix = " (DEVICE LOST)", label = "FRAME GEN", reason = "Graphics device lost." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !(features.frame_generation.xess ?? false)", suffix = " (N/A)", label = "FRAME GEN", reason = "XeSS frame generation is unavailable." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !(features.latency.xell_fg ?? false)", suffix = " (XeLL N/A)", label = "FRAME GEN", reason = "XeLL is unavailable." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !d.xess_fg_supported", suffix = " (N/A)", label = "FRAME GEN", reason = "XeSS frame generation is unavailable." },
