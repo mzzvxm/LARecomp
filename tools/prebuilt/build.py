@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from urllib.request import urlopen
 
-from checks import check_archive
+from checks import check_archive, check_tracked_headers, vendor_hashes
 from package import (
     SDK_REPOSITORY,
     asset_entry,
@@ -186,6 +186,7 @@ def main():
     source = Path(__file__).resolve().parents[2]
     kit = root / 'kit'
     build = root / 'build' / args.cpu
+    check_tracked_headers(source, vendor_hashes(source))
     provision(source, kit, args.platform)
     archive_build(source, kit, build, args.platform, args.cpu, args.jobs)
     asset = write_package(source, build, root / 'packages', os.environ['ImageOS'], os.environ['ImageVersion'])

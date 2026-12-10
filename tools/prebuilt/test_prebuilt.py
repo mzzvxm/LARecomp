@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -11,13 +12,16 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
+import build
 from checks import (
     check_archive,
     check_closure,
     check_members,
     check_strings,
+    check_tracked_headers,
     compiled_dependencies,
     object_paths,
+    vendor_hashes,
 )
 from package import LICENSES, identity, write_package
 
@@ -32,6 +36,8 @@ class Fixture(unittest.TestCase):
         self.source, self.build = self.root / 'source', self.root / 'build'
         self.source.mkdir()
         self.build.mkdir()
+        (self.source / 'cmake').mkdir()
+        (self.source / 'cmake/deps.json').write_text('{"kits": {}, "local_kits": {}}', encoding='utf-8')
         self.archive = self.build / 'larecomp-public.a'
         self.obj = self.build / 'src/gpu/CMakeFiles/larecomp_gpu.dir/new_effect.cpp.obj'
 
@@ -52,7 +58,7 @@ class Fixture(unittest.TestCase):
                          input_root=[], path_root=[])
         for obj, deps, reason in (
             (self.obj.with_name('private_adapter.cpp.obj'), '', 'outside the public target set'),
-            (self.obj, '    ../source/src/gpu/nvapi.h\n', 'local-only input'),
+            (self.obj, '    ../source/src/gpu/vendor/nvapi.h\n', 'local-only input'),
         ):
             relative = obj.relative_to(self.build).as_posix()
             records = f'{relative}: #deps 1, deps mtime 0 (VALID)\n{deps}'
@@ -110,9 +116,9 @@ class Fixture(unittest.TestCase):
         sdk = self.root / 'sdk'
         public = [self.obj, self.source / 'src/gpu/hlsl/pass.hlsl', sdk / 'include/rex/app.h']
         check_closure(public, self.source, self.build, [sdk])
-        for planted in ('source/generated/guest.h', 'build/_deps/ffx/include/sdk.h', 'sdk/include/sl.h',
-                        'sdk/include/NRD/unbranded.hpp', 'sdk/include/NRDDescs.h',
-                        'source/src/gpu/xess_d3d12.h', 'source/src/gpu/default.xex', 'elsewhere/include/a.h'):
+        for planted in ('source/generated/guest.h', 'build/_deps/ffx/include/sdk.h',
+                        'sdk/include/NRD/unbranded.hpp', 'source/src/gpu/default.xex',
+                        'elsewhere/include/a.h'):
             with self.subTest(planted=planted), self.assertRaisesRegex(ValueError, 'archive'):
                 check_closure([*public, self.root / planted], self.source, self.build, [sdk])
         with self.assertRaisesRegex(ValueError, 'not tracked'):
@@ -122,9 +128,49 @@ class Fixture(unittest.TestCase):
     def test_closure_accepts_the_projects_own_xess_headers(self):
         sdk = self.root / 'sdk'
         for name in ('xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h',
-                     'xess_sr_policy.h', 'xess_menu_facts.h'):
+                     'xess_new_project_header.h', 'xess_sr_policy.h', 'xess_menu_facts.h', 'sl.h', 'nrd.h'):
             with self.subTest(name=name):
                 check_closure([self.obj, self.source / 'src/gpu' / name], self.source, self.build, [sdk])
+
+    def test_vendor_paths_and_identical_headers_are_refused_without_name_rules(self):
+        kit = self.root / 'kit'
+        kit.mkdir()
+        header = kit / 'unbranded.h'
+        header.write_bytes(b'vendor header contents')
+        (self.source / 'src').mkdir()
+        copy = self.source / 'src/copied.h'
+        copy.write_bytes(header.read_bytes())
+        project = self.source / 'src/xess_d3d12.h'
+        project.write_bytes(b'our own unrelated header')
+        hashes = vendor_hashes(self.source, [kit])
+        check_closure([project], self.source, self.build, [], hashes=hashes, vendor_roots=[kit])
+        for path in (header, copy):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'vendor'):
+                check_closure([path], self.source, self.build, [kit], hashes=hashes, vendor_roots=[kit])
+
+    def test_tracked_vendor_copy_fails_before_the_build(self):
+        header = self.source / 'new_header.h'
+        header.write_bytes(b'pinned vendor header')
+        digest = hashlib.sha256(header.read_bytes()).hexdigest()
+        manifest = {'kits': {'example': {'files': [{'path': 'include/vendor.h', 'sha256': digest}]}},
+                    'local_kits': {}}
+        (self.source / 'cmake/deps.json').write_text(json.dumps(manifest), encoding='utf-8')
+        with patch('checks.output', return_value='new_header.h\0'), self.assertRaisesRegex(ValueError, 'vendor'):
+            check_tracked_headers(self.source, vendor_hashes(self.source))
+        header.write_bytes(b'our own header')
+        with patch('checks.output', return_value='new_header.h\0'):
+            check_tracked_headers(self.source, vendor_hashes(self.source))
+
+    def test_builder_checks_headers_before_provisioning_or_compiling(self):
+        with (patch.object(sys, 'argv', ['build.py', '--platform', 'windows', '--cpu', 'x86-64-v3',
+                                       '--work', str(self.root)]),
+              patch('build.vendor_hashes', return_value={'digest'}),
+              patch('build.check_tracked_headers', side_effect=ValueError('vendor header')),
+              patch('build.provision') as provision, patch('build.archive_build') as archive_build,
+              self.assertRaisesRegex(ValueError, 'vendor header')):
+            build.main()
+        provision.assert_not_called()
+        archive_build.assert_not_called()
 
     def test_compiler_dep_log_checks_new_headers(self):
         vendor = self.root / 'external/include/adapter.h'
