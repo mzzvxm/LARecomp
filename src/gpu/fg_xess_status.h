@@ -25,7 +25,12 @@ struct XessFgAvailability {
   uint8_t maximum = 0;
   uint8_t multiplier = 0;
   bool running = false;
+  XessFgReason capability = XessFgReason::kUnknown;
 };
+
+constexpr XessFgReason XessCapability(XessFgAvailability status) {
+  return status.capability == XessFgReason::kUnknown ? status.reason : status.capability;
+}
 
 constexpr const char* XessFgReasonText(XessFgReason reason) {
   switch (reason) {
@@ -49,13 +54,37 @@ class XessFgStatus {
   XessFgAvailability Read() const {
     const uint64_t v = value_.load(std::memory_order_acquire);
     return {XessFgReason(v & 0xff), uint8_t(v >> 8), uint8_t(v >> 16),
-            uint8_t(v >> 24), (v & (uint64_t{1} << 32)) != 0};
+            uint8_t(v >> 24), (v & (uint64_t{1} << 32)) != 0, XessFgReason((v >> 40) & 0xff)};
+  }
+  void SetProbe(XessFgReason reason, uint8_t device_max = 0, uint8_t maximum = 0) {
+    value_.store(uint64_t(reason) | uint64_t(device_max) << 8 | uint64_t(maximum) << 16 |
+                     uint64_t(reason) << 40, std::memory_order_release);
   }
   void Set(XessFgReason reason, uint8_t device_max = 0, uint8_t maximum = 0,
            uint8_t multiplier = 0, bool running = false) {
-    value_.store(uint64_t(reason) | uint64_t(device_max) << 8 | uint64_t(maximum) << 16 |
-                     uint64_t(multiplier) << 24 | uint64_t(running) << 32,
-                 std::memory_order_release);
+    uint64_t value = value_.load(std::memory_order_relaxed);
+    do {
+      auto capability = XessFgReason((value >> 40) & 0xff);
+      const bool retained = capability == XessFgReason::kReady && reason != XessFgReason::kDeviceLost &&
+                            reason != XessFgReason::kUnknown;
+      if (!retained) capability = reason;
+      const uint8_t device = device_max ? device_max : retained ? uint8_t(value >> 8) : 0;
+      const uint8_t limit = maximum ? maximum : retained ? uint8_t(value >> 16) : 0;
+      const uint64_t next = uint64_t(reason) | uint64_t(device) << 8 | uint64_t(limit) << 16 |
+                            uint64_t(multiplier) << 24 | uint64_t(running) << 32 | uint64_t(capability) << 40;
+      if (value_.compare_exchange_weak(value, next, std::memory_order_release,
+                                       std::memory_order_relaxed)) return;
+    } while (true);
+  }
+  void ClearAttempt() {
+    uint64_t value = value_.load(std::memory_order_relaxed);
+    do {
+      if (XessFgReason((value >> 40) & 0xff) != XessFgReason::kReady) return;
+      const uint64_t next = (value & ~((uint64_t{1} << 33) - 1)) |
+                            (value & (uint64_t{0xffff} << 8)) | uint64_t(XessFgReason::kReady);
+      if (value_.compare_exchange_weak(value, next, std::memory_order_release,
+                                       std::memory_order_relaxed)) return;
+    } while (true);
   }
   void SetRunning(bool running) {
     uint64_t value = value_.load(std::memory_order_relaxed);
@@ -76,7 +105,10 @@ class XessFgStatus {
       const auto current = XessFgReason(value & 0xff);
       const bool retain = reason != XessFgReason::kDeviceLost && current != XessFgReason::kUnknown &&
                           current != XessFgReason::kProbing && current != XessFgReason::kReady;
-      const uint64_t next = (value & ~(kRunning | uint64_t{0xff})) | uint64_t(retain ? current : reason);
+      uint64_t next = (value & ~(kRunning | uint64_t{0xff})) | uint64_t(retain ? current : reason);
+      if (reason == XessFgReason::kDeviceLost) {
+        next = (next & ~(uint64_t{0xff} << 40)) | uint64_t(reason) << 40;
+      }
       if (value_.compare_exchange_weak(value, next, std::memory_order_release,
                                        std::memory_order_relaxed)) return;
     } while (true);

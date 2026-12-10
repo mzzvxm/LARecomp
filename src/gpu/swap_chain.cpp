@@ -189,6 +189,7 @@ XessFgAvailability GetXessFrameGenerationAvailability() {
 void ReportXessProxyFailure(XessProxyFailure failure, bool device_lost) {
   g_xess_fg_status.Refuse(XessProxyFailureReason(failure, device_lost));
 }
+void ClearXessProxyFailure() { g_xess_fg_status.ClearAttempt(); }
 
 struct SwapChain::XessProxy {
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
@@ -218,7 +219,7 @@ struct SwapChain::XessProxy {
   }
 
   static void Probe(Device& device) {
-    g_xess_fg_status.Set(XessFgReason::kProbing);
+    g_xess_fg_status.SetProbe(XessFgReason::kProbing);
     if (device.CheckLost("before XeSS FG probe")) {
       g_xess_fg_status.Set(XessFgReason::kDeviceLost);
       return;
@@ -251,7 +252,7 @@ struct SwapChain::XessProxy {
         },
         [&](auto context) { return result("destroy probe", api->xefgSwapChainDestroy(context)); },
         [&] { return device.CheckLost("XeSS FG probe"); });
-    g_xess_fg_status.Set(probed.reason, probed.device_max, probed.maximum, probed.multiplier, probed.running);
+    g_xess_fg_status.SetProbe(probed.reason, probed.device_max, probed.maximum);
     REXLOG_INFO("[gpu] XeSS FG: capability probe {}, maximum {}x",
                 probed.reason == XessFgReason::kReady ? "ready" : XessFgReasonText(probed.reason), probed.maximum);
   }

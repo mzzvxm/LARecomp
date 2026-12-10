@@ -2406,7 +2406,10 @@ bool Renderer::ApplyFrameGenerationSetting() {
   const auto dlss = dlssg_.Poll();
   const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
   const bool xess_selected = requested == Provider::kXeSS;
-  if (!xess_selected) xess_proxy_failed_ = false;
+  if (!xess_selected && !xess_active) {
+    if (xess_proxy_failed_) ClearXessProxyFailure();
+    xess_proxy_failed_ = false;
+  }
   const bool xess_wanted = xess_selected && !xess_proxy_failed_ &&
                            mcla::display::WantedMode() != mcla::display::Mode::kExclusive;
   const auto xess = xess_active && !xess_wanted ? FrameGenerationChange::kOff

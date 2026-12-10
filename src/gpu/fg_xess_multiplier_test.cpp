@@ -96,6 +96,30 @@ int main() {
   check(facts.Read().reason == XessFgReason::kMemory && facts.Read().maximum == 2, "retain specific refusal and cap");
   facts.Refuse(XessFgReason::kDeviceLost);
   check(facts.Read().reason == XessFgReason::kDeviceLost, "device loss replaces a previous refusal");
+  for (const auto reason : {XessFgReason::kMemory, XessFgReason::kFailed, XessFgReason::kDevice,
+                            XessFgReason::kDriver, XessFgReason::kLatency, XessFgReason::kFiles}) {
+    facts.SetProbe(XessFgReason::kReady, 4, 4);
+    facts.Set(XessFgReason::kProbing);
+    check(facts.Read().capability == XessFgReason::kReady && facts.Read().maximum == 4,
+          "an attempt leaves the verified capability and limit visible");
+    facts.Set(reason);
+    snapshot = facts.Read();
+    check(snapshot.reason == reason && snapshot.capability == XessFgReason::kReady &&
+          snapshot.maximum == 4 && !snapshot.running, "an attempt refusal preserves the verified capability");
+    facts.ClearAttempt();
+    snapshot = facts.Read();
+    check(snapshot.reason == XessFgReason::kReady && snapshot.capability == XessFgReason::kReady &&
+          snapshot.maximum == 4 && !snapshot.multiplier, "deselection permits a clean retry");
+  }
+  facts.SetProbe(XessFgReason::kDevice);
+  facts.ClearAttempt();
+  check(facts.Read().capability == XessFgReason::kDevice && facts.Read().reason == XessFgReason::kDevice,
+        "a failed capability probe cannot be cleared into a ready device");
+  facts.SetProbe(XessFgReason::kReady, 4, 4);
+  facts.Refuse(XessFgReason::kDeviceLost);
+  facts.ClearAttempt();
+  check(facts.Read().capability == XessFgReason::kDeviceLost && facts.Read().reason == XessFgReason::kDeviceLost,
+        "device loss invalidates the capability and cannot be cleared by deselection");
   {
     int context = 1, creates = 0, queries = 0, destroys = 0;
     uint32_t maximum = 1;
