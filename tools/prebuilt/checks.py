@@ -44,7 +44,8 @@ def forbidden(path, local_sources):
                 and name not in {'ffx_a.h', 'ffx_fsr1.h', 'xess_loader.h', 'xess_sr.h',
                                  'xess_sr_vulkan.h', 'xess_rules.h', 'xess_fg_rules.h',
                                  'xess_lane_rules.h', 'xess_api.h', 'xess_quirks.h',
-                                 'xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h'}))
+                                 'xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h',
+                                 'xess_sr_policy.h', 'xess_menu_facts.h'}))
 
 
 def output(*command):
