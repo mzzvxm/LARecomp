@@ -55,4 +55,8 @@ constexpr bool FrameGenerationChainReady(bool created, bool needs_wrapper, bool 
   return created && (!needs_wrapper || wrapped);
 }
 
+constexpr bool XellHandoverRequested(bool proxy, bool guest_started) {
+  return proxy && guest_started;
+}
+
 }  // namespace mcla::gpu
