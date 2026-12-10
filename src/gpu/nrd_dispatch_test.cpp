@@ -590,7 +590,7 @@ struct FilterImages {
     return *guides.allocated && *outputs.allocated && *staging.allocated;
   }
 
-  bool Fill(uint32_t frame, const Pixel& motion = {}, float dark = kDark) {
+  bool Fill(uint32_t frame, const Pixel& motion = {}, float dark = kDark, float fixed_depth = 0.0f) {
     auto* bytes = static_cast<std::byte*>(upload->map());
     if (!bytes) return false;
     // NRD 4.18.1's linear-roughness encoding for (0, 0, -1), roughness 1 and material 0
@@ -598,7 +598,7 @@ struct FilterImages {
     constexpr uint32_t packed_normal = 512u | (512u << 10);
     for (uint32_t y = 0; y < height; ++y) {
       for (uint32_t x = 0; x < width; ++x) {
-        const float depth = x < width / 2 ? 6.0f : 16.0f;
+        const float depth = fixed_depth > 0.0f ? fixed_depth : (x < width / 2 ? 6.0f : 16.0f);
         const Pixel raw = NoisySignal(width, x, y, frame, dark);
         std::memcpy(bytes + offsets[Motion] + y * pitches[Motion] + x * sizeof(motion), &motion, sizeof(motion));
         std::memcpy(bytes + offsets[Normal] + y * pitches[Normal] + x * sizeof(packed_normal), &packed_normal, sizeof(packed_normal));

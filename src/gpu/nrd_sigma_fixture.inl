@@ -1,3 +1,9 @@
+namespace sigma_disc_fixture {
+float max(float a, float b) { return std::max(a, b); }
+float saturate(float v) { return std::clamp(v, 0.0f, 1.0f); }
+#include "hlsl/nrd_sigma_limits.hlsli"
+}
+
 // SIGMA_SHARED_CONSTANTS begins with four matrices and three float4 vectors.
 bool CheckSigmaDirection(const nrd::CommonSettings& common, const float (&world)[3], const float (&view)[3]) {
   constexpr nrd::Identifier id = 1;
@@ -142,6 +148,7 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
     list->copyTextureRegion(footprint(*readback, image_format, offset),
                             RenderTextureCopyLocation::Subresource(image.texture.get()));
   };
+  float sigma_tangent = 0.04f;
   const auto run = [&](uint32_t id, Image& signal, Image& out) {
     const RenderTextureBarrier barriers[] = {
         {signal.texture.get(), RenderTextureLayout::SHADER_READ}, {legacy.texture.get(), RenderTextureLayout::SHADER_READ},
@@ -154,8 +161,7 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
     list->setComputePipelineLayout(layout.get());
     list->setComputeDescriptorSet(&set, 0);
     list->setPipeline(pipelines[id != 0].get());
-    constexpr float tangent = 0.04f;
-    list->setComputePushConstants(0, &tangent, 0, sizeof(tangent));
+    list->setComputePushConstants(0, &sigma_tangent, 0, sizeof(sigma_tangent));
     list->dispatch(width / 8, height / 8, 1);
   };
 
@@ -267,5 +273,69 @@ bool RunSigma(RenderDevice& device, RenderShaderFormat format) {
     return Fail("the packed radius must preserve a small per-pixel weight");
   if (dark > 2 || open < 253 || fallback != 48) return Fail("SIGMA shadow, open, or excluded receiver");
   if (both != 48 || neither != 255) return Fail("SIGMA changed the car shadow or untraced openness");
-  return mid == 64 || Fail("half-encoded shadow must decode to quarter openness");
+  if (mid != 64) return Fail("half-encoded shadow must decode to quarter openness");
+
+  // A vertical blocker and a uniformly sampled disc give a known 10-90 edge.
+  // Its centre is on a SIGMA tile boundary, where a centre ray cuts the edge.
+  if (!guides.Fill(0, {}, kDark, 10.0f)) return Fail("disc fixture guides");
+  const float disc_view[] = {0.6f, 0.0f, -0.8f};
+  float disc_world[3];
+  if (!SigmaWorldDirection(rotation, disc_view, disc_world)) return Fail("disc light direction");
+  sigma_tangent = 8.0f / 38.4f;  // 8 m blocker, 10 m depth, 96 rows.
+  for (uint32_t sampled = 0; sampled < 2; ++sampled) {
+    std::array<double, 128> profile{};
+    for (uint32_t i = 0; i < 48; ++i) {
+      auto* input = static_cast<uint8_t*>(upload->map());
+      if (!input) return Fail("disc upload");
+      for (uint32_t y = 0; y < height; ++y) for (uint32_t x = 0; x < width; ++x) {
+        const float s = std::clamp((float(x) + 0.5f - 80.0f) / 8.0f, -1.0f, 1.0f);
+        const float visible = 0.5f + (std::asin(s) + s * std::sqrt(std::max(0.0f, 1.0f - s*s))) / 3.14159265358979323846f;
+        uint32_t hash = x * 0x1f123bb5u ^ y * 0x5f356495u ^ (19u + i) * 0x9e3779b9u;
+        hash ^= hash >> 16; hash *= 0x7feb352du; hash ^= hash >> 15; hash *= 0x846ca68bu; hash ^= hash >> 16;
+        const float u = float(hash >> 8) / 16777216.0f;
+        const bool hit = sampled ? u >= visible : x < 80;
+        const float metres = hit ? 8.0f : 65504.0f;
+        std::memcpy(input + y*pitch + 4*x, &metres, sizeof(metres));
+        const uint8_t pixel[]{255, 255, 255, uint8_t(sigma_disc_fixture::kSigmaSampledDiscWeight * 255.0f + 0.5f)};
+        std::memcpy(input + slice + y*pitch + 4*x, pixel, sizeof(pixel));
+      }
+      upload->unmap();
+      const NrdBounceFrame frame{settings.viewToClipMatrix, settings.worldToViewMatrix, settings.viewToClipMatrixPrev,
+          settings.worldToViewMatrixPrev, settings.cameraJitter, settings.cameraJitterPrev, width, height, i,
+          settings.timeDeltaBetweenFrames, i ? NrdBounceHistory::kContinue : NrdBounceHistory::kClearAndRestart};
+      list->begin();
+      if (i == 0) guides.Upload(*list);
+      send(distance, RenderFormat::R32_FLOAT, 0); send(legacy, rgba8, slice); run(0, distance, penumbra);
+      const std::unique_ptr<void, decltype(api->release)> recorded(api->record(sigma.get(), *list, frame, disc_world, images), api->release);
+      if (!recorded) { list->end(); return Fail("disc SIGMA record"); }
+      if (i >= 32) copy(encoded, r8, 0);
+      list->end(); queue->executeCommandLists(list.get(), fence.get()); api->submitted(recorded.get());
+      queue->waitForCommandFence(fence.get());
+      if (i >= 32) {
+        const auto* output = static_cast<const uint8_t*>(readback->map());
+        if (!output) return Fail("disc readback");
+        for (uint32_t y = 16; y < 80; ++y) for (uint32_t x = 0; x < width; ++x) {
+          const double v = output[y*pitch + x] / 255.0;
+          profile[x] += v*v / (16.0 * 64.0);
+        }
+        readback->unmap();
+      }
+    }
+    const auto crossing = [&](double target) {
+      for (uint32_t x = 1; x < width; ++x) if (profile[x-1] < target && profile[x] >= target)
+        return double(x-1) + (target-profile[x-1]) / (profile[x]-profile[x-1]);
+      return -1000.0;
+    };
+    if (!sampled) {
+      if (profile[80] - profile[79] < 0.9) return Fail("disc centre control must expose the tile edge");
+    } else {
+      const double width_10_90 = crossing(0.9) - crossing(0.1);
+      double step = 0.0;
+      for (uint32_t x = 68; x <= 92; ++x) step = std::max(step, std::abs(profile[x] - profile[x-1]));
+      std::cout << "sampled disc 10-90 width " << width_10_90 << ", maximum step " << step << '\n';
+      if (std::abs(width_10_90 / 10.992781 - 1.0) > 0.1 || step > 0.2)
+        return Fail("sampled disc width or tile continuity");
+    }
+  }
+  return true;
 }
