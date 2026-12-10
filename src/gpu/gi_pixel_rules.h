@@ -56,6 +56,10 @@ constexpr bool RetryNrdBounce(bool requested, bool available, bool recorded, boo
   return requested && available && !recorded && !replay;
 }
 
+constexpr bool UseOwnedBounce(bool denoise, bool requested, bool available, bool recorded, bool replay) {
+  return denoise && !recorded && !RetryNrdBounce(requested, available, recorded, replay);
+}
+
 struct NrdAttemptCounts {
   uint64_t attempts = 0, failures = 0;
   void Observe(bool recorded) { ++attempts; failures += !recorded; }
