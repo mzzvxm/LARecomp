@@ -499,13 +499,14 @@ bool XellOwnsPacing() { return M().xell_state.OwnsPacing(); }
 void RequestXellFgHandover(bool wanted) {
   auto& m = M();
   const bool counting = m.counting.load(std::memory_order_acquire);
-  m.xell_fg_handover.RequestWithCounting(wanted, counting);
-  if ((!wanted || !m.xell_fg_handover.Ready()) && !m.xell_state.BlocksSchedule() &&
-      (!m.xell || m.xell_pacing.SafeToRestore())) {
-    m.xell_fg_handover.ReleaseAfterXellDrain();
-  }
+  RequestFgHandover(m.xell_fg_handover, m.xell_pacing, wanted, counting,
+                    m.xell_state.BlocksSchedule(), bool(m.xell));
 }
 bool XellFgHandoverReady() { return M().xell_fg_handover.Ready(); }
+bool XellPacingUnavailable() {
+  auto& m = M();
+  return !m.xell || m.xell_state.Failed() || m.xell_pacing.NeedsRecovery();
+}
 bool XellBlocksSchedule() { return M().xell_state.BlocksSchedule(); }
 bool XellProxyTeardownReady() {
   auto& m = M();
@@ -580,7 +581,10 @@ std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain) {
   if (m.xell_pacing.Stopped()) return {};
   if (!m.xell) {
     m.xell = CreateXellReducer(device, chain, /*pass_through=*/true);
-    if (m.xell) m.xell_active.store(m.xell_ids.Attach(), std::memory_order_release);
+    if (m.xell && m.xell_ids.Attach()) {
+      m.xell_state.ResetFailure();
+      m.xell_active.store(true, std::memory_order_release);
+    }
   }
   if (!m.xell_active.load(std::memory_order_relaxed)) return {};
   if (m.xell_debug && larecomp::settings::mcla_test_xell_wrap.Get() && !m.xell_test_wrap_started) {
@@ -603,14 +607,35 @@ void StopXellFrames() {
   }
 }
 
-void PollXellPacing(Device& device, SwapChain& chain,
+bool PollXellPacing(Device& device, SwapChain& chain,
                     bool generated, bool xess_requested, bool vsync,
                     const std::function<bool()>& suspend_xess,
                     const std::function<void()>& retire_deadline,
                     const std::function<bool()>& prepare_proxy_rebuild) {
 #if defined(LARECOMP_GPU_HAS_D3D12)
   auto& m = M();
-  if (m.xell_pacing.Stopped()) return;
+  if (m.xell_pacing.NeedsRecovery() && chain.using_xess_proxy()) return true;
+  if (m.xell_pacing.NeedsRecovery() && !chain.using_xess_proxy() && m.xell_ids.Quiesced() &&
+      prepare_proxy_rebuild()) {
+    std::shared_ptr<XellReducer> retiring;
+    bool retired = false;
+    {
+      std::lock_guard lock(m.xell_mutex);
+      retired = RetireUnavailableXell(m.xell_pacing, m.xell_state, m.xell_ids.Quiesced(),
+                                      m.xell, false, true, retiring);
+      if (retired) {
+        m.xell_standalone = false;
+        m.xell_recovery_pending = false;
+      }
+    }
+    if (retired) {
+      retiring.reset();
+      RequestFgHandover(m.xell_fg_handover, m.xell_pacing, false,
+                        m.counting.load(std::memory_order_acquire), false, false);
+      REXLOG_INFO("[gpu] ordinary pacing restored after retiring the failed XeLL context");
+    }
+  }
+  if (m.xell_pacing.Stopped()) return chain.using_xess_proxy();
   if (!m.xell) RecoverXellAfterProxy(m.xell_recovery_pending, chain.using_xess_proxy(), [&] {
     auto next = CreateXellReducer(device, chain, m.xell_debug);
     std::lock_guard lock(m.xell_mutex);
@@ -623,7 +648,7 @@ void PollXellPacing(Device& device, SwapChain& chain,
     }
     return false;
   });
-  if (!m.xell) return;
+  if (!m.xell) return false;
   const bool eligible = m.xell_standalone && !chain.empty() &&
                         chain.present_topology() == PresentTopology::kSameAdapter &&
                         !chain.through_wrapper() && !m.xell_state.Failed();
@@ -652,18 +677,10 @@ void PollXellPacing(Device& device, SwapChain& chain,
     // A deferred present may still carry a tagged frame. Consume it before
     // disabling generation so it cannot turn generation back on mid-drain.
     if (chain.using_xess_proxy()) retire_deadline();
-    if (chain.using_xess_proxy() && !suspend_xess()) {
-      std::lock_guard lock(m.xell_mutex);
-      m.xell_pacing.Stop();
-      m.xell_state.Stop();
-      PauseXellFrames(m);
-      return;
-    }
+    const bool suspended = !chain.using_xess_proxy() || suspend_xess();
     {
       std::lock_guard lock(m.xell_mutex);
-      if (m.xell_pacing.Stopped()) return;
-      m.xell_state.SetDraining(true);
-      PauseXellFrames(m);
+      BeginXellDrain(m.xell_pacing, m.xell_state, suspended, [&] { PauseXellFrames(m); });
     }
   }, retire_deadline, [&](XellPacing::Clock::time_point deadline) {
     if (device.CheckLost("XeLL drain")) return Drain::kFailed;
@@ -701,9 +718,10 @@ void PollXellPacing(Device& device, SwapChain& chain,
     return !m.xell_pacing.Stopped() && ((installed && !mode.enabled) || m.xell->SetMode(mode));
   });
   using Result = XellPacing::Result;
-  if (result == Result::kUnchanged || result == Result::kDraining) return;
+  if (result == Result::kUnchanged || result == Result::kDraining)
+    return chain.using_xess_proxy() && m.xell_pacing.NeedsRecovery();
   std::lock_guard lock(m.xell_mutex);
-  if (m.xell_pacing.Stopped() && result != Result::kDrainFailed) return;
+  if (m.xell_pacing.Stopped() && result != Result::kDrainFailed) return chain.using_xess_proxy();
   const bool owned = m.xell_pacing.OwnsPacing();
   if (result == Result::kSettled && installed) m.xell_state.ResetFailure();
   m.xell_state.SetOwner(owned);
@@ -714,16 +732,23 @@ void PollXellPacing(Device& device, SwapChain& chain,
   }
   m.xell_active.store(result == Result::kSettled && m.xell_ids.Attach(installed), std::memory_order_release);
   m.xell_state.SetDraining(false);
+  if (!want.enabled || m.xell_pacing.NeedsRecovery()) {
+    RequestFgHandover(m.xell_fg_handover, m.xell_pacing, false,
+                      m.counting.load(std::memory_order_acquire), false, bool(m.xell));
+  }
   if (owned) {
     REXLOG_INFO("[gpu] XeLL pacing active, minimum interval {} us", want.interval_us);
+  } else if (result == Result::kSettled) {
+    REXLOG_INFO("[gpu] ordinary pacing restored after XeLL went inactive");
   } else {
-    REXLOG_INFO("[gpu] ordinary pacing restored after XeLL {}",
-                result == Result::kDrainFailed ? "could not drain before the deadline"
-                : result == Result::kRefused ? "refused sleep mode" : "went inactive");
+    REXLOG_WARN("[gpu] XeLL {}; retiring its context before restoring the other reducer",
+                result == Result::kDrainFailed ? "could not drain before the deadline" : "refused sleep mode");
   }
+  return chain.using_xess_proxy() && m.xell_pacing.NeedsRecovery();
 #else
   (void)device; (void)chain; (void)generated; (void)xess_requested; (void)vsync;
   (void)suspend_xess; (void)retire_deadline; (void)prepare_proxy_rebuild;
+  return false;
 #endif
 }
 
