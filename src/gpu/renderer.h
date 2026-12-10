@@ -164,6 +164,7 @@ class Renderer final : public RenderThread::Executor {
   uint32_t composed_present_ceiling() const {
     return composed_present_ceiling_.load(std::memory_order_relaxed);
   }
+  uint32_t xess_present_multiplier() const { return swap_chain_.XessPresentMultiplier(); }
 #endif
   ~Renderer() override;
   Renderer(const Renderer&) = delete;

@@ -177,9 +177,11 @@ void CheckFrameGenerationPacing() {
         XellFgMode(true, true, true, false, 60) == XellMode{} &&
         XellFgMode(true, true, false, true, 60) == XellMode{},
         "a stop, fixed-step capture or failure asks for XeLL off");
-  Check(XellFgCap(75, 30, 144) == 75 && XellFgCap(0, 30, 144) == 0 &&
-        XellFgCap(-1, 30, 144) == 69 && XellFgCap(-1, 30, 60) == 30 &&
-        XellFgCap(-1, 30, 0) == 30, "frame generation honors its cap and half-display default");
+  Check(XellFgCap(75, 30, 144, 2) == 150 && XellFgCap(0, 30, 144, 4) == 0 &&
+        XellFgCap(-1, 30, 144, 2) == 138 && XellFgCap(-1, 30, 60, 3) == 90 &&
+        XellFgCap(-1, 30, 0, 4) == 120 && XellFgCap(-1, 30, 240, 4) == 232 &&
+        XellFgCap(999999, 30, 144, 4) == 1000000,
+        "frame generation translates rendered caps and half-display to displayed rates");
 
   Check(handover.HoldForXell(), "the acknowledged handover holds the old reducer off");
   handover.Request(false);

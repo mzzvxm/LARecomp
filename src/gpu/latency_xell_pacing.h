@@ -139,10 +139,12 @@ constexpr XellMode XellFgMode(bool requested, bool acknowledged, bool fixed_step
   return StandaloneXellMode(requested && acknowledged && !failed, true, fixed_step, false, fps_limit);
 }
 
-constexpr int32_t XellFgCap(int32_t override_cap, int32_t player_cap, uint32_t refresh_hz) {
-  if (override_cap >= 0) return override_cap;
-  const uint32_t half = refresh_hz >= 100 ? uint32_t(uint64_t(refresh_hz) * 97 / 200) : 0;
-  return half ? int32_t(half) : player_cap;
+constexpr int32_t XellFgCap(int32_t override_cap, int32_t player_cap, uint32_t refresh_hz, uint32_t multiplier) {
+  multiplier = std::clamp(multiplier, 2u, 4u);
+  const uint32_t half = refresh_hz >= 100 ? uint32_t(uint64_t(refresh_hz) * 97 / (100 * multiplier)) : 0;
+  const int32_t render_cap = override_cap >= 0 ? override_cap : half ? int32_t(half) : player_cap;
+  if (render_cap <= 0) return 0;
+  return int32_t(std::min<uint64_t>(uint64_t(render_cap) * multiplier, 1'000'000));
 }
 
 enum class XellFenceState { kPending, kReady, kRemoved };

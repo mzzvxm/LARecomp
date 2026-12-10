@@ -117,6 +117,10 @@ class SwapChain {
   // The chain was made through the wrapper (D3D12): it is Streamline's own proxy chain.
   bool through_wrapper() const { return through_wrapper_; }
   bool using_xess_proxy() const { return xess_proxy_ != nullptr; }
+  uint32_t XessConfiguredMultiplier() const;
+  uint32_t XessPresentMultiplier() const { return xess_present_multiplier_.load(std::memory_order_acquire); }
+  bool XessMultiplierNeedsChange(int requested) const;
+  bool UpdateXessMultiplier(int requested);
   // Prepare the SDK and XeLL before replacing the current chain. True means
   // a replacement was attempted, including fallback to a plain chain.
   bool InstallXessProxy(bool vsync);
@@ -208,6 +212,7 @@ class SwapChain {
   bool hdr_ = false;
   struct XessProxy;
   std::unique_ptr<XessProxy> xess_proxy_;
+  std::atomic<uint32_t> xess_present_multiplier_{1};
   std::unique_ptr<plume::RenderSwapChain> swap_chain_;
   std::vector<std::unique_ptr<plume::RenderFramebuffer>> framebuffers_;
   std::vector<std::unique_ptr<plume::RenderCommandSemaphore>> render_semaphores_;

@@ -33,6 +33,7 @@
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
 #include "fg_xess_present_capture.h"
 #include "fg_xess_frame_inputs.h"
+#include "fg_xess_multiplier.h"
 #include "fg_xess_sdk_tags.h"
 #include "latency_backend.h"
 #include "xess_api.h"
@@ -172,6 +173,8 @@ struct SwapChain::XessProxy {
   std::shared_ptr<latency::XellReducer> xell;
   xefg_swapchain_handle_t context = nullptr;
   XessFgSubmission submission;
+  XessFgMultiplier multiplier;
+  uint32_t device_limit = 0;
   uint64_t generated = 0, real = 0, status_failures = 0, skipped = 0;
   int last_skip = 0;
   int last_warning = 0;
@@ -189,6 +192,24 @@ struct SwapChain::XessProxy {
       last_warning = int(result);
       REXLOG_WARN("[gpu] XeSS FG: SDK warning {}; presenting the rendered frame", last_warning);
     }
+  }
+
+  bool ApplyMultiplier(int requested) {
+    const auto old_request = multiplier.requested();
+    const auto result = multiplier.Apply(requested, device.CheckLost("before XeSS count change"), [&](uint32_t count) {
+      return Check("set interpolated frames", api.xefgSwapChainSetNumInterpolatedFrames(context, count)) &&
+             !device.CheckLost("after XeSS count change");
+    });
+    if (result == XessFgMultiplier::Result::kFailed || result == XessFgMultiplier::Result::kUnavailable) {
+      failed = true;
+      REXLOG_WARN("[gpu] XeSS FG: multiplier unavailable; presenting without generation");
+      return false;
+    }
+    if (result == XessFgMultiplier::Result::kApplied || old_request != multiplier.requested()) {
+      REXLOG_INFO("[gpu] XeSS FG: requested {}x, active {}x, maximum {}x{}", multiplier.requested(),
+                  multiplier.effective(), multiplier.maximum(), multiplier.limited() ? " (limited by device or driver)" : "");
+    }
+    return true;
   }
 
   static bool Release(std::unique_ptr<XessProxy>& proxy) {
@@ -236,6 +257,7 @@ struct SwapChain::XessProxy {
         Check("query properties", api->xefgSwapChainGetProperties(proxy->context, &properties)) &&
         !device.CheckLost("XeSS context properties") &&
         properties.maxSupportedInterpolations) {
+      proxy->device_limit = properties.maxSupportedInterpolations;
       REXLOG_INFO("[gpu] XeSS FG: supports up to {} interpolations", properties.maxSupportedInterpolations);
       return proxy;
     }
@@ -255,7 +277,7 @@ struct SwapChain::XessProxy {
     auto& api = proxy.api;
     xefg_swapchain_d3d12_init_params_t params{};
     params.initFlags = XEFG_SWAPCHAIN_INIT_FLAG_INVERTED_DEPTH;
-    params.maxInterpolatedFrames = 1;
+    params.maxInterpolatedFrames = XEFG_SWAPCHAIN_USE_MAX_SUPPORTED_INTERPOLATED_FRAMES;
     params.creationNodeMask = params.visibleNodeMask = 1;
     params.uiMode = XEFG_SWAPCHAIN_UI_MODE_AUTO;
     xefg_swapchain_properties_t properties{};
@@ -291,6 +313,13 @@ struct SwapChain::XessProxy {
         proxy.device.CheckLost("XeSS UI composition") ||
         !Check("get proxy", api.xefgSwapChainD3D12GetSwapChainPtr(proxy.context, IID_PPV_ARGS(&chain))) ||
         !chain || proxy.device.CheckLost("XeSS proxy acquisition")) return {};
+    xefg_swapchain_d3d12_init_params_t actual{};
+    if (!Check("query initialization", api.xefgSwapChainD3D12GetInitializationParameters(proxy.context, &actual)) ||
+        proxy.device.CheckLost("XeSS initialization parameters")) return {};
+    REXLOG_INFO("[gpu] XeSS FG: device maximum {} interpolations, initialized maximum {}",
+                proxy.device_limit, actual.maxInterpolatedFrames);
+    proxy.multiplier.SetLimits(proxy.device_limit, actual.maxInterpolatedFrames);
+    if (!proxy.ApplyMultiplier(larecomp::settings::mcla_gpu_frame_generation_multiplier.Get())) return {};
     if (capture || (larecomp::settings::debug_menu.Get() && std::getenv("LARECOMP_XESS_FG_MARK_GENERATED"))) {
       if (Check("mark generated frames", api.xefgSwapChainEnableDebugFeature(
               proxy.context, XEFG_SWAPCHAIN_DEBUG_FEATURE_TAG_INTERPOLATED_FRAMES, 1, nullptr))) {
@@ -301,6 +330,32 @@ struct SwapChain::XessProxy {
   }
 #endif
 };
+
+uint32_t SwapChain::XessConfiguredMultiplier() const {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  return xess_proxy_ ? xess_proxy_->multiplier.effective() : 0;
+#else
+  return 0;
+#endif
+}
+
+bool SwapChain::XessMultiplierNeedsChange(int requested) const {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  return xess_proxy_ && xess_proxy_->multiplier.NeedsChange(requested);
+#else
+  (void)requested; return false;
+#endif
+}
+
+bool SwapChain::UpdateXessMultiplier(int requested) {
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  if (!xess_proxy_) return false;
+  if (xess_proxy_->multiplier.NeedsChange(requested) && !BeforeXessPresent({}, false)) return false;
+  return xess_proxy_->ApplyMultiplier(requested);
+#else
+  (void)requested; return false;
+#endif
+}
 
 void SwapChain::TagXessFrame(plume::RenderCommandList* list, const XessFrameInputs& inputs,
                              const latency::FrameId& id) {
@@ -313,7 +368,7 @@ void SwapChain::TagXessFrame(plume::RenderCommandList* list, const XessFrameInpu
   frame.jitter = {source.jitter[0], source.jitter[1]};
   frame.render = {source.geometry.render.width, source.geometry.render.height};
   frame.region = source.geometry.region;
-  frame.reset = source.reset;
+  frame.reset = source.reset || xess_proxy_->multiplier.reset_required();
   const auto resource = [](const HostImage* image) -> ID3D12Resource* {
     return image ? static_cast<ID3D12Resource*>(backend::NativeTextureHandle(image->texture.get())) : nullptr;
   };
@@ -338,13 +393,19 @@ bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   if (!xess_proxy_) return true;
   auto& proxy = *xess_proxy_;
-  if (device_->CheckLost("before XeSS present")) { proxy.submission.DeviceLost(); return false; }
+  if (device_->CheckLost("before XeSS present")) {
+    xess_present_multiplier_.store(1, std::memory_order_release);
+    proxy.submission.DeviceLost(); return false;
+  }
   XessFgSdkFrame empty;
   XessFgSdkTags tags(proxy.api, proxy.context, nullptr, empty,
                      [this] { return !device_->CheckLost("XeSS present"); });
   proxy.submission.BeforePresent(id, latency_ready && !proxy.failed, tags);
+  xess_present_multiplier_.store(proxy.submission.enabled() ? proxy.multiplier.effective() : 1,
+                                 std::memory_order_release);
   proxy.Warn(tags.warning_result());
   if (proxy.submission.failed() || proxy.failed) {
+    xess_present_multiplier_.store(1, std::memory_order_release);
     if (!device_->IsLost()) XessProxy::Check("prepare present", tags.last_result());
     return false;
   }
@@ -366,6 +427,7 @@ void SwapChain::AfterXessPresent() {
   if (status.framesPresented) {
     ++proxy.real;
     proxy.generated += status.framesPresented - 1;
+    if (status.frameGenResult == XEFG_SWAPCHAIN_RESULT_SUCCESS) proxy.multiplier.PresentSucceeded();
   }
   if (status.frameGenResult != XEFG_SWAPCHAIN_RESULT_SUCCESS) {
     ++proxy.skipped;
@@ -622,6 +684,7 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
 }
 
 bool SwapChain::ReleaseNativeChain() {
+  xess_present_multiplier_.store(1, std::memory_order_release);
   // Framebuffers name the back buffers, so they go before the chain.
   framebuffers_.clear();
   render_semaphores_.clear();
