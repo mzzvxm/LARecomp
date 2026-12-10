@@ -665,8 +665,8 @@ bool PollXellPacing(Device& device, SwapChain& chain,
   }
   if (m.xell_pacing.Stopped()) return chain.using_xess_proxy();
   if (!m.xell) RecoverXellAfterProxy(m.xell_recovery_pending, chain.using_xess_proxy(), [&] {
-    const bool fg_capable = GetXessFrameGenerationAvailability().reason == XessFgReason::kReady;
-    auto next = CreateXellReducer(device, chain, XellNeedsPassThrough(m.xell_debug, fg_capable));
+    const auto fg_capability = GetXessFrameGenerationAvailability();
+    auto next = CreateXellReducer(device, chain, XellNeedsPassThrough(m.xell_debug, fg_capability));
     std::lock_guard lock(m.xell_mutex);
     if (next && !m.xell_pacing.Stopped() && m.xell_ids.Attach()) {
       m.xell = std::move(next);
@@ -805,10 +805,10 @@ void Initialize(Device& device, SwapChain& swap_chain) {
     m.xell_test_wrap_started = false;
     m.xell_test_wrap_pending = false;
     m.xell_recovery_pending = false;
-    const bool fg_capable = GetXessFrameGenerationAvailability().reason == XessFgReason::kReady;
+    const auto fg_capability = GetXessFrameGenerationAvailability();
     const bool skip_xess = larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_skip_xess_defaults.Get();
     auto xell = skip_xess ? std::shared_ptr<XellReducer>{}
-                          : CreateXellReducer(device, swap_chain, XellNeedsPassThrough(m.xell_debug, fg_capable));
+                          : CreateXellReducer(device, swap_chain, XellNeedsPassThrough(m.xell_debug, fg_capability));
     m.xell_standalone = xell && !XellAdapterRefusal(device);
     m.xell_pacing.Restart();
     m.xell_state.ResetFailure();
