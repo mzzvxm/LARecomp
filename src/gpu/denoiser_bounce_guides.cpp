@@ -89,7 +89,7 @@ GuideView MakeBounceGuideView(Camera source, const float position[3], Rect rende
   projection[9] += 1.0f - sy - center_shift / float(grid.height);
   const auto raster_shift = source.jitter.value_or(std::array<float, 2>{});
   // A positive raster shift means the fixed pixel sampled farther left/up.
-  source.jitter = std::array{-raster_shift[0] / stride, -raster_shift[1] / stride};
+  source.jitter = GuideJitter(raster_shift, step);
   return {source, {position[0], position[1], position[2]}, grid, grid};
 }
 
