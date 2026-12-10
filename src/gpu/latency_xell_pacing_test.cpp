@@ -97,6 +97,52 @@ void CheckFrameGenerationHandover() {
         "a refused disable restores the old marker path and never acknowledges XeLL");
 }
 
+void CheckFrameGenerationDecision() {
+  using namespace mcla::gpu::latency;
+  XellFgHandover h;
+  uint64_t now = 100, retry = 0;
+  int disables = 0, held = 0, normal = 0, reports = 0, applied = 0;
+  bool succeeds = false, busy = true;
+  auto frame = [&] { h.Frame(now, retry, 10, [&] { ++disables; return succeeds; },
+      [&] { return busy; }, [&](bool) { ++reports; }, [&] { ++applied; },
+      [&] { ++held; }, [&] { ++normal; }); };
+  Check(!h.CanUpdate(false) && h.CanUpdate(true), "only a counting live reducer updates");
+  frame();
+  Check(normal == 1 && disables == 0, "without a request the ordinary frame runs");
+  h.Request(true);
+  frame();
+  Check(disables == 1 && reports == 1 && normal == 2 && !h.Ready(),
+        "a busy reducer keeps ordinary pacing without acknowledging");
+  ++now;
+  frame();
+  Check(disables == 1 && normal == 3, "the retry deadline prevents another driver call");
+  now = retry;
+  succeeds = true;
+  frame();
+  frame();
+  Check(disables == 2 && applied == 1 && held == 2 && normal == 3 && h.Ready(),
+        "acknowledged frames never run the ordinary reducer again");
+  h.Invalidate();
+  frame();
+  h.Invalidate();
+  frame();
+  Check(disables == 4 && applied == 3 && held == 4,
+        "each reducer transition requires its own acknowledgement");
+  h.Stop();
+  frame();
+  Check(!h.CanUpdate(true) && normal == 3 && held == 4, "device loss suppresses every update");
+  h.Reset();
+  frame();
+  Check(h.CanUpdate(true) && normal == 4, "a new session restores ordinary updates");
+  h.RequestWithCounting(true, false);
+  Check(h.Ready(), "a device without a reducer acknowledges immediately");
+  h.Reset();
+  h.Request(true);
+  succeeds = busy = false;
+  frame();
+  Check(!h.Ready() && reports == 2 && normal == 5, "a refused disable blocks XeLL and keeps ordinary pacing");
+}
+
 void CheckFrameGenerationPacing() {
   using namespace mcla::gpu::latency;
   XellFgHandover handover;
@@ -292,9 +338,9 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   Check(raw_marker != std::string::npos && latency.find("reducer->SetMarker(", raw_marker + 1) == std::string::npos,
         "every old-reducer marker goes through the in-flight gate");
   const auto update = Between(latency, "void OnFrameStart()", "void OnGuestSwap()");
-  has(update, "m.xell_fg_handover.Quiesce(", "the update thread acknowledges the handover");
-  has(update, "!reducer->DisableForXell()", "the handover waits for the reducer to turn off");
-  has(update, "if (!busy) m.xell_fg_handover.Block();", "a refused disable restores the old marker path");
+  has(update, "m.xell_fg_handover.CanUpdate(", "stopped sessions cannot enter the update decision");
+  has(update, "m.xell_fg_handover.Frame(", "the update thread uses the handover decision");
+  has(update, "reducer->DisableForXell()", "the handover waits for the reducer to turn off");
   has(update, "m.ring_marked[id % kRing].store(false", "a quiesced frame carries no old markers");
   has(Between(latency, "bool XellBlocksSchedule()", "bool XellPacedUpdate()"),
       "return M().xell_state.BlocksSchedule();", "schedule queries use the published owner and drain");
@@ -302,8 +348,19 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(emit, "m.xell_state.Emit(id, phase, allow_pacing, xell_update_paced,",
       "the reducer publishes the actual sleep result to the update latch");
   has(emit, "return reducer->Emit(id, phase);", "the sleep latch gets the driver's result");
-  has(Between(latency, "bool UseStreamline(bool on)", "void RearmDriver()"),
+  const auto stream = Between(latency, "bool UseStreamline(bool on)", "void RearmDriver()");
+  has(stream,
       "m.xell_fg_handover.Block();", "a refused previous-reducer disable blocks XeLL");
+  const auto first_invalidate = stream.find("m.xell_fg_handover.Invalidate();");
+  const auto second_invalidate = first_invalidate == std::string::npos ? std::string::npos
+      : stream.find("m.xell_fg_handover.Invalidate();", first_invalidate + 1);
+  Check(first_invalidate != std::string::npos && second_invalidate != std::string::npos,
+        "reducer replacement invalidates both before and after the swap");
+  has(Between(latency, "void Initialize(Device&", "bool Shutdown(ShutdownMode"),
+      "m.xell_fg_handover.Reset();", "initialization resets the handover");
+  has(Between(latency, "void RequestXellFgHandover(bool", "bool XellFgHandoverReady()"),
+      "m.xell_fg_handover.RequestWithCounting(wanted, counting);",
+      "a missing reducer can acknowledge the request immediately");
   const auto stop = Between(latency, "void StopXellFrames()", "void PollXellPacing(");
   has(stop, "m.xell_state.Stop();", "StopXellFrames clears published ownership");
   has(stop, "m.xell_pacing.Stop();", "StopXellFrames stops the controller");
@@ -488,6 +545,7 @@ void CheckDisplayChange() {
 
 int main(int argc, char** argv) {
   CheckFrameGenerationHandover();
+  CheckFrameGenerationDecision();
   CheckFrameGenerationPacing();
   CheckModes();
   CheckHandover();
