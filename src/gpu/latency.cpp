@@ -511,8 +511,13 @@ XellAvailability GetXellAvailability() {
   const auto reason = ResolveXellReason(m.xell_reason.load(std::memory_order_acquire),
       topology != PresentTopology::kUnknown, topology == PresentTopology::kSameAdapter, m.xell_state.Failed(),
       m.xell_standalone_confirmed.Confirmed());
+  bool context_present;
+  {
+    std::lock_guard lock(m.xell_mutex);
+    context_present = bool(m.xell);
+  }
   return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing(),
-          XellFgUsable(m.xell_active.load(std::memory_order_acquire), m.xell_state.Failed())};
+          XellFgUsable(context_present, m.xell_pacing.Stopped(), m.xell_state.Failed())};
 #endif
 }
 void RequestXellFgHandover(bool wanted) {
@@ -661,7 +666,8 @@ bool PollXellPacing(Device& device, SwapChain& chain,
   }
   if (m.xell_pacing.Stopped()) return chain.using_xess_proxy();
   if (!m.xell) RecoverXellAfterProxy(m.xell_recovery_pending, chain.using_xess_proxy(), [&] {
-    auto next = CreateXellReducer(device, chain, m.xell_debug);
+    const bool fg_capable = GetXessFrameGenerationAvailability().reason == XessFgReason::kReady;
+    auto next = CreateXellReducer(device, chain, XellNeedsPassThrough(m.xell_debug, fg_capable));
     std::lock_guard lock(m.xell_mutex);
     if (next && !m.xell_pacing.Stopped() && m.xell_ids.Attach()) {
       m.xell = std::move(next);
@@ -802,7 +808,7 @@ void Initialize(Device& device, SwapChain& swap_chain) {
     m.xell_test_wrap_pending = false;
     m.xell_recovery_pending = false;
     const bool fg_capable = GetXessFrameGenerationAvailability().reason == XessFgReason::kReady;
-    auto xell = CreateXellReducer(device, swap_chain, m.xell_debug || fg_capable);
+    auto xell = CreateXellReducer(device, swap_chain, XellNeedsPassThrough(m.xell_debug, fg_capable));
     m.xell_standalone = xell && !XellAdapterRefusal(device);
     m.xell_pacing.Restart();
     m.xell_state.ResetFailure();
