@@ -36,7 +36,7 @@ struct GpuFacts {
   std::optional<std::string> dlss;
   std::optional<std::vector<std::string>> refused_modes;
   std::optional<uint32_t> dlss_multiplier, xess_fg_maximum, xess_fg_device_maximum, xess_fg_multiplier;
-  std::optional<std::string> xess_fg_reason, xell_reason;
+  std::optional<std::string> xess_reason, xess_fg_reason, xell_reason;
   std::optional<std::string> latency, denoiser, dlss_rr, ray_regen;
   std::optional<bool> latency_auto, pcss, xell, xell_required, xell_running, xell_fg, xell_listed;
   std::optional<uint32_t> paper_white, peak_nits;

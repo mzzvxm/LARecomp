@@ -143,6 +143,7 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   Field(out, "fsr4", gpu.fsr4);
   Field(out, "dlss", gpu.dlss);
   Field(out, "xess", gpu.xess);
+  Field(out, "xess_reason", gpu.xess_reason);
   out.Key("dlss_modes_refused");
   if (gpu.refused_modes) {
     out.BeginArray();

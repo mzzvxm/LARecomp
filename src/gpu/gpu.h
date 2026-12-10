@@ -384,6 +384,19 @@ const Device* MachineFactsDevice();
 enum class Upscaler : uint8_t { kOff, kFsr31, kFsr4, kDlss, kXeSS, kCount };
 const char* UpscalerName(Upscaler upscaler);
 
+enum class XeSSSrReason : uint8_t { kNone, kFiles, kDevice, kDriver, kMemory, kVulkan, kFailed };
+constexpr const char* XeSSSrReasonText(XeSSSrReason reason) {
+  switch (reason) {
+    case XeSSSrReason::kFiles: return "Run Setup to install the Intel XeSS files";
+    case XeSSSrReason::kDevice: return "This graphics card does not support XeSS-SR";
+    case XeSSSrReason::kDriver: return "Update the graphics driver";
+    case XeSSSrReason::kMemory: return "Not enough video memory";
+    case XeSSSrReason::kVulkan: return "Vulkan driver lacks a feature XeSS-SR needs";
+    case XeSSSrReason::kFailed: return "Could not start XeSS-SR";
+    default: return "";
+  }
+}
+
 // The vendors' quality modes: their names and the render size as a share of the output. FSR 3.1
 // and FSR 4 share one table (Native AA 100%, Quality 67%, Balanced 59%, Performance 50%, Ultra
 // Performance 33%); DLSS's differs in the names (DLAA for the first) and in Balanced (58%).
@@ -418,6 +431,7 @@ struct UpscalerAvailability {
   bool xess_probe_enabled = false;
   bool xess_probed = false;
   bool xess_available = false;
+  XeSSSrReason xess_reason = XeSSSrReason::kNone;
   // DLSS takes a render size of its own for each mode at an output size (Ultra Performance's is exact,
   // the others lie in a range), so a mode can be unable to run at the output the renderer works at:
   // Ultra Performance needs a scene of a third of the output, which is under the 0.5x the scene is

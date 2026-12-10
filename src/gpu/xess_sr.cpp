@@ -167,7 +167,7 @@ class XeSSSrBackend final : public TemporalBackend {
     std::lock_guard lock(mutex_);
     status_.failed = true;
     status_.reason = reason;
-    PublishXeSSProbe(true, true, false);
+    PublishXeSSProbe(true, true, false, XeSSSrReason::kFailed);
   }
   bool Upscale(plume::RenderCommandList* list, const TemporalInputs& in) override {
     if (!Ready(request_) || in.render_size[0] != request_.render_size[0] ||
@@ -368,25 +368,28 @@ class XeSSSrBackend final : public TemporalBackend {
     status_.context_bytes = persistent_bytes_ + *temporary_bytes_;
   }
 
-  void EndProbe(std::string reason) {
+  void EndProbe(std::string reason, XeSSSrReason category = XeSSSrReason::kFailed) {
     REXLOG_INFO("[gpu] xess-sr: not ready: {}", reason);
     {
       std::lock_guard lock(mutex_);
       status_.state = BackendState::kUnavailable;
       status_.reason = std::move(reason);
     }
-    PublishXeSSProbe(true, true);
+    PublishXeSSProbe(true, true, false, category);
   }
 
   void Run(std::stop_token stop) {
     auto& device = *device_;
     if (!native_.device || device.IsLost()) {
-      EndProbe("no usable graphics device");
+      EndProbe("no usable graphics device", XeSSSrReason::kDevice);
       return;
     }
 #if defined(LARECOMP_GPU_HAS_VULKAN)
     if (vulkan_ && !xess::VulkanRequirementsEnabled(static_cast<VkDevice>(native_.device))) {
-      EndProbe(xess::VulkanRequirementsFailure());
+      const auto verdict = xess::StartupStatus()[0].verdict;
+      const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
+                         verdict == xess::Verdict::kWrongVersion;
+      EndProbe(xess::VulkanRequirementsFailure(), files ? XeSSSrReason::kFiles : XeSSSrReason::kVulkan);
       return;
     }
 #endif
@@ -397,14 +400,21 @@ class XeSSSrBackend final : public TemporalBackend {
     }
     REXLOG_INFO("[gpu] {}", xess::Describe(xess::StartupStatus()));
     if (!api_) {
-      EndProbe(xess::StartupStatus()[0].detail);
+      const auto verdict = xess::StartupStatus()[0].verdict;
+      const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
+                         verdict == xess::Verdict::kWrongVersion;
+      EndProbe(xess::StartupStatus()[0].detail, files ? XeSSSrReason::kFiles : XeSSSrReason::kFailed);
       return;
     }
     xess_context_handle_t context = nullptr;
     const auto code = CreateContext(&context);
     if (code != XESS_RESULT_SUCCESS || !context) {
+      const auto reason = code == XESS_RESULT_ERROR_UNSUPPORTED_DEVICE ? XeSSSrReason::kDevice :
+                          code == XESS_RESULT_ERROR_UNSUPPORTED_DRIVER ? XeSSSrReason::kDriver :
+                          code == XESS_RESULT_ERROR_DEVICE_OUT_OF_MEMORY ? XeSSSrReason::kMemory :
+                          XeSSSrReason::kFailed;
       EndProbe(std::string(CreateName()) + " failed: " + std::to_string(int(code)) +
-               (context ? "" : " without a context"));
+               (context ? "" : " without a context"), reason);
       return;
     }
     const auto destroy = [&](xess_context_handle_t handle) {

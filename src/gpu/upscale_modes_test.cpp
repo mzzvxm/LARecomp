@@ -24,6 +24,7 @@
 #include "settings/generated/settings_gpu.h"
 #include "temporal_backend.h"
 #include "upscale_modes.h"
+#include "xess_sr_policy.h"
 #include "upscale_sizes.h"
 
 using namespace mcla::gpu;
@@ -532,6 +533,7 @@ void SceneSizeCallSites(const std::filesystem::path& gpu) {
 }
 
 void XeSSStubStartup() {
+  Check(XeSSSrProbeEnabled(true) && !XeSSSrProbeEnabled(false), "XeSS probe runs on Windows without a debug switch");
   Check(!um::HasStartupPath(Upscaler::kXeSS), "a disabled XeSS probe does not affect startup");
   for (const bool ended : {false, true}) {
     PublishXeSSProbe(true, ended);
@@ -544,8 +546,10 @@ void XeSSStubStartup() {
   Check(!GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "an unfinished probe is not available");
   PublishXeSSProbe(true, true, true);
   Check(GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "a successful XeSS probe is available");
-  PublishXeSSProbe(true, true, false);
-  Check(!GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "a failed XeSS probe clears availability");
+  PublishXeSSProbe(true, true, false, XeSSSrReason::kDriver);
+  Check(!GetUpscalerAvailability().CanRun(Upscaler::kXeSS) &&
+            GetUpscalerAvailability().xess_reason == XeSSSrReason::kDriver,
+        "a failed XeSS probe publishes its refusal reason");
   PublishXeSSProbe(false, false);
   Check(!GetUpscalerAvailability().xess_probe_enabled &&
             !GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "shutdown clears the startup probe");
