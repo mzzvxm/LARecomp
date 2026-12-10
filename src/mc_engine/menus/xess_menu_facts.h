@@ -32,10 +32,11 @@ inline XessMenuFacts ReadXessMenuFacts(mcla::gpu::XessFgAvailability fg,
                                       mcla::gpu::latency::XellAvailability xell) {
     using namespace mcla::gpu;
     using namespace mcla::gpu::latency;
-    const bool fg_known = fg.reason != XessFgReason::kUnknown && fg.reason != XessFgReason::kProbing;
+    const auto capability = XessCapability(fg);
+    const bool fg_known = capability != XessFgReason::kUnknown && capability != XessFgReason::kProbing;
     const bool xell_known = xell.reason != XellReason::kUnknown && xell.reason != XellReason::kPending &&
                             xell.reason != XellReason::kDisplayUnknown;
-    return {fg_known ? std::optional{fg.reason == XessFgReason::kReady} : std::nullopt,
+    return {fg_known ? std::optional{capability == XessFgReason::kReady} : std::nullopt,
             fg_known ? std::optional{fg.running} : std::nullopt,
             xell_known ? std::optional{xell.reason == XellReason::kReady} : std::nullopt,
             (xell_known || xell.fg_usable) ? std::optional{xell.fg_usable} : std::nullopt,
