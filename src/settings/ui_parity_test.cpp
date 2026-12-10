@@ -548,6 +548,10 @@ void XessSrDisplay(const RuleBook& rules) {
     f.B("features.upscalers.xess", false); f.F("features.upscalers.xess_reason", "Update the graphics driver");
     f.State("PM_RxGpuUpsc", true, " (DRIVER)");
     f.B("features.upscalers.xess", true); f.F("features.upscalers.xess_reason", "");
+    f.facts.erase("live.active_upscaler");
+    f.State("PM_RxGpuAa", false, " (XeSS ON)");
+    f.F("live.active_upscaler", "off");
+    f.State("PM_RxGpuAa", true);
     f.F("live.active_upscaler", "fsr31");
     f.State("PM_RxGpuAa", false, " (FSR 3.1 ON)");
     f.F("live.active_upscaler", "xess");
