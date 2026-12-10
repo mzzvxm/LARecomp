@@ -21,9 +21,15 @@ int main() {
         state.requested() == 4 && state.effective() == 2 && state.limited(), "driver override retains the saved choice");
   check(state.Apply(3, false, set) == Result::kUnchanged && calls.size() == 1 && state.limited(),
         "equal effective choice does not call the SDK again");
+  check(!state.NeedsChange(3) && !state.NeedsChange(4), "a capped choice does not request another drain");
   state.SetLimits(3, 3);
   check(state.Apply(2, false, set) == Result::kApplied && calls.back() == 1, "initial count is explicit");
+  check(state.reset_required(), "initial count requests history reset");
+  state.PresentSucceeded();
+  check(!state.reset_required(), "successful present clears history reset");
+  check(state.NeedsChange(3) && !state.NeedsChange(2), "a new effective count requests a transition");
   check(state.Apply(3, false, set) == Result::kApplied && calls.back() == 2, "switch to 3x");
+  check(state.reset_required(), "count change requests history reset");
   check(state.Apply(4, false, set) == Result::kApplied && calls.back() == 3, "switch to 4x");
   check(state.Apply(2, false, set) == Result::kApplied && calls.back() == 1, "switch back to 2x");
   ok = false;
@@ -42,6 +48,15 @@ int main() {
   state.SetLimits(0, 3);
   check(state.Apply(2, false, set) == Result::kUnavailable && calls.size() == before_loss,
         "a device with no interpolations is unavailable");
+  int waits = 0, applies = 0;
+  const auto boundary = [&](bool changing, bool busy, bool wait_ok) {
+    return mcla::gpu::ApplyXessMultiplierAfterDrain(changing, busy,
+        [&] { ++waits; return wait_ok; }, [&] { ++applies; return true; });
+  };
+  check(boundary(true, true, true) && waits == 0 && applies == 0, "a busy drain defers the SDK count change");
+  check(boundary(true, false, false) == false && waits == 1 && applies == 0, "a failed idle wait refuses the change");
+  check(boundary(true, false, true) && waits == 2 && applies == 1, "a drained proxy applies the count once");
+  check(boundary(false, true, true) && waits == 2 && applies == 2, "an unchanged effective count needs no drain");
   std::printf("XeSS FG multiplier: %d failure(s)\n", failures);
   return failures != 0;
 }
