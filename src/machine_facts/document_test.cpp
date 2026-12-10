@@ -331,6 +331,16 @@ int main(int argc, char** argv) {
     Check(machine::WriteDocument(path, probe, error) && Read(path) == probe, "replacement keeps complete bytes");
     Check(machine::WriteDocument(output / "machine.game.json", machine::Serialize(facts, false, kUtc), error),
           "write final game fixture");
+    auto xess_facts = facts;
+    xess_facts.gpu.xess = true;
+    xess_facts.gpu.xess_fg = xess_facts.gpu.xess_fg_running = true;
+    xess_facts.gpu.xess_fg_maximum = xess_facts.gpu.xess_fg_device_maximum = xess_facts.gpu.xess_fg_multiplier = 2;
+    xess_facts.gpu.xess_fg_reason = "";
+    xess_facts.gpu.xell = false;
+    xess_facts.gpu.xell_reason = "XeLL requires XeSS frame generation on this GPU";
+    xess_facts.gpu.xell_required = xess_facts.gpu.xell_running = true;
+    Check(machine::WriteDocument(output / "machine.xess.json", machine::Serialize(xess_facts, false, kUtc), error),
+          "write XeSS capability fixture");
     Check(machine::WriteDocument(output / "machine.unresolved.json", missing, error),
           "write unresolved selection fixture");
     Check(!machine::WriteDocument(output / "absent" / "machine.json", probe, error) && !error.empty(),

@@ -87,6 +87,7 @@
             "fsr31": { "type": ["boolean", "null"] },
             "fsr4": { "type": ["boolean", "null"] },
             "dlss": { "type": ["string", "null"] },
+            "xess": { "type": ["boolean", "null"] },
             "dlss_modes_refused": { "type": ["array", "null"], "items": { "type": "string" } }
           }
         },
@@ -95,6 +96,12 @@
           "properties": {
             "fsr31": { "type": ["boolean", "null"] },
             "dlss": { "type": ["boolean", "null"] },
+            "xess": { "type": ["boolean", "null"] },
+            "xess_running": { "type": ["boolean", "null"] },
+            "xess_reason": { "type": ["string", "null"] },
+            "xess_multiplier_max": { "type": ["integer", "null"], "minimum": 2, "maximum": 4 },
+            "xess_device_multiplier_max": { "type": ["integer", "null"], "minimum": 2, "maximum": 4 },
+            "xess_multiplier": { "type": ["integer", "null"], "minimum": 2, "maximum": 4 },
             "dlss_card": { "type": ["boolean", "null"] },
             "dlss_multiplier_max": { "type": ["integer", "null"] },
             "dlss_after_restart": { "type": ["boolean", "null"] }
@@ -102,7 +109,9 @@
         },
         "latency": {
           "type": "object",
-          "properties": { "kind": { "type": ["string", "null"] }, "auto_on": { "type": ["boolean", "null"] } }
+          "properties": { "kind": { "type": ["string", "null"] }, "auto_on": { "type": ["boolean", "null"] },
+            "xell": { "type": ["boolean", "null"] }, "xell_reason": { "type": ["string", "null"] },
+            "xell_required": { "type": ["boolean", "null"] }, "xell_running": { "type": ["boolean", "null"] } }
         },
         "denoiser": {
           "type": "object",
