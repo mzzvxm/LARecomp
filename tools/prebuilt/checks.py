@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,7 +37,12 @@ BUILD_INPUTS = (
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
 VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess', 'nvapi'}
+VENDOR_PREFIXES = ('ffx_', 'xess_', 'sl_', 'nvsdk_ngx', 'nrddescs')
+VENDOR_NAMES = {'sl.h', 'nrd.h', 'nrd.hlsli', 'nvapi.h'}
+LEGACY_PUBLIC_HEADERS = {'ffx_a.h', 'ffx_fsr1.h'}
 HEADER_SUFFIXES = {'', '.h', '.hpp', '.hxx', '.hlsli', '.inc', '.inl'}
+CODE_SUFFIXES = HEADER_SUFFIXES | {'.c', '.cc', '.cpp', '.cxx'}
+INCLUDE = re.compile(rb'^\s*#\s*include\s*[<"]([^>"]+)', re.MULTILINE)
 
 
 def forbidden(path, local_sources):
@@ -44,6 +50,58 @@ def forbidden(path, local_sources):
     return (name.removesuffix('.obj').removesuffix('.o') in local_sources
             or path.suffix.lower() in {'.xex', '.rpf', '.iso', '.pack', '.pch', '.gch'}
             or name == 'race_line_twin_gen.h')
+
+
+def vendor_name(path):
+    name = path.name.casefold()
+    return (name in VENDOR_NAMES or (path.suffix.casefold() in {'.h', '.hpp', '.hlsli'}
+            and name.startswith(VENDOR_PREFIXES) and name not in LEGACY_PUBLIC_HEADERS))
+
+
+def project_source(path, source, tracked):
+    if tracked is None or path not in tracked or not path.is_relative_to(source):
+        return False
+    relative = path.relative_to(source)
+    return (relative.parts[:1] == ('src',)
+            and not any(part.casefold() in VENDOR_DIRS for part in relative.parts[1:-1]))
+
+
+def local_sources_from_cmake(text):
+    result = set()
+    for block in re.findall(r'set\(LARECOMP_PREBUILT_LOCAL_\w+\s+(.*?)\)', text, re.DOTALL):
+        result.update(re.findall(r'\b(?:src|thirdparty)/[^\s()#]+\.(?:cpp|c|cc)',
+                                 re.sub(r'#.*', '', block)))
+    return result
+
+
+class NameScan:
+    def __init__(self, local_sources):
+        self.local_sources = local_sources
+        self.candidates = []
+        self.local_refs = set()
+        self.public_refs = set()
+
+    def add(self, path, content):
+        parts = Path(path).parts
+        if not parts or parts[0] not in {'src', 'thirdparty'}:
+            return
+        vendor_dir = any(part.casefold() in VENDOR_DIRS for part in parts[1:-1])
+        project = parts[0] == 'src' and not vendor_dir
+        name = Path(path).name.casefold()
+        if not project and (vendor_name(Path(path)) or (vendor_dir and Path(path).suffix.casefold() in HEADER_SUFFIXES)):
+            self.candidates.append((path, name, vendor_name(Path(path))))
+        if (content is None or any(part in {'test', 'tests'} or part.endswith('-test') for part in parts[:-1])
+                or Path(path).name.endswith('_test.cpp')):
+            return
+        refs = self.local_refs if path in self.local_sources else self.public_refs
+        for value in INCLUDE.findall(content):
+            refs.add(value.decode('utf-8', errors='replace').replace('\\', '/').split('/')[-1].casefold())
+
+    def check(self):
+        for path, name, named in self.candidates:
+            local_only = name in self.local_refs and name not in self.public_refs
+            if not local_only and (named or name in self.public_refs):
+                raise ValueError(f'archive depends on a local-only input: {path}')
 
 
 def vendor_hashes(source, vendor_roots=()):
@@ -68,11 +126,13 @@ def manifest_hashes(manifest):
     for section in ('kits', 'local_kits'):
         for kit in manifest[section].values():
             for entry in kit.get('files', ()):
-                if Path(entry['path']).suffix.casefold() in HEADER_SUFFIXES:
+                if Path(entry['path']).suffix.casefold() in HEADER_SUFFIXES - {''}:
                     digest = entry['sha256'].casefold()
                     if len(digest) != 64 or any(char not in '0123456789abcdef' for char in digest):
                         raise ValueError(f'invalid vendor header digest: {entry["path"]}')
                     hashes.add(digest)
+    if not hashes:
+        raise ValueError('vendor header manifest has no digests')
     return hashes
 
 
@@ -91,13 +151,24 @@ def file_hash(path):
 
 def check_tracked_headers(source, hashes):
     entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
+    cmake = source / 'cmake/PrebuiltArchive.cmake'
+    scan = NameScan(local_sources_from_cmake(cmake.read_text(encoding='utf-8')) if cmake.exists() else set())
     for entry in entries:
         if entry:
-            check_vendor_header(source / entry, hashes)
+            path = source / entry
+            check_vendor_header(path, hashes)
+            content = path.read_bytes() if path.is_file() and path.suffix.casefold() in CODE_SUFFIXES else None
+            scan.add(entry, content)
+    scan.check()
 
 
-def check_commit_headers(source, commit, hashes, prefix=''):
+def check_commit_headers(source, commit, hashes, prefix='', scan=None):
     """Read the requested Git trees, including pinned submodules, without using the working tree."""
+    root = scan is None
+    if root:
+        cmake = subprocess.run(['git', '-C', str(source), 'show', f'{commit}:cmake/PrebuiltArchive.cmake'],
+                               capture_output=True, text=True, encoding='utf-8', timeout=180, check=False)
+        scan = NameScan(local_sources_from_cmake(cmake.stdout) if cmake.returncode == 0 else set())
     listing = subprocess.check_output(['git', '-C', str(source), 'ls-tree', '-rz', commit], timeout=180)
     blobs = []
     for item in listing.split(b'\0'):
@@ -107,10 +178,12 @@ def check_commit_headers(source, commit, hashes, prefix=''):
         _, kind, digest = info.split(b' ', 2)
         path = raw_path.decode('utf-8')
         if kind == b'commit':
-            check_commit_headers(source / path, digest.decode('ascii'), hashes, prefix + path + '/')
+            check_commit_headers(source / path, digest.decode('ascii'), hashes, prefix + path + '/', scan)
         elif kind == b'blob':
             blobs.append((digest, prefix + path))
     if not blobs:
+        if root:
+            scan.check()
         return
     with tempfile.TemporaryFile() as requests:
         requests.write(b''.join(digest + b'\n' for digest, _ in blobs))
@@ -126,16 +199,20 @@ def check_commit_headers(source, commit, hashes, prefix=''):
                     raise ValueError(f'cannot read tracked input from Git: {path}')
                 remaining = int(header[2])
                 content_hash = hashlib.sha256()
+                content = bytearray() if Path(path).suffix.casefold() in CODE_SUFFIXES else None
                 while remaining:
                     block = process.stdout.read(min(remaining, 1024 * 1024))
                     if not block:
                         raise ValueError(f'incomplete tracked input from Git: {path}')
                     remaining -= len(block)
                     content_hash.update(block)
+                    if content is not None:
+                        content.extend(block)
                 if process.stdout.read(1) != b'\n':
                     raise ValueError(f'incomplete tracked input from Git: {path}')
                 if content_hash.hexdigest() in hashes:
                     raise ValueError(f'archive depends on a vendor header: {path}')
+                scan.add(path, bytes(content) if content is not None else None)
             if process.wait() != 0:
                 raise ValueError('cannot read tracked inputs from Git')
         finally:
@@ -144,6 +221,8 @@ def check_commit_headers(source, commit, hashes, prefix=''):
                 process.kill()
                 process.wait()
             process.stdout.close()
+    if root:
+        scan.check()
 
 
 def output(*command):
@@ -193,7 +272,7 @@ def compiled_dependencies(log, build, objects):
 
 
 def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sources=(),
-                  hashes=(), vendor_roots=(), dependencies=()):
+                  hashes=(), vendor_roots=(), dependencies=(), require_tracked=True):
     roots = [source, build, *trusted_roots]
     for path in sorted(set(inputs)):
         if any(path.is_relative_to(root) for root in vendor_roots):
@@ -201,7 +280,8 @@ def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sour
         if path in dependencies or path.suffix.casefold() in HEADER_SUFFIXES:
             check_vendor_header(path, hashes)
         relative = next((path.relative_to(root) for root in roots if path.is_relative_to(root)), path)
-        if forbidden(path, local_sources) or any(part.casefold() in VENDOR_DIRS for part in relative.parts):
+        if (forbidden(path, local_sources) or (vendor_name(path) and not project_source(path, source, tracked))
+                or any(part.casefold() in VENDOR_DIRS for part in relative.parts)):
             raise ValueError(f'archive depends on a local-only input: {path}')
         if path.is_relative_to(build):
             relative = path.relative_to(build).as_posix()
@@ -216,7 +296,7 @@ def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sour
             allowed = any(path.is_relative_to(root) for root in trusted_roots)
         if not allowed:
             raise ValueError(f'archive input is outside the public closure: {path}')
-        if (tracked is not None and path.is_relative_to(source) and not path.is_relative_to(build)
+        if (require_tracked and tracked is not None and path.is_relative_to(source) and not path.is_relative_to(build)
                 and path not in tracked):
             raise ValueError(f'archive input is not tracked in the recursive source checkout: {path}')
 
@@ -253,14 +333,12 @@ def check_archive(args):
     headers = set(compiled_dependencies(output(*ninja, 'deps'), build, objects))
     headers = {path.resolve() for path in headers}
     inputs.update(headers)
-    tracked = None
-    if getattr(args, 'tracked', False):
-        entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
-        tracked = {source / entry for entry in entries if entry}
+    entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
+    tracked = {source / entry for entry in entries if entry}
     vendor_roots = [path.resolve() for path in getattr(args, 'vendor_root', [])]
     hashes = vendor_hashes(source, vendor_roots)
     check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources,
-                  hashes, vendor_roots, headers)
+                  hashes, vendor_roots, headers, getattr(args, 'tracked', False))
     check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
     print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
 
