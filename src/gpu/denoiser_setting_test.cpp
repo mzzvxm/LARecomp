@@ -290,6 +290,22 @@ void RouterChecks() {
         "submitted NRD takeover invalidates the old owned history and restarts NRD");
   const auto unavailable = dn::Complete(dn::Select({Choice::kNrd, true}), owned);
   Check(!dn::HistoryChange(Route::kOwned, unavailable).changed, "an unavailable NRD request leaves the running owned history valid");
+  for (const auto site : {Site::kCitySun, Site::kBounce, Site::kLocalShadows}) {
+    (void)site;
+    dn::StartLatch start;
+    Check(!start.Observe(dn::StartAttempt::kFailed, 1280, 720) && !start.unavailable(), "one failed start retries");
+    Check(!start.Observe(dn::StartAttempt::kFailed, 1280, 720) && !start.unavailable(), "two failed starts retry");
+    Check(!start.Observe(dn::StartAttempt::kReady, 1280, 720) && !start.unavailable(), "a successful start resets failures");
+    Check(!start.Observe(dn::StartAttempt::kFailed, 1280, 720), "a new failure begins a new sequence");
+    Check(!start.Observe(dn::StartAttempt::kNone, 1280, 720), "a busy or dropped frame is not a start");
+    Check(!start.Observe(dn::StartAttempt::kFailed, 1920, 1080), "a size change begins a new sequence");
+    Check(!start.Observe(dn::StartAttempt::kFailed, 1920, 1080), "second failure at new size retries");
+    Check(start.Observe(dn::StartAttempt::kFailed, 1920, 1080) && start.unavailable(), "third consecutive start failure latches");
+    Check(!start.Observe(dn::StartAttempt::kFailed, 1920, 1080) && start.unavailable(), "the latch reports once");
+    Check(!start.Observe(dn::StartAttempt::kReady, 1920, 1080) && start.unavailable(), "a latched effect stays unavailable for the session");
+    start.Reset();
+    Check(!start.unavailable(), "a new session clears the latch");
+  }
 }
 
 // ---------------------------------------------------------------------------
