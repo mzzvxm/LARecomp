@@ -808,6 +808,11 @@ int main(int argc, char** argv) {
     CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 32.01f) == 1);
     CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 0.0f) == 1);
     CHECK(mcla::gpu::nrd_sun::CountOverBound(count, 200.0f) == 2);
+    CHECK(mcla::gpu::nrd_sun::SurveyReady(false, true, 1, 100));
+    CHECK(!mcla::gpu::nrd_sun::SurveyReady(true, true, 1, 100));
+    CHECK(!mcla::gpu::nrd_sun::SurveyReady(false, false, 99, 100));
+    CHECK(mcla::gpu::nrd_sun::SurveyReady(false, false, 100, 100));
+    CHECK(!mcla::gpu::nrd_sun::SurveyReady(true, false, 100, 100));
   }
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 1.0f) - 0.5f) < 1e-6f);
   CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 0.65f) - 0.325f) < 1e-6f);
