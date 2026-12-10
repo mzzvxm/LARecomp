@@ -1288,6 +1288,26 @@ void TwinChecks() {
 // false) and for lamps already lit by the game. Both cases match LpPixelLight. The shared model stays near the original brightness for typical rough dielectrics
 // while changing highlights and metals.
 void PbrLightChecks() {
+  {
+    const auto head = HeadlightOf(1, 0.0f);
+    const auto hhead = hlsl_shim::LlUnpack(ShimRow(head));
+    const float lamp_pos[] = {0.0f, 1.0f, 0.0f};
+    auto lamp = GameLamp(lamp_pos, 20.0f, false);
+    lamp.flags &= ~kLightFlagGameLit;
+    const auto hlamp = hlsl_shim::LlUnpack(ShimRow(lamp));
+    for (const uint32_t cls : {GB_CLASS_ROAD, GB_CLASS_WET_ROAD}) {
+      const auto cpu = lp::MakeMaterial(0.7f, cls, false, true, false);
+      const auto gpu = hlsl_shim::LpMakeMaterial(0.7f, cls, false, true, false);
+      Check(!lp::UsesPbr(head, cpu) && !hlsl_shim::LpUsesPbr(hhead, gpu),
+            "a headlight on a road uses the forward-compatible light model");
+      Check(lp::UsesPbr(lamp, cpu) && hlsl_shim::LpUsesPbr(hlamp, gpu),
+            "another light on a road keeps the PBR model");
+    }
+    const auto body = lp::MakeMaterial(0.7f, GB_CLASS_PAINT, false, true, true);
+    const auto hbody = hlsl_shim::LpMakeMaterial(0.7f, GB_CLASS_PAINT, false, true, true);
+    Check(lp::UsesPbr(head, body) && hlsl_shim::LpUsesPbr(hhead, hbody),
+          "a headlight on vehicle paint keeps the PBR model");
+  }
   Lcg rng;
   int finite_bad = 0, off_differs = 0, game_differs = 0, cases = 0, pbr_cases = 0, game_cases = 0;
   double old_sum = 0, new_sum = 0, new_metal_sum = 0, old_metal_sum = 0;
@@ -1421,8 +1441,7 @@ void PbrLightChecks() {
     }
     const auto road = hlsl_shim::LpMakeMaterial(0.3f, GB_CLASS_ROAD, false, pbr_on, false);
     const auto road_lit = hlsl_shim::LpLightAt(headlight, receiver_globals, plate, rear, white, 1.0f, road);
-    const auto road_full = pbr_on ? hlsl_shim::LpPixelLightPbr(headlight, receiver_globals, plate, rear, white, 1.0f, road)
-                                 : hlsl_shim::LpPixelLight(headlight, receiver_globals, plate, rear, white, 1.0f);
+    const auto road_full = hlsl_shim::LpPixelLight(headlight, receiver_globals, plate, rear, white, 1.0f);
     Check(road_full.x > 0.0f && road_lit.x == road_full.x, "the road takes the full headlight term");
   }
 
