@@ -2168,6 +2168,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
   FillTextureTables(view, fetch_mask, surface_fetch_mask, scale, shared, d.scene ? SceneBias() : 0);
   shared.reserved_v7[0] = 0.0f;
   if (d.ps && (d.ps->flags & larecomp::shaderpack::kFlagPuddleMask) && (ps_fetch_mask & (1u << 3))) {
+    const auto puddle_start = Clock::now();
     if (!last_fetch_[3] || !last_fetch_[3]->is_texture) {
       textures_->NotePuddleFallback(puddle_mask::Fallback::kUnavailable);
     } else if (last_fetch_[3]->from_product) {
@@ -2177,6 +2178,7 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
       view.FetchGroup(3, words);
       shared.reserved_v7[0] = textures_->PuddleMask(ReadTextureFetch(words)) ? 1.0f : 0.0f;
     }
+    textures_->NotePuddleDraw(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - puddle_start).count()));
   }
   if (title_puddle_capture_ && title_puddle_capture_->Wants(r.ps_identity) && list_ && resolve_ && upload_) {
     if (title_puddle_capture_->NeedsUpload()) BindFramebuffer(list_, nullptr);

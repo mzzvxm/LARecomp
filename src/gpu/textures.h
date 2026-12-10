@@ -348,6 +348,7 @@ class TextureCache {
   // Inspect the bound texture's sampled mip levels for a whole-surface puddle.
   bool PuddleMask(const TextureFetch& fetch);
   void NotePuddleFallback(puddle_mask::Fallback reason) { puddle_mask::CountFallback(stats_.puddle_fallback, reason); }
+  void NotePuddleDraw(uint64_t ns) { ++stats_.puddle_draws; stats_.puddle_draw_ns += ns; }
   // Every memoized binding goes.
   void BumpEpoch() { ++epoch_; }
 
@@ -449,11 +450,7 @@ class TextureCache {
     uint64_t version = 1;           // bumped by write notifications
     uint64_t content_hash = 0;      // ContentHashOf: the base level's XXH3-64 as of content_version
     uint64_t content_version = 0;   // the `version` it was taken at (0: not taken)
-    uint64_t puddle_version = 0;
-    uint32_t puddle_signature = 0;
-    bool puddle_cached = false;
-    bool puddle_watched = false;
-    bool puddle_selected = false;
+    puddle_mask::Memo puddle;
     uint64_t uploaded_version = 0;  // 0 = never uploaded
     uint64_t uploaded_hash = 0;     // hashed mode: the guest bytes uploaded
     uint64_t last_frame = 0;
@@ -595,6 +592,7 @@ class TextureCache {
 
   struct Stats {
     puddle_mask::FallbackCounts puddle_fallback{};  // draw bindings that kept their original mask
+    uint64_t puddle_draws = 0, puddle_draw_ns = 0, puddle_decodes = 0, puddle_decode_ns = 0, puddle_selected = 0;
     uint64_t lookups = 0;  // Bind2D calls (the Scene's memo misses)
     uint64_t product_hits = 0;
     uint64_t product_reduced = 0;  // ... bound through a copy reduced to the reader's scale
