@@ -666,7 +666,6 @@ void CityRtShadow::ProcessReadback(uint32_t slot, FrameWork work, uint64_t frame
       const float excess = std::bit_cast<float>(words[rules::kStatSigmaOverBound]);
       const uint64_t total = nrd_sun::CountOverBound(*sigma_over_bound_count_, excess);
       REXLOG_DEBUG("[denoiser] city-sun nrd frame {} over-bound {} footprint-px {} total {}", frame, excess > 0.0f, excess, total);
-      if (excess > 0.0f) REXLOG_INFO("[denoiser] city-sun nrd frame {} over-bound footprint-px {} total {}", frame, excess, total);
       if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", *update,
                                (words[rules::kStatSigmaCap] & 2u) ? "false" : "unknown");
     }
