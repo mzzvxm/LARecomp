@@ -1,0 +1,11 @@
+scene xess-multiplier fps 30 step 1/30
+world hour 12 hold weather nice traffic off peds off parked off police off
+at 0 hud on
+at 0 car player at 2132,-10.14,400.2 heading 90
+cam 0 rig orbit car:player r 8 az 0..120 over 30 el 10 at 0 0.5 0 fov 50 ease linear
+at 8 set mcla_gpu_frame_generation_multiplier 3
+at 16 set mcla_gpu_frame_generation_multiplier 4
+at 24 set mcla_gpu_frame_generation_multiplier 2
+at 30 capture fps 30 name xess-multiplier sink none
+at 30.2 capture off
+end 32
