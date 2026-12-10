@@ -32,16 +32,10 @@ constexpr const char* kPrefix = "[headlights]";
 constexpr uint32_t kBoxBudget = 4;
 // Frames a lens mesh's box is kept after it was last seen.
 constexpr uint64_t kBoxKeepFrames = 900;
-// How many lens draws of one car a frame are kept (the rest are duplicates: the pause menu's and the garage's views draw the car again).
-constexpr size_t kLensesPerCar = 32;
 // Guest frames between two census lines.
 constexpr uint64_t kLogFrames = 300;
 // A car whose entity is this near the player's vehicle is the player's.
 constexpr double kPlayerRadius = 3.0;
-// Lens draws whose car frames (gWorld) are this near are one car's.
-constexpr double kSameCar = 0.3;
-// Cars a frame keeps (the lens draws of more are dropped).
-constexpr size_t kMaxCars = 32;
 // The look-at-the-sun frame in the day (one in this many).
 constexpr uint64_t kDayProbeFrames = 30;
 // How old a headlight point of the game's may be and still count (ms): the hook notes a point every frame it is submitted.
@@ -404,31 +398,11 @@ void HeadlightRig::OnMainDraw(const MainDraw& d) {
     ++lens_no_pose_;
     return;
   }
-  CarObservation* car = nullptr;
-  for (CarObservation& seen : cars_) {
-    if (Distance(seen.pose.position, pose.position) < kSameCar) {
-      car = &seen;
-      break;
-    }
-  }
-  if (!car) {
-    if (cars_.size() >= kMaxCars) {
-      return;
-    }
-    cars_.emplace_back();
-    car = &cars_.back();
-    car->pose = pose;
-  }
-  if (car->lenses.size() >= kLensesPerCar) {
-    return;
-  }
   std::array<double, 3> centre{};
   if (LensCentre(d, m, centre.data())) {
-    if (!headlight_rules::LensOffRoot(pose.position, centre.data())) {
+    if (headlight_rules::ObserveLens(cars_, pose, centre) == headlight_rules::LensObservation::kAtRoot) {
       ++lens_at_root_;  // a lamp is at one of the car's ends: this is a sprite's centre, or a mesh whose box was unreadable (the bone's origin)
-      return;
     }
-    car->lenses.push_back(centre);
   }
 }
 
@@ -469,7 +443,7 @@ void HeadlightRig::OnPresent(uint64_t scene_frame) {
   };
   std::vector<LensLamp> lens_lamps;
   uint32_t cars = 0;
-  for (const CarObservation& car : cars_) {
+  for (const headlight_rules::CarObservation& car : cars_) {
     ++cars;
     const headlight_rules::Pose& pose = car.pose;
     const size_t lens_count = car.lenses.size();
