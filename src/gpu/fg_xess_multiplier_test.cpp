@@ -1,6 +1,7 @@
 #include "fg_xess_multiplier.h"
 #include "fg_xess_probe.h"
 #include "fg_xess_status.h"
+#include "xess_sr_policy.h"
 
 #include <cstdio>
 #include <vector>
@@ -13,6 +14,8 @@ int main() {
   const auto check = [&](bool ok, const char* message) {
     if (!ok) { std::printf("FAIL: %s\n", message); ++failures; }
   };
+  check(!mcla::gpu::SkipAutomaticXess(false, true) && !mcla::gpu::SkipAutomaticXess(true, false) &&
+        mcla::gpu::SkipAutomaticXess(true, true), "automatic XeSS is skipped only with the debug menu and switch");
   XessFgMultiplier state;
   std::vector<uint32_t> calls;
   bool ok = true;
