@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import build
+import checks
 from checks import (
     check_archive,
     check_closure,
@@ -149,6 +150,14 @@ class Fixture(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'vendor'):
                 check_closure([path], self.source, self.build, [kit], hashes=hashes, vendor_roots=[kit])
 
+        unusual = kit / 'unbranded.data'
+        unusual.write_bytes(b'nonstandard vendor header')
+        renamed = self.source / 'src/include.data'
+        renamed.write_bytes(unusual.read_bytes())
+        hashes = vendor_hashes(self.source, [kit])
+        with self.assertRaisesRegex(ValueError, 'vendor'):
+            check_closure([renamed], self.source, self.build, [], hashes=hashes, dependencies={renamed})
+
     def test_tracked_vendor_copy_fails_before_the_build(self):
         header = self.source / 'new_header.h'
         header.write_bytes(b'pinned vendor header')
@@ -173,8 +182,25 @@ class Fixture(unittest.TestCase):
         provision.assert_not_called()
         archive_build.assert_not_called()
 
+    def test_commit_preflight_uses_supplied_vendor_roots(self):
+        kit = self.root / 'kit'
+        kit.mkdir()
+        (kit / 'header.unusual').write_bytes(b'vendor')
+        argv = ['checks.py', '--source', str(self.source), '--scan-commit', '123', '--vendor-root', str(kit)]
+        manifest = json.dumps({'kits': {}, 'local_kits': {}})
+        with (patch.object(sys, 'argv', argv), patch('checks.output', return_value=manifest),
+              patch('checks.check_commit_headers') as scan):
+            self.assertEqual(checks.main(), 0)
+        self.assertIn(hashlib.sha256(b'vendor').hexdigest(), scan.call_args.args[2])
+
+    def test_invalid_pinned_header_digest_fails_closed(self):
+        bad = {'kits': {'example': {'files': [{'path': 'kit.h', 'sha256': 'bad'}]}}, 'local_kits': {}}
+        (self.source / 'cmake/deps.json').write_text(json.dumps(bad), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'invalid vendor header digest'):
+            vendor_hashes(self.source)
+
     def test_commit_scan_uses_frozen_bytes_and_accepts_project_names(self):
-        header = self.source / 'xess_project.inc'
+        header = self.source / 'xess_project.data'
         header.write_bytes(b'vendor bytes')
         empty_config = self.root / 'empty-gitconfig'
         empty_config.touch()
@@ -183,7 +209,7 @@ class Fixture(unittest.TestCase):
         def git(*args):
             return subprocess.check_output(['git', '-C', str(self.source), *args], env=env, timeout=15)
         git('init')
-        git('add', 'xess_project.inc')
+        git('add', 'xess_project.data')
         git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
             'commit', '-m', 'fixture')
         commit = git('rev-parse', 'HEAD').decode().strip()
