@@ -184,10 +184,11 @@ void ReleaseXell();
 bool XellOwnsPacing();
 void RequestXellFgHandover(bool wanted);
 bool XellFgHandoverReady();
+bool XellPacingUnavailable();
 bool XellBlocksSchedule();
 bool XellProxyTeardownReady();
 bool XellProxyCallsRetired();
-void PollXellPacing(Device& device, SwapChain& chain,
+bool PollXellPacing(Device& device, SwapChain& chain,
                     bool generated, bool xess_requested, bool vsync,
                     const std::function<bool()>& suspend_xess,
                     const std::function<void()>& retire_deadline,

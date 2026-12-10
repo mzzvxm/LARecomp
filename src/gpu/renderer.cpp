@@ -1832,6 +1832,7 @@ int64_t Renderer::FlushDeferredPresent(bool wait, bool measure_deadline_wait) {
 
 
 bool Renderer::ApplySwapChainSettings() {
+  if (xess_chain_drain_) xess_chain_drain_ = KeepXellChainDrain(true, swap_chain_.NeedsRebuild());
   if (MaybeForceSwapChainLoss()) return true;
   return ApplySwapChainBoundary([this] { return swap_chain_.lost(); },
                                 [this] { return RecoverSwapChain(); },
@@ -2130,7 +2131,10 @@ void Renderer::ExecutePresent(PresentSource source) {
         ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get()) ==
             FrameGenerationProvider::kXeSS &&
         mcla::display::WantedMode() != mcla::display::Mode::kExclusive;
-    latency::PollXellPacing(device_, swap_chain_,
+    latency::RequestXellFgHandover(XellHandoverRequested(
+        had_xess, guest_has_presented_, xess_requested,
+        had_xess && mc::cinematic::FixedStepActive(), had_xess && latency::XellPacingUnavailable()));
+    if (latency::PollXellPacing(device_, swap_chain_,
         fg_.active() || dlssg_.active() || swap_chain_.using_xess_proxy() || frame_generation_waits_for_xell_,
         xess_requested, WantsSwapChainVsync(), [this] {
           const bool ok = swap_chain_.BeforeXessPresent({}, false);
@@ -2144,7 +2148,7 @@ void Renderer::ExecutePresent(PresentSource source) {
           if (fg_.active() || dlssg_.active()) return false;
           frames_.WaitIdle();
           return !device_.CheckLost("before rebuilding the XeSS proxy");
-        });
+        })) xess_proxy_failed_ = true;
     if (had_xess && !swap_chain_.using_xess_proxy()) {
       xess_proxy_failed_ = true;
       if (!device_.IsLost()) dlss::SwapChainRecreated();
@@ -2364,7 +2368,6 @@ bool Renderer::ApplyFrameGenerationSetting() {
   if (ShuttingDown() || device_.IsLost()) return false;
   using Provider = FrameGenerationProvider;
   const bool xess_active = swap_chain_.using_xess_proxy();
-  latency::RequestXellFgHandover(XellHandoverRequested(xess_active, guest_has_presented_));
   const auto fsr = fg_.Poll(!dlssg_.active() && !xess_active);
   const auto dlss = dlssg_.Poll();
   const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
@@ -2423,7 +2426,6 @@ bool Renderer::SwitchXessProxy(bool on) {
   if (!on) swap_chain_.RecreateOn(nullptr, swap_chain_.hdr(), vsync);
   latency_change.Replaced(swap_chain_);
   if (device_.CheckLost("after changing the XeSS proxy")) return false;
-  latency::RequestXellFgHandover(XellHandoverRequested(swap_chain_.using_xess_proxy(), guest_has_presented_));
   if (!swap_chain_.using_xess_proxy()) {
     xess_proxy_failed_ = on;
     dlss::SwapChainRecreated();

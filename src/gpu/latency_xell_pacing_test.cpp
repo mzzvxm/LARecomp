@@ -151,10 +151,17 @@ void CheckFrameGenerationDecision() {
 }
 
 void CheckInitialFrameHandover() {
-  const auto request = mcla::gpu::XellHandoverRequested;
+  const auto request = [](bool proxy, bool guest, bool wanted = true, bool fixed = false, bool failed = false) {
+    return mcla::gpu::XellHandoverRequested(proxy, guest, wanted, fixed, failed);
+  };
   Check(!request(true, false), "a proxy installed during loading keeps the old reducer until the first guest frame");
   Check(request(true, true), "a proxy with a guest frame requests the handover");
   Check(!request(false, true), "removing the proxy releases the handover request");
+  Check(!request(true, true, true, true, false), "fixed-step frames do not hold the old reducer off");
+  Check(!request(true, true, false, false, false), "a suspended proxy does not request XeLL pacing");
+  Check(!request(true, true, true, false, true), "a failed XeLL session does not request ownership");
+  Check(!mcla::gpu::KeepXellChainDrain(true, false), "a canceled switch clears its chain drain");
+  Check(mcla::gpu::KeepXellChainDrain(true, true), "a pending switch keeps its chain drain");
 }
 
 void CheckFrameGenerationPacing() {
@@ -219,6 +226,81 @@ struct Fixture {
     });
   }
 };
+
+void CheckRestoreGate() {
+  using namespace mcla::gpu::latency;
+  Fixture f;
+  XellFgHandover h;
+  h.RequestWithCounting(true, false);
+  f.Step(XellMode{true, 16667});
+  RequestFgHandover(h, f.pacing, false, true, false, true);
+  Check(h.MustKeepOff(), "the old reducer stays off while the XeLL mode may still be active");
+  f.gpu_busy = true;
+  Check(f.Step({}) == Result::kDraining, "returning to the old reducer waits for GPU work");
+  f.now += std::chrono::seconds(1);
+  f.gpu_busy = false;
+  f.Step({});
+  RequestFgHandover(h, f.pacing, false, true, false, true);
+  Check(!h.MustKeepOff() && f.now < XellPacing::Clock::time_point{} + XellPacing::kDrainLimit,
+        "the old reducer resumes after the XeLL mode is off within the drain budget");
+}
+
+void CheckProxyFallbackSequence() {
+  using namespace mcla::gpu::latency;
+  Fixture f;
+  XellFgHandover h;
+  bool chain_drain = false;
+  const auto update = [&](bool requested, bool fixed, bool pending) {
+    chain_drain = mcla::gpu::KeepXellChainDrain(chain_drain, pending);
+    const bool want = mcla::gpu::XellHandoverRequested(true, true, requested && !chain_drain, fixed, false);
+    RequestFgHandover(h, f.pacing, want, true, f.pacing.Draining(), true);
+    if (want) h.Quiesce([] { return true; });
+    f.Step(XellFgMode(want, h.HoldForXell(), fixed, false, 60));
+    RequestFgHandover(h, f.pacing, want, true, f.pacing.Draining(), true);
+  };
+  update(true, false, false);
+  Check(f.pacing.OwnsPacing() && h.MustKeepOff(), "the proxy can hand pacing to XeLL");
+  update(true, true, false);
+  Check(!f.pacing.OwnsPacing() && !h.MustKeepOff(), "fixed-step frames return the old reducer after draining");
+  update(true, false, false);
+  Check(f.pacing.OwnsPacing() && h.MustKeepOff(), "XeLL resumes after fixed-step capture");
+  chain_drain = true;
+  update(true, false, false);
+  Check(!chain_drain && f.pacing.OwnsPacing(), "a canceled chain switch does not strand the proxy");
+}
+
+void CheckUnavailableFallback() {
+  using namespace mcla::gpu::latency;
+  Fixture f;
+  XellPacingState state;
+  XellFgHandover h;
+  h.RequestWithCounting(true, false);
+  f.Step(XellMode{true, 16667});
+  f.accept_mode = false;
+  Check(f.Step({}) == Result::kRefused, "the XeLL disable can be refused");
+  auto context = std::make_shared<int>(1);
+  std::shared_ptr<int> retiring;
+  Check(!RetireUnavailableXell(f.pacing, state, true, context, true, true, retiring),
+        "the proxy must release the XeLL context before fallback");
+  Check(!RetireUnavailableXell(f.pacing, state, true, context, false, false, retiring),
+        "GPU work must finish before fallback");
+  Check(!RetireUnavailableXell(f.pacing, state, false, context, false, true, retiring),
+        "in-flight XeLL calls must finish before fallback");
+  auto retained = context;
+  Check(!RetireUnavailableXell(f.pacing, state, true, context, false, true, retiring),
+        "a retained context cannot be retired by the old reducer");
+  retained.reset();
+  Check(RetireUnavailableXell(f.pacing, state, true, context, false, true, retiring) && !context && retiring,
+        "a failed context is retired after proxy and GPU work finish");
+  retiring.reset();
+  RequestFgHandover(h, f.pacing, false, true, false, bool(context));
+  Check(!h.MustKeepOff(), "the old reducer resumes after the failed context is retired");
+  int ordinary = 0;
+  uint64_t retry = 0;
+  h.Frame(1, retry, 1, [] { return true; }, [] { return false; }, [](bool) {}, [] {}, [] {},
+          [&] { ++ordinary; });
+  Check(ordinary == 1, "a failed XeLL mode runs the old reducer on the next frame");
+}
 
 void CheckModes() {
   Check(StandaloneXellMode(true, true, false, false, 60) == XellMode{true, 16667},
@@ -373,18 +455,18 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(Between(latency, "void Initialize(Device&", "bool Shutdown(ShutdownMode"),
       "m.xell_fg_handover.Reset();", "initialization resets the handover");
   has(Between(latency, "void RequestXellFgHandover(bool", "bool XellFgHandoverReady()"),
-      "m.xell_fg_handover.RequestWithCounting(wanted, counting);",
+      "RequestFgHandover(m.xell_fg_handover, m.xell_pacing, wanted, counting,",
       "a missing reducer can acknowledge the request immediately");
-  const auto stop = Between(latency, "void StopXellFrames()", "void PollXellPacing(");
+  const auto stop = Between(latency, "void StopXellFrames()", "bool PollXellPacing(");
   has(stop, "m.xell_state.Stop();", "StopXellFrames clears published ownership");
   has(stop, "m.xell_pacing.Stop();", "StopXellFrames stops the controller");
-  const auto poll = Between(latency, "void PollXellPacing(", "void ReleaseXell()");
+  const auto poll = Between(latency, "bool PollXellPacing(", "void ReleaseXell()");
   has(poll, "XellFgMode(xess_requested, m.xell_fg_handover.HoldForXell()",
       "the proxy requests XeLL only after acknowledgement");
-  has(poll, "chain.using_xess_proxy() && !suspend_xess()",
+  has(poll, "!chain.using_xess_proxy() || suspend_xess()",
       "generation is suspended before a XeLL drain");
   const auto retire = poll.find("if (chain.using_xess_proxy()) retire_deadline();");
-  const auto suspend = poll.find("chain.using_xess_proxy() && !suspend_xess()");
+  const auto suspend = poll.find("!chain.using_xess_proxy() || suspend_xess()");
   Check(retire != std::string::npos && suspend != std::string::npos && retire < suspend,
         "a deferred present completes before generation is suspended");
 
@@ -392,9 +474,9 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   const auto chain = ReadSource(src / "gpu/swap_chain.cpp");
   has(Between(chain, "static bool Release(std::unique_ptr<XessProxy>&", "static std::unique_ptr<XessProxy> Prepare("),
       "!latency::XellProxyCallsRetired()", "shutdown retains the proxy if a XeLL call has not returned");
-  has(Between(renderer, "bool Renderer::SwitchXessProxy(", "bool Renderer::SwitchDlssFrameGeneration("),
-      "latency::RequestXellFgHandover(XellHandoverRequested(swap_chain_.using_xess_proxy(), guest_has_presented_));",
-      "the installed proxy owns the latency handover request");
+  has(Between(renderer, "void Renderer::ExecutePresent(PresentSource", "void Renderer::ExecutePresentGenerated("),
+      "latency::RequestXellFgHandover(XellHandoverRequested(",
+      "each present updates the latency handover request");
   for (const auto& [begin, end] : {std::pair{"bool Renderer::RebuildSwapChain()", "#if defined(_WIN32)"},
        std::pair{"bool Renderer::MaybeForceSwapChainLoss()", "bool Renderer::RecoverSwapChain()"},
        std::pair{"bool Renderer::RecoverSwapChain()", "bool Renderer::ApplyHdrSetting()"},
@@ -563,6 +645,9 @@ int main(int argc, char** argv) {
   CheckInitialFrameHandover();
   CheckFrameGenerationPacing();
   CheckModes();
+  CheckRestoreGate();
+  CheckProxyFallbackSequence();
+  CheckUnavailableFallback();
   CheckHandover();
   CheckFrameOwners();
   CheckPacingWiring(argc > 1 ? std::filesystem::path(argv[1])

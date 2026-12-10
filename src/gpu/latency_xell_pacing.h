@@ -274,6 +274,7 @@ class XellPacing {
   }
   bool OwnsPacing() const { return !Stopped() && applied_.enabled; }
   bool Draining() const { return !Stopped() && draining_; }
+  bool NeedsRecovery() const { return Stopped() || refused_; }
   // A refusal or timed-out drain leaves the SDK's actual mode unknown.
   bool SafeToRestore() const {
     return !Stopped() && !draining_ && !applied_.enabled && !replacing_ && !refused_;
@@ -329,5 +330,36 @@ class XellPacing {
   bool replacing_ = false;
   bool refused_ = false;
 };
+
+inline void RequestFgHandover(XellFgHandover& handover, XellPacing& pacing,
+                              bool wanted, bool counting, bool blocks, bool has_context) {
+  handover.RequestWithCounting(wanted, counting);
+  if ((!wanted || !handover.Ready()) && !blocks && (!has_context || pacing.SafeToRestore())) {
+    handover.ReleaseAfterXellDrain();
+  }
+}
+
+template <typename Pause>
+void BeginXellDrain(XellPacing& pacing, XellPacingState& state, bool suspended, Pause pause) {
+  if (suspended && pacing.Stopped()) return;
+  if (!suspended) {
+    pacing.Stop();
+    state.Stop();
+  } else if (!pacing.Stopped()) {
+    state.SetDraining(true);
+  }
+  pause();
+}
+
+template <typename Context>
+bool RetireUnavailableXell(XellPacing& pacing, XellPacingState& state, bool quiesced,
+                           std::shared_ptr<Context>& context, bool proxy, bool gpu_idle,
+                           std::shared_ptr<Context>& retiring) {
+  if (!pacing.NeedsRecovery() || state.BlocksSchedule() || !quiesced || proxy || !gpu_idle ||
+      (context && context.use_count() != 1)) return false;
+  retiring = std::move(context);
+  pacing.Restart();
+  return true;
+}
 
 }  // namespace mcla::gpu::latency
