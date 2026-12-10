@@ -173,6 +173,7 @@ class LocalLights {
   bool rt_lights_wanted() const;
   const HostImage* CaptureShadowDistance() const;
   void SetRtRawMode(bool raw);
+  void SetFrameJitter(const float (&jitter)[2]) { frame_jitter_ = {jitter[0], jitter[1]}; }
 
   // The Scene opened a frame's first list, BEFORE the G-buffer's and the shared products' own BeginFrame (they read the wants it makes): reads the settings, makes the wants and forgets
   // the last frame's votes.
@@ -195,6 +196,7 @@ class LocalLights {
   uint64_t HeldBytes() const;
 
  private:
+  std::array<float, 2> frame_jitter_{};
   enum class Skip : uint32_t { kNoPlanes, kNoCamera, kNoTarget, kNoLights, kNoPipeline, kNoBuffer, kRecorded, kCount };
   struct Slot {
     std::unique_ptr<plume::RenderBuffer> buffer;
