@@ -104,6 +104,7 @@ inline constexpr uint8_t kStagePixel = 'p';
 // Entry flags. Bit 0: a vertex fetch takes its index from something other than r0.x. Bits 8..12:
 // the pixel shader's outputs (kPixelOutput* bits, PixelShader::outputs of the container).
 inline constexpr uint32_t kFlagComputedFetchIndex = 1u << 0;
+inline constexpr uint32_t kFlagPuddleMask = 1u << 1;
 inline constexpr uint32_t kFlagPixelOutputsShift = 8;
 inline constexpr uint32_t kFlagPixelOutputsMask = 0x1Fu;
 

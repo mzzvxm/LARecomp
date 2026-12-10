@@ -402,6 +402,9 @@ if(WIN32)
     add_executable(larecomp_ssr_helpers_warp_test EXCLUDE_FROM_ALL ssr_helpers_warp_test.cpp)
     target_compile_definitions(larecomp_ssr_helpers_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_ssr_helpers_warp_test PRIVATE d3d12 dxgi)
+    add_executable(larecomp_puddle_mask_warp_test EXCLUDE_FROM_ALL resolve_range_warp_test.cpp)
+    target_compile_definitions(larecomp_puddle_mask_warp_test PRIVATE LARECOMP_PUDDLE_MASK_WARP_TEST=1)
+    target_link_libraries(larecomp_puddle_mask_warp_test PRIVATE d3d12 dxgi)
 endif()
 # HostImage's release order (host_passes.h: framebuffer, view, texture, by the destructor and by move assignment; the defaulted assignment freed the texture before the view: ASan
 # heap-use-after-free in GiField::Shutdown) has a check with stand-ins for Plume's texture, view and framebuffer, no device. It reads Plume's headers only:

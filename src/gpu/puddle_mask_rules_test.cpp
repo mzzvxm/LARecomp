@@ -42,6 +42,9 @@ int main() {
   values[200] = 0.2f;
   one.assign(4, 200);
   check(add(converted, one, 1, 1, 4) && !converted.Selected(), "decoded channel values are used");
+  Census single_channel;
+  std::vector<uint8_t> r8(15, 255);
+  check(AddMip(single_channel, r8, 3, 5, 3, 0, values, 1) && single_channel.Selected(), "odd single-channel texture");
   std::printf("Puddle mask: %d checks, %d failed\n", checks, failed);
   return failed ? 1 : 0;
 }

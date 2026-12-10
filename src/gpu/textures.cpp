@@ -24,11 +24,13 @@
 #include <rex/logging/log_category.h>
 
 #include "constants.h"
+#include "citypack/city_texture.h"
 #include "cpu_timing.h"
 #include "device.h"
 #include "frame.h"
 #include "hitch.h"
 #include "mc_engine/core/texture_dump.h"
+#include "puddle_mask_rules.h"
 #include "resolve.h"
 #include "resolve_memory.h"
 #include "texture_decode.h"
@@ -1409,6 +1411,50 @@ uint64_t TextureCache::ContentHashOf(const TextureKey& key) {
     e.content_version = e.version;
   }
   return e.content_hash;
+}
+
+bool TextureCache::PuddleMask(const TextureFetch& fetch) {
+  const auto found = entries_.find(fetch.key);
+  if (found == entries_.end()) return false;
+  Entry& entry = *found->second;
+  const auto& key = fetch.key;
+  const auto host = format::TextureHost(key.format);
+  const uint32_t channel = (GuestToHostSwizzle(fetch.swizzle, host.host_swizzle) >> 6) & 7u;
+  const bool watched = entry.mode == Mode::kWatched;
+  if (entry.replacement || (watched && !entry.armed) || !entry.uploaded_version || channel >= 4 ||
+      (key.format != 2 && key.format != 6 && key.format != 18 && key.format != 19 && key.format != 20)) return false;
+  const uint32_t signature = channel | (uint32_t(fetch.gamma) << 3) | (fetch.mip_min << 4) | (fetch.mip_max << 10);
+  const uint64_t version = watched ? entry.version : entry.uploaded_hash;
+  if (entry.puddle_cached && entry.puddle_watched == watched && entry.puddle_version == version &&
+      entry.puddle_signature == signature) return entry.puddle_selected;
+  std::array<float, 256> values{};
+  for (size_t i = 0; i < values.size(); ++i) {
+    const float v = float(i) / 255.0f;
+    values[i] = fetch.gamma && channel < 3 ? larecomp::citypack::PwlGammaToLinear(v) : v;
+  }
+  puddle_mask::Census census;
+  for (uint32_t level = fetch.mip_min; level <= fetch.mip_max; ++level) {
+    TextureLevelStorage storage{};
+    if (!GetTextureLevelStorage(key, level, &storage) || storage.extent > UINT32_MAX) return false;
+    auto& request = storage.request;
+    request.source.data = memory_->Read(storage.address, uint32_t(storage.extent));
+    request.source.readable = storage.extent;
+    if (!request.source.data) return false;
+    request.decompress = host.decompress;
+    const uint32_t pitch = texture_decode::HostRowBytes(request);
+    const uint32_t rows = texture_decode::HostRows(request);
+    const uint32_t pixel_bytes = key.format == 2 ? 1 : 4;
+    if (pitch != uint64_t(request.width) * pixel_bytes || rows != request.height) return false;
+    std::vector<uint8_t> rgba(size_t(pitch) * rows);
+    if (!texture_decode::Decode(request, rgba.data(), pitch) ||
+        !puddle_mask::AddMip(census, rgba, request.width, request.height, pitch, channel, values, pixel_bytes)) return false;
+  }
+  entry.puddle_signature = signature;
+  entry.puddle_version = version;
+  entry.puddle_watched = watched;
+  entry.puddle_cached = true;
+  entry.puddle_selected = census.Selected();
+  return entry.puddle_selected;
 }
 
 void TextureCache::ReloadMods() {

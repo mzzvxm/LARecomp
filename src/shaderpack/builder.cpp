@@ -157,6 +157,7 @@ struct JobOutput {
   bool rounds_alpha = false;
   bool guarded_shadow = false;
   bool weighted_shadow = false;
+  bool puddle_mask = false;
   uint32_t compiled = 0;
   uint32_t reused = 0;
   std::array<std::vector<uint8_t>, kBlobSlots> blobs;
@@ -190,6 +191,7 @@ void RunJob(DxcWorker& dxc, size_t index, const JobContext& context, JobOutput& 
     return;
   }
   out.spec_mask = translated.spec_mask;
+  out.puddle_mask = translated.puddle_mask;
   auto guarded = GuardGameShadowBounds({source.name, source.key}, translated.hlsl);
   if (!guarded.ok && !guarded.skip) {
     fail(Status::kContractFailed, false, std::move(guarded.error));
@@ -711,7 +713,7 @@ BuildResult BuildShaderPacks(const BuildRequest& request) {
       entry.key = source.key;
       entry.stage = source.stage;
       entry.spec_mask = outputs[i].spec_mask;
-      entry.flags = source.flags;
+      entry.flags = source.flags | (outputs[i].puddle_mask ? kFlagPuddleMask : 0);
       entry.texture_fetch_mask = source.texture_fetch_mask;
       entry.vertex_elements = std::span<const uint32_t>(source.vertex_elements);
       for (int slot = 0; slot < kBlobSlots; ++slot) entry.blobs[slot] = std::span<const uint8_t>(outputs[i].blobs[slot]);

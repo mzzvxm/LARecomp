@@ -23,6 +23,9 @@
 // Build the CMake target larecomp_resolve_range_warp_test (the source links d3d12 and dxgi).
 
 #include "../os/environment.h"
+#if defined(LARECOMP_PUDDLE_MASK_WARP_TEST)
+#include "../shaderpack/puddle_transform.h"
+#endif
 
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
@@ -484,17 +487,32 @@ int main(int argc, char** argv) {
   }
 
   // Compile the pass and the full-screen VS with the flags of src/gpu/CMakeLists.txt.
+#if defined(LARECOMP_PUDDLE_MASK_WARP_TEST)
+  const fs::path work = fs::temp_directory_path() / "larecomp_puddle_mask_warp_test";
+  const fs::path pixel_shader = work / "puddle_mask_ps.hlsl";
+#else
   const fs::path work = fs::temp_directory_path() / "larecomp_resolve_range_warp_test";
+  const fs::path pixel_shader = src_dir / "hlsl" / "resolve_ps.hlsl";
+#endif
   fs::create_directories(work);
+#if defined(LARECOMP_PUDDLE_MASK_WARP_TEST)
+  {
+    std::ofstream source(pixel_shader);
+    source << larecomp::shaderpack::kPuddleMaskHlsl
+           << "float4 main(float4 p : SV_Position) : SV_Target { uint i = uint(p.x); "
+              "float s = i == 1 ? 0.0 : 1.0; float w = i == 2 ? 0.0 : (i == 4 ? 0.5 : 1.0); "
+              "float v = i == 3 ? 0.0 : 0.5; return PuddleMaskValue(v,s,w).xxxx; }\n";
+  }
+#endif
   const std::wstring inc = L"-I \"" + (src_dir / "hlsl").wstring() + L"\" -I \"" + (src_dir / ".." / ".." / "thirdparty").lexically_normal().wstring() + L"\"";
   const fs::path ps_out = work / "resolve_color_ps.dxil", vs_out = work / "fullscreen_vs.dxil";
   const bool ps_ok = RunDxc(dxc, L"-T ps_6_0 -HV 2021 -all-resources-bound -Wno-ignored-attributes -D RESOLVE_DEPTH=0 -D RESOLVE_MSAA=0 " + inc + L" -Fo \"" +
-                                     ps_out.wstring() + L"\" \"" + (src_dir / "hlsl" / "resolve_ps.hlsl").wstring() + L"\"",
+                                     ps_out.wstring() + L"\" \"" + pixel_shader.wstring() + L"\"",
                             work / "ps.log");
   const bool vs_ok = RunDxc(dxc, L"-T vs_6_0 -HV 2021 -all-resources-bound " + inc + L" -Fo \"" + vs_out.wstring() + L"\" \"" +
                                      (src_dir / "hlsl" / "fullscreen_vs.hlsl").wstring() + L"\"",
                             work / "vs.log");
-  Check(ps_ok, "resolve_ps.hlsl compiles (colour, one sample; log: " + (work / "ps.log").string() + ")");
+  Check(ps_ok, "the pixel shader compiles (log: " + (work / "ps.log").string() + ")");
   Check(vs_ok, "fullscreen_vs.hlsl compiles");
   if (!ps_ok || !vs_ok) {
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
@@ -558,6 +576,16 @@ int main(int argc, char** argv) {
   r.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&r.rtv_heap));
   r.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&r.fence));
 
+#if defined(LARECOMP_PUDDLE_MASK_WARP_TEST)
+  {
+    Push push{};
+    const auto got = RunPass(r, std::vector<uint16_t>(20), 5, push);
+    Check(got.size() == 20, "puddle mask pass returned every pixel");
+    constexpr float expected[] = {0.11f, 0.5f, 0.5f, 0.0f, 0.305f};
+    if (got.size() == 20) for (size_t i = 0; i < 5; ++i)
+      Check(std::fabs(HalfToFloat(got[4*i]) - expected[i]) < 0.001f, "selected wet, local, clear, dry and partial weather");
+  }
+#else
   // The same table of numbers under every mode the pass is given for a colour source:
   //   7e3 on an SDR frame (NaN flag + ceiling), 7e3 on a float scene frame (NaN flag only), a 16F source (none),
   // with the game's exponent bias (2^4: the console's 31.875 is a colour of 1.99) and without, with one, two and four samples.
@@ -603,6 +631,7 @@ int main(int argc, char** argv) {
     Check(shape, "an infinite red and blue over a green of 1 become 31.875, 1, 31.875 (pink); a NaN red and blue become 0, 1, 0 (green): the clamp is per channel");
   }
 
+#endif
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
