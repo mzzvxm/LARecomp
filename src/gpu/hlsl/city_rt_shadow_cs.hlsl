@@ -45,7 +45,7 @@
 #include "nrd_sigma_limits.hlsli"
 static const uint kFlagSigmaClear = 1u << 6;
 static const uint kFlagSigmaFallback = 1u << 7;
-static const uint kStatSigmaCap = 29u;
+static const uint kStatSigmaTrace = 29u;
 static const uint kStatSigmaOverBound = 30u;
 #endif
 
@@ -86,7 +86,6 @@ struct CityRtShadowPush
     float4 bounds_min;
     float4 bounds_max;
     float4 light;
-    float4 sigma;  // x: render width / output width
 };
 
 #ifdef __spirv__
@@ -355,13 +354,6 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
             uint ignored;
             g_stats.InterlockedMax(kStatSigmaOverBound * 4u, asuint(waveExcess), ignored);
         }
-        // SIGMA divides the packed radius by the world size of a native pixel
-        // at this view Z, then clamps it to SIGMA_MAX_PIXEL_RADIUS.
-        if (WaveActiveAnyTrue(distance < kSunRayMiss && radiusPixels > kSigmaKernelPixels) && WaveIsFirstLane())
-        {
-            uint ignored;
-            g_stats.InterlockedOr(kStatSigmaCap * 4u, 1u, ignored);
-        }
         return float4(1.0, 1.0, 1.0, kSigmaSampledDiscWeight);
     }
 #else
@@ -469,12 +461,12 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         if (all(id.xy == 0u))
         {
-            g_stats.Store(kStatSigmaCap * 4u, 0u);
+            g_stats.Store(kStatSigmaTrace * 4u, 0u);
             g_stats.Store(kStatSigmaOverBound * 4u, 0u);
         }
         return;
     }
-    if (all(id.xy == 0u)) { uint ignored; g_stats.InterlockedOr(kStatSigmaCap * 4u, 2u, ignored); }
+    if (all(id.xy == 0u)) { uint ignored; g_stats.InterlockedOr(kStatSigmaTrace * 4u, 2u, ignored); }
 #endif
     const float raw = LoadDepth(int2(id.xy));
     const bool vehicle = (asuint(raw) & 1u) != 0u;

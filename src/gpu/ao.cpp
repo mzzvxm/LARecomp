@@ -3184,7 +3184,6 @@ bool AmbientOcclusion::Run(const ResolveCache::Summary& summary, plume::RenderCo
     city_in.camera_cut = history_cut_;
     std::copy_n(frame_jitter_, 2, city_in.raster_jitter);
     std::copy_n(plan.render, 2, city_in.render_size);
-    city_in.render_to_output = plan.upscaler ? render_to_output_ : 1.0f;
     const CityRtShadow::Result city = city_shadow_->Record(list, city_in);
     if (city.recorded) {
       rt_contact_slot_ = city.slot;

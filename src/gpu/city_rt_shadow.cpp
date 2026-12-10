@@ -206,7 +206,6 @@ void CityRtShadow::Shutdown() {
   sigma_route_work_.reset();
   sigma_last_route_.reset();
   sigma_start_.Reset();
-  sigma_over_cap_ = false;
   denoise_.Shutdown();
   sigma_.reset();
   sigma_pipeline_.reset();
@@ -443,7 +442,6 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     push.light[c] = in.to_sun[c] / std::sqrt(sun_length);
   }
   push.light[3] = rules::kSunRadiusTan * sun_scale;
-  push.sigma[0] = in.render_to_output;
 
   using Layout = plume::RenderTextureLayout;
   namespace Stage = plume::RenderBarrierStage;
@@ -661,13 +659,12 @@ void CityRtShadow::ProcessReadback(uint32_t slot, FrameWork work, uint64_t frame
   std::memcpy(words, mapped, sizeof(words));
   readback_[slot]->unmap();
   if (sigma_survey) {
-    sigma_over_cap_ = (words[rules::kStatSigmaCap] & 1u) != 0;
     if (sigma_recorded) {
       const float excess = std::bit_cast<float>(words[rules::kStatSigmaOverBound]);
       const uint64_t total = nrd_sun::CountOverBound(*sigma_over_bound_count_, excess);
       REXLOG_DEBUG("[denoiser] city-sun nrd frame {} over-bound {} footprint-px {} total {}", frame, excess > 0.0f, excess, total);
       if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", *update,
-                               (words[rules::kStatSigmaCap] & 2u) ? "false" : "unknown");
+                               (words[rules::kStatSigmaTrace] & 2u) ? "false" : "unknown");
     }
     return;
   }
