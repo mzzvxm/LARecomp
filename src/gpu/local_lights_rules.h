@@ -399,6 +399,20 @@ inline float Facing(const Light& l, const float normal[3], const float to_light[
   return std::clamp(nd, 0.0f, 1.0f);
 }
 
+// The normalized, broadened sphere lobe used by the local-light shader.
+inline pbr::SphereLobes SphereLobes(pbr::Surface s, pbr::V3 v, pbr::V3 to_light, float radius) {
+  pbr::SphereLobes o;
+  const float d2 = pbr::Dot(to_light, to_light);
+  if (!(d2 > 1.0e-8f)) return o;
+  const float dist = std::sqrt(d2);
+  const pbr::V3 l = to_light * (1.0f / dist);
+  o.nl = pbr::Saturate(pbr::Dot(s.n, l));
+  s.roughness = std::sqrt(pbr::Saturate(s.roughness * s.roughness + radius / (2.0f * dist)));
+  o.diffuse = pbr::EnvDiffuseWeight(s, pbr::Saturate(pbr::Dot(s.n, v))) * (1.0f / pbr::kPi);
+  o.specular = pbr::SpecularLobe(s, v, l) * o.nl;
+  return o;
+}
+
 // The light one light adds to one pixel under the model (LpPixelLightPbr): the law's scale with its facing divided out is the irradiance the lobes take; pi x colour x irradiance x the units is the
 // radiance (a Lambert surface then returns albedo x colour x scale: the first model); the diffuse lobe keeps the law's own facing, the highlight takes the lobe's N.L and the light's size.
 inline void PixelLightPbr(const Light& l, const Units& u, const float camera[3], const float world[3], const float normal[3], const float albedo[3], float lit, const Material& mat, float out[3]) {
@@ -420,7 +434,7 @@ inline void PixelLightPbr(const Light& l, const Units& u, const float camera[3],
   const float k = irradiance * lit * night * u.gain * u.exposure * OcclusionFactor(u.occ, world[1]);
   const pbr::Surface surface = pbr::MakeSurface({normal[0], normal[1], normal[2]}, {albedo[0], albedo[1], albedo[2]}, mat.roughness, mat.metalness, mat.f0);
   const float inv_eye = 1.0f / std::sqrt(eye2);
-  const pbr::SphereLobes o = pbr::SphereLightLobes(surface, {to_eye[0] * inv_eye, to_eye[1] * inv_eye, to_eye[2] * inv_eye}, {to_light[0], to_light[1], to_light[2]},
+  const pbr::SphereLobes o = SphereLobes(surface, {to_eye[0] * inv_eye, to_eye[1] * inv_eye, to_eye[2] * inv_eye}, {to_light[0], to_light[1], to_light[2]},
                                                    pbr::LightRadius(uint32_t(l.source)));
   const float w[3] = {l.color[0] * (pbr::kPi * k), l.color[1] * (pbr::kPi * k), l.color[2] * (pbr::kPi * k)};
   const float d[3] = {o.diffuse.x * facing + o.specular.x, o.diffuse.y * facing + o.specular.y, o.diffuse.z * facing + o.specular.z};
