@@ -204,6 +204,11 @@ void RouterChecks() {
     bool replace = false;
   };
   const dn::Inputs nrd{Choice::kRow, true, Route::kFallback, false, true, true, true};
+  Check(dn::RequestsNrd(Choice::kRow) && dn::RequestsNrd(Choice::kAuto) &&
+            dn::RequestsNrd(Choice::kVendor) && dn::RequestsNrd(Choice::kNrd),
+        "the ordinary, automatic, vendor fallback and explicit NRD routes try NRD");
+  Check(!dn::RequestsNrd(Choice::kOwned) && !dn::RequestsNrd(Choice::kNrd, true),
+        "owned diagnostics and replay recording keep their selected route");
   const dn::Outcome owned{VendorResult::kDeclined, NrdResult::kStartFailed, true, false, Submission::kSubmitted};
   auto nrd_ok = owned;
   nrd_ok.nrd = NrdResult::kRecorded;
