@@ -454,6 +454,14 @@ constexpr bool SigmaEligible(uint32_t flags) {
 
 constexpr uint32_t SigmaEmitters(uint32_t flags) { return (flags & kGpuFlagPair) ? 2u : 1u; }
 
+constexpr bool SigmaHeadlightPair(uint32_t flags, Class source) {
+  return source == Class::kHeadlight && SigmaEmitters(flags) == 2u;
+}
+
+constexpr bool SigmaPairConfirmed(bool submitted, uint32_t used, uint32_t channel) {
+  return submitted && channel < kMaxLights && (used & (1u << channel)) != 0;
+}
+
 // SIGMA takes one world-space direction for a dispatch. Point lights use the
 // direction from the camera to this emitter; spots use their principal axis.
 inline std::array<float, 3> SigmaDirection(const GpuRtLight& light, const float camera[3], uint32_t side) {

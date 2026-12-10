@@ -178,6 +178,11 @@ class RtLights {
   std::array<SigmaSlot, larecomp::gpu::rt_lights::kMaxLights> sigma_;
   std::unique_ptr<NrdSigmaPass> sigma_history_free_;
   std::array<std::array<HostImage, 2>, larecomp::gpu::rt_lights::kMaxImages> sigma_resolve_;
+  struct SigmaPairEvidence {
+    uint64_t light = 0;
+    uint32_t channel = 0;
+    std::array<std::array<float, 4>, 2> emitter{};
+  };
   struct SigmaWork {
     FrameWork work;
     denoiser::Plan plan;
@@ -189,6 +194,9 @@ class RtLights {
     uint32_t reassigned = 0;
     std::array<uint32_t, larecomp::gpu::rt_lights::kMaxImages> slots{};
     std::array<uint32_t, larecomp::gpu::rt_lights::kMaxImages> channels{};
+    std::optional<uint64_t> capture_update;
+    std::array<SigmaPairEvidence, larecomp::gpu::rt_lights::kMaxLights> pairs{};
+    uint32_t pair_count = 0;
   };
   std::optional<SigmaWork> sigma_work_;
   std::optional<denoiser::Result> sigma_route_;

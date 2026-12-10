@@ -2302,6 +2302,13 @@ void TestSigmaRules() {
   CHECK(rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));
   CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot) == 1);
   CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot | rl::kGpuFlagPair) == 2);
+  CHECK(rl::SigmaHeadlightPair(rl::kGpuFlagSpot | rl::kGpuFlagPair, rl::Class::kHeadlight));
+  CHECK(!rl::SigmaHeadlightPair(rl::kGpuFlagSpot, rl::Class::kHeadlight));
+  CHECK(!rl::SigmaHeadlightPair(rl::kGpuFlagSpot | rl::kGpuFlagPair, rl::Class::kLamp));
+  CHECK(rl::SigmaPairConfirmed(true, 1u << 2, 2));
+  CHECK(!rl::SigmaPairConfirmed(false, 1u << 2, 2));
+  CHECK(!rl::SigmaPairConfirmed(true, 1u << 1, 2));
+  CHECK(!rl::SigmaPairConfirmed(true, ~0u, rl::kMaxLights));
   CHECK(SigmaPairVisibility(0.0f, 1.0f) == 0.5f);
   CHECK(SigmaPairVisibility(1.0f, 0.0f) == 0.5f);
   CHECK(SigmaPairVisibility(1.0f, 1.0f) == 1.0f);
