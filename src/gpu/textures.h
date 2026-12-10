@@ -344,6 +344,8 @@ class TextureCache {
   // texture that is hashed every frame, a render target's contents, has none). 0 when the cache has no such entry yet (the texture's first draw is being prepared), no base level, or
   // the memory cannot be read. Render thread. The G-buffer's per-texture materials (gbuffer_materials.h) key unnamed textures, most of the city's, by it.
   uint64_t ContentHashOf(const TextureKey& key);
+  // Inspect the bound texture's sampled mip levels for a whole-surface puddle.
+  bool PuddleMask(const TextureFetch& fetch);
   // Every memoized binding goes.
   void BumpEpoch() { ++epoch_; }
 
@@ -445,6 +447,11 @@ class TextureCache {
     uint64_t version = 1;           // bumped by write notifications
     uint64_t content_hash = 0;      // ContentHashOf: the base level's XXH3-64 as of content_version
     uint64_t content_version = 0;   // the `version` it was taken at (0: not taken)
+    uint64_t puddle_version = 0;
+    uint32_t puddle_signature = 0;
+    bool puddle_cached = false;
+    bool puddle_watched = false;
+    bool puddle_selected = false;
     uint64_t uploaded_version = 0;  // 0 = never uploaded
     uint64_t uploaded_hash = 0;     // hashed mode: the guest bytes uploaded
     uint64_t last_frame = 0;

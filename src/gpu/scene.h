@@ -696,6 +696,7 @@ class Scene {
     uint32_t sampler = 0;
     uint8_t dimension = 0;  // xenos::DataDimension
     bool is_texture = false;
+    bool from_product = false;
     bool surface_pixel_fetch = false;
     uint32_t page = 0;        // physical page whose product generation it saw
     uint32_t generation = 0;

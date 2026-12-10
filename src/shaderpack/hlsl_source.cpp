@@ -6,6 +6,7 @@
 
 #include "XenosRecomp/xenos_recomp.h"
 #include "shaderpack/hash.h"
+#include "shaderpack/puddle_transform.h"
 
 namespace larecomp::shaderpack {
 
@@ -23,6 +24,7 @@ bool TranslateContainer(std::span<const uint8_t> container, TranslatedShader* ou
     return false;
   }
   out->hlsl = std::move(result.hlsl);
+  out->puddle_mask = result.isPixelShader && TransformPuddleMask(out->hlsl);
   out->spec_mask = result.specConstantsMask;
   out->stage = result.isPixelShader ? ShaderStage::kPixel : ShaderStage::kVertex;
   // xenos_recomp.h's enum is a global one; contract_checks.h mirrors it.
