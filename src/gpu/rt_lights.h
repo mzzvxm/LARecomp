@@ -151,7 +151,7 @@ class RtLights {
   bool EnsureImages(uint32_t width, uint32_t height, uint32_t groups);
   bool EnsureSlot(uint32_t frame_slot);
   bool MakeDistancePipeline();
-  bool RecordDistance(plume::RenderCommandList& list, uint32_t row_index);
+  bool RecordDistance(plume::RenderCommandList& list, uint32_t row_index, uint32_t side = 0);
   bool RecordSigma(plume::RenderCommandList& list, bool owned_input);
   void FinishSigma();
   void ReleaseSigma();
@@ -171,8 +171,9 @@ class RtLights {
   PassTiming* pass_timing_ = nullptr;
   struct SigmaSlot {
     std::unique_ptr<NrdSigmaPass> pass;
+    std::unique_ptr<NrdSigmaPass> second_pass;
     uint64_t light = 0;
-    std::array<float, 4> emitter{};
+    std::array<std::array<float, 4>, 2> emitter{};
   };
   std::array<SigmaSlot, larecomp::gpu::rt_lights::kMaxLights> sigma_;
   std::unique_ptr<NrdSigmaPass> sigma_history_free_;

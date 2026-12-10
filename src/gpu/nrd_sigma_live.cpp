@@ -47,7 +47,7 @@ NrdSigmaPass::NrdSigmaPass(Device& device, FrameRing& frames, HostPasses& passes
     const auto load = reinterpret_cast<NrdSigmaDispatchExport>(module.Resolve("LarecompNrdSigmaDispatchV1"));
     const auto* table = load ? load() : nullptr;
     api.shader = reinterpret_cast<NrdSigmaShaderExport>(module.Resolve(
-        mode == Mode::kSun ? "LarecompNrdSigmaShaderV3" : "LarecompNrdLocalSigmaShaderV1"));
+        mode == Mode::kSun ? "LarecompNrdSigmaShaderV3" : "LarecompNrdLocalSigmaShaderV2"));
     if (mode == Mode::kLocalHistoryFree) {
       api.history_free = reinterpret_cast<NrdSigmaHistoryFreeRecord>(module.Resolve("LarecompNrdSigmaRecordHistoryFreeV1"));
       if (!api.history_free) {

@@ -43,6 +43,7 @@
 #include "light_convert.h"
 #include "light_laws.h"
 #include "local_lights_rules.h"
+#include "hlsl/nrd_sigma_pair.hlsli"
 
 namespace rl = larecomp::gpu::rt_lights;
 namespace lg = larecomp::gpu;
@@ -2298,7 +2299,12 @@ void TestSigmaRules() {
   CHECK(!rl::SigmaComplete(0x0u, 0x0u));
   CHECK(rl::SigmaEligible(rl::kGpuFlagSpot));
   CHECK(!rl::SigmaEligible(0));
-  CHECK(!rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));
+  CHECK(rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));
+  CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot) == 1);
+  CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot | rl::kGpuFlagPair) == 2);
+  CHECK(SigmaPairVisibility(0.0f, 1.0f) == 0.5f);
+  CHECK(SigmaPairVisibility(1.0f, 0.0f) == 0.5f);
+  CHECK(SigmaPairVisibility(1.0f, 1.0f) == 1.0f);
   constexpr std::array emitter{1.0f, 2.0f, 3.0f, 0.15f};
   CHECK(!rl::SigmaRestart(true, false, emitter, emitter));
   CHECK(rl::SigmaRestart(false, false, emitter, emitter));

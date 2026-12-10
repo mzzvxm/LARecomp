@@ -1,5 +1,6 @@
 #include "NRD.hlsli"
 #include "nrd_sigma_limits.hlsli"
+#include "nrd_sigma_pair.hlsli"
 
 Texture2D<float> g_signal : register(t0);
 Texture2D<float4> g_legacy : register(t1);
@@ -85,7 +86,16 @@ void ResolveLocal(uint3 id : SV_DispatchThreadID)
     // A clear ray can receive the filtered ramp. For an overwide blocker the owned
     // filter supplies this receiver's visibility.
     if (hit.w > 0.0 && (hit.x == 65504.0 || LocalPenumbra(hit) * g_light.tangent <= kSigmaKernelPixels * viewZ))
-        visibility[g_light.channel] = SIGMA_BackEnd_UnpackShadow(g_signal.Load(p));
+    {
+        const uint channel = g_light.channel & 3u;
+        const float filtered = SIGMA_BackEnd_UnpackShadow(g_signal.Load(p));
+        visibility[channel] = (g_light.channel & 4u) != 0u ? SigmaPairVisibility(visibility[channel], filtered) : filtered;
+    }
+    else if (hit.w == 0.0 && viewZ > 0.0 && (g_light.channel & 8u) != 0u)
+    {
+        const uint channel = g_light.channel & 3u;
+        visibility[channel] = (g_light.channel & 4u) != 0u ? SigmaPairVisibility(visibility[channel], 1.0) : 1.0;
+    }
     g_resolved[id.xy] = visibility;
 }
 #endif
