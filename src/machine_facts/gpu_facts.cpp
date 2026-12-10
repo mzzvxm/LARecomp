@@ -364,8 +364,11 @@ void RefreshGpuFacts(GpuFacts& out) {
   const auto upscalers = GetUpscalerAvailability();
   if (upscalers.xess_probe_enabled && upscalers.xess_probed) {
     out.xess = upscalers.CanRun(Upscaler::kXeSS);
+    const char* reason = XeSSSrReasonText(upscalers.xess_reason);
+    out.xess_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;
   } else {
     out.xess.reset();
+    out.xess_reason.reset();
   }
   if (upscalers.probed) {
     out.fsr31 = upscalers.fsr31;

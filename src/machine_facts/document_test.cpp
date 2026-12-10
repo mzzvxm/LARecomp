@@ -123,6 +123,13 @@ int main(int argc, char** argv) {
           "XeSS support is unknown until probed, then retains the result");
   }
   gpu.xess.reset();
+  gpu.xess_reason = "Update the graphics driver";
+  {
+    const auto doc = Parse(machine::Serialize(facts, true, kUtc));
+    const auto* reason = doc.Path("features.upscalers.xess_reason");
+    Check(reason && reason->IsString() && reason->s == *gpu.xess_reason, "XeSS-SR refusal reason is exported");
+  }
+  gpu.xess_reason.reset();
   {
     auto doc = Parse(machine::Serialize(facts, true, kUtc));
     const auto* xess = doc.Path("features.frame_generation.xess");

@@ -37,6 +37,7 @@
 #include "upscaler_math.h"
 #include "vram_room.h"
 #include "xess_sr.h"
+#include "xess_sr_policy.h"
 
 
 
@@ -250,9 +251,11 @@ void TemporalSystem::Initialize(Device& device, FrameRing& frames, HostPasses& p
     dlss_->Probe(device, frames);
   }
 #if defined(_WIN32)
-  xess_probe_enabled_ = larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_xess_sr.Get();
+  xess_probe_enabled_ = XeSSSrProbeEnabled(true);
+#else
+  xess_probe_enabled_ = XeSSSrProbeEnabled(false);
 #endif
-  if (xess_probe_enabled_) UpdateXeSSProbe(ReadUpscalerSettings());
+  if (xess_probe_enabled_) UpdateXeSSProbe();
   // AMD FSR Ray Regeneration: the card's vendor, name and the Windows build are noted first (the pause menu lists the AMD FSR RAY REGENERATION row only on a Radeon RX 9000 series card on Windows 11), and the runtime is opened here only where the debug cvar or the row asks for it and
   // the device is a Radeon on Direct3D 12 (never on any other PC); a row that leaves OURS later opens it live (the plan: ray_regen_plan.h).
   rayregen::NoteDevice(uint32_t(device.description().vendor), ActiveBackend() == Backend::kD3D12, device.description().name, WindowsBuildNumber());
@@ -285,6 +288,7 @@ void TemporalSystem::Shutdown() {
   }
   xess_.reset();  // A failed renderer startup can still own the size-query worker.
   xess_probe_enabled_ = false;
+  PublishXeSSProbe(false, false);
   PublishRunningUpscaler(Upscaler::kOff);
   PublishKeptUpscaler(Upscaler::kOff);
   PublishUpscalerSwitching(false);
@@ -474,23 +478,24 @@ bool TemporalSystem::CanRun(Upscaler upscaler, const UpscalerAvailability& avail
   return BackendFor(upscaler) && available.CanRun(upscaler);
 }
 
-void TemporalSystem::UpdateXeSSProbe(const UpscalerSettings& settings) {
-  if (!xess_probe_enabled_ || xess_ || settings.upscaler != Upscaler::kXeSS || device_->IsLost()) return;
+void TemporalSystem::UpdateXeSSProbe() {
+  if (!xess_probe_enabled_ || xess_ || device_->IsLost()) return;
   xess_ = MakeXeSSSrBackend();
   if (!xess_) {
     xess_probe_enabled_ = false;  // No kit in this build.
+    PublishXeSSProbe(true, true, false, XeSSSrReason::kFiles);
     return;
   }
   uint32_t guest[2] = {kAssumedScreenWidth, kAssumedScreenHeight};
   GuestFrameSize(guest, /*quiet=*/true);
   const Scale output = UpscalerOutputScale(edram_->resolution_scale());
-  xess_->Prepare(RequestFor(Upscaler::kXeSS, settings.mode, guest, output));
+  xess_->Prepare(RequestFor(Upscaler::kXeSS, SavedUpscaleMode(Upscaler::kXeSS), guest, output));
   xess_->Probe(*device_, *frames_);
 }
 
 void TemporalSystem::ReadUpscalerChoice() {
   settings_ = ReadUpscalerSettings();
-  UpdateXeSSProbe(settings_);
+  UpdateXeSSProbe();
   const UpscalerAvailability available = GetUpscalerAvailability();
   Upscaler effective = Upscaler::kOff;
   const TemporalBackend* chosen_backend = BackendFor(settings_.upscaler);
