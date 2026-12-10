@@ -369,6 +369,7 @@ add_executable(larecomp_atmosphere_test EXCLUDE_FROM_ALL atmosphere_test.cpp)
 # checks that the shaders' constants are the header's) likewise:
 #   cmake --build <dir> --target larecomp_ssgi_test, then run src/gpu/larecomp_ssgi_test [<src/gpu/hlsl dir>].
 add_executable(larecomp_ssgi_test EXCLUDE_FROM_ALL ssgi_test.cpp)
+add_executable(larecomp_puddle_mask_rules_test EXCLUDE_FROM_ALL puddle_mask_rules_test.cpp)
 # The bounce light's lights' share (ssgi_lights.h: the last frame's light reprojected into the colour chain: the C++ twin of hlsl/ao_color_ps.hlsl LightsHistory and SsgiCarryLights, its rejection rules, the energy
 # cap, the history's validity, mutation-checked; given the src/gpu folder it also checks the shaders', the push block's, the frame order's and the scene's text) likewise:
 #   cmake --build <dir> --target larecomp_ssgi_lights_test, then run src/gpu/larecomp_ssgi_lights_test <src/gpu dir> (exit 0 = passed).
