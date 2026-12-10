@@ -4918,6 +4918,17 @@
   "comments": [],
   "pp_depth": 0
  },
+ "mcla_gpu_online_view_legacy": {
+  "type": "bool",
+  "default": "false",
+  "category": "MCLA/GPU",
+  "help": "\"Classify four-sample online driving as a menu world for comparison. Live.\"",
+  "traits": [
+   "rex::kDebugOnly"
+  ],
+  "comments": [],
+  "pp_depth": 0
+ },
  "mcla_gpu_temporal_jitter_hold": {
   "type": "bool",
   "default": "true",

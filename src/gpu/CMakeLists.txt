@@ -442,6 +442,8 @@ add_executable(larecomp_menu_world_test EXCLUDE_FROM_ALL menu_world_test.cpp)
 # the history restarts in every frame) and where temporal.cpp applies them:
 #   cmake --build <dir> --target larecomp_temporal_menu_test, then run src/gpu/larecomp_temporal_menu_test <src/gpu dir>.
 add_executable(larecomp_temporal_menu_test EXCLUDE_FROM_ALL temporal_menu_test.cpp)
+# Per-frame view context, hand-over pairing and its diagnostic fallback:
+#   cmake --build <dir> --target larecomp_view_context_test, then run src/gpu/larecomp_view_context_test.
 add_executable(larecomp_view_context_test EXCLUDE_FROM_ALL view_context_test.cpp)
 # The car self-reflection's rules (car_selfrefl_rules.h: the modes, the matrix, the constants, the depth linearisation) likewise:
 #   cmake --build <dir> --target larecomp_car_selfrefl_rules_test, then run src/gpu/larecomp_car_selfrefl_rules_test.

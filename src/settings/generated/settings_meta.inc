@@ -546,6 +546,7 @@
 {"mcla_gpu_pause_vehicle_vectors", "MCLA/GPU"},
 {"mcla_gpu_garage_fx", "MCLA/GPU"},
 {"mcla_gpu_pause_world_fx", "MCLA/GPU"},
+{"mcla_gpu_online_view_legacy", "MCLA/GPU"},
 {"mcla_gpu_perf_markers", "MCLA/GPU"},
 {"mcla_gpu_perf_markers_level", "MCLA/GPU"},
 {"mcla_gpu_pipeline_warm", "MCLA/GPU"},
