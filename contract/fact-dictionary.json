@@ -67,6 +67,8 @@
     "features.latency.xell_reason": { "type": "string", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "features.latency.xell_required": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "features.latency.xell_running": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
+    "features.latency.xell_fg": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
+    "features.latency.xell_listed": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "features.denoiser.vendor": { "type": "string", "enum": ["nvidia", "amd", "none"], "l0": false, "source": "denoiser_setting.h RowFor and ray_regen_rules.h RowListed" },
     "features.denoiser.dlss_rr": { "type": "string", "enum": ["no", "unsupported", "needs_setup", "after_restart", "ready"], "l0": false, "source": "denoiser_setting.h" },
     "features.denoiser.ray_regen": { "type": "string", "enum": ["no", "unsupported", "needs_setup", "after_restart", "ready"], "l0": false, "source": "ray_regen_plan.h" },

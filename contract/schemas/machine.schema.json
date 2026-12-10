@@ -111,7 +111,8 @@
           "type": "object",
           "properties": { "kind": { "type": ["string", "null"] }, "auto_on": { "type": ["boolean", "null"] },
             "xell": { "type": ["boolean", "null"] }, "xell_reason": { "type": ["string", "null"] },
-            "xell_required": { "type": ["boolean", "null"] }, "xell_running": { "type": ["boolean", "null"] } }
+            "xell_required": { "type": ["boolean", "null"] }, "xell_running": { "type": ["boolean", "null"] },
+            "xell_fg": { "type": ["boolean", "null"] }, "xell_listed": { "type": ["boolean", "null"] } }
         },
         "denoiser": {
           "type": "object",

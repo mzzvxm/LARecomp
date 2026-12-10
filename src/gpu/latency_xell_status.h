@@ -14,7 +14,16 @@ struct XellAvailability {
   XellReason reason = XellReason::kUnknown;
   bool required = false;
   bool running = false;
+  bool fg_usable = false;
 };
+
+constexpr bool XellFgUsable(bool context_active, bool failed) { return context_active && !failed; }
+constexpr bool XellStandaloneListed(XellReason reason) {
+  return reason == XellReason::kReady || reason == XellReason::kPending ||
+         reason == XellReason::kDisplay || reason == XellReason::kDisplayUnknown ||
+         reason == XellReason::kDevice || reason == XellReason::kDriver || reason == XellReason::kFiles ||
+         reason == XellReason::kFailed;
+}
 
 constexpr XellReason XellProbeResult(XellReason adapter, bool refused, bool created, XellReason failure) {
   if (adapter == XellReason::kNeedsFg) return adapter;

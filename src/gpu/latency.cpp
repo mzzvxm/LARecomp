@@ -511,7 +511,8 @@ XellAvailability GetXellAvailability() {
   const auto reason = ResolveXellReason(m.xell_reason.load(std::memory_order_acquire),
       topology != PresentTopology::kUnknown, topology == PresentTopology::kSameAdapter, m.xell_state.Failed(),
       m.xell_standalone_confirmed.Confirmed());
-  return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing()};
+  return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing(),
+          XellFgUsable(m.xell_active.load(std::memory_order_acquire), m.xell_state.Failed())};
 #endif
 }
 void RequestXellFgHandover(bool wanted) {
@@ -800,7 +801,8 @@ void Initialize(Device& device, SwapChain& swap_chain) {
     m.xell_test_wrap_started = false;
     m.xell_test_wrap_pending = false;
     m.xell_recovery_pending = false;
-    auto xell = CreateXellReducer(device, swap_chain, m.xell_debug);
+    const bool fg_capable = GetXessFrameGenerationAvailability().reason == XessFgReason::kReady;
+    auto xell = CreateXellReducer(device, swap_chain, m.xell_debug || fg_capable);
     m.xell_standalone = xell && !XellAdapterRefusal(device);
     m.xell_pacing.Restart();
     m.xell_state.ResetFailure();
