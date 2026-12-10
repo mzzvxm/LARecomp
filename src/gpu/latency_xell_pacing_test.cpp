@@ -35,6 +35,9 @@ void Check(bool condition, const char* what) {
 
 void CheckXellFacts() {
   using namespace mcla::gpu::latency;
+  Check(XellFgProbeAccepted(true, XellReason::kDevice) && XellFgProbeAccepted(false, XellReason::kFailed) &&
+        !XellFgProbeAccepted(false, XellReason::kDevice) && !XellFgProbeAccepted(false, XellReason::kDriver),
+        "a definite XeLL device or driver refusal does not establish capability");
   XellFgProbeState probe;
   Check(!probe.Read(), "XeLL FG runtime probe starts unknown");
   probe.Publish(true);

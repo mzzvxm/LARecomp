@@ -13,6 +13,8 @@ enum class XellReason : uint8_t {
   kFiles, kDisplay, kDisplayUnknown, kFailed, kPending,
 };
 
+constexpr bool XellFgProbeAccepted(bool created, XellReason failure) { return created || failure == XellReason::kFailed; }
+
 struct XellAvailability {
   XellReason reason = XellReason::kUnknown;
   bool required = false;
