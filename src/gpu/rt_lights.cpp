@@ -755,6 +755,18 @@ void RtLights::FinishSigma() {
                 result.used ? denoiser::Name(*result.used) : "none", denoiser::Name(result.reason), handoff.changed);
   }
   const uint32_t submitted = result.used == denoiser::Route::kNrd ? std::popcount(work.used) : 0;
+  if (work.capture_update) {
+    std::string pairs;
+    for (uint32_t i = 0; i < work.pair_count; ++i) {
+      const auto& pair = work.pairs[i];
+      if (!rt::SigmaPairConfirmed(result.used == denoiser::Route::kNrd, work.used, pair.channel)) continue;
+      const auto& a = pair.emitter[0];
+      const auto& b = pair.emitter[1];
+      pairs += std::format(" light {:#x} channel {} emitter0 ({:.3f},{:.3f},{:.3f}) emitter1 ({:.3f},{:.3f},{:.3f})",
+                           pair.light, pair.channel, a[0], a[1], a[2], b[0], b[1], b[2]);
+    }
+    if (!pairs.empty()) REXLOG_DEBUG("{} SIGMA headlight update {} frame {}{}", kPrefix, *work.capture_update, work.frame, pairs);
+  }
   if (submitted != sigma_submitted_ || work.eligible != sigma_eligible_) {
     REXLOG_INFO("{} SIGMA frame {} submitted {} of {} eligible lights ({})", kPrefix, work.frame, submitted,
                 work.eligible, sigma_history_free_mode_ ? "history-free" : "stable");
@@ -818,6 +830,8 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
   const auto work = frames_->TrackWork();
   if (!work) return false;
   SigmaWork pending{work, plan, {.owned = owned_input}, frame_, uint32_t(std::popcount(active))};
+  const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kFinal));
+  if (stamp.tagged && (stamp.mask & vis::Bit(vis::kFinal))) pending.capture_update = stamp.update;
   if (plan.try_nrd_after_vendor) {
     rgd::CameraInputs camera;
     std::ranges::copy(in_.right, camera.right);
@@ -888,6 +902,9 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
       if (complete_light) {
         const uint32_t bit = 1u << row.channel;
         pending.channels[group] |= bit;
+        if (pending.capture_update && rt::SigmaHeadlightPair(row.flags, classes_[i])) {
+          pending.pairs[pending.pair_count++] = {light, row.channel, slot.emitter};
+        }
         if (restarted_light) pending.restarted |= bit;
         if (reassigned && slot.light) pending.reassigned |= bit;
         slot.light = light;
