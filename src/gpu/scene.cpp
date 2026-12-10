@@ -4691,6 +4691,9 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     // at its end the screen products' publish with the Hi-Z): the order inside it is held by frame_order_test.cpp against ao.cpp.
     // CHECK: the R1 AO forwards this mode before choosing the frame plan.
     ao_->SetRtAoRawMode(ao_->rtao_wanted() && temporal_ && temporal_->RawModes().RtAo());
+    float jitter[2] = {};
+    if (temporal_) temporal_->FrameJitter(jitter);
+    ao_->SetFrameJitter(jitter);
     const bool ao_ran = ao_->OnResolve(record, summary, list, UpscalerRunning());
     order_.Note(frame_order::Step::kAo, ao_ran);
   }
