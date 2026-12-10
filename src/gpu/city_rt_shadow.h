@@ -36,9 +36,11 @@
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread.
 // ===========================================================================
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <plume_render_interface.h>
@@ -146,7 +148,9 @@ class CityRtShadow {
   bool PipelineReady();
   bool EnsureOutput(uint32_t width, uint32_t height);
   void RetireSet();
-  void ProcessReadback(uint64_t frame, uint64_t generation, uint32_t width, uint32_t height, uint32_t instances, bool check, bool alpha_view, bool sigma_survey);
+  void ProcessReadback(uint32_t slot, FrameWork work, uint64_t frame, uint64_t generation, uint32_t width, uint32_t height,
+                       uint32_t instances, bool check, bool alpha_view, bool sigma_survey,
+                       bool sigma_recorded, std::optional<uint64_t> update);
 
   Device* device_ = nullptr;
   RtDenoise denoise_;
@@ -186,8 +190,8 @@ class CityRtShadow {
   std::unique_ptr<plume::RenderDescriptorSet> set_;
   const plume::RenderTexture* set_texture_ = nullptr;
   std::unique_ptr<plume::RenderBuffer> counters_;
-  std::unique_ptr<plume::RenderBuffer> readback_;
-  bool readback_busy_ = false;
+  std::array<std::unique_ptr<plume::RenderBuffer>, kFramesInFlight> readback_;
+  std::array<bool, kFramesInFlight> readback_busy_{};
   uint64_t next_readback_ = 0;
   uint32_t last_words_[city_rt_shadow::kStatWords] = {};
   bool have_last_words_ = false;
