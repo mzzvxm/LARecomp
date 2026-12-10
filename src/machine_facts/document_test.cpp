@@ -354,7 +354,8 @@ int main(int argc, char** argv) {
     xess_facts.gpu.xess_fg_reason = "";
     xess_facts.gpu.xell = false;
     xess_facts.gpu.xell_reason = "XeLL requires XeSS frame generation on this GPU";
-    xess_facts.gpu.xell_fg = true;
+    Check(machine::Serialize(xess_facts, false, kUtc).find("\"xell_fg\"") == std::string::npos,
+          "machine facts omit live XeLL FG context state");
     Check(machine::WriteDocument(output / "machine.xess.json", machine::Serialize(xess_facts, false, kUtc), error),
           "write XeSS capability fixture");
     Check(machine::WriteDocument(output / "machine.unresolved.json", missing, error),

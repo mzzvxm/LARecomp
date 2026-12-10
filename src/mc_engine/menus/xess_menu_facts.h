@@ -54,7 +54,7 @@ inline larecomp::uiexpr::Value XessMenuFact(std::string_view path, mcla::gpu::Xe
     if (path == "features.frame_generation.xess_multiplier_max") return fg.maximum ? Value::Number(fg.maximum) : Value{};
     if (path == "live.xess_multiplier") return fg.multiplier ? Value::Number(fg.multiplier) : Value{};
     if (path == "features.latency.xell") return boolean(facts.xell);
-    if (path == "features.latency.xell_fg") return boolean(facts.xell_fg);
+    if (path == "live.xell_fg") return boolean(facts.xell_fg);
     if (path == "features.latency.xell_listed") return boolean(facts.xell_listed);
     if (path == "live.xell_required") return Value::Bool(facts.xell_required);
     if (path == "live.xell_running") return Value::Bool(xell.running);
