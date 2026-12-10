@@ -451,7 +451,7 @@ void XessDisplay(const RuleBook& rules) {
             f.F("api.name", d3d12 ? "d3d12" : "vulkan");
             f.native = native;
             f.B("features.frame_generation.xess", fg);
-            f.B("features.latency.xell_fg", xell);
+            f.B("live.xell_fg", xell);
             const auto ids = Ids(f.Row("PM_RxGpuFrameGen"));
             const bool listed = std::find(ids.begin(), ids.end(), "xess") != ids.end();
             Check(listed == (windows && d3d12 && native && fg && xell), "XeSS FG", "all prerequisites");
@@ -460,7 +460,7 @@ void XessDisplay(const RuleBook& rules) {
     f.F("os.name", "windows");
     f.F("api.name", "d3d12");
     f.B("features.frame_generation.xess", true);
-    f.B("features.latency.xell_fg", true);
+    f.B("live.xell_fg", true);
     f.S("mcla_gpu_frame_generation", "off");
     f.B("live.xell_display_same", false);
     auto cross = Ids(f.Row("PM_RxGpuFrameGen"));
@@ -475,15 +475,15 @@ void XessDisplay(const RuleBook& rules) {
     Check(std::find(same.begin(), same.end(), "xess") != same.end(), "XeSS FG", "same-adapter restores choice");
     f.S("mcla_gpu_frame_generation", "xess");
     f.B("features.frame_generation.xess", true);
-    f.facts.erase("features.latency.xell_fg");
+    f.facts.erase("live.xell_fg");
     f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
-    f.B("features.latency.xell_fg", false);
+    f.B("live.xell_fg", false);
     f.State("PM_RxGpuFrameGen", true, " (XeLL N/A)", "FRAME GEN");
     f.B("features.frame_generation.xess", false);
-    f.facts.erase("features.latency.xell_fg");
+    f.facts.erase("live.xell_fg");
     f.State("PM_RxGpuFrameGen", true, " (N/A)", "FRAME GEN");
     f.B("features.frame_generation.xess", true);
-    f.B("features.latency.xell_fg", true);
+    f.B("live.xell_fg", true);
     // The layout is built only a limited number of times: mode changes may
     // change the choice and its status, but not the rows that hold them.
     f.S("mcla_gpu_frame_generation", "off");
@@ -592,6 +592,9 @@ void XessStaleMachineFacts(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess"); f.S("mcla_gpu_low_latency", "off");
     f.settings["mcla_gpu_frame_generation_multiplier"] = Value::Number(3);
     f.B("features.frame_generation.xess", true); f.B("features.latency.xell_fg", true);
+    f.B("live.xell_fg", false);
+    f.State("PM_RxGpuFrameGen", true, " (XeLL N/A)", "FRAME GEN");
+    f.B("live.xell_fg", true);
     f.B("features.latency.xell_listed", false); f.B("features.frame_generation.xess_running", true);
     f.B("features.latency.xell_required", true); f.B("features.latency.xell_running", true);
     f.N("features.frame_generation.xess_multiplier_max", 4); f.N("features.frame_generation.xess_multiplier", 4);
