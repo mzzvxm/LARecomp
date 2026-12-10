@@ -158,8 +158,11 @@ bool CityRtShadow::MakeLayoutAndShader(bool sigma) {
   shader_ = std::move(shader);
   counters_ = device_->CreateBuffer(plume::RenderBufferDesc::DefaultBuffer(kCounterBytes, plume::RenderBufferFlag::STORAGE | plume::RenderBufferFlag::UNORDERED_ACCESS),
                                   "city rt shadow check counters");
-  readback_ = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(kCounterBytes), "city rt shadow check readback");
-  return counters_ && readback_;
+  for (auto& buffer : readback_) {
+    buffer = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(kCounterBytes), "city rt shadow check readback");
+    if (!buffer) return false;
+  }
+  return bool(counters_);
 }
 
 std::unique_ptr<plume::RenderDescriptorSet> CityRtShadow::MakeSigmaSet(const HostImage& output) {
@@ -215,7 +218,8 @@ void CityRtShadow::Shutdown() {
   set_.reset();
   set_texture_ = nullptr;
   counters_.reset();
-  readback_.reset();
+  for (auto& buffer : readback_) buffer.reset();
+  readback_busy_.fill(false);
   pipeline_.reset();
   shader_.reset();
   layout_.reset();
@@ -374,7 +378,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   bool component_ready = wants_sigma && sigma_->available() && !sigma_start_.unavailable();
   auto route = denoiser::Select({.choice = wants_sigma ? Choice::kNrd : Choice::kOwned, .usable = live,
       .has_adapter = wants_sigma, .component_ready = component_ready, .guides_ready = bool(in.camera)});
-  const bool sample_cap = !readback_busy_ && in.frame >= next_readback_;
+  const uint32_t readback_slot = frames_->slot();
   std::unique_ptr<plume::RenderDescriptorSet> sigma_set;
   auto start_attempt = denoiser::StartAttempt::kNone;
   if (route.try_nrd_after_vendor) {
@@ -522,56 +526,33 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   const bool use_owned = rules::UseOwnedSun(wants_sigma, component_ready, bool(sigma_image));
   if (use_owned) dispatch(false);
   outcome.owned = use_owned && live;
+  std::optional<uint64_t> update;
   if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
     namespace vis = mc::cinematic::capture::visual;
     const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kShadowRtSun));
-    const auto update = stamp.tagged && (stamp.mask & vis::Bit(vis::kShadowRtSun))
+    update = stamp.tagged && (stamp.mask & vis::Bit(vis::kShadowRtSun))
         ? std::optional{stamp.update} : std::nullopt;
-    if (sigma_image) {
-      auto readback = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(2 * sizeof(uint32_t)), "city sun guard capture");
-      auto work = frames_->TrackWork();
-      if (readback && work) {
-        list->barriers(Stage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
-        list->copyBufferRegion(plume::RenderBufferReference(readback.get(), 0),
-                               plume::RenderBufferReference(counters_.get(), rules::kStatSigmaCap * sizeof(uint32_t)), 2 * sizeof(uint32_t));
-        auto keep = std::shared_ptr<plume::RenderBuffer>(std::move(readback));
-        frames_->RetireAction([keep = std::move(keep), work, update, frame = in.frame, count = sigma_over_bound_count_] {
-          const char* applied = "unknown";
-          bool reported = false;
-          if (FrameWorkCompleted(work)) {
-            if (const auto* mapped = static_cast<const uint32_t*>(keep->map())) {
-              applied = (*mapped & 2u) ? "false" : "unknown";
-              const float excess = std::bit_cast<float>(mapped[1]);
-              const bool over = excess > 0.0f;
-              const uint64_t total = nrd_sun::CountOverBound(*count, excess);
-              REXLOG_DEBUG("[denoiser] city-sun nrd frame {} over-bound {} footprint-px {} total {}", frame, over, excess, total);
-              if (over) REXLOG_INFO("[denoiser] city-sun nrd frame {} over-bound footprint-px {} total {}", frame, excess, total);
-              reported = true;
-              keep->unmap();
-            }
-          }
-          if (!reported) REXLOG_WARN("[denoiser] city-sun nrd frame {} over-bound unknown", frame);
-          if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", *update, applied);
-        });
-      } else {
-        REXLOG_WARN("[denoiser] city-sun nrd frame {} over-bound unknown", in.frame);
-        if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied unknown", *update);
-      }
-    }
     if (auto work = frames_->TrackWork()) {
       sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame, update, false};
     }
   }
   const bool sigma_survey = bool(sigma_set);
   if (sigma_set) frames_->Retire(std::move(sigma_set));
-  if ((check || alpha_view || sigma_survey) && sample_cap) {
+  const bool sample = (check || alpha_view || sigma_survey) &&
+                      nrd_sun::SurveyReady(readback_busy_[readback_slot], sigma_survey, in.frame, next_readback_);
+  auto readback_work = sample ? frames_->TrackWork() : FrameWork{};
+  if (sample && readback_work) {
     list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
-    list->copyBufferRegion(plume::RenderBufferReference(readback_.get(), 0), plume::RenderBufferReference(counters_.get(), 0), kCounterBytes);
-    readback_busy_ = true;
-    next_readback_ = in.frame + (sigma_survey ? (sigma_over_cap_ ? 8 : 1) : kReadbackEveryFrames);
-    frames_->RetireAction([this, frame = in.frame, generation = generation_, width = in.depth->width, height = in.depth->height, instances = city.instances, check, alpha_view, sigma_survey] {
-      ProcessReadback(frame, generation, width, height, instances, check, alpha_view, sigma_survey);
+    list->copyBufferRegion(plume::RenderBufferReference(readback_[readback_slot].get(), 0), plume::RenderBufferReference(counters_.get(), 0), kCounterBytes);
+    readback_busy_[readback_slot] = true;
+    if (!sigma_survey) next_readback_ = in.frame + kReadbackEveryFrames;
+    frames_->RetireAction([this, readback_slot, work = std::move(readback_work), frame = in.frame, generation = generation_, width = in.depth->width,
+                           height = in.depth->height, instances = city.instances, check, alpha_view, sigma_survey, recorded = bool(sigma_image), update] {
+      ProcessReadback(readback_slot, work, frame, generation, width, height, instances, check, alpha_view, sigma_survey, recorded, update);
     });
+  } else if (sigma_image) {
+    REXLOG_WARN("[denoiser] city-sun nrd frame {} over-bound unknown", in.frame);
+    if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied unknown", *update);
   }
 
   idle_frames_ = 0;
@@ -662,21 +643,33 @@ void CityRtShadow::ReleaseImage() {
   image_for_[0] = image_for_[1] = 0;
 }
 
-void CityRtShadow::ProcessReadback(uint64_t frame, uint64_t generation, uint32_t width, uint32_t height, uint32_t instances, bool check, bool alpha_view, bool sigma_survey) {
-  readback_busy_ = false;
-  if (generation != generation_ || !readback_) {
+void CityRtShadow::ProcessReadback(uint32_t slot, FrameWork work, uint64_t frame, uint64_t generation, uint32_t width, uint32_t height,
+                                   uint32_t instances, bool check, bool alpha_view, bool sigma_survey,
+                                   bool sigma_recorded, std::optional<uint64_t> update) {
+  readback_busy_[slot] = false;
+  if (generation != generation_ || !readback_[slot]) {
     return;
   }
-  const void* mapped = readback_->map();
+  const void* mapped = FrameWorkCompleted(work) ? readback_[slot]->map() : nullptr;
   if (!mapped) {
-    REXLOG_ERROR("{} check of frame {}: the readback could not be mapped", kPrefix, frame);
+    if (sigma_recorded) REXLOG_WARN("[denoiser] city-sun nrd frame {} over-bound unknown", frame);
+    else REXLOG_ERROR("{} check of frame {}: the readback could not be mapped", kPrefix, frame);
+    if (update && sigma_recorded) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied unknown", *update);
     return;
   }
   uint32_t words[rules::kStatWords];
   std::memcpy(words, mapped, sizeof(words));
-  readback_->unmap();
+  readback_[slot]->unmap();
   if (sigma_survey) {
     sigma_over_cap_ = (words[rules::kStatSigmaCap] & 1u) != 0;
+    if (sigma_recorded) {
+      const float excess = std::bit_cast<float>(words[rules::kStatSigmaOverBound]);
+      const uint64_t total = nrd_sun::CountOverBound(*sigma_over_bound_count_, excess);
+      REXLOG_DEBUG("[denoiser] city-sun nrd frame {} over-bound {} footprint-px {} total {}", frame, excess > 0.0f, excess, total);
+      if (excess > 0.0f) REXLOG_INFO("[denoiser] city-sun nrd frame {} over-bound footprint-px {} total {}", frame, excess, total);
+      if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", *update,
+                               (words[rules::kStatSigmaCap] & 2u) ? "false" : "unknown");
+    }
     return;
   }
   // The counters are never cleared: the interval's words are the difference to the last readback (the first readback has no baseline and says only that it is one).
