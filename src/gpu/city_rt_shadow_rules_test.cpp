@@ -25,6 +25,12 @@
 
 using namespace mcla::gpu::city_rt_shadow;
 
+namespace sigma_pixels {
+float max(float a, float b) { return std::max(a, b); }
+float saturate(float x) { return std::clamp(x, 0.0f, 1.0f); }
+#include "hlsl/nrd_sigma_limits.hlsli"
+}
+
 namespace {
 
 int g_failures = 0;
@@ -746,6 +752,21 @@ void TestDescriptorSetCounts(const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // A fixed world-space penumbra occupies fewer SIGMA pixels on the FSR
+  // grid, but the same number of output pixels after the image is scaled.
+  const float distance = 6.0f, tangent = 0.013959f, view_z = 12.0f, tan_y = 0.6f;
+  const float fsr = sigma_pixels::SigmaProjectedRadius(distance, tangent, view_z, tan_y, 234.0f);
+  const float native = sigma_pixels::SigmaProjectedRadius(distance, tangent, view_z, tan_y, 360.0f);
+  const float physical_output = 1.5f * distance * tangent * 720.0f / (2.0f * tan_y * view_z);
+  CHECK(std::abs(fsr * 720.0f / 234.0f - physical_output) < 1e-5f);
+  CHECK(std::abs(native * 720.0f / 360.0f - physical_output) < 1e-5f);
+  CHECK(fsr < native);
+  // The same blocker can fit the 32-pixel kernel at 234 rows but not at
+  // 360 rows; testing against 720 output rows would reject both grids.
+  const float fsr_wide = sigma_pixels::SigmaProjectedRadius(60.0f, tangent, 8.0f, tan_y, 234.0f);
+  const float native_wide = sigma_pixels::SigmaProjectedRadius(60.0f, tangent, 8.0f, tan_y, 360.0f);
+  CHECK(fsr_wide < sigma_pixels::kSigmaKernelPixels);
+  CHECK(native_wide > sigma_pixels::kSigmaKernelPixels);
   CHECK(SigmaSampleShift(0.5f, 1920, 960) == -0.25f);
   CHECK(SigmaSampleShift(-0.5f, 1080, 1080) == 0.5f);
   CHECK(SigmaSampleShift(0.5f, 0, 960) == 0.0f);
