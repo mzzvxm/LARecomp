@@ -12,6 +12,7 @@
 #include "backend.h"
 #include "device.h"
 #include "frame.h"
+#include "fg_xess_status.h"
 #include "latency.h"
 #include "swap_chain_rules.h"
 #include "thread_load.h"
