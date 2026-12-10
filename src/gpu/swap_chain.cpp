@@ -4,6 +4,7 @@
 #include "performance_card.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 
 #include <rex/logging/log_category.h>
@@ -172,12 +173,20 @@ struct SwapChain::XessProxy {
   XessFgSubmission submission;
   uint64_t generated = 0, real = 0, status_failures = 0, skipped = 0;
   int last_skip = 0;
+  int last_warning = 0;
   bool failed = false;
 
   static bool Check(const char* step, xefg_swapchain_result_t result) {
     if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS) return true;
     REXLOG_WARN("[gpu] XeSS FG: {} failed ({})", step, int(result));
     return false;
+  }
+
+  void Warn(xefg_swapchain_result_t result) {
+    if (int(result) > 0 && int(result) != last_warning) {
+      last_warning = int(result);
+      REXLOG_WARN("[gpu] XeSS FG: SDK warning {}; presenting the rendered frame", last_warning);
+    }
   }
 
   static bool Release(std::unique_ptr<XessProxy>& proxy) {
@@ -268,6 +277,12 @@ struct SwapChain::XessProxy {
         proxy.device.CheckLost("XeSS UI composition") ||
         !Check("get proxy", api.xefgSwapChainD3D12GetSwapChainPtr(proxy.context, IID_PPV_ARGS(&chain))) ||
         !chain || proxy.device.CheckLost("XeSS proxy acquisition")) return {};
+    if (larecomp::settings::debug_menu.Get() && std::getenv("LARECOMP_XESS_FG_MARK_GENERATED")) {
+      if (Check("mark generated frames", api.xefgSwapChainEnableDebugFeature(
+              proxy.context, XEFG_SWAPCHAIN_DEBUG_FEATURE_TAG_INTERPOLATED_FRAMES, 1, nullptr))) {
+        REXLOG_INFO("[gpu] XeSS FG: generated-frame marks enabled");
+      }
+    }
     return {S_OK, chain.Detach(), false, false};
   }
 #endif
@@ -296,8 +311,9 @@ void SwapChain::TagXessFrame(plume::RenderCommandList* list, const XessFrameInpu
                      [this] { return !device_->CheckLost("XeSS frame tag"); });
   const bool complete = !proxy.failed && frame.depth && frame.motion && frame.hudless && frame.ui &&
                         latency::XellOwnsPacing() && latency::XellFgHandoverReady();
-  const bool tagged = proxy.submission.Prepare(id, complete, tags);
-  if (tagged || proxy.submission.failed()) backend::InvalidateAfterExternalWork(list);
+  proxy.submission.Prepare(id, complete, tags);
+  proxy.Warn(tags.warning_result());
+  if (id && complete) backend::InvalidateAfterExternalWork(list);
   if (proxy.submission.failed() && !device_->IsLost()) XessProxy::Check("tag frame", tags.last_result());
 #else
   (void)list; (void)inputs; (void)id;
@@ -313,6 +329,7 @@ bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready
   XessFgSdkTags tags(proxy.api, proxy.context, nullptr, empty,
                      [this] { return !device_->CheckLost("XeSS present"); });
   proxy.submission.BeforePresent(id, latency_ready && !proxy.failed, tags);
+  proxy.Warn(tags.warning_result());
   if (proxy.submission.failed() || proxy.failed) {
     if (!device_->IsLost()) XessProxy::Check("prepare present", tags.last_result());
     return false;
