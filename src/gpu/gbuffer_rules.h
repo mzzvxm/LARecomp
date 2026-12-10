@@ -604,7 +604,8 @@ constexpr PlaneBlend BlendFor(PlaneMode mode, Plane plane) {
 }
 
 // The guest's physical samples are distinct from host MSAA. Offline play uses 1 or 2;
-// menu worlds and online play can use 4. IsPauseWorld also considers the frame context.
+// menu worlds and online play can use 4. Host MSAA does not change these guest samples.
+// IsPauseWorld also considers the frame context.
 // Why a main view draw did what it did (the counts of the log).
 enum class Why : uint8_t {
   kWrites,              // carried, and the pixel shader's variant writes the planes

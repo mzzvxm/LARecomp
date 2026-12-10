@@ -65,6 +65,7 @@ inline constexpr uint16_t kMainDepthBase = 0;
 inline constexpr uint32_t kPlaySamples = 2;
 inline constexpr uint32_t kPlaySamplesNoMsaa = 1;
 inline constexpr uint32_t kPauseSamples = 4;
+static_assert(view_context::IsPause(kPauseSamples, {}));
 
 // The physical sample counts used by offline play. Online play can also use 4x.
 inline bool IsPlaySamples(uint32_t samples) {
