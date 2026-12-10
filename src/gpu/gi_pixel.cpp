@@ -732,12 +732,14 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   Slot& slot = slots_[in_.frame_slot];
   const uint32_t prev = parity_ ^ 1u;
   bool filter_recorded = false;
+  bool nrd_attempted = false;
   if (!replay_recording_ && in_.regen && !plan_.raw && !in_.multisampled &&
       route_plan_.vendor_attempt == denoiser::Route::kRayRegeneration) {
     result_ = RecordRegen(list);
   }
   const bool regen_ok = result_ != nullptr;
   if (!regen_ok && !plan_.raw && route_plan_.try_nrd_after_vendor) {
+    nrd_attempted = true;
     namespace dc = denoiser_capture;
     using denoiser_history::Cause;
     const auto& view = *in_.camera;
@@ -757,7 +759,15 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
       route_plan_.otherwise = denoiser::Reason::kNrdUnavailable;
       bounce_nrd_->Release();
     }
-    route_outcome_.nrd = result_ ? denoiser::NrdResult::kRecorded : denoiser::NrdResult::kRecordFailed;
+    route_outcome_.nrd = result_ ? denoiser::NrdResult::kRecorded : start == denoiser::StartAttempt::kFailed
+        ? denoiser::NrdResult::kStartFailed : denoiser::NrdResult::kRecordFailed;
+    nrd_attempts_.Observe(result_ != nullptr);
+    if (!result_) {
+      const auto reason = route_outcome_.nrd == denoiser::NrdResult::kStartFailed
+          ? denoiser::Reason::kNrdStartFailed : denoiser::Reason::kNrdRecordFailed;
+      REXLOG_INFO("[denoiser] bounce frame {} wanted {} used fallback reason {} handoff false", frame_,
+                  denoiser::Name(route_plan_.wanted), denoiser::Name(reason));
+    }
   }
   const bool nrd_ok = result_ && !regen_ok;
   const bool retry_nrd = !regen_ok && rules::RetryNrdBounce(
@@ -843,6 +853,9 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
   route_outcome_.owned = result_ && !plan_.raw && !regen_ok && !nrd_ok;
   route_outcome_.raw = result_ && plan_.raw;
   if (regen_ok) route_outcome_.vendor = denoiser::VendorResult::kAccepted;
+  if (nrd_attempted && !result_ && !route_work_) {
+    if (auto work = frames_->TrackWork()) route_work_ = RouteWork{frame_, route_plan_, route_outcome_, std::move(work)};
+  }
   if (replay_recording_ && result_) {
     replay_->Filtered(*list, *result_, {&signal_, &depth_[parity_], &normal_, &hit_},
                       plan_.raw ? denoiser_replay::Route::kRaw : denoiser_replay::Route::kOwned,
@@ -1104,7 +1117,7 @@ std::string GiPixel::CensusText() const {
       why += std::format("{}{} {}", why.empty() ? "" : ", ", rules::WhyName(rules::Why(i)), why_counts_[i]);
     }
   }
-  return std::format("; per-pixel pass: {} frames ({} raw), {:.1f} MiB held; frames without it: {}", frames_run_, frames_raw_, double(HeldBytes()) / (1024.0 * 1024.0),
+  return std::format("; per-pixel pass: {} frames ({} raw), NRD attempts {} failures {}, {:.1f} MiB held; frames without it: {}", frames_run_, frames_raw_, nrd_attempts_.attempts, nrd_attempts_.failures, double(HeldBytes()) / (1024.0 * 1024.0),
                      why.empty() ? std::string("none") : why);
 }
 

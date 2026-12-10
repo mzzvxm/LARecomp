@@ -906,6 +906,23 @@ int main(int argc, char** argv) {
   Check(!gp::RetryNrdBounce(false, true, false, false), "an explicit owned route keeps the owned filter");
   Check(!gp::RetryNrdBounce(true, true, false, true), "replay recording retains its own route");
   {
+    gp::NrdAttemptCounts counts;
+    counts.Observe(true);
+    counts.Observe(false);
+    counts.Observe(false);
+    counts.Observe(true);
+    Check(counts.attempts == 4 && counts.failures == 2, "every bounce attempt and repeated failure is counted");
+    using namespace mcla::gpu::denoiser;
+    const auto plan = Select({Choice::kRow, true, Route::kFallback, false, true, true, true});
+    Outcome failed;
+    failed.nrd = NrdResult::kRecordFailed;
+    failed.submission = Submission::kSubmitted;
+    Check(Complete(plan, failed).used == Route::kFallback && Complete(plan, failed).reason == Reason::kNrdRecordFailed,
+          "a failed bounce frame produces a failure route");
+    failed.nrd = NrdResult::kRecorded;
+    Check(Complete(plan, failed).used == Route::kNrd, "a later bounce frame reports recovery");
+  }
+  {
     using namespace mcla::gpu::denoiser;
     Check(!RequestsBounceNrd(Choice::kRow, false, true), "RR raw bounce does not request NRD");
     Check(RequestsBounceNrd(Choice::kRow, false, false), "a non-RR vendor may fall back to NRD");

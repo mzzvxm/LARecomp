@@ -175,6 +175,7 @@ class GiPixel {
   denoiser::Plan route_plan_;
   denoiser::Outcome route_outcome_;
   denoiser::StartLatch nrd_start_;
+  gi_pixel::NrdAttemptCounts nrd_attempts_;
   bool nrd_retry_logged_ = false;
   struct RouteWork {
     uint64_t frame;
