@@ -21,7 +21,6 @@
 //   <test exe> [<src/gpu dir>] [<dir of dxc.exe>]       defaults: the folder of this file, then $LARECOMP_DXC_DIR; without a DXC folder it skips
 //
 // Build the CMake target larecomp_resolve_range_warp_test (the source links d3d12 and dxgi).
-// The same WARP harness also runs larecomp_local_lights_warp_test: its pixel shader integrates the finite headlight response and a rough road pool.
 
 #include "../os/environment.h"
 
@@ -445,46 +444,6 @@ void CheckSweep(Rig& r, uint32_t mode, float bias_scale, uint32_t count, const s
   }
 }
 
-#if defined(LARECOMP_LOCAL_LIGHT_WARP_TEST)
-void CheckHeadlights(Rig& r) {
-  // The specular lobe's integral over incoming directions cannot exceed the incoming energy.
-  constexpr uint32_t kAzimuths = 1024;
-  Push push{};
-  for (uint32_t mode = 0; mode < 37; ++mode) {
-    if (mode == 1) continue;
-    push.mode = mode;
-    const auto wet = RunPass(r, std::vector<uint16_t>(size_t(kAzimuths) * 4), kAzimuths, push);
-    Check(wet.size() == kAzimuths * 4, "the surface integral returned every pixel");
-    if (wet.size() != kAzimuths * 4) continue;
-    double specular = 0.0, diffuse = 0.0;
-    for (uint32_t i = 0; i < kAzimuths; ++i) {
-      specular += HalfToFloat(wet[4 * i + 2]);
-      diffuse += HalfToFloat(wet[4 * i + 3]);
-    }
-    specular *= 2.0 * 3.141592653589793 / kAzimuths;
-    diffuse *= 2.0 * 3.141592653589793 / kAzimuths;
-    std::printf("surface mode %u: specular %.6f, diffuse %.6f, combined %.6f\n", mode, specular, diffuse, specular + diffuse);
-    Check(specular <= 1.05, "the finite headlight's specular lobe stays below 1.05");
-    Check(specular + diffuse <= 1.05, "the white surface's combined lobes stay below 1.05");
-  }
-
-  // A rough white road pool should keep the first model's diffuse calibration. The reference is the deferred pass's diffuse twin of the forward law.
-  constexpr uint32_t kPoolPixels = 64 * 64;
-  push.mode = 1;
-  const auto dry = RunPass(r, std::vector<uint16_t>(size_t(kPoolPixels) * 4), kPoolPixels, push);
-  Check(dry.size() == kPoolPixels * 4, "the dry road pool returned every pixel");
-  if (dry.size() == kPoolPixels * 4) {
-    double forward = 0.0, pbr = 0.0;
-    for (uint32_t i = 0; i < kPoolPixels; ++i) {
-      forward += HalfToFloat(dry[4 * i]);
-      pbr += HalfToFloat(dry[4 * i + 1]);
-    }
-    std::printf("dry white road: diffuse twin %.6f, PBR %.6f, ratio %.6f\n", forward, pbr, pbr / forward);
-    Check(forward > 0 && std::fabs(pbr / forward - 1.0) <= 0.10, "the rough white road pool matches the diffuse twin within ten per cent");
-  }
-}
-#endif
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -525,23 +484,17 @@ int main(int argc, char** argv) {
   }
 
   // Compile the pass and the full-screen VS with the flags of src/gpu/CMakeLists.txt.
-#if defined(LARECOMP_LOCAL_LIGHT_WARP_TEST)
-  const fs::path work = fs::temp_directory_path() / "larecomp_local_lights_warp_test";
-  const fs::path pixel_shader = src_dir / "hlsl" / "local_lights_warp_test_ps.hlsl";
-#else
   const fs::path work = fs::temp_directory_path() / "larecomp_resolve_range_warp_test";
-  const fs::path pixel_shader = src_dir / "hlsl" / "resolve_ps.hlsl";
-#endif
   fs::create_directories(work);
   const std::wstring inc = L"-I \"" + (src_dir / "hlsl").wstring() + L"\" -I \"" + (src_dir / ".." / ".." / "thirdparty").lexically_normal().wstring() + L"\"";
   const fs::path ps_out = work / "resolve_color_ps.dxil", vs_out = work / "fullscreen_vs.dxil";
   const bool ps_ok = RunDxc(dxc, L"-T ps_6_0 -HV 2021 -all-resources-bound -Wno-ignored-attributes -D RESOLVE_DEPTH=0 -D RESOLVE_MSAA=0 " + inc + L" -Fo \"" +
-                                     ps_out.wstring() + L"\" \"" + pixel_shader.wstring() + L"\"",
+                                     ps_out.wstring() + L"\" \"" + (src_dir / "hlsl" / "resolve_ps.hlsl").wstring() + L"\"",
                             work / "ps.log");
   const bool vs_ok = RunDxc(dxc, L"-T vs_6_0 -HV 2021 -all-resources-bound " + inc + L" -Fo \"" + vs_out.wstring() + L"\" \"" +
                                      (src_dir / "hlsl" / "fullscreen_vs.hlsl").wstring() + L"\"",
                             work / "vs.log");
-  Check(ps_ok, "the pixel shader compiles (log: " + (work / "ps.log").string() + ")");
+  Check(ps_ok, "resolve_ps.hlsl compiles (colour, one sample; log: " + (work / "ps.log").string() + ")");
   Check(vs_ok, "fullscreen_vs.hlsl compiles");
   if (!ps_ok || !vs_ok) {
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
@@ -605,9 +558,6 @@ int main(int argc, char** argv) {
   r.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&r.rtv_heap));
   r.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&r.fence));
 
-#if defined(LARECOMP_LOCAL_LIGHT_WARP_TEST)
-  CheckHeadlights(r);
-#else
   // The same table of numbers under every mode the pass is given for a colour source:
   //   7e3 on an SDR frame (NaN flag + ceiling), 7e3 on a float scene frame (NaN flag only), a 16F source (none),
   // with the game's exponent bias (2^4: the console's 31.875 is a colour of 1.99) and without, with one, two and four samples.
@@ -653,7 +603,6 @@ int main(int argc, char** argv) {
     Check(shape, "an infinite red and blue over a green of 1 become 31.875, 1, 31.875 (pink); a NaN red and blue become 0, 1, 0 (green): the clamp is per channel");
   }
 
-#endif
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

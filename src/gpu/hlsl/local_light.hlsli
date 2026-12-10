@@ -250,23 +250,6 @@ float LpFacing(LlLight l, float3 normal, float3 to_light, float len2) {
   return saturate(nd);
 }
 
-// Broaden the normalized GGX lobe by the source's angular radius. Evaluate it at the light centre so that moving a representative point cannot add energy across the highlight.
-PbrSphereLobes LpSphereLobes(PbrSurface s, float3 v, float3 to_light, float radius) {
-  PbrSphereLobes o;
-  o.diffuse = float3(0.0f, 0.0f, 0.0f);
-  o.specular = float3(0.0f, 0.0f, 0.0f);
-  o.nl = 0.0f;
-  float d2 = dot(to_light, to_light);
-  if (!(d2 > 1.0e-8f)) return o;
-  float dist = sqrt(d2);
-  float3 l = to_light * (1.0f / dist);
-  o.nl = saturate(dot(s.n, l));
-  s.roughness = sqrt(saturate(s.roughness * s.roughness + radius / (2.0f * dist)));
-  o.diffuse = PbrEnvDiffuseWeight(s, saturate(dot(s.n, v))) * (1.0f / kPbrPi);
-  o.specular = PbrSpecularLobe(s, v, l) * o.nl;
-  return o;
-}
-
 // The light one light adds to one pixel under the model (local_lights_rules.h PixelLightPbr is the twin). The law's `scale` is the irradiance at normal incidence times the facing factor: dividing
 // the facing out gives the irradiance, which is what the lobes take (pi x colour x irradiance x the units is the model's radiance: a Lambert surface then returns albedo x colour x scale, the first
 // model); the diffuse lobe keeps the law's own facing (the headlight's wrap), the highlight takes the lobe's N.L and the light's size (PbrLightRadius of the source).
@@ -284,7 +267,7 @@ float3 LpPixelLightPbr(LlLight l, LpGlobals g, float3 world, float3 normal, floa
   float night = (l.law == LL_LAW_HEADLIGHT) ? 1.0f : g.night;
   float k = irradiance * lit * night * g.gain * g.exposure * LpOcclusion(g.occ, world.y);
   PbrSurface s = PbrMakeSurface(normal, albedo, mat.roughness, mat.metalness, mat.f0);
-  PbrSphereLobes o = LpSphereLobes(s, to_eye * (1.0f / sqrt(eye2)), to_light, PbrLightRadius(l.source));
+  PbrSphereLobes o = PbrSphereLightLobes(s, to_eye * (1.0f / sqrt(eye2)), to_light, PbrLightRadius(l.source));
   float3 radiance = l.color * (kPbrPi * k);
   return (o.diffuse * facing + o.specular) * radiance;
 }
