@@ -18,7 +18,7 @@ class XessFgMultiplier {
     requested_ = 2;
     applied_ = 0;
     failed_ = false;
-    reset_ = true;
+    RequestReset();
   }
 
   template <typename SetCount>
@@ -30,7 +30,7 @@ class XessFgMultiplier {
     if (next == applied_) return Result::kUnchanged;
     if (!set_count(next - 1)) { failed_ = true; return Result::kFailed; }
     applied_ = next;
-    reset_ = true;
+    RequestReset();
     return Result::kApplied;
   }
 
@@ -46,12 +46,15 @@ class XessFgMultiplier {
   uint32_t effective() const { return failed_ ? 0 : applied_; }
   bool limited() const { return maximum_ && requested_ > maximum_; }
   bool reset_required() const { return reset_; }
-  void PresentSucceeded() { reset_ = false; }
+  uint64_t reset_token() const { return reset_ ? reset_token_ : 0; }
+  void PresentAcknowledged(uint64_t token) { if (token && token == reset_token_) reset_ = false; }
 
  private:
   uint32_t maximum_ = 0, requested_ = 2, applied_ = 0;
   bool failed_ = false;
   bool reset_ = true;
+  uint64_t reset_token_ = 0;
+  void RequestReset() { reset_ = true; if (++reset_token_ == 0) ++reset_token_; }
 };
 
 template <typename Wait, typename Apply>

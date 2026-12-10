@@ -1,4 +1,5 @@
 #include "fg_xess_submission.h"
+#include "fg_xess_present_status.h"
 #include "latency_xell_pacing.h"
 
 #include <cstdio>
@@ -27,6 +28,35 @@ int main() {
     if (!ok) { std::fprintf(stderr, "FAIL %s\n", name); ++failures; }
   };
   const FrameId first{1, 3, 40}, next{2, 3, 41}, stale{2, 4, 41};
+  {
+    XessFgMultiplier multiplier;
+    XessFgPresentStats stats;
+    XessFgSubmission frames;
+    Fake sdk;
+    multiplier.SetLimits(3, 3);
+    multiplier.Apply(2, false, [](uint32_t) { return true; });
+    const auto prepare = [&](FrameId id) {
+      return frames.Prepare(id, true, sdk, multiplier.reset_token()) && frames.BeforePresent(id, true, sdk);
+    };
+    check(prepare(first), "reset frame is tagged and sent to present");
+    check(!stats.Observe(multiplier, frames.TakePresentReset(), true, 1, 3) &&
+          !multiplier.reset_required() && stats.real == 1 && stats.skipped == 1 && stats.last_skip == 3,
+          "warning present consumes the reset and records the skip");
+    check(prepare(next) && !stats.Observe(multiplier, frames.TakePresentReset(), true, 2, 0) &&
+          stats.generated == 1 && stats.real == 2, "success after warning records a generated frame");
+    multiplier.Apply(3, false, [](uint32_t) { return true; });
+    check(prepare(first) && stats.Observe(multiplier, frames.TakePresentReset(), true, 1, -1) &&
+          multiplier.reset_required(), "hard error retains the reset");
+    check(prepare(next) && multiplier.reset_required(), "no present leaves the reset pending");
+    const auto previous = frames.TakePresentReset();
+    multiplier.Apply(4, false, [](uint32_t) { return true; });
+    check(!stats.Observe(multiplier, previous, true, 1, 0) && multiplier.reset_required(),
+          "a present tagged before the count change cannot consume the new reset");
+    check(prepare(first) && !stats.Observe(multiplier, frames.TakePresentReset(), false, 0, 0) &&
+          multiplier.reset_required() && stats.status_failures == 1, "failed status query retains the reset");
+    check(prepare(next) && !stats.Observe(multiplier, frames.TakePresentReset(), true, 0, 3) &&
+          multiplier.reset_required(), "a status without a presented frame retains the reset");
+  }
   XessFgSubmission submission;
   Fake api;
   check(!submission.Prepare({}, true, api), "zero ID is not tagged");
