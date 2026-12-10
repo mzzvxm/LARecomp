@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "scene.h"
+#include "police_hold.h"
 #include "scenery_phase.h"
 #include "spots.h"
 
@@ -1087,6 +1088,19 @@ int main(int argc, char** argv) {
     TestCvarRefusal();
     TestCaptureOptions();
     TestAmbientWorld();
+    PoliceHold police_hold;
+    Check(!police_hold.SuppressSpawn(), "police spawn is unchanged without a scene request");
+    Check(!police_hold.SuppressActivation(true), "police activation is unchanged without a scene request");
+    police_hold.Set(0);
+    Check(police_hold.SuppressSpawn() && police_hold.SuppressSpawn(), "police off blocks later spawn requests for the duration");
+    Check(police_hold.SuppressActivation(true), "police off blocks activation of an existing unit");
+    Check(!police_hold.SuppressActivation(false), "police off permits deactivation of an existing unit");
+    police_hold.Set(1);
+    Check(!police_hold.SuppressSpawn(), "police on permits spawn again");
+    Check(!police_hold.SuppressActivation(true), "police on permits activation again");
+    police_hold.Set(0);
+    police_hold.Set(-1);
+    Check(!police_hold.SuppressSpawn(), "ending the scene releases the police spawn gate");
     const auto racers_scene = ParseScene("world traffic off racers off\nat 2 racers on\nend 3\n");
     Check(racers_scene.Ok() && EvaluateWorld(racers_scene.scene, 0).racers == 0 &&
               EvaluateWorld(racers_scene.scene, 1.9).racers == 0 &&
