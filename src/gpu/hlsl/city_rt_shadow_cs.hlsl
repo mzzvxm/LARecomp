@@ -186,24 +186,7 @@ float3 NormalFromDepth(int2 p, int2 size, float tc, float3 pc)
     return len > 1e-20 ? n / len : float3(0.0, 0.0, -1.0);
 }
 
-// An orthonormal frame about the unit vector n (Duff et al. 2017).
-void Frame(float3 n, out float3 t, out float3 b)
-{
-    const float s = n.z >= 0.0 ? 1.0 : -1.0;
-    const float a = -1.0 / (s + n.z);
-    const float c = n.x * n.y * a;
-    t = float3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
-    b = float3(c, s + n.y * n.y * a, -n.y);
-}
-
-// city_rt_shadow_rules.h DiscSample.
-float2 DiscSample(uint k, uint rays, float noise1, float noise2)
-{
-    const float u = (float(k) + min(noise1, 0.9999)) / float(rays);
-    const float r = sqrt(u);
-    const float angle = kTwoPi * frac(noise2 + kGolden * float(k));
-    return float2(r * cos(angle), r * sin(angle));
-}
+#include "city_rt_sun_sample.hlsli"
 
 // city_rt_shadow_rules.h AcceptCandidate: what a cut-out candidate does. Mode 0 never blocks, 1 always, 2 by the hash of the pixel, the triangle and the frame, 3 (exact) by the alpha it
 // read against the reference, and by the hash where it could not read one.
@@ -291,12 +274,6 @@ bool TraceSunRay(float3 origin, float3 direction, float t_max, uint ray_mask, ui
     return hit;
 }
 
-float3 RayAboveReceiver(float3 direction, float3 normal)
-{
-    const float above = dot(direction, normal);
-    return above < kMinAbove ? normalize(direction + (kMinAbove - above) * normal) : direction;
-}
-
 float NearestSunHit(float3 origin, float3 direction, float3 normal, float lift, uint2 pixel, uint ray_mask, float cone)
 {
     uint path = 0u;
@@ -306,6 +283,10 @@ float NearestSunHit(float3 origin, float3 direction, float3 normal, float lift, 
     // Penumbra width uses the distance from the shaded surface to the hit.
     return length(normal * lift + direction * distance);
 }
+
+#if CITY_RT_SIGMA
+#include "city_rt_sigma_sample.hlsli"
+#endif
 
 float DistanceViewValue(float distance)
 {
@@ -336,14 +317,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     const float cone = footprint_unit * t;
 #if CITY_RT_SIGMA
     {
-        // SIGMA accumulates a fresh disc sample even when the contact path has no history.
-        const uint noiseCode = (g_push.noise.z & 1023u) | (g_push.noise.x & kCityNoiseBlueFlag);
-        const float2 noise = CityRtShadowNoise(int(pixel.x), int(pixel.y), noiseCode);
-        float3 sx, sy;
-        Frame(to_sun, sx, sy);
-        const float2 d = DiscSample(0u, 1u, noise.x, noise.y);
-        const float3 direction = RayAboveReceiver(normalize(to_sun + sx * (d.x * g_push.light.w) + sy * (d.y * g_push.light.w)), n);
-        const float distance = NearestSunHit(origin, direction, n, lift, pixel, ray_mask, cone);
+        const float distance = SigmaSunHit(origin, to_sun, n, lift, pixel, ray_mask, cone);
         g_distance[pixel] = float4(distance, n);
         const float radiusPixels = SigmaProjectedRadius(distance, g_push.light.w, t, g_push.lens.y, float(size.y));
         const float excess = distance < kSunRayMiss && isfinite(radiusPixels) && SunGridOverBound(radiusPixels)
