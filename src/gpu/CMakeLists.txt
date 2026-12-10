@@ -1096,7 +1096,10 @@ if("D3D12" IN_LIST LARECOMP_GPU_BACKENDS)
     add_executable(larecomp_swap_chain_hook_test EXCLUDE_FROM_ALL swap_chain_hook_test.cpp)
     target_compile_features(larecomp_swap_chain_hook_test PRIVATE cxx_std_20)
     target_link_libraries(larecomp_swap_chain_hook_test PRIVATE plume d3d12 dxgi user32)
-    add_executable(larecomp_xess_present_capture_test EXCLUDE_FROM_ALL fg_xess_present_capture_test.cpp)
+    add_executable(larecomp_xess_present_capture_test EXCLUDE_FROM_ALL fg_xess_present_capture_test.cpp
+        "${PROJECT_SOURCE_DIR}/src/mc_engine/cinematic/director/png_writer.cpp"
+        "${PROJECT_SOURCE_DIR}/src/os/file_replace.cpp")
+    target_include_directories(larecomp_xess_present_capture_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_compile_features(larecomp_xess_present_capture_test PRIVATE cxx_std_20)
     target_link_libraries(larecomp_xess_present_capture_test PRIVATE d3d12 dxgi user32)
 endif()

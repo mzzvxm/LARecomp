@@ -6,15 +6,16 @@
 #include <atomic>
 #include <functional>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <string>
 #include <d3d12.h>
 #include <utility>
+#include <vector>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include "mc_engine/cinematic/director/png_writer.h"
 
 namespace mcla::gpu::fg_capture {
 using Microsoft::WRL::ComPtr;
@@ -92,19 +93,27 @@ class Readback {
  public:
   Readback(ID3D12CommandQueue* queue, std::filesystem::path folder) : queue_(queue), folder_(std::move(folder)) {
     if (queue_) queue_->GetDevice(IID_PPV_ARGS(&device_));
+    pending_.reserve(8);
+  }
+  ~Readback() { Finish(); }
+  void Finish() {
+    std::lock_guard lock(mutex_); closed_ = true;
+    Reap(true);
   }
   void Record(IDXGISwapChain4* chain) {
     std::lock_guard lock(mutex_);
+    Reap(false);
     std::error_code ec;
-    if (count_ >= 8 || folder_.empty() || !std::filesystem::exists(folder_ / "xess-present-capture.arm", ec) ||
+    if (closed_ || count_ >= 8 || folder_.empty() || !std::filesystem::exists(folder_ / "xess-present-capture.arm", ec) ||
         !device_ || FAILED(device_->GetDeviceRemovedReason())) return;
     auto work = std::make_unique<Work>();
+    work->index = count_++;
     if (FAILED(chain->GetBuffer(chain->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&work->image)))) return;
     const auto desc = work->image->GetDesc();
     if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return;
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     UINT64 bytes = 0;
-    device_->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nullptr, nullptr, &bytes);
+    work->width = static_cast<uint32_t>(desc.Width); work->height = desc.Height;
+    device_->GetCopyableFootprints(&desc, 0, 1, 0, &work->footprint, nullptr, nullptr, &bytes);
     D3D12_HEAP_PROPERTIES heap{}; heap.Type = D3D12_HEAP_TYPE_READBACK;
     heap.CreationNodeMask = heap.VisibleNodeMask = 1;
     D3D12_RESOURCE_DESC buffer{}; buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
@@ -122,36 +131,15 @@ class Readback {
     work->list->ResourceBarrier(1, &barrier);
     D3D12_TEXTURE_COPY_LOCATION source{}; source.pResource = work->image.Get(); source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     D3D12_TEXTURE_COPY_LOCATION target{}; target.pResource = work->readback.Get(); target.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    target.PlacedFootprint = footprint;
+    target.PlacedFootprint = work->footprint;
     work->list->CopyTextureRegion(&target, 0, 0, 0, &source, nullptr);
     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
     work->list->ResourceBarrier(1, &barrier);
     if (FAILED(work->list->Close())) return;
     ID3D12CommandList* lists[] = {work->list.Get()};
     queue_->ExecuteCommandLists(1, lists);
-    if (FAILED(queue_->Signal(work->fence.Get(), 1))) { (void)work.release(); return; }
-    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!event || FAILED(work->fence->SetEventOnCompletion(1, event))) {
-      if (event) CloseHandle(event);
-      (void)work.release(); return;
-    }
-    const DWORD waited = WaitForSingleObject(event, 2000);
-    if (waited != WAIT_OBJECT_0) { (void)work.release(); return; }
-    CloseHandle(event);
-    if (FAILED(device_->GetDeviceRemovedReason())) { (void)work.release(); return; }
-    void* mapped = nullptr;
-    if (FAILED(work->readback->Map(0, nullptr, &mapped)) || !mapped) return;
-    const auto width = static_cast<uint32_t>(desc.Width), height = desc.Height;
-    BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
-    file.bfType = 0x4d42; file.bfOffBits = sizeof(file) + sizeof(info); file.bfSize = file.bfOffBits + width * height * 4;
-    info.biSize = sizeof(info); info.biWidth = static_cast<LONG>(width); info.biHeight = -static_cast<LONG>(height);
-    info.biPlanes = 1; info.biBitCount = 32; info.biCompression = BI_RGB; info.biSizeImage = width * height * 4;
-    std::ofstream out(folder_ / ("xess-present-" + std::to_string(count_) + ".bmp"), std::ios::binary);
-    out.write(reinterpret_cast<const char*>(&file), sizeof(file)); out.write(reinterpret_cast<const char*>(&info), sizeof(info));
-    const auto* row = static_cast<const char*>(mapped) + footprint.Offset;
-    for (uint32_t y = 0; y < height; ++y) out.write(row + size_t(y) * footprint.Footprint.RowPitch, size_t(width) * 4);
-    work->readback->Unmap(0, nullptr);
-    if (out) ++count_;
+    work->signaled = SUCCEEDED(queue_->Signal(work->fence.Get(), 1));
+    pending_.push_back(std::move(work));
   }
  private:
   struct Work {
@@ -159,12 +147,43 @@ class Readback {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Fence> fence;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+    uint32_t width = 0, height = 0, index = 0;
+    bool signaled = false;
   };
+  void Reap(bool wait) {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+      auto& work = **it;
+      while (wait && !work.signaled && SUCCEEDED(device_->GetDeviceRemovedReason())) {
+        work.signaled = SUCCEEDED(queue_->Signal(work.fence.Get(), 1));
+        if (!work.signaled) Sleep(1);
+      }
+      if (!work.signaled && !wait) work.signaled = SUCCEEDED(queue_->Signal(work.fence.Get(), 1));
+      while (wait && work.signaled && work.fence->GetCompletedValue() < 1 &&
+             SUCCEEDED(device_->GetDeviceRemovedReason())) Sleep(1);
+      const auto completed = work.signaled ? work.fence->GetCompletedValue() : 0;
+      if (SUCCEEDED(device_->GetDeviceRemovedReason()) && completed < 1) { ++it; continue; }
+      void* mapped = nullptr;
+      if (completed != UINT64_MAX && completed >= 1 && SUCCEEDED(device_->GetDeviceRemovedReason()) &&
+          SUCCEEDED(work.readback->Map(0, nullptr, &mapped)) && mapped) {
+        try {
+          const auto path = (folder_ / ("xess-present-" + std::to_string(work.index) + ".png")).u8string();
+          std::string error;
+          mc::cinematic::director::WritePngFile(std::string(path.begin(), path.end()),
+              static_cast<const uint8_t*>(mapped) + work.footprint.Offset, work.width, work.height,
+              work.footprint.Footprint.RowPitch, true, &error);
+        } catch (...) {}
+        work.readback->Unmap(0, nullptr);
+      }
+      it = pending_.erase(it);
+    }
+  }
   ComPtr<ID3D12CommandQueue> queue_;
   ComPtr<ID3D12Device> device_;
   std::filesystem::path folder_;
   std::mutex mutex_;
-  uint32_t count_ = 0;
+  uint32_t count_ = 0; bool closed_ = false;
+  std::vector<std::unique_ptr<Work>> pending_;
 };
 
 class Factory final : public IDXGIFactory6 {
