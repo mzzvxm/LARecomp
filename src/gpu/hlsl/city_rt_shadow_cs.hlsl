@@ -286,6 +286,7 @@ float NearestSunHit(float3 origin, float3 direction, float3 normal, float lift, 
 
 #if CITY_RT_SIGMA
 #include "city_rt_sigma_sample.hlsli"
+void StoreSigmaDistance(uint2 pixel, float4 value) { g_distance[pixel] = value; }
 #endif
 
 float DistanceViewValue(float distance)
@@ -306,7 +307,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     if (dot(n, to_sun) <= kSunFacingLow)
     {
 #if CITY_RT_SIGMA
-        g_distance[pixel] = 0.0;
+        StoreSigmaDistance(pixel, 0.0);
 #endif
         return float4(1.0, distance_view ? 0.0 : 1.0, 0.0, 1.0);
     }
@@ -318,7 +319,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
 #if CITY_RT_SIGMA
     {
         const float distance = SigmaSunHit(origin, to_sun, n, lift, pixel, ray_mask, cone);
-        g_distance[pixel] = float4(distance, n);
+        StoreSigmaDistance(pixel, float4(distance, n));
         const float radiusPixels = SigmaProjectedRadius(distance, g_push.light.w, t, g_push.lens.y, float(size.y));
         const float excess = distance < kSunRayMiss && isfinite(radiusPixels) && SunGridOverBound(radiusPixels)
             ? radiusPixels : 0.0;
