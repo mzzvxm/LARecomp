@@ -572,7 +572,7 @@ void Hook_UiSceneLeave() { t_scene_ctx = 0; }
 // End of sub_82722440 (an array of three numbers read from a script object: r30 = the
 // object, r31 = where the numbers went, the property's name is the pointer saved at
 // 96(r1)), where it succeeded.
-void Hook_UiSceneVec(PPCRegister& r1, PPCRegister& r30, PPCRegister& r31) {
+void Hook_UiSceneVec(const PPCRegister& r1, PPCRegister& r30, PPCRegister& r31) {
     const uint32_t ctx = t_scene_ctx;
     const uint32_t out = r31.u32;
     uint8_t* base = GuestBase();
@@ -589,7 +589,7 @@ void Hook_UiSceneVec(PPCRegister& r1, PPCRegister& r30, PPCRegister& r31) {
 
 // End of sub_827222F0 (one number read from a script object; the name is saved at
 // 80(r1)), where it succeeded.
-void Hook_UiSceneFloat(PPCRegister& r1, PPCRegister& r30, PPCRegister& r31) {
+void Hook_UiSceneFloat(const PPCRegister& r1, PPCRegister& r30, PPCRegister& r31) {
     const uint32_t ctx = t_scene_ctx;
     const uint32_t out = r31.u32;
     uint8_t* base = GuestBase();

@@ -142,7 +142,7 @@ void SetRampAgain(PPCContext& ctx, uint8_t* base, uint32_t device) {
 
 // 0x82426B98 in sub_82426B68: the instruction after its `bl VdGetCurrentDisplayGamma`, which
 // wrote the display type at r1+84 (and the power at r1+80). tv keeps the SDK's answer.
-void Hook_DisplayGammaType(PPCRegister& r1) {
+void Hook_DisplayGammaType(const PPCRegister& r1) {
     const int mode = WantedMode();
     if (mode == kModePc) {
         auto* runtime = REX_RUNTIME();

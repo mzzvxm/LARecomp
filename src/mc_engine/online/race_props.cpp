@@ -220,7 +220,7 @@ void Hook_PropOwnerCreated(PPCRegister& r3, PPCRegister& r31) {
 }
 
 // sub_82728A68 is about to free an owner: r31 = owner, r1 = its frame.
-void Hook_PropOwnerFreed(PPCRegister& r31, PPCRegister& r1) {
+void Hook_PropOwnerFreed(PPCRegister& r31, const PPCRegister& r1) {
     const uint32_t owner = r31.u32;
     auto* mem = Mem();
     if (!owner || !mem) return;
@@ -255,7 +255,7 @@ bool Patch_PropOwnerPoseGuard(PPCRegister& r31, PPCRegister& r4) {
 
 void TickRaceProps() {}
 void Hook_PropOwnerCreated(PPCRegister& r3, PPCRegister& r31) {}
-void Hook_PropOwnerFreed(PPCRegister& r31, PPCRegister& r1) {}
+void Hook_PropOwnerFreed(PPCRegister& r31, const PPCRegister& r1) {}
 bool Patch_PropOwnerSyncGuard(PPCRegister& r31, PPCRegister& r4) { return false; }
 bool Patch_PropOwnerPoseGuard(PPCRegister& r31, PPCRegister& r4) { return false; }
 
