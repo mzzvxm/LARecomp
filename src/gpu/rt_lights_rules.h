@@ -447,6 +447,8 @@ static_assert(offsetof(GpuRtLight, row0) == 0 && offsetof(GpuRtLight, row1) == 1
               offsetof(GpuRtLight, flags) == 56);
 
 // A headlight pair shares one mask channel but has two emitter origins.
+constexpr bool UseOwnedLocal(bool requested, bool available) { return !requested || !available; }
+
 constexpr bool SigmaEligible(uint32_t flags) {
   (void)flags;
   return true;

@@ -152,7 +152,8 @@ class RtLights {
   bool EnsureSlot(uint32_t frame_slot);
   bool MakeDistancePipeline();
   bool RecordDistance(plume::RenderCommandList& list, uint32_t row_index, uint32_t side = 0);
-  bool RecordSigma(plume::RenderCommandList& list, bool owned_input);
+  bool RecordSigma(plume::RenderCommandList& list, bool owned_input,
+                   bool* start_failed = nullptr, bool* start_ready = nullptr);
   void FinishSigma();
   void ReleaseSigma();
   void ReleaseImages();
@@ -199,6 +200,7 @@ class RtLights {
     uint32_t pair_count = 0;
   };
   std::optional<SigmaWork> sigma_work_;
+  denoiser::StartLatch sigma_start_;
   std::optional<denoiser::Result> sigma_route_;
   uint32_t sigma_eligible_ = 0;
   uint32_t sigma_submitted_ = 0;
@@ -223,7 +225,6 @@ class RtLights {
   HostImage distance_;
   uint64_t distance_frame_ = 0;
   uint64_t distance_light_ = 0;
-  bool distance_pipeline_failed_ = false;
   std::array<Slot, kFramesInFlight> slots_;
   std::array<RtDenoise, larecomp::gpu::rt_lights::kMaxImages> denoise_;   // one a group of three lights: instances 2 to 4
 

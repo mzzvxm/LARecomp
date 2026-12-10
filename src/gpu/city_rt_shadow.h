@@ -165,6 +165,7 @@ class CityRtShadow {
   std::unique_ptr<plume::RenderShader> shader_;
   std::unique_ptr<plume::RenderPipeline> pipeline_;
   std::unique_ptr<NrdSigmaPass> sigma_;
+  denoiser::StartLatch sigma_start_;
   struct SigmaRouteWork {
     FrameWork work;
     denoiser::Plan plan;
