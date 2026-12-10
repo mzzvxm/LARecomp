@@ -451,6 +451,11 @@ constexpr bool SigmaEligible(uint32_t flags) {
   return (flags & (kGpuFlagPair | kGpuFlagSpot)) == kGpuFlagSpot;
 }
 
+// A partial SIGMA result must not expose channels from the owned filter.
+constexpr bool SigmaComplete(uint32_t expected, uint32_t recorded) {
+  return expected != 0 && (recorded & expected) == expected;
+}
+
 constexpr bool SigmaRestart(bool history_ok, bool reassigned, const std::array<float, 4>& previous_emitter,
                             const std::array<float, 4>& emitter) {
   return !history_ok || reassigned || previous_emitter != emitter;

@@ -2291,6 +2291,11 @@ void TestSources(const std::string& src) {
 }
 
 void TestSigmaRules() {
+  CHECK(rl::SigmaComplete(0x7u, 0x7u));
+  CHECK(rl::SigmaComplete(0x5u, 0x7u));
+  CHECK(!rl::SigmaComplete(0x7u, 0x3u));
+  CHECK(!rl::SigmaComplete(0x1u, 0x0u));
+  CHECK(!rl::SigmaComplete(0x0u, 0x0u));
   CHECK(rl::SigmaEligible(rl::kGpuFlagSpot));
   CHECK(!rl::SigmaEligible(0));
   CHECK(!rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));

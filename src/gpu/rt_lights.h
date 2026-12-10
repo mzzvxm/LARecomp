@@ -152,7 +152,7 @@ class RtLights {
   bool EnsureSlot(uint32_t frame_slot);
   bool MakeDistancePipeline();
   bool RecordDistance(plume::RenderCommandList& list, uint32_t row_index);
-  void RecordSigma(plume::RenderCommandList& list);
+  bool RecordSigma(plume::RenderCommandList& list, bool owned_input);
   void FinishSigma();
   void ReleaseSigma();
   void ReleaseImages();
@@ -195,6 +195,7 @@ class RtLights {
   uint32_t sigma_submitted_ = 0;
   bool sigma_requested_ = false;
   bool sigma_history_free_mode_ = false;
+  bool sigma_retry_logged_ = false;
   CarRtScene* car_scene_ = nullptr;
   RtWorldFrame* world_ = nullptr;
   RtSceneService* service_ = nullptr;
