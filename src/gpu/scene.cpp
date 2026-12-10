@@ -2166,6 +2166,13 @@ Scene::Skip Scene::Prepare(const DrawView& view, const ConstantBanks::Banks& ban
     surface_fetch_mask = aniso::SurfaceFetchMask(ps_fetch_mask, edram_->scene_phase() || mirror_redirect, ui, post);
   }
   FillTextureTables(view, fetch_mask, surface_fetch_mask, scale, shared, d.scene ? SceneBias() : 0);
+  shared.reserved_v7[0] = 0.0f;
+  if (d.ps && (d.ps->flags & larecomp::shaderpack::kFlagPuddleMask) && (ps_fetch_mask & (1u << 3)) && last_fetch_[3] &&
+      last_fetch_[3]->is_texture && !last_fetch_[3]->from_product) {
+    uint32_t words[6];
+    view.FetchGroup(3, words);
+    shared.reserved_v7[0] = textures_->PuddleMask(ReadTextureFetch(words)) ? 1.0f : 0.0f;
+  }
   if (title_puddle_capture_ && title_puddle_capture_->Wants(r.ps_identity) && list_ && resolve_ && upload_) {
     if (title_puddle_capture_->NeedsUpload()) BindFramebuffer(list_, nullptr);
     title_puddle_capture_->Record(*list_, *resolve_, *upload_, slot_, view,
@@ -2708,6 +2715,7 @@ void Scene::FillTextureTables(const DrawView& view, uint32_t fetch_mask, uint32_
       // the cache logs any other dimension once and the null of its dimension
       // is bound.
       const TextureCache::Binding bound = textures_->Bind2D(fetch, scale, list_);
+      fresh.from_product = bound.from_product;
       if (census_scale_ && bound.from_product && !bound.product_scale.none() &&
           bound.product_scale != scale) {
         ++window_.census_scale_reads;

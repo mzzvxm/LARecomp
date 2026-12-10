@@ -23,6 +23,7 @@ namespace larecomp::shaderpack {
 struct TranslatedShader {
   std::string hlsl;
   uint32_t spec_mask = 0;  // the shader's specialization constants (the variant 1 value; 0: one variant)
+  bool puddle_mask = false;
   ShaderStage stage = ShaderStage::kPixel;
   ControlFlowForm control_flow = ControlFlowForm::kFlat;
 };
