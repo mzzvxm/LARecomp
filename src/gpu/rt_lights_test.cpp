@@ -2298,7 +2298,7 @@ void TestSigmaRules() {
   CHECK(!rl::SigmaComplete(0x1u, 0x0u));
   CHECK(!rl::SigmaComplete(0x0u, 0x0u));
   CHECK(rl::SigmaEligible(rl::kGpuFlagSpot));
-  CHECK(!rl::SigmaEligible(0));
+  CHECK(rl::SigmaEligible(0));
   CHECK(rl::SigmaEligible(rl::kGpuFlagSpot | rl::kGpuFlagPair));
   CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot) == 1);
   CHECK(rl::SigmaEmitters(rl::kGpuFlagSpot | rl::kGpuFlagPair) == 2);
@@ -2307,6 +2307,54 @@ void TestSigmaRules() {
   CHECK(SigmaPairVisibility(1.0f, 1.0f) == 1.0f);
   CHECK(SigmaUseFiltered(1.0f));  // A wide, eligible blocker still takes the SIGMA result.
   CHECK(!SigmaUseFiltered(0.0f)); // Excluded receivers keep their previous channel.
+  constexpr lg::LightSource sources[]{lg::LightSource::kHeadlight, lg::LightSource::kLamp,
+      lg::LightSource::kNeon, lg::LightSource::kPolice, lg::LightSource::kMod, lg::LightSource::kOther};
+  const float camera[]{0.0f, 0.0f, 0.0f};
+  uint32_t mixed = 0;
+  for (auto kind : {lg::LightKind::kSpot, lg::LightKind::kPoint}) {
+    for (auto source : sources) {
+      for (bool pair : {false, true}) {
+        lg::Light light;
+        light.kind = kind; light.source = source; light.pos[0] = 3.0f;
+        light.id = 1; light.range = 20.0f; light.color[0] = 1.0f;
+        if (pair) light.offset[2] = 1.0f;
+        CHECK(rl::Eligible(light));
+        const auto row = rl::MakeGpuRtLight(light, 0, 0.15);
+        CHECK(rl::SigmaEligible(row.flags));
+        CHECK(rl::SigmaEmitters(row.flags) == (pair ? 2u : 1u));
+        for (uint32_t side = 0; side < rl::SigmaEmitters(row.flags); ++side) {
+          const auto d = rl::SigmaDirection(row, camera, side);
+          CHECK(std::fabs(std::hypot(d[0], d[1], d[2]) - 1.0f) < 1e-5f);
+        }
+        mixed |= 1u << (uint32_t(source) + (kind == lg::LightKind::kPoint ? 6u : 0u));
+      }
+    }
+  }
+  CHECK(rl::SigmaComplete(mixed, mixed));
+  CHECK(!rl::SigmaComplete(mixed, mixed & ~(1u << 6)));
+  std::array<lg::Light, 3> lights{};
+  for (uint32_t i = 0; i < lights.size(); ++i) {
+    lights[i].id = i + 1; lights[i].range = 20.0f; lights[i].color[0] = 1.0f;
+    lights[i].pos[0] = float(i + 1);
+  }
+  lights[0].kind = lg::LightKind::kPoint; lights[0].source = lg::LightSource::kNeon;
+  lights[1].kind = lg::LightKind::kSpot; lights[1].source = lg::LightSource::kLamp;
+  lights[2].kind = lg::LightKind::kSpot; lights[2].source = lg::LightSource::kHeadlight; lights[2].offset[0] = 1.0f;
+  const auto pick = rl::SelectTopK(lights.data(), uint32_t(lights.size()), camera, nullptr, 0, 3);
+  CHECK(pick.count == 3);
+  uint32_t selected = 0;
+  for (uint32_t i = 0; i < pick.count; ++i) {
+    const auto row = rl::MakeGpuRtLight(lights[pick.index[i]], i, 0.15);
+    if (rl::SigmaEligible(row.flags)) selected |= 1u << i;
+  }
+  CHECK(rl::SigmaComplete(7u, selected));
+  lg::Light point; point.kind = lg::LightKind::kPoint;
+  const auto coincident = rl::SigmaDirection(rl::MakeGpuRtLight(point, 0, 0.15), camera, 0);
+  CHECK(coincident[0] == 0.0f && coincident[1] == 1.0f && coincident[2] == 0.0f);
+  point.pos[0] = 3.0f; point.offset[2] = 1.0f;
+  const auto pair_row = rl::MakeGpuRtLight(point, 0, 0.15);
+  CHECK(rl::SigmaDirection(pair_row, camera, 0)[2] > 0.0f);
+  CHECK(rl::SigmaDirection(pair_row, camera, 1)[2] < 0.0f);
   constexpr std::array emitter{1.0f, 2.0f, 3.0f, 0.15f};
   CHECK(!rl::SigmaRestart(true, false, emitter, emitter));
   CHECK(rl::SigmaRestart(false, false, emitter, emitter));

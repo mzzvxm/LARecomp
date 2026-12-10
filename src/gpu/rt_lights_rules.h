@@ -448,10 +448,26 @@ static_assert(offsetof(GpuRtLight, row0) == 0 && offsetof(GpuRtLight, row1) == 1
 
 // A headlight pair shares one mask channel but has two emitter origins.
 constexpr bool SigmaEligible(uint32_t flags) {
-  return (flags & kGpuFlagSpot) != 0u;
+  (void)flags;
+  return true;
 }
 
 constexpr uint32_t SigmaEmitters(uint32_t flags) { return (flags & kGpuFlagPair) ? 2u : 1u; }
+
+// SIGMA takes one world-space direction for a dispatch. Point lights use the
+// direction from the camera to this emitter; spots use their principal axis.
+inline std::array<float, 3> SigmaDirection(const GpuRtLight& light, const float camera[3], uint32_t side) {
+  const float sign = SigmaEmitters(light.flags) == 1 ? 0.0f : side == 0 ? 1.0f : -1.0f;
+  std::array<float, 3> direction{};
+  for (int i = 0; i < 3; ++i) {
+    direction[i] = (light.flags & kGpuFlagSpot) ? -light.row1[i]
+        : light.row0[i] + sign * light.row2[i] - camera[i];
+  }
+  const float length = std::hypot(direction[0], direction[1], direction[2]);
+  if (!(length > 0.0f) || !std::isfinite(length)) return {0.0f, 1.0f, 0.0f};
+  for (float& component : direction) component /= length;
+  return direction;
+}
 
 // A partial SIGMA result must not expose channels from the owned filter.
 constexpr bool SigmaComplete(uint32_t expected, uint32_t recorded) {

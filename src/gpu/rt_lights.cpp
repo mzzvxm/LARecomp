@@ -841,10 +841,6 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
       if (!rt::SigmaEligible(row.flags)) continue;
       auto& slot = sigma_[row.channel];
       pending.outcome.nrd = NrdResult::kRecordFailed;
-      const float length = std::hypot(row.row1[0], row.row1[1], row.row1[2]);
-      if (!(length > 0.0f) || !std::isfinite(length)) continue;
-      // SIGMA's directional weighting follows the spot's principal direction.
-      const float to_light[]{-row.row1[0] / length, -row.row1[1] / length, -row.row1[2] / length};
       const uint64_t light = channels_.id[row.channel];
       const bool reassigned = light != slot.light;
       const uint32_t group = rt::ImageOf(row.channel);
@@ -860,6 +856,8 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
         const float sign = emitters == 1 ? 0.0f : side == 0 ? 1.0f : -1.0f;
         const std::array emitter{row.row0[0] + sign * row.row2[0], row.row0[1] + sign * row.row2[1],
                                  row.row0[2] + sign * row.row2[2], row.row2[3]};
+        const auto direction = rt::SigmaDirection(row, in_.position, side);
+        const float to_light[]{direction[0], direction[1], direction[2]};
         const bool reset = rt::SigmaRestart(history_ok_, reassigned, slot.emitter[side], emitter);
         HostImage* output = nullptr;
         if (history_free) {
