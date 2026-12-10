@@ -7,6 +7,10 @@
 
 namespace mcla::gpu::puddle_mask {
 
+enum class Fallback : size_t { kReplacement, kResolve, kUnsupported, kUnavailable, kCount };
+using FallbackCounts = std::array<uint64_t, size_t(Fallback::kCount)>;
+inline void CountFallback(FallbackCounts& counts, Fallback reason) { ++counts[size_t(reason)]; }
+
 // A surface is treated as uniformly puddled when at least 60% of the texels
 // in the sampled mip range exceed 0.4. An empty or unreadable range is left as-is.
 struct Census {

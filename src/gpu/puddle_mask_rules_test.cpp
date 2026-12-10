@@ -45,6 +45,10 @@ int main() {
   Census single_channel;
   std::vector<uint8_t> r8(15, 255);
   check(AddMip(single_channel, r8, 3, 5, 3, 0, values, 1) && single_channel.Selected(), "odd single-channel texture");
+  FallbackCounts fallback{};
+  for (size_t i = 0; i < fallback.size(); ++i) CountFallback(fallback, Fallback(i));
+  CountFallback(fallback, Fallback::kResolve);
+  check(fallback == FallbackCounts{1, 2, 1, 1}, "fallbacks count each draw by reason");
   std::printf("Puddle mask: %d checks, %d failed\n", checks, failed);
   return failed ? 1 : 0;
 }
