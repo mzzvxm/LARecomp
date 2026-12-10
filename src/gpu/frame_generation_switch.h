@@ -12,7 +12,7 @@ enum class FrameGenerationProvider : uint8_t { kOff, kFsr, kDlss, kXeSS };
 enum class FrameGenerationChange : uint8_t { kNone, kOn, kOff };
 
 constexpr bool XessDisplayAllowed(PresentTopology topology) {
-  return topology == PresentTopology::kSameAdapter;
+  return topology != PresentTopology::kCrossAdapter;
 }
 
 constexpr FrameGenerationChange ChooseXessChange(bool active, bool selected, bool failed,
