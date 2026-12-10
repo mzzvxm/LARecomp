@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fg_xess_status.h"
+
 #include <atomic>
 #include <cstdint>
 #include <optional>
@@ -23,6 +25,9 @@ constexpr bool XellFgUsable(bool context_present, bool stopped, bool failed) {
   return context_present && !stopped && !failed;
 }
 constexpr bool XellNeedsPassThrough(bool debug, bool fg_capable) { return debug || fg_capable; }
+constexpr bool XellNeedsPassThrough(bool debug, const XessFgAvailability& fg) {
+  return XellNeedsPassThrough(debug, XessCapability(fg) == XessFgReason::kReady);
+}
 constexpr bool XellStandaloneListed(XellReason reason) {
   return reason == XellReason::kReady || reason == XellReason::kPending ||
          reason == XellReason::kDisplay || reason == XellReason::kDisplayUnknown ||

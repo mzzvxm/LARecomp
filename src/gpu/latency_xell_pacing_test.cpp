@@ -1,5 +1,6 @@
 #include "latency_xell_pacing.h"
 #include "latency_xell_status.h"
+#include "fg_xess_status.h"
 #include "frame_generation_switch.h"
 #include "present_rules.h"
 
@@ -39,6 +40,14 @@ void CheckXellFacts() {
         !XellFgUsable(true, false, true), "missing, stopped or failed XeLL cannot serve frame generation");
   Check(!XellNeedsPassThrough(false, false) && XellNeedsPassThrough(false, true) &&
         XellNeedsPassThrough(true, false), "FG context is available without the debug switch");
+  mcla::gpu::XessFgStatus fg_status;
+  fg_status.SetProbe(mcla::gpu::XessFgReason::kReady, 2, 2);
+  fg_status.Refuse(mcla::gpu::XessFgReason::kFailed);
+  Check(XellNeedsPassThrough(false, fg_status.Read()),
+        "a refused attempt keeps pass-through for the verified device");
+  fg_status.Refuse(mcla::gpu::XessFgReason::kDeviceLost);
+  Check(!XellNeedsPassThrough(false, fg_status.Read()),
+        "a lost device cannot use its earlier pass-through capability");
   Check(XellStandaloneListed(XellReason::kPending) && XellStandaloneListed(XellReason::kDisplay) &&
         XellStandaloneListed(XellReason::kReady) && !XellStandaloneListed(XellReason::kNeedsFg),
         "standalone XeLL row includes pending and refused Intel devices");
