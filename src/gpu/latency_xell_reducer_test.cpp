@@ -58,7 +58,9 @@ void CheckFrameGenerationMarkerDrain() {
   Check(handover.Quiesce([&] { ++calls; return true; }) && handover.Ready() && calls == 1,
         "the disabled reducer is acknowledged after the old marker leaves");
   handover.Request(false);
-  Check(handover.Marker([&] { ++calls; }) && calls == 2, "markers resume when the request ends");
+  Check(!handover.Marker([&] { ++calls; }), "markers stay stopped until XeLL drains");
+  handover.ReleaseAfterXellDrain();
+  Check(handover.Marker([&] { ++calls; }) && calls == 2, "markers resume after the XeLL drain");
   handover.Request(true);
   handover.Stop();
   Check(handover.Stopped() && !handover.Ready() && !handover.Marker([&] { ++calls; }) &&
