@@ -151,6 +151,10 @@ class AppSettings final : public rex::SettingOwner {
               "Enable XeSS upscaling when selected. "
               "Requires debug_menu. Read at startup. Windows only.",
               rex::kInitOnly, rex::kDebugOnly);
+  REX_SETTING(bool, mcla_test_xess_present_capture, false,
+              "Capture XeSS frame generation presents for inspection. "
+              "Requires debug_menu. Read at startup. D3D12 only.",
+              rex::kInitOnly, rex::kDebugOnly);
 
   ValidatedString frame_step_cap{
       this, "frame_step_cap", "adaptive",
@@ -195,6 +199,7 @@ constinit inline auto& mcla_test_d3d12_latency_one = g_app.mcla_test_d3d12_laten
 constinit inline auto& mcla_test_xell_passthrough = g_app.mcla_test_xell_passthrough;
 constinit inline auto& mcla_test_xell_wrap = g_app.mcla_test_xell_wrap;
 constinit inline auto& mcla_test_xess_sr = g_app.mcla_test_xess_sr;
+constinit inline auto& mcla_test_xess_present_capture = g_app.mcla_test_xess_present_capture;
 constinit inline auto& frame_step_cap = g_app.frame_step_cap;
 constinit inline auto& rmr_server_port = g_app.rmr_server_port;
 
