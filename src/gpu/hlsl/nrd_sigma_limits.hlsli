@@ -2,6 +2,12 @@
 static const float kSigmaDiscFit = 1.5;
 static const float kSigmaKernelPixels = 32.0;
 
+// The projected radius is in pixels of the SIGMA input grid, not the output.
+float SigmaProjectedRadius(float distance, float tangent, float viewZ, float tanY, float gridHeight)
+{
+    return kSigmaDiscFit * distance * tangent * gridHeight / (2.0 * tanY * viewZ);
+}
+
 // The fixed spatial taps dominate very small discs. Reduce the packed
 // radius there, and retain the calibrated wide-disc response above 12 px.
 float SigmaRadiusWeight(float packedRadiusPixels)
