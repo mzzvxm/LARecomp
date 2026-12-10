@@ -56,6 +56,9 @@ constexpr bool RetryNrdBounce(bool requested, bool available, bool recorded, boo
   return requested && available && !recorded && !replay;
 }
 
+// The resolve must read the same G-buffer sample that the bounce trace used.
+constexpr uint32_t NrdResolveShader(bool multisampled) { return multisampled ? 2u : 1u; }
+
 inline constexpr uint32_t kFormatVersion = 1;
 inline constexpr uint32_t kNoSlot = gi::kNoSlot;
 

@@ -65,12 +65,19 @@ foreach(adapter bounce sigma)
     set(entries Pack Resolve)
     if(adapter STREQUAL sigma)
         list(APPEND entries PackLocal ResolveLocal)
+    else()
+        list(APPEND entries ResolveMs)
     endif()
     foreach(entry IN LISTS entries)
         foreach(format IN LISTS adapter_formats)
             set(variable "nrd_${adapter}_${entry}_${format}")
             set(header "${CMAKE_CURRENT_BINARY_DIR}/${variable}.h")
             set(arguments)
+            set(shader_entry "${entry}")
+            if(entry STREQUAL ResolveMs)
+                set(shader_entry Resolve)
+                list(APPEND arguments -D BOUNCE_MS=1)
+            endif()
             if(entry MATCHES "Local$")
                 list(APPEND arguments -D LOCAL_SIGMA=1)
             endif()
@@ -78,7 +85,7 @@ foreach(adapter bounce sigma)
                 list(APPEND arguments -spirv -fvk-use-dx-layout -fspv-target-env=vulkan1.2)
             endif()
             add_custom_command(OUTPUT "${header}"
-                COMMAND ${adapter_dxc} -T cs_6_0 -E "${entry}" -O3 -WX ${arguments}
+                COMMAND ${adapter_dxc} -T cs_6_0 -E "${shader_entry}" -O3 -WX ${arguments}
                         -I "${NRD_WORK}/nrd/Shaders" -Vn "${variable}" -Fh "${header}" "${shader}"
                 DEPENDS "${shader}" "${adapter_shader_dir}/bindless_slots.hlsli"
                         "${adapter_shader_dir}/gbuffer_common.hlsli" "${adapter_shader_dir}/nrd_sigma_limits.hlsli"
