@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "settings/larecomp_settings.h"
+#include "mc_engine/cinematic/capture_visual.h"
 #include <rex/logging/log_category.h>
 
 #include "backend.h"
@@ -177,6 +178,10 @@ void CityRtShadow::FinishSigmaRoute() {
   auto& work = *sigma_route_work_;
   work.outcome.submission = *work.work == FrameWorkStatus::kDiscarded ? Submission::kDropped : Submission::kSubmitted;
   const auto result = Complete(work.plan, work.outcome);
+  if (work.capture_update) {
+    REXLOG_DEBUG("[denoiser] city-sun sample update {} frame {} wanted {} used {} reason {} guarded {}", *work.capture_update, work.frame,
+                 Name(result.wanted), result.used ? Name(*result.used) : "none", Name(result.reason), work.gpu_guard);
+  }
   const auto handoff = HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt, result);
   if (handoff.restart_owned) denoise_.ResetHistory();
   if (sigma_ && result.used != Route::kNrd && handoff.nrd != denoiser_history::Cause::kNone) sigma_->Release();
@@ -512,7 +517,13 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   if (!sigma_image) dispatch(false);
   outcome.owned = !sigma_image && live;
   if (wants_sigma || (sigma_last_route_ && sigma_last_route_->wanted == Route::kNrd)) {
-    if (auto work = frames_->TrackWork()) sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame};
+    namespace vis = mc::cinematic::capture::visual;
+    const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kShadowRtSun));
+    const auto update = stamp.tagged && (stamp.mask & vis::Bit(vis::kShadowRtSun))
+        ? std::optional{stamp.update} : std::nullopt;
+    if (auto work = frames_->TrackWork()) {
+      sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame, update, sigma_image && bool(sigma_guard_set)};
+    }
   }
   const bool sigma_survey = bool(sigma_set);
   if (sigma_set) frames_->Retire(std::move(sigma_set));
