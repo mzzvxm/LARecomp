@@ -42,16 +42,19 @@ int main(int argc, char** argv) {
   using mcla::gpu::PresentTopology;
   check(mcla::gpu::XessDisplayAllowed(PresentTopology::kSameAdapter), "XeSS allows same-adapter display");
   check(!mcla::gpu::XessDisplayAllowed(PresentTopology::kCrossAdapter), "XeSS refuses cross-adapter display");
-  check(!mcla::gpu::XessDisplayAllowed(PresentTopology::kUnknown), "XeSS waits for display topology");
+  check(mcla::gpu::XessDisplayAllowed(PresentTopology::kUnknown), "XeSS allows unknown display topology");
   using mcla::gpu::FrameGenerationChange;
   using mcla::gpu::ChooseXessChange;
   check(ChooseXessChange(false, true, false, false, false, PresentTopology::kSameAdapter) == FrameGenerationChange::kOn,
         "same-adapter display starts XeSS");
   check(ChooseXessChange(true, true, false, false, false, PresentTopology::kCrossAdapter) == FrameGenerationChange::kOff,
         "moving to another adapter retires XeSS");
-  check(ChooseXessChange(false, true, false, false, false, PresentTopology::kUnknown) == FrameGenerationChange::kNone &&
-        ChooseXessChange(false, true, false, false, true, PresentTopology::kSameAdapter) == FrameGenerationChange::kNone,
-        "unknown topology or a hidden window delays XeSS");
+  check(ChooseXessChange(false, true, false, false, false, PresentTopology::kUnknown) == FrameGenerationChange::kOn,
+        "unknown topology permits starting XeSS");
+  check(ChooseXessChange(true, true, false, false, false, PresentTopology::kUnknown) == FrameGenerationChange::kNone,
+        "a running proxy stays active when topology becomes unknown");
+  check(ChooseXessChange(false, true, false, false, true, PresentTopology::kSameAdapter) == FrameGenerationChange::kNone,
+        "a hidden window delays XeSS");
   using mcla::gpu::XessFgReason;
   using mcla::gpu::XessProxyFailure;
   for (auto failure : {XessProxyFailure::kRebuild, XessProxyFailure::kPresent, XessProxyFailure::kHdr,
