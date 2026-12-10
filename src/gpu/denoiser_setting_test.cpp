@@ -271,6 +271,15 @@ void RouterChecks() {
   const auto failed = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(nrd), nrd_failed));
   Check(!failed.changed && !failed.restart_owned && failed.nrd == Cause::kRecordFailed,
         "failed NRD recording replaces the NRD instance and preserves the owned route");
+  auto retry = nrd_failed;
+  retry.owned = false;
+  const auto skipped = dn::Complete(dn::Select(nrd), retry);
+  Check(skipped.used == Route::kFallback && skipped.reason == Reason::kNrdRecordFailed && skipped.replace_nrd,
+        "a failed NRD recording can skip the effect without claiming an owned frame");
+  retry.nrd = NrdResult::kStartFailed;
+  const auto start_retry = dn::Complete(dn::Select(nrd), retry);
+  Check(start_retry.used == Route::kFallback && start_retry.reason == Reason::kNrdStartFailed,
+        "an NRD start failure reports the skipped frame accurately");
   const auto to_nrd = dn::HistoryChange(Route::kOwned, dn::Complete(dn::Select(nrd), nrd_ok));
   Check(to_nrd.changed && to_nrd.restart_owned && to_nrd.nrd == Cause::kRoute,
         "submitted NRD takeover invalidates the old owned history and restarts NRD");

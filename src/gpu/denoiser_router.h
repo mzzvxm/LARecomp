@@ -184,7 +184,13 @@ constexpr Result Complete(const Plan& plan, const Outcome& out) {
   const bool replace_nrd = attempted_nrd && out.nrd == NrdResult::kRecordFailed;
   if (plan.wanted == Route::kRaw && out.raw) return {plan.wanted, Route::kRaw, Reason::kReplayRaw};
   if (plan.wanted == Route::kFallback) return {plan.wanted, Route::kFallback, Reason::kNoInputs};
-  if (!out.owned) return {plan.wanted, Route::kFallback, Reason::kOwnedFailed, replace_nrd};
+  if (!out.owned) {
+    if (attempted_nrd) return {plan.wanted, Route::kFallback,
+        out.nrd == NrdResult::kStartFailed ? Reason::kNrdStartFailed : Reason::kNrdRecordFailed, replace_nrd};
+    if (plan.wanted == Route::kNrd && plan.otherwise == Reason::kMissingGuides)
+      return {plan.wanted, Route::kFallback, Reason::kMissingGuides};
+    return {plan.wanted, Route::kFallback, Reason::kOwnedFailed, replace_nrd};
+  }
   const Reason why = !attempted_nrd ? plan.otherwise : out.nrd == NrdResult::kStartFailed ? Reason::kNrdStartFailed : Reason::kNrdRecordFailed;
   return {plan.wanted, Route::kOwned, why, replace_nrd};
 }
