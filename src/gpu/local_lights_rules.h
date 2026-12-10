@@ -374,6 +374,7 @@ struct Material {
   float f0 = pbr::kDefaultF0;
   bool on = false;
   float headlight_response = 1.0f;
+  bool road = false;
 };
 inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool metal_flag, bool pbr_on, bool vehicle = false) {
   using mcla::gpu::gbuffer::SurfaceClass;
@@ -382,15 +383,17 @@ inline Material MakeMaterial(float smoothness, uint32_t surface_class, bool meta
   m.metalness = pbr::MetalOfScreen(surface_class, metal_flag);
   m.f0 = pbr::F0OfClass(surface_class);
   m.on = pbr_on;
+  m.road = surface_class == uint32_t(SurfaceClass::kRoad) || surface_class == uint32_t(SurfaceClass::kWetRoad);
   if (vehicle && (surface_class == uint32_t(SurfaceClass::kPaint) || surface_class == uint32_t(SurfaceClass::kChrome) || surface_class == uint32_t(SurfaceClass::kMetal))) {
     // The Sunset white and dark rear-paint sweep from 5.5 to 65 m set the response. Keep this in step with LP_BODY_HEADLIGHT_RESPONSE.
     m.headlight_response = 0.03125f;
   }
   return m;
 }
-// Whether the model shades the light: not for the first model, and not for a lamp the GAME lights (its grid has added its own diffuse and highlight: the pass only takes the shadowed share of the
-// diffuse term away, which must be the first model's).
-inline bool UsesPbr(const Light& l, const Material& m) { return m.on && (l.flags & kLightFlagGameLit) == 0; }
+// Headlights on roads and lamps the game already lights use the forward-compatible term.
+inline bool UsesPbr(const Light& l, const Material& m) {
+  return m.on && (l.flags & kLightFlagGameLit) == 0 && !(m.road && l.law == LightLaw::kHeadlight);
+}
 
 // How the law faces the surface: saturate(N.L), or the headlight's wrap (LpFacing).
 inline float Facing(const Light& l, const float normal[3], const float to_light[3], float len2) {
