@@ -171,6 +171,10 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   out.EndObject().Key("latency").BeginObject();
   Field(out, "kind", gpu.latency);
   Field(out, "auto_on", gpu.latency_auto);
+  Field(out, "xell", gpu.xell);
+  Field(out, "xell_reason", gpu.xell_reason);
+  Field(out, "xell_required", gpu.xell_required);
+  Field(out, "xell_running", gpu.xell_running);
   out.EndObject().Key("denoiser").BeginObject();
   Field(out, "vendor", gpu.denoiser);
   Field(out, "dlss_rr", gpu.dlss_rr);
