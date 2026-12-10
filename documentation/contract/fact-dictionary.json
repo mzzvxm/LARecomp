@@ -49,6 +49,8 @@
     "features.upscalers.fsr4": { "type": "bool", "l0": false, "source": "gpu.h GetUpscalerAvailability", "used_by": "Upscaling" },
     "features.upscalers.dlss": { "type": "string", "enum": ["no", "ready", "needs_setup", "after_restart"], "l0": false, "source": "gpu.h GetUpscalerAvailability (temporal_dlss.cpp kFiles)", "used_by": "Upscaling, DLSS mode" },
     "features.upscalers.xess": { "type": "bool", "l0": false, "source": "gpu.h GetUpscalerAvailability" },
+    "features.upscalers.xess_reason": { "type": "string", "l0": false, "source": "gpu.h GetUpscalerAvailability" },
+    "live.xess_sr_running": { "type": "bool", "l0": false, "source": "gpu.h GetUpscalerAvailability" },
     "features.upscalers.dlss_modes_refused": { "type": "list", "item": "string", "l0": false, "source": "temporal_dlss.cpp", "used_by": "DLSS mode labels" },
     "features.frame_generation.fsr31": { "type": "bool", "l0": false, "source": "GetFrameGenerationAvailability" },
     "features.frame_generation.dlss": { "type": "bool", "l0": false, "source": "GetDlssFrameGenerationAvailability" },

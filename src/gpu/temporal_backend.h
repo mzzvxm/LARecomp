@@ -381,7 +381,8 @@ bool UpscalerLazyLoad();
 // temporal system what is running.
 void PublishUpscalerAvailability(bool probed, bool fsr31, bool fsr4);  // FidelityFX
 void PublishDlssAvailability(bool probed, bool dlss, bool needs_setup, bool after_restart);
-void PublishXeSSProbe(bool enabled, bool probed, bool available = false);
+void PublishXeSSProbe(bool enabled, bool probed, bool available = false,
+                      XeSSSrReason reason = XeSSSrReason::kNone);
 // DLSS: the modes (bit i = UpscaleMode i) that cannot run at the output the renderer works at
 // (gpu.h UpscalerAvailability::dlss_modes_refused).
 void PublishDlssRefusedModes(uint32_t refused);

@@ -34,6 +34,7 @@
 #include "uma_budget.h"
 #include "vulkan_creation_loader.h"
 #include "xess_sr_vulkan.h"
+#include "xess_sr_policy.h"
 
 namespace mcla::gpu::backend::vulkan {
 
@@ -129,8 +130,11 @@ void SetCreationCallbacks(CreationCallbacks callbacks) {
 std::unique_ptr<plume::RenderInterface> CreateInterface() {
   auto callbacks = creation_callbacks;
   if (!callbacks) {
-    callbacks = xess::BeginVulkanRequirements(larecomp::settings::debug_menu.Get() &&
-                                              larecomp::settings::mcla_test_xess_sr.Get());
+#if defined(_WIN32)
+    callbacks = xess::BeginVulkanRequirements(XeSSSrProbeEnabled(true));
+#else
+    callbacks = xess::BeginVulkanRequirements(XeSSSrProbeEnabled(false));
+#endif
   }
   plume::VulkanInterfaceHooks hooks;
 #if defined(LARECOMP_PLUME_STREAMLINE)

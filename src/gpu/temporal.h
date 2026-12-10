@@ -676,7 +676,7 @@ class TemporalSystem {
   // for the guest's frame size and kPrewarmDelay after it was first known, so that the first seconds
   // of the game's own start-up are left alone, then issues one step at a time.
   void PrewarmDlss();
-  void UpdateXeSSProbe(const UpscalerSettings& settings);
+  void UpdateXeSSProbe();
   void AdoptStartPath();
   bool SwitchPath(plume::RenderCommandList* list, Upscaler to, UpscaleMode mode,
                   const BackendRequest* request, Scale output, const uint32_t guest[2]);
