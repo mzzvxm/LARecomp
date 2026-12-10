@@ -34,7 +34,7 @@ BUILD_INPUTS = (
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
 VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess', 'nvapi'}
-HEADER_SUFFIXES = {'.h', '.hpp', '.hlsli'}
+HEADER_SUFFIXES = {'.h', '.hpp', '.hxx', '.hlsli', '.inc', '.inl'}
 
 
 def forbidden(path, local_sources):
@@ -47,18 +47,23 @@ def forbidden(path, local_sources):
 def vendor_hashes(source, vendor_roots=()):
     """Identify pinned kit headers and any additional supplied vendor trees by content."""
     manifest = json.loads((source / 'cmake/deps.json').read_text(encoding='utf-8'))
-    hashes = set()
-    for section in ('kits', 'local_kits'):
-        for kit in manifest[section].values():
-            for entry in kit.get('files', ()):
-                if Path(entry['path']).suffix.casefold() in HEADER_SUFFIXES:
-                    hashes.add(entry['sha256'].casefold())
+    hashes = manifest_hashes(manifest)
     for root in vendor_roots:
         if not root.is_dir():
             raise ValueError(f'vendor root is not a directory: {root}')
         for path in root.rglob('*'):
             if path.is_file() and path.suffix.casefold() in HEADER_SUFFIXES:
                 hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
+    return hashes
+
+
+def manifest_hashes(manifest):
+    hashes = set()
+    for section in ('kits', 'local_kits'):
+        for kit in manifest[section].values():
+            for entry in kit.get('files', ()):
+                if Path(entry['path']).suffix.casefold() in HEADER_SUFFIXES:
+                    hashes.add(entry['sha256'].casefold())
     return hashes
 
 
@@ -73,6 +78,39 @@ def check_tracked_headers(source, hashes):
     for entry in entries:
         if entry:
             check_vendor_header(source / entry, hashes)
+
+
+def check_commit_headers(source, commit, hashes, prefix=''):
+    """Read the requested Git trees, including pinned submodules, without using the working tree."""
+    listing = subprocess.check_output(['git', '-C', str(source), 'ls-tree', '-rz', commit], timeout=180)
+    blobs = []
+    for item in listing.split(b'\0'):
+        if not item:
+            continue
+        info, raw_path = item.split(b'\t', 1)
+        _, kind, digest = info.split(b' ', 2)
+        path = raw_path.decode('utf-8')
+        if kind == b'commit':
+            check_commit_headers(source / path, digest.decode('ascii'), hashes, prefix + path + '/')
+        elif kind == b'blob' and Path(path).suffix.casefold() in HEADER_SUFFIXES:
+            blobs.append((digest, prefix + path))
+    if not blobs:
+        return
+    data = subprocess.check_output(['git', '-C', str(source), 'cat-file', '--batch'],
+                                   input=b''.join(digest + b'\n' for digest, _ in blobs), timeout=180)
+    position = 0
+    for digest, path in blobs:
+        end = data.index(b'\n', position)
+        header = data[position:end].split(b' ')
+        if len(header) != 3 or header[0] != digest or header[1] != b'blob':
+            raise ValueError(f'cannot read tracked header from Git: {path}')
+        size = int(header[2])
+        content = data[end + 1:end + 1 + size]
+        if len(content) != size or data[end + 1 + size:end + 2 + size] != b'\n':
+            raise ValueError(f'incomplete tracked header from Git: {path}')
+        if hashlib.sha256(content).hexdigest() in hashes:
+            raise ValueError(f'archive depends on a vendor header: {path}')
+        position = end + 2 + size
 
 
 def output(*command):
@@ -195,15 +233,25 @@ def check_archive(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
-    parser.add_argument('--build', type=Path, required=True)
-    parser.add_argument('--ninja', type=Path, required=True)
-    parser.add_argument('--ar', type=Path, required=True)
+    parser.add_argument('--scan-commit', help='Check tracked headers at this commit before building')
+    parser.add_argument('--build', type=Path)
+    parser.add_argument('--ninja', type=Path)
+    parser.add_argument('--ar', type=Path)
     parser.add_argument('--input-root', type=Path, action='append', default=[])
     parser.add_argument('--path-root', type=Path, action='append', default=[])
     parser.add_argument('--vendor-root', type=Path, action='append', default=[])
     parser.add_argument('--tracked', action='store_true', help='Require tracked inputs in a recursive Git checkout')
     try:
-        check_archive(parser.parse_args())
+        args = parser.parse_args()
+        if args.scan_commit:
+            manifest = json.loads(output('git', '-C', str(args.source), 'show',
+                                         f'{args.scan_commit}:cmake/deps.json'))
+            check_commit_headers(args.source, args.scan_commit, manifest_hashes(manifest))
+            print('Checked tracked headers at the requested commit.')
+        else:
+            if not all((args.build, args.ninja, args.ar)):
+                parser.error('--build, --ninja and --ar are required when checking an archive')
+            check_archive(args)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
         return 1
