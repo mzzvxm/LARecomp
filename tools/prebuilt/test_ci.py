@@ -73,7 +73,8 @@ class Metadata(unittest.TestCase):
                     env['PREBUILT_RELEASE_REPO'] = repo
                 output.write_text('', encoding='utf-8')
                 with (self.subTest(repo=repo), patch.dict('os.environ', env, clear=True),
-                      patch('sys.argv', argv), patch('build.provision'), patch('build.archive_build') as verify,
+                      patch('sys.argv', argv), patch('build.check_tracked_headers'),
+                      patch('build.provision'), patch('build.archive_build') as verify,
                       patch('build.write_package', return_value=asset)):
                     main()
                 verify.assert_called_once()
