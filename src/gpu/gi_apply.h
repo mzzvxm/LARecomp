@@ -118,6 +118,9 @@ class GiApply {
                  uint32_t frame_slot, bool raw_requested = false, const float* regen_jitter = nullptr,
                  bool composite = false, const float* capture_jitter = nullptr);
   void FinishComposite(plume::RenderCommandList* list, bool composited);
+  void ReferenceCompositeBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                               plume::RenderTextureLayout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples);
+  void ReferenceCompositeEnd(plume::RenderCommandList& list);
   const gi_apply::Push* CompositePush() const { return pending_.pipeline ? &pending_.push : nullptr; }
   plume::RenderBuffer* CompositeBuffer() const { return pending_.slot ? pending_.slot->buffer.get() : nullptr; }
   // The per-pixel pass's hit distance image of THIS frame, null unless the pass ran raw in it (RG16F at its own size, the distance in x, in the read state): the guide pass's last-choice hit distance.

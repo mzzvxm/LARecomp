@@ -174,6 +174,9 @@ void SelectionAndBudget() {
 }  // namespace
 
 int main() {
+  for (unsigned bits = 0; bits < 8; ++bits)
+    Check(CanCaptureComposite(bits & 1, bits & 2, bits & 4) == (bits == 1),
+          "only a bounce-only combined draw can be captured as bounce");
   Check(ApplyTargetMatches(1920, 1080, 1280, 736, 30), "a 1.5x guest-padded colour target must pass");
   Check(ApplyTargetMatches(1920, 1080, 1920, 1088, 20), "a 1x guest-padded colour target must pass");
   Check(ApplyTargetMatches(1280, 720, 1280, 720, 20), "an unpadded colour target must pass");
