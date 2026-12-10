@@ -124,7 +124,7 @@ Memory* Mem() {
   return rt ? larecomp::guest::AddressSpace(rt) : nullptr;
 }
 
-uint32_t U32(PPCRegister& r) { return static_cast<uint32_t>(r.u64); }
+uint32_t U32(const PPCRegister& r) { return static_cast<uint32_t>(r.u64); }
 
 void ReadBytes(Memory* mem, uint32_t addr, void* dst, size_t n) {
   std::memcpy(dst, mem->TranslateVirtual<const uint8_t*>(addr), n);
@@ -586,7 +586,7 @@ bool Hook_RmrReadByGamer(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCR
 
 // sub_824F6FA0(client, table, handle*, minRatings, maxRatings, contentMask,
 //              records*, u32* count, [r1+0x54] status*)
-bool Hook_RmrReadRandom(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
+bool Hook_RmrReadRandom(const PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
                         PPCRegister& r6, PPCRegister& r7, PPCRegister& r8, PPCRegister& r9,
                         PPCRegister& r10) {
   Memory* mem = ForRmr(U32(r4));
@@ -658,7 +658,7 @@ bool Hook_RmrRateRecord(PPCRegister& r3, PPCRegister& r4, PPCRegister& r5, PPCRe
 // sub_824F7308(client, table, 1, handle*, gamertag, nFiles, ptrs[], sizes[],
 //              [r1+0x54] userdata, [+0x5C] udSize, [+0x67] u8 content,
 //              [+0x6C] record* out, [+0x74] f32* progress, [+0x7C] status*)
-bool Hook_RmrUploadFile(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
+bool Hook_RmrUploadFile(const PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
                         PPCRegister& r6, PPCRegister& r7, PPCRegister& r8, PPCRegister& r9,
                         PPCRegister& r10) {
   Memory* mem = ForRmr(U32(r4));
@@ -699,7 +699,7 @@ bool Hook_RmrUploadFile(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRe
 // sub_824F7468(client, table, record*, nFiles, ptrs[], sizes[], userdata, udSize,
 //              [r1+0x57] u8 content, [+0x5C] record* out, [+0x64] f32* progress,
 //              [+0x6C] status*)
-bool Hook_RmrOverwriteFile(PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
+bool Hook_RmrOverwriteFile(const PPCRegister& r1, PPCRegister& r3, PPCRegister& r4, PPCRegister& r5,
                            PPCRegister& r6, PPCRegister& r7, PPCRegister& r8, PPCRegister& r9,
                            PPCRegister& r10) {
   Memory* mem = ForRmr(U32(r4));

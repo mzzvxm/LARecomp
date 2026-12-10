@@ -20,8 +20,8 @@ enum CarbonGroup : uint8_t {
 
 // sub_8235D500 part draw loop — force / restore the "carbonfiberhood"
 // technique group around the part currently being drawn.
-bool Hook_CarbonPartPush(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31);
-bool Hook_CarbonPartPop(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31);
+bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31);
+bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31);
 
 // Garage action 147 (sub_826AB520) — the shop's carbon toggle. Dormant: the
 // retail menu has no entry that fires it.

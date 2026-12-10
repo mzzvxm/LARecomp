@@ -811,7 +811,7 @@ void ClassifyRoom(const std::vector<Prop>& props, bool* cruise, bool* lan) {
 
 using larecomp::browser::g_target_vip;
 
-void Hook_BrowserLanResult(PPCRegister& r1, PPCRegister& r27) {
+void Hook_BrowserLanResult(const PPCRegister& r1, PPCRegister& r27) {
     const uint32_t target = g_target_vip.load(std::memory_order_relaxed);
     if (!target || (r27.u64 & 0xFF) == 0) return;
     auto* mem = larecomp::browser::Mem();

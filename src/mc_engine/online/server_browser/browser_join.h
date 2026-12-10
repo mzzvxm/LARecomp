@@ -88,7 +88,7 @@ void ClassifyRoom(const std::vector<Prop>& props, bool* cruise, bool* lan);
 // Midasm hooks (larecomp_config.toml).
 // 0x824FD3A0 in sub_824FD178: a System Link search answer is about to be kept
 // (r27 = 1); r1+0x58 holds the vip it came from.
-void Hook_BrowserLanResult(PPCRegister& r1, PPCRegister& r27);
+void Hook_BrowserLanResult(const PPCRegister& r1, PPCRegister& r27);
 // 0x824FC8D0 in sub_824FC7B0: a Live search result passed its first check
 // (r3); r30 = the XSESSION_SEARCHRESULT, host vip at +8.
 void Hook_BrowserLiveResult(PPCRegister& r30, PPCRegister& r3);

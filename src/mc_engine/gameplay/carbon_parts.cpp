@@ -389,7 +389,7 @@ const char* CarbonPresetName() {
 // 0x8235DED0 — replaces `slot == 2 || slot == 40` + flag test + the call to
 // sub_82377C30. Always returns true so the original block is skipped and the
 // recompiled code jumps straight to 0x8235DF04. r31 = the vehicle (a1).
-bool Hook_CarbonPartPush(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
+bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
     uint8_t* base = GetMembase();
     if (!base) return true;
 
@@ -406,7 +406,7 @@ bool Hook_CarbonPartPush(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
 
 // 0x8235E038 — mirror of the push site; restores the forced group to -1.
 // The predicate is identical, so the push/pop pairing stays symmetric.
-bool Hook_CarbonPartPop(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
+bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) {
     uint8_t* base = GetMembase();
     if (!base) return true;
 
@@ -451,8 +451,8 @@ bool Hook_CarbonToggle(PPCRegister& r11) {
 
 #include "carbon_parts.h"
 
-bool Hook_CarbonPartPush(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) { return false; }
-bool Hook_CarbonPartPop(PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) { return false; }
+bool Hook_CarbonPartPush(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) { return false; }
+bool Hook_CarbonPartPop(const PPCRegister& r1, PPCRegister& r27, PPCRegister& r31) { return false; }
 bool Hook_CarbonToggle(PPCRegister& r11) { return false; }
 void CustomDataStoreInOwnedRecord(uint32_t, uint32_t, uint32_t) {}
 uint8_t CarbonBitForSlot(int slot) { return 0; }

@@ -175,7 +175,7 @@ void Hook_CameraStateUpdate(PPCRegister& r31);
 // turns both points about the car's middle *(car+368)+32 here, or about the camera itself when cs+668 says the boom is mounted, so the
 // chase cameras orbit the car at their own distance, the mounted ones turn in place, and the rate limit never sees the turn (camera_orbit_core.h).
 // Behind cam_freelook_boom; cam_orbit_record writes the frames to cam_orbit.csv for larecomp_camera_orbit_test.
-void Hook_CameraBoomLook(PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62);
+void Hook_CameraBoomLook(const PPCRegister& r1, PPCRegister& r31, PPCVRegister& v127, PPCVRegister& v62);
 
 // ── Finding what the look actually moves ────────────────────────────────
 //
