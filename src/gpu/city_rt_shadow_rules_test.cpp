@@ -560,6 +560,7 @@ void TestShaderNumbers(const std::string& dir) {
   same("kStatAlphaBlocked", kStatAlphaBlocked);
   same("kStatAlphaPassed", kStatAlphaPassed);
   same("kStatAlphaFallback", kStatAlphaFallback);
+  same("kStatSigmaOverBound", kStatSigmaOverBound);
   same("kStatAlphaLevels", kStatAlphaLevels);
   same("kAlphaLevelBins", kAlphaLevelBins);
   same("kPathCandidate", kPathCandidate);
