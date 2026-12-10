@@ -56,7 +56,7 @@ shown_upscaler.cases = [
 ]
 active_upscaler.cases = [
   { when = "(live.active_upscaler ?? 'off') == 'xess'", value = "xess" },
-  { when = "s.mcla_gpu_upscaler == 'xess' && known(live.active_upscaler)", value = { expr = "live.active_upscaler ?? 'off'" } },
+  { when = "s.mcla_gpu_upscaler == 'xess' && known(live.active_upscaler ?? null)", value = { expr = "live.active_upscaler ?? 'off'" } },
   { when = "d.shown_upscaler == 'xess' && d.xess_sr_supported", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'dlss' && (live.dlss_waits_for_restart ?? (features.upscalers.dlss == 'after_restart'))", value = { expr = "live.kept_upscaler ?? 'off'" } },
   { when = "d.shown_upscaler == 'dlss' && features.upscalers.dlss == 'ready'", value = "dlss" },
