@@ -4693,7 +4693,7 @@ void Scene::OnResolve(const ResolveRecord& record, plume::RenderCommandList* lis
     ao_->SetRtAoRawMode(ao_->rtao_wanted() && temporal_ && temporal_->RawModes().RtAo());
     float jitter[2] = {};
     if (temporal_) temporal_->FrameJitter(jitter);
-    ao_->SetFrameJitter(jitter);
+    ao_->SetFrameJitter(jitter, temporal_ ? temporal_->RenderToOutput() : 1.0f);
     const bool ao_ran = ao_->OnResolve(record, summary, list, UpscalerRunning());
     order_.Note(frame_order::Step::kAo, ao_ran);
   }
