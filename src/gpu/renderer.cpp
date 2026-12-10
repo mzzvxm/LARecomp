@@ -2364,7 +2364,7 @@ bool Renderer::ApplyFrameGenerationSetting() {
   if (ShuttingDown() || device_.IsLost()) return false;
   using Provider = FrameGenerationProvider;
   const bool xess_active = swap_chain_.using_xess_proxy();
-  latency::RequestXellFgHandover(xess_active);
+  latency::RequestXellFgHandover(XellHandoverRequested(xess_active, guest_has_presented_));
   const auto fsr = fg_.Poll(!dlssg_.active() && !xess_active);
   const auto dlss = dlssg_.Poll();
   const auto requested = ReadFrameGenerationProvider(larecomp::settings::mcla_gpu_frame_generation.Get());
@@ -2423,7 +2423,7 @@ bool Renderer::SwitchXessProxy(bool on) {
   if (!on) swap_chain_.RecreateOn(nullptr, swap_chain_.hdr(), vsync);
   latency_change.Replaced(swap_chain_);
   if (device_.CheckLost("after changing the XeSS proxy")) return false;
-  latency::RequestXellFgHandover(swap_chain_.using_xess_proxy());
+  latency::RequestXellFgHandover(XellHandoverRequested(swap_chain_.using_xess_proxy(), guest_has_presented_));
   if (!swap_chain_.using_xess_proxy()) {
     xess_proxy_failed_ = on;
     dlss::SwapChainRecreated();
