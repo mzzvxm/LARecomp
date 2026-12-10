@@ -469,7 +469,11 @@ void XessDisplay(const RuleBook& rules) {
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (DISPLAY)", "FRAME GEN");
     f.facts.erase("live.xell_display_same");
-    f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
+    f.State("PM_RxGpuFrameGen", true);
+    f.S("mcla_gpu_frame_generation", "off");
+    const auto unknown = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(unknown.begin(), unknown.end(), "xess") != unknown.end(),
+          "XeSS FG", "unknown topology permits choice");
     f.B("live.xell_display_same", true);
     f.S("mcla_gpu_frame_generation", "off");
     auto same = Ids(f.Row("PM_RxGpuFrameGen"));
@@ -754,6 +758,8 @@ void XessNativeFacts(const RuleBook& rules) {
     Check(std::find(unsupported.begin(), unsupported.end(), "xess") == unsupported.end(), "native XeSS", "missing XeLL files hide choice");
     f.native_xell = XellAvailability{XellReason::kDisplay};
     f.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
+    f.native_xell = XellAvailability{XellReason::kDisplayUnknown};
+    f.State("PM_RxGpuXeLL", false, " (DISPLAY UNKNOWN)", "XeLL");
     f.native_fg->reason = XessFgReason::kDriver;
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (DRIVER)", "FRAME GEN");
