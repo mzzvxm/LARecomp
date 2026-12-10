@@ -777,23 +777,24 @@ void RtLights::ConfirmSigmaMasks(const rt::MaskFrame& masks, uint32_t drawn_chan
   if (work.used) work.outcome.nrd = denoiser::NrdResult::kRecorded;
 }
 
-void RtLights::RecordSigma(plume::RenderCommandList& list) {
+bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
   using namespace denoiser;
   if (!sigma_requested_) {
     if (sigma_route_) ReleaseSigma();
     sigma_route_.reset();
     sigma_eligible_ = sigma_submitted_ = 0;
-    return;
+    return false;
   }
-  if (sigma_work_) return;
+  if (sigma_work_) return false;
   const bool history_free = larecomp::settings::mcla_gpu_rt_lights_history_free.Get();
   if (history_free != sigma_history_free_mode_) {
     ReleaseSigma();
     sigma_history_free_mode_ = history_free;
     sigma_eligible_ = sigma_submitted_ = 0;
   }
-  uint32_t active = 0;
+  uint32_t active = 0, expected = 0;
   for (uint32_t i = 0; i < light_count_; ++i) {
+    expected |= 1u << rows_[i].channel;
     if (rt::SigmaEligible(rows_[i].flags)) active |= 1u << rows_[i].channel;
   }
   for (uint32_t channel = 0; channel < sigma_.size(); ++channel) {
@@ -811,8 +812,8 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
   const auto plan = Select({.choice = Choice::kNrd, .usable = true, .has_adapter = active != 0,
       .component_ready = adapter && adapter->available(), .guides_ready = true});
   const auto work = frames_->TrackWork();
-  if (!work) return;
-  SigmaWork pending{work, plan, {.owned = true}, frame_, uint32_t(std::popcount(active))};
+  if (!work) return false;
+  SigmaWork pending{work, plan, {.owned = owned_input}, frame_, uint32_t(std::popcount(active))};
   if (plan.try_nrd_after_vendor) {
     rgd::CameraInputs camera;
     std::ranges::copy(in_.right, camera.right);
@@ -877,7 +878,11 @@ void RtLights::RecordSigma(plume::RenderCommandList& list) {
       }
     }
   }
+  uint32_t recorded = 0;
+  for (uint32_t channels : pending.channels) recorded |= channels;
+  const bool complete = rt::SigmaComplete(expected, recorded);
   sigma_work_ = std::move(pending);
+  return complete;
 }
 
 // In a Ray Reconstruction frame, RtDenoise is skipped. The light pass reads the one-sample-per-pixel signal directly (the table's slots are the signal
@@ -966,7 +971,34 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
   }
   bool all = true;
   bool read_history = false;
-  for (uint32_t g = 0; g < groups_; ++g) {
+  const bool history_free = larecomp::settings::mcla_gpu_rt_lights_history_free.Get();
+  if (sigma_requested_ && history_free != sigma_history_free_mode_) {
+    ReleaseSigma();
+    sigma_history_free_mode_ = history_free;
+    sigma_eligible_ = sigma_submitted_ = 0;
+  }
+  auto& adapter = history_free ? sigma_history_free_ : sigma_[0].pass;
+  if (sigma_requested_ && !adapter) {
+    const auto mode = history_free ? NrdSigmaPass::Mode::kLocalHistoryFree : NrdSigmaPass::Mode::kLocal;
+    adapter = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, mode);
+  }
+  const bool nrd_available = sigma_requested_ && adapter && adapter->available();
+  if (nrd_available) {
+    for (uint32_t g = 0; g < groups_; ++g) {
+      list->barriers(Stage::GRAPHICS_AND_COMPUTE, plume::RenderTextureBarrier(signal_[g].texture.get(), Layout::SHADER_READ));
+      signal_[g].layout = Layout::SHADER_READ;
+      result_[g] = &signal_[g];
+    }
+    all = RecordSigma(*list, false);
+  }
+  if (nrd_available && !all && !sigma_retry_logged_) {
+    REXLOG_WARN("{} NRD did not complete all local shadows; this frame omits the ray-traced mask and retries", kPrefix);
+    sigma_retry_logged_ = true;
+  } else if (sigma_retry_logged_ && (!nrd_available || all)) {
+    REXLOG_INFO("{} local-shadow NRD retry ended", kPrefix);
+    sigma_retry_logged_ = false;
+  }
+  for (uint32_t g = 0; !nrd_available && g < groups_; ++g) {
     v.signal_slot = signal_[g].slot;
     v.length = gi_pixel::AssumedLength(history_frames_);
     RtDenoise::Frame stage;
@@ -1000,7 +1032,7 @@ void RtLights::RecordDenoise(plume::RenderCommandList* list) {
     all = all && result_[g] != nullptr;
   }
   history_frames_ = read_history ? std::min(history_frames_ + 1, 64u) : 0u;
-  if (all) RecordSigma(*list);
+  if (all && !nrd_available) RecordSigma(*list, true);
   if (sigma_requested_ && !CaptureDistance(frame_) && (mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kLocalShadowHit))) {
     RecordDistance(*list, 0);
   }
