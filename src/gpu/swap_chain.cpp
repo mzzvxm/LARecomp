@@ -488,7 +488,6 @@ bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready
   auto& proxy = *xess_proxy_;
   if (device_->CheckLost("before XeSS present")) {
     g_xess_fg_status.Set(XessFgReason::kDeviceLost);
-    xess_present_multiplier_.store(1, std::memory_order_release);
     proxy.submission.DeviceLost(); return false;
   }
   XessFgSdkFrame empty;
@@ -496,11 +495,8 @@ bool SwapChain::BeforeXessPresent(const latency::FrameId& id, bool latency_ready
                      [this] { return !device_->CheckLost("XeSS present"); });
   proxy.submission.BeforePresent(id, latency_ready && !proxy.failed, tags);
   g_xess_fg_status.SetRunning(proxy.submission.enabled() && !proxy.failed);
-  xess_present_multiplier_.store(proxy.submission.enabled() ? proxy.multiplier.effective() : 1,
-                                 std::memory_order_release);
   proxy.Warn(tags.warning_result());
   if (proxy.submission.failed() || proxy.failed) {
-    xess_present_multiplier_.store(1, std::memory_order_release);
     if (!device_->IsLost()) XessProxy::Check("prepare present", tags.last_result());
     if (g_xess_fg_status.Read().reason == XessFgReason::kReady) {
       g_xess_fg_status.Set(device_->IsLost() ? XessFgReason::kDeviceLost : XessFgReason::kFailed);
@@ -784,7 +780,6 @@ SwapChain::Recreated SwapChain::RecreateOn(plume::RenderCommandQueue* queue, boo
 }
 
 bool SwapChain::ReleaseNativeChain() {
-  xess_present_multiplier_.store(1, std::memory_order_release);
   // Framebuffers name the back buffers, so they go before the chain.
   framebuffers_.clear();
   render_semaphores_.clear();

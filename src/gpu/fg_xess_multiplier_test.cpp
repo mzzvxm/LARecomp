@@ -2,6 +2,7 @@
 #include "fg_xess_probe.h"
 #include "fg_xess_status.h"
 #include "xess_sr_policy.h"
+#include "latency_xell_pacing.h"
 
 #include <cstdio>
 #include <vector>
@@ -24,6 +25,8 @@ int main() {
   state.SetLimits(3, 1);
   check(state.maximum() == 2 && state.Apply(4, false, set) == Result::kApplied && calls.back() == 1 &&
         state.requested() == 4 && state.effective() == 2 && state.limited(), "driver override retains the saved choice");
+  check(mcla::gpu::latency::XellFgCap(60, 30, 144, state.effective()) == 120,
+        "XeLL uses the applied two-frame limit when a four-frame request is clamped");
   check(state.Apply(3, false, set) == Result::kUnchanged && calls.size() == 1 && state.limited(),
         "equal effective choice does not call the SDK again");
   check(!state.NeedsChange(3) && !state.NeedsChange(4), "a capped choice does not request another drain");
@@ -34,8 +37,12 @@ int main() {
   check(!state.reset_required(), "successful present clears history reset");
   check(state.NeedsChange(3) && !state.NeedsChange(2), "a new effective count requests a transition");
   check(state.Apply(3, false, set) == Result::kApplied && calls.back() == 2, "switch to 3x");
+  check(mcla::gpu::latency::XellFgCap(60, 30, 144, state.effective()) == 180,
+        "XeLL follows an applied three-frame limit");
   check(state.reset_required(), "count change requests history reset");
   check(state.Apply(4, false, set) == Result::kApplied && calls.back() == 3, "switch to 4x");
+  check(mcla::gpu::latency::XellFgCap(60, 30, 144, state.effective()) == 240,
+        "XeLL follows an applied four-frame limit");
   check(state.Apply(2, false, set) == Result::kApplied && calls.back() == 1, "switch back to 2x");
   ok = false;
   check(state.Apply(4, false, set) == Result::kFailed && state.applied() == 2 && state.effective() == 0,
