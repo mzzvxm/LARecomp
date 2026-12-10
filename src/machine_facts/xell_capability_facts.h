@@ -18,9 +18,8 @@ inline void SetXessFgCapabilityFacts(GpuFacts& out, const mcla::gpu::XessFgAvail
 
 inline void SetXellCapabilityFacts(GpuFacts& out, const mcla::gpu::latency::XellAvailability& xell) {
   using namespace mcla::gpu::latency;
-  const auto probe = xell.probe_reason;
-  const bool known = probe != XellReason::kUnknown && probe != XellReason::kPending &&
-                     probe != XellReason::kDisplayUnknown;
+  const auto probe = XellCapabilityReason(xell.probe_reason);
+  const bool known = probe != XellReason::kUnknown && probe != XellReason::kPending;
   out.xell = known ? std::optional{probe == XellReason::kReady} : std::nullopt;
   const char* reason = XellReasonText(probe);
   out.xell_reason = *reason ? std::optional{std::string(reason)} : std::nullopt;

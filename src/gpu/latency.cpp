@@ -691,9 +691,8 @@ bool PollXellPacing(Device& device, SwapChain& chain,
     return false;
   });
   if (!m.xell) return false;
-  const bool eligible = m.xell_standalone && !chain.empty() &&
-                        chain.present_topology() == PresentTopology::kSameAdapter &&
-                        !chain.through_wrapper() && !m.xell_state.Failed();
+  const bool eligible = StandaloneXellEligible(m.xell_standalone, !chain.empty(), chain.present_topology(),
+                                              chain.through_wrapper(), m.xell_state.Failed());
   auto want = StandaloneXellMode(eligible,
       ModeWanted(larecomp::settings::mcla_gpu_low_latency.Get(), true, false, false).on,
       mc::cinematic::FixedStepActive(), generated, mc::pacing::FpsLimit());

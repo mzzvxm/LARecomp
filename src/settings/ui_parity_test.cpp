@@ -702,6 +702,8 @@ void XessNativeFacts(const RuleBook& rules) {
     facts = mcla_menu::ReadXessMenuFacts({XessFgReason::kReady}, {XellReason::kFiles});
     Check(facts.fg == true && facts.xell_fg == false && facts.xell == false,
           "native XeSS", "FG probe cannot hide missing XeLL");
+    facts = mcla_menu::ReadXessMenuFacts({}, {XellReason::kDisplayUnknown});
+    Check(facts.xell == true, "native XeLL", "legacy unknown display remains selectable");
     if (!rules.Row("PM_RxGpuXeLL")) {
         Check(false, "native XeSS", "row exists");
         return;
@@ -758,8 +760,20 @@ void XessNativeFacts(const RuleBook& rules) {
     Check(std::find(unsupported.begin(), unsupported.end(), "xess") == unsupported.end(), "native XeSS", "missing XeLL files hide choice");
     f.native_xell = XellAvailability{XellReason::kDisplay};
     f.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
-    f.native_xell = XellAvailability{XellReason::kDisplayUnknown};
-    f.State("PM_RxGpuXeLL", false, " (DISPLAY UNKNOWN)", "XeLL");
+    f.native_xell = XellAvailability{ResolveXellReason(XellReason::kReady, false, false, false)};
+    f.S("mcla_gpu_low_latency", "on");
+    f.State("PM_RxGpuXeLL", true);
+    f.Decodes("PM_RxGpuXeLL", "on");
+    Fixture launcher(rules);
+    launcher.B("features.latency.xell", true);
+    launcher.B("features.latency.xell_listed", true);
+    launcher.facts.erase("live.xell_display_same");
+    launcher.S("mcla_gpu_low_latency", "on");
+    Check(launcher.Row("PM_RxGpuXeLL").IsListed(), "launcher XeLL", "unknown display offers row");
+    launcher.State("PM_RxGpuXeLL", true);
+    launcher.Decodes("PM_RxGpuXeLL", "on");
+    launcher.B("features.latency.xell_display_same", false);
+    launcher.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
     f.native_fg->reason = XessFgReason::kDriver;
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (DRIVER)", "FRAME GEN");
