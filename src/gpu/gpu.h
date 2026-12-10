@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "city_pack_state.h"
+#include "fg_xess_status.h"
 #include "render_scale.h"
 
 namespace rex {
@@ -596,6 +597,7 @@ struct DlssFrameGenerationAvailability {
   std::string why;             // not supported, or failed: one plain sentence for the log and the launcher
 };
 DlssFrameGenerationAvailability GetDlssFrameGenerationAvailability();
+XessFgAvailability GetXessFrameGenerationAvailability();
 // Whether DLSS frame generation runs now (the frame cap and the latency reducer follow).
 bool DlssFrameGenerationRunning();
 // The multiplier the setting comes to on this card: 2, 3 or 4.
