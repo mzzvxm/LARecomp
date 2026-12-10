@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -29,6 +30,7 @@
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "live_text.h"
 #include "nrd_sigma_live.h"
+#include "nrd_sun_counter.h"
 #include "pass_timing.h"
 #include "rt_scene_service.h"
 #include "temporal_camera.h"
@@ -184,7 +186,9 @@ void CityRtShadow::FinishSigmaRoute() {
   }
   const auto handoff = HistoryChange(sigma_last_route_ ? sigma_last_route_->used : std::nullopt, result);
   if (handoff.restart_owned) denoise_.ResetHistory();
-  if (sigma_ && result.used != Route::kNrd && handoff.nrd != denoiser_history::Cause::kNone) sigma_->Release();
+  if (sigma_ && result.used != Route::kNrd && handoff.nrd != denoiser_history::Cause::kNone) {
+    sigma_->Release();
+  }
   if (!sigma_last_route_ || result.wanted != sigma_last_route_->wanted || result.used != sigma_last_route_->used ||
       result.reason != sigma_last_route_->reason) {
     REXLOG_INFO("[denoiser] city-sun frame {} wanted {} used {} reason {} handoff {}", work.frame,
@@ -523,26 +527,35 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kShadowRtSun));
     const auto update = stamp.tagged && (stamp.mask & vis::Bit(vis::kShadowRtSun))
         ? std::optional{stamp.update} : std::nullopt;
-    if (update && sigma_image) {
-      auto readback = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(sizeof(uint32_t)), "city sun guard capture");
+    if (sigma_image) {
+      auto readback = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(2 * sizeof(uint32_t)), "city sun guard capture");
       auto work = frames_->TrackWork();
       if (readback && work) {
         list->barriers(Stage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
         list->copyBufferRegion(plume::RenderBufferReference(readback.get(), 0),
-                               plume::RenderBufferReference(counters_.get(), rules::kStatSigmaCap * sizeof(uint32_t)), sizeof(uint32_t));
+                               plume::RenderBufferReference(counters_.get(), rules::kStatSigmaCap * sizeof(uint32_t)), 2 * sizeof(uint32_t));
         auto keep = std::shared_ptr<plume::RenderBuffer>(std::move(readback));
-        frames_->RetireAction([keep = std::move(keep), work, update = *update] {
+        frames_->RetireAction([keep = std::move(keep), work, update, frame = in.frame, count = sigma_over_bound_count_] {
           const char* applied = "unknown";
+          bool reported = false;
           if (FrameWorkCompleted(work)) {
             if (const auto* mapped = static_cast<const uint32_t*>(keep->map())) {
               applied = (*mapped & 2u) ? "false" : "unknown";
+              const float excess = std::bit_cast<float>(mapped[1]);
+              const bool over = excess > 0.0f;
+              const uint64_t total = nrd_sun::CountOverBound(*count, excess);
+              REXLOG_DEBUG("[denoiser] city-sun nrd frame {} over-bound {} footprint-px {} total {}", frame, over, excess, total);
+              if (over) REXLOG_INFO("[denoiser] city-sun nrd frame {} over-bound footprint-px {} total {}", frame, excess, total);
+              reported = true;
               keep->unmap();
             }
           }
-          REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", update, applied);
+          if (!reported) REXLOG_WARN("[denoiser] city-sun nrd frame {} over-bound unknown", frame);
+          if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", *update, applied);
         });
       } else {
-        REXLOG_DEBUG("[denoiser] city-sun guard update {} applied unknown", *update);
+        REXLOG_WARN("[denoiser] city-sun nrd frame {} over-bound unknown", in.frame);
+        if (update) REXLOG_DEBUG("[denoiser] city-sun guard update {} applied unknown", *update);
       }
     }
     if (auto work = frames_->TrackWork()) {

@@ -211,6 +211,7 @@ inline constexpr uint32_t kStatAlphaBlocked = 26;     // ... of those, at or abo
 inline constexpr uint32_t kStatAlphaPassed = 27;      // ... below it: the ray went through a hole
 inline constexpr uint32_t kStatAlphaFallback = 28;    // candidates the stochastic rule decided (no hit data, no texture, the texture not resident)
 inline constexpr uint32_t kStatSigmaCap = 29;          // reset by the SIGMA survey before each frame
+inline constexpr uint32_t kStatSigmaOverBound = 30;    // largest over-bound radius as positive float bits
 inline constexpr uint32_t kStatAlphaLevels = 32;      // 8 bins: the level read (counted from the first resident one), the last bin 7 and more
 inline constexpr uint32_t kAlphaLevelBins = 8;
 inline constexpr uint32_t kStatWords = 40;

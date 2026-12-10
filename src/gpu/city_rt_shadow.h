@@ -36,6 +36,7 @@
 // Threading: render thread only; Initialize and Shutdown on the lifecycle thread.
 // ===========================================================================
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -177,6 +178,7 @@ class CityRtShadow {
   std::optional<SigmaRouteWork> sigma_route_work_;
   std::optional<denoiser::Result> sigma_last_route_;
   bool sigma_over_cap_ = false;
+  std::shared_ptr<std::atomic<uint64_t>> sigma_over_bound_count_ = std::make_shared<std::atomic<uint64_t>>(0);
   plume::RenderDescriptorSetBuilder sigma_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> sigma_layout_;
   std::unique_ptr<plume::RenderPipeline> sigma_pipeline_;
