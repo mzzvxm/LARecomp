@@ -319,7 +319,9 @@ class AmdAntiLag2 final : public Reducer {
   bool IsReflex() const override { return false; }
   bool SetMode(bool on, bool) override {
     if (!on) {
-      return DisableForXell();
+      return DisableAntiLag(initialized_.load(std::memory_order_acquire), enabled_, [&] {
+        return SUCCEEDED(AMD::AntiLag2DX12::Update(&context_, false, 0));
+      });
     }
     if (!EnsureInitialized()) {
       return false;
