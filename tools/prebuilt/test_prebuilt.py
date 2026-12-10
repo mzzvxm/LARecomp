@@ -16,6 +16,7 @@ import build
 from checks import (
     check_archive,
     check_closure,
+    check_commit_headers,
     check_members,
     check_strings,
     check_tracked_headers,
@@ -171,6 +172,51 @@ class Fixture(unittest.TestCase):
             build.main()
         provision.assert_not_called()
         archive_build.assert_not_called()
+
+    def test_commit_scan_uses_frozen_bytes_and_accepts_project_names(self):
+        header = self.source / 'xess_project.inc'
+        header.write_bytes(b'vendor bytes')
+        empty_config = self.root / 'empty-gitconfig'
+        empty_config.touch()
+        env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': str(empty_config),
+               'GIT_CONFIG_COUNT': '0'}
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(self.source), *args], env=env, timeout=15)
+        git('init')
+        git('add', 'xess_project.inc')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '-m', 'fixture')
+        commit = git('rev-parse', 'HEAD').decode().strip()
+        hashes = {hashlib.sha256(b'vendor bytes').hexdigest()}
+        header.write_bytes(b'different working tree bytes')
+        with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, 'vendor header'):
+            check_commit_headers(self.source, commit, hashes)
+        with patch.dict(os.environ, env):
+            check_commit_headers(self.source, commit, {hashlib.sha256(b'other bytes').hexdigest()})
+
+    def test_commit_scan_reads_pinned_submodule_objects(self):
+        submodule = self.source / 'submodule'
+        submodule.mkdir()
+        config = self.root / 'empty-gitconfig'
+        config.touch()
+        env = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': str(config),
+               'GIT_CONFIG_COUNT': '0'}
+        def git(repo, *args):
+            return subprocess.check_output(['git', '-C', str(repo), *args], env=env, timeout=15)
+        git(self.source, 'init', '--initial-branch=main')
+        git(submodule, 'init', '--initial-branch=main')
+        (submodule / 'sdk.hpp').write_bytes(b'kit bytes')
+        git(submodule, 'add', 'sdk.hpp')
+        git(submodule, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '-m', 'vendor')
+        pin = git(submodule, 'rev-parse', 'HEAD').decode().strip()
+        git(self.source, 'update-index', '--add', '--cacheinfo', f'160000,{pin},submodule')
+        git(self.source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+            'commit', '-m', 'pin')
+        commit = git(self.source, 'rev-parse', 'HEAD').decode().strip()
+        (submodule / 'sdk.hpp').write_bytes(b'changed checkout')
+        with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, 'submodule/sdk.hpp'):
+            check_commit_headers(self.source, commit, {hashlib.sha256(b'kit bytes').hexdigest()})
 
     def test_compiler_dep_log_checks_new_headers(self):
         vendor = self.root / 'external/include/adapter.h'
