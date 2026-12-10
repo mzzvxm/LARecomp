@@ -68,6 +68,8 @@
     "features.latency.auto_on": { "type": "bool", "l0": false, "source": "gpu/latency.h AutoIsOn" },
     "features.latency.xell": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "features.latency.xell_reason": { "type": "string", "enum": ["XeSS requires Windows", "Requires Direct3D 12", "XeLL requires XeSS frame generation on this GPU", "This Intel GPU does not support XeLL", "Update the graphics driver", "Run Setup to install the Intel XeSS files", "Connect the display to the graphics card running the game", "Checking the display connection", "Could not start XeLL", "XeLL support has not been confirmed", ""], "l0": false, "source": "gpu/latency.h GetXellAvailability" },
+    "features.latency.xell_fg": { "type": "bool", "l0": false, "source": "gpu/latency.h verified XeLL runtime probe" },
+    "features.latency.xell_display_same": { "type": "bool", "l0": false, "source": "gpu/latency.h output topology" },
     "features.latency.xell_listed": { "type": "bool", "l0": false, "source": "gpu/latency.h GetXellAvailability" },
     "features.denoiser.vendor": { "type": "string", "enum": ["nvidia", "amd", "none"], "l0": false, "source": "denoiser_setting.h RowFor and ray_regen_rules.h RowListed" },
     "features.denoiser.dlss_rr": { "type": "string", "enum": ["no", "unsupported", "needs_setup", "after_restart", "ready"], "l0": false, "source": "denoiser_setting.h" },

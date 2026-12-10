@@ -128,6 +128,8 @@ struct Module {
 
   std::atomic<bool> xell_active{false};
   std::atomic<XellReason> xell_reason{XellReason::kUnknown};
+  std::atomic<XellReason> xell_probe_reason{XellReason::kUnknown};
+  XellFgProbeState xell_fg_probe;
   std::atomic<PresentTopology> xell_topology{PresentTopology::kUnknown};
   std::atomic<bool> xell_proxy{false};
   XellPacingState xell_state;
@@ -499,14 +501,25 @@ std::shared_ptr<XellReducer> RetainXell() {
 }
 
 bool XellOwnsPacing() { return M().xell_state.OwnsPacing(); }
-void PublishXellProbe(XellReason reason) { M().xell_reason.store(reason, std::memory_order_release); }
+void PublishXellProbe(XellReason reason) {
+  auto& m = M();
+  m.xell_reason.store(reason, std::memory_order_release);
+  auto previous = m.xell_probe_reason.load(std::memory_order_relaxed);
+  while (reason != XellReason::kUnknown &&
+         (previous == XellReason::kUnknown || (previous == XellReason::kFailed && reason == XellReason::kReady)) &&
+         !m.xell_probe_reason.compare_exchange_weak(previous, reason, std::memory_order_release,
+                                                   std::memory_order_relaxed)) {}
+}
+void PublishXellFgProbe(bool files_available) { M().xell_fg_probe.Publish(files_available); }
 XellAvailability GetXellAvailability() {
 #if !defined(_WIN32)
-  return {XellReason::kWindows};
+  return {XellReason::kWindows, false, false, false, {}, false, XellReason::kWindows};
 #else
-  if (ActiveBackend() != Backend::kD3D12) return {XellReason::kD3d12};
+  if (ActiveBackend() != Backend::kD3D12)
+    return {XellReason::kD3d12, false, false, false, {}, false, XellReason::kD3d12};
   auto& m = M();
   const auto topology = m.xell_topology.load(std::memory_order_acquire);
+  const auto fg_probe = m.xell_fg_probe.Read();
   bool context_present;
   {
     std::lock_guard lock(m.xell_mutex);
@@ -518,7 +531,9 @@ XellAvailability GetXellAvailability() {
   return {reason, m.xell_proxy.load(std::memory_order_acquire), m.xell_state.OwnsPacing(),
           XellFgUsable(context_present, m.xell_pacing.Stopped(), m.xell_state.Failed()),
           topology == PresentTopology::kUnknown ? std::nullopt :
-              std::optional{topology == PresentTopology::kSameAdapter}};
+              std::optional{topology == PresentTopology::kSameAdapter},
+          fg_probe,
+          m.xell_probe_reason.load(std::memory_order_acquire)};
 #endif
 }
 void RequestXellFgHandover(bool wanted) {
@@ -604,14 +619,12 @@ std::shared_ptr<XellReducer> XellForProxy(Device& device, SwapChain& chain) {
   auto& m = M();
   std::lock_guard lock(m.xell_mutex);
   if (m.xell_pacing.Stopped()) return {};
-  if (!m.xell) {
-    m.xell = CreateXellReducer(device, chain, /*pass_through=*/true);
-    if (m.xell && m.xell_ids.Attach()) {
-      m.xell_state.ResetFailure();
-      m.xell_active.store(true, std::memory_order_release);
-    }
-  }
-  if (!m.xell_active.load(std::memory_order_relaxed)) return {};
+  if (!EnsureProxyXell(m.xell, m.xell_active.load(std::memory_order_relaxed),
+                       [&] { return CreateXellReducer(device, chain, /*pass_through=*/true); },
+                       [&] { return m.xell_ids.Attach(); }, [&] {
+                         m.xell_state.ResetFailure();
+                         m.xell_active.store(true, std::memory_order_release);
+                       })) return {};
   if (m.xell_debug && larecomp::settings::mcla_test_xell_wrap.Get() && !m.xell_test_wrap_started) {
     m.xell_test_wrap_pending = true;
     m.xell_test_wrap_started = true;
@@ -795,6 +808,9 @@ void ReleaseXell() {
 void Initialize(Device& device, SwapChain& swap_chain) {
   Module& m = M();
   Shutdown();
+  m.xell_probe_reason.store(XellReason::kUnknown, std::memory_order_release);
+  m.xell_fg_probe.Reset();
+  m.xell_topology.store(PresentTopology::kUnknown, std::memory_order_release);
   m.xell_fg_handover.Reset();
   std::string why;
   std::shared_ptr<Reducer> reducer;
@@ -859,7 +875,6 @@ void Initialize(Device& device, SwapChain& swap_chain) {
 bool Shutdown(ShutdownMode mode) {
   Module& m = M();
   m.xell_reason.store(XellReason::kUnknown, std::memory_order_release);
-  m.xell_topology.store(PresentTopology::kUnknown, std::memory_order_release);
   m.xell_proxy.store(false, std::memory_order_release);
   m.counting.store(false, std::memory_order_release);
   m.xell_fg_handover.Request(false);

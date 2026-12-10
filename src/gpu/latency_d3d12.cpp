@@ -496,6 +496,7 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
 #ifdef LARECOMP_XESS_ENABLED
   const auto* api = xess::GetLlApi();
   if (!api) {
+    PublishXellFgProbe(false);
     const auto verdict = xess::StartupStatus()[1].verdict;
     const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
                        verdict == xess::Verdict::kWrongVersion;
@@ -504,6 +505,7 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
     REXLOG_INFO("[gpu] XeLL standalone: {}; pass-through unavailable", xess::StartupStatus()[1].detail);
     return {};
   }
+  PublishXellFgProbe(true);
   auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
   std::string why = "no D3D12 device";
   auto reducer = native ? D3D12Xell::Create(native, *api, why) : nullptr;
@@ -523,6 +525,7 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
               reducer ? std::string_view("mode off, cap off") : std::string_view(why));
   return reducer;
 #else
+  PublishXellFgProbe(false);
   PublishXellProbe(adapter_refusal ? adapter_reason : XellReason::kFiles);
   (void)device;
   (void)chain;

@@ -35,6 +35,17 @@ void Check(bool condition, const char* what) {
 
 void CheckXellFacts() {
   using namespace mcla::gpu::latency;
+  XellFgProbeState probe;
+  Check(!probe.Read(), "XeLL FG runtime probe starts unknown");
+  probe.Publish(true);
+  probe.Publish(false);
+  Check(probe.Read() == true, "a later failed attempt cannot erase a successful XeLL runtime probe");
+  probe.Reset();
+  probe.Publish(false);
+  probe.Publish(true);
+  Check(probe.Read() == true, "a successful probe can replace an earlier file refusal");
+  probe.Reset();
+  Check(!probe.Read(), "a new device starts with an unknown XeLL runtime probe");
   Check(XellFgUsable(true, false, false), "retained XeLL context can serve frame generation during a drain");
   Check(!XellFgUsable(false, false, false) && !XellFgUsable(true, true, false) &&
         !XellFgUsable(true, false, true), "missing, stopped or failed XeLL cannot serve frame generation");
@@ -343,6 +354,18 @@ void CheckUnavailableFallback() {
   Check(RetireUnavailableXell(f.pacing, state, true, context, false, true, retiring) && !context && retiring,
         "a failed context is retired after proxy and GPU work finish");
   retiring.reset();
+  int attempts = 0;
+  bool active = false;
+  const auto create = [&] { ++attempts; return std::make_shared<int>(attempts + 1); };
+  Check(EnsureProxyXell(context, active, create, [] { return true; }, [&] { active = true; }) &&
+        context && *context == 2 && attempts == 1,
+        "after a refused mode the next selection creates a fresh context");
+  context.reset(); active = false;
+  Check(!EnsureProxyXell(context, active, create, [] { return false; }, [&] { active = true; }) && !context,
+        "a failed attach leaves no context to block a later retry");
+  Check(EnsureProxyXell(context, active, create, [] { return true; }, [&] { active = true; }) && attempts == 3,
+        "the next selection retries after a failed attach");
+  context.reset(); active = false;
   RequestFgHandover(h, f.pacing, false, true, false, bool(context));
   Check(!h.MustKeepOff(), "the old reducer resumes after the failed context is retired");
   int ordinary = 0;
@@ -504,6 +527,10 @@ void CheckPacingWiring(const std::filesystem::path& src) {
         "reducer replacement invalidates both before and after the swap");
   has(Between(latency, "void Initialize(Device&", "bool Shutdown(ShutdownMode"),
       "m.xell_fg_handover.Reset();", "initialization resets the handover");
+  has(Between(latency, "void Initialize(Device&", "bool Shutdown(ShutdownMode"),
+      "m.xell_fg_probe.Reset();", "a new device resets the XeLL probe");
+  Check(Between(latency, "bool Shutdown(ShutdownMode", "bool UseStreamline(").find("m.xell_fg_probe.Reset();") == std::string_view::npos,
+        "shutdown retains the verified XeLL probe for machine facts");
   has(Between(latency, "void RequestXellFgHandover(bool", "bool XellFgHandoverReady()"),
       "RequestFgHandover(m.xell_fg_handover, m.xell_pacing, wanted, counting,",
       "a missing reducer can acknowledge the request immediately");

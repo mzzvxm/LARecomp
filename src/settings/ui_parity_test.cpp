@@ -8,6 +8,7 @@
 #include "gpu/denoiser_setting.h"
 #include "gpu/gi_setting.h"
 #include "gpu/latency.h"
+#include "gpu/latency_xell_pacing.h"
 #include "gpu/ray_regen_rules.h"
 #include "gpu/rtao_setting.h"
 #include "gpu/upscale_modes.h"
@@ -451,7 +452,7 @@ void XessDisplay(const RuleBook& rules) {
             f.F("api.name", d3d12 ? "d3d12" : "vulkan");
             f.native = native;
             f.B("features.frame_generation.xess", fg);
-            f.B("live.xell_fg", xell);
+            f.B("live.xell_fg", xell); f.B("features.latency.xell_fg", xell);
             const auto ids = Ids(f.Row("PM_RxGpuFrameGen"));
             const bool listed = std::find(ids.begin(), ids.end(), "xess") != ids.end();
             Check(listed == (windows && d3d12 && native && fg && xell), "XeSS FG", "all prerequisites");
@@ -460,7 +461,7 @@ void XessDisplay(const RuleBook& rules) {
     f.F("os.name", "windows");
     f.F("api.name", "d3d12");
     f.B("features.frame_generation.xess", true);
-    f.B("live.xell_fg", true);
+    f.B("live.xell_fg", true); f.B("features.latency.xell_fg", true);
     f.S("mcla_gpu_frame_generation", "off");
     f.B("live.xell_display_same", false);
     auto cross = Ids(f.Row("PM_RxGpuFrameGen"));
@@ -475,15 +476,15 @@ void XessDisplay(const RuleBook& rules) {
     Check(std::find(same.begin(), same.end(), "xess") != same.end(), "XeSS FG", "same-adapter restores choice");
     f.S("mcla_gpu_frame_generation", "xess");
     f.B("features.frame_generation.xess", true);
-    f.facts.erase("live.xell_fg");
+    f.facts.erase("live.xell_fg"); f.facts.erase("features.latency.xell_fg");
     f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
-    f.B("live.xell_fg", false);
+    f.B("live.xell_fg", false); f.B("features.latency.xell_fg", false);
     f.State("PM_RxGpuFrameGen", true, " (XeLL N/A)", "FRAME GEN");
     f.B("features.frame_generation.xess", false);
-    f.facts.erase("live.xell_fg");
+    f.facts.erase("live.xell_fg"); f.facts.erase("features.latency.xell_fg");
     f.State("PM_RxGpuFrameGen", true, " (N/A)", "FRAME GEN");
     f.B("features.frame_generation.xess", true);
-    f.B("live.xell_fg", true);
+    f.B("live.xell_fg", true); f.B("features.latency.xell_fg", true);
     // The layout is built only a limited number of times: mode changes may
     // change the choice and its status, but not the rows that hold them.
     f.S("mcla_gpu_frame_generation", "off");
@@ -623,6 +624,54 @@ void XessStaleMachineFacts(const RuleBook& rules) {
     f.Decodes("PM_RxGpuXeLL", "on");
 }
 
+void XessRetryAndLauncher(const RuleBook& rules) {
+    using namespace mcla::gpu::latency;
+    XellPacing pacing;
+    pacing.Restart();
+    XellPacingState state;
+    auto context = std::make_shared<int>(1);
+    std::shared_ptr<int> retiring;
+    const auto refused = pacing.Update(XellMode{true, 1000}, false, XellPacing::Clock::time_point{},
+        [] {}, [] {}, [](auto) { return XellPacing::Drain::kReady; }, [](XellMode, bool) { return false; });
+    Check(refused == XellPacing::Result::kRefused &&
+          RetireUnavailableXell(pacing, state, true, context, false, true, retiring),
+          "XeSS retry", "refused XeLL context retires");
+    retiring.reset();
+    Fixture f(rules);
+    f.F("os.name", "windows"); f.F("api.name", "d3d12");
+    f.B("features.frame_generation.xess", true);
+    f.B("features.latency.xell_fg", true);
+    f.B("features.latency.xell_display_same", true);
+    f.B("live.xell_fg", false);
+    f.S("mcla_gpu_frame_generation", "off");
+    auto choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(),
+          "XeSS retry", "verified capability remains offered after XeLL failure");
+    f.S("mcla_gpu_frame_generation", "xess");
+    int attempts = 0;
+    bool active = false;
+    Check(EnsureProxyXell(context, active, [&] { ++attempts; return std::make_shared<int>(2); },
+                          [] { return true; }, [&] { active = true; }) && attempts == 1 && *context == 2,
+          "XeSS retry", "reselection attempts a fresh XeLL context");
+    f.S("mcla_gpu_frame_generation", "off");
+    choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(),
+          "XeSS retry", "deselection permits another attempt");
+    f.facts.erase("live.xell_fg"); f.facts.erase("live.xell_display_same");
+    choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(),
+          "XeSS launcher", "probe facts offer a choice without live state");
+    f.B("features.latency.xell_display_same", false);
+    choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") == choices.end(),
+          "XeSS launcher", "known cross-adapter output refuses choice");
+    f.B("features.latency.xell_display_same", true);
+    f.B("features.latency.xell_fg", false);
+    choices = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(choices.begin(), choices.end(), "xess") == choices.end(),
+          "XeSS launcher", "a failed capability probe refuses choice");
+}
+
 void XessNativeFacts(const RuleBook& rules) {
     using namespace mcla::gpu;
     using namespace mcla::gpu::latency;
@@ -657,7 +706,7 @@ void XessNativeFacts(const RuleBook& rules) {
     f.F("os.name", "windows"); f.F("api.name", "d3d12");
     f.S("mcla_gpu_frame_generation", "off"); f.S("mcla_gpu_low_latency", "off");
     f.native_fg = XessFgAvailability{XessFgReason::kReady, 0, 4, 3, true};
-    f.native_xell = XellAvailability{XellReason::kNeedsFg, true, true, true, true};
+    f.native_xell = XellAvailability{XellReason::kNeedsFg, true, true, true, true, true};
     const auto choices = Ids(f.Row("PM_RxGpuFrameGen"));
     Check(std::find(choices.begin(), choices.end(), "xess") != choices.end(), "native XeSS", "choice offered");
     f.native_xell->display_same = false;
@@ -699,7 +748,10 @@ void XessNativeFacts(const RuleBook& rules) {
     Check(f.Row("PM_RxGpuXeLL").IsListed(), "native XeSS", "latency row stays visible without FG");
     f.native_xell->fg_usable = false;
     const auto refused = Ids(f.Row("PM_RxGpuFrameGen"));
-    Check(std::find(refused.begin(), refused.end(), "xess") == refused.end(), "native XeSS", "missing XeLL hides choice");
+    Check(std::find(refused.begin(), refused.end(), "xess") != refused.end(), "native XeSS", "stopped context keeps retry choice");
+    f.native_xell->fg_capability = false;
+    const auto unsupported = Ids(f.Row("PM_RxGpuFrameGen"));
+    Check(std::find(unsupported.begin(), unsupported.end(), "xess") == unsupported.end(), "native XeSS", "missing XeLL files hide choice");
     f.native_xell = XellAvailability{XellReason::kDisplay};
     f.State("PM_RxGpuXeLL", false, " (DISPLAY)", "XeLL");
     f.native_fg->reason = XessFgReason::kDriver;
@@ -709,7 +761,7 @@ void XessNativeFacts(const RuleBook& rules) {
     f.native_xell = XellAvailability{};
     f.S("mcla_gpu_frame_generation", "xess");
     f.State("PM_RxGpuFrameGen", true, " (CHECKING)", "FRAME GEN");
-    f.native_xell = XellAvailability{XellReason::kNeedsFg, false, false, true, true};
+    f.native_xell = XellAvailability{XellReason::kNeedsFg, false, false, true, true, true};
     f.B("live.frame_generation_applying", true);
     for (const auto failure : {XessProxyFailure::kRebuild, XessProxyFailure::kPresent, XessProxyFailure::kHdr,
                                XessProxyFailure::kSuspend, XessProxyFailure::kPacing, XessProxyFailure::kMultiplier,
@@ -868,6 +920,7 @@ int main(int argc, char** argv) {
     XessDisplay(rules);
     XessSrDisplay(rules);
     XessStaleMachineFacts(rules);
+    XessRetryAndLauncher(rules);
     XessNativeFacts(rules);
     VulkanLatency(rules);
     Denoiser(fixture);

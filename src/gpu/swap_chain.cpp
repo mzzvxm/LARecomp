@@ -536,6 +536,7 @@ bool SwapChain::Initialize(Device& device, plume::RenderWindow window, const Opt
   if (swap_chain_) {
     return true;
   }
+  g_xess_fg_status.Set(XessFgReason::kUnknown);
   device_ = &device;
   window_ = window;
   vsync_ = options.vsync;
@@ -794,7 +795,7 @@ bool SwapChain::ReleaseNativeChain() {
 
 void SwapChain::Shutdown() {
   ReleaseNativeChain();
-  g_xess_fg_status.Set(XessFgReason::kUnknown);
+  g_xess_fg_status.ClearEffective();
 #if defined(_WIN32)
   display_probe_.reset();
 #endif

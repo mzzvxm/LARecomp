@@ -538,9 +538,71 @@ int CheckPbrDump(const std::filesystem::path& dump) {
     return !mutations.failures.empty();
 }
 
+struct XessLauncherEnv final : expr::Env {
+    std::map<std::string, expr::Def, std::less<>> definitions;
+    bool fg = true, xell = true;
+    std::optional<bool> same = true;
+
+    explicit XessLauncherEnv(const table& rules) {
+        for (const char* id : {"xess_fg_supported", "xess_fg_eligible"}) {
+            const auto text = rules["defs"][id].value_or(std::string{});
+            definitions[id].expr = std::make_shared<expr::Program>(expr::Parse(text));
+        }
+        definitions["display_mode"].expr = std::make_shared<expr::Program>(expr::Parse("'borderless'"));
+    }
+    expr::Value Setting(std::string_view key) const override {
+        return key == "mcla_gpu_frame_generation" ? expr::Value::String("off") : expr::Value{};
+    }
+    expr::Value Fact(std::string_view key) const override {
+        if (key == "os.name") return expr::Value::String("windows");
+        if (key == "api.name") return expr::Value::String("d3d12");
+        if (key == "features.frame_generation.xess") return expr::Value::Bool(fg);
+        if (key == "features.latency.xell_fg") return expr::Value::Bool(xell);
+        if (key == "features.latency.xell_display_same" && same) return expr::Value::Bool(*same);
+        return {};
+    }
+    expr::Value Renderer() const override { return expr::Value::String("native"); }
+    const expr::AutoDescriptor* Auto(std::string_view) const override { return nullptr; }
+    const expr::Def* DefOf(std::string_view key) const override {
+        const auto it = definitions.find(key);
+        return it == definitions.end() ? nullptr : &it->second;
+    }
+};
+
+int CheckXessLauncherParity(const std::filesystem::path& path) {
+    const auto rules = toml::parse_file(path.string());
+    const auto* values = rules["rows"]["PM_RxGpuFrameGen"]["values"].as_array();
+    if (!values) return 1;
+    std::string when;
+    for (const auto& value : *values) {
+        if (const auto* item = value.as_table(); item && (*item)["id"].value_or("") == std::string_view("xess"))
+            when = (*item)["when"].value_or(std::string{});
+    }
+    const auto condition = expr::Parse(when);
+    if (!condition.ok || condition.unsupported_call) return 1;
+    XessLauncherEnv env(rules);
+    int failed = 0;
+    const auto check = [&](bool expected, const char* label) {
+        if (expr::Matches(expr::Evaluate(condition, env)) != expected) {
+            std::cerr << "FAIL " << label << '\n'; ++failed;
+        }
+    };
+    check(true, "launcher offers the verified XeSS capability without live facts");
+    env.same = false; check(false, "launcher refuses a known cross-adapter display");
+    env.same.reset(); check(true, "unknown display does not erase capability");
+    env.xell = false; check(false, "missing XeLL runtime is not offered");
+    env.xell = true; env.fg = false; check(false, "unsupported FG device is not offered");
+    std::cout << "XeSS launcher parity: " << failed << " failure(s)\n";
+    return failed != 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--xess-parity") {
+        try { return CheckXessLauncherParity(argv[2]); }
+        catch (const std::exception& error) { std::cerr << "FAIL " << error.what() << '\n'; return 2; }
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--pbr-export") {
         if (argc != 3) {
             std::cerr << "usage: larecomp_settings_ui_test --pbr-export <settings-ui.json>\n";
