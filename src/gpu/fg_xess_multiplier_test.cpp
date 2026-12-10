@@ -1,4 +1,5 @@
 #include "fg_xess_multiplier.h"
+#include "fg_xess_probe.h"
 #include "fg_xess_status.h"
 
 #include <cstdio>
@@ -80,6 +81,47 @@ int main() {
   }
   facts.Set(XessFgReason::kUnknown);
   check(facts.Read().reason == XessFgReason::kUnknown && !facts.Read().maximum, "reset removes stale facts");
+  {
+    int context = 1, creates = 0, queries = 0, destroys = 0;
+    uint32_t maximum = 1;
+    bool lost = false, lose_during_create = false, lose_during_query = false, give_context = true;
+    auto create_result = XessFgReason::kReady, query_result = XessFgReason::kReady;
+    auto destroy_result = XessFgReason::kReady;
+    const auto run = [&] {
+      return mcla::gpu::ProbeXessFg<int*>(
+          [&](int*& out) { ++creates; out = give_context ? &context : nullptr; lost = lose_during_create; return create_result; },
+          [&](int*, uint32_t& count) { ++queries; count = maximum; lost = lose_during_query; return query_result; },
+          [&](int*) { ++destroys; return destroy_result; }, [&] { return lost; });
+    };
+    auto probed = run();
+    check(probed.reason == XessFgReason::kReady && probed.maximum == 2 && !probed.running &&
+          creates == 1 && queries == 1 && destroys == 1, "independent probe reports support without a proxy");
+    query_result = XessFgReason::kDriver;
+    check(run().reason == XessFgReason::kDriver && destroys == 2, "query refusal destroys the context");
+    query_result = XessFgReason::kReady;
+    maximum = 0;
+    check(run().reason == XessFgReason::kDevice && destroys == 3, "zero interpolations are unsupported");
+    create_result = XessFgReason::kDevice;
+    check(run().reason == XessFgReason::kDevice && destroys == 4, "partial creation is destroyed on refusal");
+    create_result = XessFgReason::kReady;
+    destroy_result = XessFgReason::kFailed;
+    check(run().reason == XessFgReason::kFailed, "destroy failure is reported");
+    const auto before = creates;
+    lost = true;
+    check(run().reason == XessFgReason::kDeviceLost && creates == before, "device loss prevents SDK calls");
+    lost = false;
+    lose_during_create = true;
+    const auto before_query = queries, before_destroy = destroys;
+    check(run().reason == XessFgReason::kDeviceLost && queries == before_query && destroys == before_destroy,
+          "loss during creation makes no later SDK calls");
+    lost = false; lose_during_create = false; lose_during_query = true;
+    check(run().reason == XessFgReason::kDeviceLost && destroys == before_destroy,
+          "loss during the query prevents destruction");
+    lost = false; lose_during_query = false; give_context = false;
+    const auto last_queries = queries;
+    check(run().reason == XessFgReason::kFailed && queries == last_queries,
+          "a successful create without a context is refused");
+  }
   std::printf("XeSS FG multiplier: %d failure(s)\n", failures);
   return failures != 0;
 }
