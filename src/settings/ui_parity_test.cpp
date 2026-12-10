@@ -524,6 +524,9 @@ void XessSrDisplay(const RuleBook& rules) {
     f.State("PM_RxGpuAa", false, " (FSR 3.1 ON)");
     f.F("live.active_upscaler", "xess");
     f.State("PM_RxGpuAa", false, " (XeSS ON)");
+    f.S("mcla_gpu_upscaler", "off");
+    f.State("PM_RxGpuAa", false, " (XeSS ON)");
+    f.S("mcla_gpu_upscaler", "xess");
     const auto modes = Ids(f.Row("PM_RxGpuUpscMode"));
     Check(modes == (std::vector<std::string>{"native_aa", "ultra_quality_plus", "ultra_quality", "quality",
                                              "balanced", "performance", "ultra_performance"}), "XeSS SR", "seven ordered modes");
