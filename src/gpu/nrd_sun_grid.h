@@ -6,6 +6,12 @@
 
 namespace mcla::gpu::nrd_sun {
 
+// A 360-frame native-4K drive at the default sun size measured a maximum
+// projected radius of 84.59278 pixels on the 1920x1080 trace grid. Round up
+// and add 25% headroom for the coarse-grid design.
+constexpr double kDriveRadiusPixels = 84.6;
+constexpr double kDriveRadiusHeadroom = 1.25;
+
 struct GridChoice {
   uint32_t width = 0;
   uint32_t height = 0;
