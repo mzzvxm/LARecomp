@@ -1,4 +1,5 @@
 #include "fg_xess_multiplier.h"
+#include "fg_xess_status.h"
 
 #include <cstdio>
 #include <vector>
@@ -57,6 +58,28 @@ int main() {
   check(boundary(true, false, false) == false && waits == 1 && applies == 0, "a failed idle wait refuses the change");
   check(boundary(true, false, true) && waits == 2 && applies == 1, "a drained proxy applies the count once");
   check(boundary(false, true, true) && waits == 2 && applies == 2, "an unchanged effective count needs no drain");
+  using mcla::gpu::XessFgReason;
+  mcla::gpu::XessFgStatus facts;
+  check(facts.Read().reason == XessFgReason::kUnknown, "unprobed FG stays unknown");
+  facts.Set(XessFgReason::kProbing);
+  check(facts.Read().reason == XessFgReason::kProbing && !facts.Read().running, "probe is pending");
+  facts.Set(XessFgReason::kReady, 4, 2, 2);
+  facts.SetRunning(true);
+  auto snapshot = facts.Read();
+  check(snapshot.reason == XessFgReason::kReady && snapshot.device_max == 4 && snapshot.maximum == 2 &&
+        snapshot.multiplier == 2 && snapshot.running, "ready status keeps the driver limit and actual count");
+  facts.SetRunning(false);
+  check(!facts.Read().running && facts.Read().maximum == 2, "stopping keeps the known cap");
+  for (const auto reason : {XessFgReason::kWindows, XessFgReason::kD3d12, XessFgReason::kFiles,
+                            XessFgReason::kLatency, XessFgReason::kDevice, XessFgReason::kDriver,
+                            XessFgReason::kMemory, XessFgReason::kFailed, XessFgReason::kDeviceLost}) {
+    facts.Set(reason);
+    facts.SetRunning(true);
+    check(facts.Read().reason == reason && !facts.Read().running &&
+          *mcla::gpu::XessFgReasonText(reason), "refusal keeps its reason and cannot run");
+  }
+  facts.Set(XessFgReason::kUnknown);
+  check(facts.Read().reason == XessFgReason::kUnknown && !facts.Read().maximum, "reset removes stale facts");
   std::printf("XeSS FG multiplier: %d failure(s)\n", failures);
   return failures != 0;
 }

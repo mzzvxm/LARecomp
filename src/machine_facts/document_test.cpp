@@ -123,6 +123,32 @@ int main(int argc, char** argv) {
           "XeSS support is unknown until probed, then retains the result");
   }
   gpu.xess.reset();
+  {
+    auto doc = Parse(machine::Serialize(facts, true, kUtc));
+    const auto* xess = doc.Path("features.frame_generation.xess");
+    const auto* max = doc.Path("features.frame_generation.xess_multiplier_max");
+    Check(xess && xess->IsNull() && max && max->IsNull(), "unprobed XeSS FG stays unknown");
+    gpu.xess_fg = true;
+    gpu.xess_fg_running = true;
+    gpu.xess_fg_device_maximum = 4;
+    gpu.xess_fg_maximum = 2;
+    gpu.xess_fg_multiplier = 2;
+    doc = Parse(machine::Serialize(facts, false, kUtc));
+    xess = doc.Path("features.frame_generation.xess");
+    const auto* device_max = doc.Path("features.frame_generation.xess_device_multiplier_max");
+    max = doc.Path("features.frame_generation.xess_multiplier_max");
+    const auto* running = doc.Path("features.frame_generation.xess_running");
+    Check(xess && xess->IsBool() && xess->b && running && running->IsBool() && running->b &&
+          device_max && device_max->IsNumber() && device_max->n == 4 &&
+          max && max->IsNumber() && max->n == 2, "XeSS FG reports the device and driver caps");
+    gpu.xess_fg = false;
+    gpu.xess_fg_reason = "Update the graphics driver";
+    doc = Parse(machine::Serialize(facts, false, kUtc));
+    const auto* reason = doc.Path("features.frame_generation.xess_reason");
+    Check(reason && reason->IsString() && reason->s == *gpu.xess_fg_reason, "XeSS FG refusal reason");
+    gpu.xess_fg.reset(); gpu.xess_fg_running.reset(); gpu.xess_fg_device_maximum.reset();
+    gpu.xess_fg_maximum.reset(); gpu.xess_fg_multiplier.reset(); gpu.xess_fg_reason.reset();
+  }
   for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
     gpu.dlss_files = value;
     const auto doc = Parse(machine::Serialize(facts, true, kUtc));
