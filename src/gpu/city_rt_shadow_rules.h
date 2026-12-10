@@ -39,6 +39,12 @@ inline constexpr float kDefaultSunScale = 3.0f;
 inline constexpr float kMinSunScale = 0.25f;
 inline constexpr float kMaxSunScale = 16.0f;
 inline float ClampSunScale(double scale) { return float(std::clamp(scale, double(kMinSunScale), double(kMaxSunScale))); }
+
+// The raster shift is in render pixels, positive right/down. A fixed depth
+// pixel samples the opposite shift, expressed in the traced grid's pixels.
+constexpr float SigmaSampleShift(float raster_shift, uint32_t render_size, uint32_t grid_size) {
+  return render_size ? -raster_shift * float(grid_size) / float(render_size) : 0.0f;
+}
 // A surface whose cosine to the sun is below this is left to the lit shader's own N.L (as the contact march's kSunFacingLow): the pass writes "open" there.
 inline constexpr float kSunFacingLow = 0.03f;
 // The sine of the lowest sun elevation the pass runs at (3 degrees: the contact shadows' own gate, where the sun's share of the light goes to nothing).

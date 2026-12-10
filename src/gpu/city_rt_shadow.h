@@ -102,6 +102,8 @@ class CityRtShadow {
     RtDenoise::VisibilityFrame denoise;
     const temporal::Camera* camera = nullptr;
     bool camera_cut = false;
+    float raster_jitter[2] = {};
+    uint32_t render_size[2] = {};
   };
   struct Result {
     bool recorded = false;

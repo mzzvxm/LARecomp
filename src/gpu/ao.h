@@ -555,6 +555,7 @@ class AmbientOcclusion {
   // The city's ray traced sun shadows (city_rt_shadow.h): BeginFrame tells it whether the contact march runs, Run records its pass after the car's ray traced one and
   // hands the contact march its image (rt_contact_slot_), and the contact term's distance fade follows the range it holds. Not owned; null: none. Render thread, before the first frame.
   void SetCityRtShadow(CityRtShadow* shadow) { city_shadow_ = shadow; }
+  void SetFrameJitter(const float jitter[2]) { frame_jitter_[0] = jitter[0]; frame_jitter_[1] = jitter[1]; }
 
   // ScreenShared (screen_shared.h) publishes the depth chain, normal image and bounce light colour chain, and builds the Hi-Z
   // from the depth. The occlusion, the contact shadows and the bounce light declare what they read (ScreenShared::Want, in BeginFrame); the depth chain is handed over at its end
@@ -1265,6 +1266,7 @@ class AmbientOcclusion {
   ao_gbuffer::TriggerCameras trigger_cameras_;
   temporal::Camera trigger_camera_;
   bool trigger_camera_valid_ = false;
+  float frame_jitter_[2] = {};
   bool trigger_pause_ = false;
   menu_world::World trigger_world_ = menu_world::World::kNone;
   Outcome outcome_ = Outcome::kNoTrigger;

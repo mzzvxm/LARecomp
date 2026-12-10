@@ -427,6 +427,10 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
   push.lens[1] = in.tan_y;
   push.lens[2] = ray_length;
   push.lens[3] = range;
+  if (sigma_set && route.try_nrd_after_vendor) {
+    push.bounds_min[3] = rules::SigmaSampleShift(in.raster_jitter[0], in.render_size[0], in.depth->width);
+    push.bounds_max[3] = rules::SigmaSampleShift(in.raster_jitter[1], in.render_size[1], in.depth->height);
+  }
   for (int c = 0; c < 3; ++c) {
     push.light[c] = in.to_sun[c] / std::sqrt(sun_length);
   }
@@ -479,7 +483,7 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     const auto& camera = *in.camera;
     const denoiser_capture::Rect rect{0, 0, in.depth->width, in.depth->height};
     denoiser_capture::GuideView guide{{}, {}, rect, rect};
-    guide.camera.jitter = std::array{0.0f, 0.0f};
+    guide.camera.jitter = std::array{push.bounds_min[3], push.bounds_max[3]};
     for (size_t i = 0; i < 3; ++i) guide.position[i] = float(camera.position[i]);
     // The trace uses positive view Z. Give NRD the matching non-reversed projection.
     for (size_t row = 0; row < 4; ++row) {

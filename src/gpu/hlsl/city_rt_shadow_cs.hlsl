@@ -161,7 +161,7 @@ float LoadDepth(int2 p)
 // The view-space position of the pixel centre `centre` (in pixels of an image `size` wide and high) at distance t (ao_common.hlsli AoViewPos).
 float3 ViewPos(float2 centre, float2 size, float t)
 {
-    const float2 uv = centre / size;
+    const float2 uv = (centre + float2(g_push.bounds_min.w, g_push.bounds_max.w)) / size;
     return float3((uv.x * 2.0 - 1.0) * g_push.lens.x * t, (1.0 - uv.y * 2.0) * g_push.lens.y * t, t);
 }
 
