@@ -238,6 +238,7 @@ const ItemDef kDebugRendererFixesItems[] = {
     NativeOnly(Bool("PM_RxDbgResolveLayout", "mcla_gpu_resolve_layout_memo", "RESOLVE LAYOUT CACHE: ")),
     NativeOnly(Bool("PM_RxDbgConstBatch", "mcla_gpu_batch_constant_banks", "BATCH CONSTANT BANKS: ")),
     NativeOnly(Bool("PM_RxDbgFetchRaw", "mcla_gpu_fetch_memo_raw", "FETCH MEMO RAW: ")),
+    NativeOnly(Bool("PM_RxDbgOnlineViewOld", "mcla_gpu_online_view_legacy", "ONLINE VIEW OLD RULE: ")),
 };
 
 // CHECK: open this page and flip a sun and an atmosphere switch in the live menu.

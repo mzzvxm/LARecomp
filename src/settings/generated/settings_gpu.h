@@ -1316,6 +1316,7 @@ class GPUSettings final : public rex::SettingOwner {
     "the game's slots for the vehicles are not trusted in those frames). Live.", rex::kDebugOnly);
 
   REX_SETTING(bool, mcla_gpu_pause_world_fx, true, "Use the enabled lighting, volumetric and surface reflection effects in the city behind the pause menu and in photo mode. Live.", rex::kDebugOnly);
+  REX_SETTING(bool, mcla_gpu_online_view_legacy, false, "Classify four-sample online driving as a menu world for comparison. Live.", rex::kDebugOnly);
   REX_SETTING(bool, mcla_gpu_garage_fx, true, "Use enhanced surface reflections and lighting in the garage. Live.", rex::kDebugOnly);
 
 
@@ -2449,6 +2450,7 @@ constinit inline auto& mcla_gpu_traffic_shadows_reach = g_gpu.mcla_gpu_traffic_s
 constinit inline auto& mcla_gpu_pause_vehicle_vectors = g_gpu.mcla_gpu_pause_vehicle_vectors;
 constinit inline auto& mcla_gpu_garage_fx = g_gpu.mcla_gpu_garage_fx;
 constinit inline auto& mcla_gpu_pause_world_fx = g_gpu.mcla_gpu_pause_world_fx;
+constinit inline auto& mcla_gpu_online_view_legacy = g_gpu.mcla_gpu_online_view_legacy;
 constinit inline auto& mcla_gpu_perf_markers = g_gpu.mcla_gpu_perf_markers;
 constinit inline auto& mcla_gpu_perf_markers_level = g_gpu.mcla_gpu_perf_markers_level;
 constinit inline auto& mcla_gpu_pipeline_warm = g_gpu.mcla_gpu_pipeline_warm;
