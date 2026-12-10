@@ -408,6 +408,42 @@ void CheckCar() {
 // the car's two headlamps (the shadow views are made from each lamp: local_shadow.h)
 // ---------------------------------------------------------------------------
 
+void CheckLensObservations() {
+  // Two held views of the same car: the rotating roof light is drawn before
+  // the rear and front lenses, whose body axes agree in both directions.
+  for (const double sign : {1.0, -1.0}) {
+    hr::Pose body;
+    body.back[0] = -sign;
+    body.back[2] = 0.0;
+    body.right[0] = 0.0;
+    body.right[2] = sign;
+    hr::Pose beacon = body;
+    beacon.back[0] = 0.7628 * sign;
+    beacon.back[2] = -0.6466 * sign;
+    const std::array<double, 3> roof = {-0.254 * sign, 1.505, -0.448 * sign};
+    const std::array<double, 3> rear = {-2.630 * sign, 0.789, 0.0};
+    const std::array<double, 3> front = {2.285 * sign, 0.607, 0.0};
+    std::vector<hr::CarObservation> cars;
+    Check(hr::ObserveLens(cars, beacon, roof) == hr::LensObservation::kAtRoot && cars.empty(), "a roof lamp cannot create a car pose");
+    Check(hr::ObserveLens(cars, body, rear) == hr::LensObservation::kAdded &&
+              hr::ObserveLens(cars, body, front) == hr::LensObservation::kAdded && cars.size() == 1,
+          "the two end lenses belong to one car");
+    hr::CarLamp lamp;
+    const auto& observed = cars.front();
+    Check(hr::FrontLamp(observed.pose, reinterpret_cast<const double(*)[3]>(observed.lenses.data()), observed.lenses.size(), &lamp) &&
+              lamp.front == 1 && lamp.forward[0] * sign > 0.99 && lamp.position[0] * sign > 2.285,
+          "the front lens directs the beam away from the rear lens");
+    Check(hr::ObserveLens(cars, beacon, roof) == hr::LensObservation::kAtRoot && cars.size() == 1 && cars.front().pose.back[0] == -sign,
+          "a later roof lamp cannot change the pose");
+    cars.front().lenses.resize(hr::kLensesPerCar);
+    Check(hr::ObserveLens(cars, body, front) == hr::LensObservation::kFull, "a car's lens limit is kept");
+  }
+  std::vector<hr::CarObservation> cars(hr::kMaxCars);
+  hr::Pose other;
+  other.position[0] = 100.0;
+  Check(hr::ObserveLens(cars, other, {102.0, 0.0, 0.0}) == hr::LensObservation::kFull, "the frame's car limit is kept");
+}
+
 void CheckLampSpan() {
   // The offset to the right lamp: forward x up (the frame the poses have: right x up = back), half the span, a unit direction times it.
   const double forward_x[3] = {1, 0, 0}, up[3] = {0, 1, 0};
@@ -2017,6 +2053,7 @@ int main() {
   Check(!stamps.Matches({7, 12}), "an index write invalidates the lens box");
   Check(!hr::LensBoxStamps{0, 11}.Matches({0, 11}), "an untracked vertex range cannot reuse a lens box");
   Check(!hr::LensBoxStamps{7, 0}.Matches({7, 0}), "an untracked index range cannot reuse a lens box");
+  CheckLensObservations();
   // Every check that goes through a Tracker runs twice, once with the unified picker (light_pick.h, the default) and once with the legacy code of the old tracker (mcla_gpu_light_pick =
   // legacy): the same suite, the same numbers, through both.
   for (const mcla::gpu::light_pick::PickMode mode : {mcla::gpu::light_pick::PickMode::kUnified, mcla::gpu::light_pick::PickMode::kLegacy}) {
