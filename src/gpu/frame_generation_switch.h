@@ -1,5 +1,7 @@
 #pragma once
 
+#include "present_rules.h"
+
 #include <cstdint>
 #include <initializer_list>
 #include <string_view>
@@ -8,6 +10,18 @@ namespace mcla::gpu {
 
 enum class FrameGenerationProvider : uint8_t { kOff, kFsr, kDlss, kXeSS };
 enum class FrameGenerationChange : uint8_t { kNone, kOn, kOff };
+
+constexpr bool XessDisplayAllowed(PresentTopology topology) {
+  return topology == PresentTopology::kSameAdapter;
+}
+
+constexpr FrameGenerationChange ChooseXessChange(bool active, bool selected, bool failed,
+                                                  bool exclusive, bool hidden, PresentTopology topology) {
+  const bool wanted = selected && !failed && !exclusive && XessDisplayAllowed(topology);
+  if (active && !wanted) return FrameGenerationChange::kOff;
+  if (!active && wanted && !hidden) return FrameGenerationChange::kOn;
+  return FrameGenerationChange::kNone;
+}
 
 constexpr FrameGenerationProvider ReadFrameGenerationProvider(std::string_view setting) {
   if (setting == "fsr31") return FrameGenerationProvider::kFsr;

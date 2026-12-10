@@ -28,7 +28,8 @@ display_mode.cases = [
   { value = "borderless" },
 ]
 dlss_frame_gen_multiplier = "live.frame_generation_multiplier ?? min(max(s.mcla_gpu_frame_generation_multiplier, 2), features.frame_generation.dlss_multiplier_max)"
-xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? false) && (live.xell_fg ?? false)"
+xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? false)"
+xess_fg_eligible = "d.xess_fg_supported && (live.xell_fg ?? false)"
 xess_fg_pending = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? true) && (live.xell_fg ?? true) && (!known(features.frame_generation.xess) || !known(live.xell_fg ?? null))"
 frame_gen_on = "live.frame_generation_running ?? ((s.mcla_gpu_frame_generation == 'fsr31' && features.frame_generation.fsr31) || (s.mcla_gpu_frame_generation == 'dlss' && features.frame_generation.dlss))"
 fg_multiplier_max.cases = [
@@ -708,8 +709,8 @@ states = [
   { when = "s.mcla_gpu_frame_generation == 'xess' && os.name != 'windows'", suffix = " (WINDOWS)", label = "FRAME GEN", reason = "XeSS requires Windows." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && api.name != 'd3d12'", suffix = " (D3D12 ONLY)", label = "FRAME GEN", reason = "Requires Direct3D 12." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.display_mode == 'fullscreen'", suffix = " (BORDERLESS)", label = "FRAME GEN", reason = "XeSS frame generation requires windowed or borderless display." },
-  { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_supported && !(live.xell_display_same ?? true)", suffix = " (DISPLAY)", label = "FRAME GEN", reason = "Connect the display to the graphics card running the game." },
-  { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_supported && !known(live.xell_display_same ?? null)", suffix = " (CHECKING)", label = "FRAME GEN" },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_eligible && !(live.xell_display_same ?? true)", suffix = " (DISPLAY)", label = "FRAME GEN", reason = "Connect the display to the graphics card running the game." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_eligible && !known(live.xell_display_same ?? null)", suffix = " (CHECKING)", label = "FRAME GEN" },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_pending", suffix = " (CHECKING)", label = "FRAME GEN" },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Update the graphics driver'", suffix = " (DRIVER)", label = "FRAME GEN", reason = "Update the graphics driver." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Run Setup to install the Intel XeSS files'", suffix = " (SETUP)", label = "FRAME GEN", reason = "Run Setup to install the Intel XeSS files." },
@@ -732,14 +733,14 @@ values = [
     { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "FSR 3.1 (RECOVERING)" }
   ] },
   { id = "dlss", label = "DLSS", when = "(live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || s.mcla_gpu_frame_generation == 'dlss'", label_rules = [{ when = "(live.dlss_frame_generation_state ?? 'ok') == 'failed'", label = "DLSS (FAILED)" }, { when = "s.mcla_gpu_frame_generation == 'dlss' && (live.dlss_frame_generation_state ?? 'ok') == 'unsupported'", label = "DLSS (N/A)" }] },
-  { id = "xess", label = "XeSS", when = "(d.xess_fg_supported && d.display_mode != 'fullscreen' && (live.xell_display_same ?? false)) || s.mcla_gpu_frame_generation == 'xess'" },
+  { id = "xess", label = "XeSS", when = "(d.xess_fg_eligible && d.display_mode != 'fullscreen' && (live.xell_display_same ?? false)) || s.mcla_gpu_frame_generation == 'xess'" },
 ]
 
 [rows.PM_RxGpuFrameGenMult]
 hidden_unless = "(live.frame_generation_multiplier_listed ?? (features.frame_generation.dlss_multiplier_max > 2)) || (d.xess_fg_supported && (features.frame_generation.xess_multiplier_max ?? 2) > 2)"
 states = [
   { when = "!(s.mcla_gpu_frame_generation in ['dlss','xess'])", enabled = false, reason = "Choose frame generation to change the multiplier." },
-  { when = "s.mcla_gpu_frame_generation == 'xess' && !d.xess_fg_supported", enabled = false, reason = "XeSS frame generation is unavailable." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && !d.xess_fg_eligible", enabled = false, reason = "XeSS frame generation is unavailable." },
 ]
 decode = "d.fg_multiplier"
 values = [
