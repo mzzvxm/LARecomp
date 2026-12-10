@@ -398,6 +398,8 @@ if(WIN32)
     target_link_libraries(larecomp_resolve_range_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_nrd_bounce_msaa_warp_test EXCLUDE_FROM_ALL nrd_bounce_msaa_warp_test.cpp)
     target_link_libraries(larecomp_nrd_bounce_msaa_warp_test PRIVATE d3d12 dxgi)
+    add_executable(larecomp_nrd_sun_composite_warp_test EXCLUDE_FROM_ALL nrd_sun_composite_warp_test.cpp)
+    target_link_libraries(larecomp_nrd_sun_composite_warp_test PRIVATE d3d12 dxgi)
     add_executable(larecomp_nan_guard_warp_test EXCLUDE_FROM_ALL nan_guard_warp_test.cpp)
     target_compile_definitions(larecomp_nan_guard_warp_test PRIVATE LARECOMP_TEST_DXC="${LARECOMP_DXC_HOST_TOOL}")
     target_link_libraries(larecomp_nan_guard_warp_test PRIVATE d3d12 dxgi)
@@ -1383,7 +1385,7 @@ file(GLOB LARECOMP_GPU_THIRDPARTY_SHADER_SOURCES CONFIGURE_DEPENDS
 # These passes include their own generated arrays.
 set(LARECOMP_GPU_LOCAL_HOST_SHADERS
     cabin_mask_ps car_shadow_map_vs car_shadow_matrix_ps car_shadow_view_ps
-    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs denoiser_city_sun_guides_cs local_shadow_view_ps mirror_overlay_vs
+    denoiser_bounce_guides_cs denoiser_bounce_live_guides_cs denoiser_city_sun_guides_cs nrd_sun_composite_cs local_shadow_view_ps mirror_overlay_vs
     mirror_overlay_ps mirror_overlay_coverage_ps mirror_view_resolve_ps
     mirror_view_stamp_ps vehicle_fx_vs vehicle_fx_ps)
 file(GENERATE OUTPUT "${LARECOMP_GPU_SHADER_DIR}/host_shader_stems.inc"
@@ -1814,6 +1816,7 @@ larecomp_gpu_host_shader_rt(gi_pixel_trace_ms_cs cs_6_5 SOURCE gi_pixel_trace_cs
 larecomp_gpu_host_shader_rt(denoiser_reference_cs cs_6_5 DEFINES GIP_MS=0)
 larecomp_gpu_host_shader_rt(denoiser_reference_ms_cs cs_6_5 SOURCE denoiser_reference_cs DEFINES GIP_MS=1)
 larecomp_gpu_host_shader(denoiser_bounce_guides_cs cs_6_0)
+larecomp_gpu_host_shader(nrd_sun_composite_cs cs_6_0)
 larecomp_gpu_host_shader(denoiser_bounce_live_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
     DEFINES BOUNCE_LIVE_GUIDES=1)
 larecomp_gpu_host_shader(denoiser_city_sun_guides_cs cs_6_0 SOURCE denoiser_bounce_guides_cs
