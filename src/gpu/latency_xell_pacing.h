@@ -42,6 +42,11 @@ class XellFgHandover {
   void Block() { blocked_.store(true); Invalidate(); }
   void Stop() { stopped_.store(true); Invalidate(); }
   bool Stopped() const { return stopped_.load(); }
+  bool CanUpdate(bool counting) const { return counting && !Stopped(); }
+  void RequestWithCounting(bool want, bool counting) {
+    Request(want);
+    if (want && !counting) Quiesce([] { return true; });
+  }
   void Reset() { Request(false); held_.store(false); blocked_.store(false); stopped_.store(false); }
   bool Ready() const {
     const auto ticket = request_.load();
@@ -74,6 +79,26 @@ class XellFgHandover {
     held_.store(true);
     acknowledged_.store(ticket);
     return request_.load() == ticket && !Stopped() && !blocked_.load();
+  }
+  template <typename Disable, typename Busy, typename Report, typename Disabled,
+            typename Held, typename Normal>
+  void Frame(uint64_t now, uint64_t& retry_at, uint64_t retry_delay, Disable disable,
+             Busy busy, Report report, Disabled disabled, Held held, Normal normal) {
+    if (Stopped()) return;
+    const bool quiesced = Requested() && Quiesce([&] {
+      if (now < retry_at) return false;
+      if (!disable()) {
+        const bool is_busy = busy();
+        if (!is_busy) Block();
+        retry_at = now + retry_delay;
+        report(is_busy);
+        return false;
+      }
+      disabled();
+      return true;
+    });
+    if (quiesced || MustKeepOff()) held();
+    else normal();
   }
 
  private:
