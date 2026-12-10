@@ -1,4 +1,5 @@
 #include "latency_xell_pacing.h"
+#include "frame_generation_switch.h"
 #include "present_rules.h"
 
 #ifdef LARECOMP_XESS_ENABLED
@@ -147,6 +148,13 @@ void CheckFrameGenerationDecision() {
   succeeds = busy = false;
   frame();
   Check(!h.Ready() && reports == 2 && normal == 5, "a refused disable blocks XeLL and keeps ordinary pacing");
+}
+
+void CheckInitialFrameHandover() {
+  const auto request = mcla::gpu::XellHandoverRequested;
+  Check(!request(true, false), "a proxy installed during loading keeps the old reducer until the first guest frame");
+  Check(request(true, true), "a proxy with a guest frame requests the handover");
+  Check(!request(false, true), "removing the proxy releases the handover request");
 }
 
 void CheckFrameGenerationPacing() {
@@ -385,7 +393,7 @@ void CheckPacingWiring(const std::filesystem::path& src) {
   has(Between(chain, "static bool Release(std::unique_ptr<XessProxy>&", "static std::unique_ptr<XessProxy> Prepare("),
       "!latency::XellProxyCallsRetired()", "shutdown retains the proxy if a XeLL call has not returned");
   has(Between(renderer, "bool Renderer::SwitchXessProxy(", "bool Renderer::SwitchDlssFrameGeneration("),
-      "latency::RequestXellFgHandover(swap_chain_.using_xess_proxy());",
+      "latency::RequestXellFgHandover(XellHandoverRequested(swap_chain_.using_xess_proxy(), guest_has_presented_));",
       "the installed proxy owns the latency handover request");
   for (const auto& [begin, end] : {std::pair{"bool Renderer::RebuildSwapChain()", "#if defined(_WIN32)"},
        std::pair{"bool Renderer::MaybeForceSwapChainLoss()", "bool Renderer::RecoverSwapChain()"},
@@ -552,6 +560,7 @@ void CheckDisplayChange() {
 int main(int argc, char** argv) {
   CheckFrameGenerationHandover();
   CheckFrameGenerationDecision();
+  CheckInitialFrameHandover();
   CheckFrameGenerationPacing();
   CheckModes();
   CheckHandover();
