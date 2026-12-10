@@ -6,6 +6,7 @@
 #include "env_hold_link.h"
 
 #include "cpu_timing.h"
+#include "os/process_uptime.h"
 
 #include "mc_engine/cinematic/capture_mode.h"
 #include "settings/immortal.h"
@@ -21,12 +22,6 @@
 #include <string>
 #include <utility>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 #include "settings/larecomp_settings.h"
 #include "render_wait_rules.h"
@@ -1749,24 +1744,15 @@ void Renderer::PresentNow(uint32_t image, PresentSource source, int64_t target, 
   const PresentResult result = can_present
       ? swap_chain_.Present(image, path, card_session ? &present_at : nullptr)
       : PresentResult::kDropped;
-#if defined(_WIN32)
   if (result == PresentResult::kPresented && larecomp::settings::debug_menu.Get() &&
       larecomp::settings::mcla_gpu_frame_timing.Get()) {
     static bool logged_first_present = false;
     if (!logged_first_present) {
       logged_first_present = true;
-      FILETIME created{}, exited{}, kernel{}, user{}, now{};
-      if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
-        GetSystemTimeAsFileTime(&now);
-        ULARGE_INTEGER start{}, end{};
-        start.LowPart = created.dwLowDateTime; start.HighPart = created.dwHighDateTime;
-        end.LowPart = now.dwLowDateTime; end.HighPart = now.dwHighDateTime;
-        if (end.QuadPart >= start.QuadPart)
-          REXLOG_INFO("[gpu] first present: {:.3f} ms after process start", double(end.QuadPart - start.QuadPart) / 10000.0);
-      }
+      if (const auto elapsed = larecomp::os::ProcessUptimeMilliseconds())
+        REXLOG_INFO("[gpu] first present: {:.3f} ms after process start", *elapsed);
     }
   }
-#endif
   if (result == PresentResult::kPresented) swap_chain_.AfterXessPresent();
   latency::MarkXell(xell_frame, latency::FramePhase::kPresentEnd);
   latency::DiscardXell(xell_frame);
