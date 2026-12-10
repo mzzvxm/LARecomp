@@ -32,7 +32,7 @@ struct GpuFacts {
   std::string rt_tier_why;
   std::string api, api_version, shader_model;
   std::optional<bool> dxr_1_1, ray_query, car_rt, city_rt_shadows;
-  std::optional<bool> fsr1, fsr31, fsr4, fsr31_fg, dlss_fg, dlss_after_restart;
+  std::optional<bool> fsr1, fsr31, fsr4, xess, fsr31_fg, dlss_fg, dlss_after_restart;
   std::optional<std::string> dlss;
   std::optional<std::vector<std::string>> refused_modes;
   std::optional<uint32_t> dlss_multiplier;

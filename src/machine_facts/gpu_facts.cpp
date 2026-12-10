@@ -362,6 +362,11 @@ void RefreshGpuFacts(GpuFacts& out) {
   out.peak_nits = static_cast<uint32_t>(std::lround(HdrAutoPeakNits()));
 
   const auto upscalers = GetUpscalerAvailability();
+  if (upscalers.xess_probe_enabled && upscalers.xess_probed) {
+    out.xess = upscalers.CanRun(Upscaler::kXeSS);
+  } else {
+    out.xess.reset();
+  }
   if (upscalers.probed) {
     out.fsr31 = upscalers.fsr31;
     out.fsr4 = upscalers.fsr4;
