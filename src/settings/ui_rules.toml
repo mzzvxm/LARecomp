@@ -28,8 +28,8 @@ display_mode.cases = [
   { value = "borderless" },
 ]
 dlss_frame_gen_multiplier = "live.frame_generation_multiplier ?? min(max(s.mcla_gpu_frame_generation_multiplier, 2), features.frame_generation.dlss_multiplier_max)"
-xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && d.display_mode != 'fullscreen' && (features.frame_generation.xess ?? false) && (features.latency.xell_fg ?? false)"
-xess_fg_pending = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && d.display_mode != 'fullscreen' && (features.frame_generation.xess ?? true) && (features.latency.xell_fg ?? true) && (!known(features.frame_generation.xess) || !known(features.latency.xell_fg))"
+xess_fg_supported = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? false) && (features.latency.xell_fg ?? false)"
+xess_fg_pending = "renderer == 'native' && os.name == 'windows' && api.name == 'd3d12' && (features.frame_generation.xess ?? true) && (features.latency.xell_fg ?? true) && (!known(features.frame_generation.xess) || !known(features.latency.xell_fg))"
 frame_gen_on = "live.frame_generation_running ?? ((s.mcla_gpu_frame_generation == 'fsr31' && features.frame_generation.fsr31) || (s.mcla_gpu_frame_generation == 'dlss' && features.frame_generation.dlss))"
 fg_multiplier_max.cases = [
   { when = "s.mcla_gpu_frame_generation == 'xess'", value = { expr = "features.frame_generation.xess_multiplier_max ?? 2" } },
@@ -730,7 +730,7 @@ values = [
     { when = "s.mcla_gpu_frame_generation == 'fsr31' && (live.fsr_frame_generation_state ?? 'ok') == 'recovering'", label = "FSR 3.1 (RECOVERING)" }
   ] },
   { id = "dlss", label = "DLSS", when = "(live.dlss_frame_generation_listed ?? features.frame_generation.dlss) || s.mcla_gpu_frame_generation == 'dlss'", label_rules = [{ when = "(live.dlss_frame_generation_state ?? 'ok') == 'failed'", label = "DLSS (FAILED)" }, { when = "s.mcla_gpu_frame_generation == 'dlss' && (live.dlss_frame_generation_state ?? 'ok') == 'unsupported'", label = "DLSS (N/A)" }] },
-  { id = "xess", label = "XeSS", when = "d.xess_fg_supported || s.mcla_gpu_frame_generation == 'xess'" },
+  { id = "xess", label = "XeSS", when = "(d.xess_fg_supported && d.display_mode != 'fullscreen') || s.mcla_gpu_frame_generation == 'xess'" },
 ]
 
 [rows.PM_RxGpuFrameGenMult]
