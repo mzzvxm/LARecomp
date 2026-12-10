@@ -1,6 +1,8 @@
 """Verify the provenance of every member of the public archive."""
 
 import argparse
+import hashlib
+import json
 import subprocess
 import sys
 from collections import Counter
@@ -31,21 +33,46 @@ BUILD_INPUTS = (
     'src/shaderpack/generated/*_bytes.inc', 'src/gpu/shaders/*.hlsl.dxil.h',
     'src/gpu/shaders/*.hlsl.spirv.h', 'src/gpu/shaders/host_shader_stems.inc',
 )
-LOCAL_HEADERS = ('ffx_', 'xess_', 'sl_', 'nvsdk_ngx', 'nrddescs')
 VENDOR_DIRS = {'vendor', 'kits', 'fidelityfx', 'fidelityfx-sdk', 'streamline', 'ngx', 'nrd', 'xess', 'nvapi'}
+HEADER_SUFFIXES = {'.h', '.hpp', '.hlsli'}
 
 
 def forbidden(path, local_sources):
     name = path.name.casefold()
     return (name.removesuffix('.obj').removesuffix('.o') in local_sources
             or path.suffix.lower() in {'.xex', '.rpf', '.iso', '.pack', '.pch', '.gch'}
-            or name in {'sl.h', 'nrd.h', 'nrd.hlsli', 'nvapi.h', 'race_line_twin_gen.h'}
-            or (path.suffix in {'.h', '.hpp', '.hlsli'} and name.startswith(LOCAL_HEADERS)
-                and name not in {'ffx_a.h', 'ffx_fsr1.h', 'xess_loader.h', 'xess_sr.h',
-                                 'xess_sr_vulkan.h', 'xess_rules.h', 'xess_fg_rules.h',
-                                 'xess_lane_rules.h', 'xess_api.h', 'xess_quirks.h',
-                                 'xess_frame_inputs.h', 'xess_frame_rules.h', 'xess_vulkan_features.h',
-                                 'xess_sr_policy.h', 'xess_menu_facts.h'}))
+            or name == 'race_line_twin_gen.h')
+
+
+def vendor_hashes(source, vendor_roots=()):
+    """Identify pinned kit headers and any additional supplied vendor trees by content."""
+    manifest = json.loads((source / 'cmake/deps.json').read_text(encoding='utf-8'))
+    hashes = set()
+    for section in ('kits', 'local_kits'):
+        for kit in manifest[section].values():
+            for entry in kit.get('files', ()):
+                if Path(entry['path']).suffix.casefold() in HEADER_SUFFIXES:
+                    hashes.add(entry['sha256'].casefold())
+    for root in vendor_roots:
+        if not root.is_dir():
+            raise ValueError(f'vendor root is not a directory: {root}')
+        for path in root.rglob('*'):
+            if path.is_file() and path.suffix.casefold() in HEADER_SUFFIXES:
+                hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
+    return hashes
+
+
+def check_vendor_header(path, hashes):
+    if (path.suffix.casefold() in HEADER_SUFFIXES and path.is_file()
+            and hashlib.sha256(path.read_bytes()).hexdigest() in hashes):
+        raise ValueError(f'archive depends on a vendor header: {path}')
+
+
+def check_tracked_headers(source, hashes):
+    entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
+    for entry in entries:
+        if entry:
+            check_vendor_header(source / entry, hashes)
 
 
 def output(*command):
@@ -94,9 +121,13 @@ def compiled_dependencies(log, build, objects):
         raise ValueError(f'archive objects lack current compiler dependency records: {missing}')
 
 
-def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sources=()):
+def check_closure(inputs, source, build, trusted_roots, tracked=None, local_sources=(),
+                  hashes=(), vendor_roots=()):
     roots = [source, build, *trusted_roots]
     for path in sorted(set(inputs)):
+        if any(path.is_relative_to(root) for root in vendor_roots):
+            raise ValueError(f'archive depends on a vendor input: {path}')
+        check_vendor_header(path, hashes)
         relative = next((path.relative_to(root) for root in roots if path.is_relative_to(root)), path)
         if forbidden(path, local_sources) or any(part.casefold() in VENDOR_DIRS for part in relative.parts):
             raise ValueError(f'archive depends on a local-only input: {path}')
@@ -153,7 +184,10 @@ def check_archive(args):
     if getattr(args, 'tracked', False):
         entries = output('git', '-C', str(source), 'ls-files', '-z', '--recurse-submodules').split('\0')
         tracked = {source / entry for entry in entries if entry}
-    check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources)
+    vendor_roots = [path.resolve() for path in getattr(args, 'vendor_root', [])]
+    hashes = vendor_hashes(source, vendor_roots)
+    check_closure(inputs, source, build, [path.resolve() for path in args.input_root], tracked, local_sources,
+                  hashes, vendor_roots)
     check_strings(archive, [source, build, Path.home(), *args.input_root, *args.path_root])
     print(f'Checked {len(objects)} archive members and {len(inputs)} distinct inputs.')
 
@@ -166,6 +200,7 @@ def main():
     parser.add_argument('--ar', type=Path, required=True)
     parser.add_argument('--input-root', type=Path, action='append', default=[])
     parser.add_argument('--path-root', type=Path, action='append', default=[])
+    parser.add_argument('--vendor-root', type=Path, action='append', default=[])
     parser.add_argument('--tracked', action='store_true', help='Require tracked inputs in a recursive Git checkout')
     try:
         check_archive(parser.parse_args())
