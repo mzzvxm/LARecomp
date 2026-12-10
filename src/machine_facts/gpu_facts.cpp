@@ -410,11 +410,12 @@ void RefreshGpuFacts(GpuFacts& out) {
   const auto fg = GetFrameGenerationAvailability();
   if (fg.probed) out.fsr31_fg = fg.available && !fg.failed;
   const auto xess_fg = GetXessFrameGenerationAvailability();
-  const bool xess_fg_known = xess_fg.reason != XessFgReason::kUnknown &&
-                             xess_fg.reason != XessFgReason::kProbing;
-  out.xess_fg = xess_fg_known ? std::optional{xess_fg.reason == XessFgReason::kReady} : std::nullopt;
+  const auto xess_capability = XessCapability(xess_fg);
+  const bool xess_fg_known = xess_capability != XessFgReason::kUnknown &&
+                             xess_capability != XessFgReason::kProbing;
+  out.xess_fg = xess_fg_known ? std::optional{xess_capability == XessFgReason::kReady} : std::nullopt;
   out.xess_fg_running = xess_fg_known ? std::optional{xess_fg.running} : std::nullopt;
-  const char* xess_reason = XessFgReasonText(xess_fg.reason);
+  const char* xess_reason = XessFgReasonText(xess_capability);
   out.xess_fg_reason = *xess_reason ? std::optional{std::string(xess_reason)} : std::nullopt;
   out.xess_fg_maximum = xess_fg.maximum ? std::optional{uint32_t(xess_fg.maximum)} : std::nullopt;
   out.xess_fg_device_maximum = xess_fg.device_max ? std::optional{uint32_t(xess_fg.device_max)} : std::nullopt;

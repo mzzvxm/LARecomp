@@ -616,6 +616,7 @@ struct DlssFrameGenerationAvailability {
 DlssFrameGenerationAvailability GetDlssFrameGenerationAvailability();
 XessFgAvailability GetXessFrameGenerationAvailability();
 void ReportXessProxyFailure(XessProxyFailure failure, bool device_lost);
+void ClearXessProxyFailure();
 const char* ActiveBackendFact();
 // Whether DLSS frame generation runs now (the frame cap and the latency reducer follow).
 bool DlssFrameGenerationRunning();
