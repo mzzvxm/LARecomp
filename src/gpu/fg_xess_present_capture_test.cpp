@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <thread>
 #include <d3d12.h>
 
@@ -11,6 +12,7 @@ using Microsoft::WRL::ComPtr;
 using namespace mcla::gpu::fg_capture;
 
 int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   int failures = 0;
   const auto check = [&](bool ok, const char* text) {
     if (!ok) { std::printf("FAIL: %s\n", text); ++failures; }
@@ -73,6 +75,114 @@ int main() {
   check(SUCCEEDED(native->CreateSwapChainForHwnd(queue.Get(), window, &d, nullptr, nullptr, &plain)),
         "capture off can recreate the plain chain");
   plain.Reset();
+  const auto wait_queue = [&] {
+    ComPtr<ID3D12Fence> fence;
+    if (!check(SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))), "test fence")) return;
+    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    queue->Signal(fence.Get(), 1); fence->SetEventOnCompletion(1, event);
+    check(WaitForSingleObject(event, 5000) == WAIT_OBJECT_0, "readback fence completes"); CloseHandle(event);
+  };
+  const auto make_chain = [&](DXGI_FORMAT format, ComPtr<IDXGISwapChain4>* result) {
+    auto format_desc = d; format_desc.Format = format;
+    ComPtr<IDXGISwapChain1> created;
+    return SUCCEEDED(native->CreateSwapChainForHwnd(queue.Get(), window, &format_desc, nullptr, nullptr, &created)) &&
+           SUCCEEDED(created.As(result));
+  };
+  const auto failures_dir = folder / "capture-failures";
+  std::filesystem::create_directory(failures_dir);
+  std::ofstream(failures_dir / "xess-present-capture.arm").put('1');
+  for (const auto format : {DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT}) {
+    std::printf("Checking unsupported format %d\n", static_cast<int>(format));
+    std::vector<std::string> warnings;
+    Readback capture(queue.Get(), failures_dir, [&](const std::string& warning) { warnings.push_back(warning); });
+    ComPtr<IDXGISwapChain4> unsupported;
+    if (check(make_chain(format, &unsupported), "create unsupported format chain")) {
+      capture.Record(unsupported.Get()); capture.Record(unsupported.Get());
+      check(capture.Written() == 0 && warnings.size() == 1 && warnings[0].find("unsupported present buffer format") != std::string::npos,
+            "unsupported format is logged once and consumes no slot");
+    }
+    unsupported.Reset();
+    ComPtr<IDXGISwapChain4> valid;
+    if (check(make_chain(d.Format, &valid), "create supported format chain")) {
+      capture.Record(valid.Get()); wait_queue(); capture.Poll();
+      check(capture.Written() == 1 && std::filesystem::exists(failures_dir / "xess-present-0.png"),
+            "supported format reuses the unconsumed slot");
+    }
+    valid.Reset();
+    std::filesystem::remove(failures_dir / "xess-present-0.png");
+  }
+  ComPtr<IDXGISwapChain4> valid;
+  if (check(make_chain(d.Format, &valid), "create chain for failure recovery")) {
+    std::printf("Checking readback failure\n");
+    std::vector<std::string> warnings;
+    bool drop = true;
+    Readback capture(queue.Get(), failures_dir, [&](const std::string& warning) { warnings.push_back(warning); },
+        mc::cinematic::director::WritePngFile, [&](ID3D12Resource* resource, void** data) {
+          return drop ? E_FAIL : resource->Map(0, nullptr, data);
+        });
+    for (int i = 0; i < 2; ++i) { capture.Record(valid.Get()); wait_queue(); capture.Poll(); }
+    check(capture.Written() == 0 && warnings.size() == 1 && warnings[0].find("map GPU readback") != std::string::npos,
+          "dropped readback is logged once and consumes no slot");
+    drop = false; capture.Record(valid.Get()); wait_queue(); capture.Poll();
+    check(capture.Written() == 1 && std::filesystem::exists(failures_dir / "xess-present-0.png"),
+          "a successful readback reuses the dropped slot");
+    std::filesystem::remove(failures_dir / "xess-present-0.png");
+  }
+  if (valid) {
+    std::printf("Checking PNG failure\n");
+    std::vector<std::string> warnings;
+    bool fail = true;
+    Readback capture(queue.Get(), failures_dir, [&](const std::string& warning) { warnings.push_back(warning); },
+        [&](const std::string& path, const uint8_t* pixels, uint32_t width, uint32_t height, size_t stride, bool bgra, std::string* error) {
+          if (fail) { *error = "injected write failure"; return false; }
+          return mc::cinematic::director::WritePngFile(path, pixels, width, height, stride, bgra, error);
+        });
+    for (int i = 0; i < 2; ++i) { capture.Record(valid.Get()); wait_queue(); capture.Poll(); }
+    check(capture.Written() == 0 && warnings.size() == 1 && warnings[0].find("injected write failure") != std::string::npos,
+          "PNG write failure is logged once and consumes no slot");
+    fail = false; capture.Record(valid.Get()); wait_queue(); capture.Poll();
+    check(capture.Written() == 1 && std::filesystem::exists(failures_dir / "xess-present-0.png"),
+          "a successful PNG write reuses the failed slot");
+    std::filesystem::remove(failures_dir / "xess-present-0.png");
+  }
+  if (valid) {
+    std::printf("Checking unavailable output folder\n");
+    std::vector<std::string> warnings;
+    Readback capture(queue.Get(), failures_dir, [&](const std::string& warning) { warnings.push_back(warning); });
+    capture.Record(valid.Get());
+    std::filesystem::remove(failures_dir / "xess-present-capture.arm");
+    std::filesystem::remove(failures_dir);
+    std::ofstream(failures_dir).put('x');
+    wait_queue(); capture.Poll();
+    check(capture.Written() == 0 && warnings.size() == 1 && warnings[0].find("PNG write failed") != std::string::npos,
+          "unavailable output folder is logged and consumes no slot");
+    std::filesystem::remove(failures_dir);
+    std::filesystem::create_directory(failures_dir);
+    std::ofstream(failures_dir / "xess-present-capture.arm").put('1');
+    capture.Record(valid.Get()); wait_queue(); capture.Poll();
+    check(capture.Written() == 1 && std::filesystem::exists(failures_dir / "xess-present-0.png"),
+          "a restored output folder reuses the failed slot");
+    std::filesystem::remove(failures_dir / "xess-present-0.png");
+  }
+  if (valid) {
+    std::vector<std::string> warnings;
+    bool throw_now = true;
+    Readback capture(queue.Get(), failures_dir, [&](const std::string& warning) { warnings.push_back(warning); },
+        [&](const std::string& path, const uint8_t* pixels, uint32_t width, uint32_t height, size_t stride, bool bgra, std::string* error) {
+          if (throw_now) throw std::runtime_error("writer exception");
+          return mc::cinematic::director::WritePngFile(path, pixels, width, height, stride, bgra, error);
+        });
+    capture.Record(valid.Get()); wait_queue(); capture.Poll();
+    check(capture.Written() == 0 && warnings.size() == 1 && warnings[0].find("exception") != std::string::npos,
+          "PNG exception is logged and consumes no slot");
+    throw_now = false; capture.Record(valid.Get()); wait_queue(); capture.Poll();
+    check(capture.Written() == 1 && std::filesystem::exists(failures_dir / "xess-present-0.png"),
+          "a PNG exception leaves its slot reusable");
+    std::filesystem::remove(failures_dir / "xess-present-0.png");
+  }
+  valid.Reset();
+  std::filesystem::remove(failures_dir / "xess-present-capture.arm");
+  std::filesystem::remove(failures_dir);
   for (int delay : {1000, 2100}) {
     ComPtr<IDXGISwapChain1> first, replacement; ComPtr<IDXGISwapChain4> first4; ComPtr<ID3D12Fence> gate, done;
     auto delayed = std::make_shared<Readback>(queue.Get(), folder);
