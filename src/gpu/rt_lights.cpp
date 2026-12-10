@@ -713,7 +713,7 @@ void RtLights::RecordTrace(plume::RenderCommandList* list) {
   list->dispatch(rt::Groups(image_width_), rt::Groups(image_height_), 1);   // one thread a mask texel
   ran_frame_ = frame_;
   sigma_requested_ = !raw_frame_ && check_ == rt::kCheckOff &&
-      denoiser::ReadOverride().For(denoiser::Site::kLocalShadows) == denoiser::Choice::kNrd;
+      denoiser::RequestsNrd(denoiser::ReadOverride().For(denoiser::Site::kLocalShadows));
   if (!sigma_requested_) {
     if (mc::cinematic::CaptureVisualMask() & vis::Bit(vis::kLocalShadowHit)) {
       RecordDistance(*list, 0);
