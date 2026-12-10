@@ -1,0 +1,9 @@
+scene xess-present-capture fps 30 step 1/30
+world hour 12 hold weather nice traffic off peds off parked off police off
+at 0 hud on
+at 0 car player at 2132,-10.14,400.2 heading 90
+cam 0 rig orbit car:player r 8 az 0..180 over 60 el 10 at 0 0.5 0 fov 50 ease linear
+at 70 set mcla_gpu_frame_generation off
+at 72 capture fps 30 name xess-present-capture sink none
+at 72.2 capture off
+end 74
