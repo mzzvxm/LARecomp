@@ -24954,6 +24954,135 @@ address = 0x822C2F08
 name = "SkipIntro"
 jump_address_on_true = 0x822C2F7C
 
+# A scene that holds police off refuses new managed police at the game's
+# existing unsuccessful-spawn exit. The regular spawn path is unchanged otherwise.
+[[midasm_hook]]
+address = 0x82701188
+name = "MCLASceneSuppressPoliceSpawn"
+jump_address_on_true = 0x82701474
+
+# Police activation and patrol writes: while a scene holds police off, keep
+# deactivation writes and skip writes that would reactivate an existing unit.
+[[midasm_hook]]
+address = 0x82701728
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r30"]
+jump_address_on_true = 0x8270172C
+
+[[midasm_hook]]
+address = 0x8270172C
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r30"]
+jump_address_on_true = 0x82701730
+
+[[midasm_hook]]
+address = 0x82701798
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r29"]
+jump_address_on_true = 0x8270179C
+
+[[midasm_hook]]
+address = 0x82701808
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r29"]
+jump_address_on_true = 0x8270180C
+
+[[midasm_hook]]
+address = 0x82703234
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x82703238
+
+[[midasm_hook]]
+address = 0x82703238
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x8270323C
+
+[[midasm_hook]]
+address = 0x8270328C
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x82703290
+
+[[midasm_hook]]
+address = 0x827032E4
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x827032E8
+
+[[midasm_hook]]
+address = 0x8270C43C
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x8270C440
+
+[[midasm_hook]]
+address = 0x8270C440
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x8270C444
+
+[[midasm_hook]]
+address = 0x8270C08C
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x8270C090
+
+[[midasm_hook]]
+address = 0x8270C094
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r10"]
+jump_address_on_true = 0x8270C098
+
+[[midasm_hook]]
+address = 0x82700078
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r4"]
+jump_address_on_true = 0x8270007C
+
+[[midasm_hook]]
+address = 0x8270007C
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r4"]
+jump_address_on_true = 0x82700080
+
+[[midasm_hook]]
+address = 0x8270CB78
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r11"]
+jump_address_on_true = 0x8270CB7C
+
+[[midasm_hook]]
+address = 0x8270CB80
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r11"]
+jump_address_on_true = 0x8270CB84
+
+[[midasm_hook]]
+address = 0x827090F4
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r11"]
+jump_address_on_true = 0x827090F8
+
+[[midasm_hook]]
+address = 0x82709108
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r16"]
+jump_address_on_true = 0x8270910C
+
+[[midasm_hook]]
+address = 0x827091AC
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r16"]
+jump_address_on_true = 0x827091B0
+
+[[midasm_hook]]
+address = 0x827091B0
+name = "MCLASceneSuppressPoliceActivation"
+registers = ["r16"]
+jump_address_on_true = 0x827091B4
+
 # 0x821315E4: `bl sub_822E5B00` in sub_82131508, reached with r4 = -1 when there is
 # no legals object. -1 sets bit 24 of the render pass mask at mgr+364, which every
 # other caller (sub_821F9918, sub_821FCED8) leaves clear via 0xFEFFFFFF. The extra
