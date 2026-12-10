@@ -56,6 +56,11 @@ constexpr bool RetryNrdBounce(bool requested, bool available, bool recorded, boo
   return requested && available && !recorded && !replay;
 }
 
+struct NrdAttemptCounts {
+  uint64_t attempts = 0, failures = 0;
+  void Observe(bool recorded) { ++attempts; failures += !recorded; }
+};
+
 // The resolve must read the same G-buffer sample that the bounce trace used.
 constexpr uint32_t NrdResolveShader(bool multisampled) { return multisampled ? 2u : 1u; }
 
