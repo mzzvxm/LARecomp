@@ -579,7 +579,7 @@ void GiPixel::SelectRoute(bool replay_raw) {
     // An owned replay excludes vendor work but allows the live NRD comparison.
     route.choice = Choice::kOwned;
   }
-  if (route.choice == Choice::kNrd && !replay_recording_) {
+  if (RequestsNrd(route.choice, replay_recording_)) {
     if (!bounce_nrd_) bounce_nrd_ = std::make_unique<BounceNrdPass>(*device_, *frames_, *heap_, *passes_);
     route.has_adapter = true;
     route.component_ready = bounce_nrd_->available();
