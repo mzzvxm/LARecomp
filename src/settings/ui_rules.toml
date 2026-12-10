@@ -161,9 +161,10 @@ states = [
 
 [rows.PM_RxGpuXeLL]
 decode = { cases = [{ when = "features.latency.xell_required ?? false", value = "on" }, { when = "s.mcla_gpu_low_latency == 'boost'", value = "on" }, { when = "s.mcla_gpu_low_latency != 'auto'", value = { expr = "s.mcla_gpu_low_latency" } }, { when = "features.latency.xell_running ?? false", value = "on" }, { value = "off" }] }
-hidden_unless = "(features.latency.xell_required ?? false) || (features.latency.xell_listed ?? false)"
+hidden_unless = "(features.latency.xell_required ?? false) || (features.latency.xell_listed ?? false) || d.xess_fg_supported"
 states = [
   { when = "features.latency.xell_required ?? false", enabled = false, suffix = " (FRAME GEN)", label = "XeLL" },
+  { when = "features.latency.xell_reason == 'XeLL requires XeSS frame generation on this GPU'", enabled = false, suffix = " (FG ONLY)", label = "XeLL", reason = "XeLL requires XeSS frame generation on this GPU." },
   { when = "features.latency.xell_reason == 'Connect the display to the graphics card running the game'", enabled = false, suffix = " (DISPLAY)", label = "XeLL", reason = "Connect the display to the graphics card running the game." },
   { when = "features.latency.xell_reason == 'Update the graphics driver'", enabled = false, suffix = " (DRIVER)", label = "XeLL", reason = "Update the graphics driver." },
   { when = "features.latency.xell_reason == 'Run Setup to install the Intel XeSS files'", enabled = false, suffix = " (SETUP)", label = "XeLL", reason = "Run Setup to install the Intel XeSS files." },

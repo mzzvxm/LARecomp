@@ -739,7 +739,9 @@ void MenuChecks(const std::string& dir) {
         "the menu's inputs: DLSS as listed, chosen and waiting for a restart, the effective setting (the row and the debug chooser), the renderer's facts");
   // the page: UPSCALING is not a page any more, DISPLAY has its rows
   Check(!Has(pause, "RxUpscalingMenu") && !Has(pause, "PM_RxSubUpscaling") && !Has(pause, "PM_RxTabUpscaling"), "UPSCALING is not a page or a hub row any more");
-  Check(Has(pause, "     DisplayPageRows, false, UpscalingMenuRelayout},"), "DISPLAY takes its rows from DisplayPageRows and its relayout hook is the upscaling rows'");
+  Check(Has(pause, "     DisplayPageRows, false, DisplayPageRelayout},") &&
+            Has(pause, "UpscalingMenuRelayout(apply)") && Has(pause, "g_latency_menu_rows.Relayout("),
+        "DISPLAY tracks both upscaling and latency rows when it relayouts");
   Check(Before(pause, "Str(\"PM_RxDisplayMode\"", "Bool(\"PM_RxVsync\"") &&
         Before(pause, "Bool(\"PM_RxVsync\"", "Str(\"PM_RxResolution\""), "DISPLAY places VSYNC between mode and resolution");
   const size_t latency_at = At(pause, "const ItemDef* latency = LowLatencyMenuRows(latency_count);");
@@ -748,7 +750,7 @@ void MenuChecks(const std::string& dir) {
   const size_t push_upscaling = At(pause, "for (int i = 0; i < upscaling_count; ++i) made->rows.push_back(upscaling[i]);");
   Check(latency_at != std::string::npos && upscaling_at != std::string::npos && latency_at < upscaling_at && push_latency != std::string::npos && push_upscaling != std::string::npos && push_latency < push_upscaling,
         "DISPLAY's extra rows are the latency row, then the upscaling block");
-  Check(Has(pause, "Display has up to 17 rows.") && Has(pause, "at or under 41 characters"),
+  Check(Has(pause, "Display has up to 18 rows.") && Has(pause, "at or under 41 characters"),
         "the page's width comment counts the page");
   Check(Has(fg_h, "const mcla_menu::ItemDef* UpscalingPageRows(int& count);") && Has(fg_h, "bool UpscalingMenuRelayout(bool apply);") && Has(fg, "bool UpscalingMenuRelayout(bool apply) {") &&
             Has(fg, "return g_built != nullptr && (live != g_built || count != g_built_count);"),
