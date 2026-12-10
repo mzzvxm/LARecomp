@@ -553,6 +553,21 @@ void XeSSStubStartup() {
   PublishXeSSProbe(false, false);
   Check(!GetUpscalerAvailability().xess_probe_enabled &&
             !GetUpscalerAvailability().CanRun(Upscaler::kXeSS), "shutdown clears the startup probe");
+  const auto verdicts = SolveXeSSModeVerdicts(Scale{20}, {1280, 720}, [](UpscaleExtent, UpscaleMode mode)
+      -> std::optional<XeSSInputLimits> {
+    if (mode == UpscaleMode::kQuality) return std::nullopt;
+    if (mode == UpscaleMode::kPerformance) return XeSSInputLimits{{557, 314}, {557, 314}, {1280, 720}};
+    return XeSSInputLimits{{640, 360}, {640, 360}, {1280, 720}};
+  });
+  Check((verdicts.pending & (1u << uint32_t(UpscaleMode::kQuality))) &&
+        (verdicts.refused & (1u << uint32_t(UpscaleMode::kPerformance))) &&
+        !(verdicts.refused & (1u << uint32_t(UpscaleMode::kBalanced))),
+        "XeSS modes distinguish pending, refused and supported sizes");
+  PublishXeSSModeVerdicts(true, verdicts.refused, verdicts.pending);
+  const auto modes = GetUpscalerAvailability();
+  Check(modes.xess_modes_known && modes.xess_modes_refused == verdicts.refused &&
+        modes.xess_modes_pending == verdicts.pending, "XeSS mode verdicts reach readers");
+  PublishXeSSModeVerdicts(false);
 }
 
 }  // namespace

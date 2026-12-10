@@ -144,6 +144,15 @@ void WriteFeatures(JsonWriter& out, const Facts& facts, const Adapter* selected)
   Field(out, "dlss", gpu.dlss);
   Field(out, "xess", gpu.xess);
   Field(out, "xess_reason", gpu.xess_reason);
+  for (const auto& [name, modes] : {std::pair{"xess_modes_refused", &gpu.xess_refused_modes},
+                                    std::pair{"xess_modes_pending", &gpu.xess_pending_modes}}) {
+    out.Key(name);
+    if (modes->has_value()) {
+      out.BeginArray();
+      for (const auto& mode : **modes) out.String(mode);
+      out.EndArray();
+    } else out.Null();
+  }
   out.Key("dlss_modes_refused");
   if (gpu.refused_modes) {
     out.BeginArray();
