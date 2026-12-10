@@ -905,6 +905,27 @@ int main(int argc, char** argv) {
   Check(!gp::RetryNrdBounce(true, true, true, false), "a recorded NRD frame needs no retry");
   Check(!gp::RetryNrdBounce(false, true, false, false), "an explicit owned route keeps the owned filter");
   Check(!gp::RetryNrdBounce(true, true, false, true), "replay recording retains its own route");
+  {
+    using namespace mcla::gpu::denoiser;
+    Check(!RequestsBounceNrd(Choice::kRow, false, true), "RR raw bounce does not request NRD");
+    Check(RequestsBounceNrd(Choice::kRow, false, false), "a non-RR vendor may fall back to NRD");
+    Check(RequestsBounceNrd(Choice::kNrd, false, true), "explicit NRD excludes the vendor route");
+    Check(!RequestsBounceNrd(Choice::kOwned, false, true) && !RequestsBounceNrd(Choice::kNrd, true, false),
+          "owned and replay recording retain their routes");
+    Inputs input{Choice::kRow, true, Route::kRayReconstruction, true,
+                 RequestsBounceNrd(Choice::kRow, false, true), true, true};
+    const auto plan = Select(input);
+    Check(plan.vendor_attempt == Route::kRayReconstruction && !plan.try_nrd_after_vendor,
+          "RR owns raw bounce without an NRD attempt");
+    Outcome accepted;
+    accepted.vendor = VendorResult::kAccepted;
+    accepted.raw = true;
+    accepted.submission = Submission::kSubmitted;
+    Check(Complete(plan, accepted).used == Route::kRayReconstruction &&
+              Complete(plan, accepted).reason == Reason::kVendorAccepted, "RR acceptance is reported");
+    accepted.vendor = VendorResult::kRawComposed;
+    Check(Complete(plan, accepted).used == Route::kRaw, "a late RR refusal keeps the raw frame");
+  }
   g_dir = "";
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
