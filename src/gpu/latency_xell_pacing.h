@@ -117,6 +117,15 @@ bool DisableAntiLagForXell(bool initialized, bool& enabled, Disable disable) {
   return true;
 }
 
+template <typename Disable>
+bool DisableAntiLag(bool initialized, bool& enabled, Disable disable) {
+  if (initialized) {
+    enabled = false;
+    (void)disable();
+  }
+  return true;
+}
+
 constexpr XellMode StandaloneXellMode(bool eligible, bool enabled, bool fixed_step,
                                      bool generated, int32_t fps_limit) {
   if (!eligible || !enabled || fixed_step || generated) return {};
