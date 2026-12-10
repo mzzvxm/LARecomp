@@ -98,6 +98,7 @@
 #include "format.h"
 #include "guest_memory.h"
 #include "key_guard.h"
+#include "puddle_mask_rules.h"
 #include "region_index.h"
 #include "scale.h"
 #include "texture_bytes.h"
@@ -346,6 +347,7 @@ class TextureCache {
   uint64_t ContentHashOf(const TextureKey& key);
   // Inspect the bound texture's sampled mip levels for a whole-surface puddle.
   bool PuddleMask(const TextureFetch& fetch);
+  void NotePuddleFallback(puddle_mask::Fallback reason) { puddle_mask::CountFallback(stats_.puddle_fallback, reason); }
   // Every memoized binding goes.
   void BumpEpoch() { ++epoch_; }
 
@@ -592,6 +594,7 @@ class TextureCache {
   uint64_t dump_frame_ = 0;  // the frame a requested dump covers (0: none)
 
   struct Stats {
+    puddle_mask::FallbackCounts puddle_fallback{};  // draw bindings that kept their original mask
     uint64_t lookups = 0;  // Bind2D calls (the Scene's memo misses)
     uint64_t product_hits = 0;
     uint64_t product_reduced = 0;  // ... bound through a copy reduced to the reader's scale

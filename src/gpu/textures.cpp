@@ -1414,15 +1414,19 @@ uint64_t TextureCache::ContentHashOf(const TextureKey& key) {
 }
 
 bool TextureCache::PuddleMask(const TextureFetch& fetch) {
+  // Replacement, resolve, unsupported and unavailable inputs keep the original mask.
+  const auto fallback = [&](puddle_mask::Fallback reason) { NotePuddleFallback(reason); return false; };
   const auto found = entries_.find(fetch.key);
-  if (found == entries_.end()) return false;
+  if (found == entries_.end()) return fallback(puddle_mask::Fallback::kUnavailable);
   Entry& entry = *found->second;
   const auto& key = fetch.key;
   const auto host = format::TextureHost(key.format);
   const uint32_t channel = (GuestToHostSwizzle(fetch.swizzle, host.host_swizzle) >> 6) & 7u;
   const bool watched = entry.mode == Mode::kWatched;
-  if (entry.replacement || (watched && !entry.armed) || !entry.uploaded_version || channel >= 4 ||
-      (key.format != 2 && key.format != 6 && key.format != 18 && key.format != 19 && key.format != 20)) return false;
+  if (entry.replacement) return fallback(puddle_mask::Fallback::kReplacement);
+  if ((watched && !entry.armed) || !entry.uploaded_version) return fallback(puddle_mask::Fallback::kUnavailable);
+  if (channel >= 4 || (key.format != 2 && key.format != 6 && key.format != 18 && key.format != 19 && key.format != 20))
+    return fallback(puddle_mask::Fallback::kUnsupported);
   const uint32_t signature = channel | (uint32_t(fetch.gamma) << 3) | (fetch.mip_min << 4) | (fetch.mip_max << 10);
   const uint64_t version = watched ? entry.version : entry.uploaded_hash;
   if (entry.puddle_cached && entry.puddle_watched == watched && entry.puddle_version == version &&
@@ -1435,19 +1439,19 @@ bool TextureCache::PuddleMask(const TextureFetch& fetch) {
   puddle_mask::Census census;
   for (uint32_t level = fetch.mip_min; level <= fetch.mip_max; ++level) {
     TextureLevelStorage storage{};
-    if (!GetTextureLevelStorage(key, level, &storage) || storage.extent > UINT32_MAX) return false;
+    if (!GetTextureLevelStorage(key, level, &storage) || storage.extent > UINT32_MAX) return fallback(puddle_mask::Fallback::kUnavailable);
     auto& request = storage.request;
     request.source.data = memory_->Read(storage.address, uint32_t(storage.extent));
     request.source.readable = storage.extent;
-    if (!request.source.data) return false;
+    if (!request.source.data) return fallback(puddle_mask::Fallback::kUnavailable);
     request.decompress = host.decompress;
     const uint32_t pitch = texture_decode::HostRowBytes(request);
     const uint32_t rows = texture_decode::HostRows(request);
     const uint32_t pixel_bytes = key.format == 2 ? 1 : 4;
-    if (pitch != uint64_t(request.width) * pixel_bytes || rows != request.height) return false;
+    if (pitch != uint64_t(request.width) * pixel_bytes || rows != request.height) return fallback(puddle_mask::Fallback::kUnsupported);
     std::vector<uint8_t> rgba(size_t(pitch) * rows);
     if (!texture_decode::Decode(request, rgba.data(), pitch) ||
-        !puddle_mask::AddMip(census, rgba, request.width, request.height, pitch, channel, values, pixel_bytes)) return false;
+        !puddle_mask::AddMip(census, rgba, request.width, request.height, pitch, channel, values, pixel_bytes)) return fallback(puddle_mask::Fallback::kUnavailable);
   }
   entry.puddle_signature = signature;
   entry.puddle_version = version;
@@ -1724,6 +1728,10 @@ std::string TextureCache::TakeSummary(uint64_t frames) {
     text += std::format(" | decode check: {} levels compared, {} differ", stats_.verified,
                         stats_.verify_mismatches);
   }
+  const auto& puddle = stats_.puddle_fallback;
+  text += std::format(" | puddle masks kept on draws: replacement {}, resolve {}, unsupported {}, unavailable {}",
+                      puddle[size_t(puddle_mask::Fallback::kReplacement)], puddle[size_t(puddle_mask::Fallback::kResolve)],
+                      puddle[size_t(puddle_mask::Fallback::kUnsupported)], puddle[size_t(puddle_mask::Fallback::kUnavailable)]);
   stats_ = Stats{};
   return text;
 }
