@@ -1,4 +1,5 @@
 #include "fg_xess_submission.h"
+#include "latency_xell_pacing.h"
 
 #include <cstdio>
 #include <vector>
@@ -92,6 +93,56 @@ int main() {
   lost.DeviceLost();
   check(!lost.BeforePresent(first, true, removed), "device loss prevents present ID");
   check(removed.calls.empty(), "device loss makes no SDK calls");
+
+  // The proxy must relinquish generation before draining XeLL, and the old
+  // reducer remains quiescent until the SDK has accepted XeLL's off mode.
+  {
+    using namespace mcla::gpu::latency;
+    XellFgHandover handover;
+    XellPacing pacing;
+    XessFgSubmission frames;
+    Fake sdk;
+    std::vector<int> order;
+    bool gpu_ready = false;
+    pacing.Restart();
+    handover.Request(true);
+    auto step = [&](XellMode want) {
+      return pacing.Update(want, false, XellPacing::Clock::time_point{},
+          [&] { order.push_back(1); }, [&] { order.push_back(2); },
+          [&](auto) { return gpu_ready ? XellPacing::Drain::kReady : XellPacing::Drain::kPending; },
+          [&](XellMode mode, bool) { order.push_back(mode.enabled ? 3 : 6); return true; });
+    };
+    auto want = XellFgMode(true, handover.HoldForXell(), false, false, 60);
+    check(!want.enabled && step(want) == XellPacing::Result::kUnchanged,
+          "no XeLL enable before the other reducer acknowledges");
+    check(handover.Quiesce([&] { order.push_back(0); return true; }), "old reducer acknowledges off");
+    want = XellFgMode(true, handover.HoldForXell(), false, false, 60);
+    check(step(want) == XellPacing::Result::kDraining && !pacing.OwnsPacing(),
+          "XeLL enable waits for the GPU drain");
+    gpu_ready = true;
+    check(step(want) == XellPacing::Result::kSettled && pacing.OwnsPacing(),
+          "XeLL owns pacing after the GPU drain and SDK mode change");
+    check(frames.Prepare(first, true, sdk) && frames.BeforePresent(first, pacing.OwnsPacing(), sdk),
+          "tagged frame enables generation with its present ID");
+    order.push_back(4);
+    handover.Request(false);
+    int old_markers = 0;
+    check(!handover.Marker([&] { ++old_markers; }), "stop request keeps the old reducer gated");
+    check(!frames.BeforePresent({}, false, sdk) && !frames.enabled(),
+          "generation is disabled before the XeLL drain");
+    order.push_back(5);
+    gpu_ready = false;
+    check(step({}) == XellPacing::Result::kDraining && !pacing.SafeToRestore(),
+          "the old reducer remains gated during the exit drain");
+    gpu_ready = true;
+    check(step({}) == XellPacing::Result::kSettled && pacing.SafeToRestore(),
+          "the XeLL off mode is accepted after the exit drain");
+    handover.ReleaseAfterXellDrain();
+    check(handover.Marker([&] { ++old_markers; }) && old_markers == 1,
+          "the old reducer resumes after XeLL is off");
+    check(order == std::vector<int>({0, 1, 2, 2, 3, 4, 5, 1, 2, 2, 6}),
+          "reducer, drain, XeLL, generation and restoration occur in order");
+  }
   std::printf("XeSS FG submission: %d failure(s)\n", failures);
   return failures != 0;
 }
