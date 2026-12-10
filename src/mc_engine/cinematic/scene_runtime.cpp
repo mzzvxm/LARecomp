@@ -114,6 +114,7 @@
 
 #include "../hooks/hooks.h"  // MCLATimeScaleOverride, defined at the end of this file
 #include "scenery_phase.h"
+#include "police_hold.h"
 #include "larecomp_guest.h"
 
 // ---------------------------------------------------------------- cvars
@@ -314,6 +315,7 @@ size_t g_applier_count = 0;
 // The scale the engine timer's hook hands the engine; negative = the game's own. Set on the game thread by the runner, read by the
 // hook on whichever thread calls the timer.
 std::atomic<float> g_timescale_override{-1.0f};
+PoliceHold g_police_hold;
 
 #if defined(LARECOMP_HAS_GPU)
 namespace gfx = mcla::gpu::gfx_preset;
@@ -724,6 +726,7 @@ void ApplyRacers(int want, const uint8_t* base) {
 
 // The world tracks as they should be now. `w` all unset hands everything back. budget: natives to call this update.
 void ApplyWorld(const WorldState& w, uint8_t* base, int budget) {
+    g_police_hold.Set(w.police);
     if (w.hour_set) {
         TimeOfDay_SceneHour(static_cast<float>(w.hour));
         g.hour_active = true;
@@ -750,6 +753,7 @@ void ApplyWorld(const WorldState& w, uint8_t* base, int budget) {
         if (i == 0 && want == 0 && g.scale_held[0] && g.world_tick <= g.scale_tick[0]) continue;
         ApplyToggle(i, want, base, budget);
     }
+    if (w.police == 0 && g.world_tick % 60 == 0) LogScenePolice();
 }
 
 void ApplyCvar(const Event& e) {
@@ -828,6 +832,7 @@ void EndCaptureWarmup() {
 
 // Everything the scene changed goes back: the world, the settings, the other packages' tracks.
 void ReleaseAll(const char* why) {
+    g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
 #if defined(LARECOMP_HAS_GPU)
@@ -849,6 +854,7 @@ void ReleaseAll(const char* why) {
 
 // The cvars and the other packages' tracks of the scene that is going; the world stays as it is until the next one says.
 void ReleaseEvents() {
+    g_police_hold.Set(-1);
     CaptureSceneInterrupted();
     EndCaptureWarmup();
     statelog::SceneEnd();
@@ -1661,6 +1667,14 @@ void MCLATimeScaleOverride(PPCRegister& f13) {
     if (scale >= 0.0f) f13.f64 = static_cast<double>(scale);
 }
 
+bool MCLASceneSuppressPoliceSpawn() {
+    return mc::cinematic::g_police_hold.SuppressSpawn();
+}
+
+bool MCLASceneSuppressPoliceActivation(PPCRegister& value) {
+    return mc::cinematic::g_police_hold.SuppressActivation(value.u8 != 0);
+}
+
 #else  // REXGLUE_HAS_XEO3_TARGET
 
 #include <rex/ppc/context.h>
@@ -1668,6 +1682,8 @@ void MCLATimeScaleOverride(PPCRegister& f13) {
 #include "scene_runtime.h"
 
 void MCLATimeScaleOverride(PPCRegister& f13) {}
+bool MCLASceneSuppressPoliceSpawn() { return false; }
+bool MCLASceneSuppressPoliceActivation(PPCRegister&) { return false; }
 
 namespace mc::cinematic {
 void TickScene() {}

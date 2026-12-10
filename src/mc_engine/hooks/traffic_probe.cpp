@@ -934,6 +934,35 @@ void ResetWorld() {
 
 }  // namespace
 
+void LogScenePolice() {
+    auto* rt = REX_RUNTIME();
+    Guest guest;
+    guest.base = rt ? rt->GetMembase().GetBase() : nullptr;
+    uint32_t manager = 0;
+    if (!guest.Get32(kPoliceMgrPtr, &manager) || !Plausible(manager) || !guest.Mapped(manager, 12)) {
+        LARECOMP_APP_WARN("[scene] police hold: manager unavailable");
+        return;
+    }
+    const uint32_t array = guest.U32(manager + 4);
+    const uint32_t count = guest.U16(manager + 8);
+    if (count > 256 || (count != 0 && (!Plausible(array) || !guest.Mapped(array, count * 4)))) {
+        LARECOMP_APP_WARN("[scene] police hold: roster unavailable");
+        return;
+    }
+    uint32_t present = 0, active = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t car = guest.U32(array + 4 * i);
+        if (!car) continue;
+        if (!Plausible(car) || !guest.Mapped(car, kPoliceActive + 1)) {
+            LARECOMP_APP_WARN("[scene] police hold: roster entry unavailable");
+            return;
+        }
+        ++present;
+        active += guest.U8(car + kPoliceActive) != 0;
+    }
+    LARECOMP_APP_INFO("[scene] police hold: {} present, {} active", present, active);
+}
+
 // Once an update (Patch_DeltaTimePre, game thread): the spawn test's cvar, the probe's samples, the follow-up of a spawn.
 void TickTrafficProbe() {
     State& s = g_s;
@@ -1052,5 +1081,6 @@ void TrafficProbeNoteItem(uint32_t item) {
 #else  // REXGLUE_HAS_XEO3_TARGET
 #include <cstdint>
 void TickTrafficProbe() {}
+void LogScenePolice() {}
 void TrafficProbeNoteItem(uint32_t) {}
 #endif  // REXGLUE_HAS_XEO3_TARGET
