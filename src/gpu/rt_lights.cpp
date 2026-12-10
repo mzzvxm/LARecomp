@@ -840,6 +840,8 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input, boo
     camera.tan_half_fov[1] = tan_[1];
     const auto matrices = rgd::BuildCamera(camera, true);
     denoiser_capture::Camera view;
+    view.jitter = std::array{rgd::JitterAtSize(in_.jitter[0], in_.render[0], in_.traced[0]),
+                             rgd::JitterAtSize(in_.jitter[1], in_.render[1], in_.traced[1])};
     std::ranges::copy(matrices.view, view.world_to_view.begin());
     std::ranges::copy(matrices.projection, view.view_to_clip.begin());
     for (size_t i = 0; i < 16; i += 4) view.view_to_clip[i + 2] = view.view_to_clip[i + 3] - view.view_to_clip[i + 2];

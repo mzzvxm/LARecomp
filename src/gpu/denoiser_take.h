@@ -28,6 +28,10 @@ namespace mcla::gpu::denoiser_capture {
 
 inline constexpr uint32_t kChunkBytes = 16u << 20;
 
+constexpr std::array<float, 2> GuideJitter(std::array<float, 2> raster, uint32_t stride) {
+  return stride ? std::array{-raster[0] / float(stride), -raster[1] / float(stride)} : std::array{0.0f, 0.0f};
+}
+
 struct PlaneType {
   std::string_view id;
   std::string_view scalar_format;

@@ -571,6 +571,7 @@ bool LocalLights::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     rin.traced[1] = sf.traced[1];
     rin.render[0] = width;
     rin.render[1] = height;
+    std::ranges::copy(frame_jitter_, rin.jitter);
     rin.lin_slot = sf.lin_depth_slot[0];
     rt_ran = rt_lights_->Plan(rin, &selection);
   }

@@ -209,6 +209,13 @@ void RouterChecks() {
         "the ordinary, automatic, vendor fallback and explicit NRD routes try NRD");
   Check(!dn::RequestsNrd(Choice::kOwned) && !dn::RequestsNrd(Choice::kNrd, true),
         "owned diagnostics and replay recording keep their selected route");
+  for (const auto choice : {Choice::kRow, Choice::kAuto, Choice::kVendor, Choice::kNrd}) {
+    Check(dn::NeedsBounceJitter(false, true, choice), "every live NRD bounce choice receives jitter");
+  }
+  Check(!dn::NeedsBounceJitter(false, true, Choice::kOwned) &&
+            !dn::NeedsBounceJitter(false, false, Choice::kRow) &&
+            dn::NeedsBounceJitter(true, false, Choice::kOwned),
+        "owned, disabled and capture routes choose the right jitter demand");
   const dn::Outcome owned{VendorResult::kDeclined, NrdResult::kStartFailed, true, false, Submission::kSubmitted};
   auto nrd_ok = owned;
   nrd_ok.nrd = NrdResult::kRecorded;
