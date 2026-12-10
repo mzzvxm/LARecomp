@@ -434,7 +434,6 @@ void RefreshGpuFacts(GpuFacts& out) {
   out.xell = xell_known ? std::optional{xell.reason == latency::XellReason::kReady} : std::nullopt;
   const char* xell_reason = latency::XellReasonText(xell.reason);
   out.xell_reason = *xell_reason ? std::optional{std::string(xell_reason)} : std::nullopt;
-  out.xell_fg = (xell_known || xell.fg_usable) ? std::optional{xell.fg_usable} : std::nullopt;
   out.xell_listed = xell.reason == latency::XellReason::kUnknown ? std::nullopt :
                     std::optional{latency::XellStandaloneListed(xell.reason)};
 
