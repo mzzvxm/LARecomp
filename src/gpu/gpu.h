@@ -432,6 +432,9 @@ struct UpscalerAvailability {
   bool xess_probed = false;
   bool xess_available = false;
   XeSSSrReason xess_reason = XeSSSrReason::kNone;
+  uint32_t xess_modes_refused = 0;
+  uint32_t xess_modes_pending = 0;
+  bool xess_modes_known = false;
   // DLSS takes a render size of its own for each mode at an output size (Ultra Performance's is exact,
   // the others lie in a range), so a mode can be unable to run at the output the renderer works at:
   // Ultra Performance needs a scene of a third of the output, which is under the 0.5x the scene is

@@ -92,4 +92,22 @@ inline UpscaleSizing SolveStartUpscaleSize(Scale output, UpscaleExtent guest, co
                           limits);
 }
 
+struct XeSSModeVerdicts {
+  uint32_t refused = 0;
+  uint32_t pending = 0;
+};
+
+template <typename ReadLimits>
+XeSSModeVerdicts SolveXeSSModeVerdicts(Scale output, UpscaleExtent guest, ReadLimits read) {
+  XeSSModeVerdicts result;
+  for (const auto& entry : upscale_modes::kXeSSModes) {
+    const auto verdict = SolveUpscaleSize(output, guest, Upscaler::kXeSS, entry.mode,
+                                          read(UpscaleSizeAt(output, guest), entry.mode)).verdict;
+    const uint32_t bit = 1u << uint32_t(entry.mode);
+    if (verdict == UpscaleSizeVerdict::kRefused) result.refused |= bit;
+    if (verdict == UpscaleSizeVerdict::kNotReady) result.pending |= bit;
+  }
+  return result;
+}
+
 }  // namespace mcla::gpu

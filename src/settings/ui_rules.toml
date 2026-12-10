@@ -40,12 +40,14 @@ fg_multiplier.cases = [
   { value = { expr = "d.dlss_frame_gen_multiplier" } },
 ]
 hdr_on = "live.hdr_active ?? (s.mcla_gpu_hdr == 'on' || (s.mcla_gpu_hdr == 'auto' && features.hdr.windows_hdr_on))"
+xess_sr_supported = "renderer == 'native' && os.name == 'windows' && (api.name in ['d3d12','vulkan']) && (features.upscalers.xess ?? false) && !(d.hdr_on ?? false)"
 ao_on = "s.mcla_gpu_ao in ['auto','on','high','ultra','rt']"
 shadows_on = "!s.perf_no_shadows"
 rt_gi_open = "gpu.rt_tier != 'none' && build.rt_gi_update_built"
 rtao_open = "gpu.rt_tier != 'none' && (live.rtao_pass_built ?? false)"
 bounce_on = "(d.ao_on && (resolved(s.mcla_gpu_ssgi) in ['high','ultra'])) || (d.rt_gi_open && (resolved(s.mcla_gpu_rt_gi) in ['high','ultra']))"
 shown_upscaler.cases = [
+  { when = "s.mcla_gpu_upscaler == 'xess'", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'fsr31' && features.upscalers.fsr31", value = "fsr31" },
   { when = "s.mcla_gpu_upscaler == 'fsr4' && features.upscalers.fsr4", value = "fsr4" },
   { when = "s.mcla_gpu_upscaler == 'dlss' && features.upscalers.dlss != 'no'", value = "dlss" },
@@ -53,6 +55,8 @@ shown_upscaler.cases = [
   { value = "off" },
 ]
 active_upscaler.cases = [
+  { when = "s.mcla_gpu_upscaler == 'xess' && known(live.active_upscaler)", value = { expr = "live.active_upscaler ?? 'off'" } },
+  { when = "d.shown_upscaler == 'xess' && d.xess_sr_supported", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'dlss' && (live.dlss_waits_for_restart ?? (features.upscalers.dlss == 'after_restart'))", value = { expr = "live.kept_upscaler ?? 'off'" } },
   { when = "d.shown_upscaler == 'dlss' && features.upscalers.dlss == 'ready'", value = "dlss" },
   { when = "d.shown_upscaler in ['fsr31','fsr4']", value = { expr = "d.shown_upscaler" } },
@@ -212,6 +216,7 @@ label = "BRIGHTEST"
 
 [rows.PM_RxGpuAa]
 states = [
+  { when = "d.active_upscaler == 'xess'", enabled = false, suffix = " (XeSS ON)" },
   { when = "d.active_upscaler == 'fsr31'", enabled = false, suffix = " (FSR 3.1 ON)" },
   { when = "d.active_upscaler == 'fsr4'", enabled = false, suffix = " (FSR 4 ON)" },
   { when = "d.active_upscaler == 'dlss'", enabled = false, suffix = " (DLSS ON)" },
@@ -219,6 +224,7 @@ states = [
 
 [rows.PM_RxMsaa]
 states = [
+  { when = "d.active_upscaler == 'xess'", enabled = false, suffix = " (XeSS ON)" },
   { when = "d.active_upscaler == 'fsr31'", enabled = false, suffix = " (FSR 3.1 ON)" },
   { when = "d.active_upscaler == 'fsr4'", enabled = false, suffix = " (FSR 4 ON)" },
   { when = "d.active_upscaler == 'dlss'", enabled = false, suffix = " (DLSS ON)" },
@@ -510,6 +516,14 @@ values = [
 reads = ["mcla_gpu_upscaler", "mcla_gpu_fsr", "mcla_gpu_fsr_preset"]
 decode = "d.shown_upscaler"
 states = [
+  { when = "s.mcla_gpu_upscaler == 'xess' && os.name != 'windows'", suffix = " (WINDOWS)", reason = "XeSS requires Windows." },
+  { when = "s.mcla_gpu_upscaler == 'xess' && d.hdr_on", suffix = " (HDR)", reason = "XeSS-SR requires SDR output." },
+  { when = "s.mcla_gpu_upscaler == 'xess' && !known(features.upscalers.xess)", suffix = " (CHECKING)" },
+  { when = "s.mcla_gpu_upscaler == 'xess' && features.upscalers.xess_reason == 'Run Setup to install the Intel XeSS files'", suffix = " (SETUP)", reason = "Run Setup to install the Intel XeSS files." },
+  { when = "s.mcla_gpu_upscaler == 'xess' && features.upscalers.xess_reason == 'Update the graphics driver'", suffix = " (DRIVER)", reason = "Update the graphics driver." },
+  { when = "s.mcla_gpu_upscaler == 'xess' && features.upscalers.xess_reason == 'Vulkan driver lacks a feature XeSS-SR needs'", suffix = " (VULKAN)", reason = "Vulkan driver lacks a feature XeSS-SR needs." },
+  { when = "s.mcla_gpu_upscaler == 'xess' && features.upscalers.xess_reason == 'Not enough video memory'", suffix = " (NO ROOM)", reason = "Not enough video memory." },
+  { when = "s.mcla_gpu_upscaler == 'xess' && !d.xess_sr_supported", suffix = " (N/A)", reason = "XeSS-SR is unavailable on this device." },
   { when = "s.mcla_gpu_upscaler == 'dlss' && (live.dlss_waits_for_restart ?? (features.upscalers.dlss == 'after_restart'))", suffix = " (RESTART)", needs_restart = true },
   { when = "(live.upscaler_state ?? 'ok') == 'no_room'", suffix = " (NO ROOM)" },
   { when = "(live.upscaler_state ?? 'ok') == 'switching'", suffix = " (APPLYING)" },
@@ -521,6 +535,7 @@ values = [
   { id = "fsr31", label = "FSR 3.1", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr31" }], when = "features.upscalers.fsr31" },
   { id = "fsr4", label = "FSR 4", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr4" }], when = "features.upscalers.fsr4" },
   { id = "dlss", label = "DLSS", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "dlss" }], when = "features.upscalers.dlss != 'no'", label_rules = [{ when = "features.upscalers.dlss == 'needs_setup'", label = "DLSS (SETUP)" }] },
+  { id = "xess", label = "XeSS", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "xess" }], when = "d.xess_sr_supported || s.mcla_gpu_upscaler == 'xess'" },
 ]
 
 [[rows.PM_RxGpuUpsc.variants]]
@@ -531,6 +546,7 @@ values = [
   { id = "fsr31", label = "FSR 3.1", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr31" }], when = "features.upscalers.fsr31" },
   { id = "fsr4", label = "FSR 4", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr4" }], when = "features.upscalers.fsr4" },
   { id = "dlss", label = "DLSS", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "dlss" }], when = "features.upscalers.dlss != 'no'", label_rules = [{ when = "features.upscalers.dlss == 'needs_setup'", label = "DLSS (SETUP)" }] },
+  { id = "xess", label = "XeSS", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "xess" }], when = "d.xess_sr_supported || s.mcla_gpu_upscaler == 'xess'" },
 ]
 
 [rows.PM_RxGpuUpscMode]
@@ -592,6 +608,26 @@ values = [
 states = [
   { when = "features.upscalers.dlss == 'needs_setup'", enabled = false, suffix = " (SETUP)" },
   { when = "features.upscalers.dlss == 'after_restart'", enabled = false, suffix = " (RESTART)", needs_restart = true },
+]
+
+[[rows.PM_RxGpuUpscMode.variants]]
+when = "d.shown_upscaler == 'xess'"
+label = "XeSS MODE"
+setting = "mcla_gpu_xess_mode"
+states = [
+  { when = "!known(features.upscalers.xess)", enabled = false, suffix = " (CHECKING)" },
+  { when = "!d.xess_sr_supported", enabled = false, suffix = " (N/A)", reason = "XeSS-SR is unavailable." },
+  { when = "!known(features.upscalers.xess_modes_pending) || contains(features.upscalers.xess_modes_pending, s.mcla_gpu_xess_mode)", suffix = " (CHECKING)" },
+  { when = "contains(features.upscalers.xess_modes_refused, s.mcla_gpu_xess_mode)", suffix = " (N/A)", reason = "Unavailable at this resolution." },
+]
+values = [
+  { id = "native_aa", label = "NATIVE AA", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'native_aa')", label = "NATIVE AA (N/A)" }] },
+  { id = "ultra_quality_plus", label = "ULTRA QUAL+", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'ultra_quality_plus')", label = "ULTRA QUAL+ (N/A)" }] },
+  { id = "ultra_quality", label = "ULTRA QUAL.", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'ultra_quality')", label = "ULTRA QUAL. (N/A)" }] },
+  { id = "quality", label = "QUALITY", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'quality')", label = "QUALITY (N/A)" }] },
+  { id = "balanced", label = "BALANCED", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'balanced')", label = "BALANCED (N/A)" }] },
+  { id = "performance", label = "PERFORMANCE", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'performance')", label = "PERFORMANCE (N/A)" }] },
+  { id = "ultra_performance", label = "ULTRA PERF.", label_rules = [{ when = "contains(features.upscalers.xess_modes_refused, 'ultra_performance')", label = "ULTRA PERF. (N/A)" }] },
 ]
 
 [[rows.PM_RxGpuUpscMode.variants]]

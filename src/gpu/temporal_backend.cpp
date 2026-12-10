@@ -31,6 +31,7 @@ std::atomic<uint32_t> g_availability{0};
 // DLSS: bit 0 probed, 1 dlss, 2 needs setup, 3 after restart.
 std::atomic<uint32_t> g_dlss_availability{0};
 std::atomic<uint32_t> g_xess_probe{0};  // bit 0 enabled, bit 1 ended
+std::atomic<uint32_t> g_xess_modes{0};  // 7 refused bits, 7 pending bits, then known
 // DLSS: the modes that cannot run at the output size (bit i = UpscaleMode i).
 std::atomic<uint32_t> g_dlss_refused{0};
 std::atomic<Upscaler> g_running{Upscaler::kOff};
@@ -108,6 +109,11 @@ void PublishXeSSProbe(bool enabled, bool probed, bool available, XeSSSrReason re
                      std::memory_order_release);
 }
 
+void PublishXeSSModeVerdicts(bool known, uint32_t refused, uint32_t pending) {
+  g_xess_modes.store((refused & 127u) | ((pending & 127u) << 7) | (uint32_t(known) << 14),
+                     std::memory_order_release);
+}
+
 void PublishRunningUpscaler(Upscaler running) {
   g_running.store(running, std::memory_order_relaxed);
 }
@@ -140,6 +146,10 @@ UpscalerAvailability GetUpscalerAvailability() {
   a.xess_probed = (xess & 2u) != 0;
   a.xess_available = (xess & 4u) != 0;
   a.xess_reason = XeSSSrReason(xess >> 3);
+  const uint32_t modes = g_xess_modes.load(std::memory_order_acquire);
+  a.xess_modes_known = (modes & (1u << 14)) != 0;
+  a.xess_modes_refused = modes & 127u;
+  a.xess_modes_pending = (modes >> 7) & 127u;
   a.dlss_modes_refused = g_dlss_refused.load(std::memory_order_relaxed);
   a.running = g_running.load(std::memory_order_relaxed);
   a.kept = g_kept.load(std::memory_order_relaxed);

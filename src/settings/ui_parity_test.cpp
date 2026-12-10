@@ -499,6 +499,44 @@ void XessDisplay(const RuleBook& rules) {
     f.Decodes("PM_RxGpuXeLL", "off");
 }
 
+void XessSrDisplay(const RuleBook& rules) {
+    Fixture f(rules);
+    f.S("mcla_gpu_upscaler", "off");
+    f.S("mcla_gpu_xess_mode", "ultra_quality_plus");
+    f.settings["mcla_gpu_fsr"] = Value::Bool(false);
+    f.B("features.upscalers.fsr31", false); f.B("features.upscalers.fsr4", false);
+    f.F("features.upscalers.dlss", "no");
+    for (bool windows : flags) for (bool native : flags) for (bool hdr : flags) for (bool supported : flags)
+        for (const auto api : {"d3d12", "vulkan"}) {
+            f.F("os.name", windows ? "windows" : "linux"); f.F("api.name", api);
+            f.native = native; f.B("live.hdr_active", hdr); f.B("features.upscalers.xess", supported);
+            const auto ids = Ids(f.Row("PM_RxGpuUpsc"));
+            Check((std::find(ids.begin(), ids.end(), "xess") != ids.end()) ==
+                  (windows && native && !hdr && supported), "XeSS SR", "platform and probe eligibility");
+        }
+    f.native = true; f.F("os.name", "windows"); f.F("api.name", "d3d12"); f.B("live.hdr_active", false);
+    f.S("mcla_gpu_upscaler", "xess"); f.facts.erase("features.upscalers.xess");
+    f.State("PM_RxGpuUpsc", true, " (CHECKING)");
+    f.B("features.upscalers.xess", false); f.F("features.upscalers.xess_reason", "Update the graphics driver");
+    f.State("PM_RxGpuUpsc", true, " (DRIVER)");
+    f.B("features.upscalers.xess", true); f.F("features.upscalers.xess_reason", "");
+    f.F("live.active_upscaler", "fsr31");
+    f.State("PM_RxGpuAa", false, " (FSR 3.1 ON)");
+    f.F("live.active_upscaler", "xess");
+    f.State("PM_RxGpuAa", false, " (XeSS ON)");
+    const auto modes = Ids(f.Row("PM_RxGpuUpscMode"));
+    Check(modes == (std::vector<std::string>{"native_aa", "ultra_quality_plus", "ultra_quality", "quality",
+                                             "balanced", "performance", "ultra_performance"}), "XeSS SR", "seven ordered modes");
+    f.facts["features.upscalers.xess_modes_pending"] = Value::List({Value::String("ultra_quality_plus")});
+    f.State("PM_RxGpuUpscMode", true, " (CHECKING)", "XeSS MODE");
+    f.facts["features.upscalers.xess_modes_pending"] = Value::List({});
+    f.facts["features.upscalers.xess_modes_refused"] = Value::List({Value::String("ultra_quality_plus")});
+    f.State("PM_RxGpuUpscMode", true, " (N/A)", "XeSS MODE");
+    f.Label("PM_RxGpuUpscMode", "ultra_quality_plus", "", "ULTRA QUAL+ (N/A)");
+    f.B("live.hdr_active", true);
+    f.State("PM_RxGpuUpsc", true, " (HDR)");
+}
+
 void XessNativeFacts(const RuleBook& rules) {
     using namespace mcla::gpu;
     using namespace mcla::gpu::latency;
@@ -695,6 +733,7 @@ int main(int argc, char** argv) {
     Upscaling(fixture);
     FrameGenerationAndLatency(fixture);
     XessDisplay(rules);
+    XessSrDisplay(rules);
     XessNativeFacts(rules);
     VulkanLatency(rules);
     Denoiser(fixture);

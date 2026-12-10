@@ -383,6 +383,7 @@ void PublishUpscalerAvailability(bool probed, bool fsr31, bool fsr4);  // Fideli
 void PublishDlssAvailability(bool probed, bool dlss, bool needs_setup, bool after_restart);
 void PublishXeSSProbe(bool enabled, bool probed, bool available = false,
                       XeSSSrReason reason = XeSSSrReason::kNone);
+void PublishXeSSModeVerdicts(bool known, uint32_t refused = 0, uint32_t pending = 0);
 // DLSS: the modes (bit i = UpscaleMode i) that cannot run at the output the renderer works at
 // (gpu.h UpscalerAvailability::dlss_modes_refused).
 void PublishDlssRefusedModes(uint32_t refused);

@@ -89,6 +89,8 @@
             "dlss": { "type": ["string", "null"] },
             "xess": { "type": ["boolean", "null"] },
             "xess_reason": { "type": ["string", "null"] },
+            "xess_modes_refused": { "type": ["array", "null"], "items": { "type": "string" } },
+            "xess_modes_pending": { "type": ["array", "null"], "items": { "type": "string" } },
             "dlss_modes_refused": { "type": ["array", "null"], "items": { "type": "string" } }
           }
         },

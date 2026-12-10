@@ -10,6 +10,7 @@
 #include "gpu/ray_regen_plan.h"
 #include "gpu/rt_tier.h"
 #include "gpu/temporal_dlss.h"
+#include "gpu/upscale_modes.h"
 #include "gpu/vram_warning.h"
 #include "settings/larecomp_settings.h"
 
@@ -369,6 +370,18 @@ void RefreshGpuFacts(GpuFacts& out) {
   } else {
     out.xess.reset();
     out.xess_reason.reset();
+  }
+  if (upscalers.xess_modes_known) {
+    out.xess_refused_modes.emplace();
+    out.xess_pending_modes.emplace();
+    for (const auto& mode : upscale_modes::kXeSSModes) {
+      const auto bit = 1u << uint32_t(mode.mode);
+      if (upscalers.xess_modes_refused & bit) out.xess_refused_modes->emplace_back(mode.info.cvar);
+      if (upscalers.xess_modes_pending & bit) out.xess_pending_modes->emplace_back(mode.info.cvar);
+    }
+  } else {
+    out.xess_refused_modes.reset();
+    out.xess_pending_modes.reset();
   }
   if (upscalers.probed) {
     out.fsr31 = upscalers.fsr31;

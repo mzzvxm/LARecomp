@@ -531,7 +531,7 @@ help = "Chooses the technology used to upscale the picture. Off draws it at the 
 
 [rows.PM_RxGpuUpscMode]
 native = "kModeDynamics"
-help = "How small the game draws the 3D scene before it is built back up to the window's size: the share is in brackets."
+help = "Chooses the render scale or the upscaler's quality mode. XeSS sizes come from the graphics driver."
 
 [rows.PM_RxGpuUpscSharp]
 native = "kSharpnessDynamics"
