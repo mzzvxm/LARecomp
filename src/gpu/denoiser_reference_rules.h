@@ -21,6 +21,9 @@ inline constexpr float kCameraDegrees = .002f;
 inline constexpr float kActorMetres = .001f;
 inline constexpr float kActorDegrees = .02f;
 
+// A combined draw isolates the bounce only when no other light is added.
+inline bool CanCaptureComposite(bool gi, bool beams, bool direct) { return gi && !beams && !direct; }
+
 // A guest colour surface can be padded to 32 pixels before it is scaled.
 // Its unpadded extent must map to the bounce grid at the same pixel scale.
 inline bool ApplyTargetMatches(uint32_t grid_width, uint32_t grid_height,
