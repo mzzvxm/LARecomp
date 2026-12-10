@@ -83,6 +83,7 @@
 #include "gpu/shadow_filter.h"
 #include "gpu/side_views.h"
 #include "gpu/vram_warning.h"
+#include "xess_menu_facts.h"
 #endif
 
 // hooks/ui.cpp: the glyph set in use (button_prompts, auto resolved).
@@ -1809,19 +1810,27 @@ const ItemDef kAntiLagRows[] = {
     NativeOnly(Str("PM_RxGpuAntiLag", "mcla_gpu_low_latency", "AMD ANTI-LAG 2: ",
                                 kLowLatencyVals, kLowLatencyNames, 2)),
 };
+const ItemDef kXellRows[] = {
+    NativeOnly(Str("PM_RxGpuXeLL", "mcla_gpu_low_latency", "INTEL XeLL: ",
+                   kLowLatencyVals, kLowLatencyNames, 2)),
+};
+const ItemDef kReflexXellRows[] = {kReflexRows[0], kXellRows[0]};
+const ItemDef kAntiLagXellRows[] = {kAntiLagRows[0], kXellRows[0]};
 #endif
 
 // The rows DISPLAY takes from the renderer (MenuDef::extra), after its own: the vendor's latency reducer, or none.
 const ItemDef* LowLatencyMenuRows(int& count) {
 #if defined(LARECOMP_HAS_GPU)
+    const bool xell = mcla_menu::PauseRowListed(kXellRows[0]);
     if (mcla_menu::PauseRowListed(kReflexRows[0])) {
-        count = int(sizeof(kReflexRows) / sizeof(kReflexRows[0]));
-        return kReflexRows;
+        count = xell ? 2 : 1;
+        return xell ? kReflexXellRows : kReflexRows;
     }
     if (mcla_menu::PauseRowListed(kAntiLagRows[0])) {
-        count = int(sizeof(kAntiLagRows) / sizeof(kAntiLagRows[0]));
-        return kAntiLagRows;
+        count = xell ? 2 : 1;
+        return xell ? kAntiLagXellRows : kAntiLagRows;
     }
+    if (xell) { count = 1; return kXellRows; }
 #endif
     count = 0;
     return nullptr;
@@ -2249,6 +2258,13 @@ class PauseRuleEnv final : public expr::Env {
     expr::Value Fact(std::string_view path) const override {
         using Value = expr::Value;
         const auto text = [](std::string_view value) { return Value::String(std::string(value)); };
+        if (path == "os.name") {
+#if defined(_WIN32)
+            return text("windows");
+#else
+            return text("linux");
+#endif
+        }
         if (path == "os.exclusive_fullscreen") return Value::Bool(mcla::display::ExclusiveSupported());
         if (path == "os.live_window_resize") return Value::Bool(mcla::display::LiveResize());
         if (path == "os.window_size_fixed") return Value::Bool(mcla::display::WindowSizeFixed());
@@ -2260,6 +2276,11 @@ class PauseRuleEnv final : public expr::Env {
 #if defined(LARECOMP_HAS_GPU)
         namespace gpu = mcla::gpu;
         namespace gc = gpu::gpu_class;
+        if (path == "api.name") return text(gpu::ActiveBackendFact());
+        if (path.starts_with("features.latency.xell")) {
+            return mcla_menu::XessMenuFact(path, gpu::GetXessFrameGenerationAvailability(),
+                                          gpu::latency::GetXellAvailability());
+        }
         if (path == "gpu.class") {
             if (unprobed_world_scale_) return text("low");
             return gc::Known() ? text(gc::ClassName(gc::Current())) : Value{};
@@ -2317,7 +2338,8 @@ class PauseRuleEnv final : public expr::Env {
             return text(health == Health::kPaused ? "paused" : health == Health::kFailed ? "failed" : "ok");
         }
         if (path == "live.frame_generation_running")
-            return Value::Bool(gpu::FrameGenerationRunning() || gpu::DlssFrameGenerationRunning());
+            return Value::Bool(gpu::FrameGenerationRunning() || gpu::DlssFrameGenerationRunning() ||
+                               gpu::GetXessFrameGenerationAvailability().running);
         if (path == "live.frame_generation_multiplier") return Value::Number(gpu::DlssFrameGenerationMultiplier());
         if (path.starts_with("features.upscalers.") || path == "live.dlss_waits_for_restart" ||
             path == "live.kept_upscaler" || path == "live.upscaler_state") {
@@ -2345,6 +2367,10 @@ class PauseRuleEnv final : public expr::Env {
             path.starts_with("live.fsr_frame_generation_") || path.starts_with("live.dlss_frame_generation_")) {
             const auto fsr = gpu::GetFrameGenerationAvailability();
             const auto dlss = gpu::GetDlssFrameGenerationAvailability();
+            const auto xess = gpu::GetXessFrameGenerationAvailability();
+            const auto xell = gpu::latency::GetXellAvailability();
+            const auto facts = mcla_menu::ReadXessMenuFacts(xess, xell);
+            if (path.starts_with("features.frame_generation.xess")) return mcla_menu::XessMenuFact(path, xess, xell);
             if (path == "features.frame_generation.fsr31") return Value::Bool(fsr.available);
             if (path == "features.frame_generation.dlss") return Value::Bool(dlss.supported);
             if (path == "features.frame_generation.dlss_after_restart") return Value::Bool(dlss.after_restart);
@@ -2355,6 +2381,10 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.fsr_frame_generation_state")
                 return text(fsr.failed ? "failed" : fsr.no_room ? "no_room" : fsr.recovering ? "recovering" : "ok");
             if (path == "live.frame_generation_half_display") {
+                if (CvarGet("mcla_gpu_frame_generation") == "xess") {
+                    const uint32_t multiplier = xess.multiplier >= 2 ? xess.multiplier : 2;
+                    return Value::Number(fsr.refresh_hz >= 100 ? uint32_t(0.97 * double(fsr.refresh_hz) / multiplier) : 0);
+                }
                 if (CvarGet("mcla_gpu_frame_generation") != "dlss") return Value::Number(fsr.half_display);
                 const uint32_t multiplier = gpu::DlssFrameGenerationMultiplier();
                 return Value::Number(dlss.refresh_hz >= 100 && multiplier >= 2 ?
@@ -2364,10 +2394,13 @@ class PauseRuleEnv final : public expr::Env {
             if (path == "live.dlss_frame_generation_state")
                 return text(dlss.failed ? "failed" : unsupported ? "unsupported" : "ok");
             const std::string selected = CvarGet("mcla_gpu_frame_generation");
+            const bool xess_ready = facts.fg == true && facts.xell_fg == true;
             if (path == "live.frame_generation_choice_available")
-                return Value::Bool(selected == "fsr31" ? fsr.available : selected == "dlss" && (dlss.supported || dlss.running));
+                return Value::Bool(selected == "fsr31" ? fsr.available : selected == "xess" ? xess_ready :
+                                   selected == "dlss" && (dlss.supported || dlss.running));
             if (path == "live.frame_generation_applying")
                 return Value::Bool(selected == "fsr31" ? !fsr.failed && !fsr.no_room && fsr.available && !fsr.running :
+                                   selected == "xess" ? xess_ready && !xess.running :
                                    selected == "dlss" && !dlss.failed && !unsupported && !dlss.after_restart && !dlss.running);
         }
 #else
@@ -3945,6 +3978,7 @@ std::vector<larecomp::settings_ui::Menu> larecomp::settings_ui::AllSettingsMenus
 #if defined(LARECOMP_HAS_GPU)
             exported.rows.insert(exported.rows.end(), std::begin(kReflexRows), std::end(kReflexRows));
             exported.rows.insert(exported.rows.end(), std::begin(kAntiLagRows), std::end(kAntiLagRows));
+            exported.rows.insert(exported.rows.end(), std::begin(kXellRows), std::end(kXellRows));
 #endif
             AppendAllUpscalingPageRows(exported.rows);
         } else if (menu.extra) {

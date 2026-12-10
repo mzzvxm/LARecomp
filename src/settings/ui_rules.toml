@@ -164,6 +164,9 @@ decode = { cases = [{ when = "features.latency.xell_required ?? false", value = 
 hidden_unless = "(features.latency.xell_required ?? false) || (features.latency.xell_listed ?? false)"
 states = [
   { when = "features.latency.xell_required ?? false", enabled = false, suffix = " (FRAME GEN)", label = "XeLL" },
+  { when = "features.latency.xell_reason == 'Connect the display to the graphics card running the game'", enabled = false, suffix = " (DISPLAY)", label = "XeLL", reason = "Connect the display to the graphics card running the game." },
+  { when = "features.latency.xell_reason == 'Update the graphics driver'", enabled = false, suffix = " (DRIVER)", label = "XeLL", reason = "Update the graphics driver." },
+  { when = "features.latency.xell_reason == 'Run Setup to install the Intel XeSS files'", enabled = false, suffix = " (SETUP)", label = "XeLL", reason = "Run Setup to install the Intel XeSS files." },
   { when = "!known(features.latency.xell)", enabled = true, suffix = " (CHECKING)", label = "XeLL" },
   { when = "!(features.latency.xell ?? false)", enabled = false, suffix = " (N/A)", label = "XeLL", reason = "XeLL is unavailable on this device or display." },
 ]
@@ -665,6 +668,9 @@ states = [
   { when = "s.mcla_gpu_frame_generation == 'xess' && os.name != 'windows'", suffix = " (WINDOWS)", label = "FRAME GEN", reason = "XeSS requires Windows." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && api.name != 'd3d12'", suffix = " (D3D12 ONLY)", label = "FRAME GEN", reason = "Requires Direct3D 12." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && d.xess_fg_pending", suffix = " (CHECKING)", label = "FRAME GEN" },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Update the graphics driver'", suffix = " (DRIVER)", label = "FRAME GEN", reason = "Update the graphics driver." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Run Setup to install the Intel XeSS files'", suffix = " (SETUP)", label = "FRAME GEN", reason = "Run Setup to install the Intel XeSS files." },
+  { when = "s.mcla_gpu_frame_generation == 'xess' && features.frame_generation.xess_reason == 'Not enough video memory'", suffix = " (NO ROOM)", label = "FRAME GEN", reason = "Not enough video memory." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !(features.frame_generation.xess ?? false)", suffix = " (N/A)", label = "FRAME GEN", reason = "XeSS frame generation is unavailable." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !(features.latency.xell_fg ?? false)", suffix = " (XeLL N/A)", label = "FRAME GEN", reason = "XeLL is unavailable." },
   { when = "s.mcla_gpu_frame_generation == 'xess' && !d.xess_fg_supported", suffix = " (N/A)", label = "FRAME GEN", reason = "XeSS frame generation is unavailable." },

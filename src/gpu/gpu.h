@@ -598,6 +598,7 @@ struct DlssFrameGenerationAvailability {
 };
 DlssFrameGenerationAvailability GetDlssFrameGenerationAvailability();
 XessFgAvailability GetXessFrameGenerationAvailability();
+const char* ActiveBackendFact();
 // Whether DLSS frame generation runs now (the frame cap and the latency reducer follow).
 bool DlssFrameGenerationRunning();
 // The multiplier the setting comes to on this card: 2, 3 or 4.
