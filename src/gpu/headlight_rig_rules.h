@@ -504,6 +504,37 @@ inline bool LensOffRoot(const double root[3], const double lens[3]) {
   return std::sqrt(dx * dx + dz * dz) >= kLensMinFromRoot;
 }
 
+inline constexpr double kSameCar = 0.3;
+inline constexpr size_t kMaxCars = 32;
+inline constexpr size_t kLensesPerCar = 32;
+
+struct CarObservation {
+  Pose pose;
+  std::vector<std::array<double, 3>> lenses;
+};
+
+enum class LensObservation { kAdded, kAtRoot, kFull };
+
+inline LensObservation ObserveLens(std::vector<CarObservation>& cars, const Pose& pose, const std::array<double, 3>& centre) {
+  if (!LensOffRoot(pose.position, centre.data())) return LensObservation::kAtRoot;
+  CarObservation* car = nullptr;
+  for (CarObservation& seen : cars) {
+    const double offset[3] = {seen.pose.position[0] - pose.position[0], seen.pose.position[1] - pose.position[1], seen.pose.position[2] - pose.position[2]};
+    if (Length3(offset) < kSameCar) {
+      car = &seen;
+      break;
+    }
+  }
+  if (!car) {
+    if (cars.size() >= kMaxCars) return LensObservation::kFull;
+    cars.push_back({pose, {}});
+    car = &cars.back();
+  }
+  if (car->lenses.size() >= kLensesPerCar) return LensObservation::kFull;
+  car->lenses.push_back(centre);
+  return LensObservation::kAdded;
+}
+
 // The lamp of a car: where the beam starts and which way the car faces.
 struct CarLamp {
   double position[3] = {};
