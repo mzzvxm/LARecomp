@@ -370,7 +370,7 @@ bool RtLights::MakeDistancePipeline() {
   return bool(distance_pipeline_);
 }
 
-bool RtLights::RecordDistance(plume::RenderCommandList& list, uint32_t row_index) {
+bool RtLights::RecordDistance(plume::RenderCommandList& list, uint32_t row_index, uint32_t side) {
   if (distance_pipeline_failed_) return false;
   if (!distance_pipeline_ && !MakeDistancePipeline()) {
     distance_pipeline_failed_ = true;
@@ -388,6 +388,7 @@ bool RtLights::RecordDistance(plume::RenderCommandList& list, uint32_t row_index
   rt::Push push{};
   push.slots[0] = in_.lin_slot;
   push.slots[2] = row_index;
+  push.slots[3] = side;
   list.setComputePipelineLayout(distance_layout_.get());
   list.setComputeDescriptorSet(heap_->texture_set(), rt::kTextureSet);
   list.setComputeDescriptorSet(set.get(), rt::kPassSet);
@@ -732,6 +733,7 @@ void RtLights::ReleaseSigma() {
   }
   for (auto& slot : sigma_) {
     if (slot.pass) slot.pass->Release();
+    if (slot.second_pass) slot.second_pass->Release();
     slot.light = 0;
   }
 }
@@ -739,6 +741,7 @@ void RtLights::ReleaseSigma() {
 void RtLights::FinishSigma() {
   for (auto& slot : sigma_) {
     if (slot.pass) slot.pass->FinishRecording();
+    if (slot.second_pass) slot.second_pass->FinishRecording();
   }
   if (!sigma_work_ || *sigma_work_->work == FrameWorkStatus::kRecording) return;
   auto& work = *sigma_work_;
@@ -801,6 +804,7 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
     auto& slot = sigma_[channel];
     if ((active & (1u << channel)) == 0 && slot.light) {
       if (slot.pass) slot.pass->Release();
+      if (slot.second_pass) slot.second_pass->Release();
       slot.light = 0;
     }
   }
@@ -836,44 +840,62 @@ bool RtLights::RecordSigma(plume::RenderCommandList& list, bool owned_input) {
       const auto& row = rows_[i];
       if (!rt::SigmaEligible(row.flags)) continue;
       auto& slot = sigma_[row.channel];
-      auto& pass = history_free ? adapter : slot.pass;
-      if (!pass) {
-        pass = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, NrdSigmaPass::Mode::kLocal);
-      }
-      if (!pass->Prepare(image_width_, image_height_)) continue;
       pending.outcome.nrd = NrdResult::kRecordFailed;
       const float length = std::hypot(row.row1[0], row.row1[1], row.row1[2]);
-      if (!(length > 0.0f) || !std::isfinite(length) || !RecordDistance(list, i)) continue;
+      if (!(length > 0.0f) || !std::isfinite(length)) continue;
       // SIGMA's directional weighting follows the spot's principal direction.
       const float to_light[]{-row.row1[0] / length, -row.row1[1] / length, -row.row1[2] / length};
-      const std::array emitter{row.row0[0], row.row0[1], row.row0[2], row.row2[3]};
       const uint64_t light = channels_.id[row.channel];
       const bool reassigned = light != slot.light;
-      const bool reset = rt::SigmaRestart(history_ok_, reassigned, slot.emitter, emitter);
       const uint32_t group = rt::ImageOf(row.channel);
-      HostImage* output = nullptr;
-      if (history_free) {
-        auto& pair = sigma_resolve_[group];
-        output = &pair[result_[group] == &pair[0] ? 1 : 0];
-        if (!passes_->EnsureImage(*output, image_width_, image_height_, plume::RenderFormat::R8G8B8A8_UNORM,
-                                 "local SIGMA resolve", kImageFlags)) continue;
-      }
-      bool restarted = false;
-      const NrdSigmaPass::LocalShadow local{distance_, normal_, rt::ComponentOf(row.channel), output, &restarted};
-      if (const auto* image = pass->Record(list, depth_[parity_], *result_[group], guide,
-              to_light, pixels_at_one_metre, frame_, reset, &local)) {
-        const uint32_t bit = 1u << row.channel;
-        // A resolve keeps earlier channels only when it reads their image.
+      const uint32_t emitters = rt::SigmaEmitters(row.flags);
+      bool complete_light = true, restarted_light = false;
+      for (uint32_t side = 0; side < emitters; ++side) {
+        auto& pass = history_free ? adapter : (side ? slot.second_pass : slot.pass);
+        if (!pass) pass = std::make_unique<NrdSigmaPass>(*device_, *frames_, *passes_, NrdSigmaPass::Mode::kLocal);
+        if (!pass->Prepare(image_width_, image_height_) || !RecordDistance(list, i, side)) {
+          complete_light = false;
+          break;
+        }
+        const float sign = emitters == 1 ? 0.0f : side == 0 ? 1.0f : -1.0f;
+        const std::array emitter{row.row0[0] + sign * row.row2[0], row.row0[1] + sign * row.row2[1],
+                                 row.row0[2] + sign * row.row2[2], row.row2[3]};
+        const bool reset = rt::SigmaRestart(history_ok_, reassigned, slot.emitter[side], emitter);
+        HostImage* output = nullptr;
+        if (history_free) {
+          auto& pair = sigma_resolve_[group];
+          output = &pair[result_[group] == &pair[0] ? 1 : 0];
+          if (!passes_->EnsureImage(*output, image_width_, image_height_, plume::RenderFormat::R8G8B8A8_UNORM,
+                                   "local SIGMA resolve", kImageFlags)) {
+            complete_light = false;
+            break;
+          }
+        }
+        bool restarted = false;
+        const NrdSigmaPass::LocalShadow local{distance_, normal_, rt::ComponentOf(row.channel) |
+                                               (side ? 4u : 0u) | (emitters == 2 ? 8u : 0u),
+                                               output, &restarted};
+        const auto* image = pass->Record(list, depth_[parity_], *result_[group], guide,
+                                         to_light, pixels_at_one_metre, frame_, reset, &local);
+        if (!image) {
+          complete_light = false;
+          break;
+        }
         if (result_[group]->slot != pending.slots[group]) pending.channels[group] = 0;
-        pending.channels[group] |= bit;
         pending.slots[group] = image->slot;
         result_[group] = image;
-        if (restarted) pending.restarted |= bit;
+        restarted_light |= restarted;
+        slot.emitter[side] = emitter;
+      }
+      if (complete_light) {
+        const uint32_t bit = 1u << row.channel;
+        pending.channels[group] |= bit;
+        if (restarted_light) pending.restarted |= bit;
         if (reassigned && slot.light) pending.reassigned |= bit;
         slot.light = light;
-        slot.emitter = emitter;
       } else if (!history_free) {
-        pass->Release();
+        if (slot.pass) slot.pass->Release();
+        if (slot.second_pass) slot.second_pass->Release();
         slot.light = 0;
       }
     }

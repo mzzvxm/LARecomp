@@ -55,7 +55,7 @@ RWByteAddressBuffer g_stats : register(u6, space1);
 
 struct RtvPush
 {
-    // x linear depth slot, y signal group count, z selected row for the distance carrier
+    // x linear depth slot, y signal group count, z selected row, w selected lamp of a pair
     uint4 slots;
 };
 
@@ -289,16 +289,16 @@ void main(uint3 id : SV_DispatchThreadID)
                 continue;
             }
 #if RTV_DISTANCE
-            // A single disc cannot represent a channel shared by two emitters.
-            if (pair) continue;
-            const RtvRay ray = RtvMakeRay(P, N, lift, lampPos, 0.0, float2(0.0, 0.0), stopShort);
+            const float3 pairOffset = pair ? RtvDirToView(r2.xyz, w.axisX, w.axisY, w.axisZ) : 0.0;
+            const float3 lampPoint = RtvLampPoint(lampPos, pairOffset, pair, g_push.slots.w == 0u ? 0.0 : 1.0);
+            const RtvRay ray = RtvMakeRay(P, N, lift, lampPoint, 0.0, float2(0.0, 0.0), stopShort);
             if (ray.tMax <= 0.0) continue;
             const float coinNoise = PixelNoise(id.xy, RtvSampleIndex(frame, i, kRtvSlotCoin), flags).x;
             float hit;
             const uint kind = TraceKind(ray, coinNoise, mask, hit);
             const float blocker = kind == 0u ? 65504.0 : length(ray.origin - P + ray.direction * hit);
             // Receiver-relative blocker and emitter distances, emitter radius, and eligibility.
-            carrier = float4(blocker, reach.distance, r2.w, 1.0);
+            carrier = float4(blocker, length(lampPoint - P), r2.w, 1.0);
 #else
             ++coveredLights;
             float3 pairOffset = float3(0.0, 0.0, 0.0);

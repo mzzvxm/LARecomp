@@ -448,8 +448,10 @@ static_assert(offsetof(GpuRtLight, row0) == 0 && offsetof(GpuRtLight, row1) == 1
 
 // A headlight pair shares one mask channel but has two emitter origins.
 constexpr bool SigmaEligible(uint32_t flags) {
-  return (flags & (kGpuFlagPair | kGpuFlagSpot)) == kGpuFlagSpot;
+  return (flags & kGpuFlagSpot) != 0u;
 }
+
+constexpr uint32_t SigmaEmitters(uint32_t flags) { return (flags & kGpuFlagPair) ? 2u : 1u; }
 
 // A partial SIGMA result must not expose channels from the owned filter.
 constexpr bool SigmaComplete(uint32_t expected, uint32_t recorded) {

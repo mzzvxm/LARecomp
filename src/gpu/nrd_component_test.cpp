@@ -83,7 +83,9 @@ bool Probe(const NrdModule& module, NrdApi& api, std::string& error) {
   if (!CheckAdapter<NrdBounceDispatchExport, NrdBounceShaderExport>(
           module, "LarecompNrdBounceDispatchV1", "LarecompNrdBounceShaderV2", error, 3) ||
       !CheckAdapter<NrdSigmaDispatchExport, NrdSigmaShaderExport>(
-          module, "LarecompNrdSigmaDispatchV1", "LarecompNrdSigmaShaderV3", error)) return false;
+          module, "LarecompNrdSigmaDispatchV1", "LarecompNrdSigmaShaderV3", error) ||
+      !CheckAdapter<NrdSigmaDispatchExport, NrdSigmaShaderExport>(
+          module, "LarecompNrdSigmaDispatchV1", "LarecompNrdLocalSigmaShaderV2", error)) return false;
 
   const auto* library = api.get_library_desc();
   if (!library || library->versionMajor != NRD_VERSION_MAJOR ||
