@@ -808,7 +808,9 @@ void Initialize(Device& device, SwapChain& swap_chain) {
     m.xell_test_wrap_pending = false;
     m.xell_recovery_pending = false;
     const bool fg_capable = GetXessFrameGenerationAvailability().reason == XessFgReason::kReady;
-    auto xell = CreateXellReducer(device, swap_chain, XellNeedsPassThrough(m.xell_debug, fg_capable));
+    const bool skip_xess = larecomp::settings::debug_menu.Get() && larecomp::settings::mcla_test_skip_xess_defaults.Get();
+    auto xell = skip_xess ? std::shared_ptr<XellReducer>{}
+                          : CreateXellReducer(device, swap_chain, XellNeedsPassThrough(m.xell_debug, fg_capable));
     m.xell_standalone = xell && !XellAdapterRefusal(device);
     m.xell_pacing.Restart();
     m.xell_state.ResetFailure();

@@ -13,6 +13,7 @@
 #include "device.h"
 #include "frame.h"
 #include "fg_xess_status.h"
+#include "xess_sr_policy.h"
 #include "latency.h"
 #include "swap_chain_rules.h"
 #include "thread_load.h"
@@ -558,7 +559,9 @@ bool SwapChain::Initialize(Device& device, plume::RenderWindow window, const Opt
 #endif
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
   // Initialization precedes the render thread, so this probe cannot overlap a proxy context.
-  if (ActiveBackend() == Backend::kD3D12 && !xess_proxy_) XessProxy::Probe(device);
+  if (ActiveBackend() == Backend::kD3D12 && !xess_proxy_ &&
+      !SkipAutomaticXess(larecomp::settings::debug_menu.Get(), larecomp::settings::mcla_test_skip_xess_defaults.Get()))
+    XessProxy::Probe(device);
   if (device.IsLost()) return false;
 #endif
   return true;
