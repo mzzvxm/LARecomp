@@ -11,6 +11,31 @@ enum class Fallback : size_t { kReplacement, kResolve, kUnsupported, kUnavailabl
 using FallbackCounts = std::array<uint64_t, size_t(Fallback::kCount)>;
 inline void CountFallback(FallbackCounts& counts, Fallback reason) { ++counts[size_t(reason)]; }
 
+struct Verdict {
+  bool selected = false;
+  Fallback fallback = Fallback::kCount;
+};
+
+struct Memo {
+  uint64_t version = 0;
+  uint32_t signature = 0;
+  bool watched = false;
+  bool valid = false;
+  Verdict verdict{};
+
+  template <typename Decode>
+  Verdict Get(uint64_t new_version, uint32_t new_signature, bool new_watched, Decode&& decode) {
+    if (!valid || version != new_version || signature != new_signature || watched != new_watched) {
+      verdict = decode();
+      version = new_version;
+      signature = new_signature;
+      watched = new_watched;
+      valid = true;
+    }
+    return verdict;
+  }
+};
+
 // A surface is treated as uniformly puddled when at least 60% of the texels
 // in the sampled mip range exceed 0.4. An empty or unreadable range is left as-is.
 struct Census {

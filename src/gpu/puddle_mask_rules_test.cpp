@@ -49,6 +49,15 @@ int main() {
   for (size_t i = 0; i < fallback.size(); ++i) CountFallback(fallback, Fallback(i));
   CountFallback(fallback, Fallback::kResolve);
   check(fallback == FallbackCounts{1, 2, 1, 1}, "fallbacks count each draw by reason");
+  Memo memo;
+  int decodes = 0;
+  const auto fail_decode = [&]() { ++decodes; return Verdict{false, Fallback::kUnavailable}; };
+  check(!memo.Get(1, 2, true, fail_decode).selected && !memo.Get(1, 2, true, fail_decode).selected && decodes == 1,
+        "failed census is decoded once for the same texture version");
+  memo.Get(2, 2, true, fail_decode);
+  memo.Get(2, 3, true, fail_decode);
+  memo.Get(2, 3, false, fail_decode);
+  check(decodes == 4, "version, signature and watch mode invalidate the census");
   std::printf("Puddle mask: %d checks, %d failed\n", checks, failed);
   return failed ? 1 : 0;
 }
