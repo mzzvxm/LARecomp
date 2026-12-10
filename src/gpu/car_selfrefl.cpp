@@ -448,7 +448,7 @@ void CarSelfRefl::OnMainDraw(const temporal::MainMatch& match, uint32_t stencil_
   if (!match) {
     return;
   }
-  if (match.samples == temporal::kPauseSamples) {
+  if (temporal::IsPauseView(match.samples)) {
     pause_view_ = true;  // the pause menu's, the race pause's, the garage's and the map's world (menu_world.h)
   } else {
     play_view_ = true;
@@ -534,7 +534,7 @@ bool CarSelfRefl::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
     history_valid_ = false;
     return false;
   }
-  const bool pause = temporal::MainDepthSamples(summary.source_key) == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
   // The lens of the history is the previous frame's (this frame's camera comes at its anchor, after this): a frame that does not follow a frame with a camera of the same kind of view has none
   // (the shared screen products' camera history says: Previous).
   const temporal::Camera* previous = screen_ ? screen_->Cameras().Previous(screen_->frame_count(), pause) : nullptr;
@@ -549,7 +549,7 @@ bool CarSelfRefl::OnResolve(const ResolveRecord& record, const ResolveCache::Sum
                       temporal::TestCut(trigger_camera_, previous_trigger, temporal::CutMotion{}).fires;
   // The world of the frame by that camera, and whether the effect runs in it: the game view, the pause menu's world and the
   // garage, not the map (menu_world.h).
-  trigger_world_ = pause ? menu_world::Classify(true, menu_world::LensOf(&trigger_camera_), menu_world::GarageLighting())
+  trigger_world_ = pause ? menu_world::Classify(true, menu_world::LensOf(&trigger_camera_), (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()))
                          : menu_world::World::kPlay;
   if (!menu_world::RulesFor(trigger_world_).car_refl) {
     ++world_skipped_;
@@ -889,7 +889,7 @@ menu_world::World CarSelfRefl::FrameWorld() const {
   if (play_view_) {
     return menu_world::World::kPlay;
   }
-  return menu_world::Classify(true, menu_world::LensOf(screen_ ? screen_->Cameras().LastPauseCamera() : nullptr), menu_world::GarageLighting());
+  return menu_world::Classify(true, menu_world::LensOf(screen_ ? screen_->Cameras().LastPauseCamera() : nullptr), (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()));
 }
 
 const char* CarSelfRefl::Level() const {

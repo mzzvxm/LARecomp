@@ -500,7 +500,7 @@ void SunShafts::OnMainDraw(const temporal::MainMatch& match, const ConstantBanks
   if (!match) {
     return;
   }
-  if (match.samples == temporal::kPauseSamples) {
+  if (temporal::IsPauseView(match.samples)) {
     pause_view_ = true;  // the pause menu's, the race pause's, the garage's and the map's world (menu_world.h)
   } else {
     play_view_ = true;
@@ -843,8 +843,8 @@ bool SunShafts::IsFirstPoint(const ResolveRecord& record,
     return false;
   }
   const uint32_t samples = temporal::MainDepthSamples(summary.source_key);
-  const bool pause = samples == temporal::kPauseSamples;
-  if (!temporal::IsPlaySamples(samples) && !pause) {
+  const bool pause = temporal::IsPauseView(samples);
+  if (!temporal::IsPlayView(samples) && !pause) {
     return false;
   }
   if ((record.flags & kEventInsideEndTiling) || summary.clears_depth ||
@@ -884,7 +884,7 @@ bool SunShafts::OnResolve(const ResolveRecord& record, const ResolveCache::Summa
   first_point_seen_ = true;
   ++triggers_;
   outcome_ = Outcome::kNoCamera;
-  const bool pause = temporal::MainDepthSamples(summary.source_key) == temporal::kPauseSamples;
+  const bool pause = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
   // The previous frame's camera, of the same kind of view; a pause/map view's also needs a lens that has
   // been steady (its second frame, the pause camera's swing and the map's zoom have none).
   if (!have_previous_ || previous_frame_ + 1 != frame_ || previous_pause_ != pause ||
@@ -895,7 +895,7 @@ bool SunShafts::OnResolve(const ResolveRecord& record, const ResolveCache::Summa
   // CHECK: when photo mode omits the sky draw, the depth mask and the
   // world light's sun direction still place the shafts correctly.
   trigger_world_ = pause ? menu_world::Classify(true, menu_world::LensOf(&previous_),
-                                                menu_world::GarageLighting())
+                                                (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()))
                          : menu_world::World::kPlay;
   if ((pause && (!pause_view_ || play_view_)) ||
       !menu_world::ShaftsRun(trigger_world_, sky_draws_ != 0, menu_view_)) {
@@ -1472,7 +1472,7 @@ menu_world::World SunShafts::FrameWorld() const {
     return menu_world::World::kPlay;
   }
   return menu_world::Classify(true, menu_world::LensOf(have_previous_ && previous_pause_ ? &previous_ : nullptr),
-                              menu_world::GarageLighting());
+                              (view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting()));
 }
 
 std::string SunShafts::LevelName() const {

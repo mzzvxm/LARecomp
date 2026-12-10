@@ -138,7 +138,7 @@ bool ScreenShared::CaptureLightsInto(HostImage& image, const char* label, const 
   push.sizes[3] = render_h;
   pass_timing_->Mark(list, label);
   passes_->DrawInto(list, image, pipeline, &push, sizeof(push));
-  *pause_out = temporal::MainDepthSamples(summary.source_key) == temporal::kPauseSamples;
+  *pause_out = temporal::IsPauseView(temporal::MainDepthSamples(summary.source_key));
   return true;
 }
 

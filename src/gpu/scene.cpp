@@ -73,6 +73,7 @@
 #include "resolve_memory.h"
 #include "samplers.h"
 #include "scene_noise.h"
+#include "view_context.h"
 #include "shafts.h"
 #include "shaderpack/variant_chain.h"
 #include "shaderpack/variants/car_selfrefl.h"
@@ -798,6 +799,7 @@ void Scene::ResetListState() {
 
 void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   const cpu_timing::Scope cpu_scope(cpu_timing::Section::kFrameBegin);
+  view_context::BeginFrame();
   list_ = list;
   slot_ = slot;
   const bool target_sig = larecomp::settings::mcla_gpu_target_sig.Get();
@@ -862,11 +864,11 @@ void Scene::BeginFrame(plume::RenderCommandList* list, uint32_t slot) {
   }
   //
   //
-  const bool garage_lighting = menu_world::GarageLighting();
+  const bool garage_lighting = view_context::UseStampedMenu() ? view_context::Current().garage : menu_world::GarageLighting();
   const bool pause_world_fx = larecomp::settings::mcla_gpu_pause_world_fx.Get();
   const bool garage_fx = larecomp::settings::mcla_gpu_garage_fx.Get();
   const bool menu_atmosphere = larecomp::settings::mcla_gpu_atmosphere_menu_views.Get();
-  const auto menu = larecomp::keyboard::CurrentMenuState();
+  const auto menu = view_context::UseStampedMenu() ? view_context::Current().menu : larecomp::keyboard::CurrentMenuState();
   const auto pause_fx_candidate = gbuffer::PauseFxViewOf(pause_world_fx, menu, garage_lighting, garage_fx);
   headlight_rig::SampleRoute(local_lights_ != nullptr && local_lights_->SampleRtLights());  // Sample the live route once so the light pass and the rig use the same value this frame.
   if (local_lights_) {
@@ -1179,7 +1181,7 @@ void Scene::PrepareUpscalerMask(PreparedDraw& d, const PipelineInputs& inputs,
   const EdramKey color = ColorEdramKey(d.state, 0);
   const EdramKey depth = DepthKey(d);
   const temporal::MainMatch match = temporal::MatchMainView(&color, &depth);
-  if (!match || !temporal::IsPlaySamples(match.samples)) {
+  if (!match || !temporal::IsPlayView(match.samples)) {
     return;  // another view's draw: not counted
   }
   // Only draws that blend: a draw the game writes opaque changes nothing that a layer's mask is for.
@@ -2337,8 +2339,9 @@ void Scene::NoteMenuWorld() {
   depth.depth = 1;
   depth.format = uint8_t(xe::DepthRenderTargetFormat::kD24FS8);
   const EdramTargets::Target* target = nullptr;
-  for (const uint32_t samples : {world == menu_world::World::kPlay ? temporal::kPlaySamples
-                                                                    : temporal::kPauseSamples,
+  const uint32_t view_samples = temporal_ && temporal_->frame().samples ? temporal_->frame().samples
+      : world == menu_world::World::kPlay ? temporal::kPlaySamples : temporal::kPauseSamples;
+  for (const uint32_t samples : {view_samples,
                                  temporal::kPlaySamplesNoMsaa}) {
     depth.samples = uint8_t(samples);
     target = edram_->Find(depth);
@@ -3001,6 +3004,7 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
   d.gbuffer_mode = gbuffer::PlaneMode::kNone;
   const gbuffer::FramePlan& plan = gbuffer_->plan();
   gbuffer::DrawFacts facts;
+  facts.context = view_context::Current();
   facts.active = true;
   facts.window_open = gbuffer_->Gate() != gbuffer::Window::Gate::kClosed;
   facts.planes = plan.attached;
@@ -3012,7 +3016,7 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
   facts.rt0_write_mask = (d.key.blend[0] >> 28) & 0xFu;
   facts.rt0_writes = facts.rt0_write_mask != 0;
   facts.ps_variant_before = d.key.ps_variant;
-  // Which view the draw is in. The main view is the colour identity AND the depth identity at the same samples: the pause world (4 guest samples) is told by the samples, the
+  // Which view the draw is in. The main view is the colour identity AND the depth identity at the same samples: the frame context distinguishes online play from the 4x menu world, the
   // side views (cascades, environment map, reflections) by their other identities, a main colour with another depth is not the view, and a draw whose viewport is a window of the target
   // (the rear view mirror's phase: hooks/rear_view.cpp) is not the whole view. A cutscene's frames have no sidecar at all (active()).
   if (d.key.color_count >= 1) {
@@ -3021,7 +3025,7 @@ PipelineKey Scene::GBufferKey(const XenosState& state, const DrawRecord& r, Prep
     facts.main_samples = color_samples;
     if (color_samples != 0) {
       facts.window_open &= gbuffer_->AllowsMainSamples(color_samples);
-      if (gbuffer::IsPauseWorld(color_samples) && !scene_marker_seen_ && gbuffer_->CarriesPauseSidecar()) {
+      if (gbuffer::IsPauseWorld(color_samples, view_context::Current()) && !scene_marker_seen_ && gbuffer_->CarriesPauseSidecar()) {
         // The pause clear prepares the images. If a draw needs a larger or
         // differently scaled target, let it use the guest framebuffer.
         const EdramTargets::Target* target = edram_->Find(color_key);
@@ -3852,7 +3856,7 @@ Scene::Skip Scene::Record(PreparedDraw& d, const DrawRecord& r, plume::RenderCom
     bindings_time.Stop();
     list->drawInstanced(g.count, 1, g.first, 0);
   }
-  if (gbuffer_ && d.gbuffer_mode == gbuffer::PlaneMode::kWrite && gbuffer::IsPauseWorld(MsaaSampleCount(s.msaa))) {
+  if (gbuffer_ && d.gbuffer_mode == gbuffer::PlaneMode::kWrite && gbuffer::IsPauseWorld(MsaaSampleCount(s.msaa), view_context::Current())) {
     gbuffer_->NotePauseWrite();
   }
   if (occlusion_query != GuestOcclusion::kNoQuery) {
@@ -4462,7 +4466,7 @@ void Scene::OnClear(const ClearRecord& record, plume::RenderCommandList* list) {
     ++window_.clears_color;
     note_other_pitch(i, key);
     if (gbuffer_ && gbuffer_->tracking() && temporal::MainColorSamples(key) != 0 &&
-        (!scene_marker_seen_ || !gbuffer::IsPauseWorld(key.samples))) {
+        (!scene_marker_seen_ || !gbuffer::IsPauseWorld(key.samples, view_context::Current()))) {
       // The eligible main colour's clear also clears the sidecar (gbuffer.h; also while the memory cap holds the sidecar back:
       // the clear is where the cap is looked at again).
       gbuffer_->OnColorClear(list, *target, plume::RenderRect(x0, y0, x1, y1));

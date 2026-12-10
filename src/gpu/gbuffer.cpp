@@ -242,7 +242,7 @@ void GBuffer::BeginFrame(uint64_t frame_serial, gbuffer::PauseFxView pause_fx) {
 }
 
 bool GBuffer::AllowsMainSamples(uint32_t samples) const {
-  return gbuffer::MainSamplesAllowed(samples, window_samples_, pause_fx_ready_ && !tally_.mixed());
+  return gbuffer::MainSamplesAllowed(samples, window_samples_, pause_fx_ready_ && !tally_.mixed(), view_context::Current());
 }
 
 void GBuffer::OnAnchor(const uint8_t* ps_bank) {
@@ -288,7 +288,7 @@ void GBuffer::OnAnchor(const uint8_t* ps_bank) {
 
 void GBuffer::NoteDraw(gbuffer::Why why, uint64_t ps_identity, uint32_t main_samples) {
   ++counts_[size_t(why)];
-  tally_.Note(why, main_samples);
+  tally_.Note(why, main_samples, view_context::Current());
   if (why == gbuffer::Why::kWrites) {
     ++written_by_[ps_identity];
   } else if (why == gbuffer::Why::kMaskedNoVariant || why == gbuffer::Why::kMaskedOtherVariant) {
@@ -423,7 +423,7 @@ bool GBuffer::Attach(plume::RenderCommandList* list, EdramTargets::Target& colou
     return false;
   }
   const bool no_clear_yet = window_.GateForDraw() == gbuffer::Window::Gate::kNeedsClear;
-  if (needs_clear_ || no_clear_yet || (pause_contents_ && !gbuffer::IsPauseWorld(colour0.key.samples))) {
+  if (needs_clear_ || no_clear_yet || (pause_contents_ && !gbuffer::IsPauseWorld(colour0.key.samples, view_context::Current()))) {
     // A draw of the frame came before the guest's clear of the main colour (or the images are new): the whole of them is made "no data" first.
     if (!ClearRect(list, plume::RenderRect(0, 0, int32_t(images_[gbuffer::kPlaneNormal].width), int32_t(images_[gbuffer::kPlaneNormal].height)))) {
       return false;
@@ -439,7 +439,7 @@ bool GBuffer::Attach(plume::RenderCommandList* list, EdramTargets::Target& colou
     }
   }
   window_samples_ = colour0.key.samples;
-  pause_contents_ = gbuffer::IsPauseWorld(window_samples_);
+  pause_contents_ = gbuffer::IsPauseWorld(window_samples_, view_context::Current());
   Transition(list, plume::RenderTextureLayout::COLOR_WRITE);
   FillSidecar(out);
   return true;
@@ -466,7 +466,7 @@ void GBuffer::OnColorClear(plume::RenderCommandList* list, EdramTargets::Target&
                      rect.bottom + int32_t(EdramTargets::kHeightAlignment) >= int32_t(colour0.height);
   // A tiled pause frame may start with a partial guest clear. Erase the whole
   // sidecar on its first clear and when returning to play with reused images.
-  const bool pause = gbuffer::IsPauseWorld(colour0.key.samples);
+  const bool pause = gbuffer::IsPauseWorld(colour0.key.samples, view_context::Current());
   const bool full_clear = needs_clear_ || (!window_.had_clear() && (pause || pause_contents_));
   const HostImage& first = images_[gbuffer::kPlaneNormal];
   const plume::RenderRect host = full_clear ? plume::RenderRect(0, 0, int32_t(first.width), int32_t(first.height))
@@ -492,6 +492,7 @@ bool GBuffer::OnResolve(const ResolveRecord& record, const ResolveCache::Summary
     return false;
   }
   gbuffer::TriggerFacts facts;
+  facts.context = view_context::Current();
   facts.depth_copy = summary.depth_copy;
   facts.main_depth_samples = summary.depth_copy ? temporal::MainDepthSamples(summary.source_key) : 0u;
   if (!AllowsMainSamples(facts.main_depth_samples)) return false;
@@ -501,7 +502,7 @@ bool GBuffer::OnResolve(const ResolveRecord& record, const ResolveCache::Summary
   facts.first_this_frame = !window_.triggered();
   // CHECK: the live photo city uses this pre-anchor depth copy and clears the
   // four-sample colour before its opaque draws on both backends.
-  facts.pause_trigger = gbuffer::IsPauseWorld(facts.main_depth_samples) && tally_.pause_world() &&
+  facts.pause_trigger = gbuffer::IsPauseWorld(facts.main_depth_samples, view_context::Current()) && tally_.pause_world() &&
                         CarriesPauseSidecar() && ScreenShared::IsTrigger(record, summary, anchor_seen_, composite_seen, window_.triggered());
   if (!gbuffer::IsTrigger(facts)) {
     return false;
