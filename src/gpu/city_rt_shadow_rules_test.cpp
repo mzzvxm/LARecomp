@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "city_rt_shadow_rules.h"
+#include "denoiser_router.h"
 #include "hlsl/cabin_shadow_rules.hlsli"
 #include "rt_scene_bounds.h"
 #include "hlsl/rt_ray_bounds.hlsli"
@@ -757,6 +758,17 @@ int main(int argc, char** argv) {
   CHECK(!RetryNrdSun(false, true, false));
   CHECK(!RetryNrdSun(true, true, true));
   CHECK(!UseOwnedSun(true, true, false));
+  {
+    mcla::gpu::denoiser::StartLatch start;
+    using mcla::gpu::denoiser::StartAttempt;
+    start.Observe(StartAttempt::kFailed, 640, 360);
+    CHECK(!UseOwnedSun(true, !start.unavailable(), false));
+    start.Observe(StartAttempt::kFailed, 640, 360);
+    CHECK(!UseOwnedSun(true, !start.unavailable(), false));
+    start.Observe(StartAttempt::kReady, 640, 360);
+    for (int i = 0; i < 3; ++i) start.Observe(StartAttempt::kFailed, 640, 360);
+    CHECK(UseOwnedSun(true, !start.unavailable(), false));
+  }
   CHECK(!UseOwnedSun(true, true, true));
   CHECK(UseOwnedSun(true, false, false));
   CHECK(UseOwnedSun(false, true, false));

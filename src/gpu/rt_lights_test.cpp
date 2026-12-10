@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "hlsl_cpp_shim.h"
+#include "denoiser_router.h"
 #include "noise_resolve_check.h"
 #include "rt_denoise_rules.h"
 #include "rt_lights_rules.h"
@@ -2293,6 +2294,17 @@ void TestSources(const std::string& src) {
 
 void TestSigmaRules() {
   CHECK(rl::SigmaComplete(0x7u, 0x7u));
+  {
+    mcla::gpu::denoiser::StartLatch start;
+    using mcla::gpu::denoiser::StartAttempt;
+    start.Observe(StartAttempt::kFailed, 640, 360);
+    CHECK(!rl::UseOwnedLocal(true, !start.unavailable()));
+    start.Observe(StartAttempt::kFailed, 640, 360);
+    CHECK(!rl::UseOwnedLocal(true, !start.unavailable()));
+    start.Observe(StartAttempt::kReady, 640, 360);
+    for (int i = 0; i < 3; ++i) start.Observe(StartAttempt::kFailed, 640, 360);
+    CHECK(rl::UseOwnedLocal(true, !start.unavailable()));
+  }
   CHECK(rl::SigmaComplete(0x5u, 0x7u));
   CHECK(!rl::SigmaComplete(0x7u, 0x3u));
   CHECK(!rl::SigmaComplete(0x1u, 0x0u));

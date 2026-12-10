@@ -69,6 +69,31 @@ constexpr Modes ScopeVendorClaims(Override chooser, Modes modes, const VendorCla
 }
 
 enum class Route { kFallback, kOwned, kNrd, kRayReconstruction, kRayRegeneration, kRaw };
+enum class StartAttempt { kNone, kReady, kFailed };
+
+// A device that repeatedly cannot start an effect is unavailable for the session.
+class StartLatch {
+ public:
+  bool Observe(StartAttempt attempt, uint32_t width, uint32_t height) {
+    if (latched_ || attempt == StartAttempt::kNone) return false;
+    if (attempt == StartAttempt::kReady) {
+      failures_ = 0;
+      return false;
+    }
+    if (width != width_ || height != height_) failures_ = 0;
+    width_ = width;
+    height_ = height;
+    if (++failures_ < 3) return false;
+    latched_ = true;
+    return true;
+  }
+  bool unavailable() const { return latched_; }
+  void Reset() { *this = {}; }
+
+ private:
+  uint32_t width_ = 0, height_ = 0, failures_ = 0;
+  bool latched_ = false;
+};
 enum class Reason {
   kNoInputs, kForcedOwned, kReplayRaw, kVendorAccepted, kVendorDeclined, kVendorIneligible, kVendorRawFallback,
   kNoAdapter, kNrdUnavailable, kMissingGuides, kNrdStartFailed, kNrdRecordFailed,

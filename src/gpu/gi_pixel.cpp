@@ -185,6 +185,7 @@ void GiPixel::Shutdown() {
   }
   denoise_.Shutdown();
   bounce_nrd_.reset();
+  nrd_start_.Reset();
   regen_pass_.Shutdown();
   regen_initialized_ = regen_ran_ = false;
   regen_previous_ = {};
@@ -582,7 +583,7 @@ void GiPixel::SelectRoute(bool replay_raw) {
   if (RequestsNrd(route.choice, replay_recording_)) {
     if (!bounce_nrd_) bounce_nrd_ = std::make_unique<BounceNrdPass>(*device_, *frames_, *heap_, *passes_);
     route.has_adapter = true;
-    route.component_ready = bounce_nrd_->available();
+    route.component_ready = bounce_nrd_->available() && !nrd_start_.unavailable();
     route.guides_ready = true;
   } else if (bounce_nrd_) {
     bounce_nrd_->Release();
@@ -745,15 +746,22 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     const auto& move = field_->move();
     const Cause reset = (move.cut ? Cause::kCameraCut : Cause::kNone) |
                         (move.relight ? Cause::kRelight : Cause::kNone);
+    denoiser::StartAttempt start = denoiser::StartAttempt::kNone;
     result_ = bounce_nrd_->Record(*list, {guide, view, signal_, direction_, hit_, depth_[parity_], normal_,
         in_.render[0], in_.render[1], in_.depth_slot, in_.normal_slot, in_.albedo_slot, in_.lin_slot,
-        stride, in_.sample0, in_.multisampled, in_.frame, reset});
+        stride, in_.sample0, in_.multisampled, in_.frame, reset}, &start);
+    if (nrd_start_.Observe(start, image_width_, image_height_)) {
+      REXLOG_WARN("[denoiser] bounce NRD unavailable for this session: three consecutive failures preparing its inputs or pipelines");
+      route_plan_.try_nrd_after_vendor = false;
+      route_plan_.otherwise = denoiser::Reason::kNrdUnavailable;
+      bounce_nrd_->Release();
+    }
     route_outcome_.nrd = result_ ? denoiser::NrdResult::kRecorded : denoiser::NrdResult::kRecordFailed;
   }
   const bool nrd_ok = result_ && !regen_ok;
   const bool retry_nrd = !regen_ok && rules::RetryNrdBounce(
       route_plan_.wanted == denoiser::Route::kNrd || route_plan_.try_nrd_after_vendor,
-      bounce_nrd_ && bounce_nrd_->available(), nrd_ok, replay_recording_);
+      bounce_nrd_ && bounce_nrd_->available() && !nrd_start_.unavailable(), nrd_ok, replay_recording_);
   if (retry_nrd && !nrd_retry_logged_) {
     REXLOG_WARN("[denoiser] bounce NRD did not record; the probe field remains visible and NRD will retry");
     nrd_retry_logged_ = true;
