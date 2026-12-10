@@ -750,13 +750,23 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     route_outcome_.nrd = result_ ? denoiser::NrdResult::kRecorded : denoiser::NrdResult::kRecordFailed;
   }
   const bool nrd_ok = result_ && !regen_ok;
+  const bool retry_nrd = !regen_ok && rules::RetryNrdBounce(
+      route_plan_.wanted == denoiser::Route::kNrd || route_plan_.try_nrd_after_vendor,
+      bounce_nrd_ && bounce_nrd_->available(), nrd_ok, replay_recording_);
+  if (retry_nrd && !nrd_retry_logged_) {
+    REXLOG_WARN("[denoiser] bounce NRD did not record; the probe field remains visible and NRD will retry");
+    nrd_retry_logged_ = true;
+  } else if (!retry_nrd && nrd_retry_logged_) {
+    REXLOG_INFO("[denoiser] bounce NRD retry ended");
+    nrd_retry_logged_ = false;
+  }
   if (regen_ok) {
     params_.raw = true;  // Use the original traced-depth mask. AMD alpha is hit distance, not history length.
   } else if (nrd_ok) {
     params_.resolved = true;
     params_.width = in_.render[0];
     params_.height = in_.render[1];
-  } else if (plan_.denoise) {
+  } else if (plan_.denoise && !retry_nrd) {
     rules::DenoiseView v;
     v.signal_slot = signal_.slot;
     v.depth_slot = depth_[parity_].slot;
@@ -834,7 +844,7 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     }
   }
   // This run is the next frame's history, unless it was a raw one: the denoiser's own history image was not written in it, so the next frame (raw or plain) starts the denoiser again.
-  have_prev_ = rules::KeepsHistory(plan_.raw) && !regen_ok;
+  have_prev_ = rules::KeepsHistory(plan_.raw) && !regen_ok && !retry_nrd;
   regen_previous_ = regen_ok ? regen_now_ : rgd::BounceHistoryKey{};
   regen_ran_ |= regen_ok;
   prev_frame_ = in_.frame;

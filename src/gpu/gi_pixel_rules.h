@@ -50,6 +50,12 @@
 
 namespace mcla::gpu::gi_pixel {
 
+// Retry the live NRD route on a later frame rather than switching the detail
+// layer to the owned filter. A replay keeps its own recording rules.
+constexpr bool RetryNrdBounce(bool requested, bool available, bool recorded, bool replay) {
+  return requested && available && !recorded && !replay;
+}
+
 inline constexpr uint32_t kFormatVersion = 1;
 inline constexpr uint32_t kNoSlot = gi::kNoSlot;
 
