@@ -886,6 +886,8 @@ void SourceChecks() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  Check(gp::NrdResolveShader(false) == 1, "single-sample NRD resolve uses Texture2D");
+  Check(gp::NrdResolveShader(true) == 2, "MSAA NRD resolve uses Texture2DMS");
   Check(gp::RetryNrdBounce(true, true, false, false), "an available NRD failure retries without the owned filter");
   Check(!gp::RetryNrdBounce(true, false, false, false), "an unavailable component permits the owned filter");
   Check(!gp::RetryNrdBounce(true, true, true, false), "a recorded NRD frame needs no retry");

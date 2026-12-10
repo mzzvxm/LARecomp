@@ -48,7 +48,8 @@ bool IsDxil(const nrd::ComputeShaderDesc& shader) {
 #endif
 
 template <typename DispatchExport, typename ShaderExport>
-bool CheckAdapter(const NrdModule& module, const char* dispatch_name, const char* shader_name, std::string& error) {
+bool CheckAdapter(const NrdModule& module, const char* dispatch_name, const char* shader_name, std::string& error,
+                  uint32_t variants = 2) {
   DispatchExport dispatch = nullptr;
   ShaderExport shader = nullptr;
   if (!Resolve(module, dispatch_name, dispatch, error) || !Resolve(module, shader_name, shader, error)) return false;
@@ -58,7 +59,7 @@ bool CheckAdapter(const NrdModule& module, const char* dispatch_name, const char
     error = std::string("invalid NRD dispatch table ") + dispatch_name;
     return false;
   }
-  for (uint32_t resolve = 0; resolve != 2; ++resolve) {
+  for (uint32_t resolve = 0; resolve != variants; ++resolve) {
     uint32_t bytes = 0;
     const auto* spirv = shader(resolve, 1, &bytes);
     if (!IsSpirv({spirv, bytes})) { error = std::string("invalid SPIR-V: ") + shader_name; return false; }
@@ -80,7 +81,7 @@ bool Probe(const NrdModule& module, NrdApi& api, std::string& error) {
       !Resolve(module, "GetComputeDispatches", api.get_compute_dispatches, error)) return false;
 
   if (!CheckAdapter<NrdBounceDispatchExport, NrdBounceShaderExport>(
-          module, "LarecompNrdBounceDispatchV1", "LarecompNrdBounceShaderV1", error) ||
+          module, "LarecompNrdBounceDispatchV1", "LarecompNrdBounceShaderV2", error, 3) ||
       !CheckAdapter<NrdSigmaDispatchExport, NrdSigmaShaderExport>(
           module, "LarecompNrdSigmaDispatchV1", "LarecompNrdSigmaShaderV3", error)) return false;
 

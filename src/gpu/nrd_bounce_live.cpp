@@ -75,7 +75,7 @@ struct BounceNrdPass::State {
   plume::RenderDescriptorSetBuilder bindings;
   std::array<uint32_t, 7> slots{};
   std::unique_ptr<plume::RenderPipelineLayout> layout;
-  std::array<std::unique_ptr<plume::RenderPipeline>, 2> pipeline;
+  std::array<std::unique_ptr<plume::RenderPipeline>, 3> pipeline;
 };
 
 struct BounceNrdPass::Recording {
@@ -96,7 +96,7 @@ BounceNrdPass::BounceNrdPass(Device& device, FrameRing& frames, BindlessHeap& he
   api_ = NrdModule::Open<Api>(directory, key, [](const NrdModule& module, Api& api, std::string& reason) {
     auto get = reinterpret_cast<NrdBounceDispatchExport>(module.Resolve("LarecompNrdBounceDispatchV1"));
     auto* table = get ? get() : nullptr;
-    api.shader = reinterpret_cast<NrdBounceShaderExport>(module.Resolve("LarecompNrdBounceShaderV1"));
+    api.shader = reinterpret_cast<NrdBounceShaderExport>(module.Resolve("LarecompNrdBounceShaderV2"));
     if (!table || !table->plume_abi || std::string_view(table->plume_abi) != LARECOMP_NRD_PLUME_ABI ||
         !table->create || !table->destroy || !table->record || !table->submitted || !table->release || !api.shader) {
       reason = "bounce dispatcher or Plume ABI mismatch";
@@ -153,7 +153,8 @@ bool BounceNrdPass::Prepare(uint32_t width, uint32_t height) {
   builder.begin(false, false);
   builder.addDescriptorSet(heap_.texture_set_builder());
   builder.addDescriptorSet(next->bindings);
-  builder.addPushConstant(0, 2, sizeof(Push), plume::RenderShaderStageFlag::COMPUTE);
+  builder.addDescriptorSet(heap_.texture_set_builder());
+  builder.addPushConstant(0, 3, sizeof(Push), plume::RenderShaderStageFlag::COMPUTE);
   builder.end();
   next->layout = device_.CreatePipelineLayout(builder, "bounce NRD layout");
   if (!next->layout) return false;
@@ -186,7 +187,7 @@ void BounceNrdPass::Dispatch(plume::RenderCommandList& list, const Frame& frame,
   }
   Push push{{state.width, state.height, frame.render_width, frame.render_height},
             {frame.depth_slot, frame.normal_slot, frame.albedo_slot, frame.ao_slot},
-            {frame.stride, frame.stride, 1, 0},
+            {frame.stride, frame.stride, 1, frame.sample0},
             {kConfig.hit_distance[0], kConfig.hit_distance[1], kConfig.hit_distance[2], gi_pixel::kReachM}};
   std::copy_n(frame.receiver.lin, 4, push.lin);
   std::copy_n(frame.receiver.right, 3, push.right);
@@ -196,7 +197,8 @@ void BounceNrdPass::Dispatch(plume::RenderCommandList& list, const Frame& frame,
   list.setComputePipelineLayout(state.layout.get());
   list.setComputeDescriptorSet(heap_.texture_set(), 0);
   list.setComputeDescriptorSet(set.get(), 1);
-  list.setPipeline(state.pipeline[resolve].get());
+  list.setComputeDescriptorSet(heap_.texture_set(), 2);
+  list.setPipeline(state.pipeline[resolve ? gi_pixel::NrdResolveShader(frame.multisampled) : 0].get());
   list.setComputePushConstants(0, &push, 0, sizeof(push));
   list.dispatch(gi_pixel::Groups(resolve ? frame.render_width : state.width),
                 gi_pixel::Groups(resolve ? frame.render_height : state.height), 1);
@@ -213,7 +215,7 @@ const HostImage* BounceNrdPass::Record(plume::RenderCommandList& list, const Fra
   if (!api_ || recording_ || !frame.direction.texture) return nullptr;
   const auto& view = frame.view;
   const auto w = view.resource.width, h = view.resource.height;
-  const history::Configuration dimensions{uint64_t(ActiveBackend()), 1, 0, frame.stride,
+  const history::Configuration dimensions{uint64_t(ActiveBackend()), 1, uint32_t(frame.multisampled), frame.stride,
                                           {w, h}, {frame.render_width, frame.render_height}};
   auto reset = frame.reset;
   if (!state_) reset |= history::Cause::kFirstUse;

@@ -583,7 +583,7 @@ void GiPixel::SelectRoute(bool replay_raw) {
     if (!bounce_nrd_) bounce_nrd_ = std::make_unique<BounceNrdPass>(*device_, *frames_, *heap_, *passes_);
     route.has_adapter = true;
     route.component_ready = bounce_nrd_->available();
-    route.guides_ready = !in_.multisampled;
+    route.guides_ready = true;
   } else if (bounce_nrd_) {
     bounce_nrd_->Release();
   }
@@ -746,7 +746,8 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     const Cause reset = (move.cut ? Cause::kCameraCut : Cause::kNone) |
                         (move.relight ? Cause::kRelight : Cause::kNone);
     result_ = bounce_nrd_->Record(*list, {guide, view, signal_, direction_, hit_, depth_[parity_], normal_,
-        in_.render[0], in_.render[1], in_.depth_slot, in_.normal_slot, in_.albedo_slot, in_.lin_slot, stride, in_.frame, reset});
+        in_.render[0], in_.render[1], in_.depth_slot, in_.normal_slot, in_.albedo_slot, in_.lin_slot,
+        stride, in_.sample0, in_.multisampled, in_.frame, reset});
     route_outcome_.nrd = result_ ? denoiser::NrdResult::kRecorded : denoiser::NrdResult::kRecordFailed;
   }
   const bool nrd_ok = result_ && !regen_ok;

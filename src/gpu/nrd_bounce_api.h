@@ -45,5 +45,6 @@ struct NrdBounceDispatchApi {
   void (*release)(void*) noexcept;
 };
 using NrdBounceDispatchExport = const NrdBounceDispatchApi* (*)() noexcept;
+// V2 shader variants: pack, single-sample resolve, multisample resolve.
 using NrdBounceShaderExport = const void* (*)(uint32_t resolve, uint32_t spirv, uint32_t* bytes) noexcept;
 }  // namespace mcla::gpu

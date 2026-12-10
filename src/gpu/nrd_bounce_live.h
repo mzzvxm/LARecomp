@@ -27,7 +27,8 @@ class BounceNrdPass {
     const HostImage& normal;
     uint32_t render_width, render_height;
     uint32_t depth_slot, normal_slot, albedo_slot, ao_slot;
-    uint32_t stride;
+    uint32_t stride, sample0;
+    bool multisampled;
     uint64_t id;
     denoiser_history::Cause reset;
   };
