@@ -189,12 +189,6 @@ class HeadlightRig {
   void NoteDroppedDraw() { ++dropped_draws_; }
 
  private:
-  // What one car's lens draws showed in this frame: the car is told by its own frame (gWorld: the lens draws of a car share it), not by a stencil ID,
-  // which the traffic's lens draws may not carry and which a menu's view of the car does not.
-  struct CarObservation {
-    headlight_rules::Pose pose;
-    std::vector<std::array<double, 3>> lenses;
-  };
   // The model-space box of a lens mesh, valid while its guest ranges are unchanged.
   struct LensBox {
     float lo[3] = {};
@@ -224,7 +218,7 @@ class HeadlightRig {
   uint64_t last_night_ = 0;  // the last frame that saw night
 
   // The frame being observed.
-  std::vector<CarObservation> cars_;
+  std::vector<headlight_rules::CarObservation> cars_;
   bool facts_read_ = false;  // the camera, the sun and the player's vehicle were read in this frame
   double camera_[3] = {};
   bool camera_ok_ = false;
