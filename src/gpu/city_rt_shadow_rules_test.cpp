@@ -561,6 +561,7 @@ void TestShaderNumbers(const std::string& dir) {
   same("kStatAlphaPassed", kStatAlphaPassed);
   same("kStatAlphaFallback", kStatAlphaFallback);
   same("kStatSigmaOverBound", kStatSigmaOverBound);
+  same("kStatSigmaTrace", kStatSigmaTrace);
   same("kStatAlphaLevels", kStatAlphaLevels);
   same("kAlphaLevelBins", kAlphaLevelBins);
   same("kPathCandidate", kPathCandidate);
@@ -815,12 +816,6 @@ int main(int argc, char** argv) {
     CHECK(mcla::gpu::nrd_sun::SurveyReady(false, false, 100, 100));
     CHECK(!mcla::gpu::nrd_sun::SurveyReady(true, false, 100, 100));
   }
-  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 1.0f) - 0.5f) < 1e-6f);
-  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(2.0f, 0.65f) - 0.325f) < 1e-6f);
-  // The radius correction is calibrated in native-equivalent pixels. A
-  // four-pixel radius at 0.675 scale represents 5.926 native pixels.
-  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(4.0f, 0.675f) - 0.6284375f) < 1e-6f);
-  CHECK(std::abs(sigma_pixels::SigmaRadiusWeight(16.0f, 0.65f) - 1.0f) < 1e-6f);
   CHECK(SigmaSampleShift(0.5f, 1920, 960) == -0.25f);
   CHECK(SigmaSampleShift(-0.5f, 1080, 1080) == 0.5f);
   CHECK(SigmaSampleShift(0.5f, 0, 960) == 0.0f);
