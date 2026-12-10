@@ -103,8 +103,9 @@ void PublishDlssRefusedModes(uint32_t refused) {
   g_dlss_refused.store(refused, std::memory_order_relaxed);
 }
 
-void PublishXeSSProbe(bool enabled, bool probed) {
-  g_xess_probe.store(uint32_t(enabled) | uint32_t(probed) << 1, std::memory_order_release);
+void PublishXeSSProbe(bool enabled, bool probed, bool available) {
+  g_xess_probe.store(uint32_t(enabled) | uint32_t(probed) << 1 | uint32_t(available) << 2,
+                     std::memory_order_release);
 }
 
 void PublishRunningUpscaler(Upscaler running) {
@@ -137,6 +138,7 @@ UpscalerAvailability GetUpscalerAvailability() {
   const uint32_t xess = g_xess_probe.load(std::memory_order_acquire);
   a.xess_probe_enabled = (xess & 1u) != 0;
   a.xess_probed = (xess & 2u) != 0;
+  a.xess_available = (xess & 4u) != 0;
   a.dlss_modes_refused = g_dlss_refused.load(std::memory_order_relaxed);
   a.running = g_running.load(std::memory_order_relaxed);
   a.kept = g_kept.load(std::memory_order_relaxed);
