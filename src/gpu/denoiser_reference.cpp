@@ -405,7 +405,7 @@ class Pass::Impl {
               uint32_t width, uint32_t height, const HostImage& signal, const GiField& field,
               const RtWorldFrame& world, const CityHitScene& hit, plume::RenderBuffer& rows);
   void BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
-                  Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples, uint64_t frame);
+                  Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples, uint64_t frame, bool composite);
   void EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, denoiser::Outcome outcome);
   void Present(uint64_t tag);
 
@@ -441,6 +441,7 @@ class Pass::Impl {
   size_t apply_plane_bytes_ = 0;
   uint32_t apply_pitch_ = 0;
   std::optional<denoiser::Result> apply_route_;
+  bool apply_composite_ = false;
   uint64_t serial_ = 0;
   SourceSelection selection_;
   uint64_t candidate_frame_ = 0;
@@ -601,7 +602,7 @@ void Pass::Impl::Readback(plume::RenderCommandList& list, size_t bytes) {
 
 void Pass::Impl::BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture,
                             plume::RenderFormat format, Layout layout, uint32_t width, uint32_t height,
-                            uint32_t scale, uint32_t samples, uint64_t frame) {
+                            uint32_t scale, uint32_t samples, uint64_t frame, bool composite) {
   const std::lock_guard lock(g_mutex);
   if (!Active() || serial_ != g_session.serial || !g_session.capture_apply || g_session.source ||
       !recorded_ || !work_ || frame != candidate_frame_) return;
@@ -622,6 +623,7 @@ void Pass::Impl::BeginApply(plume::RenderCommandList& list, plume::RenderTexture
     return;
   }
   apply_target_ = &texture;
+  apply_composite_ = composite;
   apply_layout_ = layout;
   CopyApply(list, 0);
 }
@@ -668,6 +670,7 @@ bool Pass::Impl::PublishApply() {
   applied->facts.Set("update", g_session.source_update);
   applied->facts.Set("crop", Array(g_session.crop));
   applied->facts.Set("format", "rgba16_float");
+  applied->facts.Set("apply_mode", apply_composite_ ? "composite" : "standalone");
   applied->facts.Set("denoiser_used", denoiser::Name(*apply_route_->used));
   applied->facts.Set("denoiser_reason", denoiser::Name(apply_route_->reason));
   g_session.applied = std::move(applied);
@@ -988,8 +991,8 @@ void Pass::Record(plume::RenderCommandList& list, const GiPixel::Inputs& in, con
   impl_->Record(list, in, push, width, height, signal, field, world, hit, rows);
 }
 void Pass::BeginApply(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
-                      Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples, uint64_t frame) {
-  impl_->BeginApply(list, texture, format, layout, width, height, scale, samples, frame);
+                      Layout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples, uint64_t frame, bool composite) {
+  impl_->BeginApply(list, texture, format, layout, width, height, scale, samples, frame, composite);
 }
 void Pass::EndApply(plume::RenderCommandList& list, const denoiser::Plan& plan, const denoiser::Outcome& outcome) {
   impl_->EndApply(list, plan, outcome);

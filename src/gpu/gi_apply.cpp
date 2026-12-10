@@ -654,6 +654,15 @@ void GiApply::DrawAdd(plume::RenderCommandList* list, const Pending& draw) const
   pass_timing_->Mark(list, "after gi apply");
 }
 
+void GiApply::ReferenceCompositeBegin(plume::RenderCommandList& list, plume::RenderTexture& texture, plume::RenderFormat format,
+                                      plume::RenderTextureLayout layout, uint32_t width, uint32_t height, uint32_t scale, uint32_t samples) {
+  if (pixel_) pixel_->ReferenceApplyBegin(list, texture, format, layout, width, height, scale, samples, true);
+}
+
+void GiApply::ReferenceCompositeEnd(plume::RenderCommandList& list) {
+  if (pixel_) pixel_->ReferenceApplyEnd(list);
+}
+
 void GiApply::FinishComposite(plume::RenderCommandList* list, bool composited) {
   if (!composited && pending_.pipeline) DrawAdd(list, pending_);
   if (list && pending_.pipeline && pixel_) pixel_->ReplayResolveEnd(*list);
