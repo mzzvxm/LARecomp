@@ -524,6 +524,10 @@ void CheckPacingWiring(const std::filesystem::path& src) {
 
   const auto renderer = ReadSource(src / "gpu/renderer.cpp");
   const auto chain = ReadSource(src / "gpu/swap_chain.cpp");
+  Check(renderer.find("xess_present_multiplier") == std::string::npos &&
+        chain.find("xess_present_multiplier_") == std::string::npos,
+        "XeSS pacing does not publish an unused Vulkan present multiplier");
+  has(poll, "chain.XessConfiguredMultiplier()", "XeLL uses the applied XeSS multiplier");
   has(Between(chain, "static bool Release(std::unique_ptr<XessProxy>&", "static std::unique_ptr<XessProxy> Prepare("),
       "!latency::XellProxyCallsRetired()", "shutdown retains the proxy if a XeLL call has not returned");
   has(Between(renderer, "void Renderer::ExecutePresent(PresentSource", "void Renderer::ExecutePresentGenerated("),
