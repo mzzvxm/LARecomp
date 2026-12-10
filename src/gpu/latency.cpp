@@ -615,6 +615,7 @@ bool PollXellPacing(Device& device, SwapChain& chain,
 #if defined(LARECOMP_GPU_HAS_D3D12)
   auto& m = M();
   if (m.xell_pacing.NeedsRecovery() && chain.using_xess_proxy()) return true;
+  // A permanently stuck XeLL call or GPU wait cannot be retired safely.
   if (m.xell_pacing.NeedsRecovery() && !chain.using_xess_proxy() && m.xell_ids.Quiesced() &&
       prepare_proxy_rebuild()) {
     std::shared_ptr<XellReducer> retiring;
