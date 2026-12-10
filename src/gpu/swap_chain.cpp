@@ -31,6 +31,7 @@
 #include <plume_vulkan.h>
 #endif
 #if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+#include "fg_xess_present_capture.h"
 #include "fg_xess_frame_inputs.h"
 #include "fg_xess_sdk_tags.h"
 #include "latency_backend.h"
@@ -175,6 +176,7 @@ struct SwapChain::XessProxy {
   int last_skip = 0;
   int last_warning = 0;
   bool failed = false;
+  ComPtr<IDXGIFactory4> capture_factory;
 
   static bool Check(const char* step, xefg_swapchain_result_t result) {
     if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS) return true;
@@ -268,16 +270,27 @@ struct SwapChain::XessProxy {
       return {};
     }
     ComPtr<IDXGISwapChain4> chain;
+    const bool capture = larecomp::settings::debug_menu.Get() &&
+                         larecomp::settings::mcla_test_xess_present_capture.Get();
+    if (capture) {
+      auto readback = std::make_shared<fg_capture::Readback>(
+          queue, std::filesystem::u8path(larecomp::settings::mcla_director_root.Get()));
+      proxy.capture_factory.Attach(new fg_capture::Factory(factory, [readback](IDXGISwapChain4* native) {
+        readback->Record(native);
+      }));
+      REXLOG_INFO("[gpu] XeSS FG: native present capture is ready");
+    }
     // The SDK starts disabled. Plume takes exactly the reference returned here.
     if (!Check("initialize proxy", api.xefgSwapChainD3D12InitFromSwapChainDesc(
-              proxy.context, window, &desc, fullscreen, queue, factory, &params)) ||
+              proxy.context, window, &desc, fullscreen, queue,
+              capture ? proxy.capture_factory.Get() : factory, &params)) ||
         proxy.device.CheckLost("XeSS swap chain initialization") ||
         !Check("enable UI composition", api.xefgSwapChainSetUiCompositionState(
               proxy.context, XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED)) ||
         proxy.device.CheckLost("XeSS UI composition") ||
         !Check("get proxy", api.xefgSwapChainD3D12GetSwapChainPtr(proxy.context, IID_PPV_ARGS(&chain))) ||
         !chain || proxy.device.CheckLost("XeSS proxy acquisition")) return {};
-    if (larecomp::settings::debug_menu.Get() && std::getenv("LARECOMP_XESS_FG_MARK_GENERATED")) {
+    if (capture || (larecomp::settings::debug_menu.Get() && std::getenv("LARECOMP_XESS_FG_MARK_GENERATED"))) {
       if (Check("mark generated frames", api.xefgSwapChainEnableDebugFeature(
               proxy.context, XEFG_SWAPCHAIN_DEBUG_FEATURE_TAG_INTERPOLATED_FRAMES, 1, nullptr))) {
         REXLOG_INFO("[gpu] XeSS FG: generated-frame marks enabled");
