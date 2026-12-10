@@ -114,7 +114,7 @@ class GBuffer {
   bool has_pause_fx_camera() const { return pause_fx_ready_ && !suppressed_; }
   gbuffer::PauseFxView published_pause_fx() const { return published_pause_fx_; }
   bool AllowsMainSamples(uint32_t samples) const;
-  bool CarriesPauseSidecar() const { return gbuffer::IsPauseWorld(window_samples_) && !tally_.mixed(); }
+  bool CarriesPauseSidecar() const { return gbuffer::IsPauseWorld(window_samples_, view_context::Current()) && !tally_.mixed(); }
   void NotePauseWrite() { pause_written_ = true; }
   // A draw whose sidecar pipeline was still being made went without the sidecar (Scene: the key falls back to the guest's).
   void NoteFallbackDraw() { ++fallback_draws_; }
@@ -125,7 +125,7 @@ class GBuffer {
   // The camera the frame's draws hand their shaders (the derivative normal, a fragment's world point): the last frame's; null when there is none this frame (the first frame, a
   // different view's frame before it, an anchor whose constants gave none).
   const gbuffer::CameraAxes* camera(uint32_t guest_samples) const {
-    return camera_.Previous(gbuffer::IsPauseWorld(guest_samples) ? pause_fx_candidate_ : gbuffer::PauseFxView::kNone);
+    return camera_.Previous(gbuffer::IsPauseWorld(guest_samples, view_context::Current()) ? pause_fx_candidate_ : gbuffer::PauseFxView::kNone);
   }
   // A writer's constants were filled, with the camera rows (true) or without (false: the shaders that need them write "no data"); for the log.
   void NoteCameraRows(bool had) { ++(had ? camera_rows_ : camera_missing_); }
