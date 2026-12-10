@@ -149,6 +149,24 @@ int main(int argc, char** argv) {
     gpu.xess_fg.reset(); gpu.xess_fg_running.reset(); gpu.xess_fg_device_maximum.reset();
     gpu.xess_fg_maximum.reset(); gpu.xess_fg_multiplier.reset(); gpu.xess_fg_reason.reset();
   }
+  {
+    auto doc = Parse(machine::Serialize(facts, false, kUtc));
+    const auto* xell = doc.Path("features.latency.xell");
+    Check(xell && xell->IsNull(), "unprobed XeLL stays unknown");
+    gpu.xell = false;
+    gpu.xell_reason = "XeLL requires XeSS frame generation on this GPU";
+    gpu.xell_required = true;
+    gpu.xell_running = true;
+    doc = Parse(machine::Serialize(facts, false, kUtc));
+    xell = doc.Path("features.latency.xell");
+    const auto* reason = doc.Path("features.latency.xell_reason");
+    const auto* required = doc.Path("features.latency.xell_required");
+    const auto* running = doc.Path("features.latency.xell_running");
+    Check(xell && xell->IsBool() && !xell->b && reason && reason->IsString() &&
+          reason->s == *gpu.xell_reason && required && required->IsBool() && required->b &&
+          running && running->IsBool() && running->b, "XeSS FG can require XeLL where standalone is refused");
+    gpu.xell.reset(); gpu.xell_reason.reset(); gpu.xell_required.reset(); gpu.xell_running.reset();
+  }
   for (const auto value : {std::optional<bool>{}, std::optional<bool>{false}, std::optional<bool>{true}}) {
     gpu.dlss_files = value;
     const auto doc = Parse(machine::Serialize(facts, true, kUtc));

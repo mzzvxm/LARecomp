@@ -486,19 +486,30 @@ const char* XellAdapterRefusal(const Device& device) {
 
 std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain, bool pass_through) {
   const char* adapter_refusal = XellAdapterRefusal(device);
+  const auto adapter_reason = device.description().vendor != plume::RenderDeviceVendor::INTEL
+                                  ? XellReason::kNeedsFg : XellReason::kUnknown;
   if (adapter_refusal && !pass_through) {
+    PublishXellProbe(adapter_reason);
     REXLOG_INFO("[gpu] XeLL standalone: {}", adapter_refusal);
     return {};
   }
 #ifdef LARECOMP_XESS_ENABLED
   const auto* api = xess::GetLlApi();
   if (!api) {
+    const auto verdict = xess::StartupStatus()[1].verdict;
+    const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
+                       verdict == xess::Verdict::kWrongVersion;
+    PublishXellProbe(XellProbeResult(adapter_reason, bool(adapter_refusal), false,
+                                     files ? XellReason::kFiles : XellReason::kFailed));
     REXLOG_INFO("[gpu] XeLL standalone: {}; pass-through unavailable", xess::StartupStatus()[1].detail);
     return {};
   }
   auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
   std::string why = "no D3D12 device";
   auto reducer = native ? D3D12Xell::Create(native, *api, why) : nullptr;
+  const auto failure = why == "unsupported driver" ? XellReason::kDriver
+                       : why == "unsupported device" ? XellReason::kDevice : XellReason::kFailed;
+  PublishXellProbe(XellProbeResult(adapter_reason, bool(adapter_refusal), bool(reducer), failure));
   std::string_view verdict = "eligible";
   if (chain.present_topology() != PresentTopology::kSameAdapter) {
     verdict = chain.present_topology() == PresentTopology::kCrossAdapter
@@ -512,6 +523,7 @@ std::shared_ptr<XellReducer> CreateXellReducer(Device& device, SwapChain& chain,
               reducer ? std::string_view("mode off, cap off") : std::string_view(why));
   return reducer;
 #else
+  PublishXellProbe(adapter_refusal ? adapter_reason : XellReason::kFiles);
   (void)device;
   (void)chain;
   REXLOG_INFO("[gpu] XeLL standalone: kit unavailable; pass-through unavailable");

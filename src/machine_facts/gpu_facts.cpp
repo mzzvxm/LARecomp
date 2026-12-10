@@ -412,6 +412,15 @@ void RefreshGpuFacts(GpuFacts& out) {
   }
   out.latency = latency::KindFact(latency::AvailableKind());
   out.latency_auto = latency::AutoIsOn();
+  const auto xell = latency::GetXellAvailability();
+  const bool xell_known = xell.reason != latency::XellReason::kUnknown &&
+                          xell.reason != latency::XellReason::kDisplayUnknown &&
+                          xell.reason != latency::XellReason::kPending;
+  out.xell = xell_known ? std::optional{xell.reason == latency::XellReason::kReady} : std::nullopt;
+  const char* xell_reason = latency::XellReasonText(xell.reason);
+  out.xell_reason = *xell_reason ? std::optional{std::string(xell_reason)} : std::nullopt;
+  out.xell_required = (xell_known || xell.required) ? std::optional{xell.required} : std::nullopt;
+  out.xell_running = (xell_known || xell.running) ? std::optional{xell.running} : std::nullopt;
 
   const auto rr = dlss::GetRayReconstructionFacts();
   const auto amd = rayregen::MenuFacts();
