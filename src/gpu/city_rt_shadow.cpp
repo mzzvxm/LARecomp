@@ -521,6 +521,28 @@ CityRtShadow::Result CityRtShadow::Record(plume::RenderCommandList* list, const 
     const auto stamp = vis::CurrentFrameStamp(vis::Bit(vis::kShadowRtSun));
     const auto update = stamp.tagged && (stamp.mask & vis::Bit(vis::kShadowRtSun))
         ? std::optional{stamp.update} : std::nullopt;
+    if (update && sigma_image && sigma_guard_set) {
+      auto readback = device_->CreateBuffer(plume::RenderBufferDesc::ReadbackBuffer(sizeof(uint32_t)), "city sun guard capture");
+      auto work = frames_->TrackWork();
+      if (readback && work) {
+        list->barriers(Stage::COPY, plume::RenderBufferBarrier(counters_.get(), plume::RenderBufferAccess::READ));
+        list->copyBufferRegion(plume::RenderBufferReference(readback.get(), 0),
+                               plume::RenderBufferReference(counters_.get(), rules::kStatSigmaCap * sizeof(uint32_t)), sizeof(uint32_t));
+        auto keep = std::shared_ptr<plume::RenderBuffer>(std::move(readback));
+        frames_->RetireAction([keep = std::move(keep), work, update = *update] {
+          const char* applied = "unknown";
+          if (FrameWorkCompleted(work)) {
+            if (const auto* mapped = static_cast<const uint32_t*>(keep->map())) {
+              applied = *mapped ? "true" : "false";
+              keep->unmap();
+            }
+          }
+          REXLOG_DEBUG("[denoiser] city-sun guard update {} applied {}", update, applied);
+        });
+      } else {
+        REXLOG_DEBUG("[denoiser] city-sun guard update {} applied unknown", *update);
+      }
+    }
     if (auto work = frames_->TrackWork()) {
       sigma_route_work_ = SigmaRouteWork{std::move(work), route, outcome, in.frame, update, sigma_image && bool(sigma_guard_set)};
     }
