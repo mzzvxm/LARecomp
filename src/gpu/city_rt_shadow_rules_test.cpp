@@ -802,6 +802,13 @@ int main(int argc, char** argv) {
         sigma_pixels::kSigmaKernelPixels);
   {
     namespace grid = mcla::gpu::nrd_sun;
+    const auto measured = grid::ChooseGrid(1920, 1080, grid::kDriveRadiusPixels,
+                                            grid::kDriveRadiusHeadroom, sigma_pixels::kSigmaKernelPixels);
+    CHECK(measured.width == 580 && measured.height == 326 && measured.fits);
+    CHECK(grid::kDriveRadiusPixels * grid::kDriveRadiusHeadroom * measured.height / 1080.0 <=
+          sigma_pixels::kSigmaKernelPixels);
+    CHECK(grid::kDriveRadiusPixels * grid::kDriveRadiusHeadroom * (measured.height + 1) / 1080.0 >
+          sigma_pixels::kSigmaKernelPixels);
     const double footprint = sigma_pixels::SigmaProjectedRadius(58.0f, far_tangent, 15.0f, tan_43, 1080.0f);
     const auto coarse = grid::ChooseGrid(1920, 1080, footprint, 1.25, sigma_pixels::kSigmaKernelPixels);
     CHECK(coarse.width == 442 && coarse.height == 249 && coarse.fits);
