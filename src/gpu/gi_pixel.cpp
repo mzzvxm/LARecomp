@@ -770,9 +770,9 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     }
   }
   const bool nrd_ok = result_ && !regen_ok;
-  const bool retry_nrd = !regen_ok && rules::RetryNrdBounce(
-      route_plan_.wanted == denoiser::Route::kNrd || route_plan_.try_nrd_after_vendor,
-      bounce_nrd_ && bounce_nrd_->available() && !nrd_start_.unavailable(), nrd_ok, replay_recording_);
+  const bool nrd_requested = route_plan_.wanted == denoiser::Route::kNrd || route_plan_.try_nrd_after_vendor;
+  const bool nrd_available = bounce_nrd_ && bounce_nrd_->available() && !nrd_start_.unavailable();
+  const bool retry_nrd = !regen_ok && rules::RetryNrdBounce(nrd_requested, nrd_available, nrd_ok, replay_recording_);
   if (retry_nrd && !nrd_retry_logged_) {
     REXLOG_WARN("[denoiser] bounce NRD did not record; the probe field remains visible and NRD will retry");
     nrd_retry_logged_ = true;
@@ -786,7 +786,7 @@ void GiPixel::RecordDenoise(plume::RenderCommandList* list) {
     params_.resolved = true;
     params_.width = in_.render[0];
     params_.height = in_.render[1];
-  } else if (plan_.denoise && !retry_nrd) {
+  } else if (rules::UseOwnedBounce(plan_.denoise, nrd_requested, nrd_available, nrd_ok, replay_recording_)) {
     rules::DenoiseView v;
     v.signal_slot = signal_.slot;
     v.depth_slot = depth_[parity_].slot;
