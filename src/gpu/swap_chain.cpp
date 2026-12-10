@@ -35,6 +35,7 @@
 #include "fg_xess_present_capture.h"
 #include "fg_xess_frame_inputs.h"
 #include "fg_xess_multiplier.h"
+#include "fg_xess_probe.h"
 #include "fg_xess_sdk_tags.h"
 #include "latency_backend.h"
 #include "xess_api.h"
@@ -209,6 +210,45 @@ struct SwapChain::XessProxy {
     }
     REXLOG_WARN("[gpu] XeSS FG: {} failed ({})", step, int(result));
     return false;
+  }
+
+  static void Probe(Device& device) {
+    g_xess_fg_status.Set(XessFgReason::kProbing);
+    if (device.CheckLost("before XeSS FG probe")) {
+      g_xess_fg_status.Set(XessFgReason::kDeviceLost);
+      return;
+    }
+    const auto* api = xess::GetFgApi();
+    const auto* ll = xess::GetLlApi();
+    if (!api || !ll) {
+      const auto verdict = xess::StartupStatus()[api ? 1 : 2].verdict;
+      const bool files = verdict == xess::Verdict::kMissing || verdict == xess::Verdict::kWrongFile ||
+                         verdict == xess::Verdict::kWrongVersion;
+      g_xess_fg_status.Set(files ? XessFgReason::kFiles : api ? XessFgReason::kLatency : XessFgReason::kFailed);
+      return;
+    }
+    auto* native = static_cast<ID3D12Device*>(backend::NativeDeviceOf(device.device()).device);
+    if (!native) { g_xess_fg_status.Set(XessFgReason::kFailed); return; }
+    const auto result = [&](const char* name, xefg_swapchain_result_t code) {
+      if (int(code) > 0) {
+        REXLOG_WARN("[gpu] XeSS FG: {} warning ({})", name, int(code));
+        return XessFgReason::kReady;
+      }
+      return Check(name, code) ? XessFgReason::kReady : g_xess_fg_status.Read().reason;
+    };
+    const auto probed = ProbeXessFg<xefg_swapchain_handle_t>(
+        [&](auto& context) { return result("probe context", api->xefgSwapChainD3D12CreateContext(native, &context)); },
+        [&](auto context, uint32_t& maximum) {
+          xefg_swapchain_properties_t properties{};
+          const auto reason = result("probe properties", api->xefgSwapChainGetProperties(context, &properties));
+          maximum = properties.maxSupportedInterpolations;
+          return reason;
+        },
+        [&](auto context) { return result("destroy probe", api->xefgSwapChainDestroy(context)); },
+        [&] { return device.CheckLost("XeSS FG probe"); });
+    g_xess_fg_status.Set(probed.reason, probed.device_max, probed.maximum, probed.multiplier, probed.running);
+    REXLOG_INFO("[gpu] XeSS FG: capability probe {}, maximum {}x",
+                probed.reason == XessFgReason::kReady ? "ready" : XessFgReasonText(probed.reason), probed.maximum);
   }
 
   void Warn(xefg_swapchain_result_t result) {
@@ -520,6 +560,11 @@ bool SwapChain::Initialize(Device& device, plume::RenderWindow window, const Opt
   display_probe_ = std::make_unique<DisplayProbe>();
   display_probe_->render_luid = backend::NativeDeviceOf(device.device()).adapter_luid;
   RefreshPresentTopology();
+#endif
+#if defined(LARECOMP_XESS_ENABLED) && defined(LARECOMP_GPU_HAS_D3D12)
+  // Initialization precedes the render thread, so this probe cannot overlap a proxy context.
+  if (ActiveBackend() == Backend::kD3D12 && !xess_proxy_) XessProxy::Probe(device);
+  if (device.IsLost()) return false;
 #endif
   return true;
 }
