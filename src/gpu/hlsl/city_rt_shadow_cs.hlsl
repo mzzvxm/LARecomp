@@ -339,7 +339,7 @@ float4 TraceSun(uint2 pixel, uint2 size, float t, float3 p, float car_visibility
     {
         const float distance = NearestSunHit(origin, n, lift, pixel, ray_mask, cone);
         g_distance[pixel] = float4(distance, n);
-        const float radiusPixels = kSigmaDiscFit * distance * g_push.light.w / cone;
+        const float radiusPixels = SigmaProjectedRadius(distance, g_push.light.w, t, g_push.lens.y, float(size.y));
         // SIGMA divides the packed radius by the world size of a native pixel
         // at this view Z, then clamps it to SIGMA_MAX_PIXEL_RADIUS.
         if (WaveActiveAnyTrue(distance < kSunRayMiss && radiusPixels > kSigmaKernelPixels) && WaveIsFirstLane())
