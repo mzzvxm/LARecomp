@@ -2248,6 +2248,10 @@ else()
                 message(FATAL_ERROR "LARECOMP_DXC_MACOS_LIB does not exist")
             endif()
             larecomp_stage(larecomp D3D12/libdxcompiler.dylib dll SOURCE "${LARECOMP_DXC_MACOS_LIB}")
+            larecomp_stage(larecomp D3D12/LICENSE-LLVM.txt licence LICENCE_FOR D3D12/libdxcompiler.dylib
+                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12/LICENSE-LLVM.txt")
+            larecomp_stage(larecomp D3D12/LICENCE-MIT.txt licence LICENCE_FOR D3D12/libdxcompiler.dylib
+                SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/D3D12/LICENCE-MIT.txt")
         endif()
     endif()
 
