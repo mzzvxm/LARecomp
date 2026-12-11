@@ -72,6 +72,26 @@ inline std::string RemovedReasonText(bool vulkan, int64_t reason) {
   return *name ? std::format("{:#010x} ({})", hr, name) : std::format("{:#010x}", hr);
 }
 
+// MTLCommandBufferError codes, reported after a failed command buffer completes.
+inline std::string MetalCommandBufferErrorText(int64_t reason) {
+  const char* name = nullptr;
+  switch (reason) {
+    case 1: name = "internal error"; break;
+    case 2: name = "timeout"; break;
+    case 3: name = "page fault"; break;
+    case 4: name = "device access revoked"; break;
+    case 7: name = "not permitted"; break;
+    case 8: name = "out of memory"; break;
+    case 9: name = "invalid resource"; break;
+    case 10: name = "memoryless resource failure"; break;
+    case 11: name = "device removed"; break;
+    case 12: name = "stack overflow"; break;
+    default: break;
+  }
+  return name ? std::format("Metal command buffer {} ({})", name, reason)
+              : std::format("Metal command buffer error {}", reason);
+}
+
 // VkDeviceFaultAddressTypeEXT, in words.
 inline const char* AddressTypeName(uint32_t type) {
   switch (type) {

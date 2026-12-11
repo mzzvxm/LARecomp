@@ -766,10 +766,14 @@ bool Device::CheckLost(const char* context) {
     if (!device_fault::WriteLossMarker(loss_marker_path_)) {
       REXLOG_WARN("[gpu] could not write device-loss marker");
     }
+    std::string reason_text = device_fault::RemovedReasonText(ActiveBackend() == Backend::kVulkan, reason);
+#if defined(LARECOMP_GPU_HAS_METAL)
+    if (ActiveBackend() == Backend::kMetal) reason_text = device_fault::MetalCommandBufferErrorText(reason);
+#endif
     const std::string summary = std::format(
         "device lost, noticed at {}: reason {} (frame {}, {} on {}) | build {}",
         context ? context : "?",
-        device_fault::RemovedReasonText(ActiveBackend() == Backend::kVulkan, reason),
+        reason_text,
         frame(), BackendName(), device_->getDescription().name, larecomp::kBuildId);
     WriteLossReport(std::span(&summary, 1), false);
     rex::log::Flush();

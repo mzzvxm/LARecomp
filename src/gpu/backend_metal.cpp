@@ -74,9 +74,12 @@ bool SupportsPackedColourTarget(plume::RenderDevice*) { return false; }
 void* CreateLossProbe(plume::RenderDevice*) { return nullptr; }
 void DestroyLossProbe(plume::RenderDevice*, void*) {}
 bool StopBackgroundWork(plume::RenderDevice*) { return false; }
-int64_t DeviceRemovedReason(plume::RenderDevice*, void*) { return 0; }
+int64_t DeviceRemovedReason(plume::RenderDevice* p, void*) {
+  auto* device = static_cast<plume::MetalDevice*>(p);
+  return device ? device->commandBufferError->load(std::memory_order_acquire) : 0;
+}
 std::vector<std::string> DescribeDeviceFault(plume::RenderDevice*) { return {}; }
-std::string DescribeLossReporting(plume::RenderDevice*, void*, bool) { return "Metal device-loss reporting is unavailable"; }
+std::string DescribeLossReporting(plume::RenderDevice*, void*, bool) { return "Metal command-buffer failures are reported on completion"; }
 bool QueryPresentStatistics(plume::RenderSwapChain*, PresentStatistics&) { return false; }
 bool NeedsSwapChainResize(const plume::RenderSwapChain& chain, bool recovery) { return recovery || chain.needsResize(); }
 std::string DefaultAdapterName() { return {}; }
