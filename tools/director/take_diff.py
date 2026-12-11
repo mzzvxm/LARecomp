@@ -75,7 +75,7 @@ HEX_COLS = {"amb_hash", "h_player", "h_racers", "h_world", "h_cam", "h_amb", "h_
 STR_COLS = {"mark"}
 GROUPS = ["h_player", "h_racers", "h_world", "h_cam", "h_amb", "h_clock"]
 GROUP_NAMES = {"h_player": "player", "h_racers": "racers", "h_world": "world", "h_cam": "cam", "h_amb": "amb", "h_clock": "clock"}
-META = {"tick", "mark", "wall_ms"}
+META = {"tick", "mark", "wall_ms", "steady_us"}
 PADDING = {"p_m3", "p_m7", "p_m11", "p_m15", "cam_m3", "cam_m7", "cam_m11", "cam_m15"}   # the fourth word of each row: uninitialised memory (1e19, NaN), never state
 DERIVED = {"p_vx", "p_vy", "p_vz"} | PADDING
 CLOCKS = {"frame_ctr", "clock_total", "clock_game", "mode_timer", "audio_clock", "audio_ms", "rec_pos", "h_clock"}
@@ -544,7 +544,7 @@ RELATIVE = ("frame_ctr", "capture_update", "clock_total", "clock_game", "mode_ti
 CLOCK_COLS = {"scene_t", "dt", "dt_unscaled", "time_scale", *RELATIVE}
 WORLD_COLS = {"weather", "paused", "live", "scene_state"}
 COUNT_COLS = {"p_ok", "cam_ok", "n_cars"}
-META2 = {"tick", "mark", "wall_ms", "lost"}
+META2 = {"tick", "mark", "wall_ms", "steady_us", "lost"}
 HASH2 = {"h_player", "h_cars", "h_world", "h_cam", "hash", "chain"}
 
 # class -> default tolerance (absolute, in the log's own units: metres, metres a second, hours, seconds). 0 = the values must be equal.
@@ -1037,6 +1037,13 @@ def selftest(exe=None):
     synth(p("a2.csv"))
     rc, text = run([p("a.csv"), p("a2.csv")])
     check("identical logs", rc == 0 and "IDENTICAL over 400 rows" in text and "chain hashes agree" in text, text)
+    for name, stamp in (("a.csv", "100"), ("a2.csv", "999")):
+        lines = open(p(name), encoding="utf-8").read().splitlines()
+        lines[1] += ",steady_us"
+        lines[2:] = [line + "," + stamp for line in lines[2:]]
+        open(p(name), "w", encoding="utf-8", newline="").write("\n".join(lines) + "\n")
+    rc, text = run([p("a.csv"), p("a2.csv")])
+    check("v1: different steady clocks are metadata", rc == 0 and "IDENTICAL" in text, text)
 
     synth(p("b.csv"), car_dx=(120, 1e-4))
     rc, text = run([p("a.csv"), p("b.csv")])
@@ -1168,6 +1175,13 @@ def selftest_v2(run, check, p, exe=None):
     rc, text = run([p("v_a.csv"), p("v_a2.csv")])
     check("v2: identical logs", rc == 0 and "VERDICT: IDENTICAL over 280 rows" in text and "bit for bit" in text, text)
     check("v2:    ... compared while the scene runs, aligned on its start", "A row 20, B row 20" in text and "real time" not in text, text)
+    synth2(p("v_clock_a.csv"), extra_col="steady_us")
+    synth2(p("v_clock_b.csv"), extra_col="steady_us")
+    lines = open(p("v_clock_b.csv"), encoding="utf-8").read().splitlines()
+    lines[2:-1] = [line.rsplit(",", 1)[0] + ",987654" for line in lines[2:-1]]
+    open(p("v_clock_b.csv"), "w", encoding="utf-8", newline="").write("\n".join(lines) + "\n")
+    rc, text = run([p("v_clock_a.csv"), p("v_clock_b.csv")])
+    check("v2: different steady clocks are metadata", rc == 0 and "IDENTICAL" in text, text)
 
     synth2(p("v_j.csv"), jitter=8e-6)
     rc, text = run([p("v_a.csv"), p("v_j.csv")])
