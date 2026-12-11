@@ -1453,6 +1453,9 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
                     -spirv -fvk-use-dx-layout -Fh "${_output}" -Vn g_metal_shader_${_stage}_fixture_spirv "${_source}"
             DEPENDS "${_source}" VERBATIM)
         target_sources(larecomp_metal_render_test PRIVATE "${_output}")
+        if(_stage STREQUAL "sample")
+            target_sources(larecomp_metal_convert_test PRIVATE "${_output}")
+        endif()
     endforeach()
     target_include_directories(larecomp_metal_render_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"
