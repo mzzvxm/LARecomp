@@ -11,7 +11,7 @@ class NrdOcclusionPass {
   NrdOcclusionPass(Device&, FrameRing&, HostPasses&);
   ~NrdOcclusionPass();
   bool available() const { return bool(api_); }
-  bool Prepare(uint32_t width, uint32_t height, float reach);
+  bool Prepare(uint32_t width, uint32_t height, float reach, bool& start_failed);
   const HostImage* Previous(uint32_t width, uint32_t height, float reach) const;
   const HostImage* Record(plume::RenderCommandList&, const HostImage& distance,
       const HostImage& depth, const HostImage& normal,

@@ -120,6 +120,25 @@ constexpr bool KeepHistory(bool previous_ours, bool consecutive, bool same_size,
 }
 
 enum class NrdFrameOutput : uint8_t { kRecorded, kPrevious, kRaw };
+class NrdStartGate {
+ public:
+  bool unavailable() const { return unavailable_; }
+  template <typename Prepare, typename Warn>
+  bool PrepareOnce(Prepare prepare, Warn warn) {
+    if (unavailable_) return false;
+    bool failed = false;
+    const bool ready = prepare(failed);
+    if (failed) {
+      unavailable_ = true;
+      warn();
+    }
+    return ready;
+  }
+  void Reset() { unavailable_ = false; }
+
+ private:
+  bool unavailable_ = false;
+};
 constexpr NrdFrameOutput ChooseNrdFrameOutput(bool recorded, bool previous) {
   return recorded ? NrdFrameOutput::kRecorded : previous ? NrdFrameOutput::kPrevious : NrdFrameOutput::kRaw;
 }
