@@ -774,7 +774,7 @@ find_package(Threads)
 if(Threads_FOUND)
     target_link_libraries(larecomp_state_log_test PRIVATE Threads::Threads)
 endif()
-# The game-running marker's names (src/game_marker_core.h: the key of a program path, the Windows mutex and the Linux lock file) have a check
+# The game-running marker's names (src/game_marker_core.h: the key of a program path, the Windows mutex and the Linux/macOS lock file) have a check
 # that needs no game. The launcher computes the same names, with the same expected values (Os\GameMarkerName.cs and its tests):
 #   cmake --build <build dir> --target larecomp_game_marker_test, then run <build dir>/larecomp_game_marker_test (exit 0 = passed).
 add_executable(larecomp_game_marker_test EXCLUDE_FROM_ALL
