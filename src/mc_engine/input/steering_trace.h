@@ -3,6 +3,8 @@
 #include "steering_trace_core.h"
 
 namespace mc::steering_trace {
+void RampLoaded(double value);
+void Accumulator(double value);
 extern Gate gate;
 void Configure(bool on);
 void Begin();

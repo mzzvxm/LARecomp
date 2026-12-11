@@ -19,10 +19,10 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using mc::cinematic::statelog::LogWriter;
 struct Row {
-    bool control = false, ramp = false, encoded = false, vehicle = false, lx_valid = false;
+    bool control = false, ramp = false, encoded = false, vehicle = false, lx_valid = false, control_finished = false, accumulator_valid = false;
     uint32_t control_ptr = 0, vehicle_ptr = 0, index = 0, valid = 0, flags = 0, flags2 = 0;
     int lx = 0, branch = 0, byte = 0;
-    float before = 0, target = 0, rate = 0, ramp_result = 0, pre = 0, decoded = 0, after = 0, veh = 0;
+    float before = 0, target = 0, rate = 0, ramp_result = 0, pre = 0, decoded = 0, after = 0, veh = 0, accumulator = 0;
 };
 thread_local Row row;
 thread_local bool in_update = false;
@@ -50,7 +50,7 @@ void Configure(bool on) {
             std::error_code ec; return std::filesystem::exists(std::filesystem::path(std::u8string(p.begin(), p.end())), ec);
         });
     if (!writer) writer = std::make_unique<LogWriter>();
-    if (!writer->Open(path, "update,monotonic_us,lx_valid,lx,control,index,valid,clock88,clock8,ramp,branch,rate,target,before,ramp_result,encoded,pre,byte,decoded,control_after,vehicle,vehicle_steer,flags,flags2\n")) {
+    if (!writer->Open(path, "update,monotonic_us,lx_valid,lx,control,index,valid,clock88,clock8,ramp,branch,rate,target,before,ramp_result,encoded,pre,byte,decoded,control_after,vehicle,vehicle_steer,flags,flags2,accumulator_valid,accumulator\n")) {
         LARECOMP_APP_ERROR("[steering-trace] cannot open {}", path); return;
     }
     summary = {}; tick = 0; since = Clock::now();
@@ -70,7 +70,7 @@ void ControlBegin(uint8_t* base, uint32_t control) {
 }
 void ControlEnd(uint8_t* base, uint32_t control) {
     if (!in_update || !row.control || control != row.control_ptr) return;
-    row.valid = base[control + 140]; row.after = ReadGuestF32(base, control + 24);
+    row.valid = base[control + 140]; row.after = ReadGuestF32(base, control + 24); row.control_finished = true;
 }
 void RampBegin(uint8_t* base, uint32_t control, double target) {
     selected_ramp = in_update && row.control && control == row.control_ptr;
@@ -78,6 +78,8 @@ void RampBegin(uint8_t* base, uint32_t control, double target) {
     row.ramp = true; row.before = ReadGuestF32(base, control + 24); row.target = float(target);
 }
 void RampEnd(double value) { if (selected_ramp) row.ramp_result = float(value); selected_ramp = false; }
+void RampLoaded(double value) { if (selected_ramp) row.before = float(value); }
+void Accumulator(double value) { if (in_update && row.encoded) { row.accumulator = float(value); row.accumulator_valid = true; } }
 void Branch(int branch, double rate) { if (selected_ramp) { row.branch = branch; row.rate = float(rate); } }
 void EncodeBegin(uint8_t* base, uint32_t control) {
     if (!in_update || !row.control || control != row.control_ptr) return;
@@ -99,16 +101,16 @@ void End(uint8_t* base) {
     const auto now = Clock::now();
     const auto us = std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count();
     const float raw = ReadGuestF32(base, kClock + 88), step = ReadGuestF32(base, kClock + 8);
-    summary.Add({.step=step, .before=row.before, .encoded_input=row.pre, .decoded=row.decoded,
-                 .has_ramp=row.ramp, .has_roundtrip=row.encoded});
+    summary.Add({.step=step, .before=row.before, .encoded_input=row.pre, .decoded=row.decoded, .after=row.accumulator,
+                 .has_ramp=row.ramp, .has_roundtrip=row.encoded, .has_after=row.accumulator_valid});
     ++tick;
-    writer->Push(std::format("{},{},{},{},{},{},{},{:.9g},{:.9g},{},{},{:.9g},{:.9g},{:.9g},{:.9g},{},{:.9g},{},{:.9g},{:.9g},{},{:.9g},{},{}\n",
+    writer->Push(std::format("{},{},{},{},{},{},{},{:.9g},{:.9g},{},{},{:.9g},{:.9g},{:.9g},{:.9g},{},{:.9g},{},{:.9g},{:.9g},{},{:.9g},{},{},{},{:.9g}\n",
         tick, us, row.lx_valid, row.lx, row.control, row.index, row.valid, raw, step, row.ramp, row.branch,
         row.rate, row.target, row.before, row.ramp_result, row.encoded, row.pre, row.byte, row.decoded,
-        row.after, row.vehicle, row.veh, row.flags, row.flags2));
+        row.after, row.vehicle, row.veh, row.flags, row.flags2, row.accumulator_valid, row.accumulator));
     if (now - since >= std::chrono::seconds(1)) {
-        LARECOMP_APP_INFO("[steering-trace] updates={} lost={} fully_lost={} max_lost={:.9g} step_min_ms={:.3f} step_max_ms={:.3f} dropped={}",
-            summary.updates, summary.lost, summary.fully_lost, summary.max_lost, summary.min_step * 1000,
+        LARECOMP_APP_INFO("[steering-trace] updates={} quantized={} max_quantization={:.9g} discarded={} fully_discarded={} max_discarded={:.9g} step_min_ms={:.3f} step_max_ms={:.3f} dropped={}",
+            summary.updates, summary.quantized, summary.max_quantization, summary.discarded, summary.fully_discarded, summary.max_discarded, summary.min_step * 1000,
             summary.max_step * 1000, writer->dropped());
         summary = {}; since = now;
     }
