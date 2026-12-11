@@ -32,6 +32,9 @@ std::atomic<uint32_t> g_availability{0};
 std::atomic<uint32_t> g_dlss_availability{0};
 std::atomic<uint32_t> g_xess_probe{0};  // bit 0 enabled, bit 1 ended
 std::atomic<uint32_t> g_xess_modes{0};  // 7 refused bits, 7 pending bits, then known
+#if defined(__APPLE__)
+std::atomic<uint32_t> g_metalfx{0};
+#endif
 // DLSS: the modes that cannot run at the output size (bit i = UpscaleMode i).
 std::atomic<uint32_t> g_dlss_refused{0};
 std::atomic<Upscaler> g_running{Upscaler::kOff};
@@ -74,6 +77,9 @@ UpscaleMode SavedUpscaleMode(Upscaler upscaler) {
     case Upscaler::kFsr4: mode = mcla_gpu_fsr4_mode.Get(); break;
     case Upscaler::kDlss: mode = mcla_gpu_dlss_mode.Get(); break;
     case Upscaler::kXeSS: mode = mcla_gpu_xess_mode.Get(); break;
+#if defined(__APPLE__)
+    case Upscaler::kMetalFx: mode = mcla_gpu_metalfx_mode.Get(); break;
+#endif
     default: return UpscaleMode::kNativeAa;
   }
   UpscaleMode parsed = UpscaleMode::kNativeAa;
@@ -130,9 +136,20 @@ void PublishUpscalerNoRoom(bool no_room) {
   g_no_room.store(no_room, std::memory_order_relaxed);
 }
 
+#if defined(__APPLE__)
+void PublishMetalFxAvailability(bool probed, bool available) {
+  g_metalfx.store(uint32_t(probed) | (uint32_t(available) << 1), std::memory_order_release);
+}
+#endif
+
 UpscalerAvailability GetUpscalerAvailability() {
   const uint32_t v = g_availability.load(std::memory_order_relaxed);
   UpscalerAvailability a;
+#if defined(__APPLE__)
+  const uint32_t metal = g_metalfx.load(std::memory_order_acquire);
+  a.metalfx_probed = (metal & 1u) != 0;
+  a.metalfx = (metal & 2u) != 0;
+#endif
   a.probed = (v & 1u) != 0;
   a.fsr31 = (v & 2u) != 0;
   a.fsr4 = (v & 4u) != 0;
@@ -217,7 +234,11 @@ void DecideStartUpscale() {
 #else
     constexpr bool kHasDlss = false;
 #endif
-    const bool has_backend = chosen == Upscaler::kXeSS ? xess_probe
+    const bool has_backend =
+#if defined(__APPLE__)
+                             chosen == Upscaler::kMetalFx ? true :
+#endif
+                             chosen == Upscaler::kXeSS ? xess_probe
                              : chosen == Upscaler::kDlss ? kHasDlss : kHasFfx;
     constexpr auto kProbeWait = std::chrono::seconds(4);  // the game's thread, at its renderer's creation
     const auto give_up = std::chrono::steady_clock::now() + kProbeWait;
