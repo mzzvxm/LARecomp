@@ -1396,6 +1396,29 @@ endforeach()
 
 set(LARECOMP_GPU_HLSL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/hlsl")
 file(GLOB LARECOMP_GPU_HLSL_INCLUDES CONFIGURE_DEPENDS "${LARECOMP_GPU_HLSL_DIR}/*.hlsli")
+if(WIN32)
+    set(_rtao_trace "${LARECOMP_GPU_HLSL_DIR}/rtao_trace_cs.hlsl")
+    set(_rtao_plant "${CMAKE_CURRENT_BINARY_DIR}/rtao_trace_miss_plant.hlsl")
+    add_custom_command(OUTPUT "${_rtao_plant}"
+        COMMAND "${CMAKE_COMMAND}" "-DINPUT=${_rtao_trace}" "-DOUTPUT=${_rtao_plant}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/rtao_trace_miss_plant.cmake"
+        DEPENDS "${_rtao_trace}" rtao_trace_miss_plant.cmake VERBATIM)
+    foreach(_rtao_variant IN ITEMS clean plant)
+        if(_rtao_variant STREQUAL "clean")
+            set(_rtao_source "${_rtao_trace}")
+        else()
+            set(_rtao_source "${_rtao_plant}")
+        endif()
+        set(_rtao_header "${CMAKE_CURRENT_BINARY_DIR}/rtao_trace_${_rtao_variant}.h")
+        add_custom_command(OUTPUT "${_rtao_header}"
+            COMMAND ${LARECOMP_GPU_DXC} -T cs_6_5 -E main -HV 2021 -all-resources-bound
+                    -Wno-ignored-attributes -D RTAO_MS=0 -I "${LARECOMP_GPU_HLSL_DIR}"
+                    -Fh "${_rtao_header}" -Vn "rtao_trace_${_rtao_variant}" "${_rtao_source}"
+            DEPENDS "${_rtao_source}" ${LARECOMP_GPU_HLSL_INCLUDES} VERBATIM)
+        target_sources(larecomp_rtao_trace_device_test PRIVATE "${_rtao_header}")
+    endforeach()
+    target_include_directories(larecomp_rtao_trace_device_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 # Vendored post-processing headers that the host shaders
 # include by their directory -- "ffx-fsr1/ffx_a.h", "smaa/SMAA.hlsl",
 # "fxaa/FXAA3_11.h" -- unchanged, each with its licence.
