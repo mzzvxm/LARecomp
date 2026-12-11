@@ -40,6 +40,9 @@ extern const rex::ppc::PPCImage kPPCImageConfig;
 #include "settings/cli_rules.h"
 #include "settings/input_defaults.h"
 #include "settings/larecomp_settings.h"
+#if defined(LARECOMP_MAC_NATIVE_ONLY)
+#include "settings/mac_renderer.h"
+#endif
 #include "settings/runtime_defaults.h"
 #include "gpu/mirror_setting.h"
 
@@ -396,10 +399,22 @@ rex::Result<void> LarecompApp::OnConfigure(rex::SettingsRegistry& settings) {
   // The setting options of the command line, at the layer the SDK would have used (it parses the rest, which has none of them).
   ApplyCommandLineSettings(settings);
   ApplyJoinServerLaunch(settings);
+#if defined(LARECOMP_MAC_NATIVE_ONLY)
+  // The SDK will read the file and environment again after OnConfigure. Lock the
+  // interactive renderer or headless driver so an unavailable saved driver cannot win that pass.
+  REX_TRY_VOID(ls::LockMacNativeRenderer(settings, batch_, [](const auto& requested) {
+    LARECOMP_APP_WARN("[renderer] gpu.driver = {} is unavailable on this Mac; using larecomp", requested);
+  }));
+#endif
   // MF: headless even when the player or launcher explicitly selected a driver. Keep the
   // renderer's own adapter/backend settings as inputs to the probe.
   if (batch_ == BatchMode::kProbeMachine) {
+#if defined(LARECOMP_MAC_NATIVE_ONLY)
+    // gpu.driver was already locked above; the registry rejects a second lock.
+    for (const auto* driver : {"ui.driver", "apu.driver", "hid.drivers"}) {
+#else
     for (const auto* driver : {"ui.driver", "apu.driver", "hid.drivers", "gpu.driver"}) {
+#endif
       REX_TRY_VOID(settings.SetText(rex::SettingLayer::kLock, driver, "none"));
     }
     // A Vulkan start with either saved as DLSS would otherwise initialize Streamline inside
