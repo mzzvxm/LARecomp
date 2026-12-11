@@ -17,7 +17,7 @@
 #include "car_shadow_map_vs.hlsl.dxil.h"
 #include "cabin_mask_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "car_shadow_map_vs.hlsl.spirv.h"
 #include "cabin_mask_ps.hlsl.spirv.h"
 #endif

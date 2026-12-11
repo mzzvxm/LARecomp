@@ -28,7 +28,7 @@
 #include "mirror_view_resolve_ps.hlsl.dxil.h"
 #include "mirror_view_stamp_ps.hlsl.dxil.h"
 #endif
-#if defined(LARECOMP_GPU_HAS_VULKAN)
+#if defined(LARECOMP_GPU_HOST_SPIRV)
 #include "mirror_view_resolve_ps.hlsl.spirv.h"
 #include "mirror_view_stamp_ps.hlsl.spirv.h"
 #endif
