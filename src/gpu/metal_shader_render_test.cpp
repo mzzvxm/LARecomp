@@ -13,6 +13,8 @@
 #include "fullscreen_vs.hlsl.spirv.h"
 #include "metal_shader_sample_fixture.spirv.h"
 #include "metal_shader_compute_fixture.spirv.h"
+#include "metal_shader_bindless_fixture.spirv.h"
+#include "metal_shader_sparse_fixture.spirv.h"
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 using namespace plume;
@@ -25,9 +27,20 @@ struct Context {
   std::unique_ptr<RenderDevice> device = api ? api->createDevice("") : nullptr;
   std::unique_ptr<RenderCommandQueue> queue = device ? device->createCommandQueue(RenderCommandListType::DIRECT) : nullptr;
 
-  std::unique_ptr<RenderShader> shader(const void* blob, size_t size, bool flip = true) {
+  std::unique_ptr<RenderShader> shader(const void* blob, size_t size, bool flip = true, int fault = 0) {
     auto msl = mcla::gpu::metal_shader::Convert(blob, size, "main", kMetalMslVersion, flip);
     if (!msl.error.empty()) { std::fprintf(stderr, "conversion: %s\n", msl.error.c_str()); return {}; }
+    if (fault == 1) {
+      const auto pos = msl.source.find("_PadResource");
+      if (pos == std::string::npos) return {};
+      const auto begin = msl.source.rfind('\n', pos), end = msl.source.find('\n', pos);
+      if (begin == std::string::npos || end == std::string::npos) return {};
+      msl.source.erase(begin + 1, end - begin);
+    } else if (fault == 2) {
+      const auto pos = msl.source.find("[[buffer(3)]]");
+      if (pos == std::string::npos) return {};
+      msl.source.replace(pos, 13, "[[buffer(4)]]");
+    }
     auto result = device->createShader(msl.source.data(), msl.source.size(), msl.entry.c_str(), RenderShaderFormat::METAL);
     auto* metal = static_cast<MetalShader*>(result.get());
     if (!metal || !metal->library) { std::fprintf(stderr, "library: %s\n", metal ? metal->compileError.c_str() : "no shader"); return {}; }
@@ -197,11 +210,81 @@ bool Compute(Context& c) {
   }
   readback->unmap(); return ok;
 }
+
+bool SampleArrays(Context& c, bool sparse, int fault) {
+  auto target = c.device->createTexture(RenderTextureDesc::ColorTarget(kSize, kSize, kFormat));
+  auto image0 = c.device->createTexture(RenderTextureDesc::Texture2D(2, 1, 1, kFormat));
+  auto image1 = c.device->createTexture(RenderTextureDesc::Texture2D(2, 1, 1, kFormat));
+  auto upload = c.device->createBuffer(RenderBufferDesc::UploadBuffer(512));
+  auto readback = c.device->createBuffer(RenderBufferDesc::ReadbackBuffer(kOffset + kPitch * kSize * 4));
+  if (!target || !image0 || !image1 || !upload || !readback) return false;
+  auto* bytes = static_cast<uint8_t*>(upload->map());
+  if (!bytes) return false;
+  std::memset(bytes, 0, 512);
+  const uint8_t blue[] = {0,0,255,255, 0,0,255,255};
+  const uint8_t red_green[] = {255,0,0,255, 0,255,0,255};
+  std::memcpy(bytes, blue, sizeof(blue)); std::memcpy(bytes + 256, red_green, sizeof(red_green)); upload->unmap();
+  RenderSamplerDesc sampler_desc; sampler_desc.minFilter = sampler_desc.magFilter = RenderFilter::NEAREST;
+  sampler_desc.mipmapMode = RenderMipmapMode::NEAREST; sampler_desc.addressU = RenderTextureAddressMode::CLAMP;
+  auto clamp = c.device->createSampler(sampler_desc);
+  sampler_desc.addressU = RenderTextureAddressMode::WRAP;
+  auto wrap = c.device->createSampler(sampler_desc);
+  const RenderDescriptorRange texture_range(RenderDescriptorRangeType::TEXTURE, 0, 2);
+  const RenderDescriptorRange sampler_range(RenderDescriptorRangeType::SAMPLER, 0, 2);
+  const RenderDescriptorRange sparse_ranges[] = {{RenderDescriptorRangeType::SAMPLER, 0, 1}, {RenderDescriptorRangeType::TEXTURE, 2, 1}};
+  RenderDescriptorSetDesc descs[5]{};
+  if (sparse) { descs[3] = {sparse_ranges, 2}; descs[4] = descs[3]; }
+  else { descs[0] = {&texture_range, 1, true, 2}; descs[1] = {&sampler_range, 1, true, 2}; }
+  auto set0 = c.device->createDescriptorSet(descs[sparse ? 3 : 0]);
+  auto set1 = c.device->createDescriptorSet(descs[sparse ? 4 : 1]);
+  if (!clamp || !wrap || !set0 || !set1) return false;
+  if (sparse) {
+    set0->setSampler(0, clamp.get()); set0->setTexture(1, image1.get(), RenderTextureLayout::SHADER_READ);
+    set1->setSampler(0, clamp.get()); set1->setTexture(1, image0.get(), RenderTextureLayout::SHADER_READ);
+    // Give the otherwise unused padding a valid decoy, so a faulty layout reads a safe wrong value.
+    auto* raw_set = static_cast<MetalDescriptorSet*>(set0.get());
+    auto* raw_tex = static_cast<MetalTexture*>(image0.get());
+    auto* ids = reinterpret_cast<MTL::ResourceID*>(static_cast<uint8_t*>(raw_set->argumentBuffer.mtl->contents()) + raw_set->argumentBuffer.offset);
+    ids[1] = raw_tex->mtl->gpuResourceID();
+  } else {
+    set0->setTexture(0, image0.get(), RenderTextureLayout::SHADER_READ); set0->setTexture(1, image1.get(), RenderTextureLayout::SHADER_READ);
+    set1->setSampler(0, clamp.get()); set1->setSampler(1, wrap.get());
+  }
+  const RenderPushConstantRange push(0, 0, 0, 4, RenderShaderStageFlag::PIXEL);
+  auto layout = c.device->createPipelineLayout(RenderPipelineLayoutDesc(sparse ? nullptr : &push, sparse ? 0 : 1, descs, sparse ? 5 : 2));
+  auto vs = c.shader(g_fullscreen_vs_spirv, sizeof(g_fullscreen_vs_spirv));
+  auto ps = sparse ? c.shader(g_metal_shader_sparse_fixture_spirv, sizeof(g_metal_shader_sparse_fixture_spirv), true, fault)
+                   : c.shader(g_metal_shader_bindless_fixture_spirv, sizeof(g_metal_shader_bindless_fixture_spirv));
+  if (!layout || !vs || !ps) return false;
+  auto pipeline = Graphics(c, layout.get(), vs.get(), ps.get(), false);
+  const RenderTexture* attachments[] = {target.get()};
+  auto fb = c.device->createFramebuffer(RenderFramebufferDesc(attachments, 1));
+  auto list = c.queue->createCommandList();
+  if (!pipeline || !fb || !list) return false;
+  list->begin();
+  for (auto* tex : {image0.get(), image1.get()}) list->barriers(RenderBarrierStage::COPY, RenderTextureBarrier(tex, RenderTextureLayout::COPY_DEST));
+  list->copyTextureRegion(RenderTextureCopyLocation::Subresource(image0.get()), RenderTextureCopyLocation::PlacedFootprint(upload.get(), kFormat, 2, 1, 1, 64, 0));
+  list->copyTextureRegion(RenderTextureCopyLocation::Subresource(image1.get()), RenderTextureCopyLocation::PlacedFootprint(upload.get(), kFormat, 2, 1, 1, 64, 256));
+  for (auto* tex : {image0.get(), image1.get()}) list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(tex, RenderTextureLayout::SHADER_READ));
+  list->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(target.get(), RenderTextureLayout::COLOR_WRITE));
+  list->setFramebuffer(fb.get()); list->clearColor();
+  list->setViewports(RenderViewport(0, 0, kSize, kSize)); list->setScissors(RenderRect(0, 0, kSize, kSize));
+  list->setGraphicsPipelineLayout(layout.get()); list->setPipeline(pipeline.get());
+  list->setGraphicsDescriptorSet(set0.get(), sparse ? 3 : 0); list->setGraphicsDescriptorSet(set1.get(), sparse ? 4 : 1);
+  if (!sparse) { const uint32_t index = 1; list->setGraphicsPushConstants(0, &index); }
+  list->drawInstanced(3, 1, 0, 0);
+  if (!ReadTarget(c, list.get(), target.get(), readback.get())) return false;
+  auto* result = readback->map(); if (!result) return false;
+  const auto* pixel = Pixel(result, 32, 32);
+  const bool ok = sparse ? Near(pixel, 0, 255, 0) : Near(pixel, 255, 0, 0);
+  if (!ok) std::fprintf(stderr, "sample %s got %u,%u,%u,%u\n", sparse ? "sparse" : "bindless", pixel[0], pixel[1], pixel[2], pixel[3]);
+  readback->unmap(); return ok;
+}
 }
 
 int main(int argc, char** argv) {
   const std::string arg = argc > 1 ? argv[1] : "";
-  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push") return 2;
+  if (!arg.empty() && arg != "--bad-flip" && arg != "--bad-push" && arg != "--bad-padding" && arg != "--bad-set") return 2;
   Context context;
   if (!context.device || !context.queue) return 2;
   const bool orientation = Draw(context, true, arg == "--bad-flip", false);
@@ -209,6 +292,10 @@ int main(int argc, char** argv) {
   const bool binding = Draw(context, false, false, arg == "--bad-push");
   std::printf("%s texture binding, rows and push constants\n", binding ? "PASS" : "FAIL"); std::fflush(stdout);
   const bool compute = Compute(context);
-  std::printf("%s compute buffer readback\n", compute ? "PASS" : "FAIL");
-  return orientation && binding && compute ? 0 : 1;
+  std::printf("%s compute buffer readback\n", compute ? "PASS" : "FAIL"); std::fflush(stdout);
+  const bool bindless = SampleArrays(context, false, 0);
+  std::printf("%s boundless texture and sampler slot 1\n", bindless ? "PASS" : "FAIL"); std::fflush(stdout);
+  const bool sparse = SampleArrays(context, true, arg == "--bad-padding" ? 1 : arg == "--bad-set" ? 2 : 0);
+  std::printf("%s sparse set 3 binding 2\n", sparse ? "PASS" : "FAIL");
+  return orientation && binding && compute && bindless && sparse ? 0 : 1;
 }
