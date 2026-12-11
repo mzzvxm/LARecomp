@@ -48,6 +48,20 @@ int main(int argc, char** argv) {
     const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
     const bool expectRetained=argc == 2 && std::string(argv[1]) == "--expect-retained";
     if (argc > 2 || (argc == 2 && !badWait && !expectRetained)) return 2;
+    {
+      rex::log::LogCaptureSink probeLog;
+      auto guard = rex::GetLogger().AddSink(probeLog);
+      auto unavailable = MakeMetalBackendForTest(nullptr);
+      std::vector<rex::log::CapturedMessage> messages;
+      probeLog.CopySince(0, messages);
+      bool warning = false;
+      for (const auto& message : messages)
+        if (message.text.find("MetalFX unavailable:") != std::string::npos &&
+            message.level == rex::log::Level::kWarn) warning = true;
+      const auto status = unavailable->Status();
+      if (!warning || !status.failed || status.reason.empty() || MetalFxUnavailableReason(status) != status.reason ||
+          MetalFxUnavailableReason(BackendStatus{}) != "reason unavailable") return 1;
+    }
     auto api=plume::CreateMetalInterface();
     auto device=api ? api->createDevice("") : nullptr;
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
@@ -80,7 +94,8 @@ int main(int argc, char** argv) {
     backend->Prepare(invalid);
     for (int i=0; i<1000 && backend->Status().reason.empty(); ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    if (backend->Status().reason.empty() || backend->Status().failed || !backend->Ready(first) || backend->PreparedReady(invalid) ||
+    if (backend->Status().reason.find("empty size") == std::string::npos ||
+        backend->Status().reason.find("refused") != std::string::npos || backend->Status().failed || !backend->Ready(first) || backend->PreparedReady(invalid) ||
         (backend->Status().metalfx_modes & (1u << uint32_t(invalid.mode)))) return 1;
     backend->Request(invalid);
     for (int i=0; i<1000 && backend->Status().reason.empty(); ++i)
@@ -99,9 +114,18 @@ int main(int argc, char** argv) {
     mismatch.output_size[0]=mismatch.output_size[1]=128;
     list->begin();
     id<MTLCommandBuffer> mismatchBuffer=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+    rex::log::LogCaptureSink mismatchLog;
+    auto mismatchGuard = rex::GetLogger().AddSink(mismatchLog);
     const bool mismatchAccepted=backend->Upscale(list.get(), mismatch);
+    const bool mismatchAcceptedAgain=backend->Upscale(list.get(), mismatch);
     list->end(); queue->executeCommandLists(list.get()); [mismatchBuffer waitUntilCompleted];
-    if (mismatchAccepted || backend->Status().failed || !backend->Ready(first)) return 1;
+    std::vector<rex::log::CapturedMessage> mismatchMessages;
+    mismatchLog.CopySince(0, mismatchMessages);
+    size_t mismatchWarnings=0;
+    for (const auto& message : mismatchMessages)
+      if (message.level == rex::log::Level::kWarn && message.text.find("63x64 to 128x128") != std::string::npos &&
+          message.text.find("does not match the scaler 64x64 to 128x128") != std::string::npos) ++mismatchWarnings;
+    if (mismatchAccepted || mismatchAcceptedAgain || mismatchWarnings != 1 || backend->Status().failed || !backend->Ready(first)) return 1;
     TemporalInputs history;
     if (!MetalTemporalFrameFor(history, false).reset || MetalTemporalFrameFor(history, true).reset) return 1;
     history.reset=true;
