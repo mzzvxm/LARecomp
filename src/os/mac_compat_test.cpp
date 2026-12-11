@@ -9,8 +9,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <thread>
+#include <utility>
 
 int main() {
   using larecomp::os::CaptureAvailablePages;
@@ -23,13 +26,57 @@ int main() {
   if (!available) return 10;
   const auto executable = larecomp::os::CaptureExecutablePath();
   if (executable.empty() || !executable.is_absolute() || !std::filesystem::is_regular_file(executable)) return 11;
-  const char* normal[] = {"game", "--probe_machine=output"};
-  const char* handoff[] = {"game", "--larecomp_restart_wait_pid=1:2"};
-  const char* bare[] = {"game", "--larecomp_restart_wait_pid"};
-  if (!mcla::restart::MacNormalStart(2, normal) ||
-      mcla::restart::MacNormalStart(2, handoff) ||
-      mcla::restart::MacNormalStart(2, bare) ||
-      mcla::restart::MacNormalStart(0, nullptr)) return 9;
+  const auto identity = mcla::restart::MacIdentity(123, 45, 678);
+  if (!identity || identity->pid != 123 || identity->started != 45000678 ||
+      mcla::restart::MacIdentity(0, 45, 0) || mcla::restart::MacIdentity(123, 0, 0) ||
+      mcla::restart::MacIdentity(123, 45, 1000000) ||
+      mcla::restart::MacIdentity(123, UINT64_MAX, 0)) return 9;
+  int sync[2];
+  if (pipe(sync) != 0) return 12;
+  const pid_t child = fork();
+  if (child == 0) {
+    close(sync[1]);
+    char byte;
+    (void)read(sync[0], &byte, 1);
+    _exit(0);
+  }
+  close(sync[0]);
+  if (child < 0) { close(sync[1]); return 13; }
+  const auto child_id = mcla::restart::MacIdentityOf(child);
+  namespace handoff = mcla::restart::linux_handoff;
+  const auto self_id = mcla::restart::MacIdentityOf(getpid());
+  if (!self_id || mcla::restart::MacProbe({getpid(), self_id->started}).state !=
+                      handoff::ProcessState::IdentityMismatch) return 19;
+  for (const auto& [failure, expected] : {
+           std::pair{handoff::HandoffStatus::MalformedToken, "invalid"},
+           std::pair{handoff::HandoffStatus::DuplicateToken, "more than one"},
+           std::pair{handoff::HandoffStatus::IdentityMismatch, "identity"},
+           std::pair{handoff::HandoffStatus::TimedOut, "still running"},
+           std::pair{handoff::HandoffStatus::CheckFailed, "verify"}}) {
+    if (std::string_view(mcla::restart::MacHandoffFailure(failure)).find(expected) == std::string_view::npos) return 18;
+  }
+  if (mcla::restart::MacUninspectable(0).state != handoff::ProcessState::Running ||
+      mcla::restart::MacUninspectable(ESRCH).state != handoff::ProcessState::Exited ||
+      mcla::restart::MacUninspectable(EPERM).state != handoff::ProcessState::CheckFailed) return 17;
+  bool probe_ok = child_id &&
+      mcla::restart::MacProbe({child, child_id->started}).state == handoff::ProcessState::Running &&
+      mcla::restart::MacProbe({child, child_id->started + 1}).state == handoff::ProcessState::IdentityMismatch;
+  close(sync[1]);
+  // Observe the exit without collecting the child: the restart probe must not
+  // wait for the old process's parent to reap it.
+  siginfo_t exited{};
+  const bool zombie = waitid(P_PID, child, &exited, WEXITED | WNOWAIT) == 0 && exited.si_pid == child;
+  const bool zombie_exited = zombie && child_id &&
+      mcla::restart::MacProbe({child, child_id->started}).state == handoff::ProcessState::Exited;
+  const bool zombie_mismatch = zombie && child_id &&
+      mcla::restart::MacProbe({child, child_id->started + 1}).state == handoff::ProcessState::IdentityMismatch;
+  std::printf("%s uncollected child is exited; identity still checked\n",
+              zombie_exited && zombie_mismatch ? "PASS" : "FAIL");
+  int status = 0;
+  probe_ok = waitpid(child, &status, 0) == child && WIFEXITED(status) && probe_ok && zombie_exited && zombie_mismatch;
+  if (child_id) probe_ok = probe_ok &&
+      mcla::restart::MacProbe({child, child_id->started}).state == handoff::ProcessState::Exited;
+  if (!probe_ok) return 14;
   const uint64_t before = mcla::gpu::cycles::Now();
   mcla::gpu::cycles::Measure();
   std::this_thread::sleep_for(std::chrono::milliseconds(2));
