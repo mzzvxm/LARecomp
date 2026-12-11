@@ -25,17 +25,17 @@ CMAKE_RELEASES = 'https://github.com/Kitware/CMake/releases/download/v4.4.4'
 NINJA_RELEASES = 'https://github.com/ninja-build/ninja/releases/download/v1.13.2'
 PINS = {
     'windows': {
-        'llvm': ('https://github.com/mstorsjo/llvm-mingw/releases/download/20250709/'
-                 'llvm-mingw-20250709-ucrt-x86_64.zip',
-                 '82babcd6aae4dc3606e8e0471d816989c384b4bf86a139f184a8b4a1b2c2758d', 171028561),
+        'llvm': (('https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/'
+                  'llvm-mingw-20261202-ucrt-x86_64.zip'),
+                 '89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158', 190692164),
         'cmake': (f'{CMAKE_RELEASES}/cmake-4.4.4-windows-x86_64.zip',
                   'bace36e94b31c68ab6fa295f26dfa11219e0701cf7c94b0284a7d1cb13dac536', 54400562),
         'ninja': (f'{NINJA_RELEASES}/ninja-win.zip',
                   '07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65', 291570),
     },
     'linux': {
-        'llvm': (f'{SDK_RELEASES}/linux-kit-5/llvm-20.1.8-k5-linux-x86_64.tar.br',
-                 '633e3eb608a163ce28e0f81175a8ff21ca8ced5db1aed4f1a0413e68168d35df', 99417064),
+        'llvm': (f'{SDK_RELEASES}/linux-kit-6/llvm-23.1.7-k6-linux-x86_64.tar.br',
+                 '2004371701b11596a0be2bba2de072a0383baf4e542c3c70aa7dc3297ecd9260', 112796794),
         'sysroot': (f'{SDK_RELEASES}/linux-kit-5/sysroot-jammy-k5-linux-x86_64.tar.br',
                     'd174b23dce1887cdc9f85d91523851791910ad016277dd9e440335afeb418a39', 44213084),
         'cmake': (f'{CMAKE_RELEASES}/cmake-4.4.4-linux-x86_64.tar.gz',
@@ -44,7 +44,7 @@ PINS = {
                   '5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6', 134040),
     },
 }
-TOOLCHAIN = {'windows': 'llvm-mingw-20250709', 'linux': 'linux-kit-5'}
+TOOLCHAIN = {'windows': 'llvm-mingw-20261202', 'linux': 'linux-kit-6'}
 
 
 def read_json(path):
