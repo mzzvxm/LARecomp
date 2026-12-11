@@ -4,9 +4,6 @@
 #include "settings/immortal.h"
 
 #include <charconv>
-#if defined(__APPLE__)
-#include "os/from_chars_double_macos.h"
-#endif
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -376,11 +373,7 @@ class Parser {
             while (i_ < s_.size() && s_[i_] >= '0' && s_[i_] <= '9') ++i_;
         }
         double v = 0.0;
-#if defined(__APPLE__)
-    const auto r = MacFromCharsDouble(s_.data() + begin, s_.data() + i_, v);
-#else
-    const auto r = std::from_chars(s_.data() + begin, s_.data() + i_, v);
-#endif
+        const auto r = std::from_chars(s_.data() + begin, s_.data() + i_, v);
         if (r.ec == std::errc::result_out_of_range) return Fail("a number is out of range");
         if (r.ec != std::errc() || r.ptr != s_.data() + i_) return Fail("a number is malformed");
         *out = Json(v);
