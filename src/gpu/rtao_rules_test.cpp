@@ -89,6 +89,21 @@ void PlanChecks() {
 }
 
 void RuleChecks() {
+  rtao::NrdStartGate start;
+  unsigned attempts = 0, warnings = 0;
+  const auto fail = [&](bool& failed) { ++attempts; failed = true; return false; };
+  const auto warn = [&] { ++warnings; };
+  Check(!start.PrepareOnce(fail, warn) && start.unavailable(), "failed NRD start latches unavailable");
+  for (unsigned frame = 0; frame < 10; ++frame) {
+    Check(!start.PrepareOnce(fail, warn) && rtao::UseSharedFilter(false, true, !start.unavailable()),
+          "latched NRD start remains on the owned route");
+  }
+  Check(attempts == 1 && warnings == 1, "failed start is attempted and reported once");
+  start.Reset();
+  const auto busy = [&](bool& failed) { ++attempts; failed = false; return false; };
+  const auto ready = [&](bool& failed) { ++attempts; failed = false; return true; };
+  Check(!start.PrepareOnce(busy, warn) && !start.unavailable(), "unfinished recording remains retryable");
+  Check(start.PrepareOnce(ready, warn) && !start.unavailable(), "a later start can succeed after a busy frame");
   using O = rtao::NrdFrameOutput;
   Check(rtao::ChooseNrdFrameOutput(true, false) == O::kRecorded &&
         rtao::ChooseNrdFrameOutput(true, true) == O::kRecorded, "recorded NRD output takes precedence");

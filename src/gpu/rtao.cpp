@@ -66,7 +66,8 @@ bool RtAo::WantsNrd() {
   if (usable && !raw_ && denoiser::RequestsNrd(choice) && !nrd_)
     nrd_ = std::make_unique<NrdOcclusionPass>(*device_, *frames_, *passes_);
   route_plan_ = denoiser::Select({.choice = choice, .usable = usable, .has_adapter = true,
-                                 .component_ready = nrd_ && nrd_->available(), .guides_ready = true, .replay_raw = raw_});
+                                 .component_ready = nrd_ && nrd_->available() && !nrd_start_.unavailable(),
+                                 .guides_ready = true, .replay_raw = raw_});
   return route_plan_.try_nrd_after_vendor;
 }
 
@@ -158,6 +159,7 @@ void RtAo::Shutdown() {
   if (denoise_)
     denoise_->Shutdown();
   nrd_.reset();
+  nrd_start_.Reset();
   ReleaseImages();
   compose_.reset();
   denoise_.reset();
@@ -509,7 +511,9 @@ bool RtAo::RecordFilter(plume::RenderCommandList* list, const FilterInputs& in) 
   const char* shown = nullptr;
   if (!plan_.raw && in.nrd && nrd_) {
     timing_->Mark(list, "rtao NRD");
-    const bool prepared = nrd_->Prepare(signal_.width, signal_.height, plan_.reach);
+    const bool prepared = nrd_start_.PrepareOnce(
+        [&](bool& failed) { return nrd_->Prepare(signal_.width, signal_.height, plan_.reach, failed); },
+        [&] { REXLOG_WARN("[denoiser] world-ao NRD unavailable for this session: failed to prepare its inputs or pipelines"); });
     if (prepared && in.nrd_camera) route_outcome.nrd = denoiser::NrdResult::kRecordFailed;
     const HostImage* previous = nrd_->Previous(signal_.width, signal_.height, plan_.reach);
     const HostImage* recorded = nullptr;

@@ -127,6 +127,7 @@ class RtAo {
   std::unique_ptr<RtAoDenoise> denoise_;
   std::unique_ptr<RtAoCompose> compose_;
   std::unique_ptr<NrdOcclusionPass> nrd_;
+  rtao::NrdStartGate nrd_start_;
   plume::RenderDescriptorSetBuilder output_builder_;
   std::unique_ptr<plume::RenderPipelineLayout> layout_;
   std::unique_ptr<plume::RenderShader> shader_[2];
