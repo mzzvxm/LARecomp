@@ -23,6 +23,7 @@
 #include "ui_expr_data.h"
 #include "upscaling_menu.h"
 #include "xess_menu_facts.h"
+#include "metalfx_menu_facts.h"
 #include "settings_ui/menu_catalog.h"
 #include "mc_engine/core/logging.h"
 #include "mc_engine/modloader/modloader.h"
@@ -2352,15 +2353,15 @@ class PauseRuleEnv final : public expr::Env {
             return Value::Bool(gpu::FrameGenerationRunning() || gpu::DlssFrameGenerationRunning() ||
                                gpu::GetXessFrameGenerationAvailability().running);
         if (path == "live.frame_generation_multiplier") return Value::Number(gpu::DlssFrameGenerationMultiplier());
+#if defined(__APPLE__)
+        if (auto fact = mcla_menu::MetalFxMenuFact(path, [] { return gpu::GetUpscalerAvailability(); })) return *fact;
+#endif
         if (path.starts_with("features.upscalers.") || path == "live.dlss_waits_for_restart" ||
             path == "live.kept_upscaler" || path == "live.upscaler_state" || path == "live.xess_sr_running" ||
             path == "live.active_upscaler") {
             const auto a = gpu::GetUpscalerAvailability();
             if (path == "features.upscalers.fsr31") return Value::Bool(a.fsr31);
             if (path == "features.upscalers.fsr4") return Value::Bool(a.fsr4);
-#if defined(__APPLE__)
-            if (path == "live.metalfx_available") return Value::Bool(a.metalfx_probed && a.metalfx);
-#endif
             if (path == "features.upscalers.dlss")
                 return text(a.dlss ? "ready" : a.dlss_needs_setup ? "needs_setup" :
                             a.dlss_after_restart ? "after_restart" : "no");
@@ -2380,9 +2381,6 @@ class PauseRuleEnv final : public expr::Env {
             }
             if (path == "live.xess_sr_running") return Value::Bool(a.running == gpu::Upscaler::kXeSS);
             if (path == "live.active_upscaler") {
-#if defined(__APPLE__)
-                if (a.running == gpu::Upscaler::kMetalFx) return text("metalfx");
-#endif
                 return text(a.running == gpu::Upscaler::kFsr31 ? "fsr31" : a.running == gpu::Upscaler::kFsr4 ? "fsr4" :
                             a.running == gpu::Upscaler::kDlss ? "dlss" : a.running == gpu::Upscaler::kXeSS ? "xess" : "off");
             }

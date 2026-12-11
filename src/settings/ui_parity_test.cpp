@@ -16,6 +16,7 @@
 #include "gpu/volumetrics_strength.h"
 #include "mc_engine/menus/pause_parity_rows.h"
 #include "mc_engine/menus/xess_menu_facts.h"
+#include "mc_engine/menus/metalfx_menu_facts.h"
 #include "os/platform_name.h"
 
 #include <filesystem>
@@ -60,10 +61,18 @@ struct Fixture final : Env {
     bool native = true;
     std::optional<mcla::gpu::XessFgAvailability> native_fg;
     std::optional<mcla::gpu::latency::XellAvailability> native_xell;
+#if defined(__APPLE__)
+    std::optional<mcla::gpu::UpscalerAvailability> native_upscaler;
+#endif
 
     explicit Fixture(const RuleBook& rules) : rules(rules) { B("live.xell_display_same", true); }
     Value Setting(std::string_view key) const override { return Get(settings, key); }
     Value Fact(std::string_view key) const override {
+#if defined(__APPLE__)
+        if (native_upscaler) {
+            if (auto fact = mcla_menu::MetalFxMenuFact(key, [&] { return *native_upscaler; })) return *fact;
+        }
+#endif
         if (native_fg && native_xell && (key.starts_with("features.frame_generation.xess") ||
                                         key.starts_with("features.latency.xell") ||
                                         key.starts_with("live.xell_") || key == "live.xess_multiplier"))
@@ -398,22 +407,50 @@ void MetalFxRows(const RuleBook& rules) {
     f.S("mcla_gpu_upscaler", "metalfx");
     f.S("mcla_gpu_metalfx_mode", "native_aa");
     f.settings["mcla_gpu_fsr"] = Value::Bool(false);
-    f.B("live.metalfx_available", true);
     f.F("os.name", "macos");
+#if defined(__APPLE__)
+    f.native_upscaler.emplace();
+    f.native_upscaler->metalfx_probed = f.native_upscaler->metalfx = true;
+    f.native_upscaler->running = mcla::gpu::Upscaler::kMetalFx;
+    f.F("live.active_upscaler", "off");
+#else
+    f.B("live.metalfx_available", true);
     f.F("live.active_upscaler", "metalfx");
+#endif
     f.Decodes("PM_RxGpuUpsc", "metalfx");
     auto ids = Ids(f.Row("PM_RxGpuUpsc"));
     Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "available on macOS");
     Check(f.Row("PM_RxGpuUpscMode").Field("setting").value_or(std::string_view{}) == "mcla_gpu_metalfx_mode",
           "METALFX", "separate quality setting");
     f.State("PM_RxGpuAa", false, " (MetalFX ON)");
+    f.State("PM_RxMsaa", false, " (MetalFX ON)");
+#if defined(__APPLE__)
+    f.native_upscaler->running = mcla::gpu::Upscaler::kOff;
+    f.State("PM_RxGpuAa", true);
+    f.State("PM_RxMsaa", true);
+    f.S("mcla_gpu_upscaler", "off");
+    ids = Ids(f.Row("PM_RxGpuUpsc"));
+    Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "can reselect after turning off");
+    f.S("mcla_gpu_upscaler", "metalfx");
+    f.native_upscaler->running = mcla::gpu::Upscaler::kMetalFx;
+#endif
     f.F("os.name", "linux");
     ids = Ids(f.Row("PM_RxGpuUpsc"));
     Check(std::find(ids.begin(), ids.end(), "metalfx") == ids.end(), "METALFX", "hidden on Linux");
     f.F("os.name", "macos");
+#if defined(__APPLE__)
+    f.native_upscaler->metalfx = false;
+#else
     f.B("live.metalfx_available", false);
+#endif
     ids = Ids(f.Row("PM_RxGpuUpsc"));
     Check(std::find(ids.begin(), ids.end(), "metalfx") == ids.end(), "METALFX", "hidden when unsupported");
+#if defined(__APPLE__)
+    f.native_upscaler->metalfx = true;
+    f.native_upscaler->metalfx_probed = false;
+    ids = Ids(f.Row("PM_RxGpuUpsc"));
+    Check(std::find(ids.begin(), ids.end(), "metalfx") == ids.end(), "METALFX", "hidden until probed");
+#endif
 }
 
 void FrameGenerationAndLatency(Fixture& f) {
