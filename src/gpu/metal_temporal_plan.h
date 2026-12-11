@@ -11,6 +11,12 @@ inline constexpr plume::RenderTextureFlags MetalFxOutputFlags() {
          plume::RenderTextureFlag::RENDER_TARGET;
 }
 
+inline bool MetalFxOutputChanges(uint32_t old_width, uint32_t old_height,
+                                 plume::RenderTextureFlags old_flags, uint32_t width, uint32_t height,
+                                 plume::RenderTextureFlags flags) {
+  return old_width != width || old_height != height || old_flags != flags;
+}
+
 inline uint32_t MetalFxModeMask(float minimum, float maximum) {
   uint32_t mask = 0;
   for (uint32_t i = 0; i < kFsrModeCount; ++i) {
