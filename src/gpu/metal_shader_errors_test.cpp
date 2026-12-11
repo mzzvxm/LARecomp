@@ -26,6 +26,14 @@ int main() {
       std::fprintf(stderr, "invalid MSL did not report a null library and an error\n"); return 1;
     }
   }
-  std::puts("PASS garbage, missing entry and invalid MSL (including destruction)");
+  for (const char* marker : {"// plume_msl_version=40000\n", "// plume_msl_version=invalid\n"}) {
+    const std::string source = std::string(marker) + "kernel void example() {}";
+    auto invalid = device->createShader(source.data(), source.size(), "example", plume::RenderShaderFormat::METAL);
+    auto* metal = static_cast<plume::MetalShader*>(invalid.get());
+    if (!metal || metal->library || metal->compileError.find("Unsupported") == std::string::npos) {
+      std::fprintf(stderr, "unsupported MSL version was not refused\n"); return 1;
+    }
+  }
+  std::puts("PASS garbage, missing entry, invalid MSL and unsupported versions (including destruction)");
   return 0;
 }
