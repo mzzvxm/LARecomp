@@ -6,13 +6,30 @@
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <dlfcn.h>
 #include <memory>
+#include <new>
 #include <string>
 
 namespace plume { std::unique_ptr<RenderInterface> CreateMetalInterface(); }
 
+static void Anchor() {}
+static bool OwnsAllocationFunctions() {
+  Dl_info self{}, allocate{}, release{};
+  auto* newFunction = static_cast<void* (*)(std::size_t)>(&::operator new);
+  auto* deleteFunction = static_cast<void (*)(void*) noexcept>(&::operator delete);
+  return dladdr(reinterpret_cast<void*>(&Anchor), &self) &&
+         dladdr(reinterpret_cast<void*>(newFunction), &allocate) && allocate.dli_fbase == self.dli_fbase &&
+         dladdr(reinterpret_cast<void*>(deleteFunction), &release) && release.dli_fbase == self.dli_fbase;
+}
+
 int main(int argc, char** argv) {
+  if (!OwnsAllocationFunctions()) {
+    std::puts("operator new and delete are not this executable's own: link the SDK's host allocator");
+    return 2;
+  }
   @autoreleasepool {
     const bool fault = argc == 2 && std::string(argv[1]) == "--bad-motion";
     const bool badSync = argc == 2 && std::string(argv[1]) == "--bad-sync";
