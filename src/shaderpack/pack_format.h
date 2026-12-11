@@ -8,7 +8,7 @@
 // instead of keeping a copy each. Changing the layout means changing it here,
 // bumping kPackVersion, and nowhere else.
 //
-// Main pack, mcla_shaders.v8.pack (little-endian, as the host):
+// Main pack, mcla_shaders.v9.pack (little-endian, as the host):
 //   header (32 bytes) : magic "MSPK" | version u32 | entry count u32 | formats u32 | 16 reserved
 //   entries (88 bytes): sorted by key, strictly increasing
 //       key u64 | stage u8 ('v' / 'p') | spec_mask u8 | velem_count u16 | velem_off u32 |
@@ -55,7 +55,7 @@ namespace larecomp::shaderpack {
 
 // --- file names (a pack folder holds these) --------------------------------
 
-inline constexpr const char* kPackFileName = "mcla_shaders.v8.pack";
+inline constexpr const char* kPackFileName = "mcla_shaders.v9.pack";
 inline constexpr const char* kVariantPackFileName = "mcla_shaders_variants.v3.pack";
 // What version 2 of the variant pack was called: the builder removes it when it writes the new one.
 inline constexpr const char* kLegacyVariantPackFileName = "mcla_shaders_variants.v2.pack";
@@ -67,7 +67,7 @@ inline constexpr const char* kStampFileName = "mcla_shaders.stamp";
 // --- main pack ---------------------------------------------------------------
 
 inline constexpr char kPackMagic[4] = {'M', 'S', 'P', 'K'};
-inline constexpr uint32_t kPackVersion = 8;
+inline constexpr uint32_t kPackVersion = 9;
 inline constexpr uint32_t kPackHeaderBytes = 32;
 inline constexpr uint32_t kPackEntryBytes = 88;
 inline constexpr uint64_t kMaxPackBytes = 0xFFFFFFFFull;  // blob and element offsets are u32
