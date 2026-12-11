@@ -189,6 +189,7 @@ inline constexpr std::string_view kNeverCovered[] = {
     "fullscreen", "fullscreen_exclusive", "resolution", "fullscreen_resolution", "aspect_ratio", "display_gamma", "mcla_gpu_vsync", "fps_limit",
     "mcla_gpu_msaa", "mcla_gpu_aa", "disable_msaa", "mcla_gpu_low_latency", "mcla_gpu_hdr", "mcla_gpu_hdr_paper_white_nits", "mcla_gpu_hdr_peak_nits", "mcla_gpu_hdr_highlights",
     "mcla_gpu_upscaler", "mcla_gpu_fsr", "mcla_gpu_fsr_preset", "mcla_gpu_fsr31_mode", "mcla_gpu_fsr4_mode", "mcla_gpu_resolution_scale",
+    "mcla_gpu_metalfx_mode",
     "mcla_gpu_upscaler_sharpness", "mcla_gpu_fsr_sharpness", "mcla_gpu_frame_generation", "mcla_gpu_frame_generation_multiplier",
     "mcla_gpu_frame_generation_fps_limit", "mcla_gpu_vendor_denoiser",
 };

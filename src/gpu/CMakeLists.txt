@@ -576,6 +576,13 @@ add_executable(larecomp_spec_occlusion_test EXCLUDE_FROM_ALL spec_occlusion_test
 # hlsl/rt_denoise_common.hlsli as C++ and compares it with the twins, runs a CPU model of the two stages on synthetic frames, and reads the sources it is given) likewise:
 #   cmake --build <dir> --target larecomp_rt_denoise_test, then run src/gpu/larecomp_rt_denoise_test <src/gpu dir> [--print] (exit 0 = passed).
 add_executable(larecomp_rt_denoise_test EXCLUDE_FROM_ALL rt_denoise_test.cpp)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(larecomp_rt_denoise_test PRIVATE /clang:-ffp-contract=off)
+    else()
+        target_compile_options(larecomp_rt_denoise_test PRIVATE -ffp-contract=off)
+    endif()
+endif()
 add_executable(larecomp_rt_denoise_v2_test EXCLUDE_FROM_ALL rt_denoise_v2_test.cpp)
 add_executable(larecomp_car_rt_denoise_v2_test EXCLUDE_FROM_ALL car_rt_denoise_v2_test.cpp)
 # The NaN guard (hlsl/nan_guard.hlsli: a NaN decided by its bits, the same on D3D12 and on Vulkan, whose max / min / clamp / saturate disagree about a NaN; it compiles the .hlsli as C++ and compares it with the
@@ -1125,8 +1132,9 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
 endif()
 if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
     include("${CMAKE_SOURCE_DIR}/cmake/FetchSpirvCross.cmake")
-    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp)
-    target_link_libraries(larecomp_gpu PRIVATE spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+    target_sources(larecomp_gpu PRIVATE backend_metal.cpp metal_shader.cpp temporal_metal.mm)
+    set_source_files_properties(temporal_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(larecomp_gpu PRIVATE spirv-cross-msl spirv-cross-glsl spirv-cross-core "-framework MetalFX")
     target_include_directories(larecomp_gpu PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp")
 endif()
 
@@ -1462,6 +1470,22 @@ if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
         "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(larecomp_metal_render_test PRIVATE plume rex::sdk spirv-cross-msl spirv-cross-glsl spirv-cross-core)
     add_dependencies(larecomp_metal_render_test larecomp_host_shaders_test)
+    add_executable(larecomp_metalfx_test EXCLUDE_FROM_ALL metalfx_test.mm temporal_metal.mm)
+    target_compile_definitions(larecomp_metalfx_test PRIVATE LARECOMP_GPU_HAS_METAL=1)
+    target_include_directories(larecomp_metalfx_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_options(larecomp_metalfx_test PRIVATE -fobjc-arc)
+    target_link_libraries(larecomp_metalfx_test PRIVATE plume rex::sdk "-framework MetalFX")
+    rexglue_link_host_allocator(larecomp_metalfx_test)
+    add_executable(larecomp_metal_temporal_test EXCLUDE_FROM_ALL metal_temporal_test.mm temporal_metal.mm)
+    target_include_directories(larecomp_metal_temporal_test PRIVATE "${CMAKE_SOURCE_DIR}/src" "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp"
+        "$<TARGET_PROPERTY:plume,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_options(larecomp_metal_temporal_test PRIVATE -fobjc-arc)
+    target_compile_definitions(larecomp_metal_temporal_test PRIVATE LARECOMP_GPU_HAS_METAL=1)
+    target_link_libraries(larecomp_metal_temporal_test PRIVATE plume rex::sdk "-framework MetalFX")
+    # The SDK's libraries allocate every operator new block with a header. An executable without the SDK's forwarders hands
+    # such a block to the system library, which frees it with plain free() when the backend's worker thread ends.
+    rexglue_link_host_allocator(larecomp_metal_temporal_test)
     add_executable(larecomp_metal_shader_errors_test EXCLUDE_FROM_ALL metal_shader_errors_test.cpp metal_shader.cpp)
     target_include_directories(larecomp_metal_shader_errors_test PRIVATE "${LARECOMP_GPU_SHADER_DIR}"
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp" "${spirv_cross_SOURCE_DIR}"

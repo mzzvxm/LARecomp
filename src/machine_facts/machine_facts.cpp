@@ -11,6 +11,7 @@
 #include "cpu_level.h"
 #include "larecomp_log.h"
 #include "larecomp_version.h"
+#include "os/platform_name.h"
 #include "mc_engine/core/string_dumper.h"
 #include "mc_engine/display/display_sizes.h"
 #include "mc_engine/modloader/modloader.h"
@@ -239,12 +240,10 @@ void ReadPackFacts(Facts& out, bool probe) {
 
 Facts ReadFacts(const Paths& paths, bool probe) {
   Facts out;
+  out.os = os::PlatformName();
 #if defined(_WIN32)
-  out.os = "windows";
   out.hdr_output = true;
   out.wheel_ffb = true;
-#else
-  out.os = "linux";
 #endif
   out.os_build = OsBuild();
   out.cpu_threads = std::max(1u, std::thread::hardware_concurrency());

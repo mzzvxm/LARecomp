@@ -48,6 +48,7 @@ rt_gi_open = "gpu.rt_tier != 'none' && build.rt_gi_update_built"
 rtao_open = "gpu.rt_tier != 'none' && (live.rtao_pass_built ?? false)"
 bounce_on = "(d.ao_on && (resolved(s.mcla_gpu_ssgi) in ['high','ultra'])) || (d.rt_gi_open && (resolved(s.mcla_gpu_rt_gi) in ['high','ultra']))"
 shown_upscaler.cases = [
+  { when = "s.mcla_gpu_upscaler == 'metalfx' && (os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)", value = "metalfx" },
   { when = "s.mcla_gpu_upscaler == 'xess'", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'fsr31' && features.upscalers.fsr31", value = "fsr31" },
   { when = "s.mcla_gpu_upscaler == 'fsr4' && features.upscalers.fsr4", value = "fsr4" },
@@ -56,6 +57,7 @@ shown_upscaler.cases = [
   { value = "off" },
 ]
 active_upscaler.cases = [
+  { when = "d.shown_upscaler == 'metalfx'", value = { expr = "live.active_upscaler ?? 'metalfx'" } },
   { when = "(live.active_upscaler ?? 'off') == 'xess'", value = "xess" },
   { when = "s.mcla_gpu_upscaler == 'xess' && known(live.active_upscaler ?? null)", value = { expr = "live.active_upscaler ?? 'off'" } },
   { when = "d.shown_upscaler == 'xess' && d.xess_sr_supported", value = "xess" },
@@ -218,6 +220,7 @@ label = "BRIGHTEST"
 
 [rows.PM_RxGpuAa]
 states = [
+  { when = "d.active_upscaler == 'metalfx'", enabled = false, suffix = " (MetalFX ON)" },
   { when = "d.active_upscaler == 'xess'", enabled = false, suffix = " (XeSS ON)" },
   { when = "d.active_upscaler == 'fsr31'", enabled = false, suffix = " (FSR 3.1 ON)" },
   { when = "d.active_upscaler == 'fsr4'", enabled = false, suffix = " (FSR 4 ON)" },
@@ -226,6 +229,7 @@ states = [
 
 [rows.PM_RxMsaa]
 states = [
+  { when = "d.active_upscaler == 'metalfx'", enabled = false, suffix = " (MetalFX ON)" },
   { when = "d.active_upscaler == 'xess'", enabled = false, suffix = " (XeSS ON)" },
   { when = "d.active_upscaler == 'fsr31'", enabled = false, suffix = " (FSR 3.1 ON)" },
   { when = "d.active_upscaler == 'fsr4'", enabled = false, suffix = " (FSR 4 ON)" },
@@ -533,6 +537,7 @@ states = [
 
 values = [
   { id = "off", label = "OFF", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "off" }] },
+  { id = "metalfx", label = "MetalFX", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "metalfx" }], when = "(os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)" },
   { id = "fsr1", label = "FSR 1", writes = [{ setting = "mcla_gpu_upscaler", value = "off" }, { setting = "mcla_gpu_fsr", value = "true" }] },
   { id = "fsr31", label = "FSR 3.1", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr31" }], when = "features.upscalers.fsr31" },
   { id = "fsr4", label = "FSR 4", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr4" }], when = "features.upscalers.fsr4" },
@@ -544,6 +549,7 @@ values = [
 when = "live.fsr1_preset_custom ?? (s.mcla_gpu_fsr_preset == 'custom')"
 values = [
   { id = "off", label = "OFF", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "off" }] },
+  { id = "metalfx", label = "MetalFX", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "metalfx" }], when = "(os.name ?? 'unknown') == 'macos' && (live.metalfx_available ?? false)" },
   { id = "fsr1", label = "FSR 1", writes = [{ setting = "mcla_gpu_upscaler", value = "off" }, { setting = "mcla_gpu_fsr_preset", value = "quality" }, { setting = "mcla_gpu_fsr", value = "true" }] },
   { id = "fsr31", label = "FSR 3.1", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr31" }], when = "features.upscalers.fsr31" },
   { id = "fsr4", label = "FSR 4", writes = [{ setting = "mcla_gpu_fsr", value = "false" }, { setting = "mcla_gpu_upscaler", value = "fsr4" }], when = "features.upscalers.fsr4" },
@@ -582,6 +588,18 @@ fallback_values = [
   { id = "balanced", label = "BALANCED (59%)" },
   { id = "performance", label = "PERFORMANCE (50%)" },
   { id = "ultra_performance", label = "ULTRA PERF. (33%)", when = "s.mcla_gpu_fsr_preset == 'ultra_performance'" },
+]
+
+[[rows.PM_RxGpuUpscMode.variants]]
+when = "d.shown_upscaler == 'metalfx'"
+label = "MetalFX MODE"
+setting = "mcla_gpu_metalfx_mode"
+values = [
+  { id = "native_aa", label = "NATIVE AA (100%)", when = "contains(live.metalfx_modes, 'native_aa')" },
+  { id = "quality", label = "QUALITY (67%)", when = "contains(live.metalfx_modes, 'quality')" },
+  { id = "balanced", label = "BALANCED (59%)", when = "contains(live.metalfx_modes, 'balanced')" },
+  { id = "performance", label = "PERFORMANCE (50%)", when = "contains(live.metalfx_modes, 'performance')" },
+  { id = "ultra_performance", label = "ULTRA PERF. (33%)", when = "contains(live.metalfx_modes, 'ultra_performance')" },
 ]
 
 [[rows.PM_RxGpuUpscMode.variants]]
