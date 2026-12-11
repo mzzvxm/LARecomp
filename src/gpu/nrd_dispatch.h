@@ -16,6 +16,8 @@ namespace mcla::gpu {
 inline void ConfigureWorldAoReblur(nrd::ReblurSettings& settings) {
   settings.diffusePrepassBlurRadius = 0.0f;
   settings.minBlurRadius = 0.0f;
+  // A radius of 8 biased a 0.6392 bounded-visibility fixture to 0.6122;
+  // radius 2 kept it within 0.005 of the expected mean.
   settings.maxBlurRadius = 2.0f;
   settings.maxFastAccumulatedFrameNum = settings.maxAccumulatedFrameNum;
   settings.enableAntiFirefly = false;
