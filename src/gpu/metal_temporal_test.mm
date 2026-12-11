@@ -3,10 +3,13 @@
 #include "metal_temporal_plan.h"
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
+#include <rex/logging/logger.h>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <dlfcn.h>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <string>
@@ -47,6 +50,24 @@ int main(int argc, char** argv) {
     const bool badWait=argc == 2 && std::string(argv[1]) == "--bad-wait";
     const bool expectRetained=argc == 2 && std::string(argv[1]) == "--expect-retained";
     if (argc > 2 || (argc == 2 && !badWait && !expectRetained)) return 2;
+    // The GPU test exercises the shared policy; this checks that the render path uses it and
+    // retires the old override views before EnsureImage replaces a changed texture.
+    std::ifstream source(LARECOMP_TEMPORAL_SOURCE);
+    const std::string text((std::istreambuf_iterator<char>(source)), {});
+    const auto start = text.find("bool TemporalSystem::RecordUpscale(");
+    const auto end = text.find("TemporalInputs in;", start);
+    if (start == std::string::npos || end == std::string::npos) return 1;
+    const auto wiring = text.substr(start, end - start);
+    const auto flags = wiring.find("kOutputFlags = OutputFlagsFor(effective_)");
+    const auto changed = wiring.find("MetalFxOutputChanges(");
+    const auto retire = wiring.find("textures_->ReleaseOverrideViews()");
+    const auto ensure = wiring.find("passes_->EnsureImage(output_");
+    if (flags == std::string::npos || changed == std::string::npos || retire == std::string::npos ||
+        ensure == std::string::npos || !(flags < changed && changed < retire && retire < ensure) ||
+        wiring.find("kOutputFormat,\n                            \"temporal upscaler output\", kOutputFlags", ensure) == std::string::npos) {
+      std::puts("MetalFX output policy or view retirement is not wired to the renderer");
+      return 1;
+    }
     auto api=plume::CreateMetalInterface();
     auto device=api ? api->createDevice("") : nullptr;
     auto* nativeDevice=dynamic_cast<plume::MetalDevice*>(device.get());
@@ -64,9 +85,11 @@ int main(int argc, char** argv) {
         !MetalFxProbeRefusal(true, true, 1.00001f, 1.49999f) ||
         MetalFxProbeRefusal(true, true, 1.0f, 3.0f)) return 1;
     const auto plainFlags = plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
-    if (!MetalFxOutputChanges(64, 64, plainFlags, 64, 64, MetalFxOutputFlags()) ||
-        !MetalFxOutputChanges(64, 64, MetalFxOutputFlags(), 128, 64, MetalFxOutputFlags()) ||
-        MetalFxOutputChanges(64, 64, MetalFxOutputFlags(), 64, 64, MetalFxOutputFlags())) return 1;
+    const auto metalFlags = OutputFlagsFor(Upscaler::kMetalFx);
+    if (OutputFlagsFor(Upscaler::kOff) != plainFlags || OutputFlagsFor(Upscaler::kFsr31) != plainFlags ||
+        !MetalFxOutputChanges(64, 64, plainFlags, 64, 64, metalFlags) ||
+        !MetalFxOutputChanges(64, 64, metalFlags, 128, 64, metalFlags) ||
+        MetalFxOutputChanges(64, 64, metalFlags, 64, 64, metalFlags)) return 1;
     BackendRequest first, next;
     first.render_size[0]=first.render_size[1]=64; first.output_size[0]=first.output_size[1]=128;
     next=first; next.render_size[0]=next.render_size[1]=48; next.output_size[0]=next.output_size[1]=96;
@@ -120,7 +143,7 @@ int main(int argc, char** argv) {
       auto motion=make(plume::RenderFormat::R16G16_FLOAT);
       auto output=device->createTexture(plume::RenderTextureDesc::Texture2D(outSize,outSize,1,
           plume::RenderFormat::R16G16B16A16_FLOAT,
-          MetalFxOutputFlags()));
+          OutputFlagsFor(Upscaler::kMetalFx)));
       auto nativeTexture=[](const auto& texture) -> id<MTLTexture> {
         return (__bridge id<MTLTexture>)(void*)plume::GetMetalTexture(texture.get());
       };
@@ -208,12 +231,22 @@ int main(int argc, char** argv) {
     missing.render_size[1]=missing.output_size[1]=2160;
     list->begin();
     id<MTLCommandBuffer> missingBuffer=(__bridge id<MTLCommandBuffer>)(void*)metalList->mtl;
+    rex::log::LogCaptureSink logCapture;
+    auto logGuard = rex::GetLogger().AddSink(logCapture);
+    const auto beforeFailure = logCapture.GetLatestSequence();
     const bool missingAccepted=backend->Upscale(list.get(), missing);
     const bool missingAcceptedAgain=backend->Upscale(list.get(), missing);
+    backend->Fail("a second, different failure");
     list->end(); queue->executeCommandLists(list.get()); [missingBuffer waitUntilCompleted];
     const auto missingStatus=backend->Status();
+    std::vector<rex::log::CapturedMessage> captured;
+    logCapture.CopySince(beforeFailure, captured);
+    size_t failureLines = 0;
+    for (const auto& message : captured)
+      if (message.text.find("MetalFX unavailable:") != std::string::npos) ++failureLines;
     if (missingAccepted || missingAcceptedAgain || !missingStatus.failed ||
-        missingStatus.reason != "color texture is missing") return 1;
+        missingStatus.reason != "color texture is missing" || failureLines != 1) return 1;
+    std::printf("MetalFX first failure preserved; log lines: %zu\n", failureLines);
     backend->Shutdown();
     std::printf("old_red=%f new_red=%f native_red=%f native_next_red=%f bad_wait=%d\n",oldFrame,newFrame,nativeFrame,nativeNextFrame,badWait);
     return !gameSizeReady || oldFrame < 0.8 || newFrame < 0.8 || nativeFrame < 0.8 || nativeNextFrame < 0.8;
