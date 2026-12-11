@@ -411,6 +411,7 @@ void MetalFxRows(const RuleBook& rules) {
 #if defined(__APPLE__)
     f.native_upscaler.emplace();
     f.native_upscaler->metalfx_probed = f.native_upscaler->metalfx = true;
+    f.native_upscaler->metalfx_modes = 31;
     f.native_upscaler->running = mcla::gpu::Upscaler::kMetalFx;
     f.F("live.active_upscaler", "off");
 #else
@@ -433,6 +434,9 @@ void MetalFxRows(const RuleBook& rules) {
     Check(std::find(ids.begin(), ids.end(), "metalfx") != ids.end(), "METALFX", "can reselect after turning off");
     f.S("mcla_gpu_upscaler", "metalfx");
     f.native_upscaler->running = mcla::gpu::Upscaler::kMetalFx;
+    f.native_upscaler->metalfx_modes = (1u << 0) | (1u << 1);
+    Check(Ids(f.Row("PM_RxGpuUpscMode")) == (std::vector<std::string>{"native_aa", "quality"}),
+          "METALFX", "only supported modes offered");
 #endif
     f.F("os.name", "linux");
     ids = Ids(f.Row("PM_RxGpuUpsc"));

@@ -2,6 +2,7 @@
 #include "temporal_metal.h"
 #include "metal_temporal_plan.h"
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -52,12 +53,29 @@ int main(int argc, char** argv) {
     if (!nativeDevice || !nativeDevice->mtl) return 2;
     id<MTLDevice> native=(__bridge id<MTLDevice>)(void*)nativeDevice->mtl;
     auto backend=MakeMetalBackendForTest(device.get());
+    std::printf("MetalFX input scale range: %f .. %f; modes: %u\n",
+                [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:native],
+                [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:native],
+                backend->Status().metalfx_modes);
+    if (MetalFxModeMask(1.0f, 2.0f) != 15 || MetalFxModeMask(1.0f, 1.4f) != 1 ||
+        MetalFxModeMask(1.00001f, 1.49999f) != 0 ||
+        MetalFxModeMask(2.5f, 3.0f) != 16) return 1;
     BackendRequest first, next;
     first.render_size[0]=first.render_size[1]=64; first.output_size[0]=first.output_size[1]=128;
     next=first; next.render_size[0]=next.render_size[1]=48; next.output_size[0]=next.output_size[1]=96;
     next.mode=UpscaleMode::kQuality;
     backend->Request(first);
     if (!Wait(*backend, first, false)) { std::printf("first scaler: %s\n", backend->Status().reason.c_str()); return 2; }
+    BackendRequest invalid=first; invalid.mode=UpscaleMode::kUltraPerformance; invalid.render_size[0]=0;
+    backend->Prepare(invalid);
+    for (int i=0; i<1000 && backend->Status().reason.empty(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (backend->Status().reason.empty() || backend->Status().failed || !backend->Ready(first) || backend->PreparedReady(invalid) ||
+        (backend->Status().metalfx_modes & (1u << uint32_t(invalid.mode)))) return 1;
+    backend->Request(invalid);
+    for (int i=0; i<1000 && backend->Status().reason.empty(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (backend->Status().reason.empty() || backend->Status().failed || !backend->Ready(first)) return 1;
     backend->Prepare(next);
     if (!Wait(*backend, next, true) || !backend->Ready(first)) return 2;
     auto queue=device->createCommandQueue(plume::RenderCommandListType::DIRECT);

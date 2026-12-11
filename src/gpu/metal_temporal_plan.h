@@ -1,8 +1,18 @@
 #pragma once
 
 #include "temporal_backend.h"
+#include "upscale_modes.h"
 
 namespace mcla::gpu {
+
+inline uint32_t MetalFxModeMask(float minimum, float maximum) {
+  uint32_t mask = 0;
+  for (uint32_t i = 0; i < kFsrModeCount; ++i) {
+    const double ratio = upscale_modes::kFsrModes[i].ratio;
+    if (ratio >= minimum && ratio <= maximum) mask |= 1u << i;
+  }
+  return mask;
+}
 
 // TemporalInputs already uses MetalFX's previous-minus-current, y-down pixel
 // vectors and pixel-space jitter. Exposure, like DLSS's, is automatic.

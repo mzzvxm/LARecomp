@@ -1,5 +1,6 @@
 {
   "live.metalfx_available": { "type": "bool", "l0": false, "source": "MetalFX device probe" },
+  "live.metalfx_modes": { "type": "list", "item": "string", "l0": false, "source": "MetalFX supported scaling factors" },
   "live.dlss_waits_for_restart": { "type": "bool", "l0": false, "source": "UpscalerAvailability.dlss_after_restart when DLSS is unavailable" },
   "live.kept_upscaler": { "type": "string", "enum": ["off", "fsr31", "fsr4", "dlss"], "l0": false, "source": "UpscalerAvailability.kept" },
   "live.output_size": { "type": "string", "l0": false, "source": "The current compositor-controlled window size" },
