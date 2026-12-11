@@ -1,0 +1,10 @@
+# Follow the same authored street route at a fixed speed without capturing frames.
+scene upscaler-timing
+world hour 16.5 hold weather nice traffic off peds off parked off police off
+at 0 hud off
+at 0.5 car p1 spawn vp_lam_murcielago_06 at spot:hw-lane1@0,0,-25 heading spot:hw-lane1
+at 6 car p1 path street-lane1.route speed 0.8
+cam 6 rig chase car:p1 dist 7 height 1.9 lag 0.35 fov 50
+cam 67 off
+at 67.2 car p1 delete
+end 68

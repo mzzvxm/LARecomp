@@ -40,6 +40,7 @@
 #include "xess_sr_policy.h"
 #if defined(__APPLE__)
 #include "temporal_metal.h"
+#include "metal_temporal_plan.h"
 #endif
 
 
@@ -575,6 +576,13 @@ void TemporalSystem::ReadUpscalerChoice() {
           // choice is saved; the pause menu says RESTART and offers it. What the game runs goes on:
           // UpdatePath says which path (the line "keeps ... until the restart").
         } else {
+#if defined(__APPLE__)
+          if (settings_.upscaler == Upscaler::kMetalFx) {
+            const auto status = chosen_backend->Status();
+            REXLOG_INFO("{} {} is chosen but this PC cannot run it: treated as off (the choice is kept): {}",
+                        kPrefix, UpscalerName(settings_.upscaler), MetalFxUnavailableReason(status));
+          } else
+#endif
           REXLOG_INFO("{} {} is chosen but this PC cannot run it{}: treated as off (the choice is "
                       "kept)",
                       kPrefix, UpscalerName(settings_.upscaler),
@@ -1360,9 +1368,18 @@ bool TemporalSystem::RecordUpscale(plume::RenderCommandList* list) {
 
   // The output.
   constexpr plume::RenderFormat kOutputFormat = plume::RenderFormat::R16G16B16A16_FLOAT;
+#if defined(__APPLE__)
+  const plume::RenderTextureFlags kOutputFlags = OutputFlagsFor(effective_);
+#else
   constexpr plume::RenderTextureFlags kOutputFlags =
       plume::RenderTextureFlag::STORAGE | plume::RenderTextureFlag::UNORDERED_ACCESS;
+#endif
+#if defined(__APPLE__)
+  if (output_.texture && MetalFxOutputChanges(output_.width, output_.height, output_.flags,
+                                               out_width, out_height, kOutputFlags)) {
+#else
   if (output_.texture && (output_.width != out_width || output_.height != out_height)) {
+#endif
     textures_->ReleaseOverrideViews();  // before the texture they name goes
   }
   if (!passes_->EnsureImage(output_, out_width, out_height, kOutputFormat,
