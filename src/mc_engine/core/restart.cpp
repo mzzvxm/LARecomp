@@ -22,6 +22,10 @@
 
 #include <memory>
 #include <shellapi.h>
+#elif defined(__APPLE__)
+#include "restart_macos.h"
+#include <crt_externs.h>
+#include <cstdlib>
 #else
 #include "restart_handoff_linux.h"
 
@@ -205,6 +209,22 @@ bool RelaunchGame() {
   CloseHandle(process.hProcess);
   MC_INFO("[restart] started again as process {}", process.dwProcessId);
   return true;
+}
+#elif defined(__APPLE__)
+bool WaitForRestartedGame() {
+  const int* argc = _NSGetArgc();
+  char*** argv = _NSGetArgv();
+  if (!argc || !argv || !restart::MacNormalStart(*argc, *argv)) {
+    std::fputs("LARecomp: restart handoff is unavailable on macOS. Close any running game, then start normally.\n", stderr);
+    std::fflush(stderr);
+    std::_Exit(1);
+  }
+  return false;
+}
+
+bool RelaunchGame() {
+  MC_ERROR("[restart] restart is not available on macOS");
+  return false;
 }
 #else
 namespace {
