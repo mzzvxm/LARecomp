@@ -101,6 +101,7 @@ class MetalBackend final : public TemporalBackend {
     scaler.motionVectorScaleX=frame.motion_x; scaler.motionVectorScaleY=frame.motion_y;
     scaler.jitterOffsetX=frame.jitter_x; scaler.jitterOffsetY=frame.jitter_y; scaler.reset=frame.reset;
     id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
+    // MetalCommandList::begin uses commandBufferWithUnretainedReferences, so keep the scaler and its resources alive until completion.
     KeepMetalResourcesUntilCompleted(cb, @[scaler, fence, color, depth, motion, output]);
     [scaler encodeToCommandBuffer:cb];
     EndMetalExternalWork(commands, nativeFence);
