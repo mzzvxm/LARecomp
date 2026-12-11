@@ -33,7 +33,9 @@ class MetalBackend final : public TemporalBackend {
     const bool supported = native && [MTLFXTemporalScalerDescriptor supportsDevice:native];
     const float minimum = supported ? [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:native] : 0;
     const float maximum = supported ? [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:native] : 0;
-    if (const char* reason = MetalFxProbeRefusal(native != nil, supported, minimum, maximum)) { Fail(reason); return; }
+    if (const char* reason = MetalFxProbeRefusal(native != nil, supported, minimum, maximum)) {
+      SetUnavailable(reason, true); return;
+    }
     const auto modes = MetalFxModeMask(minimum, maximum);
     std::lock_guard lock(mu_);
     if (worker_.joinable()) return;
@@ -66,12 +68,7 @@ class MetalBackend final : public TemporalBackend {
   void CancelPrepared() override { Clear(1); }
   void Release() override { Clear(0); Clear(1); }
   void Fail(const std::string& reason) override {
-    std::lock_guard lock(mu_);
-    if (status_.failed) return;
-    status_.state = BackendState::kUnavailable;
-    status_.failed = true;
-    status_.reason = reason;
-    REXLOG_ERROR("[gpu] MetalFX unavailable: {}", reason);
+    SetUnavailable(reason, false);
   }
 
   bool Upscale(plume::RenderCommandList* list, const TemporalInputs& inputs) override {
@@ -83,9 +80,18 @@ class MetalBackend final : public TemporalBackend {
     for (int axis = 0; axis < 2; ++axis) {
       if (inputs.render_size[axis] != request.render_size[axis] ||
           inputs.output_size[axis] != request.output_size[axis]) {
+        const std::string reason = "MetalFX skipped a frame: input " + std::to_string(inputs.render_size[0]) + "x" +
+            std::to_string(inputs.render_size[1]) + " to " + std::to_string(inputs.output_size[0]) + "x" +
+            std::to_string(inputs.output_size[1]) + " does not match the scaler " +
+            std::to_string(request.render_size[0]) + "x" + std::to_string(request.render_size[1]) + " to " +
+            std::to_string(request.output_size[0]) + "x" + std::to_string(request.output_size[1]);
+        std::lock_guard lock(mu_);
+        if (reason != last_size_mismatch_) REXLOG_WARN("[gpu] {}", reason);
+        last_size_mismatch_ = reason;
         return false;
       }
     }
+    { std::lock_guard lock(mu_); last_size_mismatch_.clear(); }
     auto texture = [](const TemporalImage& image) -> id<MTLTexture> {
       return (__bridge id<MTLTexture>)(void*)plume::GetMetalTexture(image.texture);
     };
@@ -132,6 +138,15 @@ class MetalBackend final : public TemporalBackend {
   }
 
  private:
+  void SetUnavailable(const std::string& reason, bool probe) {
+    std::lock_guard lock(mu_);
+    if (status_.failed) return;
+    status_.state = BackendState::kUnavailable;
+    status_.failed = true;
+    status_.reason = reason;
+    if (probe) REXLOG_WARN("[gpu] MetalFX unavailable: {}", reason);
+    else REXLOG_ERROR("[gpu] MetalFX unavailable: {}", reason);
+  }
   struct Slot { BackendRequest request; uint64_t generation = 0; bool wanted = false; bool building = false; bool refused = false; std::shared_ptr<Context> ready; };
   void Set(int index, const BackendRequest& request) {
     std::lock_guard lock(mu_);
@@ -172,7 +187,8 @@ class MetalBackend final : public TemporalBackend {
         desc.motionTextureFormat=MTLPixelFormatRG16Float; desc.outputTextureFormat=MTLPixelFormatRGBA16Float;
         desc.autoExposureEnabled=YES;
         auto context=std::make_shared<Context>(); context->request=request;
-        if (request.render_size[0] && request.render_size[1] && request.output_size[0] && request.output_size[1])
+        const bool valid_size = request.render_size[0] && request.render_size[1] && request.output_size[0] && request.output_size[1];
+        if (valid_size)
           context->scaler=[desc newTemporalScalerWithDevice:device_];
         std::lock_guard lock(mu_);
         auto& slot=slots_[index];
@@ -180,7 +196,7 @@ class MetalBackend final : public TemporalBackend {
         slot.building=false;
         if (context->scaler) { slot.ready=std::move(context); status_.reason.clear(); last_creation_refusal_.clear(); }
         else { slot.wanted=false; slot.refused=true;
-               status_.reason="MetalFX refused the " + std::to_string(request.render_size[0]) + "x" +
+               status_.reason=(valid_size ? "MetalFX refused the " : "MetalFX scaler request has an empty size: ") + std::to_string(request.render_size[0]) + "x" +
                    std::to_string(request.render_size[1]) + " to " + std::to_string(request.output_size[0]) +
                    "x" + std::to_string(request.output_size[1]) + " scaler";
                if (status_.reason != last_creation_refusal_) REXLOG_WARN("[gpu] {}", status_.reason);
@@ -197,6 +213,7 @@ class MetalBackend final : public TemporalBackend {
   Slot slots_[2];
   BackendStatus status_;
   std::string last_creation_refusal_;
+  std::string last_size_mismatch_;
   bool stop_ = false;
 };
 }  // namespace
