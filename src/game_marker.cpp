@@ -6,6 +6,9 @@
 #include <string>
 
 #include "game_marker_core.h"
+#if defined(__APPLE__)
+#include "game_marker_macos.h"
+#endif
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -85,6 +88,9 @@ bool CreateMarker(std::string& what) {
 #else
 
 std::string ProgramPath() {
+#if defined(__APPLE__)
+    return MacProgramPath();
+#else
     char buffer[4096];
     const ssize_t length = readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
     if (length <= 0) return {};
@@ -94,6 +100,7 @@ std::string ProgramPath() {
     const size_t deleted = sizeof(kDeleted) - 1;
     if (path.size() > deleted && path.compare(path.size() - deleted, deleted, kDeleted) == 0) path.resize(path.size() - deleted);
     return path;
+#endif
 }
 
 // Makes the folder (0700) when it is not there, and checks it is ours and nobody else can write to it: the fallback
@@ -110,7 +117,11 @@ int g_lock_fd = -1;
 bool CreateMarker(std::string& what) {
     const std::string path = ProgramPath();
     if (path.empty()) {
+#if defined(__APPLE__)
+        what = "the program's path could not be resolved";
+#else
         what = "/proc/self/exe could not be read";
+#endif
         return false;
     }
     const char* runtime = std::getenv("XDG_RUNTIME_DIR");
