@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <string>
@@ -113,13 +114,13 @@ Sample Parked(uint64_t tick) {
 void TestColumns() {
     const std::vector<std::string> names = ColumnNames();
     constexpr size_t wheels = 2 + 4 * 4;
-    const size_t want = 4 + 2 + 8 + 21 + 14 + wheels + 13 + 1 + 6 * (14 + wheels) + 6;
+    const size_t want = 4 + 2 + 8 + 21 + 14 + wheels + 13 + 1 + 6 * (14 + wheels) + 2 + 6;
     Check(names.size() == want, "the column count is " + std::to_string(want) + " (got " + std::to_string(names.size()) + ")");
     std::set<std::string> unique(names.begin(), names.end());
     Check(unique.size() == names.size(), "every column name is unique");
     Check(names.front() == "tick" && names[1] == "mark" && names[2] == "wall_ms", "the file starts tick, mark, wall_ms (take_diff.py's meta columns)");
     Check(names.back() == "chain" && names[names.size() - 2] == "hash", "the file ends hash, chain");
-    for (const char* n : {"p_m0", "p_m12", "p_m13", "p_m14", "p_speed", "cam_m12", "c0_id", "c5_m14", "n_cars", "rng", "scene_t", "frame_ctr"}) {
+    for (const char* n : {"p_m0", "p_m12", "p_m13", "p_m14", "p_speed", "cam_m12", "c0_id", "c5_m14", "n_cars", "rng", "scene_t", "frame_ctr", "steady_us", "peers"}) {
         Check(unique.count(n) == 1, std::string("column ") + n + " exists");
     }
     for (const char* n : {"p_m3", "p_m7", "p_m11", "p_m15", "cam_m3", "c0_m3", "c0_m15"}) {
@@ -152,6 +153,26 @@ void TestRow() {
     CheckEq(Field(row, "c0_ok"), "0", "an empty car slot is not ok");
     CheckEq(Field(row, "c3_m14"), "0", "an empty car slot's matrix is zeros");
     CheckEq(Field(row, "lost"), "0", "lost");
+
+    Sample online = Parked(7);
+    online.steady_us = 12345678;
+    float pose[16] = {};
+    pose[8] = 1; pose[12] = 10; pose[13] = 20; pose[14] = -30;
+    Check(PeerPoseFromMatrix(pose, &online.peer[30]), "valid peer pose");
+    online.peer[30].speed = 12.5f;
+    const std::string peer_row = RowText(online, nullptr);
+    CheckEq(Field(peer_row, "steady_us"), "12345678", "shared timestamp");
+    CheckEq(Field(peer_row, "peers"), "30:10:20:-30:270:12.5", "only the active peer is written");
+    CheckEq(Field(row, "peers"), "", "offline has no peer records");
+    online.peer[0] = online.peer[30]; online.peer[0].speed.reset();
+    CheckEq(Field(RowText(online, nullptr), "peers"), "0:10:20:-30:270:;30:10:20:-30:270:12.5",
+            "two active slots and missing speed");
+    PeerSample peer;
+    pose[8] = -1; Check(PeerPoseFromMatrix(pose, &peer) && peer.heading == 90, "positive x heading");
+    pose[8] = 0; pose[10] = -1; Check(PeerPoseFromMatrix(pose, &peer) && peer.heading == 0, "positive z heading");
+    pose[10] = 0; Check(!PeerPoseFromMatrix(pose, &peer), "zero direction rejected");
+    pose[10] = -1; pose[12] = std::numeric_limits<float>::quiet_NaN();
+    Check(!PeerPoseFromMatrix(pose, &peer), "non-finite position rejected");
 
     // a float comes back exactly from its 9 digits
     for (int k = 0; k < kPoseWords; ++k) {

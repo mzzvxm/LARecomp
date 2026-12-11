@@ -15,6 +15,17 @@
 
 namespace mc::cinematic::statelog {
 
+bool PeerPoseFromMatrix(const float m[kMatrixWords], PeerSample* out) {
+    if (!out || !std::isfinite(m[8]) || !std::isfinite(m[10]) ||
+        !std::isfinite(m[12]) || !std::isfinite(m[13]) || !std::isfinite(m[14]) ||
+        std::hypot(m[8], m[10]) < 0.001f) return false;
+    double heading = std::atan2(-double(m[8]), -double(m[10])) * 180.0 / 3.14159265358979323846;
+    if (heading < 0) heading += 360.0;
+    out->x = m[12]; out->y = m[13]; out->z = m[14]; out->heading = static_cast<float>(heading);
+    out->ok = true;
+    return true;
+}
+
 namespace {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -202,6 +213,27 @@ void Format(Out& o, const Sample& s, Hashes& h, uint64_t* master_out) {
         o.Wheels("c" + std::to_string(c), car.wheels);
     }
     o.group = nullptr;
+
+    // Peer samples are diagnostic, not part of the scene's deterministic hashes.
+    o.U("steady_us", s.steady_us);
+    if (!o.Name("peers")) {
+        // Semicolon-separated slot:x:y:z:heading:speed records; absent speed is empty.
+        std::string peers;
+        for (int slot = 0; slot < kMaxPlayerSlots; ++slot) {
+            const auto& peer = s.peer[slot];
+            if (!peer.ok) continue;
+            if (!peers.empty()) peers += ';';
+            char b[240];
+            std::snprintf(b, sizeof b, "%d:%.9g:%.9g:%.9g:%.9g:", slot,
+                          double(peer.x), double(peer.y), double(peer.z), double(peer.heading));
+            peers += b;
+            if (peer.speed) {
+                std::snprintf(b, sizeof b, "%.9g", double(*peer.speed));
+                peers += b;
+            }
+        }
+        o.Raw(peers);
+    }
 
     if (o.header) {
         o.Name("h_player");
