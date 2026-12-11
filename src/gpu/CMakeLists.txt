@@ -1123,6 +1123,10 @@ if("VULKAN" IN_LIST LARECOMP_GPU_BACKENDS)
     target_include_directories(larecomp_vulkan_creation_loader_test SYSTEM PRIVATE
         "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/Vulkan-Headers/include")
 endif()
+if("METAL" IN_LIST LARECOMP_GPU_BACKENDS)
+    target_sources(larecomp_gpu PRIVATE backend_metal.cpp)
+    target_include_directories(larecomp_gpu PRIVATE "${CMAKE_SOURCE_DIR}/thirdparty/plume/contrib/metal-cpp")
+endif()
 
 add_executable(larecomp_latency_xell_reducer_test EXCLUDE_FROM_ALL
     latency_xell_reducer_test.cpp latency_frame_ids.cpp)
