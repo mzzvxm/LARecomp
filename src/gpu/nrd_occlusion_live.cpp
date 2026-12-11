@@ -79,10 +79,13 @@ void NrdOcclusionPass::FinishRecording() {
   work_.reset();
 }
 
-bool NrdOcclusionPass::Prepare(uint32_t width, uint32_t height, float reach) {
+bool NrdOcclusionPass::Prepare(uint32_t width, uint32_t height, float reach, bool& start_failed) {
+  start_failed = false;
   FinishRecording();
-  if (!api_ || recording_ || !width || !height || width > UINT16_MAX || height > UINT16_MAX || !(reach > 0)) return false;
-  if (state_ && input_.width == width && input_.height == height && reach_ == reach) return true;
+  if (recording_) return false;
+  start_failed = true;
+  if (!api_ || !width || !height || width > UINT16_MAX || height > UINT16_MAX || !(reach > 0)) return false;
+  if (state_ && input_.width == width && input_.height == height && reach_ == reach) { start_failed = false; return true; }
   const bool keep_output = rtao::KeepNrdOutput(output_valid_, input_.width == width && input_.height == height,
                                                reach_ == reach);
   if (keep_output) frames_.Retire(std::move(state_));
@@ -111,6 +114,7 @@ bool NrdOcclusionPass::Prepare(uint32_t width, uint32_t height, float reach) {
       !passes_.EnsureImage(output_, width, height, plume::RenderFormat::R16_FLOAT, "world AO NRD output", kStorage)) return false;
   reach_ = reach;
   state_ = std::move(next);
+  start_failed = false;
   return true;
 }
 
