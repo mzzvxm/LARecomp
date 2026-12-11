@@ -449,7 +449,12 @@ void TestRingMisc() {
     {
         // memory that is not there: Open says so and leaves nothing behind
         HostRing ring;
+#if defined(__APPLE__)
+        // macOS can reserve 32 TiB of virtual address space without backing it.
+        Check(!ring.Open(2, 1ull << 62, [](uint64_t, const uint8_t*, uint64_t) { return true; }), "oversized buffers cannot be had");
+#else
         Check(!ring.Open(2, 1ull << 45, [](uint64_t, const uint8_t*, uint64_t) { return true; }), "32 TiB of buffers cannot be had");
+#endif
         Check(!ring.is_open(), "and nothing is open");
         Check(!ring.Open(0, 128, [](uint64_t, const uint8_t*, uint64_t) { return true; }), "no slots");
         Check(!ring.Open(2, 0, [](uint64_t, const uint8_t*, uint64_t) { return true; }), "no bytes");
