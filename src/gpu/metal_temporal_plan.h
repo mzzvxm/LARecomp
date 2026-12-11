@@ -14,8 +14,8 @@ struct MetalTemporalFrame {
   bool reset;
 };
 
-inline MetalTemporalFrame MetalTemporalFrameFor(const TemporalInputs& inputs) {
-  return {inputs.motion_scale[0], inputs.motion_scale[1], inputs.jitter[0], inputs.jitter[1], inputs.reset};
+inline MetalTemporalFrame MetalTemporalFrameFor(const TemporalInputs& inputs, bool dispatched = true) {
+  return {inputs.motion_scale[0], inputs.motion_scale[1], inputs.jitter[0], inputs.jitter[1], inputs.reset || !dispatched};
 }
 
 }  // namespace mcla::gpu

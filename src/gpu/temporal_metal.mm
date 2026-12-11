@@ -17,6 +17,7 @@ namespace {
 struct Context {
   BackendRequest request;
   __strong id<MTLFXTemporalScaler> scaler = nil;
+  bool dispatched = false;
 };
 
 class MetalBackend final : public TemporalBackend {
@@ -76,7 +77,7 @@ class MetalBackend final : public TemporalBackend {
     for (int axis = 0; axis < 2; ++axis) {
       if (inputs.render_size[axis] != request.render_size[axis] ||
           inputs.output_size[axis] != request.output_size[axis]) {
-        Fail("MetalFX inputs do not match the requested sizes"); return false;
+        return false;
       }
     }
     auto texture = [](const TemporalImage& image) -> id<MTLTexture> {
@@ -97,13 +98,14 @@ class MetalBackend final : public TemporalBackend {
     if (!BeginMetalExternalWork(commands, nativeFence)) { Fail("MetalFX command handoff failed"); return false; }
     scaler.colorTexture=color; scaler.depthTexture=depth; scaler.motionTexture=motion; scaler.outputTexture=output;
     scaler.fence=fence; scaler.depthReversed=YES;
-    const auto frame=MetalTemporalFrameFor(inputs);
+    const auto frame=MetalTemporalFrameFor(inputs, context->dispatched);
     scaler.motionVectorScaleX=frame.motion_x; scaler.motionVectorScaleY=frame.motion_y;
     scaler.jitterOffsetX=frame.jitter_x; scaler.jitterOffsetY=frame.jitter_y; scaler.reset=frame.reset;
     id<MTLCommandBuffer> cb=(__bridge id<MTLCommandBuffer>)(void*)commands->mtl;
     // MetalCommandList::begin uses commandBufferWithUnretainedReferences, so keep the scaler and its resources alive until completion.
     KeepMetalResourcesUntilCompleted(cb, @[scaler, fence, color, depth, motion, output]);
     [scaler encodeToCommandBuffer:cb];
+    context->dispatched = true;
     EndMetalExternalWork(commands, nativeFence);
     return true;
   }
