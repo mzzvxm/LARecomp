@@ -1,6 +1,8 @@
 """Exercise both wipes and capture evidence with synthetic plates. No game is involved."""
 
 import csv
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,6 +55,43 @@ def write_fixture(root):
 
 
 class ShowcaseTest(unittest.TestCase):
+    def test_pack_names_follow_format_headers(self):
+        with tempfile.TemporaryDirectory(prefix="showcase-pack-test-") as directory:
+            root = Path(directory)
+            shader = root / "src/shaderpack/pack_format.h"
+            city = root / "src/citypack/pack_format.h"
+            hit = root / "src/citypack/city_hit_format.h"
+            shader.parent.mkdir(parents=True)
+            city.parent.mkdir(parents=True)
+            shader.write_text('inline constexpr const char* kPackFileName = "shaders.v99.pack";\n'
+                              'inline constexpr const char* kVariantPackFileName = "variants.v77.pack";\n')
+            city.write_text('inline constexpr const char* kPackFileName = "city.v66.pack";\n')
+            hit.write_text('inline constexpr const char* kHitFileName = "hit.v55.pack";\n'
+                           'inline constexpr const char* kTexFileName = "tex.v44.pack";\n')
+            self.assertEqual(render.pack_names(root), ("shaders.v99.pack", "variants.v77.pack",
+                                                     "city/city.v66.pack", "city/hit.v55.pack",
+                                                     "city/tex.v44.pack"))
+            shader.write_text('inline constexpr const char* kPackFileName = "../escape.pack";\n')
+            with self.assertRaises(ValueError):
+                render.pack_names(root)
+
+    def test_plan_accepts_current_packs(self):
+        with tempfile.TemporaryDirectory(prefix="showcase-plan-test-") as directory:
+            root = Path(directory)
+            exe = root / "exe"
+            exe.mkdir()
+            (exe / "larecomp.exe").touch()
+            packs = root / "packs"
+            for name in render.pack_names(render.HERE.parents[2]):
+                path = packs / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            argv = ["render_showcase", "--exe-dir", str(exe), "--pack-dir", str(packs),
+                    "--out", str(root / "out"), "--plan"]
+            with patch.object(sys, "argv", argv), patch.object(render.shutil, "which", return_value=sys.executable):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(render.main(), 0)
+
     def test_wipes_labels_and_cut(self):
         ffmpeg = shutil.which("ffmpeg")
         font = Path(os.environ["WINDIR"]) / "Fonts/segoeuib.ttf"
